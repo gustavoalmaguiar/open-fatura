@@ -7,7 +7,7 @@ Open source invoicing software, starting with Portugal. [Ler em português](READ
 
 ## Where it stands
 
-The project started in December 2026. There is nothing to install yet. What exists is the set of working rules in [AGENTS.md](AGENTS.md) (in Portuguese) and an automatic check that enforces them.
+The project started in December 2026. There is nothing to install yet. The engine can already add up the lines of a document and work out VAT. It gives the same totals as the 22 VAT invoices in the demo SAF-T published by the AT. To try it, follow the commands in [AGENTS.md](AGENTS.md#comandos) (in Portuguese).
 
 ## What we want to build
 

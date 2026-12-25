@@ -25,11 +25,7 @@ O `Signed-off-by` publica o nome e o email que tens no Git. Se não quiseres mos
 
 ## Pull requests
 
-Antes de enviar, corre:
-
-```sh
-scripts/check_repository.py
-```
+Antes de enviar, corre os comandos da secção [Comandos](AGENTS.md#comandos) do `AGENTS.md`.
 
 Podes usar IA, desde que percebas o que envias e o saibas explicar. Não juntes linhas de atribuição a ferramentas de IA.
 

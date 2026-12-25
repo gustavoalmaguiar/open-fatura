@@ -1,0 +1,149 @@
+// SPDX-License-Identifier: Apache-2.0
+use rust_decimal::{Decimal, RoundingStrategy};
+use std::collections::BTreeMap;
+use std::fmt;
+
+/// 1/100, to turn a percentage into a factor.
+const PERCENT: Decimal = Decimal::from_parts(1, 0, 0, false, 2);
+
+/// One line of a document. The unit price doesn't include VAT.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Line {
+    pub quantity: Decimal,
+    pub unit_price: Decimal,
+    pub discount_percent: Decimal,
+    pub vat_percent: Decimal,
+}
+
+/// What a document charges at one VAT rate, rounded to cents.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VatSummary {
+    pub vat_percent: Decimal,
+    pub base: Decimal,
+    pub vat: Decimal,
+}
+
+/// The totals of a document, rounded to cents. `by_rate` goes from the lowest rate up.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Totals {
+    pub by_rate: Vec<VatSummary>,
+    pub net: Decimal,
+    pub vat: Decimal,
+    pub gross: Decimal,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TotalsError {
+    NegativeValue,
+    DiscountOutOfRange,
+    VatOutOfRange,
+    /// The exact result has more digits than a `Decimal` can hold.
+    TooPrecise,
+}
+
+impl fmt::Display for TotalsError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::NegativeValue => "quantity and unit price can't be negative",
+            Self::DiscountOutOfRange => "the discount must be between 0 and 100%",
+            Self::VatOutOfRange => "the VAT rate must be between 0 and 100%",
+            Self::TooPrecise => "the values have too many digits to be calculated exactly",
+        })
+    }
+}
+
+impl std::error::Error for TotalsError {}
+
+/// Adds up the lines of a document.
+///
+/// Law: Despacho n.º 8632/2014.
+/// - 3.2.3: calculations use more than two decimal places. Nothing is rounded until each VAT
+///   rate has been added up, and VAT is worked out on the unrounded base.
+/// - 2.6.7: the total with taxes is rounded to two decimal places.
+/// - 3.2.8: discounts are between 0 and 100%.
+/// - 2.2.6: documents don't print negative values. The exceptions it allows (cancelling an entry
+///   in the same document, and estimates in continuous services) aren't supported yet.
+///
+/// Open questions. The law doesn't answer them, and the AT demo file gives the same totals
+/// either way:
+/// - What to do with half a cent. We round it up, once. An AT FAQ from 2010 (Q41) also rounds it
+///   up, but digit by digit, so 10.1446 becomes 10.15 instead of 10.14. We only found that FAQ on
+///   a third-party site.
+/// - Whether to round each VAT rate or only the document. We round each rate, so that the summary
+///   by rate adds up to the totals.
+pub fn totals(lines: &[Line]) -> Result<Totals, TotalsError> {
+    let mut bases = BTreeMap::<Decimal, Decimal>::new();
+    for line in lines {
+        let base = bases.entry(line.vat_percent.normalize()).or_default();
+        *base = add(*base, line_net(line)?)?;
+    }
+
+    let mut by_rate = Vec::with_capacity(bases.len());
+    let (mut net, mut vat) = (Decimal::ZERO, Decimal::ZERO);
+    for (vat_percent, base) in bases {
+        let rate = VatSummary {
+            vat_percent,
+            base: to_cents(base),
+            vat: to_cents(percent_of(base, vat_percent)?),
+        };
+        net = add(net, rate.base)?;
+        vat = add(vat, rate.vat)?;
+        by_rate.push(rate);
+    }
+
+    Ok(Totals {
+        by_rate,
+        net: to_cents(net),
+        vat: to_cents(vat),
+        gross: to_cents(add(net, vat)?),
+    })
+}
+
+fn line_net(line: &Line) -> Result<Decimal, TotalsError> {
+    let percentages = Decimal::ZERO..=Decimal::ONE_HUNDRED;
+    if line.quantity < Decimal::ZERO || line.unit_price < Decimal::ZERO {
+        return Err(TotalsError::NegativeValue);
+    }
+    if !percentages.contains(&line.discount_percent) {
+        return Err(TotalsError::DiscountOutOfRange);
+    }
+    if !percentages.contains(&line.vat_percent) {
+        return Err(TotalsError::VatOutOfRange);
+    }
+    percent_of(
+        multiply(line.quantity, line.unit_price)?,
+        Decimal::ONE_HUNDRED - line.discount_percent,
+    )
+}
+
+fn percent_of(value: Decimal, percent: Decimal) -> Result<Decimal, TotalsError> {
+    multiply(multiply(value, percent)?, PERCENT)
+}
+
+fn to_cents(value: Decimal) -> Decimal {
+    let mut cents = value.round_dp_with_strategy(2, RoundingStrategy::MidpointAwayFromZero);
+    cents.rescale(2);
+    cents
+}
+
+/// Multiplies without losing digits. `Decimal` rounds silently when the result doesn't fit, and
+/// the only sign of it is a scale smaller than the sum of the two.
+fn multiply(a: Decimal, b: Decimal) -> Result<Decimal, TotalsError> {
+    let (a, b) = (a.normalize(), b.normalize());
+    let product = a.checked_mul(b).ok_or(TotalsError::TooPrecise)?;
+    if product.scale() == a.scale() + b.scale() || a.is_zero() || b.is_zero() {
+        Ok(product)
+    } else {
+        Err(TotalsError::TooPrecise)
+    }
+}
+
+/// Adds two non-negative values without losing digits, for the same reason as [`multiply`].
+fn add(a: Decimal, b: Decimal) -> Result<Decimal, TotalsError> {
+    let sum = a.checked_add(b).ok_or(TotalsError::TooPrecise)?;
+    if sum.checked_sub(a) == Some(b) && sum.checked_sub(b) == Some(a) {
+        Ok(sum)
+    } else {
+        Err(TotalsError::TooPrecise)
+    }
+}
