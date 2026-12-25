@@ -1,6 +1,6 @@
 [package]
 name = "open-fatura-motor"
-description = "Portuguese invoicing rules: calculation, VAT and document signatures"
+description = "Portuguese invoicing rules: calculation, VAT, series and document signatures"
 license = "Apache-2.0"
 version.workspace = true
 edition.workspace = true
