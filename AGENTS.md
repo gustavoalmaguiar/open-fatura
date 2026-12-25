@@ -74,8 +74,10 @@ Se um segredo chegar a um commit, considera-o perdido: revoga-o primeiro, limpa 
 Verificar as regras do repositório, em todo o histórico ou só num intervalo de commits:
 
 ```sh
-scripts/check-repository.sh
-scripts/check-repository.sh origin/main..HEAD
+scripts/check_repository.py
+scripts/check_repository.py origin/main..HEAD
 ```
+
+Se mudares essa verificação, corre `scripts/test_check_repository.py`. Ela não apanha tudo: nomes, moradas e ficheiros comprimidos continuam a precisar de alguém que os veja.
 
 Ainda não há código da aplicação. Quando houver, põe aqui os comandos para instalar, testar e verificar tudo, e mantém-nos certos.

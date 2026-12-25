@@ -28,7 +28,7 @@ O `Signed-off-by` publica o nome e o email que tens no Git. Se não quiseres mos
 Antes de enviar, corre:
 
 ```sh
-scripts/check-repository.sh
+scripts/check_repository.py
 ```
 
 Podes usar IA, desde que percebas o que envias e o saibas explicar. Não juntes linhas de atribuição a ferramentas de IA.

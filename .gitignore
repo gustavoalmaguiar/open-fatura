@@ -1,4 +1,4 @@
-# Secrets and certificates. scripts/check-repository.sh rejects them too.
+# Secrets and certificates. scripts/check_repository.py rejects them too.
 .env
 .env.*
 *.pem
@@ -6,6 +6,13 @@
 *.p12
 *.pfx
 *.jks
+*.keystore
+*.ppk
+*.p8
+*.p7b
+*.cer
+*.crt
+*.der
 
 # Official AT files, downloaded by the tests and checked by hash.
 /.cache/
@@ -13,6 +20,7 @@
 # Build output
 /target/
 node_modules/
+__pycache__/
 dist/
 
 .DS_Store

@@ -1,0 +1,108 @@
+#!/usr/bin/env -S python3 -I
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Checks the rules in AGENTS.md that a machine can check.
+
+Usage: scripts/check_repository.py [commit-range]
+
+Without a range, it checks the whole history of HEAD. It reads every version of every file
+instead of diffs: a file that was committed and later deleted is still public, and diffs leave
+out merges and binary files.
+
+It never prints the values it finds, because CI logs are public.
+"""
+
+import re
+import subprocess
+import sys
+
+SECRET_NAME = re.compile(
+    r"(^|/)(\.env(\..*)?|id_(rsa|dsa|ecdsa|ed25519)(_sk)?)$"
+    r"|\.(pem|key|p12|pfx|jks|keystore|ppk|p8|p7b|cer|crt|der)$",
+    re.IGNORECASE,
+)
+PRIVATE_KEY = re.compile(r"-{4,5} ?BEGIN [A-Z0-9 ]*PRIVATE KEY")
+SAFT = re.compile(r"<(?:[\w.-]+:)?AuditFile\b")
+NIF_FIELD = re.compile(
+    r"<(?:[\w.-]+:)?(\w*TaxID|TaxRegistrationNumber|CompanyID)\b[^<>]*>([^<]*)"
+)
+# The example NIF used by the AT and the generic one for final consumers.
+ALLOWED_NIFS = {"599999993", "999999990"}
+
+
+def git(*args):
+    return subprocess.run(["git", *args], check=True, stdout=subprocess.PIPE).stdout.decode(
+        errors="surrogateescape"
+    )
+
+
+def file_names(commits):
+    """Every path that a commit in the range added or changed, including in merges."""
+    log = git("log", "-m", "--no-renames", "--name-only", "-z", "--format=", commits, "--")
+    return {name.lstrip("\n") for name in log.split("\0")} - {"", "\n"}
+
+
+def objects(commits):
+    """Yields (type, id, path, text) for every commit and file version new in the range."""
+    listed = git("rev-list", "--objects", commits, "--").splitlines()
+    with subprocess.Popen(
+        ["git", "cat-file", "--batch"], stdin=subprocess.PIPE, stdout=subprocess.PIPE
+    ) as reader:
+        for entry in listed:
+            object_id, _, path = entry.partition(" ")
+            reader.stdin.write(f"{object_id}\n".encode())
+            reader.stdin.flush()
+            _, kind, size = reader.stdout.readline().split()
+            content = reader.stdout.read(int(size))
+            reader.stdout.read(1)
+            if kind != b"tree":
+                # Without the NUL bytes, ASCII text in UTF-16 reads like plain ASCII.
+                yield kind.decode(), object_id, path, content.replace(b"\0", b"").decode("latin-1")
+
+
+def has_other_nif(field, value):
+    nifs = re.findall(r"\d{9}", value) if field == "CompanyID" else [value.strip()]
+    return any(re.search(r"\d", nif) and nif not in ALLOWED_NIFS for nif in nifs)
+
+
+def check(commits):
+    problems = {
+        "files that must never be committed": {n for n in file_names(commits) if SECRET_NAME.search(n)},
+        "private key in": set(),
+        "SAF-T file with a NIF that isn't an example": set(),
+        "commits without Signed-off-by (use: git commit -s)": set(),
+    }
+    _, keys, nifs, unsigned = problems.values()
+
+    for kind, object_id, path, text in objects(commits):
+        if PRIVATE_KEY.search(text):
+            keys.add(path or f"{kind} {object_id[:9]}")
+        if kind == "blob" and SAFT.search(text):
+            fields = {field for field, value in NIF_FIELD.findall(text) if has_other_nif(field, value)}
+            if fields:
+                nifs.add(f"{path}: {', '.join(sorted(fields))}")
+
+    sign_off = "%(trailers:key=Signed-off-by,valueonly,separator=%x2C)"
+    for line in git("log", "--no-merges", f"--format=%h %s%x00{sign_off}", commits, "--").splitlines():
+        commit, _, signer = line.partition("\0")
+        if not signer.strip():
+            unsigned.add(commit)
+    return problems
+
+
+def main():
+    sys.stderr.reconfigure(errors="backslashreplace")
+    try:
+        problems = check(sys.argv[1] if len(sys.argv) > 1 else "HEAD")
+    except subprocess.CalledProcessError:
+        return 2  # Git has already explained why.
+    for problem, places in problems.items():
+        if places:
+            print(f"ERROR: {problem}", *sorted(places), sep="\n  ", file=sys.stderr)
+    if any(problems.values()):
+        return 1
+    print("Repository rules: OK")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
