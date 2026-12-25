@@ -28,3 +28,19 @@ jobs:
       - name: Download the official AT files
         run: scripts/fetch-official-files.sh
       - run: cargo test --locked --workspace
+
+  browser:
+    name: Browser
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the Rust version in rust-toolchain.toml
+        run: rustup toolchain install
+      - run: cargo install wasm-bindgen-cli --version 0.2.131 --locked
+      - name: Build and check the size
+        run: scripts/build-wasm.sh
+      - name: Run in Chrome
+        run: scripts/test-wasm-in-browser.sh

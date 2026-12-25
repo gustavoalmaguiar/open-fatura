@@ -89,4 +89,11 @@ cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
 ```
 
+Motor no browser. Precisa do Chrome e de `cargo install wasm-bindgen-cli --version 0.2.131 --locked`. A versão tem de ser a mesma do `wasm-bindgen` em `motor/wasm/Cargo.toml`. O primeiro comando falha se o resultado passar de 300 KB comprimidos.
+
+```sh
+scripts/build-wasm.sh
+scripts/test-wasm-in-browser.sh
+```
+
 Ainda não há código da aplicação. Quando mudares algum comando, mantém esta secção certa.
