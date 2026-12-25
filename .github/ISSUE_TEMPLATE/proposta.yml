@@ -1,0 +1,19 @@
+name: Proposta
+description: Uma melhoria, uma regra fiscal em falta ou uma dúvida sobre a lei.
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Que problema resolve
+      description: Conta o que tentaste fazer da última vez e onde ficaste preso.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: O que propões
+  - type: input
+    id: law
+    attributes:
+      label: Artigo da lei ou documento oficial
+      description: Só para regras fiscais. Põe a ligação e o artigo.

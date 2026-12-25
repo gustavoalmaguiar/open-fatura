@@ -1,0 +1,18 @@
+# Secrets and certificates. scripts/check-repository.sh rejects them too.
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+
+# Official AT files, downloaded by the tests and checked by hash.
+/.cache/
+
+# Build output
+/target/
+node_modules/
+dist/
+
+.DS_Store
