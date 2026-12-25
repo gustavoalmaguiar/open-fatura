@@ -24,4 +24,3 @@ lto = true
 codegen-units = 1
 strip = "debuginfo"
 panic = "abort"
-trim-paths = "all"

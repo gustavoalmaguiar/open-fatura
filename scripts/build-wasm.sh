@@ -7,6 +7,9 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 limit=300000 # bytes, compressed with gzip
+# Keeps the folders of whoever builds it, and their user name, out of the file. It isn't in
+# Cargo.toml because CodeQL reads that file with an older Cargo, which refuses the option.
+export CARGO_PROFILE_RELEASE_TRIM_PATHS=all
 cargo build --locked --release --target wasm32-unknown-unknown -p open-fatura-motor-wasm
 wasm-bindgen --target web --remove-name-section --remove-producers-section \
   --out-dir target/web --out-name motor \
@@ -22,8 +25,6 @@ done
 echo "Total: $size bytes compressed (limit $limit)"
 [ "$size" -le "$limit" ]
 
-# `trim-paths` in Cargo.toml keeps the folders of whoever builds it, and their user name, out of
-# the file.
 for folder in "$HOME" "$PWD"; do
   if grep -aqF "$folder/" target/web/motor_bg.wasm; then
     echo 'motor_bg.wasm contains local paths.' >&2
