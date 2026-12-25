@@ -16,6 +16,19 @@ EXAMPLE, FINAL_CONSUMER, OTHER = "599999993", "999999990", "500000000"
 KEY = "-----BEGIN RSA PRIVATE" + " KEY-----\nabc\n"
 PGP_KEY = "-----BEGIN PGP PRIVATE" + " KEY BLOCK-----\nabc\n"
 
+NOT_CONVENTIONAL = [
+    "Add totals",
+    "feature: add totals",
+    "Feat: add totals",
+    "feat add totals",
+    "feat:add totals",
+    "feat:",
+    "feat(): add totals",
+    "feat (motor): add totals",
+    "fixup! feat: add totals",
+    'Revert "feat: add totals"',
+]
+
 
 def saft(company=EXAMPLE, customer=FINAL_CONSUMER, prefix="", extra=""):
     p = prefix
@@ -48,23 +61,26 @@ class CheckRepository(unittest.TestCase):
             path.write_bytes(content if isinstance(content, bytes) else content.encode())
         self.git("add", "-A", "-f")
 
-    def commit(self, files, message="Change", sign_off=True):
+    def commit(self, files, message="chore: change", sign_off=True):
         self.write(files)
         self.git("commit", "-q", "-m", message, *(["-s"] if sign_off else []))
 
     def delete(self, name):
         self.git("rm", "-q", name)
-        self.git("commit", "-q", "-s", "-m", "Delete")
+        self.git("commit", "-q", "-s", "-m", "chore: delete")
 
-    def check(self, *args):
-        return subprocess.run([SCRIPT, *args], cwd=self.repo, capture_output=True, text=True)
+    def check(self, *args, title=""):
+        environment = {**os.environ, "PR_TITLE": title}
+        return subprocess.run(
+            [SCRIPT, *args], cwd=self.repo, env=environment, capture_output=True, text=True
+        )
 
-    def assert_accepted(self, *args):
-        result = self.check(*args)
+    def assert_accepted(self, *args, **options):
+        result = self.check(*args, **options)
         self.assertEqual(result.returncode, 0, result.stderr)
 
-    def assert_rejected(self, expected, *args):
-        result = self.check(*args)
+    def assert_rejected(self, expected, *args, **options):
+        result = self.check(*args, **options)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn(expected, result.stderr)
         self.assertNotIn(OTHER, result.stderr, "the log shows the NIF")
@@ -120,7 +136,7 @@ class CheckRepository(unittest.TestCase):
         self.assert_rejected("notes.txt")
 
     def test_rejects_a_private_key_in_a_commit_message(self):
-        self.commit({"a.txt": "a"}, message=f"Change\n\n{KEY}")
+        self.commit({"a.txt": "a"}, message=f"chore: change\n\n{KEY}")
         self.assert_rejected("private key")
 
     def merge_adding(self, name, content):
@@ -173,8 +189,40 @@ class CheckRepository(unittest.TestCase):
         self.assert_rejected("client.xml")
 
     def test_rejects_commits_without_sign_off(self):
-        self.commit({"a.txt": "a"}, message="Unsigned change", sign_off=False)
-        self.assert_rejected("Unsigned change")
+        self.commit({"a.txt": "a"}, message="chore: unsigned change", sign_off=False)
+        self.assert_rejected("chore: unsigned change")
+
+    def test_accepts_conventional_commits(self):
+        types = "build chore ci docs feat fix perf refactor revert style test".split()
+        messages = [f"{kind}: change" for kind in types]
+        messages += ["feat(motor): add totals", "fix!: drop a field", "feat(motor)!: drop a field"]
+        messages += ["build(deps): bump sha2 from 0.10.8 to 0.10.9", "fix: a\n\nLonger explanation."]
+        for number, message in enumerate(messages):
+            self.commit({"a.txt": str(number)}, message=message)
+        self.assert_accepted()
+
+    def test_rejects_other_commit_messages(self):
+        for number, message in enumerate(NOT_CONVENTIONAL):
+            with self.subTest(message):
+                self.commit({"a.txt": str(number)}, message=message)
+                self.assert_rejected(message, "HEAD~1..HEAD")
+
+    def test_accepts_the_message_that_git_gives_to_merges(self):
+        self.merge_adding("notes.txt", "hello")
+        self.assert_accepted()
+
+    def test_accepts_a_conventional_pull_request_title(self):
+        self.assert_accepted(title="feat(motor): add totals")
+
+    def test_rejects_other_pull_request_titles(self):
+        for title in NOT_CONVENTIONAL:
+            with self.subTest(title):
+                self.assert_rejected("pull request title", title=title)
+
+    def test_does_not_print_the_pull_request_title(self):
+        title = "::error::Anyone can write this"
+        self.assert_rejected("pull request title", title=title)
+        self.assertNotIn(title, self.check(title=title).stderr)
 
     def test_checks_only_the_given_range(self):
         self.commit({"a.pem": "x"}, sign_off=False)

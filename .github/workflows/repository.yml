@@ -3,6 +3,8 @@ name: Repository
 
 on:
   pull_request:
+    # The default ones plus edited, so that fixing the title runs the check again.
+    types: [opened, synchronize, reopened, edited]
   push:
     branches: [main]
 
@@ -22,6 +24,7 @@ jobs:
       - name: Check repository rules
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
         run: scripts/check_repository.py "${BASE_SHA:+$BASE_SHA..}HEAD"
       - name: Test the check itself
         run: scripts/test_check_repository.py
