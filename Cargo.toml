@@ -1,0 +1,17 @@
+[workspace]
+resolver = "3"
+members = ["motor"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.101"
+repository = "https://github.com/gustavoalmaguiar/open-fatura"
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+float_arithmetic = "deny"
+unwrap_used = "deny"

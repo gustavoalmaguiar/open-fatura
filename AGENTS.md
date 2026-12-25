@@ -32,7 +32,7 @@ Se um segredo chegar a um commit, considera-o perdido: revoga-o primeiro, limpa 
 | `web/` | Ecrãs em React | AGPL-3.0-or-later |
 
 - `motor/` e `conformidade/` **não podem depender nem copiar código** das pastas AGPL. O contrário é permitido.
-- As pastas ainda não existem. Cria cada uma só quando tiver código, com a respetiva licença.
+- Por agora só existe `motor/`. Cria cada uma das outras só quando tiver código, com a respetiva licença.
 
 ## Regras fiscais
 
@@ -80,4 +80,13 @@ scripts/check_repository.py origin/main..HEAD
 
 Se mudares essa verificação, corre `scripts/test_check_repository.py`. Ela não apanha tudo: nomes, moradas e ficheiros comprimidos continuam a precisar de alguém que os veja.
 
-Ainda não há código da aplicação. Quando houver, põe aqui os comandos para instalar, testar e verificar tudo, e mantém-nos certos.
+Motor, com o [Rust](https://rustup.rs) instalado. A versão certa está em `rust-toolchain.toml` e o `rustup` descarrega-a sozinho. O segundo comando traz os ficheiros oficiais da AT para `.cache/` e confere-os por hash.
+
+```sh
+cargo fmt --all --check
+scripts/fetch-official-files.sh
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked --workspace
+```
+
+Ainda não há código da aplicação. Quando mudares algum comando, mantém esta secção certa.
