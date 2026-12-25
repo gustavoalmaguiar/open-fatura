@@ -1,0 +1,32 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- Run by scripts/test-wasm-in-browser.sh, which looks for the text in #result. -->
+<meta charset="utf-8">
+<title>open-fatura-motor</title>
+<pre id="result">RUNNING</pre>
+<script type="module">
+  const result = document.querySelector("#result");
+  const check = (name, actual, expected) => {
+    if (actual !== expected) throw new Error(`${name}: got ${actual}, expected ${expected}`);
+  };
+  try {
+    const { default: init, totals } = await import("./motor.js");
+    await init();
+    const line = { quantity: "3", unitPrice: "0.335", discountPercent: "0", vatPercent: "23" };
+
+    const { net, vat, gross } = JSON.parse(totals(JSON.stringify([line])));
+    check("totals", [net, vat, gross].join(" "), "1.01 0.23 1.24");
+
+    let error = "nothing thrown";
+    try {
+      totals(JSON.stringify([{ ...line, quantity: 3 }]));
+    } catch (e) {
+      error = String(e);
+    }
+    check("JSON number", error.includes("expected a string"), true);
+
+    result.textContent = "PASSED";
+  } catch (e) {
+    result.textContent = `FAILED ${e}`;
+  }
+</script>

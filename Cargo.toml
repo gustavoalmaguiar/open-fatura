@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["motor"]
+members = ["motor", "motor/wasm"]
 
 [workspace.package]
 version = "0.0.0"
@@ -15,3 +15,13 @@ unsafe_code = "deny"
 [workspace.lints.clippy]
 float_arithmetic = "deny"
 unwrap_used = "deny"
+
+[profile.release.package.open-fatura-motor-wasm]
+opt-level = "s"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = "debuginfo"
+panic = "abort"
+trim-paths = "all"

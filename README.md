@@ -7,7 +7,7 @@ Programa de faturação open source, a começar por Portugal. [Read this in Engl
 
 ## Em que ponto está
 
-O projeto começou em dezembro de 2026. Ainda não há nada para instalar. O motor já soma as linhas de um documento e calcula o IVA. Dá os mesmos totais que as 22 faturas com IVA do SAF-T de demonstração da AT. Para o experimentares, segue os comandos no [AGENTS.md](AGENTS.md#comandos).
+O projeto começou em dezembro de 2026. Ainda não há nada para instalar. O motor já soma as linhas de um documento e calcula o IVA. Dá os mesmos totais que as 22 faturas com IVA do SAF-T de demonstração da AT. Também corre no browser, em cerca de 67 KB comprimidos. Para o experimentares, segue os comandos no [AGENTS.md](AGENTS.md#comandos).
 
 ## O que queremos fazer
 
@@ -19,7 +19,7 @@ O projeto começou em dezembro de 2026. Ainda não há nada para instalar. O mot
 A ordem de trabalho é esta. Uma parte só fecha quando passa a sua prova, por isso não há datas.
 
 1. Ouvir quem passa faturas e perguntar à AT o que a lei não esclarece.
-2. Provar que o motor de cálculo corre no browser.
+2. Provar que o motor de cálculo corre no browser. (Feito, no Chrome.)
 3. Motor fiscal: cálculo, IVA, séries, assinatura, QR, ATCUD e SAF-T.
 4. Documentos: faturas, recibos, notas de crédito e débito, anulações e PDF.
 5. Aplicação web.
