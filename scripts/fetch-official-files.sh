@@ -30,3 +30,6 @@ fetch() {
 
 fetch saft-demo.xml 87682e231428790f3e4133d9fafbba77524b97581bd10b76353a28ebc40387b6 \
   https://info.portaldasfinancas.gov.pt/apps/saft-pt01/local/saft_idemo599999999.xml
+# The public half of the example key pair that signed the demo file.
+fetch public-key.txt da393954e5d91064ec7e958a16459f9415afdace5aa23fdd0658c69700b32d3d \
+  https://info.portaldasfinancas.gov.pt/pt/apoio_ao_contribuinte/Negocios/Faturacao/Regras_mecanismos_comunicacao/Certificacao_programas/Certificacao_software_faturacao/Documents/Chave_Publica.txt

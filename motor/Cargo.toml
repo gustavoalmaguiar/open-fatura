@@ -1,6 +1,6 @@
 [package]
 name = "open-fatura-motor"
-description = "Portuguese invoicing rules: calculation and VAT"
+description = "Portuguese invoicing rules: calculation, VAT and document signatures"
 license = "Apache-2.0"
 version.workspace = true
 edition.workspace = true
@@ -12,7 +12,10 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+base64ct = { version = "=1.8.3", features = ["alloc"] }
+rsa = { version = "=0.10.0", default-features = false, features = ["encoding", "pkcs1v15", "sha1"] }
 rust_decimal = { version = "=1.43.0", default-features = false }
+sha1 = { version = "=0.11.0", default-features = false }
 
 [dev-dependencies]
 quick-xml = "=0.43.0"
