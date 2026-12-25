@@ -1,0 +1,46 @@
+# open-fatura
+
+Programa de faturação open source, a começar por Portugal. [Read this in English](README.en.md).
+
+> [!WARNING]
+> **Ainda não serve para passar faturas.** O open-fatura não está certificado pela Autoridade Tributária e Aduaneira (AT). Em Portugal, quem usa um programa de faturação tem de usar um programa certificado, seja qual for o volume de negócios ([Decreto-Lei n.º 28/2019, artigo 4.º, n.º 1, alínea b)](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Decreto_Lei_28_2019.pdf)). A [lista de programas certificados](https://www.portaldasfinancas.gov.pt/pt/consultaProgCertificadosM24.action) está no Portal das Finanças.
+
+## Em que ponto está
+
+O projeto começou em dezembro de 2026. Ainda não há nada para instalar. O que existe são as regras de trabalho, em [AGENTS.md](AGENTS.md), e uma verificação automática que as faz cumprir.
+
+## O que queremos fazer
+
+- Cada regra fiscal liga ao artigo da lei e a um teste que qualquer pessoa pode correr.
+- Trazes clientes, artigos e histórico do teu programa atual por SAF-T. Se quiseres sair, levas tudo.
+- Podes instalar o programa no teu servidor. Falta saber em que condições a AT aceita que ele emita faturas reais assim, e vamos perguntar-lhe.
+- O que se faz nos ecrãs também se faz por API.
+
+A ordem de trabalho é esta. Uma parte só fecha quando passa a sua prova, por isso não há datas.
+
+1. Ouvir quem passa faturas e perguntar à AT o que a lei não esclarece.
+2. Provar que o motor de cálculo corre no browser.
+3. Motor fiscal: cálculo, IVA, séries, assinatura, QR, ATCUD e SAF-T.
+4. Documentos: faturas, recibos, notas de crédito e débito, anulações e PDF.
+5. Aplicação web.
+6. API, webhooks e ligações a pagamentos.
+7. Versão pública de teste e auditoria de segurança externa.
+8. Pedido de certificação e primeiras faturas reais.
+
+## Licenças
+
+| Pasta | O que terá | Licença |
+|---|---|---|
+| `motor/` | Regras fiscais em Rust | Apache-2.0 |
+| `conformidade/` | Exemplos e testes, para qualquer linguagem | Apache-2.0 |
+| `servidor/`, `assinatura/`, `web/` e tudo o resto | A aplicação | [AGPL-3.0-or-later](LICENSE) |
+
+Podes usar o motor em qualquer programa, também comercial. Se alterares a aplicação e a disponibilizares pela rede, tens de oferecer o código alterado a quem a usa.
+
+A certificação da AT, quando existir, só vale para as versões que publicarmos. Quem alterar o código não pode apresentar a sua versão como certificada.
+
+## Participar
+
+Lê primeiro o [CONTRIBUTING.md](CONTRIBUTING.md). Nesta fase, o que mais ajuda é contares como passas faturas hoje e onde perdes tempo. Para falhas de segurança, segue o [SECURITY.md](SECURITY.md) e não abras um issue.
+
+O open-fatura é um projeto independente, sem ligação à AT.

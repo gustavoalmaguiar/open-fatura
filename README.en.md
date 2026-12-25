@@ -1,0 +1,46 @@
+# open-fatura
+
+Open source invoicing software, starting with Portugal. [Ler em português](README.md).
+
+> [!WARNING]
+> **You can't issue real invoices with it yet.** open-fatura is not certified by the Portuguese tax authority (AT). In Portugal, anyone who invoices with software must use certified software, whatever their turnover ([Decree-Law 28/2019, article 4(1)(b)](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Decreto_Lei_28_2019.pdf), in Portuguese). The AT publishes the [list of certified programs](https://www.portaldasfinancas.gov.pt/pt/consultaProgCertificadosM24.action).
+
+## Where it stands
+
+The project started in December 2026. There is nothing to install yet. What exists is the set of working rules in [AGENTS.md](AGENTS.md) (in Portuguese) and an automatic check that enforces them.
+
+## What we want to build
+
+- Every tax rule links to the article of the law and to a test anyone can run.
+- You bring customers, items and history from your current software through SAF-T, the Portuguese audit file. If you want to leave, you take everything with you.
+- You can install it on your own server. We still don't know under which conditions the AT accepts real invoices issued that way, and we are going to ask.
+- Whatever you can do on screen, you can do through the API.
+
+This is the order of work. Each part closes only when it passes its proof, so there are no dates.
+
+1. Listen to people who issue invoices, and ask the AT what the law leaves unclear.
+2. Prove that the calculation engine runs in the browser.
+3. Tax engine: calculation, VAT, series, signatures, QR, ATCUD and SAF-T.
+4. Documents: invoices, receipts, credit and debit notes, cancellations and PDF.
+5. Web application.
+6. API, webhooks and payment integrations.
+7. Public test version and an external security audit.
+8. Certification request and first real invoices.
+
+## Licences
+
+| Folder | What it will hold | Licence |
+|---|---|---|
+| `motor/` | Tax rules in Rust | Apache-2.0 |
+| `conformidade/` | Examples and tests, for any language | Apache-2.0 |
+| `servidor/`, `assinatura/`, `web/` and everything else | The application | [AGPL-3.0-or-later](LICENSE) |
+
+You can use the engine in any program, commercial ones included. If you change the application and make it available over a network, you must offer the changed code to its users.
+
+The AT certification, once it exists, only covers the versions we publish. If you change the code, you can't present your version as certified.
+
+## Taking part
+
+Read [CONTRIBUTING.md](CONTRIBUTING.md) first (in Portuguese; issues in English are welcome). Right now, the most useful thing you can do is tell us how you issue invoices today and where you lose time. For security problems, follow [SECURITY.md](SECURITY.md) and don't open an issue.
+
+open-fatura is an independent project, not affiliated with the AT.

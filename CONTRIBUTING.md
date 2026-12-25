@@ -1,0 +1,36 @@
+# Contribuir para o open-fatura
+
+As regras completas estão no [AGENTS.md](AGENTS.md) e valem para pessoas e para agentes. Aqui fica o essencial para a primeira contribuição.
+
+## Começa por um issue
+
+Abre um issue antes de escrever código e espera que seja aceite. Um pull request sem issue aceite pode ser fechado sem revisão. É melhor perceber cedo que uma ideia não encaixa do que depois de a teres escrito.
+
+Se a tua dúvida for sobre a lei, põe a ligação para o texto oficial e o artigo. Blogues, outros programas e memória não servem de fonte.
+
+## Dados reais, nunca
+
+Tudo aqui é público. Não envies faturas, ficheiros SAF-T, nomes, moradas ou NIF verdadeiros, mesmo que os tenhas "anonimizado" à mão. Usa dados inventados e o NIF de exemplo `599999993`.
+
+## Commits
+
+Cada commit precisa de duas coisas:
+
+- **`Signed-off-by`.** Usa `git commit -s`. Com essa linha confirmas o [Developer Certificate of Origin](https://developercertificate.org/): escreveste o código ou tens o direito de o contribuir. Continuas a ser dono do que escreveste. Não pedimos que cedas direitos.
+- **Assinatura.** O GitHub explica [como configurar](https://docs.github.com/en/authentication/managing-commit-signature-verification).
+
+As mensagens de commit são em inglês. A documentação é em português de Portugal.
+
+O `Signed-off-by` publica o nome e o email que tens no Git. Se não quiseres mostrar o teu email, usa o [endereço anónimo do GitHub](https://docs.github.com/en/account-and-profile/setting-up-and-managing-your-personal-account-on-github/managing-email-preferences/setting-your-commit-email-address).
+
+## Pull requests
+
+Antes de enviar, corre:
+
+```sh
+scripts/check-repository.sh
+```
+
+Podes usar IA, desde que percebas o que envias e o saibas explicar. Não juntes linhas de atribuição a ferramentas de IA.
+
+Ao contribuir, aceitas que o teu código saia com a licença da pasta onde está: Apache-2.0 em `motor/` e `conformidade/`, AGPL-3.0-or-later no resto.
