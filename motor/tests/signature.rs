@@ -21,20 +21,98 @@ fn the_first_document_of_a_series_ends_in_a_semicolon() {
     assert_eq!(message, "2010-05-18;2010-05-18T11:22:19;FAC 001/14;3.12;");
 }
 
+/// The signature of that example. It uses a key the AT doesn't publish, so it can't be verified.
+const FIRST_SIGNATURE: &str = concat!(
+    "oso2FoOw4V941CwKTrv6xwzUrOtxBWCwU0yLVAqKwf0CNKZHMETG1XZZC4spRSyby1uDXBggplogrl8gHnvevA00UE",
+    "oAvGJo9Fa3DOA0MhZNDa9/rNvu71pp+0zHmN2ra5IWpiHcgmUYxm5qamLBk49rkgvl7h1myKCYBKqgu60="
+);
+
+/// Second example in the same place. It leaves out the seconds, which are required elsewhere.
+fn second_example() -> SignedFields<'static> {
+    SignedFields {
+        date: "2010-05-18",
+        system_entry_date: "2010-05-18T15:25:00",
+        number: "FAC 001/15",
+        gross: Decimal::new(2562, 2),
+        previous_signature: Some(FIRST_SIGNATURE),
+    }
+}
+
 #[test]
 fn the_other_documents_end_in_the_previous_signature() {
-    // Despacho n.º 8632/2014, 4.6, with a shortened signature.
-    let fields = SignedFields {
-        date: "2013-07-01",
-        system_entry_date: "2013-07-01T11:27:08",
-        number: "FS 001/0009",
-        gross: Decimal::from(200),
-        previous_signature: Some("mYJEv4iGwLcnQbRD7dPs2uD1mX08XjXIKcGg3"),
-    };
     assert_eq!(
-        fields.message().unwrap(),
-        "2013-07-01;2013-07-01T11:27:08;FS 001/0009;200.00;mYJEv4iGwLcnQbRD7dPs2uD1mX08XjXIKcGg3"
+        second_example().message().unwrap(),
+        format!("2010-05-18;2010-05-18T15:25:00;FAC 001/15;25.62;{FIRST_SIGNATURE}")
     );
+}
+
+#[test]
+fn refuses_a_previous_signature_that_is_not_whole() {
+    let wrapped = format!("{}\n{}", &FIRST_SIGNATURE[..64], &FIRST_SIGNATURE[65..]);
+    let not_base64 = FIRST_SIGNATURE.replace('+', ";");
+    for previous in [
+        "",
+        "0",
+        "20.00;",
+        &FIRST_SIGNATURE[..100],
+        &wrapped,
+        &not_base64,
+    ] {
+        let fields = SignedFields {
+            previous_signature: Some(previous),
+            ..second_example()
+        };
+        assert_eq!(
+            fields.message(),
+            Err(SignatureError::MalformedPreviousSignature),
+            "{previous:?}"
+        );
+    }
+}
+
+#[test]
+fn refuses_numbers_that_do_not_follow_the_official_format() {
+    let too_long = format!("FT {}/1", "A".repeat(56));
+    for number in [
+        "",
+        "FT1",
+        "FT A",
+        "FT A/",
+        "FT /1",
+        " A/1",
+        "FT A/1a",
+        "FT  A/1",
+        "FT A B/1",
+        "FT A/B/1",
+        "FT A^/1",
+        "FT A/1 ",
+        "FT A/1;5.00",
+        "FT A\n/1",
+        "FT A/١",
+        &too_long,
+    ] {
+        let fields = SignedFields {
+            number,
+            ..first_example()
+        };
+        assert_eq!(
+            fields.message(),
+            Err(SignatureError::InvalidNumber),
+            "{number:?}"
+        );
+    }
+}
+
+#[test]
+fn accepts_numbers_that_follow_the_official_format() {
+    let longest = format!("FT {}/1", "É".repeat(55));
+    for number in ["FT A/1", "1N 8/00001", "F/T 2026-A.b/9", &longest] {
+        let fields = SignedFields {
+            number,
+            ..first_example()
+        };
+        assert!(fields.message().is_ok(), "{number:?}");
+    }
 }
 
 #[test]

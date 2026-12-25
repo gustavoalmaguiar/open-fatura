@@ -39,9 +39,12 @@ pub enum SignatureError {
     /// Not a public key in PEM, or not one of 1024 bits.
     InvalidKey,
     InvalidDate,
+    InvalidNumber,
     InvalidGross,
     /// Not 172 characters of base64.
     MalformedSignature,
+    /// The previous signature isn't 172 characters of base64.
+    MalformedPreviousSignature,
     /// The signature belongs to another key or to other values.
     Mismatch,
 }
@@ -51,8 +54,12 @@ impl fmt::Display for SignatureError {
         f.write_str(match self {
             Self::InvalidKey => "the public key must be a 1024-bit RSA key in PEM",
             Self::InvalidDate => "dates must be YYYY-MM-DD or YYYY-MM-DDThh:mm:ss",
+            Self::InvalidNumber => "the number must be like FT A/1, with up to 60 characters",
             Self::InvalidGross => "the total must be zero or more, rounded to two decimal places",
             Self::MalformedSignature => "the signature must be 172 characters of base64",
+            Self::MalformedPreviousSignature => {
+                "the previous signature must be 172 characters of base64"
+            }
             Self::Mismatch => "the signature doesn't match the document",
         })
     }
@@ -67,10 +74,20 @@ impl SignedFields<'_> {
     /// - Despacho n.º 8632/2014, 4.4 and 7.1: the format. The first document of a series has no
     ///   previous signature and keeps the last `;`.
     /// - Despacho n.º 8632/2014, 2.6.7: the total has two decimal places.
+    /// - Portaria n.º 302/2016, annex I, 4.1.4.1: how a document number is made up.
     /// - Portaria n.º 302/2016, annex I, 1(j): dates have no time zone and no milliseconds.
     pub fn message(&self) -> Result<String, SignatureError> {
         if !is_date(self.date) || !is_date_time(self.system_entry_date) {
             return Err(SignatureError::InvalidDate);
+        }
+        if !is_document_number(self.number) {
+            return Err(SignatureError::InvalidNumber);
+        }
+        if self
+            .previous_signature
+            .is_some_and(|previous| decode(previous).is_none())
+        {
+            return Err(SignatureError::MalformedPreviousSignature);
         }
         let mut gross = self.gross.normalize();
         if gross.scale() > 2 || gross < Decimal::ZERO {
@@ -107,17 +124,40 @@ impl PublicKey {
     /// `previous_signature` of the next document.
     pub fn verify(&self, fields: &SignedFields<'_>, signature: &str) -> Result<(), SignatureError> {
         let message = fields.message()?;
-        if signature.len() != SIGNATURE_CHARACTERS {
-            return Err(SignatureError::MalformedSignature);
-        }
-        let signature = Base64::decode_vec(signature)
-            .ok()
-            .and_then(|bytes| Signature::try_from(bytes.as_slice()).ok())
-            .ok_or(SignatureError::MalformedSignature)?;
+        let signature = decode(signature).ok_or(SignatureError::MalformedSignature)?;
         self.0
             .verify(message.as_bytes(), &signature)
             .map_err(|_| SignatureError::Mismatch)
     }
+}
+
+/// Reads a signature in base64. The length is checked first because it's fixed by law.
+fn decode(signature: &str) -> Option<Signature> {
+    if signature.len() != SIGNATURE_CHARACTERS {
+        return None;
+    }
+    let bytes = Base64::decode_vec(signature).ok()?;
+    Signature::try_from(bytes.as_slice()).ok()
+}
+
+/// Type, space, series, slash and sequential number, as in `FT A/1`. This is the pattern of
+/// `InvoiceNo` and `DocumentNumber` in the SAF-T schema, `[^ ]+ [^/^ ]+/[0-9]+`, without control
+/// characters. The schema allows `;` in a series, and so do we: the text to sign stays
+/// unambiguous, because no other field can contain one.
+fn is_document_number(number: &str) -> bool {
+    let Some((kind, rest)) = number.split_once(' ') else {
+        return false;
+    };
+    let Some((series, sequence)) = rest.split_once('/') else {
+        return false;
+    };
+    !kind.is_empty()
+        && !series.is_empty()
+        && !series.contains([' ', '^'])
+        && !sequence.is_empty()
+        && sequence.bytes().all(|byte| byte.is_ascii_digit())
+        && !number.contains(char::is_control)
+        && number.chars().count() <= 60
 }
 
 fn is_date(text: &str) -> bool {
