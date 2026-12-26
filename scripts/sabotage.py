@@ -5,18 +5,20 @@
 Usage: scripts/sabotage.py [--check] [--workers N] [part of a name ...]
 
 The list is in servidor/sabotages.py. Each entry changes one piece of the code, runs the tests and
-puts the code back. Before that, everything has to pass, or any failure would look like a catch. If
-the tests still pass with the change, nothing would warn whoever broke that by mistake: write the
+puts the code back. If they still pass, nothing would warn whoever broke that by mistake: write the
 missing test, or drop an entry that doesn't break anything.
+
+An entry that breaks much more than its protection is always noticed, and proves nothing. If many
+tests fail with one, look at what it changes.
 
 --check only says which entries don't apply any more. It takes less than a second.
 
-It works in copies, never in this folder. They stay in the temporary folder of the system, so that
-the next run is faster, and take a few GB each. It needs the same programs as the tests.
+It needs the same programs as the tests, and rsync. It works in copies, in .cache/sabotages, which
+take a few GB each. They make the next run faster, and can be deleted.
 """
 
 import argparse
-import json
+import fcntl
 import os
 import platform
 import queue
@@ -26,84 +28,160 @@ import shutil
 import signal
 import subprocess
 import sys
-import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-COPIES = Path(tempfile.gettempdir()) / "open-fatura-sabotages"
-# Each test has its own Postgres, and macOS only has room for 32 at the same time.
-THREADS = 4
+COPIES = ROOT / ".cache" / "sabotages"
+# Each test has its own Postgres. macOS only has room for 32, and the ones that were killed keep their
+# place until the computer restarts.
+THREADS = 3
 # Breaking something can also make a test wait forever.
 SECONDS = 240
+# What the output has when the tests didn't get to say anything about the protection.
+PROBLEMS = {
+    "could not compile": "DOES NOT COMPILE",
+    "ExecuteMigration(": "POSTGRES REFUSES THE MIGRATION",
+    "made.success()": "POSTGRES DID NOT START, try fewer workers",
+    "Postgres doesn't answer": "POSTGRES DID NOT START, try fewer workers",
+}
+
+running = set()
 
 
-def make_copy(number):
-    copy = COPIES / str(number)
-    if not copy.exists():
-        copy.parent.mkdir(parents=True, exist_ok=True)
-        # Without using more space, in file systems that can.
-        clone = "-cR" if platform.system() == "Darwin" else "-R --reflink=auto"
-        subprocess.run(["cp", *clone.split(), str(ROOT), str(copy)], check=True)
-        git = copy / ".git"
-        shutil.rmtree(git) if git.is_dir() else git.unlink()
-    keep = ["--exclude", "/target", "--exclude", ".git"]
-    command = ["rsync", "-a", "--checksum", "--delete", *keep, f"{ROOT}/", f"{copy}/"]
-    subprocess.run(command, check=True)
-    return copy
+def update(copy):
+    """Puts the current code in a copy, whatever the last run left there."""
+    # Without the original times. Cargo builds again what is newer than the last build, and an old
+    # time on a file that was just put back would keep the broken one.
+    command = ["rsync", "--recursive", "--links", "--perms", "--checksum", "--delete"]
+    for name in ["/target", ".git", "/.cache/sabotages"]:
+        command += ["--exclude", name]
+    copy.mkdir(parents=True, exist_ok=True)
+    subprocess.run([*command, f"{ROOT}/", f"{copy}/"], check=True)
 
 
-def run_tests(copy, arguments, threads=THREADS):
-    """The tests that failed, or a problem that says nothing about the protection."""
-    command = ["cargo", "test", "--locked", "-p", "open-fatura-servidor", *arguments]
-    environment = {**os.environ, "RUST_TEST_THREADS": str(threads)}
+def clone(source, copy):
+    """Copies a folder without using more space, in file systems that can."""
+    options = ["-cpR"] if platform.system() == "Darwin" else ["-pR", "--reflink=auto"]
+    # Whoever finds it with the right name knows that it's whole.
+    partial = copy.with_suffix(".partial")
+    shutil.rmtree(partial, ignore_errors=True)
+    subprocess.run(["cp", *options, str(source), str(partial)], check=True)
+    partial.rename(copy)
+
+
+def stop(processes):
+    """Ends the tests and what they started."""
+    members = []
+    for process in processes:
+        command = ["pgrep", "-g", str(process.pid)]
+        members += subprocess.run(command, stdout=subprocess.PIPE, text=True).stdout.split()
+    # Postgres only gives its shared memory back if it can end by itself.
+    for how, wait in [(signal.SIGTERM, 3), (signal.SIGKILL, 0)]:
+        for process in processes:
+            try:
+                os.killpg(process.pid, how)
+            except (ProcessLookupError, PermissionError):
+                pass
+        time.sleep(wait)
+    for member in members:
+        for folder in Path("/tmp").glob(f"ofs-{member}-*"):
+            shutil.rmtree(folder, ignore_errors=True)
+
+
+def interrupted(*_):
+    # The tests are in groups of their own, so Ctrl-C doesn't get to them.
+    stop(list(running))
+    os._exit(1)
+
+
+def cargo_test(copy, *arguments, limit=None):
+    """The exit code and the output, or nothing if it took too long."""
     process = subprocess.Popen(
-        command,
+        ["cargo", "test", "--locked", "-p", "open-fatura-servidor", *arguments],
         cwd=copy,
-        env=environment,
+        env={
+            **os.environ,
+            "RUST_TEST_THREADS": str(THREADS),
+            # Whoever has another one would get the broken programs there.
+            "CARGO_TARGET_DIR": str(copy / "target"),
+        },
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
         start_new_session=True,
     )
+    running.add(process)
     try:
-        output, _ = process.communicate(timeout=SECONDS)
+        output, _ = process.communicate(timeout=limit)
+        return process.returncode, output
     except subprocess.TimeoutExpired:
-        os.killpg(process.pid, signal.SIGKILL)
+        stop([process])
         process.communicate()
-        return [], f"HUNG for {SECONDS} s", None
-    if "could not compile" in output:
-        return [], "DOES NOT COMPILE\n" + output[-600:], None
-    if "made.success()" in output or "Postgres doesn't answer" in output:
-        return [], "POSTGRES DID NOT START, try fewer workers", None
+        return None, ""
+    finally:
+        running.discard(process)
+
+
+def failures(copy, arguments):
+    """The tests that failed, and why that says nothing about the protection, if it doesn't."""
+    code, output = cargo_test(copy, *arguments, limit=SECONDS)
+    if code is None:
+        return [], f"HUNG for {SECONDS} s"
+    for sign, problem in PROBLEMS.items():
+        if sign in output:
+            return [], problem
     failed = sorted(set(re.findall(r"^test (\S+) \.\.\. FAILED", output, re.MULTILINE)))
-    if process.returncode and not failed:
-        return [], "ERROR\n" + output[-600:], None
-    files = re.findall(r"tests/(\w+)\.rs", output)
-    return failed, None, files[-1] if files else None
+    if code and not failed:
+        return [], "ERROR\n" + output[-600:]
+    return failed, None
 
 
-def sabotage(entry, copies, hints):
-    name, file, old, new, arguments = entry
+def sabotage(entry, copies):
+    _, file, old, new, arguments = entry
     copy = copies.get()
     path = copy / file
     original = path.read_text()
     try:
         path.write_text(original.replace(old, new))
-        # First the test that noticed the last time, then the ones in the list, and then all.
-        for attempt in [*([hints[name]] if name in hints else []), arguments, []]:
-            failed, problem, test_file = run_tests(copy, attempt)
+        # First the tests in the list, which are faster, and then all of them.
+        for attempt in [arguments, []] if arguments else [[]]:
+            failed, problem = failures(copy, attempt)
             if problem:
                 return problem
             if failed:
-                if test_file and attempt != ["--lib"]:
-                    hints[name] = ["--test", test_file, failed[0].split("::")[-1]]
                 return "caught by " + ", ".join(failed)
         return "*** NOT CAUGHT ***"
     finally:
         path.write_text(original)
         copies.put(copy)
+
+
+def prepare(workers):
+    """The copies, up to date and with the tests passing in all of them."""
+    first, *others = [COPIES / str(number) for number in range(workers)]
+    update(first)
+    print("building", flush=True)
+    code, output = cargo_test(first, "--no-run")
+    if code:
+        sys.exit(output[-3000:])
+    for copy in others:
+        if copy.exists():
+            update(copy)
+        else:
+            clone(first, copy)
+    print("checking that everything passes, or any failure would look like a catch", flush=True)
+    # In all of them at once, which is as busy as it gets.
+    with ThreadPoolExecutor(workers) as pool:
+        results = pool.map(failures, [first, *others], [["--no-fail-fast"]] * workers)
+        for failed, problem in results:
+            if failed or problem:
+                sys.exit(f"the tests already fail: {problem or ', '.join(failed)}")
+    copies = queue.Queue()
+    for copy in [first, *others]:
+        copies.put(copy)
+    return copies
 
 
 def main():
@@ -115,39 +193,41 @@ def main():
 
     entries = runpy.run_path(str(ROOT / "servidor/sabotages.py"))["SABOTAGES"]
     names = [entry[0] for entry in entries]
-    repeated = sorted({name for name in names if names.count(name) > 1})
-    # A text that shows up twice would break two things, and one could hide the other.
-    outdated = [
-        f"{name}: its text is {count} times in {file}"
-        for name, file, old, _, _ in entries
-        if (count := (ROOT / file).read_text().count(old)) != 1
-    ]
-    if repeated or outdated:
-        sys.exit("\n".join([*(f"{name}: repeated" for name in repeated), *outdated]))
+    wrong = [f"{name}: repeated" for name in sorted(set(names)) if names.count(name) > 1]
+    for name, file, old, _, _ in entries:
+        # In two places, breaking both could hide that nothing tests one of them.
+        times = (ROOT / file).read_text().count(old)
+        if times != 1:
+            wrong.append(f"{name}: its text is {times} times in {file}")
+    if wrong:
+        sys.exit("\n".join(wrong))
     if options.check:
         print(f"{len(entries)} sabotages, and all of them apply")
         return
     if options.names:
         entries = [entry for entry in entries if any(name in entry[0] for name in options.names)]
+    if not entries:
+        sys.exit("no sabotage has that in its name")
 
-    copies = queue.Queue()
+    COPIES.mkdir(parents=True, exist_ok=True)
+    lock = (COPIES / "lock").open("w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        sys.exit("it's already running in this folder")
+
+    signal.signal(signal.SIGINT, interrupted)
+    signal.signal(signal.SIGTERM, interrupted)
+
     workers = max(1, min(options.workers, len(entries)))
-    for number in range(workers):
-        copies.put(make_copy(number))
-    # Alone, so it can use more at once.
-    failed, problem, _ = run_tests(copies.queue[0], ["--no-fail-fast"], threads=16)
-    if failed or problem:
-        sys.exit(f"the tests fail before breaking anything: {problem or ', '.join(failed)}")
-    hints_file = COPIES / "hints.json"
-    hints = json.loads(hints_file.read_text()) if hints_file.exists() else {}
+    copies = prepare(workers)
     start, caught = time.monotonic(), 0
     with ThreadPoolExecutor(workers) as pool:
-        running = {pool.submit(sabotage, entry, copies, hints): entry[0] for entry in entries}
-        for done in as_completed(running):
-            result = done.result()
+        jobs = {pool.submit(sabotage, entry, copies): entry[0] for entry in entries}
+        for job in as_completed(jobs):
+            result = job.result()
             caught += result.startswith("caught by")
-            print(f"{running[done]}: {result}", flush=True)
-            hints_file.write_text(json.dumps(dict(hints)))
+            print(f"{jobs[job]}: {result}", flush=True)
     print(f"{caught} of {len(entries)} caught, in {time.monotonic() - start:.0f} s")
     sys.exit(caught != len(entries))
 

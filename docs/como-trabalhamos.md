@@ -9,7 +9,7 @@ Aplica-se por inteiro ao que mexe em dados ou em regras fiscais. Uma correção 
 1. **Uma cópia só tua.** Cria um `git worktree` a partir de `origin/main`. Duas sessões na mesma pasta estragam o trabalho uma da outra.
 2. **A tabela dos casos, antes do código.** Está em [trace-data-lifecycle](../.claude/skills/trace-data-lifecycle/SKILL.md). Cada caso tem uma fonte: ficheiro e linha, ligação ou resultado de um comando.
 3. **Os testes, antes da correção.** Vê-os falhar, e pelo motivo certo. Um teste que passa logo à primeira pode não estar a testar nada. Cada limite tem dois: o caso errado, que é recusado, e o caso legítimo mais parecido, que passa.
-4. **Estraga cada proteção de propósito.** Junta-a a [`servidor/sabotages.py`](../servidor/sabotages.py) e corre `scripts/sabotage.py` sobre o código final. Se nada falhar, falta um teste ou a proteção está repetida noutro sítio.
+4. **Estraga cada proteção de propósito.** Junta-a a [`servidor/sabotages.py`](../servidor/sabotages.py) e corre `scripts/sabotage.py` sobre o código final. Se nada falhar, falta um teste ou a proteção está repetida noutro sítio. Se falhar quase tudo, a sabotagem estraga mais do que devia e não prova nada.
 5. **As verificações do AGENTS.md**, com o resultado à vista.
 6. **Uma revisão do ramo inteiro**, por quem não escreveu o código. Para cada problema válido, primeiro um teste que falha e só depois a correção. Se rejeitares um ponto, diz porquê e com que fonte.
 7. **Outra revisão, se a correção mudou o código.** Repete até não aparecer nada importante. No pull request das notas de crédito foram dez, e quase todas encontraram um problema verdadeiro, às vezes criado pela correção anterior.
@@ -47,6 +47,8 @@ As ligações estão em [fontes-da-lei.md](fontes-da-lei.md).
 - **Datas fixas.** Um teste com o dia de hoje e um ano escrito à mão deixa de funcionar em janeiro.
 - **Dois documentos no mesmo segundo** escondem erros de ordem. Se a hora conta, força segundos diferentes.
 - **Quem espera por alguma coisa precisa de um limite.** Se a proteção desaparecer, o teste tem de falhar, e não ficar preso.
+- **Uma ferramenta que julga os testes também se testa.** A primeira versão de `scripts/sabotage.py` dava tudo como apanhado quando os testes já falhavam sem se estragar nada.
+- **O `cargo` só olha para a data dos ficheiros.** Se repuseres um ficheiro com a data antiga, ele não volta a compilar e continuas a testar a versão anterior.
 - **Um guião com `|` esconde falhas.** Usa `set -o pipefail`, ou um commit pode sair com testes a falhar.
 
 ### CI
