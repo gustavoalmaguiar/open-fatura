@@ -237,8 +237,10 @@ impl SeriesState<'_> {
     /// - 3.2.1 says numbers follow the date and time of issue, so a document saved after a
     ///   confirmation can break that order within its series. We follow 3.4.3, which is explicit:
     ///   it asks for a confirmation, whatever the series.
-    /// - SAF-T has no time zone, so a document saved in the hour that repeats in October can look
-    ///   older than the one before it. No text we found says how to write that hour.
+    /// - 3.4.3 says to compare the clock with the last `SystemEntryDate`, which is local time. We
+    ///   compare in UTC instead. Otherwise someone would have to confirm a clock that is right in
+    ///   the hour that repeats in October, and whenever a shop in the Azores issues a document
+    ///   less than an hour after one in Lisbon.
     ///
     /// Documents recovered from paper or from a backup (2.4 and 2.5) keep their original date, so
     /// these rules don't fit them. They aren't supported yet.

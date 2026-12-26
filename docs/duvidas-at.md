@@ -57,9 +57,9 @@ Por agora, sim. Está em `motor/src/totals.rs`.
 Por agora, uma só vez. Está em `motor/src/totals.rs`.
 
 **3.3. Com várias taxas de IVA, arredonda-se cada taxa ou só o total?**
-Por agora, cada taxa, para o resumo por taxa somar o mesmo que o total. Está em `motor/src/totals.rs`.
+Por agora, cada grupo do resumo (região, tipo de taxa e percentagem), para o resumo somar o mesmo que o total. Está em `motor/src/totals.rs`.
 
-**3.4. Com preços com IVA incluído, onde se acerta o cêntimo que sobra?** Um artigo de 3,50 euros com IVA a 23% tem uma base de 2,85 e um imposto de 0,66, que somam 3,51.
+**3.4. Com preços com IVA incluído, onde se acerta o cêntimo que sobra?** Um artigo de 3,51 euros com IVA a 4% tem uma base de 3,375 e um imposto de 0,135. Arredondados, dão 3,38 e 0,14, que somam 3,52. Só acontece quando os dois valores caem em meio cêntimo. O Despacho prevê estes preços (3.2.3), mas não este caso.
 Por agora, o motor só aceita preços sem IVA.
 
 **3.5. Depois de alguém confirmar um relógio atrasado, o documento pode ficar na mesma série?** O Despacho manda pedir a confirmação (3.4.3), mas também que a numeração siga a data e a hora (3.2.1).
@@ -67,8 +67,8 @@ Por agora, sim, com confirmação. Está em `motor/src/series.rs`.
 
 ## Pedido 4: horas, falhas e cópias de segurança
 
-**4.1. O que se escreve em `SystemEntryDate` na hora que se repete em outubro?** O SAF-T não tem fuso horário (Portaria n.º 302/2016, anexo I, 1 j)).
-Por agora, a ordem verifica-se em UTC e o documento leva a hora local. Está em `motor/src/series.rs`.
+**4.1. Como se verifica a ordem dos documentos na hora que se repete em outubro, ou entre lojas de Lisboa e dos Açores?** O Despacho manda comparar a hora do sistema com o `SystemEntryDate` do último documento e pedir confirmação se for anterior (3.4.3). Esse campo tem a hora local, sem fuso (Portaria n.º 302/2016, anexo I, 1 j)). À letra, o programa pediria confirmações sem haver nada de errado no relógio.
+Por agora, afastamo-nos da letra: a ordem verifica-se em UTC e o documento leva a hora local. Está em `motor/src/series.rs`.
 
 **4.2. Numa loja dos Açores, regista-se a hora dos Açores ou a de Lisboa?**
 Por agora, a hora local de quem emite.
@@ -103,7 +103,8 @@ Por agora, os rascunhos só são vistos por utilizadores do programa.
 **6.1. O programa pode ser aberto ao público antes da certificação, só em modo de formação?** (Despacho, 1.5)
 Por agora, é o que planeamos. Nenhuma versão foi publicada.
 
-**6.2. As séries de formação comunicam-se à AT, e os seus documentos levam ATCUD e QR e entram no SAF-T?**
+**6.2. É obrigatório comunicar as séries de formação, mesmo antes de haver certificado? Os seus documentos levam ATCUD e QR e entram no SAF-T?** O manual de comunicação de séries prevê o tipo F, de formação (Aspetos Específicos, 1.3.6), e aceita um pedido sem número de certificado.
+Por agora, prevemos comunicá-las com o tipo F e tratar os documentos como os outros.
 
 **6.3. Que dados de quem produz o programa vão no cabeçalho, se for uma pessoa e não uma empresa?**
 
