@@ -134,12 +134,16 @@ fn after_a_future_date_the_series_does_not_go_back_to_today() {
 }
 
 #[test]
-fn refuses_a_clock_behind_the_last_document_of_the_series() {
+fn warns_about_a_clock_behind_the_last_document_of_the_series() {
     let clock = clock("2026-03-10", THREE_PM - 1);
-    assert_eq!(
-        state().next("2026-03-10", clock),
-        Err(NumberingError::ClockBeforeLast)
-    );
+    let expected = next(8, &[Warning::ClockBehind]);
+    assert_eq!(state().next("2026-03-10", clock), expected);
+    // Even if the caller has no other series to report.
+    let state = SeriesState {
+        latest_saved_at_in_any_series: None,
+        ..state()
+    };
+    assert_eq!(state.next("2026-03-10", clock), expected);
 }
 
 #[test]

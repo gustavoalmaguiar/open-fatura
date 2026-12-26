@@ -201,7 +201,7 @@ pub struct NextDocument {
 pub enum Warning {
     /// The date is after today. Once issued, the series can't go back to an earlier date.
     FutureDate,
-    /// The clock is behind the last document of another series.
+    /// The clock is behind the last document of any series, including this one.
     ClockBehind,
 }
 
@@ -209,7 +209,6 @@ pub enum Warning {
 pub enum NumberingError {
     InvalidDate,
     DateBeforeLast,
-    ClockBeforeLast,
     SeriesFull,
 }
 
@@ -218,7 +217,6 @@ impl fmt::Display for NumberingError {
         f.write_str(match self {
             Self::InvalidDate => "dates must be YYYY-MM-DD",
             Self::DateBeforeLast => "the date is before the last document of the series",
-            Self::ClockBeforeLast => "the clock is behind the last document of the series",
             Self::SeriesFull => "the series has no numbers left",
         })
     }
@@ -236,9 +234,9 @@ impl SeriesState<'_> {
     ///   that it's right.
     ///
     /// Open questions:
-    /// - 3.4.3 lets someone confirm a clock that is behind, but 3.2.1 says numbers follow the
-    ///   date and time of issue. We refuse it within the same series and ask for confirmation
-    ///   between series.
+    /// - 3.2.1 says numbers follow the date and time of issue, so a document saved after a
+    ///   confirmation can break that order within its series. We follow 3.4.3, which is explicit:
+    ///   it asks for a confirmation, whatever the series.
     /// - SAF-T has no time zone, so a document saved in the hour that repeats in October can look
     ///   older than the one before it. No text we found says how to write that hour.
     ///
@@ -248,9 +246,6 @@ impl SeriesState<'_> {
         let last_date = self.last.map_or(date, |last| last.date);
         if ![date, clock.today, last_date].into_iter().all(is_date) {
             return Err(NumberingError::InvalidDate);
-        }
-        if self.last.is_some_and(|last| clock.now < last.saved_at) {
-            return Err(NumberingError::ClockBeforeLast);
         }
         if date < last_date {
             return Err(NumberingError::DateBeforeLast);
@@ -262,10 +257,8 @@ impl SeriesState<'_> {
         if date > clock.today {
             warnings.push(Warning::FutureDate);
         }
-        if self
-            .latest_saved_at_in_any_series
-            .is_some_and(|latest| clock.now < latest)
-        {
+        let last_saved_at = self.last.map(|last| last.saved_at);
+        if last_saved_at.max(self.latest_saved_at_in_any_series) > Some(clock.now) {
             warnings.push(Warning::ClockBehind);
         }
         Ok(NextDocument { sequence, warnings })
