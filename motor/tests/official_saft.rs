@@ -5,7 +5,7 @@
 
 use open_fatura_motor::{
     Decimal, DocumentNumber, IssuedDocument, Line, PublicKey, SeriesProblem, SeriesVerifier,
-    SignatureError, SignedFields, totals,
+    SignatureError, SignedFields, TaxRegion, VatCategory, totals,
 };
 use quick_xml::{Reader, events::Event};
 use std::collections::HashMap;
@@ -89,6 +89,8 @@ fn matches_every_vat_invoice_in_the_at_demo_file() {
                 quantity: Decimal::ONE,
                 unit_price: dec(l.get("CreditAmount").unwrap_or_else(|| &l["DebitAmount"])),
                 discount_percent: Decimal::ZERO,
+                tax_region: TaxRegion::from_code(&l["TaxCountryRegion"]).unwrap(),
+                vat_category: VatCategory::from_code(&l["TaxCode"]).unwrap(),
                 vat_percent: dec(&l["TaxPercentage"]),
             })
             .collect();
@@ -330,4 +332,29 @@ fn a_problem_does_not_move_the_verifier_forward() {
         assert_eq!(verifier.check(&documents[0], &key), Ok(vec![]));
         assert_eq!(verifier.check(&documents[1], &key), Ok(vec![]));
     });
+}
+
+#[test]
+fn accepts_exactly_the_regions_in_the_official_schema() {
+    let schema = official("saft-schema.xsd");
+    let field = schema
+        .split_once("name=\"TaxCountryRegion\">")
+        .expect("no TaxCountryRegion in the schema")
+        .1;
+    let codes = field
+        .split_once("value=\"")
+        .unwrap()
+        .1
+        .split_once('"')
+        .unwrap()
+        .0;
+    let codes: Vec<&str> = codes.split('|').collect();
+    assert_eq!(codes.len(), 252);
+
+    let letters = || 'A'..='Z';
+    let every_pair = letters().flat_map(|a| letters().map(move |b| format!("{a}{b}")));
+    let accepted = every_pair
+        .chain(["PT-AC".to_string(), "PT-MA".to_string()])
+        .filter(|code| TaxRegion::from_code(code).is_some());
+    assert!(accepted.eq(codes.iter().map(|code| code.to_string())));
 }
