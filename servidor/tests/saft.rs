@@ -66,7 +66,8 @@ async fn the_oddest_document_fits_in_the_official_schema() {
         let note = company.note(&mut app, series, draft, &lines).await;
         let odd = format!(
             "update draft_lines set description = E'😀 <&>\\t\\n' || repeat('ç', 190),
-                 discount_percent = case when corrects_line = 1 then 33.333 else 100 end;
+                 discount_percent = case when corrects_line = 1 then 33.333
+                     when units_returned then 100 else 99.999 end;
              update drafts set correction_reason = '{reason}'"
         );
         company.run(&mut app, &odd).await.unwrap();

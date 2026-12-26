@@ -77,11 +77,11 @@ As regras estão numa função da base de dados, `check_correction`. A aplicaç�
 | O valor das notas de crédito de uma linha, somado, não passa o dessa linha | Despacho, 3.2.7 |
 | O preço de uma nota de crédito, já com o desconto, não passa o da fatura | Despacho, 3.2.7 |
 | A base e o IVA de cada taxa, somados, não passam os da fatura | Despacho, 3.2.7 |
-| Cada linha tem quantidade. Sem isso, continuavam a sair notas de uma fatura já toda creditada | Despacho, 3.3.7 |
+| Cada linha tem quantidade e muda alguma coisa: devolve unidades ou altera o preço. Sem isso, continuavam a sair notas de uma fatura já toda creditada | Despacho, 3.3.7 |
 | Uma nota de débito não devolve unidades, e não tem mais do que as que ficaram com o cliente. Cobrar outras seria uma venda nova | Despacho, 3.3.9 |
 | O resumo do IVA da nota soma o mesmo que o total assinado | Regra nossa |
 | A série da nota tem o mesmo regime de IVA que a fatura | Perguntas frequentes da AT, 2769 |
-| A nota não tem uma data anterior à da fatura | Código do IVA, artigo 78.º, n.º 1 |
+| A nota não tem uma data anterior à da fatura. Se for só a hora, pede-se confirmação do relógio | Código do IVA, artigo 78.º, n.º 1; Despacho, 3.4.3 |
 | Uma fatura só se anula depois de anuladas as suas notas | Despacho, 3.3.8 |
 
 **Quem espera por quem.** Duas notas sobre a mesma fatura, em séries diferentes, não se cruzam na série. Por isso, quem corrige ou anula uma fatura bloqueia-a primeiro. A ordem é sempre a mesma: rascunho, fatura, série. Só depois disso se lê o que falta creditar.
@@ -111,7 +111,7 @@ A assinatura da AT cobre a data, a hora, o número, o total e a assinatura anter
 
 - **Ao emitir**, confere-se só o último documento da série. Uma nota confere também a fatura e as notas que dizem corrigi-la. Anular uma fatura confere as mesmas.
 - **Ao pedir outra vez uma fatura já emitida**, confere-se essa fatura, porque pode ser para imprimir.
-- **`Issuer::verify`** confere todos os documentos da empresa, a cadeia de assinaturas, a hora que cada série guarda do seu último documento e as anulações. Também procura documentos cuja série desapareceu. Tem de correr quando a aplicação arranca, uma vez por dia e antes de exportar o SAF-T. Ainda não há aplicação que a chame.
+- **`Issuer::verify`** confere todos os documentos da empresa, a cadeia de assinaturas, a hora que cada série guarda do seu último documento e as anulações. Também procura documentos cuja série desapareceu e notas cuja fatura desapareceu. Tem de correr quando a aplicação arranca, uma vez por dia e antes de exportar o SAF-T. Ainda não há aplicação que a chame.
 
 Uma anulação também guarda um resumo do seu conteúdo, que inclui a empresa e o documento. O mesmo resumo fica em `audit_log`. Sem isso, bastava apagar uma linha para uma fatura anulada parecer válida. Assim, a verificação encontra uma anulação apagada, mudada, passada para outro documento ou inventada. A aplicação não consegue escrever esse registo sem anular.
 

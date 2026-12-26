@@ -70,6 +70,8 @@ pub enum CorrectionError {
     /// note they never do.
     ReturnOrDiscount,
     NoQuantity,
+    /// The units stay with the customer at the same price.
+    ChangesNothing,
     /// More units than the ones that are still with the customer.
     TooMuchQuantity,
     PriceTooHigh,
@@ -89,6 +91,7 @@ impl CorrectionError {
             "correction_after_invoice" => Self::BeforeInvoice,
             "correction_returns_units" => Self::ReturnOrDiscount,
             "correction_has_quantity" => Self::NoQuantity,
+            "correction_changes_something" => Self::ChangesNothing,
             "correction_within_quantity" => Self::TooMuchQuantity,
             "correction_within_price" => Self::PriceTooHigh,
             "correction_within_value" => Self::TooMuchValue,
@@ -107,6 +110,7 @@ impl fmt::Display for CorrectionError {
             Self::BeforeInvoice => "the note is older than its invoice",
             Self::ReturnOrDiscount => "the note doesn't say well whether the units came back",
             Self::NoQuantity => "each line of a note needs a quantity",
+            Self::ChangesNothing => "a line doesn't change anything in the invoice",
             Self::TooMuchQuantity => "the quantity is more than what's left of the invoice",
             Self::PriceTooHigh => "the price is higher than in the invoice",
             Self::TooMuchValue => "the value is more than what's left of the line",
@@ -593,6 +597,9 @@ impl Series {
         }
         let (today, _) = self.local_time.split_once('T').unwrap_or_default();
         let date = draft.date.as_deref().unwrap_or(today);
+        // The last document of the company can be older than the invoice, if someone confirmed a clock
+        // that was behind.
+        let invoice_saved_at = draft.corrects.as_ref().map(|invoice| invoice.saved_at);
         let state = SeriesState {
             first: 1,
             last: last.map(|last| LastDocument {
@@ -600,7 +607,7 @@ impl Series {
                 date: &last.date,
                 saved_at: last.saved_at,
             }),
-            latest_saved_at_in_any_series: self.company_saved_at,
+            latest_saved_at_in_any_series: self.company_saved_at.max(invoice_saved_at),
         };
         let clock = Clock {
             today,

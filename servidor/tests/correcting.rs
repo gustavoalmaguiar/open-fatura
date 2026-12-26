@@ -6,7 +6,7 @@ mod common;
 
 use common::{APP, Company, OWNER, Setup, assert_intact, message, setup};
 use open_fatura_motor::saft::SaftError;
-use open_fatura_motor::{Decimal, parse_decimal};
+use open_fatura_motor::{Decimal, Warning, parse_decimal};
 use open_fatura_servidor::{CorrectionError, Document, IssueError, Issuer};
 use std::sync::Arc;
 use std::time::Duration;
@@ -237,12 +237,34 @@ async fn a_discount_does_not_return_the_units() {
     let result = it.discount(&[(1, "6", "90.01")]).await;
     assert!(refused(&result, CorrectionError::TooMuchValue));
     it.credit(&[(1, "6", "90")]).await.unwrap();
-    let result = it.discount(&[(1, "1", "0")]).await;
+    let result = it.discount(&[(1, "1", "0.01")]).await;
     assert!(refused(&result, CorrectionError::TooMuchQuantity));
     // Nothing is left to debit either.
     let result = it.debit(&[(1, "1", "1")]).await;
     assert!(refused(&result, CorrectionError::TooMuchQuantity));
     assert_eq!(it.verify().await, Vec::<String>::new());
+}
+
+/// Despacho n.º 8632/2014, 3.3.7: no credit notes over an invoice that was already credited in full.
+/// One that doesn't take anything from it could go on forever.
+#[tokio::test]
+async fn a_note_changes_something() {
+    let mut it = notes().await;
+    let all = [(1, "1.50", "10.01"), (2, "2", "45")];
+    let nothing = it.discount(&[(1, "1", "1"), (2, "1", "0")]).await;
+    assert!(refused(&nothing, CorrectionError::ChangesNothing));
+    let nothing = it.debit(&[(1, "1", "0")]).await;
+    assert!(refused(&nothing, CorrectionError::ChangesNothing));
+    it.discount(&all).await.unwrap();
+    let nothing = it.discount(&[(1, "1", "0")]).await;
+    assert!(refused(&nothing, CorrectionError::ChangesNothing));
+    let result = it.discount(&[(1, "0.01", "0.01")]).await;
+    assert!(refused(&result, CorrectionError::TooMuchValue));
+    // The units can still come back, but only once.
+    let returned = it.credit(&[(1, "1.50", "0"), (2, "2", "0")]).await.unwrap();
+    assert_eq!(returned.gross, "0.00");
+    let again = it.credit(&[(1, "0.01", "0")]).await;
+    assert!(refused(&again, CorrectionError::TooMuchQuantity));
 }
 
 /// Nothing follows the discount of each unit, but the line never gives back more than it cost.
@@ -692,6 +714,71 @@ async fn a_missing_document_stops_the_company() {
         assert!(matches!(result, Err(IssueError::Stopped)), "{gone}");
         assert!(it.it.is_stopped().await, "{gone}");
     }
+}
+
+/// If the last documents of a series go away with everything that is theirs, their series looks
+/// complete. What the others say about them stays.
+#[tokio::test]
+async fn a_note_shows_that_its_invoice_is_gone() {
+    let mut it = notes().await;
+    let first = it.invoice.clone();
+    it.invoice = it.it.issue().await;
+    let note = it.credit(&[(1, "0.5", "10.01")]).await.unwrap();
+    assert_eq!(it.verify().await, Vec::<String>::new());
+    let back = format!(
+        "with l as (delete from document_lines where document_id = '{0}'),
+         d as (delete from documents where id = '{0}')
+         update series set last_number = 1, last_saved_at = to_timestamp({1}) where code = 'A'",
+        it.invoice.id, first.saved_at
+    );
+    it.it.tamper(&back).await;
+    let gone = "the invoice FT A/2, which NC N/1 corrects, is gone";
+    assert_eq!(it.verify().await, [gone]);
+    assert!(it.it.is_stopped().await);
+
+    // Or the note goes away, and only its lines stay.
+    let mut it = notes().await;
+    let note = Document {
+        id: it.credit(&[(1, "0.5", "10.01")]).await.unwrap().id,
+        ..note
+    };
+    let back = format!(
+        "with d as (delete from documents where id = '{}')
+         update series set last_number = 0, last_saved_at = null where code = 'N'",
+        note.id
+    );
+    it.it.tamper(&back).await;
+    let gone = format!("the document {} is gone, but not its lines", note.id);
+    assert_eq!(it.verify().await, [gone]);
+}
+
+/// Despacho n.º 8632/2014, 3.4.3. Once someone confirms a clock that is behind, the last document of
+/// the company can be older than others.
+#[tokio::test]
+async fn a_note_is_not_issued_before_its_invoice() {
+    let mut it = notes().await;
+    let first = it.invoice.clone();
+    it.invoice = it.it.issue().await;
+    // As if the clock had been an hour ahead for the first one, and then it was corrected.
+    it.it
+        .tamper("update documents set saved_at = saved_at + interval '1 hour' where number = 1")
+        .await;
+    let mut ahead = Document {
+        saved_at: first.saved_at + 3600,
+        ..first
+    };
+    it.it.replace(&mut ahead).await;
+    it.credit(&[(1, "0.5", "10.01")]).await.unwrap();
+    it.invoice = ahead;
+    let draft = it.draft(it.credit, &[(1, "0.5", "10.01")]).await;
+    let result = it.it.try_issue(draft).await;
+    assert!(matches!(
+        result,
+        Err(IssueError::NeedsConfirmation(warnings)) if warnings == [Warning::ClockBehind]
+    ));
+    let confirmed = [Warning::ClockBehind];
+    let note = it.it.try_issue_confirming(draft, &confirmed).await.unwrap();
+    assert_eq!(note.document_number, "NC N/2");
 }
 
 /// The notes say whether an invoice can be cancelled, and that can't be undone.

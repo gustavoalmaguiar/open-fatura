@@ -199,6 +199,11 @@ begin
         raise exception 'each line of a note needs a quantity'
             using errcode = 'restrict_violation', constraint = 'correction_has_quantity';
     end if;
+    -- For the same reason. It would take neither units nor value from the invoice.
+    if exists (select from unnest(lines) l where not l.units_returned and line_net(l) = 0) then
+        raise exception 'a line doesn''t change anything in the invoice'
+            using errcode = 'restrict_violation', constraint = 'correction_changes_something';
+    end if;
     -- 3.2.7. No more units come back than the ones that were sold, and only the ones that stay with
     -- the customer can change price. Others would be a new sale (3.3.9). A debit note can still undo
     -- a discount, even one of everything: 3.3.7 only forbids credit notes there.
@@ -361,6 +366,7 @@ create or replace function draft_json(p_draft uuid) returns jsonb language sql s
                 'id', i.id,
                 'document_number', i.document_number,
                 'date', i.date,
+                'saved_at', epoch(i.saved_at),
                 'reason', d.correction_reason,
                 'cancelled', exists (
                     select from cancellations c

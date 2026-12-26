@@ -403,6 +403,71 @@ async fn a_note_without_a_signature_leaves_its_invoice_alone() {
     assert_intact(&server, &signing, 2).await;
 }
 
+/// Nothing is signed for a note that can't exist. The tables would also refuse it, but only later.
+#[tokio::test]
+async fn a_refused_note_is_never_signed() {
+    let server = Server::new().await;
+    let signing = Signing::start(&server);
+    let mut app = server.connect(APP).await;
+    let company = Company::new(&mut app, 1).await;
+    let series = company.add_series(&mut app, "NC", "N").await;
+    let good = issuer(&server, signing.key(), signing.program()).await;
+    let invoice = company.draft(&mut app).await;
+    company.issue(&good, invoice).await.unwrap();
+    let nobody = SigningProgram::new(server.folder().join("nobody"));
+    let nobody = issuer(&server, signing.key(), nobody).await;
+    for (quantity, is_expected) in [
+        (
+            "1.51",
+            (|error| matches!(error, IssueError::CannotCorrect(_))) as fn(&_) -> bool,
+        ),
+        ("1.50", |error| matches!(error, IssueError::Signer(_))),
+    ] {
+        let lines = [(1, quantity, "10.01")];
+        let draft = company.note(&mut app, series, invoice, &lines).await;
+        let error = company.issue(&nobody, draft).await.unwrap_err();
+        assert!(is_expected(&error), "{quantity}: {error}");
+    }
+}
+
+/// While a note waits for its signature, nobody else corrects or cancels its invoice. Otherwise it
+/// could come out after something that whoever issued it didn't see.
+#[tokio::test]
+async fn whoever_corrects_an_invoice_waits_while_a_note_is_issued() {
+    let server = Server::new().await;
+    let signing = Signing::start(&server);
+    let mut app = server.connect(APP).await;
+    let mut other = server.connect(APP).await;
+    let company = Company::new(&mut app, 1).await;
+    let series = company.add_series(&mut app, "NC", "N").await;
+    let good = issuer(&server, signing.key(), signing.program()).await;
+    let invoice = company.draft(&mut app).await;
+    company.issue(&good, invoice).await.unwrap();
+    let draft = company
+        .note(&mut app, series, invoice, &[(1, "1.50", "10.01")])
+        .await;
+    let signer = Signer::load(&signing.private_key(), 1).unwrap();
+    let runtime = tokio::runtime::Handle::current();
+    let waiting = company.clone();
+    let slow = impostor(&server, move |mut stream| {
+        let request: SignRequest = serde_json::from_str(&read(&stream)).unwrap();
+        let _inside = runtime.enter();
+        let hold = format!("select hold_document('{invoice}')");
+        let hold = timeout(Duration::from_millis(100), waiting.run(&mut other, &hold));
+        if runtime.block_on(hold).is_ok() {
+            return;
+        }
+        let answer = SignResponse::Signed {
+            signature: signer.sign(&request).unwrap(),
+            key_version: 1,
+        };
+        writeln!(stream, "{}", serde_json::to_string(&answer).unwrap()).unwrap();
+    });
+    let issuer = issuer(&server, signing.key(), slow).await;
+    let note = company.issue(&issuer, draft).await.unwrap();
+    assert_eq!(note.document_number, "NC N/1");
+}
+
 /// Four notes over each invoice, when only three fit, while everything dies around them.
 #[tokio::test(flavor = "multi_thread")]
 async fn notes_are_whole_when_postgres_or_the_signing_program_die() {
