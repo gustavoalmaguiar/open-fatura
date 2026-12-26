@@ -76,7 +76,7 @@ A assinatura da AT cobre a data, a hora, o número, o total e a assinatura anter
 
 - **Ao emitir**, confere-se só o último documento da série.
 - **Ao pedir outra vez uma fatura já emitida**, confere-se essa fatura, porque pode ser para imprimir.
-- **`Issuer::verify`** confere todos os documentos da empresa, a cadeia de assinaturas e as anulações, e procura documentos cuja série desapareceu. Tem de correr quando a aplicação arranca, uma vez por dia e antes de exportar o SAF-T. Ainda não há aplicação que a chame.
+- **`Issuer::verify`** confere todos os documentos da empresa, a cadeia de assinaturas, a hora que cada série guarda do seu último documento e as anulações. Também procura documentos cuja série desapareceu. Tem de correr quando a aplicação arranca, uma vez por dia e antes de exportar o SAF-T. Ainda não há aplicação que a chame.
 
 Uma anulação também guarda um resumo do seu conteúdo, que inclui a empresa e o documento. O mesmo resumo fica em `audit_log`. Sem isso, bastava apagar uma linha para uma fatura anulada parecer válida. Assim, a verificação encontra uma anulação apagada, mudada, passada para outro documento ou inventada. A aplicação não consegue escrever esse registo sem anular.
 

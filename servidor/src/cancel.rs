@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-use crate::document::{Document, sha256};
+use crate::document::sha256;
 use crate::integrity::Stored;
-use crate::issue::{IssueError, Issuer, begin, check, confirm, log_confirmed, refuse};
-use open_fatura_motor::Warning;
-use open_fatura_motor::saft::{InvoiceStatus, SaftError, StatusChange};
+use crate::issue::{IssueError, Issuer, begin, confirm, log_confirmed, refuse};
+use open_fatura_motor::saft::{
+    Invoice, InvoiceLine, InvoiceStatus, InvoiceType, SaftError, StatusChange,
+};
+use open_fatura_motor::{Decimal, Line, TaxRegion, VatCategory, Warning, totals};
 use serde::{Deserialize, Serialize};
 use sqlx::Row;
 use sqlx::types::Json;
+use std::slice;
 use uuid::Uuid;
 
 /// Why a document doesn't count any more. The names are the ones in the database.
@@ -115,7 +118,7 @@ impl Issuer {
             reason: request.reason.to_string(),
             content_hash: String::new(),
         };
-        check_reason(&issued.document, &cancellation)?;
+        check_in_saft(&cancellation)?;
         cancellation.content_hash = cancellation.hash();
         sqlx::query("select cancel_document($1)")
             .bind(Json(&cancellation))
@@ -128,20 +131,55 @@ impl Issuer {
     }
 }
 
-/// Whether SAF-T can have the document with this cancellation, which can't be corrected.
-fn check_reason(document: &Document, cancellation: &Cancellation) -> Result<(), SaftError> {
+/// Whether SAF-T can have this cancellation, which can't be corrected.
+///
+/// It goes in an invoice made up for this. The real one was checked when it was issued, and the
+/// lists of the engine may have changed since then. That can't keep it from being cancelled.
+fn check_in_saft(cancellation: &Cancellation) -> Result<(), SaftError> {
     // SAF-T takes spaces, but they don't say why (Portaria n.º 302/2016, annex I, 4.1.4.3.3).
     if cancellation.reason.trim().is_empty() {
         return Err(SaftError::InvalidField("Reason"));
     }
-    let (lines, totals) = document.amounts().ok_or(SaftError::InvalidField("Line"))?;
-    let status = StatusChange {
-        status: InvoiceStatus::Cancelled,
-        date: &cancellation.system_entry_date,
-        reason: Some(&cancellation.reason),
-        user: &cancellation.user_code,
+    let date = "2000-01-01";
+    let line = Line {
+        quantity: Decimal::ONE,
+        unit_price: Decimal::ONE,
+        discount_percent: Decimal::ZERO,
+        tax_region: TaxRegion::MAINLAND,
+        vat_category: VatCategory::Normal,
+        vat_percent: Decimal::ONE,
     };
-    check(document, &lines, &totals, status)
+    Invoice {
+        number: "FT A/1",
+        atcud: "A-1",
+        status: StatusChange {
+            status: InvoiceStatus::Cancelled,
+            date: &cancellation.system_entry_date,
+            reason: Some(&cancellation.reason),
+            user: &cancellation.user_code,
+        },
+        signature: None,
+        date,
+        kind: InvoiceType::Invoice,
+        cash_vat: false,
+        user: "A",
+        system_entry_date: "2000-01-01T00:00:00",
+        customer_id: "A",
+        lines: &[InvoiceLine {
+            line: &line,
+            product_code: "A",
+            product_description: "AA",
+            description: "A",
+            unit: "A",
+            tax_point_date: date,
+            references: &[],
+            exemption: None,
+        }],
+        totals: &totals(slice::from_ref(&line))?,
+        payments: &[],
+        withholdings: &[],
+    }
+    .check()
 }
 
 #[cfg(test)]

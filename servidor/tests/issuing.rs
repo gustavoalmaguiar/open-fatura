@@ -579,6 +579,29 @@ async fn checking_the_company_finds_missing_documents() {
     assert!(it.is_stopped().await);
 }
 
+/// The clock is compared with this time (Despacho n.º 8632/2014, 3.4.3).
+#[tokio::test]
+async fn checking_the_company_finds_another_time_in_the_series() {
+    let mut it = setup().await;
+    let document = it.issue().await;
+    let changes = ["last_saved_at - interval '1 day'", "'infinity'"];
+    for change in changes {
+        it.tamper(&format!(
+            "update series set last_saved_at = {change} where code = 'A'"
+        ))
+        .await;
+        let problems = it.issuer.verify(it.company.id).await.unwrap();
+        let expected = "the series FT A doesn't have the time of its last document";
+        assert_eq!(problems, [expected], "{change}");
+    }
+    let mut owner = it.server.connect(OWNER).await;
+    let close = "update integrity_failures set closed_at = now(), report = 'Relatório'";
+    it.company.run(&mut owner, close).await.unwrap();
+    // The document is still the one that was issued.
+    let cancelled = it.company.cancel(&it.issuer, document.id, "Engano").await;
+    assert!(cancelled.is_ok());
+}
+
 /// The number is outside of the series, so nothing can go through all the numbers up to it.
 #[tokio::test]
 async fn checking_the_company_ends_even_with_a_huge_number() {

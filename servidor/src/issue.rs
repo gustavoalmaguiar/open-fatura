@@ -200,13 +200,7 @@ impl Issuer {
             &self.producer,
         )?;
         confirm(&warnings, request.confirmed)?;
-        let status = StatusChange {
-            status: InvoiceStatus::Normal,
-            date: &document.system_entry_date,
-            reason: None,
-            user: &document.user_code,
-        };
-        check(&document, &lines, &totals, status)?;
+        check(&document, &lines, &totals)?;
 
         self.sign(&mut document, totals.gross, last.as_ref())
             .await?;
@@ -515,12 +509,7 @@ impl Series {
 /// It doesn't compare the VAT rates with the ones in the engine. That list may be missing a regional
 /// budget, and refusing a rate that is right would stop someone from invoicing. The screen is what
 /// has to warn about a rate that isn't in the list.
-pub(crate) fn check(
-    document: &Document,
-    lines: &[Line],
-    totals: &Totals,
-    status: StatusChange<'_>,
-) -> Result<(), SaftError> {
+fn check(document: &Document, lines: &[Line], totals: &Totals) -> Result<(), SaftError> {
     // Its header doesn't take periods before this, so no file could have the document.
     let is_recent = |date: &str| date >= "2000-01-01";
     if !is_recent(&document.date) {
@@ -581,7 +570,12 @@ pub(crate) fn check(
     Invoice {
         number: &document.document_number,
         atcud: &document.atcud,
-        status,
+        status: StatusChange {
+            status: InvoiceStatus::Normal,
+            date: &document.system_entry_date,
+            reason: None,
+            user: &document.user_code,
+        },
         signature: None,
         date: &document.date,
         kind: InvoiceType::Invoice,

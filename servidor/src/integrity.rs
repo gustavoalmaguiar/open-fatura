@@ -187,7 +187,11 @@ impl Issuer {
             "select id, kind, code, last_number, (
                  select coalesce(max(number), 0) from documents
                  where company_id = current_company() and series_id = series.id
-             ) as last_document
+             ) as last_document, last_saved_at is not distinct from (
+                 select saved_at from documents
+                 where company_id = current_company() and series_id = series.id
+                     and number = series.last_number
+             ) as same_time
              from series where company_id = current_company() order by id",
         )
         .fetch_all(&mut *tx)
@@ -245,6 +249,12 @@ impl Issuer {
                 result = page
                     .iter()
                     .try_for_each(|Json(document)| self.check_next(&mut verifier, document));
+            }
+            // Whoever issues next compares the clock with this time.
+            if result.is_ok() && !series.try_get::<bool, _>("same_time")? {
+                result = Err(Problem::Changed(format!(
+                    "the series {kind} {code} doesn't have the time of its last document"
+                )));
             }
             match result {
                 Ok(()) => {}

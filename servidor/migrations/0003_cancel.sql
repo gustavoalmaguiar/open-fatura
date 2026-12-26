@@ -138,7 +138,7 @@ begin
         select from integrity_failures
         where company_id = current_company() and closed_at is null
     );
-    select extract(epoch from max(s.last_saved_at))::bigint
+    select epoch(max(s.last_saved_at))
         into company_saved_at from series s where s.company_id = current_company();
     moment := date_trunc('second', clock_timestamp());
     now := extract(epoch from moment)::bigint;

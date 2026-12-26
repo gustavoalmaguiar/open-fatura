@@ -124,6 +124,26 @@ async fn the_reason_has_to_fit_in_saft() {
     }
 }
 
+/// The lists of the engine can change after a document was issued. That's not a reason to keep it.
+#[tokio::test]
+async fn cancels_a_document_that_could_not_be_issued_today() {
+    let mut it = setup().await;
+    let draft = it.company.draft(&mut it.app).await;
+    let change = "update draft_lines set vat_category = 'ISE', vat_percent = 0,
+        exemption_code = 'M07'";
+    it.company.run(&mut it.app, change).await.unwrap();
+    let mut document = it.try_issue(draft).await.unwrap();
+    // M26 was only valid until the start of 2024.
+    for line in &mut document.lines {
+        line.exemption_code = Some("M26".into());
+    }
+    let change = "with lines as (update document_lines set exemption_code = 'M26')
+        update documents set net = net";
+    it.tamper(change).await;
+    it.replace(&mut document).await;
+    assert!(it.cancel(&document).await.is_ok());
+}
+
 #[tokio::test]
 async fn only_administrators_cancel() {
     let mut it = setup().await;
