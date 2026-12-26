@@ -29,8 +29,9 @@ pub struct DraftCorrection {
     pub id: Uuid,
     pub document_number: String,
     pub date: String,
-    /// When it was issued, in seconds since 1970, in UTC.
-    pub saved_at: i64,
+    /// The last time that it, one of its notes or one of their cancellations was saved, in seconds
+    /// since 1970 (UTC).
+    pub last_saved_at: i64,
     /// Why it's being corrected. It goes in SAF-T.
     pub reason: Option<String>,
     pub cancelled: bool,

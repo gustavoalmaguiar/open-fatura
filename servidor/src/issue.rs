@@ -599,7 +599,7 @@ impl Series {
         let date = draft.date.as_deref().unwrap_or(today);
         // The last document of the company can be older than the invoice, if someone confirmed a clock
         // that was behind.
-        let invoice_saved_at = draft.corrects.as_ref().map(|invoice| invoice.saved_at);
+        let invoice_saved_at = draft.corrects.as_ref().map(|it| it.last_saved_at);
         let state = SeriesState {
             first: 1,
             last: last.map(|last| LastDocument {

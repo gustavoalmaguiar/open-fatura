@@ -4,11 +4,10 @@
 
 mod common;
 
-use common::{APP, Company, OWNER, Setup, assert_intact, message, setup};
+use common::{APP, Company, OWNER, Setup, assert_intact, cancellation_hash, message, setup};
 use open_fatura_motor::Warning;
 use open_fatura_motor::saft::SaftError;
 use open_fatura_servidor::{CancelRequest, Cancellation, Document, IssueError};
-use sha2::{Digest, Sha256};
 use sqlx::{AssertSqlSafe, Executor};
 use std::sync::Arc;
 use std::time::Duration;
@@ -41,16 +40,6 @@ impl Setup {
     async fn count(&mut self, sql: &str) -> i64 {
         self.company.get(&mut self.app, sql).await
     }
-}
-
-/// The hash of a cancellation, as someone who knows this code would work it out.
-fn hash(cancellation: &Cancellation) -> String {
-    let content = Cancellation {
-        content_hash: String::new(),
-        ..cancellation.clone()
-    };
-    let hash = Sha256::digest(serde_json::to_vec(&content).unwrap());
-    hash.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 /// AT, frequently asked questions 2763 and 2798.
@@ -513,7 +502,7 @@ async fn a_new_hash_does_not_hide_a_changed_cancellation() {
         reason: "Outro".into(),
         ..cancellation.clone()
     };
-    changed.content_hash = hash(&changed);
+    changed.content_hash = cancellation_hash(&changed);
     let Cancellation {
         reason,
         content_hash,
@@ -531,7 +520,7 @@ async fn a_new_hash_does_not_hide_a_changed_cancellation() {
         document_id: second.id,
         ..cancellation
     };
-    moved.content_hash = hash(&moved);
+    moved.content_hash = cancellation_hash(&moved);
     let mut it = Setup { ..it };
     it.tamper(&format!(
         "update cancellations set document_id = '{}', reason = '{REASON}', content_hash = '\\x{}'",

@@ -81,7 +81,7 @@ As regras estão numa função da base de dados, `check_correction`. A aplicaç�
 | Uma nota de débito não devolve unidades, e não tem mais do que as que ficaram com o cliente. Cobrar outras seria uma venda nova | Despacho, 3.3.9 |
 | O resumo do IVA da nota soma o mesmo que o total assinado | Regra nossa |
 | A série da nota tem o mesmo regime de IVA que a fatura | Perguntas frequentes da AT, 2769 |
-| A nota não tem uma data anterior à da fatura. Se for só a hora, pede-se confirmação do relógio | Código do IVA, artigo 78.º, n.º 1; Despacho, 3.4.3 |
+| A nota não tem uma data anterior à da fatura. Se for só a hora, dela ou das outras notas, pede-se confirmação do relógio | Código do IVA, artigo 78.º, n.º 1; Despacho, 3.4.3 |
 | Uma fatura só se anula depois de anuladas as suas notas | Despacho, 3.3.8 |
 
 **Quem espera por quem.** Duas notas sobre a mesma fatura, em séries diferentes, não se cruzam na série. Por isso, quem corrige ou anula uma fatura bloqueia-a primeiro. A ordem é sempre a mesma: rascunho, fatura, série. Só depois disso se lê o que falta creditar.

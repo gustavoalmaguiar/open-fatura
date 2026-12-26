@@ -4,10 +4,12 @@
 
 mod common;
 
-use common::{APP, Company, OWNER, Setup, assert_intact, message, setup};
+use common::{APP, Company, OWNER, Setup, assert_intact, cancellation_hash, message, setup};
 use open_fatura_motor::saft::SaftError;
 use open_fatura_motor::{Decimal, Warning, parse_decimal};
-use open_fatura_servidor::{CorrectionError, Document, IssueError, Issuer};
+use open_fatura_servidor::{
+    CancelRequest, Cancellation, CorrectionError, Document, IssueError, Issuer,
+};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::task::JoinSet;
@@ -255,10 +257,16 @@ async fn a_note_changes_something() {
     assert!(refused(&nothing, CorrectionError::ChangesNothing));
     let nothing = it.debit(&[(1, "1", "0")]).await;
     assert!(refused(&nothing, CorrectionError::ChangesNothing));
+    // Nor when it's only lost in the rounding.
+    let nothing = it.debit(&[(1, "1", "0.0049")]).await;
+    assert!(refused(&nothing, CorrectionError::ChangesNothing));
+    let nothing = it.discount(&[(1, "1", "0.0049")]).await;
+    assert!(refused(&nothing, CorrectionError::ChangesNothing));
+    assert_eq!(it.debit(&[(1, "1", "0.005")]).await.unwrap().gross, "0.01");
     it.discount(&all).await.unwrap();
     let nothing = it.discount(&[(1, "1", "0")]).await;
     assert!(refused(&nothing, CorrectionError::ChangesNothing));
-    let result = it.discount(&[(1, "0.01", "0.01")]).await;
+    let result = it.discount(&[(1, "1", "0.01")]).await;
     assert!(refused(&result, CorrectionError::TooMuchValue));
     // The units can still come back, but only once.
     let returned = it.credit(&[(1, "1.50", "0"), (2, "2", "0")]).await.unwrap();
@@ -779,6 +787,50 @@ async fn a_note_is_not_issued_before_its_invoice() {
     let confirmed = [Warning::ClockBehind];
     let note = it.it.try_issue_confirming(draft, &confirmed).await.unwrap();
     assert_eq!(note.document_number, "NC N/2");
+}
+
+/// Despacho n.º 8632/2014, 3.3.8. Otherwise SAF-T could say that an invoice was cancelled while its
+/// note still counted.
+#[tokio::test]
+async fn nothing_comes_before_the_cancellation_of_a_note() {
+    let mut it = notes().await;
+    let note = it.credit(&EVERYTHING).await.unwrap();
+    let (company, issuer) = (&it.it.company, &it.it.issuer);
+    let cancellation = company.cancel(issuer, note.id, "Engano").await.unwrap();
+    // As if the clock had been an hour ahead, and then it was corrected.
+    let mut ahead = Cancellation {
+        saved_at: cancellation.saved_at + 3600,
+        ..cancellation
+    };
+    ahead.content_hash = cancellation_hash(&ahead);
+    let hash = &ahead.content_hash;
+    for table in [
+        format!(
+            "cancellations set saved_at = to_timestamp({}), content_hash = '\\x{hash}'",
+            ahead.saved_at
+        ),
+        format!("audit_log set details = details || '{{\"content_hash\": \"{hash}\"}}'"),
+    ] {
+        it.it.tamper(&format!("update {table}")).await;
+    }
+    let result = it.cancel(it.invoice.id).await;
+    let behind = [Warning::ClockBehind];
+    assert!(matches!(
+        result,
+        Err(IssueError::NeedsConfirmation(warnings)) if warnings == behind
+    ));
+    let draft = it.draft(it.credit, &EVERYTHING).await;
+    let result = it.it.try_issue(draft).await;
+    assert!(matches!(
+        result,
+        Err(IssueError::NeedsConfirmation(warnings)) if warnings == behind
+    ));
+    let request = CancelRequest {
+        confirmed: &behind,
+        ..it.it.company.cancel_request(it.invoice.id, "Engano")
+    };
+    it.it.issuer.cancel(request).await.unwrap();
+    assert_eq!(it.verify().await, Vec::<String>::new());
 }
 
 /// The notes say whether an invoice can be cancelled, and that can't be undone.

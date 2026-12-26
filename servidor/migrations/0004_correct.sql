@@ -55,6 +55,22 @@ create function active_notes(p_invoice uuid) returns setof documents language sq
         )
 $$;
 
+-- The last time that something about a document was saved: itself, its notes and their
+-- cancellations. After someone confirms a clock that is behind, the series can have earlier times.
+create function last_saved_at(p_document uuid) returns bigint language sql stable
+    return (
+        select epoch(greatest(max(d.saved_at), max(c.saved_at)))
+        from documents d
+            left join cancellations c
+                on c.company_id = current_company() and c.document_id = d.id
+        where d.company_id = current_company() and d.id in (
+            select p_document
+            union
+            select l.document_id from document_lines l
+            where l.company_id = current_company() and l.corrects_document_id = p_document
+        )
+    );
+
 create function is_credit_note(p_number text) returns boolean language sql immutable
     return split_part(p_number, ' ', 1) = 'NC';
 
@@ -199,8 +215,14 @@ begin
         raise exception 'each line of a note needs a quantity'
             using errcode = 'restrict_violation', constraint = 'correction_has_quantity';
     end if;
-    -- For the same reason. It would take neither units nor value from the invoice.
-    if exists (select from unnest(lines) l where not l.units_returned and line_net(l) = 0) then
+    -- For the same reason. It would take neither units nor value from the invoice, or so little that
+    -- the rounding hides it.
+    if exists (select from unnest(lines) l where not l.units_returned and line_net(l) = 0)
+        or (
+            note.net = 0 and note.vat = 0
+            and not exists (select from unnest(lines) l where l.units_returned)
+        )
+    then
         raise exception 'a line doesn''t change anything in the invoice'
             using errcode = 'restrict_violation', constraint = 'correction_changes_something';
     end if;
@@ -366,7 +388,7 @@ create or replace function draft_json(p_draft uuid) returns jsonb language sql s
                 'id', i.id,
                 'document_number', i.document_number,
                 'date', i.date,
-                'saved_at', epoch(i.saved_at),
+                'last_saved_at', last_saved_at(i.id),
                 'reason', d.correction_reason,
                 'cancelled', exists (
                     select from cancellations c

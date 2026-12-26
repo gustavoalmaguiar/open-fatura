@@ -109,11 +109,16 @@ impl Issuer {
         }
         let now: i64 = row.try_get("now")?;
         // The law only asks this for new documents (Despacho n.º 8632/2014, 3.4.3), but otherwise a
-        // document could be cancelled before it was issued. The last one of the company can be older
-        // than this one, if someone confirmed a clock that was behind. It's compared in UTC, so the
-        // local times in SAF-T can still look out of order (docs/duvidas-at.md, 4.7).
+        // document could be cancelled before it was issued, or before its notes were cancelled
+        // (3.3.8). The last one of the company can be older than those, if someone confirmed a clock
+        // that was behind. It's compared in UTC, so the local times in SAF-T can still look out of
+        // order (docs/duvidas-at.md, 4.7).
         let company_saved_at: Option<i64> = row.try_get("company_saved_at")?;
-        let behind = company_saved_at.max(Some(issued.document.saved_at)) > Some(now);
+        let last_saved_at: Option<i64> = sqlx::query_scalar("select last_saved_at($1)")
+            .bind(document)
+            .fetch_one(&mut *tx)
+            .await?;
+        let behind = company_saved_at.max(last_saved_at) > Some(now);
         let warnings = if behind {
             &[Warning::ClockBehind][..]
         } else {
