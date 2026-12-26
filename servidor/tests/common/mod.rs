@@ -158,9 +158,14 @@ pub struct Signing {
 
 impl Signing {
     pub fn start(server: &Server) -> Self {
-        let folder = server.folder.join("signing");
+        Self::with_version(server, 1)
+    }
+
+    pub fn with_version(server: &Server, key_version: u32) -> Self {
+        let folder = server.folder.join(format!("signing{key_version}"));
         fs::create_dir(&folder).unwrap();
         generate_key(&folder).unwrap();
+        fs::write(folder.join("version"), key_version.to_string()).unwrap();
         Self {
             process: sign_in(&folder),
             folder,
@@ -228,7 +233,9 @@ fn signing_program() {
         return;
     };
     let folder = Path::new(&folder);
-    let signer = Signer::load(&folder.join("private-key.pem"), 1).unwrap();
+    let version = fs::read_to_string(folder.join("version")).unwrap();
+    let key = folder.join("private-key.pem");
+    let signer = Signer::load(&key, version.parse().unwrap()).unwrap();
     serve(
         listen(&folder.join("s")).unwrap(),
         signer,

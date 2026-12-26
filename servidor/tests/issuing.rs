@@ -1043,6 +1043,58 @@ async fn refuses_accounts_that_get_around_the_protections() {
     }
 }
 
+/// Despacho n.º 8632/2014, 2.1.3 and 2.1.4: the producer can change keys in the middle of a series,
+/// and each document keeps the version it was signed with.
+#[tokio::test]
+async fn a_series_goes_on_with_a_new_key() {
+    let mut it = setup().await;
+    it.issue().await;
+    let new = Signing::with_version(&it.server, 2);
+    let pool = it.server.pool(APP).await;
+    let keys = Keys::from([(1, it.signing.key()), (2, new.key())]);
+    let issuer = Issuer::new(pool.clone(), keys, new.program(), producer())
+        .await
+        .unwrap();
+    for number in 2..4 {
+        let draft = it.company.draft(&mut it.app).await;
+        let document = it.company.issue(&issuer, draft).await.unwrap();
+        assert_eq!((document.number, document.key_version), (number, 2));
+    }
+    let company = it.company.id;
+    assert_eq!(issuer.verify(company).await.unwrap(), Vec::<String>::new());
+
+    // Without the old key, nothing says whether the first document is intact. That's a mistake in
+    // the settings, and not a changed document, so the company doesn't stop.
+    let only_new = Keys::from([(2, new.key())]);
+    let forgot = Issuer::new(pool, only_new, new.program(), producer())
+        .await
+        .unwrap();
+    let result = forgot.verify(company).await;
+    assert!(matches!(
+        result,
+        Err(IssueError::Signer(SignerError::UnknownKey(1)))
+    ));
+    assert!(!it.is_stopped().await);
+}
+
+/// The QR code takes 70 characters of ATCUD. The code of a series never changes, so a series with
+/// one that is too long could never issue anything.
+#[tokio::test]
+async fn a_validation_code_leaves_room_for_the_number() {
+    let mut it = setup().await;
+    let insert = "insert into series (company_id, kind, code, validation_code)
+        select id, 'FT', 'Z', '{code}' from companies";
+    let too_long = insert.replace("{code}", &"A".repeat(51));
+    let error = it.company.run(&mut it.app, &too_long).await.unwrap_err();
+    assert!(message(error).contains("validation_code_fits_in_qr"));
+    let longest = insert.replace("{code}", &"A".repeat(50));
+    it.company.run(&mut it.app, &longest).await.unwrap();
+    let draft = it.company.draft(&mut it.app).await;
+    let change = "update drafts set series_id = (select id from series where code = 'Z')";
+    it.company.run(&mut it.app, change).await.unwrap();
+    assert_eq!(it.try_issue(draft).await.unwrap().number, 1);
+}
+
 #[tokio::test]
 async fn never_saves_a_signature_it_cannot_check() {
     let mut it = setup().await;

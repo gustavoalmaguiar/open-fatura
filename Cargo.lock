@@ -989,12 +989,14 @@ version = "0.0.0"
 dependencies = [
  "open-fatura-assinatura",
  "open-fatura-motor",
+ "quick-xml 0.43.0",
  "serde",
  "serde_json",
  "sha2",
  "sqlx",
  "tokio",
  "uuid",
+ "xsd-schema",
 ]
 
 [[package]]

@@ -3,6 +3,11 @@
 -- only has to ask twice: once for the state of the series and once to save the document. The
 -- signature comes in between.
 
+-- The QR code takes 70 characters of ATCUD: this code, a hyphen and up to 19 digits. A series can't
+-- change its code, so with a longer one it could never issue anything.
+alter table series
+    add constraint validation_code_fits_in_qr check (length(validation_code) <= 50);
+
 -- A document as `Document` reads it in the application. Amounts are text, because JSON numbers
 -- can lose digits on the way.
 create function document_json(d documents) returns jsonb language sql stable
