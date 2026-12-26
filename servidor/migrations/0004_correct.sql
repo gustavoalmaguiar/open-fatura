@@ -162,6 +162,13 @@ begin
         raise exception 'the invoice was cancelled'
             using errcode = 'restrict_violation', constraint = 'correction_of_active';
     end if;
+    -- Also 3.3.7, even if the units come back later. In a free invoice, only the units count.
+    if kind = 'NC' and invoice.net > 0
+        and invoice.net = (select sum(t.base) from credited_taxes(invoice.id, note.id) t)
+    then
+        raise exception 'the invoice was already credited in full'
+            using errcode = 'restrict_violation', constraint = 'correction_of_something_left';
+    end if;
     -- AT, frequently asked question 2769.
     -- The note that takes an invoice out of the scheme doesn't exist yet (docs/duvidas-at.md, 7.5).
     if note.cash_vat <> invoice.cash_vat then
@@ -227,8 +234,9 @@ begin
             using errcode = 'restrict_violation', constraint = 'correction_changes_something';
     end if;
     -- 3.2.7. No more units come back than the ones that were sold, and only the ones that stay with
-    -- the customer can change price. Others would be a new sale (3.3.9). A debit note can still undo
-    -- a discount, even one of everything: 3.3.7 only forbids credit notes there.
+    -- the customer can change price. Others would be a new sale (3.3.9), even if they were left out
+    -- by mistake (docs/duvidas-at.md, 7.6). A debit note can still undo a discount, even one of
+    -- everything: 3.3.7 only forbids credit notes there.
     if exists (
         select from (
             select l.corrects_line as line,

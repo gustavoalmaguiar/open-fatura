@@ -72,13 +72,13 @@ As regras estão numa função da base de dados, `check_correction`. A aplicaç�
 | Regra | Fonte |
 |---|---|
 | Só se corrigem faturas, e não outras notas | [Portaria n.º 302/2016](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Portaria_302_2016.pdf), anexo I, 4.1.4.19.10.1 |
-| Uma fatura anulada não se corrige | Despacho, 3.3.7 |
+| Uma fatura anulada não se corrige, e uma já creditada por inteiro não leva mais notas de crédito | Despacho, 3.3.7 |
 | As devoluções de uma linha, somadas, não passam a quantidade dessa linha. Só se muda o preço das unidades que ficaram com o cliente | Despacho, 3.2.7 |
 | O valor das notas de crédito de uma linha, somado, não passa o dessa linha | Despacho, 3.2.7 |
 | O preço de uma nota de crédito, já com o desconto, não passa o da fatura | Despacho, 3.2.7 |
 | A base e o IVA de cada taxa, somados, não passam os da fatura | Despacho, 3.2.7 |
 | Cada linha tem quantidade e muda alguma coisa: devolve unidades ou altera o preço. Sem isso, continuavam a sair notas de uma fatura já toda creditada | Despacho, 3.3.7 |
-| Uma nota de débito não devolve unidades, e não tem mais do que as que ficaram com o cliente. Cobrar outras seria uma venda nova | Despacho, 3.3.9 |
+| Uma nota de débito não devolve unidades, e não tem mais do que as que ficaram com o cliente. Cobrar outras seria uma venda nova ([dúvida 7.6](duvidas-at.md)) | Despacho, 3.3.9 |
 | O resumo do IVA da nota soma o mesmo que o total assinado | Regra nossa |
 | A série da nota tem o mesmo regime de IVA que a fatura | Perguntas frequentes da AT, 2769 |
 | A nota não tem uma data anterior à da fatura. Se for só a hora, dela ou das outras notas, pede-se confirmação do relógio | Código do IVA, artigo 78.º, n.º 1; Despacho, 3.4.3 |

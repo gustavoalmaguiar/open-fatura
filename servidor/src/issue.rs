@@ -63,6 +63,8 @@ pub enum CorrectionError {
     /// Notes can't be corrected with another note. They are cancelled.
     NotAnInvoice,
     Cancelled,
+    /// The credit notes already took all of its value.
+    AlreadyCredited,
     /// A note is in a series with the same VAT scheme as its invoice.
     OtherVatScheme,
     BeforeInvoice,
@@ -87,6 +89,7 @@ impl CorrectionError {
         Some(match name {
             "correction_of_invoice" => Self::NotAnInvoice,
             "correction_of_active" => Self::Cancelled,
+            "correction_of_something_left" => Self::AlreadyCredited,
             "correction_in_scheme" => Self::OtherVatScheme,
             "correction_after_invoice" => Self::BeforeInvoice,
             "correction_returns_units" => Self::ReturnOrDiscount,
@@ -106,6 +109,7 @@ impl fmt::Display for CorrectionError {
         f.write_str(match self {
             Self::NotAnInvoice => "only invoices can be corrected",
             Self::Cancelled => "the invoice was cancelled",
+            Self::AlreadyCredited => "the invoice was already credited in full",
             Self::OtherVatScheme => "the invoice has another VAT scheme",
             Self::BeforeInvoice => "the note is older than its invoice",
             Self::ReturnOrDiscount => "the note doesn't say well whether the units came back",

@@ -240,7 +240,7 @@ async fn a_discount_does_not_return_the_units() {
     assert!(refused(&result, CorrectionError::TooMuchValue));
     it.credit(&[(1, "6", "90")]).await.unwrap();
     let result = it.discount(&[(1, "1", "0.01")]).await;
-    assert!(refused(&result, CorrectionError::TooMuchQuantity));
+    assert!(refused(&result, CorrectionError::AlreadyCredited));
     // Nothing is left to debit either.
     let result = it.debit(&[(1, "1", "1")]).await;
     assert!(refused(&result, CorrectionError::TooMuchQuantity));
@@ -264,14 +264,31 @@ async fn a_note_changes_something() {
     assert!(refused(&nothing, CorrectionError::ChangesNothing));
     assert_eq!(it.debit(&[(1, "1", "0.005")]).await.unwrap().gross, "0.01");
     it.discount(&all).await.unwrap();
-    let nothing = it.discount(&[(1, "1", "0")]).await;
-    assert!(refused(&nothing, CorrectionError::ChangesNothing));
-    let result = it.discount(&[(1, "1", "0.01")]).await;
-    assert!(refused(&result, CorrectionError::TooMuchValue));
-    // The units can still come back, but only once.
+    for price in ["0", "0.01"] {
+        let result = it.discount(&[(1, "1", price)]).await;
+        assert!(refused(&result, CorrectionError::AlreadyCredited));
+    }
+    // Not even if the units come back.
+    let result = it.credit(&[(1, "1.50", "0")]).await;
+    assert!(refused(&result, CorrectionError::AlreadyCredited));
+    // While there is value left, they can.
+    it.invoice = it.it.issue().await;
+    it.discount(&[(1, "1.50", "10.01"), (2, "2", "44.99")])
+        .await
+        .unwrap();
     let returned = it.credit(&[(1, "1.50", "0"), (2, "2", "0")]).await.unwrap();
     assert_eq!(returned.gross, "0.00");
     let again = it.credit(&[(1, "0.01", "0")]).await;
+    assert!(refused(&again, CorrectionError::TooMuchQuantity));
+    // In a free invoice there never was any, so only the units count.
+    let draft = it.it.company.draft(&mut it.it.app).await;
+    it.run("update draft_lines set discount_percent = 100")
+        .await;
+    it.invoice = it.it.try_issue(draft).await.unwrap();
+    for _ in 0..2 {
+        it.credit(&[(2, "1", "0")]).await.unwrap();
+    }
+    let again = it.credit(&[(2, "1", "0")]).await;
     assert!(refused(&again, CorrectionError::TooMuchQuantity));
 }
 
