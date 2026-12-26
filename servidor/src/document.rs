@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-use open_fatura_motor::{IssuedDocument, parse_decimal};
+use crate::cancel::Cancellation;
+use open_fatura_motor::{
+    IssuedDocument, Line, TaxRegion, TaxSummary, Totals, VatCategory, parse_decimal,
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -53,6 +56,14 @@ pub struct Document {
     pub content_hash: String,
 }
 
+/// A document, and whether it still counts. Whoever shows or prints a cancelled one has to say that
+/// it's cancelled (AT, frequently asked question 2764).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Issued {
+    pub document: Document,
+    pub cancellation: Option<Cancellation>,
+}
+
 /// What the document charges in one region at one VAT rate.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DocumentTax {
@@ -102,6 +113,38 @@ impl Document {
             ..self.clone()
         };
         sha256(&content)
+    }
+
+    /// The lines and the totals for the engine. The totals aren't worked out again, because the
+    /// rounding may have changed since then (docs/duvidas-at.md, 3.1 to 3.3). `None` if something
+    /// isn't valid, which only happens if it was changed.
+    pub(crate) fn amounts(&self) -> Option<(Vec<Line>, Totals)> {
+        let lines = self.lines.iter().map(|line| {
+            Some(Line {
+                quantity: parse_decimal(&line.quantity)?,
+                unit_price: parse_decimal(&line.unit_price)?,
+                discount_percent: parse_decimal(&line.discount_percent)?,
+                tax_region: TaxRegion::from_code(&line.tax_region)?,
+                vat_category: VatCategory::from_code(&line.vat_category)?,
+                vat_percent: parse_decimal(&line.vat_percent)?,
+            })
+        });
+        let taxes = self.taxes.iter().map(|tax| {
+            Some(TaxSummary {
+                tax_region: TaxRegion::from_code(&tax.tax_region)?,
+                vat_category: VatCategory::from_code(&tax.vat_category)?,
+                vat_percent: parse_decimal(&tax.vat_percent)?,
+                base: parse_decimal(&tax.base)?,
+                vat: parse_decimal(&tax.vat)?,
+            })
+        });
+        let totals = Totals {
+            taxes: taxes.collect::<Option<_>>()?,
+            net: parse_decimal(&self.net)?,
+            vat: parse_decimal(&self.vat)?,
+            gross: parse_decimal(&self.gross)?,
+        };
+        Some((lines.collect::<Option<_>>()?, totals))
     }
 
     /// What was signed. `None` if the total isn't a number.

@@ -6,7 +6,8 @@
 use open_fatura_assinatura::{Limits, Signer, generate_key, listen, serve};
 use open_fatura_motor::{IssuedDocument, PublicKey, SeriesVerifier, Warning, parse_decimal};
 use open_fatura_servidor::{
-    Document, IssueError, IssueRequest, Issuer, Keys, Producer, SigningProgram,
+    CancelRequest, Cancellation, Document, IssueError, IssueRequest, Issuer, Keys, Producer,
+    SigningProgram,
 };
 use sha2::{Digest, Sha256};
 use sqlx::postgres::{PgConnectOptions, PgConnection, PgPool, PgPoolOptions};
@@ -268,6 +269,8 @@ fn signing_program() {
 pub struct Company {
     pub id: Uuid,
     pub user: Uuid,
+    /// Whoever can cancel documents.
+    pub admin: Uuid,
     pub customer: Uuid,
     pub product: Uuid,
     /// Invoices in series `A`, `B`, and so on.
@@ -279,6 +282,7 @@ impl Company {
         let company = Self {
             id: Uuid::now_v7(),
             user: Uuid::now_v7(),
+            admin: Uuid::now_v7(),
             customer: Uuid::now_v7(),
             product: Uuid::now_v7(),
             series: (0..series).map(|_| Uuid::now_v7()).collect(),
@@ -286,6 +290,7 @@ impl Company {
         let Self {
             id,
             user,
+            admin,
             customer,
             product,
             ..
@@ -293,8 +298,9 @@ impl Company {
         let mut sql = format!(
             "insert into companies (id, nif, name, address, city, postal_code)
                  values ('{id}', '599999993', 'Empresa de Exemplo', 'Rua', 'Lisboa', '1000-001');
-             insert into users values ('{user}');
-             insert into memberships values ('{id}', '{user}', 'ana', 'Ana', 'member');
+             insert into users values ('{user}'), ('{admin}');
+             insert into memberships values ('{id}', '{user}', 'ana', 'Ana', 'member'),
+                 ('{id}', '{admin}', 'chefe', 'Chefe', 'admin');
              insert into customers (company_id, id, code, nif, name, address, city, postal_code,
                      country)
                  values ('{id}', '{customer}', 'C1', '599999993', 'Cliente de Exemplo', 'Rua Um',
@@ -319,7 +325,29 @@ impl Company {
             Err(IssueError::NotFound) => String::new(),
             Err(error) => return Err(error),
         };
-        issuer.issue(self.request(draft, &seen)).await
+        let issued = issuer.issue(self.request(draft, &seen)).await?;
+        Ok(issued.document)
+    }
+
+    /// Cancels a document as an administrator, who has the original.
+    pub async fn cancel(
+        &self,
+        issuer: &Issuer,
+        document: Uuid,
+        reason: &str,
+    ) -> Result<Cancellation, IssueError> {
+        issuer.cancel(self.cancel_request(document, reason)).await
+    }
+
+    pub fn cancel_request<'a>(&self, document: Uuid, reason: &'a str) -> CancelRequest<'a> {
+        CancelRequest {
+            company: self.id,
+            user: self.admin,
+            document,
+            reason,
+            original_recovered: true,
+            confirmed: &[],
+        }
     }
 
     pub fn request<'a>(&self, draft: Uuid, seen: &'a str) -> IssueRequest<'a> {
@@ -495,7 +523,7 @@ impl Setup {
             confirmed,
             ..self.company.request(draft, &seen)
         };
-        self.issuer.issue(request).await
+        Ok(self.issuer.issue(request).await?.document)
     }
 
     /// Changes rows as someone with full access to the server would, without the protections.

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-use crate::document::{Document, DocumentTax};
+use crate::document::{Document, DocumentTax, Issued};
 use crate::draft::{Draft, DraftCustomer};
-use crate::integrity::{self, Keys, Problem};
+use crate::integrity::{Keys, Problem, Stored};
 use crate::signer::{SignerError, SigningProgram};
 use open_fatura_motor::saft::{
     Address, Customer, Invoice, InvoiceLine, InvoiceStatus, InvoiceType, Product, ProductType,
@@ -26,6 +26,11 @@ pub enum IssueError {
     DraftChanged,
     /// The user isn't in the company, or has left it.
     UnknownUser,
+    /// Only administrators can cancel documents.
+    NotAllowed,
+    /// Someone has to say that the customer doesn't have the original (AT, frequently asked question
+    /// 2764).
+    OriginalNotRecovered,
     SeriesClosed,
     /// Only invoices (`FT`) can be issued for now.
     UnsupportedType(String),
@@ -52,6 +57,8 @@ impl fmt::Display for IssueError {
             Self::NotFound => f.write_str("there is no such draft"),
             Self::DraftChanged => f.write_str("the draft has changed"),
             Self::UnknownUser => f.write_str("the user doesn't belong to the company"),
+            Self::NotAllowed => f.write_str("only an administrator can do this"),
+            Self::OriginalNotRecovered => f.write_str("the customer may still have the original"),
             Self::SeriesClosed => f.write_str("the series is closed"),
             Self::UnsupportedType(kind) => write!(f, "{kind} can't be issued yet"),
             Self::NeedsConfirmation(_) => f.write_str("the date or the clock needs confirmation"),
@@ -158,7 +165,7 @@ impl Issuer {
     ///
     /// The number, the time, the signature and the saving are in the same transaction, with the
     /// series locked. If anything fails, nothing is saved and the number isn't used.
-    pub async fn issue(&self, request: IssueRequest<'_>) -> Result<Document, IssueError> {
+    pub async fn issue(&self, request: IssueRequest<'_>) -> Result<Issued, IssueError> {
         let IssueRequest {
             company,
             user,
@@ -192,15 +199,14 @@ impl Issuer {
             &totals,
             &self.producer,
         )?;
-        let unconfirmed: Vec<_> = warnings
-            .iter()
-            .filter(|warning| !request.confirmed.contains(warning))
-            .copied()
-            .collect();
-        if !unconfirmed.is_empty() {
-            return Err(IssueError::NeedsConfirmation(unconfirmed));
-        }
-        check(&document, &lines, &totals)?;
+        confirm(&warnings, request.confirmed)?;
+        let status = StatusChange {
+            status: InvoiceStatus::Normal,
+            date: &document.system_entry_date,
+            reason: None,
+            user: &document.user_code,
+        };
+        check(&document, &lines, &totals, status)?;
 
         self.sign(&mut document, totals.gross, last.as_ref())
             .await?;
@@ -210,23 +216,13 @@ impl Issuer {
             .bind(Json(&document))
             .execute(&mut *tx)
             .await?;
-        for warning in warnings {
-            sqlx::query(
-                "insert into audit_log (company_id, user_code, action, details)
-                 values ($1, $2, $3, jsonb_build_object('document_id', $4))",
-            )
-            .bind(company)
-            .bind(&document.user_code)
-            .bind(match warning {
-                Warning::FutureDate => "confirmed a date in the future",
-                Warning::ClockBehind => "confirmed a clock that is behind",
-            })
-            .bind(draft)
-            .execute(&mut *tx)
-            .await?;
-        }
+        let user_code = &document.user_code;
+        log_confirmed(&mut tx, company, user_code, draft, &warnings).await?;
         tx.commit().await?;
-        Ok(document)
+        Ok(Issued {
+            document,
+            cancellation: None,
+        })
     }
 
     /// A draft as it is now, for a user of the company to see before issuing it.
@@ -236,28 +232,21 @@ impl Issuer {
         draft.ok_or(IssueError::NotFound)
     }
 
-    /// The document that came from a draft. It may be printed again, so it has to be the original.
+    /// The document that came from a draft. It may be printed again, so it has to be the original,
+    /// and to say if it was cancelled.
     async fn issued(
         &self,
         mut tx: Transaction<'static, Postgres>,
         company: Uuid,
         draft: Uuid,
-    ) -> Result<Document, IssueError> {
-        let row = sqlx::query(
-            "select document_json(d) as document, (
-                 select signature from documents
-                 where company_id = current_company() and series_id = d.series_id
-                     and number = d.number - 1
-             ) as previous_signature
-             from documents d where d.company_id = current_company() and d.id = $1",
-        )
-        .bind(draft)
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or(IssueError::NotFound)?;
-        let previous: Option<String> = row.try_get("previous_signature")?;
-        match integrity::check(&row.try_get("document")?, previous.as_deref(), &self.keys) {
-            Ok(document) => Ok(document),
+    ) -> Result<Issued, IssueError> {
+        let stored: Option<Json<Stored>> = sqlx::query_scalar("select issued_json($1)")
+            .bind(draft)
+            .fetch_one(&mut *tx)
+            .await?;
+        let Json(stored) = stored.ok_or(IssueError::NotFound)?;
+        match stored.check(&self.keys) {
+            Ok(issued) => Ok(issued),
             Err(problem) => Err(refuse(tx, company, problem).await?),
         }
     }
@@ -310,8 +299,45 @@ pub(crate) async fn begin(
     .await
 }
 
-/// Why nothing is issued when a document has a problem. If it was changed, the company stops.
-async fn refuse(
+/// Nothing goes on until someone confirms every warning.
+pub(crate) fn confirm(warnings: &[Warning], confirmed: &[Warning]) -> Result<(), IssueError> {
+    let mut unconfirmed = warnings.to_vec();
+    unconfirmed.retain(|warning| !confirmed.contains(warning));
+    if unconfirmed.is_empty() {
+        Ok(())
+    } else {
+        Err(IssueError::NeedsConfirmation(unconfirmed))
+    }
+}
+
+/// Keeps who confirmed each warning. It's saved with the rest of the transaction.
+pub(crate) async fn log_confirmed(
+    tx: &mut PgConnection,
+    company: Uuid,
+    user_code: &str,
+    document: Uuid,
+    warnings: &[Warning],
+) -> Result<(), sqlx::Error> {
+    for warning in warnings {
+        sqlx::query(
+            "insert into audit_log (company_id, user_code, action, details)
+             values ($1, $2, $3, jsonb_build_object('document_id', $4))",
+        )
+        .bind(company)
+        .bind(user_code)
+        .bind(match warning {
+            Warning::FutureDate => "confirmed a date in the future",
+            Warning::ClockBehind => "confirmed a clock that is behind",
+        })
+        .bind(document)
+        .execute(&mut *tx)
+        .await?;
+    }
+    Ok(())
+}
+
+/// Why nothing is saved when a document has a problem. If it was changed, the company stops.
+pub(crate) async fn refuse(
     mut tx: Transaction<'static, Postgres>,
     company: Uuid,
     problem: Problem,
@@ -489,7 +515,12 @@ impl Series {
 /// It doesn't compare the VAT rates with the ones in the engine. That list may be missing a regional
 /// budget, and refusing a rate that is right would stop someone from invoicing. The screen is what
 /// has to warn about a rate that isn't in the list.
-fn check(document: &Document, lines: &[Line], totals: &Totals) -> Result<(), SaftError> {
+pub(crate) fn check(
+    document: &Document,
+    lines: &[Line],
+    totals: &Totals,
+    status: StatusChange<'_>,
+) -> Result<(), SaftError> {
     // Its header doesn't take periods before this, so no file could have the document.
     let is_recent = |date: &str| date >= "2000-01-01";
     if !is_recent(&document.date) {
@@ -550,12 +581,7 @@ fn check(document: &Document, lines: &[Line], totals: &Totals) -> Result<(), Saf
     Invoice {
         number: &document.document_number,
         atcud: &document.atcud,
-        status: StatusChange {
-            status: InvoiceStatus::Normal,
-            date: &document.system_entry_date,
-            reason: None,
-            user: &document.user_code,
-        },
+        status,
         signature: None,
         date: &document.date,
         kind: InvoiceType::Invoice,

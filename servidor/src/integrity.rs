@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Finds documents that were changed after they were issued.
+//! Finds documents and cancellations that were changed after they were saved.
 
-use crate::document::Document;
+use crate::cancel::Cancellation;
+use crate::document::{Document, Issued};
 use crate::issue::{IssueError, Issuer, Series, begin, stop};
 use crate::signer::SignerError;
 use open_fatura_motor::{DocumentNumber, Notice, PublicKey, SeriesVerifier, SignedFields};
 use serde::Deserialize;
 use serde_json::Value;
-use sqlx::Row;
+use sqlx::postgres::PgConnection;
 use sqlx::types::Json;
+use sqlx::{AssertSqlSafe, Row};
 use std::collections::BTreeMap;
 use uuid::Uuid;
 
@@ -30,7 +32,7 @@ impl Series {
         let last = self
             .last_document
             .as_ref()
-            .map(|last| check(last, self.signature_before_last.as_deref(), keys))
+            .map(|Json(last)| check(last, self.signature_before_last.as_deref(), keys))
             .transpose()?;
         // The number as it was signed, so this also finds a document of another series.
         let number = last.as_ref().map_or("none", |last| &last.document_number);
@@ -47,13 +49,49 @@ impl Series {
     }
 }
 
+/// A document with its cancellation, as `issued_json` gives them.
+#[derive(Deserialize)]
+pub(crate) struct Stored {
+    document: Value,
+    previous_signature: Option<String>,
+    cancellation: Option<Value>,
+    logged_cancellation: Option<String>,
+}
+
+impl Stored {
+    /// Whether both are as they were saved.
+    pub fn check(self, keys: &Keys) -> Result<Issued, Problem> {
+        let document = check(&self.document, self.previous_signature.as_deref(), keys)?;
+        let cancellation = check_cancellation(self.cancellation, self.logged_cancellation)
+            .map_err(|why| changed(&document, why))?;
+        Ok(Issued {
+            document,
+            cancellation,
+        })
+    }
+}
+
+/// Reads the cancellation of a document, if it's the one that was saved. The log keeps its hash.
+fn check_cancellation(
+    cancellation: Option<Value>,
+    logged: Option<String>,
+) -> Result<Option<Cancellation>, &'static str> {
+    let Some(cancellation) = cancellation else {
+        return match logged {
+            Some(_) => Err("the cancellation is gone"),
+            None => Ok(None),
+        };
+    };
+    Cancellation::deserialize(cancellation)
+        .ok()
+        .filter(|it| it.hash() == it.content_hash && logged.as_ref() == Some(&it.content_hash))
+        .map(Some)
+        .ok_or("the cancellation isn't the one that was saved")
+}
+
 /// Reads a document from the database, if it's as it was issued. `previous` is the signature of the
 /// one before it in the series.
-pub(crate) fn check(
-    document: &Json<Value>,
-    previous: Option<&str>,
-    keys: &Keys,
-) -> Result<Document, Problem> {
+fn check(document: &Value, previous: Option<&str>, keys: &Keys) -> Result<Document, Problem> {
     let document = read(document).map_err(Problem::Changed)?;
     let key = keys
         .get(&document.key_version)
@@ -80,7 +118,7 @@ pub(crate) fn check(
 
 /// Reads a document from the database, if its content is the one that was issued. One that was
 /// changed may not even have the shape of a document.
-fn read(Json(document): &Json<Value>) -> Result<Document, String> {
+fn read(document: &Value) -> Result<Document, String> {
     let name = document["document_number"].as_str().unwrap_or_default();
     let Ok(document) = Document::deserialize(document) else {
         return Err(format!("{name}: it isn't a complete document any more"));
@@ -101,11 +139,12 @@ fn changed(document: &Document, why: &str) -> Problem {
 }
 
 impl Issuer {
-    /// Checks every document of a company, and stops the company if one was changed. Issuing only
-    /// checks the last one of the series, so this has to run when the application starts, once a
-    /// day and before exporting SAF-T.
+    /// Checks every document and every cancellation of a company, and stops the company if one was
+    /// changed. Issuing only checks the last one of the series, so this has to run when the
+    /// application starts, once a day and before exporting SAF-T.
     ///
-    /// Gives the first problem of each series. It's empty if everything is intact.
+    /// Gives the first problem of each series, and the first one of the cancellations. It's empty if
+    /// everything is intact.
     pub async fn verify(&self, company: Uuid) -> Result<Vec<String>, IssueError> {
         let mut tx = begin(&self.pool, company).await?;
         // Everything as it was at this moment, even if others go on issuing.
@@ -174,7 +213,7 @@ impl Issuer {
                 after += PAGE;
                 result = page
                     .iter()
-                    .try_for_each(|document| self.check_next(&mut verifier, document));
+                    .try_for_each(|Json(document)| self.check_next(&mut verifier, document));
             }
             match result {
                 Ok(()) => {}
@@ -182,6 +221,7 @@ impl Issuer {
                 Err(Problem::UnknownKey(version)) => unknown_key = Some(version),
             }
         }
+        problems.extend(first_changed_cancellation(&mut tx).await?);
         tx.commit().await?;
         if !problems.is_empty() {
             let mut tx = begin(&self.pool, company).await?;
@@ -197,11 +237,7 @@ impl Issuer {
         }
     }
 
-    fn check_next(
-        &self,
-        verifier: &mut SeriesVerifier,
-        document: &Json<Value>,
-    ) -> Result<(), Problem> {
+    fn check_next(&self, verifier: &mut SeriesVerifier, document: &Value) -> Result<(), Problem> {
         let document = &read(document).map_err(Problem::Changed)?;
         let key = self
             .keys
@@ -218,5 +254,49 @@ impl Issuer {
             return Err(changed(document, "the chain of signatures is broken"));
         }
         Ok(())
+    }
+}
+
+/// Goes through everything that was cancelled, according to the cancellations or to the log.
+async fn first_changed_cancellation(tx: &mut PgConnection) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query(
+        "declare cancelled no scroll cursor for
+         with cancelled as (
+             select document_id from cancellations where company_id = current_company()
+             union
+             select document_id from audit_log
+             where company_id = current_company() and action = 'cancelled a document'
+         )
+         select cancelled.document_id, d.document_number, cancellation_json(c) as cancellation,
+             l.details ->> 'content_hash' as logged
+         from cancelled
+             left join documents d
+                 on d.company_id = current_company() and d.id = cancelled.document_id
+             left join cancellations c
+                 on c.company_id = current_company() and c.document_id = cancelled.document_id
+             left join audit_log l
+                 on l.company_id = current_company() and l.document_id = cancelled.document_id
+                     and l.action = 'cancelled a document'",
+    )
+    .execute(&mut *tx)
+    .await?;
+    loop {
+        let page = sqlx::query(AssertSqlSafe(format!("fetch {PAGE} from cancelled")))
+            .fetch_all(&mut *tx)
+            .await?;
+        if page.is_empty() {
+            return Ok(None);
+        }
+        for row in page {
+            let Some(number) = row.try_get::<Option<String>, _>("document_number")? else {
+                let document: Uuid = row.try_get("document_id")?;
+                return Ok(Some(format!("the cancelled document {document} is gone")));
+            };
+            let cancellation: Option<Json<Value>> = row.try_get("cancellation")?;
+            let cancellation = cancellation.map(|Json(cancellation)| cancellation);
+            if let Err(why) = check_cancellation(cancellation, row.try_get("logged")?) {
+                return Ok(Some(format!("{number}: {why}")));
+            }
+        }
     }
 }

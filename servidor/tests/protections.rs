@@ -49,8 +49,9 @@ const DOCUMENT: &str = "
         values ('{C}1', '{C}8', 1, '{C}6', 'P1', 'S', 'Consultoria', 'Consultoria', 'h', 1, 10, 0,
             'PT', 'NOR', 23, '2026-03-10');
     insert into cancellations (company_id, document_id, user_code, system_entry_date, saved_at,
-            reason)
-        values ('{C}1', '{C}8', 'u1', '2026-03-10 15:01', '2026-03-10 15:01Z', 'Engano');";
+            reason, content_hash)
+        values ('{C}1', '{C}8', 'u1', '2026-03-10 15:01', '2026-03-10 15:01Z', 'Engano',
+            sha256(''));";
 
 /// The document that comes after [`DOCUMENT`] in the same series.
 fn next_document() -> String {
@@ -206,8 +207,39 @@ async fn a_stopped_company_takes_no_documents() {
     let stop = "insert into integrity_failures (company_id, problem) values ('{C}1', 'x')";
     accepted(&mut app, stop).await;
     refused(&mut owner, &next_document(), "the company is stopped").await;
+    let (_, cancellation) = DOCUMENT.split_once("insert into cancellations").unwrap();
+    let cancellation = format!("insert into cancellations {cancellation}");
+    refused(&mut owner, &cancellation, "the company is stopped").await;
     let result = run(&mut owner, Some('b'), &of('b', &next_document())).await;
     assert_eq!(result, Ok(1));
+}
+
+/// The log is what tells that a cancellation was deleted or made up, so only cancelling writes it.
+#[tokio::test]
+async fn the_application_cannot_make_up_a_cancellation() {
+    let server = two_companies().await;
+    let mut app = server.connect(APP).await;
+    let log = "insert into audit_log (company_id, action, details)
+        values ('{C}1', '{action}', '{\"document_id\": \"{C}8\"}')";
+    let cancelled = log.replace("{action}", "cancelled a document");
+    refused(&mut app, &cancelled, "row-level security").await;
+    accepted(&mut app, &log.replace("{action}", "saw a document")).await;
+    // And only once for each document.
+    let mut owner = server.connect(OWNER).await;
+    accepted(&mut owner, &cancelled).await;
+    refused(&mut owner, &cancelled, "audit_log_cancellations").await;
+}
+
+/// Portaria n.º 302/2016, annex I, 4.1.4.3.3.
+#[tokio::test]
+async fn cancellations_say_why() {
+    let server = two_companies().await;
+    let mut owner = server.connect(OWNER).await;
+    for reason in ["' '", "e'\\n'"] {
+        let document = next_document().replace("'Engano'", reason);
+        refused(&mut owner, &document, "cancellations_say_why").await;
+    }
+    accepted(&mut owner, &next_document()).await;
 }
 
 /// These also hold without the trigger that gives out the numbers.

@@ -6,7 +6,9 @@ mod common;
 
 use common::{APP, Company, Server, Signing, assert_intact, issuer};
 use open_fatura_assinatura::{SignRequest, SignResponse, Signer};
-use open_fatura_servidor::{Document, IssueError, Issuer, SignerError, SigningProgram};
+use open_fatura_servidor::{
+    Cancellation, Document, IssueError, Issuer, SignerError, SigningProgram,
+};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -304,6 +306,66 @@ async fn nothing_is_lost_when_postgres_dies() {
     assert!(crashes >= 3, "it ended too soon: {crashes}");
     assert_intact(&server, &signing, 150).await;
     assert_kept(&issuer, &work, &told).await;
+}
+
+/// A cancellation is either there with its record in the log, or not there at all.
+#[tokio::test(flavor = "multi_thread")]
+async fn cancellations_are_whole_when_postgres_dies() {
+    let mut server = Server::new().await;
+    let signing = Signing::start(&server);
+    let work = work(&server, 150).await;
+    let issuer = Arc::new(issuer(&server, signing.key(), signing.program()).await);
+    issue_all(&issuer, work.clone()).join_all().await;
+    let mut tasks = JoinSet::new();
+    for part in work.chunks(work.len().div_ceil(8)) {
+        let (issuer, part) = (Arc::clone(&issuer), part.to_vec());
+        tasks.spawn(async move {
+            let start = Instant::now();
+            let mut told: Vec<(Company, Cancellation)> = Vec::new();
+            for (company, document) in part {
+                let cancellation = loop {
+                    match company.cancel(&issuer, document, "Engano").await {
+                        Ok(cancellation) => break cancellation,
+                        Err(IssueError::Database(_) | IssueError::Busy) => {
+                            assert!(start.elapsed().as_secs() < 30);
+                        }
+                        Err(error) => panic!("{error}"),
+                    }
+                    sleep(Duration::from_millis(5)).await;
+                };
+                told.push((company, cancellation));
+                // Slow enough to be caught half way.
+                sleep(Duration::from_millis(20)).await;
+            }
+            told
+        });
+    }
+    let mut crashes = 0;
+    let mut told = Vec::new();
+    loop {
+        match timeout(Duration::from_millis(60), tasks.join_next()).await {
+            Ok(Some(cancellations)) => told.extend(cancellations.unwrap()),
+            Ok(None) => break,
+            Err(_) if crashes < 4 => {
+                server.crash();
+                server.restart();
+                crashes += 1;
+            }
+            Err(_) => {}
+        }
+    }
+    assert!(crashes >= 3, "it ended too soon: {crashes}");
+    assert_eq!(told.len(), 150);
+    for (company, cancellation) in &told {
+        let document = cancellation.document_id;
+        let again = company.cancel(&issuer, document, "Outro").await;
+        assert!(again.unwrap() == *cancellation);
+    }
+    for company in [&work[0].0, &work[1].0] {
+        let problems = issuer.verify(company.id).await.unwrap();
+        assert_eq!(problems, Vec::<String>::new());
+    }
+    assert_intact(&server, &signing, 150).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

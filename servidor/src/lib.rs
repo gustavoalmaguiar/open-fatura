@@ -2,13 +2,15 @@
 //! The database of the application. The rules that can never fail are in the database itself, so
 //! that a mistake in the application can't get around them.
 
+mod cancel;
 mod document;
 mod draft;
 mod integrity;
 mod issue;
 mod signer;
 
-pub use document::{Document, DocumentLine, DocumentTax};
+pub use cancel::{CancelRequest, Cancellation};
+pub use document::{Document, DocumentLine, DocumentTax, Issued};
 pub use draft::{Draft, DraftCustomer, DraftLine, DraftProduct};
 pub use integrity::Keys;
 pub use issue::{IssueError, IssueRequest, Issuer, Producer};
@@ -18,9 +20,10 @@ use sqlx::migrate::{MigrateError, Migration, MigrationType, Migrator};
 use sqlx::{PgConnection, SqlSafeStr};
 
 /// Never change a migration that is already in `main`. Add another one.
-const MIGRATIONS: [(i64, &str, &str); 2] = [
+const MIGRATIONS: [(i64, &str, &str); 3] = [
     (1, "tables", include_str!("../migrations/0001_tables.sql")),
     (2, "issue", include_str!("../migrations/0002_issue.sql")),
+    (3, "cancel", include_str!("../migrations/0003_cancel.sql")),
 ];
 
 /// Creates or updates the tables. Connect with the account `open_fatura_owner`. The accounts come

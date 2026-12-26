@@ -405,12 +405,12 @@ async fn never_issues_something_else_than_what_was_seen() {
         .unwrap()
         .fingerprint();
     let request = it.company.request(draft, &seen);
-    let document = it.issuer.issue(request).await.unwrap();
+    let document = it.issuer.issue(request).await.unwrap().document;
     assert_eq!(document.lines.len(), 1);
     assert_eq!(document.lines[0].unit_price, "200");
     // It's already issued, so whoever asks again gets the document, whatever they had seen.
     let request = it.company.request(draft, "something else");
-    assert!(it.issuer.issue(request).await.unwrap() == document);
+    assert!(it.issuer.issue(request).await.unwrap().document == document);
 }
 
 /// An issued document has the customer's data, so it isn't for everyone who knows its identifier.
@@ -823,7 +823,8 @@ async fn a_new_hash_does_not_hide_a_change() {
 #[tokio::test]
 async fn issuing_reads_the_same_in_a_company_with_thousands_of_rows() {
     let mut it = setup().await;
-    it.issue().await;
+    let first = it.issue().await;
+    it.company.cancel(&it.issuer, first.id, "x").await.unwrap();
     let draft = it.company.draft(&mut it.app).await;
     let mut admin = it.server.connect(ADMIN).await;
     let without_triggers = "set session_replication_role = replica";
@@ -841,6 +842,7 @@ async fn issuing_reads_the_same_in_a_company_with_thousands_of_rows() {
             "'id', {id}, 'number', n, 'series_id', '{other}'",
         ),
         ("document_lines", "'document_id', {id}"),
+        ("cancellations", "'document_id', {id}"),
     ] {
         let change = change
             .replace("{id}", "lpad(to_hex(n), 32, '0')")
@@ -854,6 +856,11 @@ async fn issuing_reads_the_same_in_a_company_with_thousands_of_rows() {
         );
         assert_eq!(it.company.run(&mut admin, &copies).await.unwrap(), 5000);
     }
+    let log = "insert into audit_log (company_id, action, details)
+        select company_id, action,
+            details || jsonb_build_object('document_id', lpad(to_hex(n), 32, '0'))
+        from (select * from audit_log limit 1) as one, generate_series(1, 5000) n";
+    assert_eq!(it.company.run(&mut admin, log).await.unwrap(), 5000);
     admin.execute("vacuum analyze").await.unwrap();
     // The server counts what each connection read when it closes.
     admin.close().await.unwrap();
@@ -865,6 +872,8 @@ async fn issuing_reads_the_same_in_a_company_with_thousands_of_rows() {
     let issuer = Issuer::new(pool.clone(), keys, signer, producer())
         .await
         .unwrap();
+    it.company.issue(&issuer, draft).await.unwrap();
+    it.company.cancel(&issuer, draft, "x").await.unwrap();
     it.company.issue(&issuer, draft).await.unwrap();
     pool.close().await;
     let rows = it.rows_read().await - before;

@@ -1,0 +1,563 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Cancelling documents. The document stays as it was, and a new row says that it doesn't count.
+#![allow(clippy::unwrap_used)]
+
+mod common;
+
+use common::{APP, Company, OWNER, Setup, assert_intact, message, setup};
+use open_fatura_motor::Warning;
+use open_fatura_motor::saft::SaftError;
+use open_fatura_servidor::{CancelRequest, Cancellation, Document, IssueError};
+use sha2::{Digest, Sha256};
+use sqlx::{AssertSqlSafe, Executor};
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::task::JoinSet;
+use uuid::Uuid;
+
+const REASON: &str = "Cliente errado";
+const LOGGED: &str = "select count(*) from audit_log where action = 'cancelled a document'";
+
+impl Setup {
+    async fn cancel(&self, document: &Document) -> Result<Cancellation, IssueError> {
+        self.company.cancel(&self.issuer, document.id, REASON).await
+    }
+
+    /// The problems that checking the company finds. Both checking and asking for this document
+    /// again have to stop the company.
+    async fn stops_for(&self, document: &Document) -> Vec<String> {
+        let again = self.issuer.issue(self.company.request(document.id, ""));
+        assert!(matches!(again.await, Err(IssueError::Stopped)));
+        assert!(self.is_stopped().await);
+        let mut owner = self.server.connect(OWNER).await;
+        let close = "update integrity_failures set closed_at = now(), report = 'Relatório'";
+        self.company.run(&mut owner, close).await.unwrap();
+        assert!(!self.is_stopped().await);
+        let problems = self.issuer.verify(self.company.id).await.unwrap();
+        assert!(self.is_stopped().await);
+        problems
+    }
+
+    async fn count(&mut self, sql: &str) -> i64 {
+        self.company.get(&mut self.app, sql).await
+    }
+}
+
+/// The hash of a cancellation, as someone who knows this code would work it out.
+fn hash(cancellation: &Cancellation) -> String {
+    let content = Cancellation {
+        content_hash: String::new(),
+        ..cancellation.clone()
+    };
+    let hash = Sha256::digest(serde_json::to_vec(&content).unwrap());
+    hash.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// AT, frequently asked questions 2763 and 2798.
+#[tokio::test]
+async fn cancels_a_document_without_changing_it() {
+    let mut it = setup().await;
+    let document = it.issue().await;
+    let cancellation = it.cancel(&document).await.unwrap();
+    assert_eq!(cancellation.company_id, it.company.id);
+    assert_eq!(cancellation.document_id, document.id);
+    assert_eq!(cancellation.user_code, "chefe");
+    assert_eq!(cancellation.reason, REASON);
+    assert!(cancellation.saved_at >= document.saved_at);
+    assert!(cancellation.system_entry_date >= document.system_entry_date);
+    assert_eq!(cancellation.system_entry_date.len(), 19);
+
+    // Whoever asks for the document again has to know, because a copy has to say it's cancelled
+    // (question 2764).
+    let request = it.company.request(document.id, "");
+    let again = it.issuer.issue(request).await.unwrap();
+    assert!(again.document == document);
+    assert_eq!(again.cancellation, Some(cancellation));
+
+    let log = "select user_code || ': ' || (details ->> 'confirmed') from audit_log";
+    assert_eq!(
+        it.company.get::<String>(&mut it.app, log).await,
+        "chefe: the customer doesn't have the original"
+    );
+    // The number isn't used again.
+    assert_eq!(it.issue().await.document_number, "FT A/2");
+    assert_intact(&it.server, &it.signing, 2).await;
+    let problems = it.issuer.verify(it.company.id).await.unwrap();
+    assert_eq!(problems, Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn a_document_that_was_not_cancelled_says_so() {
+    let mut it = setup().await;
+    let cancelled = it.issue().await;
+    let normal = it.issue().await;
+    it.cancel(&cancelled).await.unwrap();
+    let request = it.company.request(normal.id, "");
+    assert_eq!(it.issuer.issue(request).await.unwrap().cancellation, None);
+}
+
+/// Portaria n.º 302/2016, annex I, 4.1.4.3.3. A cancellation can't be corrected, and one that
+/// doesn't fit would block the file of the whole period.
+#[tokio::test]
+async fn the_reason_has_to_fit_in_saft() {
+    let mut it = setup().await;
+    let document = it.issue().await;
+    let too_long = "é".repeat(51);
+    for reason in [
+        "", "   ", "\t\n", "\u{a0}", "a\u{1}", "a\0", "\u{ffff}", &too_long,
+    ] {
+        let result = it.company.cancel(&it.issuer, document.id, reason).await;
+        assert!(
+            matches!(
+                result,
+                Err(IssueError::Invalid(SaftError::InvalidField("Reason")))
+            ),
+            "{reason:?}"
+        );
+    }
+    assert_eq!(it.count("select count(*) from cancellations").await, 0);
+    let longest = "é".repeat(50);
+    for reason in ["?", " Engano\n", "<&>", "☕", &longest] {
+        let document = it.issue().await;
+        let result = it.company.cancel(&it.issuer, document.id, reason).await;
+        assert_eq!(result.unwrap().reason, reason);
+    }
+}
+
+#[tokio::test]
+async fn only_administrators_cancel() {
+    let mut it = setup().await;
+    let document = it.issue().await;
+    let other = Company::new(&mut it.app, 1).await;
+    let Company { user, admin, .. } = it.company;
+    let as_user = |user| Company {
+        admin: user,
+        ..it.company.clone()
+    };
+    let member = as_user(user);
+    let result = member.cancel(&it.issuer, document.id, REASON).await;
+    assert!(matches!(result, Err(IssueError::NotAllowed)));
+    for stranger in [other.admin, Uuid::now_v7()] {
+        let stranger = as_user(stranger);
+        let result = stranger.cancel(&it.issuer, document.id, REASON).await;
+        assert!(matches!(result, Err(IssueError::UnknownUser)));
+    }
+    for (change, undo, expected) in [
+        ("removed_at = now()", "removed_at = null", "unknown"),
+        ("role = 'member'", "role = 'admin'", "not allowed"),
+    ] {
+        let update = |change| format!("update memberships set {change} where user_id = '{admin}'");
+        it.company.run(&mut it.app, &update(change)).await.unwrap();
+        let result = it.cancel(&document).await;
+        match expected {
+            "unknown" => assert!(matches!(result, Err(IssueError::UnknownUser))),
+            _ => assert!(matches!(result, Err(IssueError::NotAllowed))),
+        }
+        it.company.run(&mut it.app, &update(undo)).await.unwrap();
+    }
+    assert!(it.cancel(&document).await.is_ok());
+}
+
+/// AT, frequently asked question 2764: the original can't stay with the customer.
+#[tokio::test]
+async fn someone_has_to_say_that_the_customer_has_no_original() {
+    let mut it = setup().await;
+    let document = it.issue().await;
+    let request = CancelRequest {
+        original_recovered: false,
+        ..it.company.cancel_request(document.id, REASON)
+    };
+    let result = it.issuer.cancel(request).await;
+    assert!(matches!(result, Err(IssueError::OriginalNotRecovered)));
+    assert_eq!(it.count("select count(*) from cancellations").await, 0);
+    assert_eq!(it.count(LOGGED).await, 0);
+    assert!(it.cancel(&document).await.is_ok());
+    assert_eq!(it.count(LOGGED).await, 1);
+}
+
+#[tokio::test]
+async fn only_documents_of_the_company_can_be_cancelled() {
+    let mut it = setup().await;
+    let other = Company::new(&mut it.app, 1).await;
+    let theirs = other.draft(&mut it.app).await;
+    other.issue(&it.issuer, theirs).await.unwrap();
+    let draft = it.company.draft(&mut it.app).await;
+    for document in [theirs, draft, Uuid::now_v7()] {
+        let result = it.company.cancel(&it.issuer, document, REASON).await;
+        assert!(matches!(result, Err(IssueError::NotFound)));
+    }
+    let done = other.cancel(&it.issuer, theirs, REASON).await;
+    assert_eq!(done.unwrap().document_id, theirs);
+}
+
+/// Two clicks, an answer that was lost, or two people with different reasons.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_document_is_only_cancelled_once() {
+    let mut it = setup().await;
+    let document = it.issue().await;
+    let first = it.cancel(&document).await.unwrap();
+    let other_reason = it.company.cancel(&it.issuer, document.id, "Outro").await;
+    assert_eq!(other_reason.unwrap(), first);
+
+    let document = it.issue().await;
+    let mut clicks = JoinSet::new();
+    for number in 0..16 {
+        let (issuer, company, id) = (Arc::clone(&it.issuer), it.company.clone(), document.id);
+        clicks.spawn(async move { company.cancel(&issuer, id, &format!("R{number}")).await });
+    }
+    let results = clicks.join_all().await;
+    let first = results[0].as_ref().unwrap();
+    assert!(
+        results
+            .iter()
+            .all(|result| result.as_ref().unwrap() == first)
+    );
+    assert_eq!(it.count("select count(*) from cancellations").await, 2);
+    assert_eq!(it.count(LOGGED).await, 2);
+}
+
+/// Some documents are cancelled while others come out in the same series.
+#[tokio::test(flavor = "multi_thread")]
+async fn cancelling_and_issuing_do_not_get_in_each_others_way() {
+    let mut it = setup().await;
+    let mut tasks = JoinSet::new();
+    for _ in 0..40 {
+        let document = it.issue().await;
+        let draft = it.company.draft(&mut it.app).await;
+        let (issuer, company) = (Arc::clone(&it.issuer), it.company.clone());
+        tasks.spawn(async move { company.issue(&issuer, draft).await.map(drop) });
+        let (issuer, company) = (Arc::clone(&it.issuer), it.company.clone());
+        tasks.spawn(async move { company.cancel(&issuer, document.id, REASON).await.map(drop) });
+    }
+    for result in tasks.join_all().await {
+        result.unwrap();
+    }
+    assert_intact(&it.server, &it.signing, 80).await;
+    assert_eq!(it.count("select count(*) from cancellations").await, 40);
+    let problems = it.issuer.verify(it.company.id).await.unwrap();
+    assert_eq!(problems, Vec::<String>::new());
+}
+
+/// Decreto-Lei n.º 28/2019, article 11(2)(c).
+#[tokio::test]
+async fn a_changed_document_is_not_cancelled() {
+    let mut it = setup().await;
+    for change in [
+        "update documents set customer_name = 'Outro' where number = 1",
+        "update documents set gross = 29.17, net = 5.02 where number = 1",
+        "update document_lines set quantity = 9 where line_number = 1 and document_id =
+            (select id from documents where number = 1)",
+    ] {
+        it.company = Company::new(&mut it.app, 2).await;
+        let document = it.issue().await;
+        it.issue().await;
+        it.tamper(change).await;
+        let result = it.cancel(&document).await;
+        assert!(matches!(result, Err(IssueError::Stopped)), "{change}");
+        assert_eq!(it.count("select count(*) from cancellations").await, 0);
+        assert!(it.is_stopped().await, "{change}");
+    }
+}
+
+#[tokio::test]
+async fn a_stopped_company_does_not_cancel() {
+    let mut it = setup().await;
+    let before = it.issue().await;
+    let document = it.issue().await;
+    let cancellation = it.cancel(&before).await.unwrap();
+    let stop = "insert into integrity_failures (company_id, problem) select id, 'x' from companies";
+    it.company.run(&mut it.app, stop).await.unwrap();
+    let result = it.cancel(&document).await;
+    assert!(matches!(result, Err(IssueError::Stopped)));
+    // What was already done can still be seen.
+    assert_eq!(it.cancel(&before).await.unwrap(), cancellation);
+    let mut owner = it.server.connect(OWNER).await;
+    let close = "update integrity_failures set closed_at = now(), report = 'Relatório'";
+    it.company.run(&mut owner, close).await.unwrap();
+    assert!(it.cancel(&document).await.is_ok());
+}
+
+/// Despacho n.º 8632/2014, 3.4.3. Otherwise SAF-T could say that a document was cancelled before it
+/// was issued.
+#[tokio::test]
+async fn a_clock_that_is_behind_needs_confirmation() {
+    let mut it = setup().await;
+    let document = it.issue().await;
+    it.tamper("update series set last_saved_at = now() + interval '1 hour' where code = 'A'")
+        .await;
+    let result = it.cancel(&document).await;
+    assert!(matches!(
+        result,
+        Err(IssueError::NeedsConfirmation(warnings)) if warnings == [Warning::ClockBehind]
+    ));
+    let confirming = |confirmed| CancelRequest {
+        confirmed,
+        ..it.company.cancel_request(document.id, REASON)
+    };
+    let other = it.issuer.cancel(confirming(&[Warning::FutureDate])).await;
+    assert!(matches!(other, Err(IssueError::NeedsConfirmation(_))));
+    let done = it.issuer.cancel(confirming(&[Warning::ClockBehind])).await;
+    assert!(done.is_ok());
+    let log = "select count(*) from audit_log where user_code = 'chefe'
+        and action = 'confirmed a clock that is behind'";
+    assert_eq!(it.count(log).await, 1);
+}
+
+/// The time is the one after waiting for the document, not the one in which it started waiting.
+#[tokio::test]
+async fn the_time_is_the_one_after_waiting() {
+    let mut it = setup().await;
+    let document = it.issue().await;
+    let mut other = it.server.connect(OWNER).await;
+    let lock = format!(
+        "begin; set local open_fatura.company_id = '{}'; select from documents for update",
+        it.company.id
+    );
+    other.execute(AssertSqlSafe(lock)).await.unwrap();
+    let waiting = tokio::spawn({
+        let (issuer, company) = (Arc::clone(&it.issuer), it.company.clone());
+        async move { company.cancel(&issuer, document.id, REASON).await }
+    });
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let now = "select extract(epoch from date_trunc('second', clock_timestamp()))::bigint";
+    let before = it.count(now).await;
+    other.execute("rollback").await.unwrap();
+    assert!(waiting.await.unwrap().unwrap().saved_at >= before);
+}
+
+/// Despacho n.º 8632/2014, 1.9 and 3.3.6.
+#[tokio::test]
+async fn a_cancellation_outlives_who_made_it_and_the_series() {
+    let mut it = setup().await;
+    let first = it.issue().await;
+    let second = it.issue().await;
+    let close = "update series set closed_at = now() where code = 'A'";
+    it.company.run(&mut it.app, close).await.unwrap();
+    let cancellation = it.cancel(&first).await.unwrap();
+    let leave = "update memberships set removed_at = now() where role = 'admin'";
+    it.company.run(&mut it.app, leave).await.unwrap();
+    let request = it.company.request(first.id, "");
+    let again = it.issuer.issue(request).await.unwrap();
+    assert_eq!(again.cancellation, Some(cancellation));
+    assert!(matches!(
+        it.cancel(&second).await,
+        Err(IssueError::UnknownUser)
+    ));
+    let problems = it.issuer.verify(it.company.id).await.unwrap();
+    assert_eq!(problems, Vec::<String>::new());
+}
+
+/// A cancellation that changes or goes away makes a document count again, or stop counting.
+#[tokio::test]
+async fn changed_cancellations_stop_the_company() {
+    let mut it = setup().await;
+    let changed = "FT A/1: the cancellation isn't the one that was saved";
+    let gone = "FT A/1: the cancellation is gone";
+    for (change, problem) in [
+        ("update cancellations set reason = 'Outro'", changed),
+        ("update cancellations set user_code = 'ana'", changed),
+        (
+            "update cancellations set system_entry_date = system_entry_date - interval '1 day'",
+            changed,
+        ),
+        (
+            "update cancellations set saved_at = saved_at - interval '1 day'",
+            changed,
+        ),
+        (
+            "update cancellations set content_hash = sha256('')",
+            changed,
+        ),
+        ("delete from cancellations", gone),
+        // Only the log says it's another one.
+        (
+            "delete from audit_log where action = 'cancelled a document'",
+            changed,
+        ),
+    ] {
+        it.company = Company::new(&mut it.app, 2).await;
+        let document = it.issue().await;
+        it.cancel(&document).await.unwrap();
+        it.tamper(change).await;
+        assert_eq!(it.stops_for(&document).await, [problem], "{change}");
+    }
+}
+
+/// The hash has no secret, so anyone can work it out again. The log still has the original one.
+#[tokio::test]
+async fn a_new_hash_does_not_hide_a_changed_cancellation() {
+    let mut it = setup().await;
+    let first = it.issue().await;
+    let second = it.issue().await;
+    let cancellation = it.cancel(&first).await.unwrap();
+    let mut changed = Cancellation {
+        reason: "Outro".into(),
+        ..cancellation.clone()
+    };
+    changed.content_hash = hash(&changed);
+    let Cancellation {
+        reason,
+        content_hash,
+        ..
+    } = &changed;
+    it.tamper(&format!(
+        "update cancellations set reason = '{reason}', content_hash = '\\x{content_hash}'"
+    ))
+    .await;
+    let saved_another = "FT A/1: the cancellation isn't the one that was saved";
+    assert_eq!(it.stops_for(&first).await, [saved_another]);
+
+    // Moved to the other document, which was never cancelled.
+    let mut moved = Cancellation {
+        document_id: second.id,
+        ..cancellation
+    };
+    moved.content_hash = hash(&moved);
+    let mut it = Setup { ..it };
+    it.tamper(&format!(
+        "update cancellations set document_id = '{}', reason = '{REASON}', content_hash = '\\x{}'",
+        second.id, moved.content_hash
+    ))
+    .await;
+    let mut owner = it.server.connect(OWNER).await;
+    let close = "update integrity_failures set closed_at = now(), report = 'Relatório'";
+    it.company.run(&mut owner, close).await.unwrap();
+    assert_eq!(it.stops_for(&second).await.len(), 1);
+    assert_eq!(it.count("select count(*) from cancellations").await, 1);
+}
+
+/// Documents deleted from the end of a series leave no trace in it, if its last number goes back
+/// too. If one of them was cancelled, that stays.
+#[tokio::test]
+async fn a_cancellation_shows_that_its_document_is_gone() {
+    let mut it = setup().await;
+    it.issue().await;
+    let last = it.issue().await;
+    it.cancel(&last).await.unwrap();
+    it.tamper(
+        "with l as (delete from document_lines where document_id in
+             (select id from documents where number = 2)),
+         d as (delete from documents where number = 2)
+         update series set last_number = 1 where code = 'A'",
+    )
+    .await;
+    let problems = it.issuer.verify(it.company.id).await.unwrap();
+    assert_eq!(
+        problems,
+        [format!("the cancelled document {} is gone", last.id)]
+    );
+    assert!(it.is_stopped().await);
+}
+
+/// What the application would get if it called the function by itself.
+#[tokio::test]
+async fn the_database_refuses_cancellations_out_of_place() {
+    let mut it = setup().await;
+    let cancelled = it.issue().await;
+    let document = it.issue().await;
+    let cancellation = it.cancel(&cancelled).await.unwrap();
+    let new = Cancellation {
+        document_id: document.id,
+        ..cancellation.clone()
+    };
+    let save = |cancellation: &Cancellation, seconds: i64| {
+        let json = serde_json::to_string(cancellation).unwrap();
+        format!(
+            "select cancel_document(jsonb_set('{json}', '{{saved_at}}',
+                 to_jsonb(floor(extract(epoch from now()))::bigint + {seconds})))"
+        )
+    };
+    let other_time = "the time isn't the one of this transaction";
+    let not_admin = "only an administrator can cancel a document";
+    let by = |code: &str| Cancellation {
+        user_code: code.into(),
+        ..new.clone()
+    };
+    let because = |reason: &str| Cancellation {
+        reason: reason.into(),
+        ..new.clone()
+    };
+    let nowhere = Cancellation {
+        document_id: Uuid::now_v7(),
+        ..new.clone()
+    };
+    for (cancellation, seconds, reason) in [
+        (new.clone(), -60, other_time),
+        (new.clone(), 60, other_time),
+        (by("ana"), 0, not_admin),
+        (by("nobody"), 0, not_admin),
+        (because(" \n"), 0, "cancellations_say_why"),
+        (because(""), 0, "cancellations_"),
+        (because(&"a".repeat(51)), 0, "cancellations_reason_check"),
+        (cancellation, 0, "cancellations_pkey"),
+        (nowhere, 0, "cancellations_company_id_document_id_fkey"),
+    ] {
+        let sql = save(&cancellation, seconds);
+        let error = it.company.run(&mut it.app, &sql).await.unwrap_err();
+        let error = message(error);
+        assert!(error.contains(reason), "expected {reason}, got {error}");
+    }
+    let leave = "update memberships set removed_at = {when} where role = 'admin'";
+    let left = leave.replace("{when}", "now()");
+    it.company.run(&mut it.app, &left).await.unwrap();
+    let error = it.company.run(&mut it.app, &save(&new, 0)).await;
+    assert_eq!(message(error.unwrap_err()), not_admin);
+    let back = leave.replace("{when}", "null");
+    it.company.run(&mut it.app, &back).await.unwrap();
+    let stop = "insert into integrity_failures (company_id, problem) select id, 'x' from companies";
+    it.company.run(&mut it.app, stop).await.unwrap();
+    let error = it.company.run(&mut it.app, &save(&new, 0)).await;
+    assert_eq!(message(error.unwrap_err()), "the company is stopped");
+    let mut owner = it.server.connect(OWNER).await;
+    let close = "update integrity_failures set closed_at = now(), report = 'Relatório'";
+    it.company.run(&mut owner, close).await.unwrap();
+    it.company
+        .run(&mut it.app, &save(&new, 0))
+        .await
+        .map(drop)
+        .unwrap();
+}
+
+/// Each function runs with the privileges of the owner of the tables.
+#[tokio::test]
+async fn other_accounts_cannot_cancel() {
+    let it = setup().await;
+    let mut admin = it.server.connect(common::ADMIN).await;
+    admin.execute("create role other login").await.unwrap();
+    let mut other = it.server.connect("other").await;
+    for (function, call) in [
+        ("cancel_document", "select cancel_document('{}')"),
+        ("lock_document", "select lock_document(null, null)"),
+    ] {
+        let error = other.execute(call).await.unwrap_err();
+        let expected = format!("permission denied for function {function}");
+        assert_eq!(message(error), expected);
+    }
+}
+
+/// The company of the transaction decides, and not the one in the cancellation.
+#[tokio::test]
+async fn a_company_never_cancels_for_another() {
+    let mut it = setup().await;
+    let document = it.issue().await;
+    let cancellation = it.cancel(&document).await.unwrap();
+    let theirs = it.issue().await;
+    let other = Company::new(&mut it.app, 1).await;
+    let forged = Cancellation {
+        document_id: theirs.id,
+        ..cancellation
+    };
+    let json = serde_json::to_string(&forged).unwrap();
+    let sql = format!(
+        "select cancel_document(jsonb_set('{json}', '{{saved_at}}',
+             to_jsonb(floor(extract(epoch from now()))::bigint)))"
+    );
+    let mut app = it.server.connect(APP).await;
+    let error = other.run(&mut app, &sql).await.unwrap_err();
+    assert!(message(error).contains("cancellations_company_id_document_id_fkey"));
+    let locked = format!(
+        "select issued is null from lock_document('{}', '{}')",
+        theirs.id, other.admin
+    );
+    assert!(other.get::<bool>(&mut app, &locked).await);
+}
