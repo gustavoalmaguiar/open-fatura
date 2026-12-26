@@ -12,8 +12,19 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-sqlx = { version = "=0.9.1", default-features = false, features = ["migrate", "postgres", "runtime-tokio"] }
-
-[dev-dependencies]
 open-fatura-motor = { path = "../motor" }
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = "=1.0.157"
+sha2 = { version = "=0.11.3", default-features = false }
+sqlx = { version = "=0.9.1", default-features = false, features = ["json", "migrate", "postgres", "runtime-tokio", "uuid"] }
+tokio = { version = "=1.55.0", features = ["io-util", "net", "sync", "time"] }
+uuid = { version = "=1.30.0", features = ["serde"] }
+
+# The signing program only comes in for the tests. It can read the private key, and nothing here
+# should be able to.
+[dev-dependencies]
+open-fatura-assinatura = { path = "../assinatura" }
+quick-xml = "=0.43.0"
 tokio = { version = "=1.55.0", features = ["macros", "rt-multi-thread"] }
+uuid = { version = "=1.30.0", features = ["v7"] }
+xsd-schema = { version = "=0.4.1", features = ["xsd11"] }

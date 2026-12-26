@@ -7,7 +7,7 @@ Programa de faturação open source, a começar por Portugal. [Read this in Engl
 
 ## Em que ponto está
 
-O projeto começou em dezembro de 2026. Ainda não há nada para instalar. O motor já soma as linhas de um documento e calcula o IVA. Dá os mesmos totais que as 22 faturas com IVA do SAF-T de demonstração da AT, e confirma que as 19 séries desse ficheiro, com 36 documentos assinados, estão completas e por alterar. Escreve o ATCUD e o texto do código QR, conferidos com os sete exemplos da AT. Exporta as faturas para SAF-T, validado com o esquema oficial. Também corre no browser, em cerca de 70 KB comprimidos. O programa que guarda a chave e assina os documentos também já funciona. Para experimentares, segue os comandos no [AGENTS.md](AGENTS.md#comandos).
+O projeto começou em dezembro de 2026. Ainda não há nada para instalar. O motor já soma as linhas de um documento e calcula o IVA. Dá os mesmos totais que as 22 faturas com IVA do SAF-T de demonstração da AT, e confirma que as 19 séries desse ficheiro, com 36 documentos assinados, estão completas e por alterar. Escreve o ATCUD e o texto do código QR, conferidos com os sete exemplos da AT. Exporta as faturas para SAF-T, validado com o esquema oficial. Também corre no browser, em cerca de 70 KB comprimidos. O programa que guarda a chave e assina os documentos também já funciona. A base de dados já existe e emite faturas de formação: numera, assina e grava numa só operação, e recusa alterar ou apagar o que foi emitido. Ainda não há API nem ecrãs, por isso só os testes a usam. Como está feita e o que foi medido está em [docs/base-de-dados.md](docs/base-de-dados.md). Para experimentares, segue os comandos no [AGENTS.md](AGENTS.md#comandos).
 
 ## O que queremos fazer
 
