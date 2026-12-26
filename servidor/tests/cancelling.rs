@@ -494,7 +494,7 @@ async fn a_lost_connection_does_not_hide_other_changes() {
     let mut other = it.server.connect(common::ADMIN).await;
     let kill = "select count(pg_terminate_backend(pid)) from pg_stat_activity
         where wait_event_type = 'Lock' and usename = 'open_fatura_app'";
-    while it.company.get::<i64>(&mut other, kill).await == 0 {
+    while !check.is_finished() && it.company.get::<i64>(&mut other, kill).await == 0 {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     assert!(matches!(check.await.unwrap(), Err(IssueError::Database(_))));
@@ -651,6 +651,7 @@ async fn other_accounts_cannot_cancel() {
     for (function, call) in [
         ("cancel_document", "select cancel_document('{}')"),
         ("lock_document", "select lock_document(null, null)"),
+        ("hold_document", "select hold_document(null)"),
     ] {
         let error = other.execute(call).await.unwrap_err();
         let expected = format!("permission denied for function {function}");
