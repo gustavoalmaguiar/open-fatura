@@ -502,10 +502,7 @@ fn a_total_without_vat_details_has_no_region() {
         ..no_values(&signature)
     };
     let message = fields.message().unwrap();
-    assert!(
-        message.contains("*I1:0*L:100.00*N:0.00*O:100.00*Q:"),
-        "{message}"
-    );
+    assert!(message.contains("*I1:0*L:100.00*N:0.00*O:100.00*Q:"));
 }
 
 #[test]
@@ -584,10 +581,7 @@ fn zero_never_has_a_minus_sign() {
         ..fields(&taxes, &signature)
     };
     let message = fields.message().unwrap();
-    assert!(
-        message.contains("*I1:PT*I7:0.00*I8:0.00*N:0.00*O:0.00*Q:"),
-        "{message}"
-    );
+    assert!(message.contains("*I1:PT*I7:0.00*I8:0.00*N:0.00*O:0.00*Q:"));
 }
 
 #[test]
