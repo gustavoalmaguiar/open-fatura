@@ -384,11 +384,12 @@ create trigger takes_next_number before insert on documents
 
 create function mark_products() returns trigger language plpgsql as $$
 begin
-    -- In order, so that two documents never wait for each other.
+    -- In order, so that two documents never wait for each other. This lock lets others go on using
+    -- the products in their drafts.
     perform from products
         where company_id = current_company() and not has_documents
             and id in (select product_id from added)
-        order by id for update;
+        order by id for no key update;
     if found then
         update products set has_documents = true
             where company_id = current_company() and not has_documents
@@ -423,7 +424,8 @@ end $$;
 create trigger only_moves_forward before update on series
     for each row execute function check_series_change();
 
--- A page that is still open could save a draft again after someone issued it.
+-- A page that is still open could save a draft again after someone issued it. It has to look after
+-- inserting, because the insert waits for whoever is issuing the draft.
 create function refuse_issued_draft() returns trigger language plpgsql as $$
 begin
     if exists (select from documents where company_id = current_company() and id = new.id) then
@@ -431,7 +433,7 @@ begin
     end if;
     return new;
 end $$;
-create trigger only_until_issued before insert on drafts
+create trigger only_until_issued after insert on drafts
     for each row execute function refuse_issued_draft();
 
 create function check_membership_change() returns trigger language plpgsql as $$
