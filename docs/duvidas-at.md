@@ -117,7 +117,7 @@ Por agora, vai `0`, que é o que o SAF-T usa quando falta a assinatura. Está em
 Por agora, é o que planeamos. Nenhuma versão foi publicada.
 
 **6.2. É obrigatório comunicar as séries de formação, mesmo antes de haver certificado? Os seus documentos levam ATCUD e QR e entram no SAF-T?** O manual de comunicação de séries prevê o tipo F, de formação (Aspetos Específicos, 1.3.6), e aceita um pedido sem número de certificado.
-Por agora, prevemos comunicá-las com o tipo F e tratar os documentos como os outros.
+Por agora, prevemos comunicá-las com o tipo F e tratar os documentos como os outros. O ficheiro SAF-T deles leva no cabeçalho os dados de quem produz o programa, como os próprios documentos (Despacho, 1.5), embora a AT diga que esses campos são do sujeito passivo (pergunta frequente 2745).
 
 **6.3. Que dados de quem produz o programa vão no cabeçalho, se for uma pessoa e não uma empresa?**
 
@@ -128,6 +128,12 @@ Por agora, não estão. `scripts/fetch-official-files.sh` descarrega os que os t
 
 **6.6. Um documento de formação emitido antes do certificado leva a assinatura no SAF-T?** Um programa não certificado põe `0` nos campos `Hash` e `HashControl` (Portaria n.º 302/2016, anexo I, 4.1.4.4 e 4.1.4.5). A Portaria não diz o que fazer a esses documentos num ficheiro exportado depois da certificação.
 Por agora, sem certificado vai sempre `0`, e com certificado todos os documentos têm de estar assinados. Está em `motor/src/saft/mod.rs`.
+
+**6.7. O ficheiro de faturação de um só mês leva `F` ou `P` no campo do sistema contabilístico?** A Portaria n.º 302/2016 pede `P` nos ficheiros mensais das aplicações integradas, e diz que os das aplicações só de faturação têm "todas as tabelas anteriores" (anexo I, 1, alínea i)). Não é claro se isso inclui o `P`.
+Por agora, vai `F`. Está em `motor/src/saft/mod.rs`.
+
+**6.8. Que dados leva o registo de um cliente que mudou de morada ou ganhou NIF a meio do período?** Só pode haver um registo por cliente (anexo I, 2.2.1), e identificações diferentes pedem registos diferentes (pergunta frequente 2753). Não é dito se uma morada nova conta como outra identificação.
+Por agora, não conta: fica a do último documento do período. As faturas sem NIF de quem o ganhou depois ficam noutro registo, com um código próprio. Está em `servidor/src/saft.rs`.
 
 ## Pedido 7: notas de crédito e de débito
 
