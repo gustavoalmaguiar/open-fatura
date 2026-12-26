@@ -17,7 +17,7 @@ use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 pub const ADMIN: &str = "postgres";
@@ -103,8 +103,24 @@ impl Server {
         self.process.wait().unwrap();
     }
 
+    /// Postgres refuses to start while a process of the old server is still dying, so this insists,
+    /// like the programs that keep services running.
     pub fn restart(&mut self) {
+        let start = Instant::now();
         self.process = run(&self.folder);
+        loop {
+            let ended = self.process.try_wait().unwrap().is_some();
+            let log = fs::read_to_string(self.folder.join("log")).unwrap();
+            // It only gets to say this after it takes the place of the old one.
+            if !ended && log.contains("database system was") {
+                return;
+            }
+            assert!(start.elapsed().as_secs() < 10, "{log}");
+            if ended {
+                self.process = run(&self.folder);
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
     }
 
     fn options(&self, database: &str, role: &str) -> PgConnectOptions {
@@ -144,6 +160,8 @@ fn run(folder: &Path) -> Child {
         .arg("-k")
         .arg(folder)
         .args(["-c", "listen_addresses=", "-c", "shared_buffers=16MB"])
+        // `restart` reads the log.
+        .args(["-c", "logging_collector=off"])
         .stdout(Stdio::null())
         .stderr(fs::File::create(folder.join("log")).unwrap())
         .spawn()
