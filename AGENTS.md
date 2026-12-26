@@ -32,7 +32,7 @@ Se um segredo chegar a um commit, considera-o perdido: revoga-o primeiro, limpa 
 | `web/` | Ecrãs em React | AGPL-3.0-or-later |
 
 - `motor/` e `conformidade/` **não podem depender nem copiar código** das pastas AGPL. O contrário é permitido.
-- Por agora só existe `motor/`. Cria cada uma das outras só quando tiver código, com a respetiva licença.
+- Por agora existem `motor/` e `assinatura/`. Cria cada uma das outras só quando tiver código, com a respetiva licença.
 
 ## Regras fiscais
 
@@ -98,5 +98,14 @@ Motor no browser. Precisa do Chrome e de `cargo install wasm-bindgen-cli --versi
 scripts/build-wasm.sh
 scripts/test-wasm-in-browser.sh
 ```
+
+Programa de assinatura, para experimentar. Usa sempre uma chave feita na hora, fora do repositório.
+
+```sh
+cargo run -p open-fatura-assinatura -- generate-key <pasta>
+cargo run -p open-fatura-assinatura -- serve <pasta>/private-key.pem 1 <pasta>/socket
+```
+
+Quem conseguir abrir o socket consegue assinar documentos. Em produção, o socket fica numa pasta onde só entram o dono e o grupo da aplicação.
 
 Ainda não há código da aplicação. Quando mudares algum comando, mantém esta secção certa.
