@@ -1,0 +1,754 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! What the database refuses, whatever the application asks. Everything here goes straight to the
+//! database, as a mistake in the application would.
+#![allow(clippy::unwrap_used)]
+
+mod common;
+
+use common::{ADMIN, APP, OWNER, Server};
+use open_fatura_motor::is_series_identifier;
+use sqlx::postgres::PgConnection;
+use sqlx::{AssertSqlSafe, Executor, Row};
+
+/// Two companies with one row in each table. Company 1 is `A` and company 2 is `B`.
+const COMPANY: &str = "
+    insert into companies (id, nif, name, address, city, postal_code)
+        values ('{C}1', '599999993', 'Empresa', 'Rua', 'Lisboa', '1000-001');
+    insert into users (id) values ('{C}2');
+    insert into memberships (company_id, user_id, code, name, role)
+        values ('{C}1', '{C}2', 'u1', 'Pessoa', 'admin');
+    insert into series (company_id, id, kind, code, validation_code) values
+        ('{C}1', '{C}3', 'FT', 'A', 'AAAA1111'), ('{C}1', '{C}4', 'NC', 'A', 'AAAA2222');
+    insert into customers (company_id, id, code, nif, name, address, city, postal_code, country)
+        values ('{C}1', '{C}5', 'C1', '599999993', 'Cliente', 'Rua', 'Porto', '4000-001', 'PT');
+    insert into products (company_id, id, code, kind, description, unit)
+        values ('{C}1', '{C}6', 'P1', 'S', 'Consultoria', 'h');
+    insert into drafts (company_id, id, series_id, customer_id)
+        values ('{C}1', '{C}7', '{C}3', '{C}5');
+    insert into draft_lines (company_id, draft_id, line_number, product_id, quantity, unit_price,
+            vat_category, vat_percent)
+        values ('{C}1', '{C}7', 1, '{C}6', 1, 10, 'NOR', 23);
+    insert into audit_log (company_id, action) values ('{C}1', 'test');
+    insert into integrity_failures (company_id, problem) values ('{C}1', 'test');";
+
+/// A document with one line. Only the owner of the tables can write it like this.
+const DOCUMENT: &str = "
+    insert into documents (company_id, id, series_id, number, document_number, atcud, date,
+            system_entry_date, saved_at, user_code, cash_vat, issuer_nif, issuer_name,
+            issuer_address, issuer_city, issuer_postal_code, customer_id, customer_code,
+            customer_nif, customer_name, customer_address, customer_city, customer_postal_code,
+            customer_country, taxes, net, vat, gross, signature, key_version, content_hash)
+        values ('{C}1', '{C}8', '{C}3', 1, 'FT A/1', 'AAAA1111-1', '2026-03-10',
+            '2026-03-10 15:00', '2026-03-10 15:00Z', 'u1', false, '599999993',
+            'Produtor', 'Rua', 'Braga', '4700-001', '{C}5', 'C1', '599999993',
+            'Cliente', 'Rua', 'Porto', '4000-001', 'PT', '[]', 10.00, 2.30, 12.30,
+            repeat('a', 172), 1, sha256(''));
+    insert into document_lines (company_id, document_id, line_number, product_id, product_code,
+            product_kind, product_description, description, unit, quantity, unit_price,
+            discount_percent, tax_region, vat_category, vat_percent, tax_point_date)
+        values ('{C}1', '{C}8', 1, '{C}6', 'P1', 'S', 'Consultoria', 'Consultoria', 'h', 1, 10, 0,
+            'PT', 'NOR', 23, '2026-03-10');
+    insert into cancellations (company_id, document_id, user_code, system_entry_date, saved_at,
+            reason)
+        values ('{C}1', '{C}8', 'u1', '2026-03-10 15:01', '2026-03-10 15:01Z', 'Engano');";
+
+/// The document that comes after [`DOCUMENT`] in the same series.
+fn next_document() -> String {
+    DOCUMENT
+        .replace("'{C}8'", "'{C}9'")
+        .replace("1, 'FT A/1', 'AAAA1111-1'", "2, 'FT A/2', 'AAAA1111-2'")
+}
+
+/// Every table with rows that belong to a company.
+const TABLES: [&str; 13] = [
+    "companies",
+    "users",
+    "memberships",
+    "series",
+    "customers",
+    "products",
+    "drafts",
+    "draft_lines",
+    "documents",
+    "document_lines",
+    "cancellations",
+    "audit_log",
+    "integrity_failures",
+];
+
+/// Replaces `{C}` with the start of the identifiers of a company.
+fn of(company: char, sql: &str) -> String {
+    sql.replace(
+        "{C}",
+        &format!("{company}0000000-0000-7000-8000-00000000000"),
+    )
+}
+
+/// Runs statements in one transaction, for one company. Gives the number of rows of the last one,
+/// or why it was refused.
+async fn run(
+    connection: &mut PgConnection,
+    company: Option<char>,
+    sql: &str,
+) -> Result<u64, String> {
+    let set = company.map_or(String::new(), |company| {
+        of(company, "set local open_fatura.company_id = '{C}1';")
+    });
+    connection.execute("begin").await.unwrap();
+    let mut result = connection.execute(AssertSqlSafe(set)).await;
+    if result.is_ok() {
+        for statement in sql.split(';').filter(|part| !part.trim().is_empty()) {
+            result = connection
+                .execute(AssertSqlSafe(statement.to_string()))
+                .await;
+            if result.is_err() {
+                break;
+            }
+        }
+    }
+    let end = if result.is_ok() { "commit" } else { "rollback" };
+    connection.execute(end).await.unwrap();
+    result
+        .map(|done| done.rows_affected())
+        .map_err(|error| error.as_database_error().unwrap().message().to_string())
+}
+
+/// A server with companies A and B, and an issued document in each.
+async fn two_companies() -> Server {
+    let server = Server::new().await;
+    let mut app = server.connect(APP).await;
+    let mut owner = server.connect(OWNER).await;
+    for company in ['a', 'b'] {
+        run(&mut app, Some(company), &of(company, COMPANY))
+            .await
+            .unwrap();
+        // The company would be stopped.
+        let close = "update integrity_failures set closed_at = now(), report = 'ok'";
+        run(&mut owner, Some(company), close).await.unwrap();
+        run(&mut owner, Some(company), &of(company, DOCUMENT))
+            .await
+            .unwrap();
+    }
+    server
+}
+
+/// Runs a statement for company A, which has to be refused for this reason.
+async fn refused(connection: &mut PgConnection, sql: &str, reason: &str) {
+    let result = run(connection, Some('a'), &of('a', sql)).await;
+    let refused = matches!(&result, Err(why) if why.contains(reason));
+    assert!(refused, "{sql}\nexpected: {reason}\ngot: {result:?}");
+}
+
+async fn accepted(connection: &mut PgConnection, sql: &str) {
+    assert_eq!(
+        run(connection, Some('a'), &of('a', sql)).await,
+        Ok(1),
+        "{sql}"
+    );
+}
+
+const IMMUTABLE: &str = "never change or go away";
+const DENIED: &str = "permission denied";
+
+#[tokio::test]
+async fn only_training_series_exist() {
+    let server = two_companies().await;
+    for role in [APP, OWNER, ADMIN] {
+        let mut connection = server.connect(role).await;
+        let real = "insert into series (company_id, kind, code, validation_code, training)
+            values ('{C}1', 'FT', 'REAL', 'AAAA3333', false)";
+        refused(&mut connection, real, "series_only_for_training").await;
+    }
+    let mut owner = server.connect(OWNER).await;
+    let change = "update series set training = false where id = '{C}3'";
+    refused(&mut owner, change, "the identity of a series never changes").await;
+}
+
+/// Despacho n.º 8632/2014, 1.6.
+#[tokio::test]
+async fn documents_take_the_next_number_of_their_series() {
+    let server = two_companies().await;
+    let mut owner = server.connect(OWNER).await;
+    let not_next = "the number isn't the next one in the series";
+    let not_its_own = "the number isn't from this series";
+    let next = next_document();
+    let numbered = |number: u8| {
+        let new = format!("{number}, 'FT A/{number}', 'AAAA1111-{number}'");
+        next.replace("2, 'FT A/2', 'AAAA1111-2'", &new)
+    };
+    let other_series = format!("'{{C}}9', '{}', 2", of('b', "{C}3"));
+    for (document, reason) in [
+        (numbered(1), not_next),
+        (numbered(3), not_next),
+        (next.replace("'{C}9', '{C}3', 2", &other_series), not_next),
+        (next.replace("FT A/2", "FT B/2"), not_its_own),
+        (next.replace("FT A/2", "FT A/02"), not_its_own),
+        (next.replace("AAAA1111-2", "AAAA2222-2"), not_its_own),
+    ] {
+        refused(&mut owner, &document, reason).await;
+    }
+    accepted(&mut owner, &next).await;
+    let moved = "select from series where last_number = 2 and last_saved_at is not null";
+    accepted(&mut owner, moved).await;
+
+    let close = "update series set closed_at = now() where id = '{C}3'";
+    accepted(&mut owner, close).await;
+    let after = numbered(3).replace("'{C}9'", "'{C}a'");
+    refused(&mut owner, &after, "the series is closed").await;
+}
+
+/// Decreto-Lei n.º 28/2019, article 11(2)(c).
+#[tokio::test]
+async fn a_stopped_company_takes_no_documents() {
+    let server = two_companies().await;
+    let mut owner = server.connect(OWNER).await;
+    let mut app = server.connect(APP).await;
+    let stop = "insert into integrity_failures (company_id, problem) values ('{C}1', 'x')";
+    accepted(&mut app, stop).await;
+    refused(&mut owner, &next_document(), "the company is stopped").await;
+    let result = run(&mut owner, Some('b'), &of('b', &next_document())).await;
+    assert_eq!(result, Ok(1));
+}
+
+/// These also hold without the trigger that gives out the numbers.
+#[tokio::test]
+async fn a_number_is_only_used_once_and_in_its_company() {
+    let server = two_companies().await;
+    let mut owner = server.connect(OWNER).await;
+    let disable = "alter table documents disable trigger takes_next_number";
+    owner.execute(disable).await.unwrap();
+    let again = DOCUMENT.replace("'{C}8'", "'{C}9'");
+    refused(
+        &mut owner,
+        &again,
+        "documents_company_id_series_id_number_key",
+    )
+    .await;
+    let other_series = format!("'{{C}}9', '{}', 1", of('b', "{C}3"));
+    let foreign = again.replace("'{C}9', '{C}3', 1", &other_series);
+    refused(&mut owner, &foreign, "documents_company_id_series_id_fkey").await;
+}
+
+#[tokio::test]
+async fn issued_documents_never_change() {
+    let server = two_companies().await;
+    let changes = [
+        "update documents set customer_name = 'Outro' where id = '{C}8'",
+        "delete from documents where id = '{C}8'",
+        "update document_lines set quantity = 2 where document_id = '{C}8'",
+        "delete from document_lines where document_id = '{C}8'",
+        "update cancellations set reason = 'Outro' where document_id = '{C}8'",
+        "delete from cancellations where document_id = '{C}8'",
+        "update audit_log set action = 'other'",
+        "delete from audit_log",
+        "truncate documents cascade",
+        "truncate document_lines",
+        "truncate cancellations",
+        "truncate audit_log",
+        "truncate companies cascade",
+    ];
+    for (role, reason) in [(APP, DENIED), (OWNER, IMMUTABLE), (ADMIN, IMMUTABLE)] {
+        let mut connection = server.connect(role).await;
+        for change in changes {
+            refused(&mut connection, change, reason).await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn issued_documents_take_no_new_lines() {
+    let server = two_companies().await;
+    let (_, line) = DOCUMENT.split_once(';').unwrap();
+    let (line, _) = line.split_once(';').unwrap();
+    let another = line.replace("'{C}8', 1", "'{C}8', 2");
+    for (role, reason) in [
+        (APP, DENIED),
+        (OWNER, "issued documents don't take new lines"),
+        (ADMIN, "issued documents don't take new lines"),
+    ] {
+        let mut connection = server.connect(role).await;
+        refused(&mut connection, &another, reason).await;
+    }
+}
+
+#[tokio::test]
+async fn the_application_cannot_write_documents_or_numbers() {
+    let server = two_companies().await;
+    let mut app = server.connect(APP).await;
+    for write in [
+        "insert into documents select * from documents",
+        "insert into document_lines select * from document_lines",
+        "insert into cancellations select * from cancellations",
+        "update series set last_number = 1, last_saved_at = now()",
+        "insert into series (company_id, kind, code, validation_code, last_number)
+            values ('{C}1', 'FT', 'B', 'AAAA3333', 5)",
+        "update customers set has_documents = true",
+        "update products set has_documents = true",
+        "update companies set nif = '599999993'",
+        "update integrity_failures set closed_at = now(), report = 'ok'",
+        "insert into audit_log (company_id, at, action) values ('{C}1', '2020-01-01', 'x')",
+        "delete from integrity_failures",
+        "delete from memberships",
+        "delete from series",
+        "select * from _sqlx_migrations",
+        "create table other ()",
+    ] {
+        refused(&mut app, write, DENIED).await;
+    }
+}
+
+#[tokio::test]
+async fn a_company_only_sees_its_own_rows() {
+    let server = two_companies().await;
+    for role in [APP, OWNER] {
+        let mut connection = server.connect(role).await;
+        for table in TABLES {
+            for (company, expected) in [('a', "a0"), ('b', "b0")] {
+                let column = match table {
+                    "companies" | "users" => "id",
+                    _ => "company_id",
+                };
+                connection.execute("begin").await.unwrap();
+                let set = of(company, "set local open_fatura.company_id = '{C}1'");
+                connection.execute(AssertSqlSafe(set)).await.unwrap();
+                let select =
+                    format!("select distinct left({column}::text, 2) as start from {table}");
+                let rows = connection.fetch_all(AssertSqlSafe(select)).await.unwrap();
+                connection.execute("commit").await.unwrap();
+                let starts: Vec<&str> = rows.iter().map(|row| row.get("start")).collect();
+                assert_eq!(starts, [expected], "{table} as {role}");
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn without_a_company_nothing_is_seen_or_written() {
+    let server = two_companies().await;
+    for role in [APP, OWNER] {
+        let mut connection = server.connect(role).await;
+        // The second time, the setting exists and is empty, because a transaction used it.
+        for _ in 0..2 {
+            for table in TABLES {
+                let select = format!("select * from {table}");
+                assert_eq!(run(&mut connection, None, &select).await, Ok(0), "{table}");
+            }
+            // The first one inserts a company, and the second one a person.
+            for write in of('c', COMPANY).split(';').take(2) {
+                let result = run(&mut connection, None, write).await;
+                assert!(result.unwrap_err().contains("row-level security"));
+            }
+            accepted(&mut connection, "select * from companies").await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_company_never_writes_in_another() {
+    let server = two_companies().await;
+    let mut app = server.connect(APP).await;
+    let other = of('b', "'{C}1'");
+    for insert in COMPANY
+        .split(';')
+        .filter(|part| part.contains("company_id"))
+    {
+        // The same row with new identifiers, but in the other company.
+        let insert = insert
+            .replace("'{C}1'", &other)
+            .replace("{C}", &of('c', "{C}"));
+        refused(&mut app, &insert, "row-level security").await;
+    }
+    for change in [
+        "update companies set name = 'Outra' where id = '{C}1'",
+        "update memberships set name = 'Outra' where company_id = '{C}1'",
+        "update series set closed_at = now() where company_id = '{C}1' and kind = 'FT'",
+        "update customers set name = 'Outro' where company_id = '{C}1'",
+        "update products set unit = 'd' where company_id = '{C}1'",
+        "update drafts set date = null where company_id = '{C}1'",
+        "delete from draft_lines where company_id = '{C}1'",
+        "delete from drafts where company_id = '{C}1'",
+    ] {
+        let done = run(&mut app, Some('a'), &of('b', change)).await;
+        assert_eq!(done, Ok(0), "{change}");
+        assert_eq!(
+            run(&mut app, Some('b'), &of('b', change)).await,
+            Ok(1),
+            "{change}"
+        );
+    }
+}
+
+/// The checks of foreign keys don't follow the separation between companies.
+#[tokio::test]
+async fn rows_never_point_to_another_company() {
+    let server = two_companies().await;
+    let mut app = server.connect(APP).await;
+    for (column, id) in [("series_id", "{C}3"), ("customer_id", "{C}5")] {
+        let change = format!("update drafts set {column} = '{}'", of('b', id));
+        refused(&mut app, &change, "violates foreign key constraint").await;
+    }
+    let change = format!("update draft_lines set product_id = '{}'", of('b', "{C}6"));
+    refused(&mut app, &change, "violates foreign key constraint").await;
+}
+
+/// So that a new table can't be forgotten.
+#[tokio::test]
+async fn every_table_separates_companies() {
+    let server = Server::new().await;
+    let mut owner = server.connect(OWNER).await;
+    let rows = owner
+        .fetch_all(
+            "select relname::text as name, relrowsecurity and relforcerowsecurity as separated
+             from pg_class
+             where relnamespace = 'public'::regnamespace and relkind in ('r', 'p')
+                 and relname <> '_sqlx_migrations'",
+        )
+        .await
+        .unwrap();
+    let mut names: Vec<&str> = rows.iter().map(|row| row.get("name")).collect();
+    names.sort_unstable();
+    let mut expected = TABLES;
+    expected.sort_unstable();
+    assert_eq!(names, expected);
+    for row in &rows {
+        assert!(
+            row.get::<bool, _>("separated"),
+            "{}",
+            row.get::<&str, _>("name")
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_series_only_moves_forward() {
+    let server = two_companies().await;
+    let mut owner = server.connect(OWNER).await;
+    let gaps = "the numbers of a series have no gaps";
+    let next = "update series set last_number = {n}, last_saved_at = now() where id = '{C}3'";
+    refused(&mut owner, &next.replace("{n}", "3"), gaps).await;
+    accepted(&mut owner, &next.replace("{n}", "2")).await;
+    refused(&mut owner, &next.replace("{n}", "1"), gaps).await;
+    refused(&mut owner, &next.replace("{n}", "4"), gaps).await;
+
+    for change in ["kind = 'FR'", "code = 'B'", "validation_code = 'AAAA3333'"] {
+        let change = format!("update series set {change} where id = '{{C}}3'");
+        refused(
+            &mut owner,
+            &change,
+            "the identity of a series never changes",
+        )
+        .await;
+    }
+    refused(
+        &mut owner,
+        "delete from series where id = '{C}4'",
+        IMMUTABLE,
+    )
+    .await;
+
+    let mut app = server.connect(APP).await;
+    accepted(
+        &mut app,
+        "update series set closed_at = now() where id = '{C}3'",
+    )
+    .await;
+    let open = "update series set closed_at = null where id = '{C}3'";
+    refused(&mut app, open, "the series is closed").await;
+    refused(
+        &mut owner,
+        &next.replace("{n}", "3"),
+        "the series is closed",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn series_have_identifiers_the_at_accepts() {
+    let server = two_companies().await;
+    let mut app = server.connect(APP).await;
+    let insert = "insert into series (company_id, kind, code, validation_code)
+        values ('{C}1', 'FT', '{code}', '{validation}')";
+    let longest = "a".repeat(35);
+    let too_long = "a".repeat(36);
+    // The database and the engine have to agree.
+    for (number, code) in ["2026", "2026.A_b-1", &longest].into_iter().enumerate() {
+        assert!(is_series_identifier(code));
+        let insert = insert.replace("{validation}", &format!("AAAA333{number}"));
+        accepted(&mut app, &insert.replace("{code}", code)).await;
+    }
+    // Otherwise two documents would have the same ATCUD.
+    let same_atcud = insert
+        .replace("{validation}", "AAAA3330")
+        .replace("{code}", "C");
+    refused(
+        &mut app,
+        &same_atcud,
+        "series_company_id_validation_code_key",
+    )
+    .await;
+
+    let insert = insert.replace("{validation}", "AAAA4444");
+    for code in [
+        "", "a b", "a/1", "é", "a..b", "-a", "a-", "AT1", "at1", "a\n", &too_long,
+    ] {
+        assert!(!is_series_identifier(code));
+        refused(
+            &mut app,
+            &insert.replace("{code}", code),
+            "series_code_check",
+        )
+        .await;
+    }
+    // The AT doesn't tell upper from lower case.
+    refused(&mut app, &insert.replace("{code}", "a"), "series_code").await;
+}
+
+/// Despacho n.º 8632/2014, 3.3.6.
+#[tokio::test]
+async fn user_codes_are_never_used_again() {
+    let server = two_companies().await;
+    let mut owner = server.connect(OWNER).await;
+    accepted(&mut owner, "update memberships set removed_at = now()").await;
+    accepted(&mut owner, "insert into users (id) values ('{C}9')").await;
+    for code in ["u1", "U1"] {
+        let insert = format!(
+            "insert into memberships values ('{{C}}1', '{{C}}9', '{code}', 'Outra', 'member')"
+        );
+        refused(&mut owner, &insert, "memberships_code").await;
+    }
+    let change = "update memberships set code = 'u2'";
+    refused(&mut owner, change, "the code of a user never changes").await;
+    refused(&mut owner, "delete from memberships", IMMUTABLE).await;
+}
+
+/// Despacho n.º 8632/2014, 3.3.3 and 3.3.4.
+#[tokio::test]
+async fn customers_with_documents_keep_their_identity() {
+    let server = two_companies().await;
+    let mut owner = server.connect(OWNER).await;
+    let mut app = server.connect(APP).await;
+    for new in ["null", "'999999990'", "'123456789'"] {
+        let change = format!("update customers set nif = {new} where id = '{{C}}5'");
+        let locked = "the NIF of a customer with documents never changes";
+        refused(&mut app, &change, locked).await;
+    }
+    let move_away = "update customers set name = 'Novo', address = 'Outra' where id = '{C}5'";
+    accepted(&mut app, move_away).await;
+
+    // Everything can change until the first document.
+    let insert = "insert into customers (company_id, id, code, nif, name, address, city,
+        postal_code, country) values ('{C}1', '{C}9', 'C2', '599999993', '', '', '', '', 'PT')";
+    accepted(&mut app, insert).await;
+    let change = "update customers set nif = null, name = 'Outro' where id = '{C}9'";
+    accepted(&mut app, change).await;
+    let document = next_document().replace("'{C}5'", "'{C}9'");
+    accepted(&mut owner, &document).await;
+
+    let name = "update customers set name = 'Novo' where id = '{C}9'";
+    let no_name = "the name of a customer with documents and no NIF never changes";
+    refused(&mut app, name, no_name).await;
+    // Something that isn't a NIF doesn't open the way.
+    for blank in ["", " ", "\t", "5 9", "5*9", &"5".repeat(31)] {
+        let change = name.replace("set", &format!("set nif = '{blank}',"));
+        refused(&mut app, &change, "customers_nif_check").await;
+    }
+    let nif = "update customers set nif = '{nif}' where id = '{C}9'";
+    accepted(&mut app, &nif.replace("{nif}", "999999990")).await;
+    refused(&mut app, name, no_name).await;
+    let address = "update customers set address = 'Nova' where id = '{C}9'";
+    accepted(&mut app, address).await;
+    accepted(&mut app, &nif.replace("{nif}", "599999993")).await;
+    accepted(&mut app, name).await;
+
+    let used = "the customer has documents";
+    let code = "update customers set code = 'C3' where id = '{C}9'";
+    refused(&mut app, code, used).await;
+    refused(&mut app, "delete from customers where id = '{C}9'", used).await;
+    refused(
+        &mut owner,
+        "update customers set has_documents = false",
+        used,
+    )
+    .await;
+}
+
+/// Despacho n.º 8632/2014, 3.3.5.
+#[tokio::test]
+async fn products_with_documents_keep_their_description() {
+    let server = two_companies().await;
+    let mut owner = server.connect(OWNER).await;
+    let mut app = server.connect(APP).await;
+    let insert = "insert into products (company_id, id, code, kind, description, unit)
+        values ('{C}1', '{C}9', 'P2', 'S', 'Outra', 'h')";
+    accepted(&mut app, insert).await;
+    let change = "update products set description = 'Nova' where id = '{C}9'";
+    accepted(&mut app, change).await;
+    accepted(&mut app, "delete from products where id = '{C}9'").await;
+
+    let locked = "the description of a product with documents never changes";
+    refused(&mut app, "update products set description = 'Nova'", locked).await;
+    refused(&mut app, "update products set code = 'P2'", locked).await;
+    refused(
+        &mut owner,
+        "update products set has_documents = false",
+        locked,
+    )
+    .await;
+    refused(
+        &mut app,
+        "delete from products",
+        "the product has documents",
+    )
+    .await;
+    accepted(&mut app, "update products set unit = 'dia'").await;
+}
+
+/// Portaria n.º 302/2016, annex I, 2.2.1 and 2.4.2. Once there are documents, the codes can't be
+/// corrected any more.
+#[tokio::test]
+async fn codes_fit_in_saft() {
+    let server = two_companies().await;
+    let mut app = server.connect(APP).await;
+    for (table, longest) in [("customers", 30), ("products", 60)] {
+        let insert = match table {
+            "customers" => {
+                "insert into customers (company_id, code, name, address, city, postal_code, country)
+                    values ('{C}1', '{code}', '', '', '', '', 'PT')"
+            }
+            _ => {
+                "insert into products (company_id, code, kind, description, unit)
+                    values ('{C}1', '{code}', 'S', '', '')"
+            }
+        };
+        accepted(&mut app, &insert.replace("{code}", &"é".repeat(longest))).await;
+        for code in ["", &"é".repeat(longest + 1)] {
+            let insert = insert.replace("{code}", code);
+            refused(&mut app, &insert, &format!("{table}_code_check")).await;
+        }
+    }
+    // The generic customer has this name in SAF-T.
+    let generic = "update customers set code = 'Consumidor Final' where code <> 'C1'";
+    refused(&mut app, generic, "customers_code_check").await;
+}
+
+#[tokio::test]
+async fn drafts_can_be_incomplete() {
+    let server = two_companies().await;
+    let mut app = server.connect(APP).await;
+    // Someone is still writing this one.
+    let line = "insert into draft_lines (company_id, draft_id, line_number)
+        values ('{C}1', '{C}7', 2)";
+    accepted(&mut app, line).await;
+    // This isn't a day, but Postgres would take it.
+    for (table, column) in [("drafts", "date"), ("draft_lines", "tax_point_date")] {
+        let change = format!("update {table} set {column} = 'infinity'");
+        let check = format!("{table}_{column}_check");
+        refused(&mut app, &change, &check).await;
+    }
+}
+
+/// A page that is still open can't bring back a draft that is already a document.
+#[tokio::test]
+async fn an_issued_draft_does_not_come_back() {
+    let server = two_companies().await;
+    let mut app = server.connect(APP).await;
+    let again = "insert into drafts (company_id, id, series_id) values ('{C}1', '{C}8', '{C}3')";
+    refused(&mut app, again, "the draft was already issued").await;
+    let new = again.replace("{C}8", "{C}9");
+    accepted(&mut app, &new).await;
+}
+
+/// The SAF-T header only takes dates from 2000 on, so one document before that would be left out
+/// of every file.
+#[tokio::test]
+async fn documents_have_dates_that_fit_in_saft() {
+    let server = two_companies().await;
+    let mut owner = server.connect(OWNER).await;
+    for day in ["0202-03-10", "1999-12-31", "infinity"] {
+        let document = next_document();
+        let date = document.replace(
+            "'AAAA1111-2', '2026-03-10'",
+            &format!("'AAAA1111-2', '{day}'"),
+        );
+        refused(&mut owner, &date, "documents_date_check").await;
+        let line = document.replace("23, '2026-03-10'", &format!("23, '{day}'"));
+        refused(&mut owner, &line, "document_lines_tax_point_date_check").await;
+    }
+}
+
+#[tokio::test]
+async fn amounts_keep_every_digit() {
+    let server = two_companies().await;
+    let mut app = server.connect(APP).await;
+    let exact = "0.1234567890123456789012345678";
+    let change = format!("update draft_lines set quantity = {exact}");
+    accepted(&mut app, &change).await;
+    let check = format!("select from draft_lines where quantity::text = '{exact}'");
+    accepted(&mut app, &check).await;
+
+    let mut owner = server.connect(OWNER).await;
+    let document = next_document();
+    for (amounts, check) in [
+        ("10.001, 2.299, 12.300", "documents_net_check"),
+        ("10.00, 2.30, 12.31", "documents_total"),
+        ("-1.00, 2.30, 1.30", "documents_net_check"),
+        ("'NaN', 0.00, 'NaN'", "documents_net_check"),
+    ] {
+        let changed = document.replace("10.00, 2.30, 12.30", amounts);
+        refused(&mut owner, &changed, check).await;
+    }
+    for quantity in ["-1", "'NaN'", "'infinity'"] {
+        let changed = document.replace("'h', 1, 10", &format!("'h', {quantity}, 10"));
+        refused(&mut owner, &changed, "document_lines_quantity_check").await;
+    }
+}
+
+/// These come in later pull requests. The documents that already exist can't have to change.
+#[tokio::test]
+async fn there_is_room_for_credit_notes_and_cancellations() {
+    let server = two_companies().await;
+    let mut owner = server.connect(OWNER).await;
+    let invoice = "select (documents.*)::text from documents where number = 1 and company_id::text
+        like 'a%' and series_id::text like '%3'";
+    let mut admin = server.connect(ADMIN).await;
+    let before: String = admin.fetch_one(invoice).await.unwrap().get(0);
+    let correction = DOCUMENT
+        .replace(
+            "'{C}8', '{C}3', 1, 'FT A/1', 'AAAA1111-1'",
+            "'{C}9', '{C}4', 1, 'NC A/1', 'AAAA2222-1'",
+        )
+        .replace("'{C}8'", "'{C}9'");
+    accepted(&mut owner, &correction).await;
+    let after: String = admin.fetch_one(invoice).await.unwrap().get(0);
+    assert!(before == after);
+}
+
+#[tokio::test]
+async fn migrating_again_changes_nothing() {
+    let server = two_companies().await;
+    let mut owner = server.connect(OWNER).await;
+    open_fatura_servidor::migrate(&mut owner).await.unwrap();
+    accepted(&mut owner, "select from documents").await;
+}
+
+/// The separation between companies doesn't apply to a superuser.
+#[tokio::test]
+async fn refuses_accounts_with_too_many_privileges() {
+    for (role, change) in [
+        (ADMIN, "select"),
+        (OWNER, "alter role open_fatura_app bypassrls"),
+        (OWNER, "alter role open_fatura_owner superuser"),
+    ] {
+        let server = Server::empty().await;
+        let mut admin = server.connect(ADMIN).await;
+        admin.execute(change).await.unwrap();
+        let mut connection = server.connect(role).await;
+        let error = open_fatura_servidor::migrate(&mut connection)
+            .await
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("can't be superusers"),
+            "{change}: {error}"
+        );
+    }
+}
