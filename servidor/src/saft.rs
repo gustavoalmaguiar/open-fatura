@@ -1,0 +1,607 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Writes the SAF-T file of a company, from the documents as they were issued.
+//!
+//! Law: Portaria n.º 302/2016, annex I. The numbers in the comments are its field numbers.
+
+use crate::cancel::Cancellation;
+use crate::document::Document;
+use crate::integrity::snapshot;
+use crate::issue::{FINAL_CONSUMER_NIF, IssueError, Issuer, begin};
+use open_fatura_motor::saft::{
+    Address, Customer, Header, Invoice, InvoiceLine, InvoiceStatus, Product, ProductType,
+    Reference, SaftError, SaftWriter, SalesSummary, StatusChange, TaxTableEntry,
+};
+use open_fatura_motor::{
+    Decimal, ExemptionReason, Line, TaxRegion, Totals, VatCategory, parse_decimal,
+};
+use serde_json::json;
+use sqlx::postgres::{PgConnection, PgRow};
+use sqlx::types::Json;
+use sqlx::{AssertSqlSafe, Row};
+use std::collections::HashSet;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, BufWriter, Write};
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
+use uuid::Uuid;
+
+/// How many rows are in memory at a time.
+const PAGE: i64 = 1000;
+
+/// What a file covers: a year, or a whole month if the year is too big (annex I, 1(c) and 1(i), and
+/// AT, frequently asked question 2740). Whoever exports can't leave anything else out (Despacho n.º
+/// 8632/2014, 2.6.4 and 3.3.1).
+///
+/// The fiscal year is the calendar year. Companies with another one aren't supported yet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Period {
+    Year(u16),
+    Month { year: u16, month: u8 },
+}
+
+impl Period {
+    fn year(self) -> u16 {
+        match self {
+            Self::Year(year) | Self::Month { year, .. } => year,
+        }
+    }
+
+    /// The first day, and how long it lasts. `None` if there is no such period in SAF-T, which
+    /// starts in 2000.
+    fn start(self) -> Option<(String, &'static str)> {
+        let (month, length) = match self {
+            Self::Year(_) => (1, "1 year"),
+            Self::Month { month, .. } => (month, "1 month"),
+        };
+        let exists = (2000..=9999).contains(&self.year()) && (1..=12).contains(&month);
+        exists.then(|| (format!("{}-{month:02}-01", self.year()), length))
+    }
+}
+
+/// What to export, who asks for it and where to write it.
+#[derive(Debug, Clone, Copy)]
+pub struct ExportRequest<'a> {
+    pub company: Uuid,
+    /// Has to be an administrator of the company.
+    pub user: Uuid,
+    pub period: Period,
+    /// If there is already a file here, the new one takes its place once it's complete.
+    pub path: &'a Path,
+}
+
+/// A file that is complete and in its place.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Export {
+    pub start_date: String,
+    /// The end of the period, or the day of the export if it comes first.
+    pub end_date: String,
+    /// Cancelled ones included.
+    pub documents: u64,
+}
+
+impl Issuer {
+    /// Writes the SAF-T file of a period, with every document of the company.
+    ///
+    /// First it checks everything, as [`Self::verify`] does. If something was changed, the company
+    /// stops and there is no file. The check and the file see the database at the same moment, even
+    /// if others go on issuing.
+    ///
+    /// The file only gets its name when it's complete. Until then it ends in `.partial`, and it's
+    /// deleted if anything fails. One that is still there belongs to an export that is running, or to
+    /// a program that died.
+    ///
+    /// Only for training documents. The header has whoever makes the program, as the documents do
+    /// (docs/duvidas-at.md, 6.2). When there are real ones, it has to be the company.
+    pub async fn export_saft(&self, request: ExportRequest<'_>) -> Result<Export, IssueError> {
+        let ExportRequest { company, path, .. } = request;
+        let mut tx = snapshot(&self.pool, company).await?;
+        let scope = Scope::read(&mut tx, request).await?;
+        let Some(mut tx) = self.check_snapshot(tx, company).await?.ok() else {
+            return Err(IssueError::Stopped);
+        };
+        let partial = Partial::create(path, scope.id)?;
+        let documents = self.write_saft(&mut tx, &scope, &partial.file).await?;
+        drop(tx);
+        partial.file.sync_all()?;
+
+        // Before the file has its name, so that there is never one that isn't in the log.
+        let mut tx = begin(&self.pool, company).await?;
+        let stopped = "select exists (
+            select from integrity_failures
+            where company_id = current_company() and closed_at is null
+        )";
+        if sqlx::query_scalar(stopped).fetch_one(&mut *tx).await? {
+            return Err(IssueError::Stopped);
+        }
+        let export = Export {
+            start_date: scope.start_date,
+            end_date: scope.end_date,
+            documents,
+        };
+        sqlx::query(
+            "insert into audit_log (company_id, id, user_code, action, details)
+             values ($1, $2, $3, 'exported SAF-T', $4)",
+        )
+        .bind(company)
+        .bind(scope.id)
+        .bind(&scope.user_code)
+        .bind(Json(json!({
+            "start_date": export.start_date,
+            "end_date": export.end_date,
+            "documents": export.documents,
+        })))
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        partial.finish(path)?;
+        Ok(export)
+    }
+
+    async fn write_saft(
+        &self,
+        tx: &mut PgConnection,
+        scope: &Scope,
+        file: &File,
+    ) -> Result<u64, IssueError> {
+        let producer = &self.producer;
+        // The slash separates the two names (1.16).
+        let product_id = format!("open-fatura/{}", producer.name.replace('/', "-"));
+        let header = Header {
+            company_id: &producer.nif,
+            nif: &producer.nif,
+            company_name: &producer.name,
+            address: Address {
+                detail: &producer.address,
+                city: &producer.city,
+                postal_code: &producer.postal_code,
+                country: "PT",
+            },
+            fiscal_year: scope.fiscal_year,
+            start_date: &scope.start_date,
+            end_date: &scope.end_date,
+            date_created: &scope.today,
+            producer_nif: &producer.nif,
+            certificate: 0,
+            product_id: &product_id,
+            product_version: env!("CARGO_PKG_VERSION"),
+        };
+        let mut saft = SaftWriter::new(BufWriter::new(file), &header)?;
+        let split = write_customers(tx, scope, &mut saft).await?;
+        write_products(tx, scope, &mut saft).await?;
+        write_taxes(tx, scope, &mut saft).await?;
+
+        // The totals come before the documents (4.1.1 to 4.1.3), so these are read twice.
+        let mut summary = SalesSummary::default();
+        let mut documents = 0;
+        for_each_document(tx, scope, &split, |invoice| {
+            documents += 1;
+            summary.add(invoice)
+        })
+        .await?;
+        saft.start_invoices(&summary)?;
+        for_each_document(tx, scope, &split, |invoice| saft.invoice(invoice)).await?;
+        saft.finish()?;
+        Ok(documents)
+    }
+}
+
+/// What the file covers, and who asked for it.
+struct Scope {
+    /// Of the export, in the log.
+    id: Uuid,
+    user_code: String,
+    fiscal_year: u16,
+    start_date: String,
+    end_date: String,
+    /// In the time zone of the company, as in the documents.
+    today: String,
+}
+
+impl Scope {
+    async fn read(tx: &mut PgConnection, request: ExportRequest<'_>) -> Result<Self, IssueError> {
+        let row = sqlx::query(
+            "select uuidv7() as id, active_code($1) as user_code, exists (
+                 select from memberships
+                 where company_id = current_company() and user_id = $1 and role = 'admin'
+             ) as is_admin, exists (
+                 select from integrity_failures
+                 where company_id = current_company() and closed_at is null
+             ) as stopped,
+             to_char(clock_timestamp() at time zone c.time_zone, 'YYYY-MM-DD') as today
+             from companies c where c.id = current_company()",
+        )
+        .bind(request.user)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(IssueError::UnknownUser)?;
+        let user_code: Option<String> = row.try_get("user_code")?;
+        let user_code = user_code.ok_or(IssueError::UnknownUser)?;
+        if !row.try_get::<bool, _>("is_admin")? {
+            return Err(IssueError::NotAllowed);
+        }
+        if row.try_get("stopped")? {
+            return Err(IssueError::Stopped);
+        }
+        let today: String = row.try_get("today")?;
+        let (start_date, length) = request.period.start().ok_or(IssueError::InvalidPeriod)?;
+        if start_date > today {
+            return Err(IssueError::InvalidPeriod);
+        }
+        // A period that isn't over ends today (annex I, 1(c)), unless there are documents with a
+        // later date, which someone confirmed (Despacho n.º 8632/2014, 3.4.2).
+        let end_date = sqlx::query_scalar(
+            "select to_char(least(last, greatest($3::date, (
+                 select max(date) from documents
+                 where company_id = current_company() and date between $1::date and last
+             ))), 'YYYY-MM-DD')
+             from (select ($1::date + $2::interval - interval '1 day')::date as last) as period",
+        )
+        .bind(&start_date)
+        .bind(length)
+        .bind(&today)
+        .fetch_one(tx)
+        .await?;
+        Ok(Self {
+            id: row.try_get("id")?,
+            user_code,
+            fiscal_year: request.period.year(),
+            start_date,
+            end_date,
+            today,
+        })
+    }
+
+    /// The rows of a query over the documents of the period, page by page. `$1` and `$2` are its
+    /// first and last day.
+    ///
+    /// Each query needs a `name` of its own, because the driver keeps the columns of a `fetch` by its
+    /// text.
+    async fn for_each_row(
+        &self,
+        tx: &mut PgConnection,
+        name: &'static str,
+        query: &'static str,
+        mut then: impl FnMut(&PgRow) -> Result<(), IssueError>,
+    ) -> Result<(), IssueError> {
+        // A cursor sorts everything only once.
+        let declare = format!("declare {name} no scroll cursor for {query}");
+        sqlx::query(AssertSqlSafe(declare))
+            .bind(&self.start_date)
+            .bind(&self.end_date)
+            .execute(&mut *tx)
+            .await?;
+        loop {
+            let page = sqlx::query(AssertSqlSafe(format!("fetch {PAGE} from {name}")))
+                .fetch_all(&mut *tx)
+                .await?;
+            if page.is_empty() {
+                break;
+            }
+            page.iter().try_for_each(&mut then)?;
+        }
+        Ok(())
+    }
+}
+
+/// Writes the customers with documents in the period (AT, frequently asked question 2747), and gives
+/// the ones that got a NIF in the middle of it.
+///
+/// A customer has one record, with the data of its last document. But documents with and without a
+/// NIF need different ones (2753), or the first ones would look as if they had it.
+async fn write_customers<W: Write>(
+    tx: &mut PgConnection,
+    scope: &Scope,
+    saft: &mut SaftWriter<W>,
+) -> Result<HashSet<Uuid>, IssueError> {
+    let mut split = HashSet::new();
+    let query = "select *, count(*) over (partition by customer_code) > 1 as is_split
+         from (
+             select distinct on (customer_code, customer_nif) customer_id, customer_code,
+                 customer_nif, customer_name, customer_address, customer_city,
+                 customer_postal_code, customer_country
+             from documents
+             where company_id = current_company() and date between $1::date and $2::date
+             order by customer_code, customer_nif, saved_at desc, id desc
+         ) as customers
+         order by customer_code, customer_nif";
+    scope
+        .for_each_row(tx, "customers_of_file", query, |row| {
+            let customer_id: Option<Uuid> = row.try_get("customer_id")?;
+            if row.try_get("is_split")? {
+                split.extend(customer_id);
+            }
+            let nif = row.try_get("customer_nif")?;
+            let customer = Customer {
+                id: &customer_code(&split, customer_id, row.try_get("customer_code")?, nif),
+                tax_id: nif,
+                name: row.try_get("customer_name")?,
+                address: Address {
+                    detail: row.try_get("customer_address")?,
+                    city: row.try_get("customer_city")?,
+                    postal_code: row.try_get("customer_postal_code")?,
+                    country: row.try_get("customer_country")?,
+                },
+                self_billing: false,
+            };
+            Ok(saft.customer(&customer)?)
+        })
+        .await?;
+    Ok(split)
+}
+
+/// `CustomerID`. It's the code of the customer, except in the documents without a NIF of someone who
+/// also has documents with it.
+fn customer_code(split: &HashSet<Uuid>, id: Option<Uuid>, code: &str, nif: &str) -> String {
+    match id {
+        // SAF-T only takes 30 characters. If another customer has this code, which nobody would
+        // choose, the file isn't written.
+        Some(id) if nif == FINAL_CONSUMER_NIF && split.contains(&id) => {
+            id.simple().to_string().chars().take(30).collect()
+        }
+        _ => code.to_string(),
+    }
+}
+
+/// Writes the products in the documents of the period. The type is the one in the last document,
+/// because it can change. The description can't (Despacho n.º 8632/2014, 3.3.5).
+async fn write_products<W: Write>(
+    tx: &mut PgConnection,
+    scope: &Scope,
+    saft: &mut SaftWriter<W>,
+) -> Result<(), IssueError> {
+    let query = "select distinct on (l.product_code) l.product_code, l.product_kind,
+             l.product_description
+         from documents d
+             join document_lines l on l.company_id = current_company() and l.document_id = d.id
+         where d.company_id = current_company() and d.date between $1::date and $2::date
+         order by l.product_code, d.saved_at desc, d.id desc, l.line_number desc";
+    scope
+        .for_each_row(tx, "products_of_file", query, |row| {
+            Ok(saft.product(&product(
+                row.try_get("product_kind")?,
+                row.try_get("product_code")?,
+                row.try_get("product_description")?,
+            )?)?)
+        })
+        .await
+}
+
+/// Writes the taxes in the documents of the period.
+async fn write_taxes<W: Write>(
+    tx: &mut PgConnection,
+    scope: &Scope,
+    saft: &mut SaftWriter<W>,
+) -> Result<(), IssueError> {
+    let query =
+        "select l.tax_region, l.vat_category, trim_scale(l.vat_percent)::text as vat_percent
+         from documents d
+             join document_lines l on l.company_id = current_company() and l.document_id = d.id
+         where d.company_id = current_company() and d.date between $1::date and $2::date
+         group by 1, 2, trim_scale(l.vat_percent)
+         order by 1, 2, trim_scale(l.vat_percent)";
+    scope
+        .for_each_row(tx, "taxes_of_file", query, |row| {
+            let (tax_region, vat_category, vat_percent) = tax(
+                row.try_get("tax_region")?,
+                row.try_get("vat_category")?,
+                row.try_get("vat_percent")?,
+            )?;
+            Ok(saft.tax(&TaxTableEntry {
+                tax_region,
+                vat_category,
+                vat_percent,
+                // As in 2.5.1.3.
+                description: match vat_category {
+                    VatCategory::Reduced => "Taxa reduzida",
+                    VatCategory::Intermediate => "Taxa intermédia",
+                    VatCategory::Normal => "Taxa normal",
+                    VatCategory::Exempt => "Isenta",
+                    VatCategory::NotSubject => "Não sujeição",
+                },
+            })?)
+        })
+        .await
+}
+
+/// Goes through the documents of the period, series by series and in order.
+async fn for_each_document(
+    tx: &mut PgConnection,
+    scope: &Scope,
+    split: &HashSet<Uuid>,
+    mut then: impl FnMut(&Invoice<'_>) -> Result<(), SaftError>,
+) -> Result<(), IssueError> {
+    // In a series, later numbers never have earlier dates, so these are all the ones in between.
+    let series: Vec<(Uuid, i64, i64)> = sqlx::query_as(
+        "select s.id, d.first, d.last
+         from series s join (
+             select series_id, min(number) as first, max(number) as last from documents
+             where company_id = current_company() and date between $1::date and $2::date
+             group by series_id
+         ) as d on d.series_id = s.id
+         where s.company_id = current_company()
+         order by s.kind, s.code",
+    )
+    .bind(&scope.start_date)
+    .bind(&scope.end_date)
+    .fetch_all(&mut *tx)
+    .await?;
+    for (series, first, last) in series {
+        let mut next = first;
+        while next <= last {
+            let page = sqlx::query(
+                "select document_json(d) as document, cancellation_json(c) as cancellation
+                 from documents d
+                     left join cancellations c
+                         on c.company_id = current_company() and c.document_id = d.id
+                 where d.company_id = current_company() and d.series_id = $1
+                     and d.number >= $2 and d.number < $2 + $3 and d.number <= $4
+                 order by d.number",
+            )
+            .bind(series)
+            .bind(next)
+            .bind(PAGE)
+            .bind(last)
+            .fetch_all(&mut *tx)
+            .await?;
+            next += PAGE;
+            for row in &page {
+                let Json(mut document): Json<Document> = row.try_get("document")?;
+                let cancellation: Option<Json<Cancellation>> = row.try_get("cancellation")?;
+                let cancellation = cancellation.map(|Json(cancellation)| cancellation);
+                document.customer_code = customer_code(
+                    split,
+                    document.customer_id,
+                    &document.customer_code,
+                    &document.customer_nif,
+                );
+                let lines = document.motor_lines()?;
+                let totals = document.motor_totals()?;
+                with_invoice(&document, cancellation.as_ref(), &lines, &totals, &mut then)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Gives `then` the document as SAF-T has it. It borrows from too many places to be returned.
+pub(crate) fn with_invoice<T>(
+    document: &Document,
+    cancellation: Option<&Cancellation>,
+    lines: &[Line],
+    totals: &Totals,
+    then: impl FnOnce(&Invoice<'_>) -> Result<T, SaftError>,
+) -> Result<T, SaftError> {
+    let kind = document.kind();
+    let references: Vec<_> = document
+        .lines
+        .iter()
+        .map(|line| {
+            let number = line.corrects_document_number.as_deref();
+            let reason = line.correction_reason.as_deref();
+            number.map(|number| Reference::Invoice { number, reason })
+        })
+        .collect();
+    let mut invoice_lines = Vec::with_capacity(lines.len());
+    for ((line, amounts), references) in document.lines.iter().zip(lines).zip(&references) {
+        let exemption = line.exemption_code.as_deref();
+        invoice_lines.push(InvoiceLine {
+            line: amounts,
+            product_code: &line.product_code,
+            product_description: &line.product_description,
+            description: &line.description,
+            unit: &line.unit,
+            tax_point_date: &line.tax_point_date,
+            references: references.as_slice(),
+            exemption: exemption
+                .map(|code| {
+                    ExemptionReason::from_code(code)
+                        .ok_or(SaftError::InvalidField("TaxExemptionCode"))
+                })
+                .transpose()?,
+        });
+    }
+    then(&Invoice {
+        number: &document.document_number,
+        atcud: &document.atcud,
+        // The date is the one of the last change (AT, frequently asked question 2763).
+        status: match cancellation {
+            None => StatusChange {
+                status: InvoiceStatus::Normal,
+                date: &document.system_entry_date,
+                reason: None,
+                user: &document.user_code,
+            },
+            Some(cancellation) => StatusChange {
+                status: InvoiceStatus::Cancelled,
+                date: &cancellation.system_entry_date,
+                reason: Some(&cancellation.reason),
+                user: &cancellation.user_code,
+            },
+        },
+        // The program has no certificate yet (docs/duvidas-at.md, 6.6).
+        signature: None,
+        date: &document.date,
+        kind: kind.ok_or(SaftError::InvalidField("InvoiceType"))?,
+        cash_vat: document.cash_vat,
+        user: &document.user_code,
+        system_entry_date: &document.system_entry_date,
+        customer_id: &document.customer_code,
+        lines: &invoice_lines,
+        totals,
+        payments: &[],
+        withholdings: &[],
+    })
+}
+
+/// The next file, still with another name. It goes away if it never gets the right one.
+struct Partial {
+    file: File,
+    path: PathBuf,
+}
+
+impl Partial {
+    fn create(path: &Path, id: Uuid) -> io::Result<Self> {
+        // Next to the other, because a file only changes its name in a single step within a disk.
+        let mut partial = path.as_os_str().to_owned();
+        partial.push(format!(".{}.partial", id.simple()));
+        let path = PathBuf::from(partial);
+        // It has everything about the customers, so nobody else reads it.
+        let mut options = OpenOptions::new();
+        let file = options
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&path)?;
+        Ok(Self { file, path })
+    }
+
+    fn finish(self, path: &Path) -> io::Result<()> {
+        fs::rename(&self.path, path)
+    }
+}
+
+impl Drop for Partial {
+    fn drop(&mut self) {
+        // After it got its name, there is nothing here to delete.
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
+/// A tax in the types of the engine, from the text in the database.
+pub(crate) fn tax(
+    region: &str,
+    category: &str,
+    percent: &str,
+) -> Result<(TaxRegion, VatCategory, Decimal), SaftError> {
+    Ok((
+        TaxRegion::from_code(region).ok_or(SaftError::InvalidField("TaxCountryRegion"))?,
+        VatCategory::from_code(category).ok_or(SaftError::InvalidField("TaxCode"))?,
+        decimal(percent, "TaxPercentage")?,
+    ))
+}
+
+pub(crate) fn decimal(value: &str, field: &'static str) -> Result<Decimal, SaftError> {
+    parse_decimal(value).ok_or(SaftError::InvalidField(field))
+}
+
+/// A product as SAF-T has it. The kind is its code there.
+pub(crate) fn product<'a>(
+    kind: &str,
+    code: &'a str,
+    description: &'a str,
+) -> Result<Product<'a>, SaftError> {
+    let kind = match kind {
+        "P" => ProductType::Product,
+        "S" => ProductType::Service,
+        "O" => ProductType::Other,
+        "E" => ProductType::ExciseDuty,
+        "I" => ProductType::TaxOrCharge,
+        _ => return Err(SaftError::InvalidField("ProductType")),
+    };
+    Ok(Product {
+        kind,
+        code,
+        description,
+        barcode: None,
+    })
+}

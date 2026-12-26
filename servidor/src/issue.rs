@@ -2,11 +2,9 @@
 use crate::document::{Document, DocumentTax, Issued};
 use crate::draft::{Draft, DraftCustomer};
 use crate::integrity::{Keys, Problem, Stored};
+use crate::saft::{product, with_invoice};
 use crate::signer::{SignerError, SigningProgram};
-use open_fatura_motor::saft::{
-    Address, Customer, Invoice, InvoiceLine, InvoiceStatus, InvoiceType, Product, ProductType,
-    Reference, SaftError, StatusChange,
-};
+use open_fatura_motor::saft::{Address, Customer, InvoiceStatus, InvoiceType, SaftError};
 use open_fatura_motor::{
     Amounts, Clock, Decimal, DocumentNumber, ExemptionReason, LastDocument, Line, NumberingError,
     QrError, QrFields, SeriesState, SignedFields, Totals, Warning, totals,
@@ -14,7 +12,7 @@ use open_fatura_motor::{
 use sqlx::postgres::{PgConnection, PgPool};
 use sqlx::types::Json;
 use sqlx::{AssertSqlSafe, Postgres, Row, Transaction};
-use std::{error, fmt};
+use std::{error, fmt, io};
 use uuid::Uuid;
 
 /// Why a document wasn't issued. No number was used, and the draft is still there.
@@ -26,7 +24,7 @@ pub enum IssueError {
     DraftChanged,
     /// The user isn't in the company, or has left it.
     UnknownUser,
-    /// Only administrators can cancel documents.
+    /// Only administrators can cancel documents and export them.
     NotAllowed,
     /// Someone has to say that the customer doesn't have the original (AT, frequently asked question
     /// 2764).
@@ -52,6 +50,10 @@ pub enum IssueError {
     Stopped,
     /// The customer or a product changed at the same time, or the series is too busy. Try again.
     Busy,
+    /// There is no such year or month, or it hasn't started yet.
+    InvalidPeriod,
+    /// The file to export couldn't be written.
+    File(io::Error),
     /// If the connection was lost, the document may have been issued. Asking again tells.
     Database(sqlx::Error),
 }
@@ -145,6 +147,8 @@ impl fmt::Display for IssueError {
             Self::Signer(error) => error.fmt(f),
             Self::Stopped => f.write_str("the company is stopped, because its documents changed"),
             Self::Busy => f.write_str("something else is changing the same data, try again"),
+            Self::InvalidPeriod => f.write_str("there is no such period, or it hasn't started"),
+            Self::File(error) => error.fmt(f),
             Self::Database(error) => error.fmt(f),
         }
     }
@@ -172,13 +176,22 @@ impl From<sqlx::Error> for IssueError {
 
 impl From<SaftError> for IssueError {
     fn from(error: SaftError) -> Self {
-        Self::Invalid(error)
+        match error {
+            SaftError::Io(error) => Self::File(error),
+            error => Self::Invalid(error),
+        }
+    }
+}
+
+impl From<io::Error> for IssueError {
+    fn from(error: io::Error) -> Self {
+        Self::File(error)
     }
 }
 
 /// What goes in the documents of final consumers (Portaria n.º 302/2016, annex I, 2.2).
 const FINAL_CONSUMER: &str = "Consumidor final";
-const FINAL_CONSUMER_NIF: &str = "999999990";
+pub(crate) const FINAL_CONSUMER_NIF: &str = "999999990";
 
 /// Who makes the program. Training documents show this in the header, instead of the company
 /// (Despacho n.º 8632/2014, 1.5). What to show for a person is still an open question
@@ -210,7 +223,7 @@ pub struct Issuer {
     pub(crate) pool: PgPool,
     pub(crate) keys: Keys,
     signer: SigningProgram,
-    producer: Producer,
+    pub(crate) producer: Producer,
 }
 
 impl Issuer {
@@ -698,56 +711,23 @@ fn check(document: &Document, lines: &[Line], totals: &Totals) -> Result<(), Saf
     if !is_recent(&document.date) {
         return Err(SaftError::InvalidField("InvoiceDate"));
     }
-    let kind = document.kind();
-    let document_type = kind.ok_or(SaftError::InvalidField("InvoiceType"))?;
-    let references: Vec<_> = document
-        .lines
-        .iter()
-        .map(|line| {
-            let number = line.corrects_document_number.as_deref();
-            let reason = line.correction_reason.as_deref();
-            number.map(|number| Reference::Invoice { number, reason })
-        })
-        .collect();
-    let mut invoice_lines = Vec::with_capacity(lines.len());
-    for ((line, amounts), references) in document.lines.iter().zip(lines).zip(&references) {
-        let kind = match line.product_kind.as_str() {
-            "P" => ProductType::Product,
-            "S" => ProductType::Service,
-            "O" => ProductType::Other,
-            "E" => ProductType::ExciseDuty,
-            "I" => ProductType::TaxOrCharge,
-            _ => return Err(SaftError::InvalidField("ProductType")),
-        };
+    for line in &document.lines {
+        product(
+            &line.product_kind,
+            &line.product_code,
+            &line.product_description,
+        )?
+        .check()?;
         if !is_recent(&line.tax_point_date) {
             return Err(SaftError::InvalidField("TaxPointDate"));
         }
-        Product {
-            kind,
-            code: &line.product_code,
-            description: &line.product_description,
-            barcode: None,
-        }
-        .check()?;
-        let exemption = line
-            .exemption_code
-            .as_deref()
-            .and_then(ExemptionReason::from_code)
-            // The one in a note is from the invoice, which may be older.
-            .filter(|reason| references.is_some() || reason.is_valid_on(&document.date));
-        if exemption.is_none() && line.exemption_code.is_some() {
+        // The one in a note is from the invoice, which may be older.
+        let exemption = line.exemption_code.as_deref();
+        let reason = exemption.and_then(ExemptionReason::from_code);
+        if line.corrects_line.is_none() && reason.is_some_and(|it| !it.is_valid_on(&document.date))
+        {
             return Err(SaftError::InvalidField("TaxExemptionCode"));
         }
-        invoice_lines.push(InvoiceLine {
-            line: amounts,
-            product_code: &line.product_code,
-            product_description: &line.product_description,
-            description: &line.description,
-            unit: &line.unit,
-            tax_point_date: &line.tax_point_date,
-            references: references.as_slice(),
-            exemption,
-        });
     }
     Customer {
         id: &document.customer_code,
@@ -762,28 +742,7 @@ fn check(document: &Document, lines: &[Line], totals: &Totals) -> Result<(), Saf
         self_billing: false,
     }
     .check()?;
-    Invoice {
-        number: &document.document_number,
-        atcud: &document.atcud,
-        status: StatusChange {
-            status: InvoiceStatus::Normal,
-            date: &document.system_entry_date,
-            reason: None,
-            user: &document.user_code,
-        },
-        signature: None,
-        date: &document.date,
-        kind: document_type,
-        cash_vat: document.cash_vat,
-        user: &document.user_code,
-        system_entry_date: &document.system_entry_date,
-        customer_id: &document.customer_code,
-        lines: &invoice_lines,
-        totals,
-        payments: &[],
-        withholdings: &[],
-    }
-    .check()
+    with_invoice(document, None, lines, totals, |invoice| invoice.check())
 }
 
 /// Whether the QR code can have the document. It refuses some things that SAF-T takes, and a

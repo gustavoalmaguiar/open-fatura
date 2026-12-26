@@ -8,9 +8,9 @@ use crate::signer::SignerError;
 use open_fatura_motor::{DocumentNumber, Notice, PublicKey, SeriesVerifier, SignedFields};
 use serde::Deserialize;
 use serde_json::Value;
-use sqlx::postgres::PgConnection;
+use sqlx::postgres::{PgConnection, PgPool};
 use sqlx::types::Json;
-use sqlx::{AssertSqlSafe, Row};
+use sqlx::{AssertSqlSafe, Postgres, Row, Transaction};
 use std::collections::BTreeMap;
 use uuid::Uuid;
 
@@ -154,28 +154,36 @@ impl Issuer {
     /// Gives the first problem of each series, and the first one of the cancellations. It's empty if
     /// everything is intact.
     pub async fn verify(&self, company: Uuid) -> Result<Vec<String>, IssueError> {
-        let mut tx = begin(&self.pool, company).await?;
-        // Everything as it was at this moment, even if others go on issuing.
-        sqlx::query("set transaction isolation level repeatable read read only")
-            .execute(&mut *tx)
-            .await?;
+        let tx = snapshot(&self.pool, company).await?;
+        let result = self.check_snapshot(tx, company).await?;
+        Ok(result.err().unwrap_or_default())
+    }
+
+    /// Checks the company as this transaction sees it. If it's intact, gives the transaction back, to
+    /// go on reading the same. If not, stops the company and gives the problems.
+    pub(crate) async fn check_snapshot(
+        &self,
+        mut tx: Transaction<'static, Postgres>,
+        company: Uuid,
+    ) -> Result<Result<Transaction<'static, Postgres>, Vec<String>>, IssueError> {
         let mut found = Found::default();
         let ended = self.check_everything(&mut tx, &mut found).await;
-        // Nothing was written, and the connection may be gone.
-        drop(tx);
         if !found.problems.is_empty() {
+            // Nothing was written, and the connection may be gone.
+            drop(tx);
             let mut tx = begin(&self.pool, company).await?;
             for problem in &found.problems {
                 stop(&mut tx, company, problem).await?;
             }
             tx.commit().await?;
+            // Only now, so that an error half way doesn't hide what was already found.
+            ended?;
+            check_known(found.unknown_key)?;
+            return Ok(Err(found.problems));
         }
-        // Only now, so that an error half way doesn't hide what was already found.
         ended?;
-        match found.unknown_key {
-            Some(version) => Err(IssueError::Signer(SignerError::UnknownKey(version))),
-            None => Ok(found.problems),
-        }
+        check_known(found.unknown_key)?;
+        Ok(Ok(tx))
     }
 
     async fn check_everything(
@@ -285,6 +293,25 @@ impl Issuer {
         }
         Ok(())
     }
+}
+
+fn check_known(unknown_key: Option<u32>) -> Result<(), IssueError> {
+    match unknown_key {
+        Some(version) => Err(IssueError::Signer(SignerError::UnknownKey(version))),
+        None => Ok(()),
+    }
+}
+
+/// A transaction that sees the company as it is now, even if others go on issuing.
+pub(crate) async fn snapshot(
+    pool: &PgPool,
+    company: Uuid,
+) -> Result<Transaction<'static, Postgres>, sqlx::Error> {
+    let mut tx = begin(pool, company).await?;
+    sqlx::query("set transaction isolation level repeatable read read only")
+        .execute(&mut *tx)
+        .await?;
+    Ok(tx)
 }
 
 /// Looks for lines whose document is gone, and for notes whose invoice is. If they were the last ones
