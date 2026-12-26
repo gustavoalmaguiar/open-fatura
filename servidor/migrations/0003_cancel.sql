@@ -18,8 +18,14 @@ alter table audit_log
 -- hash, and one that is deleted, changed or made up directly in the database shows.
 create unique index audit_log_cancellations on audit_log (company_id, document_id)
     where action = 'cancelled a document';
-create policy only_cancelling_logs_it on audit_log as restrictive for insert to open_fatura_app
-    with check (action <> 'cancelled a document');
+-- Only `cancel_document` writes these, with the privileges of the owner of the tables.
+do $$
+begin
+    execute format(
+        'create policy only_cancelling_logs_it on audit_log as restrictive for insert
+         with check (action <> ''cancelled a document'' or current_user = %L)', current_user
+    );
+end $$;
 
 create function check_cancellation() returns trigger language plpgsql as $$
 begin
@@ -35,11 +41,48 @@ end $$;
 create trigger only_when_intact before insert on cancellations
     for each row execute function check_cancellation();
 
+-- In seconds since 1970. Null for infinity, which only gets there if someone puts it there. An error
+-- would keep the application from telling that the row was changed.
+create function epoch(moment timestamptz) returns bigint language sql stable
+    return case when isfinite(moment) then extract(epoch from moment)::bigint end;
+
+-- The same as before, except for that.
+create or replace function document_json(d documents) returns jsonb language sql stable
+    return to_jsonb(d) || jsonb_build_object(
+        'saved_at', epoch(d.saved_at),
+        'net', d.net::text,
+        'vat', d.vat::text,
+        'gross', d.gross::text,
+        'content_hash', encode(d.content_hash, 'hex'),
+        'lines', (
+            select coalesce(jsonb_agg(
+                to_jsonb(l) || jsonb_build_object(
+                    'quantity', l.quantity::text,
+                    'unit_price', l.unit_price::text,
+                    'discount_percent', l.discount_percent::text,
+                    'vat_percent', l.vat_percent::text
+                )
+                order by l.line_number
+            ), '[]')
+            from document_lines l
+            where l.company_id = current_company() and l.document_id = d.id
+        )
+    );
+
 -- A cancellation as `Cancellation` reads it in the application.
 create function cancellation_json(c cancellations) returns jsonb language sql stable
     return to_jsonb(c) || jsonb_build_object(
-        'saved_at', extract(epoch from c.saved_at)::bigint,
+        'saved_at', epoch(c.saved_at),
         'content_hash', encode(c.content_hash, 'hex')
+    );
+
+-- The hash that the log has for a cancelled document. Null if the log doesn't say that it was
+-- cancelled, and empty if it does, but without a hash.
+create function logged_cancellation(p_document uuid) returns text language sql stable
+    return (
+        select coalesce(details ->> 'content_hash', '') from audit_log
+        where company_id = current_company() and document_id = p_document
+            and action = 'cancelled a document'
     );
 
 -- A document with its cancellation, and what's needed to check both.
@@ -58,11 +101,7 @@ create function issued_json(p_document uuid) returns jsonb language sql stable
                 select cancellation_json(c) from cancellations c
                 where c.company_id = current_company() and c.document_id = d.id
             ),
-            'logged_cancellation', (
-                select l.details ->> 'content_hash' from audit_log l
-                where l.company_id = current_company() and l.document_id = d.id
-                    and l.action = 'cancelled a document'
-            )
+            'logged_cancellation', logged_cancellation(d.id)
         )
         from documents d
         where d.company_id = current_company() and d.id = p_document

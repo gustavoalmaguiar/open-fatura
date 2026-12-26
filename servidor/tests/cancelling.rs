@@ -303,6 +303,27 @@ async fn a_clock_that_is_behind_needs_confirmation() {
     assert_eq!(it.count(log).await, 1);
 }
 
+/// Once someone confirms a clock that is behind, the last document of the company can be older than
+/// others. Each one is still compared with its own time.
+#[tokio::test]
+async fn a_document_is_not_cancelled_before_it_was_issued() {
+    let mut it = setup().await;
+    let first = it.issue().await;
+    // As if the clock had been an hour ahead, and then it was corrected.
+    let ahead = Document {
+        saved_at: first.saved_at + 3600,
+        ..first.clone()
+    };
+    it.tamper("update documents set saved_at = saved_at + interval '1 hour'")
+        .await;
+    it.replace(&mut ahead.clone()).await;
+    let result = it.cancel(&first).await;
+    assert!(matches!(
+        result,
+        Err(IssueError::NeedsConfirmation(warnings)) if warnings == [Warning::ClockBehind]
+    ));
+}
+
 /// The time is the one after waiting for the document, not the one in which it started waiting.
 #[tokio::test]
 async fn the_time_is_the_one_after_waiting() {
@@ -368,11 +389,25 @@ async fn changed_cancellations_stop_the_company() {
             "update cancellations set content_hash = sha256('')",
             changed,
         ),
+        // This one can't even be read as a number of seconds.
+        ("update cancellations set saved_at = 'infinity'", changed),
         ("delete from cancellations", gone),
         // Only the log says it's another one.
         (
             "delete from audit_log where action = 'cancelled a document'",
             changed,
+        ),
+        (
+            "update audit_log set details = details - 'content_hash'
+             where action = 'cancelled a document'",
+            changed,
+        ),
+        // The log still says that it was cancelled, although not how.
+        (
+            "with c as (delete from cancellations)
+             update audit_log set details = details - 'content_hash'
+             where action = 'cancelled a document'",
+            gone,
         ),
     ] {
         it.company = Company::new(&mut it.app, 2).await;
@@ -381,6 +416,41 @@ async fn changed_cancellations_stop_the_company() {
         it.tamper(change).await;
         assert_eq!(it.stops_for(&document).await, [problem], "{change}");
     }
+}
+
+/// What was changed in one place can't keep the rest from being found.
+#[tokio::test]
+async fn an_empty_record_in_the_log_does_not_hide_other_changes() {
+    let mut it = setup().await;
+    let document = it.issue().await;
+    it.issue().await;
+    it.cancel(&document).await.unwrap();
+    it.tamper("update documents set customer_name = 'Outro' where number = 1")
+        .await;
+    let empty = "insert into audit_log (company_id, action)
+        select id, 'cancelled a document' from companies";
+    it.tamper(empty).await;
+    let problems = it.issuer.verify(it.company.id).await.unwrap();
+    let changed = "FT A/1: the content isn't the one that was issued";
+    assert!(problems.contains(&changed.to_string()), "{problems:?}");
+    assert_eq!(problems.len(), 2);
+    assert!(it.is_stopped().await);
+}
+
+/// The same when the cancellations can't be read at all.
+#[tokio::test]
+async fn an_error_does_not_hide_other_changes() {
+    let mut it = setup().await;
+    it.issue().await;
+    it.issue().await;
+    it.tamper("update documents set customer_name = 'Outro' where number = 1")
+        .await;
+    let mut owner = it.server.connect(OWNER).await;
+    let revoke = "revoke select on cancellations from open_fatura_app";
+    owner.execute(revoke).await.unwrap();
+    let result = it.issuer.verify(it.company.id).await;
+    assert!(matches!(result, Err(IssueError::Database(_))));
+    assert!(it.is_stopped().await);
 }
 
 /// The hash has no secret, so anyone can work it out again. The log still has the original one.

@@ -71,7 +71,8 @@ impl Stored {
     }
 }
 
-/// Reads the cancellation of a document, if it's the one that was saved. The log keeps its hash.
+/// Reads the cancellation of a document, if it's the one that was saved. `logged` is the hash that
+/// the log has for it, from `logged_cancellation`.
 fn check_cancellation(
     cancellation: Option<Value>,
     logged: Option<String>,
@@ -221,7 +222,9 @@ impl Issuer {
                 Err(Problem::UnknownKey(version)) => unknown_key = Some(version),
             }
         }
-        problems.extend(first_changed_cancellation(&mut tx).await?);
+        // An error here can't keep the problems above from being saved.
+        let cancellations = first_changed_cancellation(&mut tx).await;
+        problems.extend(cancellations.as_ref().ok().cloned().flatten());
         tx.commit().await?;
         if !problems.is_empty() {
             let mut tx = begin(&self.pool, company).await?;
@@ -231,6 +234,7 @@ impl Issuer {
             tx.commit().await?;
         }
         // Only now, so that what was found in the other series isn't lost.
+        cancellations?;
         match unknown_key {
             Some(version) => Err(IssueError::Signer(SignerError::UnknownKey(version))),
             None => Ok(problems),
@@ -268,15 +272,12 @@ async fn first_changed_cancellation(tx: &mut PgConnection) -> Result<Option<Stri
              where company_id = current_company() and action = 'cancelled a document'
          )
          select cancelled.document_id, d.document_number, cancellation_json(c) as cancellation,
-             l.details ->> 'content_hash' as logged
+             logged_cancellation(cancelled.document_id) as logged
          from cancelled
              left join documents d
                  on d.company_id = current_company() and d.id = cancelled.document_id
              left join cancellations c
-                 on c.company_id = current_company() and c.document_id = cancelled.document_id
-             left join audit_log l
-                 on l.company_id = current_company() and l.document_id = cancelled.document_id
-                     and l.action = 'cancelled a document'",
+                 on c.company_id = current_company() and c.document_id = cancelled.document_id",
     )
     .execute(&mut *tx)
     .await?;
@@ -289,7 +290,8 @@ async fn first_changed_cancellation(tx: &mut PgConnection) -> Result<Option<Stri
         }
         for row in page {
             let Some(number) = row.try_get::<Option<String>, _>("document_number")? else {
-                let document: Uuid = row.try_get("document_id")?;
+                let document: Option<Uuid> = row.try_get("document_id")?;
+                let document = document.unwrap_or_default();
                 return Ok(Some(format!("the cancelled document {document} is gone")));
             };
             let cancellation: Option<Json<Value>> = row.try_get("cancellation")?;

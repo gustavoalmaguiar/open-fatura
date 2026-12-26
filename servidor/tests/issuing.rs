@@ -496,6 +496,7 @@ async fn a_changed_document_stops_the_company() {
         "update documents set date = date - 1",
         "update documents set customer_name = 'Outro'",
         "update documents set key_version = 2",
+        "update documents set saved_at = 'infinity'",
         "update documents set taxes = '[]'",
         // These don't even have the shape of a document any more.
         "update documents set taxes = '[{}]'",

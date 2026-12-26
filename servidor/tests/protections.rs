@@ -224,6 +224,19 @@ async fn the_application_cannot_make_up_a_cancellation() {
     let cancelled = log.replace("{action}", "cancelled a document");
     refused(&mut app, &cancelled, "row-level security").await;
     accepted(&mut app, &log.replace("{action}", "saw a document")).await;
+    // Neither does another account with the same privileges.
+    let mut admin = server.connect(ADMIN).await;
+    admin
+        .execute(
+            "create role other_app login;
+             grant select on all tables in schema public to other_app;
+             grant insert (company_id, action, details) on audit_log to other_app",
+        )
+        .await
+        .unwrap();
+    let mut other = server.connect("other_app").await;
+    refused(&mut other, &cancelled, "row-level security").await;
+    accepted(&mut other, &log.replace("{action}", "saw a document")).await;
     // And only once for each document.
     let mut owner = server.connect(OWNER).await;
     accepted(&mut owner, &cancelled).await;

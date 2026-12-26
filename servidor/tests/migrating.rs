@@ -9,7 +9,7 @@ use common::{APP, Company, OWNER, Server, Signing, issuer};
 use open_fatura_assinatura::{SignRequest, Signer};
 use sha2::{Digest, Sha256};
 use sqlx::migrate::{Migration, MigrationType, Migrator};
-use sqlx::{Executor, SqlSafeStr};
+use sqlx::{AssertSqlSafe, Executor, Row, SqlSafeStr};
 use uuid::Uuid;
 
 /// A document as the first version of the application wrote it. The content hash is the SHA-256 of
@@ -50,9 +50,12 @@ async fn documents_from_before_the_migrations_are_still_intact() {
     let mut drafts: Vec<Uuid> = Vec::new();
     for number in 1..=3 {
         let draft = company.draft(&mut app).await;
+        // The time has to be the one of the transaction that saves it.
+        let begin = format!("begin; set local open_fatura.company_id = '{}'", company.id);
+        app.execute(AssertSqlSafe(begin)).await.unwrap();
         let now = "select to_char(now() at time zone 'Europe/Lisbon', 'YYYY-MM-DD\"T\"HH24:MI:SS')
             || ' ' || floor(extract(epoch from now()))";
-        let now: String = company.get(&mut app, now).await;
+        let now: String = app.fetch_one(now).await.unwrap().get(0);
         let (time, saved_at) = now.split_once(' ').unwrap();
         let signature = signer
             .sign(&SignRequest {
@@ -76,17 +79,12 @@ async fn documents_from_before_the_migrations_are_still_intact() {
             .replace("{signature}", &signature);
         let hash = Sha256::digest(&document);
         let hash: String = hash.iter().map(|byte| format!("{byte:02x}")).collect();
-        // The time belongs to this transaction, so it's not the one above if a second went by.
         let save = format!(
-            "do $$ begin
-                 perform pg_sleep_until(to_timestamp({saved_at}));
-                 perform issue_document('{document}'::jsonb || '{{\"content_hash\": \"{hash}\"}}');
-             end $$"
+            "select issue_document('{document}'::jsonb || '{{\"content_hash\": \"{hash}\"}}'); commit"
         );
-        let saved = company.run(&mut app, &save).await;
-        if let Err(error) = saved {
-            panic!("{number}: {error}");
-        }
+        app.execute(sqlx::raw_sql(AssertSqlSafe(save)))
+            .await
+            .unwrap();
         previous_signature = Some(signature);
         drafts.push(draft);
     }
