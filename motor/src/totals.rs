@@ -122,7 +122,8 @@ pub fn totals(lines: &[Line]) -> Result<Totals, TotalsError> {
     })
 }
 
-fn line_net(line: &Line) -> Result<Decimal, TotalsError> {
+/// What a line costs without VAT, not rounded.
+pub(crate) fn line_net(line: &Line) -> Result<Decimal, TotalsError> {
     let percentages = Decimal::ZERO..=Decimal::ONE_HUNDRED;
     if line.quantity < Decimal::ZERO || line.unit_price < Decimal::ZERO {
         return Err(TotalsError::NegativeValue);
@@ -142,7 +143,7 @@ fn line_net(line: &Line) -> Result<Decimal, TotalsError> {
     )
 }
 
-fn percent_of(value: Decimal, percent: Decimal) -> Result<Decimal, TotalsError> {
+pub(crate) fn percent_of(value: Decimal, percent: Decimal) -> Result<Decimal, TotalsError> {
     multiply(multiply(value, percent)?, PERCENT)
 }
 

@@ -7,6 +7,7 @@ mod exemption;
 mod number;
 mod qr;
 mod rates;
+pub mod saft;
 mod series;
 mod signature;
 mod tax;

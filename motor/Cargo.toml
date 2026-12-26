@@ -1,6 +1,6 @@
 [package]
 name = "open-fatura-motor"
-description = "Portuguese invoicing rules: calculation, VAT, series, document signatures, ATCUD and QR code"
+description = "Portuguese invoicing rules: calculation, VAT, series, document signatures, ATCUD, QR code and SAF-T"
 license = "Apache-2.0"
 version.workspace = true
 edition.workspace = true
@@ -20,3 +20,4 @@ sha1 = { version = "=0.11.0", default-features = false }
 [dev-dependencies]
 getrandom = { version = "=0.4.4", features = ["sys_rng"] }
 quick-xml = "=0.43.0"
+xsd-schema = { version = "=0.4.1", features = ["xsd11"] }

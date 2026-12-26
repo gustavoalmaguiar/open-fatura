@@ -1,0 +1,441 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Writes the SAF-T (PT) file for invoicing, version 1.04_01.
+//!
+//! Law: Portaria n.º 302/2016, annex I. The numbers in the comments are its field numbers.
+//!
+//! It has the sales documents of table 4.1. Transport documents (4.2), working documents (4.3)
+//! and receipts (4.4) aren't supported yet, and neither are stamp duty and foreign currencies.
+
+mod types;
+mod xml;
+
+pub use types::{
+    Address, Customer, Header, Invoice, InvoiceLine, InvoiceStatus, InvoiceType, Payment, Product,
+    ProductType, Reference, StatusChange, TaxTableEntry, Withholding,
+};
+
+use crate::dates::{is_date, is_date_time};
+use crate::tax::is_country;
+use crate::totals::{line_net, percent_of};
+use crate::{Decimal, DocumentNumber, TotalsError, VatCategory, printed_characters};
+use std::fmt;
+use std::io::{self, Write};
+use xml::Xml;
+
+#[derive(Debug)]
+pub enum SaftError {
+    /// The SAF-T name of a field with a value the official schema doesn't accept.
+    InvalidField(&'static str),
+    /// The parts of the file have a fixed order: customers, products, taxes and invoices.
+    OutOfOrder,
+    /// The invoices written aren't the ones in the summary.
+    SummaryMismatch,
+    Totals(TotalsError),
+    Io(io::Error),
+}
+
+impl fmt::Display for SaftError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidField(field) => write!(f, "{field} isn't valid in SAF-T"),
+            Self::OutOfOrder => f.write_str("the parts of the SAF-T file are out of order"),
+            Self::SummaryMismatch => f.write_str("the invoices don't match the summary"),
+            Self::Totals(error) => error.fmt(f),
+            Self::Io(error) => error.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for SaftError {}
+
+impl From<io::Error> for SaftError {
+    fn from(error: io::Error) -> Self {
+        Self::Io(error)
+    }
+}
+
+impl From<TotalsError> for SaftError {
+    fn from(error: TotalsError) -> Self {
+        Self::Totals(error)
+    }
+}
+
+/// The control totals of table 4.1. They come before the invoices, so go through the invoices
+/// once to add them up here, and once more to write them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SalesSummary {
+    entries: u64,
+    debit: Decimal,
+    credit: Decimal,
+}
+
+impl SalesSummary {
+    /// Cancelled documents count, but their amounts don't (4.1.1 to 4.1.3).
+    pub fn add(&mut self, invoice: &Invoice<'_>) -> Result<(), SaftError> {
+        self.entries += 1;
+        if invoice.status.status == InvoiceStatus::Cancelled {
+            return Ok(());
+        }
+        let total = match invoice.kind {
+            InvoiceType::CreditNote => &mut self.debit,
+            _ => &mut self.credit,
+        };
+        for line in invoice.lines {
+            *total = total
+                .checked_add(line_net(line.line)?)
+                .ok_or(TotalsError::TooPrecise)?;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Part {
+    Customers,
+    Products,
+    Taxes,
+    Invoices,
+}
+
+/// Writes the file piece by piece, so that it never has to be in memory as a whole.
+///
+/// If any step fails, the file is incomplete and has to be thrown away.
+pub struct SaftWriter<W> {
+    xml: Xml<W>,
+    part: Part,
+    expected: SalesSummary,
+    written: SalesSummary,
+}
+
+impl<W: Write> SaftWriter<W> {
+    /// `out` gets many small writes. Wrap files in a [`io::BufWriter`].
+    pub fn new(out: W, header: &Header<'_>) -> Result<Self, SaftError> {
+        let mut xml = Xml::new(out)?;
+        xml.tag("<AuditFile xmlns=\"urn:OECD:StandardAuditFile-Tax:PT_1.04_01\">\n<Header>\n")?;
+        xml.text("AuditFileVersion", "1.04_01", 10)?;
+        xml.text("CompanyID", header.company_id, 50)?;
+        xml.checked("TaxRegistrationNumber", header.nif, is_nif(header.nif))?;
+        // F: a file with invoicing only.
+        xml.text("TaxAccountingBasis", "F", 1)?;
+        xml.text("CompanyName", header.company_name, 100)?;
+        write_address(&mut xml, "CompanyAddress", &header.address, 8, false)?;
+        xml.checked(
+            "FiscalYear",
+            &header.fiscal_year.to_string(),
+            header.fiscal_year >= 2000,
+        )?;
+        write_date(&mut xml, "StartDate", header.start_date)?;
+        write_date(&mut xml, "EndDate", header.end_date)?;
+        xml.text("CurrencyCode", "EUR", 3)?;
+        write_date(&mut xml, "DateCreated", header.date_created)?;
+        // The file covers every establishment (1.13).
+        xml.text("TaxEntity", "Global", 20)?;
+        xml.text("ProductCompanyTaxID", header.producer_nif, 20)?;
+        xml.text(
+            "SoftwareCertificateNumber",
+            &header.certificate.to_string(),
+            4,
+        )?;
+        let names = header.product_id.split('/').filter(|name| !name.is_empty());
+        let valid = names.count() == 2 && header.product_id.matches('/').count() == 1;
+        xml.checked(
+            "ProductID",
+            header.product_id,
+            valid && fits(header.product_id, 255),
+        )?;
+        xml.text("ProductVersion", header.product_version, 30)?;
+        xml.tag("</Header>\n<MasterFiles>\n")?;
+        Ok(Self {
+            xml,
+            part: Part::Customers,
+            expected: SalesSummary::default(),
+            written: SalesSummary::default(),
+        })
+    }
+
+    pub fn customer(&mut self, customer: &Customer<'_>) -> Result<(), SaftError> {
+        self.go_to(Part::Customers)?;
+        let xml = &mut self.xml;
+        xml.tag("<Customer>\n")?;
+        xml.text("CustomerID", customer.id, 30)?;
+        // Only accounting programs know the account (2.2.2).
+        xml.text("AccountID", "Desconhecido", 30)?;
+        xml.text("CustomerTaxID", customer.tax_id, 30)?;
+        xml.text("CompanyName", customer.name, 100)?;
+        write_address(xml, "BillingAddress", &customer.address, 20, true)?;
+        xml.flag("SelfBillingIndicator", customer.self_billing)?;
+        xml.tag("</Customer>\n")
+    }
+
+    pub fn product(&mut self, product: &Product<'_>) -> Result<(), SaftError> {
+        self.go_to(Part::Products)?;
+        let xml = &mut self.xml;
+        xml.tag("<Product>\n")?;
+        xml.text("ProductType", product.kind.code(), 1)?;
+        xml.text("ProductCode", product.code, 60)?;
+        write_description(xml, product.description)?;
+        xml.text(
+            "ProductNumberCode",
+            product.barcode.unwrap_or(product.code),
+            60,
+        )?;
+        xml.tag("</Product>\n")
+    }
+
+    pub fn tax(&mut self, tax: &TaxTableEntry<'_>) -> Result<(), SaftError> {
+        if self.part < Part::Taxes {
+            self.xml.tag("<TaxTable>\n")?;
+        }
+        self.go_to(Part::Taxes)?;
+        let xml = &mut self.xml;
+        xml.tag("<TaxTableEntry>\n")?;
+        xml.text("TaxType", tax_type(tax.vat_category), 3)?;
+        xml.text("TaxCountryRegion", tax.tax_region.code(), 5)?;
+        xml.text("TaxCode", tax.vat_category.code(), 10)?;
+        xml.text("Description", tax.description, 255)?;
+        xml.exact("TaxPercentage", tax.vat_percent)?;
+        xml.tag("</TaxTableEntry>\n")
+    }
+
+    /// Ends the tables above and starts the invoices.
+    pub fn start_invoices(&mut self, summary: &SalesSummary) -> Result<(), SaftError> {
+        if self.part == Part::Taxes {
+            self.xml.tag("</TaxTable>\n")?;
+        }
+        if self.part == Part::Invoices {
+            return Err(SaftError::OutOfOrder);
+        }
+        self.go_to(Part::Invoices)?;
+        self.expected = summary.clone();
+        let xml = &mut self.xml;
+        xml.tag("</MasterFiles>\n<SourceDocuments>\n<SalesInvoices>\n")?;
+        xml.text("NumberOfEntries", &summary.entries.to_string(), 20)?;
+        write_control_total(xml, "TotalDebit", summary.debit)?;
+        write_control_total(xml, "TotalCredit", summary.credit)
+    }
+
+    pub fn invoice(&mut self, invoice: &Invoice<'_>) -> Result<(), SaftError> {
+        if self.part != Part::Invoices {
+            return Err(SaftError::OutOfOrder);
+        }
+        self.written.add(invoice)?;
+        let xml = &mut self.xml;
+        xml.tag("<Invoice>\n")?;
+        let number_is_valid = DocumentNumber::parse(invoice.number).is_ok();
+        xml.checked("InvoiceNo", invoice.number, number_is_valid)?;
+        xml.text("ATCUD", invoice.atcud, 100)?;
+        write_status(xml, &invoice.status)?;
+        match invoice.signature {
+            Some((signature, key_version)) => {
+                xml.checked("Hash", signature, printed_characters(signature).is_some())?;
+                xml.text("HashControl", &key_version.to_string(), 70)?;
+            }
+            None => {
+                xml.text("Hash", "0", 1)?;
+                xml.text("HashControl", "0", 1)?;
+            }
+        }
+        write_date(xml, "InvoiceDate", invoice.date)?;
+        xml.text("InvoiceType", invoice.kind.code(), 2)?;
+        xml.tag("<SpecialRegimes>\n")?;
+        xml.flag("SelfBillingIndicator", false)?;
+        xml.flag("CashVATSchemeIndicator", invoice.cash_vat)?;
+        xml.flag("ThirdPartiesBillingIndicator", false)?;
+        xml.tag("</SpecialRegimes>\n")?;
+        xml.text("SourceID", invoice.user, 30)?;
+        write_date_time(xml, "SystemEntryDate", invoice.system_entry_date)?;
+        xml.text("CustomerID", invoice.customer_id, 30)?;
+
+        if invoice.lines.is_empty() {
+            return Err(SaftError::InvalidField("Line"));
+        }
+        for (number, line) in (1..).zip(invoice.lines) {
+            write_line(xml, number, line, invoice.kind)?;
+        }
+
+        xml.tag("<DocumentTotals>\n")?;
+        xml.cents("TaxPayable", invoice.totals.vat)?;
+        xml.cents("NetTotal", invoice.totals.net)?;
+        xml.cents("GrossTotal", invoice.totals.gross)?;
+        for payment in invoice.payments {
+            xml.tag("<Payment>\n")?;
+            let known = PAYMENT_MECHANISMS.contains(&payment.mechanism);
+            xml.checked("PaymentMechanism", payment.mechanism, known)?;
+            xml.cents("PaymentAmount", payment.amount)?;
+            write_date(xml, "PaymentDate", payment.date)?;
+            xml.tag("</Payment>\n")?;
+        }
+        xml.tag("</DocumentTotals>\n")?;
+        for withholding in invoice.withholdings {
+            xml.tag("<WithholdingTax>\n")?;
+            let known = matches!(withholding.kind, "IRS" | "IRC" | "IS");
+            xml.checked("WithholdingTaxType", withholding.kind, known)?;
+            xml.text("WithholdingTaxDescription", withholding.description, 60)?;
+            xml.cents("WithholdingTaxAmount", withholding.amount)?;
+            xml.tag("</WithholdingTax>\n")?;
+        }
+        xml.tag("</Invoice>\n")
+    }
+
+    /// Ends the file and checks that it has the invoices in the summary.
+    pub fn finish(mut self) -> Result<(), SaftError> {
+        if self.part != Part::Invoices {
+            return Err(SaftError::OutOfOrder);
+        }
+        if self.written != self.expected {
+            return Err(SaftError::SummaryMismatch);
+        }
+        self.xml
+            .tag("</SalesInvoices>\n</SourceDocuments>\n</AuditFile>\n")?;
+        self.xml.finish()
+    }
+
+    fn go_to(&mut self, part: Part) -> Result<(), SaftError> {
+        if self.part > part {
+            return Err(SaftError::OutOfOrder);
+        }
+        self.part = part;
+        Ok(())
+    }
+}
+
+/// 4.1.4.20.6.1.
+const PAYMENT_MECHANISMS: [&str; 14] = [
+    "CC", "CD", "CH", "CI", "CO", "CS", "DE", "LC", "MB", "NU", "OU", "PR", "TB", "TR",
+];
+
+fn write_status<W: Write>(xml: &mut Xml<W>, status: &StatusChange<'_>) -> Result<(), SaftError> {
+    xml.tag("<DocumentStatus>\n")?;
+    xml.text("InvoiceStatus", status.status.code(), 1)?;
+    write_date_time(xml, "InvoiceStatusDate", status.date)?;
+    if let Some(reason) = status.reason {
+        xml.text("Reason", reason, 50)?;
+    }
+    xml.text("SourceID", status.user, 30)?;
+    // P: made in this program.
+    xml.text("SourceBilling", "P", 1)?;
+    xml.tag("</DocumentStatus>\n")
+}
+
+fn write_line<W: Write>(
+    xml: &mut Xml<W>,
+    number: u32,
+    invoice_line: &InvoiceLine<'_>,
+    kind: InvoiceType,
+) -> Result<(), SaftError> {
+    let line = invoice_line.line;
+    xml.tag("<Line>\n")?;
+    xml.text("LineNumber", &number.to_string(), 10)?;
+    xml.text("ProductCode", invoice_line.product_code, 60)?;
+    write_description(xml, invoice_line.product_description)?;
+    xml.exact("Quantity", line.quantity)?;
+    xml.text("UnitOfMeasure", invoice_line.unit, 20)?;
+    // The price and the amount don't include the discount (4.1.4.19.7, 4.1.4.19.13 and 14).
+    let paid = Decimal::ONE_HUNDRED - line.discount_percent;
+    xml.exact("UnitPrice", percent_of(line.unit_price, paid)?)?;
+    write_date(xml, "TaxPointDate", invoice_line.tax_point_date)?;
+    for reference in invoice_line.references {
+        xml.tag("<References>\n")?;
+        xml.text("Reference", reference.number, 60)?;
+        if let Some(reason) = reference.reason {
+            xml.text("Reason", reason, 50)?;
+        }
+        xml.tag("</References>\n")?;
+    }
+    xml.text("Description", invoice_line.description, 200)?;
+    let net = line_net(line)?;
+    match kind {
+        InvoiceType::CreditNote => xml.exact("DebitAmount", net)?,
+        _ => xml.exact("CreditAmount", net)?,
+    }
+
+    xml.tag("<Tax>\n")?;
+    xml.text("TaxType", tax_type(line.vat_category), 3)?;
+    xml.text("TaxCountryRegion", line.tax_region.code(), 5)?;
+    xml.text("TaxCode", line.vat_category.code(), 10)?;
+    xml.exact("TaxPercentage", line.vat_percent)?;
+    xml.tag("</Tax>\n")?;
+    match (line.vat_category.is_taxed(), invoice_line.exemption) {
+        (true, None) => {}
+        (false, Some(reason)) => {
+            xml.text("TaxExemptionReason", reason.saft_text(), 60)?;
+            xml.text("TaxExemptionCode", reason.code(), 3)?;
+        }
+        _ => return Err(SaftError::InvalidField("TaxExemptionCode")),
+    }
+    if !line.discount_percent.is_zero() {
+        let full = line_net(&crate::Line {
+            discount_percent: Decimal::ZERO,
+            ..line.clone()
+        })?;
+        xml.exact("SettlementAmount", full - net)?;
+    }
+    xml.tag("</Line>\n")
+}
+
+fn write_address<W: Write>(
+    xml: &mut Xml<W>,
+    name: &'static str,
+    address: &Address<'_>,
+    longest_postal_code: usize,
+    can_be_unknown: bool,
+) -> Result<(), SaftError> {
+    let country_is_valid = if can_be_unknown {
+        is_country(address.country) || address.country == "Desconhecido"
+    } else {
+        address.country == "PT"
+    };
+    xml.tag(&format!("<{name}>\n"))?;
+    xml.text("AddressDetail", address.detail, 210)?;
+    xml.text("City", address.city, 50)?;
+    xml.text("PostalCode", address.postal_code, longest_postal_code)?;
+    xml.checked("Country", address.country, country_is_valid)?;
+    xml.tag(&format!("</{name}>\n"))
+}
+
+fn write_description<W: Write>(xml: &mut Xml<W>, description: &str) -> Result<(), SaftError> {
+    let valid = description.chars().count() >= 2 && fits(description, 200);
+    xml.checked("ProductDescription", description, valid)
+}
+
+/// The sum of amounts with any number of decimal places. The law doesn't say how to round it, so
+/// it isn't rounded, and it has at least two decimal places.
+fn write_control_total<W: Write>(
+    xml: &mut Xml<W>,
+    name: &'static str,
+    total: Decimal,
+) -> Result<(), SaftError> {
+    let total = total.normalize();
+    if total.scale() < 2 {
+        xml.cents(name, total)
+    } else {
+        xml.exact(name, total)
+    }
+}
+
+fn write_date<W: Write>(xml: &mut Xml<W>, name: &'static str, date: &str) -> Result<(), SaftError> {
+    xml.checked(name, date, is_date(date))
+}
+
+fn write_date_time<W: Write>(
+    xml: &mut Xml<W>,
+    name: &'static str,
+    date_time: &str,
+) -> Result<(), SaftError> {
+    xml.checked(name, date_time, is_date_time(date_time))
+}
+
+fn tax_type(category: VatCategory) -> &'static str {
+    match category {
+        VatCategory::NotSubject => "NS",
+        _ => "IVA",
+    }
+}
+
+fn is_nif(text: &str) -> bool {
+    text.len() == 9 && text.bytes().all(|byte| byte.is_ascii_digit()) && !text.starts_with('0')
+}
+
+fn fits(text: &str, longest: usize) -> bool {
+    text.chars().count() <= longest
+}
