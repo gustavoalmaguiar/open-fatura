@@ -2,6 +2,8 @@
 //! Document signatures. The private key never comes here: this module builds the text to sign and
 //! checks signatures that already exist.
 
+use crate::DocumentNumber;
+use crate::dates::{is_date, is_date_time};
 use base64ct::{Base64, Encoding};
 use rsa::pkcs1v15::{Signature, VerifyingKey};
 use rsa::pkcs8::DecodePublicKey;
@@ -31,6 +33,7 @@ pub struct SignedFields<'a> {
     /// The total with taxes, in euros and rounded to cents.
     pub gross: Decimal,
     /// The signature of the previous document of the same type and series. `None` in the first one.
+    /// It can also be `None` in the first one of a fiscal year (Despacho n.º 8632/2014, 2.1.5).
     pub previous_signature: Option<&'a str>,
 }
 
@@ -80,9 +83,7 @@ impl SignedFields<'_> {
         if !is_date(self.date) || !is_date_time(self.system_entry_date) {
             return Err(SignatureError::InvalidDate);
         }
-        if !is_document_number(self.number) {
-            return Err(SignatureError::InvalidNumber);
-        }
+        DocumentNumber::parse(self.number).map_err(|_| SignatureError::InvalidNumber)?;
         if self
             .previous_signature
             .is_some_and(|previous| decode(previous).is_none())
@@ -138,63 +139,4 @@ fn decode(signature: &str) -> Option<Signature> {
     }
     let bytes = Base64::decode_vec(signature).ok()?;
     Signature::try_from(bytes.as_slice()).ok()
-}
-
-/// Type, space, series, slash and sequential number, as in `FT A/1`. This is the pattern of
-/// `InvoiceNo` and `DocumentNumber` in the SAF-T schema, `[^ ]+ [^/^ ]+/[0-9]+`, without control
-/// characters. The schema allows `;` in a series, and so do we: the text to sign stays
-/// unambiguous, because no other field can contain one.
-fn is_document_number(number: &str) -> bool {
-    let Some((kind, rest)) = number.split_once(' ') else {
-        return false;
-    };
-    let Some((series, sequence)) = rest.split_once('/') else {
-        return false;
-    };
-    !kind.is_empty()
-        && !series.is_empty()
-        && !series.contains([' ', '^'])
-        && !sequence.is_empty()
-        && sequence.bytes().all(|byte| byte.is_ascii_digit())
-        && !number.contains(char::is_control)
-        && number.chars().count() <= 60
-}
-
-fn is_date(text: &str) -> bool {
-    let Some([year, month, day]) = numbers(text, "0000-00-00") else {
-        return false;
-    };
-    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
-    let last_day = match month {
-        2 if leap => 29,
-        2 => 28,
-        4 | 6 | 9 | 11 => 30,
-        _ => 31,
-    };
-    (1..=12).contains(&month) && (1..=last_day).contains(&day)
-}
-
-fn is_date_time(text: &str) -> bool {
-    text.split_once('T').is_some_and(|(date, time)| {
-        is_date(date)
-            && numbers(time, "00:00:00")
-                .is_some_and(|[hour, minute, second]| hour < 24 && minute < 60 && second < 60)
-    })
-}
-
-/// Reads the three numbers of a text that follows `pattern`, where `0` stands for any digit.
-fn numbers(text: &str, pattern: &str) -> Option<[u32; 3]> {
-    let follows = text.len() == pattern.len()
-        && text.bytes().zip(pattern.bytes()).all(|(byte, expected)| {
-            if expected == b'0' {
-                byte.is_ascii_digit()
-            } else {
-                byte == expected
-            }
-        });
-    let mut parts = text.split(['-', ':']).map(str::parse);
-    match (follows, parts.next(), parts.next(), parts.next()) {
-        (true, Some(Ok(a)), Some(Ok(b)), Some(Ok(c))) => Some([a, b, c]),
-        _ => None,
-    }
 }

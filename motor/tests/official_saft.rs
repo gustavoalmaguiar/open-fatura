@@ -3,7 +3,10 @@
 //! Run `scripts/fetch-official-files.sh` first.
 #![allow(clippy::unwrap_used)]
 
-use open_fatura_motor::{Decimal, Line, PublicKey, SignatureError, SignedFields, totals};
+use open_fatura_motor::{
+    Decimal, DocumentNumber, IssuedDocument, Line, PublicKey, SeriesProblem, SeriesVerifier,
+    SignatureError, SignedFields, totals,
+};
 use quick_xml::{Reader, events::Event};
 use std::collections::HashMap;
 
@@ -200,4 +203,131 @@ fn refuses_signatures_that_are_not_172_characters_of_base64() {
             "{bad:?}"
         );
     }
+}
+
+/// The documents of the file, grouped by type and series, in the order they appear.
+fn series(documents: &[Document]) -> Vec<Vec<IssuedDocument<'_>>> {
+    let mut groups = Vec::<Vec<IssuedDocument>>::new();
+    for document in documents {
+        let (fields, signature) = signed(document, None);
+        let document = IssuedDocument {
+            date: fields.date,
+            system_entry_date: fields.system_entry_date,
+            number: fields.number,
+            gross: fields.gross,
+            signature,
+        };
+        let prefix = |d: &IssuedDocument| d.number.rsplit_once('/').unwrap().0.to_string();
+        match groups
+            .iter_mut()
+            .find(|g| prefix(&g[0]) == prefix(&document))
+        {
+            Some(group) => group.push(document),
+            None => groups.push(vec![document]),
+        }
+    }
+    groups
+}
+
+/// Checks a series that should start at 1. Returns the last number, or the first problem.
+///
+/// None of these documents is unusual, so there should be no notices either.
+fn check(documents: &[IssuedDocument<'_>]) -> Result<Option<u64>, (String, SeriesProblem)> {
+    let key = PublicKey::from_pem(&official("public-key.txt")).unwrap();
+    let number = DocumentNumber::parse(documents[0].number).unwrap();
+    let mut verifier = SeriesVerifier::new(number.kind, number.series, 1);
+    for document in documents {
+        let notices = verifier
+            .check(document, &key)
+            .map_err(|problem| (document.number.to_string(), problem))?;
+        assert_eq!(notices, [], "{}", document.number);
+    }
+    Ok(verifier.last_sequence())
+}
+
+#[test]
+fn every_series_in_the_at_demo_file_is_whole() {
+    let documents = documents();
+    let series = series(&documents);
+    assert_eq!(series.len(), 19);
+    for group in series {
+        assert_eq!(check(&group), Ok(Some(group.len() as u64)));
+    }
+}
+
+/// The longest series in the file, with six invoices: `1T 1/1` to `1T 1/6`.
+fn with_longest_series(test: impl FnOnce(Vec<IssuedDocument<'_>>)) {
+    let documents = documents();
+    let longest = series(&documents).into_iter().max_by_key(Vec::len).unwrap();
+    assert_eq!((longest[0].number, longest.len()), ("1T 1/1", 6));
+    test(longest);
+}
+
+#[test]
+fn finds_a_missing_document() {
+    with_longest_series(|mut documents| {
+        documents.remove(2);
+        let problem = SeriesProblem::UnexpectedSequence { expected: 3 };
+        assert_eq!(check(&documents), Err(("1T 1/4".to_string(), problem)));
+    });
+}
+
+#[test]
+fn finds_a_missing_start() {
+    with_longest_series(|documents| {
+        let problem = SeriesProblem::UnexpectedSequence { expected: 1 };
+        assert_eq!(check(&documents[1..]), Err(("1T 1/2".to_string(), problem)));
+    });
+}
+
+#[test]
+fn finds_a_changed_document() {
+    with_longest_series(|mut documents| {
+        documents[3].gross += Decimal::ONE;
+        let problem = SeriesProblem::Signature(SignatureError::Mismatch);
+        assert_eq!(check(&documents), Err(("1T 1/4".to_string(), problem)));
+    });
+}
+
+#[test]
+fn finds_a_repeated_document() {
+    with_longest_series(|mut documents| {
+        documents.insert(1, documents[0]);
+        let problem = SeriesProblem::UnexpectedSequence { expected: 2 };
+        assert_eq!(check(&documents), Err(("1T 1/1".to_string(), problem)));
+    });
+}
+
+#[test]
+fn finds_a_document_from_another_series() {
+    with_longest_series(|mut documents| {
+        documents[1].number = "1T 2/2";
+        assert_eq!(
+            check(&documents),
+            Err(("1T 2/2".to_string(), SeriesProblem::OtherSeries))
+        );
+        documents[1].number = "2T 1/2";
+        assert_eq!(
+            check(&documents),
+            Err(("2T 1/2".to_string(), SeriesProblem::OtherSeries))
+        );
+    });
+}
+
+#[test]
+fn documents_missing_from_the_end_only_show_in_the_last_number() {
+    with_longest_series(|documents| assert_eq!(check(&documents[..4]), Ok(Some(4))));
+}
+
+#[test]
+fn a_problem_does_not_move_the_verifier_forward() {
+    with_longest_series(|documents| {
+        let key = PublicKey::from_pem(&official("public-key.txt")).unwrap();
+        let mut verifier = SeriesVerifier::new("1T", "1", 1);
+        assert_eq!(verifier.last_sequence(), None);
+        assert!(verifier.check(&documents[1], &key).is_err());
+        assert_eq!(verifier.last_sequence(), None);
+        assert_eq!(verifier.check(&documents[0], &key), Ok(vec![]));
+        assert_eq!(verifier.check(&documents[1], &key), Ok(vec![]));
+    });
 }
