@@ -200,6 +200,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "open-fatura-assinatura"
+version = "0.0.0"
+dependencies = [
+ "base64ct",
+ "getrandom",
+ "open-fatura-motor",
+ "rsa",
+ "serde",
+ "serde_json",
+ "sha1",
+ "zeroize",
+]
+
+[[package]]
 name = "open-fatura-motor"
 version = "0.0.0"
 dependencies = [

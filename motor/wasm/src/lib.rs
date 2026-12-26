@@ -2,7 +2,7 @@
 //! Runs `open-fatura-motor` in a browser. Money goes in and out as text, because JavaScript
 //! numbers are floating point.
 
-use open_fatura_motor::{Decimal, Line, TaxRegion, VatCategory, totals};
+use open_fatura_motor::{Decimal, Line, TaxRegion, VatCategory, parse_decimal, totals};
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::wasm_bindgen;
 
@@ -78,16 +78,6 @@ pub fn totals_json(lines: &str) -> Result<String, String> {
     .map_err(|e| e.to_string())
 }
 
-/// Accepts `12`, `-12` and `12.5` only. `from_str_exact` alone would also read `1_5` as 15.
 fn decimal(text: &str) -> Result<Decimal, String> {
-    let digits = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
-    let unsigned = text.strip_prefix('-').unwrap_or(text);
-    let plain = match unsigned.split_once('.') {
-        Some((whole, fraction)) => digits(whole) && digits(fraction),
-        None => digits(unsigned),
-    };
-    plain
-        .then(|| Decimal::from_str_exact(text).ok())
-        .flatten()
-        .ok_or_else(|| format!("not a decimal number: {text:?}"))
+    parse_decimal(text).ok_or_else(|| format!("not a decimal number: {text:?}"))
 }
