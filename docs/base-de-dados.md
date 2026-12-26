@@ -84,7 +84,7 @@ As regras estão numa função da base de dados, `check_correction`. A aplicaç�
 | A nota não tem uma data anterior à da fatura. Se for só a hora, dela ou das outras notas, pede-se confirmação do relógio | Código do IVA, artigo 78.º, n.º 1; Despacho, 3.4.3 |
 | Uma fatura só se anula depois de anuladas as suas notas | Despacho, 3.3.8 |
 
-**Quem espera por quem.** Duas notas sobre a mesma fatura, em séries diferentes, não se cruzam na série. Por isso, quem corrige ou anula uma fatura bloqueia-a primeiro. A ordem é sempre a mesma: rascunho, fatura, série. Só depois disso se lê o que falta creditar.
+**Quem espera por quem.** Duas notas sobre a mesma fatura, em séries diferentes, não se cruzam na série. Por isso, quem corrige ou anula uma fatura, ou anula uma das suas notas, bloqueia primeiro essa fatura. A ordem é sempre a mesma: rascunho, fatura, série. Só depois disso se lê o que falta creditar.
 
 **O que a pessoa viu.** O rascunho de uma nota mostra a fatura, o que já foi creditado e que notas existem, e isso entra na impressão digital. Se entretanto sair outra nota, ou se a fatura for anulada, a emissão é recusada e mostra-se tudo outra vez.
 
@@ -96,7 +96,7 @@ As regras estão numa função da base de dados, `check_correction`. A aplicaç�
 
 Anula-se um documento que foi "invalidamente emitido". O original não pode ficar com o cliente, e uma 2.ª via tirada depois tem de dizer que está anulado ([perguntas frequentes da AT](https://info.portaldasfinancas.gov.pt/pt/apoio_contribuinte/questoes_frequentes/Pages/faqs-00082.aspx), 2764). O documento não muda e o número não volta a ser usado.
 
-1. **Bloqueia o documento.** Quem quiser anular o mesmo espera. A hora lê-se depois disso.
+1. **Bloqueia o documento**, e antes dele a fatura, se for uma nota. Quem quiser anular o mesmo espera. A hora lê-se depois disso.
 2. **Confirma quem pede.** Só um administrador da empresa anula.
 3. **Confere o documento.** Se foi alterado, a empresa pára e nada se anula. Se já estava anulado, devolve a anulação que existe, mesmo que o motivo agora seja outro. Se tiver notas de crédito ou de débito por anular, recusa.
 4. **Pede confirmação** de que o original não ficou com o cliente e, se o relógio estiver atrasado, de que a hora está certa. As duas ficam em `audit_log`.

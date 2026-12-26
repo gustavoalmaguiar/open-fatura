@@ -70,6 +70,18 @@ impl Issuer {
             company, document, ..
         } = request;
         let mut tx = begin(&self.pool, company).await?;
+        // Cancelling a note changes what's left of its invoice, so it waits for whoever is correcting
+        // or cancelling that one. The invoice always comes first.
+        sqlx::query(
+            "select hold_document(l.corrects_document_id) from (
+                 select distinct corrects_document_id from document_lines
+                 where company_id = current_company() and document_id = $1
+                     and corrects_document_id is not null
+             ) l",
+        )
+        .bind(document)
+        .execute(&mut *tx)
+        .await?;
         let row = sqlx::query("select * from lock_document($1, $2)")
             .bind(document)
             .bind(request.user)

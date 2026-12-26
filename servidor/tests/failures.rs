@@ -430,31 +430,34 @@ async fn a_refused_note_is_never_signed() {
     }
 }
 
-/// While a note waits for its signature, nobody else corrects or cancels its invoice. Otherwise it
+/// While a note waits for its signature, nobody cancels its invoice or the other notes. Otherwise it
 /// could come out after something that whoever issued it didn't see.
 #[tokio::test]
-async fn whoever_corrects_an_invoice_waits_while_a_note_is_issued() {
+async fn whoever_changes_what_a_note_corrects_waits_while_it_is_issued() {
     let server = Server::new().await;
     let signing = Signing::start(&server);
     let mut app = server.connect(APP).await;
-    let mut other = server.connect(APP).await;
     let company = Company::new(&mut app, 1).await;
     let series = company.add_series(&mut app, "NC", "N").await;
-    let good = issuer(&server, signing.key(), signing.program()).await;
+    let good = Arc::new(issuer(&server, signing.key(), signing.program()).await);
     let invoice = company.draft(&mut app).await;
     company.issue(&good, invoice).await.unwrap();
-    let draft = company
-        .note(&mut app, series, invoice, &[(1, "1.50", "10.01")])
-        .await;
+    let half = [(1, "0.75", "10.01")];
+    let first = company.note(&mut app, series, invoice, &half).await;
+    company.issue(&good, first).await.unwrap();
+    let second = company.note(&mut app, series, invoice, &half).await;
     let signer = Signer::load(&signing.private_key(), 1).unwrap();
     let runtime = tokio::runtime::Handle::current();
-    let waiting = company.clone();
+    let (other, admin) = (Arc::clone(&good), company.clone());
     let slow = impostor(&server, move |mut stream| {
         let request: SignRequest = serde_json::from_str(&read(&stream)).unwrap();
+        let cancel = |document| {
+            let cancel = admin.cancel(&other, document, "Engano");
+            async move { timeout(Duration::from_millis(100), cancel).await.is_ok() }
+        };
         let _inside = runtime.enter();
-        let hold = format!("select hold_document('{invoice}')");
-        let hold = timeout(Duration::from_millis(100), waiting.run(&mut other, &hold));
-        if runtime.block_on(hold).is_ok() {
+        let done = runtime.block_on(async { tokio::join!(cancel(invoice), cancel(first)) });
+        if done != (false, false) {
             return;
         }
         let answer = SignResponse::Signed {
@@ -464,8 +467,9 @@ async fn whoever_corrects_an_invoice_waits_while_a_note_is_issued() {
         writeln!(stream, "{}", serde_json::to_string(&answer).unwrap()).unwrap();
     });
     let issuer = issuer(&server, signing.key(), slow).await;
-    let note = company.issue(&issuer, draft).await.unwrap();
-    assert_eq!(note.document_number, "NC N/1");
+    let note = company.issue(&issuer, second).await.unwrap();
+    assert_eq!(note.document_number, "NC N/2");
+    company.cancel(&good, first, "Engano").await.unwrap();
 }
 
 /// Four notes over each invoice, when only three fit, while everything dies around them.
