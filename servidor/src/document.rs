@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+use crate::cancel::Cancellation;
 use open_fatura_motor::{IssuedDocument, parse_decimal};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -51,6 +52,14 @@ pub struct Document {
     /// SHA-256 of everything above, in hexadecimal.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub content_hash: String,
+}
+
+/// A document, and whether it still counts. Whoever shows or prints a cancelled one has to say that
+/// it's cancelled (AT, frequently asked question 2764).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Issued {
+    pub document: Document,
+    pub cancellation: Option<Cancellation>,
 }
 
 /// What the document charges in one region at one VAT rate.

@@ -4,130 +4,17 @@
 
 mod common;
 
-use common::{ADMIN, APP, Company, OWNER, Server, Signing, assert_intact, issuer, producer};
+use common::{
+    ADMIN, APP, Company, OWNER, Server, Signing, assert_intact, message, producer, saving, setup,
+};
 use open_fatura_assinatura::{SignRequest, Signer};
 use open_fatura_motor::{NumberingError, Warning};
-use open_fatura_servidor::{Document, IssueError, IssueRequest, Issuer, Keys, SignerError};
-use sha2::{Digest, Sha256};
-use sqlx::postgres::PgConnection;
+use open_fatura_servidor::{Document, IssueError, Issuer, Keys, SignerError};
 use sqlx::{AssertSqlSafe, Connection, Executor};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::task::JoinSet;
 use uuid::Uuid;
-
-struct Setup {
-    server: Server,
-    signing: Signing,
-    issuer: Arc<Issuer>,
-    app: PgConnection,
-    company: Company,
-}
-
-/// A company with two series and nothing issued.
-async fn setup() -> Setup {
-    let server = Server::new().await;
-    let signing = Signing::start(&server);
-    let issuer = Arc::new(issuer(&server, signing.key(), signing.program()).await);
-    let mut app = server.connect(APP).await;
-    let company = Company::new(&mut app, 2).await;
-    Setup {
-        server,
-        signing,
-        issuer,
-        app,
-        company,
-    }
-}
-
-impl Setup {
-    async fn issue(&mut self) -> Document {
-        self.issue_in(0).await
-    }
-
-    async fn issue_in(&mut self, series: usize) -> Document {
-        let draft = self.company.draft_in(&mut self.app, series).await;
-        self.try_issue(draft).await.unwrap()
-    }
-
-    async fn try_issue(&self, draft: Uuid) -> Result<Document, IssueError> {
-        self.try_issue_confirming(draft, &[]).await
-    }
-
-    async fn try_issue_confirming(
-        &self,
-        draft: Uuid,
-        confirmed: &[Warning],
-    ) -> Result<Document, IssueError> {
-        let Company { id, user, .. } = self.company;
-        let seen = match self.issuer.draft(id, user, draft).await {
-            Ok(draft) => draft.fingerprint(),
-            Err(IssueError::NotFound) => String::new(),
-            Err(error) => return Err(error),
-        };
-        let request = IssueRequest {
-            confirmed,
-            ..self.company.request(draft, &seen)
-        };
-        self.issuer.issue(request).await
-    }
-
-    /// Changes rows as someone with full access to the server would, without the protections.
-    async fn tamper(&self, sql: &str) {
-        let mut admin = self.server.connect(ADMIN).await;
-        let set = "set session_replication_role = replica; set role open_fatura_owner";
-        admin.execute(set).await.unwrap();
-        assert_eq!(self.company.run(&mut admin, sql).await.unwrap(), 1, "{sql}");
-    }
-
-    /// Changes a document and works out its new hash, as someone who knows this code would.
-    async fn replace(&self, document: &mut Document) {
-        document.content_hash = String::new();
-        let hash = Sha256::digest(serde_json::to_vec(document).unwrap());
-        document.content_hash = hash.iter().map(|byte| format!("{byte:02x}")).collect();
-        let Document {
-            id,
-            net,
-            gross,
-            signature,
-            key_version,
-            content_hash,
-            ..
-        } = document;
-        self.tamper(&format!(
-            "update documents set net = {net}, gross = {gross}, signature = '{signature}',
-                 key_version = {key_version},
-                 content_hash = '\\x{content_hash}'
-             where id = '{id}'"
-        ))
-        .await;
-    }
-
-    /// Calls the function of the database directly, some seconds away from now.
-    async fn save(&mut self, document: &Document, seconds: i64) -> Result<u64, String> {
-        let result = self
-            .company
-            .run(&mut self.app, &saving(document, seconds))
-            .await;
-        result.map_err(message)
-    }
-
-    /// How many rows were read since the server started.
-    async fn rows_read(&self) -> i64 {
-        tokio::time::sleep(Duration::from_millis(300)).await;
-        let mut admin = self.server.connect(ADMIN).await;
-        let read = "select sum(coalesce(seq_tup_read, 0) + coalesce(idx_tup_fetch, 0))::bigint
-            from pg_stat_user_tables";
-        self.company.get(&mut admin, read).await
-    }
-
-    async fn is_stopped(&self) -> bool {
-        // In the second series, where nothing was changed.
-        let mut app = self.server.connect(APP).await;
-        let draft = self.company.draft_in(&mut app, 1).await;
-        matches!(self.try_issue(draft).await, Err(IssueError::Stopped))
-    }
-}
 
 #[tokio::test]
 async fn issues_documents_with_everything_they_need() {
@@ -518,12 +405,12 @@ async fn never_issues_something_else_than_what_was_seen() {
         .unwrap()
         .fingerprint();
     let request = it.company.request(draft, &seen);
-    let document = it.issuer.issue(request).await.unwrap();
+    let document = it.issuer.issue(request).await.unwrap().document;
     assert_eq!(document.lines.len(), 1);
     assert_eq!(document.lines[0].unit_price, "200");
     // It's already issued, so whoever asks again gets the document, whatever they had seen.
     let request = it.company.request(draft, "something else");
-    assert!(it.issuer.issue(request).await.unwrap() == document);
+    assert!(it.issuer.issue(request).await.unwrap().document == document);
 }
 
 /// An issued document has the customer's data, so it isn't for everyone who knows its identifier.
@@ -609,6 +496,7 @@ async fn a_changed_document_stops_the_company() {
         "update documents set date = date - 1",
         "update documents set customer_name = 'Outro'",
         "update documents set key_version = 2",
+        "update documents set saved_at = 'infinity'",
         "update documents set taxes = '[]'",
         // These don't even have the shape of a document any more.
         "update documents set taxes = '[{}]'",
@@ -689,6 +577,29 @@ async fn checking_the_company_finds_missing_documents() {
         ["the series FT A is at 3, but its last document is 2"]
     );
     assert!(it.is_stopped().await);
+}
+
+/// The clock is compared with this time (Despacho n.º 8632/2014, 3.4.3).
+#[tokio::test]
+async fn checking_the_company_finds_another_time_in_the_series() {
+    let mut it = setup().await;
+    let document = it.issue().await;
+    let changes = ["last_saved_at - interval '1 day'", "'infinity'"];
+    for change in changes {
+        it.tamper(&format!(
+            "update series set last_saved_at = {change} where code = 'A'"
+        ))
+        .await;
+        let problems = it.issuer.verify(it.company.id).await.unwrap();
+        let expected = "the series FT A doesn't have the time of its last document";
+        assert_eq!(problems, [expected], "{change}");
+    }
+    let mut owner = it.server.connect(OWNER).await;
+    let close = "update integrity_failures set closed_at = now(), report = 'Relatório'";
+    it.company.run(&mut owner, close).await.unwrap();
+    // The document is still the one that was issued.
+    let cancelled = it.company.cancel(&it.issuer, document.id, "Engano").await;
+    assert!(cancelled.is_ok());
 }
 
 /// The number is outside of the series, so nothing can go through all the numbers up to it.
@@ -936,7 +847,8 @@ async fn a_new_hash_does_not_hide_a_change() {
 #[tokio::test]
 async fn issuing_reads_the_same_in_a_company_with_thousands_of_rows() {
     let mut it = setup().await;
-    it.issue().await;
+    let first = it.issue().await;
+    it.company.cancel(&it.issuer, first.id, "x").await.unwrap();
     let draft = it.company.draft(&mut it.app).await;
     let mut admin = it.server.connect(ADMIN).await;
     let without_triggers = "set session_replication_role = replica";
@@ -954,6 +866,7 @@ async fn issuing_reads_the_same_in_a_company_with_thousands_of_rows() {
             "'id', {id}, 'number', n, 'series_id', '{other}'",
         ),
         ("document_lines", "'document_id', {id}"),
+        ("cancellations", "'document_id', {id}"),
     ] {
         let change = change
             .replace("{id}", "lpad(to_hex(n), 32, '0')")
@@ -967,6 +880,11 @@ async fn issuing_reads_the_same_in_a_company_with_thousands_of_rows() {
         );
         assert_eq!(it.company.run(&mut admin, &copies).await.unwrap(), 5000);
     }
+    let log = "insert into audit_log (company_id, action, details)
+        select company_id, action,
+            details || jsonb_build_object('document_id', lpad(to_hex(n), 32, '0'))
+        from (select * from audit_log limit 1) as one, generate_series(1, 5000) n";
+    assert_eq!(it.company.run(&mut admin, log).await.unwrap(), 5000);
     admin.execute("vacuum analyze").await.unwrap();
     // The server counts what each connection read when it closes.
     admin.close().await.unwrap();
@@ -978,6 +896,8 @@ async fn issuing_reads_the_same_in_a_company_with_thousands_of_rows() {
     let issuer = Issuer::new(pool.clone(), keys, signer, producer())
         .await
         .unwrap();
+    it.company.issue(&issuer, draft).await.unwrap();
+    it.company.cancel(&issuer, draft, "x").await.unwrap();
     it.company.issue(&issuer, draft).await.unwrap();
     pool.close().await;
     let rows = it.rows_read().await - before;
@@ -1016,19 +936,6 @@ async fn other_accounts_cannot_issue() {
         .unwrap_err();
     let message = error.as_database_error().unwrap().message().to_string();
     assert_eq!(message, "permission denied for function issue_document");
-}
-
-/// Saves a document without the application, some seconds away from now.
-fn saving(document: &Document, seconds: i64) -> String {
-    let json = serde_json::to_string(document).unwrap();
-    format!(
-        "select issue_document(jsonb_set('{json}', '{{saved_at}}',
-             to_jsonb(floor(extract(epoch from now()))::bigint + {seconds})))"
-    )
-}
-
-fn message(error: sqlx::Error) -> String {
-    error.as_database_error().unwrap().message().to_string()
 }
 
 /// An old page saves a draft in the moment between deleting it and committing the document.

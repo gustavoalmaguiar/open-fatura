@@ -11,7 +11,7 @@ use open_fatura_motor::saft::{
     ProductType, SaftWriter, SalesSummary, StatusChange, TaxTableEntry,
 };
 use open_fatura_motor::{ExemptionReason, Line, TaxRegion, VatCategory, parse_decimal, totals};
-use open_fatura_servidor::Document;
+use open_fatura_servidor::{Cancellation, Document};
 use xsd_schema::SchemaSetBuilder;
 use xsd_schema::validation::{
     CollectingValidationSink, SchemaValidator, ValidationFlags, drive_quick_xml,
@@ -51,10 +51,18 @@ async fn the_oddest_document_fits_in_the_official_schema() {
     // As the export will find it, in the database.
     let document = company.issue(&issuer, draft).await.unwrap();
     assert_eq!(document.lines.len(), 3);
-    assert_eq!(problems(&export(&document)), Vec::<String>::new());
+    assert_eq!(problems(&export(&document, None)), Vec::<String>::new());
+
+    let reason = format!("😀 <&>\t\n{}", "ł".repeat(43));
+    let cancellation = company.cancel(&issuer, draft, &reason).await.unwrap();
+    let file = export(&document, Some(&cancellation));
+    assert_eq!(problems(&file), Vec::<String>::new());
+    let text = windows_1252(&file);
+    assert!(text.contains("<InvoiceStatus>A</InvoiceStatus>"));
+    assert!(text.contains("<TotalCredit>0.00</TotalCredit>"));
 }
 
-fn export(document: &Document) -> Vec<u8> {
+fn export(document: &Document, cancellation: Option<&Cancellation>) -> Vec<u8> {
     let dec = |value: &str| parse_decimal(value).unwrap();
     let lines: Vec<Line> = document
         .lines
@@ -91,11 +99,19 @@ fn export(document: &Document) -> Vec<u8> {
     let invoice = Invoice {
         number: &document.document_number,
         atcud: &document.atcud,
-        status: StatusChange {
-            status: InvoiceStatus::Normal,
-            date: &document.system_entry_date,
-            reason: None,
-            user: &document.user_code,
+        status: match cancellation {
+            None => StatusChange {
+                status: InvoiceStatus::Normal,
+                date: &document.system_entry_date,
+                reason: None,
+                user: &document.user_code,
+            },
+            Some(cancellation) => StatusChange {
+                status: InvoiceStatus::Cancelled,
+                date: &cancellation.system_entry_date,
+                reason: Some(&cancellation.reason),
+                user: &cancellation.user_code,
+            },
         },
         // The program has no certificate yet (docs/duvidas-at.md, 6.6).
         signature: None,

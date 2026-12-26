@@ -1,0 +1,207 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+use crate::document::sha256;
+use crate::integrity::Stored;
+use crate::issue::{IssueError, Issuer, begin, confirm, log_confirmed, refuse};
+use open_fatura_motor::saft::{
+    Invoice, InvoiceLine, InvoiceStatus, InvoiceType, SaftError, StatusChange,
+};
+use open_fatura_motor::{Decimal, Line, TaxRegion, VatCategory, Warning, totals};
+use serde::{Deserialize, Serialize};
+use sqlx::Row;
+use sqlx::types::Json;
+use std::slice;
+use uuid::Uuid;
+
+/// Why a document doesn't count any more. The names are the ones in the database.
+///
+/// The content hash depends on the names, the order and the format of these fields. Never change
+/// them. A new field has to be left out of the JSON in the cancellations that don't have it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Cancellation {
+    pub company_id: Uuid,
+    pub document_id: Uuid,
+    /// Whoever cancelled it.
+    pub user_code: String,
+    /// Local time.
+    pub system_entry_date: String,
+    /// Seconds since 1970 (UTC).
+    pub saved_at: i64,
+    pub reason: String,
+    /// SHA-256 of everything above, in hexadecimal.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub content_hash: String,
+}
+
+/// What to cancel, and who asks for it.
+#[derive(Debug, Clone, Copy)]
+pub struct CancelRequest<'a> {
+    pub company: Uuid,
+    /// Has to be an administrator of the company.
+    pub user: Uuid,
+    pub document: Uuid,
+    /// Up to 50 characters. It goes in SAF-T.
+    pub reason: &'a str,
+    /// The user says that the original never got to the customer, or came back.
+    pub original_recovered: bool,
+    /// The warnings that the user saw and accepted.
+    pub confirmed: &'a [Warning],
+}
+
+impl Cancellation {
+    /// The same as [`Document::hash`](crate::Document::hash), so that a change made directly in the
+    /// database shows.
+    pub(crate) fn hash(&self) -> String {
+        let content = Self {
+            content_hash: String::new(),
+            ..self.clone()
+        };
+        sha256(&content)
+    }
+}
+
+impl Issuer {
+    /// Cancels a document. If it already is, gives the cancellation that exists, whatever its
+    /// reason and whoever asked for it.
+    ///
+    /// The document stays as it was, and its number isn't used again. A document that was changed
+    /// isn't cancelled, and stops the company.
+    pub async fn cancel(&self, request: CancelRequest<'_>) -> Result<Cancellation, IssueError> {
+        let CancelRequest {
+            company, document, ..
+        } = request;
+        let mut tx = begin(&self.pool, company).await?;
+        let row = sqlx::query("select * from lock_document($1, $2)")
+            .bind(document)
+            .bind(request.user)
+            .fetch_one(&mut *tx)
+            .await?;
+        let user_code: Option<String> = row.try_get("user_code")?;
+        let user_code = user_code.ok_or(IssueError::UnknownUser)?;
+        if !row.try_get::<bool, _>("is_admin")? {
+            return Err(IssueError::NotAllowed);
+        }
+        let stored: Option<Json<Stored>> = row.try_get("issued")?;
+        let Json(stored) = stored.ok_or(IssueError::NotFound)?;
+        let issued = match stored.check(&self.keys) {
+            Ok(issued) => issued,
+            Err(problem) => return Err(refuse(tx, company, problem).await?),
+        };
+        if let Some(cancellation) = issued.cancellation {
+            return Ok(cancellation);
+        }
+        if row.try_get("stopped")? {
+            return Err(IssueError::Stopped);
+        }
+        if !request.original_recovered {
+            return Err(IssueError::OriginalNotRecovered);
+        }
+        let now: i64 = row.try_get("now")?;
+        // The law only asks this for new documents (Despacho n.º 8632/2014, 3.4.3), but otherwise a
+        // document could be cancelled before it was issued. The last one of the company can be older
+        // than this one, if someone confirmed a clock that was behind. It's compared in UTC, so the
+        // local times in SAF-T can still look out of order (docs/duvidas-at.md, 4.7).
+        let company_saved_at: Option<i64> = row.try_get("company_saved_at")?;
+        let behind = company_saved_at.max(Some(issued.document.saved_at)) > Some(now);
+        let warnings = if behind {
+            &[Warning::ClockBehind][..]
+        } else {
+            &[]
+        };
+        confirm(warnings, request.confirmed)?;
+
+        let mut cancellation = Cancellation {
+            company_id: company,
+            document_id: document,
+            user_code,
+            system_entry_date: row.try_get("local_time")?,
+            saved_at: now,
+            reason: request.reason.to_string(),
+            content_hash: String::new(),
+        };
+        check_in_saft(&cancellation)?;
+        cancellation.content_hash = cancellation.hash();
+        sqlx::query("select cancel_document($1)")
+            .bind(Json(&cancellation))
+            .execute(&mut *tx)
+            .await?;
+        let user_code = &cancellation.user_code;
+        log_confirmed(&mut tx, company, user_code, document, warnings).await?;
+        tx.commit().await?;
+        Ok(cancellation)
+    }
+}
+
+/// Whether SAF-T can have this cancellation, which can't be corrected.
+///
+/// It goes in an invoice made up for this. The real one was checked when it was issued, and the
+/// lists of the engine may have changed since then. That can't keep it from being cancelled.
+fn check_in_saft(cancellation: &Cancellation) -> Result<(), SaftError> {
+    // SAF-T takes spaces, but they don't say why (Portaria n.º 302/2016, annex I, 4.1.4.3.3).
+    if cancellation.reason.trim().is_empty() {
+        return Err(SaftError::InvalidField("Reason"));
+    }
+    let date = "2000-01-01";
+    let line = Line {
+        quantity: Decimal::ONE,
+        unit_price: Decimal::ONE,
+        discount_percent: Decimal::ZERO,
+        tax_region: TaxRegion::MAINLAND,
+        vat_category: VatCategory::Normal,
+        vat_percent: Decimal::ONE,
+    };
+    Invoice {
+        number: "FT A/1",
+        atcud: "A-1",
+        status: StatusChange {
+            status: InvoiceStatus::Cancelled,
+            date: &cancellation.system_entry_date,
+            reason: Some(&cancellation.reason),
+            user: &cancellation.user_code,
+        },
+        signature: None,
+        date,
+        kind: InvoiceType::Invoice,
+        cash_vat: false,
+        user: "A",
+        system_entry_date: "2000-01-01T00:00:00",
+        customer_id: "A",
+        lines: &[InvoiceLine {
+            line: &line,
+            product_code: "A",
+            product_description: "AA",
+            description: "A",
+            unit: "A",
+            tax_point_date: date,
+            references: &[],
+            exemption: None,
+        }],
+        totals: &totals(slice::from_ref(&line))?,
+        payments: &[],
+        withholdings: &[],
+    }
+    .check()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// If this fails, no cancellation saved before the change matches its hash any more, and every
+    /// company stops. Fix the code, not the test.
+    #[test]
+    fn the_hash_of_a_cancellation_never_changes() {
+        let cancellation = Cancellation {
+            company_id: Uuid::from_u128(4),
+            document_id: Uuid::from_u128(1),
+            user_code: "chefe".into(),
+            system_entry_date: "2026-03-10T15:01:00".into(),
+            saved_at: 1_773_154_860,
+            reason: "Não é este \"cliente\"".into(),
+            content_hash: "isn't part of itself".into(),
+        };
+        assert_eq!(
+            cancellation.hash(),
+            "39e6a909642e411ff669f1b3ea103122b1502497e497ca6219b11b40d0888202"
+        );
+    }
+}
