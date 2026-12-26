@@ -4,10 +4,10 @@
 
 mod common;
 
-use common::{APP, Company, Server, Signing, assert_intact, issuer};
+use common::{APP, Company, Server, Signing, assert_intact, issuer, may_pass};
 use open_fatura_assinatura::{SignRequest, SignResponse, Signer};
 use open_fatura_servidor::{
-    Cancellation, Document, IssueError, Issuer, SignerError, SigningProgram,
+    Cancellation, CorrectionError, Document, IssueError, Issuer, SignerError, SigningProgram,
 };
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
@@ -324,12 +324,10 @@ async fn cancellations_are_whole_when_postgres_dies() {
             let mut told: Vec<(Company, Cancellation)> = Vec::new();
             for (company, document) in part {
                 let cancellation = loop {
+                    assert!(start.elapsed().as_secs() < 30);
                     match company.cancel(&issuer, document, "Engano").await {
                         Ok(cancellation) => break cancellation,
-                        Err(IssueError::Database(_) | IssueError::Busy) => {
-                            assert!(start.elapsed().as_secs() < 30);
-                        }
-                        Err(error) => panic!("{error}"),
+                        Err(error) => assert!(may_pass(&error), "{error}"),
                     }
                     sleep(Duration::from_millis(5)).await;
                 };
@@ -366,6 +364,187 @@ async fn cancellations_are_whole_when_postgres_dies() {
         assert_eq!(problems, Vec::<String>::new());
     }
     assert_intact(&server, &signing, 150).await;
+}
+
+/// A note waits for its signature with its invoice locked. If there is none, nothing stays behind.
+#[tokio::test]
+async fn a_note_without_a_signature_leaves_its_invoice_alone() {
+    let server = Server::new().await;
+    let signing = Signing::start(&server);
+    let mut app = server.connect(APP).await;
+    let company = Company::new(&mut app, 1).await;
+    let series = company.add_series(&mut app, "NC", "N").await;
+    let good = issuer(&server, signing.key(), signing.program()).await;
+    let invoice = company.draft(&mut app).await;
+    company.issue(&good, invoice).await.unwrap();
+    let draft = company
+        .note(&mut app, series, invoice, &[(1, "1.50", "10.01")])
+        .await;
+    let silent = impostor(&server, |stream| {
+        read(&stream);
+        std::thread::sleep(Duration::from_secs(2));
+    });
+    let nonsense = impostor(&server, |mut stream| {
+        read(&stream);
+        let _ = stream.write_all(b"nonsense\n");
+    });
+    let nobody = SigningProgram::new(server.folder().join("nobody"));
+    for signer in [silent, nonsense, nobody] {
+        let issuer = issuer(&server, signing.key(), signer).await;
+        let start = Instant::now();
+        let result = company.issue(&issuer, draft).await;
+        assert!(matches!(result, Err(IssueError::Signer(_))));
+        assert!(start.elapsed() < Duration::from_secs(1));
+    }
+    let note = company.issue(&good, draft).await.unwrap();
+    assert_eq!(note.document_number, "NC N/1");
+    company.cancel(&good, note.id, "Engano").await.unwrap();
+    company.cancel(&good, invoice, "Engano").await.unwrap();
+    assert_intact(&server, &signing, 2).await;
+}
+
+/// Nothing is signed for a note that can't exist. The tables would also refuse it, but only later.
+#[tokio::test]
+async fn a_refused_note_is_never_signed() {
+    let server = Server::new().await;
+    let signing = Signing::start(&server);
+    let mut app = server.connect(APP).await;
+    let company = Company::new(&mut app, 1).await;
+    let series = company.add_series(&mut app, "NC", "N").await;
+    let good = issuer(&server, signing.key(), signing.program()).await;
+    let invoice = company.draft(&mut app).await;
+    company.issue(&good, invoice).await.unwrap();
+    let nobody = SigningProgram::new(server.folder().join("nobody"));
+    let nobody = issuer(&server, signing.key(), nobody).await;
+    for (quantity, is_expected) in [
+        (
+            "1.51",
+            (|error| matches!(error, IssueError::CannotCorrect(_))) as fn(&_) -> bool,
+        ),
+        ("1.50", |error| matches!(error, IssueError::Signer(_))),
+    ] {
+        let lines = [(1, quantity, "10.01")];
+        let draft = company.note(&mut app, series, invoice, &lines).await;
+        let error = company.issue(&nobody, draft).await.unwrap_err();
+        assert!(is_expected(&error), "{quantity}: {error}");
+    }
+}
+
+/// While a note waits for its signature, nobody cancels its invoice or the other notes. Otherwise it
+/// could come out after something that whoever issued it didn't see.
+#[tokio::test]
+async fn whoever_changes_what_a_note_corrects_waits_while_it_is_issued() {
+    let server = Server::new().await;
+    let signing = Signing::start(&server);
+    let mut app = server.connect(APP).await;
+    let company = Company::new(&mut app, 1).await;
+    let series = company.add_series(&mut app, "NC", "N").await;
+    let good = Arc::new(issuer(&server, signing.key(), signing.program()).await);
+    let invoice = company.draft(&mut app).await;
+    company.issue(&good, invoice).await.unwrap();
+    let half = [(1, "0.75", "10.01")];
+    let first = company.note(&mut app, series, invoice, &half).await;
+    company.issue(&good, first).await.unwrap();
+    let second = company.note(&mut app, series, invoice, &half).await;
+    let signer = Signer::load(&signing.private_key(), 1).unwrap();
+    let runtime = tokio::runtime::Handle::current();
+    let (other, admin) = (Arc::clone(&good), company.clone());
+    let slow = impostor(&server, move |mut stream| {
+        let request: SignRequest = serde_json::from_str(&read(&stream)).unwrap();
+        let cancel = |document| {
+            let cancel = admin.cancel(&other, document, "Engano");
+            async move { timeout(Duration::from_millis(100), cancel).await.is_ok() }
+        };
+        let _inside = runtime.enter();
+        let done = runtime.block_on(async { tokio::join!(cancel(invoice), cancel(first)) });
+        if done != (false, false) {
+            return;
+        }
+        let answer = SignResponse::Signed {
+            signature: signer.sign(&request).unwrap(),
+            key_version: 1,
+        };
+        writeln!(stream, "{}", serde_json::to_string(&answer).unwrap()).unwrap();
+    });
+    let issuer = issuer(&server, signing.key(), slow).await;
+    let note = company.issue(&issuer, second).await.unwrap();
+    assert_eq!(note.document_number, "NC N/2");
+    company.cancel(&good, first, "Engano").await.unwrap();
+}
+
+/// Four notes over each invoice, when only three fit, while everything dies around them.
+#[tokio::test(flavor = "multi_thread")]
+async fn notes_are_whole_when_postgres_or_the_signing_program_die() {
+    let mut server = Server::new().await;
+    let mut signing = Signing::start(&server);
+    let mut app = server.connect(APP).await;
+    let company = Company::new(&mut app, 1).await;
+    let series = [
+        company.add_series(&mut app, "NC", "N").await,
+        company.add_series(&mut app, "NC", "O").await,
+    ];
+    let issuer = Arc::new(issuer(&server, signing.key(), signing.program()).await);
+    let mut drafts = Vec::new();
+    for _ in 0..30 {
+        let invoice = company.draft(&mut app).await;
+        company.issue(&issuer, invoice).await.unwrap();
+        for number in 0..4 {
+            let line = [(1, "0.5", "10.01")];
+            let note = company.note(&mut app, series[number % 2], invoice, &line);
+            drafts.push(note.await);
+        }
+    }
+    let mut tasks = JoinSet::new();
+    // The ones of the same invoice go to different tasks.
+    for first in 0..8 {
+        let part: Vec<Uuid> = drafts.iter().skip(first).step_by(8).copied().collect();
+        let (issuer, company) = (Arc::clone(&issuer), company.clone());
+        tasks.spawn(async move {
+            let start = Instant::now();
+            let mut told = Vec::new();
+            for draft in part {
+                loop {
+                    assert!(start.elapsed().as_secs() < 30);
+                    sleep(Duration::from_millis(5)).await;
+                    match company.issue(&issuer, draft).await {
+                        Ok(document) => break told.push(document),
+                        Err(IssueError::CannotCorrect(CorrectionError::TooMuchQuantity)) => break,
+                        Err(error) => assert!(may_pass(&error), "{error}"),
+                    }
+                }
+                // Slow enough to be caught half way.
+                sleep(Duration::from_millis(20)).await;
+            }
+            told
+        });
+    }
+    let mut deaths = 0;
+    let mut told = Vec::new();
+    loop {
+        match timeout(Duration::from_millis(60), tasks.join_next()).await {
+            Ok(Some(documents)) => told.extend(documents.unwrap()),
+            Ok(None) => break,
+            Err(_) if deaths < 6 => {
+                if deaths % 2 == 0 {
+                    server.crash();
+                    server.restart();
+                } else {
+                    signing.kill();
+                    signing.restart();
+                }
+                deaths += 1;
+            }
+            Err(_) => {}
+        }
+    }
+    assert!(deaths >= 4, "it ended too soon: {deaths}");
+    assert_eq!(told.len(), 90);
+    for note in &told {
+        assert!(company.issue(&issuer, note.id).await.unwrap() == *note);
+    }
+    let problems = issuer.verify(company.id).await.unwrap();
+    assert_eq!(problems, Vec::<String>::new());
+    assert_intact(&server, &signing, 120).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

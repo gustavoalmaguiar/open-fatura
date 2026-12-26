@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use crate::cancel::Cancellation;
-use open_fatura_motor::{IssuedDocument, parse_decimal};
+use open_fatura_motor::saft::InvoiceType;
+use open_fatura_motor::{DocumentNumber, IssuedDocument, parse_decimal};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -91,6 +92,20 @@ pub struct DocumentLine {
     /// What the document prints to explain why there is no VAT.
     pub exemption_mention: Option<String>,
     pub tax_point_date: String,
+    /// What a credit or debit note corrects. Other documents don't have these five, and neither does
+    /// their hash.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub corrects_document_id: Option<Uuid>,
+    /// As it was printed, such as `FT A/1`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub corrects_document_number: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub corrects_line: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub correction_reason: Option<String>,
+    /// Whether the customer gave the units back. If not, only the price changes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub units_returned: Option<bool>,
 }
 
 /// The SHA-256 of the JSON of something, in hexadecimal.
@@ -102,6 +117,18 @@ pub(crate) fn sha256(content: &impl Serialize) -> String {
 }
 
 impl Document {
+    /// The code in its number, which is also the one in SAF-T.
+    pub(crate) fn kind(&self) -> Option<InvoiceType> {
+        let number = DocumentNumber::parse(&self.document_number).ok()?;
+        [
+            InvoiceType::Invoice,
+            InvoiceType::CreditNote,
+            InvoiceType::DebitNote,
+        ]
+        .into_iter()
+        .find(|kind| kind.code() == number.kind)
+    }
+
     /// The signature only covers the date, the time, the number, the total and the previous
     /// signature. This covers the rest, so that a change made directly in the database shows.
     /// It has no secret, so it doesn't stop someone who also works out the new hash.
@@ -151,6 +178,11 @@ mod tests {
             exemption_code: Some(text("M07")),
             exemption_mention: Some(text("Isento artigo 9.º do CIVA")),
             tax_point_date: text("2026-03-10"),
+            corrects_document_id: None,
+            corrects_document_number: None,
+            corrects_line: None,
+            correction_reason: None,
+            units_returned: None,
         };
         let taxed = DocumentLine {
             line_number: 2,
@@ -203,6 +235,19 @@ mod tests {
         assert_eq!(
             document.hash(),
             "1084fea586970994557a67792384d8298e603e3002305d366939c0cf8ca38efa"
+        );
+
+        // A note has five more fields in each line.
+        let mut note = document;
+        note.lines.truncate(1);
+        note.lines[0].corrects_document_id = Some(Uuid::from_u128(5));
+        note.lines[0].corrects_document_number = Some(text("FT A/1"));
+        note.lines[0].corrects_line = Some(2);
+        note.lines[0].correction_reason = Some(text("Devolução"));
+        note.lines[0].units_returned = Some(true);
+        assert_eq!(
+            note.hash(),
+            "48b42846dc2785ae6ca7d9a42c4e1fecf8a9011979800851ee723ca9b4e8068b"
         );
     }
 }

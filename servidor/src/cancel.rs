@@ -70,6 +70,18 @@ impl Issuer {
             company, document, ..
         } = request;
         let mut tx = begin(&self.pool, company).await?;
+        // Cancelling a note changes what's left of its invoice, so it waits for whoever is correcting
+        // or cancelling that one. The invoice always comes first.
+        sqlx::query(
+            "select hold_document(l.corrects_document_id) from (
+                 select distinct corrects_document_id from document_lines
+                 where company_id = current_company() and document_id = $1
+                     and corrects_document_id is not null
+             ) l",
+        )
+        .bind(document)
+        .execute(&mut *tx)
+        .await?;
         let row = sqlx::query("select * from lock_document($1, $2)")
             .bind(document)
             .bind(request.user)
@@ -92,16 +104,33 @@ impl Issuer {
         if row.try_get("stopped")? {
             return Err(IssueError::Stopped);
         }
+        // A note that was changed, or a cancellation made up for it, would let the invoice go.
+        if let Err(problem) = self.check_related(&mut tx, document).await? {
+            return Err(refuse(tx, company, problem).await?);
+        }
+        let corrected = "select exists (select from active_notes($1))";
+        if sqlx::query_scalar(corrected)
+            .bind(document)
+            .fetch_one(&mut *tx)
+            .await?
+        {
+            return Err(IssueError::HasCorrections);
+        }
         if !request.original_recovered {
             return Err(IssueError::OriginalNotRecovered);
         }
         let now: i64 = row.try_get("now")?;
         // The law only asks this for new documents (Despacho n.º 8632/2014, 3.4.3), but otherwise a
-        // document could be cancelled before it was issued. The last one of the company can be older
-        // than this one, if someone confirmed a clock that was behind. It's compared in UTC, so the
-        // local times in SAF-T can still look out of order (docs/duvidas-at.md, 4.7).
+        // document could be cancelled before it was issued, or before its notes were cancelled
+        // (3.3.8). The last one of the company can be older than those, if someone confirmed a clock
+        // that was behind. It's compared in UTC, so the local times in SAF-T can still look out of
+        // order (docs/duvidas-at.md, 4.7).
         let company_saved_at: Option<i64> = row.try_get("company_saved_at")?;
-        let behind = company_saved_at.max(Some(issued.document.saved_at)) > Some(now);
+        let last_saved_at: Option<i64> = sqlx::query_scalar("select last_saved_at($1)")
+            .bind(document)
+            .fetch_one(&mut *tx)
+            .await?;
+        let behind = company_saved_at.max(last_saved_at) > Some(now);
         let warnings = if behind {
             &[Warning::ClockBehind][..]
         } else {

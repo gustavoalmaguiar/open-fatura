@@ -148,8 +148,8 @@ struct Found {
 
 impl Issuer {
     /// Checks every document and every cancellation of a company, and stops the company if one was
-    /// changed. Issuing only checks the last one of the series, so this has to run when the
-    /// application starts, once a day and before exporting SAF-T.
+    /// changed. Issuing only checks the last one of the series, and what a note corrects, so this
+    /// has to run when the application starts, once a day and before exporting SAF-T.
     ///
     /// Gives the first problem of each series, and the first one of the cancellations. It's empty if
     /// everything is intact.
@@ -263,6 +263,7 @@ impl Issuer {
             }
         }
         found.problems.extend(first_changed_cancellation(tx).await?);
+        found.problems.extend(first_line_left_behind(tx).await?);
         Ok(())
     }
 
@@ -284,6 +285,36 @@ impl Issuer {
         }
         Ok(())
     }
+}
+
+/// Looks for lines whose document is gone, and for notes whose invoice is. If they were the last ones
+/// of their series, the chain doesn't show it.
+async fn first_line_left_behind(tx: &mut PgConnection) -> Result<Option<String>, sqlx::Error> {
+    let row = sqlx::query(
+        "select l.document_id, n.document_number as note, l.corrects_document_number as invoice
+         from document_lines l
+             left join documents n on n.company_id = current_company() and n.id = l.document_id
+             left join documents i
+                 on i.company_id = current_company() and i.id = l.corrects_document_id
+         where l.company_id = current_company()
+             and (n.id is null or (l.corrects_document_id is not null and i.id is null))
+         limit 1",
+    )
+    .fetch_optional(tx)
+    .await?;
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    let document: Uuid = row.try_get("document_id")?;
+    let note: Option<String> = row.try_get("note")?;
+    let invoice: Option<String> = row.try_get("invoice")?;
+    Ok(Some(match note {
+        Some(note) => {
+            let invoice = invoice.unwrap_or_default();
+            format!("the invoice {invoice}, which {note} corrects, is gone")
+        }
+        None => format!("the document {document} is gone, but not its lines"),
+    }))
 }
 
 /// Goes through everything that was cancelled, according to the cancellations or to the log.

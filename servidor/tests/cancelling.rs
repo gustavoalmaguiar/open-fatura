@@ -4,11 +4,10 @@
 
 mod common;
 
-use common::{APP, Company, OWNER, Setup, assert_intact, message, setup};
+use common::{APP, Company, OWNER, Setup, assert_intact, cancellation_hash, message, setup};
 use open_fatura_motor::Warning;
 use open_fatura_motor::saft::SaftError;
 use open_fatura_servidor::{CancelRequest, Cancellation, Document, IssueError};
-use sha2::{Digest, Sha256};
 use sqlx::{AssertSqlSafe, Executor};
 use std::sync::Arc;
 use std::time::Duration;
@@ -41,16 +40,6 @@ impl Setup {
     async fn count(&mut self, sql: &str) -> i64 {
         self.company.get(&mut self.app, sql).await
     }
-}
-
-/// The hash of a cancellation, as someone who knows this code would work it out.
-fn hash(cancellation: &Cancellation) -> String {
-    let content = Cancellation {
-        content_hash: String::new(),
-        ..cancellation.clone()
-    };
-    let hash = Sha256::digest(serde_json::to_vec(&content).unwrap());
-    hash.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 /// AT, frequently asked questions 2763 and 2798.
@@ -470,6 +459,8 @@ async fn an_error_does_not_hide_other_changes() {
     owner.execute(revoke).await.unwrap();
     let result = it.issuer.verify(it.company.id).await;
     assert!(matches!(result, Err(IssueError::Database(_))));
+    let grant = "grant select on cancellations to open_fatura_app";
+    owner.execute(grant).await.unwrap();
     assert!(it.is_stopped().await);
 }
 
@@ -492,7 +483,7 @@ async fn a_lost_connection_does_not_hide_other_changes() {
     let mut other = it.server.connect(common::ADMIN).await;
     let kill = "select count(pg_terminate_backend(pid)) from pg_stat_activity
         where wait_event_type = 'Lock' and usename = 'open_fatura_app'";
-    while it.company.get::<i64>(&mut other, kill).await == 0 {
+    while !check.is_finished() && it.company.get::<i64>(&mut other, kill).await == 0 {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     assert!(matches!(check.await.unwrap(), Err(IssueError::Database(_))));
@@ -511,7 +502,7 @@ async fn a_new_hash_does_not_hide_a_changed_cancellation() {
         reason: "Outro".into(),
         ..cancellation.clone()
     };
-    changed.content_hash = hash(&changed);
+    changed.content_hash = cancellation_hash(&changed);
     let Cancellation {
         reason,
         content_hash,
@@ -529,7 +520,7 @@ async fn a_new_hash_does_not_hide_a_changed_cancellation() {
         document_id: second.id,
         ..cancellation
     };
-    moved.content_hash = hash(&moved);
+    moved.content_hash = cancellation_hash(&moved);
     let mut it = Setup { ..it };
     it.tamper(&format!(
         "update cancellations set document_id = '{}', reason = '{REASON}', content_hash = '\\x{}'",
@@ -543,20 +534,24 @@ async fn a_new_hash_does_not_hide_a_changed_cancellation() {
     assert_eq!(it.count("select count(*) from cancellations").await, 1);
 }
 
-/// Documents deleted from the end of a series leave no trace in it, if its last number goes back
-/// too. If one of them was cancelled, that stays.
+/// Documents deleted from the end of a series leave no trace in it, if its last number and time go
+/// back too. If one of them was cancelled, that stays.
 #[tokio::test]
 async fn a_cancellation_shows_that_its_document_is_gone() {
     let mut it = setup().await;
-    it.issue().await;
+    let first = it.issue().await;
+    // In another second, or the series would have the right time by chance.
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
     let last = it.issue().await;
     it.cancel(&last).await.unwrap();
-    it.tamper(
+    it.tamper(&format!(
         "with l as (delete from document_lines where document_id in
              (select id from documents where number = 2)),
          d as (delete from documents where number = 2)
-         update series set last_number = 1 where code = 'A'",
-    )
+         update series set last_number = 1, last_saved_at = to_timestamp({})
+         where code = 'A'",
+        first.saved_at
+    ))
     .await;
     let problems = it.issuer.verify(it.company.id).await.unwrap();
     assert_eq!(
@@ -645,6 +640,7 @@ async fn other_accounts_cannot_cancel() {
     for (function, call) in [
         ("cancel_document", "select cancel_document('{}')"),
         ("lock_document", "select lock_document(null, null)"),
+        ("hold_document", "select hold_document(null)"),
     ] {
         let error = other.execute(call).await.unwrap_err();
         let expected = format!("permission denied for function {function}");

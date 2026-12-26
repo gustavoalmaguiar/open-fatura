@@ -8,7 +8,7 @@ mod common;
 use common::{APP, Company, Server, Signing, issuer};
 use open_fatura_motor::saft::{
     Address, Customer, Header, Invoice, InvoiceLine, InvoiceStatus, InvoiceType, Product,
-    ProductType, SaftWriter, SalesSummary, StatusChange, TaxTableEntry,
+    ProductType, Reference, SaftWriter, SalesSummary, StatusChange, TaxTableEntry,
 };
 use open_fatura_motor::{ExemptionReason, Line, TaxRegion, VatCategory, parse_decimal, totals};
 use open_fatura_servidor::{Cancellation, Document};
@@ -53,13 +53,47 @@ async fn the_oddest_document_fits_in_the_official_schema() {
     assert_eq!(document.lines.len(), 3);
     assert_eq!(problems(&export(&document, None)), Vec::<String>::new());
 
+    // A credit note over the same invoice, also with the oddest values.
+    let sql = "insert into series (company_id, kind, code, validation_code, cash_vat)
+                   select id, kind, 'CAIXA2', 'CAIXA2' || kind, true
+                   from companies, unnest(array['NC', 'ND']) as kind";
+    company.run(&mut app, sql).await.unwrap();
     let reason = format!("😀 <&>\t\n{}", "ł".repeat(43));
+    for (kind, amount) in [("NC", "DebitAmount"), ("ND", "CreditAmount")] {
+        let series = format!("select id from series where kind = '{kind}'");
+        let series = company.get(&mut app, &series).await;
+        let lines = [(1, "0.0000001", "1234567.123456"), (3, "1", "0.005")];
+        let note = company.note(&mut app, series, draft, &lines).await;
+        let odd = format!(
+            "update draft_lines set description = E'😀 <&>\\t\\n' || repeat('ç', 190),
+                 discount_percent = case when corrects_line = 1 then 33.333
+                     when units_returned then 100 else 99.999 end;
+             update drafts set correction_reason = '{reason}'"
+        );
+        company.run(&mut app, &odd).await.unwrap();
+        let note = company.issue(&issuer, note).await.unwrap();
+        let file = export(&note, None);
+        assert_eq!(problems(&file), Vec::<String>::new(), "{kind}");
+        let text = windows_1252(&file);
+        assert_eq!(text.matches("<Reference>FT CAIXA/1</Reference>").count(), 2);
+        assert_eq!(text.matches(&format!("<{amount}>")).count(), 2);
+        company.cancel(&issuer, note.id, &reason).await.unwrap();
+    }
+
     let cancellation = company.cancel(&issuer, draft, &reason).await.unwrap();
     let file = export(&document, Some(&cancellation));
     assert_eq!(problems(&file), Vec::<String>::new());
     let text = windows_1252(&file);
     assert!(text.contains("<InvoiceStatus>A</InvoiceStatus>"));
     assert!(text.contains("<TotalCredit>0.00</TotalCredit>"));
+}
+
+fn kind(document: &Document) -> InvoiceType {
+    match &document.document_number[..2] {
+        "NC" => InvoiceType::CreditNote,
+        "ND" => InvoiceType::DebitNote,
+        _ => InvoiceType::Invoice,
+    }
 }
 
 fn export(document: &Document, cancellation: Option<&Cancellation>) -> Vec<u8> {
@@ -76,18 +110,31 @@ fn export(document: &Document, cancellation: Option<&Cancellation>) -> Vec<u8> {
             vat_percent: dec(&line.vat_percent),
         })
         .collect();
+    let references: Vec<Option<Reference<'_>>> = document
+        .lines
+        .iter()
+        .map(|line| {
+            line.corrects_document_number
+                .as_deref()
+                .map(|number| Reference::Invoice {
+                    number,
+                    reason: line.correction_reason.as_deref(),
+                })
+        })
+        .collect();
     let invoice_lines: Vec<InvoiceLine<'_>> = document
         .lines
         .iter()
         .zip(&lines)
-        .map(|(line, amounts)| InvoiceLine {
+        .zip(&references)
+        .map(|((line, amounts), references)| InvoiceLine {
             line: amounts,
             product_code: &line.product_code,
             product_description: &line.product_description,
             description: &line.description,
             unit: &line.unit,
             tax_point_date: &line.tax_point_date,
-            references: &[],
+            references: references.as_slice(),
             exemption: line
                 .exemption_code
                 .as_deref()
@@ -116,7 +163,7 @@ fn export(document: &Document, cancellation: Option<&Cancellation>) -> Vec<u8> {
         // The program has no certificate yet (docs/duvidas-at.md, 6.6).
         signature: None,
         date: &document.date,
-        kind: InvoiceType::Invoice,
+        kind: kind(document),
         cash_vat: document.cash_vat,
         user: &document.user_code,
         system_entry_date: &document.system_entry_date,

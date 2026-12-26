@@ -318,6 +318,44 @@ impl Company {
         company
     }
 
+    /// A series of another type.
+    pub async fn add_series(&self, app: &mut PgConnection, kind: &str, code: &str) -> Uuid {
+        let (id, series) = (self.id, Uuid::now_v7());
+        let sql = format!(
+            "insert into series (company_id, id, kind, code, validation_code)
+                 values ('{id}', '{series}', '{kind}', '{code}', '{kind}{code}000000')"
+        );
+        self.run(app, &sql).await.unwrap();
+        series
+    }
+
+    /// A credit or debit note. Each line has the line of the invoice, a quantity and a price. In
+    /// credit notes, the customer gave the units back.
+    pub async fn note(
+        &self,
+        app: &mut PgConnection,
+        series: Uuid,
+        invoice: Uuid,
+        lines: &[(u16, &str, &str)],
+    ) -> Uuid {
+        let (id, draft) = (self.id, Uuid::now_v7());
+        let mut sql = format!(
+            "insert into drafts (company_id, id, series_id, corrects_document_id, correction_reason)
+                 values ('{id}', '{draft}', '{series}', '{invoice}', 'Devolução');"
+        );
+        for (number, (line, quantity, price)) in (1..).zip(lines) {
+            sql += &format!(
+                "insert into draft_lines (company_id, draft_id, line_number, corrects_line, quantity,
+                         unit_price, units_returned)
+                     select '{id}', '{draft}', {number}, {line}, {quantity}, {price},
+                         case when kind = 'NC' then true end
+                     from series where id = '{series}';"
+            );
+        }
+        self.run(app, &sql).await.unwrap();
+        draft
+    }
+
     /// Issues a draft as it is now, or gives the document if it was already issued.
     pub async fn issue(&self, issuer: &Issuer, draft: Uuid) -> Result<Document, IssueError> {
         let seen = match issuer.draft(self.id, self.user, draft).await {
@@ -461,7 +499,9 @@ pub async fn assert_intact(server: &Server, signing: &Signing, documents: i64) {
         };
         let result = verifier.as_mut().unwrap().check(&document, &key);
         assert!(result.is_ok_and(|notices| notices.is_empty()), "{number}");
-        assert_eq!(row.get::<i64, _>("lines"), 2, "{number}");
+        // The invoices of the tests have two, and the notes may have only one.
+        let lines = row.get::<i64, _>("lines");
+        assert!(lines == 2 || (kind != "FT" && lines == 1), "{number}");
         last_number = u64::try_from(row.get::<i64, _>("last_number")).unwrap();
     }
     assert_eq!(
@@ -592,6 +632,29 @@ pub fn saving(document: &Document, seconds: i64) -> String {
     )
 }
 
+/// Whether it makes sense to ask again after Postgres or the signing program died, or because someone
+/// else was faster.
+pub fn may_pass(error: &IssueError) -> bool {
+    match error {
+        IssueError::Busy | IssueError::DraftChanged | IssueError::Signer(_) => true,
+        // Class 57 is a server that is stopping or starting.
+        IssueError::Database(error) => error
+            .as_database_error()
+            .is_none_or(|error| error.code().is_some_and(|code| code.starts_with("57"))),
+        _ => false,
+    }
+}
+
 pub fn message(error: sqlx::Error) -> String {
     error.as_database_error().unwrap().message().to_string()
+}
+
+/// The hash of a cancellation, as someone who knows this code would work it out.
+pub fn cancellation_hash(cancellation: &Cancellation) -> String {
+    let content = Cancellation {
+        content_hash: String::new(),
+        ..cancellation.clone()
+    };
+    let hash = Sha256::digest(serde_json::to_vec(&content).unwrap());
+    hash.iter().map(|byte| format!("{byte:02x}")).collect()
 }

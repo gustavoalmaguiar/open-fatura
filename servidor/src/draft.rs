@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-use crate::document::{DocumentLine, sha256};
-use crate::issue::IssueError;
+use crate::document::{DocumentLine, DocumentTax, sha256};
 use open_fatura_motor::saft::SaftError;
 use open_fatura_motor::{ExemptionReason, Line, TaxRegion, VatCategory, parse_decimal};
 use serde::{Deserialize, Serialize};
-use sqlx::Row;
 use sqlx::postgres::PgConnection;
 use sqlx::types::Json;
 use uuid::Uuid;
@@ -19,7 +17,43 @@ pub struct Draft {
     pub cash_vat: bool,
     /// `None` for a final consumer.
     pub customer: Option<DraftCustomer>,
+    /// The invoice that a credit or debit note corrects. `None` in an invoice.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub corrects: Option<DraftCorrection>,
     pub lines: Vec<DraftLine>,
+}
+
+/// The invoice of a note, and what other notes already took from it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DraftCorrection {
+    pub id: Uuid,
+    pub document_number: String,
+    pub date: String,
+    /// The last time that it, one of its notes or one of their cancellations was saved, in seconds
+    /// since 1970 (UTC).
+    pub last_saved_at: i64,
+    /// Why it's being corrected. It goes in SAF-T.
+    pub reason: Option<String>,
+    pub cancelled: bool,
+    pub taxes: Vec<DocumentTax>,
+    /// The sum of the credit notes that still count.
+    pub credited: Vec<DocumentTax>,
+    /// The numbers of all the notes that still count. One that adds something doesn't show above.
+    pub notes: Vec<String>,
+}
+
+/// The line of the invoice that a line of a note corrects.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CorrectedLine {
+    pub line_number: u16,
+    pub quantity: String,
+    pub unit_price: String,
+    pub discount_percent: String,
+    pub exemption_mention: Option<String>,
+    /// The units that came back, in the credit notes that still count.
+    pub returned_quantity: String,
+    /// What those notes took from the line, without VAT and not rounded.
+    pub credited_net: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -49,6 +83,12 @@ pub struct DraftLine {
     pub exemption_code: Option<String>,
     /// `None` for the date of the document.
     pub tax_point_date: Option<String>,
+    /// Only in notes, and `None` until someone says it. A debit note never returns units.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub units_returned: Option<bool>,
+    /// Only in notes. Then the product and the tax are the ones of this line.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub corrects: Option<CorrectedLine>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -67,29 +107,32 @@ impl Draft {
         sha256(self)
     }
 
-    /// Reads a draft for a user of the company. `None` if it doesn't exist.
-    ///
-    /// With `lock`, nobody else can change it or issue it until the end of the transaction.
+    /// Reads a draft. `None` if it doesn't exist.
     pub(crate) async fn read(
         tx: &mut PgConnection,
-        user: Uuid,
         draft: Uuid,
-        lock: bool,
-    ) -> Result<Option<Self>, IssueError> {
-        let row = sqlx::query(if lock {
-            "select active_code($1) is not null as is_user, lock_draft($2) as draft"
-        } else {
-            "select active_code($1) is not null as is_user, draft_json($2) as draft"
-        })
-        .bind(user)
-        .bind(draft)
-        .fetch_one(tx)
-        .await?;
-        if !row.try_get::<bool, _>("is_user")? {
-            return Err(IssueError::UnknownUser);
-        }
-        let draft: Option<Json<Self>> = row.try_get("draft")?;
+    ) -> Result<Option<Self>, sqlx::Error> {
+        let draft: Option<Json<Self>> = sqlx::query_scalar("select draft_json($1)")
+            .bind(draft)
+            .fetch_one(tx)
+            .await?;
         Ok(draft.map(|Json(draft)| draft))
+    }
+
+    /// If this is a note, every line has to correct one of the invoice (Despacho n.º 8632/2014, 1.4),
+    /// and it has to say why (Portaria n.º 302/2016, annex I, 4.1.4.19.10.2).
+    pub(crate) fn check_corrections(&self) -> Result<(), SaftError> {
+        let Some(invoice) = &self.corrects else {
+            return Ok(());
+        };
+        if self.lines.iter().any(|line| line.corrects.is_none()) {
+            return Err(SaftError::InvalidField("References"));
+        }
+        // SAF-T takes spaces, but they don't say why.
+        if invoice.reason.as_deref().unwrap_or("").trim().is_empty() {
+            return Err(SaftError::InvalidField("Reason"));
+        }
+        Ok(())
     }
 
     /// The lines for the engine, or the SAF-T name of what is missing or isn't valid.
@@ -131,9 +174,15 @@ impl Draft {
                 let product = product.ok_or(SaftError::InvalidField("ProductCode"))?;
                 let description = line.description.as_ref().unwrap_or(&product.description);
                 let exemption_code = line.exemption_code.clone();
-                let exemption = exemption_code
-                    .as_deref()
-                    .and_then(ExemptionReason::from_code);
+                let corrects = self.corrects.as_ref().zip(line.corrects.as_ref());
+                let exemption_mention = match corrects {
+                    // As it was printed in the invoice.
+                    Some((_, original)) => original.exemption_mention.clone(),
+                    None => exemption_code
+                        .as_deref()
+                        .and_then(ExemptionReason::from_code)
+                        .map(|reason| reason.mention().to_string()),
+                };
                 Ok(DocumentLine {
                     line_number,
                     product_id: product.id,
@@ -148,9 +197,16 @@ impl Draft {
                     tax_region: line.tax_region.clone(),
                     vat_category: required(&line.vat_category, "TaxCode")?,
                     vat_percent: required(&line.vat_percent, "TaxPercentage")?,
-                    exemption_mention: exemption.map(|reason| reason.mention().to_string()),
+                    exemption_mention,
                     exemption_code,
+                    // Also in notes, as in the demo file of the AT (1N 8/00001).
                     tax_point_date: line.tax_point_date.clone().unwrap_or(date.to_string()),
+                    corrects_document_id: corrects.map(|(invoice, _)| invoice.id),
+                    corrects_document_number: corrects
+                        .map(|(invoice, _)| invoice.document_number.clone()),
+                    corrects_line: corrects.map(|(_, original)| original.line_number),
+                    correction_reason: corrects.and_then(|(invoice, _)| invoice.reason.clone()),
+                    units_returned: corrects.map(|_| line.units_returned.unwrap_or(false)),
                 })
             })
             .collect()
