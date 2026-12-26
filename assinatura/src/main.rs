@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-use open_fatura_assinatura::{Signer, generate_key, serve};
+use open_fatura_assinatura::{Limits, Signer, generate_key, listen, serve};
 use std::error::Error;
-use std::fs;
-use std::io::ErrorKind;
-use std::os::unix::fs::PermissionsExt;
-use std::os::unix::net::{UnixListener, UnixStream};
+use std::io::{self, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -36,24 +33,12 @@ fn main() -> ExitCode {
 fn start(key: &str, version: &str, socket: &Path) -> Result<(), Box<dyn Error>> {
     let signer = Signer::load(Path::new(key), version.parse()?)?;
     let listener = listen(socket)?;
-    println!(
+    // Whoever starts it may not be reading.
+    let _ = writeln!(
+        io::stdout(),
         "Signing with version {version} of the key at {}",
         socket.display()
     );
-    serve(listener, signer);
+    serve(listener, signer, Limits::default());
     Ok(())
-}
-
-/// Opens the socket for the owner and the group. Put it in a folder that only they can enter,
-/// because the permissions are set just after it's made.
-fn listen(socket: &Path) -> Result<UnixListener, Box<dyn Error>> {
-    // A socket stays behind when the program is killed. Only remove it if nobody answers.
-    if let Err(error) = UnixStream::connect(socket)
-        && error.kind() == ErrorKind::ConnectionRefused
-    {
-        fs::remove_file(socket)?;
-    }
-    let listener = UnixListener::bind(socket)?;
-    fs::set_permissions(socket, fs::Permissions::from_mode(0o660))?;
-    Ok(listener)
 }

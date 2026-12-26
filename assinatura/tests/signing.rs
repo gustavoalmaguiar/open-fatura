@@ -2,12 +2,14 @@
 //! The keys are made up on the spot. No key is ever kept in the repository.
 #![allow(clippy::unwrap_used)]
 
-use open_fatura_assinatura::{KeyError, SignRequest, SignResponse, Signer, generate_key, serve};
+use open_fatura_assinatura::{
+    KeyError, Limits, SignRequest, SignResponse, Signer, generate_key, listen, serve,
+};
 use open_fatura_motor::{Decimal, PublicKey, SignedFields};
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::fs::PermissionsExt;
-use std::os::unix::net::{UnixListener, UnixStream};
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
@@ -175,14 +177,27 @@ fn never_shows_the_private_key() {
 
 /// Starts a server in the background and connects to it.
 fn connect(folder: &Folder) -> (UnixStream, PublicKey) {
+    let key = start(folder, Limits::default());
+    (connect_again(folder), key)
+}
+
+fn start(folder: &Folder, limits: Limits) -> PublicKey {
     let (signer, key) = signer(folder);
-    let listener = UnixListener::bind(folder.0.join("s")).unwrap();
-    std::thread::spawn(move || serve(listener, signer));
+    let listener = listen(&folder.0.join("s")).unwrap();
+    std::thread::spawn(move || serve(listener, signer, limits));
+    key
+}
+
+fn connect_again(folder: &Folder) -> UnixStream {
     let stream = UnixStream::connect(folder.0.join("s")).unwrap();
+    let timeout = Some(Duration::from_secs(5));
+    stream.set_read_timeout(timeout).unwrap();
     stream
-        .set_read_timeout(Some(Duration::from_secs(10)))
-        .unwrap();
-    (stream, key)
+}
+
+/// Whether the server closes the connection without being asked anything.
+fn is_closed(mut stream: &UnixStream) -> bool {
+    matches!(stream.read(&mut [0]), Ok(0))
 }
 
 fn ask(stream: &mut UnixStream, line: &str) -> SignResponse {
@@ -216,7 +231,10 @@ fn answers_several_requests_on_one_connection() {
 fn a_bad_request_gets_an_error_and_the_next_one_still_works() {
     let folder = Folder::new();
     let (mut stream, _) = connect(&folder);
-    for bad in ["{}", "nonsense", r#"{"message": "sign this text"}"#] {
+    // Leaving out the previous signature could break the chain of a series without a warning.
+    let no_previous = r#"{"date":"2026-03-10","systemEntryDate":"2026-03-10T15:00:00","number":"FT A/2","gross":"12.30"}"#;
+    let not_a_document = r#"{"message": "sign this text"}"#;
+    for bad in ["{}", "nonsense", not_a_document, no_previous] {
         assert!(
             matches!(ask(&mut stream, bad), SignResponse::Refused { .. }),
             "{bad}"
@@ -238,4 +256,70 @@ fn closes_the_connection_when_a_request_is_too_long() {
     let mut answer = Vec::new();
     let _ = stream.read_to_end(&mut answer);
     assert!(answer.is_empty());
+}
+
+#[test]
+fn only_replaces_a_socket_that_nobody_is_using() {
+    let folder = Folder::new();
+    let path = folder.0.join("s");
+    let first = listen(&path).unwrap();
+    let mode = fs::metadata(&path).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o660);
+    assert!(listen(&path).is_err());
+    // The file of a socket stays behind when its program ends.
+    drop(first);
+    assert!(path.exists());
+    listen(&path).unwrap();
+}
+
+#[test]
+fn never_deletes_a_file_that_is_not_a_socket() {
+    let folder = Folder::new();
+    generate_key(&folder.0).unwrap();
+    let key = folder.0.join("private-key.pem");
+    let before = fs::read(&key).unwrap();
+    assert!(listen(&key).is_err());
+    assert_eq!(fs::read(&key).unwrap(), before);
+}
+
+#[test]
+fn closes_connections_that_ask_for_nothing() {
+    let folder = Folder::new();
+    let idle = Duration::from_millis(50);
+    start(
+        &folder,
+        Limits {
+            idle,
+            ..Limits::default()
+        },
+    );
+    assert!(is_closed(&connect_again(&folder)));
+}
+
+#[test]
+fn limits_how_many_connections_are_open() {
+    let folder = Folder::new();
+    let connections = 1;
+    start(
+        &folder,
+        Limits {
+            connections,
+            ..Limits::default()
+        },
+    );
+    let line = serde_json::to_string(&request()).unwrap();
+    let mut first = connect_again(&folder);
+    assert!(matches!(
+        ask(&mut first, &line),
+        SignResponse::Signed { .. }
+    ));
+    assert!(is_closed(&connect_again(&folder)));
+    // There's room again once the first one ends.
+    drop(first);
+    let works_again = (0..100).any(|_| {
+        std::thread::sleep(Duration::from_millis(20));
+        let mut stream = connect_again(&folder);
+        writeln!(stream, "{line}").is_ok() && matches!(stream.read(&mut [0]), Ok(1))
+    });
+    assert!(works_again);
 }

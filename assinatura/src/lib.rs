@@ -9,7 +9,7 @@ mod key;
 mod server;
 
 pub use key::{KeyError, Signer, generate_key};
-pub use server::serve;
+pub use server::{Limits, listen, serve};
 
 use serde::{Deserialize, Serialize};
 
@@ -23,10 +23,14 @@ pub struct SignRequest {
     pub number: String,
     /// The total with taxes, as text, such as `12.30`.
     pub gross: String,
+    /// `null` in the first document of a series. It can't be left out, because the document would
+    /// be signed outside the chain without a warning.
+    #[serde(deserialize_with = "Option::deserialize")]
     pub previous_signature: Option<String>,
 }
 
-/// One line of JSON for each request, in the same order.
+/// One line of JSON for each request, in the same order. The connection closes after 10 seconds
+/// without requests.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(
     rename_all = "camelCase",
