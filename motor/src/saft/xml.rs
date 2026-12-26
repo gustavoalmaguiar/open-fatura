@@ -81,9 +81,12 @@ impl<W: Write> Xml<W> {
     }
 }
 
-/// Characters XML 1.0 can't have, even as a reference, and line breaks, which it would change.
+/// Characters XML 1.0 can't have, even as a reference. Line breaks and tabs can, as references.
 fn is_forbidden(character: char) -> bool {
-    character.is_control() || matches!(character, '\u{fffe}' | '\u{ffff}')
+    match character {
+        '\t' | '\n' | '\r' => false,
+        _ => character < ' ' || matches!(character, '\u{fffe}' | '\u{ffff}'),
+    }
 }
 
 fn windows_1252(character: char) -> Option<u8> {

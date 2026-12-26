@@ -169,15 +169,18 @@ pub struct InvoiceLine<'a> {
     pub unit: &'a str,
     /// When the goods were sent or the service was provided.
     pub tax_point_date: &'a str,
-    /// The invoices that a credit or debit note corrects.
+    /// What a credit or debit note corrects. Every line of one needs at least one reference
+    /// (Despacho n.º 8632/2014, 1.4).
     pub references: &'a [Reference<'a>],
     /// Needed if the line has no VAT, and only then.
     pub exemption: Option<ExemptionReason>,
 }
 
+/// At least one of the two is needed.
 #[derive(Debug, Clone, Copy)]
 pub struct Reference<'a> {
-    pub number: &'a str,
+    /// `None` if it corrects a period and not an invoice, as a volume discount does.
+    pub number: Option<&'a str>,
     pub reason: Option<&'a str>,
 }
 

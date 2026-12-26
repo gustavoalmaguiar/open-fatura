@@ -95,6 +95,12 @@ impl ExemptionReason {
         }
     }
 
+    /// Whether the line is under a profit margin scheme. The AT wants the tax code `OUT` in these
+    /// lines (frequently asked question 2774), and [`crate::VatCategory`] doesn't have it yet.
+    pub fn is_margin_scheme(self) -> bool {
+        matches!(self.code, "M12" | "M13" | "M14" | "M15")
+    }
+
     /// Whether the reason can be used on a day, given as `YYYY-MM-DD`.
     pub fn is_valid_on(self, date: &str) -> bool {
         is_date(date)

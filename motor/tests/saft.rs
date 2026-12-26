@@ -239,7 +239,7 @@ fn a_credit_note_goes_to_debit_and_refers_to_the_invoice() {
     let line = line("1", "100", "0", VatCategory::Normal);
     let document_totals = totals(std::slice::from_ref(&line)).unwrap();
     let references = [Reference {
-        number: "FT A/1",
+        number: Some("FT A/1"),
         reason: Some("Devolução"),
     }];
     let lines = [InvoiceLine {
@@ -356,13 +356,6 @@ fn refuses_values_the_schema_would_refuse() {
     let long = "a".repeat(201);
     for (expected, bad) in [
         (
-            "ProductCode",
-            InvoiceLine {
-                product_code: "",
-                ..good
-            },
-        ),
-        (
             "ProductDescription",
             InvoiceLine {
                 product_description: "a",
@@ -404,6 +397,15 @@ fn refuses_values_the_schema_would_refuse() {
             expected
         );
     }
+    let mut saft = SaftWriter::new(Vec::new(), &HEADER).unwrap();
+    let result = saft.product(&Product {
+        code: "",
+        ..PRODUCT
+    });
+    assert!(matches!(
+        result,
+        Err(SaftError::InvalidField("ProductCode"))
+    ));
     let lines = [good];
     let good = invoice("FT A/1", &lines, &document_totals);
     assert_eq!(
@@ -447,16 +449,11 @@ fn an_exempt_line_needs_a_reason() {
 
 #[test]
 fn refuses_a_summary_that_does_not_match_the_invoices() {
-    let line = line("1", "1", "0", VatCategory::Normal);
-    let document_totals = totals(std::slice::from_ref(&line)).unwrap();
-    let lines = [invoice_line(&line)];
-    let mut saft = SaftWriter::new(Vec::new(), &HEADER).unwrap();
-    saft.customer(&CUSTOMER).unwrap();
-    saft.product(&PRODUCT).unwrap();
-    saft.start_invoices(&SalesSummary::default()).unwrap();
-    saft.invoice(&invoice("FT A/1", &lines, &document_totals))
-        .unwrap();
-    assert!(matches!(saft.finish(), Err(SaftError::SummaryMismatch)));
+    with_invoice(|good, _| {
+        let mut saft = ready(&SalesSummary::default());
+        saft.invoice(&good).unwrap();
+        assert!(matches!(saft.finish(), Err(SaftError::SummaryMismatch)));
+    });
 }
 
 #[test]
@@ -469,4 +466,314 @@ fn refuses_parts_out_of_order() {
     ));
     let saft = SaftWriter::new(Vec::new(), &HEADER).unwrap();
     assert!(matches!(saft.finish(), Err(SaftError::OutOfOrder)));
+}
+
+/// Runs a test with a good invoice of 100 euros, `FT A/1`, that it can change.
+fn with_invoice(test: impl FnOnce(Invoice<'_>, InvoiceLine<'_>)) {
+    let line = line("1", "100", "0", VatCategory::Normal);
+    let document_totals = totals(std::slice::from_ref(&line)).unwrap();
+    let lines = [invoice_line(&line)];
+    test(invoice("FT A/1", &lines, &document_totals), lines[0]);
+}
+
+/// A writer that is ready for the invoices in the summary.
+fn ready(summary: &SalesSummary) -> SaftWriter<Vec<u8>> {
+    let mut saft = SaftWriter::new(Vec::new(), &HEADER).unwrap();
+    saft.customer(&CUSTOMER).unwrap();
+    saft.product(&PRODUCT).unwrap();
+    saft.tax(&TaxTableEntry {
+        tax_region: TaxRegion::MAINLAND,
+        vat_category: VatCategory::Normal,
+        vat_percent: dec("23"),
+        description: "Taxa normal",
+    })
+    .unwrap();
+    saft.start_invoices(summary).unwrap();
+    saft
+}
+
+#[test]
+fn a_file_with_an_error_can_not_be_finished() {
+    with_invoice(|good, _| {
+        let mut summary = SalesSummary::default();
+        summary.add(&good).unwrap();
+        let mut saft = ready(&summary);
+        assert!(saft.invoice(&Invoice { user: "", ..good }).is_err());
+        assert!(matches!(saft.invoice(&good), Err(SaftError::Incomplete)));
+        assert!(matches!(saft.finish(), Err(SaftError::Incomplete)));
+    });
+}
+
+#[test]
+fn an_invoice_with_an_error_does_not_count() {
+    let lines = [
+        line("1", "100", "0", VatCategory::Normal),
+        line("1", "-1", "0", VatCategory::Normal),
+    ];
+    let good_totals = totals(&lines[..1]).unwrap();
+    let lines: Vec<_> = lines.iter().map(invoice_line).collect();
+    let mut summary = SalesSummary::default();
+    assert!(
+        summary
+            .add(&invoice("FT A/1", &lines, &good_totals))
+            .is_err()
+    );
+    assert_eq!(summary, SalesSummary::default());
+}
+
+#[test]
+fn refuses_a_header_the_schema_would_refuse() {
+    let field = |header: Header<'_>| match SaftWriter::new(Vec::new(), &header) {
+        Err(SaftError::InvalidField(field)) => field,
+        _ => "accepted",
+    };
+    for company_id in [
+        "PT599999993",
+        "Lisboa 12345A",
+        "Lisboa",
+        "59999999",
+        "Lis^boa 1",
+    ] {
+        assert_eq!(
+            field(Header {
+                company_id,
+                ..HEADER
+            }),
+            "CompanyID",
+            "{company_id}"
+        );
+    }
+    for company_id in [
+        "599999993",
+        "Lisboa 12345/20",
+        "5.ª Conservatória de Lisboa 3452/23",
+    ] {
+        assert_eq!(
+            field(Header {
+                company_id,
+                ..HEADER
+            }),
+            "accepted",
+            "{company_id}"
+        );
+    }
+    assert_eq!(
+        field(Header {
+            fiscal_year: 10_000,
+            ..HEADER
+        }),
+        "FiscalYear"
+    );
+    assert_eq!(
+        field(Header {
+            start_date: "1999-12-31",
+            ..HEADER
+        }),
+        "StartDate"
+    );
+    assert_eq!(
+        field(Header {
+            end_date: "1999-12-31",
+            ..HEADER
+        }),
+        "EndDate"
+    );
+    assert_eq!(
+        field(Header {
+            date_created: "1999-12-31",
+            ..HEADER
+        }),
+        "DateCreated"
+    );
+    assert_eq!(
+        field(Header {
+            product_id: "open-fatura",
+            ..HEADER
+        }),
+        "ProductID"
+    );
+}
+
+#[test]
+fn refuses_invoices_that_use_something_missing_from_the_tables() {
+    with_invoice(|good, good_line| {
+        let error = |invoice: Invoice<'_>| {
+            let mut summary = SalesSummary::default();
+            summary.add(&invoice).unwrap();
+            match ready(&summary).invoice(&invoice) {
+                Err(SaftError::NotInTables(field)) => field,
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(
+            error(Invoice {
+                customer_id: "C2",
+                ..good
+            }),
+            "CustomerID"
+        );
+        let lines = [InvoiceLine {
+            product_code: "S2",
+            ..good_line
+        }];
+        assert_eq!(
+            error(Invoice {
+                lines: &lines,
+                ..good
+            }),
+            "ProductCode"
+        );
+        let azores = Line {
+            tax_region: TaxRegion::AZORES,
+            ..good_line.line.clone()
+        };
+        let lines = [InvoiceLine {
+            line: &azores,
+            ..good_line
+        }];
+        assert_eq!(
+            error(Invoice {
+                lines: &lines,
+                ..good
+            }),
+            "TaxCode"
+        );
+    });
+}
+
+#[test]
+fn refuses_repeated_records() {
+    let mut saft = SaftWriter::new(Vec::new(), &HEADER).unwrap();
+    saft.customer(&CUSTOMER).unwrap();
+    assert!(matches!(
+        saft.customer(&CUSTOMER),
+        Err(SaftError::Repeated("CustomerID"))
+    ));
+    let mut saft = SaftWriter::new(Vec::new(), &HEADER).unwrap();
+    saft.product(&PRODUCT).unwrap();
+    assert!(matches!(
+        saft.product(&PRODUCT),
+        Err(SaftError::Repeated("ProductCode"))
+    ));
+
+    with_invoice(|good, _| {
+        for (first, second, accepted) in [
+            ("FT A/1", "FT A/1", false),
+            ("FT A/2", "FT A/1", false),
+            ("FT A/1", "FT A/2", true),
+            ("FT A/1", "FT B/1", true),
+        ] {
+            let mut saft = ready(&SalesSummary::default());
+            saft.invoice(&Invoice {
+                number: first,
+                ..good
+            })
+            .unwrap();
+            let result = saft.invoice(&Invoice {
+                number: second,
+                ..good
+            });
+            assert_eq!(result.is_ok(), accepted, "{first} {second}");
+            assert!(accepted || matches!(result, Err(SaftError::Repeated("InvoiceNo"))));
+        }
+    });
+}
+
+#[test]
+fn line_breaks_and_tabs_survive() {
+    with_invoice(|good, good_line| {
+        let lines = [InvoiceLine {
+            description: "Março\n\tabril\r",
+            ..good_line
+        }];
+        let file = write(&[Invoice {
+            lines: &lines,
+            ..good
+        }])
+        .unwrap();
+        assert_eq!(problems(&file), Vec::<String>::new());
+        let xml = windows_1252(&file);
+        assert!(xml.contains("<Description>Março&#10;&#9;abril&#13;</Description>"));
+    });
+}
+
+#[test]
+fn every_line_that_can_be_issued_can_be_exported() {
+    // The first two don't fit in a Decimal once SAF-T needs the price after the discount, so
+    // they're refused before there is a document.
+    for (quantity, price, discount, can_be_issued) in [
+        ("1", "8.13008130081300813008130081", "50", false),
+        ("4", "0.0000000000000000000000000025", "50", false),
+        ("3", "0.333333", "33.33", true),
+        ("0.000001", "0.000001", "99.99", true),
+    ] {
+        let line = line(quantity, price, discount, VatCategory::Normal);
+        let document_totals = totals(std::slice::from_ref(&line));
+        assert_eq!(
+            document_totals.is_ok(),
+            can_be_issued,
+            "{quantity} x {price}"
+        );
+        let Ok(document_totals) = document_totals else {
+            continue;
+        };
+        let lines = [invoice_line(&line)];
+        let file = write(&[invoice("FT A/1", &lines, &document_totals)]).unwrap();
+        assert_eq!(problems(&file), Vec::<String>::new());
+    }
+}
+
+#[test]
+fn a_correction_says_what_it_corrects() {
+    with_invoice(|good, good_line| {
+        for kind in [InvoiceType::CreditNote, InvoiceType::DebitNote] {
+            let export = |references: &[Reference<'_>]| {
+                let lines = [InvoiceLine {
+                    references,
+                    ..good_line
+                }];
+                write(&[Invoice {
+                    kind,
+                    number: "N A/1",
+                    lines: &lines,
+                    ..good
+                }])
+            };
+            for bad in [
+                &[][..],
+                &[Reference {
+                    number: None,
+                    reason: None,
+                }],
+            ] {
+                let result = export(bad);
+                assert!(matches!(result, Err(SaftError::InvalidField("References"))));
+            }
+            // A discount on a period corrects no invoice in particular, as in 2T A/2 in the AT
+            // demo file.
+            let period = Reference {
+                number: None,
+                reason: Some("2026-01-01 / 2026-03-31"),
+            };
+            assert_eq!(problems(&export(&[period]).unwrap()), Vec::<String>::new());
+        }
+    });
+}
+
+#[test]
+fn refuses_the_margin_schemes_until_there_is_a_code_for_them() {
+    let line = line("1", "100", "0", VatCategory::Exempt);
+    let document_totals = totals(std::slice::from_ref(&line)).unwrap();
+    for code in ["M12", "M13", "M14", "M15"] {
+        let exemption = ExemptionReason::from_code(code);
+        let lines = [InvoiceLine {
+            exemption,
+            ..invoice_line(&line)
+        }];
+        let result = write(&[invoice("FT A/1", &lines, &document_totals)]);
+        assert!(
+            matches!(result, Err(SaftError::InvalidField("TaxCode"))),
+            "{code}"
+        );
+    }
 }

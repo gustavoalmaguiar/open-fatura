@@ -16,8 +16,9 @@ pub use types::{
 
 use crate::dates::{is_date, is_date_time};
 use crate::tax::is_country;
-use crate::totals::{line_net, percent_of};
-use crate::{Decimal, DocumentNumber, TotalsError, VatCategory, printed_characters};
+use crate::totals::line_amounts;
+use crate::{Decimal, DocumentNumber, TaxRegion, TotalsError, VatCategory, printed_characters};
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::io::{self, Write};
 use xml::Xml;
@@ -30,6 +31,13 @@ pub enum SaftError {
     OutOfOrder,
     /// The invoices written aren't the ones in the summary.
     SummaryMismatch,
+    /// The SAF-T name of a field that has to be unique and isn't. Invoices of the same type and
+    /// series also have to be in the order of their numbers.
+    Repeated(&'static str),
+    /// The SAF-T name of a field with a customer, product or tax that isn't in its table.
+    NotInTables(&'static str),
+    /// Something failed before, so the file isn't complete.
+    Incomplete,
     Totals(TotalsError),
     Io(io::Error),
 }
@@ -40,6 +48,9 @@ impl fmt::Display for SaftError {
             Self::InvalidField(field) => write!(f, "{field} isn't valid in SAF-T"),
             Self::OutOfOrder => f.write_str("the parts of the SAF-T file are out of order"),
             Self::SummaryMismatch => f.write_str("the invoices don't match the summary"),
+            Self::Repeated(field) => write!(f, "{field} is repeated or out of order"),
+            Self::NotInTables(field) => write!(f, "{field} isn't in the tables of the file"),
+            Self::Incomplete => f.write_str("the SAF-T file is incomplete"),
             Self::Totals(error) => error.fmt(f),
             Self::Io(error) => error.fmt(f),
         }
@@ -70,21 +81,25 @@ pub struct SalesSummary {
 }
 
 impl SalesSummary {
-    /// Cancelled documents count, but their amounts don't (4.1.1 to 4.1.3).
+    /// Cancelled documents count, but their amounts don't (4.1.1 to 4.1.3). If it fails, the
+    /// summary stays as it was.
     pub fn add(&mut self, invoice: &Invoice<'_>) -> Result<(), SaftError> {
-        self.entries += 1;
-        if invoice.status.status == InvoiceStatus::Cancelled {
-            return Ok(());
-        }
-        let total = match invoice.kind {
-            InvoiceType::CreditNote => &mut self.debit,
-            _ => &mut self.credit,
+        let mut total = match invoice.kind {
+            InvoiceType::CreditNote => self.debit,
+            _ => self.credit,
         };
-        for line in invoice.lines {
-            *total = total
-                .checked_add(line_net(line.line)?)
-                .ok_or(TotalsError::TooPrecise)?;
+        if invoice.status.status != InvoiceStatus::Cancelled {
+            for line in invoice.lines {
+                total = total
+                    .checked_add(line_amounts(line.line)?.net)
+                    .ok_or(TotalsError::TooPrecise)?;
+            }
         }
+        match invoice.kind {
+            InvoiceType::CreditNote => self.debit = total,
+            _ => self.credit = total,
+        }
+        self.entries += 1;
         Ok(())
     }
 }
@@ -99,10 +114,18 @@ enum Part {
 
 /// Writes the file piece by piece, so that it never has to be in memory as a whole.
 ///
-/// If any step fails, the file is incomplete and has to be thrown away.
+/// It only remembers the codes in the tables and the last number of each series.
+///
+/// If any step fails, the file is incomplete and has to be thrown away. Every later step fails too.
 pub struct SaftWriter<W> {
     xml: Xml<W>,
     part: Part,
+    failed: bool,
+    customers: HashSet<String>,
+    products: HashSet<String>,
+    taxes: HashSet<(TaxRegion, VatCategory, Decimal)>,
+    /// By type and series, as in `FT A`.
+    last_numbers: HashMap<String, u64>,
     expected: SalesSummary,
     written: SalesSummary,
 }
@@ -113,21 +136,21 @@ impl<W: Write> SaftWriter<W> {
         let mut xml = Xml::new(out)?;
         xml.tag("<AuditFile xmlns=\"urn:OECD:StandardAuditFile-Tax:PT_1.04_01\">\n<Header>\n")?;
         xml.text("AuditFileVersion", "1.04_01", 10)?;
-        xml.text("CompanyID", header.company_id, 50)?;
+        let company_id = header.company_id;
+        let valid = is_company_id(company_id) && fits(company_id, 50);
+        xml.checked("CompanyID", company_id, valid)?;
         xml.checked("TaxRegistrationNumber", header.nif, is_nif(header.nif))?;
         // F: a file with invoicing only.
         xml.text("TaxAccountingBasis", "F", 1)?;
         xml.text("CompanyName", header.company_name, 100)?;
         write_address(&mut xml, "CompanyAddress", &header.address, 8, false)?;
-        xml.checked(
-            "FiscalYear",
-            &header.fiscal_year.to_string(),
-            header.fiscal_year >= 2000,
-        )?;
-        write_date(&mut xml, "StartDate", header.start_date)?;
-        write_date(&mut xml, "EndDate", header.end_date)?;
+        let fiscal_year = header.fiscal_year;
+        let valid = (2000..=9999).contains(&fiscal_year);
+        xml.checked("FiscalYear", &fiscal_year.to_string(), valid)?;
+        write_recent_date(&mut xml, "StartDate", header.start_date)?;
+        write_recent_date(&mut xml, "EndDate", header.end_date)?;
         xml.text("CurrencyCode", "EUR", 3)?;
-        write_date(&mut xml, "DateCreated", header.date_created)?;
+        write_recent_date(&mut xml, "DateCreated", header.date_created)?;
         // The file covers every establishment (1.13).
         xml.text("TaxEntity", "Global", 20)?;
         xml.text("ProductCompanyTaxID", header.producer_nif, 20)?;
@@ -148,13 +171,25 @@ impl<W: Write> SaftWriter<W> {
         Ok(Self {
             xml,
             part: Part::Customers,
+            failed: false,
+            customers: HashSet::new(),
+            products: HashSet::new(),
+            taxes: HashSet::new(),
+            last_numbers: HashMap::new(),
             expected: SalesSummary::default(),
             written: SalesSummary::default(),
         })
     }
 
     pub fn customer(&mut self, customer: &Customer<'_>) -> Result<(), SaftError> {
+        self.step(|saft| saft.write_customer(customer))
+    }
+
+    fn write_customer(&mut self, customer: &Customer<'_>) -> Result<(), SaftError> {
         self.go_to(Part::Customers)?;
+        if !self.customers.insert(customer.id.to_string()) {
+            return Err(SaftError::Repeated("CustomerID"));
+        }
         let xml = &mut self.xml;
         xml.tag("<Customer>\n")?;
         xml.text("CustomerID", customer.id, 30)?;
@@ -168,7 +203,14 @@ impl<W: Write> SaftWriter<W> {
     }
 
     pub fn product(&mut self, product: &Product<'_>) -> Result<(), SaftError> {
+        self.step(|saft| saft.write_product(product))
+    }
+
+    fn write_product(&mut self, product: &Product<'_>) -> Result<(), SaftError> {
         self.go_to(Part::Products)?;
+        if !self.products.insert(product.code.to_string()) {
+            return Err(SaftError::Repeated("ProductCode"));
+        }
         let xml = &mut self.xml;
         xml.tag("<Product>\n")?;
         xml.text("ProductType", product.kind.code(), 1)?;
@@ -183,10 +225,17 @@ impl<W: Write> SaftWriter<W> {
     }
 
     pub fn tax(&mut self, tax: &TaxTableEntry<'_>) -> Result<(), SaftError> {
+        self.step(|saft| saft.write_tax(tax))
+    }
+
+    fn write_tax(&mut self, tax: &TaxTableEntry<'_>) -> Result<(), SaftError> {
         if self.part < Part::Taxes {
             self.xml.tag("<TaxTable>\n")?;
         }
         self.go_to(Part::Taxes)?;
+        let percent = tax.vat_percent.normalize();
+        self.taxes
+            .insert((tax.tax_region, tax.vat_category, percent));
         let xml = &mut self.xml;
         xml.tag("<TaxTableEntry>\n")?;
         xml.text("TaxType", tax_type(tax.vat_category), 3)?;
@@ -199,6 +248,10 @@ impl<W: Write> SaftWriter<W> {
 
     /// Ends the tables above and starts the invoices.
     pub fn start_invoices(&mut self, summary: &SalesSummary) -> Result<(), SaftError> {
+        self.step(|saft| saft.write_start_invoices(summary))
+    }
+
+    fn write_start_invoices(&mut self, summary: &SalesSummary) -> Result<(), SaftError> {
         if self.part == Part::Taxes {
             self.xml.tag("</TaxTable>\n")?;
         }
@@ -215,14 +268,19 @@ impl<W: Write> SaftWriter<W> {
     }
 
     pub fn invoice(&mut self, invoice: &Invoice<'_>) -> Result<(), SaftError> {
+        self.step(|saft| saft.write_invoice(invoice))
+    }
+
+    fn write_invoice(&mut self, invoice: &Invoice<'_>) -> Result<(), SaftError> {
         if self.part != Part::Invoices {
             return Err(SaftError::OutOfOrder);
         }
+        self.check_number(invoice.number)?;
+        self.check_tables(invoice)?;
         self.written.add(invoice)?;
         let xml = &mut self.xml;
         xml.tag("<Invoice>\n")?;
-        let number_is_valid = DocumentNumber::parse(invoice.number).is_ok();
-        xml.checked("InvoiceNo", invoice.number, number_is_valid)?;
+        xml.text("InvoiceNo", invoice.number, 60)?;
         xml.text("ATCUD", invoice.atcud, 100)?;
         write_status(xml, &invoice.status)?;
         match invoice.signature {
@@ -277,8 +335,24 @@ impl<W: Write> SaftWriter<W> {
         xml.tag("</Invoice>\n")
     }
 
+    /// Runs a step, unless one failed before.
+    fn step(
+        &mut self,
+        step: impl FnOnce(&mut Self) -> Result<(), SaftError>,
+    ) -> Result<(), SaftError> {
+        if self.failed {
+            return Err(SaftError::Incomplete);
+        }
+        let result = step(self);
+        self.failed = result.is_err();
+        result
+    }
+
     /// Ends the file and checks that it has the invoices in the summary.
     pub fn finish(mut self) -> Result<(), SaftError> {
+        if self.failed {
+            return Err(SaftError::Incomplete);
+        }
         if self.part != Part::Invoices {
             return Err(SaftError::OutOfOrder);
         }
@@ -288,6 +362,40 @@ impl<W: Write> SaftWriter<W> {
         self.xml
             .tag("</SalesInvoices>\n</SourceDocuments>\n</AuditFile>\n")?;
         self.xml.finish()
+    }
+
+    fn check_number(&mut self, number: &str) -> Result<(), SaftError> {
+        let invalid = SaftError::InvalidField("InvoiceNo");
+        let Ok(parsed) = DocumentNumber::parse(number) else {
+            return Err(invalid);
+        };
+        let Ok(sequence) = parsed.sequence.parse() else {
+            return Err(invalid);
+        };
+        let series = format!("{} {}", parsed.kind, parsed.series);
+        match self.last_numbers.insert(series, sequence) {
+            Some(last) if last >= sequence => Err(SaftError::Repeated("InvoiceNo")),
+            _ => Ok(()),
+        }
+    }
+
+    /// Everything in an invoice has to be in the tables (Despacho n.º 8632/2014, 2.6.3).
+    fn check_tables(&self, invoice: &Invoice<'_>) -> Result<(), SaftError> {
+        if !self.customers.contains(invoice.customer_id) {
+            return Err(SaftError::NotInTables("CustomerID"));
+        }
+        for invoice_line in invoice.lines {
+            let line = invoice_line.line;
+            if !self.products.contains(invoice_line.product_code) {
+                return Err(SaftError::NotInTables("ProductCode"));
+            }
+            let percent = line.vat_percent.normalize();
+            let tax = (line.tax_region, line.vat_category, percent);
+            if !self.taxes.contains(&tax) {
+                return Err(SaftError::NotInTables("TaxCode"));
+            }
+        }
+        Ok(())
     }
 
     fn go_to(&mut self, part: Part) -> Result<(), SaftError> {
@@ -324,6 +432,7 @@ fn write_line<W: Write>(
     kind: InvoiceType,
 ) -> Result<(), SaftError> {
     let line = invoice_line.line;
+    let amounts = line_amounts(line)?;
     xml.tag("<Line>\n")?;
     xml.text("LineNumber", &number.to_string(), 10)?;
     xml.text("ProductCode", invoice_line.product_code, 60)?;
@@ -331,22 +440,29 @@ fn write_line<W: Write>(
     xml.exact("Quantity", line.quantity)?;
     xml.text("UnitOfMeasure", invoice_line.unit, 20)?;
     // The price and the amount don't include the discount (4.1.4.19.7, 4.1.4.19.13 and 14).
-    let paid = Decimal::ONE_HUNDRED - line.discount_percent;
-    xml.exact("UnitPrice", percent_of(line.unit_price, paid)?)?;
+    xml.exact("UnitPrice", amounts.unit_price)?;
     write_date(xml, "TaxPointDate", invoice_line.tax_point_date)?;
+    let is_correction = matches!(kind, InvoiceType::CreditNote | InvoiceType::DebitNote);
+    if is_correction && invoice_line.references.is_empty() {
+        return Err(SaftError::InvalidField("References"));
+    }
     for reference in invoice_line.references {
+        if reference.number.is_none() && reference.reason.is_none() {
+            return Err(SaftError::InvalidField("References"));
+        }
         xml.tag("<References>\n")?;
-        xml.text("Reference", reference.number, 60)?;
+        if let Some(number) = reference.number {
+            xml.text("Reference", number, 60)?;
+        }
         if let Some(reason) = reference.reason {
             xml.text("Reason", reason, 50)?;
         }
         xml.tag("</References>\n")?;
     }
     xml.text("Description", invoice_line.description, 200)?;
-    let net = line_net(line)?;
     match kind {
-        InvoiceType::CreditNote => xml.exact("DebitAmount", net)?,
-        _ => xml.exact("CreditAmount", net)?,
+        InvoiceType::CreditNote => xml.exact("DebitAmount", amounts.net)?,
+        _ => xml.exact("CreditAmount", amounts.net)?,
     }
 
     xml.tag("<Tax>\n")?;
@@ -357,18 +473,17 @@ fn write_line<W: Write>(
     xml.tag("</Tax>\n")?;
     match (line.vat_category.is_taxed(), invoice_line.exemption) {
         (true, None) => {}
+        (false, Some(reason)) if reason.is_margin_scheme() => {
+            return Err(SaftError::InvalidField("TaxCode"));
+        }
         (false, Some(reason)) => {
             xml.text("TaxExemptionReason", reason.saft_text(), 60)?;
             xml.text("TaxExemptionCode", reason.code(), 3)?;
         }
         _ => return Err(SaftError::InvalidField("TaxExemptionCode")),
     }
-    if !line.discount_percent.is_zero() {
-        let full = line_net(&crate::Line {
-            discount_percent: Decimal::ZERO,
-            ..line.clone()
-        })?;
-        xml.exact("SettlementAmount", full - net)?;
+    if !amounts.discount.is_zero() {
+        xml.exact("SettlementAmount", amounts.discount)?;
     }
     xml.tag("</Line>\n")
 }
@@ -398,8 +513,8 @@ fn write_description<W: Write>(xml: &mut Xml<W>, description: &str) -> Result<()
     xml.checked("ProductDescription", description, valid)
 }
 
-/// The sum of amounts with any number of decimal places. The law doesn't say how to round it, so
-/// it isn't rounded, and it has at least two decimal places.
+/// The sum of amounts with any number of decimal places. The law doesn't say how to round it, and
+/// the AT demo file doesn't (`2201.7838`), so it isn't rounded. It has at least two decimal places.
 fn write_control_total<W: Write>(
     xml: &mut Xml<W>,
     name: &'static str,
@@ -417,6 +532,15 @@ fn write_date<W: Write>(xml: &mut Xml<W>, name: &'static str, date: &str) -> Res
     xml.checked(name, date, is_date(date))
 }
 
+/// The header only takes dates from 2000 on.
+fn write_recent_date<W: Write>(
+    xml: &mut Xml<W>,
+    name: &'static str,
+    date: &str,
+) -> Result<(), SaftError> {
+    xml.checked(name, date, is_date(date) && date >= "2000-01-01")
+}
+
 fn write_date_time<W: Write>(
     xml: &mut Xml<W>,
     name: &'static str,
@@ -430,6 +554,18 @@ fn tax_type(category: VatCategory) -> &'static str {
         VatCategory::NotSubject => "NS",
         _ => "IVA",
     }
+}
+
+/// The pattern in the schema: `([0-9]{9})+|([^^]+ [0-9/]+)`.
+fn is_company_id(text: &str) -> bool {
+    let all_digits = !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
+    let is_registration = text.rsplit_once(' ').is_some_and(|(office, number)| {
+        !office.is_empty()
+            && !office.contains('^')
+            && !number.is_empty()
+            && number.bytes().all(|b| b.is_ascii_digit() || b == b'/')
+    });
+    (all_digits && text.len().is_multiple_of(9)) || is_registration
 }
 
 fn is_nif(text: &str) -> bool {
