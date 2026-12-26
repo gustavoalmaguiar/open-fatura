@@ -501,7 +501,9 @@ async fn a_changed_document_stops_the_company() {
         // These don't even have the shape of a document any more.
         "update documents set taxes = '[{}]'",
         "with lines as (delete from document_lines) update documents set net = net",
-        "update documents set signature = 'b' || substr(signature, 2)",
+        // One signature in 64 already starts with each letter.
+        "update documents set signature = case left(signature, 1) when 'b' then 'c' else 'b' end
+             || substr(signature, 2)",
         "update document_lines set quantity = 1.51 where line_number = 1",
         "delete from document_lines where line_number = 2",
         "with lines as (delete from document_lines) delete from documents",

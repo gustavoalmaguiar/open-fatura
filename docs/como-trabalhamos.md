@@ -46,6 +46,7 @@ As ligações estão em [fontes-da-lei.md](fontes-da-lei.md).
 - **O macOS só tem lugar para 32 Postgres ao mesmo tempo** (`kern.sysv.shmmni`). Se o `initdb` falhar sem razão, há testes a mais em paralelo.
 - **Datas fixas.** Um teste com o dia de hoje e um ano escrito à mão deixa de funcionar em janeiro.
 - **Dois documentos no mesmo segundo** escondem erros de ordem. Se a hora conta, força segundos diferentes.
+- **Uma mudança ao acaso pode não mudar nada.** Trocar a primeira letra de uma assinatura por `b` falha uma vez em 64, quando ela já é um `b`.
 - **Quem espera por alguma coisa precisa de um limite.** Se a proteção desaparecer, o teste tem de falhar, e não ficar preso.
 - **Uma ferramenta que julga os testes também se testa.** A primeira versão de `scripts/sabotage.py` dava tudo como apanhado quando os testes já falhavam sem se estragar nada.
 - **O `cargo` só olha para a data dos ficheiros.** Se repuseres um ficheiro com a data antiga, ele não volta a compilar e continuas a testar a versão anterior.
