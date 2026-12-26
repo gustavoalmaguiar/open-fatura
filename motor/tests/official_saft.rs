@@ -230,14 +230,17 @@ fn series(documents: &[Document]) -> Vec<Vec<IssuedDocument<'_>>> {
 }
 
 /// Checks a series that should start at 1. Returns the last number, or the first problem.
+///
+/// None of these documents is unusual, so there should be no notices either.
 fn check(documents: &[IssuedDocument<'_>]) -> Result<Option<u64>, (String, SeriesProblem)> {
     let key = PublicKey::from_pem(&official("public-key.txt")).unwrap();
     let number = DocumentNumber::parse(documents[0].number).unwrap();
-    let mut verifier = SeriesVerifier::new(&key, number.kind, number.series, 1);
+    let mut verifier = SeriesVerifier::new(number.kind, number.series, 1);
     for document in documents {
-        verifier
-            .check(document)
+        let notices = verifier
+            .check(document, &key)
             .map_err(|problem| (document.number.to_string(), problem))?;
+        assert_eq!(notices, [], "{}", document.number);
     }
     Ok(verifier.last_sequence())
 }
@@ -312,17 +315,6 @@ fn finds_a_document_from_another_series() {
 }
 
 #[test]
-fn finds_a_clock_that_went_back() {
-    with_longest_series(|mut documents| {
-        documents[1].system_entry_date = "2017-03-10T15:58:00";
-        assert_eq!(
-            check(&documents),
-            Err(("1T 1/2".to_string(), SeriesProblem::ClockWentBack))
-        );
-    });
-}
-
-#[test]
 fn documents_missing_from_the_end_only_show_in_the_last_number() {
     with_longest_series(|documents| assert_eq!(check(&documents[..4]), Ok(Some(4))));
 }
@@ -331,11 +323,11 @@ fn documents_missing_from_the_end_only_show_in_the_last_number() {
 fn a_problem_does_not_move_the_verifier_forward() {
     with_longest_series(|documents| {
         let key = PublicKey::from_pem(&official("public-key.txt")).unwrap();
-        let mut verifier = SeriesVerifier::new(&key, "1T", "1", 1);
+        let mut verifier = SeriesVerifier::new("1T", "1", 1);
         assert_eq!(verifier.last_sequence(), None);
-        assert!(verifier.check(&documents[1]).is_err());
+        assert!(verifier.check(&documents[1], &key).is_err());
         assert_eq!(verifier.last_sequence(), None);
-        assert_eq!(verifier.check(&documents[0]), Ok(()));
-        assert_eq!(verifier.check(&documents[1]), Ok(()));
+        assert_eq!(verifier.check(&documents[0], &key), Ok(vec![]));
+        assert_eq!(verifier.check(&documents[1], &key), Ok(vec![]));
     });
 }

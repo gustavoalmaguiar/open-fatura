@@ -10,8 +10,8 @@ mod totals;
 pub use number::{DocumentNumber, InvalidNumber, is_series_identifier};
 pub use rust_decimal::Decimal;
 pub use series::{
-    IssuedDocument, LastDocument, NextDocument, NumberingError, SeriesProblem, SeriesState,
-    SeriesVerifier, Warning,
+    Clock, IssuedDocument, LastDocument, NextDocument, Notice, NumberingError, SeriesProblem,
+    SeriesState, SeriesVerifier, Warning,
 };
 pub use signature::{PublicKey, SignatureError, SignedFields};
 pub use totals::{Line, Totals, TotalsError, VatSummary, totals};

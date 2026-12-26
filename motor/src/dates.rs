@@ -17,7 +17,8 @@ pub(crate) fn is_date(text: &str) -> bool {
     (1..=12).contains(&month) && (1..=last_day).contains(&day)
 }
 
-/// `YYYY-MM-DDThh:mm:ss`. Texts in these two formats sort in time order.
+/// `YYYY-MM-DDThh:mm:ss`, in local time. An hour repeats when the clocks go back in October, so
+/// comparing two of these doesn't always tell which came first.
 pub(crate) fn is_date_time(text: &str) -> bool {
     text.split_once('T').is_some_and(|(date, time)| {
         is_date(date)

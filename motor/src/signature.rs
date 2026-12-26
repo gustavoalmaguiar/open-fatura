@@ -33,6 +33,7 @@ pub struct SignedFields<'a> {
     /// The total with taxes, in euros and rounded to cents.
     pub gross: Decimal,
     /// The signature of the previous document of the same type and series. `None` in the first one.
+    /// It can also be `None` in the first one of a fiscal year (Despacho n.º 8632/2014, 2.1.5).
     pub previous_signature: Option<&'a str>,
 }
 
