@@ -12,7 +12,7 @@ A regra geral é esta: o que nunca pode falhar está na própria base de dados. 
 | `users`, `memberships` | Pessoas, e o nome, o papel e o código de cada uma em cada empresa | Sim. O código nunca muda nem se reutiliza (Despacho n.º 8632/2014, 3.3.6) |
 | `series` | Tipo, código, código de validação da AT, último número usado | Só o último número, de um em um, e o fecho |
 | `customers`, `products` | Fichas | Sim. Depois do primeiro documento, com os bloqueios do Despacho (3.3.3 a 3.3.5) |
-| `drafts`, `draft_lines` | Rascunhos, que podem estar incompletos | Sim, e apagam-se. Cada alteração sobe a versão |
+| `drafts`, `draft_lines` | Rascunhos, que podem estar incompletos | Sim, e apagam-se |
 | `documents`, `document_lines` | Documentos emitidos, com uma cópia dos dados de quem emite, do cliente, dos artigos e das taxas | **Nunca** |
 | `cancellations` | Quem anulou, quando e porquê | Nunca. Só se acrescenta |
 | `audit_log` | Ações sensíveis | Nunca. Só se acrescenta |
@@ -45,7 +45,7 @@ Nenhuma das duas pode ser superutilizador nem ter `BYPASSRLS`. A separação ent
 
 Os ecrãs gravam o rascunho enquanto a pessoa escreve, mesmo com linhas por acabar, para ninguém perder trabalho. Por isso, a base de dados aceita linhas sem artigo, quantidade, preço ou IVA. O que faltar só é recusado ao emitir.
 
-Quem emite diz que versão do rascunho viu. Se outra pessoa, ou outro separador, o tiver mudado entretanto, a emissão é recusada. Sem isto, podia sair uma fatura diferente da que estava no ecrã, e já não se podia corrigir.
+Um rascunho que já foi emitido não volta a existir, mesmo que um separador esquecido o tente gravar outra vez.
 
 ## O que a reimpressão precisa
 

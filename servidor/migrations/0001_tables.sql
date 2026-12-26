@@ -1,4 +1,8 @@
 -- SPDX-License-Identifier: AGPL-3.0-or-later
+-- Queries filter by `company_id = current_company()`, word for word as the policies do. Written in
+-- another way, Postgres takes it for a second filter, thinks that almost no rows are left, and may
+-- pick an index that reads the whole company.
+--
 -- The law is Despacho n.º 8632/2014, unless it says otherwise.
 
 -- Neither the separation between companies nor its functions work with these privileges.
@@ -110,17 +114,15 @@ create table products (
 );
 
 -- Drafts can have mistakes and be incomplete. Everything is checked when the document is issued.
+-- Whoever saves one locks its row here before its lines, as issuing does.
 create table drafts (
     company_id uuid not null references companies,
     id uuid not null default uuidv7(),
-    -- Goes up with every change, lines included. Whoever issues says which version they saw, so
-    -- that nobody issues something else that was saved in the meantime.
-    version integer not null default 1,
     series_id uuid not null,
     -- Null for a final consumer.
     customer_id uuid,
     -- Null for the day in which it's issued.
-    date date,
+    date date check (isfinite(date)),
     primary key (company_id, id),
     foreign key (company_id, series_id) references series,
     foreign key (company_id, customer_id) references customers
@@ -141,7 +143,7 @@ create table draft_lines (
     vat_percent numeric,
     exemption_code text,
     -- When the goods were sent or the service was provided. Null for the date of the document.
-    tax_point_date date,
+    tax_point_date date check (isfinite(tax_point_date)),
     primary key (company_id, draft_id, line_number),
     foreign key (company_id, draft_id) references drafts on delete cascade,
     foreign key (company_id, product_id) references products
@@ -159,7 +161,8 @@ create table documents (
     -- As it was signed, such as `FT A/1`.
     document_number text not null,
     atcud text not null,
-    date date not null,
+    -- SAF-T files start in 2000.
+    date date not null check (date between '2000-01-01' and '9999-12-31'),
     -- Local time, as it was signed. `saved_at` is the one that tells the order.
     system_entry_date timestamp not null,
     saved_at timestamptz not null,
@@ -217,7 +220,7 @@ create table document_lines (
     exemption_code text check ((exemption_code is null) = (vat_percent > 0)),
     -- As it was printed (2.2.14).
     exemption_mention text check ((exemption_mention is null) = (exemption_code is null)),
-    tax_point_date date not null,
+    tax_point_date date not null check (tax_point_date between '2000-01-01' and '9999-12-31'),
     primary key (company_id, document_id, line_number),
     foreign key (company_id, document_id) references documents
 );
@@ -285,7 +288,9 @@ create policy same_company on companies using (id = current_company());
 alter table users enable row level security;
 alter table users force row level security;
 create policy same_company on users
-    using (exists (select from memberships where user_id = users.id));
+    using (exists (
+        select from memberships where company_id = current_company() and user_id = users.id
+    ));
 create policy anyone_new on users for insert with check (current_company() is not null);
 
 -- Rows that never change and never go away, whatever the account.
@@ -331,9 +336,9 @@ begin
         select from added
         where not exists (
             select from documents
-            where documents.company_id = added.company_id
-                and documents.id = added.document_id
-                and documents.xmin = pg_current_xact_id()::xid
+            where company_id = current_company()
+                and id = added.document_id
+                and xmin = pg_current_xact_id()::xid
         )
     ) then
         raise exception 'issued documents don''t take new lines'
@@ -353,12 +358,12 @@ declare
 begin
     if exists (
         select from integrity_failures
-        where company_id = new.company_id and closed_at is null
+        where company_id = current_company() and closed_at is null
     ) then
         raise exception 'the company is stopped' using errcode = 'restrict_violation';
     end if;
     update series set last_number = new.number, last_saved_at = new.saved_at
-        where company_id = new.company_id and id = new.series_id
+        where company_id = current_company() and id = new.series_id
             and last_number = new.number - 1
         returning * into of_series;
     if not found then
@@ -371,7 +376,7 @@ begin
         raise exception 'the number isn''t from this series' using errcode = 'restrict_violation';
     end if;
     update customers set has_documents = true
-        where company_id = new.company_id and id = new.customer_id and not has_documents;
+        where company_id = current_company() and id = new.customer_id and not has_documents;
     return new;
 end $$;
 create trigger takes_next_number before insert on documents
@@ -381,13 +386,13 @@ create function mark_products() returns trigger language plpgsql as $$
 begin
     -- In order, so that two documents never wait for each other.
     perform from products
-        where not has_documents
-            and (company_id, id) in (select company_id, product_id from added)
+        where company_id = current_company() and not has_documents
+            and id in (select product_id from added)
         order by id for update;
     if found then
         update products set has_documents = true
-            where not has_documents
-                and (company_id, id) in (select company_id, product_id from added);
+            where company_id = current_company() and not has_documents
+                and id in (select product_id from added);
     end if;
     return null;
 end $$;
@@ -418,30 +423,16 @@ end $$;
 create trigger only_moves_forward before update on series
     for each row execute function check_series_change();
 
-create function count_draft_change() returns trigger language plpgsql as $$
+-- A page that is still open could save a draft again after someone issued it.
+create function refuse_issued_draft() returns trigger language plpgsql as $$
 begin
-    new.version := old.version + 1;
+    if exists (select from documents where company_id = current_company() and id = new.id) then
+        raise exception 'the draft was already issued' using errcode = 'restrict_violation';
+    end if;
     return new;
 end $$;
-create trigger counts_changes before update on drafts
-    for each row execute function count_draft_change();
-
--- This also makes whoever changes a line wait while the draft is being issued.
-create function count_draft_line_change() returns trigger language plpgsql as $$
-begin
-    update drafts set date = date
-        where (company_id, id) in (select company_id, draft_id from changed);
-    return null;
-end $$;
-create trigger counts_new_lines after insert on draft_lines
-    referencing new table as changed
-    for each statement execute function count_draft_line_change();
-create trigger counts_changed_lines after update on draft_lines
-    referencing new table as changed
-    for each statement execute function count_draft_line_change();
-create trigger counts_deleted_lines after delete on draft_lines
-    referencing old table as changed
-    for each statement execute function count_draft_line_change();
+create trigger only_until_issued before insert on drafts
+    for each row execute function refuse_issued_draft();
 
 create function check_membership_change() returns trigger language plpgsql as $$
 begin
@@ -521,9 +512,6 @@ grant insert (company_id, id, code, nif, name, address, city, postal_code, count
 grant insert (company_id, id, code, kind, description, unit),
     update (code, kind, description, unit), delete
     on products to open_fatura_app;
-grant insert (company_id, id, series_id, customer_id, date),
-    update (series_id, customer_id, date), delete
-    on drafts to open_fatura_app;
-grant insert, update, delete on draft_lines to open_fatura_app;
+grant insert, update, delete on drafts, draft_lines to open_fatura_app;
 grant insert (company_id, id, user_code, action, details) on audit_log to open_fatura_app;
 grant insert (company_id, id, problem) on integrity_failures to open_fatura_app;

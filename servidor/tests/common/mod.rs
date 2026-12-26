@@ -48,8 +48,8 @@ impl Server {
             folder,
         };
         let mut admin = server.connect_to("postgres", ADMIN).await;
-        let accounts = sqlx::raw_sql(include_str!("../../setup.sql"));
-        admin.execute(accounts).await.unwrap();
+        let setup = sqlx::raw_sql(include_str!("../../setup.sql"));
+        admin.execute(setup).await.unwrap();
         let database = format!("create database open_fatura owner {OWNER}");
         admin.execute(AssertSqlSafe(database)).await.unwrap();
         server
@@ -63,14 +63,14 @@ impl Server {
         server
     }
 
-    pub async fn connect(&self, account: &str) -> PgConnection {
-        self.connect_to("open_fatura", account).await
+    pub async fn connect(&self, role: &str) -> PgConnection {
+        self.connect_to("open_fatura", role).await
     }
 
-    async fn connect_to(&self, database: &str, account: &str) -> PgConnection {
+    async fn connect_to(&self, database: &str, role: &str) -> PgConnection {
         let options = PgConnectOptions::new_without_pgpass()
             .socket(&self.folder)
-            .username(account)
+            .username(role)
             .database(database);
         for _ in 0..500 {
             if let Ok(connection) = PgConnection::connect_with(&options).await {

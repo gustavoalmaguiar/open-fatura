@@ -153,8 +153,8 @@ const DENIED: &str = "permission denied";
 #[tokio::test]
 async fn only_training_series_exist() {
     let server = two_companies().await;
-    for account in [APP, OWNER, ADMIN] {
-        let mut connection = server.connect(account).await;
+    for role in [APP, OWNER, ADMIN] {
+        let mut connection = server.connect(role).await;
         let real = "insert into series (company_id, kind, code, validation_code, training)
             values ('{C}1', 'FT', 'REAL', 'AAAA3333', false)";
         refused(&mut connection, real, "series_only_for_training").await;
@@ -247,8 +247,8 @@ async fn issued_documents_never_change() {
         "truncate audit_log",
         "truncate companies cascade",
     ];
-    for (account, reason) in [(APP, DENIED), (OWNER, IMMUTABLE), (ADMIN, IMMUTABLE)] {
-        let mut connection = server.connect(account).await;
+    for (role, reason) in [(APP, DENIED), (OWNER, IMMUTABLE), (ADMIN, IMMUTABLE)] {
+        let mut connection = server.connect(role).await;
         for change in changes {
             refused(&mut connection, change, reason).await;
         }
@@ -261,12 +261,12 @@ async fn issued_documents_take_no_new_lines() {
     let (_, line) = DOCUMENT.split_once(';').unwrap();
     let (line, _) = line.split_once(';').unwrap();
     let another = line.replace("'{C}8', 1", "'{C}8', 2");
-    for (account, reason) in [
+    for (role, reason) in [
         (APP, DENIED),
         (OWNER, "issued documents don't take new lines"),
         (ADMIN, "issued documents don't take new lines"),
     ] {
-        let mut connection = server.connect(account).await;
+        let mut connection = server.connect(role).await;
         refused(&mut connection, &another, reason).await;
     }
 }
@@ -300,8 +300,8 @@ async fn the_application_cannot_write_documents_or_numbers() {
 #[tokio::test]
 async fn a_company_only_sees_its_own_rows() {
     let server = two_companies().await;
-    for account in [APP, OWNER] {
-        let mut connection = server.connect(account).await;
+    for role in [APP, OWNER] {
+        let mut connection = server.connect(role).await;
         for table in TABLES {
             for (company, expected) in [('a', "a0"), ('b', "b0")] {
                 let column = match table {
@@ -316,7 +316,7 @@ async fn a_company_only_sees_its_own_rows() {
                 let rows = connection.fetch_all(AssertSqlSafe(select)).await.unwrap();
                 connection.execute("commit").await.unwrap();
                 let starts: Vec<&str> = rows.iter().map(|row| row.get("start")).collect();
-                assert_eq!(starts, [expected], "{table} as {account}");
+                assert_eq!(starts, [expected], "{table} as {role}");
             }
         }
     }
@@ -325,8 +325,8 @@ async fn a_company_only_sees_its_own_rows() {
 #[tokio::test]
 async fn without_a_company_nothing_is_seen_or_written() {
     let server = two_companies().await;
-    for account in [APP, OWNER] {
-        let mut connection = server.connect(account).await;
+    for role in [APP, OWNER] {
+        let mut connection = server.connect(role).await;
         // The second time, the setting exists and is empty, because a transaction used it.
         for _ in 0..2 {
             for table in TABLES {
@@ -631,27 +631,49 @@ async fn codes_fit_in_saft() {
     refused(&mut app, generic, "customers_code_check").await;
 }
 
-/// So that nobody issues something else than what's on the screen.
 #[tokio::test]
-async fn drafts_count_their_changes() {
+async fn drafts_can_be_incomplete() {
     let server = two_companies().await;
     let mut app = server.connect(APP).await;
-    // The line in the fixture already counts as a change.
-    let mut version = 2;
-    for change in [
-        "update drafts set date = '2026-03-10'",
-        "update draft_lines set quantity = 2",
-        // Someone may still be writing this one.
-        "insert into draft_lines (company_id, draft_id, line_number) values ('{C}1', '{C}7', 2)",
-        "delete from draft_lines where line_number = 2",
-    ] {
-        accepted(&mut app, change).await;
-        version += 1;
-        let check = format!("select from drafts where version = {version}");
-        accepted(&mut app, &check).await;
+    // Someone is still writing this one.
+    let line = "insert into draft_lines (company_id, draft_id, line_number)
+        values ('{C}1', '{C}7', 2)";
+    accepted(&mut app, line).await;
+    // This isn't a day, but Postgres would take it.
+    for (table, column) in [("drafts", "date"), ("draft_lines", "tax_point_date")] {
+        let change = format!("update {table} set {column} = 'infinity'");
+        let check = format!("{table}_{column}_check");
+        refused(&mut app, &change, &check).await;
     }
-    refused(&mut app, "update drafts set version = 1", DENIED).await;
-    accepted(&mut app, "delete from drafts").await;
+}
+
+/// A page that is still open can't bring back a draft that is already a document.
+#[tokio::test]
+async fn an_issued_draft_does_not_come_back() {
+    let server = two_companies().await;
+    let mut app = server.connect(APP).await;
+    let again = "insert into drafts (company_id, id, series_id) values ('{C}1', '{C}8', '{C}3')";
+    refused(&mut app, again, "the draft was already issued").await;
+    let new = again.replace("{C}8", "{C}9");
+    accepted(&mut app, &new).await;
+}
+
+/// The SAF-T header only takes dates from 2000 on, so one document before that would be left out
+/// of every file.
+#[tokio::test]
+async fn documents_have_dates_that_fit_in_saft() {
+    let server = two_companies().await;
+    let mut owner = server.connect(OWNER).await;
+    for day in ["0202-03-10", "1999-12-31", "infinity"] {
+        let document = next_document();
+        let date = document.replace(
+            "'AAAA1111-2', '2026-03-10'",
+            &format!("'AAAA1111-2', '{day}'"),
+        );
+        refused(&mut owner, &date, "documents_date_check").await;
+        let line = document.replace("23, '2026-03-10'", &format!("23, '{day}'"));
+        refused(&mut owner, &line, "document_lines_tax_point_date_check").await;
+    }
 }
 
 #[tokio::test]
@@ -690,13 +712,13 @@ async fn there_is_room_for_credit_notes_and_cancellations() {
         like 'a%' and series_id::text like '%3'";
     let mut admin = server.connect(ADMIN).await;
     let before: String = admin.fetch_one(invoice).await.unwrap().get(0);
-    let credit_note = DOCUMENT
+    let correction = DOCUMENT
         .replace(
             "'{C}8', '{C}3', 1, 'FT A/1', 'AAAA1111-1'",
             "'{C}9', '{C}4', 1, 'NC A/1', 'AAAA2222-1'",
         )
         .replace("'{C}8'", "'{C}9'");
-    accepted(&mut owner, &credit_note).await;
+    accepted(&mut owner, &correction).await;
     let after: String = admin.fetch_one(invoice).await.unwrap().get(0);
     assert!(before == after);
 }
@@ -712,7 +734,7 @@ async fn migrating_again_changes_nothing() {
 /// The separation between companies doesn't apply to a superuser.
 #[tokio::test]
 async fn refuses_accounts_with_too_many_privileges() {
-    for (account, change) in [
+    for (role, change) in [
         (ADMIN, "select"),
         (OWNER, "alter role open_fatura_app bypassrls"),
         (OWNER, "alter role open_fatura_owner superuser"),
@@ -720,7 +742,7 @@ async fn refuses_accounts_with_too_many_privileges() {
         let server = Server::empty().await;
         let mut admin = server.connect(ADMIN).await;
         admin.execute(change).await.unwrap();
-        let mut connection = server.connect(account).await;
+        let mut connection = server.connect(role).await;
         let error = open_fatura_servidor::migrate(&mut connection)
             .await
             .unwrap_err();
