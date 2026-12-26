@@ -4,130 +4,17 @@
 
 mod common;
 
-use common::{ADMIN, APP, Company, OWNER, Server, Signing, assert_intact, issuer, producer};
+use common::{
+    ADMIN, APP, Company, OWNER, Server, Signing, assert_intact, message, producer, saving, setup,
+};
 use open_fatura_assinatura::{SignRequest, Signer};
 use open_fatura_motor::{NumberingError, Warning};
-use open_fatura_servidor::{Document, IssueError, IssueRequest, Issuer, Keys, SignerError};
-use sha2::{Digest, Sha256};
-use sqlx::postgres::PgConnection;
+use open_fatura_servidor::{Document, IssueError, Issuer, Keys, SignerError};
 use sqlx::{AssertSqlSafe, Connection, Executor};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::task::JoinSet;
 use uuid::Uuid;
-
-struct Setup {
-    server: Server,
-    signing: Signing,
-    issuer: Arc<Issuer>,
-    app: PgConnection,
-    company: Company,
-}
-
-/// A company with two series and nothing issued.
-async fn setup() -> Setup {
-    let server = Server::new().await;
-    let signing = Signing::start(&server);
-    let issuer = Arc::new(issuer(&server, signing.key(), signing.program()).await);
-    let mut app = server.connect(APP).await;
-    let company = Company::new(&mut app, 2).await;
-    Setup {
-        server,
-        signing,
-        issuer,
-        app,
-        company,
-    }
-}
-
-impl Setup {
-    async fn issue(&mut self) -> Document {
-        self.issue_in(0).await
-    }
-
-    async fn issue_in(&mut self, series: usize) -> Document {
-        let draft = self.company.draft_in(&mut self.app, series).await;
-        self.try_issue(draft).await.unwrap()
-    }
-
-    async fn try_issue(&self, draft: Uuid) -> Result<Document, IssueError> {
-        self.try_issue_confirming(draft, &[]).await
-    }
-
-    async fn try_issue_confirming(
-        &self,
-        draft: Uuid,
-        confirmed: &[Warning],
-    ) -> Result<Document, IssueError> {
-        let Company { id, user, .. } = self.company;
-        let seen = match self.issuer.draft(id, user, draft).await {
-            Ok(draft) => draft.fingerprint(),
-            Err(IssueError::NotFound) => String::new(),
-            Err(error) => return Err(error),
-        };
-        let request = IssueRequest {
-            confirmed,
-            ..self.company.request(draft, &seen)
-        };
-        self.issuer.issue(request).await
-    }
-
-    /// Changes rows as someone with full access to the server would, without the protections.
-    async fn tamper(&self, sql: &str) {
-        let mut admin = self.server.connect(ADMIN).await;
-        let set = "set session_replication_role = replica; set role open_fatura_owner";
-        admin.execute(set).await.unwrap();
-        assert_eq!(self.company.run(&mut admin, sql).await.unwrap(), 1, "{sql}");
-    }
-
-    /// Changes a document and works out its new hash, as someone who knows this code would.
-    async fn replace(&self, document: &mut Document) {
-        document.content_hash = String::new();
-        let hash = Sha256::digest(serde_json::to_vec(document).unwrap());
-        document.content_hash = hash.iter().map(|byte| format!("{byte:02x}")).collect();
-        let Document {
-            id,
-            net,
-            gross,
-            signature,
-            key_version,
-            content_hash,
-            ..
-        } = document;
-        self.tamper(&format!(
-            "update documents set net = {net}, gross = {gross}, signature = '{signature}',
-                 key_version = {key_version},
-                 content_hash = '\\x{content_hash}'
-             where id = '{id}'"
-        ))
-        .await;
-    }
-
-    /// Calls the function of the database directly, some seconds away from now.
-    async fn save(&mut self, document: &Document, seconds: i64) -> Result<u64, String> {
-        let result = self
-            .company
-            .run(&mut self.app, &saving(document, seconds))
-            .await;
-        result.map_err(message)
-    }
-
-    /// How many rows were read since the server started.
-    async fn rows_read(&self) -> i64 {
-        tokio::time::sleep(Duration::from_millis(300)).await;
-        let mut admin = self.server.connect(ADMIN).await;
-        let read = "select sum(coalesce(seq_tup_read, 0) + coalesce(idx_tup_fetch, 0))::bigint
-            from pg_stat_user_tables";
-        self.company.get(&mut admin, read).await
-    }
-
-    async fn is_stopped(&self) -> bool {
-        // In the second series, where nothing was changed.
-        let mut app = self.server.connect(APP).await;
-        let draft = self.company.draft_in(&mut app, 1).await;
-        matches!(self.try_issue(draft).await, Err(IssueError::Stopped))
-    }
-}
 
 #[tokio::test]
 async fn issues_documents_with_everything_they_need() {
@@ -1016,19 +903,6 @@ async fn other_accounts_cannot_issue() {
         .unwrap_err();
     let message = error.as_database_error().unwrap().message().to_string();
     assert_eq!(message, "permission denied for function issue_document");
-}
-
-/// Saves a document without the application, some seconds away from now.
-fn saving(document: &Document, seconds: i64) -> String {
-    let json = serde_json::to_string(document).unwrap();
-    format!(
-        "select issue_document(jsonb_set('{json}', '{{saved_at}}',
-             to_jsonb(floor(extract(epoch from now()))::bigint + {seconds})))"
-    )
-}
-
-fn message(error: sqlx::Error) -> String {
-    error.as_database_error().unwrap().message().to_string()
 }
 
 /// An old page saves a draft in the moment between deleting it and committing the document.
