@@ -4,7 +4,7 @@
 
 mod common;
 
-use common::{APP, Company, Server, Signing, assert_intact, issuer};
+use common::{APP, Company, Server, Signing, assert_intact, issuer, may_pass};
 use open_fatura_assinatura::{SignRequest, SignResponse, Signer};
 use open_fatura_servidor::{
     Cancellation, CorrectionError, Document, IssueError, Issuer, SignerError, SigningProgram,
@@ -324,12 +324,10 @@ async fn cancellations_are_whole_when_postgres_dies() {
             let mut told: Vec<(Company, Cancellation)> = Vec::new();
             for (company, document) in part {
                 let cancellation = loop {
+                    assert!(start.elapsed().as_secs() < 30);
                     match company.cancel(&issuer, document, "Engano").await {
                         Ok(cancellation) => break cancellation,
-                        Err(IssueError::Database(_) | IssueError::Busy) => {
-                            assert!(start.elapsed().as_secs() < 30);
-                        }
-                        Err(error) => panic!("{error}"),
+                        Err(error) => assert!(may_pass(&error), "{error}"),
                     }
                     sleep(Duration::from_millis(5)).await;
                 };
@@ -438,16 +436,11 @@ async fn notes_are_whole_when_postgres_or_the_signing_program_die() {
             for draft in part {
                 loop {
                     assert!(start.elapsed().as_secs() < 30);
+                    sleep(Duration::from_millis(5)).await;
                     match company.issue(&issuer, draft).await {
                         Ok(document) => break told.push(document),
                         Err(IssueError::CannotCorrect(CorrectionError::TooMuchQuantity)) => break,
-                        Err(
-                            IssueError::Database(_)
-                            | IssueError::Signer(_)
-                            | IssueError::Busy
-                            | IssueError::DraftChanged,
-                        ) => sleep(Duration::from_millis(5)).await,
-                        Err(error) => panic!("{error}"),
+                        Err(error) => assert!(may_pass(&error), "{error}"),
                     }
                 }
                 // Slow enough to be caught half way.

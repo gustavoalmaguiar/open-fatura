@@ -92,6 +92,10 @@ impl Issuer {
         if row.try_get("stopped")? {
             return Err(IssueError::Stopped);
         }
+        // A note that was changed, or a cancellation made up for it, would let the invoice go.
+        if let Err(problem) = self.check_related(&mut tx, document).await? {
+            return Err(refuse(tx, company, problem).await?);
+        }
         let corrected = "select exists (select from active_notes($1))";
         if sqlx::query_scalar(corrected)
             .bind(document)

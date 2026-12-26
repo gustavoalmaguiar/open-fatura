@@ -239,16 +239,14 @@ impl Issuer {
             ..
         } = request;
         let mut tx = begin(&self.pool, company).await?;
-        let Some(content) = Draft::read(&mut tx, user, draft, true).await? else {
+        if let Err(problem) = self.check_corrected(&mut tx, user, draft, true).await? {
+            return Err(refuse(tx, company, problem).await?);
+        }
+        let Some(content) = Draft::read(&mut tx, draft).await? else {
             return self.issued(tx, company, draft).await;
         };
         if content.fingerprint() != request.seen {
             return Err(IssueError::DraftChanged);
-        }
-        if let Some(invoice) = &content.corrects
-            && let Err(problem) = self.check_related(&mut tx, invoice.id).await?
-        {
-            return Err(refuse(tx, company, problem).await?);
         }
         // Whatever doesn't depend on the series comes before locking it.
         content.check_corrections()?;
@@ -298,8 +296,42 @@ impl Issuer {
         })
     }
 
-    /// Whether an invoice and all of its notes are intact. What's left to correct comes from them.
-    async fn check_related(
+    /// Whether the user belongs to the company, and whether what a draft corrects is intact. It comes
+    /// before reading the draft, which adds up the amounts of the notes. After a change they may not
+    /// even be numbers.
+    ///
+    /// With `lock`, nobody else can change the draft or issue it until the end of the transaction.
+    async fn check_corrected(
+        &self,
+        tx: &mut PgConnection,
+        user: Uuid,
+        draft: Uuid,
+        lock: bool,
+    ) -> Result<Result<(), Problem>, IssueError> {
+        let row = sqlx::query(if lock {
+            "select active_code($1) is not null as is_user, lock_draft($2) as invoice"
+        } else {
+            "select active_code($1) is not null as is_user, (
+                 select corrects_document_id from drafts
+                 where company_id = current_company() and id = $2
+             ) as invoice"
+        })
+        .bind(user)
+        .bind(draft)
+        .fetch_one(&mut *tx)
+        .await?;
+        if !row.try_get::<bool, _>("is_user")? {
+            return Err(IssueError::UnknownUser);
+        }
+        match row.try_get::<Option<Uuid>, _>("invoice")? {
+            Some(invoice) => Ok(self.check_related(tx, invoice).await?),
+            None => Ok(Ok(())),
+        }
+    }
+
+    /// Whether an invoice and the notes that say they correct it are intact. What's left to correct
+    /// comes from them. Only [`Self::verify`] finds a note that was moved to another invoice.
+    pub(crate) async fn check_related(
         &self,
         tx: &mut PgConnection,
         invoice: Uuid,
@@ -319,10 +351,14 @@ impl Issuer {
         Ok(related.try_for_each(|stored| stored.check(&self.keys).map(drop)))
     }
 
-    /// A draft as it is now, for a user of the company to see before issuing it.
+    /// A draft as it is now, for a user of the company to see before issuing it. A note shows its
+    /// invoice, so a change there stops the company here too.
     pub async fn draft(&self, company: Uuid, user: Uuid, draft: Uuid) -> Result<Draft, IssueError> {
         let mut tx = begin(&self.pool, company).await?;
-        let draft = Draft::read(&mut tx, user, draft, false).await?;
+        if let Err(problem) = self.check_corrected(&mut tx, user, draft, false).await? {
+            return Err(refuse(tx, company, problem).await?);
+        }
+        let draft = Draft::read(&mut tx, draft).await?;
         draft.ok_or(IssueError::NotFound)
     }
 

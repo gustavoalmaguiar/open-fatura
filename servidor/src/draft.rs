@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use crate::document::{DocumentLine, DocumentTax, sha256};
-use crate::issue::IssueError;
 use open_fatura_motor::saft::SaftError;
 use open_fatura_motor::{ExemptionReason, Line, TaxRegion, VatCategory, parse_decimal};
 use serde::{Deserialize, Serialize};
-use sqlx::Row;
 use sqlx::postgres::PgConnection;
 use sqlx::types::Json;
 use uuid::Uuid;
@@ -37,6 +35,8 @@ pub struct DraftCorrection {
     pub taxes: Vec<DocumentTax>,
     /// The sum of the credit notes that still count.
     pub credited: Vec<DocumentTax>,
+    /// The numbers of all the notes that still count. One that adds something doesn't show above.
+    pub notes: Vec<String>,
 }
 
 /// The line of the invoice that a line of a note corrects.
@@ -99,28 +99,15 @@ impl Draft {
         sha256(self)
     }
 
-    /// Reads a draft for a user of the company. `None` if it doesn't exist.
-    ///
-    /// With `lock`, nobody else can change it or issue it until the end of the transaction.
+    /// Reads a draft. `None` if it doesn't exist.
     pub(crate) async fn read(
         tx: &mut PgConnection,
-        user: Uuid,
         draft: Uuid,
-        lock: bool,
-    ) -> Result<Option<Self>, IssueError> {
-        let row = sqlx::query(if lock {
-            "select active_code($1) is not null as is_user, lock_draft($2) as draft"
-        } else {
-            "select active_code($1) is not null as is_user, draft_json($2) as draft"
-        })
-        .bind(user)
-        .bind(draft)
-        .fetch_one(tx)
-        .await?;
-        if !row.try_get::<bool, _>("is_user")? {
-            return Err(IssueError::UnknownUser);
-        }
-        let draft: Option<Json<Self>> = row.try_get("draft")?;
+    ) -> Result<Option<Self>, sqlx::Error> {
+        let draft: Option<Json<Self>> = sqlx::query_scalar("select draft_json($1)")
+            .bind(draft)
+            .fetch_one(tx)
+            .await?;
         Ok(draft.map(|Json(draft)| draft))
     }
 

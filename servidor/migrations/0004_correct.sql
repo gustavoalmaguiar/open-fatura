@@ -20,7 +20,8 @@ create index document_lines_corrections on document_lines (company_id, corrects_
     where corrects_document_id is not null;
 
 -- A draft of a note takes the customer from the invoice, and each line takes the product and the
--- tax. What's in the records may have changed since then.
+-- tax. What's in the records may have changed since then. The law doesn't say which customer data a
+-- note has in that case (docs/duvidas-at.md, 7.4).
 alter table drafts
     add column corrects_document_id uuid,
     add column correction_reason text,
@@ -111,8 +112,17 @@ begin
     end if;
     select * into invoice from documents
         where company_id = current_company() and id = corrected[1];
+    -- The signature covers the total, and the limits below only look at the VAT rates.
+    if (note.net, note.vat) <> (
+        select coalesce(sum(t.base), 0), coalesce(sum(t.vat), 0)
+        from jsonb_to_recordset(note.taxes) as t(base numeric, vat numeric)
+    ) then
+        raise exception 'the VAT rates don''t add up to the total'
+            using errcode = 'restrict_violation';
+    end if;
 
     -- Portaria n.º 302/2016, annex I, 4.1.4.19.10.1.
+    -- A debit note with a mistake is cancelled (docs/duvidas-at.md, 7.3).
     if split_part(invoice.document_number, ' ', 1) not in ('FT', 'FS', 'FR') then
         raise exception 'only invoices can be corrected'
             using errcode = 'restrict_violation', constraint = 'correction_of_invoice';
@@ -126,6 +136,7 @@ begin
             using errcode = 'restrict_violation', constraint = 'correction_of_active';
     end if;
     -- AT, frequently asked question 2769.
+    -- The note that takes an invoice out of the scheme doesn't exist yet (docs/duvidas-at.md, 7.5).
     if note.cash_vat <> invoice.cash_vat then
         raise exception 'the invoice has another VAT scheme'
             using errcode = 'restrict_violation', constraint = 'correction_in_scheme';
@@ -172,7 +183,8 @@ begin
         raise exception 'each line of a note needs a quantity'
             using errcode = 'restrict_violation', constraint = 'correction_has_quantity';
     end if;
-    -- 3.2.7. In a debit note, units that weren't in the invoice would be a new sale (3.3.9).
+    -- 3.2.7. In a debit note, units that weren't in the invoice, or that came back, would be a new
+    -- sale (3.3.9). A lower price takes its units too (docs/duvidas-at.md, 7.2).
     if exists (
         select from (
             select l.corrects_line as line, sum(l.quantity) as quantity
@@ -180,13 +192,12 @@ begin
         ) n
             join document_lines o on o.company_id = current_company()
                 and o.document_id = invoice.id and o.line_number = n.line
-        where n.quantity + case when kind = 'NC'
-                then credited_quantity(invoice.id, n.line, note.id) else 0 end
-            > o.quantity
+        where n.quantity + credited_quantity(invoice.id, n.line, note.id) > o.quantity
     ) then
         raise exception 'the quantity is more than what''s left of the invoice'
             using errcode = 'restrict_violation', constraint = 'correction_within_quantity';
     end if;
+    -- What a debit note adds has no limit, and can't be credited (docs/duvidas-at.md, 7.3).
     if kind = 'ND' then
         return;
     end if;
@@ -199,7 +210,8 @@ begin
         raise exception 'the price is higher than in the invoice'
             using errcode = 'restrict_violation', constraint = 'correction_within_price';
     end if;
-    -- With the quantities and the prices above, only the rounding of each note can get here.
+    -- With the quantities and the prices above, only the rounding of each note can get here
+    -- (docs/duvidas-at.md, 7.1).
     if exists (
         select from (
             select t.tax_region, t.vat_category, t.vat_percent, sum(t.base) as base,
@@ -286,7 +298,7 @@ begin
 end $$;
 
 -- The same as before for sales. In a note, almost everything comes from the invoice, together with
--- what was already credited, so that nobody issues a note without having seen it.
+-- the notes that it already has, so that nobody issues another one without having seen them.
 create or replace function draft_json(p_draft uuid) returns jsonb language sql stable
     return (
         select jsonb_build_object(
@@ -332,6 +344,10 @@ create or replace function draft_json(p_draft uuid) returns jsonb language sql s
                         order by t.tax_region, t.vat_category, t.vat_percent
                     ), '[]')
                     from credited_taxes(i.id, null) t
+                ),
+                'notes', (
+                    select coalesce(jsonb_agg(n.document_number order by n.document_number), '[]')
+                    from active_notes(i.id) n
                 )
             ) end,
             'lines', (
@@ -382,8 +398,11 @@ create or replace function draft_json(p_draft uuid) returns jsonb language sql s
         where d.company_id = current_company() and d.id = p_draft
     );
 
--- The same as before, and also locks the invoice of a note. It always comes before the series.
-create or replace function lock_draft(p_draft uuid) returns jsonb language plpgsql as $$
+-- Nobody else can change the draft or its lines until the end of the transaction. If it's a note, it
+-- also locks the invoice and says which one it is. The order is always the same: the draft, the
+-- invoice and the series. It doesn't read the draft any more, because the invoice is checked first.
+drop function lock_draft;
+create function lock_draft(p_draft uuid) returns uuid language plpgsql as $$
 declare
     invoice uuid;
 begin
@@ -395,7 +414,7 @@ begin
     if invoice is not null then
         perform hold_document(invoice);
     end if;
-    return draft_json(p_draft);
+    return invoice;
 end $$;
 
 -- The same as before, but a note isn't compared with the customer's record. `check_correction`

@@ -130,6 +130,13 @@ async fn debits_an_invoice() {
     assert!(it.debit(&[(2, "2", "1000")]).await.is_ok());
     let more = it.debit(&[(2, "2.01", "1")]).await;
     assert!(refused(&more, CorrectionError::TooMuchQuantity));
+    // What the customer gave back isn't in the invoice any more.
+    let returned = it.credit(&[(2, "1.5", "45")]).await.unwrap();
+    let again = it.debit(&[(2, "0.6", "50")]).await;
+    assert!(refused(&again, CorrectionError::TooMuchQuantity));
+    assert!(it.debit(&[(2, "0.5", "50")]).await.is_ok());
+    it.cancel(returned.id).await.unwrap();
+    assert!(it.debit(&[(2, "0.6", "50")]).await.is_ok());
     // What a debit note adds can't be credited (docs/duvidas-at.md, 7.3).
     let result = it.credit(&[(1, "1.50", "10.02")]).await;
     assert!(refused(&result, CorrectionError::PriceTooHigh));
@@ -462,6 +469,15 @@ async fn never_issues_a_note_over_something_that_was_not_seen() {
     it.cancel(other.id).await.unwrap();
     let result = issue(&before).await;
     assert!(matches!(result, Err(IssueError::DraftChanged)));
+    // A debit note takes nothing from the invoice, but two people could add the same amount.
+    let before = seen().await;
+    let debit = it.debit(&[(1, "1", "5")]).await.unwrap();
+    let result = issue(&before).await;
+    assert!(matches!(result, Err(IssueError::DraftChanged)));
+    let before = seen().await;
+    it.cancel(debit.id).await.unwrap();
+    let result = issue(&before).await;
+    assert!(matches!(result, Err(IssueError::DraftChanged)));
     let before = seen().await;
     it.cancel(it.invoice.id).await.unwrap();
     let result = issue(&before).await;
@@ -480,7 +496,7 @@ async fn a_draft_shows_what_was_already_credited() {
     it.credit(&[(1, "1", "10.01")]).await.unwrap();
     let cancelled = it.credit(&[(1, "0.5", "10.01")]).await.unwrap();
     it.cancel(cancelled.id).await.unwrap();
-    it.debit(&[(1, "1", "5")]).await.unwrap();
+    it.debit(&[(1, "0.5", "5")]).await.unwrap();
     let draft = it.draft(it.credit, &EVERYTHING).await;
     let Company { id, user, .. } = it.it.company;
     let draft = it.it.issuer.draft(id, user, draft).await.unwrap();
@@ -488,6 +504,7 @@ async fn a_draft_shows_what_was_already_credited() {
     assert_eq!(corrects.document_number, "FT A/1");
     assert!(corrects.taxes == it.invoice.taxes);
     assert_eq!(corrects.credited[0].base, "10.01");
+    assert_eq!(corrects.notes, ["NC N/1", "ND D/1"]);
     let line = draft.lines[0].corrects.as_ref().unwrap();
     assert_eq!(line.quantity, "1.50");
     assert_eq!(line.credited_quantity, "1");
@@ -497,8 +514,8 @@ async fn a_draft_shows_what_was_already_credited() {
 #[tokio::test]
 async fn an_invoice_is_cancelled_only_after_its_notes() {
     let mut it = notes().await;
-    let credit = it.credit(&EVERYTHING).await.unwrap();
     let debit = it.debit(&[(1, "1", "1")]).await.unwrap();
+    let credit = it.credit(&EVERYTHING).await.unwrap();
     for note in [credit.id, debit.id] {
         let result = it.cancel(it.invoice.id).await;
         assert!(matches!(result, Err(IssueError::HasCorrections)));
@@ -524,6 +541,9 @@ async fn changed_documents_are_not_corrected() {
         // Another note, which would leave more to credit.
         "update document_lines set quantity = 0.01 where corrects_line is not null",
         "update document_lines set corrects_line = 2 where corrects_line is not null",
+        // These don't even have the shape of a document any more.
+        "update documents set taxes = '[{}]' where document_number = 'FT A/1'",
+        "update documents set taxes = '[{\"base\": \"x\"}]' where document_number = 'NC N/1'",
     ] {
         it.it.company = Company::new(&mut it.it.app, 2).await;
         it.credit = it.it.company.add_series(&mut it.it.app, "NC", "N").await;
@@ -536,6 +556,28 @@ async fn changed_documents_are_not_corrected() {
         assert!(matches!(result, Err(IssueError::Stopped)), "{change}");
         assert!(it.it.is_stopped().await);
         assert_eq!(it.verify().await.len(), 1, "{change}");
+    }
+}
+
+/// The notes say whether an invoice can be cancelled, and that can't be undone.
+#[tokio::test]
+async fn an_invoice_with_changed_notes_is_not_cancelled() {
+    let mut it = notes().await;
+    let forged = "insert into cancellations
+        select company_id, id, 'chefe', system_entry_date, saved_at, 'Engano', sha256('')
+        from documents where document_number = 'NC N/1'";
+    for change in [
+        forged,
+        "update document_lines set quantity = 0.01 where corrects_line is not null",
+    ] {
+        it.it.company = Company::new(&mut it.it.app, 2).await;
+        it.credit = it.it.company.add_series(&mut it.it.app, "NC", "N").await;
+        it.invoice = it.it.issue().await;
+        it.credit(&[(1, "0.5", "10.01")]).await.unwrap();
+        it.it.tamper(change).await;
+        let result = it.cancel(it.invoice.id).await;
+        assert!(matches!(result, Err(IssueError::Stopped)), "{change}");
+        assert!(it.it.is_stopped().await);
     }
 }
 
@@ -614,16 +656,33 @@ async fn the_database_refuses_notes_out_of_place() {
             "the price is higher than in the invoice",
         ),
         (
-            with(&|it| it.taxes[0].base = "100.02".into()),
+            with(&|it| {
+                it.taxes[0].base = "100.02".into();
+                it.net = "100.02".into();
+                it.gross = "101.17".into();
+            }),
             "the total is more than what's left of the invoice",
         ),
         (
-            with(&|it| it.taxes[0].vat = "24.00".into()),
+            with(&|it| {
+                it.taxes[0].vat = "24.00".into();
+                it.vat = "24.00".into();
+                it.gross = "29.01".into();
+            }),
             "the total is more than what's left of the invoice",
         ),
         (
             with(&|it| it.taxes[0].vat_percent = "6".into()),
             "the total is more than what's left of the invoice",
+        ),
+        // The totals are what is signed, so the VAT rates have to add up to them.
+        (
+            with(&|it| it.taxes = Vec::new()),
+            "the VAT rates don't add up to the total",
+        ),
+        (
+            with(&|it| it.taxes[0].vat = "0.01".into()),
+            "the VAT rates don't add up to the total",
         ),
         (
             with(&|it| it.date = "2020-01-01".into()),
@@ -784,12 +843,16 @@ async fn many_notes_at_once_never_pass_the_invoice() {
 async fn notes_and_cancellations_at_once_never_disagree() {
     let mut it = notes().await;
     let other = it.it.company.add_series(&mut it.it.app, "NC", "P").await;
-    let mut cancelled = 0;
     let mut issued = 1;
+    // The first round cancels before any note, and the last one after all of them. In the others,
+    // whoever gets there first wins.
     for round in 0..12 {
         it.invoice = it.it.issue().await;
         issued += 1;
         let invoice = it.invoice.id;
+        if round == 0 {
+            it.cancel(invoice).await.unwrap();
+        }
         let mut tasks = JoinSet::new();
         for number in 0..4 {
             let series = if number % 2 == 0 { it.credit } else { other };
@@ -807,22 +870,29 @@ async fn notes_and_cancellations_at_once_never_disagree() {
                 1
             });
         }
-        let (issuer, company) = (Arc::clone(&it.it.issuer), it.it.company.clone());
-        tasks.spawn(async move {
-            sleep(Duration::from_millis(round * 3)).await;
-            match company.cancel(&issuer, invoice, "Engano").await {
-                Ok(_) | Err(IssueError::HasCorrections) => 0,
-                Err(error) => panic!("{error}"),
-            }
-        });
+        if round < 11 {
+            let (issuer, company) = (Arc::clone(&it.it.issuer), it.it.company.clone());
+            tasks.spawn(async move {
+                sleep(Duration::from_millis(round * 3)).await;
+                match company.cancel(&issuer, invoice, "Engano").await {
+                    Ok(_) | Err(IssueError::HasCorrections) => 0,
+                    Err(error) => panic!("{error}"),
+                }
+            });
+        }
         issued += tasks.join_all().await.iter().sum::<i64>();
         let (quantity, is_cancelled) = credited(&mut it).await;
         assert!(quantity <= Decimal::new(15, 1));
         assert!(!is_cancelled || quantity.is_zero(), "{quantity}");
-        cancelled += u32::from(is_cancelled);
+        match round {
+            0 => assert!(is_cancelled),
+            11 => {
+                let result = it.cancel(invoice).await;
+                assert!(matches!(result, Err(IssueError::HasCorrections)));
+            }
+            _ => {}
+        }
     }
-    // Otherwise it proves nothing.
-    assert!((1..12).contains(&cancelled), "{cancelled}");
     assert_eq!(it.verify().await, Vec::<String>::new());
     assert_intact(&it.it.server, &it.it.signing, issued).await;
 }

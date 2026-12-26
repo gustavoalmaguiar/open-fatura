@@ -50,8 +50,8 @@ O número, a hora, a assinatura e a gravação estão na mesma transação. Se u
 2. **Compara com o que a pessoa viu.** Quem emite envia a impressão digital do que estava no ecrã. Se alguma coisa mudou entretanto, incluindo o nome do cliente ou a unidade de um artigo, a emissão é recusada.
 3. **Bloqueia a série.** Quem chegar a seguir espera. Só depois disso se lê a hora e o último documento.
 4. **Confere o último documento:** a série, o número, a assinatura e o resumo do conteúdo. Se algum falhar, a empresa inteira deixa de poder emitir (Decreto-Lei n.º 28/2019, artigo 11.º, n.º 2, alínea c)).
-5. **Pede confirmação** se a data for futura ou o relógio estiver atrasado. A ordem verifica-se em UTC. A confirmação fica em `audit_log`.
-6. **Confirma que o documento cabe no SAF-T**, antes de o assinar.
+5. **Confirma que o documento cabe no SAF-T**, antes de o assinar.
+6. **Pede confirmação** se a data for futura ou o relógio estiver atrasado. A ordem verifica-se em UTC. A confirmação fica em `audit_log`.
 7. **Pede a assinatura** ao programa de assinatura e confere-a com a chave pública. Confirma também que o código QR se consegue escrever.
 8. **Grava.** Uma função da base de dados insere o documento e as linhas e apaga o rascunho. É a única forma de a aplicação criar um documento.
 
@@ -75,16 +75,17 @@ As regras estão numa função da base de dados, `check_correction`. A aplicaç�
 | O preço de uma nota de crédito, já com o desconto, não passa o da fatura | Despacho, 3.2.7 |
 | A base e o IVA de cada taxa, somados, não passam os da fatura | Despacho, 3.2.7 |
 | Cada linha tem quantidade. Sem isso, continuavam a sair notas de uma fatura já toda creditada | Despacho, 3.3.7 |
-| Uma nota de débito não tem mais unidades do que a linha da fatura. Isso seria uma venda nova | Despacho, 3.3.9 |
+| Uma nota de débito não tem mais unidades do que as que sobram na linha da fatura. Cobrar outras, ou as que o cliente devolveu, seria uma venda nova | Despacho, 3.3.9 |
+| O resumo do IVA da nota soma o mesmo que o total assinado | Regra nossa |
 | A série da nota tem o mesmo regime de IVA que a fatura | Perguntas frequentes da AT, 2769 |
 | A nota não tem uma data anterior à da fatura | Código do IVA, artigo 78.º, n.º 1 |
 | Uma fatura só se anula depois de anuladas as suas notas | Despacho, 3.3.8 |
 
 **Quem espera por quem.** Duas notas sobre a mesma fatura, em séries diferentes, não se cruzam na série. Por isso, quem corrige ou anula uma fatura bloqueia-a primeiro. A ordem é sempre a mesma: rascunho, fatura, série. Só depois disso se lê o que falta creditar.
 
-**O que a pessoa viu.** O rascunho de uma nota mostra a fatura e o que já foi creditado, e isso entra na impressão digital. Se entretanto sair outra nota, ou se a fatura for anulada, a emissão é recusada e mostra-se tudo outra vez.
+**O que a pessoa viu.** O rascunho de uma nota mostra a fatura, o que já foi creditado e que notas existem, e isso entra na impressão digital. Se entretanto sair outra nota, ou se a fatura for anulada, a emissão é recusada e mostra-se tudo outra vez.
 
-**O que se confere.** Antes de emitir a nota, conferem-se a fatura e todas as notas dela, porque é daí que sai o que falta creditar. Se alguma foi alterada, a empresa pára.
+**O que se confere.** Antes de mostrar ou emitir a nota, conferem-se a fatura e as notas que dizem corrigi-la, porque é daí que sai o que falta creditar. Se alguma foi alterada, a empresa pára. Uma nota que alguém passe para outra fatura, diretamente na base de dados, só se encontra em `Issuer::verify`. Procurá-la em cada emissão obrigava a ler a empresa inteira.
 
 **Os cêntimos.** Cada nota arredonda o seu total. Creditar uma fatura às partes pode dar um cêntimo a mais do que ela tem, e aí a última nota é recusada até se baixar um pouco o preço. Também pode dar um cêntimo a menos, que fica por creditar. Creditar tudo numa só nota dá sempre o valor certo.
 
@@ -105,7 +106,7 @@ Anula-se um documento que foi "invalidamente emitido". O original não pode fica
 
 A assinatura da AT cobre a data, a hora, o número, o total e a assinatura anterior. Não cobre, por exemplo, o nome do cliente ou as linhas. Por isso, cada documento guarda também um resumo SHA-256 de todo o seu conteúdo, incluindo a empresa e a série a que pertence.
 
-- **Ao emitir**, confere-se só o último documento da série.
+- **Ao emitir**, confere-se só o último documento da série. Uma nota confere também a fatura e as notas que dizem corrigi-la. Anular uma fatura confere as mesmas.
 - **Ao pedir outra vez uma fatura já emitida**, confere-se essa fatura, porque pode ser para imprimir.
 - **`Issuer::verify`** confere todos os documentos da empresa, a cadeia de assinaturas, a hora que cada série guarda do seu último documento e as anulações. Também procura documentos cuja série desapareceu. Tem de correr quando a aplicação arranca, uma vez por dia e antes de exportar o SAF-T. Ainda não há aplicação que a chame.
 

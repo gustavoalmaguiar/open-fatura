@@ -148,8 +148,8 @@ struct Found {
 
 impl Issuer {
     /// Checks every document and every cancellation of a company, and stops the company if one was
-    /// changed. Issuing only checks the last one of the series, so this has to run when the
-    /// application starts, once a day and before exporting SAF-T.
+    /// changed. Issuing only checks the last one of the series, and what a note corrects, so this
+    /// has to run when the application starts, once a day and before exporting SAF-T.
     ///
     /// Gives the first problem of each series, and the first one of the cancellations. It's empty if
     /// everything is intact.

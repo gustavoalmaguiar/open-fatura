@@ -629,6 +629,19 @@ pub fn saving(document: &Document, seconds: i64) -> String {
     )
 }
 
+/// Whether it makes sense to ask again after Postgres or the signing program died, or because someone
+/// else was faster.
+pub fn may_pass(error: &IssueError) -> bool {
+    match error {
+        IssueError::Busy | IssueError::DraftChanged | IssueError::Signer(_) => true,
+        // Class 57 is a server that is stopping or starting.
+        IssueError::Database(error) => error
+            .as_database_error()
+            .is_none_or(|error| error.code().is_some_and(|code| code.starts_with("57"))),
+        _ => false,
+    }
+}
+
 pub fn message(error: sqlx::Error) -> String {
     error.as_database_error().unwrap().message().to_string()
 }
