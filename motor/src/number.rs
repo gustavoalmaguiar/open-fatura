@@ -64,6 +64,13 @@ impl fmt::Display for InvalidValidationCode {
 impl std::error::Error for InvalidValidationCode {}
 
 impl DocumentNumber<'_> {
+    /// Whether an ATCUD is the one of this document: a code, a hyphen and the same digits.
+    pub(crate) fn matches_atcud(&self, atcud: &str) -> bool {
+        atcud
+            .rsplit_once('-')
+            .is_some_and(|(code, sequence)| !code.is_empty() && sequence == self.sequence)
+    }
+
     /// The unique code of the document, such as `CSDF7T5H-0035`. Documents print it as `ATCUD:`
     /// followed by this.
     ///

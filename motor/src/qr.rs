@@ -76,11 +76,7 @@ impl QrFields<'_> {
     /// 30 x 30 mm.
     pub fn message(&self) -> Result<String, QrError> {
         let number = DocumentNumber::parse(self.number).ok();
-        let sequence = number.map_or("", |number| number.sequence);
-        let atcud_matches = self
-            .atcud
-            .rsplit_once('-')
-            .is_some_and(|(code, end)| !code.is_empty() && end == sequence);
+        let atcud_matches = number.is_some_and(|number| number.matches_atcud(self.atcud));
         let is_receipt = matches!(self.document_type, "RC" | "RG");
         let printed = match self.signature {
             Some(signature) => printed_characters(signature).unwrap_or_default(),

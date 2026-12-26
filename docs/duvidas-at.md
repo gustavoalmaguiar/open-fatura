@@ -23,7 +23,7 @@ Nas perguntas, "Despacho" é o [Despacho n.º 8632/2014](https://info.portaldasf
 Por agora, a instalação própria fica em modo de formação. Só a edição alojada pelo produtor é desenhada para emitir faturas reais.
 
 **1.2. A chave pode estar num equipamento criptográfico de um fornecedor na nuvem?**
-Por agora, nada está decidido. O programa de assinatura ainda não existe.
+Por agora, nada está decidido. O programa de assinatura lê a chave de um ficheiro.
 
 **1.3. O programa pode emitir sozinho uma fatura pedida por API, segundo regras definidas antes por um utilizador?** Uma resposta da administração fiscal de 2010 diz que a fatura é confirmada "pela aplicação e não pela API", mas não diz se tem de ser por uma pessoa.
 Por agora, a API só cria rascunhos e a emissão automática não existe.
@@ -118,3 +118,6 @@ Por agora, prevemos comunicá-las com o tipo F e tratar os documentos como os ou
 
 **6.5. O esquema, o ficheiro de demonstração e as chaves de exemplo da AT podem estar neste repositório?**
 Por agora, não estão. `scripts/fetch-official-files.sh` descarrega os que os testes usam e confere-os por hash.
+
+**6.6. Um documento de formação emitido antes do certificado leva a assinatura no SAF-T?** Um programa não certificado põe `0` nos campos `Hash` e `HashControl` (Portaria n.º 302/2016, anexo I, 4.1.4.4 e 4.1.4.5). A Portaria não diz o que fazer a esses documentos num ficheiro exportado depois da certificação.
+Por agora, sem certificado vai sempre `0`, e com certificado todos os documentos têm de estar assinados. Está em `motor/src/saft/mod.rs`.

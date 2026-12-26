@@ -89,7 +89,7 @@ impl std::error::Error for TotalsError {}
 pub fn totals(lines: &[Line]) -> Result<Totals, TotalsError> {
     let mut bases = BTreeMap::<(TaxRegion, VatCategory, Decimal), Decimal>::new();
     for line in lines {
-        let net = line_net(line)?;
+        let net = line_amounts(line)?.net;
         let tax = (
             line.tax_region,
             line.vat_category,
@@ -122,7 +122,17 @@ pub fn totals(lines: &[Line]) -> Result<Totals, TotalsError> {
     })
 }
 
-fn line_net(line: &Line) -> Result<Decimal, TotalsError> {
+/// The amounts of a line without VAT, not rounded. SAF-T needs all three, so a line that can't
+/// give one of them exactly can't be issued either.
+pub(crate) struct LineAmounts {
+    pub net: Decimal,
+    /// The unit price after the discount.
+    pub unit_price: Decimal,
+    /// What the discount takes from the whole line.
+    pub discount: Decimal,
+}
+
+pub(crate) fn line_amounts(line: &Line) -> Result<LineAmounts, TotalsError> {
     let percentages = Decimal::ZERO..=Decimal::ONE_HUNDRED;
     if line.quantity < Decimal::ZERO || line.unit_price < Decimal::ZERO {
         return Err(TotalsError::NegativeValue);
@@ -136,10 +146,13 @@ fn line_net(line: &Line) -> Result<Decimal, TotalsError> {
     if line.vat_category.is_taxed() == line.vat_percent.is_zero() {
         return Err(TotalsError::VatDoesNotMatchCategory);
     }
-    percent_of(
-        multiply(line.quantity, line.unit_price)?,
-        Decimal::ONE_HUNDRED - line.discount_percent,
-    )
+    let paid = Decimal::ONE_HUNDRED - line.discount_percent;
+    let full = multiply(line.quantity, line.unit_price)?;
+    Ok(LineAmounts {
+        net: percent_of(full, paid)?,
+        unit_price: percent_of(line.unit_price, paid)?,
+        discount: percent_of(full, line.discount_percent)?,
+    })
 }
 
 fn percent_of(value: Decimal, percent: Decimal) -> Result<Decimal, TotalsError> {

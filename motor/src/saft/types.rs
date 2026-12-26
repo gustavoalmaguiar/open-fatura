@@ -1,0 +1,205 @@
+// SPDX-License-Identifier: Apache-2.0
+use crate::{Decimal, ExemptionReason, Line, TaxRegion, Totals, VatCategory};
+
+/// Who the file is about, and the program that wrote it.
+#[derive(Debug, Clone, Copy)]
+pub struct Header<'a> {
+    /// Commercial registry office and number, or the NIF if there isn't one.
+    pub company_id: &'a str,
+    pub nif: &'a str,
+    pub company_name: &'a str,
+    pub address: Address<'a>,
+    /// The year in which the fiscal year starts.
+    pub fiscal_year: u16,
+    pub start_date: &'a str,
+    pub end_date: &'a str,
+    pub date_created: &'a str,
+    pub producer_nif: &'a str,
+    /// The number given by the AT, or 0 if the program isn't certified.
+    pub certificate: u16,
+    /// Name of the program, a slash and the name of its producer.
+    pub product_id: &'a str,
+    pub product_version: &'a str,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Address<'a> {
+    pub detail: &'a str,
+    pub city: &'a str,
+    pub postal_code: &'a str,
+    pub country: &'a str,
+}
+
+impl Address<'static> {
+    /// For final consumers, and for customers whose address isn't known.
+    pub const UNKNOWN: Self = Self {
+        detail: "Desconhecido",
+        city: "Desconhecido",
+        postal_code: "Desconhecido",
+        country: "Desconhecido",
+    };
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Customer<'a> {
+    pub id: &'a str,
+    /// Without the country. `999999990` for final consumers.
+    pub tax_id: &'a str,
+    /// `Consumidor final` for final consumers.
+    pub name: &'a str,
+    pub address: Address<'a>,
+    /// Whether there is a self-billing agreement with this customer.
+    pub self_billing: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProductType {
+    Product,
+    Service,
+    /// Such as delivery charges and advance payments.
+    Other,
+    ExciseDuty,
+    /// Taxes and charges other than VAT, stamp duty and excise duties.
+    TaxOrCharge,
+}
+
+impl ProductType {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Product => "P",
+            Self::Service => "S",
+            Self::Other => "O",
+            Self::ExciseDuty => "E",
+            Self::TaxOrCharge => "I",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Product<'a> {
+    pub kind: ProductType,
+    pub code: &'a str,
+    pub description: &'a str,
+    /// The EAN code. The product code takes its place if there isn't one.
+    pub barcode: Option<&'a str>,
+}
+
+/// A tax used in the documents of the file.
+#[derive(Debug, Clone, Copy)]
+pub struct TaxTableEntry<'a> {
+    pub tax_region: TaxRegion,
+    pub vat_category: VatCategory,
+    pub vat_percent: Decimal,
+    pub description: &'a str,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InvoiceType {
+    Invoice,
+    SimplifiedInvoice,
+    InvoiceReceipt,
+    DebitNote,
+    CreditNote,
+}
+
+impl InvoiceType {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Invoice => "FT",
+            Self::SimplifiedInvoice => "FS",
+            Self::InvoiceReceipt => "FR",
+            Self::DebitNote => "ND",
+            Self::CreditNote => "NC",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InvoiceStatus {
+    Normal,
+    Cancelled,
+}
+
+impl InvoiceStatus {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Normal => "N",
+            Self::Cancelled => "A",
+        }
+    }
+}
+
+/// The current status, and who set it and when.
+#[derive(Debug, Clone, Copy)]
+pub struct StatusChange<'a> {
+    pub status: InvoiceStatus,
+    pub date: &'a str,
+    pub reason: Option<&'a str>,
+    pub user: &'a str,
+}
+
+/// A document of table 4.1, as it was issued.
+#[derive(Debug, Clone, Copy)]
+pub struct Invoice<'a> {
+    pub number: &'a str,
+    pub atcud: &'a str,
+    pub status: StatusChange<'a>,
+    /// The signature and the version of the key. `None` if the program isn't certified.
+    pub signature: Option<(&'a str, u32)>,
+    pub date: &'a str,
+    pub kind: InvoiceType,
+    /// Whether it follows the cash accounting scheme for VAT.
+    pub cash_vat: bool,
+    pub user: &'a str,
+    pub system_entry_date: &'a str,
+    pub customer_id: &'a str,
+    pub lines: &'a [InvoiceLine<'a>],
+    /// The totals the document was signed with. They aren't worked out again.
+    pub totals: &'a Totals,
+    pub payments: &'a [Payment<'a>],
+    pub withholdings: &'a [Withholding<'a>],
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct InvoiceLine<'a> {
+    pub line: &'a Line,
+    pub product_code: &'a str,
+    pub product_description: &'a str,
+    pub description: &'a str,
+    pub unit: &'a str,
+    /// When the goods were sent or the service was provided.
+    pub tax_point_date: &'a str,
+    /// What a credit or debit note corrects. Every line of one needs at least one reference
+    /// (Despacho n.º 8632/2014, 1.4).
+    pub references: &'a [Reference<'a>],
+    /// Needed if the line has no VAT, and only then.
+    pub exemption: Option<ExemptionReason>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum Reference<'a> {
+    Invoice {
+        number: &'a str,
+        reason: Option<&'a str>,
+    },
+    /// The period of a volume discount, which corrects no invoice in particular. The AT demo file
+    /// writes it as a reason, such as `2016-01-01 / 2016-03-31`.
+    Period(&'a str),
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Payment<'a> {
+    /// The SAF-T code, such as `TB` for a bank transfer.
+    pub mechanism: &'a str,
+    pub amount: Decimal,
+    pub date: &'a str,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Withholding<'a> {
+    /// `IRS`, `IRC` or `IS`.
+    pub kind: &'a str,
+    /// The law it's based on.
+    pub description: &'a str,
+    pub amount: Decimal,
+}
