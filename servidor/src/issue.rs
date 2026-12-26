@@ -4,7 +4,7 @@ use crate::draft::{Draft, DraftCustomer};
 use crate::integrity::{Keys, Problem, Stored};
 use crate::signer::{SignerError, SigningProgram};
 use open_fatura_motor::saft::{
-    Address, Customer, Invoice, InvoiceLine, InvoiceStatus, InvoiceType, Product, ProductType,
+    Address, Customer, Invoice, InvoiceLine, InvoiceStatus, Product, ProductType, Reference,
     SaftError, StatusChange,
 };
 use open_fatura_motor::{
@@ -32,8 +32,13 @@ pub enum IssueError {
     /// 2764).
     OriginalNotRecovered,
     SeriesClosed,
-    /// Only invoices (`FT`) can be issued for now.
+    /// Only invoices (`FT`), credit notes (`NC`) and debit notes (`ND`) can be issued for now.
     UnsupportedType(String),
+    /// The note doesn't fit in its invoice.
+    CannotCorrect(CorrectionError),
+    /// The document has notes that still count. They have to be cancelled first (Despacho n.º
+    /// 8632/2014, 3.3.8).
+    HasCorrections,
     /// Someone has to confirm all of these. Ask again with them in `confirmed`.
     NeedsConfirmation(Vec<Warning>),
     Numbering(NumberingError),
@@ -51,6 +56,58 @@ pub enum IssueError {
     Database(sqlx::Error),
 }
 
+/// Why a credit or debit note can't correct an invoice. The database is what decides, in
+/// `check_correction`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CorrectionError {
+    /// Notes can't be corrected with another note. They are cancelled.
+    NotAnInvoice,
+    Cancelled,
+    /// A note is in a series with the same VAT scheme as its invoice.
+    OtherVatScheme,
+    BeforeInvoice,
+    NoQuantity,
+    /// More than what's left of a line, or than what the invoice sold.
+    TooMuchQuantity,
+    PriceTooHigh,
+    /// Each note rounds its own total, so the last one may not fit by a cent. A slightly lower price
+    /// does.
+    TooMuchInTotal,
+}
+
+impl CorrectionError {
+    fn from_constraint(name: &str) -> Option<Self> {
+        Some(match name {
+            "correction_of_invoice" => Self::NotAnInvoice,
+            "correction_of_active" => Self::Cancelled,
+            "correction_in_scheme" => Self::OtherVatScheme,
+            "correction_after_invoice" => Self::BeforeInvoice,
+            "correction_has_quantity" => Self::NoQuantity,
+            "correction_within_quantity" => Self::TooMuchQuantity,
+            "correction_within_price" => Self::PriceTooHigh,
+            "correction_within_total" => Self::TooMuchInTotal,
+            _ => return None,
+        })
+    }
+}
+
+impl fmt::Display for CorrectionError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::NotAnInvoice => "only invoices can be corrected",
+            Self::Cancelled => "the invoice was cancelled",
+            Self::OtherVatScheme => "the invoice has another VAT scheme",
+            Self::BeforeInvoice => "the note is older than its invoice",
+            Self::NoQuantity => "each line of a note needs a quantity",
+            Self::TooMuchQuantity => "the quantity is more than what's left of the invoice",
+            Self::PriceTooHigh => "the price is higher than in the invoice",
+            Self::TooMuchInTotal => "the total is more than what's left of the invoice",
+        })
+    }
+}
+
+impl error::Error for CorrectionError {}
+
 impl fmt::Display for IssueError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -61,6 +118,8 @@ impl fmt::Display for IssueError {
             Self::OriginalNotRecovered => f.write_str("the customer may still have the original"),
             Self::SeriesClosed => f.write_str("the series is closed"),
             Self::UnsupportedType(kind) => write!(f, "{kind} can't be issued yet"),
+            Self::CannotCorrect(error) => error.fmt(f),
+            Self::HasCorrections => f.write_str("the document has notes that still count"),
             Self::NeedsConfirmation(_) => f.write_str("the date or the clock needs confirmation"),
             Self::Numbering(error) => error.fmt(f),
             Self::Invalid(error) => error.fmt(f),
@@ -77,7 +136,14 @@ impl error::Error for IssueError {}
 
 impl From<sqlx::Error> for IssueError {
     fn from(error: sqlx::Error) -> Self {
-        let code = error.as_database_error().and_then(|error| error.code());
+        let database = error.as_database_error();
+        let correction = database
+            .and_then(|error| error.constraint())
+            .and_then(CorrectionError::from_constraint);
+        if let Some(why) = correction {
+            return Self::CannotCorrect(why);
+        }
+        let code = database.and_then(|error| error.code());
         match code.as_deref() {
             // Serialization failure, deadlock and lock timeout.
             Some("40001" | "40P01" | "55P03") => Self::Busy,
@@ -179,7 +245,13 @@ impl Issuer {
         if content.fingerprint() != request.seen {
             return Err(IssueError::DraftChanged);
         }
+        if let Some(invoice) = &content.corrects
+            && let Err(problem) = self.check_related(&mut tx, invoice.id).await?
+        {
+            return Err(refuse(tx, company, problem).await?);
+        }
         // Whatever doesn't depend on the series comes before locking it.
+        content.check_corrections()?;
         let lines = content.motor_lines()?;
         let totals = totals(&lines).map_err(SaftError::from)?;
 
@@ -199,8 +271,15 @@ impl Issuer {
             &totals,
             &self.producer,
         )?;
-        confirm(&warnings, request.confirmed)?;
         check(&document, &lines, &totals)?;
+        if content.corrects.is_some() {
+            // The database checks it again when it's saved, but by then it's already signed.
+            sqlx::query("select check_correction($1)")
+                .bind(Json(&document))
+                .execute(&mut *tx)
+                .await?;
+        }
+        confirm(&warnings, request.confirmed)?;
 
         self.sign(&mut document, totals.gross, last.as_ref())
             .await?;
@@ -217,6 +296,27 @@ impl Issuer {
             document,
             cancellation: None,
         })
+    }
+
+    /// Whether an invoice and all of its notes are intact. What's left to correct comes from them.
+    async fn check_related(
+        &self,
+        tx: &mut PgConnection,
+        invoice: Uuid,
+    ) -> Result<Result<(), Problem>, sqlx::Error> {
+        let related: Vec<Json<Stored>> = sqlx::query_scalar(
+            "select issued_json(id) from (
+                 select $1 as id
+                 union
+                 select document_id from document_lines
+                 where company_id = current_company() and corrects_document_id = $1
+             ) as related",
+        )
+        .bind(invoice)
+        .fetch_all(tx)
+        .await?;
+        let mut related = related.into_iter().map(|Json(stored)| stored);
+        Ok(related.try_for_each(|stored| stored.check(&self.keys).map(drop)))
     }
 
     /// A draft as it is now, for a user of the company to see before issuing it.
@@ -421,8 +521,14 @@ impl Series {
         if self.closed {
             return Err(IssueError::SeriesClosed);
         }
-        if self.kind != InvoiceType::Invoice.code() {
-            return Err(IssueError::UnsupportedType(self.kind.clone()));
+        let is_note = match self.kind.as_str() {
+            "FT" => false,
+            "NC" | "ND" => true,
+            _ => return Err(IssueError::UnsupportedType(self.kind.clone())),
+        };
+        // No sales in notes, and no returns in sales (Despacho n.º 8632/2014, 3.3.9).
+        if draft.corrects.is_some() != is_note {
+            return Err(SaftError::InvalidField("References").into());
         }
         let (today, _) = self.local_time.split_once('T').unwrap_or_default();
         let date = draft.date.as_deref().unwrap_or(today);
@@ -515,8 +621,19 @@ fn check(document: &Document, lines: &[Line], totals: &Totals) -> Result<(), Saf
     if !is_recent(&document.date) {
         return Err(SaftError::InvalidField("InvoiceDate"));
     }
+    let kind = document.kind();
+    let document_type = kind.ok_or(SaftError::InvalidField("InvoiceType"))?;
+    let references: Vec<_> = document
+        .lines
+        .iter()
+        .map(|line| {
+            let number = line.corrects_document_number.as_deref();
+            let reason = line.correction_reason.as_deref();
+            number.map(|number| Reference::Invoice { number, reason })
+        })
+        .collect();
     let mut invoice_lines = Vec::with_capacity(lines.len());
-    for (line, amounts) in document.lines.iter().zip(lines) {
+    for ((line, amounts), references) in document.lines.iter().zip(lines).zip(&references) {
         let kind = match line.product_kind.as_str() {
             "P" => ProductType::Product,
             "S" => ProductType::Service,
@@ -539,7 +656,8 @@ fn check(document: &Document, lines: &[Line], totals: &Totals) -> Result<(), Saf
             .exemption_code
             .as_deref()
             .and_then(ExemptionReason::from_code)
-            .filter(|reason| reason.is_valid_on(&document.date));
+            // The one in a note is from the invoice, which may be older.
+            .filter(|reason| references.is_some() || reason.is_valid_on(&document.date));
         if exemption.is_none() && line.exemption_code.is_some() {
             return Err(SaftError::InvalidField("TaxExemptionCode"));
         }
@@ -550,7 +668,7 @@ fn check(document: &Document, lines: &[Line], totals: &Totals) -> Result<(), Saf
             description: &line.description,
             unit: &line.unit,
             tax_point_date: &line.tax_point_date,
-            references: &[],
+            references: references.as_slice(),
             exemption,
         });
     }
@@ -578,7 +696,7 @@ fn check(document: &Document, lines: &[Line], totals: &Totals) -> Result<(), Saf
         },
         signature: None,
         date: &document.date,
-        kind: InvoiceType::Invoice,
+        kind: document_type,
         cash_vat: document.cash_vat,
         user: &document.user_code,
         system_entry_date: &document.system_entry_date,
@@ -594,11 +712,12 @@ fn check(document: &Document, lines: &[Line], totals: &Totals) -> Result<(), Saf
 /// Whether the QR code can have the document. It refuses some things that SAF-T takes, and a
 /// document can't be printed without it.
 fn check_qr(document: &Document, totals: &Totals) -> Result<(), IssueError> {
+    let kind = document.kind().ok_or(QrError::InvalidField("D"));
     QrFields {
         issuer_nif: &document.issuer_nif,
         customer_tax_id: &document.customer_nif,
         customer_country: &document.customer_country,
-        document_type: InvoiceType::Invoice.code(),
+        document_type: kind.map_err(IssueError::Qr)?.code(),
         status: InvoiceStatus::Normal.code(),
         date: &document.date,
         number: &document.document_number,

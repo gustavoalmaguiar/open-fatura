@@ -450,16 +450,16 @@ async fn never_issues_what_would_have_no_qr_code() {
 }
 
 #[tokio::test]
-async fn only_issues_invoices_for_now() {
+async fn only_issues_invoices_and_notes_for_now() {
     let mut it = setup().await;
     let notes = "insert into series (company_id, kind, code, validation_code)
-        select id, 'NC', 'N', 'AAAANNNN' from companies";
+        select id, 'FS', 'N', 'AAAANNNN' from companies";
     it.company.run(&mut it.app, notes).await.unwrap();
     let draft = it.company.draft(&mut it.app).await;
-    let change = "update drafts set series_id = (select id from series where kind = 'NC')";
+    let change = "update drafts set series_id = (select id from series where kind = 'FS')";
     it.company.run(&mut it.app, change).await.unwrap();
     let result = it.try_issue(draft).await;
-    assert!(matches!(result, Err(IssueError::UnsupportedType(kind)) if kind == "NC"));
+    assert!(matches!(result, Err(IssueError::UnsupportedType(kind)) if kind == "FS"));
 }
 
 /// Despacho n.º 8632/2014, 2.2.15 and 3.3.3 to 3.3.5.
@@ -848,7 +848,12 @@ async fn a_new_hash_does_not_hide_a_change() {
 async fn issuing_reads_the_same_in_a_company_with_thousands_of_rows() {
     let mut it = setup().await;
     let first = it.issue().await;
-    it.company.cancel(&it.issuer, first.id, "x").await.unwrap();
+    let notes = it.company.add_series(&mut it.app, "NC", "N").await;
+    let half = [(1, "0.75", "10.01")];
+    let note = it.company.note(&mut it.app, notes, first.id, &half).await;
+    it.try_issue(note).await.unwrap();
+    it.company.cancel(&it.issuer, note, "x").await.unwrap();
+    let note = it.company.note(&mut it.app, notes, first.id, &half).await;
     let draft = it.company.draft(&mut it.app).await;
     let mut admin = it.server.connect(ADMIN).await;
     let without_triggers = "set session_replication_role = replica";
@@ -880,6 +885,17 @@ async fn issuing_reads_the_same_in_a_company_with_thousands_of_rows() {
         );
         assert_eq!(it.company.run(&mut admin, &copies).await.unwrap(), 5000);
     }
+    // Each of the copies also has a note over another one.
+    let corrections = "insert into document_lines
+        select copy.*
+        from (select * from document_lines where corrects_line is not null limit 1) as one,
+            generate_series(1, 5000) n,
+            jsonb_populate_record(null::document_lines, to_jsonb(one) || jsonb_build_object(
+                'document_id', lpad(to_hex(n), 32, '0'), 'line_number', 2,
+                'corrects_document_id', lpad(to_hex(n), 32, '0')
+            )) as copy";
+    let copied = it.company.run(&mut admin, corrections).await;
+    assert_eq!(copied.unwrap(), 5000);
     let log = "insert into audit_log (company_id, action, details)
         select company_id, action,
             details || jsonb_build_object('document_id', lpad(to_hex(n), 32, '0'))
@@ -896,6 +912,7 @@ async fn issuing_reads_the_same_in_a_company_with_thousands_of_rows() {
     let issuer = Issuer::new(pool.clone(), keys, signer, producer())
         .await
         .unwrap();
+    it.company.issue(&issuer, note).await.unwrap();
     it.company.issue(&issuer, draft).await.unwrap();
     it.company.cancel(&issuer, draft, "x").await.unwrap();
     it.company.issue(&issuer, draft).await.unwrap();

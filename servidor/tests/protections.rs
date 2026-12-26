@@ -748,21 +748,35 @@ async fn amounts_keep_every_digit() {
     }
 }
 
-/// These come in later pull requests. The documents that already exist can't have to change.
+/// What corrects a document is always something else.
 #[tokio::test]
-async fn there_is_room_for_credit_notes_and_cancellations() {
+async fn a_credit_note_does_not_change_the_invoice() {
     let server = two_companies().await;
     let mut owner = server.connect(OWNER).await;
     let invoice = "select (documents.*)::text from documents where number = 1 and company_id::text
         like 'a%' and series_id::text like '%3'";
     let mut admin = server.connect(ADMIN).await;
     let before: String = admin.fetch_one(invoice).await.unwrap().get(0);
-    let correction = DOCUMENT
+    // One that wasn't cancelled.
+    let next = next_document();
+    let (next, _) = next.split_once("insert into cancellations").unwrap();
+    accepted(&mut owner, next).await;
+    let correction = next
         .replace(
-            "'{C}8', '{C}3', 1, 'FT A/1', 'AAAA1111-1'",
-            "'{C}9', '{C}4', 1, 'NC A/1', 'AAAA2222-1'",
+            "'{C}9', '{C}3', 2, 'FT A/2', 'AAAA1111-2'",
+            "'{C}a', '{C}4', 1, 'NC A/1', 'AAAA2222-1'",
         )
-        .replace("'{C}8'", "'{C}9'");
+        .replace("'{C}9'", "'{C}a'")
+        .replace("'[]', 10.00, 2.30, 12.30", "'[]', 0.00, 0.00, 0.00")
+        .replace(
+            "tax_point_date)",
+            "tax_point_date, corrects_document_id, corrects_document_number, corrects_line,
+             correction_reason)",
+        )
+        .replace(
+            "23, '2026-03-10')",
+            "23, '2026-03-10', '{C}9', 'FT A/2', 1, 'Engano')",
+        );
     accepted(&mut owner, &correction).await;
     let after: String = admin.fetch_one(invoice).await.unwrap().get(0);
     assert!(before == after);

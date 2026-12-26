@@ -1,0 +1,847 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Credit and debit notes. The law is Despacho n.º 8632/2014, unless it says otherwise.
+#![allow(clippy::unwrap_used)]
+
+mod common;
+
+use common::{APP, Company, OWNER, Setup, assert_intact, message, setup};
+use open_fatura_motor::saft::SaftError;
+use open_fatura_motor::{Decimal, parse_decimal};
+use open_fatura_servidor::{CorrectionError, Document, IssueError, Issuer};
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::task::JoinSet;
+use tokio::time::sleep;
+use uuid::Uuid;
+
+/// Line 1 of the invoice has 1.50 at 10.01, and line 2 has 2 at 50 with a discount of 10%.
+const EVERYTHING: [(u16, &str, &str); 2] = [(1, "1.50", "10.01"), (2, "2", "45")];
+
+struct Notes {
+    it: Setup,
+    credit: Uuid,
+    debit: Uuid,
+    invoice: Document,
+}
+
+/// A company with an invoice, a series of credit notes and another one of debit notes.
+async fn notes() -> Notes {
+    let mut it = setup().await;
+    let credit = it.company.add_series(&mut it.app, "NC", "N").await;
+    let debit = it.company.add_series(&mut it.app, "ND", "D").await;
+    let invoice = it.issue().await;
+    Notes {
+        it,
+        credit,
+        debit,
+        invoice,
+    }
+}
+
+impl Notes {
+    async fn credit(&mut self, lines: &[(u16, &str, &str)]) -> Result<Document, IssueError> {
+        self.issue(self.credit, lines).await
+    }
+
+    async fn debit(&mut self, lines: &[(u16, &str, &str)]) -> Result<Document, IssueError> {
+        self.issue(self.debit, lines).await
+    }
+
+    async fn issue(
+        &mut self,
+        series: Uuid,
+        lines: &[(u16, &str, &str)],
+    ) -> Result<Document, IssueError> {
+        let draft = self.draft(series, lines).await;
+        self.it.try_issue(draft).await
+    }
+
+    async fn draft(&mut self, series: Uuid, lines: &[(u16, &str, &str)]) -> Uuid {
+        let it = &mut self.it;
+        it.company
+            .note(&mut it.app, series, self.invoice.id, lines)
+            .await
+    }
+
+    async fn run(&mut self, sql: &str) {
+        self.it.company.run(&mut self.it.app, sql).await.unwrap();
+    }
+
+    async fn verify(&self) -> Vec<String> {
+        self.it.issuer.verify(self.it.company.id).await.unwrap()
+    }
+
+    async fn cancel(&self, document: Uuid) -> Result<(), IssueError> {
+        let result = self.it.company.cancel(&self.it.issuer, document, "Engano");
+        result.await.map(drop)
+    }
+}
+
+/// Whether a note was refused for this reason.
+fn refused(result: &Result<Document, IssueError>, reason: CorrectionError) -> bool {
+    matches!(result, Err(IssueError::CannotCorrect(why)) if *why == reason)
+}
+
+fn invalid(result: &Result<Document, IssueError>, field: &str) -> bool {
+    matches!(result, Err(IssueError::Invalid(SaftError::InvalidField(it))) if *it == field)
+}
+
+/// Portaria n.º 302/2016, annex I, 4.1.4.19.10.
+#[tokio::test]
+async fn credits_an_invoice() {
+    let mut it = notes().await;
+    let note = it.credit(&EVERYTHING).await.unwrap();
+    assert_eq!(note.document_number, "NC N/1");
+    assert_eq!(note.atcud, "NCN000000-1");
+    // Positive amounts (2.2.6), and the same as the ones of the invoice.
+    let totals = [&note.net, &note.vat, &note.gross];
+    assert_eq!(totals, ["105.02", "24.15", "129.17"]);
+    assert!(note.taxes == it.invoice.taxes);
+    for (line, original) in note.lines.iter().zip(&it.invoice.lines) {
+        assert_eq!(line.corrects_document_id, Some(it.invoice.id));
+        assert_eq!(line.corrects_document_number.as_deref(), Some("FT A/1"));
+        assert_eq!(line.corrects_line, Some(original.line_number));
+        assert_eq!(line.correction_reason.as_deref(), Some("Devolução"));
+        assert_eq!(line.description, original.description);
+        assert_eq!(line.unit, original.unit);
+        assert_eq!(line.product_id, original.product_id);
+    }
+    assert!(note.customer_id == it.invoice.customer_id);
+    // As it comes from the database.
+    assert!(it.it.try_issue(note.id).await.unwrap() == note);
+    // The invoice stays as it was.
+    assert!(it.it.try_issue(it.invoice.id).await.unwrap() == it.invoice);
+    assert_eq!(it.verify().await, Vec::<String>::new());
+    assert_intact(&it.it.server, &it.it.signing, 2).await;
+}
+
+#[tokio::test]
+async fn debits_an_invoice() {
+    let mut it = notes().await;
+    // The hours cost 12.01 and not 10.01.
+    let note = it.debit(&[(1, "1.50", "2")]).await.unwrap();
+    assert_eq!(note.document_number, "ND D/1");
+    assert_eq!(
+        [&note.net, &note.vat, &note.gross],
+        ["3.00", "0.69", "3.69"]
+    );
+    // There is no limit to how much was missing, but there is to what was sold (3.3.9).
+    assert!(it.debit(&[(2, "2", "1000")]).await.is_ok());
+    assert!(it.debit(&[(2, "2", "1000")]).await.is_ok());
+    let more = it.debit(&[(2, "2.01", "1")]).await;
+    assert!(refused(&more, CorrectionError::TooMuchQuantity));
+    // What a debit note adds can't be credited (docs/duvidas-at.md, 7.3).
+    let result = it.credit(&[(1, "1.50", "10.02")]).await;
+    assert!(refused(&result, CorrectionError::PriceTooHigh));
+    assert_eq!(it.verify().await, Vec::<String>::new());
+}
+
+/// 3.2.7: both the quantities and the amounts count.
+#[tokio::test]
+async fn never_credits_more_than_the_invoice_has() {
+    let mut it = notes().await;
+    for (lines, reason) in [
+        (
+            &[(1, "1.51", "10.01")][..],
+            CorrectionError::TooMuchQuantity,
+        ),
+        (&[(1, "1.50", "10.02")], CorrectionError::PriceTooHigh),
+        (&[(2, "2", "50")], CorrectionError::PriceTooHigh),
+        // Two lines for the same one.
+        (
+            &[(1, "1", "10.01"), (1, "0.51", "10.01")],
+            CorrectionError::TooMuchQuantity,
+        ),
+        // The other line has room for it.
+        (&[(1, "2", "10.01")], CorrectionError::TooMuchQuantity),
+        // Nothing would change.
+        (&[(1, "0", "10.01")], CorrectionError::NoQuantity),
+        (
+            &[(1, "1", "10.01"), (2, "0", "45")],
+            CorrectionError::NoQuantity,
+        ),
+    ] {
+        let result = it.credit(lines).await;
+        assert!(refused(&result, reason), "{lines:?}: {:?}", result.err());
+    }
+    // None of them used a number.
+    let half = it.credit(&[(1, "0.75", "10.01")]).await.unwrap();
+    assert_eq!(half.number, 1);
+    let result = it.credit(&[(1, "0.76", "10.01")]).await;
+    assert!(refused(&result, CorrectionError::TooMuchQuantity));
+    // At a lower price, and with the discount of the invoice instead of its price.
+    it.credit(&[(1, "0.75", "3")]).await.unwrap();
+    let draft = it.draft(it.credit, &[(2, "2", "50")]).await;
+    it.run("update draft_lines set discount_percent = 10").await;
+    it.it.try_issue(draft).await.unwrap();
+    // 3.3.7: nothing is left.
+    for line in 1..=2 {
+        let result = it.credit(&[(line, "0.0000001", "0")]).await;
+        assert!(refused(&result, CorrectionError::TooMuchQuantity));
+    }
+    assert_eq!(it.verify().await, Vec::<String>::new());
+}
+
+/// Three thirds of an invoice can add up to more than the invoice, because each note rounds its own
+/// total (docs/duvidas-at.md, 3.1 to 3.3 and 7.1).
+#[tokio::test]
+async fn rounding_never_takes_more_than_the_invoice_has() {
+    let mut it = notes().await;
+    let draft = it.it.company.draft(&mut it.it.app).await;
+    it.run("delete from draft_lines where line_number = 3; update draft_lines set quantity = 3, unit_price = 0.335")
+        .await;
+    it.invoice = it.it.try_issue(draft).await.unwrap();
+    assert_eq!([&it.invoice.net, &it.invoice.vat], ["1.01", "0.23"]);
+    let third = [(1, "1", "0.335")];
+    for _ in 0..2 {
+        let note = it.credit(&third).await.unwrap();
+        assert_eq!([&note.net, &note.vat], ["0.34", "0.08"]);
+    }
+    let result = it.credit(&third).await;
+    assert!(refused(&result, CorrectionError::TooMuchInTotal));
+    // The net fits in what is left, but not the VAT.
+    let result = it.credit(&[(1, "1", "0.334")]).await;
+    assert!(refused(&result, CorrectionError::TooMuchInTotal));
+    let last = it.credit(&[(1, "1", "0.326")]).await.unwrap();
+    assert_eq!([&last.net, &last.vat], ["0.33", "0.07"]);
+
+    // In one go, there is nothing to round twice.
+    let draft = it.it.company.draft(&mut it.it.app).await;
+    it.run("delete from draft_lines where line_number = 3; update draft_lines set quantity = 3, unit_price = 0.335")
+        .await;
+    it.invoice = it.it.try_issue(draft).await.unwrap();
+    let all = it.credit(&[(1, "3", "0.335")]).await.unwrap();
+    assert_eq!(all.gross, it.invoice.gross);
+}
+
+/// Each VAT rate has its own limit.
+#[tokio::test]
+async fn corrects_invoices_with_several_rates() {
+    let mut it = notes().await;
+    let draft = it.it.company.draft(&mut it.it.app).await;
+    it.run(
+        "update draft_lines set vat_category = 'RED', vat_percent = 6.0 where line_number = 1;
+         update draft_lines set vat_category = 'ISE', vat_percent = 0, exemption_code = 'M07'
+             where line_number = 3",
+    )
+    .await;
+    it.invoice = it.it.try_issue(draft).await.unwrap();
+    it.credit(&[(1, "1", "10.01")]).await.unwrap();
+    let rest = it
+        .credit(&[(1, "0.5", "10.01"), (2, "2", "45")])
+        .await
+        .unwrap();
+    assert_eq!(rest.taxes.len(), 2);
+    assert_eq!(rest.lines[0].vat_percent, "6.0");
+    let mention = rest.lines[1].exemption_mention.as_deref();
+    assert_eq!(mention, Some("Isento artigo 9.º do CIVA"));
+}
+
+/// Portaria n.º 302/2016, annex I, 4.1.4.19.10.1, and 3.3.7.
+#[tokio::test]
+async fn only_corrects_invoices_that_count() {
+    let mut it = notes().await;
+    let note = it.credit(&[(1, "1", "10.01")]).await.unwrap();
+    let invoice = it.invoice.clone();
+    // Another note can't be corrected.
+    it.invoice = note.clone();
+    for series in [it.credit, it.debit] {
+        let result = it.issue(series, &[(1, "1", "1")]).await;
+        assert!(refused(&result, CorrectionError::NotAnInvoice));
+    }
+    // An invoice that was cancelled.
+    it.invoice = it.it.issue().await;
+    let cancelled = it.invoice.id;
+    it.cancel(cancelled).await.unwrap();
+    for series in [it.credit, it.debit] {
+        let result = it.issue(series, &[(1, "1", "1")]).await;
+        assert!(refused(&result, CorrectionError::Cancelled));
+    }
+    // One of another company, or none at all.
+    let other = Company::new(&mut it.it.app, 1).await;
+    let theirs = other.draft(&mut it.it.app).await;
+    other.issue(&it.it.issuer, theirs).await.unwrap();
+    for target in [theirs, Uuid::now_v7()] {
+        let sql = format!(
+            "insert into drafts (company_id, series_id, corrects_document_id)
+                 values ('{}', '{}', '{target}')",
+            it.it.company.id, it.credit
+        );
+        let result = it.it.company.run(&mut it.it.app, &sql).await;
+        assert!(message(result.unwrap_err()).contains("foreign key"));
+    }
+    it.invoice = invoice;
+    assert!(it.credit(&[(1, "0.5", "10.01")]).await.is_ok());
+}
+
+/// 1.4 and 3.3.9: a note needs an invoice in every line, and an invoice can't have any.
+#[tokio::test]
+async fn notes_and_invoices_do_not_mix() {
+    let mut it = notes().await;
+    // A sale in a series of notes.
+    let sale = it.it.company.draft(&mut it.it.app).await;
+    let change = format!("update drafts set series_id = '{}'", it.credit);
+    it.run(&change).await;
+    assert!(invalid(&it.it.try_issue(sale).await, "References"));
+    // One line that doesn't correct anything, and one that corrects a line that doesn't exist.
+    for change in ["corrects_line = null", "corrects_line = 9"] {
+        let draft = it.draft(it.credit, &EVERYTHING).await;
+        let change = format!(
+            "update draft_lines set {change} where draft_id = '{draft}' and line_number = 2"
+        );
+        it.run(&change).await;
+        assert!(invalid(&it.it.try_issue(draft).await, "References"));
+    }
+    // A return in a series of invoices.
+    let draft = it.draft(it.it.company.series[0], &EVERYTHING).await;
+    assert!(invalid(&it.it.try_issue(draft).await, "References"));
+    // The product and the customer come from the invoice, so there is nothing to choose.
+    let draft = it.draft(it.credit, &EVERYTHING).await;
+    for change in [
+        "update drafts set customer_id = (select id from customers) where corrects_document_id is not null",
+        "update draft_lines set product_id = (select id from products) where corrects_line is not null",
+        "update draft_lines set vat_percent = 6 where corrects_line is not null",
+    ] {
+        let result = it.it.company.run(&mut it.it.app, change).await;
+        assert!(
+            message(result.unwrap_err()).contains("from_the_invoice"),
+            "{change}"
+        );
+    }
+    assert!(it.it.try_issue(draft).await.is_ok());
+}
+
+/// Portaria n.º 302/2016, annex I, 4.1.4.19.10.2.
+#[tokio::test]
+async fn a_note_says_why() {
+    let mut it = notes().await;
+    let draft = it.draft(it.credit, &EVERYTHING).await;
+    let too_long = "é".repeat(51);
+    for reason in ["null", "''", "' '", "e'a\\u0001'", &format!("'{too_long}'")] {
+        let change = format!("update drafts set correction_reason = {reason} where id = '{draft}'");
+        it.run(&change).await;
+        assert!(invalid(&it.it.try_issue(draft).await, "Reason"), "{reason}");
+    }
+    let longest = "é".repeat(50);
+    let change = format!("update drafts set correction_reason = '{longest}' where id = '{draft}'");
+    it.run(&change).await;
+    let note = it.it.try_issue(draft).await.unwrap();
+    assert_eq!(note.lines[1].correction_reason, Some(longest));
+}
+
+/// 3.3.3 to 3.3.5: what's in the records can change after the invoice. A note is about the invoice.
+#[tokio::test]
+async fn a_note_has_what_the_invoice_had() {
+    let mut it = notes().await;
+    it.run(
+        "insert into customers (company_id, code, name, address, city, postal_code, country)
+                select id, 'C2', 'Sem NIF', 'Rua Um', 'Porto', '4000-001', 'PT' from companies",
+    )
+    .await;
+    let draft = it.it.company.draft(&mut it.it.app).await;
+    it.run(
+        "update drafts set customer_id = (select id from customers where code = 'C2');
+         update draft_lines set vat_category = 'ISE', vat_percent = 0, exemption_code = 'M07'
+             where line_number = 3",
+    )
+    .await;
+    it.invoice = it.it.try_issue(draft).await.unwrap();
+    it.run(
+        "update customers set nif = '599999993', name = 'Outro', address = 'Rua Dois', city = 'Faro',
+             postal_code = '8000-001', country = 'ES' where code = 'C2';
+         update products set unit = 'dia', kind = 'P'",
+    )
+    .await;
+    let note = it.credit(&EVERYTHING).await.unwrap();
+    let expected = Document {
+        company_id: note.company_id,
+        id: note.id,
+        series_id: note.series_id,
+        document_number: note.document_number.clone(),
+        atcud: note.atcud.clone(),
+        number: note.number,
+        date: note.date.clone(),
+        system_entry_date: note.system_entry_date.clone(),
+        saved_at: note.saved_at,
+        signature: note.signature.clone(),
+        content_hash: note.content_hash.clone(),
+        lines: note.lines.clone(),
+        ..it.invoice.clone()
+    };
+    assert!(note == expected);
+    for (line, original) in note.lines.iter().zip(&it.invoice.lines) {
+        assert_eq!(line.unit, original.unit);
+        assert_eq!(line.product_kind, original.product_kind);
+        assert_eq!(line.exemption_mention, original.exemption_mention);
+        assert_eq!(line.vat_percent, original.vat_percent);
+    }
+    assert_eq!(it.verify().await, Vec::<String>::new());
+}
+
+/// M26 was only valid until the start of 2024. The invoice keeps its reason, and so does the note.
+#[tokio::test]
+async fn corrects_an_invoice_whose_exemption_has_ended() {
+    let mut it = notes().await;
+    let draft = it.it.company.draft(&mut it.it.app).await;
+    it.run(
+        "update drafts set series_id = (select id from series where code = 'B'), date = '2023-06-01';
+         update draft_lines set vat_category = 'ISE', vat_percent = 0, exemption_code = 'M26'",
+    )
+    .await;
+    it.invoice = it.it.try_issue(draft).await.unwrap();
+    let note = it.credit(&EVERYTHING).await.unwrap();
+    assert_eq!(note.lines[0].exemption_code.as_deref(), Some("M26"));
+}
+
+#[tokio::test]
+async fn invoices_a_final_consumer_and_credits_it() {
+    let mut it = notes().await;
+    let draft = it.it.company.draft(&mut it.it.app).await;
+    it.run("update drafts set customer_id = null").await;
+    it.invoice = it.it.try_issue(draft).await.unwrap();
+    let note = it.credit(&EVERYTHING).await.unwrap();
+    assert_eq!(note.customer_id, None);
+    assert_eq!(note.customer_name, "Consumidor final");
+}
+
+/// AT, frequently asked question 2769: notes also have a series for the cash accounting scheme.
+#[tokio::test]
+async fn a_note_is_under_the_vat_scheme_of_its_invoice() {
+    let mut it = notes().await;
+    it.run(
+        "insert into series (company_id, kind, code, validation_code, cash_vat)
+             select id, kind, 'CAIXA', 'CAIXA00' || kind, true
+             from companies, unnest(array['FT', 'NC']) as kind",
+    )
+    .await;
+    let cash = "select id from series where cash_vat and kind = 'NC'";
+    let cash = it.it.company.get::<Uuid>(&mut it.it.app, cash).await;
+    let result = it.issue(cash, &EVERYTHING).await;
+    assert!(refused(&result, CorrectionError::OtherVatScheme));
+    let draft = it.it.company.draft(&mut it.it.app).await;
+    it.run(
+        "update drafts set series_id = (select id from series where cash_vat and kind = 'FT')
+            where corrects_document_id is null",
+    )
+    .await;
+    it.invoice = it.it.try_issue(draft).await.unwrap();
+    let result = it.credit(&EVERYTHING).await;
+    assert!(refused(&result, CorrectionError::OtherVatScheme));
+    assert!(it.issue(cash, &EVERYTHING).await.unwrap().cash_vat);
+}
+
+/// Código do IVA, article 78(1): an invoice is corrected after it was issued.
+#[tokio::test]
+async fn a_note_is_not_older_than_its_invoice() {
+    let mut it = notes().await;
+    let draft = it.draft(it.credit, &EVERYTHING).await;
+    it.run("update drafts set date = '2020-01-01' where corrects_document_id is not null")
+        .await;
+    let result = it.it.try_issue(draft).await;
+    assert!(refused(&result, CorrectionError::BeforeInvoice));
+    it.run("update drafts set date = null").await;
+    assert!(it.it.try_issue(draft).await.is_ok());
+}
+
+/// Someone credits or cancels the invoice after the draft is on the screen.
+#[tokio::test]
+async fn never_issues_a_note_over_something_that_was_not_seen() {
+    let mut it = notes().await;
+    let Company { id, user, .. } = it.it.company;
+    let draft = it.draft(it.credit, &[(1, "1", "10.01")]).await;
+    let issuer = Arc::clone(&it.it.issuer);
+    let seen = async || issuer.draft(id, user, draft).await.unwrap().fingerprint();
+    let company = it.it.company.clone();
+    let issue = async |seen: &str| issuer.issue(company.request(draft, seen)).await;
+
+    let before = seen().await;
+    let other = it.credit(&[(2, "1", "45")]).await.unwrap();
+    let result = issue(&before).await;
+    assert!(matches!(result, Err(IssueError::DraftChanged)));
+    let before = seen().await;
+    it.cancel(other.id).await.unwrap();
+    let result = issue(&before).await;
+    assert!(matches!(result, Err(IssueError::DraftChanged)));
+    let before = seen().await;
+    it.cancel(it.invoice.id).await.unwrap();
+    let result = issue(&before).await;
+    assert!(matches!(result, Err(IssueError::DraftChanged)));
+    let result = issue(&seen().await).await;
+    assert!(matches!(
+        result,
+        Err(IssueError::CannotCorrect(CorrectionError::Cancelled))
+    ));
+}
+
+/// What the screen needs to say how much is left.
+#[tokio::test]
+async fn a_draft_shows_what_was_already_credited() {
+    let mut it = notes().await;
+    it.credit(&[(1, "1", "10.01")]).await.unwrap();
+    let cancelled = it.credit(&[(1, "0.5", "10.01")]).await.unwrap();
+    it.cancel(cancelled.id).await.unwrap();
+    it.debit(&[(1, "1", "5")]).await.unwrap();
+    let draft = it.draft(it.credit, &EVERYTHING).await;
+    let Company { id, user, .. } = it.it.company;
+    let draft = it.it.issuer.draft(id, user, draft).await.unwrap();
+    let corrects = draft.corrects.as_ref().unwrap();
+    assert_eq!(corrects.document_number, "FT A/1");
+    assert!(corrects.taxes == it.invoice.taxes);
+    assert_eq!(corrects.credited[0].base, "10.01");
+    let line = draft.lines[0].corrects.as_ref().unwrap();
+    assert_eq!(line.quantity, "1.50");
+    assert_eq!(line.credited_quantity, "1");
+}
+
+/// 3.3.8.
+#[tokio::test]
+async fn an_invoice_is_cancelled_only_after_its_notes() {
+    let mut it = notes().await;
+    let credit = it.credit(&EVERYTHING).await.unwrap();
+    let debit = it.debit(&[(1, "1", "1")]).await.unwrap();
+    for note in [credit.id, debit.id] {
+        let result = it.cancel(it.invoice.id).await;
+        assert!(matches!(result, Err(IssueError::HasCorrections)));
+        it.cancel(note).await.unwrap();
+    }
+    // Everything can be credited again, and with that it can't be cancelled.
+    let again = it.credit(&EVERYTHING).await.unwrap();
+    assert_eq!(again.document_number, "NC N/2");
+    let result = it.cancel(it.invoice.id).await;
+    assert!(matches!(result, Err(IssueError::HasCorrections)));
+    it.cancel(again.id).await.unwrap();
+    it.cancel(it.invoice.id).await.unwrap();
+    assert_eq!(it.verify().await, Vec::<String>::new());
+}
+
+/// Decreto-Lei n.º 28/2019, article 11(2)(c). What's left to credit comes from all of these.
+#[tokio::test]
+async fn changed_documents_are_not_corrected() {
+    let mut it = notes().await;
+    for change in [
+        "update documents set customer_name = 'Outro' where document_number = 'FT A/1'",
+        "update document_lines set quantity = 100 where line_number = 1 and corrects_line is null",
+        // Another note, which would leave more to credit.
+        "update document_lines set quantity = 0.01 where corrects_line is not null",
+        "update document_lines set corrects_line = 2 where corrects_line is not null",
+    ] {
+        it.it.company = Company::new(&mut it.it.app, 2).await;
+        it.credit = it.it.company.add_series(&mut it.it.app, "NC", "N").await;
+        it.invoice = it.it.issue().await;
+        it.credit(&[(1, "0.5", "10.01")]).await.unwrap();
+        // So that the changed note isn't the last one of the series.
+        let other = it.it.company.add_series(&mut it.it.app, "NC", "O").await;
+        it.it.tamper(change).await;
+        let result = it.issue(other, &[(1, "0.5", "10.01")]).await;
+        assert!(matches!(result, Err(IssueError::Stopped)), "{change}");
+        assert!(it.it.is_stopped().await);
+        assert_eq!(it.verify().await.len(), 1, "{change}");
+    }
+}
+
+/// Everything there is to know about a note is in its hash.
+#[tokio::test]
+async fn a_changed_note_stops_the_company() {
+    let mut it = notes().await;
+    let first = it.invoice.clone();
+    let second = it.it.issue().await;
+    for change in [
+        "corrects_document_number = 'FT A/2'".to_string(),
+        format!("corrects_document_id = '{}'", second.id),
+        "correction_reason = 'Outro'".to_string(),
+        "corrects_line = 2".to_string(),
+        "corrects_document_id = null, corrects_document_number = null, corrects_line = null,
+             correction_reason = null"
+            .to_string(),
+    ] {
+        it.invoice = first.clone();
+        let note = it.credit(&[(1, "0.1", "10.01")]).await.unwrap();
+        let undo = format!(
+            "update document_lines set corrects_document_id = '{}', corrects_document_number = 'FT A/1',
+                 correction_reason = 'Devolução', corrects_line = 1 where document_id = '{}'",
+            first.id, note.id
+        );
+        it.it
+            .tamper(&format!(
+                "update document_lines set {change} where document_id = '{}'",
+                note.id
+            ))
+            .await;
+        let problems = it.verify().await;
+        let name = note.document_number;
+        let expected = format!("{name}: the content isn't the one that was issued");
+        assert_eq!(problems, [expected], "{change}");
+        assert!(it.it.is_stopped().await);
+        it.it.tamper(&undo).await;
+        let mut owner = it.it.server.connect(OWNER).await;
+        let close = "update integrity_failures set closed_at = now(), report = 'Relatório'";
+        it.it.company.run(&mut owner, close).await.unwrap();
+        assert_eq!(it.verify().await, Vec::<String>::new());
+    }
+}
+
+/// What the application would get if it called the function by itself, and the owner of the tables
+/// if they wrote it directly.
+#[tokio::test]
+async fn the_database_refuses_notes_out_of_place() {
+    let mut it = notes().await;
+    let other_invoice = it.it.issue().await;
+    let note = it.credit(&[(1, "0.5", "10.01")]).await.unwrap();
+    let draft = it.draft(it.credit, &[(1, "0.5", "10.01")]).await;
+    let next = Document {
+        id: draft,
+        number: 2,
+        document_number: "NC N/2".into(),
+        atcud: "NCN000000-2".into(),
+        ..note.clone()
+    };
+    let with = |change: &dyn Fn(&mut Document)| {
+        let mut note = next.clone();
+        change(&mut note);
+        note
+    };
+    let cases = [
+        (
+            with(&|it| it.lines[0].quantity = "1.01".into()),
+            "more than what's left of the invoice",
+        ),
+        (
+            with(&|it| it.lines[0].quantity = "0".into()),
+            "needs a quantity",
+        ),
+        (
+            with(&|it| it.lines[0].unit_price = "10.02".into()),
+            "the price is higher than in the invoice",
+        ),
+        (
+            with(&|it| it.taxes[0].base = "100.02".into()),
+            "the total is more than what's left of the invoice",
+        ),
+        (
+            with(&|it| it.taxes[0].vat = "24.00".into()),
+            "the total is more than what's left of the invoice",
+        ),
+        (
+            with(&|it| it.taxes[0].vat_percent = "6".into()),
+            "the total is more than what's left of the invoice",
+        ),
+        (
+            with(&|it| it.date = "2020-01-01".into()),
+            "older than its invoice",
+        ),
+        (
+            with(&|it| it.customer_nif = "999999990".into()),
+            "isn't the one in the invoice",
+        ),
+        (
+            with(&|it| it.customer_address = "Outra".into()),
+            "isn't the one in the invoice",
+        ),
+        (
+            with(&|it| it.lines[0].vat_percent = "6".into()),
+            "isn't the one in the invoice",
+        ),
+        (
+            with(&|it| it.lines[0].unit = "dia".into()),
+            "isn't the one in the invoice",
+        ),
+        (
+            with(&|it| it.lines[0].corrects_document_number = Some("FT A/9".into())),
+            "isn't the one in the invoice",
+        ),
+        (
+            with(&|it| {
+                let mut line = it.lines[0].clone();
+                line.line_number = 2;
+                line.corrects_document_id = Some(other_invoice.id);
+                line.corrects_document_number = Some("FT A/2".into());
+                it.lines.push(line);
+            }),
+            "one invoice",
+        ),
+        (
+            with(&|it| {
+                let line = &mut it.lines[0];
+                line.corrects_document_id = None;
+                line.corrects_document_number = None;
+                line.corrects_line = None;
+                line.correction_reason = None;
+            }),
+            "every line",
+        ),
+        (
+            with(&|it| it.lines[0].correction_reason = Some(" ".into())),
+            "corrections_say_why",
+        ),
+        (
+            with(&|it| it.lines[0].correction_reason = None),
+            "corrections_are_complete",
+        ),
+        (
+            with(&|it| it.lines[0].corrects_line = Some(9)),
+            "foreign key",
+        ),
+    ];
+    let mut owner = it.it.server.connect(OWNER).await;
+    for (document, reason) in cases {
+        let saved = it.it.save(&document, 0).await;
+        let refused = matches!(&saved, Err(why) if why.contains(reason));
+        assert!(refused, "expected {reason}, got {saved:?}");
+        let sql = common::saving(&document, 0);
+        let error = it.it.company.run(&mut owner, &sql).await.unwrap_err();
+        assert!(message(error).contains(reason), "{reason}");
+    }
+    // A sale that says it corrects something.
+    let sale = Document {
+        series_id: it.it.company.series[0],
+        number: 3,
+        document_number: "FT A/3".into(),
+        atcud: "AAAAAAAA-3".into(),
+        ..next.clone()
+    };
+    let error = it.it.save(&sale, 0).await.unwrap_err();
+    assert!(error.contains("doesn't correct"), "{error}");
+    // A cancelled invoice, even if the application didn't notice.
+    it.cancel(note.id).await.unwrap();
+    it.cancel(it.invoice.id).await.unwrap();
+    let error = it.it.save(&next, 0).await.unwrap_err();
+    assert!(error.contains("cancelled"), "{error}");
+    it.invoice = other_invoice.clone();
+    let good = with(&|note| {
+        note.lines[0].corrects_document_id = Some(other_invoice.id);
+        note.lines[0].corrects_document_number = Some("FT A/2".into());
+    });
+    it.it.save(&good, 0).await.unwrap();
+    // And an invoice with a note, whatever the account.
+    let cancel = format!(
+        "insert into cancellations select company_id, '{}', user_code, system_entry_date, saved_at,
+             reason, content_hash from cancellations limit 1",
+        other_invoice.id
+    );
+    let error = it.it.company.run(&mut owner, &cancel).await.unwrap_err();
+    assert_eq!(message(error), "the document has notes that still count");
+}
+
+/// Issues or gives up, but never leaves because someone else was faster.
+async fn insist(issuer: &Issuer, company: &Company, draft: Uuid) -> Result<Document, IssueError> {
+    loop {
+        match company.issue(issuer, draft).await {
+            Err(IssueError::DraftChanged | IssueError::Busy) => {
+                sleep(Duration::from_millis(2)).await;
+            }
+            result => return result,
+        }
+    }
+}
+
+/// How much of the first line of an invoice is credited, and whether it was cancelled.
+async fn credited(it: &mut Notes) -> (Decimal, bool) {
+    let sql = format!(
+        "select (select coalesce(sum(l.quantity), 0)::text from document_lines l
+             where l.corrects_document_id = '{0}' and l.document_id not in
+                 (select document_id from cancellations))
+             || ' ' || exists (select from cancellations where document_id = '{0}')",
+        it.invoice.id
+    );
+    let answer: String = it.it.company.get(&mut it.it.app, &sql).await;
+    let (quantity, cancelled) = answer.split_once(' ').unwrap();
+    (parse_decimal(quantity).unwrap(), cancelled == "true")
+}
+
+/// Many notes over the same invoice, in several series, which don't wait for each other.
+#[tokio::test(flavor = "multi_thread")]
+async fn many_notes_at_once_never_pass_the_invoice() {
+    let mut it = notes().await;
+    let mut series = vec![it.credit];
+    for code in ["P", "Q", "R"] {
+        let id = it.it.company.add_series(&mut it.it.app, "NC", code).await;
+        series.push(id);
+    }
+    let mut tasks = JoinSet::new();
+    // Only 15 of these fit in 1.50.
+    for number in 0..40 {
+        let draft = it.draft(series[number % 4], &[(1, "0.1", "10.01")]).await;
+        let (issuer, company) = (Arc::clone(&it.it.issuer), it.it.company.clone());
+        tasks.spawn(async move { insist(&issuer, &company, draft).await });
+    }
+    let results = tasks.join_all().await;
+    let done = results.iter().filter(|result| result.is_ok()).count();
+    assert_eq!(done, 15);
+    for result in results.iter().filter(|result| result.is_err()) {
+        assert!(
+            refused(result, CorrectionError::TooMuchQuantity),
+            "{:?}",
+            result.as_ref().err()
+        );
+    }
+    assert_eq!(credited(&mut it).await, (Decimal::new(15, 1), false));
+    assert_eq!(it.verify().await, Vec::<String>::new());
+    assert_intact(&it.it.server, &it.it.signing, 16).await;
+}
+
+/// Some credit an invoice while others cancel the notes and the invoice.
+#[tokio::test(flavor = "multi_thread")]
+async fn notes_and_cancellations_at_once_never_disagree() {
+    let mut it = notes().await;
+    let other = it.it.company.add_series(&mut it.it.app, "NC", "P").await;
+    let mut cancelled = 0;
+    let mut issued = 1;
+    for round in 0..12 {
+        it.invoice = it.it.issue().await;
+        issued += 1;
+        let invoice = it.invoice.id;
+        let mut tasks = JoinSet::new();
+        for number in 0..4 {
+            let series = if number % 2 == 0 { it.credit } else { other };
+            let draft = it.draft(series, &[(1, "0.75", "10.01")]).await;
+            let (issuer, company) = (Arc::clone(&it.it.issuer), it.it.company.clone());
+            tasks.spawn(async move {
+                let result = insist(&issuer, &company, draft).await;
+                let Ok(note) = result else {
+                    assert!(matches!(result, Err(IssueError::CannotCorrect(_))));
+                    return 0;
+                };
+                if number == 0 {
+                    company.cancel(&issuer, note.id, "Engano").await.unwrap();
+                }
+                1
+            });
+        }
+        let (issuer, company) = (Arc::clone(&it.it.issuer), it.it.company.clone());
+        tasks.spawn(async move {
+            sleep(Duration::from_millis(round * 3)).await;
+            match company.cancel(&issuer, invoice, "Engano").await {
+                Ok(_) | Err(IssueError::HasCorrections) => 0,
+                Err(error) => panic!("{error}"),
+            }
+        });
+        issued += tasks.join_all().await.iter().sum::<i64>();
+        let (quantity, is_cancelled) = credited(&mut it).await;
+        assert!(quantity <= Decimal::new(15, 1));
+        assert!(!is_cancelled || quantity.is_zero(), "{quantity}");
+        cancelled += u32::from(is_cancelled);
+    }
+    // Otherwise it proves nothing.
+    assert!((1..12).contains(&cancelled), "{cancelled}");
+    assert_eq!(it.verify().await, Vec::<String>::new());
+    assert_intact(&it.it.server, &it.it.signing, issued).await;
+}
+
+/// Each note reads its invoice and the other notes of that invoice, and nothing else.
+#[tokio::test]
+async fn a_company_never_corrects_the_invoice_of_another() {
+    let mut it = notes().await;
+    let note = it.credit(&[(1, "0.5", "10.01")]).await.unwrap();
+    let mut app = it.it.server.connect(APP).await;
+    let other = Company::new(&mut app, 1).await;
+    let series = other.add_series(&mut app, "NC", "N").await;
+    let mine = other.draft(&mut app).await;
+    let forged = Document {
+        company_id: other.id,
+        id: mine,
+        series_id: series,
+        ..note
+    };
+    let error = other.run(&mut app, &common::saving(&forged, 0)).await;
+    assert!(message(error.unwrap_err()).contains("foreign key"));
+}

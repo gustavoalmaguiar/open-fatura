@@ -470,6 +470,8 @@ async fn an_error_does_not_hide_other_changes() {
     owner.execute(revoke).await.unwrap();
     let result = it.issuer.verify(it.company.id).await;
     assert!(matches!(result, Err(IssueError::Database(_))));
+    let grant = "grant select on cancellations to open_fatura_app";
+    owner.execute(grant).await.unwrap();
     assert!(it.is_stopped().await);
 }
 

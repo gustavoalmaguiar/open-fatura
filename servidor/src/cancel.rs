@@ -92,6 +92,14 @@ impl Issuer {
         if row.try_get("stopped")? {
             return Err(IssueError::Stopped);
         }
+        let corrected = "select exists (select from active_notes($1))";
+        if sqlx::query_scalar(corrected)
+            .bind(document)
+            .fetch_one(&mut *tx)
+            .await?
+        {
+            return Err(IssueError::HasCorrections);
+        }
         if !request.original_recovered {
             return Err(IssueError::OriginalNotRecovered);
         }

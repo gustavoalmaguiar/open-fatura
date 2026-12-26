@@ -318,6 +318,41 @@ impl Company {
         company
     }
 
+    /// A series of another type.
+    pub async fn add_series(&self, app: &mut PgConnection, kind: &str, code: &str) -> Uuid {
+        let (id, series) = (self.id, Uuid::now_v7());
+        let sql = format!(
+            "insert into series (company_id, id, kind, code, validation_code)
+                 values ('{id}', '{series}', '{kind}', '{code}', '{kind}{code}000000')"
+        );
+        self.run(app, &sql).await.unwrap();
+        series
+    }
+
+    /// A credit or debit note. Each line has the line of the invoice, a quantity and a price.
+    pub async fn note(
+        &self,
+        app: &mut PgConnection,
+        series: Uuid,
+        invoice: Uuid,
+        lines: &[(u16, &str, &str)],
+    ) -> Uuid {
+        let (id, draft) = (self.id, Uuid::now_v7());
+        let mut sql = format!(
+            "insert into drafts (company_id, id, series_id, corrects_document_id, correction_reason)
+                 values ('{id}', '{draft}', '{series}', '{invoice}', 'Devolução');"
+        );
+        for (number, (line, quantity, price)) in (1..).zip(lines) {
+            sql += &format!(
+                "insert into draft_lines (company_id, draft_id, line_number, corrects_line, quantity,
+                         unit_price)
+                     values ('{id}', '{draft}', {number}, {line}, {quantity}, {price});"
+            );
+        }
+        self.run(app, &sql).await.unwrap();
+        draft
+    }
+
     /// Issues a draft as it is now, or gives the document if it was already issued.
     pub async fn issue(&self, issuer: &Issuer, draft: Uuid) -> Result<Document, IssueError> {
         let seen = match issuer.draft(self.id, self.user, draft).await {
@@ -461,7 +496,9 @@ pub async fn assert_intact(server: &Server, signing: &Signing, documents: i64) {
         };
         let result = verifier.as_mut().unwrap().check(&document, &key);
         assert!(result.is_ok_and(|notices| notices.is_empty()), "{number}");
-        assert_eq!(row.get::<i64, _>("lines"), 2, "{number}");
+        // The invoices of the tests have two, and the notes may have only one.
+        let lines = row.get::<i64, _>("lines");
+        assert!(lines == 2 || (kind != "FT" && lines == 1), "{number}");
         last_number = u64::try_from(row.get::<i64, _>("last_number")).unwrap();
     }
     assert_eq!(
