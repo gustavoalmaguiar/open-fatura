@@ -1,0 +1,1061 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Issuing documents, with real signatures from the signing program.
+#![allow(clippy::unwrap_used)]
+
+mod common;
+
+use common::{ADMIN, APP, Company, OWNER, Server, Signing, assert_intact, issuer, producer};
+use open_fatura_assinatura::{SignRequest, Signer};
+use open_fatura_motor::{NumberingError, Warning};
+use open_fatura_servidor::{Document, IssueError, IssueRequest, Issuer, Keys, SignerError};
+use sha2::{Digest, Sha256};
+use sqlx::postgres::PgConnection;
+use sqlx::{AssertSqlSafe, Connection, Executor};
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::task::JoinSet;
+use uuid::Uuid;
+
+struct Setup {
+    server: Server,
+    signing: Signing,
+    issuer: Arc<Issuer>,
+    app: PgConnection,
+    company: Company,
+}
+
+/// A company with two series and nothing issued.
+async fn setup() -> Setup {
+    let server = Server::new().await;
+    let signing = Signing::start(&server);
+    let issuer = Arc::new(issuer(&server, signing.key(), signing.program()).await);
+    let mut app = server.connect(APP).await;
+    let company = Company::new(&mut app, 2).await;
+    Setup {
+        server,
+        signing,
+        issuer,
+        app,
+        company,
+    }
+}
+
+impl Setup {
+    async fn issue(&mut self) -> Document {
+        self.issue_in(0).await
+    }
+
+    async fn issue_in(&mut self, series: usize) -> Document {
+        let draft = self.company.draft_in(&mut self.app, series).await;
+        self.try_issue(draft).await.unwrap()
+    }
+
+    async fn try_issue(&self, draft: Uuid) -> Result<Document, IssueError> {
+        self.try_issue_confirming(draft, &[]).await
+    }
+
+    async fn try_issue_confirming(
+        &self,
+        draft: Uuid,
+        confirmed: &[Warning],
+    ) -> Result<Document, IssueError> {
+        let Company { id, user, .. } = self.company;
+        let seen = match self.issuer.draft(id, user, draft).await {
+            Ok(draft) => draft.fingerprint(),
+            Err(IssueError::NotFound) => String::new(),
+            Err(error) => return Err(error),
+        };
+        let request = IssueRequest {
+            confirmed,
+            ..self.company.request(draft, &seen)
+        };
+        self.issuer.issue(request).await
+    }
+
+    /// Changes rows as someone with full access to the server would, without the protections.
+    async fn tamper(&self, sql: &str) {
+        let mut admin = self.server.connect(ADMIN).await;
+        let set = "set session_replication_role = replica; set role open_fatura_owner";
+        admin.execute(set).await.unwrap();
+        assert_eq!(self.company.run(&mut admin, sql).await.unwrap(), 1, "{sql}");
+    }
+
+    /// Changes a document and works out its new hash, as someone who knows this code would.
+    async fn replace(&self, document: &mut Document) {
+        document.content_hash = String::new();
+        let hash = Sha256::digest(serde_json::to_vec(document).unwrap());
+        document.content_hash = hash.iter().map(|byte| format!("{byte:02x}")).collect();
+        let Document {
+            id,
+            net,
+            gross,
+            signature,
+            key_version,
+            content_hash,
+            ..
+        } = document;
+        self.tamper(&format!(
+            "update documents set net = {net}, gross = {gross}, signature = '{signature}',
+                 key_version = {key_version},
+                 content_hash = '\\x{content_hash}'
+             where id = '{id}'"
+        ))
+        .await;
+    }
+
+    /// Calls the function of the database directly, some seconds away from now.
+    async fn save(&mut self, document: &Document, seconds: i64) -> Result<u64, String> {
+        let result = self
+            .company
+            .run(&mut self.app, &saving(document, seconds))
+            .await;
+        result.map_err(message)
+    }
+
+    /// How many rows were read since the server started.
+    async fn rows_read(&self) -> i64 {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let mut admin = self.server.connect(ADMIN).await;
+        let read = "select sum(coalesce(seq_tup_read, 0) + coalesce(idx_tup_fetch, 0))::bigint
+            from pg_stat_user_tables";
+        self.company.get(&mut admin, read).await
+    }
+
+    async fn is_stopped(&self) -> bool {
+        // In the second series, where nothing was changed.
+        let mut app = self.server.connect(APP).await;
+        let draft = self.company.draft_in(&mut app, 1).await;
+        matches!(self.try_issue(draft).await, Err(IssueError::Stopped))
+    }
+}
+
+#[tokio::test]
+async fn issues_documents_with_everything_they_need() {
+    let mut it = setup().await;
+    let first = it.issue().await;
+    assert_eq!(first.number, 1);
+    assert_eq!(first.document_number, "FT A/1");
+    assert_eq!(first.atcud, "AAAAAAAA-1");
+    assert_eq!(first.date, first.system_entry_date[..10]);
+    assert_eq!(first.user_code, "ana");
+    let totals = [&first.net, &first.vat, &first.gross];
+    assert_eq!(totals, ["105.02", "24.15", "129.17"]);
+    assert_eq!(first.taxes.len(), 1);
+    assert_eq!(first.taxes[0].base, "105.02");
+    assert!(first.customer_nif == "599999993");
+    assert_eq!(first.customer_name, "Cliente de Exemplo");
+    // Despacho n.º 8632/2014, 1.5: not the company.
+    assert_eq!(first.issuer_name, "Produtor de Exemplo");
+    let lines: Vec<_> = first
+        .lines
+        .iter()
+        .map(|line| {
+            (
+                line.line_number,
+                line.description.as_str(),
+                line.quantity.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(lines, [(1, "Consultoria", "1.50"), (2, "Reuniões", "2")]);
+    assert!(
+        first
+            .lines
+            .iter()
+            .all(|line| line.tax_point_date == first.date)
+    );
+
+    let second = it.issue().await;
+    assert_eq!(second.document_number, "FT A/2");
+    let other_series = it.issue_in(1).await;
+    assert_eq!(other_series.document_number, "FT B/1");
+
+    let left = "select count(*) from drafts";
+    assert_eq!(it.company.get::<i64>(&mut it.app, left).await, 0);
+    assert_intact(&it.server, &it.signing, 3).await;
+}
+
+#[tokio::test]
+async fn invoices_a_final_consumer() {
+    let mut it = setup().await;
+    let draft = it.company.draft(&mut it.app).await;
+    let change = "update drafts set customer_id = null";
+    it.company.run(&mut it.app, change).await.unwrap();
+    let document = it.try_issue(draft).await.unwrap();
+    assert_eq!(document.customer_name, "Consumidor final");
+    assert!(document.customer_nif == "999999990");
+    assert_eq!(document.customer_country, "Desconhecido");
+}
+
+/// Despacho n.º 8632/2014, 2.2.14 and 3.2.6.
+#[tokio::test]
+async fn exempt_lines_keep_the_reason_as_it_was_printed() {
+    let mut it = setup().await;
+    let draft = it.company.draft(&mut it.app).await;
+    let change = "update draft_lines set vat_category = 'ISE', vat_percent = 0,
+        exemption_code = 'M07'";
+    it.company.run(&mut it.app, change).await.unwrap();
+    let document = it.try_issue(draft).await.unwrap();
+    let mention = document.lines[0].exemption_mention.as_deref();
+    assert_eq!(mention, Some("Isento artigo 9.º do CIVA"));
+    assert_eq!(document.vat, "0.00");
+    assert!(it.try_issue(draft).await.unwrap() == document);
+}
+
+#[tokio::test]
+async fn the_same_draft_gives_the_same_document() {
+    let mut it = setup().await;
+    let draft = it.company.draft(&mut it.app).await;
+    let first = it.try_issue(draft).await.unwrap();
+    // It comes from the database this time, so this also checks that nothing is lost there.
+    let again = it.try_issue(draft).await.unwrap();
+    assert!(first == again);
+
+    // Many at the same time, as when someone clicks twice.
+    let draft = it.company.draft(&mut it.app).await;
+    let mut clicks = JoinSet::new();
+    for _ in 0..8 {
+        let (issuer, company) = (Arc::clone(&it.issuer), it.company.clone());
+        clicks.spawn(async move { company.issue(&issuer, draft).await });
+    }
+    let documents = clicks.join_all().await;
+    assert!(
+        documents
+            .iter()
+            .all(|document| document.as_ref().unwrap().number == 2)
+    );
+    assert_intact(&it.server, &it.signing, 2).await;
+}
+
+/// Several companies and series at the same time, and some drafts that fail half way.
+#[tokio::test]
+async fn numbers_have_no_gaps_when_many_issue_at_once() {
+    let mut it = setup().await;
+    let other = Company::new(&mut it.app, 1).await;
+    let mut work = Vec::new();
+    for number in 0..120 {
+        let (company, series) = match number % 6 {
+            0 => (&other, 0),
+            1 => (&it.company, 1),
+            // Most of them in the same series.
+            _ => (&it.company, 0),
+        };
+        let draft = company.draft_in(&mut it.app, series).await;
+        let fails = number % 10 == 9;
+        if fails {
+            // SAF-T needs a description. It's only checked with the series already locked.
+            let change =
+                format!("update draft_lines set description = '' where draft_id = '{draft}'");
+            company.run(&mut it.app, &change).await.unwrap();
+        }
+        work.push((company.clone(), draft, fails));
+    }
+    let mut tasks = JoinSet::new();
+    for part in work.chunks(work.len().div_ceil(16)) {
+        let (issuer, part) = (Arc::clone(&it.issuer), part.to_vec());
+        tasks.spawn(async move {
+            for (company, draft, fails) in part {
+                match company.issue(&issuer, draft).await {
+                    Ok(_) => assert!(!fails),
+                    Err(IssueError::Invalid(_)) => assert!(fails),
+                    Err(error) => panic!("{error}"),
+                }
+            }
+        });
+    }
+    tasks.join_all().await;
+    assert_intact(&it.server, &it.signing, 108).await;
+}
+
+/// The time is the one after waiting for the series, not the one in which it started waiting.
+#[tokio::test]
+async fn the_time_is_the_one_after_waiting() {
+    let mut it = setup().await;
+    let draft = it.company.draft(&mut it.app).await;
+    let mut other = it.server.connect(OWNER).await;
+    let lock = format!(
+        "begin; set local open_fatura.company_id = '{}'; select from series for update",
+        it.company.id
+    );
+    other.execute(AssertSqlSafe(lock)).await.unwrap();
+    let waiting = tokio::spawn({
+        let (issuer, company) = (Arc::clone(&it.issuer), it.company.clone());
+        async move { company.issue(&issuer, draft).await }
+    });
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let now = "select extract(epoch from date_trunc('second', clock_timestamp()))::bigint";
+    let before = it.company.get::<i64>(&mut it.app, now).await;
+    other.execute("rollback").await.unwrap();
+    let document = waiting.await.unwrap().unwrap();
+    assert!(document.saved_at >= before);
+}
+
+#[tokio::test]
+async fn a_date_in_the_future_needs_confirmation() {
+    let mut it = setup().await;
+    let draft = it.company.draft(&mut it.app).await;
+    let change = "update drafts set date = '2999-01-01'";
+    it.company.run(&mut it.app, change).await.unwrap();
+    let asked = it.try_issue(draft).await;
+    let Err(IssueError::NeedsConfirmation(warnings)) = asked else {
+        panic!("{:?}", asked.err());
+    };
+    assert_eq!(warnings, [Warning::FutureDate]);
+    let document = it.try_issue_confirming(draft, &warnings).await.unwrap();
+    assert_eq!(document.document_number, "FT A/1");
+    assert_eq!(document.date, "2999-01-01");
+    let log = "select user_code || ' ' || action from audit_log";
+    assert_eq!(
+        it.company.get::<String>(&mut it.app, log).await,
+        "ana confirmed a date in the future"
+    );
+    // Despacho n.º 8632/2014, 3.4.2: from now on, the series can't go back.
+    let draft = it.company.draft(&mut it.app).await;
+    let result = it.try_issue(draft).await;
+    assert!(matches!(
+        result,
+        Err(IssueError::Numbering(NumberingError::DateBeforeLast))
+    ));
+}
+
+/// Despacho n.º 8632/2014, 3.4.3: it counts for every series.
+#[tokio::test]
+async fn a_clock_that_is_behind_needs_confirmation() {
+    let mut it = setup().await;
+    it.issue_in(1).await;
+    it.tamper("update series set last_saved_at = now() + interval '1 hour' where code = 'B'")
+        .await;
+    let draft = it.company.draft(&mut it.app).await;
+    let asked = it.try_issue(draft).await;
+    assert!(matches!(
+        asked,
+        Err(IssueError::NeedsConfirmation(warnings)) if warnings == [Warning::ClockBehind]
+    ));
+    // Confirming something else isn't enough.
+    let other = it.try_issue_confirming(draft, &[Warning::FutureDate]).await;
+    assert!(matches!(other, Err(IssueError::NeedsConfirmation(_))));
+    let confirmed = it
+        .try_issue_confirming(draft, &[Warning::ClockBehind])
+        .await;
+    assert_eq!(confirmed.unwrap().document_number, "FT A/1");
+}
+
+/// The local time goes back in October, and between Lisbon and the Azores, with nothing wrong.
+#[tokio::test]
+async fn the_order_is_checked_in_utc() {
+    let mut it = setup().await;
+    let lisbon = it.issue().await;
+    let change = "update companies set time_zone = 'Atlantic/Azores'";
+    it.company.run(&mut it.app, change).await.unwrap();
+    let draft = it.company.draft(&mut it.app).await;
+    // In the first hour of the day in Lisbon, the Azores are still in the day before.
+    let azores = match it.try_issue(draft).await {
+        Err(IssueError::Numbering(NumberingError::DateBeforeLast)) => return,
+        result => result.unwrap(),
+    };
+    assert!(azores.system_entry_date < lisbon.system_entry_date);
+    assert!(azores.saved_at >= lisbon.saved_at);
+}
+
+#[tokio::test]
+async fn refuses_what_cannot_be_issued() {
+    let mut it = setup().await;
+    let other = Company::new(&mut it.app, 1).await;
+    let theirs = other.draft(&mut it.app).await;
+    assert!(matches!(
+        it.try_issue(theirs).await,
+        Err(IssueError::NotFound)
+    ));
+    let no_draft = it.try_issue(Uuid::now_v7()).await;
+    assert!(matches!(no_draft, Err(IssueError::NotFound)));
+
+    let draft = it.company.draft(&mut it.app).await;
+    let stranger = Company {
+        user: other.user,
+        ..it.company.clone()
+    };
+    let result = stranger.issue(&it.issuer, draft).await;
+    assert!(matches!(result, Err(IssueError::UnknownUser)));
+
+    for (change, undo) in [
+        (
+            "update draft_lines set vat_percent = 0",
+            "update draft_lines set vat_percent = 23",
+        ),
+        (
+            "update draft_lines set quantity = -1",
+            "update draft_lines set quantity = 1",
+        ),
+        (
+            "update draft_lines set quantity = 'NaN'",
+            "update draft_lines set quantity = 1",
+        ),
+        (
+            "update draft_lines set quantity = 0.12345678901234567890123456789",
+            "update draft_lines set quantity = 1",
+        ),
+        (
+            "update draft_lines set quantity = null",
+            "update draft_lines set quantity = 1",
+        ),
+        (
+            "update draft_lines set unit_price = null",
+            "update draft_lines set unit_price = 1",
+        ),
+        (
+            "update draft_lines set vat_percent = null",
+            "update draft_lines set vat_percent = 23",
+        ),
+        (
+            "update draft_lines set vat_category = null",
+            "update draft_lines set vat_category = 'NOR'",
+        ),
+        (
+            "update draft_lines set product_id = null",
+            "update draft_lines set product_id = (select id from products)",
+        ),
+        (
+            "update draft_lines set tax_region = 'XX'",
+            "update draft_lines set tax_region = 'PT'",
+        ),
+        (
+            "update customers set city = ''",
+            "update customers set city = 'Porto'",
+        ),
+        (
+            "update customers set country = 'Portugal'",
+            "update customers set country = 'PT'",
+        ),
+        (
+            "update products set unit = ''",
+            "update products set unit = 'h'",
+        ),
+        // Someone typed a zero too many. No SAF-T file could have it.
+        (
+            "update draft_lines set tax_point_date = '2026-03-10';
+             update drafts set date = '0202-03-10'",
+            "update draft_lines set tax_point_date = null; update drafts set date = null",
+        ),
+        (
+            "update draft_lines set tax_point_date = '0202-03-10'",
+            "update draft_lines set tax_point_date = null",
+        ),
+        // M26 was only valid in 2023 and at the start of 2024.
+        (
+            "update draft_lines set vat_category = 'ISE', vat_percent = 0, exemption_code = 'M26'",
+            "update draft_lines set vat_category = 'NOR', vat_percent = 23, exemption_code = null",
+        ),
+    ] {
+        it.company.run(&mut it.app, change).await.unwrap();
+        let result = it.try_issue(draft).await;
+        assert!(matches!(result, Err(IssueError::Invalid(_))), "{change}");
+        it.company.run(&mut it.app, undo).await.unwrap();
+    }
+    // None of them used a number.
+    assert_eq!(it.try_issue(draft).await.unwrap().number, 1);
+
+    let empty = it.company.draft(&mut it.app).await;
+    let delete = "delete from draft_lines";
+    it.company.run(&mut it.app, delete).await.unwrap();
+    assert!(matches!(
+        it.try_issue(empty).await,
+        Err(IssueError::Invalid(_))
+    ));
+
+    let draft = it.company.draft(&mut it.app).await;
+    let leave = "update memberships set removed_at = now()";
+    it.company.run(&mut it.app, leave).await.unwrap();
+    assert!(matches!(
+        it.try_issue(draft).await,
+        Err(IssueError::UnknownUser)
+    ));
+    let back = "update memberships set removed_at = null";
+    it.company.run(&mut it.app, back).await.unwrap();
+    let close = "update series set closed_at = now() where code = 'A'";
+    it.company.run(&mut it.app, close).await.unwrap();
+    assert!(matches!(
+        it.try_issue(draft).await,
+        Err(IssueError::SeriesClosed)
+    ));
+    assert_intact(&it.server, &it.signing, 1).await;
+}
+
+/// One tab shows 100, another one changes it to 200, and the first one asks to issue. The same
+/// goes for everything that would go from other tables to the document.
+#[tokio::test]
+async fn never_issues_something_else_than_what_was_seen() {
+    let mut it = setup().await;
+    let draft = it.company.draft(&mut it.app).await;
+    let other = it.company.draft(&mut it.app).await;
+    let move_line = format!(
+        "update draft_lines set draft_id = '{other}', line_number = 9 where line_number = 3 and draft_id = '{draft}'"
+    );
+    let Company { id, user, .. } = it.company;
+    for change in [
+        "update draft_lines set unit_price = 200 where line_number = 1",
+        "update drafts set date = '2999-01-01'",
+        "update drafts set date = null, customer_id = null",
+        "update drafts set customer_id = (select id from customers)",
+        "update customers set name = 'Outro Nome'",
+        "update products set unit = 'dia'",
+        "update companies set cash_vat = true",
+        &move_line,
+    ] {
+        let seen = it
+            .issuer
+            .draft(id, user, draft)
+            .await
+            .unwrap()
+            .fingerprint();
+        it.company.run(&mut it.app, change).await.unwrap();
+        let result = it.issuer.issue(it.company.request(draft, &seen)).await;
+        assert!(matches!(result, Err(IssueError::DraftChanged)), "{change}");
+    }
+    let seen = it
+        .issuer
+        .draft(id, user, draft)
+        .await
+        .unwrap()
+        .fingerprint();
+    let request = it.company.request(draft, &seen);
+    let document = it.issuer.issue(request).await.unwrap();
+    assert_eq!(document.lines.len(), 1);
+    assert_eq!(document.lines[0].unit_price, "200");
+    // It's already issued, so whoever asks again gets the document, whatever they had seen.
+    let request = it.company.request(draft, "something else");
+    assert!(it.issuer.issue(request).await.unwrap() == document);
+}
+
+/// An issued document has the customer's data, so it isn't for everyone who knows its identifier.
+#[tokio::test]
+async fn only_users_of_the_company_get_its_documents() {
+    let mut it = setup().await;
+    let draft = it.company.draft(&mut it.app).await;
+    let other = Company::new(&mut it.app, 1).await;
+    it.try_issue(draft).await.unwrap();
+    let stranger = Company {
+        user: other.user,
+        ..it.company.clone()
+    };
+    let result = it.issuer.issue(stranger.request(draft, "")).await;
+    assert!(matches!(result, Err(IssueError::UnknownUser)));
+    let leave = "update memberships set removed_at = now()";
+    it.company.run(&mut it.app, leave).await.unwrap();
+    let result = it.issuer.issue(it.company.request(draft, "")).await;
+    assert!(matches!(result, Err(IssueError::UnknownUser)));
+}
+
+/// SAF-T takes a `*` in the NIF, and the QR code doesn't. The database refuses it too, so this
+/// goes around that check.
+#[tokio::test]
+async fn never_issues_what_would_have_no_qr_code() {
+    let mut it = setup().await;
+    let mut owner = it.server.connect(OWNER).await;
+    let without = "alter table customers drop constraint customers_nif_check";
+    owner.execute(without).await.unwrap();
+    let draft = it.company.draft(&mut it.app).await;
+    let change = "update customers set nif = '59*9999993'";
+    it.company.run(&mut it.app, change).await.unwrap();
+    assert!(matches!(it.try_issue(draft).await, Err(IssueError::Qr(_))));
+    let change = "update customers set nif = '599999993'";
+    it.company.run(&mut it.app, change).await.unwrap();
+    assert_eq!(it.try_issue(draft).await.unwrap().number, 1);
+}
+
+#[tokio::test]
+async fn only_issues_invoices_for_now() {
+    let mut it = setup().await;
+    let notes = "insert into series (company_id, kind, code, validation_code)
+        select id, 'NC', 'N', 'AAAANNNN' from companies";
+    it.company.run(&mut it.app, notes).await.unwrap();
+    let draft = it.company.draft(&mut it.app).await;
+    let change = "update drafts set series_id = (select id from series where kind = 'NC')";
+    it.company.run(&mut it.app, change).await.unwrap();
+    let result = it.try_issue(draft).await;
+    assert!(matches!(result, Err(IssueError::UnsupportedType(kind)) if kind == "NC"));
+}
+
+/// Despacho n.º 8632/2014, 2.2.15 and 3.3.3 to 3.3.5.
+#[tokio::test]
+async fn documents_keep_their_copies() {
+    let mut it = setup().await;
+    let draft = it.company.draft(&mut it.app).await;
+    let before = it.try_issue(draft).await.unwrap();
+    let mut app = it.server.connect(APP).await;
+    for change in [
+        "update customers set address = 'Rua Nova', name = 'Outro Nome'",
+        "update products set unit = 'dia'",
+    ] {
+        it.company.run(&mut app, change).await.unwrap();
+    }
+    assert!(it.try_issue(draft).await.unwrap() == before);
+    for change in [
+        "update customers set nif = null",
+        "update products set description = 'Outra'",
+        "delete from customers",
+        "delete from products",
+    ] {
+        assert!(it.company.run(&mut app, change).await.is_err(), "{change}");
+    }
+}
+
+/// Everything a document has, not only what its signature covers.
+#[tokio::test]
+async fn a_changed_document_stops_the_company() {
+    let mut it = setup().await;
+    let other = it.company.clone();
+    for change in [
+        "update documents set net = 5.02, gross = 29.17",
+        "update documents set date = date - 1",
+        "update documents set customer_name = 'Outro'",
+        "update documents set key_version = 2",
+        "update documents set taxes = '[]'",
+        // These don't even have the shape of a document any more.
+        "update documents set taxes = '[{}]'",
+        "with lines as (delete from document_lines) update documents set net = net",
+        "update documents set signature = 'b' || substr(signature, 2)",
+        "update document_lines set quantity = 1.51 where line_number = 1",
+        "delete from document_lines where line_number = 2",
+        "with lines as (delete from document_lines) delete from documents",
+        "update series set last_number = 2 where code = 'A'",
+        "update series set last_number = 0, last_saved_at = null where code = 'A'",
+    ] {
+        it.company = Company::new(&mut it.app, 2).await;
+        it.issue().await;
+        it.tamper(change).await;
+        let draft = it.company.draft(&mut it.app).await;
+        let result = it.try_issue(draft).await;
+        assert!(matches!(result, Err(IssueError::Stopped)), "{change}");
+        // The other series too, but not the other companies.
+        assert!(it.is_stopped().await, "{change}");
+        let theirs = other.draft(&mut it.app).await;
+        let result = other.issue(&it.issuer, theirs).await;
+        assert!(result.is_ok(), "{change}");
+    }
+}
+
+/// Issuing only looks at the last document, so the others need the check of the whole company.
+#[tokio::test]
+async fn checking_the_company_finds_older_changes() {
+    let mut it = setup().await;
+    for _ in 0..3 {
+        it.issue().await;
+    }
+    it.issue_in(1).await;
+    assert_eq!(
+        it.issuer.verify(it.company.id).await.unwrap(),
+        Vec::<String>::new()
+    );
+    it.tamper("update documents set customer_name = 'Outro' where document_number = 'FT A/2'")
+        .await;
+    assert!(!it.is_stopped().await);
+    let problems = it.issuer.verify(it.company.id).await.unwrap();
+    assert_eq!(
+        problems,
+        ["FT A/2: the content isn't the one that was issued"]
+    );
+    assert!(it.is_stopped().await);
+
+    // Checking again finds the same problem, and doesn't repeat it.
+    it.issuer.verify(it.company.id).await.unwrap();
+    let count = "select count(*) from integrity_failures";
+    assert_eq!(it.company.get::<i64>(&mut it.app, count).await, 1);
+
+    // Only the owner of the tables lets the company go on, and with a report.
+    let close = "update integrity_failures set closed_at = now(), report = 'Relatório'";
+    assert!(it.company.run(&mut it.app, close).await.is_err());
+    let mut owner = it.server.connect(OWNER).await;
+    it.company.run(&mut owner, close).await.unwrap();
+    assert!(!it.is_stopped().await);
+
+    // The document is still changed, so the next check stops the company again. The report isn't
+    // enough: the original has to come back from a copy.
+    it.issuer.verify(it.company.id).await.unwrap();
+    assert!(it.is_stopped().await);
+}
+
+#[tokio::test]
+async fn checking_the_company_finds_missing_documents() {
+    let mut it = setup().await;
+    for _ in 0..3 {
+        it.issue().await;
+    }
+    let last = "with l as (delete from document_lines where document_id in
+        (select id from documents where number = 3)) delete from documents where number = 3";
+    it.tamper(last).await;
+    let problems = it.issuer.verify(it.company.id).await.unwrap();
+    assert_eq!(
+        problems,
+        ["the series FT A is at 3, but its last document is 2"]
+    );
+    assert!(it.is_stopped().await);
+}
+
+/// The number is outside of the series, so nothing can go through all the numbers up to it.
+#[tokio::test]
+async fn checking_the_company_ends_even_with_a_huge_number() {
+    let mut it = setup().await;
+    it.issue().await;
+    let patience = Duration::from_secs(5);
+    it.tamper("update documents set number = 1000000000000")
+        .await;
+    let check = tokio::time::timeout(patience, it.issuer.verify(it.company.id));
+    let problems = check.await.unwrap().unwrap();
+    let expected = "the series FT A is at 1, but its last document is 1000000000000";
+    assert_eq!(problems, [expected]);
+    // The series agrees now, but there's nothing in between.
+    it.tamper("update series set last_number = 1000000000000 where code = 'A'")
+        .await;
+    let check = tokio::time::timeout(patience, it.issuer.verify(it.company.id));
+    let problems = check.await.unwrap().unwrap();
+    assert_eq!(problems, ["the series FT A has documents missing after 0"]);
+}
+
+/// The signature covers the number as text, and the order comes from the number in its column.
+#[tokio::test]
+async fn the_two_numbers_of_a_document_have_to_agree() {
+    let mut it = setup().await;
+    it.issue().await;
+    let second = it.issue().await;
+    it.tamper("update series set last_number = 3 where code = 'A'")
+        .await;
+    it.tamper("update documents set number = 3 where number = 2")
+        .await;
+    let mut changed = Document {
+        number: 3,
+        ..second
+    };
+    it.replace(&mut changed).await;
+    let draft = it.company.draft(&mut it.app).await;
+    assert!(matches!(
+        it.try_issue(draft).await,
+        Err(IssueError::Stopped)
+    ));
+    let problems = it.issuer.verify(it.company.id).await.unwrap();
+    assert_eq!(
+        problems,
+        ["FT A/2: the number isn't the one that was signed"]
+    );
+}
+
+/// Whoever asks for an issued document again may print it.
+#[tokio::test]
+async fn never_gives_a_changed_document_as_the_original() {
+    let mut it = setup().await;
+    for change in [
+        "update documents set customer_name = 'Outro'",
+        "update documents set taxes = '[{}]'",
+    ] {
+        it.company = Company::new(&mut it.app, 2).await;
+        let draft = it.company.draft(&mut it.app).await;
+        it.try_issue(draft).await.unwrap();
+        it.tamper(change).await;
+        let result = it.try_issue(draft).await;
+        assert!(matches!(result, Err(IssueError::Stopped)), "{change}");
+        assert!(it.is_stopped().await, "{change}");
+    }
+}
+
+/// A document signed with a key that nobody gave to the application can't be checked, but that
+/// doesn't hide what was found in the others.
+#[tokio::test]
+async fn an_unknown_key_does_not_hide_other_changes() {
+    let mut it = setup().await;
+    let first = it.issue().await;
+    it.issue_in(1).await;
+    it.tamper("update documents set customer_name = 'Outro' where document_number = 'FT B/1'")
+        .await;
+    let mut unknown = Document {
+        key_version: 2,
+        ..first
+    };
+    it.replace(&mut unknown).await;
+    let result = it.issuer.verify(it.company.id).await;
+    let error = result.unwrap_err();
+    assert!(matches!(
+        error,
+        IssueError::Signer(SignerError::UnknownKey(2))
+    ));
+    let problem = "select problem from integrity_failures";
+    let problem = it.company.get::<String>(&mut it.app, problem).await;
+    assert_eq!(problem, "FT B/1: the content isn't the one that was issued");
+}
+
+/// The content hash has no secret, so anyone can work it out again. The signature is what stops
+/// them, for what it covers.
+#[tokio::test]
+async fn a_new_hash_does_not_hide_a_change() {
+    let mut it = setup().await;
+    it.issue().await;
+    let second = it.issue().await;
+    let third = it.issue().await;
+    let company = it.company.id;
+
+    // An older document with another total.
+    let mut changed = Document {
+        net: "5.02".into(),
+        gross: "29.17".into(),
+        ..second.clone()
+    };
+    it.replace(&mut changed).await;
+    let problems = it.issuer.verify(company).await.unwrap();
+    let mismatch = "FT A/2: the signature doesn't match the document";
+    assert_eq!(problems, [mismatch]);
+
+    // Signed with the right key, but outside the chain.
+    let signer = Signer::load(&it.signing.private_key(), 1).unwrap();
+    let request = SignRequest {
+        date: second.date.clone(),
+        system_entry_date: second.system_entry_date.clone(),
+        number: second.document_number.clone(),
+        gross: second.gross.clone(),
+        previous_signature: None,
+    };
+    let mut changed = Document {
+        signature: signer.sign(&request).unwrap(),
+        ..second.clone()
+    };
+    it.replace(&mut changed).await;
+    let problems = it.issuer.verify(company).await.unwrap();
+    assert_eq!(problems, ["FT A/2: the chain of signatures is broken"]);
+
+    // The last one, which is checked before issuing the next.
+    it.replace(&mut second.clone()).await;
+    let mut owner = it.server.connect(OWNER).await;
+    let close = "update integrity_failures set closed_at = now(), report = 'Relatório'";
+    it.company.run(&mut owner, close).await.unwrap();
+    assert_eq!(
+        it.issuer.verify(company).await.unwrap(),
+        Vec::<String>::new()
+    );
+    let mut changed = Document {
+        net: "5.02".into(),
+        gross: "29.17".into(),
+        ..third
+    };
+    it.replace(&mut changed).await;
+    let draft = it.company.draft(&mut it.app).await;
+    assert!(matches!(
+        it.try_issue(draft).await,
+        Err(IssueError::Stopped)
+    ));
+}
+
+/// Issuing takes the same time in a large company, because it never goes through all of its rows.
+#[tokio::test]
+async fn issuing_reads_the_same_in_a_company_with_thousands_of_rows() {
+    let mut it = setup().await;
+    it.issue().await;
+    let draft = it.company.draft(&mut it.app).await;
+    let mut admin = it.server.connect(ADMIN).await;
+    let without_triggers = "set session_replication_role = replica";
+    admin.execute(without_triggers).await.unwrap();
+    // Copies of what's there. The documents go to the other series, to stay out of the way. All
+    // of them come before the real ones, so a plan that goes through the list reads them all.
+    let other = it.company.series[1];
+    for (table, change) in [
+        ("customers", "'id', {id}, 'code', 'X' || n"),
+        ("products", "'id', {id}, 'code', 'X' || n"),
+        ("drafts", "'id', {id}"),
+        ("draft_lines", "'draft_id', {id}"),
+        (
+            "documents",
+            "'id', {id}, 'number', n, 'series_id', '{other}'",
+        ),
+        ("document_lines", "'document_id', {id}"),
+    ] {
+        let change = change
+            .replace("{id}", "lpad(to_hex(n), 32, '0')")
+            .replace("{other}", &other.to_string());
+        let copies = format!(
+            "insert into {table}
+             select copy.* from (select * from {table} limit 1) as one, generate_series(1, 5000) n,
+                 jsonb_populate_record(
+                     null::{table}, to_jsonb(one) || jsonb_build_object({change})
+                 ) as copy"
+        );
+        assert_eq!(it.company.run(&mut admin, &copies).await.unwrap(), 5000);
+    }
+    admin.execute("vacuum analyze").await.unwrap();
+    // The server counts what each connection read when it closes.
+    admin.close().await.unwrap();
+    let before = it.rows_read().await;
+
+    let pool = it.server.pool_of(APP, 1).await;
+    let keys = Keys::from([(1, it.signing.key())]);
+    let signer = it.signing.program();
+    let issuer = Issuer::new(pool.clone(), keys, signer, producer())
+        .await
+        .unwrap();
+    it.company.issue(&issuer, draft).await.unwrap();
+    pool.close().await;
+    let rows = it.rows_read().await - before;
+    // The other connections may still add a few of their own.
+    assert!((1..1000).contains(&rows), "{rows} rows");
+}
+
+/// A connection goes from one company to another, and can't take the first one with it.
+#[tokio::test]
+async fn the_company_does_not_stay_in_the_connection() {
+    let mut it = setup().await;
+    let pool = it.server.pool_of(APP, 1).await;
+    let signer = it.signing.program();
+    let keys = Keys::from([(1, it.signing.key())]);
+    let issuer = Issuer::new(pool.clone(), keys, signer, producer())
+        .await
+        .unwrap();
+    let draft = it.company.draft(&mut it.app).await;
+    it.company.issue(&issuer, draft).await.unwrap();
+    let seen: i64 = sqlx::query_scalar("select count(*) from companies")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(seen, 0);
+}
+
+#[tokio::test]
+async fn other_accounts_cannot_issue() {
+    let server = Server::new().await;
+    let mut admin = server.connect(ADMIN).await;
+    admin.execute("create role other login").await.unwrap();
+    let mut other = server.connect("other").await;
+    let error = other
+        .execute("select issue_document('{}')")
+        .await
+        .unwrap_err();
+    let message = error.as_database_error().unwrap().message().to_string();
+    assert_eq!(message, "permission denied for function issue_document");
+}
+
+/// Saves a document without the application, some seconds away from now.
+fn saving(document: &Document, seconds: i64) -> String {
+    let json = serde_json::to_string(document).unwrap();
+    format!(
+        "select issue_document(jsonb_set('{json}', '{{saved_at}}',
+             to_jsonb(floor(extract(epoch from now()))::bigint + {seconds})))"
+    )
+}
+
+fn message(error: sqlx::Error) -> String {
+    error.as_database_error().unwrap().message().to_string()
+}
+
+/// An old page saves a draft in the moment between deleting it and committing the document.
+#[tokio::test]
+async fn an_old_page_does_not_bring_back_an_issued_draft() {
+    let mut it = setup().await;
+    let first = it.issue().await;
+    let draft = it.company.draft(&mut it.app).await;
+    let document = Document {
+        id: draft,
+        number: 2,
+        document_number: "FT A/2".into(),
+        atcud: "AAAAAAAA-2".into(),
+        ..first
+    };
+    let company = it.company.id;
+    let set = format!("begin; set local open_fatura.company_id = '{company}'");
+    it.app.execute(AssertSqlSafe(set)).await.unwrap();
+    it.app
+        .execute(AssertSqlSafe(saving(&document, 0)))
+        .await
+        .unwrap();
+
+    let mut old_page = it.server.connect(APP).await;
+    let page = it.company.clone();
+    let again = tokio::spawn(async move {
+        let insert = format!(
+            "insert into drafts (company_id, id, series_id) values ('{company}', '{draft}', '{}')",
+            page.series[0]
+        );
+        page.run(&mut old_page, &insert).await
+    });
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(!again.is_finished());
+    it.app.execute("commit").await.unwrap();
+    let error = again.await.unwrap().unwrap_err();
+    assert_eq!(message(error), "the draft was already issued");
+}
+
+/// What the application would get if it called the function by itself.
+#[tokio::test]
+async fn the_database_refuses_documents_out_of_place() {
+    let mut it = setup().await;
+    let document = it.issue().await;
+    let draft = it.company.draft(&mut it.app).await;
+    let numbered = |number: u64| Document {
+        id: draft,
+        number,
+        document_number: format!("FT A/{number}"),
+        atcud: format!("AAAAAAAA-{number}"),
+        ..document.clone()
+    };
+    let not_next = "the number isn't the next one in the series";
+    let other_time = "the time isn't the one of this transaction";
+    let cases = [
+        (numbered(3), 0, not_next),
+        (numbered(1), 0, not_next),
+        (numbered(2), -60, other_time),
+        (numbered(2), 60, other_time),
+        (
+            Document {
+                lines: Vec::new(),
+                ..numbered(2)
+            },
+            0,
+            "a document needs lines",
+        ),
+        (
+            Document {
+                id: Uuid::now_v7(),
+                ..numbered(2)
+            },
+            0,
+            "the document needs a draft",
+        ),
+        (
+            Document {
+                customer_name: "Outro".into(),
+                ..numbered(2)
+            },
+            0,
+            "the customer changed",
+        ),
+    ];
+    for (document, seconds, reason) in cases {
+        assert_eq!(it.save(&document, seconds).await.unwrap_err(), reason);
+    }
+    let stop = "insert into integrity_failures (company_id, problem) select id, 'x' from companies";
+    it.company.run(&mut it.app, stop).await.unwrap();
+    let stopped = it.save(&numbered(2), 0).await;
+    assert_eq!(stopped.unwrap_err(), "the company is stopped");
+}
+
+/// A superuser sees every company, whatever the policies say.
+#[tokio::test]
+async fn refuses_accounts_that_get_around_the_protections() {
+    let server = Server::new().await;
+    for role in [ADMIN, OWNER] {
+        let pool = server.pool(role).await;
+        let signer = open_fatura_servidor::SigningProgram::new("/nowhere");
+        let issuer = Issuer::new(pool, Keys::new(), signer, producer()).await;
+        assert!(issuer.is_err(), "{role}");
+    }
+}
+
+#[tokio::test]
+async fn never_saves_a_signature_it_cannot_check() {
+    let mut it = setup().await;
+    let signer = it.signing.program();
+    let pool = it.server.pool(APP).await;
+    let no_keys = Issuer::new(pool, Keys::new(), signer, producer())
+        .await
+        .unwrap();
+    let draft = it.company.draft(&mut it.app).await;
+    let result = it.company.issue(&no_keys, draft).await;
+    assert!(matches!(
+        result,
+        Err(IssueError::Signer(SignerError::UnknownKey(1)))
+    ));
+    assert_eq!(it.try_issue(draft).await.unwrap().number, 1);
+}

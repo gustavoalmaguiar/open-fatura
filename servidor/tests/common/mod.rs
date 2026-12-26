@@ -1,14 +1,24 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! A Postgres server for each test, made on the spot. It needs the Postgres 18 programs in PATH.
+// Each file of tests uses a different part of this.
+#![allow(dead_code)]
 
-use sqlx::postgres::{PgConnectOptions, PgConnection};
-use sqlx::{AssertSqlSafe, Connection, Executor};
+use open_fatura_assinatura::{Limits, Signer, generate_key, listen, serve};
+use open_fatura_motor::{IssuedDocument, PublicKey, SeriesVerifier, parse_decimal};
+use open_fatura_servidor::{
+    Document, IssueError, IssueRequest, Issuer, Keys, Producer, SigningProgram,
+};
+use sqlx::postgres::{PgConnectOptions, PgConnection, PgPool, PgPoolOptions};
+use sqlx::{AssertSqlSafe, Connection, Executor, Row};
 use std::fs;
+use std::io::{Read, Write};
 use std::os::unix::fs::DirBuilderExt;
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
+use uuid::Uuid;
 
 pub const ADMIN: &str = "postgres";
 pub const OWNER: &str = "open_fatura_owner";
@@ -67,11 +77,45 @@ impl Server {
         self.connect_to("open_fatura", role).await
     }
 
-    async fn connect_to(&self, database: &str, role: &str) -> PgConnection {
-        let options = PgConnectOptions::new_without_pgpass()
+    pub async fn pool(&self, role: &str) -> PgPool {
+        self.pool_of(role, 10).await
+    }
+
+    pub async fn pool_of(&self, role: &str, connections: u32) -> PgPool {
+        let options = self.options("open_fatura", role);
+        let pool = PgPoolOptions::new().max_connections(connections);
+        pool.connect_with(options).await.unwrap()
+    }
+
+    pub fn folder(&self) -> &Path {
+        &self.folder
+    }
+
+    /// Kills every process of the server at once. What was in memory is lost.
+    pub fn crash(&mut self) {
+        let id = self.process.id().to_string();
+        let children = Command::new("pgrep").args(["-P", &id]).output().unwrap();
+        let children = String::from_utf8(children.stdout).unwrap();
+        let mut kill = Command::new("kill");
+        kill.args(["-KILL", &id]).args(children.split_whitespace());
+        // Some may have ended by themselves in the meantime.
+        kill.stderr(Stdio::null()).status().unwrap();
+        self.process.wait().unwrap();
+    }
+
+    pub fn restart(&mut self) {
+        self.process = run(&self.folder);
+    }
+
+    fn options(&self, database: &str, role: &str) -> PgConnectOptions {
+        PgConnectOptions::new_without_pgpass()
             .socket(&self.folder)
             .username(role)
-            .database(database);
+            .database(database)
+    }
+
+    async fn connect_to(&self, database: &str, role: &str) -> PgConnection {
+        let options = self.options(database, role);
         for _ in 0..500 {
             if let Ok(connection) = PgConnection::connect_with(&options).await {
                 return connection;
@@ -104,4 +148,269 @@ fn run(folder: &Path) -> Child {
         .stderr(fs::File::create(folder.join("log")).unwrap())
         .spawn()
         .unwrap()
+}
+
+/// The signing program, in a process of its own, with a key made on the spot.
+pub struct Signing {
+    folder: PathBuf,
+    process: Child,
+}
+
+impl Signing {
+    pub fn start(server: &Server) -> Self {
+        let folder = server.folder.join("signing");
+        fs::create_dir(&folder).unwrap();
+        generate_key(&folder).unwrap();
+        Self {
+            process: sign_in(&folder),
+            folder,
+        }
+    }
+
+    pub fn program(&self) -> SigningProgram {
+        SigningProgram::new(self.folder.join("s"))
+    }
+
+    pub fn key(&self) -> PublicKey {
+        let key = fs::read_to_string(self.folder.join("public-key.txt")).unwrap();
+        PublicKey::from_pem(&key).unwrap()
+    }
+
+    pub fn private_key(&self) -> PathBuf {
+        self.folder.join("private-key.pem")
+    }
+
+    /// Without any warning, as when the machine runs out of memory.
+    pub fn kill(&mut self) {
+        self.process.kill().unwrap();
+        self.process.wait().unwrap();
+    }
+
+    pub fn restart(&mut self) {
+        self.process = sign_in(&self.folder);
+    }
+}
+
+impl Drop for Signing {
+    fn drop(&mut self) {
+        let _ = self.process.kill();
+        let _ = self.process.wait();
+    }
+}
+
+const SIGNING_FOLDER: &str = "OPEN_FATURA_TEST_SIGNING_FOLDER";
+
+/// Runs [`signing_program`] in another process.
+fn sign_in(folder: &Path) -> Child {
+    let process = Command::new(std::env::current_exe().unwrap())
+        .args(["--ignored", "--exact", "common::signing_program"])
+        .env(SIGNING_FOLDER, folder)
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut stream = loop {
+        match UnixStream::connect(folder.join("s")) {
+            Ok(stream) => break stream,
+            Err(_) => std::thread::sleep(Duration::from_millis(5)),
+        }
+    };
+    // It refuses this. On a Mac, it complains if whoever connected is gone too soon.
+    stream.write_all(b"\n").unwrap();
+    stream.read_exact(&mut [0]).unwrap();
+    process
+}
+
+/// Not a test. [`Signing`] runs it to have the signing program in a process that it can kill.
+#[test]
+#[ignore = "only runs inside other tests"]
+fn signing_program() {
+    let Some(folder) = std::env::var_os(SIGNING_FOLDER) else {
+        return;
+    };
+    let folder = Path::new(&folder);
+    let signer = Signer::load(&folder.join("private-key.pem"), 1).unwrap();
+    serve(
+        listen(&folder.join("s")).unwrap(),
+        signer,
+        Limits::default(),
+    );
+}
+
+/// A company with a customer, a product and some series, and what's needed to issue for it.
+#[derive(Debug, Clone)]
+pub struct Company {
+    pub id: Uuid,
+    pub user: Uuid,
+    pub customer: Uuid,
+    pub product: Uuid,
+    /// Invoices in series `A`, `B`, and so on.
+    pub series: Vec<Uuid>,
+}
+
+impl Company {
+    pub async fn new(app: &mut PgConnection, series: usize) -> Self {
+        let company = Self {
+            id: Uuid::now_v7(),
+            user: Uuid::now_v7(),
+            customer: Uuid::now_v7(),
+            product: Uuid::now_v7(),
+            series: (0..series).map(|_| Uuid::now_v7()).collect(),
+        };
+        let Self {
+            id,
+            user,
+            customer,
+            product,
+            ..
+        } = &company;
+        let mut sql = format!(
+            "insert into companies (id, nif, name, address, city, postal_code)
+                 values ('{id}', '599999993', 'Empresa de Exemplo', 'Rua', 'Lisboa', '1000-001');
+             insert into users values ('{user}');
+             insert into memberships values ('{id}', '{user}', 'ana', 'Ana', 'member');
+             insert into customers (company_id, id, code, nif, name, address, city, postal_code,
+                     country)
+                 values ('{id}', '{customer}', 'C1', '599999993', 'Cliente de Exemplo', 'Rua Um',
+                     'Porto', '4000-001', 'PT');
+             insert into products (company_id, id, code, kind, description, unit)
+                 values ('{id}', '{product}', 'P1', 'S', 'Consultoria', 'h');"
+        );
+        for (series, code) in company.series.iter().zip('A'..) {
+            sql += &format!(
+                "insert into series (company_id, id, kind, code, validation_code)
+                     values ('{id}', '{series}', 'FT', '{code}', 'AAAA{code}{code}{code}{code}');"
+            );
+        }
+        company.run(app, &sql).await.unwrap();
+        company
+    }
+
+    /// Issues a draft as it is now, or gives the document if it was already issued.
+    pub async fn issue(&self, issuer: &Issuer, draft: Uuid) -> Result<Document, IssueError> {
+        let seen = match issuer.draft(self.id, self.user, draft).await {
+            Ok(draft) => draft.fingerprint(),
+            Err(IssueError::NotFound) => String::new(),
+            Err(error) => return Err(error),
+        };
+        issuer.issue(self.request(draft, &seen)).await
+    }
+
+    pub fn request<'a>(&self, draft: Uuid, seen: &'a str) -> IssueRequest<'a> {
+        IssueRequest {
+            company: self.id,
+            user: self.user,
+            draft,
+            seen,
+            confirmed: &[],
+        }
+    }
+
+    /// Runs statements in one transaction of this company.
+    pub async fn run(&self, connection: &mut PgConnection, sql: &str) -> Result<u64, sqlx::Error> {
+        let set = format!("begin; set local open_fatura.company_id = '{}'", self.id);
+        connection.execute(AssertSqlSafe(set)).await?;
+        let result = connection.execute(AssertSqlSafe(sql.to_string())).await;
+        let end = if result.is_ok() { "commit" } else { "rollback" };
+        connection.execute(end).await?;
+        Ok(result?.rows_affected())
+    }
+
+    /// The first column of the only row that comes out of a query.
+    pub async fn get<T>(&self, connection: &mut PgConnection, sql: &str) -> T
+    where
+        T: for<'r> sqlx::Decode<'r, sqlx::Postgres> + sqlx::Type<sqlx::Postgres>,
+    {
+        let set = format!("begin; set local open_fatura.company_id = '{}'", self.id);
+        connection.execute(AssertSqlSafe(set)).await.unwrap();
+        let sql = AssertSqlSafe(sql.to_string());
+        let row = sqlx::query(sql).fetch_one(&mut *connection).await.unwrap();
+        connection.execute("commit").await.unwrap();
+        row.get(0)
+    }
+
+    /// A draft with two lines, 1.5 h at 10.01 and 2 h at 50 with a discount of 10%, in the first
+    /// series. The total is 105.02 without VAT and 129.17 with it.
+    pub async fn draft(&self, app: &mut PgConnection) -> Uuid {
+        self.draft_in(app, 0).await
+    }
+
+    pub async fn draft_in(&self, app: &mut PgConnection, series: usize) -> Uuid {
+        let draft = Uuid::now_v7();
+        let (id, product) = (self.id, self.product);
+        let sql = format!(
+            "insert into drafts (company_id, id, series_id, customer_id)
+                 values ('{id}', '{draft}', '{}', '{}');
+             insert into draft_lines (company_id, draft_id, line_number, product_id, description,
+                     quantity, unit_price, discount_percent, vat_category, vat_percent)
+                 values ('{id}', '{draft}', 1, '{product}', null, 1.50, 10.01, 0, 'NOR', 23),
+                     ('{id}', '{draft}', 3, '{product}', 'Reuniões', 2, 50, 10, 'NOR', 23)",
+            self.series[series], self.customer
+        );
+        self.run(app, &sql).await.unwrap();
+        draft
+    }
+}
+
+pub async fn issuer(server: &Server, key: PublicKey, signer: SigningProgram) -> Issuer {
+    let keys = Keys::from([(1, key)]);
+    let pool = server.pool(APP).await;
+    Issuer::new(pool, keys, signer, producer()).await.unwrap()
+}
+
+pub fn producer() -> Producer {
+    Producer {
+        nif: "599999993".into(),
+        name: "Produtor de Exemplo".into(),
+        address: "Rua do Exemplo".into(),
+        city: "Lisboa".into(),
+        postal_code: "1000-001".into(),
+    }
+}
+
+/// Every series of every company has all its numbers and an intact chain, there are this many
+/// documents in total, and none is missing its lines.
+pub async fn assert_intact(server: &Server, signing: &Signing, documents: i64) {
+    let mut admin = server.connect(ADMIN).await;
+    let rows = sqlx::query(
+        "select s.kind, s.code, s.last_number, d.document_number, d.date::text,
+             to_char(d.system_entry_date, 'YYYY-MM-DD\"T\"HH24:MI:SS') as system_entry_date,
+             d.gross::text, d.signature,
+             (select count(*) from document_lines l
+              where l.company_id = d.company_id and l.document_id = d.id) as lines
+         from documents d join series s on s.company_id = d.company_id and s.id = d.series_id
+         order by d.company_id, d.series_id, d.number",
+    )
+    .fetch_all(&mut admin)
+    .await
+    .unwrap();
+    assert_eq!(i64::try_from(rows.len()).unwrap(), documents);
+    let key = signing.key();
+    let mut verifier: Option<SeriesVerifier> = None;
+    let mut last_number = 0;
+    for row in &rows {
+        let (kind, code): (&str, &str) = (row.get("kind"), row.get("code"));
+        let number: &str = row.get("document_number");
+        if number.ends_with("/1") {
+            assert_eq!(
+                verifier.and_then(|it| it.last_sequence()).unwrap_or(0),
+                last_number
+            );
+            verifier = Some(SeriesVerifier::new(kind, code, 1));
+        }
+        let document = IssuedDocument {
+            date: row.get("date"),
+            system_entry_date: row.get("system_entry_date"),
+            number,
+            gross: parse_decimal(row.get("gross")).unwrap(),
+            signature: row.get("signature"),
+        };
+        let result = verifier.as_mut().unwrap().check(&document, &key);
+        assert!(result.is_ok_and(|notices| notices.is_empty()), "{number}");
+        assert_eq!(row.get::<i64, _>("lines"), 2, "{number}");
+        last_number = u64::try_from(row.get::<i64, _>("last_number")).unwrap();
+    }
+    assert_eq!(
+        verifier.and_then(|it| it.last_sequence()).unwrap_or(0),
+        last_number
+    );
 }

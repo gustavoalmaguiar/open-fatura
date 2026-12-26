@@ -1,0 +1,576 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+use crate::document::{Document, DocumentTax};
+use crate::draft::{Draft, DraftCustomer};
+use crate::integrity::{self, Keys, Problem};
+use crate::signer::{SignerError, SigningProgram};
+use open_fatura_motor::saft::{
+    Address, Customer, Invoice, InvoiceLine, InvoiceStatus, InvoiceType, Product, ProductType,
+    SaftError, StatusChange,
+};
+use open_fatura_motor::{
+    Amounts, Clock, Decimal, DocumentNumber, ExemptionReason, LastDocument, Line, NumberingError,
+    QrError, QrFields, SeriesState, SignedFields, Totals, Warning, totals,
+};
+use sqlx::postgres::{PgConnection, PgPool};
+use sqlx::types::Json;
+use sqlx::{AssertSqlSafe, Postgres, Row, Transaction};
+use std::{error, fmt};
+use uuid::Uuid;
+
+/// Why a document wasn't issued. No number was used, and the draft is still there.
+#[derive(Debug)]
+pub enum IssueError {
+    /// The company has no such draft, and no document that came from it.
+    NotFound,
+    /// The draft isn't the one that the user saw any more. Show it again.
+    DraftChanged,
+    /// The user isn't in the company, or has left it.
+    UnknownUser,
+    SeriesClosed,
+    /// Only invoices (`FT`) can be issued for now.
+    UnsupportedType(String),
+    /// Someone has to confirm all of these. Ask again with them in `confirmed`.
+    NeedsConfirmation(Vec<Warning>),
+    Numbering(NumberingError),
+    /// Something in the draft isn't valid. It has the SAF-T name of the field.
+    Invalid(SaftError),
+    /// The document would be left without a QR code.
+    Qr(QrError),
+    Signer(SignerError),
+    /// A document of the company was changed after it was issued. The company can't issue anything
+    /// until there is a technical report (Decreto-Lei n.º 28/2019, article 11(2)(c)).
+    Stopped,
+    /// The customer or a product changed at the same time, or the series is too busy. Try again.
+    Busy,
+    /// If the connection was lost, the document may have been issued. Asking again tells.
+    Database(sqlx::Error),
+}
+
+impl fmt::Display for IssueError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotFound => f.write_str("there is no such draft"),
+            Self::DraftChanged => f.write_str("the draft has changed"),
+            Self::UnknownUser => f.write_str("the user doesn't belong to the company"),
+            Self::SeriesClosed => f.write_str("the series is closed"),
+            Self::UnsupportedType(kind) => write!(f, "{kind} can't be issued yet"),
+            Self::NeedsConfirmation(_) => f.write_str("the date or the clock needs confirmation"),
+            Self::Numbering(error) => error.fmt(f),
+            Self::Invalid(error) => error.fmt(f),
+            Self::Qr(error) => error.fmt(f),
+            Self::Signer(error) => error.fmt(f),
+            Self::Stopped => f.write_str("the company is stopped, because its documents changed"),
+            Self::Busy => f.write_str("something else is changing the same data, try again"),
+            Self::Database(error) => error.fmt(f),
+        }
+    }
+}
+
+impl error::Error for IssueError {}
+
+impl From<sqlx::Error> for IssueError {
+    fn from(error: sqlx::Error) -> Self {
+        let code = error.as_database_error().and_then(|error| error.code());
+        match code.as_deref() {
+            // Serialization failure, deadlock and lock timeout.
+            Some("40001" | "40P01" | "55P03") => Self::Busy,
+            _ => Self::Database(error),
+        }
+    }
+}
+
+impl From<SaftError> for IssueError {
+    fn from(error: SaftError) -> Self {
+        Self::Invalid(error)
+    }
+}
+
+/// What goes in the documents of final consumers (Portaria n.º 302/2016, annex I, 2.2).
+const FINAL_CONSUMER: &str = "Consumidor final";
+const FINAL_CONSUMER_NIF: &str = "999999990";
+
+/// Who makes the program. Training documents show this in the header, instead of the company
+/// (Despacho n.º 8632/2014, 1.5). What to show for a person is still an open question
+/// (docs/duvidas-at.md, 6.3).
+#[derive(Debug, Clone)]
+pub struct Producer {
+    pub nif: String,
+    pub name: String,
+    pub address: String,
+    pub city: String,
+    pub postal_code: String,
+}
+
+/// What to issue, and who asks for it.
+#[derive(Debug, Clone, Copy)]
+pub struct IssueRequest<'a> {
+    pub company: Uuid,
+    pub user: Uuid,
+    pub draft: Uuid,
+    /// The [`Draft::fingerprint`] of what the user saw.
+    pub seen: &'a str,
+    /// The warnings that the user saw and accepted.
+    pub confirmed: &'a [Warning],
+}
+
+/// Issues documents. Nothing else in the application does.
+#[derive(Debug)]
+pub struct Issuer {
+    pub(crate) pool: PgPool,
+    pub(crate) keys: Keys,
+    signer: SigningProgram,
+    producer: Producer,
+}
+
+impl Issuer {
+    /// `keys` has every key that signed documents, by version. The pool has to use the account
+    /// `open_fatura_app`, or another one with as few privileges.
+    pub async fn new(
+        pool: PgPool,
+        keys: Keys,
+        signer: SigningProgram,
+        producer: Producer,
+    ) -> Result<Self, sqlx::Error> {
+        // A superuser sees every company, and the owner of the tables can turn the protections off.
+        let gets_around: bool = sqlx::query_scalar(
+            "select rolsuper or rolbypassrls or exists (
+                 select from pg_class
+                 where oid = 'documents'::regclass and pg_has_role(relowner, 'member')
+             )
+             from pg_roles where rolname = current_user",
+        )
+        .fetch_one(&pool)
+        .await?;
+        if gets_around {
+            let reason = "the application can't use an account that gets around the protections";
+            return Err(sqlx::Error::Configuration(reason.into()));
+        }
+        Ok(Self {
+            pool,
+            keys,
+            signer,
+            producer,
+        })
+    }
+
+    /// Turns a draft into a document. If it already is one, gives that document.
+    ///
+    /// The number, the time, the signature and the saving are in the same transaction, with the
+    /// series locked. If anything fails, nothing is saved and the number isn't used.
+    pub async fn issue(&self, request: IssueRequest<'_>) -> Result<Document, IssueError> {
+        let IssueRequest {
+            company,
+            user,
+            draft,
+            ..
+        } = request;
+        let mut tx = begin(&self.pool, company).await?;
+        let Some(content) = Draft::read(&mut tx, user, draft, true).await? else {
+            return self.issued(tx, company, draft).await;
+        };
+        if content.fingerprint() != request.seen {
+            return Err(IssueError::DraftChanged);
+        }
+        // Whatever doesn't depend on the series comes before locking it.
+        let lines = content.motor_lines()?;
+        let totals = totals(&lines).map_err(SaftError::from)?;
+
+        let series = Series::lock(&mut tx, content.series_id, user).await?;
+        if series.stopped {
+            return Err(IssueError::Stopped);
+        }
+        let last = match series.check_last(&self.keys) {
+            Ok(last) => last,
+            Err(Problem::UnknownKey(version)) => {
+                return Err(IssueError::Signer(SignerError::UnknownKey(version)));
+            }
+            Err(Problem::Changed(what)) => {
+                stop(&mut tx, company, &what).await?;
+                tx.commit().await?;
+                return Err(IssueError::Stopped);
+            }
+        };
+        let (mut document, warnings) =
+            series.next(last.as_ref(), draft, &content, &totals, &self.producer)?;
+        let unconfirmed: Vec<_> = warnings
+            .iter()
+            .filter(|warning| !request.confirmed.contains(warning))
+            .copied()
+            .collect();
+        if !unconfirmed.is_empty() {
+            return Err(IssueError::NeedsConfirmation(unconfirmed));
+        }
+        check(&document, &lines, &totals)?;
+
+        self.sign(&mut document, totals.gross, last.as_ref())
+            .await?;
+        check_qr(&document, &totals)?;
+        document.content_hash = document.hash();
+        sqlx::query("select issue_document($1)")
+            .bind(Json(&document))
+            .execute(&mut *tx)
+            .await?;
+        for warning in warnings {
+            sqlx::query(
+                "insert into audit_log (company_id, user_code, action, details)
+                 values ($1, $2, $3, jsonb_build_object('document_id', $4))",
+            )
+            .bind(company)
+            .bind(&document.user_code)
+            .bind(match warning {
+                Warning::FutureDate => "confirmed a date in the future",
+                Warning::ClockBehind => "confirmed a clock that is behind",
+            })
+            .bind(draft)
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await?;
+        Ok(document)
+    }
+
+    /// A draft as it is now, for a user of the company to see before issuing it.
+    pub async fn draft(&self, company: Uuid, user: Uuid, draft: Uuid) -> Result<Draft, IssueError> {
+        let mut tx = begin(&self.pool, company).await?;
+        let draft = Draft::read(&mut tx, user, draft, false).await?;
+        draft.ok_or(IssueError::NotFound)
+    }
+
+    /// The document that came from a draft. It may be printed again, so it has to be the original.
+    async fn issued(
+        &self,
+        mut tx: Transaction<'static, Postgres>,
+        company: Uuid,
+        draft: Uuid,
+    ) -> Result<Document, IssueError> {
+        let document: Option<Json<serde_json::Value>> = sqlx::query_scalar(
+            "select document_json(d) from documents d
+             where d.company_id = current_company() and d.id = $1",
+        )
+        .bind(draft)
+        .fetch_optional(&mut *tx)
+        .await?;
+        match integrity::read(&document.ok_or(IssueError::NotFound)?) {
+            Ok(document) => Ok(document),
+            Err(problem) => {
+                stop(&mut tx, company, &problem).await?;
+                tx.commit().await?;
+                Err(IssueError::Stopped)
+            }
+        }
+    }
+
+    async fn sign(
+        &self,
+        document: &mut Document,
+        gross: Decimal,
+        last: Option<&Document>,
+    ) -> Result<(), IssueError> {
+        let fields = SignedFields {
+            date: &document.date,
+            system_entry_date: &document.system_entry_date,
+            number: &document.document_number,
+            gross,
+            previous_signature: last.map(|last| last.signature.as_str()),
+        };
+        let (signature, version) = self
+            .signer
+            .sign(&fields)
+            .await
+            .map_err(IssueError::Signer)?;
+        // A wrong signature would stop the company at the next document.
+        let key = self.keys.get(&version);
+        let key = key.ok_or(IssueError::Signer(SignerError::UnknownKey(version)))?;
+        key.verify(&fields, &signature)
+            .map_err(|_| IssueError::Signer(SignerError::BadAnswer))?;
+        document.signature = signature;
+        document.key_version = version;
+        Ok(())
+    }
+}
+
+/// Starts a transaction for one company. The company is only set until the end of it, so the next
+/// one to use the connection has to say which company it wants.
+///
+/// Read committed is needed: after waiting for a series, the next statement has to see what the
+/// others saved in the meantime.
+pub(crate) async fn begin(
+    pool: &PgPool,
+    company: Uuid,
+) -> Result<Transaction<'static, Postgres>, sqlx::Error> {
+    // Safe, because the only thing that varies is a UUID.
+    pool.begin_with(AssertSqlSafe(format!(
+        "begin isolation level read committed;
+         set local open_fatura.company_id = '{company}';
+         set local lock_timeout = '10s';
+         set local idle_in_transaction_session_timeout = '30s'"
+    )))
+    .await
+}
+
+/// Stops the company, unless it's already stopped for this reason. It's saved with the rest of the
+/// transaction.
+pub(crate) async fn stop(
+    tx: &mut PgConnection,
+    company: Uuid,
+    problem: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "insert into integrity_failures (company_id, problem)
+         select $1, $2 where not exists (
+             select from integrity_failures
+             where company_id = current_company() and problem = $2 and closed_at is null
+         )",
+    )
+    .bind(company)
+    .bind(problem)
+    .execute(tx)
+    .await?;
+    Ok(())
+}
+
+/// A locked series, and the time at which it was locked.
+pub(crate) struct Series {
+    /// `None` if the user isn't in the company any more.
+    user_code: Option<String>,
+    pub kind: String,
+    pub code: String,
+    validation_code: String,
+    pub last_number: i64,
+    closed: bool,
+    stopped: bool,
+    now: i64,
+    local_time: String,
+    company_saved_at: Option<i64>,
+    /// Only [`Self::check_last`] gives it, after checking it.
+    pub last_document: Option<Json<serde_json::Value>>,
+    pub signature_before_last: Option<String>,
+}
+
+impl Series {
+    async fn lock(tx: &mut PgConnection, series: Uuid, user: Uuid) -> Result<Self, sqlx::Error> {
+        let row = sqlx::query("select * from lock_series($1, $2)")
+            .bind(series)
+            .bind(user)
+            .fetch_one(tx)
+            .await?;
+        Ok(Self {
+            user_code: row.try_get("user_code")?,
+            kind: row.try_get("kind")?,
+            code: row.try_get("code")?,
+            validation_code: row.try_get("validation_code")?,
+            last_number: row.try_get("last_number")?,
+            closed: row.try_get("closed")?,
+            stopped: row.try_get("stopped")?,
+            now: row.try_get("now")?,
+            local_time: row.try_get("local_time")?,
+            company_saved_at: row.try_get("company_saved_at")?,
+            last_document: row.try_get("last_document")?,
+            signature_before_last: row.try_get("signature_before_last")?,
+        })
+    }
+
+    /// The next document of the series, still without a signature.
+    fn next(
+        &self,
+        last: Option<&Document>,
+        id: Uuid,
+        draft: &Draft,
+        totals: &Totals,
+        producer: &Producer,
+    ) -> Result<(Document, Vec<Warning>), IssueError> {
+        if self.closed {
+            return Err(IssueError::SeriesClosed);
+        }
+        if self.kind != InvoiceType::Invoice.code() {
+            return Err(IssueError::UnsupportedType(self.kind.clone()));
+        }
+        let (today, _) = self.local_time.split_once('T').unwrap_or_default();
+        let date = draft.date.as_deref().unwrap_or(today);
+        let state = SeriesState {
+            first: 1,
+            last: last.map(|last| LastDocument {
+                sequence: last.number,
+                date: &last.date,
+                saved_at: last.saved_at,
+            }),
+            latest_saved_at_in_any_series: self.company_saved_at,
+        };
+        let clock = Clock {
+            today,
+            now: self.now,
+        };
+        let next = state.next(date, clock).map_err(IssueError::Numbering)?;
+        let sequence = next.sequence.to_string();
+        let number = DocumentNumber {
+            kind: &self.kind,
+            series: &self.code,
+            sequence: &sequence,
+        };
+        let atcud = number
+            .atcud(&self.validation_code)
+            .map_err(|_| SaftError::InvalidField("ATCUD"))?;
+        let lines = draft.document_lines(date)?;
+        let taxes = totals.taxes.iter().map(|tax| DocumentTax {
+            tax_region: tax.tax_region.code().to_string(),
+            vat_category: tax.vat_category.code().to_string(),
+            vat_percent: tax.vat_percent.to_string(),
+            base: tax.base.to_string(),
+            vat: tax.vat.to_string(),
+        });
+        let customer = draft.customer.as_ref();
+        let unknown = Address::UNKNOWN;
+        let copy = |field: fn(&DraftCustomer) -> &String, otherwise: &str| {
+            customer.map_or(otherwise.to_string(), |customer| field(customer).clone())
+        };
+        let document = Document {
+            id,
+            series_id: draft.series_id,
+            number: next.sequence,
+            document_number: number.to_string(),
+            atcud,
+            date: date.to_string(),
+            system_entry_date: self.local_time.clone(),
+            saved_at: self.now,
+            user_code: self.user_code.clone().ok_or(IssueError::UnknownUser)?,
+            cash_vat: draft.cash_vat,
+            // Every series is for training. The database refuses any other.
+            issuer_nif: producer.nif.clone(),
+            issuer_name: producer.name.clone(),
+            issuer_address: producer.address.clone(),
+            issuer_city: producer.city.clone(),
+            issuer_postal_code: producer.postal_code.clone(),
+            customer_id: customer.map(|customer| customer.id),
+            customer_code: copy(|customer| &customer.code, FINAL_CONSUMER),
+            customer_nif: customer
+                .and_then(|customer| customer.nif.clone())
+                .unwrap_or_else(|| FINAL_CONSUMER_NIF.to_string()),
+            customer_name: copy(|customer| &customer.name, FINAL_CONSUMER),
+            customer_address: copy(|customer| &customer.address, unknown.detail),
+            customer_city: copy(|customer| &customer.city, unknown.city),
+            customer_postal_code: copy(|customer| &customer.postal_code, unknown.postal_code),
+            customer_country: copy(|customer| &customer.country, unknown.country),
+            taxes: taxes.collect(),
+            net: totals.net.to_string(),
+            vat: totals.vat.to_string(),
+            gross: totals.gross.to_string(),
+            signature: String::new(),
+            key_version: 0,
+            lines,
+            content_hash: String::new(),
+        };
+        Ok((document, next.warnings))
+    }
+}
+
+/// Whether SAF-T can have the document. Afterwards it can't be corrected, and it would block the
+/// file of its whole period.
+///
+/// It doesn't compare the VAT rates with the ones in the engine. That list may be missing a regional
+/// budget, and refusing a rate that is right would stop someone from invoicing. The screen is what
+/// has to warn about a rate that isn't in the list.
+fn check(document: &Document, lines: &[Line], totals: &Totals) -> Result<(), SaftError> {
+    // Its header doesn't take periods before this, so no file could have the document.
+    let is_recent = |date: &str| date >= "2000-01-01";
+    if !is_recent(&document.date) {
+        return Err(SaftError::InvalidField("InvoiceDate"));
+    }
+    let mut invoice_lines = Vec::with_capacity(lines.len());
+    for (line, amounts) in document.lines.iter().zip(lines) {
+        let kind = match line.product_kind.as_str() {
+            "P" => ProductType::Product,
+            "S" => ProductType::Service,
+            "O" => ProductType::Other,
+            "E" => ProductType::ExciseDuty,
+            "I" => ProductType::TaxOrCharge,
+            _ => return Err(SaftError::InvalidField("ProductType")),
+        };
+        if !is_recent(&line.tax_point_date) {
+            return Err(SaftError::InvalidField("TaxPointDate"));
+        }
+        Product {
+            kind,
+            code: &line.product_code,
+            description: &line.product_description,
+            barcode: None,
+        }
+        .check()?;
+        let exemption = line
+            .exemption_code
+            .as_deref()
+            .and_then(ExemptionReason::from_code)
+            .filter(|reason| reason.is_valid_on(&document.date));
+        if exemption.is_none() && line.exemption_code.is_some() {
+            return Err(SaftError::InvalidField("TaxExemptionCode"));
+        }
+        invoice_lines.push(InvoiceLine {
+            line: amounts,
+            product_code: &line.product_code,
+            product_description: &line.product_description,
+            description: &line.description,
+            unit: &line.unit,
+            tax_point_date: &line.tax_point_date,
+            references: &[],
+            exemption,
+        });
+    }
+    Customer {
+        id: &document.customer_code,
+        tax_id: &document.customer_nif,
+        name: &document.customer_name,
+        address: Address {
+            detail: &document.customer_address,
+            city: &document.customer_city,
+            postal_code: &document.customer_postal_code,
+            country: &document.customer_country,
+        },
+        self_billing: false,
+    }
+    .check()?;
+    Invoice {
+        number: &document.document_number,
+        atcud: &document.atcud,
+        status: StatusChange {
+            status: InvoiceStatus::Normal,
+            date: &document.system_entry_date,
+            reason: None,
+            user: &document.user_code,
+        },
+        signature: None,
+        date: &document.date,
+        kind: InvoiceType::Invoice,
+        cash_vat: document.cash_vat,
+        user: &document.user_code,
+        system_entry_date: &document.system_entry_date,
+        customer_id: &document.customer_code,
+        lines: &invoice_lines,
+        totals,
+        payments: &[],
+        withholdings: &[],
+    }
+    .check()
+}
+
+/// Whether the QR code can have the document. It refuses some things that SAF-T takes, and a
+/// document can't be printed without it.
+fn check_qr(document: &Document, totals: &Totals) -> Result<(), IssueError> {
+    QrFields {
+        issuer_nif: &document.issuer_nif,
+        customer_tax_id: &document.customer_nif,
+        customer_country: &document.customer_country,
+        document_type: InvoiceType::Invoice.code(),
+        status: InvoiceStatus::Normal.code(),
+        date: &document.date,
+        number: &document.document_number,
+        atcud: &document.atcud,
+        amounts: Amounts::ByTax(&totals.taxes),
+        stamp_duty: Decimal::ZERO,
+        withheld: Decimal::ZERO,
+        signature: Some(&document.signature),
+        certificate: 0,
+        other: None,
+    }
+    .message()
+    .map(drop)
+    .map_err(IssueError::Qr)
+}

@@ -1,0 +1,197 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+use open_fatura_motor::{IssuedDocument, parse_decimal};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use uuid::Uuid;
+
+/// A document as it was issued. The names are the ones in the database, and amounts are text, so
+/// that they stay exact.
+///
+/// The content hash depends on the names, the order and the format of these fields. Never change
+/// them. A new field has to be left out of the JSON in the documents that don't have it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Document {
+    /// The one of the draft it came from.
+    pub id: Uuid,
+    pub series_id: Uuid,
+    pub number: u64,
+    /// As it was signed, such as `FT A/1`.
+    pub document_number: String,
+    pub atcud: String,
+    pub date: String,
+    /// Local time.
+    pub system_entry_date: String,
+    /// Seconds since 1970 (UTC).
+    pub saved_at: i64,
+    pub user_code: String,
+    pub cash_vat: bool,
+    /// What the header shows. In training series it's who makes the program.
+    pub issuer_nif: String,
+    pub issuer_name: String,
+    pub issuer_address: String,
+    pub issuer_city: String,
+    pub issuer_postal_code: String,
+    /// `None` for a final consumer.
+    pub customer_id: Option<Uuid>,
+    pub customer_code: String,
+    pub customer_nif: String,
+    pub customer_name: String,
+    pub customer_address: String,
+    pub customer_city: String,
+    pub customer_postal_code: String,
+    pub customer_country: String,
+    pub taxes: Vec<DocumentTax>,
+    pub net: String,
+    pub vat: String,
+    pub gross: String,
+    pub signature: String,
+    pub key_version: u32,
+    pub lines: Vec<DocumentLine>,
+    /// SHA-256 of everything above, in hexadecimal.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub content_hash: String,
+}
+
+/// What the document charges in one region at one VAT rate.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DocumentTax {
+    pub tax_region: String,
+    pub vat_category: String,
+    pub vat_percent: String,
+    pub base: String,
+    pub vat: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DocumentLine {
+    pub line_number: u16,
+    pub product_id: Uuid,
+    pub product_code: String,
+    pub product_kind: String,
+    pub product_description: String,
+    pub description: String,
+    pub unit: String,
+    pub quantity: String,
+    pub unit_price: String,
+    pub discount_percent: String,
+    pub tax_region: String,
+    pub vat_category: String,
+    pub vat_percent: String,
+    pub exemption_code: Option<String>,
+    /// What the document prints to explain why there is no VAT.
+    pub exemption_mention: Option<String>,
+    pub tax_point_date: String,
+}
+
+/// The SHA-256 of the JSON of something, in hexadecimal.
+pub(crate) fn sha256(content: &impl Serialize) -> String {
+    // It can't fail, because every field is text or a number. If it did, no hash would match.
+    let content = serde_json::to_vec(content).unwrap_or_default();
+    let hash = Sha256::digest(content);
+    hash.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+impl Document {
+    /// The signature only covers the date, the time, the number, the total and the previous
+    /// signature. This covers the rest, so that a change made directly in the database shows.
+    /// It has no secret, so it doesn't stop someone who also works out the new hash.
+    pub(crate) fn hash(&self) -> String {
+        let content = Self {
+            content_hash: String::new(),
+            ..self.clone()
+        };
+        sha256(&content)
+    }
+
+    /// What was signed. `None` if the total isn't a number.
+    pub(crate) fn signed(&self) -> Option<IssuedDocument<'_>> {
+        Some(IssuedDocument {
+            date: &self.date,
+            system_entry_date: &self.system_entry_date,
+            number: &self.document_number,
+            gross: parse_decimal(&self.gross)?,
+            signature: &self.signature,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// If this fails, no document issued before the change matches its hash any more, and every
+    /// company stops. Fix the code, not the test.
+    #[test]
+    fn the_hash_of_a_document_never_changes() {
+        let text = |value: &str| value.to_string();
+        let line = DocumentLine {
+            line_number: 1,
+            product_id: Uuid::from_u128(3),
+            product_code: text("P1"),
+            product_kind: text("S"),
+            product_description: text("Consultoria"),
+            description: text("Reuniões \"A\""),
+            unit: text("h"),
+            quantity: text("1.50"),
+            unit_price: text("10"),
+            discount_percent: text("0"),
+            tax_region: text("PT"),
+            vat_category: text("ISE"),
+            vat_percent: text("0"),
+            exemption_code: Some(text("M07")),
+            exemption_mention: Some(text("Isento artigo 9.º do CIVA")),
+            tax_point_date: text("2026-03-10"),
+        };
+        let taxed = DocumentLine {
+            line_number: 2,
+            vat_category: text("NOR"),
+            vat_percent: text("23"),
+            exemption_code: None,
+            exemption_mention: None,
+            ..line.clone()
+        };
+        let document = Document {
+            id: Uuid::from_u128(1),
+            series_id: Uuid::from_u128(2),
+            number: 1,
+            document_number: text("FT A/1"),
+            atcud: text("AAAA1111-1"),
+            date: text("2026-03-10"),
+            system_entry_date: text("2026-03-10T15:00:00"),
+            saved_at: 1_773_154_800,
+            user_code: text("ana"),
+            cash_vat: false,
+            issuer_nif: text("599999993"),
+            issuer_name: text("Produtor"),
+            issuer_address: text("Rua"),
+            issuer_city: text("Lisboa"),
+            issuer_postal_code: text("1000-001"),
+            customer_id: None,
+            customer_code: text("Consumidor final"),
+            customer_nif: text("999999990"),
+            customer_name: text("Consumidor final"),
+            customer_address: text("Desconhecido"),
+            customer_city: text("Desconhecido"),
+            customer_postal_code: text("Desconhecido"),
+            customer_country: text("Desconhecido"),
+            taxes: vec![DocumentTax {
+                tax_region: text("PT"),
+                vat_category: text("NOR"),
+                vat_percent: text("23"),
+                base: text("15.00"),
+                vat: text("3.45"),
+            }],
+            net: text("30.00"),
+            vat: text("3.45"),
+            gross: text("33.45"),
+            signature: text("signature"),
+            key_version: 1,
+            lines: vec![line, taxed],
+            content_hash: text("isn't part of itself"),
+        };
+        assert_eq!(
+            document.hash(),
+            "7c7905f26b1571be69c662d3a58f36d9dfef92c933b24631a2d92777efd21cdf"
+        );
+    }
+}

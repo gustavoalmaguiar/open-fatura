@@ -1,0 +1,354 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! What's left when something dies half way: no gaps, no repeated numbers and no half documents.
+#![allow(clippy::unwrap_used)]
+
+mod common;
+
+use common::{APP, Company, Server, Signing, assert_intact, issuer};
+use open_fatura_assinatura::{SignRequest, SignResponse, Signer};
+use open_fatura_servidor::{Document, IssueError, Issuer, SignerError, SigningProgram};
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use tokio::task::JoinSet;
+use tokio::time::{sleep, timeout};
+use uuid::Uuid;
+
+type Check = fn(&SignerError) -> bool;
+
+/// Something in the place of the signing program, which does this with each connection.
+fn impostor(
+    server: &Server,
+    mut answer: impl FnMut(UnixStream) + Send + 'static,
+) -> SigningProgram {
+    let socket = server
+        .folder()
+        .join(format!("i{}", Uuid::now_v7().simple()));
+    let listener = UnixListener::bind(&socket).unwrap();
+    std::thread::spawn(move || {
+        listener
+            .incoming()
+            .for_each(|stream| answer(stream.unwrap()))
+    });
+    SigningProgram::new(socket).with_patience(Duration::from_millis(300))
+}
+
+fn read(stream: &UnixStream) -> String {
+    let mut request = String::new();
+    BufReader::new(stream).read_line(&mut request).unwrap();
+    request
+}
+
+#[tokio::test]
+async fn a_bad_signing_program_never_uses_a_number() {
+    let server = Server::new().await;
+    let signing = Signing::start(&server);
+    let mut app = server.connect(APP).await;
+    let company = Company::new(&mut app, 1).await;
+    let draft = company.draft(&mut app).await;
+
+    let private_key = signing.private_key();
+    let nobody = SigningProgram::new(server.folder().join("nobody"));
+    let silent = impostor(&server, |stream| {
+        read(&stream);
+        std::thread::sleep(Duration::from_secs(2));
+    });
+    let gone = impostor(&server, |stream| {
+        read(&stream);
+    });
+    let nonsense = impostor(&server, |mut stream| {
+        read(&stream);
+        let _ = stream.write_all(b"nonsense\n");
+    });
+    let endless = impostor(&server, |mut stream| {
+        read(&stream);
+        while stream.write_all(&[b'a'; 1000]).is_ok() {}
+    });
+    let half = impostor(&server, |mut stream| {
+        read(&stream);
+        let _ = stream.write_all(b"{\"result\":\"signed\",\"signature\":\"");
+    });
+    let refuses = impostor(&server, |mut stream| {
+        read(&stream);
+        let _ = stream.write_all(b"{\"result\":\"refused\",\"reason\":\"no\"}\n");
+    });
+    // A true signature, but of another total.
+    let other_document = impostor(&server, move |mut stream| {
+        let mut request: SignRequest = serde_json::from_str(&read(&stream)).unwrap();
+        request.gross = "1.00".into();
+        let signature = Signer::load(&private_key, 1)
+            .unwrap()
+            .sign(&request)
+            .unwrap();
+        let answer = SignResponse::Signed {
+            signature,
+            key_version: 1,
+        };
+        let _ = writeln!(stream, "{}", serde_json::to_string(&answer).unwrap());
+    });
+
+    let expected: [(SigningProgram, Check); 8] = [
+        (nobody, |error| matches!(error, SignerError::Unavailable(_))),
+        (silent, |error| matches!(error, SignerError::TimedOut)),
+        (gone, |error| matches!(error, SignerError::Unavailable(_))),
+        (nonsense, |error| matches!(error, SignerError::BadAnswer)),
+        (endless, |error| matches!(error, SignerError::BadAnswer)),
+        (half, |error| matches!(error, SignerError::BadAnswer)),
+        (refuses, |error| matches!(error, SignerError::Refused(_))),
+        (other_document, |error| {
+            matches!(error, SignerError::BadAnswer)
+        }),
+    ];
+    for (number, (signer, is_expected)) in expected.into_iter().enumerate() {
+        let issuer = issuer(&server, signing.key(), signer).await;
+        let start = Instant::now();
+        let result = company.issue(&issuer, draft).await;
+        assert!(start.elapsed() < Duration::from_secs(1), "{number}");
+        let Err(IssueError::Signer(error)) = result else {
+            panic!("{number}");
+        };
+        assert!(is_expected(&error), "{number}: {error}");
+    }
+
+    let issuer = issuer(&server, signing.key(), signing.program()).await;
+    let document = company.issue(&issuer, draft).await;
+    assert_eq!(document.unwrap().document_number, "FT A/1");
+    assert_intact(&server, &signing, 1).await;
+}
+
+/// Something changes between the moment in which it's read and the one in which it's saved.
+#[tokio::test]
+async fn what_changes_half_way_is_read_again() {
+    let server = Server::new().await;
+    let signing = Signing::start(&server);
+    let mut app = server.connect(APP).await;
+    let mut other = server.connect(APP).await;
+    let signer = Signer::load(&signing.private_key(), 1).unwrap();
+    let runtime = tokio::runtime::Handle::current();
+    let (sender, changes) = std::sync::mpsc::channel::<(Company, &str)>();
+    // The document waits here for its signature, so this is where someone else gets in.
+    let meddler = impostor(&server, move |mut stream| {
+        let request: SignRequest = serde_json::from_str(&read(&stream)).unwrap();
+        if let Ok((company, change)) = changes.try_recv() {
+            runtime.block_on(company.run(&mut other, change)).unwrap();
+        }
+        let answer = SignResponse::Signed {
+            signature: signer.sign(&request).unwrap(),
+            key_version: 1,
+        };
+        writeln!(stream, "{}", serde_json::to_string(&answer).unwrap()).unwrap();
+    });
+    let issuer = issuer(&server, signing.key(), meddler).await;
+    for change in [
+        "update customers set nif = null, name = 'Outro'",
+        "update products set description = 'Outra'",
+    ] {
+        let company = Company::new(&mut app, 1).await;
+        let draft = company.draft(&mut app).await;
+        sender.send((company.clone(), change)).unwrap();
+        let result = company.issue(&issuer, draft).await;
+        assert!(matches!(result, Err(IssueError::Busy)), "{change}");
+        let again = company.issue(&issuer, draft).await;
+        assert_eq!(again.unwrap().document_number, "FT A/1", "{change}");
+    }
+    assert_intact(&server, &signing, 2).await;
+}
+
+/// Someone saves the draft while the document waits for its signature.
+#[tokio::test]
+async fn whoever_changes_a_draft_waits_while_it_is_issued() {
+    let server = Server::new().await;
+    let signing = Signing::start(&server);
+    let mut app = server.connect(APP).await;
+    let signer = Signer::load(&signing.private_key(), 1).unwrap();
+    let runtime = tokio::runtime::Handle::current();
+    let (sender, saves) = std::sync::mpsc::channel();
+    let slow = impostor(&server, move |mut stream| {
+        let request: SignRequest = serde_json::from_str(&read(&stream)).unwrap();
+        runtime.spawn(saves.recv().unwrap());
+        std::thread::sleep(Duration::from_millis(100));
+        let answer = SignResponse::Signed {
+            signature: signer.sign(&request).unwrap(),
+            key_version: 1,
+        };
+        writeln!(stream, "{}", serde_json::to_string(&answer).unwrap()).unwrap();
+    });
+    let issuer = issuer(&server, signing.key(), slow).await;
+    for change in [
+        "update draft_lines set quantity = 100",
+        "update drafts set date = '2999-01-01'",
+    ] {
+        let company = Company::new(&mut app, 1).await;
+        let draft = company.draft(&mut app).await;
+        let mut other = server.connect(APP).await;
+        let (done, saved) = tokio::sync::oneshot::channel();
+        let changing = company.clone();
+        let save = async move {
+            let _ = done.send(changing.run(&mut other, change).await);
+        };
+        sender.send(save).unwrap();
+        let document = company.issue(&issuer, draft).await.unwrap();
+        assert_eq!(document.lines[0].quantity, "1.50");
+        // There was nothing left to change, and whoever saved it finds out.
+        assert_eq!(saved.await.unwrap().unwrap(), 0, "{change}");
+    }
+}
+
+/// While a document waits for its signature, others can still write drafts for the same series.
+#[tokio::test]
+async fn others_go_on_writing_drafts_while_one_is_issued() {
+    let server = Server::new().await;
+    let signing = Signing::start(&server);
+    let mut app = server.connect(APP).await;
+    let mut other = server.connect(APP).await;
+    let company = Company::new(&mut app, 1).await;
+    let draft = company.draft(&mut app).await;
+    let signer = Signer::load(&signing.private_key(), 1).unwrap();
+    let runtime = tokio::runtime::Handle::current();
+    let writer = company.clone();
+    let slow = impostor(&server, move |mut stream| {
+        let request: SignRequest = serde_json::from_str(&read(&stream)).unwrap();
+        // If it waited for the document, it would also wait for the signature, which comes later.
+        let _inside = runtime.enter();
+        let new = timeout(Duration::from_millis(200), writer.draft(&mut other));
+        if runtime.block_on(new).is_err() {
+            return;
+        }
+        let answer = SignResponse::Signed {
+            signature: signer.sign(&request).unwrap(),
+            key_version: 1,
+        };
+        writeln!(stream, "{}", serde_json::to_string(&answer).unwrap()).unwrap();
+    });
+    let issuer = issuer(&server, signing.key(), slow).await;
+    let document = company.issue(&issuer, draft).await.unwrap();
+    assert_eq!(document.number, 1);
+}
+
+/// Issues drafts from several tasks until they all come out, whatever happens meanwhile. Gives the
+/// documents, by draft.
+fn issue_all(issuer: &Arc<Issuer>, work: Vec<(Company, Uuid)>) -> JoinSet<HashMap<Uuid, Document>> {
+    let mut tasks = JoinSet::new();
+    for part in work.chunks(work.len().div_ceil(8)) {
+        let (issuer, part) = (Arc::clone(issuer), part.to_vec());
+        tasks.spawn(async move {
+            let start = Instant::now();
+            let mut documents = HashMap::new();
+            for (company, draft) in part {
+                let document = loop {
+                    match company.issue(&issuer, draft).await {
+                        Ok(document) => break document,
+                        Err(IssueError::Stopped) => panic!("stopped"),
+                        Err(error) => assert!(start.elapsed().as_secs() < 60, "{error}"),
+                    }
+                    sleep(Duration::from_millis(5)).await;
+                };
+                documents.insert(draft, document);
+            }
+            documents
+        });
+    }
+    tasks
+}
+
+/// Drafts of two companies, most of them in the same series.
+async fn work(server: &Server, drafts: usize) -> Vec<(Company, Uuid)> {
+    let mut app = server.connect(APP).await;
+    let companies = [
+        Company::new(&mut app, 1).await,
+        Company::new(&mut app, 2).await,
+    ];
+    let mut work = Vec::new();
+    for number in 0..drafts {
+        let (company, series) = match number % 6 {
+            0 => (&companies[0], 0),
+            1 => (&companies[1], 1),
+            _ => (&companies[1], 0),
+        };
+        work.push((company.clone(), company.draft_in(&mut app, series).await));
+    }
+    work
+}
+
+/// Every draft became one document, and it's the one that whoever issued it got.
+async fn assert_kept(issuer: &Issuer, work: &[(Company, Uuid)], told: &HashMap<Uuid, Document>) {
+    for (company, draft) in work {
+        let saved = company.issue(issuer, *draft).await.unwrap();
+        assert!(told[draft] == saved);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_is_lost_when_postgres_dies() {
+    let mut server = Server::new().await;
+    let signing = Signing::start(&server);
+    let work = work(&server, 150).await;
+    let issuer = Arc::new(issuer(&server, signing.key(), signing.program()).await);
+    let mut tasks = issue_all(&issuer, work.clone());
+    let mut crashes = 0;
+    let mut told = HashMap::new();
+    loop {
+        match timeout(Duration::from_millis(150), tasks.join_next()).await {
+            Ok(Some(documents)) => told.extend(documents.unwrap()),
+            Ok(None) => break,
+            Err(_) if crashes < 5 => {
+                server.crash();
+                server.restart();
+                crashes += 1;
+            }
+            Err(_) => {}
+        }
+    }
+    assert!(crashes >= 3, "it ended too soon: {crashes}");
+    assert_intact(&server, &signing, 150).await;
+    assert_kept(&issuer, &work, &told).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_is_lost_when_the_signing_program_dies() {
+    let server = Server::new().await;
+    let mut signing = Signing::start(&server);
+    let work = work(&server, 150).await;
+    let issuer = Arc::new(issuer(&server, signing.key(), signing.program()).await);
+    let mut tasks = issue_all(&issuer, work.clone());
+    let mut deaths = 0;
+    let mut told = HashMap::new();
+    loop {
+        match timeout(Duration::from_millis(150), tasks.join_next()).await {
+            Ok(Some(documents)) => told.extend(documents.unwrap()),
+            Ok(None) => break,
+            Err(_) if deaths < 5 => {
+                signing.kill();
+                sleep(Duration::from_millis(30)).await;
+                signing.restart();
+                deaths += 1;
+            }
+            Err(_) => {}
+        }
+    }
+    assert!(deaths >= 3, "it ended too soon: {deaths}");
+    assert_intact(&server, &signing, 150).await;
+    assert_kept(&issuer, &work, &told).await;
+}
+
+/// The person closes the page, and the server drops the request at any point.
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_is_lost_when_whoever_asked_goes_away() {
+    let server = Server::new().await;
+    let signing = Signing::start(&server);
+    let work = work(&server, 60).await;
+    let issuer = Arc::new(issuer(&server, signing.key(), signing.program()).await);
+    let mut gone = 0;
+    for (number, (company, draft)) in work.iter().enumerate() {
+        let patience = Duration::from_micros(number as u64 * 400);
+        let issue = company.issue(&issuer, *draft);
+        gone += usize::from(timeout(patience, issue).await.is_err());
+    }
+    assert!(gone >= 10, "{gone}");
+    let told = issue_all(&issuer, work.clone()).join_all().await;
+    let told = told.into_iter().flatten().collect();
+    assert_intact(&server, &signing, 60).await;
+    assert_kept(&issuer, &work, &told).await;
+}
