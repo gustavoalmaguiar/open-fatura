@@ -52,6 +52,7 @@ Se um segredo chegar a um commit, considera-o perdido: revoga-o primeiro, limpa 
 ## Commits e pull requests
 
 - Commits pequenos, assinados e com `Signed-off-by` (`git commit -s`), que confirma o [DCO](https://developercertificate.org/).
+- Commits e títulos de pull requests seguem os [Conventional Commits](https://www.conventionalcommits.org/pt-br/v1.0.0/): `tipo(âmbito): descrição`, por exemplo `feat(motor): add document totals`. O âmbito é opcional. Um `!` antes dos dois pontos assinala uma alteração incompatível. Tipos: `feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`, `build`, `ci`, `chore` e `revert`.
 - Não juntar linhas de atribuição a ferramentas de IA.
 - Nada vai direto para `main`. O pull request diz o que muda, porquê e como foi testado.
 - Quem envia tem de perceber e saber explicar o código, com ou sem IA. Contribuições externas começam por um issue aceite.
@@ -77,6 +78,8 @@ Verificar as regras do repositório, em todo o histórico ou só num intervalo d
 scripts/check_repository.py
 scripts/check_repository.py origin/main..HEAD
 ```
+
+Com `PR_TITLE="feat: ..."` antes do comando, verifica também o título do pull request.
 
 Se mudares essa verificação, corre `scripts/test_check_repository.py`. Ela não apanha tudo: nomes, moradas e ficheiros comprimidos continuam a precisar de alguém que os veja.
 

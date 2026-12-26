@@ -14,8 +14,9 @@ Tudo aqui é público. Não envies faturas, ficheiros SAF-T, nomes, moradas ou N
 
 ## Commits
 
-Cada commit precisa de duas coisas:
+Cada commit precisa de três coisas:
 
+- **Uma mensagem no formato dos [Conventional Commits](https://www.conventionalcommits.org/pt-br/v1.0.0/)**, como `fix(motor): refuse malformed numbers`. Os tipos aceites estão no [AGENTS.md](AGENTS.md#commits-e-pull-requests). O título do pull request segue o mesmo formato.
 - **`Signed-off-by`.** Usa `git commit -s`. Com essa linha confirmas o [Developer Certificate of Origin](https://developercertificate.org/): escreveste o código ou tens o direito de o contribuir. Continuas a ser dono do que escreveste. Não pedimos que cedas direitos.
 - **Assinatura.** O GitHub explica [como configurar](https://docs.github.com/en/authentication/managing-commit-signature-verification).
 

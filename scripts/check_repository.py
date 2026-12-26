@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Checks the rules in AGENTS.md that a machine can check.
 
-Usage: scripts/check_repository.py [commit-range]
+Usage: [PR_TITLE=title] scripts/check_repository.py [commit-range]
 
 Without a range, it checks the whole history of HEAD. It reads every version of every file
 instead of diffs: a file that was committed and later deleted is still public, and diffs leave
@@ -11,6 +11,7 @@ out merges and binary files.
 It never prints the values it finds, because CI logs are public.
 """
 
+import os
 import re
 import subprocess
 import sys
@@ -27,6 +28,22 @@ NIF_FIELD = re.compile(
 )
 # The example NIF used by the AT and the generic one for final consumers.
 ALLOWED_NIFS = {"599999993", "999999990"}
+# https://www.conventionalcommits.org/en/v1.0.0/ only names feat and fix. The rest are the usual ones.
+CONVENTIONAL = re.compile(
+    r"(build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test)(\([\w./-]+\))?!?: \S.*"
+)
+# Already in main, which can't be rewritten, when the rule was added. Never add to this list.
+BEFORE_CONVENTIONAL = {
+    "c1378c31ba10ce7d86868d00512564258fd98164",
+    "d7884f1c6fe04049568ed9311e53436f4d052f6c",
+    "d80b62eb3f1b4300a3d1b848044cf175067cd35e",
+    "3951a3c682547327e9748bc094dc5fe324627af6",
+    "1765b86cec9ffdf72e7a7c0f52bbd91d0c0125fb",
+    "20015453b63163895d9608ef7eb3efd1bf9226db",
+    "28c7a445a8e19a6586a1f29c3f8b48a6a0231708",
+    "0e29ca142f29b113576e3b89acb6dbbb541df7e5",
+    "2610bc0a64ba00a9e88b920c91887ec532a84c0d",
+}
 
 
 def git(*args):
@@ -64,14 +81,15 @@ def has_other_nif(field, value):
     return any(re.search(r"\d", nif) and nif not in ALLOWED_NIFS for nif in nifs)
 
 
-def check(commits):
+def check(commits, title):
     problems = {
         "files that must never be committed": {n for n in file_names(commits) if SECRET_NAME.search(n)},
         "private key in": set(),
         "SAF-T file with a NIF that isn't an example": set(),
         "commits without Signed-off-by (use: git commit -s)": set(),
+        "not a conventional commit (use: type(scope): description)": set(),
     }
-    _, keys, nifs, unsigned = problems.values()
+    _, keys, nifs, unsigned, unconventional = problems.values()
 
     for kind, object_id, path, text in objects(commits):
         if PRIVATE_KEY.search(text):
@@ -86,13 +104,21 @@ def check(commits):
         commit, _, signer = line.partition("\0")
         if not signer.strip():
             unsigned.add(commit)
+
+    for line in git("log", "--no-merges", "--format=%H %s", commits, "--").split("\n")[:-1]:
+        commit, _, subject = line.partition(" ")
+        if commit not in BEFORE_CONVENTIONAL and not CONVENTIONAL.fullmatch(subject):
+            unconventional.add(f"{commit[:9]} {subject}")
+    if title and not CONVENTIONAL.fullmatch(title):
+        # Anyone can write the title, and GitHub obeys commands that it finds in the log.
+        unconventional.add("pull request title")
     return problems
 
 
 def main():
     sys.stderr.reconfigure(errors="backslashreplace")
     try:
-        problems = check(sys.argv[1] if len(sys.argv) > 1 else "HEAD")
+        problems = check(sys.argv[1] if len(sys.argv) > 1 else "HEAD", os.environ.get("PR_TITLE"))
     except subprocess.CalledProcessError:
         return 2  # Git has already explained why.
     for problem, places in problems.items():
