@@ -2,6 +2,8 @@
 
 Faturação open source, a começar por Portugal. Este ficheiro diz como trabalhar no repositório, a pessoas e a agentes. **Tudo aqui é público**, incluindo commits, issues e este ficheiro.
 
+Antes de mexer em dados ou em regras fiscais, lê [docs/como-trabalhamos.md](docs/como-trabalhamos.md): o método, e o que já nos custou tempo. Os textos oficiais estão em [docs/fontes-da-lei.md](docs/fontes-da-lei.md).
+
 ## O que nunca pode falhar
 
 1. **Nenhuma fatura real antes da certificação da AT.** Até lá, todos os documentos saem em modo de formação: série própria, marca de água, cabeçalho com os dados de quem produz o programa em vez dos da empresa e a frase "Documento emitido para fins de Formação" (Despacho n.º 8632/2014, ponto 1.5; a marca de água é regra nossa). Nunca imprimir "Processado por programa certificado".
@@ -37,6 +39,7 @@ Se um segredo chegar a um commit, considera-o perdido: revoga-o primeiro, limpa 
 ## Regras fiscais
 
 - Cada regra traz o artigo da lei num comentário e um teste contra um ficheiro ou regra oficial.
+- Cada proteção do servidor tem uma sabotagem em `servidor/sabotages.py`, que a estraga de propósito, e um teste que dá por isso.
 - Se a lei for ambígua, escreve a dúvida em vez de escolher em silêncio: no código e em [docs/duvidas-at.md](docs/duvidas-at.md). Memória, blogues e outros programas não são fonte.
 - O esquema oficial do SAF-T é XSD 1.1. Usa um validador que verifique as regras `xs:assert`; o `xmllint` não o faz.
 - Uma alteração ao cálculo, à assinatura, à numeração ou ao SAF-T vai sozinha num pull request.
@@ -90,6 +93,19 @@ cargo fmt --all --check
 scripts/fetch-official-files.sh
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
+```
+
+Sabotagens do servidor. O primeiro comando só confirma que todas ainda se aplicam ao código. O segundo corre-as em cópias, numa pasta temporária, e leva alguns minutos. Também aceita parte de um nome, para correr só essas.
+
+```sh
+scripts/sabotage.py --check
+scripts/sabotage.py
+```
+
+Medir a exportação do SAF-T, com 100 mil documentos inventados. Leva alguns minutos e não deve haver mais nada a compilar.
+
+```sh
+scripts/measure-export.py
 ```
 
 Os testes de `servidor/` criam um Postgres 18 temporário para cada teste e apagam-no no fim. Só precisam dos programas `initdb` e `postgres` no `PATH`. Não usam nenhuma base de dados que já exista.
