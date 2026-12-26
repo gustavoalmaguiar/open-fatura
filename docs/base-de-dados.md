@@ -10,7 +10,7 @@ A regra geral é esta: o que nunca pode falhar está na própria base de dados. 
 |---|---|---|
 | `companies` | Empresa, NIF, morada, fuso horário | Sim, menos o NIF |
 | `users`, `memberships` | Pessoas, e o nome, o papel e o código de cada uma em cada empresa | Sim. O código nunca muda nem se reutiliza (Despacho n.º 8632/2014, 3.3.6) |
-| `series` | Tipo, código, código de validação da AT, último número usado | Só o último número, de um em um, e o fecho |
+| `series` | Tipo, código, código de validação da AT, se é de IVA de caixa, último número usado | Só o último número, de um em um, e o fecho |
 | `customers`, `products` | Fichas | Sim. Depois do primeiro documento, com os bloqueios do Despacho (3.3.3 a 3.3.5) |
 | `drafts`, `draft_lines` | Rascunhos, que podem estar incompletos | Sim, e apagam-se |
 | `documents`, `document_lines` | Documentos emitidos, com uma cópia dos dados de quem emite, do cliente, dos artigos e das taxas | **Nunca** |
@@ -36,17 +36,137 @@ Nenhuma das duas pode ser superutilizador nem ter `BYPASSRLS`. A separação ent
 - **Só séries de formação.** `series.training` só aceita verdadeiro. Para emitir faturas reais, depois da certificação, é preciso uma migração nova.
 - **Numeração sem falhas.** Um documento só entra se levar o número a seguir ao último da sua série, e é essa entrada que faz avançar a série. Vale para qualquer conta.
 - **Documentos que não mudam.** Um gatilho recusa alterar, apagar ou esvaziar as tabelas, seja qual for a conta. Outro recusa juntar linhas a um documento que já existe.
+- **IVA de caixa numa série própria.** As faturas deste regime "devem ter uma série especial" ([Decreto-Lei n.º 71/2013](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Decreto_Lei_71_2013.pdf), anexo, artigo 6.º, n.º 1). O regime é da série e não da empresa, porque há vendas que ficam de fora, como as feitas a consumidores (artigo 1.º, n.º 3). Escolher a série certa para cada venda fica para os ecrãs.
 - **Fichas bloqueadas pelo uso.** O primeiro documento marca o cliente e os artigos. A partir daí, a base de dados aplica os bloqueios do Despacho.
 - **Empresa parada.** Enquanto houver uma falha aberta em `integrity_failures`, a empresa não recebe documentos. Só a conta que cria as tabelas a pode fechar.
 - **Uma empresa de cada vez.** Cada transação diz de que empresa é, com `open_fatura.company_id`. Sem isso, não aparece nada e não se escreve nada. As ligações entre tabelas incluem sempre a empresa, porque as chaves estrangeiras não obedecem a esta separação.
 - **Valores exatos.** Dinheiro e quantidades estão em `numeric` sem casas fixas. Um `numeric(12,2)` arredondaria sem avisar.
 
+## Emitir uma fatura
+
+O número, a hora, a assinatura e a gravação estão na mesma transação. Se um passo falhar, nada fica gravado e o número não se gasta.
+
+1. **Bloqueia o rascunho** e lê o que ele leva da empresa, do cliente e dos artigos. Se o rascunho já deu uma fatura, devolve essa fatura.
+2. **Compara com o que a pessoa viu.** Quem emite envia a impressão digital do que estava no ecrã. Se alguma coisa mudou entretanto, incluindo o nome do cliente ou a unidade de um artigo, a emissão é recusada.
+3. **Bloqueia a série.** Quem chegar a seguir espera. Só depois disso se lê a hora e o último documento.
+4. **Confere o último documento:** a série, o número, a assinatura e o resumo do conteúdo. Se algum falhar, a empresa inteira deixa de poder emitir (Decreto-Lei n.º 28/2019, artigo 11.º, n.º 2, alínea c)).
+5. **Pede confirmação** se a data for futura ou o relógio estiver atrasado. A ordem verifica-se em UTC. A confirmação fica em `audit_log`.
+6. **Confirma que o documento cabe no SAF-T**, antes de o assinar.
+7. **Pede a assinatura** ao programa de assinatura e confere-a com a chave pública. Confirma também que o código QR se consegue escrever.
+8. **Grava.** Uma função da base de dados insere o documento e as linhas e apaga o rascunho. É a única forma de a aplicação criar um documento.
+
+O programa de assinatura tem 5 segundos para responder. Quem espera pela série desiste ao fim de 10. Cada assinatura usa uma ligação nova, para nunca receber a resposta atrasada de outro documento.
+
+## Encontrar alterações
+
+A assinatura da AT cobre a data, a hora, o número, o total e a assinatura anterior. Não cobre, por exemplo, o nome do cliente ou as linhas. Por isso, cada documento guarda também um resumo SHA-256 de todo o seu conteúdo, incluindo a empresa e a série a que pertence.
+
+- **Ao emitir**, confere-se só o último documento da série.
+- **Ao pedir outra vez uma fatura já emitida**, confere-se essa fatura, porque pode ser para imprimir.
+- **`Issuer::verify`** confere todos os documentos da empresa e a cadeia de assinaturas, e procura documentos cuja série desapareceu. Tem de correr quando a aplicação arranca, uma vez por dia e antes de exportar o SAF-T. Ainda não há aplicação que a chame.
+
+O resumo não tem segredo. Quem conhecer o código e tiver acesso total ao servidor consegue mudar o nome de um cliente e refazer o resumo. O que a assinatura cobre, não consegue.
+
+Para voltar a emitir depois de uma falha, é preciso repor o documento original a partir de uma cópia e fechar a falha com o relatório técnico. Se só se fechar a falha, a verificação seguinte volta a parar a empresa.
+
 ## Rascunhos
 
 Os ecrãs gravam o rascunho enquanto a pessoa escreve, mesmo com linhas por acabar, para ninguém perder trabalho. Por isso, a base de dados aceita linhas sem artigo, quantidade, preço ou IVA. O que faltar só é recusado ao emitir.
+
+Se dois separadores gravarem o mesmo rascunho, o último ganha. A impressão digital também servirá para avisar disso, quando houver API.
 
 Um rascunho que já foi emitido não volta a existir, mesmo que um separador esquecido o tente gravar outra vez.
 
 ## O que a reimpressão precisa
 
 Uma reimpressão tem de sair igual ao original (Despacho, 2.2.15). Por isso, o documento guarda tudo o que mostra: os dados de quem emite, os do cliente, o resumo do IVA e o texto dos motivos de isenção. Nas séries de formação, quem emite é quem produz o programa, e não a empresa (Despacho, 1.5).
+
+## Medições
+
+Feitas em dezembro de 2026, num MacBook com M5 Pro e Postgres 18.7, sobre um milhão de documentos de 1000 empresas. As assinaturas são verdadeiras, com o programa de assinatura num processo à parte. `fsync`, `synchronous_commit` e `full_page_writes` estavam ligados, com `wal_sync_method = fsync_writethrough`. Cada ensaio durou cerca de um minuto, sozinho na máquina, e foi repetido três vezes. O valor é a média e o "±" é metade da distância entre a volta mais alta e a mais baixa.
+
+**Estes números servem para comparar alternativas, não para prever um servidor.** Quase todo o tempo de uma emissão é a espera pelo disco, que muda de máquina para máquina.
+
+### O código final
+
+| Situação | Metade das faturas demora até | 99 em 100 demoram até | Faturas por segundo |
+|---|---|---|---|
+| Uma empresa, uma de cada vez | 3,9 ms ± 0% | 4,8 ms ± 1% | 245 ± 0% |
+| Muitas empresas, 32 pedidos ao mesmo tempo | 8,1 ms ± 4% | 14,6 ms ± 0% | 3961 ± 1% |
+| 32 pedidos ao mesmo tempo na mesma série | 136 ms ± 0% | 171 ms ± 1% | 246 ± 0% |
+
+Cada documento, com três linhas, ocupa cerca de 1350 bytes em tabelas e 500 em índices.
+
+As comparações que se seguem usaram um protótipo mais simples do que o código final. Só se comparam entre si.
+
+### Reservar o número
+
+| Alternativa | Uma de cada vez | Série bloqueada, sem contar o disco | 32 na mesma série |
+|---|---|---|---|
+| Bloquear a série, várias consultas | 4,34 ms ± 12% | 0,74 ms ± 55% | 216/s ± 13% |
+| Bloquear a série, uma consulta com CTE | 4,32 ms ± 11% | 0,66 ms ± 51% | 224/s ± 15% |
+| **Bloquear a série, função na base de dados** | **4,00 ms ± 0%** | **0,39 ms ± 6%** | **213/s ± 15%** |
+| `update … returning` | 4,02 ms ± 1% | 0,49 ms ± 12% | 230/s ± 14% |
+| Bloqueio consultivo (`pg_advisory_xact_lock`) | 4,65 ms ± 21% | 0,99 ms ± 77% | 226/s ± 11% |
+| Assinar antes de bloquear, várias consultas | 4,65 ms ± 21% | 0,21 ms ± 73% | 217/s ± 8% |
+| Assinar antes de bloquear, função | 4,34 ms ± 11% | 0,11 ms ± 57% | 229/s ± 5% |
+
+As diferenças entre linhas são, quase sempre, menores do que a variação entre voltas. O disco demora cerca de 3,5 ms em todas, e é ele que limita as faturas por segundo da mesma série. Com muitas empresas ao mesmo tempo, todas ficam entre 4750 e 4880 por segundo.
+
+A função ganha quando a base de dados está noutra máquina. Com 0,5 ms de ida e volta, simulados:
+
+| | Uma de cada vez | 32 na mesma série |
+|---|---|---|
+| Várias consultas | 9,93 ms | 131/s ± 0% |
+| Uma consulta com CTE | 8,00 ms | não medido |
+| **Função** | **6,99 ms** | **198/s ± 0%** |
+
+### Guardar as linhas e a cópia do cliente
+
+| | Emitir | Ler um | Exportar 100 mil | Espaço por documento |
+|---|---|---|---|---|
+| **Tabelas** | 4,00 ms | 0,065 ms | 0,54 a 0,62 s | 927 + 499 bytes |
+| Cliente em `jsonb`, linhas em tabela | 4,00 ms | 0,065 ms | 0,54 a 0,75 s | 927 + 498 bytes |
+| Tudo em `jsonb` | 4,00 ms | 0,046 ms | 0,49 a 0,53 s | 1500 + 177 bytes |
+
+### Identificadores
+
+| | Emitir | Escrita no registo do Postgres, por documento | Espaço por documento |
+|---|---|---|---|
+| **`uuidv7`** | 4,00 ms | 3,4 KB | 927 + 499 bytes |
+| `uuid` aleatório | 4,00 ms | 4,3 KB | 927 + 398 bytes |
+| `bigint` | 4,00 ms | 3,0 KB | 855 + 326 bytes |
+
+### Separação entre empresas
+
+Ler um documento demora 0,065 ms com a separação e 0,061 ms sem ela. Emitir demora o mesmo.
+
+Há um cuidado a ter. Se uma consulta filtrar a empresa com um parâmetro, além da regra da base de dados, o Postgres conta a mesma condição duas vezes e pode escolher o índice errado. Num milhão de documentos, isso fez cada linha gravada ler 1291 documentos. Por isso, as consultas filtram com `company_id = current_company()`, tal como está escrito nas regras.
+
+### Conferir a cadeia
+
+| | Tempo |
+|---|---|
+| Só o último documento, ao emitir | incluído nos tempos de cima |
+| Só as assinaturas | 1,0 s por 100 mil documentos |
+| **Assinaturas e conteúdo (`Issuer::verify`)** | **6,4 s ± 1% por 100 mil documentos** |
+
+## O que rejeitei
+
+- **Reservar o número com `update … returning`.** É igualmente rápido, mas gasta o número antes de se ler a hora e o último documento. Bloquear primeiro é mais fácil de seguir.
+- **Bloqueio consultivo.** Não é mais rápido e só protege contra quem também o pedir. O bloqueio da linha protege contra qualquer escrita.
+- **Assinar antes de bloquear.** Com 32 pedidos na mesma série, deita fora cerca de 14 assinaturas por cada documento e escreve mais 70% no registo do Postgres, sem emitir mais faturas.
+- **Várias faturas na mesma transação.** Com dez de cada vez, a mesma série chega às 1228 por segundo. É a única alternativa que muda alguma coisa, mas uma falha afetaria dez faturas em vez de uma, e nenhuma empresa pequena emite centenas por segundo na mesma série. Se um dia fizer falta, as tabelas não têm de mudar.
+- **Guardar os documentos em `jsonb`.** Lê-se 0,02 ms mais depressa, o que ninguém nota, e ocupa mais 18%. Perdem-se as verificações da base de dados em cada coluna.
+- **`uuid` aleatório.** Escreve mais 28% no registo do Postgres e não traz nada em troca.
+- **`bigint`.** Ocupa menos 17%, mas revela quantos documentos existem no sistema e deixa adivinhar os identificadores dos outros.
+- **Conferir a cadeia inteira em cada emissão.** O tempo cresceria com cada documento da série.
+- **Manter abertas as ligações ao programa de assinatura.** Não se ganha tempo que se note, e uma resposta atrasada podia ir parar ao documento errado. O programa também fecha as ligações paradas há 10 segundos, e nas medições isso fez falhar emissões que esperavam pela série.
+
+## O que isto não resolve
+
+- **Quem administra o servidor pode desligar as proteções.** Também pode apagar os últimos documentos de uma série e acertar o último número, e isso não deixa rasto na cadeia. São precisas cópias fora do servidor.
+- **Falta de corrente.** Os testes matam todos os processos do Postgres a meio de emissões, mas não desligam a máquina. A gravação segura no disco depende do Postgres e do disco.
+- **Uma chave pública errada na configuração** faz com que todos os documentos pareçam alterados, e as empresas param. Nenhum documento se estraga, mas é preciso corrigir a chave e fechar cada falha à mão.
+- **As anulações ainda não têm resumo do conteúdo.** Fica para o pull request que as emitir.
+- **Cópias de segurança e recuperação** (Despacho, 2.5 e 3.1.2) ficam para um pull request próprio.
