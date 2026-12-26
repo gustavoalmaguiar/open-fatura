@@ -14,6 +14,7 @@ use sqlx::{AssertSqlSafe, Connection, Executor};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::task::JoinSet;
+use tokio::time::sleep;
 use uuid::Uuid;
 
 #[tokio::test]
@@ -843,6 +844,34 @@ async fn a_new_hash_does_not_hide_a_change() {
         it.try_issue(draft).await,
         Err(IssueError::Stopped)
     ));
+}
+
+/// The series can be busy for some seconds, and people can leave the company in the meantime.
+#[tokio::test]
+async fn whoever_left_while_waiting_issues_nothing() {
+    let mut it = setup().await;
+    let draft = it.company.draft(&mut it.app).await;
+    let mut busy = it.server.connect(ADMIN).await;
+    busy.execute("begin; select from series for update")
+        .await
+        .unwrap();
+    let issuing = tokio::spawn({
+        let (issuer, company) = (Arc::clone(&it.issuer), it.company.clone());
+        async move { company.issue(&issuer, draft).await }
+    });
+    let waiting = "select count(*) from pg_stat_activity
+        where wait_event_type = 'Lock' and usename = 'open_fatura_app'";
+    let mut other = it.server.connect(ADMIN).await;
+    while !issuing.is_finished() && it.company.get::<i64>(&mut other, waiting).await == 0 {
+        sleep(Duration::from_millis(10)).await;
+    }
+    let leave = "update memberships set removed_at = now() where code = 'ana'";
+    it.company.run(&mut it.app, leave).await.unwrap();
+    busy.execute("rollback").await.unwrap();
+    let result = issuing.await.unwrap();
+    assert!(matches!(result, Err(IssueError::UnknownUser)));
+    let issued = "select count(*) from documents";
+    assert_eq!(it.company.get::<i64>(&mut it.app, issued).await, 0);
 }
 
 /// Issuing takes the same time in a large company, because it never goes through all of its rows.
