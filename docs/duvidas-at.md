@@ -10,6 +10,7 @@ Os textos oficiais não respondem a estas perguntas ou deixam mais do que uma le
 | 4 | Horas, falhas e cópias de segurança | Por enviar |
 | 5 | Credenciais, acessos, modelos de impressão e recibos | Por enviar |
 | 6 | Modo de formação e ficheiros da AT | Por enviar |
+| 7 | Notas de crédito e de débito | Por enviar |
 
 **Quando chegar uma resposta**, escreve aqui a data e o que muda, e corrige o código no mesmo pull request ou num issue ligado. Não publiques nomes, NIF nem o número do pedido.
 
@@ -127,3 +128,20 @@ Por agora, não estão. `scripts/fetch-official-files.sh` descarrega os que os t
 
 **6.6. Um documento de formação emitido antes do certificado leva a assinatura no SAF-T?** Um programa não certificado põe `0` nos campos `Hash` e `HashControl` (Portaria n.º 302/2016, anexo I, 4.1.4.4 e 4.1.4.5). A Portaria não diz o que fazer a esses documentos num ficheiro exportado depois da certificação.
 Por agora, sem certificado vai sempre `0`, e com certificado todos os documentos têm de estar assinados. Está em `motor/src/saft/mod.rs`.
+
+## Pedido 7: notas de crédito e de débito
+
+**7.1. O que se faz ao cêntimo que sobra, ou que falta, quando se credita uma fatura às partes?** Cada nota arredonda o seu total. Três unidades a 0,335 euros dão 1,01, e três notas de uma unidade dão 1,02. O Despacho manda controlar as notas parciais "face às quantidades e valores" da fatura (3.2.7), mas não fala do arredondamento.
+Por agora, as notas nunca passam o que a fatura tem: a última é recusada até o preço baixar um pouco. Se faltar um cêntimo, fica por creditar. Está em `servidor/migrations/0004_correct.sql`.
+
+**7.2. Um abatimento no preço conta para a quantidade creditada?** O Despacho manda controlar as quantidades e os valores (3.2.7), sem distinguir uma devolução de um desconto dado depois.
+Por agora, conta. Depois de um abatimento em todas as unidades de uma linha, não se credita mais nada dessa linha sem anular essa nota.
+
+**7.3. Uma nota de crédito pode tirar o que uma nota de débito acrescentou, ou corrigir a própria nota de débito?** A Portaria n.º 302/2016 só prevê a referência a uma fatura ou fatura simplificada (anexo I, 4.1.4.19.10.1).
+Por agora, não. O limite é o da fatura, e uma nota errada anula-se.
+
+**7.4. Que dados do cliente leva uma nota, se a ficha mudou depois da fatura?** Uma nota tem de identificar o cliente (Código do IVA, artigo 36.º, n.º 6). A lei não diz se é com a morada de hoje, nem o que fazer se a fatura saiu sem NIF e a ficha entretanto o ganhou.
+Por agora, leva os da fatura.
+
+**7.5. Em que série vai a nota que tira uma fatura do regime de IVA de caixa?** O Decreto-Lei n.º 71/2013 pede uma série especial para as faturas deste regime (anexo, artigo 6.º, n.º 1), e a AT diz que os documentos retificativos também a têm (pergunta frequente 2769). Mas quando o regime deixa de se aplicar a uma fatura por pagar, é obrigatória uma nota a dizê-lo (artigo 6.º, n.º 6), e nada diz de que lado fica.
+Por agora, uma nota está sempre no regime da fatura, e essa nota especial não existe.

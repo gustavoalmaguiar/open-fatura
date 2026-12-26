@@ -13,7 +13,7 @@ A regra geral é esta: o que nunca pode falhar está na própria base de dados. 
 | `series` | Tipo, código, código de validação da AT, se é de IVA de caixa, último número usado | Só o último número, de um em um, e o fecho |
 | `customers`, `products` | Fichas | Sim. Depois do primeiro documento, com os bloqueios do Despacho (3.3.3 a 3.3.5) |
 | `drafts`, `draft_lines` | Rascunhos, que podem estar incompletos | Sim, e apagam-se |
-| `documents`, `document_lines` | Documentos emitidos, com uma cópia dos dados de quem emite, do cliente, dos artigos e das taxas | **Nunca** |
+| `documents`, `document_lines` | Documentos emitidos, com uma cópia dos dados de quem emite, do cliente, dos artigos e das taxas. Cada linha de uma nota diz que linha de que fatura corrige, e porquê | **Nunca** |
 | `cancellations` | Quem anulou, quando e porquê. Uma por documento, no máximo | Nunca. Só se acrescenta |
 | `audit_log` | Ações sensíveis | Nunca. Só se acrescenta |
 | `integrity_failures` | Alterações encontradas em documentos emitidos | Só para fechar, com um relatório |
@@ -57,13 +57,44 @@ O número, a hora, a assinatura e a gravação estão na mesma transação. Se u
 
 O programa de assinatura tem 5 segundos para responder. Quem espera pela série desiste ao fim de 10. Cada assinatura usa uma ligação nova, para nunca receber a resposta atrasada de outro documento.
 
+## Corrigir uma fatura
+
+Uma nota de crédito tira valor a uma fatura e uma nota de débito acrescenta-o. São documentos como os outros, com série, número e assinatura próprios. A fatura não muda.
+
+Cada nota corrige uma só fatura, emitida por este programa. A referência está em cada linha, por isso as tabelas não impedem que um dia uma nota corrija várias.
+
+**Quase tudo vem da fatura**, e não das fichas de hoje: o cliente, o artigo, a unidade, a taxa, a região e o motivo de isenção. Quem escreve a nota só escolhe a linha, a quantidade, o preço, o desconto, a descrição e o motivo.
+
+As regras estão numa função da base de dados, `check_correction`. A aplicação chama-a antes de pedir a assinatura, e as tabelas voltam a chamá-la ao gravar, seja qual for a conta.
+
+| Regra | Fonte |
+|---|---|
+| Só se corrigem faturas, e não outras notas | [Portaria n.º 302/2016](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Portaria_302_2016.pdf), anexo I, 4.1.4.19.10.1 |
+| Uma fatura anulada não se corrige | Despacho, 3.3.7 |
+| As notas de crédito de uma linha, somadas, não passam a quantidade dessa linha | Despacho, 3.2.7 |
+| O preço de uma nota de crédito, já com o desconto, não passa o da fatura | Despacho, 3.2.7 |
+| A base e o IVA de cada taxa, somados, não passam os da fatura | Despacho, 3.2.7 |
+| Cada linha tem quantidade. Sem isso, continuavam a sair notas de uma fatura já toda creditada | Despacho, 3.3.7 |
+| Uma nota de débito não tem mais unidades do que a linha da fatura. Isso seria uma venda nova | Despacho, 3.3.9 |
+| A série da nota tem o mesmo regime de IVA que a fatura | Perguntas frequentes da AT, 2769 |
+| A nota não tem uma data anterior à da fatura | Código do IVA, artigo 78.º, n.º 1 |
+| Uma fatura só se anula depois de anuladas as suas notas | Despacho, 3.3.8 |
+
+**Quem espera por quem.** Duas notas sobre a mesma fatura, em séries diferentes, não se cruzam na série. Por isso, quem corrige ou anula uma fatura bloqueia-a primeiro. A ordem é sempre a mesma: rascunho, fatura, série. Só depois disso se lê o que falta creditar.
+
+**O que a pessoa viu.** O rascunho de uma nota mostra a fatura e o que já foi creditado, e isso entra na impressão digital. Se entretanto sair outra nota, ou se a fatura for anulada, a emissão é recusada e mostra-se tudo outra vez.
+
+**O que se confere.** Antes de emitir a nota, conferem-se a fatura e todas as notas dela, porque é daí que sai o que falta creditar. Se alguma foi alterada, a empresa pára.
+
+**Os cêntimos.** Cada nota arredonda o seu total. Creditar uma fatura às partes pode dar um cêntimo a mais do que ela tem, e aí a última nota é recusada até se baixar um pouco o preço. Também pode dar um cêntimo a menos, que fica por creditar. Creditar tudo numa só nota dá sempre o valor certo.
+
 ## Anular uma fatura
 
 Anula-se um documento que foi "invalidamente emitido". O original não pode ficar com o cliente, e uma 2.ª via tirada depois tem de dizer que está anulado ([perguntas frequentes da AT](https://info.portaldasfinancas.gov.pt/pt/apoio_contribuinte/questoes_frequentes/Pages/faqs-00082.aspx), 2764). O documento não muda e o número não volta a ser usado.
 
 1. **Bloqueia o documento.** Quem quiser anular o mesmo espera. A hora lê-se depois disso.
 2. **Confirma quem pede.** Só um administrador da empresa anula.
-3. **Confere o documento.** Se foi alterado, a empresa pára e nada se anula. Se já estava anulado, devolve a anulação que existe, mesmo que o motivo agora seja outro.
+3. **Confere o documento.** Se foi alterado, a empresa pára e nada se anula. Se já estava anulado, devolve a anulação que existe, mesmo que o motivo agora seja outro. Se tiver notas de crédito ou de débito por anular, recusa.
 4. **Pede confirmação** de que o original não ficou com o cliente e, se o relógio estiver atrasado, de que a hora está certa. As duas ficam em `audit_log`.
 5. **Confirma que o motivo cabe no SAF-T:** entre 1 e 50 caracteres, e não só espaços.
 6. **Grava** a anulação e o seu registo em `audit_log`, na mesma transação, através de uma função da base de dados.
@@ -180,6 +211,9 @@ Há um cuidado a ter. Se uma consulta filtrar a empresa com um parâmetro, além
 
 ## O que isto não resolve
 
+- **Um abatimento no preço gasta a quantidade.** Creditar 5 euros em cada uma de 10 unidades conta como 10 unidades creditadas, e depois já não se consegue registar a devolução de uma delas sem anular essa nota (docs/duvidas-at.md, 7.2).
+- **Uma nota de crédito não alcança o que uma nota de débito acrescentou.** Para o corrigir, anula-se a nota de débito (7.3).
+- **Descontos por período sem fatura, faturas em papel e faturas de outros programas** ainda não se podem corrigir.
 - **Quem administra o servidor pode desligar as proteções.** Também pode apagar os últimos documentos de uma série e acertar o último número, e isso não deixa rasto na cadeia. São precisas cópias fora do servidor.
 - **Falta de corrente.** Os testes matam todos os processos do Postgres a meio de emissões, mas não desligam a máquina. A gravação segura no disco depende do Postgres e do disco.
 - **Uma chave pública errada na configuração** faz com que todos os documentos pareçam alterados, e as empresas param. Nenhum documento se estraga, mas é preciso corrigir a chave e fechar cada falha à mão.
