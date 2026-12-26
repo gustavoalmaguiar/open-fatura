@@ -27,43 +27,60 @@ pub(crate) enum Problem {
 impl Series {
     /// The last document, if it's the one the series says and is as it was signed.
     pub(crate) fn check_last(&self, keys: &Keys) -> Result<Option<Document>, Problem> {
-        let name = format!("{} {}", self.kind, self.code);
-        let last = self.last_document.as_ref().map(read).transpose();
-        let last = last.map_err(Problem::Changed)?;
-        let number = last.as_ref().map_or(0, |last| last.number);
-        if u64::try_from(self.last_number) != Ok(number) {
-            let expected = self.last_number;
-            return Err(Problem::Changed(format!(
-                "the series {name} is at {expected}, but its last document is {number}"
-            )));
-        }
-        let Some(last) = last else {
-            return Ok(None);
+        let last = self
+            .last_document
+            .as_ref()
+            .map(|last| check(last, self.signature_before_last.as_deref(), keys))
+            .transpose()?;
+        // The number as it was signed, so this also finds a document of another series.
+        let number = last.as_ref().map_or("none", |last| &last.document_number);
+        let expected = match self.last_number {
+            0 => "none".to_string(),
+            last => format!("{} {}/{last}", self.kind, self.code),
         };
-        let key = keys
-            .get(&last.key_version)
-            .ok_or(Problem::UnknownKey(last.key_version))?;
-        let intact = last.signed().is_some_and(|signed| {
-            let fields = SignedFields {
-                date: signed.date,
-                system_entry_date: signed.system_entry_date,
-                number: signed.number,
-                gross: signed.gross,
-                previous_signature: self.signature_before_last.as_deref(),
-            };
-            key.verify(&fields, signed.signature).is_ok()
-        });
-        if intact {
-            Ok(Some(last))
-        } else {
-            Err(changed(&last, "the signature doesn't match the document"))
+        if number == expected {
+            return Ok(last);
         }
+        Err(Problem::Changed(format!(
+            "the last document should be {expected}, but it's {number}"
+        )))
+    }
+}
+
+/// Reads a document from the database, if it's as it was issued. `previous` is the signature of the
+/// one before it in the series.
+pub(crate) fn check(
+    document: &Json<Value>,
+    previous: Option<&str>,
+    keys: &Keys,
+) -> Result<Document, Problem> {
+    let document = read(document).map_err(Problem::Changed)?;
+    let key = keys
+        .get(&document.key_version)
+        .ok_or(Problem::UnknownKey(document.key_version))?;
+    let intact = document.signed().is_some_and(|signed| {
+        let fields = SignedFields {
+            date: signed.date,
+            system_entry_date: signed.system_entry_date,
+            number: signed.number,
+            gross: signed.gross,
+            previous_signature: previous,
+        };
+        key.verify(&fields, signed.signature).is_ok()
+    });
+    if intact {
+        Ok(document)
+    } else {
+        Err(changed(
+            &document,
+            "the signature doesn't match the document",
+        ))
     }
 }
 
 /// Reads a document from the database, if its content is the one that was issued. One that was
 /// changed may not even have the shape of a document.
-pub(crate) fn read(Json(document): &Json<Value>) -> Result<Document, String> {
+fn read(Json(document): &Json<Value>) -> Result<Document, String> {
     let name = document["document_number"].as_str().unwrap_or_default();
     let Ok(document) = Document::deserialize(document) else {
         return Err(format!("{name}: it isn't a complete document any more"));
@@ -106,6 +123,18 @@ impl Issuer {
         .await?;
         let mut problems = Vec::new();
         let mut unknown_key = None;
+        let without_series: i64 = sqlx::query_scalar(
+            "select count(*) from documents d
+             where d.company_id = current_company() and not exists (
+                 select from series s
+                 where s.company_id = current_company() and s.id = d.series_id
+             )",
+        )
+        .fetch_one(&mut *tx)
+        .await?;
+        if without_series > 0 {
+            problems.push(format!("documents without a series: {without_series}"));
+        }
         for series in &series {
             let id: Uuid = series.try_get("id")?;
             let kind: &str = series.try_get("kind")?;

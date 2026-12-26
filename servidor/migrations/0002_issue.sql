@@ -8,6 +8,23 @@
 alter table series
     add constraint validation_code_fits_in_qr check (length(validation_code) <= 50);
 
+-- Invoices under the cash accounting scheme for VAT have a series of their own (Decreto-Lei n.º
+-- 71/2013, annex, article 6(1)). A company in the scheme also has operations outside of it, such as
+-- sales to consumers (article 1(3)), so it can't belong to the company.
+alter table companies drop column cash_vat;
+alter table series add column cash_vat boolean not null default false;
+grant insert (cash_vat) on series to open_fatura_app;
+create function check_series_scheme() returns trigger language plpgsql as $$
+begin
+    if new.cash_vat <> old.cash_vat then
+        raise exception 'the identity of a series never changes'
+            using errcode = 'restrict_violation';
+    end if;
+    return new;
+end $$;
+create trigger keeps_its_scheme before update on series
+    for each row execute function check_series_scheme();
+
 -- A document as `Document` reads it in the application. Amounts are text, because JSON numbers
 -- can lose digits on the way.
 create function document_json(d documents) returns jsonb language sql stable
@@ -46,7 +63,10 @@ create function draft_json(p_draft uuid) returns jsonb language sql stable
         select jsonb_build_object(
             'series_id', d.series_id,
             'date', d.date,
-            'cash_vat', (select cash_vat from companies where companies.id = current_company()),
+            'cash_vat', (
+                select s.cash_vat from series s
+                where s.company_id = current_company() and s.id = d.series_id
+            ),
             'customer', (
                 select to_jsonb(c) from customers c
                 where c.company_id = current_company() and c.id = d.customer_id
@@ -116,14 +136,15 @@ begin
     end if;
     -- The user may have left the company in the meantime.
     user_code := active_code(p_user);
+    -- Before the clock, or a document saved in between would seem to come from the future.
+    select extract(epoch from max(s.last_saved_at))::bigint
+        into company_saved_at from series s where s.company_id = current_company();
     -- Only after the lock. `now()` is the time in which the transaction started, which can be
     -- before the previous document was saved.
     moment := date_trunc('second', clock_timestamp());
     now := extract(epoch from moment)::bigint;
     select to_char(moment at time zone c.time_zone, 'YYYY-MM-DD"T"HH24:MI:SS')
         into local_time from companies c where c.id = current_company();
-    select extract(epoch from max(s.last_saved_at))::bigint
-        into company_saved_at from series s where s.company_id = current_company();
     stopped := exists (
         select from integrity_failures f
         where f.company_id = current_company() and f.closed_at is null
@@ -164,6 +185,13 @@ begin
             using errcode = 'restrict_violation';
     end if;
 
+    if not exists (
+        select from series
+        where company_id = current_company() and id = document.series_id
+            and cash_vat = document.cash_vat
+    ) then
+        raise exception 'the series has another VAT scheme' using errcode = 'restrict_violation';
+    end if;
     -- The triggers check the number and move the series. They also lock the identity of the
     -- customer and the products, so from here on nobody can change it.
     insert into documents select document.*;

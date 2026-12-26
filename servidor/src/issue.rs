@@ -123,8 +123,9 @@ pub struct Issuer {
 }
 
 impl Issuer {
-    /// `keys` has every key that signed documents, by version. The pool has to use the account
-    /// `open_fatura_app`, or another one with as few privileges.
+    /// `keys` has every key that signed documents, by version. With a wrong one, every document
+    /// looks changed, and every company stops. The pool has to use the account `open_fatura_app`,
+    /// or another one with as few privileges.
     pub async fn new(
         pool: PgPool,
         keys: Keys,
@@ -181,17 +182,16 @@ impl Issuer {
         }
         let last = match series.check_last(&self.keys) {
             Ok(last) => last,
-            Err(Problem::UnknownKey(version)) => {
-                return Err(IssueError::Signer(SignerError::UnknownKey(version)));
-            }
-            Err(Problem::Changed(what)) => {
-                stop(&mut tx, company, &what).await?;
-                tx.commit().await?;
-                return Err(IssueError::Stopped);
-            }
+            Err(problem) => return Err(refuse(tx, company, problem).await?),
         };
-        let (mut document, warnings) =
-            series.next(last.as_ref(), draft, &content, &totals, &self.producer)?;
+        let (mut document, warnings) = series.next(
+            last.as_ref(),
+            company,
+            draft,
+            &content,
+            &totals,
+            &self.producer,
+        )?;
         let unconfirmed: Vec<_> = warnings
             .iter()
             .filter(|warning| !request.confirmed.contains(warning))
@@ -243,20 +243,22 @@ impl Issuer {
         company: Uuid,
         draft: Uuid,
     ) -> Result<Document, IssueError> {
-        let document: Option<Json<serde_json::Value>> = sqlx::query_scalar(
-            "select document_json(d) from documents d
-             where d.company_id = current_company() and d.id = $1",
+        let row = sqlx::query(
+            "select document_json(d) as document, (
+                 select signature from documents
+                 where company_id = current_company() and series_id = d.series_id
+                     and number = d.number - 1
+             ) as previous_signature
+             from documents d where d.company_id = current_company() and d.id = $1",
         )
         .bind(draft)
         .fetch_optional(&mut *tx)
-        .await?;
-        match integrity::read(&document.ok_or(IssueError::NotFound)?) {
+        .await?
+        .ok_or(IssueError::NotFound)?;
+        let previous: Option<String> = row.try_get("previous_signature")?;
+        match integrity::check(&row.try_get("document")?, previous.as_deref(), &self.keys) {
             Ok(document) => Ok(document),
-            Err(problem) => {
-                stop(&mut tx, company, &problem).await?;
-                tx.commit().await?;
-                Err(IssueError::Stopped)
-            }
+            Err(problem) => Err(refuse(tx, company, problem).await?),
         }
     }
 
@@ -306,6 +308,22 @@ pub(crate) async fn begin(
          set local idle_in_transaction_session_timeout = '30s'"
     )))
     .await
+}
+
+/// Why nothing is issued when a document has a problem. If it was changed, the company stops.
+async fn refuse(
+    mut tx: Transaction<'static, Postgres>,
+    company: Uuid,
+    problem: Problem,
+) -> Result<IssueError, sqlx::Error> {
+    match problem {
+        Problem::UnknownKey(version) => Ok(IssueError::Signer(SignerError::UnknownKey(version))),
+        Problem::Changed(what) => {
+            stop(&mut tx, company, &what).await?;
+            tx.commit().await?;
+            Ok(IssueError::Stopped)
+        }
+    }
 }
 
 /// Stops the company, unless it's already stopped for this reason. It's saved with the rest of the
@@ -374,6 +392,7 @@ impl Series {
     fn next(
         &self,
         last: Option<&Document>,
+        company_id: Uuid,
         id: Uuid,
         draft: &Draft,
         totals: &Totals,
@@ -424,6 +443,7 @@ impl Series {
             customer.map_or(otherwise.to_string(), |customer| field(customer).clone())
         };
         let document = Document {
+            company_id,
             id,
             series_id: draft.series_id,
             number: next.sequence,

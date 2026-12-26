@@ -498,7 +498,7 @@ async fn never_issues_something_else_than_what_was_seen() {
         "update drafts set customer_id = (select id from customers)",
         "update customers set name = 'Outro Nome'",
         "update products set unit = 'dia'",
-        "update companies set cash_vat = true",
+        "update drafts set series_id = (select id from series where code = 'B')",
         &move_line,
     ] {
         let seen = it
@@ -738,6 +738,92 @@ async fn the_two_numbers_of_a_document_have_to_agree() {
     );
 }
 
+/// The signature doesn't say to which company or series a document belongs.
+#[tokio::test]
+async fn documents_stay_in_their_company_and_series() {
+    let mut it = setup().await;
+    let moved = it.issue_in(1).await;
+
+    // To another series, where it would be the first one, with a new hash.
+    let series = it.company.series[0];
+    it.tamper("update series set last_number = 1, last_saved_at = now() where code = 'A'")
+        .await;
+    it.tamper("update series set last_number = 0, last_saved_at = null where code = 'B'")
+        .await;
+    it.tamper(&format!("update documents set series_id = '{series}'"))
+        .await;
+    let mut document = Document {
+        series_id: series,
+        ..moved
+    };
+    it.replace(&mut document).await;
+    let draft = it.company.draft(&mut it.app).await;
+    assert!(matches!(
+        it.try_issue(draft).await,
+        Err(IssueError::Stopped)
+    ));
+
+    // To another company, with everything that goes with it.
+    let mut it = setup().await;
+    let other = Company::new(&mut it.app, 0).await.id;
+    it.issue().await;
+    let mut admin = it.server.connect(ADMIN).await;
+    let without_triggers = "set session_replication_role = replica";
+    admin.execute(without_triggers).await.unwrap();
+    for table in ["series", "documents", "document_lines"] {
+        let change = format!("update {table} set company_id = '{other}'");
+        admin.execute(AssertSqlSafe(change)).await.unwrap();
+    }
+    let problems = it.issuer.verify(other).await.unwrap();
+    assert_eq!(
+        problems,
+        ["FT A/1: the content isn't the one that was issued"]
+    );
+}
+
+#[tokio::test]
+async fn checking_the_company_finds_documents_without_a_series() {
+    let mut it = setup().await;
+    it.issue().await;
+    it.issue().await;
+    it.tamper("delete from series where code = 'A'").await;
+    let problems = it.issuer.verify(it.company.id).await.unwrap();
+    assert_eq!(problems, ["documents without a series: 2"]);
+    assert!(it.is_stopped().await);
+}
+
+/// Decreto-Lei n.º 71/2013, annex, article 6(1): invoices under the cash accounting scheme for VAT
+/// have a series of their own.
+#[tokio::test]
+async fn cash_vat_belongs_to_the_series() {
+    let mut it = setup().await;
+    let normal = it.issue().await;
+    assert!(!normal.cash_vat);
+    let insert = "insert into series (company_id, kind, code, validation_code, cash_vat)
+        select id, 'FT', 'CAIXA', 'CAIXA000', true from companies";
+    it.company.run(&mut it.app, insert).await.unwrap();
+    let draft = it.company.draft(&mut it.app).await;
+    let change = "update drafts set series_id = (select id from series where cash_vat)";
+    it.company.run(&mut it.app, change).await.unwrap();
+    assert!(it.try_issue(draft).await.unwrap().cash_vat);
+
+    let mut owner = it.server.connect(OWNER).await;
+    let change = "update series set cash_vat = true where code = 'A'";
+    let error = it.company.run(&mut owner, change).await.unwrap_err();
+    assert_eq!(message(error), "the identity of a series never changes");
+    let draft = it.company.draft(&mut it.app).await;
+    let mixed = Document {
+        id: draft,
+        number: 2,
+        document_number: "FT A/2".into(),
+        atcud: "AAAAAAAA-2".into(),
+        cash_vat: true,
+        ..normal
+    };
+    let error = it.save(&mixed, 0).await.unwrap_err();
+    assert_eq!(error, "the series has another VAT scheme");
+}
+
 /// Whoever asks for an issued document again may print it.
 #[tokio::test]
 async fn never_gives_a_changed_document_as_the_original() {
@@ -798,6 +884,11 @@ async fn a_new_hash_does_not_hide_a_change() {
         ..second.clone()
     };
     it.replace(&mut changed).await;
+    // Whoever asks for it again may print it.
+    assert!(matches!(
+        it.try_issue(second.id).await,
+        Err(IssueError::Stopped)
+    ));
     let problems = it.issuer.verify(company).await.unwrap();
     let mismatch = "FT A/2: the signature doesn't match the document";
     assert_eq!(problems, [mismatch]);

@@ -20,7 +20,9 @@ use xsd_schema::validation::{
 /// The oddest values that can be issued: the longest texts, characters that XML and Windows-1252
 /// don't have, line breaks, many decimal places, other regions and lines without VAT.
 const ODD: &str = "
-    update companies set cash_vat = true;
+    insert into series (company_id, kind, code, validation_code, cash_vat)
+        select id, 'FT', 'CAIXA', 'CAIXA000', true from companies;
+    update drafts set series_id = (select id from series where cash_vat);
     update customers set code = repeat('é', 30), nif = 'ESX-1234567/L', name = repeat('ł', 100),
         address = E'Rua <do> \"Exemplo\" & Filhos, 1\\n2.º Dto. ☕', city = repeat('ã', 50),
         postal_code = '1000-001 LISBOA', country = 'ES';

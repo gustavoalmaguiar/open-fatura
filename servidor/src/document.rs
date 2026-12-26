@@ -11,6 +11,7 @@ use uuid::Uuid;
 /// them. A new field has to be left out of the JSON in the documents that don't have it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Document {
+    pub company_id: Uuid,
     /// The one of the draft it came from.
     pub id: Uuid,
     pub series_id: Uuid,
@@ -151,6 +152,7 @@ mod tests {
             ..line.clone()
         };
         let document = Document {
+            company_id: Uuid::from_u128(4),
             id: Uuid::from_u128(1),
             series_id: Uuid::from_u128(2),
             number: 1,
@@ -191,7 +193,7 @@ mod tests {
         };
         assert_eq!(
             document.hash(),
-            "7c7905f26b1571be69c662d3a58f36d9dfef92c933b24631a2d92777efd21cdf"
+            "1084fea586970994557a67792384d8298e603e3002305d366939c0cf8ca38efa"
         );
     }
 }
