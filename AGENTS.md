@@ -95,7 +95,7 @@ cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
 ```
 
-Sabotagens do servidor. O primeiro comando só confirma que todas ainda se aplicam ao código. O segundo corre-as em cópias, em `.cache/sabotages`, e leva alguns minutos. Também aceita parte de um nome, para correr só essas.
+Sabotagens do servidor. O primeiro comando só confirma que todas ainda se aplicam ao código. O segundo corre-as em cópias, em `.cache/sabotages`, e leva um quarto de hora num computador rápido. Também aceita parte de um nome, para correr só essas.
 
 ```sh
 scripts/sabotage.py --check

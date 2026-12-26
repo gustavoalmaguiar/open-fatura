@@ -54,15 +54,15 @@ stopping = False
 starting = threading.RLock()
 
 
-def update(copy):
-    """Puts the current code in a copy, whatever the last run left there."""
+def update(copy, source=ROOT):
+    """Puts the code of another folder in a copy, whatever the last run left there."""
     # Without the original times. Cargo builds again what is newer than the last build, and an old
     # time on a file that was just put back would keep the broken one.
     command = ["rsync", "--recursive", "--links", "--perms", "--checksum", "--delete"]
     for name in ["/target", ".git", "/.cache/sabotages"]:
         command += ["--exclude", name]
     copy.mkdir(parents=True, exist_ok=True)
-    subprocess.run([*command, f"{ROOT}/", f"{copy}/"], check=True)
+    subprocess.run([*command, f"{source}/", f"{copy}/"], check=True)
 
 
 def clone(source, copy):
@@ -138,7 +138,8 @@ def cargo_test(copy, *arguments, limit=None):
 
 def failures(copy, arguments):
     """The tests that failed, and why that says nothing about the protection, if it doesn't."""
-    code, output = cargo_test(copy, *arguments, limit=SECONDS)
+    # Without the option, a test that has nothing to do with it could hide the ones after it.
+    code, output = cargo_test(copy, "--no-fail-fast", *arguments, limit=SECONDS)
     (copy / "target" / "tests.log").write_text(output)
     if code is None:
         return [], f"HUNG for {SECONDS} s"
@@ -155,8 +156,11 @@ def sabotage(entry, copies):
     _, file, old, new, arguments = entry
     copy = copies.get()
     path = copy / file
-    original = path.read_text()
+    original = None
     try:
+        original = path.read_text()
+        if original.count(old) != 1:
+            return "DOES NOT APPLY, the code changed after the run started"
         path.write_text(original.replace(old, new))
         # First the tests in the list, which are faster, and then all of them.
         for attempt in [arguments, []] if arguments else [[]]:
@@ -170,13 +174,14 @@ def sabotage(entry, copies):
                 return "caught by " + ", ".join(failed)
         return "*** NOT CAUGHT ***"
     finally:
-        path.write_text(original)
+        if original is not None:
+            path.write_text(original)
         copies.put(copy)
 
 
-def build(copy):
+def build(copy, source=ROOT):
     """Brings a copy up to date. Building everything can take longer than any test."""
-    update(copy)
+    update(copy, source)
     code, output = cargo_test(copy, "--no-run")
     if code:
         sys.exit(output[-3000:])
@@ -191,11 +196,12 @@ def prepare(workers):
         if not copy.exists():
             clone(first, copy)
     with ThreadPoolExecutor(workers) as pool:
-        list(pool.map(build, others))
+        # All with the same code, even if someone changes it in the meantime.
+        list(pool.map(build, others, [first] * len(others)))
     print("checking that everything passes, or any failure would look like a catch", flush=True)
     # In all of them at once, which is as busy as it gets.
     with ThreadPoolExecutor(workers) as pool:
-        results = pool.map(failures, [first, *others], [["--no-fail-fast"]] * workers)
+        results = pool.map(failures, [first, *others], [[]] * workers)
         for copy, (failed, problem) in zip([first, *others], results):
             if failed or problem:
                 print(f"the tests already fail: {problem or ', '.join(failed)}")
@@ -238,8 +244,8 @@ def main():
     except BlockingIOError:
         sys.exit("it's already running in this folder")
 
-    signal.signal(signal.SIGINT, interrupted)
-    signal.signal(signal.SIGTERM, interrupted)
+    for way_to_stop in [signal.SIGINT, signal.SIGTERM, signal.SIGHUP]:
+        signal.signal(way_to_stop, interrupted)
 
     workers = max(1, min(options.workers, len(entries)))
     copies = prepare(workers)
