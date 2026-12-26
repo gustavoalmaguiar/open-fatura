@@ -68,8 +68,9 @@ impl std::error::Error for TotalsError {}
 /// Adds up the lines of a document.
 ///
 /// Law: Despacho n.º 8632/2014, unless it says otherwise.
-/// - 3.2.3: calculations use more than two decimal places. Nothing is rounded until each VAT
-///   rate has been added up, and VAT is worked out on the unrounded base.
+/// - 3.2.3: calculations use more than two decimal places. Nothing is rounded until each
+///   group of lines with the same region, category and rate has been added up, and VAT is worked
+///   out on the unrounded base.
 /// - 2.6.7: the total with taxes is rounded to two decimal places.
 /// - 3.2.8: discounts are between 0 and 100%.
 /// - 2.2.6: documents don't print negative values. The exceptions it allows (cancelling an entry
@@ -82,8 +83,9 @@ impl std::error::Error for TotalsError {}
 /// - What to do with half a cent. We round it up, once. An AT FAQ from 2010 (Q41) also rounds it
 ///   up, but digit by digit, so 10.1446 becomes 10.15 instead of 10.14. We only found that FAQ on
 ///   a third-party site.
-/// - Whether to round each VAT rate or only the document. We round each rate, so that the summary
-///   by rate adds up to the totals.
+/// - Whether to round each group or only the document. We round each group, so that the summary in
+///   the QR code and in SAF-T adds up to the totals. The total can differ by a cent from rounding
+///   once, even without VAT: 0.335 exempt and 0.335 not subject add up to 0.68.
 pub fn totals(lines: &[Line]) -> Result<Totals, TotalsError> {
     let mut bases = BTreeMap::<(TaxRegion, VatCategory, Decimal), Decimal>::new();
     for line in lines {

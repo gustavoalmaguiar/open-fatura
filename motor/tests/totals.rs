@@ -264,3 +264,14 @@ fn reads_and_writes_the_saft_codes() {
         assert_eq!(VatCategory::from_code(code), None, "{code}");
     }
 }
+
+#[test]
+fn each_group_is_rounded_on_its_own() {
+    // The exact sum is 0.670. Each group rounds to 0.34, and the total has to match the summary.
+    let exempt = line("1", "0.335", "0", "0");
+    let not_subject = Line {
+        vat_category: VatCategory::NotSubject,
+        ..exempt.clone()
+    };
+    assert_eq!(amounts(&[exempt, not_subject]), ["0.68", "0.00", "0.68"]);
+}
