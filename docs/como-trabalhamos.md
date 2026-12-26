@@ -6,7 +6,7 @@ Aplica-se por inteiro ao que mexe em dados ou em regras fiscais. Uma correção 
 
 ## Uma mudança, do princípio ao fim
 
-1. **Uma cópia só tua.** Cria um `git worktree` a partir de `origin/main`. Duas sessões na mesma pasta estragam o trabalho uma da outra.
+1. **Uma cópia só tua.** Cria um `git worktree` a partir de `origin/main`. Duas sessões na mesma pasta estragam o trabalho uma da outra. Se for numa pasta temporária, faz commits cedo: um reinício apaga o que não estiver gravado.
 2. **A tabela dos casos, antes do código.** Está em [trace-data-lifecycle](../.claude/skills/trace-data-lifecycle/SKILL.md). Cada caso tem uma fonte: ficheiro e linha, ligação ou resultado de um comando.
 3. **Os testes, antes da correção.** Vê-os falhar, e pelo motivo certo. Um teste que passa logo à primeira pode não estar a testar nada. Cada limite tem dois: o caso errado, que é recusado, e o caso legítimo mais parecido, que passa.
 4. **Estraga cada proteção de propósito.** Junta-a a [`servidor/sabotages.py`](../servidor/sabotages.py) e corre `scripts/sabotage.py` sobre o código final. Se nada falhar, falta um teste ou a proteção está repetida noutro sítio. Se falhar quase tudo, a sabotagem estraga mais do que devia e não prova nada.
