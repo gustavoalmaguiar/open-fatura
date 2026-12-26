@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: Apache-2.0
+use crate::dates::is_date;
+use crate::{TaxRegion, VatCategory};
+use rust_decimal::Decimal;
+
+const REDUCED: VatCategory = VatCategory::Reduced;
+const INTERMEDIATE: VatCategory = VatCategory::Intermediate;
+const NORMAL: VatCategory = VatCategory::Normal;
+
+/// Region, kind of rate, first day and percentage. Within a region and kind, the newest is last.
+///
+/// Sources:
+/// - Mainland: Código do IVA, article 18(1), with the wording of Lei n.º 55-A/2010, published on
+///   31 December 2010.
+/// - Azores and Madeira: Ofício Circulado n.º 25045/2024, of 6 December. The regional parliaments
+///   set these rates, so a regional budget can change them.
+///
+/// Checked on 26 December 2026. We found no official text with other rates, but we haven't read
+/// the regional budgets for 2025, 2026 and 2027.
+#[rustfmt::skip]
+const RATES: [(TaxRegion, VatCategory, &str, i64); 9] = [
+    (TaxRegion::MAINLAND, REDUCED,      "2011-01-01", 6),
+    (TaxRegion::MAINLAND, INTERMEDIATE, "2011-01-01", 13),
+    (TaxRegion::MAINLAND, NORMAL,       "2011-01-01", 23),
+    (TaxRegion::AZORES,   REDUCED,      "2021-07-01", 4),
+    (TaxRegion::AZORES,   INTERMEDIATE, "2021-07-01", 9),
+    (TaxRegion::AZORES,   NORMAL,       "2021-07-01", 16),
+    (TaxRegion::MADEIRA,  REDUCED,      "2024-10-01", 4),
+    (TaxRegion::MADEIRA,  INTERMEDIATE, "2012-04-01", 12),
+    (TaxRegion::MADEIRA,  NORMAL,       "2012-04-01", 22),
+];
+
+/// The VAT rate on a day, as a percentage. `date` is `YYYY-MM-DD`.
+///
+/// `None` if the date isn't valid, if it's older than our sources, or for the rates of other
+/// countries. Exempt and not subject lines have a zero rate.
+pub fn vat_rate(region: TaxRegion, category: VatCategory, date: &str) -> Option<Decimal> {
+    if !is_date(date) {
+        return None;
+    }
+    if !category.is_taxed() {
+        return Some(Decimal::ZERO);
+    }
+    RATES
+        .iter()
+        .rfind(|(r, c, since, _)| *r == region && *c == category && *since <= date)
+        .map(|(.., percent)| Decimal::new(*percent, 0))
+}

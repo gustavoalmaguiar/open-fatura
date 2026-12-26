@@ -2,15 +2,19 @@
 //! Portuguese invoicing rules. Every rule cites the law it comes from.
 
 mod dates;
+mod exemption;
 mod number;
 mod qr;
+mod rates;
 mod series;
 mod signature;
 mod tax;
 mod totals;
 
+pub use exemption::ExemptionReason;
 pub use number::{DocumentNumber, InvalidNumber, InvalidValidationCode, is_series_identifier};
 pub use qr::{Amounts, QrError, QrFields};
+pub use rates::vat_rate;
 pub use rust_decimal::Decimal;
 pub use series::{
     Clock, IssuedDocument, LastDocument, NextDocument, Notice, NumberingError, SeriesProblem,
