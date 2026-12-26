@@ -14,11 +14,11 @@ A regra geral é esta: o que nunca pode falhar está na própria base de dados. 
 | `customers`, `products` | Fichas | Sim. Depois do primeiro documento, com os bloqueios do Despacho (3.3.3 a 3.3.5) |
 | `drafts`, `draft_lines` | Rascunhos, que podem estar incompletos | Sim, e apagam-se |
 | `documents`, `document_lines` | Documentos emitidos, com uma cópia dos dados de quem emite, do cliente, dos artigos e das taxas | **Nunca** |
-| `cancellations` | Quem anulou, quando e porquê | Nunca. Só se acrescenta |
+| `cancellations` | Quem anulou, quando e porquê. Uma por documento, no máximo | Nunca. Só se acrescenta |
 | `audit_log` | Ações sensíveis | Nunca. Só se acrescenta |
 | `integrity_failures` | Alterações encontradas em documentos emitidos | Só para fechar, com um relatório |
 
-O estado de uma fatura calcula-se: está anulada se houver uma linha em `cancellations`.
+O estado de uma fatura calcula-se: está anulada se houver uma linha em `cancellations`. `Issuer::issue` e `Issuer::cancel` são as únicas formas de a aplicação criar documentos e anulações.
 
 O documento fica com o identificador do rascunho de onde veio. É isso que impede que um rascunho dê duas faturas.
 
@@ -38,7 +38,7 @@ Nenhuma das duas pode ser superutilizador nem ter `BYPASSRLS`. A separação ent
 - **Documentos que não mudam.** Um gatilho recusa alterar, apagar ou esvaziar as tabelas, seja qual for a conta. Outro recusa juntar linhas a um documento que já existe.
 - **IVA de caixa numa série própria.** As faturas deste regime "devem ter uma série especial" ([Decreto-Lei n.º 71/2013](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Decreto_Lei_71_2013.pdf), anexo, artigo 6.º, n.º 1). O regime é da série e não da empresa, porque há vendas que ficam de fora, como as feitas a consumidores (artigo 1.º, n.º 3). Escolher a série certa para cada venda fica para os ecrãs.
 - **Fichas bloqueadas pelo uso.** O primeiro documento marca o cliente e os artigos. A partir daí, a base de dados aplica os bloqueios do Despacho.
-- **Empresa parada.** Enquanto houver uma falha aberta em `integrity_failures`, a empresa não recebe documentos. Só a conta que cria as tabelas a pode fechar.
+- **Empresa parada.** Enquanto houver uma falha aberta em `integrity_failures`, a empresa não recebe documentos nem anulações. Só a conta que cria as tabelas a pode fechar.
 - **Uma empresa de cada vez.** Cada transação diz de que empresa é, com `open_fatura.company_id`. Sem isso, não aparece nada e não se escreve nada. As ligações entre tabelas incluem sempre a empresa, porque as chaves estrangeiras não obedecem a esta separação.
 - **Valores exatos.** Dinheiro e quantidades estão em `numeric` sem casas fixas. Um `numeric(12,2)` arredondaria sem avisar.
 
@@ -57,13 +57,28 @@ O número, a hora, a assinatura e a gravação estão na mesma transação. Se u
 
 O programa de assinatura tem 5 segundos para responder. Quem espera pela série desiste ao fim de 10. Cada assinatura usa uma ligação nova, para nunca receber a resposta atrasada de outro documento.
 
+## Anular uma fatura
+
+Anula-se um documento que foi "invalidamente emitido". O original não pode ficar com o cliente, e uma 2.ª via tirada depois tem de dizer que está anulado ([perguntas frequentes da AT](https://info.portaldasfinancas.gov.pt/pt/apoio_contribuinte/questoes_frequentes/Pages/faqs-00082.aspx), 2764). O documento não muda e o número não volta a ser usado.
+
+1. **Bloqueia o documento.** Quem quiser anular o mesmo espera. A hora lê-se depois disso.
+2. **Confirma quem pede.** Só um administrador da empresa anula.
+3. **Confere o documento.** Se foi alterado, a empresa pára e nada se anula. Se já estava anulado, devolve a anulação que existe, mesmo que o motivo agora seja outro.
+4. **Pede confirmação** de que o original não ficou com o cliente e, se o relógio estiver atrasado, de que a hora está certa. As duas ficam em `audit_log`.
+5. **Confirma que o motivo cabe no SAF-T:** entre 1 e 50 caracteres, e não só espaços.
+6. **Grava** a anulação e o seu registo em `audit_log`, na mesma transação, através de uma função da base de dados.
+
+`Issuer::issue` devolve sempre o documento juntamente com a anulação, se houver. Assim, quem voltar a pedir uma fatura anulada fica a saber.
+
 ## Encontrar alterações
 
 A assinatura da AT cobre a data, a hora, o número, o total e a assinatura anterior. Não cobre, por exemplo, o nome do cliente ou as linhas. Por isso, cada documento guarda também um resumo SHA-256 de todo o seu conteúdo, incluindo a empresa e a série a que pertence.
 
 - **Ao emitir**, confere-se só o último documento da série.
 - **Ao pedir outra vez uma fatura já emitida**, confere-se essa fatura, porque pode ser para imprimir.
-- **`Issuer::verify`** confere todos os documentos da empresa e a cadeia de assinaturas, e procura documentos cuja série desapareceu. Tem de correr quando a aplicação arranca, uma vez por dia e antes de exportar o SAF-T. Ainda não há aplicação que a chame.
+- **`Issuer::verify`** confere todos os documentos da empresa, a cadeia de assinaturas e as anulações, e procura documentos cuja série desapareceu. Tem de correr quando a aplicação arranca, uma vez por dia e antes de exportar o SAF-T. Ainda não há aplicação que a chame.
+
+Uma anulação também guarda um resumo do seu conteúdo, que inclui a empresa e o documento. O mesmo resumo fica em `audit_log`. Sem isso, bastava apagar uma linha para uma fatura anulada parecer válida. Assim, a verificação encontra uma anulação apagada, mudada, passada para outro documento ou inventada. A aplicação não consegue escrever esse registo sem anular.
 
 O resumo não tem segredo. Quem conhecer o código e tiver acesso total ao servidor consegue mudar o nome de um cliente e refazer o resumo. O que a assinatura cobre, não consegue.
 
@@ -168,5 +183,5 @@ Há um cuidado a ter. Se uma consulta filtrar a empresa com um parâmetro, além
 - **Quem administra o servidor pode desligar as proteções.** Também pode apagar os últimos documentos de uma série e acertar o último número, e isso não deixa rasto na cadeia. São precisas cópias fora do servidor.
 - **Falta de corrente.** Os testes matam todos os processos do Postgres a meio de emissões, mas não desligam a máquina. A gravação segura no disco depende do Postgres e do disco.
 - **Uma chave pública errada na configuração** faz com que todos os documentos pareçam alterados, e as empresas param. Nenhum documento se estraga, mas é preciso corrigir a chave e fechar cada falha à mão.
-- **As anulações ainda não têm resumo do conteúdo.** Fica para o pull request que as emitir.
+- **Apagar uma anulação e o seu registo em `audit_log`** faz a fatura parecer válida outra vez, sem deixar rasto. As anulações não são assinadas: a lei só prevê assinar documentos. São precisas cópias fora do servidor.
 - **Cópias de segurança e recuperação** (Despacho, 2.5 e 3.1.2) ficam para um pull request próprio.

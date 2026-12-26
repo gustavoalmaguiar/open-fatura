@@ -80,11 +80,17 @@ Por agora, a hora local de quem emite.
 Por agora, fecham-se sempre.
 
 **4.4. Quando a integridade falha, pára só a empresa afetada?** Decreto-Lei n.º 28/2019, artigo 11.º, n.º 2, alínea c).
-Por agora, sim: pára essa empresa por inteiro.
+Por agora, sim: pára essa empresa por inteiro. Não emite nem anula documentos.
 
 **4.5. O relato técnico do produtor envia-se à AT ou guarda-se?**
 
 **4.6. O disco e as cópias de segurança podem ser cifrados?** O Despacho diz que a base de dados "não pode estar encriptada" (2.1.2).
+
+**4.7. Um relógio atrasado também se confirma ao anular?** O Despacho só o pede "antes da emissão" de um documento (3.4.3). Sem isso, o SAF-T podia dizer que um documento foi anulado antes de ser emitido.
+Por agora, sim. Está em `servidor/src/cancel.rs`.
+
+**4.8. Há um prazo para anular um documento?** As perguntas frequentes da AT dizem que se anula um documento "invalidamente emitido", desde que o original não fique com o cliente (2764). Não encontrámos um prazo, nem uma regra para documentos de períodos já comunicados.
+Por agora, não há prazo.
 
 ## Pedido 5: credenciais, acessos, modelos de impressão e recibos
 
