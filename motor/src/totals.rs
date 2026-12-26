@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+use crate::{TaxRegion, VatCategory};
 use rust_decimal::{Decimal, RoundingStrategy};
 use std::collections::BTreeMap;
 use std::fmt;
@@ -12,21 +13,26 @@ pub struct Line {
     pub quantity: Decimal,
     pub unit_price: Decimal,
     pub discount_percent: Decimal,
+    pub tax_region: TaxRegion,
+    pub vat_category: VatCategory,
+    /// Zero if the category isn't taxed, more than zero if it is.
     pub vat_percent: Decimal,
 }
 
-/// What a document charges at one VAT rate, rounded to cents.
+/// What a document charges in one region at one VAT rate, rounded to cents.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct VatSummary {
+pub struct TaxSummary {
+    pub tax_region: TaxRegion,
+    pub vat_category: VatCategory,
     pub vat_percent: Decimal,
     pub base: Decimal,
     pub vat: Decimal,
 }
 
-/// The totals of a document, rounded to cents. `by_rate` goes from the lowest rate up.
+/// The totals of a document, rounded to cents. `taxes` is in order of region, category and rate.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Totals {
-    pub by_rate: Vec<VatSummary>,
+    pub taxes: Vec<TaxSummary>,
     pub net: Decimal,
     pub vat: Decimal,
     pub gross: Decimal,
@@ -37,6 +43,8 @@ pub enum TotalsError {
     NegativeValue,
     DiscountOutOfRange,
     VatOutOfRange,
+    /// A taxed line with a zero rate, or an exempt one with a rate.
+    VatDoesNotMatchCategory,
     /// The exact result has more digits than a `Decimal` can hold.
     TooPrecise,
 }
@@ -47,6 +55,9 @@ impl fmt::Display for TotalsError {
             Self::NegativeValue => "quantity and unit price can't be negative",
             Self::DiscountOutOfRange => "the discount must be between 0 and 100%",
             Self::VatOutOfRange => "the VAT rate must be between 0 and 100%",
+            Self::VatDoesNotMatchCategory => {
+                "exempt and not subject lines have a zero VAT rate, and the others don't"
+            }
             Self::TooPrecise => "the values have too many digits to be calculated exactly",
         })
     }
@@ -56,13 +67,15 @@ impl std::error::Error for TotalsError {}
 
 /// Adds up the lines of a document.
 ///
-/// Law: Despacho n.º 8632/2014.
+/// Law: Despacho n.º 8632/2014, unless it says otherwise.
 /// - 3.2.3: calculations use more than two decimal places. Nothing is rounded until each VAT
 ///   rate has been added up, and VAT is worked out on the unrounded base.
 /// - 2.6.7: the total with taxes is rounded to two decimal places.
 /// - 3.2.8: discounts are between 0 and 100%.
 /// - 2.2.6: documents don't print negative values. The exceptions it allows (cancelling an entry
 ///   in the same document, and estimates in continuous services) aren't supported yet.
+/// - Portaria n.º 302/2016, annex I, 4.1.4.19.15.4: the rate is zero if the line is exempt or not
+///   subject to VAT.
 ///
 /// Open questions. The law doesn't answer them, and the AT demo file gives the same totals
 /// either way:
@@ -72,27 +85,35 @@ impl std::error::Error for TotalsError {}
 /// - Whether to round each VAT rate or only the document. We round each rate, so that the summary
 ///   by rate adds up to the totals.
 pub fn totals(lines: &[Line]) -> Result<Totals, TotalsError> {
-    let mut bases = BTreeMap::<Decimal, Decimal>::new();
+    let mut bases = BTreeMap::<(TaxRegion, VatCategory, Decimal), Decimal>::new();
     for line in lines {
-        let base = bases.entry(line.vat_percent.normalize()).or_default();
-        *base = add(*base, line_net(line)?)?;
+        let net = line_net(line)?;
+        let tax = (
+            line.tax_region,
+            line.vat_category,
+            line.vat_percent.normalize(),
+        );
+        let base = bases.entry(tax).or_default();
+        *base = add(*base, net)?;
     }
 
-    let mut by_rate = Vec::with_capacity(bases.len());
+    let mut taxes = Vec::with_capacity(bases.len());
     let (mut net, mut vat) = (Decimal::ZERO, Decimal::ZERO);
-    for (vat_percent, base) in bases {
-        let rate = VatSummary {
+    for ((tax_region, vat_category, vat_percent), base) in bases {
+        let tax = TaxSummary {
+            tax_region,
+            vat_category,
             vat_percent,
             base: to_cents(base),
             vat: to_cents(percent_of(base, vat_percent)?),
         };
-        net = add(net, rate.base)?;
-        vat = add(vat, rate.vat)?;
-        by_rate.push(rate);
+        net = add(net, tax.base)?;
+        vat = add(vat, tax.vat)?;
+        taxes.push(tax);
     }
 
     Ok(Totals {
-        by_rate,
+        taxes,
         net: to_cents(net),
         vat: to_cents(vat),
         gross: to_cents(add(net, vat)?),
@@ -109,6 +130,9 @@ fn line_net(line: &Line) -> Result<Decimal, TotalsError> {
     }
     if !percentages.contains(&line.vat_percent) {
         return Err(TotalsError::VatOutOfRange);
+    }
+    if line.vat_category.is_taxed() == line.vat_percent.is_zero() {
+        return Err(TotalsError::VatDoesNotMatchCategory);
     }
     percent_of(
         multiply(line.quantity, line.unit_price)?,

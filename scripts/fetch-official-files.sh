@@ -33,3 +33,5 @@ fetch saft-demo.xml 87682e231428790f3e4133d9fafbba77524b97581bd10b76353a28ebc403
 # The public half of the example key pair that signed the demo file.
 fetch public-key.txt da393954e5d91064ec7e958a16459f9415afdace5aa23fdd0658c69700b32d3d \
   https://info.portaldasfinancas.gov.pt/pt/apoio_ao_contribuinte/Negocios/Faturacao/Regras_mecanismos_comunicacao/Certificacao_programas/Certificacao_software_faturacao/Documents/Chave_Publica.txt
+fetch saft-schema.xsd 292c0ab4611e3f5a0cdf2abb4e62d9bd41254dc2e76a1fae4d35a8b132d79350 \
+  https://info.portaldasfinancas.gov.pt/apps/saft-pt04/saftpt1.04_01.xsd

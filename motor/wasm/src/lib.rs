@@ -2,7 +2,7 @@
 //! Runs `open-fatura-motor` in a browser. Money goes in and out as text, because JavaScript
 //! numbers are floating point.
 
-use open_fatura_motor::{Decimal, Line, totals};
+use open_fatura_motor::{Decimal, Line, TaxRegion, VatCategory, totals};
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::wasm_bindgen;
 
@@ -12,13 +12,17 @@ struct LineInput {
     quantity: String,
     unit_price: String,
     discount_percent: String,
+    /// `TaxCountryRegion` in SAF-T, such as `PT-AC`.
+    tax_region: String,
+    /// `TaxCode` in SAF-T, such as `NOR`.
+    vat_code: String,
     vat_percent: String,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct TotalsOutput {
-    by_rate: Vec<RateOutput>,
+    taxes: Vec<TaxOutput>,
     net: String,
     vat: String,
     gross: String,
@@ -26,7 +30,9 @@ struct TotalsOutput {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct RateOutput {
+struct TaxOutput {
+    tax_region: &'static str,
+    vat_code: &'static str,
     vat_percent: String,
     base: String,
     vat: String,
@@ -44,19 +50,25 @@ pub fn totals_json(lines: &str) -> Result<String, String> {
                 quantity: decimal(&line.quantity)?,
                 unit_price: decimal(&line.unit_price)?,
                 discount_percent: decimal(&line.discount_percent)?,
+                tax_region: TaxRegion::from_code(&line.tax_region)
+                    .ok_or_else(|| format!("unknown tax region: {:?}", line.tax_region))?,
+                vat_category: VatCategory::from_code(&line.vat_code)
+                    .ok_or_else(|| format!("unknown VAT code: {:?}", line.vat_code))?,
                 vat_percent: decimal(&line.vat_percent)?,
             })
         })
         .collect::<Result<Vec<_>, String>>()?;
     let totals = totals(&lines).map_err(|e| e.to_string())?;
     serde_json::to_string(&TotalsOutput {
-        by_rate: totals
-            .by_rate
+        taxes: totals
+            .taxes
             .iter()
-            .map(|rate| RateOutput {
-                vat_percent: rate.vat_percent.to_string(),
-                base: rate.base.to_string(),
-                vat: rate.vat.to_string(),
+            .map(|tax| TaxOutput {
+                tax_region: tax.tax_region.code(),
+                vat_code: tax.vat_category.code(),
+                vat_percent: tax.vat_percent.to_string(),
+                base: tax.base.to_string(),
+                vat: tax.vat.to_string(),
             })
             .collect(),
         net: totals.net.to_string(),

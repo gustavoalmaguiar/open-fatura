@@ -5,6 +5,7 @@ mod dates;
 mod number;
 mod series;
 mod signature;
+mod tax;
 mod totals;
 
 pub use number::{DocumentNumber, InvalidNumber, is_series_identifier};
@@ -14,4 +15,5 @@ pub use series::{
     SeriesState, SeriesVerifier, Warning,
 };
 pub use signature::{PublicKey, SignatureError, SignedFields};
-pub use totals::{Line, Totals, TotalsError, VatSummary, totals};
+pub use tax::{TaxRegion, VatCategory};
+pub use totals::{Line, TaxSummary, Totals, TotalsError, totals};
