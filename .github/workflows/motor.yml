@@ -27,6 +27,11 @@ jobs:
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Download the official AT files
         run: scripts/fetch-official-files.sh
+      - name: Get Postgres 18
+        run: |
+          sudo apt-get install --yes --no-install-recommends libnuma1 liburing2
+          scripts/fetch-postgres-for-ci.sh "$RUNNER_TEMP/postgres"
+          echo "$RUNNER_TEMP/postgres/usr/lib/postgresql/18/bin" >> "$GITHUB_PATH"
       - run: cargo test --locked --workspace
 
   browser:
