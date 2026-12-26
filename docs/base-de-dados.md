@@ -134,8 +134,9 @@ Para voltar a emitir depois de uma falha, é preciso repor o documento original 
 **O que lá vai**
 - Todos os documentos com data no período. Os anulados também, com o estado `A`: contam no número de documentos, mas não nos totais (4.1.1 a 4.1.3). Um documento anulado depois de exportado aparece como anulado na exportação seguinte ([perguntas frequentes da AT](https://info.portaldasfinancas.gov.pt/pt/apoio_contribuinte/questoes_frequentes/Pages/faqs-00082.aspx), 2763).
 - Só os clientes, artigos e taxas que aparecem nesses documentos (2747), com os dados que lá estão, e não os das fichas de hoje.
-- **Um registo por cliente**, com os dados do seu último documento do período (2.2.1). Se o cliente ganhou NIF a meio, as faturas de antes ficam com outro registo, sem NIF (2753). Senão, pareciam ter sido emitidas com ele.
-- **O tipo de um artigo** pode mudar entre documentos. Fica o do último.
+- **Um registo por cliente com NIF** (2.2.1), com os dados da última venda do período. As notas não contam para isto, porque repetem os dados da fatura que corrigem.
+- **Um registo por cada identificação sem NIF** (2753): se o nome ou a morada mudaram, são dois. O código junta o do cliente a um resumo desses dados, como `C2-9f3a12bc45de6789`. Assim, uma fatura de antes de o cliente ter NIF não parece ter sido emitida com ele, e leva sempre o mesmo código, seja qual for o período.
+- **O tipo de um artigo** pode mudar entre documentos. Fica o da última venda.
 - **O cabeçalho leva os dados de quem produz o programa**, como os documentos de formação. Assim, o ficheiro nunca parece a faturação verdadeira da empresa ([dúvida 6.2](duvidas-at.md)). Quando houver faturas reais, tem de passar a levar os da empresa.
 - **O fim** é o último dia do período ou, se ele ainda não acabou, o dia de hoje. Se houver um documento com data futura, que alguém confirmou, é essa data.
 

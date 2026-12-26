@@ -132,8 +132,8 @@ Por agora, sem certificado vai sempre `0`, e com certificado todos os documentos
 **6.7. O ficheiro de faturação de um só mês leva `F` ou `P` no campo do sistema contabilístico?** A Portaria n.º 302/2016 pede `P` nos ficheiros mensais das aplicações integradas, e diz que os das aplicações só de faturação têm "todas as tabelas anteriores" (anexo I, 1, alínea i)). Não é claro se isso inclui o `P`.
 Por agora, vai `F`. Está em `motor/src/saft/mod.rs`.
 
-**6.8. Que dados leva o registo de um cliente que mudou de morada ou ganhou NIF a meio do período?** Só pode haver um registo por cliente (anexo I, 2.2.1), e identificações diferentes pedem registos diferentes (pergunta frequente 2753). Não é dito se uma morada nova conta como outra identificação.
-Por agora, não conta: fica a do último documento do período. As faturas sem NIF de quem o ganhou depois ficam noutro registo, com um código próprio. Está em `servidor/src/saft.rs`.
+**6.8. Um cliente com NIF que mudou de morada a meio do período tem um registo ou dois?** Só pode haver um registo por `CustomerID` (anexo I, 2.2.1). Para quem não deu o NIF, a AT pede um por cada identificação, "por exemplo nome ou morada" (pergunta frequente 2753). Não diz o que fazer quando há NIF.
+Por agora, tem um, com os dados da última venda. Está em `servidor/src/saft.rs`.
 
 ## Pedido 7: notas de crédito e de débito
 

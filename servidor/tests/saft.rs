@@ -320,27 +320,41 @@ async fn a_date_ahead_is_in_the_file() {
     assert_eq!(export.documents, 2);
 }
 
-/// Annex I, 2.2.1: a customer has one record. AT, frequently asked question 2753: whoever is
-/// identified in another way has another one.
+/// The record that an invoice points to: its `CustomerID`, NIF and address.
+fn customer_of<'a>(text: &'a str, document: &Document) -> [&'a str; 3] {
+    let invoice = all(text, "Invoice")
+        .into_iter()
+        .find(|invoice| all(invoice, "InvoiceNo") == [&document.document_number])
+        .unwrap();
+    let id = all(invoice, "CustomerID")[0];
+    let mut records = all(text, "Customer").into_iter();
+    let record = records.find(|it| all(it, "CustomerID") == [id]).unwrap();
+    assert!(!records.any(|it| all(it, "CustomerID") == [id]));
+    [
+        id,
+        all(record, "CustomerTaxID")[0],
+        all(record, "AddressDetail")[0],
+    ]
+}
+
+/// Annex I, 2.2.1: a customer has one record. It has the data of the last sale, because a note only
+/// repeats what its invoice had.
 #[tokio::test]
 async fn customers_and_products_that_changed() {
     let mut it = setup().await;
-    issue(
-        &mut it,
-        "2026-01-01",
-        "update drafts set customer_id = null",
-    )
-    .await;
-    issue(&mut it, "2026-01-01", "").await;
+    let notes = it.company.add_series(&mut it.app, "NC", "N").await;
+    let consumer = "update drafts set customer_id = null";
+    let consumer = issue(&mut it, "2026-01-01", consumer).await;
+    let first = issue(&mut it, "2026-01-01", "").await;
     let moved = "update customers set address = 'Rua Nova', name = 'Outro nome';
         update products set kind = 'O', unit = 'dia'";
-    issue(&mut it, "2026-01-02", moved).await;
-    let without_nif =
-        "insert into customers (company_id, id, code, name, address, city, postal_code,
-                country)
-            select id, id, 'C2', 'Sem NIF', 'Rua Um', 'Porto', '4000-001', 'PT' from companies;
-        update drafts set customer_id = company_id";
-    let before = issue(&mut it, "2026-01-02", without_nif).await;
+    let second = issue(&mut it, "2026-01-02", moved).await;
+    let note = it
+        .company
+        .note(&mut it.app, notes, first.id, &[(1, "1", "1")]);
+    let draft = note.await;
+    let note = issue_draft(&mut it, draft, "2026-01-31", "").await;
+    assert_eq!(note.customer_address, first.customer_address);
     // Who has no documents isn't in the file.
     let unused =
         "insert into customers (company_id, code, name, address, city, postal_code, country)
@@ -348,50 +362,84 @@ async fn customers_and_products_that_changed() {
         insert into products (company_id, code, kind, description, unit)
             select id, 'P3', 'P', 'Nada', 'un' from companies";
     it.company.run(&mut it.app, unused).await.unwrap();
-    let (_, text) = export(&it, month(1)).await.unwrap();
-    let known = it.company.get::<String>(
-        &mut it.app,
-        "select code from customers where nif is not null",
-    );
-    let known = known.await;
-    assert_eq!(
-        all(&all(&text, "MasterFiles").concat(), "CustomerID"),
-        [&known, "C2", "Consumidor final"]
-    );
-    assert_eq!(
-        all(&text, "AddressDetail")[1..],
-        ["Rua Nova", "Rua Um", "Desconhecido"]
-    );
+
+    let (_, text) = export(&it, YEAR).await.unwrap();
+    assert_eq!(all(&text, "Customer").len(), 2);
+    for document in [&first, &second, &note] {
+        assert_eq!(
+            customer_of(&text, document),
+            ["C1", "599999993", "Rua Nova"]
+        );
+    }
+    let unknown = ["Consumidor final", "999999990", "Desconhecido"];
+    assert_eq!(customer_of(&text, &consumer), unknown);
     assert_eq!(all(&text, "ProductType"), ["O"]);
 
-    // From here on, C2 has a NIF. The old invoice still doesn't.
-    let now_with_nif = "update customers set nif = '599999993' where code = 'C2';
-        update drafts set customer_id = company_id";
-    let after = issue(&mut it, "2026-02-01", now_with_nif).await;
-    assert_eq!(
-        [&before.customer_nif, &after.customer_nif],
-        ["999999990", "599999993"]
-    );
+    // Without any sale, there are only the notes.
+    let note = it
+        .company
+        .note(&mut it.app, notes, first.id, &[(1, "0.1", "1")]);
+    let draft = note.await;
+    let note = issue_draft(&mut it, draft, "2026-02-01", "").await;
     let (_, text) = export(&it, month(2)).await.unwrap();
-    assert_eq!(all(&text, "CustomerID"), ["C2"; 2]);
+    assert_eq!(customer_of(&text, &note), ["C1", "599999993", "Rua Um"]);
+}
+
+/// AT, frequently asked question 2753: without a NIF, each identification in the documents has a
+/// `CustomerID` of its own. An invoice has the same one in every file.
+#[tokio::test]
+async fn customers_without_a_nif() {
+    let mut it = setup().await;
+    let to = "update drafts set customer_id = company_id";
+    let customer = format!(
+        "insert into customers (company_id, id, code, name, address, city, postal_code, country)
+             select id, id, 'C2', 'Sem NIF', 'Rua Um', 'Porto', '4000-001', 'PT' from companies;
+         {to}"
+    );
+    let first = issue(&mut it, "2026-01-01", &customer).await;
+    let again = issue(&mut it, "2026-01-02", to).await;
+    let moved = format!("update customers set address = 'Rua Dois' where code = 'C2'; {to}");
+    let moved = issue(&mut it, "2026-02-01", &moved).await;
+    let with_nif = format!("update customers set nif = '599999993' where code = 'C2'; {to}");
+    let with_nif = issue(&mut it, "2026-03-01", &with_nif).await;
+
+    let (_, year) = export(&it, YEAR).await.unwrap();
+    assert_eq!(all(&year, "Customer").len(), 3);
+    let [id, nif, address] = customer_of(&year, &first);
+    assert!(id.starts_with("C2-") && id.len() == 19);
+    assert_eq!([nif, address], ["999999990", "Rua Um"]);
+    assert_eq!(customer_of(&year, &again)[0], id);
+    let [other, nif, address] = customer_of(&year, &moved);
+    assert!(other.starts_with("C2-") && other != id);
+    assert_eq!([nif, address], ["999999990", "Rua Dois"]);
+    assert_eq!(
+        customer_of(&year, &with_nif),
+        ["C2", "599999993", "Rua Dois"]
+    );
+
+    for (number, document) in [(1, &first), (1, &again), (2, &moved), (3, &with_nif)] {
+        let (_, text) = export(&it, month(number)).await.unwrap();
+        assert_eq!(customer_of(&text, document), customer_of(&year, document));
+    }
+}
+
+/// `CustomerID` takes 30 characters, and the codes of the customers can already have them all.
+#[tokio::test]
+async fn customers_without_a_nif_and_with_long_codes() {
+    let mut it = setup().await;
+    let customers =
+        "insert into customers (company_id, code, name, address, city, postal_code, country)
+        select id, repeat('é', 29) || n, 'Sem NIF', 'Rua Um', 'Porto', '4000-001', 'PT'
+        from companies, generate_series(1, 2) n";
+    it.company.run(&mut it.app, customers).await.unwrap();
+    for number in 1..=2 {
+        let to = format!(
+            "update drafts set customer_id = (select id from customers where code like '%é{number}')"
+        );
+        issue(&mut it, "2026-01-01", &to).await;
+    }
     let (_, text) = export(&it, YEAR).await.unwrap();
-    let records = all(&text, "Customer");
-    let of = |document: &Document| {
-        let invoice = all(&text, "Invoice")
-            .into_iter()
-            .find(|invoice| all(invoice, "InvoiceNo") == [&document.document_number])
-            .unwrap();
-        let id = all(invoice, "CustomerID")[0];
-        let mut records = records.iter().filter(|it| all(it, "CustomerID") == [id]);
-        let record = records.next().unwrap();
-        assert!(records.next().is_none());
-        (id, all(record, "CustomerTaxID")[0])
-    };
-    let (id, nif) = of(&before);
-    assert!(id != "C2" && id.len() == 30);
-    assert_eq!(nif, "999999990");
-    assert_eq!(of(&after), ("C2", "599999993"));
-    assert_eq!(records.len(), 4);
+    assert_eq!(all(&text, "Customer").len(), 2);
 }
 
 /// The check and both passes over the documents see the same, whatever others do meanwhile.
@@ -508,6 +556,15 @@ async fn a_changed_document_stops_the_export() {
     it.tamper(repair).await;
     let result = export(&it, month(2)).await;
     assert!(matches!(result, Err(IssueError::Stopped)));
+    // It isn't even tried.
+    let request = ExportRequest {
+        company: it.company.id,
+        user: it.company.admin,
+        period: YEAR,
+        path: &folder(&it).join("nowhere/saft.xml"),
+    };
+    let result = it.issuer.export_saft(request).await;
+    assert!(matches!(result, Err(IssueError::Stopped)));
     // The one from before is still whole.
     assert_eq!(files(&it), ["saft.xml"]);
     let kept = windows_1252(&fs::read(folder(&it).join("saft.xml")).unwrap());
@@ -523,28 +580,16 @@ async fn a_changed_document_stops_the_export() {
 #[tokio::test]
 async fn a_failure_half_way_leaves_nothing() {
     let mut it = setup().await;
-    // Two customers with the same `CustomerID` in the file: one gets a NIF, and the other one has
-    // the code that its old invoices take.
-    let customer = Uuid::from_u128(u128::MAX);
-    let customers = format!(
-        "insert into customers (company_id, id, code, name, address, city, postal_code, country)
-             select id, '{customer}', 'C2', 'Sem NIF', 'Rua Um', 'Porto', '4000-001', 'PT'
-             from companies
-             union all
-             select id, id, repeat('f', 30), 'Outro', 'Rua Um', 'Porto', '4000-001', 'PT'
-             from companies"
-    );
-    it.company.run(&mut it.app, &customers).await.unwrap();
-    let to = |customer: &str| format!("update drafts set customer_id = {customer}");
-    let customer = format!("'{customer}'");
-    issue(&mut it, "2026-01-01", &to(&customer)).await;
-    issue(&mut it, "2026-01-01", &to("company_id")).await;
-    assert!(export(&it, YEAR).await.is_ok());
-    let nif = format!(
-        "update customers set nif = '599999993' where code = 'C2'; {}",
-        to(&customer)
-    );
-    issue(&mut it, "2026-01-01", &nif).await;
+    let customer = "insert into customers (company_id, id, code, name, address, city, postal_code,
+                country)
+            select id, id, 'C2', 'Sem NIF', 'Rua Um', 'Porto', '4000-001', 'PT' from companies;
+        update drafts set customer_id = company_id";
+    let document = issue(&mut it, "2026-01-01", customer).await;
+    let (_, text) = export(&it, YEAR).await.unwrap();
+    // Someone else has the code that the file gives to that invoice.
+    let id = customer_of(&text, &document)[0];
+    let taken = format!("update customers set code = '{id}' where code = 'C1'");
+    issue(&mut it, "2026-01-01", &taken).await;
     fs::remove_file(folder(&it).join("saft.xml")).unwrap();
     let result = export(&it, YEAR).await;
     assert!(matches!(

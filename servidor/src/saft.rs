@@ -4,7 +4,7 @@
 //! Law: Portaria n.º 302/2016, annex I. The numbers in the comments are its field numbers.
 
 use crate::cancel::Cancellation;
-use crate::document::Document;
+use crate::document::{Document, sha256};
 use crate::integrity::snapshot;
 use crate::issue::{FINAL_CONSUMER_NIF, IssueError, Issuer, begin};
 use open_fatura_motor::saft::{
@@ -18,7 +18,6 @@ use serde_json::json;
 use sqlx::postgres::{PgConnection, PgRow};
 use sqlx::types::Json;
 use sqlx::{AssertSqlSafe, Row};
-use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufWriter, Write};
 use std::os::unix::fs::OpenOptionsExt;
@@ -166,20 +165,20 @@ impl Issuer {
             product_version: env!("CARGO_PKG_VERSION"),
         };
         let mut saft = SaftWriter::new(BufWriter::new(file), &header)?;
-        let split = write_customers(tx, scope, &mut saft).await?;
+        write_customers(tx, scope, &mut saft).await?;
         write_products(tx, scope, &mut saft).await?;
         write_taxes(tx, scope, &mut saft).await?;
 
         // The totals come before the documents (4.1.1 to 4.1.3), so these are read twice.
         let mut summary = SalesSummary::default();
         let mut documents = 0;
-        for_each_document(tx, scope, &split, |invoice| {
+        for_each_document(tx, scope, |invoice| {
             documents += 1;
             summary.add(invoice)
         })
         .await?;
         saft.start_invoices(&summary)?;
-        for_each_document(tx, scope, &split, |invoice| saft.invoice(invoice)).await?;
+        for_each_document(tx, scope, |invoice| saft.invoice(invoice)).await?;
         saft.finish()?;
         Ok(documents)
     }
@@ -283,37 +282,33 @@ impl Scope {
     }
 }
 
-/// Writes the customers with documents in the period (AT, frequently asked question 2747), and gives
-/// the ones that got a NIF in the middle of it.
+/// Writes the customers with documents in the period (AT, frequently asked question 2747).
 ///
-/// A customer has one record, with the data of its last document. But documents with and without a
-/// NIF need different ones (2753), or the first ones would look as if they had it.
+/// Whoever has a NIF has one record, with the data of the last sale. A note only repeats what its
+/// invoice had. Without a NIF, there is one for each identification in the documents.
 async fn write_customers<W: Write>(
     tx: &mut PgConnection,
     scope: &Scope,
     saft: &mut SaftWriter<W>,
-) -> Result<HashSet<Uuid>, IssueError> {
-    let mut split = HashSet::new();
-    let query = "select *, count(*) over (partition by customer_code) > 1 as is_split
+) -> Result<(), IssueError> {
+    let query = "select distinct on (customer_code, customer_nif, identification) *
          from (
-             select distinct on (customer_code, customer_nif) customer_id, customer_code,
-                 customer_nif, customer_name, customer_address, customer_city,
-                 customer_postal_code, customer_country
+             select customer_id, customer_code, customer_nif, customer_name, customer_address,
+                 customer_city, customer_postal_code, customer_country, saved_at, id,
+                 case when customer_nif = '999999990' then row(
+                     customer_name, customer_address, customer_city, customer_postal_code,
+                     customer_country
+                 )::text end as identification,
+                 split_part(document_number, ' ', 1) in ('NC', 'ND') as is_note
              from documents
              where company_id = current_company() and date between $1::date and $2::date
-             order by customer_code, customer_nif, saved_at desc, id desc
-         ) as customers
-         order by customer_code, customer_nif";
+         ) as documents
+         order by customer_code, customer_nif, identification, is_note, saved_at desc, id desc";
     scope
         .for_each_row(tx, "customers_of_file", query, |row| {
-            let customer_id: Option<Uuid> = row.try_get("customer_id")?;
-            if row.try_get("is_split")? {
-                split.extend(customer_id);
-            }
-            let nif = row.try_get("customer_nif")?;
-            let customer = Customer {
-                id: &customer_code(&split, customer_id, row.try_get("customer_code")?, nif),
-                tax_id: nif,
+            let mut customer = Customer {
+                id: row.try_get("customer_code")?,
+                tax_id: row.try_get("customer_nif")?,
                 name: row.try_get("customer_name")?,
                 address: Address {
                     detail: row.try_get("customer_address")?,
@@ -323,27 +318,44 @@ async fn write_customers<W: Write>(
                 },
                 self_billing: false,
             };
+            let id = customer_id(row.try_get("customer_id")?, &customer);
+            customer.id = &id;
             Ok(saft.customer(&customer)?)
         })
-        .await?;
-    Ok(split)
+        .await
 }
 
-/// `CustomerID`. It's the code of the customer, except in the documents without a NIF of someone who
-/// also has documents with it.
-fn customer_code(split: &HashSet<Uuid>, id: Option<Uuid>, code: &str, nif: &str) -> String {
-    match id {
-        // SAF-T only takes 30 characters. If another customer has this code, which nobody would
-        // choose, the file isn't written.
-        Some(id) if nif == FINAL_CONSUMER_NIF && split.contains(&id) => {
-            id.simple().to_string().chars().take(30).collect()
-        }
-        _ => code.to_string(),
+/// `CustomerID`. It only depends on what's in the document, so an invoice has the same one in every
+/// file. It's the code of the customer, but the AT wants another one for each identification
+/// without a NIF, such as a name or an address (frequently asked question 2753). Otherwise, an
+/// invoice from before the customer had a NIF, or moved, would look as if it was from after.
+fn customer_id(id: Option<Uuid>, customer: &Customer<'_>) -> String {
+    let Customer {
+        id: code,
+        name,
+        address,
+        ..
+    } = customer;
+    // The generic customer isn't identified at all.
+    if id.is_none() || customer.tax_id != FINAL_CONSUMER_NIF {
+        return code.to_string();
     }
+    let hash = sha256(&[
+        code,
+        name,
+        address.detail,
+        address.city,
+        address.postal_code,
+        address.country,
+    ]);
+    // SAF-T takes 30 characters. If another customer has this for a code, which nobody would choose,
+    // there is no file.
+    let code: String = code.chars().take(13).collect();
+    format!("{code}-{}", &hash[..16])
 }
 
-/// Writes the products in the documents of the period. The type is the one in the last document,
-/// because it can change. The description can't (Despacho n.º 8632/2014, 3.3.5).
+/// Writes the products in the documents of the period. The type is the one of the last sale, because
+/// it can change. The description can't (Despacho n.º 8632/2014, 3.3.5).
 async fn write_products<W: Write>(
     tx: &mut PgConnection,
     scope: &Scope,
@@ -354,7 +366,8 @@ async fn write_products<W: Write>(
          from documents d
              join document_lines l on l.company_id = current_company() and l.document_id = d.id
          where d.company_id = current_company() and d.date between $1::date and $2::date
-         order by l.product_code, d.saved_at desc, d.id desc, l.line_number desc";
+         order by l.product_code, l.corrects_line is not null, d.saved_at desc, d.id desc,
+             l.line_number desc";
     scope
         .for_each_row(tx, "products_of_file", query, |row| {
             Ok(saft.product(&product(
@@ -407,7 +420,6 @@ async fn write_taxes<W: Write>(
 async fn for_each_document(
     tx: &mut PgConnection,
     scope: &Scope,
-    split: &HashSet<Uuid>,
     mut then: impl FnMut(&Invoice<'_>) -> Result<(), SaftError>,
 ) -> Result<(), IssueError> {
     // In a series, later numbers never have earlier dates, so these are all the ones in between.
@@ -448,12 +460,7 @@ async fn for_each_document(
                 let Json(mut document): Json<Document> = row.try_get("document")?;
                 let cancellation: Option<Json<Cancellation>> = row.try_get("cancellation")?;
                 let cancellation = cancellation.map(|Json(cancellation)| cancellation);
-                document.customer_code = customer_code(
-                    split,
-                    document.customer_id,
-                    &document.customer_code,
-                    &document.customer_nif,
-                );
+                document.customer_code = customer_id(document.customer_id, &document.customer());
                 let lines = document.motor_lines()?;
                 let totals = document.motor_totals()?;
                 with_invoice(&document, cancellation.as_ref(), &lines, &totals, &mut then)?;

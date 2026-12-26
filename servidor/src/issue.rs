@@ -4,7 +4,7 @@ use crate::draft::{Draft, DraftCustomer};
 use crate::integrity::{Keys, Problem, Stored};
 use crate::saft::{product, with_invoice};
 use crate::signer::{SignerError, SigningProgram};
-use open_fatura_motor::saft::{Address, Customer, InvoiceStatus, InvoiceType, SaftError};
+use open_fatura_motor::saft::{Address, InvoiceStatus, InvoiceType, SaftError};
 use open_fatura_motor::{
     Amounts, Clock, Decimal, DocumentNumber, ExemptionReason, LastDocument, Line, NumberingError,
     QrError, QrFields, SeriesState, SignedFields, Totals, Warning, totals,
@@ -729,19 +729,7 @@ fn check(document: &Document, lines: &[Line], totals: &Totals) -> Result<(), Saf
             return Err(SaftError::InvalidField("TaxExemptionCode"));
         }
     }
-    Customer {
-        id: &document.customer_code,
-        tax_id: &document.customer_nif,
-        name: &document.customer_name,
-        address: Address {
-            detail: &document.customer_address,
-            city: &document.customer_city,
-            postal_code: &document.customer_postal_code,
-            country: &document.customer_country,
-        },
-        self_billing: false,
-    }
-    .check()?;
+    document.customer().check()?;
     with_invoice(document, None, lines, totals, |invoice| invoice.check())
 }
 
