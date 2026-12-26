@@ -300,6 +300,29 @@ async fn issued_documents_never_change() {
     }
 }
 
+/// Decreto-Lei n.º 28/2019, article 11(2)(c): without this, a failure could go away without a report.
+#[tokio::test]
+async fn what_can_change_never_goes_away() {
+    let server = two_companies().await;
+    let failure = "insert into integrity_failures (company_id, problem) values ('{C}1', 'x')";
+    accepted(&mut server.connect(APP).await, failure).await;
+    for (role, reason) in [(APP, DENIED), (OWNER, IMMUTABLE), (ADMIN, IMMUTABLE)] {
+        let mut connection = server.connect(role).await;
+        for table in [
+            "companies",
+            "users",
+            "memberships",
+            "series",
+            "integrity_failures",
+        ] {
+            refused(&mut connection, &format!("delete from {table}"), reason).await;
+        }
+        for table in ["memberships", "integrity_failures"] {
+            refused(&mut connection, &format!("truncate {table}"), reason).await;
+        }
+    }
+}
+
 #[tokio::test]
 async fn issued_documents_take_no_new_lines() {
     let server = two_companies().await;

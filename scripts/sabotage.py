@@ -28,6 +28,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
@@ -48,6 +49,9 @@ PROBLEMS = {
 }
 
 running = set()
+stopping = False
+# The signal can arrive while this same thread has it.
+starting = threading.RLock()
 
 
 def update(copy):
@@ -91,28 +95,36 @@ def stop(processes):
 
 
 def interrupted(*_):
-    # The tests are in groups of their own, so Ctrl-C doesn't get to them.
+    # The tests are in groups of their own, so Ctrl-C doesn't get to them. And whoever was waiting for
+    # them would go on to the next entry.
+    global stopping
+    with starting:
+        stopping = True
     stop(list(running))
     os._exit(1)
 
 
 def cargo_test(copy, *arguments, limit=None):
     """The exit code and the output, or nothing if it took too long."""
-    process = subprocess.Popen(
-        ["cargo", "test", "--locked", "-p", "open-fatura-servidor", *arguments],
-        cwd=copy,
-        env={
-            **os.environ,
-            "RUST_TEST_THREADS": str(THREADS),
-            # Whoever has another one would get the broken programs there.
-            "CARGO_TARGET_DIR": str(copy / "target"),
-        },
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        start_new_session=True,
-    )
-    running.add(process)
+    environment = {
+        **os.environ,
+        "RUST_TEST_THREADS": str(THREADS),
+        # Whoever has another one would get the broken programs there.
+        "CARGO_TARGET_DIR": str(copy / "target"),
+    }
+    with starting:
+        if stopping:
+            return 1, "stopped"
+        process = subprocess.Popen(
+            ["cargo", "test", "--locked", "-p", "open-fatura-servidor", *arguments],
+            cwd=copy,
+            env=environment,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            start_new_session=True,
+        )
+        running.add(process)
     try:
         output, _ = process.communicate(timeout=limit)
         return process.returncode, output
@@ -127,6 +139,7 @@ def cargo_test(copy, *arguments, limit=None):
 def failures(copy, arguments):
     """The tests that failed, and why that says nothing about the protection, if it doesn't."""
     code, output = cargo_test(copy, *arguments, limit=SECONDS)
+    (copy / "target" / "tests.log").write_text(output)
     if code is None:
         return [], f"HUNG for {SECONDS} s"
     for sign, problem in PROBLEMS.items():
@@ -148,6 +161,9 @@ def sabotage(entry, copies):
         # First the tests in the list, which are faster, and then all of them.
         for attempt in [arguments, []] if arguments else [[]]:
             failed, problem = failures(copy, attempt)
+            if failed:
+                # Again, because a test can also fail when the computer is too busy.
+                failed, problem = failures(copy, [*attempt, "--", "--exact", *failed])
             if problem:
                 return problem
             if failed:
@@ -158,26 +174,32 @@ def sabotage(entry, copies):
         copies.put(copy)
 
 
+def build(copy):
+    """Brings a copy up to date. Building everything can take longer than any test."""
+    update(copy)
+    code, output = cargo_test(copy, "--no-run")
+    if code:
+        sys.exit(output[-3000:])
+
+
 def prepare(workers):
     """The copies, up to date and with the tests passing in all of them."""
     first, *others = [COPIES / str(number) for number in range(workers)]
-    update(first)
     print("building", flush=True)
-    code, output = cargo_test(first, "--no-run")
-    if code:
-        sys.exit(output[-3000:])
+    build(first)
     for copy in others:
-        if copy.exists():
-            update(copy)
-        else:
+        if not copy.exists():
             clone(first, copy)
+    with ThreadPoolExecutor(workers) as pool:
+        list(pool.map(build, others))
     print("checking that everything passes, or any failure would look like a catch", flush=True)
     # In all of them at once, which is as busy as it gets.
     with ThreadPoolExecutor(workers) as pool:
         results = pool.map(failures, [first, *others], [["--no-fail-fast"]] * workers)
-        for failed, problem in results:
+        for copy, (failed, problem) in zip([first, *others], results):
             if failed or problem:
-                sys.exit(f"the tests already fail: {problem or ', '.join(failed)}")
+                print(f"the tests already fail: {problem or ', '.join(failed)}")
+                sys.exit(f"what they said is in {copy / 'target' / 'tests.log'}")
     copies = queue.Queue()
     for copy in [first, *others]:
         copies.put(copy)
