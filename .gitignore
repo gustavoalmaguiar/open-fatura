@@ -17,6 +17,9 @@
 # Official AT files, downloaded by the tests and checked by hash.
 /.cache/
 
+# Personal Claude Code settings
+.claude/settings.local.json
+
 # Build output
 /target/
 node_modules/
