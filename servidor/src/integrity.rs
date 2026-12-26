@@ -263,7 +263,7 @@ impl Issuer {
             }
         }
         found.problems.extend(first_changed_cancellation(tx).await?);
-        found.problems.extend(first_broken_correction(tx).await?);
+        found.problems.extend(first_line_left_behind(tx).await?);
         Ok(())
     }
 
@@ -287,17 +287,17 @@ impl Issuer {
     }
 }
 
-/// Looks for a note whose invoice is gone, or for what's left of a note that is gone. If they were
-/// the last ones of their series, the chain doesn't show it.
-async fn first_broken_correction(tx: &mut PgConnection) -> Result<Option<String>, sqlx::Error> {
+/// Looks for lines whose document is gone, and for notes whose invoice is. If they were the last ones
+/// of their series, the chain doesn't show it.
+async fn first_line_left_behind(tx: &mut PgConnection) -> Result<Option<String>, sqlx::Error> {
     let row = sqlx::query(
         "select l.document_id, n.document_number as note, l.corrects_document_number as invoice
          from document_lines l
              left join documents n on n.company_id = current_company() and n.id = l.document_id
              left join documents i
                  on i.company_id = current_company() and i.id = l.corrects_document_id
-         where l.company_id = current_company() and l.corrects_document_id is not null
-             and (n.id is null or i.id is null)
+         where l.company_id = current_company()
+             and (n.id is null or (l.corrects_document_id is not null and i.id is null))
          limit 1",
     )
     .fetch_optional(tx)

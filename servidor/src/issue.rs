@@ -364,20 +364,24 @@ impl Issuer {
         .bind(invoice)
         .fetch_all(tx)
         .await?;
+        let mut result = Ok(());
         for row in related {
             let stored: Option<Json<Stored>> = row.try_get("stored")?;
-            let result = match stored {
+            let checked = match stored {
                 Some(Json(stored)) => stored.check(&self.keys).map(drop),
                 None => {
                     let id: Uuid = row.try_get("id")?;
                     Err(Problem::Changed(format!("the document {id} is gone")))
                 }
             };
-            if result.is_err() {
-                return Ok(result);
+            match checked {
+                Ok(()) => {}
+                // Something that was changed matters more, and may come later.
+                Err(Problem::UnknownKey(_)) => result = checked,
+                Err(Problem::Changed(_)) => return Ok(checked),
             }
         }
-        Ok(Ok(()))
+        Ok(result)
     }
 
     /// A draft as it is now, for a user of the company to see before issuing it. A note shows its

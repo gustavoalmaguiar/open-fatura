@@ -271,6 +271,25 @@ async fn a_note_changes_something() {
     // Not even if the units come back.
     let result = it.credit(&[(1, "1.50", "0")]).await;
     assert!(refused(&result, CorrectionError::AlreadyCredited));
+    // Nor when the rounding of each note hides that nothing is left, or that something is.
+    for (price, discounts, base) in [
+        ("1.3328", &["0.6664", "0.6664"][..], "13.33"),
+        ("0.10004", &["0.10"], "1.00"),
+    ] {
+        let draft = it.it.company.draft(&mut it.it.app).await;
+        it.run(&format!(
+            "delete from draft_lines where line_number = 3;
+             update draft_lines set quantity = 10, unit_price = {price}"
+        ))
+        .await;
+        it.invoice = it.it.try_issue(draft).await.unwrap();
+        assert_eq!(it.invoice.net, base);
+        for discount in discounts {
+            it.discount(&[(1, "10", discount)]).await.unwrap();
+        }
+        let result = it.credit(&[(1, "10", "0")]).await;
+        assert!(refused(&result, CorrectionError::AlreadyCredited), "{base}");
+    }
     // While there is value left, they can.
     it.invoice = it.it.issue().await;
     it.discount(&[(1, "1.50", "10.01"), (2, "2", "44.99")])
@@ -748,7 +767,7 @@ async fn a_note_shows_that_its_invoice_is_gone() {
     let mut it = notes().await;
     let first = it.invoice.clone();
     it.invoice = it.it.issue().await;
-    let note = it.credit(&[(1, "0.5", "10.01")]).await.unwrap();
+    it.credit(&[(1, "0.5", "10.01")]).await.unwrap();
     assert_eq!(it.verify().await, Vec::<String>::new());
     let back = format!(
         "with l as (delete from document_lines where document_id = '{0}'),
@@ -761,20 +780,49 @@ async fn a_note_shows_that_its_invoice_is_gone() {
     assert_eq!(it.verify().await, [gone]);
     assert!(it.it.is_stopped().await);
 
-    // Or the note goes away, and only its lines stay.
+    // Or only its lines stay.
+    for code in ["A", "N"] {
+        let mut it = notes().await;
+        if code == "N" {
+            it.invoice = it.credit(&[(1, "0.5", "10.01")]).await.unwrap();
+        }
+        let gone = it.invoice.id;
+        let back = format!(
+            "with d as (delete from documents where id = '{gone}')
+             update series set last_number = 0, last_saved_at = null where code = '{code}'"
+        );
+        it.it.tamper(&back).await;
+        let gone = format!("the document {gone} is gone, but not its lines");
+        assert_eq!(it.verify().await, [gone], "{code}");
+    }
+}
+
+/// A key that isn't in the configuration is a mistake to fix there. It doesn't hide a change.
+#[tokio::test]
+async fn an_unknown_key_does_not_hide_a_changed_note() {
     let mut it = notes().await;
-    let note = Document {
-        id: it.credit(&[(1, "0.5", "10.01")]).await.unwrap().id,
-        ..note
-    };
-    let back = format!(
-        "with d as (delete from documents where id = '{}')
-         update series set last_number = 0, last_saved_at = null where code = 'N'",
-        note.id
-    );
-    it.it.tamper(&back).await;
-    let gone = format!("the document {} is gone, but not its lines", note.id);
-    assert_eq!(it.verify().await, [gone]);
+    for changed in [0, 1] {
+        it.it.company = Company::new(&mut it.it.app, 2).await;
+        it.credit = it.it.company.add_series(&mut it.it.app, "NC", "N").await;
+        it.invoice = it.it.issue().await;
+        let mut notes = Vec::new();
+        for _ in 0..2 {
+            notes.push(it.credit(&[(1, "0.5", "10.01")]).await.unwrap());
+        }
+        let mut unknown = Document {
+            key_version: 2,
+            ..notes[1 - changed].clone()
+        };
+        it.it.replace(&mut unknown).await;
+        let changed = notes[changed].id;
+        it.it
+            .tamper(&format!(
+                "update documents set customer_name = 'Outro' where id = '{changed}'"
+            ))
+            .await;
+        let result = it.cancel(it.invoice.id).await;
+        assert!(matches!(result, Err(IssueError::Stopped)));
+    }
 }
 
 /// Despacho n.º 8632/2014, 3.4.3. Once someone confirms a clock that is behind, the last document of

@@ -163,9 +163,15 @@ begin
             using errcode = 'restrict_violation', constraint = 'correction_of_active';
     end if;
     -- Also 3.3.7, even if the units come back later. In a free invoice, only the units count.
-    if kind = 'NC' and invoice.net > 0
-        and invoice.net = (select sum(t.base) from credited_taxes(invoice.id, note.id) t)
-    then
+    -- Each note rounds its base, so that one can be all gone before the lines are, or after.
+    if kind = 'NC' and invoice.net > 0 and (
+        invoice.net = (select sum(t.base) from credited_taxes(invoice.id, note.id) t)
+        or not exists (
+            select from document_lines o
+            where o.company_id = current_company() and o.document_id = invoice.id
+                and (credited_line(invoice.id, o.line_number, note.id)).net < line_net(o)
+        )
+    ) then
         raise exception 'the invoice was already credited in full'
             using errcode = 'restrict_violation', constraint = 'correction_of_something_left';
     end if;
