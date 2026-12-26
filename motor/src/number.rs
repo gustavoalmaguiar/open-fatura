@@ -51,6 +51,36 @@ impl<'a> DocumentNumber<'a> {
     }
 }
 
+/// The code isn't one the AT could have given to a series.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InvalidValidationCode;
+
+impl fmt::Display for InvalidValidationCode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("the validation code of a series has at least 8 letters and digits")
+    }
+}
+
+impl std::error::Error for InvalidValidationCode {}
+
+impl DocumentNumber<'_> {
+    /// The unique code of the document, such as `CSDF7T5H-0035`. Documents print it as `ATCUD:`
+    /// followed by this.
+    ///
+    /// Law: Portaria n.º 195/2020, articles 3 and 4. The AT gives a code of 8 or more characters
+    /// to each series. The ordinance doesn't say which characters. All its examples have
+    /// unaccented letters and digits, and others could break the QR code.
+    pub fn atcud(&self, validation_code: &str) -> Result<String, InvalidValidationCode> {
+        let valid = validation_code.len() >= 8
+            && validation_code
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric());
+        valid
+            .then(|| format!("{validation_code}-{}", self.sequence))
+            .ok_or(InvalidValidationCode)
+    }
+}
+
 impl fmt::Display for DocumentNumber<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{} {}/{}", self.kind, self.series, self.sequence)
