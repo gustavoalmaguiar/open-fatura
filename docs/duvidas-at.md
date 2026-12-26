@@ -65,6 +65,9 @@ Por agora, o motor só aceita preços sem IVA.
 **3.5. Depois de alguém confirmar um relógio atrasado, o documento pode ficar na mesma série?** O Despacho manda pedir a confirmação (3.4.3), mas também que a numeração siga a data e a hora (3.2.1).
 Por agora, sim, com confirmação. Está em `motor/src/series.rs`.
 
+**3.6. Com que código sai um alimento com IVA a 0% em 2027?** O Orçamento do Estado para 2027 (artigo 106.º) prevê uma taxa de 0% para um cabaz de alimentos, de janeiro a março. O SAF-T exige um motivo de isenção quando a taxa é zero, e o único parecido, o M26, é da Lei n.º 17/2023, que já não está em vigor.
+Por agora, o motor não tem código para este caso. Falta também confirmar a publicação do Orçamento e a lista de alimentos.
+
 ## Pedido 4: horas, falhas e cópias de segurança
 
 **4.1. Como se verifica a ordem dos documentos na hora que se repete em outubro, ou entre lojas de Lisboa e dos Açores?** O Despacho manda comparar a hora do sistema com o `SystemEntryDate` do último documento e pedir confirmação se for anterior (3.4.3). Esse campo tem a hora local, sem fuso (Portaria n.º 302/2016, anexo I, 1 j)). À letra, o programa pediria confirmações sem haver nada de errado no relógio.

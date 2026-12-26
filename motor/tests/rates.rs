@@ -102,3 +102,31 @@ fn finds_a_reason_by_its_code() {
         assert_eq!(ExemptionReason::from_code(code), None, "{code}");
     }
 }
+
+#[test]
+fn the_saft_text_fits_the_official_schema() {
+    for reason in ExemptionReason::all() {
+        let length = reason.saft_text().chars().count();
+        assert!((6..=60).contains(&length), "{}: {length}", reason.code());
+    }
+    // It's the mention, unless that is too long.
+    let small_business = ExemptionReason::from_code("M10").unwrap();
+    assert_eq!(small_business.saft_text(), small_business.mention());
+    let antiques = ExemptionReason::from_code("M15").unwrap();
+    assert_eq!(antiques.saft_text(), antiques.law());
+}
+
+#[test]
+fn some_reasons_only_apply_on_certain_dates() {
+    let on = |code: &str, date: &str| ExemptionReason::from_code(code).unwrap().is_valid_on(date);
+    // The food basket of Lei n.º 17/2023.
+    assert!(!on("M26", "2023-04-17"));
+    assert!(on("M26", "2023-04-18"));
+    assert!(on("M26", "2024-01-04"));
+    assert!(!on("M26", "2024-01-05"));
+    // Housing works, from Decreto-Lei n.º 97/2026.
+    assert!(!on("M35", "2026-06-30"));
+    assert!(on("M35", "2026-07-01"));
+    assert!(on("M10", "2026-12-26"));
+    assert!(!on("M10", "26-12-2026"));
+}

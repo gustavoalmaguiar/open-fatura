@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+use crate::dates::is_date;
 
 /// Code, mention on the document and law.
 ///
@@ -41,10 +42,18 @@ const REASONS: [(&str, &str, &str); 33] = [
     ("M99", "Não sujeito ou não tributado", "Outras situações de não liquidação do imposto"),
 ];
 
+/// The reasons that only apply on certain dates, with the first and the last day.
+///
+/// - M26: Lei n.º 17/2023, article 3.
+/// - M35: the table says "faturas emitidas após 1 de julho de 2026". We include that day.
+const PERIODS: [(&str, &str, &str); 2] = [
+    ("M26", "2023-04-18", "2024-01-04"),
+    ("M35", "2026-07-01", "9999-12-31"),
+];
+
 /// Why a line has no VAT. The document prints the mention (Despacho n.º 8632/2014, 2.2.14).
 ///
-/// Some reasons only apply to certain dates or taxpayers. The full conditions are in the source of
-/// the table, and this module doesn't check them.
+/// Each reason has conditions in the law it cites, and this module only checks the dates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ExemptionReason {
     code: &'static str,
@@ -73,5 +82,25 @@ impl ExemptionReason {
 
     pub fn law(self) -> &'static str {
         self.law
+    }
+
+    /// What goes in `TaxExemptionReason` in SAF-T, which takes 6 to 60 characters. It's the
+    /// mention, or the law if the mention is too long. The AT accepts either (frequently asked
+    /// question 2781).
+    pub fn saft_text(self) -> &'static str {
+        if self.mention.chars().count() <= 60 {
+            self.mention
+        } else {
+            self.law
+        }
+    }
+
+    /// Whether the reason can be used on a day, given as `YYYY-MM-DD`.
+    pub fn is_valid_on(self, date: &str) -> bool {
+        is_date(date)
+            && PERIODS
+                .iter()
+                .filter(|(code, ..)| *code == self.code)
+                .all(|(_, first, last)| (*first..=*last).contains(&date))
     }
 }
