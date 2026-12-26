@@ -90,7 +90,7 @@ Por agora, sim: pára essa empresa por inteiro. Não emite nem anula documentos.
 **4.7. Um relógio atrasado também se confirma ao anular?** O Despacho só o pede "antes da emissão" de um documento (3.4.3). Sem isso, um documento podia ficar anulado antes de ser emitido.
 Por agora, sim, e compara-se em UTC, como na 4.1. Na hora que se repete em outubro, o SAF-T pode mostrar uma anulação com uma hora local anterior à da emissão, sem haver nada de errado. Está em `servidor/src/cancel.rs`.
 
-**4.8. Há um prazo para anular um documento?** As perguntas frequentes da AT dizem que se anula um documento "invalidamente emitido", desde que o original não fique com o cliente (2764). Não encontrámos um prazo, nem uma regra para documentos de períodos já comunicados.
+**4.8. Há um prazo para anular um documento?** As perguntas frequentes da AT dizem que se anula um documento "invalidamente emitido", desde que o original não fique com o cliente (2764). O Ofício-Circulado n.º 25120/2026 manda anular as faturas com erros formais ou de vendas que não existiram, mesmo depois de entregue a declaração de IVA (pontos 6 e 7). Não encontrámos um prazo.
 Por agora, não há prazo.
 
 ## Pedido 5: credenciais, acessos, modelos de impressão e recibos
@@ -132,10 +132,10 @@ Por agora, sem certificado vai sempre `0`, e com certificado todos os documentos
 ## Pedido 7: notas de crédito e de débito
 
 **7.1. O que se faz ao cêntimo que sobra, ou que falta, quando se credita uma fatura às partes?** Cada nota arredonda o seu total. Três unidades a 0,335 euros dão 1,01, e três notas de uma unidade dão 1,02. O Despacho manda controlar as notas parciais "face às quantidades e valores" da fatura (3.2.7), mas não fala do arredondamento.
-Por agora, as notas nunca passam a base nem o IVA da fatura: a última é recusada até o preço baixar, e o que falta fica por creditar. Pode ser mais do que um cêntimo. Numa fatura de 10 unidades a 1,33 euros com IVA a 23%, dez notas de uma unidade deixam 0,13 euros por creditar. Está em `servidor/migrations/0004_correct.sql`.
+Por agora, as notas nunca passam a base nem o IVA da fatura: a última é recusada até o preço baixar, e o que falta fica por creditar. Pode ser mais do que um cêntimo. Numa fatura de 10 unidades a 1,33 euros com IVA a 23%, dez notas de uma unidade deixam 0,13 euros por creditar. Nos recibos parciais do IVA de caixa, a AT deixa acertar a diferença no último, com um IVA um cêntimo ao lado da conta (pergunta frequente 2797). Não sabemos se isso vale para as notas de crédito. Está em `servidor/migrations/0004_correct.sql`.
 
-**7.2. Um abatimento no preço conta para a quantidade creditada?** O Despacho manda controlar as quantidades e os valores (3.2.7), sem distinguir uma devolução de um desconto dado depois.
-Por agora, conta. Depois de um abatimento em todas as unidades de uma linha, não se credita mais nada dessa linha sem anular essa nota. Como as linhas não distinguem os dois casos, uma nota de débito também não sabe que unidades foram devolvidas, e aceita-as.
+**7.2. Um abatimento no preço conta para a quantidade creditada?** O Código do IVA separa a devolução de mercadorias dos abatimentos e descontos (artigo 78.º, n.º 2). O Despacho manda controlar as quantidades e os valores (3.2.7), mas não diz como em cada caso, e o SAF-T não tem um campo que os distinga.
+Por agora, não conta. Cada linha de uma nota de crédito diz se as unidades foram devolvidas. Só essas gastam quantidade, e as duas gastam valor. No SAF-T, um desconto sai com as unidades a que se aplica e o que se tirou ao preço de cada uma.
 
 **7.3. Uma nota de crédito pode tirar o que uma nota de débito acrescentou, ou corrigir a própria nota de débito?** A Portaria n.º 302/2016 só prevê a referência a uma fatura ou fatura simplificada (anexo I, 4.1.4.19.10.1).
 Por agora, não. O limite é o da fatura, e uma nota errada anula-se.

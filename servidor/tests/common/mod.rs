@@ -329,7 +329,8 @@ impl Company {
         series
     }
 
-    /// A credit or debit note. Each line has the line of the invoice, a quantity and a price.
+    /// A credit or debit note. Each line has the line of the invoice, a quantity and a price. In
+    /// credit notes, the customer gave the units back.
     pub async fn note(
         &self,
         app: &mut PgConnection,
@@ -345,8 +346,10 @@ impl Company {
         for (number, (line, quantity, price)) in (1..).zip(lines) {
             sql += &format!(
                 "insert into draft_lines (company_id, draft_id, line_number, corrects_line, quantity,
-                         unit_price)
-                     values ('{id}', '{draft}', {number}, {line}, {quantity}, {price});"
+                         unit_price, units_returned)
+                     select '{id}', '{draft}', {number}, {line}, {quantity}, {price},
+                         case when kind = 'NC' then true end
+                     from series where id = '{series}';"
             );
         }
         self.run(app, &sql).await.unwrap();

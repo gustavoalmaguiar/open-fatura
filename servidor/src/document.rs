@@ -92,7 +92,7 @@ pub struct DocumentLine {
     /// What the document prints to explain why there is no VAT.
     pub exemption_mention: Option<String>,
     pub tax_point_date: String,
-    /// What a credit or debit note corrects. Other documents don't have these four, and neither does
+    /// What a credit or debit note corrects. Other documents don't have these five, and neither does
     /// their hash.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub corrects_document_id: Option<Uuid>,
@@ -103,6 +103,9 @@ pub struct DocumentLine {
     pub corrects_line: Option<u16>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub correction_reason: Option<String>,
+    /// Whether the customer gave the units back. If not, only the price changes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub units_returned: Option<bool>,
 }
 
 /// The SHA-256 of the JSON of something, in hexadecimal.
@@ -179,6 +182,7 @@ mod tests {
             corrects_document_number: None,
             corrects_line: None,
             correction_reason: None,
+            units_returned: None,
         };
         let taxed = DocumentLine {
             line_number: 2,
@@ -233,16 +237,17 @@ mod tests {
             "1084fea586970994557a67792384d8298e603e3002305d366939c0cf8ca38efa"
         );
 
-        // A note has four more fields in each line.
+        // A note has five more fields in each line.
         let mut note = document;
         note.lines.truncate(1);
         note.lines[0].corrects_document_id = Some(Uuid::from_u128(5));
         note.lines[0].corrects_document_number = Some(text("FT A/1"));
         note.lines[0].corrects_line = Some(2);
         note.lines[0].correction_reason = Some(text("Devolução"));
+        note.lines[0].units_returned = Some(true);
         assert_eq!(
             note.hash(),
-            "2fd4fe9d0c72fd600906b305c14377da8a23ffb5d84082d78ccae452ffdfb0d3"
+            "48b42846dc2785ae6ca7d9a42c4e1fecf8a9011979800851ee723ca9b4e8068b"
         );
     }
 }

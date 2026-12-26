@@ -47,8 +47,10 @@ pub struct CorrectedLine {
     pub unit_price: String,
     pub discount_percent: String,
     pub exemption_mention: Option<String>,
-    /// The sum of the credit notes that still count.
-    pub credited_quantity: String,
+    /// The units that came back, in the credit notes that still count.
+    pub returned_quantity: String,
+    /// What those notes took from the line, without VAT and not rounded.
+    pub credited_net: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -78,6 +80,9 @@ pub struct DraftLine {
     pub exemption_code: Option<String>,
     /// `None` for the date of the document.
     pub tax_point_date: Option<String>,
+    /// Only in notes, and `None` until someone says it. A debit note never returns units.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub units_returned: Option<bool>,
     /// Only in notes. Then the product and the tax are the ones of this line.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub corrects: Option<CorrectedLine>,
@@ -197,6 +202,7 @@ impl Draft {
                         .map(|(invoice, _)| invoice.document_number.clone()),
                     corrects_line: corrects.map(|(_, original)| original.line_number),
                     correction_reason: corrects.and_then(|(invoice, _)| invoice.reason.clone()),
+                    units_returned: corrects.map(|_| line.units_returned.unwrap_or(false)),
                 })
             })
             .collect()

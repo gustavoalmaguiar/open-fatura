@@ -47,6 +47,16 @@ impl Notes {
         self.issue(self.debit, lines).await
     }
 
+    /// A credit note that lowers the price of units that the customer keeps.
+    async fn discount(&mut self, lines: &[(u16, &str, &str)]) -> Result<Document, IssueError> {
+        let draft = self.draft(self.credit, lines).await;
+        self.run(&format!(
+            "update draft_lines set units_returned = false where draft_id = '{draft}'"
+        ))
+        .await;
+        self.it.try_issue(draft).await
+    }
+
     async fn issue(
         &mut self,
         series: Uuid,
@@ -102,6 +112,7 @@ async fn credits_an_invoice() {
         assert_eq!(line.corrects_document_number.as_deref(), Some("FT A/1"));
         assert_eq!(line.corrects_line, Some(original.line_number));
         assert_eq!(line.correction_reason.as_deref(), Some("Devolução"));
+        assert_eq!(line.units_returned, Some(true));
         assert_eq!(line.description, original.description);
         assert_eq!(line.unit, original.unit);
         assert_eq!(line.product_id, original.product_id);
@@ -125,15 +136,22 @@ async fn debits_an_invoice() {
         [&note.net, &note.vat, &note.gross],
         ["3.00", "0.69", "3.69"]
     );
+    assert_eq!(note.lines[0].units_returned, Some(false));
     // There is no limit to how much was missing, but there is to what was sold (3.3.9).
     assert!(it.debit(&[(2, "2", "1000")]).await.is_ok());
     assert!(it.debit(&[(2, "2", "1000")]).await.is_ok());
     let more = it.debit(&[(2, "2.01", "1")]).await;
     assert!(refused(&more, CorrectionError::TooMuchQuantity));
-    // After a discount in all the units, the price can still turn out to be too low. Nothing tells a
-    // discount from a return (docs/duvidas-at.md, 7.2).
-    it.credit(&[(2, "2", "1")]).await.unwrap();
+    // After a discount in all the units, the price can still turn out to be too low. But what the
+    // customer gave back isn't in the invoice any more.
+    it.discount(&[(2, "2", "1")]).await.unwrap();
     assert!(it.debit(&[(2, "2", "3")]).await.is_ok());
+    let returned = it.credit(&[(2, "1.5", "40")]).await.unwrap();
+    let again = it.debit(&[(2, "0.6", "50")]).await;
+    assert!(refused(&again, CorrectionError::TooMuchQuantity));
+    assert!(it.debit(&[(2, "0.5", "50")]).await.is_ok());
+    it.cancel(returned.id).await.unwrap();
+    assert!(it.debit(&[(2, "0.6", "50")]).await.is_ok());
     // What a debit note adds can't be credited (docs/duvidas-at.md, 7.3).
     let result = it.credit(&[(1, "1.50", "10.02")]).await;
     assert!(refused(&result, CorrectionError::PriceTooHigh));
@@ -184,6 +202,82 @@ async fn never_credits_more_than_the_invoice_has() {
         assert!(refused(&result, CorrectionError::TooMuchQuantity));
     }
     assert_eq!(it.verify().await, Vec::<String>::new());
+}
+
+/// Código do IVA, article 78(2): goods can come back, and prices can go down. AT, Ofício-Circulado n.º
+/// 25120/2026, point 2: a note says what it changes in the invoice.
+#[tokio::test]
+async fn a_discount_does_not_return_the_units() {
+    let mut it = notes().await;
+    let draft = it.it.company.draft(&mut it.it.app).await;
+    it.run("delete from draft_lines where line_number = 3; update draft_lines set quantity = 10, unit_price = 100")
+        .await;
+    it.invoice = it.it.try_issue(draft).await.unwrap();
+    // 5 in each unit, twice, and then some come back at the price that was left.
+    for _ in 0..2 {
+        let note = it.discount(&[(1, "10", "5")]).await.unwrap();
+        assert_eq!(note.lines[0].units_returned, Some(false));
+        assert_eq!(note.net, "50.00");
+    }
+    it.credit(&[(1, "4", "90")]).await.unwrap();
+    // Only 6 are still with the customer.
+    let result = it.discount(&[(1, "7", "1")]).await;
+    assert!(refused(&result, CorrectionError::TooMuchQuantity));
+    let result = it.credit(&[(1, "7", "1")]).await;
+    assert!(refused(&result, CorrectionError::TooMuchQuantity));
+    // In the same note, the ones that come back don't get a discount.
+    let draft = it.draft(it.credit, &[(1, "4", "1"), (1, "3", "1")]).await;
+    let mixed = "update draft_lines set units_returned = false where line_number = 2";
+    it.run(mixed).await;
+    let result = it.it.try_issue(draft).await;
+    assert!(refused(&result, CorrectionError::TooMuchQuantity));
+    // 540 are left, and not 600.
+    let result = it.credit(&[(1, "6", "90.01")]).await;
+    assert!(refused(&result, CorrectionError::TooMuchValue));
+    let result = it.discount(&[(1, "6", "90.01")]).await;
+    assert!(refused(&result, CorrectionError::TooMuchValue));
+    it.credit(&[(1, "6", "90")]).await.unwrap();
+    let result = it.discount(&[(1, "1", "0")]).await;
+    assert!(refused(&result, CorrectionError::TooMuchQuantity));
+    // Nothing is left to debit either.
+    let result = it.debit(&[(1, "1", "1")]).await;
+    assert!(refused(&result, CorrectionError::TooMuchQuantity));
+    assert_eq!(it.verify().await, Vec::<String>::new());
+}
+
+/// Nothing follows the discount of each unit, but the line never gives back more than it cost.
+#[tokio::test]
+async fn returns_at_the_old_price_stop_at_the_value_of_the_line() {
+    let mut it = notes().await;
+    let draft = it.it.company.draft(&mut it.it.app).await;
+    it.run("update draft_lines set quantity = 10, unit_price = 100, discount_percent = 0")
+        .await;
+    it.invoice = it.it.try_issue(draft).await.unwrap();
+    assert_eq!(it.invoice.net, "2000.00");
+    it.discount(&[(1, "10", "5")]).await.unwrap();
+    it.credit(&[(1, "1", "100")]).await.unwrap();
+    // The other line still has 1000 at the same VAT rate, but doesn't pay for this one.
+    let result = it.credit(&[(1, "9", "95")]).await;
+    assert!(refused(&result, CorrectionError::TooMuchValue));
+    it.credit(&[(1, "9", "94.44")]).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_credit_note_says_if_the_units_came_back() {
+    let mut it = notes().await;
+    let draft = it.draft(it.credit, &EVERYTHING).await;
+    it.run("update draft_lines set units_returned = null where line_number = 2")
+        .await;
+    let result = it.it.try_issue(draft).await;
+    assert!(refused(&result, CorrectionError::ReturnOrDiscount));
+    // A debit note never brings anything back.
+    let draft = it.draft(it.debit, &[(1, "1", "1")]).await;
+    it.run("update draft_lines set units_returned = true").await;
+    let result = it.it.try_issue(draft).await;
+    assert!(refused(&result, CorrectionError::ReturnOrDiscount));
+    it.run("update draft_lines set units_returned = false")
+        .await;
+    assert!(it.it.try_issue(draft).await.is_ok());
 }
 
 /// Three thirds of an invoice can add up to more than the invoice, because each note rounds its own
@@ -513,18 +607,23 @@ async fn a_draft_shows_what_was_already_credited() {
     it.credit(&[(1, "1", "10.01")]).await.unwrap();
     let cancelled = it.credit(&[(1, "0.5", "10.01")]).await.unwrap();
     it.cancel(cancelled.id).await.unwrap();
-    it.debit(&[(1, "1", "5")]).await.unwrap();
+    it.discount(&[(1, "0.5", "1")]).await.unwrap();
+    it.debit(&[(1, "0.5", "5")]).await.unwrap();
     let draft = it.draft(it.credit, &EVERYTHING).await;
     let Company { id, user, .. } = it.it.company;
     let draft = it.it.issuer.draft(id, user, draft).await.unwrap();
     let corrects = draft.corrects.as_ref().unwrap();
     assert_eq!(corrects.document_number, "FT A/1");
     assert!(corrects.taxes == it.invoice.taxes);
-    assert_eq!(corrects.credited[0].base, "10.01");
-    assert_eq!(corrects.notes, ["NC N/1", "ND D/1"]);
+    assert_eq!(corrects.credited[0].base, "10.51");
+    assert_eq!(corrects.notes, ["NC N/1", "NC N/3", "ND D/1"]);
     let line = draft.lines[0].corrects.as_ref().unwrap();
     assert_eq!(line.quantity, "1.50");
-    assert_eq!(line.credited_quantity, "1");
+    assert_eq!(line.returned_quantity, "1");
+    assert_eq!(
+        parse_decimal(&line.credited_net),
+        Some(Decimal::new(1051, 2))
+    );
 }
 
 /// 3.3.8.
@@ -628,15 +727,17 @@ async fn a_changed_note_stops_the_company() {
         format!("corrects_document_id = '{}'", second.id),
         "correction_reason = 'Outro'".to_string(),
         "corrects_line = 2".to_string(),
+        "units_returned = false".to_string(),
         "corrects_document_id = null, corrects_document_number = null, corrects_line = null,
-             correction_reason = null"
+             correction_reason = null, units_returned = null"
             .to_string(),
     ] {
         it.invoice = first.clone();
         let note = it.credit(&[(1, "0.1", "10.01")]).await.unwrap();
         let undo = format!(
             "update document_lines set corrects_document_id = '{}', corrects_document_number = 'FT A/1',
-                 correction_reason = 'Devolução', corrects_line = 1 where document_id = '{}'",
+                 correction_reason = 'Devolução', corrects_line = 1, units_returned = true
+             where document_id = '{}'",
             first.id, note.id
         );
         it.it
@@ -761,6 +862,7 @@ async fn the_database_refuses_notes_out_of_place() {
                 line.corrects_document_number = None;
                 line.corrects_line = None;
                 line.correction_reason = None;
+                line.units_returned = None;
             }),
             "every line",
         ),
@@ -770,6 +872,10 @@ async fn the_database_refuses_notes_out_of_place() {
         ),
         (
             with(&|it| it.lines[0].correction_reason = None),
+            "corrections_are_complete",
+        ),
+        (
+            with(&|it| it.lines[0].units_returned = None),
             "corrections_are_complete",
         ),
         (

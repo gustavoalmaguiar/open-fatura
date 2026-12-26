@@ -4,8 +4,8 @@ use crate::draft::{Draft, DraftCustomer};
 use crate::integrity::{Keys, Problem, Stored};
 use crate::signer::{SignerError, SigningProgram};
 use open_fatura_motor::saft::{
-    Address, Customer, Invoice, InvoiceLine, InvoiceStatus, Product, ProductType, Reference,
-    SaftError, StatusChange,
+    Address, Customer, Invoice, InvoiceLine, InvoiceStatus, InvoiceType, Product, ProductType,
+    Reference, SaftError, StatusChange,
 };
 use open_fatura_motor::{
     Amounts, Clock, Decimal, DocumentNumber, ExemptionReason, LastDocument, Line, NumberingError,
@@ -66,10 +66,15 @@ pub enum CorrectionError {
     /// A note is in a series with the same VAT scheme as its invoice.
     OtherVatScheme,
     BeforeInvoice,
+    /// A credit note has to say if the units came back, or if only the price is lower. In a debit
+    /// note they never do.
+    ReturnOrDiscount,
     NoQuantity,
-    /// More than what's left of a line, or than what the invoice sold.
+    /// More units than the ones that are still with the customer.
     TooMuchQuantity,
     PriceTooHigh,
+    /// More than what's left of a line, after the discounts and the returns that it already had.
+    TooMuchValue,
     /// Each note rounds its own base and VAT, so the last one may not fit, although the units and the
     /// price do. A lower price does (docs/duvidas-at.md, 7.1).
     TooMuchInTotal,
@@ -82,9 +87,11 @@ impl CorrectionError {
             "correction_of_active" => Self::Cancelled,
             "correction_in_scheme" => Self::OtherVatScheme,
             "correction_after_invoice" => Self::BeforeInvoice,
+            "correction_returns_units" => Self::ReturnOrDiscount,
             "correction_has_quantity" => Self::NoQuantity,
             "correction_within_quantity" => Self::TooMuchQuantity,
             "correction_within_price" => Self::PriceTooHigh,
+            "correction_within_value" => Self::TooMuchValue,
             "correction_within_total" => Self::TooMuchInTotal,
             _ => return None,
         })
@@ -98,9 +105,11 @@ impl fmt::Display for CorrectionError {
             Self::Cancelled => "the invoice was cancelled",
             Self::OtherVatScheme => "the invoice has another VAT scheme",
             Self::BeforeInvoice => "the note is older than its invoice",
+            Self::ReturnOrDiscount => "the note doesn't say well whether the units came back",
             Self::NoQuantity => "each line of a note needs a quantity",
             Self::TooMuchQuantity => "the quantity is more than what's left of the invoice",
             Self::PriceTooHigh => "the price is higher than in the invoice",
+            Self::TooMuchValue => "the value is more than what's left of the line",
             Self::TooMuchInTotal => "the total is more than what's left of the invoice",
         })
     }
@@ -577,6 +586,10 @@ impl Series {
         // No sales in notes, and no returns in sales (Despacho n.º 8632/2014, 3.3.9).
         if draft.corrects.is_some() != is_note {
             return Err(SaftError::InvalidField("References").into());
+        }
+        let unknown = draft.lines.iter().any(|line| line.units_returned.is_none());
+        if self.kind == InvoiceType::CreditNote.code() && unknown {
+            return Err(IssueError::CannotCorrect(CorrectionError::ReturnOrDiscount));
         }
         let (today, _) = self.local_time.split_once('T').unwrap_or_default();
         let date = draft.date.as_deref().unwrap_or(today);

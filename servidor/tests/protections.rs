@@ -771,11 +771,11 @@ async fn a_credit_note_does_not_change_the_invoice() {
         .replace(
             "tax_point_date)",
             "tax_point_date, corrects_document_id, corrects_document_number, corrects_line,
-             correction_reason)",
+             correction_reason, units_returned)",
         )
         .replace(
             "23, '2026-03-10')",
-            "23, '2026-03-10', '{C}9', 'FT A/2', 1, 'Engano')",
+            "23, '2026-03-10', '{C}9', 'FT A/2', 1, 'Engano', true)",
         );
     accepted(&mut owner, &correction).await;
     let after: String = admin.fetch_one(invoice).await.unwrap().get(0);

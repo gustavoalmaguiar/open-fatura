@@ -8,9 +8,13 @@ alter table document_lines
     add column corrects_document_number text,
     add column corrects_line smallint,
     add column correction_reason text,
+    -- Whether the customer gave the units back, or keeps them at another price. A note has to say what
+    -- it changes in the invoice (Código do IVA, articles 36(6) and 78(2), and AT, Ofício-Circulado n.º
+    -- 25120/2026, point 2). SAF-T has no field for this (docs/duvidas-at.md, 7.2).
+    add column units_returned boolean,
     add constraint corrections_are_complete check (
         num_nulls(corrects_document_id, corrects_document_number, corrects_line,
-            correction_reason) in (0, 4)
+            correction_reason, units_returned) in (0, 5)
     ),
     add constraint corrections_say_why check (
         length(correction_reason) between 1 and 50 and correction_reason ~ '[^[:space:]]'
@@ -30,6 +34,8 @@ alter table drafts
         check (corrects_document_id is null or customer_id is null);
 alter table draft_lines
     add column corrects_line smallint,
+    -- Null until someone says it. Nothing guesses.
+    add column units_returned boolean,
     add constraint product_comes_from_the_invoice check (
         corrects_line is null
         or num_nonnulls(product_id, vat_category, vat_percent, exemption_code) = 0
@@ -52,16 +58,21 @@ $$;
 create function is_credit_note(p_number text) returns boolean language sql immutable
     return split_part(p_number, ' ', 1) = 'NC';
 
--- How much of a line was credited, by notes other than this one.
-create function credited_quantity(p_invoice uuid, p_line smallint, p_except uuid)
-    returns numeric language sql stable
-    return (
-        select coalesce(sum(l.quantity), 0)
-        from active_notes(p_invoice) n
-            join document_lines l on l.company_id = current_company() and l.document_id = n.id
-        where is_credit_note(n.document_number) and n.id is distinct from p_except
-            and l.corrects_document_id = p_invoice and l.corrects_line = p_line
-    );
+-- What a line costs without VAT, not rounded.
+create function line_net(l document_lines) returns numeric language sql immutable
+    return l.quantity * l.unit_price * (100 - l.discount_percent) * 0.01;
+
+-- How many units of a line came back, and how much of it was credited, by notes other than this one.
+create function credited_line(
+    p_invoice uuid, p_line smallint, p_except uuid, out returned numeric, out net numeric
+) language sql stable as $$
+    select coalesce(sum(l.quantity) filter (where l.units_returned), 0),
+        coalesce(sum(line_net(l)), 0)
+    from active_notes(p_invoice) n
+        join document_lines l on l.company_id = current_company() and l.document_id = n.id
+    where is_credit_note(n.document_number) and n.id is distinct from p_except
+        and l.corrects_document_id = p_invoice and l.corrects_line = p_line
+$$;
 
 -- What was credited at each VAT rate, by notes other than this one. A note only corrects one
 -- invoice, so all of its total counts.
@@ -178,23 +189,29 @@ begin
             using errcode = 'restrict_violation';
     end if;
 
+    -- 3.3.9: a debit note brings nothing back.
+    if kind = 'ND' and exists (select from unnest(lines) l where l.units_returned) then
+        raise exception 'a debit note doesn''t return units'
+            using errcode = 'restrict_violation', constraint = 'correction_returns_units';
+    end if;
     -- Otherwise a note could go on after everything was credited (3.3.7).
     if exists (select from unnest(lines) l where l.quantity <= 0) then
         raise exception 'each line of a note needs a quantity'
             using errcode = 'restrict_violation', constraint = 'correction_has_quantity';
     end if;
-    -- 3.2.7. In a debit note, units that weren't in the invoice would be a new sale (3.3.9). Nothing
-    -- tells the units that came back from the ones that got a discount, so both count here, and a
-    -- debit note isn't compared with either (docs/duvidas-at.md, 7.2).
+    -- 3.2.7. No more units come back than the ones that were sold, and only the ones that stay with
+    -- the customer can change price. Others would be a new sale (3.3.9). A debit note can still undo
+    -- a discount, even one of everything: 3.3.7 only forbids credit notes there.
     if exists (
         select from (
-            select l.corrects_line as line, sum(l.quantity) as quantity
+            select l.corrects_line as line,
+                coalesce(sum(l.quantity) filter (where l.units_returned), 0) as returned,
+                coalesce(max(l.quantity) filter (where not l.units_returned), 0) as kept
             from unnest(lines) l group by l.corrects_line
         ) n
             join document_lines o on o.company_id = current_company()
                 and o.document_id = invoice.id and o.line_number = n.line
-        where n.quantity + case when kind = 'NC'
-                then credited_quantity(invoice.id, n.line, note.id) else 0 end
+        where (credited_line(invoice.id, n.line, note.id)).returned + n.returned + n.kept
             > o.quantity
     ) then
         raise exception 'the quantity is more than what''s left of the invoice'
@@ -213,7 +230,20 @@ begin
         raise exception 'the price is higher than in the invoice'
             using errcode = 'restrict_violation', constraint = 'correction_within_price';
     end if;
-    -- With the quantities and the prices above, only the rounding of each note can get here
+    -- After a discount, the units that come back are worth less.
+    if exists (
+        select from (
+            select l.corrects_line as line, sum(line_net(l)) as net
+            from unnest(lines) l group by l.corrects_line
+        ) n
+            join document_lines o on o.company_id = current_company()
+                and o.document_id = invoice.id and o.line_number = n.line
+        where (credited_line(invoice.id, n.line, note.id)).net + n.net > line_net(o)
+    ) then
+        raise exception 'the value is more than what''s left of the line'
+            using errcode = 'restrict_violation', constraint = 'correction_within_value';
+    end if;
+    -- With the quantities and the values above, only the rounding of each note can get here
     -- (docs/duvidas-at.md, 7.1).
     if exists (
         select from (
@@ -383,8 +413,10 @@ create or replace function draft_json(p_draft uuid) returns jsonb language sql s
                             'unit_price', o.unit_price::text,
                             'discount_percent', o.discount_percent::text,
                             'exemption_mention', o.exemption_mention,
-                            'credited_quantity',
-                                credited_quantity(i.id, o.line_number, null)::text
+                            'returned_quantity',
+                                (credited_line(i.id, o.line_number, null)).returned::text,
+                            'credited_net',
+                                (credited_line(i.id, o.line_number, null)).net::text
                         )
                     ) end
                     order by l.line_number

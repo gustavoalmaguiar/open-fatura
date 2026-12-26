@@ -916,6 +916,11 @@ async fn issuing_reads_the_same_in_a_company_with_thousands_of_rows() {
     it.company.issue(&issuer, draft).await.unwrap();
     it.company.cancel(&issuer, draft, "x").await.unwrap();
     it.company.issue(&issuer, draft).await.unwrap();
+    // One of the copies, in the middle of a long series. It isn't the original, so the company
+    // stops, but only after reading it.
+    let copy = Uuid::from_u128(2500);
+    let result = it.company.cancel(&issuer, copy, "x").await;
+    assert!(matches!(result, Err(IssueError::Stopped)), "{result:?}");
     pool.close().await;
     let rows = it.rows_read().await - before;
     // The other connections may still add a few of their own.
