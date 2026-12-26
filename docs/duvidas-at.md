@@ -132,10 +132,10 @@ Por agora, sem certificado vai sempre `0`, e com certificado todos os documentos
 ## Pedido 7: notas de crédito e de débito
 
 **7.1. O que se faz ao cêntimo que sobra, ou que falta, quando se credita uma fatura às partes?** Cada nota arredonda o seu total. Três unidades a 0,335 euros dão 1,01, e três notas de uma unidade dão 1,02. O Despacho manda controlar as notas parciais "face às quantidades e valores" da fatura (3.2.7), mas não fala do arredondamento.
-Por agora, as notas nunca passam o que a fatura tem: a última é recusada até o preço baixar um pouco. Se faltar um cêntimo, fica por creditar. Está em `servidor/migrations/0004_correct.sql`.
+Por agora, as notas nunca passam a base nem o IVA da fatura: a última é recusada até o preço baixar, e o que falta fica por creditar. Pode ser mais do que um cêntimo. Numa fatura de 10 unidades a 1,33 euros com IVA a 23%, dez notas de uma unidade deixam 0,13 euros por creditar. Está em `servidor/migrations/0004_correct.sql`.
 
 **7.2. Um abatimento no preço conta para a quantidade creditada?** O Despacho manda controlar as quantidades e os valores (3.2.7), sem distinguir uma devolução de um desconto dado depois.
-Por agora, conta. Depois de um abatimento em todas as unidades de uma linha, não se credita mais nada dessa linha sem anular essa nota.
+Por agora, conta. Depois de um abatimento em todas as unidades de uma linha, não se credita mais nada dessa linha sem anular essa nota. Como as linhas não distinguem os dois casos, uma nota de débito também não sabe que unidades foram devolvidas, e aceita-as.
 
 **7.3. Uma nota de crédito pode tirar o que uma nota de débito acrescentou, ou corrigir a própria nota de débito?** A Portaria n.º 302/2016 só prevê a referência a uma fatura ou fatura simplificada (anexo I, 4.1.4.19.10.1).
 Por agora, não. O limite é o da fatura, e uma nota errada anula-se.

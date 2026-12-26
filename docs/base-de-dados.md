@@ -75,7 +75,7 @@ As regras estão numa função da base de dados, `check_correction`. A aplicaç�
 | O preço de uma nota de crédito, já com o desconto, não passa o da fatura | Despacho, 3.2.7 |
 | A base e o IVA de cada taxa, somados, não passam os da fatura | Despacho, 3.2.7 |
 | Cada linha tem quantidade. Sem isso, continuavam a sair notas de uma fatura já toda creditada | Despacho, 3.3.7 |
-| Uma nota de débito não tem mais unidades do que as que sobram na linha da fatura. Cobrar outras, ou as que o cliente devolveu, seria uma venda nova | Despacho, 3.3.9 |
+| Uma nota de débito não tem mais unidades do que a linha da fatura. Isso seria uma venda nova | Despacho, 3.3.9 |
 | O resumo do IVA da nota soma o mesmo que o total assinado | Regra nossa |
 | A série da nota tem o mesmo regime de IVA que a fatura | Perguntas frequentes da AT, 2769 |
 | A nota não tem uma data anterior à da fatura | Código do IVA, artigo 78.º, n.º 1 |
@@ -87,7 +87,7 @@ As regras estão numa função da base de dados, `check_correction`. A aplicaç�
 
 **O que se confere.** Antes de mostrar ou emitir a nota, conferem-se a fatura e as notas que dizem corrigi-la, porque é daí que sai o que falta creditar. Se alguma foi alterada, a empresa pára. Uma nota que alguém passe para outra fatura, diretamente na base de dados, só se encontra em `Issuer::verify`. Procurá-la em cada emissão obrigava a ler a empresa inteira.
 
-**Os cêntimos.** Cada nota arredonda o seu total. Creditar uma fatura às partes pode dar um cêntimo a mais do que ela tem, e aí a última nota é recusada até se baixar um pouco o preço. Também pode dar um cêntimo a menos, que fica por creditar. Creditar tudo numa só nota dá sempre o valor certo.
+**Os cêntimos.** Cada nota arredonda a sua base e o seu IVA. Creditar uma fatura às partes pode somar mais do que ela tem, e aí a última nota é recusada até se baixar o preço. O que falta fica por creditar, e quanto mais notas, mais pode faltar. Numa fatura de 10 unidades a 1,33 euros, nove devoluções de uma unidade deixam a décima em 1,20 euros, e ficam 0,13 euros por creditar. Creditar tudo numa só nota dá sempre o valor certo.
 
 ## Anular uma fatura
 
@@ -212,7 +212,7 @@ Há um cuidado a ter. Se uma consulta filtrar a empresa com um parâmetro, além
 
 ## O que isto não resolve
 
-- **Um abatimento no preço gasta a quantidade.** Creditar 5 euros em cada uma de 10 unidades conta como 10 unidades creditadas, e depois já não se consegue registar a devolução de uma delas sem anular essa nota (docs/duvidas-at.md, 7.2).
+- **Um abatimento no preço gasta a quantidade.** Creditar 5 euros em cada uma de 10 unidades conta como 10 unidades creditadas, e depois já não se consegue registar a devolução de uma delas sem anular essa nota. As linhas não dizem se houve devolução ou desconto. Pela mesma razão, uma nota de débito pode incidir sobre unidades que o cliente devolveu ([dúvida 7.2](duvidas-at.md)).
 - **Uma nota de crédito não alcança o que uma nota de débito acrescentou.** Para o corrigir, anula-se a nota de débito (7.3).
 - **Descontos por período sem fatura, faturas em papel e faturas de outros programas** ainda não se podem corrigir.
 - **Quem administra o servidor pode desligar as proteções.** Também pode apagar os últimos documentos de uma série e acertar o último número, e isso não deixa rasto na cadeia. São precisas cópias fora do servidor.

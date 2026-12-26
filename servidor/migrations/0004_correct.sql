@@ -183,8 +183,9 @@ begin
         raise exception 'each line of a note needs a quantity'
             using errcode = 'restrict_violation', constraint = 'correction_has_quantity';
     end if;
-    -- 3.2.7. In a debit note, units that weren't in the invoice, or that came back, would be a new
-    -- sale (3.3.9). A lower price takes its units too (docs/duvidas-at.md, 7.2).
+    -- 3.2.7. In a debit note, units that weren't in the invoice would be a new sale (3.3.9). Nothing
+    -- tells the units that came back from the ones that got a discount, so both count here, and a
+    -- debit note isn't compared with either (docs/duvidas-at.md, 7.2).
     if exists (
         select from (
             select l.corrects_line as line, sum(l.quantity) as quantity
@@ -192,7 +193,9 @@ begin
         ) n
             join document_lines o on o.company_id = current_company()
                 and o.document_id = invoice.id and o.line_number = n.line
-        where n.quantity + credited_quantity(invoice.id, n.line, note.id) > o.quantity
+        where n.quantity + case when kind = 'NC'
+                then credited_quantity(invoice.id, n.line, note.id) else 0 end
+            > o.quantity
     ) then
         raise exception 'the quantity is more than what''s left of the invoice'
             using errcode = 'restrict_violation', constraint = 'correction_within_quantity';

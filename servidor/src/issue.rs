@@ -70,8 +70,8 @@ pub enum CorrectionError {
     /// More than what's left of a line, or than what the invoice sold.
     TooMuchQuantity,
     PriceTooHigh,
-    /// Each note rounds its own total, so the last one may not fit by a cent. A slightly lower price
-    /// does.
+    /// Each note rounds its own base and VAT, so the last one may not fit, although the units and the
+    /// price do. A lower price does (docs/duvidas-at.md, 7.1).
     TooMuchInTotal,
 }
 
@@ -336,8 +336,8 @@ impl Issuer {
         tx: &mut PgConnection,
         invoice: Uuid,
     ) -> Result<Result<(), Problem>, sqlx::Error> {
-        let related: Vec<Json<Stored>> = sqlx::query_scalar(
-            "select issued_json(id) from (
+        let related = sqlx::query(
+            "select id, issued_json(id) as stored from (
                  select $1 as id
                  union
                  select document_id from document_lines
@@ -347,8 +347,20 @@ impl Issuer {
         .bind(invoice)
         .fetch_all(tx)
         .await?;
-        let mut related = related.into_iter().map(|Json(stored)| stored);
-        Ok(related.try_for_each(|stored| stored.check(&self.keys).map(drop)))
+        for row in related {
+            let stored: Option<Json<Stored>> = row.try_get("stored")?;
+            let result = match stored {
+                Some(Json(stored)) => stored.check(&self.keys).map(drop),
+                None => {
+                    let id: Uuid = row.try_get("id")?;
+                    Err(Problem::Changed(format!("the document {id} is gone")))
+                }
+            };
+            if result.is_err() {
+                return Ok(result);
+            }
+        }
+        Ok(Ok(()))
     }
 
     /// A draft as it is now, for a user of the company to see before issuing it. A note shows its

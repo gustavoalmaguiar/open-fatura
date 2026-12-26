@@ -130,13 +130,10 @@ async fn debits_an_invoice() {
     assert!(it.debit(&[(2, "2", "1000")]).await.is_ok());
     let more = it.debit(&[(2, "2.01", "1")]).await;
     assert!(refused(&more, CorrectionError::TooMuchQuantity));
-    // What the customer gave back isn't in the invoice any more.
-    let returned = it.credit(&[(2, "1.5", "45")]).await.unwrap();
-    let again = it.debit(&[(2, "0.6", "50")]).await;
-    assert!(refused(&again, CorrectionError::TooMuchQuantity));
-    assert!(it.debit(&[(2, "0.5", "50")]).await.is_ok());
-    it.cancel(returned.id).await.unwrap();
-    assert!(it.debit(&[(2, "0.6", "50")]).await.is_ok());
+    // After a discount in all the units, the price can still turn out to be too low. Nothing tells a
+    // discount from a return (docs/duvidas-at.md, 7.2).
+    it.credit(&[(2, "2", "1")]).await.unwrap();
+    assert!(it.debit(&[(2, "2", "3")]).await.is_ok());
     // What a debit note adds can't be credited (docs/duvidas-at.md, 7.3).
     let result = it.credit(&[(1, "1.50", "10.02")]).await;
     assert!(refused(&result, CorrectionError::PriceTooHigh));
@@ -219,6 +216,26 @@ async fn rounding_never_takes_more_than_the_invoice_has() {
     it.invoice = it.it.try_issue(draft).await.unwrap();
     let all = it.credit(&[(1, "3", "0.335")]).await.unwrap();
     assert_eq!(all.gross, it.invoice.gross);
+}
+
+/// The VAT can run out before the base does, and then more than a cent is left (docs/duvidas-at.md,
+/// 7.1).
+#[tokio::test]
+async fn one_unit_at_a_time_leaves_some_cents() {
+    let mut it = notes().await;
+    let draft = it.it.company.draft(&mut it.it.app).await;
+    it.run("delete from draft_lines where line_number = 3; update draft_lines set quantity = 10, unit_price = 1.33")
+        .await;
+    it.invoice = it.it.try_issue(draft).await.unwrap();
+    assert_eq!([&it.invoice.net, &it.invoice.vat], ["13.30", "3.06"]);
+    for _ in 0..9 {
+        let note = it.credit(&[(1, "1", "1.33")]).await.unwrap();
+        assert_eq!([&note.net, &note.vat], ["1.33", "0.31"]);
+    }
+    let result = it.credit(&[(1, "1", "1.33")]).await;
+    assert!(refused(&result, CorrectionError::TooMuchInTotal));
+    let last = it.credit(&[(1, "1", "1.195")]).await.unwrap();
+    assert_eq!([&last.net, &last.vat], ["1.20", "0.27"]);
 }
 
 /// Each VAT rate has its own limit.
@@ -496,7 +513,7 @@ async fn a_draft_shows_what_was_already_credited() {
     it.credit(&[(1, "1", "10.01")]).await.unwrap();
     let cancelled = it.credit(&[(1, "0.5", "10.01")]).await.unwrap();
     it.cancel(cancelled.id).await.unwrap();
-    it.debit(&[(1, "0.5", "5")]).await.unwrap();
+    it.debit(&[(1, "1", "5")]).await.unwrap();
     let draft = it.draft(it.credit, &EVERYTHING).await;
     let Company { id, user, .. } = it.it.company;
     let draft = it.it.issuer.draft(id, user, draft).await.unwrap();
@@ -556,6 +573,25 @@ async fn changed_documents_are_not_corrected() {
         assert!(matches!(result, Err(IssueError::Stopped)), "{change}");
         assert!(it.it.is_stopped().await);
         assert_eq!(it.verify().await.len(), 1, "{change}");
+    }
+}
+
+/// Without the triggers, a document can go away and leave behind what depends on it.
+#[tokio::test]
+async fn a_missing_document_stops_the_company() {
+    let mut it = notes().await;
+    for gone in ["FT A/1", "NC N/1"] {
+        it.it.company = Company::new(&mut it.it.app, 2).await;
+        it.credit = it.it.company.add_series(&mut it.it.app, "NC", "N").await;
+        it.invoice = it.it.issue().await;
+        it.credit(&[(1, "0.5", "10.01")]).await.unwrap();
+        let other = it.it.company.add_series(&mut it.it.app, "NC", "O").await;
+        let draft = it.draft(other, &[(1, "0.5", "10.01")]).await;
+        let delete = format!("delete from documents where document_number = '{gone}'");
+        it.it.tamper(&delete).await;
+        let result = it.it.try_issue(draft).await;
+        assert!(matches!(result, Err(IssueError::Stopped)), "{gone}");
+        assert!(it.it.is_stopped().await, "{gone}");
     }
 }
 
