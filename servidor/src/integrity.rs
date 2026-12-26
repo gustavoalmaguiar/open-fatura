@@ -139,6 +139,13 @@ fn changed(document: &Document, why: &str) -> Problem {
     Problem::Changed(format!("{}: {why}", document.document_number))
 }
 
+/// What was found so far in a company.
+#[derive(Default)]
+struct Found {
+    problems: Vec<String>,
+    unknown_key: Option<u32>,
+}
+
 impl Issuer {
     /// Checks every document and every cancellation of a company, and stops the company if one was
     /// changed. Issuing only checks the last one of the series, so this has to run when the
@@ -152,6 +159,30 @@ impl Issuer {
         sqlx::query("set transaction isolation level repeatable read read only")
             .execute(&mut *tx)
             .await?;
+        let mut found = Found::default();
+        let ended = self.check_everything(&mut tx, &mut found).await;
+        // Nothing was written, and the connection may be gone.
+        drop(tx);
+        if !found.problems.is_empty() {
+            let mut tx = begin(&self.pool, company).await?;
+            for problem in &found.problems {
+                stop(&mut tx, company, problem).await?;
+            }
+            tx.commit().await?;
+        }
+        // Only now, so that an error half way doesn't hide what was already found.
+        ended?;
+        match found.unknown_key {
+            Some(version) => Err(IssueError::Signer(SignerError::UnknownKey(version))),
+            None => Ok(found.problems),
+        }
+    }
+
+    async fn check_everything(
+        &self,
+        tx: &mut PgConnection,
+        found: &mut Found,
+    ) -> Result<(), sqlx::Error> {
         let series = sqlx::query(
             "select id, kind, code, last_number, (
                  select coalesce(max(number), 0) from documents
@@ -161,8 +192,6 @@ impl Issuer {
         )
         .fetch_all(&mut *tx)
         .await?;
-        let mut problems = Vec::new();
-        let mut unknown_key = None;
         let without_series: i64 = sqlx::query_scalar(
             "select count(*) from documents d
              where d.company_id = current_company() and not exists (
@@ -173,7 +202,8 @@ impl Issuer {
         .fetch_one(&mut *tx)
         .await?;
         if without_series > 0 {
-            problems.push(format!("documents without a series: {without_series}"));
+            let problem = format!("documents without a series: {without_series}");
+            found.problems.push(problem);
         }
         for series in &series {
             let id: Uuid = series.try_get("id")?;
@@ -218,27 +248,12 @@ impl Issuer {
             }
             match result {
                 Ok(()) => {}
-                Err(Problem::Changed(what)) => problems.push(what),
-                Err(Problem::UnknownKey(version)) => unknown_key = Some(version),
+                Err(Problem::Changed(what)) => found.problems.push(what),
+                Err(Problem::UnknownKey(version)) => found.unknown_key = Some(version),
             }
         }
-        // An error here can't keep the problems above from being saved.
-        let cancellations = first_changed_cancellation(&mut tx).await;
-        problems.extend(cancellations.as_ref().ok().cloned().flatten());
-        tx.commit().await?;
-        if !problems.is_empty() {
-            let mut tx = begin(&self.pool, company).await?;
-            for problem in &problems {
-                stop(&mut tx, company, problem).await?;
-            }
-            tx.commit().await?;
-        }
-        // Only now, so that what was found in the other series isn't lost.
-        cancellations?;
-        match unknown_key {
-            Some(version) => Err(IssueError::Signer(SignerError::UnknownKey(version))),
-            None => Ok(problems),
-        }
+        found.problems.extend(first_changed_cancellation(tx).await?);
+        Ok(())
     }
 
     fn check_next(&self, verifier: &mut SeriesVerifier, document: &Value) -> Result<(), Problem> {

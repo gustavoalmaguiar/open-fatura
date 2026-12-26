@@ -453,6 +453,33 @@ async fn an_error_does_not_hide_other_changes() {
     assert!(it.is_stopped().await);
 }
 
+/// Nor when Postgres goes away in the meantime.
+#[tokio::test]
+async fn a_lost_connection_does_not_hide_other_changes() {
+    let mut it = setup().await;
+    it.issue().await;
+    it.issue().await;
+    it.tamper("update documents set customer_name = 'Outro' where number = 1")
+        .await;
+    // The check stops here, after it went through the documents.
+    let mut admin = it.server.connect(common::ADMIN).await;
+    let lock = "begin; lock table cancellations in access exclusive mode";
+    admin.execute(lock).await.unwrap();
+    let check = tokio::spawn({
+        let (issuer, company) = (Arc::clone(&it.issuer), it.company.id);
+        async move { issuer.verify(company).await }
+    });
+    let mut other = it.server.connect(common::ADMIN).await;
+    let kill = "select count(pg_terminate_backend(pid)) from pg_stat_activity
+        where wait_event_type = 'Lock' and usename = 'open_fatura_app'";
+    while it.company.get::<i64>(&mut other, kill).await == 0 {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(matches!(check.await.unwrap(), Err(IssueError::Database(_))));
+    admin.execute("rollback").await.unwrap();
+    assert!(it.is_stopped().await);
+}
+
 /// The hash has no secret, so anyone can work it out again. The log still has the original one.
 #[tokio::test]
 async fn a_new_hash_does_not_hide_a_changed_cancellation() {
