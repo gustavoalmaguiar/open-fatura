@@ -545,20 +545,24 @@ async fn a_new_hash_does_not_hide_a_changed_cancellation() {
     assert_eq!(it.count("select count(*) from cancellations").await, 1);
 }
 
-/// Documents deleted from the end of a series leave no trace in it, if its last number goes back
-/// too. If one of them was cancelled, that stays.
+/// Documents deleted from the end of a series leave no trace in it, if its last number and time go
+/// back too. If one of them was cancelled, that stays.
 #[tokio::test]
 async fn a_cancellation_shows_that_its_document_is_gone() {
     let mut it = setup().await;
-    it.issue().await;
+    let first = it.issue().await;
+    // In another second, or the series would have the right time by chance.
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
     let last = it.issue().await;
     it.cancel(&last).await.unwrap();
-    it.tamper(
+    it.tamper(&format!(
         "with l as (delete from document_lines where document_id in
              (select id from documents where number = 2)),
          d as (delete from documents where number = 2)
-         update series set last_number = 1 where code = 'A'",
-    )
+         update series set last_number = 1, last_saved_at = to_timestamp({})
+         where code = 'A'",
+        first.saved_at
+    ))
     .await;
     let problems = it.issuer.verify(it.company.id).await.unwrap();
     assert_eq!(
