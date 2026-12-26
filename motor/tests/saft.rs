@@ -78,6 +78,11 @@ const HEADER: Header<'static> = Header {
     product_version: "0.0.0",
 };
 
+const CERTIFIED: Header<'static> = Header {
+    certificate: 9999,
+    ..HEADER
+};
+
 const CUSTOMER: Customer<'static> = Customer {
     id: "C1",
     tax_id: "999999990",
@@ -147,12 +152,16 @@ fn invoice<'a>(number: &'a str, lines: &'a [InvoiceLine<'a>], totals: &'a Totals
 
 /// Writes a file with one customer, one product and these invoices.
 fn write(invoices: &[Invoice<'_>]) -> Result<Vec<u8>, SaftError> {
+    write_with(&HEADER, invoices)
+}
+
+fn write_with(header: &Header<'_>, invoices: &[Invoice<'_>]) -> Result<Vec<u8>, SaftError> {
     let mut summary = SalesSummary::default();
     for invoice in invoices {
         summary.add(invoice)?;
     }
     let mut file = Vec::new();
-    let mut saft = SaftWriter::new(&mut file, &HEADER)?;
+    let mut saft = SaftWriter::new(&mut file, header)?;
     saft.customer(&CUSTOMER)?;
     saft.product(&PRODUCT)?;
     for (vat_category, percent) in [
@@ -238,8 +247,8 @@ fn an_empty_period_is_a_valid_file() {
 fn a_credit_note_goes_to_debit_and_refers_to_the_invoice() {
     let line = line("1", "100", "0", VatCategory::Normal);
     let document_totals = totals(std::slice::from_ref(&line)).unwrap();
-    let references = [Reference {
-        number: Some("FT A/1"),
+    let references = [Reference::Invoice {
+        number: "FT A/1",
         reason: Some("Devolução"),
     }];
     let lines = [InvoiceLine {
@@ -268,6 +277,7 @@ fn cancelled_documents_count_but_do_not_add_up() {
     let good = invoice("FT A/1", &lines, &document_totals);
     let cancelled = Invoice {
         number: "FT A/2",
+        atcud: "CSDF7T5H-2",
         status: StatusChange {
             status: InvoiceStatus::Cancelled,
             date: "2026-03-11T09:00:00",
@@ -305,7 +315,7 @@ fn writes_signatures_payments_and_withholdings() {
         }],
         ..invoice("FR A/1", &lines, &document_totals)
     };
-    let file = write(&[receipt]).unwrap();
+    let file = write_with(&CERTIFIED, &[receipt]).unwrap();
     assert_eq!(problems(&file), Vec::<String>::new());
     let xml = windows_1252(&file);
     assert_eq!(values(&xml, "Hash"), [signature.as_str()]);
@@ -417,10 +427,13 @@ fn refuses_values_the_schema_would_refuse() {
     );
     assert_eq!(field(write(&[Invoice { lines: &[], ..good }])), "Line");
     assert_eq!(
-        field(write(&[Invoice {
-            signature: Some(("AAAA", 1)),
-            ..good
-        }])),
+        field(write_with(
+            &CERTIFIED,
+            &[Invoice {
+                signature: Some(("AAAA", 1)),
+                ..good
+            }]
+        )),
         "Hash"
     );
     assert_eq!(
@@ -642,7 +655,7 @@ fn refuses_invoices_that_use_something_missing_from_the_tables() {
 }
 
 #[test]
-fn refuses_repeated_records() {
+fn refuses_repeated_and_missing_records() {
     let mut saft = SaftWriter::new(Vec::new(), &HEADER).unwrap();
     saft.customer(&CUSTOMER).unwrap();
     assert!(matches!(
@@ -657,24 +670,38 @@ fn refuses_repeated_records() {
     ));
 
     with_invoice(|good, _| {
-        for (first, second, accepted) in [
-            ("FT A/1", "FT A/1", false),
-            ("FT A/2", "FT A/1", false),
-            ("FT A/1", "FT A/2", true),
-            ("FT A/1", "FT B/1", true),
+        for (first, second, problem) in [
+            (
+                "FT A/1",
+                "FT A/1",
+                Some("InvoiceNo is repeated or out of order"),
+            ),
+            (
+                "FT A/2",
+                "FT A/1",
+                Some("InvoiceNo is repeated or out of order"),
+            ),
+            ("FT A/1", "FT A/3", Some("FT A/2 is missing")),
+            ("FT A/1", "FT A/2", None),
+            ("FT A/7", "FT A/8", None),
+            ("FT A/1", "FT B/5", None),
         ] {
+            let atcud = |number: &str| format!("CSDF7T5H-{}", number.rsplit('/').next().unwrap());
             let mut saft = ready(&SalesSummary::default());
-            saft.invoice(&Invoice {
+            let atcuds = [atcud(first), atcud(second)];
+            let first = Invoice {
                 number: first,
+                atcud: &atcuds[0],
                 ..good
-            })
-            .unwrap();
-            let result = saft.invoice(&Invoice {
+            };
+            saft.invoice(&first).unwrap();
+            let second = Invoice {
                 number: second,
+                atcud: &atcuds[1],
                 ..good
-            });
-            assert_eq!(result.is_ok(), accepted, "{first} {second}");
-            assert!(accepted || matches!(result, Err(SaftError::Repeated("InvoiceNo"))));
+            };
+            let result = saft.invoice(&second).map_err(|error| error.to_string());
+            assert_eq!(result.err().as_deref(), problem);
         }
     });
 }
@@ -726,7 +753,10 @@ fn every_line_that_can_be_issued_can_be_exported() {
 #[test]
 fn a_correction_says_what_it_corrects() {
     with_invoice(|good, good_line| {
-        for kind in [InvoiceType::CreditNote, InvoiceType::DebitNote] {
+        for (kind, number) in [
+            (InvoiceType::CreditNote, "NC A/1"),
+            (InvoiceType::DebitNote, "ND A/1"),
+        ] {
             let export = |references: &[Reference<'_>]| {
                 let lines = [InvoiceLine {
                     references,
@@ -734,27 +764,27 @@ fn a_correction_says_what_it_corrects() {
                 }];
                 write(&[Invoice {
                     kind,
-                    number: "N A/1",
+                    number,
                     lines: &lines,
                     ..good
                 }])
             };
-            for bad in [
-                &[][..],
-                &[Reference {
-                    number: None,
-                    reason: None,
-                }],
+            for (bad, field) in [
+                (&[][..], "References"),
+                (
+                    &[Reference::Invoice {
+                        number: "",
+                        reason: Some("Devolução"),
+                    }],
+                    "Reference",
+                ),
+                (&[Reference::Period("")], "Reason"),
             ] {
                 let result = export(bad);
-                assert!(matches!(result, Err(SaftError::InvalidField("References"))));
+                assert!(matches!(result, Err(SaftError::InvalidField(name)) if name == field));
             }
-            // A discount on a period corrects no invoice in particular, as in 2T A/2 in the AT
-            // demo file.
-            let period = Reference {
-                number: None,
-                reason: Some("2026-01-01 / 2026-03-31"),
-            };
+            // As in 2T A/2 in the AT demo file.
+            let period = Reference::Period("2026-01-01 / 2026-03-31");
             assert_eq!(problems(&export(&[period]).unwrap()), Vec::<String>::new());
         }
     });
@@ -776,4 +806,181 @@ fn refuses_the_margin_schemes_until_there_is_a_code_for_them() {
             "{code}"
         );
     }
+}
+
+#[test]
+fn two_types_can_not_share_an_internal_code() {
+    with_invoice(|good, good_line| {
+        let references = [Reference::Period("2026")];
+        let lines = [InvoiceLine {
+            references: &references,
+            ..good_line
+        }];
+        let note = Invoice {
+            kind: InvoiceType::CreditNote,
+            lines: &lines,
+            ..good
+        };
+        // In the same series, and in another one.
+        for (number, atcud) in [("FT A/2", "CSDF7T5H-2"), ("FT B/1", "CSDF7T5J-1")] {
+            let result = write(&[
+                good,
+                Invoice {
+                    number,
+                    atcud,
+                    ..note
+                },
+            ]);
+            assert!(matches!(
+                result,
+                Err(SaftError::InvalidField("InvoiceType"))
+            ));
+        }
+    });
+}
+
+#[test]
+fn signatures_and_certificate_go_together() {
+    with_invoice(|good, _| {
+        let signature = "A".repeat(171) + "=";
+        let signed = |version| Invoice {
+            signature: Some((&signature, version)),
+            ..good
+        };
+        for (header, invoice, field) in [
+            (HEADER, good, None),
+            (CERTIFIED, signed(1), None),
+            (HEADER, signed(1), Some("Hash")),
+            (CERTIFIED, good, Some("Hash")),
+            (CERTIFIED, signed(0), Some("HashControl")),
+        ] {
+            let result = write_with(&header, &[invoice]);
+            match field {
+                None => assert_eq!(problems(&result.unwrap()), Vec::<String>::new()),
+                Some(field) => {
+                    assert!(matches!(result, Err(SaftError::InvalidField(name)) if name == field));
+                }
+            }
+        }
+    });
+}
+
+#[test]
+fn control_totals_keep_every_digit() {
+    let lines = [
+        line("1", "10000", "0", VatCategory::Exempt),
+        line(
+            "1",
+            "0.0000000000000000000000000001",
+            "0",
+            VatCategory::Exempt,
+        ),
+    ];
+    let document_totals = lines
+        .each_ref()
+        .map(|line| totals(std::slice::from_ref(line)).unwrap());
+    let lines = lines.each_ref().map(|line| [invoice_line(line)]);
+    let first = invoice("FT A/1", &lines[0], &document_totals[0]);
+    let second = Invoice {
+        atcud: "CSDF7T5H-2",
+        ..invoice("FT A/2", &lines[1], &document_totals[1])
+    };
+    let file = write(&[first, second]).unwrap();
+    assert_eq!(problems(&file), Vec::<String>::new());
+    let xml = windows_1252(&file);
+    assert_eq!(
+        values(&xml, "TotalCredit"),
+        ["10000.0000000000000000000000000001"]
+    );
+}
+
+#[test]
+fn a_document_can_be_checked_before_it_is_signed() {
+    with_invoice(|good, good_line| {
+        assert!(good.check().is_ok());
+        let lines = [InvoiceLine {
+            product_description: "a",
+            ..good_line
+        }];
+        let bad = Invoice {
+            lines: &lines,
+            ..good
+        };
+        assert!(matches!(
+            bad.check(),
+            Err(SaftError::InvalidField("ProductDescription"))
+        ));
+    });
+    let margin = line("1", "100", "0", VatCategory::Exempt);
+    let document_totals = totals(std::slice::from_ref(&margin)).unwrap();
+    let exemption = ExemptionReason::from_code("M13");
+    let lines = [InvoiceLine {
+        exemption,
+        ..invoice_line(&margin)
+    }];
+    let result = invoice("FT A/1", &lines, &document_totals).check();
+    assert!(matches!(result, Err(SaftError::InvalidField("TaxCode"))));
+
+    assert!(CUSTOMER.check().is_ok());
+    let long = "a".repeat(101);
+    let result = Customer {
+        name: &long,
+        ..CUSTOMER
+    }
+    .check();
+    assert!(matches!(
+        result,
+        Err(SaftError::InvalidField("CompanyName"))
+    ));
+    assert!(PRODUCT.check().is_ok());
+    let result = Product {
+        description: "a",
+        ..PRODUCT
+    }
+    .check();
+    assert!(matches!(
+        result,
+        Err(SaftError::InvalidField("ProductDescription"))
+    ));
+}
+
+#[test]
+fn the_file_covers_one_period() {
+    with_invoice(|good, _| {
+        let march = Header {
+            start_date: "2026-03-01",
+            end_date: "2026-03-31",
+            ..HEADER
+        };
+        for (date, inside) in [
+            ("2026-02-28", false),
+            ("2026-03-01", true),
+            ("2026-03-31", true),
+            ("2026-04-01", false),
+        ] {
+            let result = write_with(&march, &[Invoice { date, ..good }]);
+            assert_eq!(result.is_ok(), inside, "{date}");
+            assert!(inside || matches!(result, Err(SaftError::OutsidePeriod)));
+        }
+        let backwards = Header {
+            start_date: "2026-03-31",
+            end_date: "2026-03-01",
+            ..HEADER
+        };
+        let result = SaftWriter::new(Vec::new(), &backwards);
+        assert!(matches!(result, Err(SaftError::InvalidField("EndDate"))));
+    });
+}
+
+#[test]
+fn the_atcud_is_the_one_of_the_document() {
+    with_invoice(|good, _| {
+        for atcud in ["CSDF7T5H-2", "CSDF7T5H-01", "-1", "1", "0", ""] {
+            let result = write(&[Invoice { atcud, ..good }]);
+            assert!(
+                matches!(result, Err(SaftError::InvalidField("ATCUD"))),
+                "{atcud}"
+            );
+        }
+    });
 }

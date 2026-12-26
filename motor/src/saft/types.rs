@@ -176,12 +176,15 @@ pub struct InvoiceLine<'a> {
     pub exemption: Option<ExemptionReason>,
 }
 
-/// At least one of the two is needed.
 #[derive(Debug, Clone, Copy)]
-pub struct Reference<'a> {
-    /// `None` if it corrects a period and not an invoice, as a volume discount does.
-    pub number: Option<&'a str>,
-    pub reason: Option<&'a str>,
+pub enum Reference<'a> {
+    Invoice {
+        number: &'a str,
+        reason: Option<&'a str>,
+    },
+    /// The period of a volume discount, which corrects no invoice in particular. The AT demo file
+    /// writes it as a reason, such as `2016-01-01 / 2016-03-31`.
+    Period(&'a str),
 }
 
 #[derive(Debug, Clone, Copy)]
