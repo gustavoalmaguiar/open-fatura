@@ -74,13 +74,14 @@ pub enum CorrectionError {
     NoQuantity,
     /// The units stay with the customer at the same price.
     ChangesNothing,
-    /// More units than the ones that are still with the customer.
+    /// More units than the ones that were sold, or that can still come back. In a debit note, more
+    /// than the ones that are still with the customer.
     TooMuchQuantity,
     PriceTooHigh,
     /// More than what's left of a line, after the discounts and the returns that it already had.
     TooMuchValue,
     /// Each note rounds its own base and VAT, so the last one may not fit, although the units and the
-    /// price do. A lower price does (docs/duvidas-at.md, 7.1).
+    /// price do. A lower price usually does (docs/duvidas-at.md, 7.1).
     TooMuchInTotal,
 }
 

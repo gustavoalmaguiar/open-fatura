@@ -63,7 +63,9 @@ Uma nota de crédito tira valor a uma fatura e uma nota de débito acrescenta-o.
 
 Cada nota corrige uma só fatura, emitida por este programa. A referência está em cada linha, por isso as tabelas não impedem que um dia uma nota corrija várias.
 
-**Quase tudo vem da fatura**, e não das fichas de hoje: o cliente, o artigo, a unidade, a taxa, a região e o motivo de isenção. Quem escreve a nota só escolhe a linha, a quantidade, o preço, o desconto, a descrição, o motivo e, numa nota de crédito, se as unidades foram devolvidas.
+**Quase tudo vem da fatura**, e não das fichas de hoje: o cliente, o artigo, a unidade, a taxa, a região e o motivo de isenção. Quem escreve a nota só escolhe a linha, a quantidade, o preço, o desconto, a descrição, o motivo, a data da entrega ou do serviço e, numa nota de crédito, se as unidades foram devolvidas.
+
+Sem essa data, fica a da nota, como no ficheiro de demonstração da AT.
 
 **Devolver ou baixar o preço.** São duas causas diferentes de uma nota de crédito (Código do IVA, artigo 78.º, n.º 2), e uma nota diz o que altera na fatura ([Ofício-Circulado n.º 25120/2026](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/instrucoes_administrativas/Documents/Ofcio-circulado-25120-2026.pdf), ponto 2). Cada linha diz qual é, e o programa não adivinha: enquanto ninguém responder, a nota não sai. Uma devolução gasta quantidade e valor. Um desconto só gasta valor, e as unidades continuam a poder ser devolvidas, pelo que sobrar. O SAF-T não tem um campo para isto.
 
@@ -73,7 +75,7 @@ As regras estão numa função da base de dados, `check_correction`. A aplicaç�
 |---|---|
 | Só se corrigem faturas, e não outras notas | [Portaria n.º 302/2016](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Portaria_302_2016.pdf), anexo I, 4.1.4.19.10.1 |
 | Uma fatura anulada não se corrige, e uma já creditada por inteiro não leva mais notas de crédito | Despacho, 3.3.7 |
-| As devoluções de uma linha, somadas, não passam a quantidade dessa linha. Só se muda o preço das unidades que ficaram com o cliente | Despacho, 3.2.7 |
+| As devoluções de uma linha, somadas, não passam a quantidade dessa linha. Um desconto também não se aplica a mais unidades do que essas | Despacho, 3.2.7 |
 | O valor das notas de crédito de uma linha, somado, não passa o dessa linha | Despacho, 3.2.7 |
 | O preço de uma nota de crédito, já com o desconto, não passa o da fatura | Despacho, 3.2.7 |
 | A base e o IVA de cada taxa, somados, não passam os da fatura | Despacho, 3.2.7 |
@@ -217,6 +219,7 @@ Há um cuidado a ter. Se uma consulta filtrar a empresa com um parâmetro, além
 
 - **Notas só de IVA.** Se a taxa estava errada, corrige-se só o imposto, com uma nota de crédito ou de débito ([Ofício-Circulado n.º 25120/2026](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/instrucoes_administrativas/Documents/Ofcio-circulado-25120-2026.pdf), pontos 25 e 27). No SAF-T, a linha leva o campo `TaxBase` e preço zero ([perguntas frequentes da AT](https://info.portaldasfinancas.gov.pt/pt/apoio_contribuinte/questoes_frequentes/Pages/faqs-00082.aspx), 2958). O motor ainda não faz essa conta, e tem de a fazer antes de haver faturas reais. A alternativa simples, creditar tudo e faturar de novo, acaba no fim de 2026: depois disso obriga as duas empresas a entregar declarações de substituição (pontos 67 e 70).
 - **Usar uma nota de crédito em vez de anular.** Um NIF errado ou uma venda que nunca existiu resolvem-se com a anulação da fatura, e não com uma nota de crédito (pontos 4 a 7). O programa não consegue saber o que aconteceu. Terá de ser o ecrã a perguntar.
+- **Devolver uma oferta depois de tudo creditado.** Se a fatura já não tem valor, não leva mais notas de crédito, mesmo que o cliente ainda devolva uma unidade gratuita. As duas devoluções têm de ir na mesma nota ([dúvida 7.7](duvidas-at.md)).
 - **Devolver pelo preço antigo.** Depois de um desconto, ainda se aceita a devolução de uma unidade pelo preço da fatura. O programa não segue o desconto de cada unidade, só garante que a soma nunca passa o valor da linha.
 - **Uma nota de crédito não alcança o que uma nota de débito acrescentou.** Para o corrigir, anula-se a nota de débito (7.3).
 - **Descontos por período sem fatura, faturas em papel e faturas de outros programas** ainda não se podem corrigir.

@@ -162,7 +162,8 @@ begin
         raise exception 'the invoice was cancelled'
             using errcode = 'restrict_violation', constraint = 'correction_of_active';
     end if;
-    -- Also 3.3.7, even if the units come back later. In a free invoice, only the units count.
+    -- Also 3.3.7, even if some units only come back later (docs/duvidas-at.md, 7.7). In a free
+    -- invoice, only the units count.
     -- Each note rounds its base, so that one can be all gone before the lines are, or after.
     if kind = 'NC' and invoice.net > 0 and (
         invoice.net = (select sum(t.base) from credited_taxes(invoice.id, note.id) t)
@@ -239,10 +240,11 @@ begin
         raise exception 'a line doesn''t change anything in the invoice'
             using errcode = 'restrict_violation', constraint = 'correction_changes_something';
     end if;
-    -- 3.2.7. No more units come back than the ones that were sold, and only the ones that stay with
-    -- the customer can change price. Others would be a new sale (3.3.9), even if they were left out
-    -- by mistake (docs/duvidas-at.md, 7.6). A debit note can still undo a discount, even one of
-    -- everything: 3.3.7 only forbids credit notes there.
+    -- 3.2.7. No more units come back than the ones that were sold. If they came back for less, the
+    -- rest can be credited later. A debit note only charges the ones that stay with the customer:
+    -- others would be a new sale (3.3.9), even if they were left out by mistake (docs/duvidas-at.md,
+    -- 7.6). It can still undo a discount, even one of everything: 3.3.7 only forbids credit notes
+    -- there.
     if exists (
         select from (
             select l.corrects_line as line,
@@ -252,7 +254,10 @@ begin
         ) n
             join document_lines o on o.company_id = current_company()
                 and o.document_id = invoice.id and o.line_number = n.line
-        where (credited_line(invoice.id, n.line, note.id)).returned + n.returned + n.kept
+            cross join lateral (
+                select (credited_line(invoice.id, n.line, note.id)).returned + n.returned as returned
+            ) t
+        where case when kind = 'NC' then greatest(t.returned, n.kept) else t.returned + n.kept end
             > o.quantity
     ) then
         raise exception 'the quantity is more than what''s left of the invoice'

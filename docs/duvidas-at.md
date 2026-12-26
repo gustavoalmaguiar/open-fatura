@@ -148,3 +148,6 @@ Por agora, uma nota está sempre no regime da fatura, e essa nota especial não 
 
 **7.6. Uma nota de débito pode cobrar unidades que faltaram na fatura por engano?** O Ofício-Circulado n.º 25120/2026 manda emitir uma nota de débito quando se faturou a menos, e dá o exemplo de um valor mal escrito (pontos 1 e 23, exemplo 7). Mas o Despacho não deixa registar transmissões em documentos de retificação (3.3.9), e o programa não distingue uma unidade esquecida de uma venda nova.
 Por agora, não. Uma nota de débito só aumenta o preço das unidades que estão na fatura. As que faltaram vão noutra fatura.
+
+**7.7. Uma fatura está "totalmente retificada" quando já não tem valor, ou só quando também não há unidades por devolver?** O Despacho proíbe notas de crédito sobre documentos "já totalmente retificados" (3.3.7), sem dizer o que isso é. Muda o que se faz quando o cliente devolve uma oferta depois de creditado o resto.
+Por agora, basta não ter valor. Numa fatura toda gratuita, contam as unidades.

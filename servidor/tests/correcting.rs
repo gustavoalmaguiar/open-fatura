@@ -222,16 +222,10 @@ async fn a_discount_does_not_return_the_units() {
         assert_eq!(note.net, "50.00");
     }
     it.credit(&[(1, "4", "90")]).await.unwrap();
-    // Only 6 are still with the customer.
-    let result = it.discount(&[(1, "7", "1")]).await;
-    assert!(refused(&result, CorrectionError::TooMuchQuantity));
+    // Only 6 are still with the customer, but 10 were sold.
     let result = it.credit(&[(1, "7", "1")]).await;
     assert!(refused(&result, CorrectionError::TooMuchQuantity));
-    // In the same note, the ones that come back don't get a discount.
-    let draft = it.draft(it.credit, &[(1, "4", "1"), (1, "3", "1")]).await;
-    let mixed = "update draft_lines set units_returned = false where line_number = 2";
-    it.run(mixed).await;
-    let result = it.it.try_issue(draft).await;
+    let result = it.discount(&[(1, "11", "1")]).await;
     assert!(refused(&result, CorrectionError::TooMuchQuantity));
     // 540 are left, and not 600.
     let result = it.credit(&[(1, "6", "90.01")]).await;
@@ -309,6 +303,29 @@ async fn a_note_changes_something() {
     }
     let again = it.credit(&[(2, "1", "0")]).await;
     assert!(refused(&again, CorrectionError::TooMuchQuantity));
+}
+
+/// The units came back for less than they cost, by mistake or by agreement, and the rest is given back
+/// later.
+#[tokio::test]
+async fn what_a_return_left_can_still_be_credited() {
+    let mut it = notes().await;
+    it.credit(&[(1, "1.50", "8")]).await.unwrap();
+    let result = it.discount(&[(1, "1.50", "2.02")]).await;
+    assert!(refused(&result, CorrectionError::TooMuchValue));
+    it.discount(&[(1, "1.50", "2.01")]).await.unwrap();
+    // A debit note can't, because nobody has them any more.
+    let result = it.debit(&[(1, "0.01", "1")]).await;
+    assert!(refused(&result, CorrectionError::TooMuchQuantity));
+
+    // Also in a single note.
+    it.invoice = it.it.issue().await;
+    let draft = it
+        .draft(it.credit, &[(1, "1.50", "8"), (1, "1.50", "2.01")])
+        .await;
+    let mixed = "update draft_lines set units_returned = false where line_number = 2";
+    it.run(mixed).await;
+    assert_eq!(it.it.try_issue(draft).await.unwrap().net, "15.02");
 }
 
 /// Nothing follows the discount of each unit, but the line never gives back more than it cost.
@@ -525,6 +542,7 @@ async fn a_note_has_what_the_invoice_had() {
     let draft = it.it.company.draft(&mut it.it.app).await;
     it.run(
         "update drafts set customer_id = (select id from customers where code = 'C2');
+         update draft_lines set tax_point_date = '2026-01-02';
          update draft_lines set vat_category = 'ISE', vat_percent = 0, exemption_code = 'M07'
              where line_number = 3",
     )
@@ -558,6 +576,10 @@ async fn a_note_has_what_the_invoice_had() {
         assert_eq!(line.product_kind, original.product_kind);
         assert_eq!(line.exemption_mention, original.exemption_mention);
         assert_eq!(line.vat_percent, original.vat_percent);
+        // Except the date. In the demo file of the AT, the note 1N 8/00001 has its own, and not the
+        // one of the invoice 1T 1/6.
+        assert_eq!(original.tax_point_date, "2026-01-02");
+        assert_eq!(line.tax_point_date, note.date);
     }
     assert_eq!(it.verify().await, Vec::<String>::new());
 }

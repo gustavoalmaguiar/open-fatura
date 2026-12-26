@@ -199,6 +199,7 @@ impl Draft {
                     vat_percent: required(&line.vat_percent, "TaxPercentage")?,
                     exemption_mention,
                     exemption_code,
+                    // Also in notes, as in the demo file of the AT (1N 8/00001).
                     tax_point_date: line.tax_point_date.clone().unwrap_or(date.to_string()),
                     corrects_document_id: corrects.map(|(invoice, _)| invoice.id),
                     corrects_document_number: corrects
