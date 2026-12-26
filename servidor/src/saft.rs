@@ -284,8 +284,8 @@ impl Scope {
 
 /// Writes the customers with documents in the period (AT, frequently asked question 2747).
 ///
-/// Whoever has a NIF has one record, with the data of the last sale. A note only repeats what its
-/// invoice had. Without a NIF, there is one for each identification in the documents.
+/// Whoever has a NIF has one record, with the data of the last sale that counts. A note only repeats
+/// what its invoice had, and an invoice may be cancelled because of this data. Without a NIF, there is one for each identification in the documents.
 async fn write_customers<W: Write>(
     tx: &mut PgConnection,
     scope: &Scope,
@@ -299,11 +299,15 @@ async fn write_customers<W: Write>(
                      customer_name, customer_address, customer_city, customer_postal_code,
                      customer_country
                  )::text end as identification,
-                 split_part(document_number, ' ', 1) in ('NC', 'ND') as is_note
+                 split_part(document_number, ' ', 1) in ('NC', 'ND') as is_note, exists (
+                     select from cancellations
+                     where company_id = current_company() and document_id = documents.id
+                 ) as is_cancelled
              from documents
              where company_id = current_company() and date between $1::date and $2::date
          ) as documents
-         order by customer_code, customer_nif, identification, is_note, saved_at desc, id desc";
+         order by customer_code, customer_nif, identification, is_cancelled, is_note,
+             saved_at desc, id desc";
     scope
         .for_each_row(tx, "customers_of_file", query, |row| {
             let mut customer = Customer {
@@ -348,14 +352,24 @@ fn customer_id(id: Option<Uuid>, customer: &Customer<'_>) -> String {
         address.postal_code,
         address.country,
     ]);
-    // SAF-T takes 30 characters. If another customer has this for a code, which nobody would choose,
-    // there is no file.
+    // SAF-T takes 30 characters. No other customer can have this code, because of `is_generated`.
     let code: String = code.chars().take(13).collect();
     format!("{code}-{}", &hash[..16])
 }
 
-/// Writes the products in the documents of the period. The type is the one of the last sale, because
-/// it can change. The description can't (Despacho n.º 8632/2014, 3.3.5).
+/// Whether a code looks like the ones from [`customer_id`]. No document can be issued to a customer
+/// with one, or no file could ever have both.
+pub(crate) fn is_generated(code: &str) -> bool {
+    code.rsplit_once('-').is_some_and(|(_, hash)| {
+        hash.len() == 16
+            && hash
+                .bytes()
+                .all(|it| matches!(it, b'0'..=b'9' | b'a'..=b'f'))
+    })
+}
+
+/// Writes the products in the documents of the period. The type is the one of the last sale that
+/// counts, because it can change. The description can't (Despacho n.º 8632/2014, 3.3.5).
 async fn write_products<W: Write>(
     tx: &mut PgConnection,
     scope: &Scope,
@@ -365,9 +379,11 @@ async fn write_products<W: Write>(
              l.product_description
          from documents d
              join document_lines l on l.company_id = current_company() and l.document_id = d.id
+             left join cancellations c
+                 on c.company_id = current_company() and c.document_id = d.id
          where d.company_id = current_company() and d.date between $1::date and $2::date
-         order by l.product_code, l.corrects_line is not null, d.saved_at desc, d.id desc,
-             l.line_number desc";
+         order by l.product_code, c.document_id is not null, l.corrects_line is not null,
+             d.saved_at desc, d.id desc, l.line_number desc";
     scope
         .for_each_row(tx, "products_of_file", query, |row| {
             Ok(saft.product(&product(

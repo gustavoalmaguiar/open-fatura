@@ -5,10 +5,12 @@
 
 mod common;
 
-use common::{ADMIN, APP, Company, OWNER, Setup, setup};
+use common::{ADMIN, APP, Company, OWNER, Setup, producer, setup};
 use open_fatura_motor::Warning;
 use open_fatura_motor::saft::SaftError;
-use open_fatura_servidor::{Document, Export, ExportRequest, IssueError, Period};
+use open_fatura_servidor::{
+    Document, Export, ExportRequest, IssueError, Issuer, Keys, Period, Producer,
+};
 use sqlx::{Executor, PgConnection};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -337,8 +339,8 @@ fn customer_of<'a>(text: &'a str, document: &Document) -> [&'a str; 3] {
     ]
 }
 
-/// Annex I, 2.2.1: a customer has one record. It has the data of the last sale, because a note only
-/// repeats what its invoice had.
+/// Annex I, 2.2.1: a customer has one record. It has the data of the last sale that counts, because a
+/// note only repeats what its invoice had, and whoever cancels an invoice may do it for its address.
 #[tokio::test]
 async fn customers_and_products_that_changed() {
     let mut it = setup().await;
@@ -349,6 +351,10 @@ async fn customers_and_products_that_changed() {
     let moved = "update customers set address = 'Rua Nova', name = 'Outro nome';
         update products set kind = 'O', unit = 'dia'";
     let second = issue(&mut it, "2026-01-02", moved).await;
+    let mistake = "update customers set address = 'Rua Errada'; update products set kind = 'I'";
+    let cancelled = issue(&mut it, "2026-01-02", mistake).await;
+    let cancellation = it.company.cancel(&it.issuer, cancelled.id, "Morada");
+    cancellation.await.unwrap();
     let note = it
         .company
         .note(&mut it.app, notes, first.id, &[(1, "1", "1")]);
@@ -365,7 +371,7 @@ async fn customers_and_products_that_changed() {
 
     let (_, text) = export(&it, YEAR).await.unwrap();
     assert_eq!(all(&text, "Customer").len(), 2);
-    for document in [&first, &second, &note] {
+    for document in [&first, &second, &cancelled, &note] {
         assert_eq!(
             customer_of(&text, document),
             ["C1", "599999993", "Rua Nova"]
@@ -576,9 +582,10 @@ async fn a_changed_document_stops_the_export() {
     assert!(export(&it, month(2)).await.is_ok());
 }
 
-/// An incomplete file never looks complete, and doesn't stay behind.
+/// A code like the ones that files give would stop every file with both customers, and neither the
+/// documents nor the code can change later. Before that, it can.
 #[tokio::test]
-async fn a_failure_half_way_leaves_nothing() {
+async fn a_customer_cannot_have_the_code_of_another_in_the_file() {
     let mut it = setup().await;
     let customer = "insert into customers (company_id, id, code, name, address, city, postal_code,
                 country)
@@ -586,19 +593,50 @@ async fn a_failure_half_way_leaves_nothing() {
         update drafts set customer_id = company_id";
     let document = issue(&mut it, "2026-01-01", customer).await;
     let (_, text) = export(&it, YEAR).await.unwrap();
-    // Someone else has the code that the file gives to that invoice.
     let id = customer_of(&text, &document)[0];
-    let taken = format!("update customers set code = '{id}' where code = 'C1'");
-    issue(&mut it, "2026-01-01", &taken).await;
-    fs::remove_file(folder(&it).join("saft.xml")).unwrap();
+    let draft = it.company.draft(&mut it.app).await;
+    let date = "update drafts set date = '2026-01-01'";
+    it.company.run(&mut it.app, date).await.unwrap();
+    for nif in ["'599999993'", "null"] {
+        let taken = format!("update customers set code = '{id}', nif = {nif} where code <> 'C2'");
+        it.company.run(&mut it.app, &taken).await.unwrap();
+        let result = it.try_issue(draft).await;
+        assert!(matches!(
+            result,
+            Err(IssueError::Invalid(SaftError::InvalidField("CustomerID")))
+        ));
+    }
+    let almost = format!(
+        "update customers set code = '{}' where code <> 'C2'",
+        &id[..18]
+    );
+    it.company.run(&mut it.app, &almost).await.unwrap();
+    it.try_issue(draft).await.unwrap();
+    assert_eq!(export(&it, YEAR).await.unwrap().0.documents, 2);
+}
+
+/// An incomplete file never looks complete, and doesn't stay behind.
+#[tokio::test]
+async fn a_failure_half_way_leaves_nothing() {
+    let mut it = setup().await;
+    issue(&mut it, "2026-01-01", "").await;
+    // It only shows once the file is being written.
+    let mistake = Producer {
+        postal_code: "1000-001 Lisboa".into(),
+        ..producer()
+    };
+    let keys = Keys::from([(1, it.signing.key())]);
+    let pool = it.server.pool(APP).await;
+    let issuer = Issuer::new(pool, keys, it.signing.program(), mistake);
+    it.issuer = Arc::new(issuer.await.unwrap());
     let result = export(&it, YEAR).await;
     assert!(matches!(
         result,
-        Err(IssueError::Invalid(SaftError::Repeated("CustomerID")))
+        Err(IssueError::Invalid(SaftError::InvalidField("PostalCode")))
     ));
     assert_eq!(files(&it), Vec::<String>::new());
     let log = "select count(*) from audit_log where action = 'exported SAF-T'";
-    assert_eq!(it.company.get::<i64>(&mut it.app, log).await, 1);
+    assert_eq!(it.company.get::<i64>(&mut it.app, log).await, 0);
 }
 
 #[tokio::test]

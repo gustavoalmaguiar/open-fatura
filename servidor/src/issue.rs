@@ -2,7 +2,7 @@
 use crate::document::{Document, DocumentTax, Issued};
 use crate::draft::{Draft, DraftCustomer};
 use crate::integrity::{Keys, Problem, Stored};
-use crate::saft::{product, with_invoice};
+use crate::saft::{is_generated, product, with_invoice};
 use crate::signer::{SignerError, SigningProgram};
 use open_fatura_motor::saft::{Address, InvoiceStatus, InvoiceType, SaftError};
 use open_fatura_motor::{
@@ -730,6 +730,9 @@ fn check(document: &Document, lines: &[Line], totals: &Totals) -> Result<(), Saf
         }
     }
     document.customer().check()?;
+    if is_generated(&document.customer_code) {
+        return Err(SaftError::InvalidField("CustomerID"));
+    }
     with_invoice(document, None, lines, totals, |invoice| invoice.check())
 }
 
