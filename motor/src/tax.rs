@@ -26,6 +26,10 @@ const COUNTRIES: [&str; 250] = [
 const AZORES: &str = "PT-AC";
 const MADEIRA: &str = "PT-MA";
 
+pub(crate) fn is_country(code: &str) -> bool {
+    COUNTRIES.contains(&code)
+}
+
 /// Where a tax is due. `TaxCountryRegion` in SAF-T.
 ///
 /// Law: Portaria n.º 302/2016, annex I, 4.1.4.19.15.2.

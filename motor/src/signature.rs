@@ -140,3 +140,14 @@ fn decode(signature: &str) -> Option<Signature> {
     let bytes = Base64::decode_vec(signature).ok()?;
     Signature::try_from(bytes.as_slice()).ok()
 }
+
+/// Characters 1, 11, 21 and 31 of a signature, which go on the printed document and in the QR
+/// code. `None` if it isn't a signature.
+///
+/// Law: Portaria n.º 363/2010, article 6(3)(a).
+pub fn printed_characters(signature: &str) -> Option<String> {
+    decode(signature)?;
+    signature
+        .get(..31)
+        .map(|start| start.chars().step_by(10).collect())
+}

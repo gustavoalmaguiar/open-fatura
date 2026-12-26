@@ -8,7 +8,7 @@ Os textos oficiais não respondem a estas perguntas ou deixam mais do que uma le
 | 2 | Código aberto | Enviado a 26 de dezembro de 2026, sem resposta |
 | 3 | Arredondamento e ordem dos documentos | Por enviar |
 | 4 | Horas, falhas e cópias de segurança | Por enviar |
-| 5 | Credenciais, acessos e modelos de impressão | Por enviar |
+| 5 | Credenciais, acessos, modelos de impressão e recibos | Por enviar |
 | 6 | Modo de formação e ficheiros da AT | Por enviar |
 
 **Quando chegar uma resposta**, escreve aqui a data e o que muda, e corrige o código no mesmo pull request ou num issue ligado. Não publiques nomes, NIF nem o número do pedido.
@@ -83,7 +83,7 @@ Por agora, sim: pára essa empresa por inteiro.
 
 **4.6. O disco e as cópias de segurança podem ser cifrados?** O Despacho diz que a base de dados "não pode estar encriptada" (2.1.2).
 
-## Pedido 5: credenciais, acessos e modelos de impressão
+## Pedido 5: credenciais, acessos, modelos de impressão e recibos
 
 **5.1. O programa pode guardar, cifrada, a palavra-passe de um subutilizador que só comunique séries e faturas?** O manual de comunicação de séries diz que as credenciais não devem ficar no programa.
 Por agora, não se guardam credenciais do Portal das Finanças.
@@ -97,6 +97,9 @@ Por agora, prevemos palavra-passe com mudança no primeiro acesso.
 
 **5.5. Pode mostrar-se um rascunho ao cliente final no ecrã, com a indicação de que não tem valor fiscal?** O Despacho proíbe imprimi-lo (1.10).
 Por agora, os rascunhos só são vistos por utilizadores do programa.
+
+**5.6. O que vai no campo Q do código QR de um recibo?** O campo é obrigatório e leva quatro caracteres da assinatura, mas os recibos não se assinam (Despacho, 1.1). A AT exige o código QR também nos recibos (pergunta frequente 4119).
+Por agora, vai `0`, que é o que o SAF-T usa quando falta a assinatura. Está em `motor/src/qr.rs`.
 
 ## Pedido 6: modo de formação e ficheiros da AT
 
