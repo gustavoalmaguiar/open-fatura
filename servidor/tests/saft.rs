@@ -1,21 +1,115 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Takes an issued document to the official SAF-T schema. Exporting comes later, but by then the
-//! documents that exist can't change any more. Run `scripts/fetch-official-files.sh` first.
+//! Exports companies and takes the files to the official SAF-T schema. Run
+//! `scripts/fetch-official-files.sh` first.
 #![allow(clippy::unwrap_used)]
 
 mod common;
 
-use common::{APP, Company, Server, Signing, issuer};
-use open_fatura_motor::saft::{
-    Address, Customer, Header, Invoice, InvoiceLine, InvoiceStatus, InvoiceType, Product,
-    ProductType, Reference, SaftWriter, SalesSummary, StatusChange, TaxTableEntry,
+use common::{ADMIN, APP, Company, OWNER, Setup, producer, setup};
+use open_fatura_motor::Warning;
+use open_fatura_motor::saft::SaftError;
+use open_fatura_servidor::{
+    Document, Export, ExportRequest, IssueError, Issuer, Keys, Period, Producer,
 };
-use open_fatura_motor::{ExemptionReason, Line, TaxRegion, VatCategory, parse_decimal, totals};
-use open_fatura_servidor::{Cancellation, Document};
+use sqlx::{Executor, PgConnection};
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::task::JoinHandle;
+use tokio::time::sleep;
+use uuid::Uuid;
 use xsd_schema::SchemaSetBuilder;
 use xsd_schema::validation::{
     CollectingValidationSink, SchemaValidator, ValidationFlags, drive_quick_xml,
 };
+
+const YEAR: Period = Period::Year(2026);
+
+const fn month(month: u8) -> Period {
+    Period::Month { year: 2026, month }
+}
+
+/// Where the tests write. Nothing else is there.
+fn folder(it: &Setup) -> PathBuf {
+    let folder = it.server.folder().join("saft");
+    fs::create_dir_all(&folder).unwrap();
+    folder
+}
+
+fn files(it: &Setup) -> Vec<String> {
+    let mut files: Vec<_> = fs::read_dir(folder(it))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    files.sort();
+    files
+}
+
+async fn export(it: &Setup, period: Period) -> Result<(Export, String), IssueError> {
+    let path = folder(it).join("saft.xml");
+    let request = ExportRequest {
+        company: it.company.id,
+        user: it.company.admin,
+        period,
+        path: &path,
+    };
+    let export = it.issuer.export_saft(request).await?;
+    let file = fs::read(path).unwrap();
+    assert_eq!(files(it), ["saft.xml"]);
+    assert_eq!(problems(&file), Vec::<String>::new());
+    Ok((export, windows_1252(&file)))
+}
+
+/// Issues an invoice of the first series with this date, after running something on its draft.
+///
+/// The dates are always written down, or these tests would stop working next year.
+async fn issue(it: &mut Setup, date: &str, change: &str) -> Document {
+    let draft = it.company.draft(&mut it.app).await;
+    issue_draft(it, draft, date, change).await
+}
+
+async fn issue_draft(it: &mut Setup, draft: Uuid, date: &str, change: &str) -> Document {
+    let change = format!("update drafts set date = '{date}'; {change}");
+    it.company.run(&mut it.app, &change).await.unwrap();
+    it.try_issue(draft).await.unwrap()
+}
+
+/// Exports the year in another task, and waits until its check gets to the log. By then it already
+/// went through the documents. It goes on when the connection it gives rolls back.
+async fn export_half_way(it: &Setup) -> (PgConnection, JoinHandle<Result<Export, IssueError>>) {
+    let mut admin = it.server.connect(ADMIN).await;
+    let lock = "begin; lock table audit_log in access exclusive mode";
+    admin.execute(lock).await.unwrap();
+    let path = folder(it).join("saft.xml");
+    let (issuer, company) = (Arc::clone(&it.issuer), it.company.clone());
+    let exporting = tokio::spawn(async move {
+        let request = ExportRequest {
+            company: company.id,
+            user: company.admin,
+            period: YEAR,
+            path: &path,
+        };
+        issuer.export_saft(request).await
+    });
+    let waiting = "select count(*) from pg_stat_activity
+        where wait_event_type = 'Lock' and usename = 'open_fatura_app'";
+    let mut other = it.server.connect(ADMIN).await;
+    while !exporting.is_finished() && it.company.get::<i64>(&mut other, waiting).await == 0 {
+        sleep(Duration::from_millis(10)).await;
+    }
+    (admin, exporting)
+}
+
+/// What each of these elements has, in order.
+fn all<'a>(text: &'a str, name: &str) -> Vec<&'a str> {
+    let (open, close) = (format!("<{name}>"), format!("</{name}>"));
+    text.split(&open)
+        .skip(1)
+        .map(|rest| rest.split_once(&close).unwrap().0)
+        .collect()
+}
 
 /// The oddest values that can be issued: the longest texts, characters that XML and Windows-1252
 /// don't have, line breaks, many decimal places, other regions and lines without VAT.
@@ -39,202 +133,574 @@ const ODD: &str = "
         from draft_lines where line_number = 1";
 
 #[tokio::test]
-async fn the_oddest_document_fits_in_the_official_schema() {
-    let server = Server::new().await;
-    let signing = Signing::start(&server);
-    let mut app = server.connect(APP).await;
-    let company = Company::new(&mut app, 1).await;
-    let draft = company.draft(&mut app).await;
-    company.run(&mut app, ODD).await.unwrap();
-    let issuer = issuer(&server, signing.key(), signing.program()).await;
-    company.issue(&issuer, draft).await.unwrap();
-    // As the export will find it, in the database.
-    let document = company.issue(&issuer, draft).await.unwrap();
-    assert_eq!(document.lines.len(), 3);
-    assert_eq!(problems(&export(&document, None)), Vec::<String>::new());
-
-    // A credit note over the same invoice, also with the oddest values.
-    let sql = "insert into series (company_id, kind, code, validation_code, cash_vat)
+async fn the_oddest_documents_fit_in_the_official_schema() {
+    let mut it = setup().await;
+    let draft = it.company.draft(&mut it.app).await;
+    let series = "insert into series (company_id, kind, code, validation_code, cash_vat)
                    select id, kind, 'CAIXA2', 'CAIXA2' || kind, true
                    from companies, unnest(array['NC', 'ND']) as kind";
-    company.run(&mut app, sql).await.unwrap();
+    for sql in [ODD, series] {
+        it.company.run(&mut it.app, sql).await.unwrap();
+    }
+    let invoice = issue_draft(&mut it, draft, "2026-01-01", "").await;
+    assert_eq!(invoice.lines.len(), 3);
     let reason = format!("😀 <&>\t\n{}", "ł".repeat(43));
-    for (kind, amount) in [("NC", "DebitAmount"), ("ND", "CreditAmount")] {
+    let mut last = invoice.id;
+    for kind in ["ND", "NC"] {
         let series = format!("select id from series where kind = '{kind}'");
-        let series = company.get(&mut app, &series).await;
+        let series = it.company.get(&mut it.app, &series).await;
         let lines = [(1, "0.0000001", "1234567.123456"), (3, "1", "0.005")];
-        let note = company.note(&mut app, series, draft, &lines).await;
+        let company = &it.company;
+        last = company.note(&mut it.app, series, invoice.id, &lines).await;
         let odd = format!(
             "update draft_lines set description = E'😀 <&>\\t\\n' || repeat('ç', 190),
                  discount_percent = case when corrects_line = 1 then 33.333
                      when units_returned then 100 else 99.999 end;
              update drafts set correction_reason = '{reason}'"
         );
-        company.run(&mut app, &odd).await.unwrap();
-        let note = company.issue(&issuer, note).await.unwrap();
-        let file = export(&note, None);
-        assert_eq!(problems(&file), Vec::<String>::new(), "{kind}");
-        let text = windows_1252(&file);
-        assert_eq!(text.matches("<Reference>FT CAIXA/1</Reference>").count(), 2);
-        assert_eq!(text.matches(&format!("<{amount}>")).count(), 2);
-        company.cancel(&issuer, note.id, &reason).await.unwrap();
+        issue_draft(&mut it, last, "2026-01-01", &odd).await;
     }
+    it.company.cancel(&it.issuer, last, &reason).await.unwrap();
 
-    let cancellation = company.cancel(&issuer, draft, &reason).await.unwrap();
-    let file = export(&document, Some(&cancellation));
-    assert_eq!(problems(&file), Vec::<String>::new());
-    let text = windows_1252(&file);
-    assert!(text.contains("<InvoiceStatus>A</InvoiceStatus>"));
-    assert!(text.contains("<TotalCredit>0.00</TotalCredit>"));
+    let (export, text) = export(&it, YEAR).await.unwrap();
+    assert_eq!(export.documents, 3);
+    assert_eq!(all(&text, "InvoiceType"), ["FT", "NC", "ND"]);
+    assert_eq!(all(&text, "InvoiceStatus"), ["N", "A", "N"]);
+    assert_eq!(all(&text, "Reference"), ["FT CAIXA/1"; 4]);
+    assert_eq!(all(&text, "DebitAmount").len(), 2);
+    assert_eq!(all(&text, "CreditAmount").len(), 3 + 2);
 }
 
-fn kind(document: &Document) -> InvoiceType {
-    match &document.document_number[..2] {
-        "NC" => InvoiceType::CreditNote,
-        "ND" => InvoiceType::DebitNote,
-        _ => InvoiceType::Invoice,
+/// Portaria n.º 302/2016, annex I, 4.1.1 to 4.1.3: cancelled documents count, but not their amounts.
+/// Without a certificate there is no signature (docs/duvidas-at.md, 6.6).
+#[tokio::test]
+async fn a_year_has_every_document() {
+    let mut it = setup().await;
+    let notes = it.company.add_series(&mut it.app, "NC", "N").await;
+    let first = issue(&mut it, "2026-01-31", "").await;
+    let cancelled = issue(&mut it, "2026-02-01", "").await;
+    let draft = it.company.draft_in(&mut it.app, 1).await;
+    issue_draft(&mut it, draft, "2026-02-01", "").await;
+    let lines = [(1, "1", "10.01")];
+    let note = it.company.note(&mut it.app, notes, first.id, &lines);
+    let draft = note.await;
+    issue_draft(&mut it, draft, "2026-02-01", "").await;
+    let cancellation = it.company.cancel(&it.issuer, cancelled.id, "Engano");
+    let cancellation = cancellation.await.unwrap();
+
+    let (export, text) = export(&it, YEAR).await.unwrap();
+    let today = "select to_char(now() at time zone 'Europe/Lisbon', 'YYYY-MM-DD')";
+    let today: String = it.company.get(&mut it.app, today).await;
+    assert_eq!(
+        export,
+        Export {
+            start_date: "2026-01-01".into(),
+            end_date: today.clone().min("2026-12-31".into()),
+            documents: 4,
+        }
+    );
+    assert_eq!(all(&text, "NumberOfEntries"), ["4"]);
+    // The invoices have 105.015 without VAT, before the rounding.
+    assert_eq!(all(&text, "TotalCredit"), ["210.03"]);
+    assert_eq!(all(&text, "TotalDebit"), ["10.01"]);
+    let numbers = ["FT A/1", "FT A/2", "FT B/1", "NC N/1"];
+    assert_eq!(all(&text, "InvoiceNo"), numbers);
+    assert_eq!(all(&text, "InvoiceStatus"), ["N", "A", "N", "N"]);
+    let dates = all(&text, "InvoiceStatusDate");
+    assert_eq!(dates[0], first.system_entry_date);
+    assert_eq!(dates[1], cancellation.system_entry_date);
+    assert_eq!(all(&text, "Reason"), ["Engano", "Devolução"]);
+    assert_eq!(
+        all(&text, "GrossTotal")[..2],
+        [&first.gross, &cancelled.gross]
+    );
+    assert_eq!(all(&text, "Hash"), ["0"; 4]);
+    assert_eq!(all(&text, "HashControl"), ["0"; 4]);
+
+    // The header has whoever makes the program, as the documents do (Despacho n.º 8632/2014, 1.5).
+    assert_eq!(all(&text, "TaxRegistrationNumber")[0], first.issuer_nif);
+    assert_eq!(all(&text, "CompanyName")[0], first.issuer_name);
+    assert_eq!(all(&text, "FiscalYear"), ["2026"]);
+    assert_eq!(all(&text, "StartDate"), [&export.start_date]);
+    assert_eq!(all(&text, "EndDate"), [&export.end_date]);
+    assert_eq!(all(&text, "DateCreated"), [today]);
+}
+
+/// Annex I, 1(i): whole months.
+#[tokio::test]
+async fn a_month_only_has_its_documents() {
+    let mut it = setup().await;
+    let notes = it.company.add_series(&mut it.app, "NC", "N").await;
+    let mut last = issue(&mut it, "2026-01-31", "").await;
+    for date in ["2026-02-01", "2026-02-28", "2026-03-01"] {
+        last = issue(&mut it, date, "").await;
+    }
+    // A note over an invoice of another month, which isn't in the file.
+    let note = it
+        .company
+        .note(&mut it.app, notes, last.id, &[(1, "1", "1")]);
+    let draft = note.await;
+    issue_draft(&mut it, draft, "2026-04-30", "").await;
+
+    for (period, start_date, end_date, numbers) in [
+        (month(1), "2026-01-01", "2026-01-31", &["FT A/1"][..]),
+        (month(2), "2026-02-01", "2026-02-28", &["FT A/2", "FT A/3"]),
+        (month(3), "2026-03-01", "2026-03-31", &["FT A/4"]),
+        (month(4), "2026-04-01", "2026-04-30", &["NC N/1"]),
+        (month(5), "2026-05-01", "2026-05-31", &[]),
+        (
+            Period::Month {
+                year: 2024,
+                month: 2,
+            },
+            "2024-02-01",
+            "2024-02-29",
+            &[],
+        ),
+        (Period::Year(2025), "2025-01-01", "2025-12-31", &[]),
+    ] {
+        let (export, text) = export(&it, period).await.unwrap();
+        assert_eq!(all(&text, "InvoiceNo"), numbers, "{period:?}");
+        assert_eq!(
+            [&export.start_date, &export.end_date],
+            [start_date, end_date]
+        );
+        assert_eq!(export.documents, numbers.len() as u64);
+        // Only what is in the documents (AT, frequently asked question 2747).
+        let used = usize::from(!numbers.is_empty());
+        for table in ["Customer", "Product", "TaxTableEntry"] {
+            assert_eq!(all(&text, table).len(), used, "{period:?} {table}");
+        }
     }
 }
 
-fn export(document: &Document, cancellation: Option<&Cancellation>) -> Vec<u8> {
-    let dec = |value: &str| parse_decimal(value).unwrap();
-    let lines: Vec<Line> = document
-        .lines
-        .iter()
-        .map(|line| Line {
-            quantity: dec(&line.quantity),
-            unit_price: dec(&line.unit_price),
-            discount_percent: dec(&line.discount_percent),
-            tax_region: TaxRegion::from_code(&line.tax_region).unwrap(),
-            vat_category: VatCategory::from_code(&line.vat_category).unwrap(),
-            vat_percent: dec(&line.vat_percent),
-        })
-        .collect();
-    let references: Vec<Option<Reference<'_>>> = document
-        .lines
-        .iter()
-        .map(|line| {
-            line.corrects_document_number
-                .as_deref()
-                .map(|number| Reference::Invoice {
-                    number,
-                    reason: line.correction_reason.as_deref(),
-                })
-        })
-        .collect();
-    let invoice_lines: Vec<InvoiceLine<'_>> = document
-        .lines
-        .iter()
-        .zip(&lines)
-        .zip(&references)
-        .map(|((line, amounts), references)| InvoiceLine {
-            line: amounts,
-            product_code: &line.product_code,
-            product_description: &line.product_description,
-            description: &line.description,
-            unit: &line.unit,
-            tax_point_date: &line.tax_point_date,
-            references: references.as_slice(),
-            exemption: line
-                .exemption_code
-                .as_deref()
-                .map(|code| ExemptionReason::from_code(code).unwrap()),
-        })
-        .collect();
-    let totals = totals(&lines).unwrap();
-    assert_eq!(totals.gross.to_string(), document.gross);
-    let invoice = Invoice {
-        number: &document.document_number,
-        atcud: &document.atcud,
-        status: match cancellation {
-            None => StatusChange {
-                status: InvoiceStatus::Normal,
-                date: &document.system_entry_date,
-                reason: None,
-                user: &document.user_code,
-            },
-            Some(cancellation) => StatusChange {
-                status: InvoiceStatus::Cancelled,
-                date: &cancellation.system_entry_date,
-                reason: Some(&cancellation.reason),
-                user: &cancellation.user_code,
-            },
+#[tokio::test]
+async fn refuses_periods_that_do_not_exist_yet() {
+    let it = setup().await;
+    let mut app = it.server.connect(APP).await;
+    let now = "select extract(year from now() at time zone 'Europe/Lisbon')::integer";
+    let year: i32 = it.company.get(&mut app, now).await;
+    let next = u16::try_from(year).unwrap() + 1;
+    let refused = [
+        Period::Year(1999),
+        Period::Year(next),
+        Period::Year(u16::MAX),
+        month(0),
+        month(13),
+        Period::Month {
+            year: next,
+            month: 1,
         },
-        // The program has no certificate yet (docs/duvidas-at.md, 6.6).
-        signature: None,
-        date: &document.date,
-        kind: kind(document),
-        cash_vat: document.cash_vat,
-        user: &document.user_code,
-        system_entry_date: &document.system_entry_date,
-        customer_id: &document.customer_code,
-        lines: &invoice_lines,
-        totals: &totals,
-        payments: &[],
-        withholdings: &[],
-    };
-    let mut summary = SalesSummary::default();
-    summary.add(&invoice).unwrap();
+        Period::Month { year: 0, month: 1 },
+    ];
+    for period in refused {
+        let result = export(&it, period).await;
+        assert!(
+            matches!(result, Err(IssueError::InvalidPeriod)),
+            "{period:?}"
+        );
+    }
+    assert!(export(&it, Period::Year(2000)).await.is_ok());
+    assert!(export(&it, Period::Year(next - 1)).await.is_ok());
+    assert_eq!(files(&it), ["saft.xml"]);
+}
 
-    let year = &document.date[..4];
-    let mut file = Vec::new();
-    let mut saft = SaftWriter::new(
-        &mut file,
-        &Header {
-            company_id: &document.issuer_nif,
-            nif: &document.issuer_nif,
-            company_name: &document.issuer_name,
-            address: Address {
-                detail: &document.issuer_address,
-                city: &document.issuer_city,
-                postal_code: &document.issuer_postal_code,
-                country: "PT",
-            },
-            fiscal_year: year.parse().unwrap(),
-            start_date: &format!("{year}-01-01"),
-            end_date: &format!("{year}-12-31"),
-            date_created: &document.date,
-            producer_nif: &document.issuer_nif,
-            certificate: 0,
-            product_id: "open-fatura/Produtor de Exemplo",
-            product_version: "0.0.0",
-        },
-    )
-    .unwrap();
-    saft.customer(&Customer {
-        id: &document.customer_code,
-        tax_id: &document.customer_nif,
-        name: &document.customer_name,
-        address: Address {
-            detail: &document.customer_address,
-            city: &document.customer_city,
-            postal_code: &document.customer_postal_code,
-            country: &document.customer_country,
-        },
-        self_billing: false,
-    })
-    .unwrap();
-    let product = &document.lines[0];
-    saft.product(&Product {
-        kind: ProductType::Other,
-        code: &product.product_code,
-        description: &product.product_description,
-        barcode: None,
-    })
-    .unwrap();
-    for tax in &totals.taxes {
-        saft.tax(&TaxTableEntry {
-            tax_region: tax.tax_region,
-            vat_category: tax.vat_category,
-            vat_percent: tax.vat_percent,
-            description: "Taxa",
-        })
+/// Despacho n.º 8632/2014, 3.4.2: someone can confirm a later date. The file can't leave it out.
+#[tokio::test]
+async fn a_date_ahead_is_in_the_file() {
+    let mut it = setup().await;
+    let year = it.issue().await.date[..4].to_string();
+    let draft = it.company.draft(&mut it.app).await;
+    let date = format!("update drafts set date = '{year}-12-31'");
+    it.company.run(&mut it.app, &date).await.unwrap();
+    let confirmed = [Warning::FutureDate];
+    it.try_issue_confirming(draft, &confirmed).await.unwrap();
+    let (export, _) = export(&it, Period::Year(year.parse().unwrap()))
+        .await
         .unwrap();
+    assert_eq!(export.end_date, format!("{year}-12-31"));
+    assert_eq!(export.documents, 2);
+}
+
+/// The record that an invoice points to: its `CustomerID`, NIF and address.
+fn customer_of<'a>(text: &'a str, document: &Document) -> [&'a str; 3] {
+    let invoice = all(text, "Invoice")
+        .into_iter()
+        .find(|invoice| all(invoice, "InvoiceNo") == [&document.document_number])
+        .unwrap();
+    let id = all(invoice, "CustomerID")[0];
+    let mut records = all(text, "Customer").into_iter();
+    let record = records.find(|it| all(it, "CustomerID") == [id]).unwrap();
+    assert!(!records.any(|it| all(it, "CustomerID") == [id]));
+    [
+        id,
+        all(record, "CustomerTaxID")[0],
+        all(record, "AddressDetail")[0],
+    ]
+}
+
+/// Annex I, 2.2.1: a customer has one record. It has the data of the last sale that counts, because a
+/// note only repeats what its invoice had, and whoever cancels an invoice may do it for its address.
+#[tokio::test]
+async fn customers_and_products_that_changed() {
+    let mut it = setup().await;
+    let notes = it.company.add_series(&mut it.app, "NC", "N").await;
+    let consumer = "update drafts set customer_id = null";
+    let consumer = issue(&mut it, "2026-01-01", consumer).await;
+    let first = issue(&mut it, "2026-01-01", "").await;
+    let moved = "update customers set address = 'Rua Nova', name = 'Outro nome';
+        update products set kind = 'O', unit = 'dia'";
+    let second = issue(&mut it, "2026-01-02", moved).await;
+    let mistake = "update customers set address = 'Rua Errada'; update products set kind = 'I'";
+    let cancelled = issue(&mut it, "2026-01-02", mistake).await;
+    let cancellation = it.company.cancel(&it.issuer, cancelled.id, "Morada");
+    cancellation.await.unwrap();
+    let note = it
+        .company
+        .note(&mut it.app, notes, first.id, &[(1, "1", "1")]);
+    let draft = note.await;
+    let note = issue_draft(&mut it, draft, "2026-01-31", "").await;
+    assert_eq!(note.customer_address, first.customer_address);
+    // Who has no documents isn't in the file.
+    let unused =
+        "insert into customers (company_id, code, name, address, city, postal_code, country)
+            select id, 'C3', 'Ninguém', 'Rua Um', 'Porto', '4000-001', 'PT' from companies;
+        insert into products (company_id, code, kind, description, unit)
+            select id, 'P3', 'P', 'Nada', 'un' from companies";
+    it.company.run(&mut it.app, unused).await.unwrap();
+
+    let (_, text) = export(&it, YEAR).await.unwrap();
+    assert_eq!(all(&text, "Customer").len(), 2);
+    for document in [&first, &second, &cancelled, &note] {
+        assert_eq!(
+            customer_of(&text, document),
+            ["C1", "599999993", "Rua Nova"]
+        );
     }
-    saft.start_invoices(&summary).unwrap();
-    saft.invoice(&invoice).unwrap();
-    saft.finish().unwrap();
-    file
+    let unknown = ["Consumidor final", "999999990", "Desconhecido"];
+    assert_eq!(customer_of(&text, &consumer), unknown);
+    assert_eq!(all(&text, "ProductType"), ["O"]);
+
+    // Without any sale, there are only the notes.
+    let note = it
+        .company
+        .note(&mut it.app, notes, first.id, &[(1, "0.1", "1")]);
+    let draft = note.await;
+    let note = issue_draft(&mut it, draft, "2026-02-01", "").await;
+    let (_, text) = export(&it, month(2)).await.unwrap();
+    assert_eq!(customer_of(&text, &note), ["C1", "599999993", "Rua Um"]);
+}
+
+/// AT, frequently asked question 2753: without a NIF, each identification in the documents has a
+/// `CustomerID` of its own. An invoice has the same one in every file.
+#[tokio::test]
+async fn customers_without_a_nif() {
+    let mut it = setup().await;
+    let to = "update drafts set customer_id = company_id";
+    let customer = format!(
+        "insert into customers (company_id, id, code, name, address, city, postal_code, country)
+             select id, id, 'C2', 'Sem NIF', 'Rua Um', 'Porto', '4000-001', 'PT' from companies;
+         {to}"
+    );
+    let first = issue(&mut it, "2026-01-01", &customer).await;
+    let again = issue(&mut it, "2026-01-02", to).await;
+    let moved = format!("update customers set address = 'Rua Dois' where code = 'C2'; {to}");
+    let moved = issue(&mut it, "2026-02-01", &moved).await;
+    let with_nif = format!("update customers set nif = '599999993' where code = 'C2'; {to}");
+    let with_nif = issue(&mut it, "2026-03-01", &with_nif).await;
+
+    let (_, year) = export(&it, YEAR).await.unwrap();
+    assert_eq!(all(&year, "Customer").len(), 3);
+    let [id, nif, address] = customer_of(&year, &first);
+    assert!(id.starts_with("C2-") && id.len() == 19);
+    assert_eq!([nif, address], ["999999990", "Rua Um"]);
+    assert_eq!(customer_of(&year, &again)[0], id);
+    let [other, nif, address] = customer_of(&year, &moved);
+    assert!(other.starts_with("C2-") && other != id);
+    assert_eq!([nif, address], ["999999990", "Rua Dois"]);
+    assert_eq!(
+        customer_of(&year, &with_nif),
+        ["C2", "599999993", "Rua Dois"]
+    );
+
+    for (number, document) in [(1, &first), (1, &again), (2, &moved), (3, &with_nif)] {
+        let (_, text) = export(&it, month(number)).await.unwrap();
+        assert_eq!(customer_of(&text, document), customer_of(&year, document));
+    }
+}
+
+/// `CustomerID` takes 30 characters, and the codes of the customers can already have them all.
+#[tokio::test]
+async fn customers_without_a_nif_and_with_long_codes() {
+    let mut it = setup().await;
+    let customers =
+        "insert into customers (company_id, code, name, address, city, postal_code, country)
+        select id, repeat('é', 29) || n, 'Sem NIF', 'Rua Um', 'Porto', '4000-001', 'PT'
+        from companies, generate_series(1, 2) n";
+    it.company.run(&mut it.app, customers).await.unwrap();
+    for number in 1..=2 {
+        let to = format!(
+            "update drafts set customer_id = (select id from customers where code like '%é{number}')"
+        );
+        issue(&mut it, "2026-01-01", &to).await;
+    }
+    let (_, text) = export(&it, YEAR).await.unwrap();
+    assert_eq!(all(&text, "Customer").len(), 2);
+}
+
+/// The check and both passes over the documents see the same, whatever others do meanwhile.
+#[tokio::test]
+async fn the_file_is_of_a_single_moment() {
+    let mut it = setup().await;
+    issue(&mut it, "2026-01-01", "").await;
+    let (mut admin, exporting) = export_half_way(&it).await;
+    issue(&mut it, "2026-01-01", "").await;
+    admin.execute("rollback").await.unwrap();
+    assert_eq!(exporting.await.unwrap().unwrap().documents, 1);
+    let text = windows_1252(&fs::read(folder(&it).join("saft.xml")).unwrap());
+    assert_eq!(all(&text, "InvoiceNo"), ["FT A/1"]);
+    assert_eq!(export(&it, YEAR).await.unwrap().0.documents, 2);
+}
+
+/// Someone else finds a changed document meanwhile.
+#[tokio::test]
+async fn a_company_that_stops_half_way_has_no_file() {
+    let mut it = setup().await;
+    issue(&mut it, "2026-01-01", "").await;
+    let (mut admin, exporting) = export_half_way(&it).await;
+    let stop = "insert into integrity_failures (company_id, problem) select id, 'x' from companies";
+    it.company.run(&mut it.app, stop).await.unwrap();
+    admin.execute("rollback").await.unwrap();
+    let result = exporting.await.unwrap();
+    assert!(matches!(result, Err(IssueError::Stopped)));
+    assert_eq!(files(&it), Vec::<String>::new());
+}
+
+/// Everything is read a thousand rows at a time.
+#[tokio::test]
+async fn a_file_with_many_documents_and_customers() {
+    let mut it = setup().await;
+    let customers =
+        "insert into customers (company_id, code, name, address, city, postal_code, country)
+        select id, 'N' || n, 'Sem NIF', 'Rua Um', 'Porto', '4000-001', 'PT'
+        from companies, generate_series(1, 1001) n";
+    it.company.run(&mut it.app, customers).await.unwrap();
+    for number in 1..=1001 {
+        let to = format!(
+            "update drafts set customer_id = (select id from customers where code = 'N{number}')"
+        );
+        issue(&mut it, "2026-01-01", &to).await;
+    }
+    let (export, text) = export(&it, YEAR).await.unwrap();
+    assert_eq!(export.documents, 1001);
+    assert_eq!(all(&text, "Customer").len(), 1001);
+    assert_eq!(all(&text, "Invoice").len(), 1001);
+    assert_eq!(all(&text, "TotalCredit"), ["105120.015"]);
+}
+
+#[tokio::test]
+async fn only_an_administrator_of_the_company_exports() {
+    let mut it = setup().await;
+    issue(&mut it, "2026-01-01", "").await;
+    let other = Company::new(&mut it.app, 1).await;
+    let path = folder(&it).join("saft.xml");
+    let request = ExportRequest {
+        company: it.company.id,
+        user: it.company.user,
+        period: YEAR,
+        path: &path,
+    };
+    let result = it.issuer.export_saft(request).await;
+    assert!(matches!(result, Err(IssueError::NotAllowed)));
+    for (company, user) in [
+        (it.company.id, other.admin),
+        (other.id, it.company.admin),
+        (it.company.id, Uuid::nil()),
+        (Uuid::nil(), it.company.admin),
+    ] {
+        let request = ExportRequest {
+            company,
+            user,
+            ..request
+        };
+        let result = it.issuer.export_saft(request).await;
+        assert!(matches!(result, Err(IssueError::UnknownUser)));
+    }
+    assert_eq!(files(&it), Vec::<String>::new());
+
+    // The other one only has its own.
+    let draft = other.draft(&mut it.app).await;
+    let date = "update drafts set date = '2026-01-01'";
+    other.run(&mut it.app, date).await.unwrap();
+    let theirs = other.issue(&it.issuer, draft).await.unwrap();
+    let request = ExportRequest {
+        company: other.id,
+        user: other.admin,
+        ..request
+    };
+    assert_eq!(it.issuer.export_saft(request).await.unwrap().documents, 1);
+    let text = windows_1252(&fs::read(&path).unwrap());
+    assert_eq!(all(&text, "ATCUD"), [theirs.atcud]);
+}
+
+/// If the chain is broken, there is no file at all (Decreto-Lei n.º 28/2019, article 11(2)(c)).
+#[tokio::test]
+async fn a_changed_document_stops_the_export() {
+    let mut it = setup().await;
+    issue(&mut it, "2026-01-01", "").await;
+    issue(&mut it, "2026-02-01", "").await;
+    let (_, before) = export(&it, month(2)).await.unwrap();
+    // It isn't even in the month that is exported.
+    it.tamper("update documents set customer_name = 'Outro' where number = 1")
+        .await;
+    let result = export(&it, month(2)).await;
+    assert!(matches!(result, Err(IssueError::Stopped)));
+    assert!(it.is_stopped().await);
+    // Also once it's repaired, until someone closes it with a report.
+    let repair = "update documents set customer_name = (select customer_name from documents where number = 2)
+        where number = 1";
+    it.tamper(repair).await;
+    let result = export(&it, month(2)).await;
+    assert!(matches!(result, Err(IssueError::Stopped)));
+    // It isn't even tried.
+    let request = ExportRequest {
+        company: it.company.id,
+        user: it.company.admin,
+        period: YEAR,
+        path: &folder(&it).join("nowhere/saft.xml"),
+    };
+    let result = it.issuer.export_saft(request).await;
+    assert!(matches!(result, Err(IssueError::Stopped)));
+    // The one from before is still whole.
+    assert_eq!(files(&it), ["saft.xml"]);
+    let kept = windows_1252(&fs::read(folder(&it).join("saft.xml")).unwrap());
+    assert!(kept == before);
+
+    let mut owner = it.server.connect(OWNER).await;
+    let close = "update integrity_failures set closed_at = now(), report = 'Relatório'";
+    it.company.run(&mut owner, close).await.unwrap();
+    assert!(export(&it, month(2)).await.is_ok());
+}
+
+/// A code like the ones that files give would stop every file with both customers, and neither the
+/// documents nor the code can change later. Before that, it can.
+#[tokio::test]
+async fn a_customer_cannot_have_the_code_of_another_in_the_file() {
+    let mut it = setup().await;
+    let customer = "insert into customers (company_id, id, code, name, address, city, postal_code,
+                country)
+            select id, id, 'C2', 'Sem NIF', 'Rua Um', 'Porto', '4000-001', 'PT' from companies;
+        update drafts set customer_id = company_id";
+    let document = issue(&mut it, "2026-01-01", customer).await;
+    let (_, text) = export(&it, YEAR).await.unwrap();
+    let id = customer_of(&text, &document)[0];
+    let draft = it.company.draft(&mut it.app).await;
+    let date = "update drafts set date = '2026-01-01'";
+    it.company.run(&mut it.app, date).await.unwrap();
+    for nif in ["'599999993'", "null"] {
+        let taken = format!("update customers set code = '{id}', nif = {nif} where code <> 'C2'");
+        it.company.run(&mut it.app, &taken).await.unwrap();
+        let result = it.try_issue(draft).await;
+        assert!(matches!(
+            result,
+            Err(IssueError::Invalid(SaftError::InvalidField("CustomerID")))
+        ));
+    }
+    let almost = format!(
+        "update customers set code = '{}' where code <> 'C2'",
+        &id[..18]
+    );
+    it.company.run(&mut it.app, &almost).await.unwrap();
+    it.try_issue(draft).await.unwrap();
+    assert_eq!(export(&it, YEAR).await.unwrap().0.documents, 2);
+}
+
+/// An incomplete file never looks complete, and doesn't stay behind.
+#[tokio::test]
+async fn a_failure_half_way_leaves_nothing() {
+    let mut it = setup().await;
+    issue(&mut it, "2026-01-01", "").await;
+    // It only shows once the file is being written.
+    let mistake = Producer {
+        postal_code: "1000-001 Lisboa".into(),
+        ..producer()
+    };
+    let keys = Keys::from([(1, it.signing.key())]);
+    let pool = it.server.pool(APP).await;
+    let issuer = Issuer::new(pool, keys, it.signing.program(), mistake);
+    it.issuer = Arc::new(issuer.await.unwrap());
+    let result = export(&it, YEAR).await;
+    assert!(matches!(
+        result,
+        Err(IssueError::Invalid(SaftError::InvalidField("PostalCode")))
+    ));
+    assert_eq!(files(&it), Vec::<String>::new());
+    let log = "select count(*) from audit_log where action = 'exported SAF-T'";
+    assert_eq!(it.company.get::<i64>(&mut it.app, log).await, 0);
+}
+
+#[tokio::test]
+async fn a_file_that_cannot_be_written_is_an_error() {
+    let mut it = setup().await;
+    issue(&mut it, "2026-01-01", "").await;
+    let request = |path| ExportRequest {
+        company: it.company.id,
+        user: it.company.admin,
+        period: YEAR,
+        path,
+    };
+    let nowhere = folder(&it).join("nowhere/saft.xml");
+    let result = it.issuer.export_saft(request(&nowhere)).await;
+    assert!(matches!(result, Err(IssueError::File(_))));
+    // The name is taken by a folder, which only shows at the end.
+    let taken = folder(&it).join("saft.xml");
+    fs::create_dir(&taken).unwrap();
+    let result = it.issuer.export_saft(request(&taken)).await;
+    assert!(matches!(result, Err(IssueError::File(_))));
+    assert_eq!(files(&it), ["saft.xml"]);
+}
+
+/// Exporting twice gives the same, except for the day in which it was made.
+#[tokio::test]
+async fn every_export_is_in_the_log() {
+    let mut it = setup().await;
+    issue(&mut it, "2026-01-01", "").await;
+    let (first, before) = export(&it, month(1)).await.unwrap();
+    issue(&mut it, "2026-02-01", "").await;
+    let (second, after) = export(&it, month(1)).await.unwrap();
+    assert_eq!(first, second);
+    let without_day = |text: &str| {
+        let day = format!("<DateCreated>{}<", all(text, "DateCreated")[0]);
+        text.replace(&day, "")
+    };
+    assert!(without_day(&before) == without_day(&after));
+    let log = "select count(*) from audit_log
+        where action = 'exported SAF-T' and user_code = 'chefe' and details =
+            '{\"start_date\": \"2026-01-01\", \"end_date\": \"2026-01-31\", \"documents\": 1}'";
+    assert_eq!(it.company.get::<i64>(&mut it.app, log).await, 2);
+    // It has everything about the customers.
+    let file = fs::metadata(folder(&it).join("saft.xml")).unwrap();
+    assert_eq!(file.permissions().mode() & 0o777, 0o600);
+}
+
+/// AT, frequently asked question 2763. What was exported before doesn't change what comes next.
+#[tokio::test]
+async fn a_document_cancelled_after_it_was_exported() {
+    let mut it = setup().await;
+    let document = issue(&mut it, "2026-01-01", "").await;
+    let (_, text) = export(&it, month(1)).await.unwrap();
+    assert_eq!(all(&text, "InvoiceStatus"), ["N"]);
+    assert_eq!(all(&text, "TotalCredit"), ["105.015"]);
+    let cancellation = it.company.cancel(&it.issuer, document.id, "Engano");
+    let cancellation = cancellation.await.unwrap();
+    let (_, text) = export(&it, month(1)).await.unwrap();
+    assert_eq!(all(&text, "InvoiceStatus"), ["A"]);
+    assert_eq!(
+        all(&text, "InvoiceStatusDate"),
+        [cancellation.system_entry_date]
+    );
+    assert_eq!(all(&text, "TotalCredit"), ["0.00"]);
+    assert_eq!(all(&text, "NumberOfEntries"), ["1"]);
 }
 
 /// The problems the official schema finds in a file, XSD 1.1 assertions included.

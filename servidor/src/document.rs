@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use crate::cancel::Cancellation;
-use open_fatura_motor::saft::InvoiceType;
-use open_fatura_motor::{DocumentNumber, IssuedDocument, parse_decimal};
+use crate::saft::{decimal, tax};
+use open_fatura_motor::saft::{Address, Customer, InvoiceType, SaftError};
+use open_fatura_motor::{DocumentNumber, IssuedDocument, Line, TaxSummary, Totals, parse_decimal};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -127,6 +128,60 @@ impl Document {
         ]
         .into_iter()
         .find(|kind| kind.code() == number.kind)
+    }
+
+    /// The customer, as SAF-T has it.
+    pub(crate) fn customer(&self) -> Customer<'_> {
+        Customer {
+            id: &self.customer_code,
+            tax_id: &self.customer_nif,
+            name: &self.customer_name,
+            address: Address {
+                detail: &self.customer_address,
+                city: &self.customer_city,
+                postal_code: &self.customer_postal_code,
+                country: &self.customer_country,
+            },
+            self_billing: false,
+        }
+    }
+
+    /// The lines, as the engine takes them.
+    pub(crate) fn motor_lines(&self) -> Result<Vec<Line>, SaftError> {
+        let lines = self.lines.iter().map(|line| {
+            let (tax_region, vat_category, vat_percent) =
+                tax(&line.tax_region, &line.vat_category, &line.vat_percent)?;
+            Ok(Line {
+                quantity: decimal(&line.quantity, "Quantity")?,
+                unit_price: decimal(&line.unit_price, "UnitPrice")?,
+                discount_percent: decimal(&line.discount_percent, "SettlementAmount")?,
+                tax_region,
+                vat_category,
+                vat_percent,
+            })
+        });
+        lines.collect()
+    }
+
+    /// The totals that were signed. They aren't worked out again (Despacho n.º 8632/2014, 2.6.7).
+    pub(crate) fn motor_totals(&self) -> Result<Totals, SaftError> {
+        let taxes = self.taxes.iter().map(|it| {
+            let (tax_region, vat_category, vat_percent) =
+                tax(&it.tax_region, &it.vat_category, &it.vat_percent)?;
+            Ok(TaxSummary {
+                tax_region,
+                vat_category,
+                vat_percent,
+                base: decimal(&it.base, "NetTotal")?,
+                vat: decimal(&it.vat, "TaxPayable")?,
+            })
+        });
+        Ok(Totals {
+            taxes: taxes.collect::<Result<_, SaftError>>()?,
+            net: decimal(&self.net, "NetTotal")?,
+            vat: decimal(&self.vat, "TaxPayable")?,
+            gross: decimal(&self.gross, "GrossTotal")?,
+        })
     }
 
     /// The signature only covers the date, the time, the number, the total and the previous

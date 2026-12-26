@@ -7,6 +7,7 @@ mod document;
 mod draft;
 mod integrity;
 mod issue;
+mod saft;
 mod signer;
 
 pub use cancel::{CancelRequest, Cancellation};
@@ -14,6 +15,7 @@ pub use document::{Document, DocumentLine, DocumentTax, Issued};
 pub use draft::{CorrectedLine, Draft, DraftCorrection, DraftCustomer, DraftLine, DraftProduct};
 pub use integrity::Keys;
 pub use issue::{CorrectionError, IssueError, IssueRequest, Issuer, Producer};
+pub use saft::{Export, ExportRequest, Period};
 pub use signer::{SignerError, SigningProgram};
 
 use sqlx::migrate::{MigrateError, Migration, MigrationType, Migrator};

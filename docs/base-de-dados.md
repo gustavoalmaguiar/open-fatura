@@ -121,6 +121,27 @@ O resumo não tem segredo. Quem conhecer o código e tiver acesso total ao servi
 
 Para voltar a emitir depois de uma falha, é preciso repor o documento original a partir de uma cópia e fechar a falha com o relatório técnico. Se só se fechar a falha, a verificação seguinte volta a parar a empresa.
 
+## Exportar o SAF-T
+
+`Issuer::export_saft` escreve o ficheiro de um ano ou de um mês completo ([Portaria n.º 302/2016](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Portaria_302_2016.pdf), anexo I, 1, alíneas c) e i)). Só um administrador da empresa exporta, e só escolhe o período: não pode deixar de fora séries nem tipos de documento (Despacho, 2.6.4 e 3.3.1).
+
+1. **Tira uma fotografia.** Tudo o que se segue lê a base de dados tal como estava nesse instante, mesmo que alguém emita ou anule entretanto.
+2. **Confere a empresa inteira**, como `Issuer::verify`, e não só o período. Se alguma coisa foi alterada, a empresa pára e não há ficheiro.
+3. **Escreve ao lado**, num ficheiro que acaba em `.partial` e que só o dono consegue ler. Passa duas vezes pelos documentos, porque os totais vêm antes deles, e nunca tem mais de mil em memória.
+4. **Regista a exportação** em `audit_log`: quem, que período e quantos documentos.
+5. **Dá o nome final ao ficheiro.** Se alguma coisa falhar antes, o `.partial` é apagado. Se o programa morrer, fica, mas nunca com o nome de um ficheiro completo.
+
+**O que lá vai**
+- Todos os documentos com data no período. Os anulados também, com o estado `A`: contam no número de documentos, mas não nos totais (4.1.1 a 4.1.3). Um documento anulado depois de exportado aparece como anulado na exportação seguinte ([perguntas frequentes da AT](https://info.portaldasfinancas.gov.pt/pt/apoio_contribuinte/questoes_frequentes/Pages/faqs-00082.aspx), 2763).
+- Só os clientes, artigos e taxas que aparecem nesses documentos (2747), com os dados que lá estão, e não os das fichas de hoje.
+- **Um registo por cliente com NIF** (2.2.1), com os dados da última venda do período. As notas e as faturas anuladas só contam se não houver outra: uma nota repete os dados da fatura que corrige, e uma fatura pode ter sido anulada por causa deles.
+- **Um registo por cada identificação sem NIF** (2753): se o nome ou a morada mudaram, são dois. O código junta o do cliente a um resumo desses dados, como `C2-9f3a12bc45de6789`. Assim, uma fatura de antes de o cliente ter NIF não parece ter sido emitida com ele, e leva sempre o mesmo código, seja qual for o período. Não se emite nada a um cliente que tenha um código com esta forma, porque os dois não caberiam no mesmo ficheiro.
+- **O tipo de um artigo** pode mudar entre documentos. Fica o da última venda.
+- **O cabeçalho leva os dados de quem produz o programa**, como os documentos de formação. Assim, o ficheiro nunca parece a faturação verdadeira da empresa ([dúvida 6.2](duvidas-at.md)). Quando houver faturas reais, tem de passar a levar os da empresa.
+- **O fim** é o último dia do período ou, se ele ainda não acabou, o dia de hoje. Se houver um documento com data futura, que alguém confirmou, é essa data.
+
+O ficheiro não leva assinaturas, porque o programa não tem certificado (dúvida 6.6).
+
 ## Rascunhos
 
 Os ecrãs gravam o rascunho enquanto a pessoa escreve, mesmo com linhas por acabar, para ninguém perder trabalho. Por isso, a base de dados aceita linhas sem artigo, quantidade, preço ou IVA. O que faltar só é recusado ao emitir.
@@ -203,6 +224,18 @@ Há um cuidado a ter. Se uma consulta filtrar a empresa com um parâmetro, além
 | Só as assinaturas | 1,0 s por 100 mil documentos |
 | **Assinaturas e conteúdo (`Issuer::verify`)** | **6,4 s ± 1% por 100 mil documentos** |
 
+### Exportar o SAF-T
+
+Uma empresa com 100 mil documentos num ano, em 20 séries, com 2000 clientes e 5% de anulados. Cada exportação correu num processo só dela, três vezes. O tempo inclui conferir a empresa inteira.
+
+| | Tempo | Memória do processo | Ficheiro |
+|---|---|---|---|
+| Só conferir (`Issuer::verify`) | 6,1 s ± 2% | 21 MB | |
+| Um mês, com 8320 documentos | 7,1 s ± 1% | 26 MB | 15 MB |
+| **O ano, com 100 mil documentos** | **16,8 s ± 1%** | **33 MB** | **177 MB** |
+
+A máquina tinha outros programas a gastar três núcleos, por isso os tempos podem ser um pouco melhores do que estes. À mesma proporção, mil documentos demoram cerca de 0,2 s. Isso já não foi medido.
+
 ## O que rejeitei
 
 - **Reservar o número com `update … returning`.** É igualmente rápido, mas gasta o número antes de se ler a hora e o último documento. Bloquear primeiro é mais fácil de seguir.
@@ -217,6 +250,7 @@ Há um cuidado a ter. Se uma consulta filtrar a empresa com um parâmetro, além
 
 ## O que isto não resolve
 
+- **Anos fiscais que não começam em janeiro.** A exportação conta sempre com o ano civil.
 - **Notas só de IVA.** Se a taxa estava errada, corrige-se só o imposto, com uma nota de crédito ou de débito ([Ofício-Circulado n.º 25120/2026](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/instrucoes_administrativas/Documents/Ofcio-circulado-25120-2026.pdf), pontos 25 e 27). No SAF-T, a linha leva o campo `TaxBase` e preço zero ([perguntas frequentes da AT](https://info.portaldasfinancas.gov.pt/pt/apoio_contribuinte/questoes_frequentes/Pages/faqs-00082.aspx), 2958). O motor ainda não faz essa conta, e tem de a fazer antes de haver faturas reais. A alternativa simples, creditar tudo e faturar de novo, acaba no fim de 2026: depois disso obriga as duas empresas a entregar declarações de substituição (pontos 67 e 70).
 - **Usar uma nota de crédito em vez de anular.** Um NIF errado ou uma venda que nunca existiu resolvem-se com a anulação da fatura, e não com uma nota de crédito (pontos 4 a 7). O programa não consegue saber o que aconteceu. Terá de ser o ecrã a perguntar.
 - **Devolver uma oferta depois de tudo creditado.** Se a fatura já não tem valor, não leva mais notas de crédito, mesmo que o cliente ainda devolva uma unidade gratuita. As duas devoluções têm de ir na mesma nota ([dúvida 7.7](duvidas-at.md)).
