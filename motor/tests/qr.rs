@@ -4,8 +4,8 @@
 #![allow(clippy::unwrap_used)]
 
 use open_fatura_motor::{
-    Decimal, DocumentNumber, InvalidValidationCode, QrError, QrFields, TaxRegion, TaxSummary,
-    VatCategory, printed_characters,
+    Amounts, Decimal, DocumentNumber, InvalidValidationCode, QrError, QrFields, TaxRegion,
+    TaxSummary, VatCategory, printed_characters,
 };
 
 fn dec(value: &str) -> Decimal {
@@ -43,12 +43,20 @@ fn fields<'a>(taxes: &'a [TaxSummary], signature: &'a str) -> QrFields<'a> {
         date: "2019-12-31",
         number: "FT AB2019/0035",
         atcud: "CSDF7T5H-0035",
-        taxes,
+        amounts: Amounts::ByTax(taxes),
         stamp_duty: Decimal::ZERO,
         withheld: Decimal::ZERO,
-        signature,
+        signature: Some(signature),
         certificate: 9999,
         other: None,
+    }
+}
+
+/// A document that shows no amounts.
+fn no_values(signature: &str) -> QrFields<'_> {
+    QrFields {
+        amounts: Amounts::WithoutVat(Decimal::ZERO),
+        ..fields(&[], signature)
     }
 }
 
@@ -148,7 +156,7 @@ fn example_4_transport_document_without_values() {
         date: "2019-07-20",
         number: "GT G234CB/50987",
         atcud: "GTVX4Y8B-50987",
-        ..fields(&[], &signature)
+        ..no_values(&signature)
     };
     let message = fields.message().unwrap();
     assert_eq!(
@@ -272,7 +280,7 @@ fn refuses_more_than_three_regions() {
 #[test]
 fn refuses_fields_that_break_the_message() {
     let signature = signature("AAAA");
-    let good = fields(&[], &signature);
+    let good = no_values(&signature);
     assert!(good.message().is_ok());
     let long = "1".repeat(31);
     let long_other = "1".repeat(66);
@@ -372,7 +380,7 @@ fn refuses_fields_that_break_the_message() {
         (
             "Q",
             QrFields {
-                signature: "AAAA",
+                signature: Some("AAAA"),
                 ..good
             },
         ),
@@ -426,7 +434,7 @@ fn accepts_an_unknown_country() {
     let signature = signature("AAAA");
     let fields = QrFields {
         customer_country: "Desconhecido",
-        ..fields(&[], &signature)
+        ..no_values(&signature)
     };
     assert!(fields.message().unwrap().contains("*C:Desconhecido*"));
 }
@@ -449,12 +457,12 @@ fn refuses_amounts_that_are_negative_or_not_in_cents() {
     }
     let bad = QrFields {
         stamp_duty: dec("-1"),
-        ..fields(&[], &signature)
+        ..no_values(&signature)
     };
     assert_eq!(bad.message(), Err(QrError::InvalidField("M")));
     let bad = QrFields {
         withheld: dec("0.001"),
-        ..fields(&[], &signature)
+        ..no_values(&signature)
     };
     assert_eq!(bad.message(), Err(QrError::InvalidField("P")));
 }
@@ -484,4 +492,109 @@ fn prints_characters_1_11_21_and_31_of_the_signature() {
     );
     assert_eq!(printed_characters("0"), None);
     assert_eq!(printed_characters(&"é".repeat(86)), None);
+}
+
+#[test]
+fn a_total_without_vat_details_has_no_region() {
+    let signature = signature("AAAA");
+    let fields = QrFields {
+        amounts: Amounts::WithoutVat(dec("100")),
+        ..no_values(&signature)
+    };
+    let message = fields.message().unwrap();
+    assert!(
+        message.contains("*I1:0*L:100.00*N:0.00*O:100.00*Q:"),
+        "{message}"
+    );
+}
+
+#[test]
+fn receipts_have_no_signature_to_show() {
+    for document_type in ["RC", "RG"] {
+        let fields = QrFields {
+            document_type,
+            signature: None,
+            ..no_values("")
+        };
+        assert!(
+            fields.message().unwrap().ends_with("*Q:0*R:9999"),
+            "{document_type}"
+        );
+    }
+    let invoice = QrFields {
+        signature: None,
+        ..no_values("")
+    };
+    assert_eq!(invoice.message(), Err(QrError::InvalidField("Q")));
+}
+
+#[test]
+fn shows_the_status_the_document_was_created_with() {
+    let signature = signature("AAAA");
+    for status in ["N", "S", "R", "T"] {
+        assert!(
+            QrFields {
+                status,
+                ..no_values(&signature)
+            }
+            .message()
+            .is_ok(),
+            "{status}"
+        );
+    }
+    // Cancelled and invoiced come later, and a reprint can't change the code.
+    for status in ["A", "F", "X", "n", ""] {
+        let fields = QrFields {
+            status,
+            ..no_values(&signature)
+        };
+        assert_eq!(
+            fields.message(),
+            Err(QrError::InvalidField("E")),
+            "{status}"
+        );
+    }
+}
+
+#[test]
+fn refuses_vat_in_groups_that_do_not_show_it() {
+    let signature = signature("AAAA");
+    for code in ["ISE", "NS"] {
+        let taxes = [tax("PT", code, "1000", "187")];
+        assert_eq!(
+            fields(&taxes, &signature).message(),
+            Err(QrError::InvalidField("I")),
+            "{code}"
+        );
+    }
+}
+
+#[test]
+fn zero_never_has_a_minus_sign() {
+    let zero = -Decimal::ZERO;
+    let taxes = [TaxSummary {
+        base: zero,
+        vat: zero,
+        ..tax("PT", "NOR", "0", "0")
+    }];
+    let signature = signature("AAAA");
+    let fields = QrFields {
+        stamp_duty: zero,
+        withheld: zero,
+        ..fields(&taxes, &signature)
+    };
+    let message = fields.message().unwrap();
+    assert!(
+        message.contains("*I1:PT*I7:0.00*I8:0.00*N:0.00*O:0.00*Q:"),
+        "{message}"
+    );
+}
+
+#[test]
+fn refuses_an_empty_list_of_taxes() {
+    let signature = signature("AAAA");
+    assert_eq!(
+        fields(&[], &signature).message(),
+        Err(QrError::InvalidField("I"))
+    );
 }

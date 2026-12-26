@@ -10,7 +10,7 @@ mod tax;
 mod totals;
 
 pub use number::{DocumentNumber, InvalidNumber, InvalidValidationCode, is_series_identifier};
-pub use qr::{QrError, QrFields};
+pub use qr::{Amounts, QrError, QrFields};
 pub use rust_decimal::Decimal;
 pub use series::{
     Clock, IssuedDocument, LastDocument, NextDocument, Notice, NumberingError, SeriesProblem,
