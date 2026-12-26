@@ -13,7 +13,7 @@ O projeto começou em dezembro de 2026. Ainda não há nada para instalar. O mot
 
 - Cada regra fiscal liga ao artigo da lei e a um teste que qualquer pessoa pode correr.
 - Trazes clientes, artigos e histórico do teu programa atual por SAF-T. Se quiseres sair, levas tudo.
-- Podes instalar o programa no teu servidor. Falta saber em que condições a AT aceita que ele emita faturas reais assim, e vamos perguntar-lhe.
+- Podes instalar o programa no teu servidor. Falta saber em que condições a AT aceita que ele emita faturas reais assim. Já lhe perguntámos, e esta e outras dúvidas estão em [docs/duvidas-at.md](docs/duvidas-at.md).
 - O que se faz nos ecrãs também se faz por API.
 
 A ordem de trabalho é esta. Uma parte só fecha quando passa a sua prova, por isso não há datas.

@@ -1,0 +1,113 @@
+# Dúvidas por esclarecer com a AT
+
+Os textos oficiais não respondem a estas perguntas ou deixam mais do que uma leitura. Onde diz "Por agora", está a escolha que o projeto faz enquanto não houver resposta. Muitas ainda não têm código.
+
+| Pedido | Tema | Estado |
+|---|---|---|
+| 1 | Chave privada e API | Enviado a 26 de dezembro de 2026, sem resposta |
+| 2 | Código aberto | Enviado a 26 de dezembro de 2026, sem resposta |
+| 3 | Arredondamento e ordem dos documentos | Por enviar |
+| 4 | Horas, falhas e cópias de segurança | Por enviar |
+| 5 | Credenciais, acessos e modelos de impressão | Por enviar |
+| 6 | Modo de formação e ficheiros da AT | Por enviar |
+
+**Quando chegar uma resposta**, escreve aqui a data e o que muda, e corrige o código no mesmo pull request ou num issue ligado. Não publiques nomes, NIF nem o número do pedido.
+
+**Quando encontrares uma dúvida nova**, junta-a aqui com o artigo da lei e a escolha provisória. Se já houver código, deixa também um comentário no sítio.
+
+Nas perguntas, "Despacho" é o [Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf) e "Portaria" é a [Portaria n.º 363/2010](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Portaria_363_2010.pdf).
+
+## Pedido 1: chave privada e API
+
+**1.1. Quem instala o programa no próprio servidor pode pedir a assinatura a um serviço do produtor?** A Portaria exige uma chave que só o produtor conheça (artigo 3.º, alínea b)). O Despacho exige que esteja protegida no software (3.1.4 e 4.3).
+Por agora, a instalação própria fica em modo de formação. Só a edição alojada pelo produtor é desenhada para emitir faturas reais.
+
+**1.2. A chave pode estar num equipamento criptográfico de um fornecedor na nuvem?**
+Por agora, nada está decidido. O programa de assinatura ainda não existe.
+
+**1.3. O programa pode emitir sozinho uma fatura pedida por API, segundo regras definidas antes por um utilizador?** Uma resposta da administração fiscal de 2010 diz que a fatura é confirmada "pela aplicação e não pela API", mas não diz se tem de ser por uma pessoa.
+Por agora, a API só cria rascunhos e a emissão automática não existe.
+
+**1.4. Se puder, que utilizador fica no campo `SourceID` do SAF-T?**
+Por agora, sem escolha.
+
+## Pedido 2: código aberto
+
+**2.1. É produtor quem publica as versões e tem a chave, mesmo que outras pessoas tenham escrito parte do código?**
+
+**2.2. O certificado vale só para as versões publicadas pelo produtor, e como devem ser identificadas?**
+Por agora, o README diz que uma versão alterada não pode ser apresentada como certificada.
+
+**2.3. Quem alterar o programa, ou o alojar para os seus clientes, precisa de certificado e chave próprios?** A resposta 37 das perguntas frequentes de 2010 diz que o software livre não está dispensado e que quem presta serviços sobre ele o tem de certificar.
+Por agora, assumimos que sim.
+
+**2.4. A edição alojada e a instalada pelo cliente precisam de um certificado ou de dois?**
+
+**2.5. Um certificado pedido em nome individual pode passar para uma empresa?**
+
+**2.6. As perguntas frequentes de 2010 sobre certificação continuam válidas?** Só as encontrámos num site que não é da AT.
+Por agora, não servem de fonte.
+
+## Pedido 3: arredondamento e ordem dos documentos
+
+**3.1. Meio cêntimo arredonda-se para cima?** O Despacho só diz "arredondado a duas casas decimais" (2.6.7).
+Por agora, sim. Está em `motor/src/totals.rs`.
+
+**3.2. Arredonda-se uma só vez ou casa a casa?** Com 10,1446, uma só vez dá 10,14 e casa a casa dá 10,15. As perguntas frequentes de 2010 arredondam casa a casa.
+Por agora, uma só vez. Está em `motor/src/totals.rs`.
+
+**3.3. Com várias taxas de IVA, arredonda-se cada taxa ou só o total?**
+Por agora, cada taxa, para o resumo por taxa somar o mesmo que o total. Está em `motor/src/totals.rs`.
+
+**3.4. Com preços com IVA incluído, onde se acerta o cêntimo que sobra?** Um artigo de 3,50 euros com IVA a 23% tem uma base de 2,85 e um imposto de 0,66, que somam 3,51.
+Por agora, o motor só aceita preços sem IVA.
+
+**3.5. Depois de alguém confirmar um relógio atrasado, o documento pode ficar na mesma série?** O Despacho manda pedir a confirmação (3.4.3), mas também que a numeração siga a data e a hora (3.2.1).
+Por agora, sim, com confirmação. Está em `motor/src/series.rs`.
+
+## Pedido 4: horas, falhas e cópias de segurança
+
+**4.1. O que se escreve em `SystemEntryDate` na hora que se repete em outubro?** O SAF-T não tem fuso horário (Portaria n.º 302/2016, anexo I, 1 j)).
+Por agora, a ordem verifica-se em UTC e o documento leva a hora local. Está em `motor/src/series.rs`.
+
+**4.2. Numa loja dos Açores, regista-se a hora dos Açores ou a de Lisboa?**
+Por agora, a hora local de quem emite.
+
+**4.3. Se o programa passar para uma segunda base de dados sem perder documentos, as séries podem continuar?** O Despacho manda fechá-las depois de repor uma cópia (2.5.1) e admite bases de dados simultâneas (3.1.2).
+Por agora, fecham-se sempre.
+
+**4.4. Quando a integridade falha, pára só a empresa afetada?** Decreto-Lei n.º 28/2019, artigo 11.º, n.º 2, alínea c).
+Por agora, sim: pára essa empresa por inteiro.
+
+**4.5. O relato técnico do produtor envia-se à AT ou guarda-se?**
+
+**4.6. O disco e as cópias de segurança podem ser cifrados?** O Despacho diz que a base de dados "não pode estar encriptada" (2.1.2).
+
+## Pedido 5: credenciais, acessos e modelos de impressão
+
+**5.1. O programa pode guardar, cifrada, a palavra-passe de um subutilizador que só comunique séries e faturas?** O manual de comunicação de séries diz que as credenciais não devem ficar no programa.
+Por agora, não se guardam credenciais do Portal das Finanças.
+
+**5.2. Se não puder, como comunica as faturas um programa alojado, sem pedir a palavra-passe de cada vez?**
+
+**5.3. Os utilizadores podem entrar sem palavra-passe, com uma passkey ou uma conta externa?** O Despacho só fala de palavras-passe (3.1.1).
+Por agora, prevemos palavra-passe com mudança no primeiro acesso.
+
+**5.4. O utilizador pode mudar logótipo, cores, tipo de letra e rodapé sem o produtor validar?** O Despacho reserva o desenho dos modelos ao produtor (3.2.9).
+
+**5.5. Pode mostrar-se um rascunho ao cliente final no ecrã, com a indicação de que não tem valor fiscal?** O Despacho proíbe imprimi-lo (1.10).
+Por agora, os rascunhos só são vistos por utilizadores do programa.
+
+## Pedido 6: modo de formação e ficheiros da AT
+
+**6.1. O programa pode ser aberto ao público antes da certificação, só em modo de formação?** (Despacho, 1.5)
+Por agora, é o que planeamos. Nenhuma versão foi publicada.
+
+**6.2. As séries de formação comunicam-se à AT, e os seus documentos levam ATCUD e QR e entram no SAF-T?**
+
+**6.3. Que dados de quem produz o programa vão no cabeçalho, se for uma pessoa e não uma empresa?**
+
+**6.4. Faturas antigas importadas só para consulta têm de voltar a sair no SAF-T?** (Despacho, 2.6.6)
+
+**6.5. O esquema, o ficheiro de demonstração e as chaves de exemplo da AT podem estar neste repositório?**
+Por agora, não estão. `scripts/fetch-official-files.sh` descarrega os que os testes usam e confere-os por hash.

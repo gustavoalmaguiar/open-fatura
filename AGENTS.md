@@ -37,7 +37,7 @@ Se um segredo chegar a um commit, considera-o perdido: revoga-o primeiro, limpa 
 ## Regras fiscais
 
 - Cada regra traz o artigo da lei num comentário e um teste contra um ficheiro ou regra oficial.
-- Se a lei for ambígua, escreve a dúvida em vez de escolher em silêncio. Memória, blogues e outros programas não são fonte.
+- Se a lei for ambígua, escreve a dúvida em vez de escolher em silêncio: no código e em [docs/duvidas-at.md](docs/duvidas-at.md). Memória, blogues e outros programas não são fonte.
 - O esquema oficial do SAF-T é XSD 1.1. Usa um validador que verifique as regras `xs:assert`; o `xmllint` não o faz.
 - Uma alteração ao cálculo, à assinatura, à numeração ou ao SAF-T vai sozinha num pull request.
 

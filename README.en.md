@@ -13,7 +13,7 @@ The project started in December 2026. There is nothing to install yet. The engin
 
 - Every tax rule links to the article of the law and to a test anyone can run.
 - You bring customers, items and history from your current software through SAF-T, the Portuguese audit file. If you want to leave, you take everything with you.
-- You can install it on your own server. We still don't know under which conditions the AT accepts real invoices issued that way, and we are going to ask.
+- You can install it on your own server. We still don't know under which conditions the AT accepts real invoices issued that way. We have asked, and this and other open questions are in [docs/duvidas-at.md](docs/duvidas-at.md) (in Portuguese).
 - Whatever you can do on screen, you can do through the API.
 
 This is the order of work. Each part closes only when it passes its proof, so there are no dates.
