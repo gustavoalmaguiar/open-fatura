@@ -2,7 +2,10 @@
 //! Expected values were worked out by hand from the rules cited in `src/totals.rs`.
 #![allow(clippy::unwrap_used)]
 
-use open_fatura_motor::{Decimal, Line, TaxRegion, TaxSummary, TotalsError, VatCategory, totals};
+use open_fatura_motor::{
+    AnyLine, Decimal, Line, LineTax, TaxRegion, TaxSummary, TotalsError, VatCategory, VatOnlyLine,
+    totals,
+};
 
 fn dec(value: &str) -> Decimal {
     Decimal::from_str_exact(value).unwrap()
@@ -274,4 +277,173 @@ fn each_group_is_rounded_on_its_own() {
         ..exempt.clone()
     };
     assert_eq!(amounts(&[exempt, not_subject]), ["0.68", "0.00", "0.68"]);
+}
+
+fn tax(tax_region: TaxRegion, vat_category: VatCategory, vat_percent: &str) -> LineTax {
+    LineTax {
+        tax_region,
+        vat_category,
+        vat_percent: dec(vat_percent),
+    }
+}
+
+fn mainland(vat_category: VatCategory, vat_percent: &str) -> LineTax {
+    tax(TaxRegion::MAINLAND, vat_category, vat_percent)
+}
+
+/// Corrects one unit charged at 23% that should be at 6%.
+fn from_23_to_6(vat: &str) -> VatOnlyLine {
+    VatOnlyLine {
+        quantity: Decimal::ONE,
+        charged: mainland(VatCategory::Normal, "23"),
+        due: mainland(VatCategory::Reduced, "6"),
+        vat: dec(vat),
+    }
+}
+
+#[test]
+fn a_vat_only_line_has_tax_and_no_amount() {
+    // Ofício-Circulado n.º 25131/2026, example 9: the note is only for the difference in VAT.
+    let t = totals([&from_23_to_6("170")]).unwrap();
+    assert_eq!(
+        [t.net, t.vat, t.gross].map(|it| it.to_string()),
+        ["0.00", "170.00", "170.00"]
+    );
+    // Under the rate that should have been charged (AT, frequently asked question 2958).
+    let expected = TaxSummary {
+        tax_region: TaxRegion::MAINLAND,
+        vat_category: VatCategory::Reduced,
+        vat_percent: dec("6"),
+        base: dec("0"),
+        vat: dec("170"),
+    };
+    assert_eq!(t.taxes, [expected]);
+}
+
+#[test]
+fn the_vat_goes_under_the_rate_due_unless_there_is_none() {
+    let normal = mainland(VatCategory::Normal, "23");
+    let reduced = mainland(VatCategory::Reduced, "6");
+    let exempt = mainland(VatCategory::Exempt, "0");
+    let azores = tax(TaxRegion::AZORES, VatCategory::Normal, "16");
+    for (charged, due, filed) in [
+        (normal, reduced, reduced),
+        (reduced, normal, normal),
+        (exempt, normal, normal),
+        // Nothing times 0% gives the VAT to return, so it goes under the rate that was charged.
+        (normal, exempt, normal),
+        (normal, azores, azores),
+    ] {
+        let line = VatOnlyLine {
+            charged,
+            due,
+            ..from_23_to_6("1")
+        };
+        let t = totals([&line]).unwrap();
+        let summary = &t.taxes[0];
+        let ours = tax(
+            summary.tax_region,
+            summary.vat_category,
+            &summary.vat_percent.to_string(),
+        );
+        assert_eq!(ours, filed, "{charged:?} -> {due:?}");
+    }
+}
+
+#[test]
+fn vat_only_lines_add_to_the_other_lines_of_their_rate() {
+    // 0.195 x 6% = 0.0117. The base isn't rounded before the VAT, and the correction doesn't
+    // change that.
+    let sale = line("1", "0.195", "0", "6");
+    let correction = from_23_to_6("1.23");
+    let t = totals([AnyLine::Sale(&sale), AnyLine::VatOnly(&correction)]).unwrap();
+    assert_eq!(t.taxes.len(), 1);
+    assert_eq!(t.taxes[0].base, dec("0.20"));
+    assert_eq!(t.taxes[0].vat, dec("1.24"));
+    assert_eq!(t.gross, dec("1.44"));
+}
+
+#[test]
+fn a_vat_only_line_has_to_change_the_rate() {
+    // Azores and Madeira both have a reduced rate of 4%. There is no VAT to correct.
+    let azores = tax(TaxRegion::AZORES, VatCategory::Reduced, "4");
+    let madeira = tax(TaxRegion::MADEIRA, VatCategory::Reduced, "4.0");
+    let normal = mainland(VatCategory::Normal, "23");
+    for (charged, due) in [(azores, madeira), (normal, normal)] {
+        let line = VatOnlyLine {
+            charged,
+            due,
+            ..from_23_to_6("1")
+        };
+        assert_eq!(totals([&line]), Err(TotalsError::SameVatRate));
+    }
+}
+
+#[test]
+fn a_vat_only_line_has_whole_cents_to_correct() {
+    for vat in ["0", "-1", "0.005", "170.001"] {
+        assert_eq!(
+            totals([&from_23_to_6(vat)]),
+            Err(TotalsError::InvalidVatCorrection),
+            "{vat}"
+        );
+    }
+    for vat in ["0.01", "170.000"] {
+        assert!(totals([&from_23_to_6(vat)]).is_ok(), "{vat}");
+    }
+}
+
+#[test]
+fn a_vat_only_line_says_how_many_units_it_corrects() {
+    for quantity in ["0", "-1"] {
+        let line = VatOnlyLine {
+            quantity: dec(quantity),
+            ..from_23_to_6("1")
+        };
+        assert_eq!(totals([&line]), Err(TotalsError::InvalidVatCorrection));
+    }
+    let half = VatOnlyLine {
+        quantity: dec("0.5"),
+        ..from_23_to_6("1")
+    };
+    assert!(totals([&half]).is_ok());
+}
+
+#[test]
+fn both_rates_of_a_vat_only_line_have_to_be_possible() {
+    let good = from_23_to_6("1");
+    for (bad, error) in [
+        (
+            mainland(VatCategory::Exempt, "23"),
+            TotalsError::VatDoesNotMatchCategory,
+        ),
+        (
+            mainland(VatCategory::Normal, "0"),
+            TotalsError::VatDoesNotMatchCategory,
+        ),
+        (
+            mainland(VatCategory::Normal, "100.01"),
+            TotalsError::VatOutOfRange,
+        ),
+    ] {
+        for line in [
+            VatOnlyLine {
+                charged: bad,
+                ..good
+            },
+            VatOnlyLine { due: bad, ..good },
+        ] {
+            assert_eq!(totals([&line]), Err(error), "{line:?}");
+        }
+    }
+}
+
+#[test]
+fn refuses_a_unit_base_that_does_not_give_the_vat_back() {
+    // The base of each unit would have more decimal places than a Decimal can hold.
+    let line = VatOnlyLine {
+        quantity: dec("1000000000000000000000000000"),
+        ..from_23_to_6("0.01")
+    };
+    assert_eq!(totals([&line]), Err(TotalsError::TooPrecise));
 }

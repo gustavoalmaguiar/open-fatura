@@ -17,8 +17,11 @@ pub use types::{
 
 use crate::dates::{is_date, is_date_time};
 use crate::tax::is_country;
-use crate::totals::line_amounts;
-use crate::{Decimal, DocumentNumber, TaxRegion, TotalsError, VatCategory, printed_characters};
+use crate::totals::{line_amounts, unit_tax_base};
+use crate::{
+    AnyLine, Decimal, DocumentNumber, TaxRegion, TotalsError, VatCategory, VatOnlyLine,
+    printed_characters,
+};
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::io::{self, Write};
@@ -99,7 +102,10 @@ impl SalesSummary {
         let mut sum = total.clone();
         if invoice.status.status != InvoiceStatus::Cancelled {
             for line in invoice.lines {
-                sum.add(line_amounts(line.line)?.net)?;
+                // The base of a line that corrects only the VAT isn't revenue (4.1.4.19.8).
+                if let AnyLine::Sale(line) = line.line {
+                    sum.add(line_amounts(line)?.net)?;
+                }
             }
         }
         *total = sum;
@@ -351,12 +357,12 @@ impl<W: Write> SaftWriter<W> {
             return Err(SaftError::NotInTables("CustomerID"));
         }
         for invoice_line in invoice.lines {
-            let line = invoice_line.line;
+            let tax = invoice_line.line.tax();
             if !self.products.contains(invoice_line.product_code) {
                 return Err(SaftError::NotInTables("ProductCode"));
             }
-            let percent = line.vat_percent.normalize();
-            let tax = (line.tax_region, line.vat_category, percent);
+            let percent = tax.vat_percent.normalize();
+            let tax = (tax.tax_region, tax.vat_category, percent);
             if !self.taxes.contains(&tax) {
                 return Err(SaftError::NotInTables("TaxCode"));
             }
@@ -504,16 +510,45 @@ fn write_line<W: Write>(
     invoice_line: &InvoiceLine<'_>,
     kind: InvoiceType,
 ) -> Result<(), SaftError> {
-    let line = invoice_line.line;
-    let amounts = line_amounts(line)?;
+    let amounts = match invoice_line.line {
+        AnyLine::Sale(line) => {
+            let amounts = line_amounts(line)?;
+            WrittenAmounts {
+                quantity: line.quantity,
+                // The price and the amount don't include the discount (4.1.4.19.7, 4.1.4.19.13 and
+                // 14).
+                unit_price: amounts.unit_price,
+                tax_base: None,
+                net: amounts.net,
+                discount: amounts.discount,
+                has_vat: line.vat_category.is_taxed(),
+            }
+        }
+        AnyLine::VatOnly(line) => {
+            if !fits_the_note(line, kind) {
+                return Err(SaftError::InvalidField("TaxBase"));
+            }
+            // With a base, the price and the amount are zero (4.1.4.19.7, and the schema).
+            WrittenAmounts {
+                quantity: line.quantity,
+                unit_price: Decimal::ZERO,
+                tax_base: Some(unit_tax_base(line)?),
+                net: Decimal::ZERO,
+                discount: Decimal::ZERO,
+                has_vat: line.due.vat_category.is_taxed(),
+            }
+        }
+    };
     xml.tag("<Line>\n")?;
     xml.text("LineNumber", &number.to_string(), 10)?;
     xml.text("ProductCode", invoice_line.product_code, 60)?;
     write_description(xml, invoice_line.product_description)?;
-    xml.exact("Quantity", line.quantity)?;
+    xml.exact("Quantity", amounts.quantity)?;
     xml.text("UnitOfMeasure", invoice_line.unit, 20)?;
-    // The price and the amount don't include the discount (4.1.4.19.7, 4.1.4.19.13 and 14).
     xml.exact("UnitPrice", amounts.unit_price)?;
+    if let Some(tax_base) = amounts.tax_base {
+        xml.exact("TaxBase", tax_base)?;
+    }
     write_date(xml, "TaxPointDate", invoice_line.tax_point_date)?;
     let is_correction = matches!(kind, InvoiceType::CreditNote | InvoiceType::DebitNote);
     if is_correction && invoice_line.references.is_empty() {
@@ -538,17 +573,20 @@ fn write_line<W: Write>(
         _ => xml.exact("CreditAmount", amounts.net)?,
     }
 
+    let tax = invoice_line.line.tax();
     xml.tag("<Tax>\n")?;
-    xml.text("TaxType", tax_type(line.vat_category), 3)?;
-    xml.text("TaxCountryRegion", line.tax_region.code(), 5)?;
-    xml.text("TaxCode", line.vat_category.code(), 10)?;
-    xml.exact("TaxPercentage", line.vat_percent)?;
+    xml.text("TaxType", tax_type(tax.vat_category), 3)?;
+    xml.text("TaxCountryRegion", tax.tax_region.code(), 5)?;
+    xml.text("TaxCode", tax.vat_category.code(), 10)?;
+    xml.exact("TaxPercentage", tax.vat_percent)?;
     xml.tag("</Tax>\n")?;
-    match (line.vat_category.is_taxed(), invoice_line.exemption) {
+    match (amounts.has_vat, invoice_line.exemption) {
         (true, None) => {}
         (false, Some(reason)) if reason.is_margin_scheme() => {
             return Err(SaftError::InvalidField("TaxCode"));
         }
+        // The schema refuses a reason next to a rate that isn't zero.
+        (false, Some(_)) if tax.vat_category.is_taxed() => {}
         (false, Some(reason)) => {
             xml.text("TaxExemptionReason", reason.saft_text(), 60)?;
             xml.text("TaxExemptionCode", reason.code(), 3)?;
@@ -559,6 +597,26 @@ fn write_line<W: Write>(
         xml.exact("SettlementAmount", amounts.discount)?;
     }
     xml.tag("</Line>\n")
+}
+
+/// The amounts of a line, as SAF-T has them.
+struct WrittenAmounts {
+    quantity: Decimal,
+    unit_price: Decimal,
+    tax_base: Option<Decimal>,
+    net: Decimal,
+    discount: Decimal,
+    has_vat: bool,
+}
+
+/// VAT charged in excess goes in a credit note, and VAT that is missing in a debit note
+/// (Ofício-Circulado n.º 25131/2026, points 23 and 25). No other document corrects an invoice.
+fn fits_the_note(line: &VatOnlyLine, kind: InvoiceType) -> bool {
+    match kind {
+        InvoiceType::CreditNote => line.charged.vat_percent > line.due.vat_percent,
+        InvoiceType::DebitNote => line.charged.vat_percent < line.due.vat_percent,
+        _ => false,
+    }
 }
 
 fn write_address<W: Write>(

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-use crate::{Decimal, ExemptionReason, Line, TaxRegion, Totals, VatCategory};
+use crate::{AnyLine, Decimal, ExemptionReason, TaxRegion, Totals, VatCategory};
 
 /// Who the file is about, and the program that wrote it.
 #[derive(Debug, Clone, Copy)]
@@ -162,7 +162,7 @@ pub struct Invoice<'a> {
 
 #[derive(Debug, Clone, Copy)]
 pub struct InvoiceLine<'a> {
-    pub line: &'a Line,
+    pub line: AnyLine<'a>,
     pub product_code: &'a str,
     pub product_description: &'a str,
     pub description: &'a str,
@@ -172,7 +172,9 @@ pub struct InvoiceLine<'a> {
     /// What a credit or debit note corrects. Every line of one needs at least one reference
     /// (Despacho n.º 8632/2014, 1.4).
     pub references: &'a [Reference<'a>],
-    /// Needed if the line has no VAT, and only then.
+    /// Needed if the line has no VAT, and only then. In a line that corrects only the VAT, that
+    /// means the sale shouldn't have had any. The schema refuses a reason next to the rate of such
+    /// a line, so SAF-T leaves it out, and the document has to print it.
     pub exemption: Option<ExemptionReason>,
 }
 
