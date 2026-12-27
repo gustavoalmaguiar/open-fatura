@@ -22,7 +22,7 @@ use tokio::time::timeout;
 use uuid::Uuid;
 
 /// How long a document can wait for others, and then how long it can take. The longest documents take
-/// 3.5 seconds in a fast computer.
+/// 3.7 seconds in a fast computer.
 const PATIENCE: Duration = Duration::from_secs(20);
 /// No document gets near this.
 const LARGEST_PDF: u64 = 64 * 1024 * 1024;

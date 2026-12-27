@@ -245,16 +245,19 @@ async fn descriptions(
     .await
 }
 
-/// How many lines a document can have. In the worst case, this many take 3.5 seconds to print, and
+/// How many lines a document can have. In the worst case, this many take 3.7 seconds to print, and
 /// 950 MB.
 const LONGEST_DOCUMENT: usize = 2000;
 
-/// The lines of the invoice that each line corrects, or `None` in a sale. An invoice from before this
-/// rule may have more, and only a note with all of its lines leaves no cents to correct. So a note can
-/// be longer if it has each one only once, which is never longer than the invoice.
-fn is_too_long(corrected: &[Option<u16>]) -> bool {
-    let different: BTreeSet<_> = corrected.iter().flatten().collect();
-    corrected.len() > LONGEST_DOCUMENT && different.len() < corrected.len()
+/// An invoice from before this rule may have more lines, and only a credit note with all of them leaves no
+/// cents to credit. So one that has each line only once can be longer, and never is longer than the
+/// invoice. The other notes can be divided.
+fn is_too_long(draft: &Draft, kind: &str) -> bool {
+    let is_credit = kind == InvoiceType::CreditNote.code() && !draft.corrects_vat();
+    let corrected = draft.lines.iter().filter_map(|line| line.corrects.as_ref());
+    let different: BTreeSet<_> = corrected.map(|line| line.line_number).collect();
+    let has_each_once = is_credit && different.len() == draft.lines.len();
+    draft.lines.len() > LONGEST_DOCUMENT && !has_each_once
 }
 /// What goes in the documents of final consumers (Portaria n.º 302/2016, annex I, 2.2).
 pub(crate) const FINAL_CONSUMER: &str = "Consumidor final";
@@ -722,11 +725,7 @@ impl Series {
         }
         // Our rule. An issued document can't be made shorter, and one that is too long to print would
         // never have a PDF.
-        let corrected = draft
-            .lines
-            .iter()
-            .map(|it| Some(it.corrects.as_ref()?.line_number));
-        if is_too_long(&corrected.collect::<Vec<_>>()) {
+        if is_too_long(draft, &self.kind) {
             return Err(SaftError::InvalidField("LineNumber").into());
         }
         draft.check_vat_note(&self.kind)?;
@@ -898,22 +897,50 @@ pub(crate) fn qr_message(document: &Document, totals: &Totals) -> Result<String,
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 
     #[test]
-    fn only_a_note_with_each_line_once_can_be_longer() {
-        let sale = |lines: usize| vec![None; lines];
-        let note = |lines: u16| (1..=lines).map(Some).collect::<Vec<_>>();
-        let twice = [note(2000), note(1)].concat();
-        for (lines, expected) in [
-            (sale(2000), false),
-            (sale(2001), true),
-            (note(2500), false),
-            (twice, true),
-            ([note(1000), note(1000)].concat(), false),
+    fn only_a_credit_note_with_each_line_once_can_be_longer() {
+        let draft = |lines: &[u16], corrects_vat: bool| -> Draft {
+            let lines = lines.iter().map(|line| {
+                let mut json = serde_json::json!({ "discount_percent": "0", "tax_region": "PT" });
+                if *line > 0 {
+                    json["corrects"] = serde_json::json!({
+                        "line_number": line, "quantity": "1", "unit_price": "1",
+                        "discount_percent": "0", "returned_quantity": "0", "credited_net": "0"
+                    });
+                }
+                if corrects_vat {
+                    json["vat_correction"] = serde_json::json!({
+                        "charged_vat_category": "NOR", "charged_vat_percent": "23",
+                        "vat_base": "1", "charged_vat": "0.23", "due_vat": "0.06"
+                    });
+                }
+                json
+            });
+            let lines: Vec<_> = lines.collect();
+            let series = Uuid::nil();
+            let json =
+                serde_json::json!({ "series_id": series, "cash_vat": false, "lines": lines });
+            serde_json::from_value(json).unwrap()
+        };
+        let each: Vec<u16> = (1..=2500).collect();
+        let twice = [&each[..2000], &[1]].concat();
+        for (kind, lines, corrects_vat, expected) in [
+            ("FT", &vec![0; 2000], false, false),
+            ("FT", &vec![0; 2001], false, true),
+            ("NC", &each, false, false),
+            ("NC", &twice, false, true),
+            ("NC", &vec![1; 2000], false, false),
+            // These can be divided and leave no cents, and take the longest to print.
+            ("NC", &each, true, true),
+            ("ND", &each, true, true),
+            ("ND", &each, false, true),
         ] {
-            assert_eq!(is_too_long(&lines), expected, "{} lines", lines.len());
+            let result = is_too_long(&draft(lines, corrects_vat), kind);
+            assert_eq!(result, expected, "{kind} {} {corrects_vat}", lines.len());
         }
     }
 }

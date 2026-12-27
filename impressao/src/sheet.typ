@@ -266,8 +266,9 @@
     columns: (auto, 1fr, side), column-gutter: 9mm,
     {
       small(it.atcud)
-      // The white around it keeps the watermark away.
-      block(above: 2.6mm, below: 2.6mm, fill: white, outset: 2.5mm, image(
+      // The white around it keeps the watermark away. The code above has more room than that, or the
+      // white would hide the part of a `j` that goes under the line.
+      block(above: 3.4mm, below: 2.6mm, fill: white, outset: 2.5mm, image(
         bytes(it.qr_image), format: "svg", width: float(it.qr_side) * 1mm, alt: "Código QR do documento",
       ))
       small(it.signature)

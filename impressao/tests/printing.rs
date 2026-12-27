@@ -529,6 +529,28 @@ fn characters_that_nobody_sees_do_not_stop_it() {
     }
 }
 
+/// The white around the QR code can't hide the part of a letter that goes under the line, or a `j` would
+/// look like an `i` to whoever copies the code.
+#[test]
+fn the_atcud_is_whole_with_small_letters() {
+    let height = |atcud: &str| {
+        let mut sheet = sheet(&["Consultoria"]);
+        sheet.atcud = text(atcud);
+        let drawn = Drawn::new(&print(&sheet).unwrap(), 0);
+        let (_, [left, top, ..]) = drawn.qr_code().unwrap();
+        let is_inked = |y: &usize| {
+            let row = &drawn.ink[y * drawn.width..][..drawn.width];
+            let place = |x: usize| (left..left + 30.0).contains(&millimetres(x));
+            row.iter().enumerate().any(|(x, ink)| *ink && place(x))
+        };
+        let above = (0..drawn.height).filter(|y| (top - 8.0..top - 0.5).contains(&millimetres(*y)));
+        let inked: Vec<_> = above.filter(is_inked).collect();
+        millimetres(inked.last().unwrap() - inked[0])
+    };
+    let (capitals, small) = (height("ATCUD:HAMNEZ01-1"), height("ATCUD:japqyg01-1"));
+    assert!(small > capitals + 0.4, "{small} {capitals}");
+}
+
 /// The paper has to say what was signed, and Inter turns some of these into other symbols.
 #[test]
 fn letters_are_drawn_as_they_were_written() {
@@ -681,7 +703,7 @@ fn every_system_gives_the_same_bytes() {
         .collect();
     assert_eq!(
         hash,
-        "077b24bbfb780968459f72d2ddced89e83ee0480841fca941fd6b9a97ada03af"
+        "a78604b3f5dfc0958d45f27446eb3f19b267ffdd7e8926483747ad03e59e8c80"
     );
 }
 
