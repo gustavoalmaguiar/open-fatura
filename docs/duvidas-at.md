@@ -185,7 +185,7 @@ Por agora, sai. Terá de ser o ecrã a avisar.
 Por agora, só sai se alguém disser que é essa exceção, e isso fica registado. Só reconhecemos um consumidor final quando não há NIF. Está em `servidor/src/draft.rs`.
 
 **7.15. Pode anular-se uma nota que uma correção de IVA posterior já teve em conta?** O Despacho só fala de anular um documento que já foi retificado (3.3.8). Uma correção calcula-se sobre o que resta depois das notas anteriores, e as seguintes usam a taxa dela.
-Por agora, não: anulam-se da última para a primeira. Está em `servidor/migrations/0005_vat.sql`.
+Por agora, não: anulam-se da última para a primeira. Uma nota de débito sobre o preço de outra linha não conta, porque a correção não depende dela. Está em `servidor/migrations/0005_vat.sql`.
 
 **7.16. Em que campo do SAF-T é que uma fatura nova diz qual é a que corrige?** O ofício manda referi-la "expressamente", quando se credita tudo e se fatura de novo (ponto 66), mas não diz como. O campo `References` é para documentos retificativos (Despacho, 1.4), e o `OrderReferences` é para documentos de origem (1.3).
 Por agora, o programa ainda não emite essas faturas com a referência.

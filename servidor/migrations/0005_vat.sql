@@ -337,8 +337,13 @@ begin
             using errcode = 'restrict_violation', constraint = 'correction_before_debits';
     end if;
     -- In a cheap line the rounding can hide the difference, but not in all of them. And there has to be
-    -- something left in each one.
-    if (select bool_and(l.charged_vat = l.due_vat) or bool_or(l.vat_base = 0) from unnest(lines) l) then
+    -- something left in each one, even if it's less than a cent.
+    if (select bool_and(l.charged_vat = l.due_vat) from unnest(lines) l) or exists (
+        select from unnest(lines) l
+            join document_lines o on o.company_id = current_company()
+                and o.document_id = invoice and o.line_number = l.corrects_line
+        where line_net(o) <= (credited_line(invoice, o.line_number, note.id)).net
+    ) then
         raise exception 'a line doesn''t change anything in the invoice'
             using errcode = 'restrict_violation', constraint = 'correction_changes_something';
     end if;
@@ -597,8 +602,16 @@ begin
     end if;
 end $$;
 
+-- Whether it's a debit note over the price. Nothing that is left of the invoice depends on it.
+create function only_adds_value(p_document uuid, p_number text) returns boolean language sql stable
+    return not is_credit_note(p_number) and not exists (
+        select from document_lines l
+        where l.company_id = current_company() and l.document_id = p_document
+            and l.charged_vat_percent is not null
+    );
+
 -- Whether there are notes that were issued after this one and depend on it. A correction of VAT counts
--- with every note before it, and every note after it counts with the correction.
+-- with every credit note before it, and what is credited after it counts with the correction.
 create function has_later_notes(p_document uuid) returns boolean language sql stable
     return exists (
         select from documents d
@@ -614,11 +627,19 @@ create function has_later_notes(p_document uuid) returns boolean language sql st
                     select from document_lines l
                     where l.company_id = current_company() and l.document_id = n.id
                         and d.document_number = any(l.corrects_after)
+                        -- Without this one, what was left to correct would be the same.
+                        and not only_adds_value(d.id, d.document_number)
                 )
                 or exists (
                     select from document_lines l
                     where l.company_id = current_company() and l.document_id = d.id
                         and n.document_number <> all(l.corrects_after)
+                        -- It only counts with the rate of its own lines.
+                        and (not only_adds_value(n.id, n.document_number) or exists (
+                            select from document_lines a
+                            where a.company_id = current_company() and a.document_id = n.id
+                                and a.corrects_line = l.corrects_line
+                        ))
                 )
             )
     );

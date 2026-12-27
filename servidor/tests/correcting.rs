@@ -150,6 +150,31 @@ impl Notes {
         let result = self.it.company.cancel(&self.it.issuer, document, "Engano");
         result.await.map(drop)
     }
+
+    /// As if the clock had been an hour ahead, and then it was corrected.
+    async fn cancel_an_hour_ahead(&mut self, document: Uuid) {
+        let (company, issuer) = (&self.it.company, &self.it.issuer);
+        let cancellation = company.cancel(issuer, document, "Engano").await.unwrap();
+        let mut ahead = Cancellation {
+            saved_at: cancellation.saved_at + 3600,
+            ..cancellation
+        };
+        ahead.content_hash = cancellation_hash(&ahead);
+        let hash = &ahead.content_hash;
+        for table in [
+            format!(
+                "cancellations set saved_at = to_timestamp({}), content_hash = '\\x{hash}'
+                    where document_id = '{document}'",
+                ahead.saved_at
+            ),
+            format!(
+                "audit_log set details = details || '{{\"content_hash\": \"{hash}\"}}'
+                    where document_id = '{document}' and action = 'cancelled a document'"
+            ),
+        ] {
+            self.it.tamper(&format!("update {table}")).await;
+        }
+    }
 }
 
 /// Whether a note was refused for this reason.
@@ -945,24 +970,7 @@ async fn a_note_is_not_issued_before_its_invoice() {
 async fn nothing_comes_before_the_cancellation_of_a_note() {
     let mut it = notes().await;
     let note = it.credit(&EVERYTHING).await.unwrap();
-    let (company, issuer) = (&it.it.company, &it.it.issuer);
-    let cancellation = company.cancel(issuer, note.id, "Engano").await.unwrap();
-    // As if the clock had been an hour ahead, and then it was corrected.
-    let mut ahead = Cancellation {
-        saved_at: cancellation.saved_at + 3600,
-        ..cancellation
-    };
-    ahead.content_hash = cancellation_hash(&ahead);
-    let hash = &ahead.content_hash;
-    for table in [
-        format!(
-            "cancellations set saved_at = to_timestamp({}), content_hash = '\\x{hash}'",
-            ahead.saved_at
-        ),
-        format!("audit_log set details = details || '{{\"content_hash\": \"{hash}\"}}'"),
-    ] {
-        it.it.tamper(&format!("update {table}")).await;
-    }
+    it.cancel_an_hour_ahead(note.id).await;
     let result = it.cancel(it.invoice.id).await;
     let behind = [Warning::ClockBehind];
     assert!(matches!(
@@ -1747,6 +1755,24 @@ async fn corrects_lines_that_do_not_change_a_cent() {
     assert!(refused(&result, CorrectionError::ChangesNothing));
 }
 
+/// Less than a cent is still something to correct, next to other lines.
+#[tokio::test]
+async fn corrects_lines_worth_less_than_a_cent() {
+    let mut it = notes().await;
+    it.invoice_of(&[("1", "100", "NOR", "23"), ("1", "0.004", "NOR", "23")])
+        .await;
+    let both = [TO_REDUCED, (2, "RED", "6", "")];
+    let note = it.correct_vat(it.credit, &both).await.unwrap();
+    assert_eq!(note.vat, "17.00");
+    assert_eq!(it.left().await, ["6: 100.00 + 6.00"]);
+    // 0.40 euros, with 0.09 of VAT that should be 0.02.
+    it.invoice_of(&[("1", "0.004", "NOR", "23"); 100]).await;
+    let all: Vec<_> = (1..=100).map(|line| (line, "RED", "6", "")).collect();
+    let note = it.correct_vat(it.credit, &all).await.unwrap();
+    assert_eq!(note.vat, "0.07");
+    assert_eq!(it.left().await, ["6: 0.40 + 0.02"]);
+}
+
 /// One line goes into the rate that another leaves, in any order.
 #[tokio::test]
 async fn lines_can_take_the_place_of_others() {
@@ -1970,6 +1996,60 @@ async fn notes_around_a_correction_are_cancelled_from_the_last() {
     let first = it.credit(&[(1, "2", "100")]).await.unwrap().id;
     it.credit(&[(1, "3", "100")]).await.unwrap();
     it.cancel(first).await.unwrap();
+    assert_eq!(it.verify().await, Vec::<String>::new());
+}
+
+/// The debit note was a mistake, and cancelling it is the only way to undo it.
+#[tokio::test]
+async fn a_debit_note_on_another_line_can_be_cancelled() {
+    let mut it = notes().await;
+    for debit_first in [true, false] {
+        it.invoice_of(&[("10", "100", "NOR", "23"), ("1", "50", "NOR", "23")])
+            .await;
+        let mut debit = None;
+        if debit_first {
+            debit = Some(it.debit(&[(2, "1", "10")]).await.unwrap().id);
+        }
+        let corrected = it.correct_vat(it.credit, &[TO_REDUCED]).await.unwrap().id;
+        if !debit_first {
+            debit = Some(it.debit(&[(2, "1", "10")]).await.unwrap().id);
+            // The correction doesn't have to wait for it either.
+            it.cancel(corrected).await.unwrap();
+        }
+        it.cancel(debit.unwrap()).await.unwrap();
+        // This one has the rate of the correction.
+        let corrected = it
+            .correct_vat(it.credit, &[(2, "RED", "6", "")])
+            .await
+            .unwrap()
+            .id;
+        let debit = it.debit(&[(2, "1", "10")]).await.unwrap().id;
+        let result = it.cancel(corrected).await;
+        assert!(matches!(result, Err(IssueError::HasLaterNotes)));
+        it.cancel(debit).await.unwrap();
+        it.cancel(corrected).await.unwrap();
+    }
+    assert_eq!(it.verify().await, Vec::<String>::new());
+}
+
+/// Despacho n.º 8632/2014, 3.3.8. The correction counted with the return, so it goes first.
+#[tokio::test]
+async fn nothing_comes_before_the_cancellation_of_a_later_note() {
+    let mut it = notes().await;
+    let returned = it.credit(&[(1, "1", "10.01")]).await.unwrap().id;
+    let corrected = it.correct_vat(it.credit, &[TO_REDUCED]).await.unwrap().id;
+    it.cancel_an_hour_ahead(corrected).await;
+    let result = it.cancel(returned).await;
+    let behind = [Warning::ClockBehind];
+    assert!(matches!(
+        result,
+        Err(IssueError::NeedsConfirmation(warnings)) if warnings == behind
+    ));
+    let request = CancelRequest {
+        confirmed: &behind,
+        ..it.it.company.cancel_request(returned, "Engano")
+    };
+    it.it.issuer.cancel(request).await.unwrap();
     assert_eq!(it.verify().await, Vec::<String>::new());
 }
 

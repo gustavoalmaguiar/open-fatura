@@ -90,7 +90,7 @@ As regras estão numa função da base de dados, `check_correction`. A aplicaç�
 | Só se cobra a um consumidor final o IVA que faltou se alguém disser que o preço foi acordado ou anunciado sem IVA | Ofício-Circulado n.º 25131/2026, pontos 59 a 61 ([dúvida 7.14](duvidas-at.md)) |
 | Uma linha com uma nota de débito não muda de taxa antes de essa nota ser anulada | Regra nossa ([dúvida 7.3](duvidas-at.md)) |
 | À volta de uma correção de IVA, as datas das notas seguem a ordem em que saíram. Senão, uma devolução de janeiro usava uma taxa só corrigida em fevereiro | Regra nossa |
-| À volta de uma correção de IVA, as notas anulam-se da última para a primeira | Regra nossa ([dúvida 7.15](duvidas-at.md)) |
+| À volta de uma correção de IVA, as notas anulam-se da última para a primeira, menos as de débito sobre o preço de outras linhas | Regra nossa ([dúvida 7.15](duvidas-at.md)) |
 
 **Corrigir só o IVA.** Se a taxa estava errada, a nota corrige o imposto e não mexe no preço ([Ofício-Circulado n.º 25131/2026](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/instrucoes_administrativas/Documents/Oficio-circulado-25131-2026.pdf), pontos 23 e 25). Quem a escreve escolhe a linha e a taxa que ela devia ter, com o motivo de isenção, se for caso disso. O programa calcula o resto, e ninguém escreve o valor à mão.
 
