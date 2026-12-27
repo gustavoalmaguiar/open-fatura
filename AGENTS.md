@@ -2,6 +2,8 @@
 
 Faturação open source, a começar por Portugal. Este ficheiro diz como trabalhar no repositório, a pessoas e a agentes. **Tudo aqui é público**, incluindo commits, issues e este ficheiro.
 
+Antes de mexer em dados ou em regras fiscais, lê [docs/como-trabalhamos.md](docs/como-trabalhamos.md): o método, e o que já nos custou tempo. Os textos oficiais estão em [docs/fontes-da-lei.md](docs/fontes-da-lei.md).
+
 ## O que nunca pode falhar
 
 1. **Nenhuma fatura real antes da certificação da AT.** Até lá, todos os documentos saem em modo de formação: série própria, marca de água, cabeçalho com os dados de quem produz o programa em vez dos da empresa e a frase "Documento emitido para fins de Formação" (Despacho n.º 8632/2014, ponto 1.5; a marca de água é regra nossa). Nunca imprimir "Processado por programa certificado".
@@ -37,6 +39,7 @@ Se um segredo chegar a um commit, considera-o perdido: revoga-o primeiro, limpa 
 ## Regras fiscais
 
 - Cada regra traz o artigo da lei num comentário e um teste contra um ficheiro ou regra oficial.
+- Cada proteção nova do servidor traz uma sabotagem em `servidor/sabotages.py`, que a estraga de propósito, e um teste que dá por isso.
 - Se a lei for ambígua, escreve a dúvida em vez de escolher em silêncio: no código e em [docs/duvidas-at.md](docs/duvidas-at.md). Memória, blogues e outros programas não são fonte.
 - O esquema oficial do SAF-T é XSD 1.1. Usa um validador que verifique as regras `xs:assert`; o `xmllint` não o faz.
 - Uma alteração ao cálculo, à assinatura, à numeração ou ao SAF-T vai sozinha num pull request.
@@ -72,6 +75,12 @@ Se um segredo chegar a um commit, considera-o perdido: revoga-o primeiro, limpa 
 
 ## Comandos
 
+Precisas de Linux ou macOS, porque o servidor e o programa de assinatura usam sockets Unix. E também de:
+
+- [Rust](https://rustup.rs), pelo `rustup`;
+- Python 3.9 ou mais recente e `rsync`, para os programas em `scripts/`;
+- os programas do [Postgres 18](https://www.postgresql.org/download/) no `PATH`, só para os testes de `servidor/`. Costumam ficar fora dele: em Debian e Ubuntu estão em `/usr/lib/postgresql/18/bin`, e no Homebrew em `$(brew --prefix postgresql@18)/bin`. Não é preciso ter o Postgres a correr.
+
 Verificar as regras do repositório, em todo o histórico ou só num intervalo de commits:
 
 ```sh
@@ -83,13 +92,26 @@ Com `PR_TITLE="feat: ..."` antes do comando, verifica também o título do pull 
 
 Se mudares essa verificação, corre `scripts/test_check_repository.py`. Ela não apanha tudo: nomes, moradas e ficheiros comprimidos continuam a precisar de alguém que os veja.
 
-Motor, com o [Rust](https://rustup.rs) instalado. A versão certa está em `rust-toolchain.toml` e o `rustup` descarrega-a sozinho. O segundo comando traz os ficheiros oficiais da AT para `.cache/` e confere-os por hash.
+Motor. A versão certa do Rust está em `rust-toolchain.toml` e o `rustup` descarrega-a sozinho. O segundo comando traz os ficheiros oficiais da AT para `.cache/` e confere-os por hash.
 
 ```sh
 cargo fmt --all --check
 scripts/fetch-official-files.sh
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
+```
+
+Sabotagens do servidor. O primeiro comando só confirma que todas ainda se aplicam ao código. O segundo corre-as em cópias, em `.cache/sabotages`, e leva cerca de meia hora num MacBook com M5 Pro. Também aceita parte de um nome, para correr só essas.
+
+```sh
+scripts/sabotage.py --check
+scripts/sabotage.py
+```
+
+Medir a exportação do SAF-T, com 100 mil documentos inventados. Leva alguns minutos e não deve haver mais nada a compilar.
+
+```sh
+scripts/measure-export.py
 ```
 
 Os testes de `servidor/` criam um Postgres 18 temporário para cada teste e apagam-no no fim. Só precisam dos programas `initdb` e `postgres` no `PATH`. Não usam nenhuma base de dados que já exista.

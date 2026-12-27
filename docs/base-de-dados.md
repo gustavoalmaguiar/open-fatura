@@ -226,15 +226,15 @@ Há um cuidado a ter. Se uma consulta filtrar a empresa com um parâmetro, além
 
 ### Exportar o SAF-T
 
-Uma empresa com 100 mil documentos num ano, em 20 séries, com 2000 clientes e 5% de anulados. Cada exportação correu num processo só dela, três vezes. O tempo inclui conferir a empresa inteira.
+Mede-se com `scripts/measure-export.py`. Uma empresa com 100 mil documentos num ano, em 20 séries, com 2000 clientes e 5% de anulados. Cada exportação correu num processo só dela, três vezes. O tempo inclui conferir a empresa inteira.
 
 | | Tempo | Memória do processo | Ficheiro |
 |---|---|---|---|
-| Só conferir (`Issuer::verify`) | 6,1 s ± 2% | 21 MB | |
-| Um mês, com 8320 documentos | 7,1 s ± 1% | 26 MB | 15 MB |
-| **O ano, com 100 mil documentos** | **16,8 s ± 1%** | **33 MB** | **177 MB** |
+| Só conferir (`Issuer::verify`) | 6,6 s ± 1% | 22 MB | |
+| Um mês, com 8320 documentos | 7,6 s ± 1% | 26 MB | 15 MB |
+| **O ano, com 100 mil documentos** | **18,3 s ± 4%** | **33 MB** | **177 MB** |
 
-A máquina tinha outros programas a gastar três núcleos, por isso os tempos podem ser um pouco melhores do que estes. À mesma proporção, mil documentos demoram cerca de 0,2 s. Isso já não foi medido.
+O Postgres é o dos testes, com só 16 MB para guardar dados em memória, e a máquina tinha outros programas a gastar três núcleos. Com 128 MB, o ano demorou 16,8 s ± 1%. À mesma proporção, mil documentos demoram cerca de 0,2 s. Isso já não foi medido.
 
 ## O que rejeitei
 

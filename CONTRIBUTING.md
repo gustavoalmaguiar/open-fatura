@@ -26,7 +26,7 @@ O `Signed-off-by` publica o nome e o email que tens no Git. Se não quiseres mos
 
 ## Pull requests
 
-Antes de enviar, corre os comandos da secção [Comandos](AGENTS.md#comandos) do `AGENTS.md`.
+Antes de enviar, corre os comandos da secção [Comandos](AGENTS.md#comandos) do `AGENTS.md`, que também diz o que tens de instalar. Se mexeres em dados ou em regras fiscais, segue o [método que usamos](docs/como-trabalhamos.md). As sabotagens demoram: chega correres as que tocam no que mudaste.
 
 Podes usar IA, desde que percebas o que envias e o saibas explicar. Não juntes linhas de atribuição a ferramentas de IA.
 
