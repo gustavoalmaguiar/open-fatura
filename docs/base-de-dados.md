@@ -204,6 +204,10 @@ Um rascunho que já foi emitido não volta a existir, mesmo que um separador esq
 
 O primeiro PDF fica em `audit_log`. Se a resposta se perder no caminho, o seguinte já diz que é 2.ª via, porque ninguém sabe se o cliente recebeu o outro.
 
+**Quem espera pela vez de imprimir** não ocupa nenhuma ligação à base de dados. Se o programa encravar, ao fim de 8 segundos diz-se que demorou demais, e o original continua por fazer.
+
+**O que ninguém vê não se imprime.** Tabulações, marcas de direção e outros caracteres invisíveis podem estar gravados, porque o SAF-T os aceita. O PDF tira-os ou troca-os por espaços.
+
 O texto dos clientes nunca é código, e o desenho não lê ficheiros, rede nem relógio. O ficheiro é um PDF/A-2a: traz as letras, não tem código (Decreto-Lei n.º 28/2019, artigo 29.º) e pode ser lido em voz alta. A lei não pede esse formato. O mesmo documento dá sempre os mesmos bytes.
 
 ## Medições
@@ -294,11 +298,12 @@ O programa `impressao/`, compilado para produção e corrido uma vez por documen
 
 | Documento | Tempo | Memória | Ficheiro |
 |---|---|---|---|
-| 4 linhas | 20 e 28 ms | 19 MB | 61 KB |
-| 40 linhas | 38 a 40 ms | 26 MB | 92 KB |
-| 200 linhas, com descrições de 200 letras | 129 a 214 ms | 76 MB | 259 KB |
+| 4 linhas | 14 e 15 ms | 19 MB | 62 KB |
+| 40 linhas | 23 ms | 24 MB | 92 KB |
+| 200 linhas, com descrições de 200 letras | 67 e 68 ms | 63 MB | 260 KB |
+| 9999 linhas | 2,4 a 2,6 s | 950 MB | 9 MB |
 
-A primeira vez que o programa correu demorou 519 ms, porque ainda não estava em memória. O programa ocupa 32 MB em disco.
+A primeira vez que o programa correu demorou 358 ms, porque ainda não estava em memória. Correm quatro ao mesmo tempo, no máximo. Quatro documentos enormes gastariam perto de 4 GB. O programa ocupa 32 MB em disco.
 
 ## O que rejeitei
 
