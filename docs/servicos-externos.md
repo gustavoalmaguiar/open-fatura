@@ -24,7 +24,7 @@ O que o programa tem de oferecer para que outros serviços trabalhem com ele sem
 | Ler séries, clientes e artigos | Um rascunho aponta para fichas que já existem |
 | Validar um rascunho sem o emitir, e dizer que linha e que campo estão errados | Hoje os erros só aparecem ao emitir, e sem a linha |
 | Recusar à entrada valores que não sejam decimais exatos em texto | A base de dados aceita `NaN` num rascunho, e só a emissão o recusa |
-| Exigir a impressão digital do rascunho para o alterar | Hoje fica a última gravação, mesmo que apague a de outra pessoa |
+| Exigir a revisão do rascunho para o alterar, como já está no [contrato dos ecrãs](contrato.md) | Hoje fica a última gravação, mesmo que apague a de outra pessoa |
 | Repetir um pedido sem criar dois rascunhos, nem trazer de volta um que foi apagado | O identificador já pode vir de quem pede, mas um rascunho apagado pode voltar |
 
 ## O que precisa quem aloja

@@ -172,7 +172,7 @@ O ficheiro não leva assinaturas, porque o programa não tem certificado (dúvid
 
 Os ecrãs gravam o rascunho enquanto a pessoa escreve, mesmo com linhas por acabar, para ninguém perder trabalho. Por isso, a base de dados aceita linhas sem artigo, quantidade, preço ou IVA. O que faltar só é recusado ao emitir.
 
-Se dois separadores gravarem o mesmo rascunho, o último ganha. A impressão digital também servirá para avisar disso, quando houver API.
+Se dois separadores gravarem o mesmo rascunho, o último ganha. Quem vai avisar disso é um número de revisão, que sobe a cada gravação e já está no [contrato dos ecrãs](contrato.md).
 
 Um rascunho que já foi emitido não volta a existir, mesmo que um separador esquecido o tente gravar outra vez.
 
