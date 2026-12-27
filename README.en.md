@@ -13,8 +13,8 @@ The project started in December 2026. There is nothing to install yet. The engin
 
 - Every tax rule links to the article of the law and to a test anyone can run.
 - You bring customers, items and history from your current software through SAF-T, the Portuguese audit file. If you want to leave, you take everything with you.
-- You can install it on your own server. We still don't know under which conditions the AT accepts real invoices issued that way. We have asked, and this and other open questions are in [docs/duvidas-at.md](docs/duvidas-at.md) (in Portuguese). Until they answer, your own installation only issues training documents.
-- Whatever you can do on screen, you can do through the API, except issue: the API creates drafts, and the application issues them.
+- You can install it on your own server. We still don't know under which conditions the AT accepts real invoices issued that way. We have asked, and this and other open questions are in [docs/duvidas-at.md](docs/duvidas-at.md) (in Portuguese). Until the AT accepts it and the program is certified, your own installation only issues training documents.
+- Whatever you can do on screen, you can do through the API, except issue and cancel: the API creates drafts, and a person issues them in the application.
 
 This is the order of work. Each part closes only when it passes its proof, so there are no dates.
 
@@ -29,14 +29,16 @@ This is the order of work. Each part closes only when it passes its proof, so th
 
 ## What is open and what is paid
 
-**This repository has everything you need to invoice, comply with the law, export and leave**, plus the API, webhooks and payment integrations.
+**This repository has all the code you need to invoice, comply with the law, export and leave**, plus the API, webhooks and payment integrations.
+
+**The code may not be enough to issue real invoices on your own server.** That depends on the AT. For now, we only plan them on the paid hosting, and only after certification ([question 1.1](docs/duvidas-at.md), in Portuguese).
 
 We want to fund the project with two services, which live in separate, private repositories. Neither is available yet.
 
 - **Hosting**, with a subscription, backups and support. It runs the version published here, unchanged.
 - **AI**, which reads expenses, prepares drafts and helps you collect payments. It only uses the public API, like any other program, and you can also pay for it if you host the application yourself.
 
-The application works without them. Whatever one of these services needs from it is added here, for everyone. The requirements are in [docs/servicos-externos.md](docs/servicos-externos.md) (in Portuguese).
+No feature of the application depends on their code. Whatever one of these services needs from it is added here, for everyone. The requirements are in [docs/servicos-externos.md](docs/servicos-externos.md) (in Portuguese).
 
 ## Licences
 
