@@ -36,13 +36,16 @@ pub struct Limits {
     pub draft: Duration,
     /// How long a draft can go without any part of it getting here.
     pub pause: Duration,
+    /// Drafts getting here at the same time. The next ones are refused, so that there are always
+    /// connections for everything else.
+    pub arriving: usize,
     /// The memory that all the drafts share for what is over 64 KB in each one, in bytes. Every
     /// connection has memory for the rest.
     pub bodies: usize,
     /// How long a draft waits for others to leave that memory.
     pub room: Duration,
     /// How long an answer can wait for the other side to have room for more. Its system can only say so
-    /// after 256 KB or more were read, so whoever reads less than about 2 KB per second can be cut.
+    /// after 256 KB or more were read, so whoever reads less than about 3 KB per second can be cut.
     pub unread: Duration,
     /// Requests being answered at the same time. The next ones are refused.
     pub requests: u32,
@@ -62,6 +65,7 @@ impl Default for Limits {
             body: Duration::from_secs(30),
             draft: Duration::from_secs(120),
             pause: Duration::from_secs(15),
+            arriving: 128,
             bodies: 64 * 1024 * 1024,
             room: Duration::from_secs(2),
             unread: Duration::from_secs(180),

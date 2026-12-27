@@ -184,6 +184,15 @@ pub(crate) struct Pace {
 }
 
 impl Pace {
+    /// Nobody will use the body, so it only has the time that is needed to give an answer.
+    pub fn refused(limits: &Limits) -> Self {
+        Self {
+            longest: 0,
+            whole: limits.body,
+            pause: limits.body,
+        }
+    }
+
     pub fn of(request: Request, limits: &Limits) -> Self {
         match request {
             Request::SaveDraft => Self {

@@ -17,7 +17,7 @@ OPEN_FATURA_ORIGIN=http://localhost:8080 target/servidor/open-fatura serve
 | `OPEN_FATURA_LISTEN` | Onde espera pelos pedidos. Se faltar, `127.0.0.1:8080` |
 | `OPEN_FATURA_SCREENS` | A pasta com os ecrãs. Se faltar, não os serve |
 
-Uma variável começada por `OPEN_FATURA_` que o programa não conheça é recusada, para um engano no nome não passar em silêncio. Só não contam as que o [Kubernetes cria](https://kubernetes.io/docs/concepts/services-networking/service/#environment-variables) para um serviço chamado `open-fatura`, como `OPEN_FATURA_PORT`.
+Uma variável começada por `OPEN_FATURA_` que o programa não conheça é recusada, para um engano no nome não passar em silêncio. Só não contam as que o [Kubernetes cria](https://kubernetes.io/docs/concepts/services-networking/service/#environment-variables) para um serviço chamado `open-fatura`, como `OPEN_FATURA_PORT=tcp://10.0.0.11:80`. Se houver outros serviços com nomes começados por `open-fatura-`, põe [`enableServiceLinks: false`](https://kubernetes.io/docs/tutorials/services/connect-applications-service/#accessing-the-service) no pod, e ele deixa de as criar.
 
 **Em `http://localhost`, usa o Chrome, o Edge ou o Firefox.** O Safari [não guarda aí um cookie `Secure`](https://bugs.webkit.org/show_bug.cgi?id=232088), e ninguém consegue entrar. Com HTTPS não há este problema.
 
@@ -44,6 +44,7 @@ server {
     ssl_certificate_key /etc/ssl/faturas/privkey.pem;
 
     client_max_body_size 16m;
+    send_timeout 180s;
     access_log /var/log/nginx/open-fatura.log sem_pesquisa;
 
     location / {
@@ -54,7 +55,7 @@ server {
 ```
 
 - **Tamanho:** por omissão, o nginx recusa [mais de 1 MB](https://nginx.org/en/docs/http/ngx_http_core_module.html#client_max_body_size), e um rascunho com 2000 linhas pode passar disso. Com 16 MB, quem recusa é o programa, que diz porquê.
-- **Tempos:** os de origem servem. O nginx recebe o pedido inteiro [antes de o passar](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_request_buffering). Não baixes `proxy_read_timeout` dos 60 segundos: depois de receber o pedido, o programa responde em 55, e assim a pessoa recebe o `support_id`.
+- **Tempos:** com o nginx à frente, são os dele que contam para quem está na internet. Recebe o pedido inteiro [antes de o passar](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_request_buffering), sem prazo total, desde que o envio não pare [60 segundos](https://nginx.org/en/docs/http/ngx_http_core_module.html#client_body_timeout). O [`send_timeout`](https://nginx.org/en/docs/http/ngx_http_core_module.html#send_timeout) é o de quem lê devagar: de origem são 60 segundos, e aqui os 3 minutos do programa. Não baixes `proxy_read_timeout` dos 60 segundos: depois de receber o pedido, o programa responde em 55, e assim a pessoa recebe o `support_id`.
 - **Pedidos por endereço:** [`limit_req`](https://nginx.org/en/docs/http/ngx_http_limit_req_module.html). Um escritório inteiro costuma sair pelo mesmo endereço, por isso não apertes muito.
 
 ### Caddy
@@ -70,6 +71,8 @@ server {
 		timeouts {
 			read_header 10s
 			read_body 2m
+			read_body_idle 30s
+			write_idle 3m
 		}
 	}
 }
@@ -90,7 +93,7 @@ faturas.exemplo.pt {
 ```
 
 - **Tamanho:** a documentação do Caddy [não indica um limite](https://caddyserver.com/docs/caddyfile/directives/request_body) por omissão.
-- **Tempos:** por omissão, [não limita o envio do corpo](https://caddyserver.com/docs/caddyfile/options#timeouts). Os 2 minutos são os que o programa dá a um rascunho.
+- **Tempos:** com o Caddy à frente, também contam [os dele](https://caddyserver.com/docs/caddyfile/options#timeouts). Os 2 minutos de `read_body` são os que o programa dá a um rascunho. Com 30 segundos em `read_body_idle`, quem recusa um envio parado é o programa, que diz porquê. O `write_idle` é o de quem lê devagar: de origem é 1 minuto, e aqui os 3 do programa.
 - **Pedidos por endereço:** o Caddy de origem não o faz. Há um [módulo à parte](https://github.com/mholt/caddy-ratelimit), que não é oficial.
 
 ### As pesquisas nos registos dele
@@ -127,13 +130,13 @@ Vem da tabela do contrato, por isso um pedido novo não entra sem isto:
 | O corpo é o do contrato, e não há corpo nem parâmetros onde ninguém os lê | `invalid_request` |
 | Nas pesquisas, `limit` vai de 1 a 200, nada se repete e não há U+0000 | `invalid_request` |
 | O corpo chega em 30 segundos. O de um rascunho tem 2 minutos, e não pode parar mais de 15 segundos | `try_again` |
-| Há memória para o rascunho, e menos de 64 pedidos a ser respondidos | `try_again` |
+| Há menos de 128 rascunhos a chegar e memória para este, e menos de 64 pedidos a ser respondidos | `try_again` |
 
 - **Um pedido que começou acaba sempre**, mesmo que a ligação caia ou que a pessoa desista. Ao fim de 55 segundos sem resultado, a resposta é `internal_error`, mas o trabalho continua.
 - **Um corpo recusado lê-se até ao fim**, até 16 MB, sem o guardar. Sem isso, o browser ainda estava a enviar quando a ligação fechava, e a pessoa nunca sabia o motivo.
 - **Cada ligação tem memória para um corpo de 64 KB**, que nunca espera pelos outros. O que um rascunho tiver a mais sai de 64 MB que todos partilham.
 - **A velocidade mínima para gravar um rascunho** depende do tamanho. Um normal, com 2000 linhas, tem cerca de 500 KB e passa a 5 KB por segundo. Com 200 letras em cada linha, precisa de 11, e os 2 MB inteiros precisam de 18. O ecrã desiste mais cedo, ao fim de [minuto e meio](contrato.md#quando-a-resposta-se-perde), por isso pede um pouco mais: 6 KB por segundo no rascunho normal.
-- **Uma ligação fecha-se se a resposta não avançar durante 3 minutos.** Quem lê a menos de cerca de 2 KB por segundo pode ser cortado: o sistema de quem lê só diz que tem espaço de tempos a tempos. No macOS medimos 256 KB de cada vez.
+- **Uma ligação fecha-se se a resposta não avançar durante 3 minutos.** Quem lê a menos de cerca de 3 KB por segundo pode ser cortado: o sistema de quem lê só diz que tem espaço de tempos a tempos. Medimo-lo em macOS. Com um servidor web à frente, conta [o prazo dele](#o-servidor-web-à-frente).
 - **Os limites estão em `Limits`**, em `serve.rs`, com a razão de cada um.
 - **`405` não existe:** um método errado é `not_found`, porque o contrato não tem outro código.
 - **Fora disto fica o que nem chega a ser HTTP:** o hyper responde `400` ou `431` sem corpo, ou fecha a ligação.
@@ -184,7 +187,8 @@ O programa compila-se com um perfil próprio, `servidor`. No `release`, um `pani
 | Chega | Cabeçalhos ou corpo a conta-gotas | A ligação fecha, ou `try_again` |
 | Chega | Mais rascunhos grandes ao mesmo tempo do que a memória para eles | `try_again`, e a memória volta quando cada um acaba. Os corpos pequenos passam sempre |
 | Chega | Quem pede e não lê a resposta | A ligação fecha |
-| Chega | Um rascunho por uma rede lenta | Tem 2 minutos, se não parar |
+| Chega | Um rascunho por uma rede lenta | Tem 2 minutos, se não parar. Um que já foi recusado tem 30 segundos |
+| Chega | Rascunhos lentos em muitas ligações | Só 128 ao mesmo tempo, das 512 ligações. O seguinte recebe `try_again` |
 | Chega | Metade de um pedido, e a ligação cai | Nada se faz |
 | Chega | `../`, ficheiros escondidos e ligações simbólicas na pasta dos ecrãs | Nunca se servem |
 | Encontra | Dois separadores, com empresas diferentes | A empresa vai no endereço |
@@ -225,6 +229,6 @@ E também:
 - a ligação à base de dados, o programa de assinatura e as chaves, na configuração;
 - os dados do produtor, que são os de quem faz o programa. Quem o instala não os pode trocar pelos da sua empresa, por isso não são uma variável como as outras;
 - conferir todos os documentos ao arrancar e uma vez por dia, e apagar as entradas antigas;
-- um máximo de memória e de lugares por sessão, quando as sessões forem conferidas. Até lá, uma pessoa pode gastar o que é de todos;
+- um máximo de memória e de lugares por sessão, quando as sessões forem conferidas;
 - dizer nos registos porque falhou a base de dados, só com o código do erro (`SQLSTATE`) e o nome da regra. Nunca com o `Debug` do erro, que traz a linha recusada;
 - fechar as ligações à base de dados depois de `serve`.

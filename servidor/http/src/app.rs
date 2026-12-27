@@ -19,11 +19,14 @@ use open_fatura_servidor_contract::{
     SaveCustomer, SaveDraft, SaveProduct, Search, SignIn,
 };
 use std::sync::Arc;
+use tokio::sync::Semaphore;
 
 struct App {
     origin: Origin,
     limits: Limits,
     memory: Memory,
+    /// A place for each draft that is getting here.
+    arriving: Semaphore,
     work: Arc<Work>,
 }
 
@@ -33,6 +36,7 @@ pub(crate) fn router(origin: Origin, screens: Screens, limits: Limits, work: Arc
     let app = Arc::new(App {
         origin,
         memory: Memory::new(limits.bodies, limits.room),
+        arriving: Semaphore::new(limits.arriving),
         limits,
         work,
     });
@@ -76,12 +80,20 @@ pub(crate) fn router(origin: Origin, screens: Screens, limits: Limits, work: Arc
 async fn handle(app: Arc<App>, request: Request, http: HttpRequest) -> Response {
     let entry = Entry::new(request.spec(), &app.origin);
     let (parts, body) = http.into_parts();
-    let asked = Asked::check(request, &parts, &app.origin);
-    let mut pace = Pace::of(request, &app.limits);
-    if asked.is_err() {
-        pace.longest = 0;
+    let mut asked = Asked::check(request, &parts, &app.origin);
+    let mut place = None;
+    if asked.is_ok() && request == Request::SaveDraft {
+        match app.arriving.try_acquire() {
+            Ok(free) => place = Some(free),
+            Err(_) => asked = Err(busy()),
+        }
     }
+    let pace = match asked {
+        Ok(_) => Pace::of(request, &app.limits),
+        Err(_) => Pace::refused(&app.limits),
+    };
     let body = read_body(body, pace, &app.memory).await;
+    drop(place);
     let asked = asked.and_then(|asked| asked.with_body(request, body?));
     let asked = match asked {
         Ok(asked) => asked,

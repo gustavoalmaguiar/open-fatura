@@ -810,12 +810,12 @@ async fn nobody_holds_a_connection_by_not_reading() {
     got.got_through(request);
 }
 
-/// docs/servidor-http.md says that 2 KB per second are enough.
+/// docs/servidor-http.md says that 3 KB per second are enough.
 #[test]
 fn a_slow_network_has_time_to_read() {
     // The same as above, in KB.
-    let read = 2 * Limits::default().unread.as_secs();
-    assert!(read > 256);
+    let read = 3 * Limits::default().unread.as_secs();
+    assert!(read > 512);
 }
 
 #[tokio::test]
@@ -863,6 +863,60 @@ async fn a_draft_can_take_longer_than_the_others() {
         .expect("it should have been refused")
         .unwrap();
     sending.abort();
+}
+
+/// Only a draft that will be saved has the time of a draft.
+#[tokio::test]
+async fn a_refused_draft_has_as_little_time_as_the_others() {
+    let limits = Limits {
+        body: 3 * SHORT,
+        draft: 10 * LONG,
+        pause: 10 * LONG,
+        ..Limits::default()
+    };
+    let server = Server::start(limits, Screens::default()).await;
+    let request = Request::SaveDraft;
+    let refused = Asking::example(request).without("Cookie");
+    let head = format!("{}Content-Length: 1000\r\n\r\n{{", refused.head());
+    let got = server.send_bytes(head.as_bytes()).await;
+    got.refuses(request, Code::SignedOut);
+}
+
+#[tokio::test]
+async fn drafts_never_take_all_the_connections() {
+    let limits = Limits {
+        arriving: 1,
+        pause: 10 * SHORT,
+        ..Limits::default()
+    };
+    assert!(Limits::default().arriving < Limits::default().connections);
+    let server = Server::start(limits, Screens::default()).await;
+    let request = Request::SaveDraft;
+    let draft = Asking::example(request);
+    let unfinished = format!("{}Content-Length: 1000\r\n\r\n{{", draft.head());
+    // One that is still getting here.
+    let mut first = server.connect().await;
+    first.write_all(unfinished.as_bytes()).await.unwrap();
+    let got = server.send_until(&draft, 503).await;
+    let problem = got.refuses(request, Code::TryAgain);
+    assert!(problem.retry_after.is_some());
+    for request in [Request::SignIn, Request::IssueDraft, Request::GetDraft] {
+        let got = server.send(&Asking::example(request)).await;
+        got.got_through(request);
+    }
+    // The place is free again, however it ended.
+    drop(first);
+    server.send_until(&draft, 500).await.got_through(request);
+    let stopped = server.send_bytes(unfinished.as_bytes()).await;
+    stopped.refuses(request, Code::TryAgain);
+    for (body, code) in [
+        ("[".into(), Code::InvalidRequest),
+        (" ".repeat(3 * 1024 * 1024), Code::TooLarge),
+    ] {
+        let got = server.send(&draft.clone().body(body)).await;
+        got.refuses(request, code);
+        server.send(&draft).await.got_through(request);
+    }
 }
 
 #[tokio::test]

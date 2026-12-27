@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use axum::http::Uri;
 use std::ffi::OsString;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 
 const PREFIX: &str = "OPEN_FATURA_";
@@ -21,6 +21,7 @@ impl Config {
     /// because someone can paste a password in the wrong place.
     pub fn read(variables: impl IntoIterator<Item = (OsString, OsString)>) -> Result<Self, String> {
         let (mut origin, mut listen, mut screens) = (None, None, None);
+        let mut others = Vec::new();
         for (name, value) in variables {
             let Some(name) = name.to_str().filter(|name| name.starts_with(PREFIX)) else {
                 continue;
@@ -37,10 +38,22 @@ impl Config {
                     listen = Some(address);
                 }
                 "SCREENS" => screens = Some(PathBuf::from(value)),
-                name if is_from_kubernetes(name) => {}
-                // With the name of another one written wrong, the program would start without it.
-                _ => return Err(format!("{name} não existe. Confirme o nome da variável.")),
+                _ => others.push((name.to_string(), value)),
             }
+        }
+        let is_host = |(name, value): &(String, String)| {
+            name[PREFIX.len()..] == *"SERVICE_HOST" && value.parse::<IpAddr>().is_ok()
+        };
+        let has_service = others.iter().any(is_host);
+        others
+            .retain(|(name, value)| !is_from_kubernetes(&name[PREFIX.len()..], value, has_service));
+        // With the name of another one written wrong, the program would start without it. Of all the ones
+        // of a service, this is the name that can be explained.
+        let host = others
+            .iter()
+            .find(|(name, _)| name.ends_with("_SERVICE_HOST"));
+        if let Some((name, _)) = host.or(others.first()) {
+            return Err(unknown(name));
         }
         Ok(Self {
             origin: origin.ok_or(
@@ -54,23 +67,51 @@ impl Config {
 }
 
 /// Kubernetes puts these in every program, for each service. One called `open-fatura` gets our prefix.
+/// Someone can write the same names by mistake, so the value also has to be like the ones it writes.
 /// <https://kubernetes.io/docs/concepts/services-networking/service/#environment-variables>
-fn is_from_kubernetes(name: &str) -> bool {
-    if ["SERVICE_HOST", "SERVICE_PORT", "PORT"].contains(&name) {
-        return true;
+fn is_from_kubernetes(name: &str, value: &str, has_service: bool) -> bool {
+    let is_address = || value.parse::<IpAddr>().is_ok();
+    let is_port = |text: &str| text.parse::<u16>().is_ok();
+    let is_protocol = |text: &str| ["tcp", "udp", "sctp"].contains(&text);
+    let is_link = || {
+        let parts = value.split_once("://");
+        parts.is_some_and(|(protocol, address)| {
+            is_protocol(protocol) && address.parse::<SocketAddr>().is_ok()
+        })
+    };
+    match name {
+        "SERVICE_HOST" => return is_address(),
+        "SERVICE_PORT" => return has_service && is_port(value),
+        "PORT" => return is_link(),
+        _ => {}
     }
     // A port of the service can have a name.
     if let Some(port) = name.strip_prefix("SERVICE_PORT_") {
-        return !port.is_empty();
+        return !port.is_empty() && has_service && is_port(value);
     }
     // Such as `PORT_8080_TCP_ADDR`.
     let mut parts = name.split('_');
-    let is_port = |port: &str| !port.is_empty() && port.bytes().all(|it| it.is_ascii_digit());
     parts.next() == Some("PORT")
         && parts.next().is_some_and(is_port)
         && matches!(parts.next(), Some("TCP" | "UDP" | "SCTP"))
-        && matches!(parts.next(), None | Some("PROTO" | "PORT" | "ADDR"))
+        && match parts.next() {
+            None => is_link(),
+            Some("PROTO") => is_protocol(value),
+            Some("PORT") => is_port(value),
+            Some("ADDR") => is_address(),
+            Some(_) => false,
+        }
         && parts.next().is_none()
+}
+
+/// Why the program doesn't start with a name that it doesn't know.
+fn unknown(name: &str) -> String {
+    let mut reason = format!("{name} não existe. Confirme o nome da variável.");
+    if name.ends_with("_SERVICE_HOST") {
+        reason += " Se foi o Kubernetes que a criou, por haver um serviço com um nome parecido, ponha \
+                   enableServiceLinks: false no pod.";
+    }
+    reason
 }
 
 /// The scheme, the name and the port, as a browser writes them in `Origin`.
@@ -148,42 +189,81 @@ mod tests {
         assert!(read(&[]).unwrap_err().contains("OPEN_FATURA_ORIGIN"));
     }
 
+    const HOST: (&str, &str) = ("OPEN_FATURA_SERVICE_HOST", "10.0.0.11");
+
     /// Kubernetes writes these for a service called `open-fatura`.
     #[test]
-    fn the_names_of_kubernetes_are_not_ours() {
+    fn the_variables_of_kubernetes_are_not_ours() {
         let origin = ("OPEN_FATURA_ORIGIN", "https://faturas.exemplo.pt");
         let expected = read(&[origin]).unwrap();
         for (name, value) in [
-            ("OPEN_FATURA_SERVICE_HOST", "10.0.0.11"),
+            HOST,
+            ("OPEN_FATURA_SERVICE_HOST", "fd00::11"),
             ("OPEN_FATURA_SERVICE_PORT", "8080"),
             ("OPEN_FATURA_SERVICE_PORT_HTTP", "8080"),
             ("OPEN_FATURA_PORT", "tcp://10.0.0.11:8080"),
+            ("OPEN_FATURA_PORT", "tcp://[fd00::11]:8080"),
             ("OPEN_FATURA_PORT_8080_TCP", "tcp://10.0.0.11:8080"),
             ("OPEN_FATURA_PORT_8080_TCP_PROTO", "tcp"),
             ("OPEN_FATURA_PORT_8080_TCP_PORT", "8080"),
             ("OPEN_FATURA_PORT_8080_TCP_ADDR", "10.0.0.11"),
             ("OPEN_FATURA_PORT_53_UDP", "udp://10.0.0.11:53"),
         ] {
-            assert_eq!(read(&[origin, (name, value)]).as_ref(), Ok(&expected));
+            // In any order.
+            let config = read(&[origin, (name, value), HOST]);
+            assert_eq!(config.as_ref(), Ok(&expected), "{name}={value}");
         }
-        for wrong in [
-            "OPEN_FATURA_PORTS",
-            "OPEN_FATURA_PORT_",
-            "OPEN_FATURA_PORT_HTTP",
-            "OPEN_FATURA_PORT_8080",
-            "OPEN_FATURA_PORT_8080_HTTP",
-            "OPEN_FATURA_PORT_8080_TCP_LISTEN",
-            "OPEN_FATURA_PORT__TCP",
-            "OPEN_FATURA_SERVICE",
-            "OPEN_FATURA_SERVICE_PORT_",
-            "OPEN_FATURA_SERVICE_HOSTS",
+    }
+
+    #[test]
+    fn what_kubernetes_would_not_write_is_refused() {
+        let origin = ("OPEN_FATURA_ORIGIN", "https://faturas.exemplo.pt");
+        for (name, value) in [
+            ("OPEN_FATURA_PORT", "9000"),
+            ("OPEN_FATURA_PORT", "10.0.0.11:8080"),
+            ("OPEN_FATURA_PORT", "http://10.0.0.11:8080"),
+            ("OPEN_FATURA_PORT", "tcp://faturas.exemplo.pt:8080"),
+            ("OPEN_FATURA_PORT_8080_TCP", "8080"),
+            ("OPEN_FATURA_PORT_8080_TCP_PROTO", "http"),
+            ("OPEN_FATURA_PORT_8080_TCP_PORT", "http"),
+            ("OPEN_FATURA_PORT_8080_TCP_ADDR", "localhost"),
+            ("OPEN_FATURA_SERVICE_PORT", "http"),
+            ("OPEN_FATURA_SERVICE_PORT_HTTP", "http"),
+            ("OPEN_FATURA_PORTS", "8080"),
+            ("OPEN_FATURA_PORT_", "8080"),
+            ("OPEN_FATURA_PORT_HTTP", "8080"),
+            ("OPEN_FATURA_PORT_8080", "8080"),
+            ("OPEN_FATURA_PORT_8080_HTTP", "tcp://10.0.0.11:8080"),
+            ("OPEN_FATURA_PORT_8080_TCP_LISTEN", "10.0.0.11"),
+            ("OPEN_FATURA_PORT__TCP", "tcp://10.0.0.11:8080"),
+            ("OPEN_FATURA_SERVICE", "10.0.0.11"),
+            ("OPEN_FATURA_SERVICE_PORT_", "8080"),
         ] {
-            assert!(
-                read(&[origin, (wrong, "8080")])
-                    .unwrap_err()
-                    .contains(wrong)
-            );
+            let reason = read(&[origin, HOST, (name, value)]).unwrap_err();
+            assert!(reason.contains(name), "{name}={value}: {reason}");
         }
+        let reason = read(&[origin, ("OPEN_FATURA_SERVICE_HOST", "localhost")]);
+        assert!(reason.is_err());
+        // A port without the address of a service is something that a person wrote.
+        for name in ["OPEN_FATURA_SERVICE_PORT", "OPEN_FATURA_SERVICE_PORT_HTTP"] {
+            assert!(read(&[origin, (name, "8080")]).unwrap_err().contains(name));
+        }
+    }
+
+    /// Nobody can tell them from a wrong name, so the reason says how to do without them.
+    #[test]
+    fn the_variables_of_another_service_are_explained() {
+        let origin = ("OPEN_FATURA_ORIGIN", "https://faturas.exemplo.pt");
+        let reason = read(&[
+            origin,
+            ("OPEN_FATURA_BASE_PORT", "tcp://10.0.0.12:5432"),
+            ("OPEN_FATURA_BASE_SERVICE_HOST", "10.0.0.12"),
+        ]);
+        let reason = reason.unwrap_err();
+        assert!(reason.contains("OPEN_FATURA_BASE_SERVICE_HOST"), "{reason}");
+        assert!(reason.contains("enableServiceLinks: false"), "{reason}");
+        let reason = read(&[origin, ("OPEN_FATURA_LISTEM", "1")]).unwrap_err();
+        assert!(!reason.contains("enableServiceLinks"), "{reason}");
     }
 
     #[test]
