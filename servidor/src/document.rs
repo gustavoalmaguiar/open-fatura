@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use crate::cancel::Cancellation;
+use crate::draft::VatCorrection;
 use crate::saft::{decimal, tax};
 use open_fatura_motor::saft::{Address, Customer, InvoiceType, SaftError};
-use open_fatura_motor::{DocumentNumber, IssuedDocument, Line, TaxSummary, Totals, parse_decimal};
+use open_fatura_motor::{
+    AnyLine, DocumentNumber, IssuedDocument, Line, LineTax, TaxSummary, Totals, VatOnlyLine,
+    parse_decimal,
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -107,6 +111,66 @@ pub struct DocumentLine {
     /// Whether the customer gave the units back. If not, only the price changes.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub units_returned: Option<bool>,
+    /// The rate the line had, in a note that corrects only the VAT. The one it should have had is in
+    /// `vat_category` and `vat_percent`. Other documents don't have these six, and neither does their
+    /// hash.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub charged_vat_category: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub charged_vat_percent: Option<String>,
+    /// What was left of the line in the invoice. It doesn't count for the total of the note.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vat_base: Option<String>,
+    /// The VAT of that at the rate it had, and at the one it should have had.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub charged_vat: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub due_vat: Option<String>,
+    /// The numbers of the notes over the same invoice that counted at the time.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub corrects_after: Option<Vec<String>>,
+}
+
+/// A line of a document, as the engine takes it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum MotorLine {
+    Sale(Line),
+    VatOnly(VatOnlyLine),
+}
+
+impl<'a> From<&'a MotorLine> for AnyLine<'a> {
+    fn from(line: &'a MotorLine) -> Self {
+        match line {
+            MotorLine::Sale(line) => Self::Sale(line),
+            MotorLine::VatOnly(line) => Self::VatOnly(line),
+        }
+    }
+}
+
+/// A line that corrects only the VAT. `quantity` and the other amounts are the ones of
+/// `vat_to_correct`, in the database.
+pub(crate) fn vat_only_line(
+    quantity: &str,
+    due: LineTax,
+    correction: &VatCorrection,
+) -> Result<MotorLine, SaftError> {
+    let (tax_region, vat_category, vat_percent) = tax(
+        due.tax_region.code(),
+        &correction.charged_vat_category,
+        &correction.charged_vat_percent,
+    )?;
+    let charged = decimal(&correction.charged_vat, "TaxPayable")?;
+    let vat = (charged - decimal(&correction.due_vat, "TaxPayable")?).abs();
+    Ok(MotorLine::VatOnly(VatOnlyLine {
+        quantity: decimal(quantity, "Quantity")?,
+        charged: LineTax {
+            tax_region,
+            vat_category,
+            vat_percent,
+        },
+        due,
+        vat,
+    }))
 }
 
 /// The SHA-256 of the JSON of something, in hexadecimal.
@@ -115,6 +179,18 @@ pub(crate) fn sha256(content: &impl Serialize) -> String {
     let content = serde_json::to_vec(content).unwrap_or_default();
     let hash = Sha256::digest(content);
     hash.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+impl DocumentLine {
+    fn vat_correction(&self) -> Option<VatCorrection> {
+        Some(VatCorrection {
+            charged_vat_category: self.charged_vat_category.clone()?,
+            charged_vat_percent: self.charged_vat_percent.clone()?,
+            vat_base: self.vat_base.clone()?,
+            charged_vat: self.charged_vat.clone()?,
+            due_vat: self.due_vat.clone()?,
+        })
+    }
 }
 
 impl Document {
@@ -147,18 +223,26 @@ impl Document {
     }
 
     /// The lines, as the engine takes them.
-    pub(crate) fn motor_lines(&self) -> Result<Vec<Line>, SaftError> {
+    pub(crate) fn motor_lines(&self) -> Result<Vec<MotorLine>, SaftError> {
         let lines = self.lines.iter().map(|line| {
             let (tax_region, vat_category, vat_percent) =
                 tax(&line.tax_region, &line.vat_category, &line.vat_percent)?;
-            Ok(Line {
+            if let Some(correction) = line.vat_correction() {
+                let due = LineTax {
+                    tax_region,
+                    vat_category,
+                    vat_percent,
+                };
+                return vat_only_line(&line.quantity, due, &correction);
+            }
+            Ok(MotorLine::Sale(Line {
                 quantity: decimal(&line.quantity, "Quantity")?,
                 unit_price: decimal(&line.unit_price, "UnitPrice")?,
                 discount_percent: decimal(&line.discount_percent, "SettlementAmount")?,
                 tax_region,
                 vat_category,
                 vat_percent,
-            })
+            }))
         });
         lines.collect()
     }
@@ -238,6 +322,12 @@ mod tests {
             corrects_line: None,
             correction_reason: None,
             units_returned: None,
+            charged_vat_category: None,
+            charged_vat_percent: None,
+            vat_base: None,
+            charged_vat: None,
+            due_vat: None,
+            corrects_after: None,
         };
         let taxed = DocumentLine {
             line_number: 2,

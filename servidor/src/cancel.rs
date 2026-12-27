@@ -116,6 +116,24 @@ impl Issuer {
         {
             return Err(IssueError::HasCorrections);
         }
+        // Whether it can go depends on what the other notes of its invoice say.
+        if let Some(invoice) = issued
+            .document
+            .lines
+            .iter()
+            .find_map(|it| it.corrects_document_id)
+        {
+            if let Err(problem) = self.check_related(&mut tx, invoice).await? {
+                return Err(refuse(tx, company, problem).await?);
+            }
+            if sqlx::query_scalar("select has_later_notes($1)")
+                .bind(document)
+                .fetch_one(&mut *tx)
+                .await?
+            {
+                return Err(IssueError::HasLaterNotes);
+            }
+        }
         if !request.original_recovered {
             return Err(IssueError::OriginalNotRecovered);
         }
