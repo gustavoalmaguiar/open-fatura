@@ -1,6 +1,6 @@
 # Fontes da lei
 
-Os textos oficiais que o código segue, e para que serve cada um. As ligações foram abertas a 26 de dezembro de 2026. Os textos não estão no repositório, porque não sabemos se a AT o permite.
+Os textos oficiais que o código segue, e para que serve cada um. As ligações foram abertas a 26 e 27 de dezembro de 2026. Os textos não estão no repositório, porque não sabemos se a AT o permite.
 
 **Antes de citares um artigo, confirma se ainda está em vigor.** Já nos aconteceu citar de memória uma regra revogada.
 
@@ -14,15 +14,19 @@ Os textos oficiais que o código segue, e para que serve cada um. As ligações 
 | [Portaria n.º 195/2020](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Portaria_195_2020.pdf) | Código QR e ATCUD |
 | [Decreto-Lei n.º 28/2019](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Decreto_Lei_28_2019.pdf) | Quem tem de usar um programa certificado (artigo 4.º) e quando é que o programa tem de parar (artigo 11.º) |
 | [Decreto-Lei n.º 71/2013](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Decreto_Lei_71_2013.pdf) | IVA de caixa: séries próprias (anexo, artigo 6.º) |
-| Código do IVA, artigos [29.º](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/codigos_tributarios/civa_rep/Pages/iva29.aspx), [36.º](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/codigos_tributarios/civa_rep/Pages/iva36.aspx) e [78.º](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/codigos_tributarios/civa_rep/Pages/iva78.aspx) | Quando se emite uma fatura ou uma nota, o que têm de dizer e quando se corrige o imposto |
+| Código do IVA, artigos [29.º](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/codigos_tributarios/civa_rep/Pages/iva29.aspx), [36.º](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/codigos_tributarios/civa_rep/Pages/iva36.aspx), [78.º](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/codigos_tributarios/civa_rep/Pages/iva78.aspx) e [98.º](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/codigos_tributarios/civa_rep/Pages/iva98.aspx) | Quando se emite uma fatura ou uma nota, o que têm de dizer, quando se corrige o imposto e até quando |
+| [Decreto da Assembleia n.º 124/XVII](https://app.parlamento.pt/webutils/docs/doc.pdf?path=c445e5b2-5910-4d64-9897-25d116509b2f&fich=63024757-51ad-4792-a3d2-dc85ccfa198b.docx&Inline=true) | Orçamento do Estado para 2027, [promulgado a 23 de dezembro de 2026](https://www.presidencia.pt/atualidade/toda-a-atualidade/2026/12/presidente-da-republica-promulga-lei-do-orcamento-do-estado-para-2027-e-requer-a-fiscalizacao-sucessiva-de-normas-ao-tribunal-constitucional/). A 27 de dezembro ainda não o encontrámos no Diário da República. IVA a 0% (artigo 106.º), PDF aceites como fatura eletrónica até ao fim de 2027 (artigo 122.º, n.º 3) e comunicação das faturas até ao dia 7 (artigo 123.º) |
 
 ## O que a AT já respondeu
 
-**[Ofício-Circulado n.º 25120/2026](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/instrucoes_administrativas/Documents/Ofcio-circulado-25120-2026.pdf)**, de 28 de julho de 2026, sobre corrigir e anular faturas:
+**[Ofício-Circulado n.º 25131/2026](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/instrucoes_administrativas/Documents/Oficio-circulado-25131-2026.pdf)**, de 21 de dezembro de 2026, sobre corrigir e anular faturas:
 - uma nota diz o que altera na fatura (ponto 2);
-- um erro formal, como o NIF, ou uma venda que não existiu resolvem-se com a anulação, e não com uma nota de crédito (4 a 7);
-- uma taxa errada corrige-se com uma nota só do imposto (25 e 27);
-- a alternativa de creditar tudo e faturar de novo muda no fim de 2026 (67 e 70).
+- um erro formal, como o NIF, ou uma venda que não existiu resolvem-se com a anulação da fatura (4 a 6);
+- uma taxa errada corrige-se com uma nota só do imposto (23 e 25, exemplos 8 a 11 e 14);
+- a um consumidor final não se cobra o imposto que faltou: considera-se incluído no preço, e a fatura não se retifica (61 a 63, exemplo 16);
+- em alternativa, pode creditar-se tudo e faturar de novo, até estar aplicada a Diretiva (UE) 2025/516, o que está previsto por fases até 2030. A nova fatura tem de referir a que corrige (65 e 66).
+
+Repete quase todo o [n.º 25120/2026](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/instrucoes_administrativas/Documents/Ofcio-circulado-25120-2026.pdf), de 28 de julho, com outra numeração, e revoga o que o contrarie (67). O de julho só aceitava a alternativa até ao fim de 2026, e dizia que uma nota de crédito não servia para anular faturas. Os comentários do código anteriores a 27 de dezembro ainda citam o de julho.
 
 **[Perguntas frequentes sobre o SAF-T](https://info.portaldasfinancas.gov.pt/pt/apoio_contribuinte/questoes_frequentes/Pages/faqs-00082.aspx)**, pelo número:
 
@@ -39,7 +43,7 @@ Os textos oficiais que o código segue, e para que serve cada um. As ligações 
 | 2785 | Uma devolução é uma nota de crédito, e nunca uma linha negativa numa fatura |
 | 2797 | Como acertar os cêntimos dos recibos parciais no IVA de caixa |
 | 2798 | Um documento anulado exporta-se inteiro, só com o estado mudado |
-| 2958 | Uma linha só de imposto usa o campo `TaxBase` e preço zero |
+| 2958 | Uma linha só de imposto usa o campo `TaxBase` e preço zero, com a taxa "que deve ser aplicada" |
 
 **[Perguntas frequentes sobre o código QR](https://info.portaldasfinancas.gov.pt/pt/apoio_contribuinte/questoes_frequentes/Pages/faqs-00084.aspx):** a 4119 diz em que documentos tem de estar.
 
@@ -49,6 +53,7 @@ Os textos oficiais que o código segue, e para que serve cada um. As ligações 
 
 - [Certificação de programas](https://info.portaldasfinancas.gov.pt/pt/apoio_ao_contribuinte/Negocios/Faturacao/Regras_mecanismos_comunicacao/Certificacao_programas/Certificacao_software_faturacao/Paginas/default.aspx): a página da AT com os diplomas, o ficheiro de demonstração e as chaves de exemplo.
 - [Séries e ATCUD](https://info.portaldasfinancas.gov.pt/pt/apoio_ao_contribuinte/Negocios/Faturacao/Regras_mecanismos_comunicacao/Comunicacao_de_series_ATCUD/Comunicacao_Series_a_AT_e_ATCUD) e [código QR](https://info.portaldasfinancas.gov.pt/pt/apoio_ao_contribuinte/Negocios/Faturacao/Regras_mecanismos_comunicacao/Comunicacao_de_series_ATCUD/Codigo_barras_bidimensional): páginas com os manuais.
+- [Comunicação de faturas por webservice](https://info.portaldasfinancas.gov.pt/pt/apoio_ao_contribuinte/Outras_entidades/Suporte_tecnologico/Webservice/e_Fatura/Documents/Comunicacao_dos_elementos_dos_documentos_de_faturacao.pdf), versão 3.0, de outubro de 2025: uma linha só de imposto comunica-se com `TotalTaxBase`, que é a quantidade vezes o `TaxBase` do SAF-T.
 - [e-Fatura](https://info.portaldasfinancas.gov.pt/pt/apoio_ao_contribuinte/Negocios/Faturacao/Regras_mecanismos_comunicacao/e_Fatura/Paginas/default.aspx): comunicação de faturas.
 - O esquema do SAF-T, o ficheiro de demonstração e a chave pública de exemplo descarregam-se com `scripts/fetch-official-files.sh`, que os confere por hash.
 
