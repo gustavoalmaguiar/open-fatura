@@ -118,11 +118,11 @@ const ODD: &str = "
         select id, 'FT', 'CAIXA', 'CAIXA000', true from companies;
     update drafts set series_id = (select id from series where cash_vat);
     update customers set code = repeat('é', 30), nif = 'ESX-1234567/L', name = repeat('ł', 100),
-        address = E'Rua <do> \"Exemplo\" & Filhos, 1\\n2.º Dto. ☕', city = repeat('ã', 50),
+        address = E'Rua <do> \"Exemplo\" & Filhos, 1\\n2.º Dto. Ж', city = repeat('ã', 50),
         postal_code = '1000-001 LISBOA', country = 'ES';
-    update products set code = repeat('&', 60), kind = 'O', description = repeat('😀', 200),
+    update products set code = repeat('&', 60), kind = 'O', description = repeat('Ж', 200),
         unit = 'm³';
-    update draft_lines set description = E'😀 <&>\\t\\n' || repeat('ç', 190), quantity = 0.0000001,
+    update draft_lines set description = E'Ж <&>\\t\\n' || repeat('ç', 190), quantity = 0.0000001,
         unit_price = 1234567.123456, discount_percent = 33.333, tax_region = 'PT-AC',
         vat_percent = 16, tax_point_date = '2000-01-01' where line_number = 1;
     update draft_lines set vat_category = 'ISE', vat_percent = 0, exemption_code = 'M45',
@@ -144,7 +144,9 @@ async fn the_oddest_documents_fit_in_the_official_schema() {
     }
     let invoice = issue_draft(&mut it, draft, "2026-01-01", "").await;
     assert_eq!(invoice.lines.len(), 3);
-    let reason = format!("😀 <&>\t\n{}", "ł".repeat(43));
+    let reason = format!("Ж <&>\t\n{}", "ł".repeat(43));
+    // Only SAF-T has this one. What goes on paper can't have letters that the font doesn't.
+    let cancelled = reason.replace('Ж', "😀");
     let mut last = invoice.id;
     for kind in ["ND", "NC"] {
         let series = format!("select id from series where kind = '{kind}'");
@@ -153,14 +155,17 @@ async fn the_oddest_documents_fit_in_the_official_schema() {
         let company = &it.company;
         last = company.note(&mut it.app, series, invoice.id, &lines).await;
         let odd = format!(
-            "update draft_lines set description = E'😀 <&>\\t\\n' || repeat('ç', 190),
+            "update draft_lines set description = E'Ж <&>\\t\\n' || repeat('ç', 190),
                  discount_percent = case when corrects_line = 1 then 33.333
                      when units_returned then 100 else 99.999 end;
              update drafts set correction_reason = '{reason}'"
         );
         issue_draft(&mut it, last, "2026-01-01", &odd).await;
     }
-    it.company.cancel(&it.issuer, last, &reason).await.unwrap();
+    it.company
+        .cancel(&it.issuer, last, &cancelled)
+        .await
+        .unwrap();
 
     let (export, text) = export(&it, YEAR).await.unwrap();
     assert_eq!(export.documents, 3);

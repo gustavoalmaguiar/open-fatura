@@ -7,6 +7,8 @@ mod document;
 mod draft;
 mod integrity;
 mod issue;
+mod letters;
+mod print;
 mod saft;
 mod signer;
 
@@ -17,6 +19,7 @@ pub use draft::{
 };
 pub use integrity::Keys;
 pub use issue::{CorrectionError, IssueError, IssueRequest, Issuer, Producer};
+pub use print::{PrintRequest, Printed, PrintingError, PrintingProgram};
 pub use saft::{Export, ExportRequest, Period};
 pub use signer::{SignerError, SigningProgram};
 
@@ -24,12 +27,13 @@ use sqlx::migrate::{MigrateError, Migration, MigrationType, Migrator};
 use sqlx::{PgConnection, SqlSafeStr};
 
 /// Never change a migration that is already in `main`. Add another one.
-const MIGRATIONS: [(i64, &str, &str); 5] = [
+const MIGRATIONS: [(i64, &str, &str); 6] = [
     (1, "tables", include_str!("../migrations/0001_tables.sql")),
     (2, "issue", include_str!("../migrations/0002_issue.sql")),
     (3, "cancel", include_str!("../migrations/0003_cancel.sql")),
     (4, "correct", include_str!("../migrations/0004_correct.sql")),
     (5, "vat", include_str!("../migrations/0005_vat.sql")),
+    (6, "print", include_str!("../migrations/0006_print.sql")),
 ];
 
 /// Creates or updates the tables. Connect with the account `open_fatura_owner`. The accounts come

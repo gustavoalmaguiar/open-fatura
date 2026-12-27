@@ -32,10 +32,11 @@ Se um segredo chegar a um commit, considera-o perdido: revoga-o primeiro, limpa 
 | `conformidade/` | Exemplos e testes para qualquer linguagem | Apache-2.0 |
 | `servidor/` | API e base de dados | AGPL-3.0-or-later |
 | `assinatura/` | Programa isolado que guarda a chave e assina | AGPL-3.0-or-later |
+| `impressao/` | Programa isolado que faz o PDF. As fontes têm licença própria, em `impressao/fonts/LICENSE.txt` | AGPL-3.0-or-later |
 | `web/` | Ecrãs em React | AGPL-3.0-or-later |
 
 - `motor/` e `conformidade/` **não podem depender nem copiar código** das pastas AGPL. O contrário é permitido.
-- Por agora existem `motor/`, `assinatura/`, `servidor/` e `web/`, que ainda só tem o contrato com o servidor. Cria `conformidade/` só quando tiver código, com a respetiva licença.
+- Por agora existem `motor/`, `assinatura/`, `servidor/`, `impressao/` e `web/`, que ainda só tem o contrato com o servidor. Cria `conformidade/` só quando tiver código, com a respetiva licença.
 - **Nada aqui depende dos serviços pagos.** [O que é aberto e o que é pago](README.md#o-que-é-aberto-e-o-que-é-pago) está no README. O que um deles precisar do programa entra aqui, para todos, ou não entra: ver [docs/servicos-externos.md](docs/servicos-externos.md).
 
 ## Regras fiscais
@@ -160,6 +161,13 @@ cargo run -p open-fatura-assinatura -- serve <pasta>/private-key.pem 1 <pasta>/s
 ```
 
 Quem conseguir abrir o socket consegue assinar documentos. Em produção, o socket fica numa pasta onde só entram o dono e o grupo da aplicação.
+
+Programa que faz os PDF. Lê o conteúdo em JSON e escreve o ficheiro. Os testes do servidor guardam os que fazem na pasta que lhes disseres, para os veres.
+
+```sh
+cargo build --release -p open-fatura-impressao
+OPEN_FATURA_KEEP_PDF=<pasta> cargo test --locked -p open-fatura-servidor --test printing
+```
 
 Base de dados. Um administrador corre `servidor/setup.sql` uma vez, que cria as duas contas, e depois cria a base de dados. As tabelas criam-se com `open_fatura_servidor::migrate`, ligado com a conta `open_fatura_owner`. A aplicação liga-se sempre com a conta `open_fatura_app`. O desenho está em [docs/base-de-dados.md](docs/base-de-dados.md).
 

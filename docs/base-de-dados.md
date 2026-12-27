@@ -176,9 +176,42 @@ Se dois separadores gravarem o mesmo rascunho, o último ganha. Quem vai avisar 
 
 Um rascunho que já foi emitido não volta a existir, mesmo que um separador esquecido o tente gravar outra vez.
 
-## O que a reimpressão precisa
+## Imprimir um documento
 
-Uma reimpressão tem de sair igual ao original (Despacho, 2.2.15). Por isso, o documento guarda tudo o que mostra: os dados de quem emite, os do cliente, o resumo do IVA e o texto dos motivos de isenção. Nas séries de formação, quem emite é quem produz o programa, e não a empresa (Despacho, 1.5).
+`Issuer::print` devolve o PDF de um documento emitido. Usa só o que ficou gravado, e confere-o antes: um documento alterado não se imprime, e a empresa pára. Se o cliente mudar de morada, a 2.ª via mantém a antiga.
+
+**Quem escreve e quem desenha.** O servidor decide todas as palavras, em `servidor/src/print.rs`. Um programa à parte, em `impressao/`, só as põe na página. Corre uma vez por documento, recebe texto e devolve o PDF. Assim, uma falha a desenhar nunca pára quem emite faturas, e o servidor não fica com as 290 bibliotecas de que o desenho precisa.
+
+| O que aparece | De onde vem |
+|---|---|
+| Cabeçalho com os dados de quem produz o programa e "Documento emitido para fins de Formação" | Despacho n.º 8632/2014, 1.5 |
+| Marca de água | Regra nossa |
+| Tipo, número, frase de formação, ATCUD e "Página x de y" em todas as páginas, com o valor transportado e a transportar | Despacho, 2.2.11; Portaria n.º 195/2020, artigo 4.º, n.º 3 |
+| Totais só na última página | Despacho, 2.2.11 |
+| O número do documento e os quatro caracteres da assinatura, nunca na primeira nem na última linha | Despacho, 2.2.12 |
+| A taxa de cada linha, ou o número do motivo por que não a tem | Despacho, 2.2.14 |
+| A data da operação, se não for a do documento | Código do IVA, artigo 36.º, n.º 5, alínea f) |
+| Numa nota, a fatura que corrige e o motivo. O motivo não é obrigatório | Código do IVA, artigo 36.º, n.º 6 |
+| Numa nota de crédito, se as unidades foram devolvidas ou se só baixou o preço | Código do IVA, artigos 36.º, n.º 6, e 78.º, n.º 2 |
+| Numa nota só de IVA, a taxa anterior e a corrigida. A anterior é a que a linha tinha antes desta nota, que pode não ser a da fatura | Ofício-Circulado n.º 25131/2026, exemplo 9 |
+| "Consumidor final", se não houver NIF | Despacho, 2.2.5 |
+| Código QR com 30 mm ou mais, com o ATCUD logo acima. Não muda depois de uma anulação | Especificações técnicas, secção 2; Portaria n.º 195/2020, artigo 4.º, n.º 3; pergunta frequente 4443 |
+| "2.ª via, não é o original", em todos menos no primeiro | Despacho, 2.2.15 ([dúvida 6.11](duvidas-at.md)) |
+| "DOCUMENTO ANULADO" | Pergunta frequente 2764 |
+
+**Nunca aparece** "Processado por programa certificado", porque ainda não há certificado.
+
+**O desenho é um só**, a preto e branco, feito por nós (Despacho, 3.2.9). A empresa ainda não pode mudar nada ([dúvida 5.4](duvidas-at.md)). O logótipo dela também não aparece, porque um documento de formação leva os dados de quem produz o programa. O cliente está à direita, a pensar na janela dos envelopes, mas ainda não o experimentámos com um.
+
+O primeiro PDF fica em `audit_log`, e um índice da base de dados recusa um segundo original. Se a resposta se perder no caminho, o seguinte já diz que é 2.ª via, porque ninguém sabe se o cliente recebeu o outro.
+
+**Fazer o PDF não prende nada.** Enquanto o programa trabalha, não há ligação à base de dados nem bloqueio, e o documento pode ser anulado ou corrigido. Antes de o entregar, volta a ver-se se ainda diz a verdade. Se o documento foi anulado, ou se outra pessoa já levou o original, esse PDF deita-se fora e faz-se outro. Se o programa encravar, ao fim de 20 segundos diz-se que demorou demais, e o original continua por fazer.
+
+**Só se emite o que se consegue imprimir.** A Inter tem os alfabetos latino, grego e cirílico. Um nome em chinês, ou com um emoji, recusa-se antes de assinar, e o programa diz que letras são. O mesmo acontece a letras lidas da maneira errada, a ícones copiados de páginas web e a textos que não mostravam nada: nome, morada, descrição, unidade ou motivo. Um documento de antes desta regra continua a ter PDF, com um quadrado vazio (□) no lugar de cada letra que falta, e continua a poder corrigir-se: a nota só verifica o que ela própria acrescenta, porque o cliente e a unidade vêm da fatura, e a descrição também, se ninguém a mudar. A lista está em `servidor/src/letters.rs`, e um teste compara-a com a do programa que faz o PDF. É uma regra nossa: quem se chamar assim tem de usar o nome em letras latinas. Se já tiver documentos e não tiver NIF, o nome da ficha não pode mudar (Despacho, 3.3.4), e cria-se outra ficha.
+
+**O que ninguém vê não se imprime.** Tabulações, marcas de direção e espaços que não partem a linha podem estar gravados, porque o SAF-T os aceita. O PDF tira-os ou troca-os por espaços normais. Um fim de linha também passa a espaço: uma descrição pode ter cem, e ocupava mais do que uma página.
+
+O texto dos clientes nunca é código, e o desenho não lê ficheiros, rede nem relógio. O ficheiro é um PDF/A-2a: traz as letras, não tem código (Decreto-Lei n.º 28/2019, artigo 29.º) e pode ser lido em voz alta. A lei não pede esse formato. O mesmo documento dá sempre os mesmos bytes.
 
 ## Medições
 
@@ -264,8 +297,24 @@ Mede-se com `scripts/measure-export.py`. Uma empresa com 100 mil documentos num 
 
 O Postgres é o dos testes, com só 16 MB para guardar dados em memória, e a máquina tinha outros programas a gastar três núcleos. Com 128 MB, o ano demorou 16,8 s ± 1%. À mesma proporção, mil documentos demoram cerca de 0,2 s. Isso já não foi medido.
 
+### Imprimir um documento
+
+O programa `impressao/`, compilado para produção e corrido uma vez por documento, três vezes cada. A máquina estava ocupada com outras compilações, por isso os tempos são por cima.
+
+| Documento | Tempo | Memória | Ficheiro |
+|---|---|---|---|
+| 4 linhas | 14 e 15 ms | 19 MB | 62 KB |
+| 40 linhas | 23 ms | 24 MB | 92 KB |
+| 200 linhas, com descrições de 200 letras | 67 e 68 ms | 63 MB | 260 KB |
+| 2000 linhas, com descrições de 200 letras | 1,1 s | 460 MB | 2,7 MB |
+| 2000 linhas, com 200 letras sem espaços, quatro ao mesmo tempo | 2,2 s | 611 MB | 2,8 MB |
+| O mesmo, numa nota só de IVA | 3,7 s | 946 MB | 3,4 MB |
+
+A primeira vez que o programa correu demorou 358 ms, porque ainda não estava em memória. Correm quatro ao mesmo tempo, no máximo. Por isso, um documento não pode ter mais de 2000 linhas: recusa-se antes de assinar, porque depois já não se podia encurtar, e ficava sem PDF. É uma regra nossa. Só uma nota de crédito com cada linha da fatura uma vez pode ter mais, para se poder creditar inteira uma fatura de antes desta regra. As outras notas dividem-se em várias. Quatro dos piores ao mesmo tempo gastam perto de 4 GB. O tempo máximo é de 20 segundos, para um servidor até cinco vezes mais lento. O programa ocupa 32 MB em disco.
+
 ## O que rejeitei
 
+- **Desenhar o PDF linha a linha, com a biblioteca krilla.** Gasta 7 MB de memória em vez de 56 MB, e o programa é dez vezes mais pequeno. Mas a paginação, as quebras de linha e as etiquetas para leitores de ecrã seriam código nosso. No protótipo, o texto extraído saía com as descrições separadas dos valores. O Typst usa a krilla por dentro e faz isso tudo.
 - **Reservar o número com `update … returning`.** É igualmente rápido, mas gasta o número antes de se ler a hora e o último documento. Bloquear primeiro é mais fácil de seguir.
 - **Bloqueio consultivo.** Não é mais rápido e só protege contra quem também o pedir. O bloqueio da linha protege contra qualquer escrita.
 - **Assinar antes de bloquear.** Com 32 pedidos na mesma série, deita fora cerca de 14 assinaturas por cada documento e escreve mais 70% no registo do Postgres, sem emitir mais faturas.

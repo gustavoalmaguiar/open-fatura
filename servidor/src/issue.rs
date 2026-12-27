@@ -2,6 +2,8 @@
 use crate::document::{Document, DocumentTax, Issued, MotorLine};
 use crate::draft::{Draft, DraftCustomer};
 use crate::integrity::{Keys, Problem, Stored};
+use crate::letters::{blank_field, unprintable};
+use crate::print::PrintingError;
 use crate::saft::{is_generated, product, with_invoice};
 use crate::signer::{SignerError, SigningProgram};
 use open_fatura_motor::saft::{Address, InvoiceStatus, InvoiceType, SaftError};
@@ -12,6 +14,7 @@ use open_fatura_motor::{
 use sqlx::postgres::{PgConnection, PgPool};
 use sqlx::types::Json;
 use sqlx::{AssertSqlSafe, Postgres, Row, Transaction};
+use std::collections::BTreeSet;
 use std::{error, fmt, io};
 use uuid::Uuid;
 
@@ -52,6 +55,12 @@ pub enum IssueError {
     Stopped,
     /// The customer or a product changed at the same time, or the series is too busy. Try again.
     Busy,
+    /// Its PDF couldn't show these characters, such as an emoji. Nothing was issued. If they are in the
+    /// name of a customer with documents and no NIF, that name can't change any more, and it takes a new
+    /// customer.
+    CannotPrint(String),
+    /// The document exists, but there is no PDF of it.
+    Printing(PrintingError),
     /// There is no such year or month, or it hasn't started yet.
     InvalidPeriod,
     /// The file to export couldn't be written.
@@ -176,6 +185,10 @@ impl fmt::Display for IssueError {
             Self::Signer(error) => error.fmt(f),
             Self::Stopped => f.write_str("the company is stopped, because its documents changed"),
             Self::Busy => f.write_str("something else is changing the same data, try again"),
+            Self::CannotPrint(characters) => {
+                write!(f, "a document can't have these characters: {characters}")
+            }
+            Self::Printing(error) => error.fmt(f),
             Self::InvalidPeriod => f.write_str("there is no such period, or it hasn't started"),
             Self::File(error) => error.fmt(f),
             Self::Database(error) => error.fmt(f),
@@ -218,8 +231,36 @@ impl From<io::Error> for IssueError {
     }
 }
 
+/// The descriptions of the lines of an invoice, which its notes start with.
+async fn descriptions(
+    tx: &mut Transaction<'_, Postgres>,
+    invoice: Uuid,
+) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar(
+        "select distinct description from document_lines
+         where company_id = current_company() and document_id = $1",
+    )
+    .bind(invoice)
+    .fetch_all(&mut **tx)
+    .await
+}
+
+/// How many lines a document can have. In the worst case, this many take 3.7 seconds to print, and
+/// 950 MB.
+const LONGEST_DOCUMENT: usize = 2000;
+
+/// An invoice from before this rule may have more lines, and only a credit note with all of them leaves no
+/// cents to credit. So one that has each line only once can be longer, and never is longer than the
+/// invoice. The other notes can be divided.
+fn is_too_long(draft: &Draft, kind: &str) -> bool {
+    let is_credit = kind == InvoiceType::CreditNote.code() && !draft.corrects_vat();
+    let corrected = draft.lines.iter().filter_map(|line| line.corrects.as_ref());
+    let different: BTreeSet<_> = corrected.map(|line| line.line_number).collect();
+    let has_each_once = is_credit && different.len() == draft.lines.len();
+    draft.lines.len() > LONGEST_DOCUMENT && !has_each_once
+}
 /// What goes in the documents of final consumers (Portaria n.º 302/2016, annex I, 2.2).
-const FINAL_CONSUMER: &str = "Consumidor final";
+pub(crate) const FINAL_CONSUMER: &str = "Consumidor final";
 pub(crate) const FINAL_CONSUMER_NIF: &str = "999999990";
 
 /// Who makes the program. Training documents show this in the header, instead of the company
@@ -331,6 +372,17 @@ impl Issuer {
         )?;
         let invoice_date = content.corrects.as_ref().map(|it| it.date.as_str());
         check(&document, invoice_date, &lines, &totals)?;
+        let copied = match &content.corrects {
+            Some(invoice) => descriptions(&mut tx, invoice.id).await?,
+            None => Vec::new(),
+        };
+        let missing = unprintable(&document, &copied);
+        if !missing.is_empty() {
+            return Err(IssueError::CannotPrint(missing));
+        }
+        if let Some(field) = blank_field(&document, &copied) {
+            return Err(SaftError::InvalidField(field).into());
+        }
         if content.corrects.is_some() {
             // The database checks it again when it's saved, but by then it's already signed.
             sqlx::query("select check_correction($1)")
@@ -671,6 +723,11 @@ impl Series {
         if draft.corrects.is_some() != is_note {
             return Err(SaftError::InvalidField("References").into());
         }
+        // Our rule. An issued document can't be made shorter, and one that is too long to print would
+        // never have a PDF.
+        if is_too_long(draft, &self.kind) {
+            return Err(SaftError::InvalidField("LineNumber").into());
+        }
         draft.check_vat_note(&self.kind)?;
         let unknown = draft
             .lines
@@ -812,6 +869,12 @@ fn check(
 /// Whether the QR code can have the document. It refuses some things that SAF-T takes, and a
 /// document can't be printed without it.
 fn check_qr(document: &Document, totals: &Totals) -> Result<(), IssueError> {
+    qr_message(document, totals).map(drop)
+}
+
+/// The text of the QR code. It's always the one the document was issued with, also after it's
+/// cancelled (AT, frequently asked question 4443).
+pub(crate) fn qr_message(document: &Document, totals: &Totals) -> Result<String, IssueError> {
     let kind = document.kind().ok_or(QrError::InvalidField("D"));
     QrFields {
         issuer_nif: &document.issuer_nif,
@@ -830,6 +893,54 @@ fn check_qr(document: &Document, totals: &Totals) -> Result<(), IssueError> {
         other: None,
     }
     .message()
-    .map(drop)
     .map_err(IssueError::Qr)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_credit_note_with_each_line_once_can_be_longer() {
+        let draft = |lines: &[u16], corrects_vat: bool| -> Draft {
+            let lines = lines.iter().map(|line| {
+                let mut json = serde_json::json!({ "discount_percent": "0", "tax_region": "PT" });
+                if *line > 0 {
+                    json["corrects"] = serde_json::json!({
+                        "line_number": line, "quantity": "1", "unit_price": "1",
+                        "discount_percent": "0", "returned_quantity": "0", "credited_net": "0"
+                    });
+                }
+                if corrects_vat {
+                    json["vat_correction"] = serde_json::json!({
+                        "charged_vat_category": "NOR", "charged_vat_percent": "23",
+                        "vat_base": "1", "charged_vat": "0.23", "due_vat": "0.06"
+                    });
+                }
+                json
+            });
+            let lines: Vec<_> = lines.collect();
+            let series = Uuid::nil();
+            let json =
+                serde_json::json!({ "series_id": series, "cash_vat": false, "lines": lines });
+            serde_json::from_value(json).unwrap()
+        };
+        let each: Vec<u16> = (1..=2500).collect();
+        let twice = [&each[..2000], &[1]].concat();
+        for (kind, lines, corrects_vat, expected) in [
+            ("FT", &vec![0; 2000], false, false),
+            ("FT", &vec![0; 2001], false, true),
+            ("NC", &each, false, false),
+            ("NC", &twice, false, true),
+            ("NC", &vec![1; 2000], false, false),
+            // These can be divided and leave no cents, and take the longest to print.
+            ("NC", &each, true, true),
+            ("ND", &each, true, true),
+            ("ND", &each, false, true),
+        ] {
+            let result = is_too_long(&draft(lines, corrects_vat), kind);
+            assert_eq!(result, expected, "{kind} {} {corrects_vat}", lines.len());
+        }
+    }
 }

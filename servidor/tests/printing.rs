@@ -1,0 +1,834 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#![allow(clippy::unwrap_used)]
+mod common;
+
+use common::{APP, Setup, setup};
+use open_fatura_impressao::Sheet;
+use open_fatura_motor::saft::SaftError;
+use open_fatura_servidor::{
+    Document, IssueError, Issuer, Keys, PrintRequest, PrintingError, PrintingProgram,
+};
+use sqlx::{AssertSqlSafe, Connection, Executor};
+use std::fs::{self, File};
+use std::io::Write;
+use std::os::unix::fs::PermissionsExt;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use tokio::task::JoinSet;
+use uuid::Uuid;
+
+/// Not a test. A script of [`Printer`] runs it, to have the printing program in another process.
+#[test]
+#[ignore = "only runs inside other tests"]
+fn printing_program() {
+    let Ok(sheet) = serde_json::from_reader::<_, Sheet>(std::io::stdin()) else {
+        return;
+    };
+    match open_fatura_impressao::print(&sheet) {
+        // The test itself writes to the other output.
+        Ok(pdf) => File::create("/dev/fd/3").unwrap().write_all(&pdf).unwrap(),
+        Err(error) => {
+            write!(File::create("/dev/fd/4").unwrap(), "{error}").unwrap();
+            std::process::exit(1);
+        }
+    }
+}
+
+struct Printer {
+    it: Setup,
+    program: PrintingProgram,
+}
+
+fn script(it: &Setup, name: &str, commands: &str) -> PathBuf {
+    let path = it.server.folder().join(name);
+    fs::write(&path, format!("#!/bin/sh\n{commands}\n")).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+    path
+}
+
+async fn printer() -> Printer {
+    let it = setup().await;
+    let this = std::env::current_exe().unwrap();
+    let run = format!(
+        "exec 3>&1 4>&2 '{}' --ignored --exact printing_program >/dev/null 2>&1",
+        this.display()
+    );
+    let program = PrintingProgram::new(script(&it, "print", &run));
+    Printer { it, program }
+}
+
+fn text(pdf: &[u8]) -> String {
+    let text = pdf_extract::extract_text_from_mem(pdf).unwrap();
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+impl Printer {
+    fn request(&self, document: Uuid) -> PrintRequest {
+        PrintRequest {
+            company: self.it.company.id,
+            user: self.it.company.user,
+            document,
+        }
+    }
+
+    async fn try_print(&self, document: Uuid) -> Result<(String, bool), IssueError> {
+        let request = self.request(document);
+        let printed = self.it.issuer.print(&self.program, request).await?;
+        if let Some(folder) = std::env::var_os("OPEN_FATURA_KEEP_PDF") {
+            // To look at them. No test can say if a page looks good.
+            fs::write(
+                PathBuf::from(folder).join(format!("{document}.pdf")),
+                &printed.pdf,
+            )?;
+        }
+        Ok((text(&printed.pdf), printed.is_original))
+    }
+
+    async fn print(&self, document: &Document) -> String {
+        self.try_print(document.id).await.unwrap().0
+    }
+
+    async fn run(&mut self, sql: &str) {
+        self.it.company.run(&mut self.it.app, sql).await.unwrap();
+    }
+
+    /// Issues an invoice with these lines: description, quantity, price, discount, category, rate,
+    /// reason and date.
+    async fn invoice(&mut self, lines: &[[&str; 8]]) -> Document {
+        let draft = self.it.company.draft(&mut self.it.app).await;
+        self.run(&format!(
+            "delete from draft_lines where draft_id = '{draft}'"
+        ))
+        .await;
+        let (company, product) = (self.it.company.id, self.it.company.product);
+        for (number, line) in (1..).zip(lines) {
+            let [
+                text,
+                quantity,
+                price,
+                discount,
+                category,
+                rate,
+                reason,
+                date,
+            ] = line;
+            self.run(&format!(
+                "insert into draft_lines (company_id, draft_id, line_number, product_id, description,
+                         quantity, unit_price, discount_percent, vat_category, vat_percent,
+                         exemption_code, tax_point_date)
+                     values ('{company}', '{draft}', {number}, '{product}', '{text}', {quantity},
+                         {price}, {discount}, '{category}', {rate}, nullif('{reason}', ''),
+                         nullif('{date}', '')::date)"
+            ))
+            .await;
+        }
+        self.it.try_issue(draft).await.unwrap()
+    }
+}
+
+/// Without spaces, because the library that reads the PDF loses the ones between two lines.
+fn assert_has(page: &str, expected: &[&str]) {
+    let squeeze = |it: &str| it.replace(char::is_whitespace, "");
+    for expected in expected {
+        assert!(
+            squeeze(page).contains(&squeeze(expected)),
+            "{expected}: {page}"
+        );
+    }
+}
+
+/// Código do IVA, article 36(5), and Despacho n.º 8632/2014, 1.5 and 2.2.
+#[tokio::test]
+async fn an_invoice_has_all_that_the_law_asks() {
+    let mut it = printer().await;
+    let document = it.it.issue().await;
+    let (page, is_original) = it.try_print(document.id).await.unwrap();
+    assert!(is_original);
+    let signature: Vec<_> = document.signature.chars().collect();
+    let printed: String = [0, 10, 20, 30].map(|it| signature[it]).iter().collect();
+    assert_has(
+        &page,
+        &[
+            "Fatura FT A/1",
+            &format!("Data {}", document.date),
+            // Who makes the program, and not the company.
+            "Produtor de Exemplo",
+            "Rua do Exemplo",
+            "1000-001 Lisboa",
+            "NIF 599999993",
+            "Documento emitido para fins de Formação",
+            "FORMAÇÃO",
+            "Cliente de Exemplo",
+            "Rua Um",
+            "4000-001 Porto",
+            "Consultoria 1,5 h 10,01 € 23% 15,02 €",
+            "Reuniões 2 h 50,00 € 10% 23% 90,00 €",
+            "23% 105,02 € 24,15 €",
+            "Total sem IVA 105,02 €",
+            "IVA 24,15 €",
+            "Total 129,17 €",
+            &printed,
+            &format!("ATCUD:{}", document.atcud),
+            "Página 1 de 1",
+        ],
+    );
+    assert!(!page.contains("Empresa de Exemplo"), "{page}");
+    // It has no certificate, and can't look like it has (2.2.2 and 2.2.3).
+    let lower = page.to_lowercase();
+    assert!(!lower.contains("certificad"), "{page}");
+    assert!(!page.contains("via"), "{page}");
+}
+
+/// 2.2.14: each line says which reason or rate it has.
+#[tokio::test]
+async fn lines_say_their_rate_or_why_they_have_none() {
+    let mut it = printer().await;
+    let document = it
+        .invoice(&[
+            ["Livros", "3", "10", "0", "RED", "6", "", ""],
+            ["Refeições", "1", "20", "0", "INT", "13", "", ""],
+            ["Consulta", "1", "30", "0", "ISE", "0", "M07", ""],
+            ["Obra", "1", "40", "0", "ISE", "0", "M31", ""],
+            ["Exame", "1", "50", "0", "ISE", "0", "M07", ""],
+        ])
+        .await;
+    assert_has(
+        &it.print(&document).await,
+        &[
+            "Livros 3 h 10,00 € 6% 30,00 €",
+            "Refeições 1 h 20,00 € 13% 20,00 €",
+            "Consulta 1 h 30,00 € 0% (1) 30,00 €",
+            "Obra 1 h 40,00 € 0% (2) 40,00 €",
+            "Exame 1 h 50,00 € 0% (1) 50,00 €",
+            "(1) Isento artigo 9.º do CIVA",
+            "(2) IVA - autoliquidação",
+        ],
+    );
+}
+
+/// Código do IVA, article 36(5)(f).
+#[tokio::test]
+async fn says_when_the_service_was_if_it_was_another_day() {
+    let mut it = printer().await;
+    let day = ["Consultoria", "1", "10", "0", "NOR", "23", "", "2026-03-10"];
+    let mut other = day;
+    other[7] = "2026-03-11";
+    let same = it.invoice(&[day, day]).await;
+    assert_has(&it.print(&same).await, &["Data da operação 2026-03-10"]);
+    let different = it.invoice(&[day, other]).await;
+    let page = it.print(&different).await;
+    assert_has(
+        &page,
+        &["Consultoria (2026-03-10)", "Consultoria (2026-03-11)"],
+    );
+    assert!(!page.contains("Data da operação"), "{page}");
+    let today = it.it.issue().await;
+    assert!(!it.print(&today).await.contains("Data da operação"));
+}
+
+/// 2.2.5.
+#[tokio::test]
+async fn a_final_consumer_has_no_made_up_data() {
+    let mut it = printer().await;
+    let draft = it.it.company.draft(&mut it.it.app).await;
+    it.run("update drafts set customer_id = null").await;
+    let document = it.it.try_issue(draft).await.unwrap();
+    let page = it.print(&document).await;
+    assert_eq!(page.matches("Consumidor final").count(), 1, "{page}");
+    assert!(!page.contains("Desconhecido"), "{page}");
+    assert!(!page.contains("999999990"), "{page}");
+    // One that gave a name, but no NIF.
+    let customer = Uuid::now_v7();
+    it.run(&format!(
+        "insert into customers (company_id, id, code, name, address, city, postal_code, country)
+             values ('{}', '{customer}', 'C2', 'Pessoa de Exemplo', 'Rua Dois', 'Faro', '8000-001',
+                 'PT')",
+        it.it.company.id
+    ))
+    .await;
+    let draft = it.it.company.draft(&mut it.it.app).await;
+    it.run(&format!("update drafts set customer_id = '{customer}'"))
+        .await;
+    let document = it.it.try_issue(draft).await.unwrap();
+    let page = it.print(&document).await;
+    assert_has(
+        &page,
+        &["Pessoa de Exemplo", "Rua Dois", "Consumidor final"],
+    );
+    assert!(!page.contains("999999990"), "{page}");
+}
+
+/// Código do IVA, article 36(6). The reason isn't mandatory, but helps.
+#[tokio::test]
+async fn a_note_says_what_it_corrects() {
+    let mut it = printer().await;
+    let company = it.it.company.clone();
+    let invoice = it.it.issue().await;
+    for (kind, title) in [("NC", "Nota de crédito"), ("ND", "Nota de débito")] {
+        let series = company.add_series(&mut it.it.app, kind, "N").await;
+        let lines = [(1, "0.5", "4")];
+        let draft = company
+            .note(&mut it.it.app, series, invoice.id, &lines)
+            .await;
+        let note = it.it.try_issue(draft).await.unwrap();
+        let reason = note.lines[0].correction_reason.clone().unwrap();
+        assert_has(
+            &it.print(&note).await,
+            &[
+                &format!("{title} {kind} N/1"),
+                "Corrige a fatura FT A/1",
+                &format!("Motivo {reason}"),
+                "Total 2,46 €",
+            ],
+        );
+    }
+}
+
+/// A note says what it changes in the invoice (Código do IVA, article 36(6)). Giving units back and
+/// lowering the price are two different things (article 78(2)).
+#[tokio::test]
+async fn a_credit_note_says_if_the_units_came_back() {
+    let mut it = printer().await;
+    let company = it.it.company.clone();
+    let invoice = it.it.issue().await;
+    let series = company.add_series(&mut it.it.app, "NC", "N").await;
+    let lines = [(1, "0.5", "4")];
+    for (returned, expected, other) in [
+        (true, "Consultoria (devolução)", "redução"),
+        (false, "Consultoria (redução do preço)", "devolução"),
+    ] {
+        let draft = company
+            .note(&mut it.it.app, series, invoice.id, &lines)
+            .await;
+        it.run(&format!(
+            "update draft_lines set units_returned = {returned} where draft_id = '{draft}';
+             update drafts set correction_reason = 'Acordo' where id = '{draft}'"
+        ))
+        .await;
+        // A reason that nobody sees isn't one.
+        it.run(
+            "update drafts set correction_reason = E'\\u200b' where correction_reason = 'Acordo'",
+        )
+        .await;
+        let result = it.it.try_issue(draft).await;
+        assert!(
+            matches!(
+                result,
+                Err(IssueError::Invalid(SaftError::InvalidField("Reason")))
+            ),
+            "{result:?}"
+        );
+        it.run(
+            "update drafts set correction_reason = 'Acordo' where correction_reason = E'\\u200b'",
+        )
+        .await;
+        let note = it.it.try_issue(draft).await.unwrap();
+        let page = it.print(&note).await;
+        assert_has(&page, &[expected]);
+        assert!(!page.contains(other), "{page}");
+    }
+}
+
+/// Ofício-Circulado n.º 25131/2026, example 9: "evidenciando a referência à fatura original e a taxa
+/// corrigida".
+#[tokio::test]
+async fn a_note_of_vat_shows_both_rates() {
+    let mut it = printer().await;
+    let company = it.it.company.clone();
+    let invoice = it
+        .invoice(&[["Livros", "10", "100", "0", "NOR", "23", "", ""]])
+        .await;
+    let series = company.add_series(&mut it.it.app, "NC", "N").await;
+    for (category, rate, reason, expected) in [
+        (
+            "RED",
+            "6",
+            "null",
+            "Livros 10 h 1 000,00 € 23% 230,00 € 6% 60,00 € 170,00 €",
+        ),
+        (
+            "ISE",
+            "0",
+            "'M07'",
+            "Livros 10 h 1 000,00 € 6% 60,00 € 0% (1) 0,00 € 60,00 €",
+        ),
+    ] {
+        let draft = Uuid::now_v7();
+        it.run(&format!(
+            "insert into drafts (company_id, id, series_id, corrects_document_id,
+                     correction_reason)
+                 values ('{0}', '{draft}', '{series}', '{1}', 'Taxa errada');
+             insert into draft_lines (company_id, draft_id, line_number, corrects_line, corrects_vat,
+                     vat_category, vat_percent, exemption_code)
+                 values ('{0}', '{draft}', 1, 1, true, '{category}', {rate}, {reason})",
+            company.id, invoice.id
+        ))
+        .await;
+        let note = it.it.try_issue(draft).await.unwrap();
+        let page = it.print(&note).await;
+        assert_has(
+            &page,
+            &["Corrige a fatura FT A/1", "Motivo Taxa errada", expected],
+        );
+        // The second one starts from 6%, and the invoice never had that rate.
+        assert!(!page.contains("faturad"), "{page}");
+        assert_eq!(page.contains("(1) Isento artigo 9.º do CIVA"), rate == "0");
+        assert!(!page.contains('-') || !page.contains("€ -"), "{page}");
+    }
+}
+
+/// 2.2.15. The content stays, also when the customer changes.
+#[tokio::test]
+async fn only_the_first_one_is_the_original() {
+    let mut it = printer().await;
+    let document = it.it.issue().await;
+    let (first, is_original) = it.try_print(document.id).await.unwrap();
+    assert!(is_original);
+    it.run("update customers set address = 'Rua Nova'").await;
+    let (second, is_original) = it.try_print(document.id).await.unwrap();
+    assert!(!is_original);
+    assert_has(&second, &["2.ª via, não é o original"]);
+    assert_eq!(second.replace("2.ª via, não é o original ", ""), first);
+    // Not even if two people ask at once.
+    let document = it.it.issue().await;
+    let (one, two) = tokio::join!(it.try_print(document.id), it.try_print(document.id));
+    assert_ne!(one.unwrap().1, two.unwrap().1);
+    // Nor if someone else is about to get it. Whoever comes next waits, and gets a copy.
+    let document = it.it.issue().await;
+    let request = it.request(document.id);
+    let mut other = it.it.server.connect(APP).await;
+    let gets_it = format!(
+        "begin; set local open_fatura.company_id = '{0}';
+         select from lock_document('{1}', '{2}');
+         insert into audit_log (company_id, user_code, action, details)
+         values ('{0}', 'ana', 'printed the original', jsonb_build_object('document_id', '{1}'))",
+        request.company, request.document, request.user
+    );
+    other
+        .execute(sqlx::raw_sql(AssertSqlSafe(gets_it)))
+        .await
+        .unwrap();
+    let ends = async {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        other.execute("commit").await.unwrap();
+    };
+    let (printed, ()) = tokio::join!(it.try_print(document.id), ends);
+    assert!(!printed.unwrap().1);
+}
+
+/// AT, frequently asked questions 2764 and 4443.
+#[tokio::test]
+async fn a_cancelled_document_says_so() {
+    let mut it = printer().await;
+    let document = it.it.issue().await;
+    let company = it.it.company.clone();
+    company
+        .cancel(&it.it.issuer, document.id, "Engano")
+        .await
+        .unwrap();
+    let (page, is_original) = it.try_print(document.id).await.unwrap();
+    // Nobody got the original, and now nobody can.
+    assert!(!is_original);
+    assert_has(
+        &page,
+        &[
+            "DOCUMENTO ANULADO",
+            "2.ª via, não é o original",
+            "Total 129,17 €",
+        ],
+    );
+}
+
+/// Despacho n.º 8632/2014, 1.10 and 1.11.
+#[tokio::test]
+async fn only_prints_what_was_issued() {
+    let mut it = printer().await;
+    let draft = it.it.company.draft(&mut it.it.app).await;
+    let not_found = |result: &Result<_, _>| matches!(result, Err(IssueError::NotFound));
+    assert!(not_found(&it.try_print(draft).await));
+    let document = it.it.issue().await;
+    let stranger = PrintRequest {
+        user: Uuid::now_v7(),
+        ..it.request(document.id)
+    };
+    let result = it.it.issuer.print(&it.program, stranger).await;
+    assert!(matches!(result, Err(IssueError::UnknownUser)));
+    // Someone from another company.
+    let other = common::Company::new(&mut it.it.app, 1).await;
+    let request = PrintRequest {
+        company: other.id,
+        user: other.user,
+        document: document.id,
+    };
+    let result = it.it.issuer.print(&it.program, request).await;
+    assert!(matches!(result, Err(IssueError::NotFound)));
+    it.it
+        .tamper("update document_lines set description = 'Outra' where line_number = 1")
+        .await;
+    assert!(matches!(
+        it.try_print(document.id).await,
+        Err(IssueError::Stopped)
+    ));
+}
+
+/// The document is issued either way, and can be printed later.
+#[tokio::test]
+async fn a_failure_does_not_use_up_the_original() {
+    let mut it = printer().await;
+    let document = it.it.issue().await;
+    let request = it.request(document.id);
+    let good = |name: &str, commands: &str| PrintingProgram::new(script(&it.it, name, commands));
+    let broken = PrintingProgram::new("/nonexistent/print");
+    let result = it.it.issuer.print(&broken, request).await;
+    assert!(matches!(
+        result,
+        Err(IssueError::Printing(PrintingError::Unavailable(_)))
+    ));
+    let refuses = good("refuses", "echo 'no such letter' >&2; exit 1");
+    let result = it.it.issuer.print(&refuses, request).await;
+    assert!(matches!(
+        result,
+        Err(IssueError::Printing(PrintingError::Refused(why))) if why == "no such letter"
+    ));
+    // It crashed, or the system ended it. That says nothing about the document.
+    for commands in ["cat >/dev/null; kill -9 $$", "cat >/dev/null; exit 101"] {
+        let program = good("crashes", commands);
+        let result = it.it.issuer.print(&program, request).await;
+        assert!(
+            matches!(
+                result,
+                Err(IssueError::Printing(PrintingError::Unavailable(_)))
+            ),
+            "{commands}"
+        );
+    }
+    // Half a file, or something else.
+    for commands in [
+        "cat >/dev/null; printf '%%PDF-1.7 half'",
+        "cat >/dev/null; echo hello",
+        "exit 0",
+    ] {
+        let program = good("strange", commands);
+        let result = it.it.issuer.print(&program, request).await;
+        assert!(matches!(result, Err(IssueError::Printing(_))), "{commands}");
+    }
+    let slow = good("slow", "exec sleep 60").with_patience(Duration::from_millis(300));
+    let start = Instant::now();
+    let result = it.it.issuer.print(&slow, request).await;
+    assert!(matches!(
+        result,
+        Err(IssueError::Printing(PrintingError::TimedOut))
+    ));
+    assert!(start.elapsed() < Duration::from_secs(5));
+    assert!(it.try_print(document.id).await.unwrap().1);
+}
+
+/// The most lines that were ever printed in time.
+#[tokio::test]
+async fn a_document_that_is_too_long_to_print_is_not_issued() {
+    let mut it = printer().await;
+    let (company, product) = (it.it.company.id, it.it.company.product);
+    for (lines, is_issued) in [(2001, false), (2000, true)] {
+        let draft = it.it.company.draft(&mut it.it.app).await;
+        it.run(&format!(
+            "delete from draft_lines where draft_id = '{draft}';
+             insert into draft_lines (company_id, draft_id, line_number, product_id, quantity,
+                     unit_price, discount_percent, vat_category, vat_percent)
+                 select '{company}', '{draft}', n, '{product}', 1, 1, 0, 'NOR', 23
+                 from generate_series(1, {lines}) n"
+        ))
+        .await;
+        let result = it.it.try_issue(draft).await;
+        assert_eq!(result.is_ok(), is_issued, "{:?}", result.err());
+        if let Err(error) = result {
+            assert!(matches!(
+                error,
+                IssueError::Invalid(SaftError::InvalidField("LineNumber"))
+            ));
+        }
+    }
+}
+
+/// An issued document can't be changed, so it would never have a PDF.
+#[tokio::test]
+async fn letters_that_cannot_be_printed_are_not_issued() {
+    let mut it = printer().await;
+    let line = ["Consultoria", "1", "10", "0", "NOR", "23", "", ""];
+    let company = it.it.company.id;
+    for (place, sql) in [
+        (
+            "line",
+            "update draft_lines set description = 'Loja 😀 北京' where draft_id = '{}'",
+        ),
+        (
+            "customer",
+            "update customers set name = 'Loja 😀 北京' where '{}' <> ''",
+        ),
+    ] {
+        let draft = it.it.company.draft(&mut it.it.app).await;
+        it.run(&sql.replace("{}", &draft.to_string())).await;
+        let result = it.it.try_issue(draft).await;
+        assert!(
+            matches!(&result, Err(IssueError::CannotPrint(it)) if it == "😀北京"),
+            "{place}: {result:?}"
+        );
+    }
+    it.run("update customers set name = 'Cliente de Exemplo'")
+        .await;
+    // Nobody sees these, so the paper would say less than what was signed, or nothing.
+    for (description, expected) in [("Vale 50\u{80}", "\u{80}"), ("Loja \u{e001}", "\u{e001}")] {
+        let draft = it.it.company.draft(&mut it.it.app).await;
+        it.run(&format!(
+            "update draft_lines set description = '{description}' where draft_id = '{draft}'"
+        ))
+        .await;
+        let result = it.it.try_issue(draft).await;
+        assert!(
+            matches!(&result, Err(IssueError::CannotPrint(it)) if it == expected),
+            "{result:?}"
+        );
+    }
+    // Text that shows nothing isn't a problem of its characters, so the error says which field it is.
+    for (sql, field) in [
+        (
+            "update draft_lines set description = E'\\u200b\\u00ad\\u034f' where draft_id = '{}'",
+            "Description",
+        ),
+        (
+            "update draft_lines set description = '   ' where draft_id = '{}'",
+            "Description",
+        ),
+        (
+            "update customers set name = E' \\u200b' where '{}' <> ''",
+            "CompanyName",
+        ),
+        (
+            "update customers set name = 'A', address = '   ' where '{}' <> ''",
+            "AddressDetail",
+        ),
+        (
+            "update customers set address = 'A', city = E'\\u00ad' where '{}' <> ''",
+            "City",
+        ),
+        (
+            "update customers set city = 'A', postal_code = E'\\u200b' where '{}' <> ''",
+            "PostalCode",
+        ),
+        (
+            "update customers set postal_code = '4000-001';
+             update products set unit = E'\\u200b' where '{}' <> ''",
+            "UnitOfMeasure",
+        ),
+    ] {
+        let draft = it.it.company.draft(&mut it.it.app).await;
+        it.run(&sql.replace("{}", &draft.to_string())).await;
+        let result = it.it.try_issue(draft).await;
+        assert!(
+            matches!(&result, Err(IssueError::Invalid(SaftError::InvalidField(it))) if *it == field),
+            "{sql}: {result:?}"
+        );
+    }
+    it.run("update customers set name = 'Cliente de Exemplo'; update products set unit = 'h'")
+        .await;
+    // Refused before it's signed: without the signing program, the answer is the same.
+    let draft = it.it.company.draft(&mut it.it.app).await;
+    it.run(&format!(
+        "update draft_lines set description = '😀' where draft_id = '{draft}'"
+    ))
+    .await;
+    it.it.signing.kill();
+    let result = it.it.try_issue(draft).await;
+    assert!(
+        matches!(result, Err(IssueError::CannotPrint(_))),
+        "{result:?}"
+    );
+    it.it.signing.restart();
+    it.run(&format!(
+        "update customers set name = 'Conﬁança, Lda.' where company_id = '{company}'"
+    ))
+    .await;
+    // Copied from another PDF, where two letters are one.
+    let mut copied = line;
+    copied[0] = "Conﬁguração\tdo servidor – 5 m²";
+    let document = it.invoice(&[copied]).await;
+    let page = it.print(&document).await;
+    assert_has(
+        &page,
+        &["Configuração do servidor – 5 m²", "Confiança, Lda."],
+    );
+}
+
+/// The PDF takes its time, and nobody else has to wait for it. If the document is cancelled in the
+/// meantime, the original isn't given, and a copy says it too (AT, frequently asked question 2764).
+#[tokio::test(flavor = "multi_thread")]
+async fn cancelling_does_not_wait_for_the_printer() {
+    let mut it = printer().await;
+    let slow = format!(
+        "sleep 2; exec '{}'",
+        it.it.server.folder().join("print").display()
+    );
+    let slow = script(&it.it, "slow", &slow);
+    for was_printed in [false, true] {
+        let document = it.it.issue().await;
+        if was_printed {
+            it.print(&document).await;
+        }
+        let program = PrintingProgram::new(&slow);
+        let (issuer, request) = (Arc::clone(&it.it.issuer), it.request(document.id));
+        let printing = tokio::spawn(async move { issuer.print(&program, request).await });
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let start = Instant::now();
+        let company = it.it.company.clone();
+        company
+            .cancel(&it.it.issuer, document.id, "Engano")
+            .await
+            .unwrap();
+        let waited = start.elapsed();
+        assert!(waited < Duration::from_secs(1), "{waited:?}");
+        let printed = printing.await.unwrap().unwrap();
+        assert!(!printed.is_original);
+        assert_has(
+            &text(&printed.pdf),
+            &["DOCUMENTO ANULADO", "2.ª via, não é o original"],
+        );
+    }
+}
+
+/// Each rate is rounded by itself, so the lines added all together can be a cent away from the total.
+#[tokio::test]
+async fn the_amount_carried_over_is_the_same_as_the_total() {
+    let mut it = printer().await;
+    // 13 lines are 4.485, which are 4.49. Both rates are 8.98, and all the lines are 8.97.
+    let rates = [("NOR", "23"), ("RED", "6")];
+    let lines: Vec<_> = (0..26)
+        .map(|it| rates[it % 2])
+        .map(|(category, rate)| ["Consultoria", "1", "0.345", "0", category, rate, "", ""])
+        .collect();
+    let document = it.invoice(&lines).await;
+    let page = it.print(&document).await;
+    // The last page only has the totals.
+    let (_, last) = page.rsplit_once("Transportado").unwrap();
+    assert!(!last.contains("Consultoria"), "{last}");
+    assert_eq!(document.net, "8.98");
+    assert_has(last, &["8,98 €", "Total sem IVA 8,98 €"]);
+    assert!(!page.contains("8,97"), "{page}");
+}
+
+/// Someone can write where it is from the folder of the server.
+#[tokio::test]
+async fn the_program_can_have_a_relative_path() {
+    let mut it = printer().await;
+    let document = it.it.issue().await;
+    // `cargo` runs the tests in the folder of the package, and this one is beside it.
+    let refuses = script(&it.it, "relative", "cat >/dev/null; echo found >&2; exit 1");
+    let folder = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let name = format!("print-{}", std::process::id());
+    fs::copy(&refuses, folder.join(&name)).unwrap();
+    let here = std::env::current_dir().unwrap();
+    let inside = folder.strip_prefix(here.parent().unwrap()).unwrap();
+    let relative = std::path::Path::new("..").join(inside).join(&name);
+    let program = PrintingProgram::new(relative);
+    let result = it.it.issuer.print(&program, it.request(document.id)).await;
+    fs::remove_file(folder.join(&name)).unwrap();
+    assert!(
+        matches!(
+            &result,
+            Err(IssueError::Printing(PrintingError::Refused(why))) if why == "found"
+        ),
+        "{result:?}"
+    );
+}
+
+/// The printing program has no business with the passwords of this one.
+#[tokio::test]
+async fn the_printing_program_sees_no_variables() {
+    let mut it = printer().await;
+    let document = it.it.issue().await;
+    // `cargo test` always sets this one.
+    assert!(std::env::var_os("CARGO_MANIFEST_DIR").is_some());
+    let nosy = script(
+        &it.it,
+        "nosy",
+        "cat >/dev/null; echo \"[$CARGO_MANIFEST_DIR$HOME]\" >&2; exit 1",
+    );
+    let nosy = PrintingProgram::new(nosy);
+    let result = it.it.issuer.print(&nosy, it.request(document.id)).await;
+    assert!(
+        matches!(
+            &result,
+            Err(IssueError::Printing(PrintingError::Refused(why))) if why == "[]"
+        ),
+        "{result:?}"
+    );
+}
+
+/// The log grows with each document, and the document is locked in the meantime.
+#[tokio::test]
+async fn printing_does_not_read_the_whole_log() {
+    let mut it = printer().await;
+    let document = it.it.issue().await;
+    it.print(&document).await;
+    // The one that isn't there yet is the one that takes the longest to look for.
+    let new = it.it.issue().await;
+    let mut admin = it.it.server.connect(common::ADMIN).await;
+    let log = "insert into audit_log (company_id, action, details)
+        select company_id, action,
+            details || jsonb_build_object('document_id', lpad(to_hex(n), 32, '0'))
+        from (select * from audit_log where action = 'printed the original') as one,
+            generate_series(1, 5000) n";
+    assert_eq!(it.it.company.run(&mut admin, log).await.unwrap(), 5000);
+    admin.execute("vacuum analyze").await.unwrap();
+    admin.close().await.unwrap();
+    let before = it.it.rows_read().await;
+    let pool = it.it.server.pool_of(common::APP, 1).await;
+    let keys = Keys::from([(1, it.it.signing.key())]);
+    let signer = it.it.signing.program();
+    let issuer = Issuer::new(pool.clone(), keys, signer, common::producer());
+    let issuer = issuer.await.unwrap();
+    let request = it.request(new.id);
+    let printed = issuer.print(&it.program, request).await.unwrap();
+    assert!(printed.is_original);
+    pool.close().await;
+    let rows = it.it.rows_read().await - before;
+    assert!((1..1000).contains(&rows), "{rows} rows");
+    // The database keeps it too, whoever asks.
+    let again = format!(
+        "insert into audit_log (company_id, action, details)
+             values ('{}', 'printed the original', jsonb_build_object('document_id', '{}'))",
+        it.it.company.id, document.id
+    );
+    let result = it.it.company.run(&mut it.it.app, &again).await;
+    assert!(common::message(result.unwrap_err()).contains("audit_log_originals"));
+}
+
+/// Whoever waits to print holds nothing that others need.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stuck_printer_does_not_stop_the_invoices() {
+    let mut it = printer().await;
+    let stuck = script(&it.it, "stuck", "exec sleep 60");
+    let stuck = PrintingProgram::new(stuck).with_patience(Duration::from_secs(4));
+    let stuck = Arc::new(stuck);
+    let mut requests = Vec::new();
+    // More than all the connections.
+    for _ in 0..12 {
+        let document = it.it.issue().await;
+        requests.push(it.request(document.id));
+    }
+    let draft = it.it.company.draft(&mut it.it.app).await;
+    let mut printing = JoinSet::new();
+    for request in requests {
+        let (issuer, stuck) = (Arc::clone(&it.it.issuer), Arc::clone(&stuck));
+        printing.spawn(async move { issuer.print(&stuck, request).await });
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let start = Instant::now();
+    it.it.try_issue(draft).await.unwrap();
+    assert!(start.elapsed() < Duration::from_secs(2), "{start:?}");
+    for result in printing.join_all().await {
+        assert!(matches!(
+            result,
+            Err(IssueError::Printing(PrintingError::TimedOut))
+        ));
+    }
+}
