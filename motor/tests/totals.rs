@@ -387,6 +387,11 @@ fn a_vat_only_line_stays_in_its_region() {
         VatCategory::Normal,
         "21",
     );
+    let exempt = mainland(VatCategory::Exempt, "0");
+    let not_subject = LineTax {
+        vat_category: VatCategory::NotSubject,
+        ..tax(spain.tax_region, VatCategory::Exempt, "0")
+    };
     let error = Err(TotalsError::DifferentRegions);
     for (charged, due, accepted) in [
         (normal, azores_normal, false),
@@ -394,6 +399,10 @@ fn a_vat_only_line_stays_in_its_region() {
         // The same percentage, but it's due somewhere else.
         (azores_reduced, madeira, false),
         (azores_normal, azores_reduced, true),
+        // The note has all the tax, and not a difference. It goes where the tax was, or is due
+        // (Ofício-Circulado n.º 25131/2026, points 23 and 25).
+        (exempt, azores_normal, true),
+        (normal, not_subject, true),
     ] {
         let line = VatOnlyLine {
             charged,

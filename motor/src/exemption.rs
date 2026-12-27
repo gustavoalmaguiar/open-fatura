@@ -5,6 +5,9 @@ use crate::dates::is_date;
 ///
 /// Source: "Códigos de Motivo de Isenção", version 4.0 of 18 June 2026, published by the AT.
 /// Portaria n.º 302/2016, annex I, 4.1.4.19.17, refers to it.
+///
+/// It still limits M31 to customers who can deduct VAT. From 1 January 2027 the law doesn't
+/// (docs/duvidas-at.md, 3.7).
 #[rustfmt::skip]
 const REASONS: [(&str, &str, &str); 33] = [
     ("M01", "Artigo 16.º n.º 6 do CIVA", "Artigo 16.º n.º 6 alíneas a) a d) do CIVA"),

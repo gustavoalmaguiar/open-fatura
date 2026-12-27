@@ -70,6 +70,9 @@ Por agora, sim, com confirmação. Está em `motor/src/series.rs`.
 A 27 de dezembro de 2026, o decreto está promulgado, e o Presidente anunciou que ia pedir ao Tribunal Constitucional que fiscalizasse esta norma. Não encontrámos a lei no Diário da República, nem a lista de alimentos, nem um código novo na tabela da AT.
 Por agora, o motor não tem código para este caso.
 
+**3.7. Que código leva em 2027 a construção civil faturada a quem não deduz IVA?** A partir de 1 de janeiro de 2027, a autoliquidação passa a valer também para esses clientes, com a menção "IVA - Autoliquidação" (Ofício-Circulado n.º 25132/2026, pontos 5, 19 e 30). A tabela de códigos da AT, na versão 4.0, de junho, ainda limita o M31 a clientes com direito à dedução, total ou parcial, e o M35 às obras da verba 2.42.
+Por agora, o motor aceita o M31, que é o código do mesmo artigo (2.º, n.º 1, alínea j)). Está em `motor/src/exemption.rs`.
+
 ## Pedido 4: horas, falhas e cópias de segurança
 
 **4.1. Como se verifica a ordem dos documentos na hora que se repete em outubro, ou entre lojas de Lisboa e dos Açores?** O Despacho manda comparar a hora do sistema com o `SystemEntryDate` do último documento e pedir confirmação se for anterior (3.4.3). Esse campo tem a hora local, sem fuso (Portaria n.º 302/2016, anexo I, 1 j)). À letra, o programa pediria confirmações sem haver nada de errado no relógio.
@@ -163,4 +166,4 @@ Por agora, basta não ter valor. Numa fatura toda gratuita, contam as unidades.
 Por agora, neste caso vai a taxa que foi cobrada: 23%, com uma base de 1000. O motivo é obrigatório e fica para o documento impresso. Nos outros casos vai a taxa certa, como a AT pede, mesmo que a base não seja a da venda: de 23% para 6%, os 170 euros a devolver dão uma base de 2833,33. Está em `motor/src/totals.rs`, em `filed_under`.
 
 **7.9. Como se corrige a região do imposto?** Uma venda de 1000 euros saiu a 23% no continente e devia ter saído a 16% nos Açores. O Ofício-Circulado n.º 25131/2026 só fala de taxas erradas (pontos 22 a 25). Uma nota só pela diferença, de 70 euros, deixava os 230 no continente e tirava 70 aos Açores, que deviam ter 160.
-Por agora, uma nota só de IVA não muda a região, nem o país. Resta creditar tudo e faturar de novo (ponto 65). Está em `motor/src/totals.rs`.
+Por agora, uma nota só de IVA não passa de uma taxa para a de outra região ou país. Se a venda saiu sem imposto, ou não o devia ter, passa: a nota leva o imposto todo, e não uma diferença. Nos outros casos, resta creditar tudo e faturar de novo (ponto 65). Está em `motor/src/totals.rs`.

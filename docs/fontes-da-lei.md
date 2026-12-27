@@ -28,6 +28,8 @@ Os textos oficiais que o código segue, e para que serve cada um. As ligações 
 
 Repete quase todo o [n.º 25120/2026](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/instrucoes_administrativas/Documents/Ofcio-circulado-25120-2026.pdf), de 28 de julho, com outra numeração, e revoga o que o contrarie (67). O de julho só aceitava a alternativa até ao fim de 2026, e dizia que uma nota de crédito não servia para anular faturas. Os comentários do código anteriores a 27 de dezembro ainda citam o de julho.
 
+**[Ofício-Circulado n.º 25132/2026](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/instrucoes_administrativas/Documents/Oficio-Circulado-25132-2026.pdf)**, de 21 de dezembro de 2026: a partir de 1 de janeiro de 2027, a autoliquidação na construção civil vale para todos os clientes sujeitos passivos com sede, estabelecimento ou domicílio em Portugal, deduzam ou não o IVA (pontos 5 e 30).
+
 **[Perguntas frequentes sobre o SAF-T](https://info.portaldasfinancas.gov.pt/pt/apoio_contribuinte/questoes_frequentes/Pages/faqs-00082.aspx)**, pelo número:
 
 | Pergunta | O que esclarece |

@@ -121,7 +121,7 @@ pub enum TotalsError {
     VatDoesNotMatchCategory,
     /// A line that corrects only the VAT, between two equal rates.
     SameVatRate,
-    /// A line that corrects only the VAT, and would move it to another region or country.
+    /// A line that corrects only the VAT, between rates of two regions or countries.
     DifferentRegions,
     /// A line that corrects only the VAT and has no units, or whose VAT isn't in whole cents above
     /// zero.
@@ -266,8 +266,10 @@ pub(crate) fn unit_tax_base(line: &VatOnlyLine) -> Result<Decimal, TotalsError> 
         check_rate(tax.vat_category, tax.vat_percent)?;
     }
     // No official text says how to correct the region (docs/duvidas-at.md, 7.9). A note with only
-    // the difference would leave the whole tax in the wrong one.
-    if line.charged.tax_region != line.due.tax_region {
+    // the difference would leave the whole tax in the wrong one. If one of them has no VAT, the
+    // note has all the tax, and goes where it was charged or where it's due.
+    let both_taxed = line.charged.vat_category.is_taxed() && line.due.vat_category.is_taxed();
+    if both_taxed && line.charged.tax_region != line.due.tax_region {
         return Err(TotalsError::DifferentRegions);
     }
     if line.charged.vat_percent == line.due.vat_percent {
