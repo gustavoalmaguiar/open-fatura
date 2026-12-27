@@ -21,7 +21,7 @@ Nas perguntas, "Despacho" é o [Despacho n.º 8632/2014](https://info.portaldasf
 ## Pedido 1: chave privada e API
 
 **1.1. Quem instala o programa no próprio servidor pode pedir a assinatura a um serviço do produtor?** A Portaria exige uma chave que só o produtor conheça (artigo 3.º, alínea b)). O Despacho exige que esteja protegida no software (3.1.4 e 4.3).
-Por agora, a instalação própria fica em modo de formação. Só a edição alojada pelo produtor é desenhada para emitir faturas reais.
+Por agora, a instalação própria fica em modo de formação. Só no alojamento do produtor prevemos faturas reais, com a mesma versão pública.
 
 **1.2. A chave pode estar num equipamento criptográfico de um fornecedor na nuvem?**
 Por agora, nada está decidido. O programa de assinatura lê a chave de um ficheiro.

@@ -13,8 +13,8 @@ O projeto começou em dezembro de 2026. Ainda não há nada para instalar. O mot
 
 - Cada regra fiscal liga ao artigo da lei e a um teste que qualquer pessoa pode correr.
 - Trazes clientes, artigos e histórico do teu programa atual por SAF-T. Se quiseres sair, levas tudo.
-- Podes instalar o programa no teu servidor. Falta saber em que condições a AT aceita que ele emita faturas reais assim. Já lhe perguntámos, e esta e outras dúvidas estão em [docs/duvidas-at.md](docs/duvidas-at.md).
-- O que se faz nos ecrãs também se faz por API.
+- Podes instalar o programa no teu servidor. Falta saber em que condições a AT aceita que ele emita faturas reais assim. Já lhe perguntámos, e esta e outras dúvidas estão em [docs/duvidas-at.md](docs/duvidas-at.md). Até a AT o aceitar e o programa estar certificado, uma instalação tua só emite documentos de formação.
+- O que se faz nos ecrãs também se faz por API, menos emitir e anular: a API cria rascunhos, e é uma pessoa que os emite na aplicação.
 
 A ordem de trabalho é esta. Uma parte só fecha quando passa a sua prova, por isso não há datas.
 
@@ -27,6 +27,19 @@ A ordem de trabalho é esta. Uma parte só fecha quando passa a sua prova, por i
 7. Versão pública de teste e auditoria de segurança externa.
 8. Pedido de certificação e primeiras faturas reais.
 
+## O que é aberto e o que é pago
+
+**Neste repositório fica todo o código que é preciso para faturar, cumprir a lei, exportar e sair**, mais a API, os webhooks e as ligações a pagamentos.
+
+**O código pode não chegar para passares faturas reais no teu servidor.** Isso depende da AT. Por agora, só as prevemos no alojamento pago, e só depois da certificação ([dúvida 1.1](docs/duvidas-at.md)).
+
+Queremos pagar o projeto com dois serviços, que vivem noutros repositórios, privados. Nenhum está disponível.
+
+- **Alojamento**, com subscrição, cópias de segurança e suporte. Corre a versão publicada aqui, sem alterações.
+- **IA**, que lê despesas, prepara rascunhos e ajuda nas cobranças. Só usa a API pública, como qualquer outro programa, e também a podes pagar se fores tu a alojar.
+
+Nenhuma função do programa depende do código deles. O que um serviço destes precisar do programa entra aqui, para todos. Os requisitos estão em [docs/servicos-externos.md](docs/servicos-externos.md).
+
 ## Licenças
 
 | Pasta | O que terá | Licença |
@@ -37,7 +50,7 @@ A ordem de trabalho é esta. Uma parte só fecha quando passa a sua prova, por i
 
 Podes usar o motor em qualquer programa, também comercial. Se alterares a aplicação e a disponibilizares pela rede, tens de oferecer o código alterado a quem a usa.
 
-A certificação da AT, quando existir, só vale para as versões que publicarmos. Quem alterar o código não pode apresentar a sua versão como certificada.
+A certificação da AT, quando existir, só vale para as versões que publicarmos. Ainda não sabemos se vale também quando és tu a alojar. Quem alterar o código não pode apresentar a sua versão como certificada.
 
 ## Participar
 

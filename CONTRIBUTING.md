@@ -30,4 +30,4 @@ Antes de enviar, corre os comandos da secção [Comandos](AGENTS.md#comandos) do
 
 Podes usar IA, desde que percebas o que envias e o saibas explicar. Não juntes linhas de atribuição a ferramentas de IA.
 
-Ao contribuir, aceitas que o teu código saia com a licença da pasta onde está: Apache-2.0 em `motor/` e `conformidade/`, AGPL-3.0-or-later no resto.
+Ao contribuir, aceitas que o teu código saia com a licença da pasta onde está: Apache-2.0 em `motor/` e `conformidade/`, AGPL-3.0-or-later no resto. Também vai ser usado no serviço alojado pago, que corre este mesmo código, sem alterações. Vê [o que é aberto e o que é pago](README.md#o-que-é-aberto-e-o-que-é-pago).
