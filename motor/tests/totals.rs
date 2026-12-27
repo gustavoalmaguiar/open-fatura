@@ -506,3 +506,47 @@ fn a_line_can_change_its_rate_without_moving_a_cent() {
     let lines = [AnyLine::VatOnly(&nothing), AnyLine::Sale(&sale)];
     assert_eq!(totals(lines), Err(TotalsError::InvalidVatCorrection));
 }
+
+#[test]
+fn a_correction_of_minus_zero_is_zero() {
+    // What `before - after` negated gives when both are the same. Documents have no negative values
+    // (Despacho n.º 8632/2014, 2.2.6), and this one would print "-0.00".
+    let nothing = VatOnlyLine {
+        due: mainland(VatCategory::Intermediate, "13"),
+        vat: -dec("0.00"),
+        ..from_23_to_6("1")
+    };
+    assert!(nothing.vat.is_sign_negative());
+    let t = totals([&from_23_to_6("0.02"), &nothing]).unwrap();
+    let shown: Vec<_> = t.taxes.iter().map(|tax| tax.vat.to_string()).collect();
+    assert_eq!(shown, ["0.02", "0.00"]);
+}
+
+#[test]
+fn the_cents_of_a_correction_can_be_shared_without_negative_lines() {
+    // Lines at 22% that should be at 23%. One at a time, the VAT of ten lines of 0.10 euros goes
+    // 0.22, 0.22, 0.23, 0.22, and the third one would take a cent back. In fifteen of 0.07 euros
+    // it's the last one, and there is no other to make up for it.
+    for (count, price, drop, expected) in [(10, "0.10", 3, "0.01"), (15, "0.07", 15, "0.01")] {
+        let sale = |percent| crate::line("1", price, "0", percent);
+        let vat = |changed: usize| {
+            let lines: Vec<_> = (0..count)
+                .map(|line| sale(if line < changed { "23" } else { "22" }))
+                .collect();
+            totals(&lines).unwrap().vat
+        };
+        assert!(vat(drop) < vat(drop - 1), "{price}");
+        // The highest so far, but never more than the end.
+        let (mut lines, mut highest) = (Vec::new(), vat(0));
+        for changed in 1..=count {
+            let next = highest.max(vat(changed).min(vat(count)));
+            lines.push(VatOnlyLine {
+                charged: mainland(VatCategory::Normal, "22"),
+                due: mainland(VatCategory::Normal, "23"),
+                ..from_23_to_6(&(next - highest).to_string())
+            });
+            highest = next;
+        }
+        assert_eq!(totals(&lines).unwrap().vat, dec(expected), "{price}");
+    }
+}

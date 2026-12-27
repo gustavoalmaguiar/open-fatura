@@ -9,8 +9,8 @@ use open_fatura_motor::saft::{
     Withholding,
 };
 use open_fatura_motor::{
-    AnyLine, Decimal, ExemptionReason, Line, LineTax, TaxRegion, Totals, VatCategory, VatOnlyLine,
-    totals,
+    AnyLine, Decimal, ExemptionReason, Line, LineTax, TaxRegion, Totals, TotalsError, VatCategory,
+    VatOnlyLine, totals,
 };
 use xsd_schema::SchemaSetBuilder;
 use xsd_schema::validation::{
@@ -1129,6 +1129,33 @@ fn a_line_without_cents_to_correct_has_a_base_of_zero() {
         values(&xml, "TaxPercentage")[..],
         ["23", "6", "0", "0", "6", "6"]
     );
+}
+
+#[test]
+fn a_note_that_corrects_nothing_does_not_fit() {
+    // The totals may come from somewhere else, such as a database, so they don't stop it.
+    let nothing = correction("1", NORMAL, REDUCED, "0");
+    let one_cent = correction("1", NORMAL, REDUCED, "0.01");
+    let document_totals = totals([&one_cent]).unwrap();
+    let references = [INVOICE];
+    for (lines, accepted) in [
+        (&[&nothing][..], false),
+        (&[&nothing, &nothing], false),
+        (&[&nothing, &one_cent], true),
+    ] {
+        let lines: Vec<_> = lines
+            .iter()
+            .map(|line| vat_only(line, &references))
+            .collect();
+        let note = Invoice {
+            kind: InvoiceType::CreditNote,
+            ..invoice("NC A/1", &lines, &document_totals)
+        };
+        let result = note.check();
+        assert_eq!(result.is_ok(), accepted, "{result:?}");
+        let error = TotalsError::InvalidVatCorrection;
+        assert!(accepted || matches!(result, Err(SaftError::Totals(it)) if it == error));
+    }
 }
 
 #[test]
