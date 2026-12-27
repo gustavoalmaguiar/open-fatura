@@ -19,6 +19,7 @@ Antes de mexer em dados ou em regras fiscais, lê [docs/como-trabalhamos.md](doc
 - Chaves, certificados, palavras-passe ou ficheiros `.env`. As chaves de teste geram-se ao correr os testes.
 - Dados de pessoas ou empresas reais, mesmo em testes, capturas de ecrã ou issues. Usa o NIF de exemplo `599999993`.
 - SAF-T de clientes, mesmo "anonimizados" à mão.
+- Código, planos ou dados dos serviços pagos, que têm repositórios próprios.
 - Cópias de documentos de terceiros sem licença que o permita. Para textos da AT, põe o link e o artigo. Ficheiros oficiais necessários aos testes são descarregados e conferidos por hash.
 
 Se um segredo chegar a um commit, considera-o perdido: revoga-o primeiro, limpa o histórico depois.
@@ -35,6 +36,7 @@ Se um segredo chegar a um commit, considera-o perdido: revoga-o primeiro, limpa 
 
 - `motor/` e `conformidade/` **não podem depender nem copiar código** das pastas AGPL. O contrário é permitido.
 - Por agora existem `motor/`, `assinatura/` e `servidor/`. Cria cada uma das outras só quando tiver código, com a respetiva licença.
+- **Nada aqui depende dos serviços pagos.** [O que é aberto e o que é pago](README.md#o-que-é-aberto-e-o-que-é-pago) está no README. O que um deles precisar do programa entra aqui, para todos, ou não entra: ver [docs/servicos-externos.md](docs/servicos-externos.md).
 
 ## Regras fiscais
 
