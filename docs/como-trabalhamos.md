@@ -26,7 +26,7 @@ As ligações estão em [fontes-da-lei.md](fontes-da-lei.md).
 1. **Lê o texto original, a secção inteira.** Os resumos exageram. Um deles dizia que certas notas passavam a ser a única forma de corrigir uma taxa errada, e o ofício só dizia que a alternativa ficava mais trabalhosa.
 2. **Procura o mais recente.** Os ofícios-circulados mudam a prática sem mudar a lei. O que mais pesou nas notas de crédito tinha cinco meses.
 3. **Vê o que faz o ficheiro de demonstração da AT.** Já respondeu a perguntas que os textos deixam em aberto, como a data que uma nota leva.
-4. **Separa três coisas:** o que a lei diz, o que a AT respondeu e o que os outros programas fazem. Só as duas primeiras são fonte.
+4. **Separa três coisas:** o que a lei diz, o que a AT respondeu e o que os outros programas fazem. As duas primeiras são fonte, e a lei manda mais. O ficheiro de demonstração só conta onde elas se calam.
 5. **Na dúvida, escolhe o lado mais estrito.** Pode-se aliviar mais tarde. Um documento que não devia ter saído já não se desfaz.
 6. **Escreve a dúvida**, com o artigo e a escolha provisória, em [duvidas-at.md](duvidas-at.md) e num comentário no código.
 
