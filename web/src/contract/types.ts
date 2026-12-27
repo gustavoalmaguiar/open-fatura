@@ -1,0 +1,988 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Made from servidor/contract. To change it, see docs/contrato.md.
+
+/**
+ * Goes in a body, because addresses stay in logs.
+ */
+export type AboutCode = {
+  code: Secret,
+};
+
+/**
+ * Who wrote a draft.
+ */
+export type Actor = {
+  "kind": "person",
+  "name": string
+}
+  | {
+  "kind": "service",
+  "name": string
+};
+
+export type Cancellation = {
+  /**
+   * Local time, as `YYYY-MM-DDThh:mm:ss`.
+   */
+  system_entry_date: string,
+  user_code: string,
+  reason: string,
+};
+
+export type ChangePassword = {
+  current: Secret,
+  new: Secret,
+};
+
+/**
+ * Why the server said no.
+ */
+export type Code = "invalid_request"
+  | "signed_out"
+  | "wrong_credentials"
+  | "wrong_password"
+  | "must_change_password"
+  | "not_allowed"
+  | "other_site"
+  | "not_found"
+  | "draft_changed"
+  | "needs_confirmation"
+  | "series_closed"
+  | "company_stopped"
+  | "login_taken"
+  | "already_member"
+  | "draft_deleted"
+  | "draft_issued"
+  | "changed_meanwhile"
+  | "too_large"
+  | "invalid_draft"
+  | "invalid_fields"
+  | "invalid_code"
+  | "precondition_required"
+  | "too_many_attempts"
+  | "internal_error"
+  | "try_again"
+  | "signing_unavailable";
+
+/**
+ * What a code is for, so that the screen knows what to ask.
+ */
+export type CodeUse = {
+  "for": "invitation",
+  company_name: string,
+  name: string,
+}
+  | {
+  "for": "recovery",
+  login: string,
+};
+
+export type Company = {
+  id: string,
+  nif: string,
+  name: string,
+  address: string,
+  city: string,
+  postal_code: string,
+  /**
+   * Such as `Europe/Lisbon`. Documents have the local time of the company.
+   */
+  time_zone: string,
+  cash_vat: boolean,
+  /**
+   * Of whoever is asking.
+   */
+  role: Role,
+  /**
+   * Nothing can be issued, because a document was changed.
+   */
+  stopped: boolean,
+  /**
+   * Documents aren't real invoices. The screens always have to say so.
+   */
+  training: boolean,
+};
+
+/**
+ * The line of an invoice that a line of a note corrects.
+ */
+export type CorrectedLine = {
+  /**
+   * From 1.
+   */
+  line_number: number,
+  quantity: Decimal,
+  unit_price: Decimal,
+  discount_percent: Decimal,
+  exemption_mention: string | null,
+  /**
+   * The units that came back, in the credit notes that still count.
+   */
+  returned_quantity: Decimal,
+  /**
+   * What those notes took from the line, without VAT and not rounded.
+   */
+  credited_net: Decimal,
+};
+
+export type Customer = {
+  id: string,
+  code: string,
+  /**
+   * Without the country. `null` if it isn't known.
+   */
+  nif: string | null,
+  name: string,
+  /**
+   * `null` if it isn't known, as in the other three.
+   */
+  address: string | null,
+  city: string | null,
+  postal_code: string | null,
+  /**
+   * Two letters, such as `PT`.
+   */
+  country: string | null,
+};
+
+/**
+ * Who the invoice is for. A final consumer has to be chosen, so that nobody issues an invoice
+ * without a customer by mistake.
+ */
+export type CustomerChoice = "missing"
+  | "final_consumer"
+  | {
+  "record": string
+};
+
+/**
+ * A day, as `YYYY-MM-DD`. Also any text, for the same reason as in `Decimal`.
+ */
+export type Day = string;
+
+/**
+ * An exact amount, quantity or percentage, such as `12.50`. It's always text: as a number, a
+ * browser would round it.
+ *
+ * It takes any text. The server says which ones it can't save or issue, with the line and the field
+ * of each one.
+ */
+export type Decimal = string;
+
+/**
+ * A document as it was issued. The PDF is what goes to the customer.
+ */
+export type Document = {
+  /**
+   * The one of the draft it came from.
+   */
+  id: string,
+  series_id: string,
+  kind: DocumentKind,
+  /**
+   * Such as `FT A/1`.
+   */
+  document_number: string,
+  atcud: string,
+  date: Day,
+  /**
+   * Local time, as `YYYY-MM-DDThh:mm:ss`.
+   */
+  system_entry_date: string,
+  user_code: string,
+  cash_vat: boolean,
+  training: boolean,
+  customer: DocumentCustomer,
+  /**
+   * What a note corrects. `null` in an invoice.
+   */
+  corrects: DocumentCorrection | null,
+  lines: Array<DocumentLine>,
+  totals: Totals,
+  /**
+   * `null` if it still counts. Whoever shows a cancelled one has to say so.
+   */
+  cancellation: Cancellation | null,
+  /**
+   * Someone already asked for the PDF, so the next one won't be the original.
+   */
+  original_printed: boolean,
+};
+
+export type DocumentCorrection = {
+  /**
+   * The invoice.
+   */
+  id: string,
+  /**
+   * Such as `FT A/1`.
+   */
+  document_number: string,
+  reason: string,
+};
+
+/**
+ * As it was printed, even if the customer changed since then.
+ */
+export type DocumentCustomer = {
+  /**
+   * `null` for a final consumer.
+   */
+  id: string | null,
+  nif: string,
+  name: string,
+  /**
+   * `null` if it wasn't known, as in the other three.
+   */
+  address: string | null,
+  city: string | null,
+  postal_code: string | null,
+  country: string | null,
+};
+
+/**
+ * `InvoiceType` in SAF-T.
+ */
+export type DocumentKind = "FT"
+  | "FS"
+  | "FR"
+  | "ND"
+  | "NC";
+
+export type DocumentLine = {
+  product_id: string,
+  product_code: string,
+  description: string,
+  unit: string,
+  quantity: Decimal,
+  /**
+   * Without VAT.
+   */
+  unit_price: Decimal,
+  discount_percent: Decimal,
+  tax_region: string,
+  vat_category: VatCategory,
+  vat_percent: Decimal,
+  /**
+   * Such as `M07`. `null` if there is VAT.
+   */
+  exemption_code: string | null,
+  /**
+   * Why there is no VAT, as it was printed.
+   */
+  exemption_mention: string | null,
+  tax_point_date: Day,
+  /**
+   * The line of the invoice, from 1. `null` outside notes, as in the other two.
+   */
+  corrects_line: number | null,
+  /**
+   * Whether the customer gave the units back. If not, only the price changes.
+   */
+  units_returned: boolean | null,
+  /**
+   * Only in lines that correct just the VAT.
+   */
+  vat_correction: VatCorrection | null,
+};
+
+export type DocumentReference = {
+  id: string,
+  /**
+   * Such as `FT A/1`.
+   */
+  document_number: string,
+};
+
+export type DocumentSummary = {
+  id: string,
+  series_id: string,
+  /**
+   * Notes are here too, and are never shown as invoices.
+   */
+  kind: DocumentKind,
+  /**
+   * Such as `FT A/1`.
+   */
+  document_number: string,
+  date: Day,
+  /**
+   * Seconds since 1970 (UTC). `null` if someone put something that isn't a time in the database.
+   */
+  saved_at: number | null,
+  /**
+   * `null` for a final consumer.
+   */
+  customer_id: string | null,
+  customer_name: string,
+  customer_nif: string,
+  net: Decimal,
+  vat: Decimal,
+  gross: Decimal,
+  /**
+   * Whoever shows it has to say so.
+   */
+  is_cancelled: boolean,
+  /**
+   * The invoice that a note corrects. `null` in an invoice.
+   */
+  corrects: DocumentReference | null,
+  /**
+   * Some credit note over this invoice still counts, even if it's only for part of it. Then it isn't
+   * offered as the last invoice of the customer.
+   */
+  is_credited: boolean,
+};
+
+/**
+ * If `corrects` isn't `null`, it's a credit or debit note, and never an invoice. The screen has to say
+ * so, and can't save it yet.
+ */
+export type Draft = {
+  id: string,
+  /**
+   * Changes each time it's saved. Whoever saves it sends the one they read.
+   */
+  revision: number,
+  /**
+   * `null` in the ones from before this was kept.
+   */
+  created_by: Actor | null,
+  changed_by: Actor | null,
+  /**
+   * Seconds since 1970 (UTC).
+   */
+  changed_at: number,
+  /**
+   * Of everything that would go to the document. Also changes if the customer or a product does.
+   * Whoever issues sends the one they saw.
+   */
+  fingerprint: string,
+  series_id: string,
+  cash_vat: boolean,
+  /**
+   * `null` for the day in which it's issued.
+   */
+  date: Day | null,
+  /**
+   * The day it would have if it was issued now. `null` if it has a date. The fingerprint changes
+   * with it.
+   */
+  today: Day | null,
+  /**
+   * `null` for a final consumer, or while nobody chose.
+   */
+  customer: Customer | null,
+  /**
+   * Nobody chose yet, so it can't be issued.
+   */
+  customer_missing: boolean,
+  /**
+   * The invoice that a note corrects.
+   */
+  corrects: DraftCorrection | null,
+  lines: Array<DraftLine>,
+};
+
+/**
+ * What would happen if the draft was issued now. Nothing is saved.
+ */
+export type DraftCheck = {
+  /**
+   * Of the draft that was checked, as in `Draft`.
+   */
+  revision: number,
+  fingerprint: string,
+  /**
+   * The date the document would have. Without one in the draft, it's today.
+   */
+  date: Day,
+  /**
+   * Everything that keeps it from being issued.
+   */
+  problems: Array<FieldProblem>,
+  /**
+   * What is allowed, but may be a mistake. The ones to confirm are here too, with their place.
+   */
+  warnings: Array<FieldProblem>,
+  /**
+   * The ones that whoever issues has to confirm.
+   */
+  to_confirm: Array<Warning>,
+  /**
+   * `null` while they can't be calculated.
+   */
+  totals: Totals | null,
+};
+
+/**
+ * The invoice of a note, and what other notes already took from it.
+ */
+export type DraftCorrection = {
+  id: string,
+  /**
+   * Such as `FT A/1`.
+   */
+  document_number: string,
+  date: Day,
+  reason: string | null,
+  /**
+   * Someone says that the price was agreed or announced without VAT.
+   */
+  price_without_vat: boolean,
+  cancelled: boolean,
+  taxes: Array<Tax>,
+  /**
+   * The sum of the credit notes that still count, without the ones that correct only the VAT.
+   */
+  credited: Array<Tax>,
+  /**
+   * What's left at each rate.
+   */
+  left: Array<Tax>,
+  /**
+   * The numbers of the notes that still count.
+   */
+  notes: Array<string>,
+};
+
+export type DraftLine = {
+  product: Product | null,
+  /**
+   * `null` for the description of the product.
+   */
+  description: string | null,
+  quantity: Decimal | null,
+  /**
+   * Without VAT.
+   */
+  unit_price: Decimal | null,
+  discount_percent: Decimal,
+  tax_region: string,
+  /**
+   * One of `VatCategory`, unless something other than the screens wrote it.
+   */
+  vat_category: string | null,
+  vat_percent: Decimal | null,
+  exemption_code: string | null,
+  /**
+   * `null` for the date of the document.
+   */
+  tax_point_date: Day | null,
+  /**
+   * The line of the invoice. `null` outside notes, as in the other two.
+   */
+  corrects: CorrectedLine | null,
+  /**
+   * Whether the customer gave the units back. Also `null` until someone says it.
+   */
+  units_returned: boolean | null,
+  /**
+   * Only in lines that correct just the VAT.
+   */
+  vat_correction: VatCorrection | null,
+};
+
+export type DraftSummary = {
+  id: string,
+  revision: number,
+  /**
+   * `null` in the ones from before this was kept.
+   */
+  created_by: Actor | null,
+  changed_by: Actor | null,
+  /**
+   * Seconds since 1970 (UTC).
+   */
+  changed_at: number,
+  series_id: string,
+  date: Day | null,
+  /**
+   * `null` for a final consumer, or while nobody chose.
+   */
+  customer_name: string | null,
+  customer_missing: boolean,
+  /**
+   * The number of the invoice that a note corrects. If it isn't `null`, this is a note.
+   */
+  corrects: string | null,
+  /**
+   * How many.
+   */
+  lines: number,
+};
+
+/**
+ * What is wrong with a field, or odd.
+ */
+export type FieldCode = "required"
+  | "invalid"
+  | "too_precise"
+  | "too_short"
+  | "too_long"
+  | "invalid_characters"
+  | "not_found"
+  | "too_many_lines"
+  | "comes_from_invoice"
+  | "only_in_notes"
+  | "reserved"
+  | "taken"
+  | "has_documents"
+  | "nif_check_digit"
+  | "customer_without_nif"
+  | "customer_without_address"
+  | "company_stopped"
+  | "series_closed"
+  | "series_full"
+  | "unsupported_type"
+  | "wrong_series"
+  | "date_too_old"
+  | "date_before_last"
+  | "negative"
+  | "out_of_range"
+  | "vat_does_not_match_category"
+  | "only_without_vat"
+  | "not_valid_on_date"
+  | "margin_scheme"
+  | "too_many_regions"
+  | "too_large"
+  | "cannot_print"
+  | "refused"
+  | "future_date"
+  | "clock_behind"
+  | "same_password"
+  | "password_is_login"
+  | "invalid_login"
+  | "not_an_invoice"
+  | "invoice_cancelled"
+  | "already_credited"
+  | "other_vat_scheme"
+  | "before_invoice"
+  | "return_or_discount"
+  | "no_quantity"
+  | "changes_nothing"
+  | "too_much_quantity"
+  | "price_too_high"
+  | "too_much_value"
+  | "too_much_in_total"
+  | "only_vat"
+  | "same_rate"
+  | "other_kind_of_note"
+  | "debited_before"
+  | "before_other_notes"
+  | "vat_in_price";
+
+/**
+ * One thing to correct, or to look at.
+ */
+export type FieldProblem = {
+  code: FieldCode,
+  /**
+   * Where it is, as in RFC 6901: `/lines/1/quantity`. In RFC 9457 it starts with `#`. Here it
+   * doesn't. What comes from a record has the name of the record first: `/lines/1/product/unit`.
+   */
+  pointer: string,
+  /**
+   * As people count them, from 1. `null` outside the lines.
+   */
+  line: number | null,
+  /**
+   * Such as `quantity` or `product.unit`. `null` if it's about the whole line or the whole request.
+   */
+  field: string | null,
+  /**
+   * What `detail` mentions, to write it in another language: the least number of characters in
+   * `too_short`, the first day in `date_before_last` and the characters in `cannot_print`.
+   */
+  value: string | null,
+  /**
+   * In Portuguese.
+   */
+  detail: string,
+};
+
+export type IssueDraft = {
+  /**
+   * Of the draft that the person saw.
+   */
+  fingerprint: string,
+  /**
+   * The warnings that the person saw and accepted.
+   */
+  confirmed: Array<Warning>,
+};
+
+/**
+ * What goes in the address to list something.
+ */
+export type List = {
+  /**
+   * The `next` of the page before.
+   */
+  after: string | null,
+  /**
+   * From 1 to 200. Without it, 50.
+   */
+  limit: number | null,
+};
+
+/**
+ * What goes in the address to list documents.
+ */
+export type ListDocuments = {
+  /**
+   * Only the ones of this customer.
+   */
+  customer_id: string | null,
+  /**
+   * The `next` of the page before.
+   */
+  after: string | null,
+  /**
+   * From 1 to 200. Without it, 50.
+   */
+  limit: number | null,
+};
+
+export type Membership = {
+  company_id: string,
+  company_name: string,
+  /**
+   * `SourceID` in SAF-T.
+   */
+  user_code: string,
+  role: Role,
+};
+
+/**
+ * Part of a list. It doesn't say how many there are, because counting reads all of them.
+ */
+export type Page<T> = {
+  items: Array<T>,
+  /**
+   * Goes in `after` to get the next page. What it has inside can change. `null` in the last page.
+   */
+  next: string | null,
+};
+
+/**
+ * A PDF to give to the customer.
+ */
+export type PrintedDocument = {
+  /**
+   * In base64.
+   */
+  pdf: string,
+  /**
+   * Only the first one that is asked for. The law wants a second copy to say that it isn't the
+   * original (Despacho n.º 8632/2014, 2.2.15). Taking every other download for a second copy is
+   * our choice (docs/duvidas-at.md, 6.12).
+   */
+  is_original: boolean,
+  /**
+   * Such as `FT-A-1.pdf`, without anything about the customer.
+   */
+  file_name: string,
+};
+
+/**
+ * The body of every answer that isn't a success, as `application/problem+json` (RFC 9457).
+ *
+ * `code` tells what happened, so there is no `type`. Without one, the RFC wants the name of the
+ * HTTP status in `title`, which says nothing to people, so there is no `title` either.
+ */
+export type Problem = {
+  status: number,
+  code: Code,
+  /**
+   * In Portuguese, to show to people.
+   */
+  detail: string,
+  errors: Array<FieldProblem>,
+  /**
+   * The ones that someone still has to confirm.
+   */
+  to_confirm: Array<Warning>,
+  /**
+   * Seconds. The same as in `Retry-After`.
+   */
+  retry_after: number | null,
+  /**
+   * To find what happened in the log of the server.
+   */
+  support_id: string | null,
+};
+
+export type Product = {
+  id: string,
+  code: string,
+  kind: ProductKind,
+  description: string,
+  unit: string,
+};
+
+/**
+ * `ProductType` in SAF-T.
+ */
+export type ProductKind = "P"
+  | "S"
+  | "O"
+  | "E"
+  | "I";
+
+/**
+ * Without a session, except to accept. What comes after a code is used can't fail, or someone would be
+ * told to try again with a code that doesn't work any more.
+ */
+export type RedeemCode = {
+  "action": "join",
+  code: Secret,
+  login: string,
+  password: Secret,
+}
+  | {
+  "action": "accept",
+  code: Secret,
+}
+  | {
+  "action": "recover",
+  code: Secret,
+  password: Secret,
+};
+
+/**
+ * A code that was used. Whoever joined or recovered the access signs in next, with this name.
+ */
+export type RedeemedCode = {
+  login: string,
+};
+
+export type Role = "admin"
+  | "member"
+  | "reader";
+
+export type SaveCustomer = {
+  /**
+   * `null` for the server to choose one. In a customer that exists, it stays the same.
+   */
+  code: string | null,
+  /**
+   * Without the country. `null` if it isn't known.
+   */
+  nif: string | null,
+  name: string,
+  /**
+   * `null` if it isn't known, as in the other three.
+   */
+  address: string | null,
+  city: string | null,
+  postal_code: string | null,
+  /**
+   * Two letters, such as `PT`.
+   */
+  country: string | null,
+};
+
+/**
+ * Someone may still be writing it, so most of it can be `null`. Only an invoice: credit and debit
+ * notes will have their own requests, and this one never writes over them.
+ */
+export type SaveDraft = {
+  series_id: string,
+  /**
+   * `null` for the day in which it's issued.
+   */
+  date: Day | null,
+  customer: CustomerChoice,
+  lines: Array<SaveDraftLine>,
+};
+
+export type SaveDraftLine = {
+  product_id: string | null,
+  /**
+   * `null` for the description of the product.
+   */
+  description: string | null,
+  quantity: Decimal | null,
+  /**
+   * Without VAT.
+   */
+  unit_price: Decimal | null,
+  discount_percent: Decimal,
+  /**
+   * `PT`, `PT-AC`, `PT-MA` or the code of another country.
+   */
+  tax_region: string,
+  vat_category: VatCategory | null,
+  vat_percent: Decimal | null,
+  /**
+   * Such as `M07`.
+   */
+  exemption_code: string | null,
+  /**
+   * `null` for the date of the document.
+   */
+  tax_point_date: Day | null,
+};
+
+export type SaveProduct = {
+  /**
+   * `null` for the server to choose one. In a product that exists, it stays the same.
+   */
+  code: string | null,
+  kind: ProductKind,
+  description: string,
+  unit: string,
+};
+
+/**
+ * The record of a customer.
+ */
+export type SavedCustomer = {
+  customer: Customer,
+  /**
+   * The first document locks part of the record. The code never changes again. The NIF can only be
+   * added, if there was none or it was `999999990` (Despacho n.º 8632/2014, 3.3.3). The name can't
+   * change while there is no NIF, and can from the moment one is added (3.3.4).
+   */
+  has_documents: boolean,
+  /**
+   * What may be a mistake. After the first document it can be too late to correct it.
+   */
+  warnings: Array<FieldProblem>,
+};
+
+/**
+ * What saving a draft gives back. To show what comes from the records, read it or check it.
+ */
+export type SavedDraft = {
+  id: string,
+  /**
+   * To send the next time.
+   */
+  revision: number,
+  /**
+   * Seconds since 1970 (UTC).
+   */
+  changed_at: number,
+};
+
+/**
+ * The record of a product.
+ */
+export type SavedProduct = {
+  product: Product,
+  /**
+   * The code and the description never change again (Despacho n.º 8632/2014, 3.3.5).
+   */
+  has_documents: boolean,
+};
+
+/**
+ * What goes in the address to look for something.
+ */
+export type Search = {
+  /**
+   * Part of the name, the code or the NIF.
+   */
+  q: string | null,
+  /**
+   * The `next` of the page before.
+   */
+  after: string | null,
+  /**
+   * From 1 to 200. Without it, 50.
+   */
+  limit: number | null,
+};
+
+/**
+ * A password or a code that is used once. It never shows in a log, and no answer can have one.
+ */
+export type Secret = string;
+
+export type Series = {
+  id: string,
+  kind: DocumentKind,
+  code: string,
+  cash_vat: boolean,
+  training: boolean,
+};
+
+/**
+ * Only the ones that are open.
+ */
+export type SeriesList = {
+  items: Array<Series>,
+};
+
+/**
+ * Who is signed in. The session itself only goes in the cookie, and never here.
+ */
+export type Session = {
+  login: string,
+  /**
+   * Someone asked for another password. Until it changes, there are no companies and every other
+   * request answers `must_change_password`.
+   */
+  must_change_password: boolean,
+  companies: Array<Membership>,
+};
+
+export type SignIn = {
+  login: string,
+  password: Secret,
+};
+
+/**
+ * What is charged in one region at one VAT rate.
+ */
+export type Tax = {
+  tax_region: string,
+  vat_category: VatCategory,
+  vat_percent: Decimal,
+  base: Decimal,
+  vat: Decimal,
+};
+
+export type Totals = {
+  taxes: Array<Tax>,
+  /**
+   * Without VAT.
+   */
+  net: Decimal,
+  vat: Decimal,
+  gross: Decimal,
+};
+
+/**
+ * `TaxCode` in SAF-T, and `NS` for what is outside the scope of VAT.
+ */
+export type VatCategory = "ISE"
+  | "RED"
+  | "INT"
+  | "NOR"
+  | "NS";
+
+/**
+ * What a line that corrects only the VAT changes. The line itself has the rate it should have had.
+ */
+export type VatCorrection = {
+  /**
+   * The rate that was charged.
+   */
+  charged_vat_category: VatCategory,
+  charged_vat_percent: Decimal,
+  /**
+   * What was left of the line, without VAT. It doesn't count for the total of the note.
+   */
+  vat_base: Decimal,
+  charged_vat: Decimal,
+  due_vat: Decimal,
+};
+
+/**
+ * Someone has to confirm it. The codes are the same as in `FieldCode`.
+ */
+export type Warning = "future_date"
+  | "clock_behind";

@@ -355,4 +355,17 @@ SABOTAGES = [
     ("correction blocked by a debit note on another line", "servidor/migrations/0005_vat.sql", "(not only_adds_value(n.id, n.document_number) or exists (", "(true or exists (", ["--test", "correcting"]),
     ("debit note at a rate that goes away", "servidor/migrations/0005_vat.sql", "                                and a.corrects_line = l.corrects_line\n", "                                and false\n", ["--test", "correcting"]),
     ("note cancelled before a later one", "servidor/src/cancel.rs", ".bind(invoice.unwrap_or(document))", ".bind(document)", ["--test", "correcting"]),
+    # The contract with the screens
+    ("the API can issue", "servidor/contract/src/requests.rs", "\"/app/companies/{company}/drafts/{id}/issue\"", "\"/api/v1/companies/{company}/drafts/{id}/issue\"", ["--lib"]),
+    ("issuing doesn't say that it issues", "servidor/contract/src/requests.rs", "effect: Issues,", "effect: Writes,", ["--lib"]),
+    ("the PDF is a GET", "servidor/contract/src/requests.rs", "PrintDocument: Post", "PrintDocument: Get", ["--lib"]),
+    ("a line takes unknown fields", "servidor/contract/src/types.rs", "#[serde(deny_unknown_fields)]\npub struct SaveDraftLine", "pub struct SaveDraftLine", ["--lib"]),
+    ("a code takes unknown fields", "servidor/contract/src/types.rs", "#[serde(tag = \"action\", rename_all = \"snake_case\", deny_unknown_fields)]", "#[serde(tag = \"action\", rename_all = \"snake_case\")]", ["--lib"]),
+    ("a field can be missing", "servidor/contract/src/types.rs", "    /// Without VAT.\n    #[serde(deserialize_with = \"nullable\")]\n", "    /// Without VAT.\n", ["--lib"]),
+    ("passwords in the log", "servidor/contract/src/values.rs", "f.write_str(\"Secret\")", "f.write_str(&self.0)", ["--lib"]),
+    ("unknown names come back", "servidor/contract/src/problem.rs", "                path.pop();\n", "", ["--lib"]),
+    ("names of a broken body come back", "servidor/contract/src/problem.rs", "            path.clear();\n", "", ["--lib"]),
+    ("something after the body", "servidor/contract/src/problem.rs", "    json.end().map_err(|_| invalid(vec![]))?;\n", "", ["--lib"]),
+    ("any error is an answer", "servidor/contract/src/requests.rs", "        is_known\n            && ", "        ", ["--lib"]),
+    ("readers are not refused", "servidor/contract/src/requests.rs", "SignedOut, MustChangePassword, NotAllowed, NotFound, DraftDeleted, DraftChanged,", "SignedOut, MustChangePassword, NotFound, DraftDeleted, DraftChanged,", ["--lib"]),
 ]

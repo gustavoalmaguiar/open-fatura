@@ -1,0 +1,11 @@
+{
+  "status": 409,
+  "code": "needs_confirmation",
+  "detail": "É preciso confirmar os avisos antes de emitir.",
+  "errors": [],
+  "to_confirm": [
+    "clock_behind"
+  ],
+  "retry_after": null,
+  "support_id": null
+}

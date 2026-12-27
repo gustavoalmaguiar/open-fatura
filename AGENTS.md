@@ -35,7 +35,7 @@ Se um segredo chegar a um commit, considera-o perdido: revoga-o primeiro, limpa 
 | `web/` | Ecrãs em React | AGPL-3.0-or-later |
 
 - `motor/` e `conformidade/` **não podem depender nem copiar código** das pastas AGPL. O contrário é permitido.
-- Por agora existem `motor/`, `assinatura/` e `servidor/`. Cria cada uma das outras só quando tiver código, com a respetiva licença.
+- Por agora existem `motor/`, `assinatura/`, `servidor/` e `web/`, que ainda só tem o contrato com o servidor. Cria `conformidade/` só quando tiver código, com a respetiva licença.
 - **Nada aqui depende dos serviços pagos.** [O que é aberto e o que é pago](README.md#o-que-é-aberto-e-o-que-é-pago) está no README. O que um deles precisar do programa entra aqui, para todos, ou não entra: ver [docs/servicos-externos.md](docs/servicos-externos.md).
 
 ## Regras fiscais
@@ -93,6 +93,7 @@ Precisas de Linux ou macOS, porque o servidor e o programa de assinatura usam so
 
 - [Rust](https://rustup.rs), pelo `rustup`;
 - Python 3.9 ou mais recente e `rsync`, para os programas em `scripts/`;
+- [Node 26](https://nodejs.org) e `pnpm` 12.30.1, só para `web/`;
 - os programas do [Postgres 18](https://www.postgresql.org/download/) no `PATH`, só para os testes de `servidor/`. Costumam ficar fora dele: em Debian e Ubuntu estão em `/usr/lib/postgresql/18/bin`, e no Homebrew em `$(brew --prefix postgresql@18)/bin`. Não é preciso ter o Postgres a correr.
 
 Verificar as regras do repositório, em todo o histórico ou só num intervalo de commits:
@@ -113,6 +114,13 @@ cargo fmt --all --check
 scripts/fetch-official-files.sh
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
+```
+
+Contrato entre o servidor e os ecrãs. Os ficheiros de `web/src/contract/` são gerados pelos testes: não os alteres à mão. Se mudares `servidor/contract/`, gera-os outra vez com o primeiro comando. O resto está em [docs/contrato.md](docs/contrato.md).
+
+```sh
+UPDATE_CONTRACT=1 cargo test --locked -p open-fatura-servidor-contract
+cd web && pnpm install --frozen-lockfile && pnpm check && pnpm test
 ```
 
 Sabotagens do servidor. O primeiro comando só confirma que todas ainda se aplicam ao código. O segundo corre-as em cópias, em `.cache/sabotages`, e leva cerca de meia hora num MacBook com M5 Pro. Também aceita parte de um nome, para correr só essas.

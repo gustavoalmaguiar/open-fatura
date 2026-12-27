@@ -1,0 +1,9 @@
+{
+  "status": 410,
+  "code": "draft_deleted",
+  "detail": "O rascunho foi apagado. Se ainda precisa dele, crie outro.",
+  "errors": [],
+  "to_confirm": [],
+  "retry_after": null,
+  "support_id": null
+}

@@ -1,0 +1,26 @@
+{
+  "status": 422,
+  "code": "invalid_fields",
+  "detail": "Há campos por corrigir.",
+  "errors": [
+    {
+      "code": "too_short",
+      "pointer": "/password",
+      "line": null,
+      "field": "password",
+      "value": "15",
+      "detail": "Tem de ter pelo menos 15 caracteres."
+    },
+    {
+      "code": "invalid_login",
+      "pointer": "/login",
+      "line": null,
+      "field": "login",
+      "value": null,
+      "detail": "Use entre 3 e 100 caracteres: letras sem acentos, algarismos e ._@+-."
+    }
+  ],
+  "to_confirm": [],
+  "retry_after": null,
+  "support_id": null
+}

@@ -139,6 +139,9 @@ Por agora, vai `F`. Está em `motor/src/saft/mod.rs`.
 **6.8. Um cliente com NIF que mudou de morada a meio do período tem um registo ou dois?** Só pode haver um registo por `CustomerID` (anexo I, 2.2.1). Para quem não deu o NIF, a AT pede um por cada identificação, "por exemplo nome ou morada" (pergunta frequente 2753). Não diz o que fazer quando há NIF.
 Por agora, tem um, com os dados da última venda. Está em `servidor/src/saft.rs`.
 
+**6.12. Descarregar outra vez o PDF de uma fatura dá uma 2.ª via?** O Despacho manda que uma 2.ª via indique que não é um original (2.2.15). Esse ponto fala de "impressão" e de "reimpressão", e não diz se descarregar outra vez o mesmo ficheiro é uma delas.
+Por agora, sim, e é escolha nossa: só o primeiro PDF é o original, e o pedido responde qual deles é. Está em `servidor/contract/src/types.rs`, em `PrintedDocument`.
+
 ## Pedido 7: notas de crédito e de débito
 
 **7.1. O que se faz ao cêntimo que sobra, ou que falta, quando se credita uma fatura às partes?** Cada nota arredonda o seu total. Três unidades a 0,335 euros dão 1,01, e três notas de uma unidade dão 1,02. O Despacho manda controlar as notas parciais "face às quantidades e valores" da fatura (3.2.7), mas não fala do arredondamento.

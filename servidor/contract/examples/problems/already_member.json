@@ -1,0 +1,9 @@
+{
+  "status": 409,
+  "code": "already_member",
+  "detail": "Já faz parte desta empresa. Pode entrar nela sem o convite.",
+  "errors": [],
+  "to_confirm": [],
+  "retry_after": null,
+  "support_id": null
+}

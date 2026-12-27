@@ -1,0 +1,44 @@
+{
+  "path": "/app/companies/01980000-0000-7000-8000-000000000001/drafts/01980000-0000-7000-a000-000000000001",
+  "revision": 3,
+  "query": null,
+  "body": {
+    "series_id": "01980000-0000-7000-9000-000000000001",
+    "date": null,
+    "customer": {
+      "record": "01980000-0000-7000-b000-000000000001"
+    },
+    "lines": [
+      {
+        "product_id": "01980000-0000-7000-c000-000000000001",
+        "description": null,
+        "quantity": "10",
+        "unit_price": "45.00",
+        "discount_percent": "0",
+        "tax_region": "PT",
+        "vat_category": "NOR",
+        "vat_percent": "23",
+        "exemption_code": null,
+        "tax_point_date": null
+      },
+      {
+        "product_id": "01980000-0000-7000-c000-000000000002",
+        "description": "Livro técnico, 2.ª edição",
+        "quantity": "2",
+        "unit_price": "19.905",
+        "discount_percent": "10",
+        "tax_region": "PT",
+        "vat_category": "RED",
+        "vat_percent": "6",
+        "exemption_code": null,
+        "tax_point_date": "2026-12-20"
+      }
+    ]
+  },
+  "status": 200,
+  "answer": {
+    "id": "01980000-0000-7000-a000-000000000001",
+    "revision": 4,
+    "changed_at": 1798452900
+  }
+}

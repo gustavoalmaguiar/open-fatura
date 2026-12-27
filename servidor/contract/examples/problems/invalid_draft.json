@@ -1,0 +1,34 @@
+{
+  "status": 422,
+  "code": "invalid_draft",
+  "detail": "O rascunho ainda não pode ser emitido. Corrija os campos assinalados.",
+  "errors": [
+    {
+      "code": "date_before_last",
+      "pointer": "/date",
+      "line": null,
+      "field": "date",
+      "value": "2027-01-15",
+      "detail": "A série já tem um documento de 2027-01-15. Escolha esse dia ou um posterior, ou outra série."
+    },
+    {
+      "code": "negative",
+      "pointer": "/lines/2/unit_price",
+      "line": 3,
+      "field": "unit_price",
+      "value": null,
+      "detail": "Não pode ser negativo."
+    },
+    {
+      "code": "cannot_print",
+      "pointer": "/lines/0/description",
+      "line": 1,
+      "field": "description",
+      "value": "😀",
+      "detail": "O PDF não sabe escrever 😀. Retire ou troque esses caracteres."
+    }
+  ],
+  "to_confirm": [],
+  "retry_after": null,
+  "support_id": null
+}

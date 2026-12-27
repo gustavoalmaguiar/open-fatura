@@ -1,0 +1,9 @@
+{
+  "status": 428,
+  "code": "precondition_required",
+  "detail": "Esta página não disse que versão estava a alterar. Copie o que escreveu e recarregue-a.",
+  "errors": [],
+  "to_confirm": [],
+  "retry_after": null,
+  "support_id": null
+}

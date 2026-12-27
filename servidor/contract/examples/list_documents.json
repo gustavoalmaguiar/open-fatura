@@ -1,0 +1,70 @@
+{
+  "path": "/app/companies/01980000-0000-7000-8000-000000000001/documents",
+  "revision": null,
+  "query": {
+    "customer_id": "01980000-0000-7000-b000-000000000001",
+    "after": null,
+    "limit": 20
+  },
+  "body": null,
+  "status": 200,
+  "answer": {
+    "items": [
+      {
+        "id": "01980000-0000-7000-a000-000000000002",
+        "series_id": "01980000-0000-7000-9000-000000000002",
+        "kind": "NC",
+        "document_number": "NC FORMACAO/1",
+        "date": "2026-12-28",
+        "saved_at": 1798453900,
+        "customer_id": "01980000-0000-7000-b000-000000000001",
+        "customer_name": "Cliente de Exemplo, Lda.",
+        "customer_nif": "599999993",
+        "net": "45.00",
+        "vat": "10.35",
+        "gross": "55.35",
+        "is_cancelled": false,
+        "corrects": {
+          "id": "01980000-0000-7000-a000-000000000009",
+          "document_number": "FT FORMACAO/6"
+        },
+        "is_credited": false
+      },
+      {
+        "id": "01980000-0000-7000-a000-000000000001",
+        "series_id": "01980000-0000-7000-9000-000000000001",
+        "kind": "FT",
+        "document_number": "FT FORMACAO/7",
+        "date": "2026-12-28",
+        "saved_at": 1798452900,
+        "customer_id": "01980000-0000-7000-b000-000000000001",
+        "customer_name": "Cliente de Exemplo, Lda.",
+        "customer_nif": "599999993",
+        "net": "485.83",
+        "vat": "105.65",
+        "gross": "591.48",
+        "is_cancelled": false,
+        "corrects": null,
+        "is_credited": false
+      },
+      {
+        "id": "01980000-0000-7000-a000-000000000009",
+        "series_id": "01980000-0000-7000-9000-000000000001",
+        "kind": "FT",
+        "document_number": "FT FORMACAO/6",
+        "date": "2026-12-28",
+        "saved_at": 1798451900,
+        "customer_id": "01980000-0000-7000-b000-000000000001",
+        "customer_name": "Cliente de Exemplo, Lda.",
+        "customer_nif": "599999993",
+        "net": "485.83",
+        "vat": "105.65",
+        "gross": "591.48",
+        "is_cancelled": false,
+        "corrects": null,
+        "is_credited": true
+      }
+    ],
+    "next": "eyJhIjoxfQ"
+  }
+}

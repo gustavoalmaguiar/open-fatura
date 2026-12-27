@@ -1,0 +1,9 @@
+{
+  "status": 500,
+  "code": "internal_error",
+  "detail": "Algo falhou no servidor, e pode ter ficado feito. Se estava a emitir, volte a emitir este mesmo rascunho, e não crie outro.",
+  "errors": [],
+  "to_confirm": [],
+  "retry_after": null,
+  "support_id": "01980000-0000-7000-d000-000000000001"
+}

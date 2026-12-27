@@ -1,0 +1,9 @@
+{
+  "status": 409,
+  "code": "series_closed",
+  "detail": "A série está fechada. Escolha outra.",
+  "errors": [],
+  "to_confirm": [],
+  "retry_after": null,
+  "support_id": null
+}
