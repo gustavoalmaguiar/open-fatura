@@ -170,7 +170,7 @@ pub struct InvoiceLine<'a> {
     /// When the goods were sent or the service was provided.
     pub tax_point_date: &'a str,
     /// What a credit or debit note corrects. Every line of one needs at least one reference
-    /// (Despacho n.º 8632/2014, 1.4).
+    /// (Despacho n.º 8632/2014, 1.4). One that corrects only the VAT has exactly one, an invoice.
     pub references: &'a [Reference<'a>],
     /// Needed if the line has no VAT, and only then. In a line that corrects only the VAT, that
     /// means the sale shouldn't have had any. The schema refuses a reason next to the rate of such
