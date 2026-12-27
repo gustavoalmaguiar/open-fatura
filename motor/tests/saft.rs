@@ -1116,6 +1116,22 @@ fn quantity_times_base_times_rate_gives_the_vat_of_every_line() {
 }
 
 #[test]
+fn a_line_without_cents_to_correct_has_a_base_of_zero() {
+    let line = |vat| correction("1", NORMAL, REDUCED, vat);
+    let file = export_note(InvoiceType::CreditNote, &[line("0.01"), line("0")]).unwrap();
+    assert_eq!(problems(&file), Vec::<String>::new());
+    let xml = windows_1252(&file);
+    // 0.1666667 x 6% = 0.01, and 0 x 6% = 0.
+    assert_eq!(values(&xml, "TaxBase"), ["0.1666667", "0"]);
+    assert_eq!(values(&xml, "TaxPayable"), ["0.01"]);
+    // They're still two lines at the right rate.
+    assert_eq!(
+        values(&xml, "TaxPercentage")[..],
+        ["23", "6", "0", "0", "6", "6"]
+    );
+}
+
+#[test]
 fn too_much_vat_goes_in_a_credit_note_and_too_little_in_a_debit_note() {
     // Ofício-Circulado n.º 25131/2026, points 23 and 25.
     let too_much = correction("1", NORMAL, REDUCED, "170");

@@ -41,7 +41,8 @@ pub struct VatOnlyLine {
     /// What they should have.
     pub due: LineTax,
     /// The difference between the two, in whole cents. Work it out from the totals of the
-    /// invoice, before and after. The rounding depends on its other lines.
+    /// invoice, before and after. The rounding depends on its other lines, so it can be zero in a
+    /// cheap one. Not in all of them, or there would be nothing to correct.
     pub vat: Decimal,
 }
 
@@ -123,8 +124,8 @@ pub enum TotalsError {
     SameVatRate,
     /// A line that corrects only the VAT, between rates of two regions or countries.
     DifferentRegions,
-    /// A line that corrects only the VAT and has no units, or whose VAT isn't in whole cents above
-    /// zero.
+    /// A line that corrects only the VAT and has no units, or whose VAT is negative or has fractions
+    /// of a cent. Also when all the lines like that add up to zero.
     InvalidVatCorrection,
     /// The exact result has more digits than a `Decimal` can hold.
     TooPrecise,
@@ -144,7 +145,7 @@ impl fmt::Display for TotalsError {
                 "a note with only VAT can't move the tax to another region or country"
             }
             Self::InvalidVatCorrection => {
-                "a VAT correction needs a quantity, and an amount of at least one cent without \
+                "a VAT correction needs a quantity, and at least one cent in total, without \
                  fractions of a cent"
             }
             Self::TooPrecise => "the values have too many digits to be calculated exactly",
@@ -184,12 +185,15 @@ pub fn totals<'a, L: Into<AnyLine<'a>>>(
     /// What the lines of a group add up to: the base, and the VAT that comes without one.
     type Sums = (Decimal, Decimal);
     let mut groups = BTreeMap::<(TaxRegion, VatCategory, Decimal), Sums>::new();
+    // What the lines that correct only the VAT add up to, if there are any.
+    let mut all_corrected = None::<Decimal>;
     for line in lines {
         let line = line.into();
         let (net, corrected) = match line {
             AnyLine::Sale(line) => (line_amounts(line)?.net, Decimal::ZERO),
             AnyLine::VatOnly(line) => {
                 unit_tax_base(line)?;
+                all_corrected = Some(add(all_corrected.unwrap_or_default(), line.vat)?);
                 (Decimal::ZERO, line.vat)
             }
         };
@@ -199,6 +203,10 @@ pub fn totals<'a, L: Into<AnyLine<'a>>>(
             .entry((tax.tax_region, tax.vat_category, percent))
             .or_default();
         *sums = (add(sums.0, net)?, add(sums.1, corrected)?);
+    }
+
+    if all_corrected.is_some_and(|vat| vat.is_zero()) {
+        return Err(TotalsError::InvalidVatCorrection);
     }
 
     let mut taxes = Vec::with_capacity(groups.len());
@@ -276,7 +284,7 @@ pub(crate) fn unit_tax_base(line: &VatOnlyLine) -> Result<Decimal, TotalsError> 
         return Err(TotalsError::SameVatRate);
     }
     if line.quantity <= Decimal::ZERO
-        || line.vat <= Decimal::ZERO
+        || line.vat < Decimal::ZERO
         || line.vat.normalize().scale() > 2
     {
         return Err(TotalsError::InvalidVatCorrection);
