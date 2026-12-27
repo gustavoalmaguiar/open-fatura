@@ -226,10 +226,11 @@ fn a_vat_only_line_gives_the_summary_of_example_6() {
     let taxes = totals([&line]).unwrap().taxes;
     let signature = signature("h1rB");
     let message = fields(&taxes, &signature).message().unwrap();
-    assert!(
-        message.contains("*I1:PT-MA*I6:26.50*N:26.50*O:26.50*"),
-        "{message}"
-    );
+    let amounts: Vec<&str> = message
+        .split('*')
+        .filter(|field| field.starts_with(['I', 'N', 'O']))
+        .collect();
+    assert_eq!(amounts, ["I1:PT-MA", "I6:26.50", "N:26.50", "O:26.50"]);
 }
 
 #[test]
