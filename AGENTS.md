@@ -41,8 +41,18 @@ Se um segredo chegar a um commit, considera-o perdido: revoga-o primeiro, limpa 
 - Cada regra traz o artigo da lei num comentário e um teste contra um ficheiro ou regra oficial.
 - Cada proteção nova do servidor traz uma sabotagem em `servidor/sabotages.py`, que a estraga de propósito, e um teste que dá por isso.
 - Se a lei for ambígua, escreve a dúvida em vez de escolher em silêncio: no código e em [docs/duvidas-at.md](docs/duvidas-at.md). Memória, blogues e outros programas não são fonte.
+- **Só é certo o que um texto oficial em vigor diz**, lido no original, com a ligação, o artigo e a data em que foi aberto. O resto é dúvida, e escreve-se como dúvida.
 - O esquema oficial do SAF-T é XSD 1.1. Usa um validador que verifique as regras `xs:assert`; o `xmllint` não o faz.
 - Uma alteração ao cálculo, à assinatura, à numeração ou ao SAF-T vai sozinha num pull request.
+
+## Decidir sem perguntar
+
+**Quem mantém o projeto não responde a perguntas.** Não pares à espera de resposta, nem sobre a lei nem sobre escolhas técnicas.
+
+1. Verifica a lei mais recente antes de cada mudança fiscal, com subagentes Sonnet que procurem também quem diga o contrário. Confirma no original tudo em que o código se apoie.
+2. Se o texto oficial responder, segue-o, mesmo que contrarie o pedido, e diz o que mudou.
+3. Se não responder, ou deixar mais do que uma leitura, junta uma dúvida para a AT em [docs/duvidas-at.md](docs/duvidas-at.md), escolhe o lado mais estrito e continua. Quem envia as dúvidas à AT é quem mantém o projeto.
+4. O silêncio não é autorização. O que precisa dela, como publicar versões ou enfraquecer uma regra de "O que nunca pode falhar", fica por fazer. Regista-o e avança com o resto.
 
 ## Dependências
 
