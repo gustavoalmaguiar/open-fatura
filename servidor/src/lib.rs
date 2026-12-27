@@ -7,6 +7,7 @@ mod document;
 mod draft;
 mod integrity;
 mod issue;
+mod print;
 mod saft;
 mod signer;
 
@@ -17,6 +18,7 @@ pub use draft::{
 };
 pub use integrity::Keys;
 pub use issue::{CorrectionError, IssueError, IssueRequest, Issuer, Producer};
+pub use print::{PrintRequest, Printed, PrintingError, PrintingProgram};
 pub use saft::{Export, ExportRequest, Period};
 pub use signer::{SignerError, SigningProgram};
 

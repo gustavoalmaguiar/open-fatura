@@ -2,6 +2,7 @@
 use crate::document::{Document, DocumentTax, Issued, MotorLine};
 use crate::draft::{Draft, DraftCustomer};
 use crate::integrity::{Keys, Problem, Stored};
+use crate::print::PrintingError;
 use crate::saft::{is_generated, product, with_invoice};
 use crate::signer::{SignerError, SigningProgram};
 use open_fatura_motor::saft::{Address, InvoiceStatus, InvoiceType, SaftError};
@@ -52,6 +53,8 @@ pub enum IssueError {
     Stopped,
     /// The customer or a product changed at the same time, or the series is too busy. Try again.
     Busy,
+    /// The document exists, but there is no PDF of it.
+    Printing(PrintingError),
     /// There is no such year or month, or it hasn't started yet.
     InvalidPeriod,
     /// The file to export couldn't be written.
@@ -176,6 +179,7 @@ impl fmt::Display for IssueError {
             Self::Signer(error) => error.fmt(f),
             Self::Stopped => f.write_str("the company is stopped, because its documents changed"),
             Self::Busy => f.write_str("something else is changing the same data, try again"),
+            Self::Printing(error) => error.fmt(f),
             Self::InvalidPeriod => f.write_str("there is no such period, or it hasn't started"),
             Self::File(error) => error.fmt(f),
             Self::Database(error) => error.fmt(f),
@@ -219,7 +223,7 @@ impl From<io::Error> for IssueError {
 }
 
 /// What goes in the documents of final consumers (Portaria n.º 302/2016, annex I, 2.2).
-const FINAL_CONSUMER: &str = "Consumidor final";
+pub(crate) const FINAL_CONSUMER: &str = "Consumidor final";
 pub(crate) const FINAL_CONSUMER_NIF: &str = "999999990";
 
 /// Who makes the program. Training documents show this in the header, instead of the company
@@ -796,6 +800,12 @@ fn check(
 /// Whether the QR code can have the document. It refuses some things that SAF-T takes, and a
 /// document can't be printed without it.
 fn check_qr(document: &Document, totals: &Totals) -> Result<(), IssueError> {
+    qr_message(document, totals).map(drop)
+}
+
+/// The text of the QR code. It's always the one the document was issued with, also after it's
+/// cancelled (AT, frequently asked question 4443).
+pub(crate) fn qr_message(document: &Document, totals: &Totals) -> Result<String, IssueError> {
     let kind = document.kind().ok_or(QrError::InvalidField("D"));
     QrFields {
         issuer_nif: &document.issuer_nif,
@@ -814,6 +824,5 @@ fn check_qr(document: &Document, totals: &Totals) -> Result<(), IssueError> {
         other: None,
     }
     .message()
-    .map(drop)
     .map_err(IssueError::Qr)
 }

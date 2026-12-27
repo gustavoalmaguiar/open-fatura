@@ -18,7 +18,7 @@ pub use exemption::ExemptionReason;
 pub use number::{DocumentNumber, InvalidNumber, InvalidValidationCode, is_series_identifier};
 pub use qr::{Amounts, QrError, QrFields};
 pub use rates::vat_rate;
-pub use rust_decimal::Decimal;
+pub use rust_decimal::{Decimal, RoundingStrategy};
 pub use series::{
     Clock, IssuedDocument, LastDocument, NextDocument, Notice, NumberingError, SeriesProblem,
     SeriesState, SeriesVerifier, Warning,
