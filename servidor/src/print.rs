@@ -213,31 +213,27 @@ impl Issuer {
                 .run(&sheet(&seen.issued, seen.is_original)?)
                 .await
                 .map_err(IssueError::Printing)?;
-            if !seen.is_original {
-                return Ok(Printed {
-                    pdf,
-                    is_original: false,
-                });
-            }
             let (mut tx, now) = self.look(request).await?;
-            if !now.is_original {
-                // In the meantime someone else got the original, or cancelled the document. This one
-                // is never given to anyone.
+            if !now.is_like(&seen) {
+                // In the meantime someone else got the original, or cancelled the document. This PDF
+                // doesn't say so, and is never given to anyone. Each of them happens only once.
                 continue;
             }
-            sqlx::query(
-                "insert into audit_log (company_id, user_code, action, details)
-                 values ($1, $2, 'printed the original', jsonb_build_object('document_id', $3))",
-            )
-            .bind(request.company)
-            .bind(now.user_code)
-            .bind(request.document)
-            .execute(&mut *tx)
-            .await?;
+            if now.is_original {
+                sqlx::query(
+                    "insert into audit_log (company_id, user_code, action, details)
+                     values ($1, $2, 'printed the original', jsonb_build_object('document_id', $3))",
+                )
+                .bind(request.company)
+                .bind(now.user_code)
+                .bind(request.document)
+                .execute(&mut *tx)
+                .await?;
+            }
             tx.commit().await?;
             return Ok(Printed {
                 pdf,
-                is_original: true,
+                is_original: now.is_original,
             });
         }
     }
@@ -291,6 +287,14 @@ struct Seen {
     issued: Issued,
     /// Nobody has the original yet, and it isn't cancelled.
     is_original: bool,
+}
+
+impl Seen {
+    /// Whether a PDF of the other one still says the truth. The rest of a document never changes.
+    fn is_like(&self, other: &Self) -> bool {
+        let is_cancelled = |it: &Self| it.issued.cancellation.is_some();
+        self.is_original == other.is_original && is_cancelled(self) == is_cancelled(other)
+    }
 }
 
 /// Every word of a document. The law asks for them in the Código do IVA, article 36, and in the

@@ -205,7 +205,7 @@ Um rascunho que já foi emitido não volta a existir, mesmo que um separador esq
 
 O primeiro PDF fica em `audit_log`, e um índice da base de dados recusa um segundo original. Se a resposta se perder no caminho, o seguinte já diz que é 2.ª via, porque ninguém sabe se o cliente recebeu o outro.
 
-**Fazer o PDF não prende nada.** Enquanto o programa trabalha, não há ligação à base de dados nem bloqueio, e o documento pode ser anulado ou corrigido. Antes de entregar o original, volta a ver-se se ele ainda o é. Se não for, esse PDF deita-se fora e faz-se uma 2.ª via. Se o programa encravar, ao fim de 20 segundos diz-se que demorou demais, e o original continua por fazer.
+**Fazer o PDF não prende nada.** Enquanto o programa trabalha, não há ligação à base de dados nem bloqueio, e o documento pode ser anulado ou corrigido. Antes de o entregar, volta a ver-se se ainda diz a verdade. Se o documento foi anulado, ou se outra pessoa já levou o original, esse PDF deita-se fora e faz-se outro. Se o programa encravar, ao fim de 20 segundos diz-se que demorou demais, e o original continua por fazer.
 
 **Só se emite o que se consegue imprimir.** A Inter tem os alfabetos latino, grego e cirílico. Um nome em chinês, ou com um emoji, recusa-se antes de assinar, e o programa diz que letras são. O mesmo acontece a letras lidas da maneira errada, a ícones copiados de páginas web e a descrições que não mostravam nada. A lista está em `servidor/src/letters.rs`, e um teste compara-a com a do programa que faz o PDF. É uma regra nossa: quem se chamar assim tem de usar o nome em letras latinas.
 

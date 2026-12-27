@@ -583,33 +583,40 @@ async fn letters_that_cannot_be_printed_are_not_issued() {
     );
 }
 
-/// The PDF takes its time, and nobody else has to wait for it. The original isn't given if the
-/// document was cancelled in the meantime.
+/// The PDF takes its time, and nobody else has to wait for it. If the document is cancelled in the
+/// meantime, the original isn't given, and a copy says it too (AT, frequently asked question 2764).
 #[tokio::test(flavor = "multi_thread")]
 async fn cancelling_does_not_wait_for_the_printer() {
     let mut it = printer().await;
-    let document = it.it.issue().await;
     let slow = format!(
         "sleep 2; exec '{}'",
         it.it.server.folder().join("print").display()
     );
-    let slow = PrintingProgram::new(script(&it.it, "slow", &slow));
-    let (issuer, request) = (Arc::clone(&it.it.issuer), it.request(document.id));
-    let printing = tokio::spawn(async move { issuer.print(&slow, request).await });
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    let start = Instant::now();
-    let company = it.it.company.clone();
-    company
-        .cancel(&it.it.issuer, document.id, "Engano")
-        .await
-        .unwrap();
-    assert!(start.elapsed() < Duration::from_secs(1), "{start:?}");
-    let printed = printing.await.unwrap().unwrap();
-    assert!(!printed.is_original);
-    assert_has(
-        &text(&printed.pdf),
-        &["DOCUMENTO ANULADO", "2.ª via, não é o original"],
-    );
+    let slow = script(&it.it, "slow", &slow);
+    for was_printed in [false, true] {
+        let document = it.it.issue().await;
+        if was_printed {
+            it.print(&document).await;
+        }
+        let program = PrintingProgram::new(&slow);
+        let (issuer, request) = (Arc::clone(&it.it.issuer), it.request(document.id));
+        let printing = tokio::spawn(async move { issuer.print(&program, request).await });
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let start = Instant::now();
+        let company = it.it.company.clone();
+        company
+            .cancel(&it.it.issuer, document.id, "Engano")
+            .await
+            .unwrap();
+        let waited = start.elapsed();
+        assert!(waited < Duration::from_secs(1), "{waited:?}");
+        let printed = printing.await.unwrap().unwrap();
+        assert!(!printed.is_original);
+        assert_has(
+            &text(&printed.pdf),
+            &["DOCUMENTO ANULADO", "2.ª via, não é o original"],
+        );
+    }
 }
 
 /// Someone can write where it is from the folder of the server.

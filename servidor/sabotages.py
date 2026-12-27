@@ -413,6 +413,7 @@ SABOTAGES = [
     ("description that shows nothing", "servidor/src/letters.rs", "blank.filter(|_| missing.is_empty())", "blank.filter(|_| false)", ["--test", "printing"]),
     ("printing program looked for in another folder", "servidor/src/print.rs", "program: std::path::absolute(&program).unwrap_or(program),", "program,", ["--test", "printing"]),
     ("document locked while it is printed", "servidor/src/print.rs", "            tx.commit().await?;\n            let pdf", "            let _held = tx;\n            let pdf", ["--test", "printing"]),
-    ("original of a document cancelled in the meantime", "servidor/src/print.rs", "            if !now.is_original {\n", "            if false {\n", ["--test", "printing"]),
+    ("original of a document cancelled in the meantime", "servidor/src/print.rs", "self.is_original == other.is_original && is_cancelled(self) == is_cancelled(other)", "is_cancelled(self) == is_cancelled(other) || other.is_original", ["--test", "printing"]),
+    ("copy of a document cancelled in the meantime", "servidor/src/print.rs", "self.is_original == other.is_original && is_cancelled(self) == is_cancelled(other)", "self.is_original == other.is_original", ["--test", "printing"]),
     ("description cut by the end of a page", "impressao/src/sheet.typ", "table.cell(breakable: false, description)", "table.cell(breakable: true, description)", ["-p", "open-fatura-impressao", "--test", "printing"]),
 ]
