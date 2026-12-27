@@ -325,14 +325,12 @@ fn the_vat_goes_under_the_rate_due_unless_there_is_none() {
     let normal = mainland(VatCategory::Normal, "23");
     let reduced = mainland(VatCategory::Reduced, "6");
     let exempt = mainland(VatCategory::Exempt, "0");
-    let azores = tax(TaxRegion::AZORES, VatCategory::Normal, "16");
     for (charged, due, filed) in [
         (normal, reduced, reduced),
         (reduced, normal, normal),
         (exempt, normal, normal),
         // Nothing times 0% gives the VAT to return, so it goes under the rate that was charged.
         (normal, exempt, normal),
-        (normal, azores, azores),
     ] {
         let line = VatOnlyLine {
             charged,
@@ -365,17 +363,46 @@ fn vat_only_lines_add_to_the_other_lines_of_their_rate() {
 
 #[test]
 fn a_vat_only_line_has_to_change_the_rate() {
-    // Azores and Madeira both have a reduced rate of 4%. There is no VAT to correct.
-    let azores = tax(TaxRegion::AZORES, VatCategory::Reduced, "4");
-    let madeira = tax(TaxRegion::MADEIRA, VatCategory::Reduced, "4.0");
+    for percent in ["23", "23.0"] {
+        let line = VatOnlyLine {
+            due: mainland(VatCategory::Normal, percent),
+            ..from_23_to_6("1")
+        };
+        assert_eq!(totals([&line]), Err(TotalsError::SameVatRate));
+    }
+}
+
+#[test]
+fn a_vat_only_line_stays_in_its_region() {
+    // 1000 euros at 23% in the mainland that should be at 16% in the Azores. A note of 70 euros
+    // would leave 230 euros in the mainland, where nothing is due, and take 70 from the Azores,
+    // where 160 are.
     let normal = mainland(VatCategory::Normal, "23");
-    for (charged, due) in [(azores, madeira), (normal, normal)] {
+    let azores = |category, percent| tax(TaxRegion::AZORES, category, percent);
+    let azores_normal = azores(VatCategory::Normal, "16");
+    let azores_reduced = azores(VatCategory::Reduced, "4");
+    let madeira = tax(TaxRegion::MADEIRA, VatCategory::Reduced, "4");
+    let spain = tax(
+        TaxRegion::from_code("ES").unwrap(),
+        VatCategory::Normal,
+        "21",
+    );
+    let error = Err(TotalsError::DifferentRegions);
+    for (charged, due, accepted) in [
+        (normal, azores_normal, false),
+        (normal, spain, false),
+        // The same percentage, but it's due somewhere else.
+        (azores_reduced, madeira, false),
+        (azores_normal, azores_reduced, true),
+    ] {
         let line = VatOnlyLine {
             charged,
             due,
             ..from_23_to_6("1")
         };
-        assert_eq!(totals([&line]), Err(TotalsError::SameVatRate));
+        let result = totals([&line]);
+        assert_eq!(result.is_ok(), accepted, "{charged:?} -> {due:?}");
+        assert!(accepted || result == error);
     }
 }
 

@@ -162,8 +162,5 @@ Por agora, basta não ter valor. Numa fatura toda gratuita, contam as unidades.
 **7.8. Com que taxa sai no SAF-T uma nota só de IVA, quando a venda não devia ter imposto?** A AT manda pôr a taxa "que deve ser aplicada" e tirar daí a base: `TaxBase = imposto / (taxa × quantidade)` (pergunta frequente 2958). Se 1000 euros saíram a 23% e deviam ser isentos, há 230 euros a devolver, e nenhuma base vezes 0% dá 230. O esquema também não deixa pôr o motivo de isenção ao lado de uma taxa que não seja zero, e o Ofício-Circulado n.º 25131/2026 pede a menção "IVA - autoliquidação" na nota (exemplo 8), mas não fala do SAF-T.
 Por agora, neste caso vai a taxa que foi cobrada: 23%, com uma base de 1000. O motivo é obrigatório e fica para o documento impresso. Nos outros casos vai a taxa certa, como a AT pede, mesmo que a base não seja a da venda: de 23% para 6%, os 170 euros a devolver dão uma base de 2833,33. Está em `motor/src/totals.rs`, em `filed_under`.
 
-**7.9. Quantas casas decimais leva o `TaxBase`?** A conta da AT muitas vezes não tem fim, como em 170 / 0,06. Nem a Portaria n.º 302/2016 nem o esquema limitam as casas.
-Por agora, vão as que chegam para o imposto voltar a dar certo com um erro abaixo de um milionésimo de cêntimo, por exemplo 2833,3333333. Está em `motor/src/totals.rs`.
-
-**7.10. Uma nota só de IVA pode corrigir a região do imposto?** O ofício só fala da taxa (pontos 22 a 25).
-Por agora, sim, se a percentagem mudar: a nota sai na região certa. Se for a mesma, como a taxa reduzida de 4% nos Açores e na Madeira, não há imposto a corrigir, e o motor recusa a linha. Resta anular a fatura e emitir outra.
+**7.9. Como se corrige a região do imposto?** Uma venda de 1000 euros saiu a 23% no continente e devia ter saído a 16% nos Açores. O Ofício-Circulado n.º 25131/2026 só fala de taxas erradas (pontos 22 a 25). Uma nota só pela diferença, de 70 euros, deixava os 230 no continente e tirava 70 aos Açores, que deviam ter 160.
+Por agora, uma nota só de IVA não muda a região, nem o país. Resta creditar tudo e faturar de novo (ponto 65). Está em `motor/src/totals.rs`.

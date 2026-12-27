@@ -121,6 +121,8 @@ pub enum TotalsError {
     VatDoesNotMatchCategory,
     /// A line that corrects only the VAT, between two equal rates.
     SameVatRate,
+    /// A line that corrects only the VAT, and would move it to another region or country.
+    DifferentRegions,
     /// A line that corrects only the VAT and has no units, or whose VAT isn't in whole cents above
     /// zero.
     InvalidVatCorrection,
@@ -138,6 +140,9 @@ impl fmt::Display for TotalsError {
                 "exempt and not subject lines have a zero VAT rate, and the others don't"
             }
             Self::SameVatRate => "there is no VAT to correct between two equal rates",
+            Self::DifferentRegions => {
+                "a note with only VAT can't move the tax to another region or country"
+            }
             Self::InvalidVatCorrection => {
                 "a VAT correction needs a quantity, and an amount of at least one cent without \
                  fractions of a cent"
@@ -250,15 +255,20 @@ pub(crate) fn line_amounts(line: &Line) -> Result<LineAmounts, TotalsError> {
 /// The base that gives the VAT of the line: `vat / (quantity x rate)`. `TaxBase` in SAF-T.
 ///
 /// The formula is in the frequently asked question 2958 of the AT. It isn't the base of the sale:
-/// 1000 euros charged at 23% instead of 6% give 170 euros of VAT and a base of 2833.33... Nothing
-/// says how many decimal places to write, and the schema takes any number. We write as few as it
-/// takes to get the VAT back with an error under a millionth of a cent, so that adding up many
-/// lines never moves a cent.
+/// 1000 euros charged at 23% instead of 6% give 170 euros of VAT and a base of 2833.33... SAF-T
+/// doesn't limit the decimal places (frequently asked question 2797). We write as few as it takes
+/// to get the VAT back with an error under a millionth of a cent, so that adding up many lines
+/// never moves a cent.
 pub(crate) fn unit_tax_base(line: &VatOnlyLine) -> Result<Decimal, TotalsError> {
     /// 10^-8 euros.
     const LARGEST_ERROR: Decimal = Decimal::from_parts(1, 0, 0, false, 8);
     for tax in [line.charged, line.due] {
         check_rate(tax.vat_category, tax.vat_percent)?;
+    }
+    // No official text says how to correct the region (docs/duvidas-at.md, 7.9). A note with only
+    // the difference would leave the whole tax in the wrong one.
+    if line.charged.tax_region != line.due.tax_region {
+        return Err(TotalsError::DifferentRegions);
     }
     if line.charged.vat_percent == line.due.vat_percent {
         return Err(TotalsError::SameVatRate);

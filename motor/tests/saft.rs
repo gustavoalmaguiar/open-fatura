@@ -172,7 +172,6 @@ fn write_with(header: &Header<'_>, invoices: &[Invoice<'_>]) -> Result<Vec<u8>, 
         (TaxRegion::MAINLAND, VatCategory::Reduced, "6"),
         (TaxRegion::MAINLAND, VatCategory::Exempt, "0"),
         (TaxRegion::MAINLAND, VatCategory::NotSubject, "0"),
-        (TaxRegion::AZORES, VatCategory::Normal, "16"),
     ] {
         saft.tax(&TaxTableEntry {
             tax_region,
@@ -1001,14 +1000,15 @@ const fn tax(tax_region: TaxRegion, vat_category: VatCategory, vat_percent: u32)
 const NORMAL: LineTax = tax(TaxRegion::MAINLAND, VatCategory::Normal, 23);
 const REDUCED: LineTax = tax(TaxRegion::MAINLAND, VatCategory::Reduced, 6);
 const EXEMPT: LineTax = tax(TaxRegion::MAINLAND, VatCategory::Exempt, 0);
-const AZORES: LineTax = tax(TaxRegion::AZORES, VatCategory::Normal, 16);
+
+const INVOICE: Reference<'static> = Reference::Invoice {
+    number: "FT A/1",
+    reason: Some("Taxa errada"),
+};
 
 /// Exports a note with these lines, which correct `FT A/1`. The totals are the ones of the engine.
 fn export_note(kind: InvoiceType, lines: &[VatOnlyLine]) -> Result<Vec<u8>, SaftError> {
-    let references = [Reference::Invoice {
-        number: "FT A/1",
-        reason: Some("Taxa errada"),
-    }];
+    let references = [INVOICE];
     let document_totals = totals(lines)?;
     let lines: Vec<_> = lines
         .iter()
@@ -1049,8 +1049,7 @@ fn correction(quantity: &str, charged: LineTax, due: LineTax, vat: &str) -> VatO
 
 #[test]
 fn a_wrong_rate_is_corrected_with_a_line_that_has_only_vat() {
-    // A sale of 1000 euros. The first four are examples 9, 11, 10 and 8 of Ofício-Circulado
-    // n.º 25131/2026, and the last one is a mistake in the region.
+    // A sale of 1000 euros, as in examples 9, 11, 10 and 8 of Ofício-Circulado n.º 25131/2026.
     const CREDIT: InvoiceType = InvoiceType::CreditNote;
     const DEBIT: InvoiceType = InvoiceType::DebitNote;
     for (kind, charged, due, vat, base, filed) in [
@@ -1058,7 +1057,6 @@ fn a_wrong_rate_is_corrected_with_a_line_that_has_only_vat() {
         (DEBIT, REDUCED, NORMAL, "170.00", "739.1304348", NORMAL),
         (DEBIT, EXEMPT, NORMAL, "230.00", "1000", NORMAL),
         (CREDIT, NORMAL, EXEMPT, "230.00", "1000", NORMAL),
-        (CREDIT, NORMAL, AZORES, "70.00", "437.5", AZORES),
     ] {
         let file = export_note(kind, &[correction("1", charged, due, vat)]).unwrap();
         assert_eq!(problems(&file), Vec::<String>::new());
@@ -1143,7 +1141,7 @@ fn too_much_vat_goes_in_a_credit_note_and_too_little_in_a_debit_note() {
 fn a_correction_to_exempt_needs_a_reason() {
     // The document has to give it (Despacho n.º 8632/2014, 3.2.6), even if SAF-T has no room.
     let reason = ExemptionReason::from_code("M31");
-    let references = [Reference::Period("2026")];
+    let references = [INVOICE];
     for (due, exemption, accepted) in [
         (EXEMPT, reason, true),
         (EXEMPT, None, false),
@@ -1163,6 +1161,30 @@ fn a_correction_to_exempt_needs_a_reason() {
         .check();
         assert_eq!(result.is_ok(), accepted, "{due:?} {exemption:?}");
         assert!(accepted || matches!(result, Err(SaftError::InvalidField("TaxExemptionCode"))));
+    }
+}
+
+#[test]
+fn a_vat_only_line_says_which_invoice_it_corrects() {
+    // A period is only for volume discounts. AT, frequently asked question 2958: "os documentos
+    // retificativos de fatura devem referenciar a fatura implícita".
+    let line = correction("1", NORMAL, REDUCED, "170");
+    let document_totals = totals([&line]).unwrap();
+    let period = Reference::Period("2026");
+    for (references, accepted) in [
+        (&[INVOICE][..], true),
+        (&[period], false),
+        (&[INVOICE, period], false),
+        (&[], false),
+    ] {
+        let lines = [vat_only(&line, references)];
+        let result = Invoice {
+            kind: InvoiceType::CreditNote,
+            ..invoice("NC A/1", &lines, &document_totals)
+        }
+        .check();
+        assert_eq!(result.is_ok(), accepted, "{references:?}");
+        assert!(accepted || matches!(result, Err(SaftError::InvalidField("References"))));
     }
 }
 
@@ -1211,7 +1233,7 @@ fn a_note_can_have_vat_only_lines_next_to_others() {
 #[test]
 fn the_rate_of_a_vat_only_line_is_in_the_tax_table() {
     let line = correction("1", NORMAL, REDUCED, "170");
-    let references = [Reference::Period("2026")];
+    let references = [INVOICE];
     let document_totals = totals([&line]).unwrap();
     let lines = [vat_only(&line, &references)];
     let note = Invoice {

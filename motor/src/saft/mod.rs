@@ -551,7 +551,12 @@ fn write_line<W: Write>(
     }
     write_date(xml, "TaxPointDate", invoice_line.tax_point_date)?;
     let is_correction = matches!(kind, InvoiceType::CreditNote | InvoiceType::DebitNote);
-    if is_correction && invoice_line.references.is_empty() {
+    // A period is only for volume discounts. A note with VAT has to name the invoice (AT,
+    // frequently asked question 2958).
+    let is_period = |reference: &Reference<'_>| matches!(reference, Reference::Period(_));
+    let without_invoice =
+        amounts.tax_base.is_some() && invoice_line.references.iter().any(is_period);
+    if is_correction && (invoice_line.references.is_empty() || without_invoice) {
         return Err(SaftError::InvalidField("References"));
     }
     for reference in invoice_line.references {
