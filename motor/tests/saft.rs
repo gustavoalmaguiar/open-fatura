@@ -9,8 +9,8 @@ use open_fatura_motor::saft::{
     Withholding,
 };
 use open_fatura_motor::{
-    AnyLine, Decimal, ExemptionReason, Line, LineTax, TaxRegion, Totals, VatCategory, VatOnlyLine,
-    totals,
+    AnyLine, Decimal, ExemptionReason, Line, LineTax, TaxRegion, Totals, TotalsError, VatCategory,
+    VatOnlyLine, totals,
 };
 use xsd_schema::SchemaSetBuilder;
 use xsd_schema::validation::{
@@ -1116,6 +1116,92 @@ fn quantity_times_base_times_rate_gives_the_vat_of_every_line() {
 }
 
 #[test]
+fn a_line_without_cents_to_correct_has_a_base_of_zero() {
+    let line = |vat| correction("1", NORMAL, REDUCED, vat);
+    let file = export_note(InvoiceType::CreditNote, &[line("0.01"), line("0")]).unwrap();
+    assert_eq!(problems(&file), Vec::<String>::new());
+    let xml = windows_1252(&file);
+    // 0.1666667 x 6% = 0.01, and 0 x 6% = 0.
+    assert_eq!(values(&xml, "TaxBase"), ["0.1666667", "0"]);
+    assert_eq!(values(&xml, "TaxPayable"), ["0.01"]);
+    // They're still two lines at the right rate.
+    assert_eq!(
+        values(&xml, "TaxPercentage")[..],
+        ["23", "6", "0", "0", "6", "6"]
+    );
+}
+
+#[test]
+fn a_note_that_corrects_nothing_does_not_fit() {
+    // The totals may come from somewhere else, such as a database, so they don't stop it.
+    let nothing = correction("1", NORMAL, REDUCED, "0");
+    let one_cent = correction("1", NORMAL, REDUCED, "0.01");
+    let document_totals = totals([&one_cent]).unwrap();
+    let references = [INVOICE];
+    for (lines, accepted) in [
+        (&[&nothing][..], false),
+        (&[&nothing, &nothing], false),
+        (&[&nothing, &one_cent], true),
+    ] {
+        let lines: Vec<_> = lines
+            .iter()
+            .map(|line| vat_only(line, &references))
+            .collect();
+        let note = Invoice {
+            kind: InvoiceType::CreditNote,
+            ..invoice("NC A/1", &lines, &document_totals)
+        };
+        let result = note.check();
+        assert_eq!(result.is_ok(), accepted, "{result:?}");
+        let error = TotalsError::InvalidVatCorrection;
+        assert!(accepted || matches!(result, Err(SaftError::Totals(it)) if it == error));
+    }
+}
+
+#[test]
+fn a_note_corrects_something_in_each_invoice() {
+    let nothing = correction("1", NORMAL, REDUCED, "0");
+    let one_cent = correction("1", NORMAL, REDUCED, "0.01");
+    let document_totals = totals([&one_cent, &nothing]).unwrap();
+    let other = Reference::Invoice {
+        number: "FT A/2",
+        reason: Some("Taxa errada"),
+    };
+    let (first, second) = ([INVOICE], [other]);
+    for (lines, accepted) in [
+        // Nothing changes in FT A/2, in any order.
+        (
+            vec![vat_only(&one_cent, &first), vat_only(&nothing, &second)],
+            false,
+        ),
+        (
+            vec![vat_only(&nothing, &second), vat_only(&one_cent, &first)],
+            false,
+        ),
+        // Each one has its cent.
+        (
+            vec![vat_only(&one_cent, &first), vat_only(&one_cent, &second)],
+            true,
+        ),
+        (
+            vec![
+                vat_only(&one_cent, &first),
+                vat_only(&nothing, &first),
+                vat_only(&one_cent, &second),
+            ],
+            true,
+        ),
+    ] {
+        let note = Invoice {
+            kind: InvoiceType::CreditNote,
+            ..invoice("NC A/1", &lines, &document_totals)
+        };
+        let result = note.check();
+        assert_eq!(result.is_ok(), accepted, "{result:?}");
+    }
+}
+
+#[test]
 fn too_much_vat_goes_in_a_credit_note_and_too_little_in_a_debit_note() {
     // Ofício-Circulado n.º 25131/2026, points 23 and 25.
     let too_much = correction("1", NORMAL, REDUCED, "170");
@@ -1176,6 +1262,8 @@ fn a_vat_only_line_says_which_invoice_it_corrects() {
         (&[period], false),
         (&[INVOICE, period], false),
         (&[], false),
+        // The difference is rounded in each invoice, so a line can't be of two.
+        (&[INVOICE, INVOICE], false),
     ] {
         let lines = [vat_only(&line, references)];
         let result = Invoice {

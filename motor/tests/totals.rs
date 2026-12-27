@@ -417,7 +417,7 @@ fn a_vat_only_line_stays_in_its_region() {
 
 #[test]
 fn a_vat_only_line_has_whole_cents_to_correct() {
-    for vat in ["0", "-1", "0.005", "170.001"] {
+    for vat in ["-1", "0.005", "170.001"] {
         assert_eq!(
             totals([&from_23_to_6(vat)]),
             Err(TotalsError::InvalidVatCorrection),
@@ -482,4 +482,71 @@ fn refuses_a_unit_base_that_does_not_give_the_vat_back() {
         ..from_23_to_6("0.01")
     };
     assert_eq!(totals([&line]), Err(TotalsError::TooPrecise));
+}
+
+#[test]
+fn a_line_can_change_its_rate_without_moving_a_cent() {
+    // Ten lines of 1.10 euros at 22% that should be at 23% are 11 cents short, and not all of them
+    // get one. The rate of all of them was wrong (Ofício-Circulado n.º 25131/2026, point 25).
+    let line = |vat| VatOnlyLine {
+        charged: mainland(VatCategory::Normal, "22"),
+        due: mainland(VatCategory::Normal, "23"),
+        ..from_23_to_6(vat)
+    };
+    let lines = [line("0.01"), line("0"), line("0.02")];
+    let t = totals(&lines).unwrap();
+    assert_eq!([t.net, t.vat], [dec("0.00"), dec("0.03")]);
+    // But all together they have to change something.
+    for lines in [&[line("0")][..], &[line("0"), line("0.00")]] {
+        assert_eq!(totals(lines), Err(TotalsError::InvalidVatCorrection));
+    }
+    // Also next to a sale, which hides that the total is zero.
+    let sale = crate::line("1", "100", "0", "6");
+    let nothing = line("0");
+    let lines = [AnyLine::VatOnly(&nothing), AnyLine::Sale(&sale)];
+    assert_eq!(totals(lines), Err(TotalsError::InvalidVatCorrection));
+}
+
+#[test]
+fn a_correction_of_minus_zero_is_zero() {
+    // What `before - after` negated gives when both are the same. Documents have no negative values
+    // (Despacho n.º 8632/2014, 2.2.6), and this one would print "-0.00".
+    let nothing = VatOnlyLine {
+        due: mainland(VatCategory::Intermediate, "13"),
+        vat: -dec("0.00"),
+        ..from_23_to_6("1")
+    };
+    assert!(nothing.vat.is_sign_negative());
+    let t = totals([&from_23_to_6("0.02"), &nothing]).unwrap();
+    let shown: Vec<_> = t.taxes.iter().map(|tax| tax.vat.to_string()).collect();
+    assert_eq!(shown, ["0.02", "0.00"]);
+}
+
+#[test]
+fn the_cents_of_a_correction_can_be_shared_without_negative_lines() {
+    // Lines at 22% that should be at 23%. One at a time, the VAT of ten lines of 0.10 euros goes
+    // 0.22, 0.22, 0.23, 0.22, and the third one would take a cent back. In fifteen of 0.07 euros
+    // it's the last one, and there is no other to make up for it.
+    for (count, price, drop, expected) in [(10, "0.10", 3, "0.01"), (15, "0.07", 15, "0.01")] {
+        let sale = |percent| crate::line("1", price, "0", percent);
+        let vat = |changed: usize| {
+            let lines: Vec<_> = (0..count)
+                .map(|line| sale(if line < changed { "23" } else { "22" }))
+                .collect();
+            totals(&lines).unwrap().vat
+        };
+        assert!(vat(drop) < vat(drop - 1), "{price}");
+        // The highest so far, but never more than the end.
+        let (mut lines, mut highest) = (Vec::new(), vat(0));
+        for changed in 1..=count {
+            let next = highest.max(vat(changed).min(vat(count)));
+            lines.push(VatOnlyLine {
+                charged: mainland(VatCategory::Normal, "22"),
+                due: mainland(VatCategory::Normal, "23"),
+                ..from_23_to_6(&(next - highest).to_string())
+            });
+            highest = next;
+        }
+        assert_eq!(totals(&lines).unwrap().vat, dec(expected), "{price}");
+    }
 }

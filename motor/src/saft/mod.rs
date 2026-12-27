@@ -22,7 +22,7 @@ use crate::{
     AnyLine, Decimal, DocumentNumber, TaxRegion, TotalsError, VatCategory, VatOnlyLine,
     printed_characters,
 };
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 use std::io::{self, Write};
 use sum::ExactSum;
@@ -458,6 +458,7 @@ fn write_invoice<W: Write>(xml: &mut Xml<W>, invoice: &Invoice<'_>) -> Result<()
     if invoice.lines.is_empty() {
         return Err(SaftError::InvalidField("Line"));
     }
+    check_each_invoice_is_corrected(invoice.lines)?;
     for (number, line) in (1..).zip(invoice.lines) {
         write_line(xml, number, line, invoice.kind)?;
     }
@@ -502,6 +503,29 @@ fn write_status<W: Write>(xml: &mut Xml<W>, status: &StatusChange<'_>) -> Result
     // P: made in this program.
     xml.text("SourceBilling", "P", 1)?;
     xml.tag("</DocumentStatus>\n")
+}
+
+/// Lines that correct only the VAT say which invoice they are of, only one because the difference is
+/// rounded in each invoice, and it needs at least one cent. `totals` only knows about the whole note,
+/// and the totals of this one may come from somewhere else.
+fn check_each_invoice_is_corrected(lines: &[InvoiceLine]) -> Result<(), SaftError> {
+    let mut invoices = BTreeMap::new();
+    for line in lines {
+        let AnyLine::VatOnly(correction) = line.line else {
+            continue;
+        };
+        // A period is only for volume discounts. A note with VAT has to name the invoice (AT,
+        // frequently asked question 2958).
+        let [Reference::Invoice { number, .. }] = line.references else {
+            return Err(SaftError::InvalidField("References"));
+        };
+        *invoices.entry(*number).or_insert(false) |= !correction.vat.is_zero();
+    }
+    if invoices.values().all(|is_corrected| *is_corrected) {
+        Ok(())
+    } else {
+        Err(TotalsError::InvalidVatCorrection.into())
+    }
 }
 
 fn write_line<W: Write>(
@@ -551,12 +575,7 @@ fn write_line<W: Write>(
     }
     write_date(xml, "TaxPointDate", invoice_line.tax_point_date)?;
     let is_correction = matches!(kind, InvoiceType::CreditNote | InvoiceType::DebitNote);
-    // A period is only for volume discounts. A note with VAT has to name the invoice (AT,
-    // frequently asked question 2958).
-    let is_period = |reference: &Reference<'_>| matches!(reference, Reference::Period(_));
-    let without_invoice =
-        amounts.tax_base.is_some() && invoice_line.references.iter().any(is_period);
-    if is_correction && (invoice_line.references.is_empty() || without_invoice) {
+    if is_correction && invoice_line.references.is_empty() {
         return Err(SaftError::InvalidField("References"));
     }
     for reference in invoice_line.references {
