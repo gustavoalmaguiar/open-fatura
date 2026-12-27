@@ -547,8 +547,7 @@ create function has_later_notes(p_document uuid) returns boolean language sql st
             )
     );
 
--- The same as before, and also not while there are later notes that depend on it. The invoice comes
--- first, as everywhere else.
+-- The same as before, and also not while there are later notes that depend on it.
 create or replace function check_cancellation() returns trigger language plpgsql as $$
 begin
     -- Decreto-Lei n.º 28/2019, article 11(2)(c).
@@ -558,11 +557,6 @@ begin
     ) then
         raise exception 'the company is stopped' using errcode = 'restrict_violation';
     end if;
-    perform hold_document(l.corrects_document_id) from (
-        select distinct corrects_document_id from document_lines
-        where company_id = current_company() and document_id = new.document_id
-            and corrects_document_id is not null
-    ) l;
     perform hold_document(new.document_id);
     if exists (select from active_notes(new.document_id)) then
         raise exception 'the document has notes that still count'

@@ -151,18 +151,15 @@ impl Draft {
         if invoice.reason.as_deref().unwrap_or("").trim().is_empty() {
             return Err(SaftError::InvalidField("Reason").into());
         }
-        self.check_vat_corrections(invoice)
+        self.check_vat_corrections()
     }
 
     /// What the engine would refuse without saying why. The database checks the same, but only once
     /// there is a document.
-    fn check_vat_corrections(&self, invoice: &DraftCorrection) -> Result<(), IssueError> {
+    fn check_vat_corrections(&self) -> Result<(), IssueError> {
         let refuse = |why| Err(IssueError::CannotCorrect(why));
         if !self.corrects_vat() {
             return Ok(());
-        }
-        if invoice.cancelled {
-            return refuse(CorrectionError::Cancelled);
         }
         // A line that is there twice only has amounts once.
         if self.lines.iter().any(|line| line.vat_correction.is_none()) {

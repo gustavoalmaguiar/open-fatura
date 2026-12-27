@@ -1702,3 +1702,363 @@ async fn a_draft_shows_the_vat_it_would_correct() {
     assert_eq!(left, ["6", "500.00", "30.00"]);
     assert_eq!(seen.lines[0].vat_percent.as_deref(), Some("6"));
 }
+
+/// What the application would get if it called the function by itself, and the owner of the tables if
+/// they wrote it directly.
+#[tokio::test]
+async fn the_database_refuses_corrections_of_vat_out_of_place() {
+    let mut it = notes().await;
+    it.invoice_of(&[("10", "100", "NOR", "23"), ("1", "50", "NOR", "23")])
+        .await;
+    it.credit(&[(1, "5", "100")]).await.unwrap();
+    let both = [TO_REDUCED, (2, "RED", "6", "")];
+    let first = it.correct_vat(it.credit, &both).await.unwrap();
+    it.cancel(first.id).await.unwrap();
+    let draft = it.vat_draft(it.credit, &both).await;
+    let next = Document {
+        id: draft,
+        number: 3,
+        document_number: "NC N/3".into(),
+        atcud: "NCN000000-3".into(),
+        ..first
+    };
+    let with = |change: &dyn Fn(&mut Document)| {
+        let mut note = next.clone();
+        change(&mut note);
+        note
+    };
+    // The total is right in all of them.
+    let amounts = "isn't the one that is left to correct";
+    let cases = [
+        (
+            with(&|it| {
+                it.lines[0].charged_vat = Some("116.00".into());
+                it.lines[0].due_vat = Some("31.00".into());
+            }),
+            amounts,
+        ),
+        (
+            with(&|it| it.lines[0].vat_base = Some("501.00".into())),
+            amounts,
+        ),
+        (with(&|it| it.lines[0].quantity = "10".into()), amounts),
+        (
+            with(&|it| it.lines[0].charged_vat_percent = Some("22".into())),
+            amounts,
+        ),
+        (
+            with(&|it| it.lines[0].charged_vat_category = Some("INT".into())),
+            amounts,
+        ),
+        (
+            with(&|it| {
+                for amount in [&mut it.taxes[0].vat, &mut it.vat, &mut it.gross] {
+                    *amount = "90.00".into();
+                }
+            }),
+            amounts,
+        ),
+        (
+            with(&|it| {
+                it.taxes[0].base = "1.00".into();
+                it.net = "1.00".into();
+                it.gross = "94.50".into();
+            }),
+            amounts,
+        ),
+        (
+            with(&|it| it.lines[0].corrects_after = Some(Vec::new())),
+            "which ones came before",
+        ),
+        // The one that was cancelled.
+        (
+            with(&|it| it.lines[1].corrects_after = Some(vec!["NC N/1".into(), "NC N/2".into()])),
+            "which ones came before",
+        ),
+        (
+            with(&|it| it.lines[0].corrects_after = None),
+            "vat_corrections_are_complete",
+        ),
+        (
+            with(&|it| it.lines[1].corrects_line = Some(1)),
+            "each line once",
+        ),
+        (
+            with(&|it| {
+                let line = &mut it.lines[1];
+                line.charged_vat_category = None;
+                line.charged_vat_percent = None;
+                line.vat_base = None;
+                line.charged_vat = None;
+                line.due_vat = None;
+                line.corrects_after = None;
+            }),
+            "nothing else",
+        ),
+        (
+            with(&|it| it.lines[0].vat_percent = "23".into()),
+            "already has",
+        ),
+        (
+            with(&|it| it.lines[0].vat_percent = "24".into()),
+            "too much VAT goes in a credit note",
+        ),
+        (
+            with(&|it| it.lines[0].due_vat = it.lines[0].charged_vat.clone()),
+            "doesn't change anything",
+        ),
+        (
+            with(&|it| it.lines[0].tax_region = "PT-AC".into()),
+            "isn't the one in the invoice",
+        ),
+        (
+            with(&|it| it.lines[0].unit_price = "1".into()),
+            "vat_corrections_have_no_price",
+        ),
+        (
+            with(&|it| it.lines[0].units_returned = Some(true)),
+            "vat_corrections_have_no_price",
+        ),
+        (
+            with(&|it| it.lines[0].vat_base = None),
+            "vat_corrections_are_complete",
+        ),
+    ];
+    let mut owner = it.it.server.connect(OWNER).await;
+    for (document, reason) in cases {
+        let saved = it.it.save(&document, 0).await;
+        let refused = matches!(&saved, Err(why) if why.contains(reason));
+        assert!(refused, "expected {reason}, got {saved:?}");
+        let sql = common::saving(&document, 0);
+        let error = it.it.company.run(&mut owner, &sql).await.unwrap_err();
+        assert!(message(error).contains(reason), "{reason}");
+    }
+    // An invoice can't have one of these lines, and a draft of one has no amounts.
+    for (change, reason) in [
+        (
+            "insert into draft_lines (company_id, draft_id, line_number, corrects_vat)
+                 select company_id, id, 9, true from drafts limit 1",
+            "vat_corrections_have_no_amounts",
+        ),
+        (
+            "update draft_lines set unit_price = 1 where corrects_vat",
+            "vat_corrections_have_no_amounts",
+        ),
+        (
+            "update draft_lines set product_id = (select id from products) where corrects_vat",
+            "product_comes_from_the_invoice",
+        ),
+    ] {
+        let result = it.it.company.run(&mut it.it.app, change).await;
+        assert!(message(result.unwrap_err()).contains(reason), "{change}");
+    }
+    it.it.save(&next, 0).await.unwrap();
+    // The order of the cancellations too, whatever the account.
+    let earlier: Uuid = it
+        .it
+        .company
+        .get(
+            &mut it.it.app,
+            "select id from documents where document_number = 'NC N/1'",
+        )
+        .await;
+    let cancel = format!(
+        "insert into cancellations select company_id, '{earlier}', user_code, system_entry_date,
+             saved_at, reason, content_hash from cancellations limit 1"
+    );
+    let error = it.it.company.run(&mut owner, &cancel).await.unwrap_err();
+    let expected = "there are later notes that depend on this one";
+    assert_eq!(message(error), expected);
+}
+
+/// Everything there is to know about a correction is in its hash, and so is what the others need from
+/// it.
+#[tokio::test]
+async fn a_changed_correction_of_vat_stops_the_company() {
+    let mut it = notes().await;
+    for change in [
+        "charged_vat_category = 'INT'",
+        "charged_vat_percent = 13",
+        "vat_base = 1",
+        "charged_vat = 1",
+        "due_vat = 1",
+        "corrects_after = '{}'",
+        "charged_vat_category = null, charged_vat_percent = null, vat_base = null,
+             charged_vat = null, due_vat = null, corrects_after = null",
+    ] {
+        it.it.company = Company::new(&mut it.it.app, 2).await;
+        it.credit = it.it.company.add_series(&mut it.it.app, "NC", "N").await;
+        it.invoice_of(&[("10", "100", "NOR", "23")]).await;
+        let earlier = it.credit(&[(1, "1", "100")]).await.unwrap();
+        it.correct_vat(it.credit, &[TO_REDUCED]).await.unwrap();
+        // With an empty list, this one would look as if nothing depended on it.
+        it.it
+            .tamper(&format!(
+                "update document_lines set {change} where charged_vat_percent is not null"
+            ))
+            .await;
+        let result = it.cancel(earlier.id).await;
+        assert!(matches!(result, Err(IssueError::Stopped)), "{change}");
+        assert!(it.it.is_stopped().await);
+        let problem = "NC N/2: the content isn't the one that was issued";
+        assert_eq!(it.verify().await, [problem], "{change}");
+    }
+}
+
+/// What was charged and given back, according to the documents and not to the functions that the
+/// database uses. The debit notes that change the price don't count (docs/duvidas-at.md, 7.3).
+async fn balance(it: &mut Notes) -> String {
+    let sql = format!(
+        "select sum(net)::text || ' + ' || sum(vat)::text from (
+             select net, vat from documents where id = '{0}'
+             union all
+             select case when n.document_number like 'NC %' then -n.net else n.net end,
+                 case when n.document_number like 'NC %' then -n.vat else n.vat end
+             from documents n
+             where n.id not in (select document_id from cancellations) and exists (
+                 select from document_lines l
+                 where l.document_id = n.id and l.corrects_document_id = '{0}'
+                     and (n.document_number like 'NC %' or l.charged_vat_percent is not null)
+             )
+         ) t",
+        it.invoice.id
+    );
+    it.it.company.get(&mut it.it.app, &sql).await
+}
+
+/// The same as [`balance`], from what later notes can use. Also whether any of it is negative.
+async fn balance_left(it: &mut Notes) -> (String, bool) {
+    let sql = format!(
+        "select sum(base)::text || ' + ' || sum(vat)::text || ' ' || bool_or(least(base, vat) < 0)
+         from remaining_taxes('{}', null)",
+        it.invoice.id
+    );
+    let answer: String = it.it.company.get(&mut it.it.app, &sql).await;
+    let (total, negative) = answer.rsplit_once(' ').unwrap();
+    (total.to_string(), negative == "true")
+}
+
+/// Returns, discounts, corrections and cancellations in any order. The numbers come from a fixed
+/// sequence, so a failure happens again.
+#[tokio::test]
+async fn whatever_the_order_nothing_is_lost() {
+    let mut it = notes().await;
+    let mut state = 20_261_227_u64;
+    let mut random = |limit: usize| {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1);
+        usize::try_from(state >> 33).unwrap() % limit
+    };
+    let rates = [
+        ("NOR", "23", ""),
+        ("INT", "13", ""),
+        ("RED", "6", ""),
+        ("ISE", "0", "M07"),
+    ];
+    let (mut issued, mut corrected) = (0, 0);
+    for _ in 0..6 {
+        let mut lines = Vec::new();
+        for _ in 0..3 {
+            let (category, percent, _) = rates[random(4)];
+            let price = format!("{}.{:03}", random(40), random(1000));
+            lines.push((["1", "3", "10"][random(3)], price, category, percent));
+        }
+        let lines: Vec<_> = lines.iter().map(|it| (it.0, &*it.1, it.2, it.3)).collect();
+        it.invoice_of(&lines).await;
+        let mut notes: Vec<Uuid> = Vec::new();
+        for step in 0..22 {
+            let line = u16::try_from(random(3) + 1).unwrap();
+            let price = lines[usize::from(line) - 1].1;
+            let quantity = ["1", "0.5", "2"][random(3)];
+            let result = match random(6) {
+                0 | 1 => it.credit(&[(line, quantity, price)]).await,
+                2 => it.discount(&[(line, quantity, "0.017")]).await,
+                3 if !notes.is_empty() => {
+                    let note = notes[random(notes.len())];
+                    match it.cancel(note).await {
+                        Ok(()) => notes.retain(|it| *it != note),
+                        Err(IssueError::HasLaterNotes) => {}
+                        Err(error) => panic!("{error}"),
+                    }
+                    continue;
+                }
+                _ => {
+                    let (category, percent, reason) = rates[random(4)];
+                    let due = [(line, category, percent, reason)];
+                    let mut result = it.correct_vat(it.credit, &due).await;
+                    if refused(&result, CorrectionError::OtherKindOfNote) {
+                        result = it.correct_vat(it.debit, &due).await;
+                    }
+                    corrected += i32::from(result.is_ok());
+                    result
+                }
+            };
+            match result {
+                Ok(note) => {
+                    issued += 1;
+                    notes.push(note.id);
+                }
+                Err(IssueError::CannotCorrect(_)) => {}
+                Err(error) => panic!("{error}"),
+            }
+            let (left, negative) = balance_left(&mut it).await;
+            assert!(!negative, "step {step}: {left}");
+            assert_eq!(left, balance(&mut it).await, "step {step}");
+        }
+        // Without the notes, from the last to the first, the invoice is whole again.
+        while let Some(last) = notes.pop() {
+            it.cancel(last).await.unwrap();
+        }
+        let whole = format!("{} + {}", it.invoice.net, it.invoice.vat);
+        assert_eq!(balance_left(&mut it).await.0, whole);
+    }
+    assert!(issued > 40 && corrected > 15, "{issued} {corrected}");
+    assert_eq!(it.verify().await, Vec::<String>::new());
+}
+
+/// Several people correct the same line, return units and cancel, all at once.
+#[tokio::test(flavor = "multi_thread")]
+async fn corrections_of_vat_at_once_never_pass_the_invoice() {
+    let mut it = notes().await;
+    let other = it.it.company.add_series(&mut it.it.app, "NC", "P").await;
+    for _ in 0..4 {
+        it.invoice_of(&[("10", "100", "NOR", "23")]).await;
+        let mut tasks = JoinSet::new();
+        for number in 0..12 {
+            let series = if number % 2 == 0 { it.credit } else { other };
+            let draft = match number % 3 {
+                0 => it.vat_draft(series, &[TO_REDUCED]).await,
+                _ => it.draft(series, &[(1, "2", "100")]).await,
+            };
+            let (issuer, company) = (Arc::clone(&it.it.issuer), it.it.company.clone());
+            tasks.spawn(async move {
+                let note = insist(&issuer, &company, draft).await;
+                if number == 1 {
+                    let cancelled = match &note {
+                        Ok(note) => company.cancel(&issuer, note.id, "Engano").await,
+                        Err(_) => return note,
+                    };
+                    let refused = matches!(cancelled, Err(IssueError::HasLaterNotes));
+                    assert!(refused || cancelled.is_ok(), "{:?}", cancelled.err());
+                }
+                note
+            });
+        }
+        let results = tasks.join_all().await;
+        for result in &results {
+            assert!(
+                matches!(result, Ok(_) | Err(IssueError::CannotCorrect(_))),
+                "{:?}",
+                result.as_ref().err()
+            );
+        }
+        let is_correction = |it: &&Document| it.lines[0].charged_vat.is_some();
+        let done = results.iter().filter_map(|it| it.as_ref().ok());
+        assert!(done.filter(is_correction).count() <= 1);
+        let (left, negative) = balance_left(&mut it).await;
+        assert!(!negative, "{left}");
+        assert_eq!(left, balance(&mut it).await);
+    }
+    assert_eq!(it.verify().await, Vec::<String>::new());
+}
