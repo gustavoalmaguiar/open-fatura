@@ -40,13 +40,10 @@ pub struct VatOnlyLine {
     pub charged: LineTax,
     /// What they should have.
     pub due: LineTax,
-    /// The difference between the two, in whole cents. The rounding depends on the other lines of
-    /// the invoice, so it can be zero in a cheap one, but not in all of them. Together they are the
-    /// difference between the totals of the invoice, before and after.
-    ///
-    /// Changing one line at a time can give minus one cent in some of them, and documents and
-    /// SAF-T have no negative values. To share the cents of each invoice, follow the highest
-    /// difference so far, but never go over the final one of that invoice.
+    /// The VAT that this note corrects in the line, in whole cents. The invoice rounds the VAT of
+    /// each rate, not of each line, so whoever calls this has to share the cents between the lines
+    /// that go to the same rate. In a cheap line it can be zero, but not in all of them, and it's
+    /// never negative, because documents and SAF-T have no negative values.
     pub vat: Decimal,
 }
 
