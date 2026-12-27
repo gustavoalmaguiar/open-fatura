@@ -167,3 +167,6 @@ Por agora, neste caso vai a taxa que foi cobrada: 23%, com uma base de 1000. O m
 
 **7.9. Como se corrige a região do imposto?** Uma venda de 1000 euros saiu a 23% no continente e devia ter saído a 16% nos Açores. O Ofício-Circulado n.º 25131/2026 só fala de taxas erradas (pontos 22 a 25). Uma nota só pela diferença, de 70 euros, deixava os 230 no continente e tirava 70 aos Açores, que deviam ter 160.
 Por agora, uma nota só de IVA não passa de uma taxa para a de outra região ou país. Se a venda saiu sem imposto, ou não o devia ter, passa: a nota leva o imposto todo, e não uma diferença. Nos outros casos, resta creditar tudo e faturar de novo (ponto 65). Está em `motor/src/totals.rs`.
+
+**7.10. Que data de entrega leva uma nota?** O campo `TaxPointDate` é a data em que os bens seguiram ou o serviço foi prestado (Portaria n.º 302/2016, anexo I, 4.1.4.19.9), e numa fatura tem de ser a verdadeira, se for anterior (pergunta frequente 2772). Nenhum dos dois diz qual é numa nota. No ficheiro de demonstração da AT, a nota de débito `1N 8/00001` corrige uma fatura de outubro e leva a data da nota, de dezembro.
+Por agora, fica a da nota, como nesse ficheiro, e quem a escreve pode pôr outra. Está em `servidor/src/draft.rs`.
