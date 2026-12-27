@@ -300,6 +300,180 @@ async fn issued_documents_never_change() {
     }
 }
 
+/// What the tables refuse by themselves, even from their owner. Each case is a row that would be
+/// right, except for one thing.
+#[tokio::test]
+async fn every_table_has_its_limits() {
+    let server = two_companies().await;
+    let mut owner = server.connect(OWNER).await;
+    let company = |nif: &str, zone: &str| {
+        format!(
+            "insert into companies (id, nif, name, address, city, postal_code, time_zone)
+                 values ('{{C}}1', '{nif}', 'Outra', 'Rua', 'Braga', '4700-001', '{zone}')"
+        )
+    };
+    let member = |code: &str, role: &str| {
+        format!(
+            "insert into users values ('{{C}}9');
+             insert into memberships values ('{{C}}1', '{{C}}9', '{code}', 'Outro', '{role}')"
+        )
+    };
+    let series = |kind: &str, validation: &str, last: &str| {
+        format!(
+            "insert into series (company_id, kind, code, validation_code, last_number)
+                 values ('{{C}}1', '{kind}', 'Z', '{validation}', {last})"
+        )
+    };
+    let customer = |code: &str| {
+        format!(
+            "insert into customers (company_id, code, nif, name, address, city, postal_code, country)
+                 values ('{{C}}1', '{code}', '599999993', 'Outro', 'Rua', 'Porto', '4000-001', 'PT')"
+        )
+    };
+    let product = |code: &str, kind: &str| {
+        format!(
+            "insert into products (company_id, code, kind, description, unit)
+                 values ('{{C}}1', '{code}', '{kind}', 'Outro', 'h')"
+        )
+    };
+    // In a series that already starts below zero, or the number wouldn't be the next one.
+    let negative = "insert into series (company_id, id, kind, code, validation_code, last_number,
+                last_saved_at)
+            values ('{C}1', '{C}2', 'FT', 'Z', 'ZZZZ9999', -2, '2026-01-01Z');"
+        .to_string()
+        + &DOCUMENT
+            .replace("'{C}8', '{C}3'", "'{C}9', '{C}2'")
+            .replace("1, 'FT A/1', 'AAAA1111-1'", "-1, 'FT Z/-1', 'ZZZZ9999--1'");
+    let failure = |report: &str| {
+        format!(
+            "insert into integrity_failures (company_id, problem, closed_at, report)
+                 values ('{{C}}1', 'x', now(), {report})"
+        )
+    };
+    // The next document, with something in the place of something else.
+    let document = |old: &str, new: &str| {
+        let next = next_document();
+        assert_eq!(next.matches(old).count(), 1, "{old}");
+        next.replace(old, new)
+    };
+    let line = "'h', 1, 10, 0,\n            'PT', 'NOR', 23, '2026-03-10')";
+    let line_with = |quantity: &str, price: &str, discount: &str, vat: &str| {
+        let new =
+            format!("'h', {quantity}, {price}, {discount}, 'PT', 'NOR', {vat}, '2026-03-10')");
+        document(line, &new)
+    };
+
+    // The same rows without anything wrong, so that what follows is refused for its own reason.
+    for (company, right) in [
+        ('c', company("599999993", "Atlantic/Azores")),
+        ('a', member("outro@x", "member")),
+        ('a', series("FT", "ZZZZ9999", "0")),
+        ('a', customer("C9")),
+        ('a', product("P9", "S")),
+        ('a', line_with("0", "0", "100", "100")),
+        ('a', failure("'x'")),
+    ] {
+        assert!(
+            run(&mut owner, Some(company), &of(company, &right))
+                .await
+                .is_ok(),
+            "{right}"
+        );
+    }
+
+    let server = two_companies().await;
+    let mut owner = server.connect(OWNER).await;
+    for (company, wrong, constraint) in [
+        (
+            'c',
+            company("099999993", "Atlantic/Azores"),
+            "companies_nif_check",
+        ),
+        (
+            'c',
+            company("599999993", "Europe/Madrid"),
+            "companies_time_zone_check",
+        ),
+        ('a', member("um dois", "member"), "memberships_code_check"),
+        ('a', member("outro", "owner"), "memberships_role_check"),
+        ('a', series("XX", "ZZZZ9999", "0"), "series_kind_check"),
+        (
+            'a',
+            series("FT", "ZZZZ999", "0"),
+            "series_validation_code_check",
+        ),
+        ('a', series("FT", "ZZZZ9999", "1"), "series_check"),
+        ('a', customer("C1"), "customers_company_id_code_key"),
+        ('a', product("P1", "S"), "products_company_id_code_key"),
+        ('a', product("P9", "X"), "products_kind_check"),
+        ('a', negative, "documents_number_check"),
+        ('a', document("'[]'", "'{}'"), "documents_taxes_check"),
+        (
+            'a',
+            document("2.30, 12.30", "-2.30, 7.70"),
+            "documents_vat_check",
+        ),
+        (
+            'a',
+            document("172), 1,", "171), 1,"),
+            "documents_signature_check",
+        ),
+        (
+            'a',
+            document("172), 1,", "172), 0,"),
+            "documents_key_version_check",
+        ),
+        (
+            'a',
+            document(
+                "1, sha256(''));\n    insert into document_lines",
+                "1, '');\n    insert into document_lines",
+            ),
+            "documents_content_hash_check",
+        ),
+        (
+            'a',
+            line_with("-1", "10", "0", "23"),
+            "document_lines_quantity_check",
+        ),
+        (
+            'a',
+            line_with("1", "-10", "0", "23"),
+            "document_lines_unit_price_check",
+        ),
+        (
+            'a',
+            line_with("1", "10", "100.01", "23"),
+            "document_lines_discount_percent_check",
+        ),
+        (
+            'a',
+            line_with("1", "10", "0", "100.01"),
+            "document_lines_vat_percent_check",
+        ),
+        // No VAT, and no reason for it (3.2.6).
+        ('a', line_with("1", "10", "0", "0"), "document_lines_check"),
+        // A reason without what has to be printed (2.2.14).
+        (
+            'a',
+            line_with("1", "10", "0", "0")
+                .replace(
+                    "vat_percent, tax_point_date",
+                    "vat_percent, exemption_code, tax_point_date",
+                )
+                .replace("'NOR', 0,", "'ISE', 0, 'M07',"),
+            "document_lines_check1",
+        ),
+        // Decreto-Lei n.º 28/2019, article 11(2)(c): only a technical report lets the company go on.
+        ('a', failure("null"), "integrity_failures_check"),
+    ] {
+        let result = run(&mut owner, Some(company), &of(company, &wrong)).await;
+        let expected = format!("constraint \"{constraint}\"");
+        let refused = matches!(&result, Err(why) if why.contains(&expected));
+        assert!(refused, "{constraint}: {result:?}");
+    }
+}
+
 /// Decreto-Lei n.º 28/2019, article 11(2)(c): without this, a failure could go away without a report.
 #[tokio::test]
 async fn what_can_change_never_goes_away() {

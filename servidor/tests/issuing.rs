@@ -14,7 +14,7 @@ use sqlx::{AssertSqlSafe, Connection, Executor};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::task::JoinSet;
-use tokio::time::sleep;
+use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
 #[tokio::test]
@@ -844,6 +844,22 @@ async fn a_new_hash_does_not_hide_a_change() {
         it.try_issue(draft).await,
         Err(IssueError::Stopped)
     ));
+}
+
+/// Whoever is waiting has to get an answer, even if something keeps the series and never ends.
+#[tokio::test]
+async fn nobody_waits_for_a_series_for_ever() {
+    let mut it = setup().await;
+    let draft = it.company.draft(&mut it.app).await;
+    let mut busy = it.server.connect(ADMIN).await;
+    busy.execute("begin; select from series for update")
+        .await
+        .unwrap();
+    // It gives up after 10 s.
+    let result = timeout(Duration::from_secs(30), it.try_issue(draft)).await;
+    assert!(matches!(result, Ok(Err(IssueError::Busy))));
+    busy.execute("rollback").await.unwrap();
+    assert_eq!(it.try_issue(draft).await.unwrap().number, 1);
 }
 
 /// The series can be busy for some seconds, and people can leave the company in the meantime.

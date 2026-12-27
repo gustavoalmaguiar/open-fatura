@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """What `scripts/sabotage.py` breaks, one at a time: a name, the file, the text to find, the text to
-put there, and the tests to try first. Every protection of the server has at least one.
+put there, and the tests to try first.
+
+Whoever adds a protection adds its entry. Some old rules still have none, such as the foreign keys
+and part of the permissions.
 
 If a migration replaces a function, the entries about it have to point to the new one.
 """
@@ -125,6 +128,37 @@ SABOTAGES = [
     ("signature not checked", "servidor/src/integrity.rs", "    if intact {\n        Ok(document)", "    if intact || true {\n        Ok(document)", ["--test", "issuing"]),
     ("code too long", "servidor/migrations/0002_issue.sql", "check (length(validation_code) <= 50)", "check (true)", ["--test", "issuing"]),
     ("stop not saved", "servidor/src/issue.rs", "            tx.commit().await?;\n            Ok(IssueError::Stopped)", "            Ok(IssueError::Stopped)", ["--test", "cancelling"]),
+    # What the tables take
+    ("NIF of a company without a shape", "servidor/migrations/0001_tables.sql", "nif text not null check (nif ~ '^[1-9][0-9]{8}$')", "nif text not null check (true)", ["--test", "protections"]),
+    ("any time zone", "servidor/migrations/0001_tables.sql", "time_zone text not null default 'Europe/Lisbon'\n        check (time_zone in ('Europe/Lisbon', 'Atlantic/Madeira', 'Atlantic/Azores'))", "time_zone text not null default 'Europe/Lisbon'\n        check (true)", ["--test", "protections"]),
+    ("user code that SAF-T does not take", "servidor/migrations/0001_tables.sql", "-- `SourceID` in SAF-T, which takes 30 characters.\n    code text not null check (code ~ '^[A-Za-z0-9._@-]{1,30}$')", "-- `SourceID` in SAF-T, which takes 30 characters.\n    code text not null check (true)", ["--test", "protections"]),
+    ("any role", "servidor/migrations/0001_tables.sql", "role text not null check (role in ('admin', 'member'))", "role text not null check (true)", ["--test", "protections"]),
+    ("any type of series in the tables", "servidor/migrations/0001_tables.sql", "kind text not null check (kind in ('FT', 'FS', 'FR', 'ND', 'NC'))", "kind text not null check (true)", ["--test", "protections"]),
+    ("series identifier that the AT does not take", "servidor/migrations/0001_tables.sql", "-- The same rule as `is_series_identifier` in the engine.\n    code text not null check (\n        length(code) <= 35\n        and code ~ '^[A-Za-z0-9]+([._-][A-Za-z0-9]+)*$'\n        and code !~* '^AT'\n    )", "-- The same rule as `is_series_identifier` in the engine.\n    code text not null check (true)", ["--test", "protections"]),
+    ("any validation code", "servidor/migrations/0001_tables.sql", "-- Given by the AT. It goes in the ATCUD.\n    validation_code text not null check (validation_code ~ '^[A-Za-z0-9]{8,}$')", "-- Given by the AT. It goes in the ATCUD.\n    validation_code text not null check (true)", ["--test", "protections"]),
+    ("series with a number and no time", "servidor/migrations/0001_tables.sql", "check ((last_number = 0) = (last_saved_at is null))", "check (true)", ["--test", "protections"]),
+    ("product code too long", "servidor/migrations/0001_tables.sql", "-- `ProductCode` in SAF-T.\n    code text not null check (length(code) between 1 and 60)", "-- `ProductCode` in SAF-T.\n    code text not null check (true)", ["--test", "protections"]),
+    ("any type of product", "servidor/migrations/0001_tables.sql", "kind text not null check (kind in ('P', 'S', 'O', 'E', 'I'))", "kind text not null check (true)", ["--test", "protections"]),
+    ("failure closed without a report", "servidor/migrations/0001_tables.sql", "closed_at timestamptz check (closed_at is null or report is not null)", "closed_at timestamptz check (true)", ["--test", "protections"]),
+    ("document without a real number", "servidor/migrations/0001_tables.sql", "number bigint not null check (number > 0)", "number bigint not null check (true)", ["--test", "protections"]),
+    ("taxes that are not a list", "servidor/migrations/0001_tables.sql", "taxes jsonb not null check (jsonb_typeof(taxes) = 'array')", "taxes jsonb not null check (true)", ["--test", "protections"]),
+    ("VAT that is not an amount", "servidor/migrations/0001_tables.sql", "vat numeric not null check (vat >= 0 and vat < 'infinity' and scale(vat) = 2)", "vat numeric not null check (true)", ["--test", "protections"]),
+    ("signature of any length", "servidor/migrations/0001_tables.sql", "signature text not null check (length(signature) = 172)", "signature text not null check (true)", ["--test", "protections"]),
+    ("key version that does not exist", "servidor/migrations/0001_tables.sql", "key_version integer not null check (key_version > 0)", "key_version integer not null check (true)", ["--test", "protections"]),
+    ("content hash of any length", "servidor/migrations/0001_tables.sql", "content_hash bytea not null check (length(content_hash) = 32)", "content_hash bytea not null check (true)", ["--test", "protections"]),
+    ("negative quantity", "servidor/migrations/0001_tables.sql", "quantity numeric not null check (quantity >= 0 and quantity < 'infinity')", "quantity numeric not null check (true)", ["--test", "protections"]),
+    ("negative price", "servidor/migrations/0001_tables.sql", "unit_price numeric not null check (unit_price >= 0 and unit_price < 'infinity')", "unit_price numeric not null check (true)", ["--test", "protections"]),
+    ("discount over 100%", "servidor/migrations/0001_tables.sql", "discount_percent numeric not null check (discount_percent between 0 and 100)", "discount_percent numeric not null check (true)", ["--test", "protections"]),
+    ("VAT over 100%", "servidor/migrations/0001_tables.sql", "vat_percent numeric not null check (vat_percent between 0 and 100)", "vat_percent numeric not null check (true)", ["--test", "protections"]),
+    ("exempt line without a reason", "servidor/migrations/0001_tables.sql", "exemption_code text check ((exemption_code is null) = (vat_percent > 0))", "exemption_code text check (true)", ["--test", "protections"]),
+    ("exemption without a mention", "servidor/migrations/0001_tables.sql", "exemption_mention text check ((exemption_mention is null) = (exemption_code is null))", "exemption_mention text check (true)", ["--test", "protections"]),
+    ("customer called final consumer", "servidor/migrations/0001_tables.sql", " and lower(code) <> 'consumidor final'", "", ["--test", "protections"]),
+    ("code of a customer with documents can change", "servidor/migrations/0001_tables.sql", "if (new.company_id, new.id, new.code, new.has_documents)\n        <> (old.company_id, old.id, old.code, old.has_documents)\n    then\n        raise exception 'the customer has documents'", "if false\n    then\n        raise exception 'the customer has documents'", ["--test", "protections"]),
+    ("product with documents can be deleted", "servidor/migrations/0001_tables.sql", "raise exception 'the product has documents' using errcode = 'restrict_violation';", "return old;", ["--test", "protections"]),
+    ("two customers with the same code", "servidor/migrations/0001_tables.sql", "has_documents boolean not null default false,\n    primary key (company_id, id),\n    unique (company_id, code)\n);\n\ncreate table products", "has_documents boolean not null default false,\n    primary key (company_id, id)\n);\n\ncreate table products", ["--test", "protections"]),
+    ("two products with the same code", "servidor/migrations/0001_tables.sql", "has_documents boolean not null default false,\n    primary key (company_id, id),\n    unique (company_id, code)\n);\n\n-- Drafts", "has_documents boolean not null default false,\n    primary key (company_id, id)\n);\n\n-- Drafts", ["--test", "protections"]),
+    ("waits for the series for ever", "servidor/src/issue.rs", "         set local lock_timeout = '10s';\n", "", ["--test", "issuing"]),
+    ("reason of a cancellation of any length", "servidor/migrations/0001_tables.sql", "reason text not null check (length(reason) between 1 and 50)", "reason text not null", ["--test", "cancelling"]),
     # Cancelling
     ("cancellation without a reason", "servidor/migrations/0003_cancel.sql", "add constraint cancellations_say_why check (reason ~ '[^[:space:]]')", "add constraint cancellations_say_why check (true)", ["--test", "protections"]),
     ("stopped company cancels", "servidor/migrations/0004_correct.sql", "raise exception 'the company is stopped' using errcode = 'restrict_violation';", "null;", ["--test", "protections"]),
