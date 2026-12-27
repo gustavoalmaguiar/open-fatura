@@ -163,9 +163,10 @@ $$;
 -- rounded. If not, what is left could be a cent short of what a return of everything takes. The law
 -- doesn't say what to do with the cents (docs/duvidas-at.md, 7.1). When nothing else is left at the
 -- old rate, everything that is still there goes away. If not, the other lines keep what they need.
+-- First what leaves each rate, and then what comes in, or the order of the lines would matter.
 --
 -- In a cheap line the difference can be zero, but it never goes the wrong way. The cent that is
--- missing goes to the next line of the same rate.
+-- missing goes to the next line of the same rate or, after the last one, to one before it.
 create function vat_to_correct(p_invoice uuid, p_except uuid, p_lines jsonb)
     returns table (
         line smallint, quantity numeric, charged_vat_category text, charged_vat_percent numeric,
@@ -183,13 +184,16 @@ declare
     old_rate text;
     new_rate text;
     net numeric;
-    old_net numeric;
-    new_net numeric;
+    rate_net numeric;
     -- What the lines before couldn't take, by rate.
     carried jsonb := '{}';
     carry numeric;
     kept_base numeric;
     kept_vat numeric;
+    found_lines jsonb[] := '{}';
+    found jsonb;
+    percent numeric;
+    spare numeric;
 begin
     for original in
         select o.line_number,
@@ -221,48 +225,74 @@ begin
         order by w.position
     loop
         old_rate := rates ->> wanted.line::text;
-        new_rate := concat_ws(
-            ' ', wanted.tax_region, wanted.vat_category, trim_scale(wanted.vat_percent)
-        );
         net := (nets ->> wanted.line::text)::numeric;
-        select coalesce(sum(n.value::numeric) filter (where rates ->> n.key = old_rate), 0),
-                coalesce(sum(n.value::numeric) filter (where rates ->> n.key = new_rate), 0)
-            into old_net, new_net
-            from jsonb_each_text(nets) n;
+        select sum(n.value::numeric) into rate_net
+            from jsonb_each_text(nets) n where rates ->> n.key = old_rate;
 
-        line := wanted.line;
-        -- If they all came back for less than they cost, what's left is still of all of them.
-        quantity := coalesce(nullif(wanted.sold - wanted.returned, 0), wanted.sold);
-        charged_vat_category := wanted.old_category;
-        charged_vat_percent := wanted.old_percent;
         vat_base := (bases ->> old_rate)::numeric;
         charged_vat := (vats ->> old_rate)::numeric;
         if net = 0 then
             vat_base := 0;
             charged_vat := 0;
-        elsif old_net > net then
-            kept_base := round(old_net - net, 2);
-            kept_vat := round((old_net - net) * wanted.old_percent * 0.01, 2);
-            vat_base := greatest(least(round(old_net, 2), vat_base) - kept_base, 0);
+        elsif rate_net > net then
+            kept_base := round(rate_net - net, 2);
+            kept_vat := round((rate_net - net) * wanted.old_percent * 0.01, 2);
+            vat_base := greatest(least(round(rate_net, 2), vat_base) - kept_base, 0);
             charged_vat := greatest(
-                least(round(old_net * wanted.old_percent * 0.01, 2), charged_vat) - kept_vat, 0
+                least(round(rate_net * wanted.old_percent * 0.01, 2), charged_vat) - kept_vat, 0
             );
         end if;
+        rates := rates - wanted.line::text;
+        bases := bases || jsonb_build_object(old_rate, (bases ->> old_rate)::numeric - vat_base);
+        vats := vats || jsonb_build_object(old_rate, (vats ->> old_rate)::numeric - charged_vat);
+        found_lines := found_lines || jsonb_build_object(
+            'line', wanted.line, 'category', wanted.old_category, 'percent', wanted.old_percent,
+            'base', vat_base, 'charged', charged_vat, 'due_percent', wanted.vat_percent,
+            'to', concat_ws(
+                ' ', wanted.tax_region, wanted.vat_category, trim_scale(wanted.vat_percent)
+            ),
+            -- If they all came back for less than they cost, what's left is still of all of them.
+            'quantity', coalesce(nullif(wanted.sold - wanted.returned, 0), wanted.sold)
+        );
+    end loop;
+
+    for place in 1..coalesce(cardinality(found_lines), 0) loop
+        found := found_lines[place];
+        new_rate := found ->> 'to';
+        net := (nets ->> (found ->> 'line'))::numeric;
+        percent := (found ->> 'due_percent')::numeric;
+        charged_vat := (found ->> 'charged')::numeric;
+        select coalesce(sum(n.value::numeric), 0) into rate_net
+            from jsonb_each_text(nets) n where rates ->> n.key = new_rate;
         carry := coalesce((carried ->> new_rate)::numeric, 0)
-            + round((new_net + net) * wanted.vat_percent * 0.01, 2)
-            - round(new_net * wanted.vat_percent * 0.01, 2);
-        due_vat := case when wanted.vat_percent < wanted.old_percent
+            + round((rate_net + net) * percent * 0.01, 2) - round(rate_net * percent * 0.01, 2);
+        due_vat := case when percent < (found ->> 'percent')::numeric
             then greatest(least(carry, charged_vat), 0) else greatest(carry, charged_vat) end;
         carried := carried || jsonb_build_object(new_rate, carry - due_vat);
-        rates := rates || jsonb_build_object(wanted.line, new_rate);
-        bases := bases || jsonb_build_object(old_rate, (bases ->> old_rate)::numeric - vat_base);
-        bases := bases || jsonb_build_object(
-            new_rate, coalesce((bases ->> new_rate)::numeric, 0) + vat_base
-        );
-        vats := vats || jsonb_build_object(old_rate, (vats ->> old_rate)::numeric - charged_vat);
-        vats := vats || jsonb_build_object(
-            new_rate, coalesce((vats ->> new_rate)::numeric, 0) + due_vat
-        );
+        rates := rates || jsonb_build_object(found ->> 'line', new_rate);
+        found_lines[place] := found || jsonb_build_object('due', due_vat);
+    end loop;
+
+    for place in reverse cardinality(found_lines)..1 loop
+        found := found_lines[place];
+        new_rate := found ->> 'to';
+        carry := (carried ->> new_rate)::numeric;
+        spare := (found ->> 'charged')::numeric - (found ->> 'due')::numeric;
+        -- Both have the same sign: too little is due after a credit, and too much after a debit.
+        spare := sign(carry) * least(abs(carry), greatest(spare * sign(carry), 0));
+        found_lines[place] := found
+            || jsonb_build_object('due', (found ->> 'due')::numeric + spare);
+        carried := carried || jsonb_build_object(new_rate, carry - spare);
+    end loop;
+
+    foreach found in array found_lines loop
+        line := (found ->> 'line')::smallint;
+        quantity := (found ->> 'quantity')::numeric;
+        charged_vat_category := found ->> 'category';
+        charged_vat_percent := (found ->> 'percent')::numeric;
+        vat_base := (found ->> 'base')::numeric;
+        charged_vat := (found ->> 'charged')::numeric;
+        due_vat := (found ->> 'due')::numeric;
         return next;
     end loop;
 end $$;

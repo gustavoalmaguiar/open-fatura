@@ -1681,6 +1681,21 @@ async fn a_correction_leaves_what_the_other_lines_need() {
     }
 }
 
+/// Each return rounded its VAT down, and the last line of the rate takes everything that is left.
+#[tokio::test]
+async fn a_correction_leaves_no_cents_at_the_old_rate() {
+    let mut it = notes().await;
+    // 13.20 x 23% is 3.04, and 1.32 x 23% is 0.30.
+    it.invoice_of(&[("10", "1.32", "NOR", "23")]).await;
+    for _ in 0..9 {
+        it.credit(&[(1, "1", "1.32")]).await.unwrap();
+    }
+    assert_eq!(it.left().await, ["23: 1.32 + 0.34"]);
+    let note = it.correct_vat(it.credit, &[TO_REDUCED]).await.unwrap();
+    assert_eq!(note.vat, "0.26");
+    assert_eq!(it.left().await, ["6: 1.32 + 0.08"]);
+}
+
 /// Ofício-Circulado n.º 25131/2026, point 25. Together they are 11 cents short, but the rounding leaves
 /// one of the lines without any.
 #[tokio::test]
@@ -1709,6 +1724,21 @@ async fn corrects_lines_that_do_not_change_a_cent() {
     let note = it.correct_vat(it.credit, &all).await.unwrap();
     assert_eq!(note.vat, "0.05");
     assert_eq!(it.left().await, ["22: 5.00 + 1.10"]);
+    // Fifteen of 0.07 euros go from 0.23 to 0.24 of VAT, or the other way around. The last one has a
+    // cent to give back, and there is no other after it.
+    for (charged, series, due, left) in [
+        ("22", it.debit, "23", "23: 1.05 + 0.24"),
+        ("23", it.credit, "22", "22: 1.05 + 0.23"),
+    ] {
+        it.invoice_of(&[("1", "0.07", "NOR", charged); 15]).await;
+        let all: Vec<_> = (1..=15).map(|line| (line, "NOR", due, "")).collect();
+        let note = it.correct_vat(series, &all).await.unwrap();
+        assert_eq!(note.vat, "0.01", "{charged}");
+        assert_eq!(it.left().await, [left]);
+        let everything: Vec<_> = (1..=15).map(|line| (line, "1", "0.07")).collect();
+        it.credit(&everything).await.unwrap();
+        assert_eq!(it.left().await, Vec::<String>::new());
+    }
     // But one where nothing is left isn't corrected with the others.
     it.invoice_of(&[("1", "10", "NOR", "23"); 2]).await;
     it.credit(&[(2, "1", "10")]).await.unwrap();
@@ -1729,6 +1759,16 @@ async fn lines_can_take_the_place_of_others() {
         // 10.80 at 23%, 13% and 6% are 2.484, 1.404 and 0.648.
         assert_eq!(note.vat, "1.83");
         assert_eq!(it.left().await, ["6: 10.80 + 0.65", "13: 10.80 + 1.40"]);
+    }
+    // What comes in doesn't change what goes out. 0.57 at 13% and 0.02 at 23% are 0.0741 and 0.0046.
+    let (into, out) = ((1, "INT", "13", ""), (2, "NOR", "23", ""));
+    for order in [[into, out], [out, into]] {
+        it.invoice_of(&[("1", "0.57", "RED", "6"), ("1", "0.02", "INT", "13")])
+            .await;
+        assert_eq!(it.invoice.vat, "0.03");
+        let note = it.correct_vat(it.debit, &order).await.unwrap();
+        assert_eq!(note.vat, "0.04");
+        assert_eq!(it.left().await, ["13: 0.57 + 0.07", "23: 0.02 + 0.00"]);
     }
 }
 

@@ -191,4 +191,4 @@ Por agora, não: anulam-se da última para a primeira. Está em `servidor/migrat
 Por agora, o programa ainda não emite essas faturas com a referência.
 
 **7.17. Uma nota só de IVA pode ter uma linha em que o imposto não muda?** Em dez linhas de 1,10 euros a 22%, que deviam ser a 23%, faltam 0,11 euros, e com o arredondamento há uma que fica com zero. O Ofício-Circulado n.º 25131/2026 manda corrigir a taxa (pontos 23 e 25), mas não fala do arredondamento.
-Por agora, sim, se a nota, no total, corrigir pelo menos um cêntimo. No SAF-T, essa linha sai com `TaxBase` zero, que o esquema aceita. Está em `motor/src/totals.rs`.
+Por agora, sim, se a nota, no total, corrigir pelo menos um cêntimo. No SAF-T, essa linha sai com `TaxBase` zero, que o esquema aceita. Está em `motor/src/totals.rs`. Nenhuma linha vai no sentido contrário ao da nota. Por isso, numa fatura com várias taxas e linhas de poucos cêntimos, o IVA que fica pode estar a um ou dois cêntimos do certo: 0,04 euros a 6%, ao lado de 0,12 euros a 4%, passam para 4% e o imposto teria de subir um cêntimo numa nota de crédito.
