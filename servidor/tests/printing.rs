@@ -661,6 +661,26 @@ async fn cancelling_does_not_wait_for_the_printer() {
     }
 }
 
+/// Each rate is rounded by itself, so the lines added all together can be a cent away from the total.
+#[tokio::test]
+async fn the_amount_carried_over_is_the_same_as_the_total() {
+    let mut it = printer().await;
+    // 13 lines are 4.485, which are 4.49. Both rates are 8.98, and all the lines are 8.97.
+    let rates = [("NOR", "23"), ("RED", "6")];
+    let lines: Vec<_> = (0..26)
+        .map(|it| rates[it % 2])
+        .map(|(category, rate)| ["Consultoria", "1", "0.345", "0", category, rate, "", ""])
+        .collect();
+    let document = it.invoice(&lines).await;
+    let page = it.print(&document).await;
+    // The last page only has the totals.
+    let (_, last) = page.rsplit_once("Transportado").unwrap();
+    assert!(!last.contains("Consultoria"), "{last}");
+    assert_eq!(document.net, "8.98");
+    assert_has(last, &["8,98 €", "Total sem IVA 8,98 €"]);
+    assert!(!page.contains("8,97"), "{page}");
+}
+
 /// Someone can write where it is from the folder of the server.
 #[tokio::test]
 async fn the_program_can_have_a_relative_path() {

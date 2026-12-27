@@ -10,6 +10,7 @@ use open_fatura_motor::{Decimal, RoundingStrategy, printed_characters};
 use serde::Serialize;
 use sqlx::types::Json;
 use sqlx::{Postgres, Row, Transaction};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::time::Duration;
@@ -437,7 +438,7 @@ fn rows(document: &Document, reasons: &mut Vec<String>) -> Result<Rows, IssueErr
     if !has_discount {
         columns.remove(3);
     }
-    let mut sum = Decimal::ZERO;
+    let mut carried = Carried::default();
     let mut rows = Vec::new();
     let has_one_date = operation_date(document).is_some();
     let is_credit = document.kind() == Some(InvoiceType::CreditNote);
@@ -451,7 +452,12 @@ fn rows(document: &Document, reasons: &mut Vec<String>) -> Result<Rows, IssueErr
             value.checked_mul(Decimal::new(1, 2))
         })()
         .ok_or(SaftError::InvalidField("UnitPrice"))?;
-        sum = add(sum, value)?;
+        let tax = (
+            line.tax_region.as_str(),
+            line.vat_category.as_str(),
+            percent(&line.vat_percent)?,
+        );
+        let carried = carried.with(tax, value)?;
         let mut cells = vec![
             description(line, has_one_date, is_credit),
             quantity_of(line)?,
@@ -466,10 +472,7 @@ fn rows(document: &Document, reasons: &mut Vec<String>) -> Result<Rows, IssueErr
             };
             cells.insert(3, discount);
         }
-        rows.push(SheetRow {
-            cells,
-            carried: money(sum),
-        });
+        rows.push(SheetRow { cells, carried });
     }
     Ok((columns, rows))
 }
@@ -488,7 +491,7 @@ fn vat_rows(document: &Document, reasons: &mut Vec<String>) -> Result<Rows, Issu
         "IVA corrigido",
         "Diferença",
     ];
-    let mut sum = Decimal::ZERO;
+    let mut carried = Carried::default();
     let mut rows = Vec::new();
     let has_one_date = operation_date(document).is_some();
     for line in &document.lines {
@@ -502,8 +505,14 @@ fn vat_rows(document: &Document, reasons: &mut Vec<String>) -> Result<Rows, Issu
             .checked_sub(due)
             .ok_or(SaftError::InvalidField("TaxBase"))?
             .abs();
-        sum = add(sum, difference)?;
         let charged_percent = line.charged_vat_percent.as_deref().unwrap_or_default();
+        let charged_category = line.charged_vat_category.as_deref().unwrap_or_default();
+        let tax = (
+            line.tax_region.as_str(),
+            charged_category,
+            percent(charged_percent)?,
+        );
+        let carried = carried.with(tax, difference)?;
         rows.push(SheetRow {
             cells: vec![
                 // It changes neither the units nor the price.
@@ -516,10 +525,35 @@ fn vat_rows(document: &Document, reasons: &mut Vec<String>) -> Result<Rows, Issu
                 money(due),
                 money(difference),
             ],
-            carried: money(sum),
+            carried,
         });
     }
     Ok((columns, rows))
+}
+
+/// What the lines up to one of them add up to. It's rounded for each tax, as in the totals. All the lines
+/// together could be a cent away from them.
+#[derive(Default)]
+struct Carried<'a> {
+    /// The exact sum of each region, category and rate, and the rounded one.
+    taxes: BTreeMap<(&'a str, &'a str, Decimal), (Decimal, Decimal)>,
+    total: Decimal,
+}
+
+impl<'a> Carried<'a> {
+    /// The text for the end of a page, once this line is there.
+    fn with(
+        &mut self,
+        tax: (&'a str, &'a str, Decimal),
+        value: Decimal,
+    ) -> Result<String, SaftError> {
+        let (exact, rounded) = self.taxes.entry(tax).or_default();
+        let without = add(self.total, -*rounded)?;
+        *exact = add(*exact, value)?;
+        *rounded = exact.round_dp_with_strategy(2, RoundingStrategy::MidpointAwayFromZero);
+        self.total = add(without, *rounded)?;
+        Ok(money(self.total))
+    }
 }
 
 fn add(sum: Decimal, value: Decimal) -> Result<Decimal, SaftError> {

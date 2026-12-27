@@ -366,6 +366,8 @@ SABOTAGES = [
     ("letters read in the wrong way leave no sign", "impressao/src/world.rs", "        return Some(EMPTY_BOX);", "        return None;", ["-p", "open-fatura-impressao", "--test", "printing"]),
     ("old invoice that cannot be corrected", "servidor/src/letters.rs", "    let copies = is_note(document);", "    let copies = false;", ["--test", "migrating"]),
     ("old invoice of a customer without a visible name", "servidor/src/letters.rs", "(!is_note(document)).then_some(&document.customer_name)", "Some(&document.customer_name)", ["--test", "migrating"]),
+    ("amount carried over is rounded only once", "servidor/src/print.rs", "self.taxes.entry(tax)", "self.taxes.entry((\"\", \"\", tax.2 - tax.2))", ["--test", "printing"]),
+    ("old description that cannot be corrected", "servidor/src/issue.rs", "Some(invoice) => descriptions(&mut tx, invoice.id).await?,", "Some(invoice) if false => descriptions(&mut tx, invoice.id).await?,\n            Some(_) => Vec::new(),", ["--test", "migrating"]),
     ("two people get the original at once", "servidor/src/print.rs", "\"select * from lock_document($1, $2)\"", "\"select active_code($2) as user_code, issued_json($1) as issued\"", ["--test", "printing"]),
     ("cancelled document that looks good", "servidor/src/print.rs", "        notices.push(\"DOCUMENTO ANULADO\");\n", "", ["--test", "printing"]),
     ("copy that looks like the original", "servidor/src/print.rs", "        notices.push(\"2.ª via, não é o original\");\n", "", ["--test", "printing"]),

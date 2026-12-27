@@ -85,8 +85,9 @@ fn is_blank(text: &str) -> bool {
 /// changed, and would always have an empty box there.
 ///
 /// A note copies the customer and the unit from its invoice, which may be from before this rule. It
-/// can't change them, so they aren't looked at, or that invoice could never be corrected.
-pub(crate) fn unprintable(document: &Document) -> String {
+/// can't change them, so they aren't looked at, or that invoice could never be corrected. It also starts
+/// with the descriptions of the invoice, which are in `copied`.
+pub(crate) fn unprintable(document: &Document, copied: &[String]) -> String {
     let own_texts = [
         &document.issuer_name,
         &document.issuer_address,
@@ -106,7 +107,7 @@ pub(crate) fn unprintable(document: &Document) -> String {
     ];
     let copies = is_note(document);
     let line_texts = document.lines.iter().flat_map(|line| {
-        let always = [&line.description, &line.tax_region];
+        let description = Some(&line.description).filter(|it| !copied.contains(it));
         let sometimes = [
             &line.exemption_mention,
             &line.corrects_document_number,
@@ -114,7 +115,11 @@ pub(crate) fn unprintable(document: &Document) -> String {
         ];
         let unit = (!copies).then_some(&line.unit);
         let sometimes = sometimes.into_iter().flatten();
-        always.into_iter().chain(sometimes).chain(unit)
+        [&line.tax_region]
+            .into_iter()
+            .chain(sometimes)
+            .chain(description)
+            .chain(unit)
     });
     let mut missing = String::new();
     let customer = customer.into_iter().filter(|_| !copies);
@@ -132,9 +137,10 @@ pub(crate) fn unprintable(document: &Document) -> String {
 }
 
 /// The field that would show nothing on paper, with the name that it has in SAF-T.
-pub(crate) fn blank_field(document: &Document) -> Option<&'static str> {
+pub(crate) fn blank_field(document: &Document, copied: &[String]) -> Option<&'static str> {
     let customer = (!is_note(document)).then_some(&document.customer_name);
-    let mut descriptions = document.lines.iter().map(|line| &line.description);
+    let descriptions = document.lines.iter().map(|line| &line.description);
+    let mut descriptions = descriptions.filter(|it| !copied.contains(it));
     let mut names = customer.into_iter().chain([&document.issuer_name]);
     if names.any(|it| is_blank(it)) {
         Some("CompanyName")

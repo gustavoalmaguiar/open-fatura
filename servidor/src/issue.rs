@@ -54,7 +54,9 @@ pub enum IssueError {
     Stopped,
     /// The customer or a product changed at the same time, or the series is too busy. Try again.
     Busy,
-    /// Its PDF couldn't show these characters, such as an emoji. Nothing was issued.
+    /// Its PDF couldn't show these characters, such as an emoji. Nothing was issued. If they are in the
+    /// name of a customer with documents and no NIF, that name can't change any more, and it takes a new
+    /// customer.
     CannotPrint(String),
     /// The document exists, but there is no PDF of it.
     Printing(PrintingError),
@@ -228,6 +230,20 @@ impl From<io::Error> for IssueError {
     }
 }
 
+/// The descriptions of the lines of an invoice, which its notes start with.
+async fn descriptions(
+    tx: &mut Transaction<'_, Postgres>,
+    invoice: Uuid,
+) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar(
+        "select distinct description from document_lines
+         where company_id = current_company() and document_id = $1",
+    )
+    .bind(invoice)
+    .fetch_all(&mut **tx)
+    .await
+}
+
 /// How many lines a document can have. In the worst case, this many take 3.5 seconds to print, and
 /// 950 MB.
 const LONGEST_DOCUMENT: usize = 2000;
@@ -344,11 +360,15 @@ impl Issuer {
         )?;
         let invoice_date = content.corrects.as_ref().map(|it| it.date.as_str());
         check(&document, invoice_date, &lines, &totals)?;
-        let missing = unprintable(&document);
+        let copied = match &content.corrects {
+            Some(invoice) => descriptions(&mut tx, invoice.id).await?,
+            None => Vec::new(),
+        };
+        let missing = unprintable(&document, &copied);
         if !missing.is_empty() {
             return Err(IssueError::CannotPrint(missing));
         }
-        if let Some(field) = blank_field(&document) {
+        if let Some(field) = blank_field(&document, &copied) {
             return Err(SaftError::InvalidField(field).into());
         }
         if content.corrects.is_some() {
