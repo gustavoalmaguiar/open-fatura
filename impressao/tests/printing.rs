@@ -1,0 +1,327 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#![allow(clippy::unwrap_used, clippy::float_arithmetic)]
+use hayro::hayro_interpret::InterpreterSettings;
+use hayro::hayro_syntax::Pdf;
+use hayro::{RenderCache, RenderSettings, render};
+use open_fatura_impressao::{PrintError, Row, Sheet, print};
+
+const QR: &str = "A:599999993*B:999999990*C:PT*D:FT*E:N*F:20261227*G:FT FORM/1*H:FORM0001-1*I1:PT*\
+                  I7:100.00*I8:23.00*N:23.00*O:123.00*Q:AbCd*R:0";
+/// Pixels for each point when a page is drawn.
+const SCALE: f32 = 3.0;
+
+fn text(it: &str) -> String {
+    it.to_string()
+}
+
+fn sheet(descriptions: &[&str]) -> Sheet {
+    let rows = descriptions
+        .iter()
+        .zip(1..)
+        .map(|(description, number)| Row {
+            cells: vec![
+                text(description),
+                text("1"),
+                text("10,00"),
+                text("23%"),
+                text("10,00"),
+            ],
+            carried: format!("{number}0,00 €"),
+        });
+    let titles = |it: &[&str]| it.iter().map(|it| text(it)).collect::<Vec<_>>();
+    Sheet {
+        title: text("Fatura"),
+        number: text("FT FORM/1"),
+        date: text("2026-12-27"),
+        issuer: titles(&[
+            "Produtor de Exemplo",
+            "Rua A, 1",
+            "1000-001 Lisboa",
+            "NIF 599999993",
+        ]),
+        notices: titles(&["Documento emitido para fins de Formação"]),
+        watermark: text("FORMAÇÃO"),
+        customer: titles(&["Consumidor final"]),
+        details: vec![],
+        columns: titles(&["Descrição", "Qtd.", "Preço", "IVA", "Valor"]),
+        rows: rows.collect(),
+        nothing_carried: text("0,00 €"),
+        taxes: vec![
+            titles(&["Taxa", "Base", "IVA"]),
+            titles(&["23%", "100,00", "23,00"]),
+        ],
+        reasons: titles(&["(1) Isento artigo 9.º do CIVA"]),
+        totals: vec![
+            (text("Total sem IVA"), text("100,00 €")),
+            (text("Total"), text("123,00 €")),
+        ],
+        signature: text("AbCd"),
+        atcud: text("ATCUD:FORM0001-1"),
+        qr: text(QR),
+    }
+}
+
+/// The text of each page, with single spaces.
+fn pages(pdf: &[u8]) -> Vec<String> {
+    let pages = pdf_extract::extract_text_from_mem_by_pages(pdf).unwrap();
+    let one_space = |it: String| it.split_whitespace().collect::<Vec<_>>().join(" ");
+    pages.into_iter().map(one_space).collect()
+}
+
+/// A page as it's printed, in black and white. The watermark is lighter, and doesn't show.
+struct Drawn {
+    width: usize,
+    height: usize,
+    ink: Vec<bool>,
+}
+
+fn millimetres(pixels: usize) -> f32 {
+    f32::from(u16::try_from(pixels).unwrap()) / SCALE / 72.0 * 25.4
+}
+
+impl Drawn {
+    fn new(pdf: &[u8], page: usize) -> Self {
+        let pdf = Pdf::new(pdf.to_vec()).unwrap();
+        let settings = RenderSettings {
+            x_scale: SCALE,
+            y_scale: SCALE,
+            ..Default::default()
+        };
+        let (cache, how) = (RenderCache::new(), InterpreterSettings::default());
+        let image = render(&pdf.pages()[page], &cache, &how, &settings);
+        let (pixels, _) = image.data_as_u8_slice().as_chunks::<4>();
+        Self {
+            width: image.width().into(),
+            height: image.height().into(),
+            ink: pixels.iter().map(|it| it[3] > 128 && it[0] < 100).collect(),
+        }
+    }
+
+    /// How many millimetres from the left the ink goes, on the whole page.
+    fn right_edge(&self) -> f32 {
+        let inked = self.ink.iter().enumerate().filter(|(_, ink)| **ink);
+        millimetres(inked.map(|(place, _)| place % self.width).max().unwrap())
+    }
+
+    /// The text of the QR code and where it is: left, top, right and bottom, in millimetres.
+    fn qr_code(&self) -> Option<(String, [f32; 4])> {
+        let light = |x, y| if self.ink[y * self.width + x] { 0 } else { 255 };
+        let mut image = rqrr::PreparedImage::prepare_from_greyscale(self.width, self.height, light);
+        let grids = image.detect_grids();
+        let grid = grids.first()?;
+        let (_, content) = grid.decode().unwrap();
+        let sides = [
+            grid.bounds.iter().map(|it| it.x).min()?,
+            grid.bounds.iter().map(|it| it.y).min()?,
+            grid.bounds.iter().map(|it| it.x).max()?,
+            grid.bounds.iter().map(|it| it.y).max()?,
+        ];
+        let sides = sides.map(|it| millimetres(it.try_into().unwrap()));
+        Some((content, sides))
+    }
+}
+
+#[test]
+fn prints_everything_on_one_page() {
+    let sheet = sheet(&["Consultoria"]);
+    let pages = pages(&print(&sheet).unwrap());
+    let [page] = &pages[..] else {
+        panic!("{} pages", pages.len());
+    };
+    for expected in [
+        "Fatura FT FORM/1",
+        "2026-12-27",
+        "Produtor de Exemplo",
+        "NIF 599999993",
+        "Documento emitido para fins de Formação",
+        "FORMAÇÃO",
+        "Consumidor final",
+        "Consultoria 1 10,00 23% 10,00",
+        "(1) Isento artigo 9.º do CIVA",
+        "123,00 €",
+        "AbCd",
+        "ATCUD:FORM0001-1",
+        "Página 1 de 1",
+    ] {
+        assert!(page.contains(expected), "{expected}: {page}");
+    }
+    // Nothing is carried in a single page.
+    assert!(!page.contains("ransport"), "{page}");
+}
+
+/// Despacho n.º 8632/2014, 2.2.11, and Portaria n.º 195/2020, article 4(3).
+#[test]
+fn every_page_says_what_the_law_asks() {
+    let sheet = sheet(&["Consultoria"; 120]);
+    let pages = pages(&print(&sheet).unwrap());
+    let count = pages.len();
+    assert!(count > 2);
+    let mut carried = 0;
+    for (number, page) in (1..).zip(&pages) {
+        for expected in [
+            text("Fatura FT FORM/1"),
+            text("Documento emitido para fins de Formação"),
+            text("FORMAÇÃO"),
+            text("ATCUD:FORM0001-1"),
+            format!("Página {number} de {count}"),
+        ] {
+            assert!(page.contains(&expected), "{number}, {expected}: {page}");
+        }
+        // The last one may have only the totals.
+        let has_lines = page.contains("Consultoria");
+        assert!(has_lines || number == count, "{page}");
+        let has_titles = page.contains("Descrição Qtd. Preço IVA Valor");
+        assert_eq!(has_titles, has_lines, "{page}");
+        let start = format!("Transportado {carried}0,00 €");
+        assert_eq!(page.contains(&start), number > 1, "{start}: {page}");
+        carried += page.matches("Consultoria").count();
+        let end = format!("A transportar {carried}0,00 €");
+        assert_eq!(page.contains(&end), number < count, "{end}: {page}");
+        // The totals are only on the last one.
+        for total in ["123,00 €", "Total sem IVA", "Taxa Base IVA"] {
+            assert_eq!(page.contains(total), number == count, "{total}: {page}");
+        }
+    }
+    assert_eq!(carried, 120);
+}
+
+/// Every number of lines, so that the totals fall in every place of a page.
+#[test]
+fn no_line_is_lost_wherever_the_page_ends() {
+    for count in 1..=60 {
+        let descriptions: Vec<_> = (0..count).map(|it| format!("Artigo-{it}.")).collect();
+        let descriptions: Vec<_> = descriptions.iter().map(String::as_str).collect();
+        let pages = pages(&print(&sheet(&descriptions)).unwrap());
+        let all = pages.join(" ");
+        for description in descriptions {
+            assert_eq!(
+                all.matches(description).count(),
+                1,
+                "{count}: {description}"
+            );
+        }
+        let last = pages.last().unwrap();
+        assert!(
+            last.contains("Total sem IVA") && last.contains("ATCUD"),
+            "{count}"
+        );
+        assert_eq!(all.matches("Total sem IVA").count(), 1, "{count}");
+    }
+}
+
+/// Technical specifications of the QR code, section 2, and frequently asked question 4125.
+#[test]
+fn the_qr_code_can_be_read_and_has_the_right_size() {
+    let long = format!(
+        "{QR}*S:{}",
+        "TB;PT50000000000000000000000;1230.00;".repeat(5)
+    );
+    for (content, lines) in [(QR, 1), (QR, 120), (&long, 1)] {
+        let sheet = Sheet {
+            qr: text(content),
+            ..sheet(&vec!["Consultoria"; lines])
+        };
+        let pdf = print(&sheet).unwrap();
+        let last = pages(&pdf).len() - 1;
+        for page in 0..last {
+            assert_eq!(Drawn::new(&pdf, page).qr_code(), None);
+        }
+        let (read, [left, top, right, bottom]) = Drawn::new(&pdf, last).qr_code().unwrap();
+        assert_eq!(read, content);
+        // The drawing is measured in pixels, with an error of up to 0.2 mm.
+        assert!(right - left > 29.8 && bottom - top > 29.8, "{left} {right}");
+        assert!(left > 9.0 && right < 201.0 && top > 9.0 && bottom < 288.0);
+    }
+}
+
+/// It comes from customers, and from files of other programs.
+#[test]
+fn hostile_text_is_only_text() {
+    for hostile in [
+        "#read(\"/etc/passwd\")",
+        "*Olá* _mundo_ $x^2$ #panic(\"fim\")",
+        "= Título - lista <etiqueta> @ref",
+        "]#[ \" \\u{41} // nada /* nada */ ` ~ --- ...",
+        "https://exemplo.pt/?a=1&b=<script>",
+        "<!-- --> ' \" &amp; %PDF-1.7 endstream",
+    ] {
+        let mut sheet = sheet(&[hostile]);
+        sheet.customer = vec![text(hostile)];
+        sheet.issuer = vec![text(hostile)];
+        sheet.details = vec![(text("Motivo"), text(hostile))];
+        sheet.reasons = vec![text(hostile)];
+        let pdf = print(&sheet).unwrap();
+        let page = pages(&pdf).join(" ");
+        assert_eq!(page.matches(hostile).count(), 5, "{hostile}: {page}");
+        // Decreto-Lei n.º 28/2019, article 29: nothing that can run.
+        for code in ["/JavaScript", "/JS", "/Launch", "/EmbeddedFile", "/URI"] {
+            let found = pdf.windows(code.len()).any(|it| it == code.as_bytes());
+            assert!(!found, "{code}");
+        }
+    }
+}
+
+#[test]
+fn long_text_stays_on_the_page() {
+    let (words, word) = ("palavras compridas ".repeat(10), "x".repeat(200));
+    for long in [words.trim(), &word] {
+        let mut sheet = sheet(&[long, "Consultoria"]);
+        sheet.customer = vec![text(long)];
+        sheet.issuer = vec![text(long), text("Rua A, 1")];
+        sheet.details = vec![(text("Motivo"), text(long))];
+        let pdf = print(&sheet).unwrap();
+        // The page has 210 mm, and a margin of 15.
+        let edge = Drawn::new(&pdf, 0).right_edge();
+        assert!((194.0..195.5).contains(&edge), "{edge}");
+        let page = pages(&pdf).join(" ");
+        let squeeze = |it: &str| it.replace(char::is_whitespace, "");
+        let found = squeeze(&page).matches(&squeeze(long)).count();
+        assert_eq!(found, 4, "{page}");
+    }
+}
+
+/// Two servers, or two years, have to give the same file.
+#[test]
+fn the_same_document_gives_the_same_bytes() {
+    let sheet = sheet(&["Consultoria"; 40]);
+    let first = print(&sheet).unwrap();
+    assert!(first == print(&sheet).unwrap());
+    let other = Sheet {
+        date: text("2026-12-28"),
+        ..sheet
+    };
+    assert!(first != print(&other).unwrap());
+}
+
+#[test]
+fn says_which_characters_it_cannot_print() {
+    assert!(print(&sheet(&["Łódź Ñandú Дмитрий Ελλάς – “aspas” ½ m² €"])).is_ok());
+    for (description, missing) in [
+        ("Loja 😀", "😀"),
+        ("北京公司", "北京公司"),
+        ("a\u{7}b", "\u{7}"),
+    ] {
+        let mut sheet = sheet(&["Consultoria"]);
+        sheet.customer = vec![text(description)];
+        let result = print(&sheet);
+        assert_eq!(result, Err(PrintError::MissingCharacters(text(missing))));
+    }
+}
+
+#[test]
+fn refuses_what_does_not_make_a_document() {
+    let good = sheet(&["Consultoria"]);
+    let refused = |change: &dyn Fn(&mut Sheet)| {
+        let mut sheet = good.clone();
+        change(&mut sheet);
+        print(&sheet)
+    };
+    let invalid = |field| Err(PrintError::InvalidSheet(field));
+    assert_eq!(refused(&|it| it.date = text("27-12-2026")), invalid("date"));
+    assert_eq!(refused(&|it| it.date = text("2026-02-30")), invalid("date"));
+    assert_eq!(refused(&|it| it.rows.clear()), invalid("rows"));
+    assert_eq!(refused(&|it| drop(it.rows[0].cells.pop())), invalid("rows"));
+    assert_eq!(refused(&|it| drop(it.taxes[1].pop())), invalid("taxes"));
+    assert_eq!(refused(&|it| it.qr = "x".repeat(4000)), invalid("qr"));
+    assert_eq!(refused(&|it| it.qr.clear()), invalid("qr"));
+}
