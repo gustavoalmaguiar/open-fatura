@@ -138,8 +138,11 @@ def cargo_test(copy, *arguments, limit=None):
 
 def failures(copy, arguments):
     """The tests that failed, and why that says nothing about the protection, if it doesn't."""
-    # Without the option, a test that has nothing to do with it could hide the ones after it.
-    code, output = cargo_test(copy, "--no-fail-fast", *arguments, limit=SECONDS)
+    # Building doesn't count for the limit, because in a busy computer it can take longer.
+    code, output = cargo_test(copy, "--no-run", *arguments)
+    if not code:
+        # Without this option, a test that has nothing to do with it could hide the ones after it.
+        code, output = cargo_test(copy, "--no-fail-fast", *arguments, limit=SECONDS)
     (copy / "target" / "tests.log").write_text(output)
     if code is None:
         return [], f"HUNG for {SECONDS} s"

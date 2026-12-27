@@ -12,6 +12,8 @@ compile or measure anything else in the meantime.
 import json
 import os
 import platform
+import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -47,8 +49,14 @@ def main():
                 command, cwd=ROOT / "servidor", stdout=subprocess.DEVNULL, **options
             )
 
+        # Whatever stops this script, it still cleans up.
+        for way_to_stop in [signal.SIGTERM, signal.SIGHUP]:
+            signal.signal(way_to_stop, lambda *_: sys.exit(1))
         began = time.monotonic()
-        server = start("prepare", env=environment, stdin=subprocess.PIPE)
+        # In a group of its own, or Ctrl-C would end it before it deletes its database.
+        server = start(
+            "prepare", env=environment, stdin=subprocess.PIPE, start_new_session=True
+        )
         try:
             while not (folder / "facts").exists():
                 if server.poll() is not None:
@@ -76,9 +84,16 @@ def main():
                     line += f", {exported} documents, {size:.0f} MB"
                 print(line, flush=True)
         finally:
-            # The server and its folder go away when its input ends.
+            # The server and its folder go away when its input ends, unless it's still issuing.
             server.stdin.close()
-            server.wait()
+            try:
+                server.wait(5)
+            except subprocess.TimeoutExpired:
+                os.killpg(server.pid, signal.SIGTERM)
+                server.wait()
+                time.sleep(3)
+                for left in Path("/tmp").glob(f"ofs-{server.pid}-*"):
+                    shutil.rmtree(left, ignore_errors=True)
 
 
 if __name__ == "__main__":
