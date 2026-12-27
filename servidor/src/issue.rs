@@ -14,6 +14,7 @@ use open_fatura_motor::{
 use sqlx::postgres::{PgConnection, PgPool};
 use sqlx::types::Json;
 use sqlx::{AssertSqlSafe, Postgres, Row, Transaction};
+use std::collections::BTreeSet;
 use std::{error, fmt, io};
 use uuid::Uuid;
 
@@ -247,6 +248,14 @@ async fn descriptions(
 /// How many lines a document can have. In the worst case, this many take 3.5 seconds to print, and
 /// 950 MB.
 const LONGEST_DOCUMENT: usize = 2000;
+
+/// The lines of the invoice that each line corrects, or `None` in a sale. An invoice from before this
+/// rule may have more, and only a note with all of its lines leaves no cents to correct. So a note can
+/// be longer if it has each one only once, which is never longer than the invoice.
+fn is_too_long(corrected: &[Option<u16>]) -> bool {
+    let different: BTreeSet<_> = corrected.iter().flatten().collect();
+    corrected.len() > LONGEST_DOCUMENT && different.len() < corrected.len()
+}
 /// What goes in the documents of final consumers (Portaria n.º 302/2016, annex I, 2.2).
 pub(crate) const FINAL_CONSUMER: &str = "Consumidor final";
 pub(crate) const FINAL_CONSUMER_NIF: &str = "999999990";
@@ -713,7 +722,11 @@ impl Series {
         }
         // Our rule. An issued document can't be made shorter, and one that is too long to print would
         // never have a PDF.
-        if draft.lines.len() > LONGEST_DOCUMENT {
+        let corrected = draft
+            .lines
+            .iter()
+            .map(|it| Some(it.corrects.as_ref()?.line_number));
+        if is_too_long(&corrected.collect::<Vec<_>>()) {
             return Err(SaftError::InvalidField("LineNumber").into());
         }
         draft.check_vat_note(&self.kind)?;
@@ -882,4 +895,25 @@ pub(crate) fn qr_message(document: &Document, totals: &Totals) -> Result<String,
     }
     .message()
     .map_err(IssueError::Qr)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_note_with_each_line_once_can_be_longer() {
+        let sale = |lines: usize| vec![None; lines];
+        let note = |lines: u16| (1..=lines).map(Some).collect::<Vec<_>>();
+        let twice = [note(2000), note(1)].concat();
+        for (lines, expected) in [
+            (sale(2000), false),
+            (sale(2001), true),
+            (note(2500), false),
+            (twice, true),
+            ([note(1000), note(1000)].concat(), false),
+        ] {
+            assert_eq!(is_too_long(&lines), expected, "{} lines", lines.len());
+        }
+    }
 }

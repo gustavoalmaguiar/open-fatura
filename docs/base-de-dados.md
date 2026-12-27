@@ -310,7 +310,7 @@ O programa `impressao/`, compilado para produção e corrido uma vez por documen
 | 2000 linhas, com 200 letras sem espaços, quatro ao mesmo tempo | 2,2 s | 611 MB | 2,8 MB |
 | O mesmo, numa nota só de IVA | 3,5 s | 951 MB | 3,4 MB |
 
-A primeira vez que o programa correu demorou 358 ms, porque ainda não estava em memória. Correm quatro ao mesmo tempo, no máximo. Por isso, um documento não pode ter mais de 2000 linhas: recusa-se antes de assinar, porque depois já não se podia encurtar, e ficava sem PDF. É uma regra nossa. Quatro dos piores ao mesmo tempo gastam perto de 4 GB. O tempo máximo é de 20 segundos, para um servidor até cinco vezes mais lento. O programa ocupa 32 MB em disco.
+A primeira vez que o programa correu demorou 358 ms, porque ainda não estava em memória. Correm quatro ao mesmo tempo, no máximo. Por isso, um documento não pode ter mais de 2000 linhas: recusa-se antes de assinar, porque depois já não se podia encurtar, e ficava sem PDF. É uma regra nossa. Só uma nota com cada linha da fatura uma vez pode ter mais, para se poder creditar inteira uma fatura de antes desta regra. Quatro dos piores ao mesmo tempo gastam perto de 4 GB. O tempo máximo é de 20 segundos, para um servidor até cinco vezes mais lento. O programa ocupa 32 MB em disco.
 
 ## O que rejeitei
 
