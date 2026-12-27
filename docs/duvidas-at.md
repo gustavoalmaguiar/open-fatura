@@ -142,13 +142,14 @@ Por agora, tem um, com os dados da última venda. Está em `servidor/src/saft.rs
 ## Pedido 7: notas de crédito e de débito
 
 **7.1. O que se faz ao cêntimo que sobra, ou que falta, quando se credita uma fatura às partes?** Cada nota arredonda o seu total. Três unidades a 0,335 euros dão 1,01, e três notas de uma unidade dão 1,02. O Despacho manda controlar as notas parciais "face às quantidades e valores" da fatura (3.2.7), mas não fala do arredondamento.
-Por agora, as notas nunca passam a base nem o IVA da fatura: a última é recusada até o preço baixar, e o que falta fica por creditar. Pode ser mais do que um cêntimo. Numa fatura de 10 unidades a 1,33 euros com IVA a 23%, dez notas de uma unidade deixam 0,13 euros por creditar. Nos recibos parciais do IVA de caixa, a AT deixa acertar a diferença no último, com um IVA um cêntimo ao lado da conta (pergunta frequente 2797). Não sabemos se isso vale para as notas de crédito. Está em `servidor/migrations/0004_correct.sql`.
+Por agora, as notas nunca passam a base nem o IVA da fatura: a última é recusada até o preço baixar, e o que falta fica por creditar. Pode ser mais do que um cêntimo. Numa fatura de 10 unidades a 1,33 euros com IVA a 23%, dez notas de uma unidade deixam 0,13 euros por creditar. Nos recibos parciais do IVA de caixa, a AT deixa acertar a diferença no último, com um IVA um cêntimo ao lado da conta (pergunta frequente 2797). Não sabemos se isso vale para as notas de crédito. Está em `servidor/migrations/0005_vat.sql`.
+Uma correção da taxa também acerta estes cêntimos: se não restar mais nada à taxa antiga, sai todo o IVA que lá estava, e entra o IVA certo do que resta.
 
 **7.2. Um abatimento no preço conta para a quantidade creditada?** O Código do IVA separa a devolução de mercadorias dos abatimentos e descontos (artigo 78.º, n.º 2). O Despacho manda controlar as quantidades e os valores (3.2.7), mas não diz como em cada caso, e o SAF-T não tem um campo que os distinga.
 Por agora, não conta. Cada linha de uma nota de crédito diz se as unidades foram devolvidas. Só essas gastam quantidade, e as duas gastam valor. No SAF-T, um desconto sai com as unidades a que se aplica e o que se tirou ao preço de cada uma.
 
 **7.3. Uma nota de crédito pode tirar o que uma nota de débito acrescentou, ou corrigir a própria nota de débito?** A Portaria n.º 302/2016 só prevê a referência a uma fatura ou fatura simplificada (anexo I, 4.1.4.19.10.1).
-Por agora, não. O limite é o da fatura, e uma nota errada anula-se.
+Por agora, não. O limite é o da fatura, e uma nota errada anula-se. Uma linha com uma nota de débito também não muda de taxa enquanto essa nota não for anulada, porque ficava com a taxa errada.
 
 **7.4. Que dados do cliente leva uma nota, se a ficha mudou depois da fatura?** Uma nota tem de identificar o cliente (Código do IVA, artigo 36.º, n.º 6). A lei não diz se é com a morada de hoje, nem o que fazer se a fatura saiu sem NIF e a ficha entretanto o ganhou.
 Por agora, leva os da fatura.
@@ -160,7 +161,7 @@ Por agora, uma nota está sempre no regime da fatura, e essa nota especial não 
 Por agora, não. Uma nota de débito só aumenta o preço das unidades que estão na fatura. As que faltaram vão noutra fatura.
 
 **7.7. Uma fatura está "totalmente retificada" quando já não tem valor, ou só quando também não há unidades por devolver?** O Despacho proíbe notas de crédito sobre documentos "já totalmente retificados" (3.3.7), sem dizer o que isso é. Muda o que se faz quando o cliente devolve uma oferta depois de creditado o resto.
-Por agora, basta não ter valor. Numa fatura toda gratuita, contam as unidades.
+Por agora, basta não ter valor. Numa fatura toda gratuita, contam as unidades. Se só o IVA foi todo creditado, a fatura ainda tem valor, e aceita outras notas.
 
 **7.8. Com que taxa sai no SAF-T uma nota só de IVA, quando a venda não devia ter imposto?** A AT manda pôr a taxa "que deve ser aplicada" e tirar daí a base: `TaxBase = imposto / (taxa × quantidade)` (pergunta frequente 2958). Se 1000 euros saíram a 23% e deviam ser isentos, há 230 euros a devolver, e nenhuma base vezes 0% dá 230. O esquema também não deixa pôr o motivo de isenção ao lado de uma taxa que não seja zero, e o Ofício-Circulado n.º 25131/2026 pede a menção "IVA - autoliquidação" na nota (exemplo 8), mas não fala do SAF-T.
 Por agora, neste caso vai a taxa que foi cobrada: 23%, com uma base de 1000. O motivo é obrigatório e fica para o documento impresso. Nos outros casos vai a taxa certa, como a AT pede, mesmo que a base não seja a da venda: de 23% para 6%, os 170 euros a devolver dão uma base de 2833,33. Está em `motor/src/totals.rs`, em `filed_under`.
@@ -170,3 +171,21 @@ Por agora, uma nota só de IVA não passa de uma taxa para a de outra região ou
 
 **7.10. Que data de entrega leva uma nota?** O campo `TaxPointDate` é a data em que os bens seguiram ou o serviço foi prestado (Portaria n.º 302/2016, anexo I, 4.1.4.19.9), e numa fatura tem de ser a verdadeira, se for anterior (pergunta frequente 2772). Nenhum dos dois diz qual é numa nota. No ficheiro de demonstração da AT, a nota de débito `1N 8/00001` corrige uma fatura de outubro e leva a data da nota, de dezembro.
 Por agora, fica a da nota, como nesse ficheiro, e quem a escreve pode pôr outra. Está em `servidor/src/draft.rs`.
+
+**7.11. A que taxa sai a nota de uma devolução, depois de corrigida a taxa da fatura?** O Ofício-Circulado n.º 25131/2026 diz que os documentos retificativos são "parte indissociável da fatura original" (ponto 3), mas não trata de duas notas seguidas sobre a mesma linha. O exemplo 12 é parecido, e usa a taxa já corrigida, mas é de um cliente que liquida ele próprio o imposto.
+Por agora, sai à taxa corrigida. À da fatura, uma venda de 1000 euros corrigida de 23% para 6% devolvia 115 euros de IVA por metade, quando só restam 60. Está em `servidor/migrations/0005_vat.sql`.
+
+**7.12. A taxa da mesma linha pode corrigir-se mais do que uma vez?** Nenhum texto que lemos fala disso.
+Por agora, sim. Cada correção parte da taxa que a anterior deixou.
+
+**7.13. Ainda se pode emitir uma nota só de IVA depois do prazo para recuperar o imposto?** Os textos limitam a regularização, a dois ou a quatro anos (Código do IVA, artigos 78.º, n.º 3, e 98.º, n.º 2; ofício, pontos 21 e 27). Não dizem se o documento ainda pode sair.
+Por agora, sai. Terá de ser o ecrã a avisar.
+
+**7.14. Uma nota de débito com o IVA que faltou a um consumidor final é proibida, ou só dispensada?** O ofício considera esse imposto incluído no preço, "sem necessidade de retificação da fatura original" (pontos 61 a 63, exemplo 16). A exceção é o preço ter sido acordado ou anunciado sem IVA. Mas o Código do IVA pede um documento retificativo sempre que o imposto muda (artigo 29.º, n.º 7).
+Por agora, só sai se alguém disser que é essa exceção, e isso fica registado. Só reconhecemos um consumidor final quando não há NIF. Está em `servidor/src/draft.rs`.
+
+**7.15. Pode anular-se uma nota que uma correção de IVA posterior já teve em conta?** O Despacho só fala de anular um documento que já foi retificado (3.3.8). Uma correção calcula-se sobre o que resta depois das notas anteriores, e as seguintes usam a taxa dela.
+Por agora, não: anulam-se da última para a primeira. Está em `servidor/migrations/0005_vat.sql`.
+
+**7.16. Em que campo do SAF-T é que uma fatura nova diz qual é a que corrige?** O ofício manda referi-la "expressamente", quando se credita tudo e se fatura de novo (ponto 66), mas não diz como. O campo `References` é para documentos retificativos (Despacho, 1.4), e o `OrderReferences` é para documentos de origem (1.3).
+Por agora, o programa ainda não emite essas faturas com a referência.

@@ -270,7 +270,7 @@ async fn never_credits_more_than_the_invoice_has() {
 }
 
 /// Código do IVA, article 78(2): goods can come back, and prices can go down. AT, Ofício-Circulado n.º
-/// 25120/2026, point 2: a note says what it changes in the invoice.
+/// 25131/2026, point 2: a note says what it changes in the invoice.
 #[tokio::test]
 async fn a_discount_does_not_return_the_units() {
     let mut it = notes().await;

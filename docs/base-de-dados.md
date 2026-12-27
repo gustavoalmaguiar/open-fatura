@@ -78,13 +78,38 @@ As regras estão numa função da base de dados, `check_correction`. A aplicaç�
 | As devoluções de uma linha, somadas, não passam a quantidade dessa linha. Um desconto também não se aplica a mais unidades do que essas | Despacho, 3.2.7 |
 | O valor das notas de crédito de uma linha, somado, não passa o dessa linha | Despacho, 3.2.7 |
 | O preço de uma nota de crédito, já com o desconto, não passa o da fatura | Despacho, 3.2.7 |
-| A base e o IVA de cada taxa, somados, não passam os da fatura | Despacho, 3.2.7 |
+| A base e o IVA de cada taxa não passam o que resta da fatura, já com as correções de IVA | Despacho, 3.2.7 |
 | Cada linha tem quantidade e muda alguma coisa: devolve unidades ou altera o preço. Sem isso, continuavam a sair notas de uma fatura já toda creditada | Despacho, 3.3.7 |
 | Uma nota de débito não devolve unidades, e não tem mais do que as que ficaram com o cliente. Cobrar outras seria uma venda nova ([dúvida 7.6](duvidas-at.md)) | Despacho, 3.3.9 |
 | O resumo do IVA da nota soma o mesmo que o total assinado | Regra nossa |
 | A série da nota tem o mesmo regime de IVA que a fatura | Perguntas frequentes da AT, 2769 |
 | A nota não tem uma data anterior à da fatura. Se for só a hora, dela ou das outras notas, pede-se confirmação do relógio | Código do IVA, artigo 78.º, n.º 1; Despacho, 3.4.3 |
 | Uma fatura só se anula depois de anuladas as suas notas | Despacho, 3.3.8 |
+| Uma nota só de IVA não tem mais nada, e tem cada linha uma só vez | Regra nossa |
+| O IVA cobrado a mais sai numa nota de crédito, e o que falta numa nota de débito | Ofício-Circulado n.º 25131/2026, pontos 23 e 25 |
+| Só se cobra a um consumidor final o IVA que faltou se alguém disser que o preço foi acordado ou anunciado sem IVA | Ofício-Circulado n.º 25131/2026, pontos 59 a 61 ([dúvida 7.14](duvidas-at.md)) |
+| Uma linha com uma nota de débito não muda de taxa antes de essa nota ser anulada | Regra nossa ([dúvida 7.3](duvidas-at.md)) |
+| À volta de uma correção de IVA, as notas anulam-se da última para a primeira | Regra nossa ([dúvida 7.15](duvidas-at.md)) |
+
+**Corrigir só o IVA.** Se a taxa estava errada, a nota corrige o imposto e não mexe no preço ([Ofício-Circulado n.º 25131/2026](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/instrucoes_administrativas/Documents/Oficio-circulado-25131-2026.pdf), pontos 23 e 25). Quem a escreve escolhe a linha e a taxa que ela devia ter, com o motivo de isenção, se for caso disso. O programa calcula o resto, e ninguém escreve o valor à mão.
+
+Corrige-se tudo o que ainda resta da linha. A partir daí, a linha tem a taxa nova, e é essa que as notas seguintes usam. Por exemplo, uma fatura de 1000 euros a 23% devia ser a 6%:
+
+| | Base | IVA que resta |
+|---|---|---|
+| Fatura | 1000 | 230 a 23% |
+| Nota de crédito só de IVA, de 170 euros | 1000 | 60 a 6% |
+| Devolução de metade, com 30 euros de IVA | 500 | 30 a 6% |
+
+Cada linha da nota guarda as duas taxas, a base, o IVA a cada uma delas e as notas que já existiam. Essa lista é que diz a ordem, porque dois documentos podem ter a mesma hora. As contas estão em `vat_to_correct`. A aplicação mostra-as no rascunho, e as tabelas voltam a fazê-las ao gravar.
+
+Nos cêntimos, se não restar mais nada à taxa antiga, sai todo o IVA que lá estava, e entra o IVA certo do que resta. Assim, o que resta pode sempre ser devolvido por inteiro.
+
+**O que o ecrã terá de perguntar ou avisar**, porque o programa não o consegue saber:
+- **Se o cliente soube da correção.** Sem prova disso, ou de que o imposto lhe foi devolvido, quem emite não pode recuperar o IVA (Código do IVA, artigo 78.º, n.º 5; ofício, pontos 11 a 15 e 23).
+- **Se ainda está no prazo.** O IVA cobrado a mais recupera-se em quatro anos, se a taxa estava errada, ou em dois, se foi um engano a escrever a fatura (ofício, quadro do ponto 21 e ponto 27). O programa não recusa a nota depois disso ([dúvida 7.13](duvidas-at.md)).
+- **Se um cliente com NIF é um consumidor final.** O programa só o reconhece quando não há NIF.
+- **Se a taxa existe** nessa região e nessa data. O programa não a compara com a lista do motor, tal como numa fatura.
 
 **Quem espera por quem.** Duas notas sobre a mesma fatura, em séries diferentes, não se cruzam na série. Por isso, quem corrige ou anula uma fatura, ou anula uma das suas notas, bloqueia primeiro essa fatura. A ordem é sempre a mesma: rascunho, fatura, série. Só depois disso se lê o que falta creditar.
 
@@ -111,7 +136,7 @@ Anula-se um documento que foi "invalidamente emitido". O original não pode fica
 
 A assinatura da AT cobre a data, a hora, o número, o total e a assinatura anterior. Não cobre, por exemplo, o nome do cliente ou as linhas. Por isso, cada documento guarda também um resumo SHA-256 de todo o seu conteúdo, incluindo a empresa e a série a que pertence.
 
-- **Ao emitir**, confere-se só o último documento da série. Uma nota confere também a fatura e as notas que dizem corrigi-la. Anular uma fatura confere as mesmas.
+- **Ao emitir**, confere-se só o último documento da série. Uma nota confere também a fatura e as notas que dizem corrigi-la. Anular uma fatura ou uma nota confere as mesmas.
 - **Ao pedir outra vez uma fatura já emitida**, confere-se essa fatura, porque pode ser para imprimir.
 - **`Issuer::verify`** confere todos os documentos da empresa, a cadeia de assinaturas, a hora que cada série guarda do seu último documento e as anulações. Também procura documentos cuja série desapareceu, notas cuja fatura desapareceu e linhas que ficaram sem documento. Tem de correr quando a aplicação arranca, uma vez por dia e antes de exportar o SAF-T. Ainda não há aplicação que a chame.
 
@@ -251,8 +276,9 @@ O Postgres é o dos testes, com só 16 MB para guardar dados em memória, e a m�
 ## O que isto não resolve
 
 - **Anos fiscais que não começam em janeiro.** A exportação conta sempre com o ano civil.
-- **Notas só de IVA.** Se a taxa estava errada, corrige-se só o imposto, com uma nota de crédito ou de débito ([Ofício-Circulado n.º 25131/2026](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/instrucoes_administrativas/Documents/Oficio-circulado-25131-2026.pdf), pontos 23 e 25). O motor já calcula e exporta essas linhas, mas o servidor ainda não as emite.
-- **Creditar tudo e faturar de novo.** É a alternativa que a AT aceita, por agora sem data para acabar (pontos 65 e 66). A nota de crédito já se consegue emitir. Falta a nova fatura dizer qual é a que corrige, porque só as notas têm essa referência.
+- **Mudar a região do imposto.** Uma nota só de IVA fica na região da fatura, mesmo quando o motor aceitaria outra ([dúvida 7.9](duvidas-at.md)). Resta creditar tudo e faturar de novo.
+- **Corrigir a taxa do que uma nota de débito acrescentou.** Anula-se a nota de débito, corrige-se a fatura e emite-se outra.
+- **Creditar tudo e faturar de novo.** É a alternativa que a AT aceita para uma taxa errada, por agora sem data para acabar ([Ofício-Circulado n.º 25131/2026](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/instrucoes_administrativas/Documents/Oficio-circulado-25131-2026.pdf), pontos 65 e 66). A nota de crédito já se consegue emitir. Falta a nova fatura dizer qual é a que corrige, porque só as notas têm essa referência ([dúvida 7.16](duvidas-at.md)).
 - **Anular ou creditar.** Um NIF errado ou uma venda que nunca existiu resolvem-se com a anulação da fatura (pontos 4 e 5), embora a AT também aceite por agora creditar tudo e faturar de novo (ponto 65). O programa não consegue saber o que aconteceu. Terá de ser o ecrã a perguntar.
 - **Devolver uma oferta depois de tudo creditado.** Se a fatura já não tem valor, não leva mais notas de crédito, mesmo que o cliente ainda devolva uma unidade gratuita. As duas devoluções têm de ir na mesma nota ([dúvida 7.7](duvidas-at.md)).
 - **Devolver pelo preço antigo.** Depois de um desconto, ainda se aceita a devolução de uma unidade pelo preço da fatura. O programa não segue o desconto de cada unidade, só garante que a soma nunca passa o valor da linha.
