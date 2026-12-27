@@ -44,8 +44,9 @@ pub struct VatOnlyLine {
     /// the invoice, so it can be zero in a cheap one, but not in all of them. Together they are the
     /// difference between the totals of the invoice, before and after.
     ///
-    /// Changing one line at a time can give minus one cent in some of them. Documents and SAF-T
-    /// have no negative values, so whoever shares the cents leaves that one for the next line.
+    /// Changing one line at a time can give minus one cent in some of them, and documents and
+    /// SAF-T have no negative values. To share the cents, follow the highest difference so far, but
+    /// never go over the one of the whole note.
     pub vat: Decimal,
 }
 
@@ -188,18 +189,14 @@ pub fn totals<'a, L: Into<AnyLine<'a>>>(
     /// What the lines of a group add up to: the base, and the VAT that comes without one.
     type Sums = (Decimal, Decimal);
     let mut groups = BTreeMap::<(TaxRegion, VatCategory, Decimal), Sums>::new();
-    // What the lines that correct only the VAT add up to, if there are any.
-    let mut all_corrected = None::<Decimal>;
-    for line in lines {
-        let line = line.into();
-        let (net, corrected) = match line {
+    let lines: Vec<AnyLine<'a>> = lines.into_iter().map(Into::into).collect();
+    for line in &lines {
+        let (net, corrected) = match *line {
             AnyLine::Sale(line) => (line_amounts(line)?.net, Decimal::ZERO),
             AnyLine::VatOnly(line) => {
                 unit_tax_base(line)?;
                 // Without the sign of a negative zero.
-                let vat = line.vat.normalize();
-                all_corrected = Some(add(all_corrected.unwrap_or_default(), vat)?);
-                (Decimal::ZERO, vat)
+                (Decimal::ZERO, line.vat.normalize())
             }
         };
         let tax = line.tax();
@@ -210,9 +207,7 @@ pub fn totals<'a, L: Into<AnyLine<'a>>>(
         *sums = (add(sums.0, net)?, add(sums.1, corrected)?);
     }
 
-    if all_corrected.is_some_and(|vat| vat.is_zero()) {
-        return Err(TotalsError::InvalidVatCorrection);
-    }
+    check_something_corrected(lines)?;
 
     let mut taxes = Vec::with_capacity(groups.len());
     let (mut net, mut vat) = (Decimal::ZERO, Decimal::ZERO);
@@ -263,6 +258,23 @@ pub(crate) fn line_amounts(line: &Line) -> Result<LineAmounts, TotalsError> {
         unit_price: percent_of(line.unit_price, paid)?,
         discount: percent_of(full, line.discount_percent)?,
     })
+}
+
+/// Refuses lines that correct only the VAT if all of them together have none to correct.
+pub(crate) fn check_something_corrected<'a>(
+    lines: impl IntoIterator<Item = AnyLine<'a>>,
+) -> Result<(), TotalsError> {
+    let mut corrections = lines.into_iter().filter_map(|line| match line {
+        AnyLine::Sale(_) => None,
+        AnyLine::VatOnly(line) => Some(line.vat),
+    });
+    // None of them is negative, so one is enough.
+    match corrections.next() {
+        Some(first) if first.is_zero() && corrections.all(|vat| vat.is_zero()) => {
+            Err(TotalsError::InvalidVatCorrection)
+        }
+        _ => Ok(()),
+    }
 }
 
 /// The base that gives the VAT of the line: `vat / (quantity x rate)`. `TaxBase` in SAF-T.

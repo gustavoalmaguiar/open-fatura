@@ -17,7 +17,7 @@ pub use types::{
 
 use crate::dates::{is_date, is_date_time};
 use crate::tax::is_country;
-use crate::totals::{line_amounts, unit_tax_base};
+use crate::totals::{check_something_corrected, line_amounts, unit_tax_base};
 use crate::{
     AnyLine, Decimal, DocumentNumber, TaxRegion, TotalsError, VatCategory, VatOnlyLine,
     printed_characters,
@@ -458,6 +458,8 @@ fn write_invoice<W: Write>(xml: &mut Xml<W>, invoice: &Invoice<'_>) -> Result<()
     if invoice.lines.is_empty() {
         return Err(SaftError::InvalidField("Line"));
     }
+    // The totals of the invoice may not come from `totals`, which also checks this.
+    check_something_corrected(invoice.lines.iter().map(|line| line.line))?;
     for (number, line) in (1..).zip(invoice.lines) {
         write_line(xml, number, line, invoice.kind)?;
     }
