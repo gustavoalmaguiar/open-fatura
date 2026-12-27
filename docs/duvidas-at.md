@@ -189,3 +189,6 @@ Por agora, não: anulam-se da última para a primeira. Está em `servidor/migrat
 
 **7.16. Em que campo do SAF-T é que uma fatura nova diz qual é a que corrige?** O ofício manda referi-la "expressamente", quando se credita tudo e se fatura de novo (ponto 66), mas não diz como. O campo `References` é para documentos retificativos (Despacho, 1.4), e o `OrderReferences` é para documentos de origem (1.3).
 Por agora, o programa ainda não emite essas faturas com a referência.
+
+**7.17. Uma nota só de IVA pode ter uma linha em que o imposto não muda?** Em dez linhas de 1,10 euros a 22%, que deviam ser a 23%, faltam 0,11 euros, e com o arredondamento há uma que fica com zero. O Ofício-Circulado n.º 25131/2026 manda corrigir a taxa (pontos 23 e 25), mas não fala do arredondamento.
+Por agora, sim, se a nota, no total, corrigir pelo menos um cêntimo. No SAF-T, essa linha sai com `TaxBase` zero, que o esquema aceita. Está em `motor/src/totals.rs`.

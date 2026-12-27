@@ -162,7 +162,10 @@ $$;
 -- each line takes the difference that it makes in what is left at the two rates, and not its own VAT
 -- rounded. If not, what is left could be a cent short of what a return of everything takes. The law
 -- doesn't say what to do with the cents (docs/duvidas-at.md, 7.1). When nothing else is left at the
--- old rate, everything that is still there goes away.
+-- old rate, everything that is still there goes away. If not, the other lines keep what they need.
+--
+-- In a cheap line the difference can be zero, but it never goes the wrong way. The cent that is
+-- missing goes to the next line of the same rate.
 create function vat_to_correct(p_invoice uuid, p_except uuid, p_lines jsonb)
     returns table (
         line smallint, quantity numeric, charged_vat_category text, charged_vat_percent numeric,
@@ -182,6 +185,11 @@ declare
     net numeric;
     old_net numeric;
     new_net numeric;
+    -- What the lines before couldn't take, by rate.
+    carried jsonb := '{}';
+    carry numeric;
+    kept_base numeric;
+    kept_vat numeric;
 begin
     for original in
         select o.line_number,
@@ -233,20 +241,28 @@ begin
             vat_base := 0;
             charged_vat := 0;
         elsif old_net > net then
-            vat_base := least(round(old_net, 2) - round(old_net - net, 2), vat_base);
-            charged_vat := least(
-                round(old_net * wanted.old_percent * 0.01, 2)
-                    - round((old_net - net) * wanted.old_percent * 0.01, 2),
-                charged_vat
+            kept_base := round(old_net - net, 2);
+            kept_vat := round((old_net - net) * wanted.old_percent * 0.01, 2);
+            vat_base := greatest(least(round(old_net, 2), vat_base) - kept_base, 0);
+            charged_vat := greatest(
+                least(round(old_net * wanted.old_percent * 0.01, 2), charged_vat) - kept_vat, 0
             );
         end if;
-        due_vat := round((new_net + net) * wanted.vat_percent * 0.01, 2)
+        carry := coalesce((carried ->> new_rate)::numeric, 0)
+            + round((new_net + net) * wanted.vat_percent * 0.01, 2)
             - round(new_net * wanted.vat_percent * 0.01, 2);
+        due_vat := case when wanted.vat_percent < wanted.old_percent
+            then greatest(least(carry, charged_vat), 0) else greatest(carry, charged_vat) end;
+        carried := carried || jsonb_build_object(new_rate, carry - due_vat);
         rates := rates || jsonb_build_object(wanted.line, new_rate);
+        bases := bases || jsonb_build_object(old_rate, (bases ->> old_rate)::numeric - vat_base);
         bases := bases || jsonb_build_object(
-            old_rate, (bases ->> old_rate)::numeric - vat_base
+            new_rate, coalesce((bases ->> new_rate)::numeric, 0) + vat_base
         );
         vats := vats || jsonb_build_object(old_rate, (vats ->> old_rate)::numeric - charged_vat);
+        vats := vats || jsonb_build_object(
+            new_rate, coalesce((vats ->> new_rate)::numeric, 0) + due_vat
+        );
         return next;
     end loop;
 end $$;
@@ -290,10 +306,9 @@ begin
         raise exception 'the line has a debit note that has to be cancelled first'
             using errcode = 'restrict_violation', constraint = 'correction_before_debits';
     end if;
-    if exists (
-        select from unnest(lines) l where (l.charged_vat > l.due_vat) <> is_credit
-            or l.charged_vat = l.due_vat
-    ) then
+    -- In a cheap line the rounding can hide the difference, but not in all of them. And there has to be
+    -- something left in each one.
+    if (select bool_and(l.charged_vat = l.due_vat) or bool_or(l.vat_base = 0) from unnest(lines) l) then
         raise exception 'a line doesn''t change anything in the invoice'
             using errcode = 'restrict_violation', constraint = 'correction_changes_something';
     end if;

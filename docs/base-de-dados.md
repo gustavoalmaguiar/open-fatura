@@ -104,7 +104,7 @@ Corrige-se tudo o que ainda resta da linha. A partir daí, a linha tem a taxa no
 
 Cada linha da nota guarda as duas taxas, a base, o IVA a cada uma delas e as notas que já existiam. Essa lista é que diz a ordem, porque dois documentos podem ter a mesma hora. As contas estão em `vat_to_correct`. A aplicação mostra-as no rascunho, e as tabelas voltam a fazê-las ao gravar.
 
-Nos cêntimos, cada linha leva a diferença que faz no total da sua taxa, e não o seu IVA arredondado. Se não restar mais nada à taxa antiga, sai todo o IVA que lá estava. Assim, com preços ao cêntimo, o que resta de uma fatura corrigida pode sempre ser devolvido numa só nota. Com frações de cêntimo, linhas que passam a ter taxas diferentes podem ficar com um cêntimo por creditar ([dúvida 7.1](duvidas-at.md)). Uma linha de poucos cêntimos, em que a taxa certa dá o mesmo IVA, é recusada.
+Nos cêntimos, cada linha leva a diferença que faz no total da sua taxa, e não o seu IVA arredondado. Se não restar mais nada à taxa antiga, sai todo o IVA que lá estava. Assim, com preços ao cêntimo, o que resta de uma fatura corrigida pode sempre ser devolvido numa só nota. Com frações de cêntimo, linhas que passam a ter taxas diferentes podem ficar com um cêntimo por creditar ([dúvida 7.1](duvidas-at.md)). Numa linha barata, a taxa pode mudar sem mudar o IVA, desde que a nota, no total, corrija pelo menos um cêntimo.
 
 **O que o ecrã terá de perguntar ou avisar**, porque o programa não o consegue saber:
 - **Se o cliente soube da correção.** Sem prova disso, ou de que o imposto lhe foi devolvido, quem emite não pode recuperar o IVA (Código do IVA, artigo 78.º, n.º 5; ofício, pontos 11 a 15 e 23).

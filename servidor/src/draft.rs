@@ -161,6 +161,7 @@ impl Draft {
         if !self.corrects_vat() {
             return Ok(());
         }
+        let (mut changes, mut is_known) = (false, true);
         for line in &self.lines {
             let Some(correction) = &line.vat_correction else {
                 continue;
@@ -169,11 +170,12 @@ impl Draft {
             if percent.is_some() && percent == parse_decimal(&correction.charged_vat_percent) {
                 return refuse(CorrectionError::SameRate);
             }
-            let amounts =
-                [&correction.charged_vat, &correction.due_vat].map(|it| parse_decimal(it));
-            if percent.is_some() && amounts[0] == amounts[1] {
-                return refuse(CorrectionError::ChangesNothing);
-            }
+            // The rounding can hide the difference in a cheap line, but not in all of them.
+            changes |= parse_decimal(&correction.charged_vat) != parse_decimal(&correction.due_vat);
+            is_known &= percent.is_some();
+        }
+        if is_known && !changes {
+            return refuse(CorrectionError::ChangesNothing);
         }
         Ok(())
     }
