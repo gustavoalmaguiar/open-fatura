@@ -228,8 +228,8 @@ impl From<io::Error> for IssueError {
     }
 }
 
-/// How many lines a document can have. With the longest descriptions, this many take up to 2 seconds
-/// to print, and 600 MB.
+/// How many lines a document can have. In the worst case, this many take 3.5 seconds to print, and
+/// 950 MB.
 const LONGEST_DOCUMENT: usize = 2000;
 /// What goes in the documents of final consumers (Portaria n.º 302/2016, annex I, 2.2).
 pub(crate) const FINAL_CONSUMER: &str = "Consumidor final";
@@ -344,6 +344,10 @@ impl Issuer {
         )?;
         let invoice_date = content.corrects.as_ref().map(|it| it.date.as_str());
         check(&document, invoice_date, &lines, &totals)?;
+        let missing = unprintable(&document);
+        if !missing.is_empty() {
+            return Err(IssueError::CannotPrint(missing));
+        }
         if content.corrects.is_some() {
             // The database checks it again when it's saved, but by then it's already signed.
             sqlx::query("select check_correction($1)")
@@ -355,10 +359,6 @@ impl Issuer {
 
         self.sign(&mut document, totals.gross, last.as_ref())
             .await?;
-        let missing = unprintable(&document);
-        if !missing.is_empty() {
-            return Err(IssueError::CannotPrint(missing));
-        }
         check_qr(&document, &totals)?;
         document.content_hash = document.hash();
         sqlx::query("select issue_document($1)")

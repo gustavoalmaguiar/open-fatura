@@ -285,6 +285,34 @@ async fn a_note_says_what_it_corrects() {
     }
 }
 
+/// A note says what it changes in the invoice (Código do IVA, article 36(6)). Giving units back and
+/// lowering the price are two different things (article 78(2)).
+#[tokio::test]
+async fn a_credit_note_says_if_the_units_came_back() {
+    let mut it = printer().await;
+    let company = it.it.company.clone();
+    let invoice = it.it.issue().await;
+    let series = company.add_series(&mut it.it.app, "NC", "N").await;
+    let lines = [(1, "0.5", "4")];
+    for (returned, expected, other) in [
+        (true, "Consultoria (devolução)", "redução"),
+        (false, "Consultoria (redução do preço)", "devolução"),
+    ] {
+        let draft = company
+            .note(&mut it.it.app, series, invoice.id, &lines)
+            .await;
+        it.run(&format!(
+            "update draft_lines set units_returned = {returned} where draft_id = '{draft}';
+             update drafts set correction_reason = 'Acordo' where id = '{draft}'"
+        ))
+        .await;
+        let note = it.it.try_issue(draft).await.unwrap();
+        let page = it.print(&note).await;
+        assert_has(&page, &[expected]);
+        assert!(!page.contains(other), "{page}");
+    }
+}
+
 /// Ofício-Circulado n.º 25131/2026, example 9: "evidenciando a referência à fatura original e a taxa
 /// corrigida".
 #[tokio::test]
@@ -508,6 +536,38 @@ async fn letters_that_cannot_be_printed_are_not_issued() {
             "{place}: {result:?}"
         );
     }
+    it.run("update customers set name = 'Cliente de Exemplo'")
+        .await;
+    // Nobody sees these, so the paper would say less than what was signed, or nothing.
+    for (description, expected) in [
+        ("Vale 50\u{80}", "\u{80}"),
+        ("Loja \u{e001}", "\u{e001}"),
+        ("\u{200b}\u{ad}", "\u{200b}\u{ad}"),
+    ] {
+        let draft = it.it.company.draft(&mut it.it.app).await;
+        it.run(&format!(
+            "update draft_lines set description = '{description}' where draft_id = '{draft}'"
+        ))
+        .await;
+        let result = it.it.try_issue(draft).await;
+        assert!(
+            matches!(&result, Err(IssueError::CannotPrint(it)) if it == expected),
+            "{result:?}"
+        );
+    }
+    // Refused before it's signed: without the signing program, the answer is the same.
+    let draft = it.it.company.draft(&mut it.it.app).await;
+    it.run(&format!(
+        "update draft_lines set description = '😀' where draft_id = '{draft}'"
+    ))
+    .await;
+    it.it.signing.kill();
+    let result = it.it.try_issue(draft).await;
+    assert!(
+        matches!(result, Err(IssueError::CannotPrint(_))),
+        "{result:?}"
+    );
+    it.it.signing.restart();
     it.run(&format!(
         "update customers set name = 'Conﬁança, Lda.' where company_id = '{company}'"
     ))
@@ -520,6 +580,31 @@ async fn letters_that_cannot_be_printed_are_not_issued() {
     assert_has(
         &page,
         &["Configuração do servidor – 5 m²", "Confiança, Lda."],
+    );
+}
+
+/// Someone can write where it is from the folder of the server.
+#[tokio::test]
+async fn the_program_can_have_a_relative_path() {
+    let mut it = printer().await;
+    let document = it.it.issue().await;
+    // `cargo` runs the tests in the folder of the package, and this one is beside it.
+    let refuses = script(&it.it, "relative", "cat >/dev/null; echo found >&2; exit 1");
+    let folder = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let name = format!("print-{}", std::process::id());
+    fs::copy(&refuses, folder.join(&name)).unwrap();
+    let here = std::env::current_dir().unwrap();
+    let inside = folder.strip_prefix(here.parent().unwrap()).unwrap();
+    let relative = std::path::Path::new("..").join(inside).join(&name);
+    let program = PrintingProgram::new(relative);
+    let result = it.it.issuer.print(&program, it.request(document.id)).await;
+    fs::remove_file(folder.join(&name)).unwrap();
+    assert!(
+        matches!(
+            &result,
+            Err(IssueError::Printing(PrintingError::Refused(why))) if why == "found"
+        ),
+        "{result:?}"
     );
 }
 

@@ -162,6 +162,16 @@ impl Drawn {
         lines.into_iter().map(pieces).collect()
     }
 
+    /// The height of each line of text in a strip of the page.
+    fn heights(&self, top: f32, bottom: f32) -> Vec<f32> {
+        let rows = (0..self.height).filter(|y| (top..bottom).contains(&millimetres(*y)));
+        let rows: Vec<_> = rows
+            .map(|y| self.ink[y * self.width..][..self.width].contains(&true))
+            .collect();
+        let lines = rows.chunk_by(|one, other| one == other).filter(|it| it[0]);
+        lines.map(|it| millimetres(it.len())).collect()
+    }
+
     /// The widest white space between two inked columns, in a strip of the page from one height to
     /// another. All in millimetres.
     fn widest_gap(&self, top: f32, bottom: f32) -> f32 {
@@ -317,6 +327,45 @@ fn a_description_stays_with_its_amounts() {
             );
         }
         assert_eq!(pages.join(" ").matches("Consultoria").count(), count);
+    }
+}
+
+/// Digits are wider in a table, and the room for the description is measured before.
+#[test]
+fn a_description_full_of_digits_does_not_cover_the_quantity() {
+    let height = |description: &str| {
+        let drawn = Drawn::new(&print(&wide(&[description], AMOUNTS)).unwrap(), 0);
+        // After the titles, their line and the description. If something covers them, they aren't
+        // seven pieces any more.
+        let pieces = drawn.pieces(62.0, 100.0);
+        let place = pieces.iter().rposition(|it| *it == 7).unwrap();
+        assert!(place >= 3, "{description}: {pieces:?}");
+        drawn.heights(62.0, 100.0)[place]
+    };
+    let normal = height("Livros");
+    for count in (60..=130).step_by(5) {
+        let description = "111-11 1".repeat(20);
+        let found = height(&description[..count]);
+        assert!((found - normal).abs() < 0.2, "{count}: {found} {normal}");
+    }
+}
+
+/// In the normal layout too.
+#[test]
+fn a_long_description_is_never_cut_by_the_end_of_a_page() {
+    let long =
+        "Consultoria e instalação de equipamento, com deslocação e formação da equipa. ".repeat(3);
+    let long = format!("INÍCIO {} FIM", &long[..150]);
+    // The page ends in another place of the description each time.
+    for short in 0..=11 {
+        let mut descriptions = vec!["Consultoria"; short];
+        descriptions.resize(short + 16, &long);
+        let pages = pages(&print(&sheet(&descriptions)).unwrap());
+        assert!(pages.len() > 1);
+        for page in &pages {
+            let starts = page.matches("INÍCIO").count();
+            assert_eq!(page.matches("FIM").count(), starts, "{short}: {page}");
+        }
     }
 }
 

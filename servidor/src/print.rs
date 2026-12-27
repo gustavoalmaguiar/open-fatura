@@ -22,8 +22,8 @@ use uuid::Uuid;
 
 /// How long a document can wait for others, and then how long it can take. One with 200 lines takes
 /// about a tenth of a second. The document stays locked while it's printed, so this has to be less
-/// than the limits in `begin`.
-const PATIENCE: Duration = Duration::from_secs(8);
+/// than the limits in `begin`. The longest documents take 3.5 seconds in a fast computer.
+const PATIENCE: Duration = Duration::from_secs(20);
 /// No document gets near this.
 const LARGEST_PDF: u64 = 64 * 1024 * 1024;
 const LONGEST_REASON: u64 = 2000;
@@ -60,9 +60,13 @@ pub struct PrintingProgram {
 }
 
 impl PrintingProgram {
+    /// A relative path is from the current folder, and never one of the folders in `PATH`.
     pub fn new(program: impl Into<PathBuf>) -> Self {
+        let program = program.into();
         Self {
-            program: program.into(),
+            // It runs in another folder. This only fails if the path is empty or there is no current
+            // folder, and then the program isn't found either.
+            program: std::path::absolute(&program).unwrap_or(program),
             patience: PATIENCE,
             running: Semaphore::new(PROGRAMS),
         }
@@ -398,6 +402,7 @@ fn rows(document: &Document, reasons: &mut Vec<String>) -> Result<Rows, IssueErr
     let mut sum = Decimal::ZERO;
     let mut rows = Vec::new();
     let has_one_date = operation_date(document).is_some();
+    let is_credit = document.kind() == Some(InvoiceType::CreditNote);
     for line in &document.lines {
         let quantity = decimal(&line.quantity, "Quantity")?;
         let price = decimal(&line.unit_price, "UnitPrice")?;
@@ -410,7 +415,7 @@ fn rows(document: &Document, reasons: &mut Vec<String>) -> Result<Rows, IssueErr
         .ok_or(SaftError::InvalidField("UnitPrice"))?;
         sum = add(sum, value)?;
         let mut cells = vec![
-            description(line, has_one_date),
+            description(line, has_one_date, is_credit),
             quantity_of(line)?,
             format!("{} €", number(price, 2)),
             rate_of(line, reasons)?,
@@ -463,7 +468,8 @@ fn vat_rows(document: &Document, reasons: &mut Vec<String>) -> Result<Rows, Issu
         let charged_percent = line.charged_vat_percent.as_deref().unwrap_or_default();
         rows.push(SheetRow {
             cells: vec![
-                description(line, has_one_date),
+                // It changes neither the units nor the price.
+                description(line, has_one_date, false),
                 quantity_of(line)?,
                 money(amount(&line.vat_base)?),
                 rate(charged_percent, &line.tax_region)?,
@@ -493,11 +499,21 @@ fn quantity_of(line: &DocumentLine) -> Result<String, SaftError> {
 }
 
 /// With its date, unless all the lines have the same one.
-fn description(line: &DocumentLine, has_one_date: bool) -> String {
-    if has_one_date {
+///
+/// A credit note also says if the units came back. A note says what it changes (Código do IVA, article
+/// 36(6)), and a return and a lower price are two different things (article 78(2)).
+fn description(line: &DocumentLine, has_one_date: bool, is_credit: bool) -> String {
+    let changes = match line.units_returned {
+        Some(true) => Some("devolução"),
+        Some(false) if is_credit => Some("redução do preço"),
+        _ => None,
+    };
+    let date = (!has_one_date).then_some(line.tax_point_date.as_str());
+    let notes: Vec<_> = changes.into_iter().chain(date).collect();
+    if notes.is_empty() {
         line.description.clone()
     } else {
-        format!("{} ({})", line.description, line.tax_point_date)
+        format!("{} ({})", line.description, notes.join(", "))
     }
 }
 

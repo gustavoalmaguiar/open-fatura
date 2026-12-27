@@ -134,8 +134,10 @@
     ..for row in it.rows {
       // The description goes over the whole line, but in the first cell, so that a page never ends
       // between it and its amounts.
+      // Measured with the same digits that the table has, which are wider.
       let description = block(width: of-page, text(
         size: base,
+        number-width: "tabular",
         weight: "medium",
         lines(row.cells.slice(0, 1)),
       ))

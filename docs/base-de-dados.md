@@ -192,6 +192,7 @@ Um rascunho que já foi emitido não volta a existir, mesmo que um separador esq
 | A taxa de cada linha, ou o número do motivo por que não a tem | Despacho, 2.2.14 |
 | A data da operação, se não for a do documento | Código do IVA, artigo 36.º, n.º 5, alínea f) |
 | Numa nota, a fatura que corrige e o motivo. O motivo não é obrigatório | Código do IVA, artigo 36.º, n.º 6 |
+| Numa nota de crédito, se as unidades foram devolvidas ou se só baixou o preço | Código do IVA, artigos 36.º, n.º 6, e 78.º, n.º 2 |
 | Numa nota só de IVA, a taxa anterior e a corrigida. A anterior é a que a linha tinha antes desta nota, que pode não ser a da fatura | Ofício-Circulado n.º 25131/2026, exemplo 9 |
 | "Consumidor final", se não houver NIF | Despacho, 2.2.5 |
 | Código QR com 30 mm ou mais, com o ATCUD logo acima. Não muda depois de uma anulação | Especificações técnicas, secção 2; Portaria n.º 195/2020, artigo 4.º, n.º 3; pergunta frequente 4443 |
@@ -204,11 +205,11 @@ Um rascunho que já foi emitido não volta a existir, mesmo que um separador esq
 
 O primeiro PDF fica em `audit_log`, e um índice da base de dados recusa um segundo original. Se a resposta se perder no caminho, o seguinte já diz que é 2.ª via, porque ninguém sabe se o cliente recebeu o outro.
 
-**Quem espera pela vez de imprimir** não ocupa nenhuma ligação à base de dados. Se o programa encravar, ao fim de 8 segundos diz-se que demorou demais, e o original continua por fazer.
+**Quem espera pela vez de imprimir** não ocupa nenhuma ligação à base de dados. Se o programa encravar, ao fim de 20 segundos diz-se que demorou demais, e o original continua por fazer.
 
-**Só se emite o que se consegue imprimir.** A Inter tem os alfabetos latino, grego e cirílico. Um nome em chinês, ou com um emoji, recusa-se antes de assinar, e o programa diz que letras são. A lista está em `servidor/src/letters.rs`, e um teste compara-a com a do programa que faz o PDF. É uma regra nossa: quem se chamar assim tem de usar o nome em letras latinas.
+**Só se emite o que se consegue imprimir.** A Inter tem os alfabetos latino, grego e cirílico. Um nome em chinês, ou com um emoji, recusa-se antes de assinar, e o programa diz que letras são. O mesmo acontece a letras lidas da maneira errada, a ícones copiados de páginas web e a descrições que não mostravam nada. A lista está em `servidor/src/letters.rs`, e um teste compara-a com a do programa que faz o PDF. É uma regra nossa: quem se chamar assim tem de usar o nome em letras latinas.
 
-**O que ninguém vê não se imprime.** Tabulações, marcas de direção, caracteres de controlo e espaços que não partem a linha podem estar gravados, porque o SAF-T os aceita. O PDF tira-os ou troca-os por espaços normais. Um fim de linha também passa a espaço: uma descrição pode ter cem, e ocupava mais do que uma página.
+**O que ninguém vê não se imprime.** Tabulações, marcas de direção e espaços que não partem a linha podem estar gravados, porque o SAF-T os aceita. O PDF tira-os ou troca-os por espaços normais. Um fim de linha também passa a espaço: uma descrição pode ter cem, e ocupava mais do que uma página.
 
 O texto dos clientes nunca é código, e o desenho não lê ficheiros, rede nem relógio. O ficheiro é um PDF/A-2a: traz as letras, não tem código (Decreto-Lei n.º 28/2019, artigo 29.º) e pode ser lido em voz alta. A lei não pede esse formato. O mesmo documento dá sempre os mesmos bytes.
 
@@ -306,9 +307,10 @@ O programa `impressao/`, compilado para produção e corrido uma vez por documen
 | 40 linhas | 23 ms | 24 MB | 92 KB |
 | 200 linhas, com descrições de 200 letras | 67 e 68 ms | 63 MB | 260 KB |
 | 2000 linhas, com descrições de 200 letras | 1,1 s | 460 MB | 2,7 MB |
-| 2000 linhas, com 200 letras sem espaços | 1,8 s | 609 MB | 2,8 MB |
+| 2000 linhas, com 200 letras sem espaços, quatro ao mesmo tempo | 2,2 s | 611 MB | 2,8 MB |
+| O mesmo, numa nota só de IVA | 3,5 s | 951 MB | 3,4 MB |
 
-A primeira vez que o programa correu demorou 358 ms, porque ainda não estava em memória. Correm quatro ao mesmo tempo, no máximo. Por isso, um documento não pode ter mais de 2000 linhas: recusa-se antes de assinar, porque depois já não se podia encurtar, e ficava sem PDF. É uma regra nossa. Quatro dos piores ao mesmo tempo gastam cerca de 2,4 GB. O programa ocupa 32 MB em disco.
+A primeira vez que o programa correu demorou 358 ms, porque ainda não estava em memória. Correm quatro ao mesmo tempo, no máximo. Por isso, um documento não pode ter mais de 2000 linhas: recusa-se antes de assinar, porque depois já não se podia encurtar, e ficava sem PDF. É uma regra nossa. Quatro dos piores ao mesmo tempo gastam perto de 4 GB. O tempo máximo é de 20 segundos, para um servidor até cinco vezes mais lento. O programa ocupa 32 MB em disco.
 
 ## O que rejeitei
 
