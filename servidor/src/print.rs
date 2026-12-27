@@ -27,8 +27,6 @@ const PATIENCE: Duration = Duration::from_secs(8);
 /// No document gets near this.
 const LARGEST_PDF: u64 = 64 * 1024 * 1024;
 const LONGEST_REASON: u64 = 2000;
-/// What `audit_log` has when the original was made.
-const ORIGINAL: &str = "printed the original";
 /// How many documents are printed at once. The others wait.
 const PROGRAMS: usize = 4;
 
@@ -229,11 +227,10 @@ impl Issuer {
         };
         let was_printed: bool = sqlx::query_scalar(
             "select exists (
-                 select from audit_log where company_id = current_company() and action = $1
-                     and details ->> 'document_id' = $2::text
+                 select from audit_log where company_id = current_company() and document_id = $1
+                     and action = 'printed the original'
              )",
         )
-        .bind(ORIGINAL)
         .bind(document)
         .fetch_one(&mut *tx)
         .await?;
@@ -245,11 +242,10 @@ impl Issuer {
         if is_original {
             sqlx::query(
                 "insert into audit_log (company_id, user_code, action, details)
-                 values ($1, $2, $3, jsonb_build_object('document_id', $4))",
+                 values ($1, $2, 'printed the original', jsonb_build_object('document_id', $3))",
             )
             .bind(company)
             .bind(user_code)
-            .bind(ORIGINAL)
             .bind(document)
             .execute(&mut *tx)
             .await?;
@@ -415,7 +411,7 @@ fn rows(document: &Document, reasons: &mut Vec<String>) -> Result<Rows, IssueErr
         sum = add(sum, value)?;
         let mut cells = vec![
             description(line, has_one_date),
-            format!("{} {}", number(quantity, 0), line.unit),
+            quantity_of(line)?,
             format!("{} €", number(price, 2)),
             rate_of(line, reasons)?,
             money(value),
@@ -442,10 +438,11 @@ fn vat_rows(document: &Document, reasons: &mut Vec<String>) -> Result<Rows, Issu
         "Descrição",
         "Qtd.",
         "Base",
-        "Taxa faturada",
-        "IVA faturado",
-        "Taxa certa",
-        "IVA certo",
+        // Not the ones of the invoice, if another note came before.
+        "Taxa anterior",
+        "IVA anterior",
+        "Taxa corrigida",
+        "IVA corrigido",
         "Diferença",
     ];
     let mut sum = Decimal::ZERO;
@@ -467,11 +464,7 @@ fn vat_rows(document: &Document, reasons: &mut Vec<String>) -> Result<Rows, Issu
         rows.push(SheetRow {
             cells: vec![
                 description(line, has_one_date),
-                format!(
-                    "{} {}",
-                    number(decimal(&line.quantity, "Quantity")?, 0),
-                    line.unit
-                ),
+                quantity_of(line)?,
                 money(amount(&line.vat_base)?),
                 rate(charged_percent, &line.tax_region)?,
                 money(charged),
@@ -488,6 +481,15 @@ fn vat_rows(document: &Document, reasons: &mut Vec<String>) -> Result<Rows, Issu
 fn add(sum: Decimal, value: Decimal) -> Result<Decimal, SaftError> {
     sum.checked_add(value)
         .ok_or(SaftError::InvalidField("NetTotal"))
+}
+
+/// With its unit. The space between them can end a line, and so can the ones in the unit.
+fn quantity_of(line: &DocumentLine) -> Result<String, SaftError> {
+    let unit = line.unit.replace('\u{a0}', " ");
+    Ok(format!(
+        "{} {unit}",
+        number(decimal(&line.quantity, "Quantity")?, 0)
+    ))
 }
 
 /// With its date, unless all the lines have the same one.

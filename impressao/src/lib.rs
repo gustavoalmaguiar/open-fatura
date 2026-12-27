@@ -102,6 +102,7 @@ pub fn print(sheet: &Sheet) -> Result<Vec<u8>, PrintError> {
     let qr = QrDrawing::new(&sheet.qr).ok_or(PrintError::InvalidSheet("qr"))?;
 
     let failed = |why: String| PrintError::Failed(why);
+    let sheet = &with_places_to_break(sheet);
     let mut content = serde_json::to_value(sheet).map_err(|it| failed(it.to_string()))?;
     world::clean(&mut content);
     let missing = world::missing(&content);
@@ -114,6 +115,23 @@ pub fn print(sheet: &Sheet) -> Result<Vec<u8>, PrintError> {
     content["qr_image"] = qr.svg.into();
     content["qr_side"] = qr.millimetres.into();
     world::pdf(&content).map_err(failed)
+}
+
+/// What comes from a web page or from Word may have only spaces that never end a line. In a sentence
+/// they become normal ones. The amounts keep theirs.
+fn with_places_to_break(sheet: &Sheet) -> Sheet {
+    let mut sheet = sheet.clone();
+    let details = sheet.details.iter_mut().map(|(_, value)| value);
+    let descriptions = sheet.rows.iter_mut().filter_map(|it| it.cells.first_mut());
+    let sentences = sheet.issuer.iter_mut().chain(&mut sheet.customer);
+    for text in sentences
+        .chain(&mut sheet.reasons)
+        .chain(details)
+        .chain(descriptions)
+    {
+        *text = text.replace(['\u{a0}', '\u{2007}', '\u{202f}'], " ");
+    }
+    sheet
 }
 
 /// The year, the month and the day, if the date exists.

@@ -192,7 +192,7 @@ Um rascunho que já foi emitido não volta a existir, mesmo que um separador esq
 | A taxa de cada linha, ou o número do motivo por que não a tem | Despacho, 2.2.14 |
 | A data da operação, se não for a do documento | Código do IVA, artigo 36.º, n.º 5, alínea f) |
 | Numa nota, a fatura que corrige e o motivo. O motivo não é obrigatório | Código do IVA, artigo 36.º, n.º 6 |
-| Numa nota só de IVA, as duas taxas | Ofício-Circulado n.º 25131/2026, exemplo 9 |
+| Numa nota só de IVA, a taxa anterior e a corrigida. A anterior é a que a linha tinha antes desta nota, que pode não ser a da fatura | Ofício-Circulado n.º 25131/2026, exemplo 9 |
 | "Consumidor final", se não houver NIF | Despacho, 2.2.5 |
 | Código QR com 30 mm ou mais, com o ATCUD logo acima. Não muda depois de uma anulação | Especificações técnicas, secção 2; Portaria n.º 195/2020, artigo 4.º, n.º 3; pergunta frequente 4443 |
 | "2.ª via, não é o original", em todos menos no primeiro | Despacho, 2.2.15 ([dúvida 6.11](duvidas-at.md)) |
@@ -202,11 +202,11 @@ Um rascunho que já foi emitido não volta a existir, mesmo que um separador esq
 
 **O desenho é um só**, a preto e branco, feito por nós (Despacho, 3.2.9). A empresa ainda não pode mudar nada ([dúvida 5.4](duvidas-at.md)). O logótipo dela também não aparece, porque um documento de formação leva os dados de quem produz o programa. O cliente está à direita, a pensar na janela dos envelopes, mas ainda não o experimentámos com um.
 
-O primeiro PDF fica em `audit_log`. Se a resposta se perder no caminho, o seguinte já diz que é 2.ª via, porque ninguém sabe se o cliente recebeu o outro.
+O primeiro PDF fica em `audit_log`, e um índice da base de dados recusa um segundo original. Se a resposta se perder no caminho, o seguinte já diz que é 2.ª via, porque ninguém sabe se o cliente recebeu o outro.
 
 **Quem espera pela vez de imprimir** não ocupa nenhuma ligação à base de dados. Se o programa encravar, ao fim de 8 segundos diz-se que demorou demais, e o original continua por fazer.
 
-**O que ninguém vê não se imprime.** Tabulações, marcas de direção e outros caracteres invisíveis podem estar gravados, porque o SAF-T os aceita. O PDF tira-os ou troca-os por espaços.
+**O que ninguém vê não se imprime.** Tabulações, marcas de direção, caracteres de controlo e espaços que não partem a linha podem estar gravados, porque o SAF-T os aceita. O PDF tira-os ou troca-os por espaços normais.
 
 O texto dos clientes nunca é código, e o desenho não lê ficheiros, rede nem relógio. O ficheiro é um PDF/A-2a: traz as letras, não tem código (Decreto-Lei n.º 28/2019, artigo 29.º) e pode ser lido em voz alta. A lei não pede esse formato. O mesmo documento dá sempre os mesmos bytes.
 
@@ -303,9 +303,9 @@ O programa `impressao/`, compilado para produção e corrido uma vez por documen
 | 4 linhas | 14 e 15 ms | 19 MB | 62 KB |
 | 40 linhas | 23 ms | 24 MB | 92 KB |
 | 200 linhas, com descrições de 200 letras | 67 e 68 ms | 63 MB | 260 KB |
-| 9999 linhas | 2,4 a 2,6 s | 950 MB | 9 MB |
+| 9999 linhas, só para testar | 2,4 a 2,6 s | 950 MB | 9 MB |
 
-A primeira vez que o programa correu demorou 358 ms, porque ainda não estava em memória. Correm quatro ao mesmo tempo, no máximo. Quatro documentos enormes gastariam perto de 4 GB. O programa ocupa 32 MB em disco.
+A primeira vez que o programa correu demorou 358 ms, porque ainda não estava em memória. Correm quatro ao mesmo tempo, no máximo. Por isso, um documento não pode ter mais de 5000 linhas: recusa-se antes de assinar, porque depois já não se podia encurtar, e ficava sem PDF. É uma regra nossa. Quatro documentos desse tamanho gastam cerca de 2 GB. O programa ocupa 32 MB em disco.
 
 ## O que rejeitei
 

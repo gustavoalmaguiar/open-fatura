@@ -90,10 +90,14 @@ pub(crate) fn clean(content: &mut Json) {
 fn visible(character: char) -> Option<char> {
     match character {
         '\r' | '\u{85}' | '\u{2028}' | '\u{2029}' => Some('\n'),
-        '\t' => Some(' '),
-        // Soft hyphens, joiners, marks of direction and of byte order.
-        '\u{ad}' | '\u{61c}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' => None,
-        '\u{2060}'..='\u{206f}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}' => None,
+        '\n' => Some('\n'),
+        '\t' | '\u{3000}' => Some(' '),
+        // Soft hyphens, joiners, marks of direction and of byte order, and variants of a letter.
+        '\u{ad}' | '\u{61c}' | '\u{180b}'..='\u{180e}' | '\u{200b}'..='\u{200f}' => None,
+        '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{fe00}'..='\u{fe0f}' => None,
+        '\u{feff}' | '\u{e0000}'..='\u{e0fff}' => None,
+        // SAF-T takes some of these, which come from a file read with the wrong letters.
+        character if character.is_control() => None,
         character => Some(character),
     }
 }

@@ -101,12 +101,23 @@
 #let rows-under-descriptions() = {
   let count = it.columns.len() - 1
   let of-page = 210mm - 2 * margin
+  let gap = 5pt
+  // The quantity is what gives way, because its unit is made of words. With very large amounts the
+  // letters are smaller.
+  let sizes = (base, base - 1pt, base - 2pt)
+  let is-enough(size) = {
+    let widths = others.slice(1).map(it => measure(text(size: size, number-width: "tabular", it)).width)
+    of-page - widths.sum(default: 0pt) - 2 * gap * (count - 1) >= 24mm
+  }
+  let size = sizes.find(is-enough)
+  if size == none { size = sizes.last() }
+  set text(size: size)
   table(
-    columns: (auto,) * (count - 1) + (1fr,),
+    columns: (1fr,) + (auto,) * (count - 1),
     align: (x, _) => bottom + if x == 0 { left } else { right },
     inset: (x, y) => (
-      left: if x == 0 { 0pt } else { 5pt },
-      right: if x == count - 1 { 0pt } else { 5pt },
+      left: if x == 0 { 0pt } else { gap },
+      right: if x == count - 1 { 0pt } else { gap },
       y: if y == 0 { 4.5pt } else { 6.5pt },
     ),
     stroke: (_, y) => (bottom: if y == 0 { rule } else { hairline }),
@@ -117,9 +128,17 @@
     ..for row in it.rows {
       // The description goes over the whole line, but in the first cell, so that a page never ends
       // between it and its amounts.
-      let description = block(width: of-page, text(weight: "medium", lines(row.cells.slice(0, 1))))
-      let height = measure(description).height
-      (stack(spacing: 0.7em, box(width: 0pt, height: height, place(description)), [#row.cells.at(1)]),)
+      let description = block(width: of-page, text(
+        size: base,
+        weight: "medium",
+        lines(row.cells.slice(0, 1)),
+      ))
+      let first = stack(
+        spacing: 0.7em,
+        box(width: 0pt, height: measure(description).height, place(description)),
+        lines(row.cells.slice(1, 2)),
+      )
+      (table.cell(breakable: false, first),)
       row.cells.slice(2, -1).map(it => [#it])
       ([#row.cells.last()#carried.update(row.carried)],)
     },

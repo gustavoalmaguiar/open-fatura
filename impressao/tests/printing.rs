@@ -63,6 +63,37 @@ fn sheet(descriptions: &[&str]) -> Sheet {
     }
 }
 
+/// A note that corrects only the VAT, with these quantities and amounts.
+fn wide(descriptions: &[&str], amounts: [&str; 7]) -> Sheet {
+    let mut sheet = sheet(descriptions);
+    let titles = [
+        "Descrição",
+        "Qtd.",
+        "Base",
+        "Taxa anterior",
+        "IVA anterior",
+        "Taxa corrigida",
+        "IVA corrigido",
+        "Diferença",
+    ];
+    sheet.columns = titles.map(text).to_vec();
+    for row in &mut sheet.rows {
+        row.cells.truncate(1);
+        row.cells.extend(amounts.map(text));
+    }
+    sheet
+}
+
+const AMOUNTS: [&str; 7] = [
+    "1\u{a0}000 Unidades",
+    "100\u{a0}000,00\u{a0}€",
+    "22% Madeira",
+    "22\u{a0}000,00\u{a0}€",
+    "12% Madeira",
+    "12\u{a0}000,00\u{a0}€",
+    "10\u{a0}000,00\u{a0}€",
+];
+
 /// The text of each page, with single spaces.
 fn pages(pdf: &[u8]) -> Vec<String> {
     let pages = pdf_extract::extract_text_from_mem_by_pages(pdf).unwrap();
@@ -103,6 +134,32 @@ impl Drawn {
     fn right_edge(&self) -> f32 {
         let inked = self.ink.iter().enumerate().filter(|(_, ink)| **ink);
         millimetres(inked.map(|(place, _)| place % self.width).max().unwrap())
+    }
+
+    /// For each line of text in a strip of the page, how many pieces it has with more than 2.2 mm
+    /// between them. A space between two words is smaller.
+    fn pieces(&self, top: f32, bottom: f32) -> Vec<usize> {
+        let mut lines: Vec<Vec<bool>> = Vec::new();
+        let mut is_new = true;
+        for y in (0..self.height).filter(|y| (top..bottom).contains(&millimetres(*y))) {
+            let row = &self.ink[y * self.width..][..self.width];
+            if !row.contains(&true) {
+                is_new = true;
+                continue;
+            }
+            if is_new {
+                lines.push(vec![false; self.width]);
+                is_new = false;
+            }
+            let line = lines.last_mut().unwrap().iter_mut();
+            line.zip(row).for_each(|(all, ink)| *all |= ink);
+        }
+        let pieces = |line: Vec<bool>| {
+            let inked: Vec<_> = (0..self.width).filter(|x| line[*x]).collect();
+            let gaps = inked.windows(2).map(|it| millimetres(it[1] - it[0]));
+            gaps.filter(|gap| *gap > 2.2).count() + 1
+        };
+        lines.into_iter().map(pieces).collect()
     }
 
     /// The widest white space between two inked columns, in a strip of the page from one height to
@@ -245,6 +302,63 @@ fn no_line_is_lost_wherever_the_page_ends() {
     }
 }
 
+/// The same with the description over the amounts. A page never ends between them.
+#[test]
+fn a_description_stays_with_its_amounts() {
+    for count in 20..=50 {
+        let sheet = wide(&vec!["Consultoria"; count], AMOUNTS);
+        let pages = pages(&print(&sheet).unwrap());
+        for page in &pages {
+            let lines = page.matches("Consultoria").count();
+            assert_eq!(
+                page.matches("1 000 Unidades").count(),
+                lines,
+                "{count}: {page}"
+            );
+        }
+        assert_eq!(pages.join(" ").matches("Consultoria").count(), count);
+    }
+}
+
+#[test]
+fn large_amounts_do_not_touch() {
+    for amounts in [
+        AMOUNTS,
+        [
+            "1\u{a0}250,5 metros quadrados",
+            "162\u{a0}525,00\u{a0}€",
+            "22% Madeira",
+            "35\u{a0}755,50\u{a0}€",
+            "0% Madeira (1)",
+            "0,00\u{a0}€",
+            "35\u{a0}755,50\u{a0}€",
+        ],
+        [
+            "12\u{a0}345,678 quilogramas-líquido",
+            "99\u{a0}999\u{a0}999,99\u{a0}€",
+            "22% Madeira (1)",
+            "21\u{a0}999\u{a0}999,99\u{a0}€",
+            "12% Madeira (2)",
+            "11\u{a0}999\u{a0}999,99\u{a0}€",
+            "9\u{a0}999\u{a0}999,99\u{a0}€",
+        ],
+    ] {
+        let drawn = Drawn::new(&print(&wide(&["Livros"], amounts)).unwrap(), 0);
+        let edge = drawn.right_edge();
+        assert!((189.0..190.5).contains(&edge), "{edge}");
+        // The titles, their line, the description, maybe the start of a long unit, and the amounts.
+        let pieces = drawn.pieces(62.0, 100.0);
+        let amounts_at = pieces.iter().rposition(|it| *it == 7).unwrap();
+        assert!((3..=4).contains(&amounts_at), "{amounts:?}: {pieces:?}");
+        let above = &pieces[..amounts_at];
+        assert_eq!(above[0], 7, "{amounts:?}: {pieces:?}");
+        assert!(
+            above[1..].iter().all(|it| *it == 1),
+            "{amounts:?}: {pieces:?}"
+        );
+    }
+}
+
 /// Technical specifications of the QR code, section 2, and frequently asked question 4125.
 #[test]
 fn the_qr_code_can_be_read_and_has_the_right_size() {
@@ -303,7 +417,9 @@ fn hostile_text_is_only_text() {
 #[test]
 fn long_text_stays_on_the_page() {
     let (words, word) = ("palavras compridas ".repeat(10), "x".repeat(200));
-    for long in [words.trim(), &word] {
+    // Copied from a web page.
+    let stuck = words.trim().replace(' ', "\u{a0}");
+    for long in [words.trim(), &stuck, &word] {
         let mut sheet = sheet(&[long, "Consultoria"]);
         sheet.customer = vec![text(long)];
         sheet.issuer = vec![text(long), text("Rua A, 1")];
@@ -325,17 +441,19 @@ fn long_text_stays_on_the_page() {
 fn characters_that_nobody_sees_do_not_stop_it() {
     let mut sheet = sheet(&[
         "Um\tdois\u{a0}três",
-        "Con\u{ad}sul\u{200b}ta\u{200d}\u{feff}",
+        "Con\u{ad}sul\u{200b}ta\u{200d}\u{feff}\u{96}\u{180e}\u{e0101}",
     ]);
-    sheet.customer = vec![text("Rua Um\r\n2.º Esq\rPorto\u{2028}Fim")];
+    sheet.customer = vec![text("Rua Um\r\n2.º Esq\rPorto\u{2028}Fim\u{3000}\u{7f}Já")];
     // It would show the amounts in another order.
     sheet.reasons = vec![text("(1) \u{202e}Isento\u{2066}")];
     let page = pages(&print(&sheet).unwrap()).join(" ");
+    // The words don't stick to each other either.
+    assert!(page.contains("Um dois três"), "{page}");
     let page = page.replace(' ', "");
     for expected in [
         "Umdoistrês",
         "Consulta1",
-        "RuaUm2.ºEsqPortoFim",
+        "RuaUm2.ºEsqPortoFimJá",
         "(1)Isento",
     ] {
         assert!(page.contains(expected), "{expected}: {page}");
@@ -363,31 +481,7 @@ fn many_short_facts_do_not_reach_the_customer() {
 #[test]
 fn many_columns_leave_room_for_the_description() {
     let description = "Consultoria e instalação de equipamento";
-    let mut sheet = sheet(&[description; 20]);
-    let titles = [
-        "Descrição",
-        "Qtd.",
-        "Base",
-        "Taxa faturada",
-        "IVA faturado",
-        "Taxa certa",
-        "IVA certo",
-        "Diferença",
-    ];
-    sheet.columns = titles.map(text).to_vec();
-    for row in &mut sheet.rows {
-        let amounts = [
-            "1 000 Unidades",
-            "100 000,00 €",
-            "22% Madeira",
-            "22 000,00 €",
-            "12% Madeira",
-            "12 000,00 €",
-            "10 000,00 €",
-        ];
-        row.cells.truncate(1);
-        row.cells.extend(amounts.map(text));
-    }
+    let sheet = wide(&[description; 20], AMOUNTS);
     let pdf = print(&sheet).unwrap();
     // In a few millimetres it would take a line for each letter.
     let pages = pages(&pdf);
@@ -484,7 +578,7 @@ fn says_which_characters_it_cannot_print() {
     for (description, missing) in [
         ("Loja 😀", "😀"),
         ("北京公司", "北京公司"),
-        ("a\u{7}b", "\u{7}"),
+        ("a北b\u{7}", "北"),
     ] {
         let mut sheet = sheet(&["Consultoria"]);
         sheet.customer = vec![text(description)];

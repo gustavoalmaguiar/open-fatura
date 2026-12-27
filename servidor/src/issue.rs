@@ -222,6 +222,8 @@ impl From<io::Error> for IssueError {
     }
 }
 
+/// How many lines a document can have. This many take about a second to print, and half a gigabyte.
+const LONGEST_DOCUMENT: usize = 5000;
 /// What goes in the documents of final consumers (Portaria n.º 302/2016, annex I, 2.2).
 pub(crate) const FINAL_CONSUMER: &str = "Consumidor final";
 pub(crate) const FINAL_CONSUMER_NIF: &str = "999999990";
@@ -674,6 +676,11 @@ impl Series {
         // No sales in notes, and no returns in sales (Despacho n.º 8632/2014, 3.3.9).
         if draft.corrects.is_some() != is_note {
             return Err(SaftError::InvalidField("References").into());
+        }
+        // Our rule. An issued document can't be made shorter, and one that is too long to print would
+        // never have a PDF.
+        if draft.lines.len() > LONGEST_DOCUMENT {
+            return Err(SaftError::InvalidField("LineNumber").into());
         }
         draft.check_vat_note(&self.kind)?;
         let unknown = draft

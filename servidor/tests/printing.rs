@@ -4,7 +4,11 @@ mod common;
 
 use common::{Setup, setup};
 use open_fatura_impressao::Sheet;
-use open_fatura_servidor::{Document, IssueError, PrintRequest, PrintingError, PrintingProgram};
+use open_fatura_motor::saft::SaftError;
+use open_fatura_servidor::{
+    Document, IssueError, Issuer, Keys, PrintRequest, PrintingError, PrintingProgram,
+};
+use sqlx::{Connection, Executor};
 use std::fs::{self, File};
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
@@ -322,6 +326,8 @@ async fn a_note_of_vat_shows_both_rates() {
             &page,
             &["Corrige a fatura FT A/1", "Motivo Taxa errada", expected],
         );
+        // The second one starts from 6%, and the invoice never had that rate.
+        assert!(!page.contains("faturad"), "{page}");
         assert_eq!(page.contains("(1) Isento artigo 9.º do CIVA"), rate == "0");
         assert!(!page.contains('-') || !page.contains("€ -"), "{page}");
     }
@@ -450,6 +456,97 @@ async fn a_failure_does_not_use_up_the_original() {
     ));
     assert!(start.elapsed() < Duration::from_secs(5));
     assert!(it.try_print(document.id).await.unwrap().1);
+}
+
+/// The most lines that were ever printed in time.
+#[tokio::test]
+async fn a_document_that_is_too_long_to_print_is_not_issued() {
+    let mut it = printer().await;
+    let (company, product) = (it.it.company.id, it.it.company.product);
+    for (lines, is_issued) in [(5001, false), (5000, true)] {
+        let draft = it.it.company.draft(&mut it.it.app).await;
+        it.run(&format!(
+            "delete from draft_lines where draft_id = '{draft}';
+             insert into draft_lines (company_id, draft_id, line_number, product_id, quantity,
+                     unit_price, discount_percent, vat_category, vat_percent)
+                 select '{company}', '{draft}', n, '{product}', 1, 1, 0, 'NOR', 23
+                 from generate_series(1, {lines}) n"
+        ))
+        .await;
+        let result = it.it.try_issue(draft).await;
+        assert_eq!(result.is_ok(), is_issued, "{:?}", result.err());
+        if let Err(error) = result {
+            assert!(matches!(
+                error,
+                IssueError::Invalid(SaftError::InvalidField("LineNumber"))
+            ));
+        }
+    }
+}
+
+/// The printing program has no business with the passwords of this one.
+#[tokio::test]
+async fn the_printing_program_sees_no_variables() {
+    let mut it = printer().await;
+    let document = it.it.issue().await;
+    // `cargo test` always sets this one.
+    assert!(std::env::var_os("CARGO_MANIFEST_DIR").is_some());
+    let nosy = script(
+        &it.it,
+        "nosy",
+        "cat >/dev/null; echo \"[$CARGO_MANIFEST_DIR$HOME]\" >&2; exit 1",
+    );
+    let nosy = PrintingProgram::new(nosy);
+    let result = it.it.issuer.print(&nosy, it.request(document.id)).await;
+    assert!(
+        matches!(
+            &result,
+            Err(IssueError::Printing(PrintingError::Refused(why))) if why == "[]"
+        ),
+        "{result:?}"
+    );
+}
+
+/// The log grows with each document, and the document is locked in the meantime.
+#[tokio::test]
+async fn printing_does_not_read_the_whole_log() {
+    let mut it = printer().await;
+    let document = it.it.issue().await;
+    it.print(&document).await;
+    let mut admin = it.it.server.connect(common::ADMIN).await;
+    let log = "insert into audit_log (company_id, action, details)
+        select company_id, action,
+            details || jsonb_build_object('document_id', lpad(to_hex(n), 32, '0'))
+        from (select * from audit_log where action = 'printed the original') as one,
+            generate_series(1, 5000) n";
+    assert_eq!(it.it.company.run(&mut admin, log).await.unwrap(), 5000);
+    admin.execute("vacuum analyze").await.unwrap();
+    admin.close().await.unwrap();
+    let before = it.it.rows_read().await;
+    let pool = it.it.server.pool_of(common::APP, 1).await;
+    let keys = Keys::from([(1, it.it.signing.key())]);
+    let signer = it.it.signing.program();
+    let issuer = Issuer::new(pool.clone(), keys, signer, common::producer());
+    let issuer = issuer.await.unwrap();
+    let request = it.request(document.id);
+    assert!(
+        !issuer
+            .print(&it.program, request)
+            .await
+            .unwrap()
+            .is_original
+    );
+    pool.close().await;
+    let rows = it.it.rows_read().await - before;
+    assert!((1..1000).contains(&rows), "{rows} rows");
+    // The database keeps it too, whoever asks.
+    let again = format!(
+        "insert into audit_log (company_id, action, details)
+             values ('{}', 'printed the original', jsonb_build_object('document_id', '{}'))",
+        it.it.company.id, document.id
+    );
+    let result = it.it.company.run(&mut it.it.app, &again).await;
+    assert!(common::message(result.unwrap_err()).contains("audit_log_originals"));
 }
 
 /// Whoever waits to print holds nothing that others need.
