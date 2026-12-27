@@ -66,8 +66,12 @@ Por agora, o motor só aceita preços sem IVA.
 **3.5. Depois de alguém confirmar um relógio atrasado, o documento pode ficar na mesma série?** O Despacho manda pedir a confirmação (3.4.3), mas também que a numeração siga a data e a hora (3.2.1).
 Por agora, sim, com confirmação. Está em `motor/src/series.rs`.
 
-**3.6. Com que código sai um alimento com IVA a 0% em 2027?** O Orçamento do Estado para 2027 (artigo 106.º) prevê uma taxa de 0% para um cabaz de alimentos, de janeiro a março. O SAF-T exige um motivo de isenção quando a taxa é zero, e o único parecido, o M26, é da Lei n.º 17/2023, que já não está em vigor.
-Por agora, o motor não tem código para este caso. Falta também confirmar a publicação do Orçamento e a lista de alimentos.
+**3.6. Com que código sai um alimento com IVA a 0% em 2027?** O Orçamento do Estado para 2027 manda o Governo definir um cabaz de alimentos com uma taxa de 0%, de 1 de janeiro a 31 de março, renovável (Decreto da Assembleia n.º 124/XVII, artigo 106.º). O SAF-T exige um motivo de isenção quando a taxa é zero, e o único parecido, o M26, é da Lei n.º 17/2023, que já não está em vigor.
+A 27 de dezembro de 2026, o decreto está promulgado, e o Presidente anunciou que ia pedir ao Tribunal Constitucional que fiscalizasse esta norma. Não encontrámos a lei no Diário da República, nem a lista de alimentos, nem um código novo na tabela da AT.
+Por agora, o motor não tem código para este caso.
+
+**3.7. Que código leva em 2027 a construção civil faturada a quem não deduz IVA?** A partir de 1 de janeiro de 2027, a autoliquidação passa a valer também para esses clientes, com a menção "IVA - Autoliquidação" (Ofício-Circulado n.º 25132/2026, pontos 5, 19 e 30). A tabela de códigos da AT, na versão 4.0, de junho, ainda limita o M31 a clientes com direito à dedução, total ou parcial, e o M35 às obras da verba 2.42.
+Por agora, o motor aceita o M31, que é o código do mesmo artigo (2.º, n.º 1, alínea j)). Está em `motor/src/exemption.rs`.
 
 ## Pedido 4: horas, falhas e cópias de segurança
 
@@ -90,7 +94,7 @@ Por agora, sim: pára essa empresa por inteiro. Não emite nem anula documentos.
 **4.7. Um relógio atrasado também se confirma ao anular?** O Despacho só o pede "antes da emissão" de um documento (3.4.3). Sem isso, um documento podia ficar anulado antes de ser emitido.
 Por agora, sim, e compara-se em UTC, como na 4.1. Na hora que se repete em outubro, o SAF-T pode mostrar uma anulação com uma hora local anterior à da emissão, sem haver nada de errado. Está em `servidor/src/cancel.rs`.
 
-**4.8. Há um prazo para anular um documento?** As perguntas frequentes da AT dizem que se anula um documento "invalidamente emitido", desde que o original não fique com o cliente (2764). O Ofício-Circulado n.º 25120/2026 manda anular as faturas com erros formais ou de vendas que não existiram, mesmo depois de entregue a declaração de IVA (pontos 6 e 7). Não encontrámos um prazo.
+**4.8. Há um prazo para anular um documento?** As perguntas frequentes da AT dizem que se anula um documento "invalidamente emitido", desde que o original não fique com o cliente (2764). O Ofício-Circulado n.º 25131/2026 manda anular as faturas com erros formais ou de vendas que não existiram, mesmo depois de entregue a declaração de IVA (pontos 4 e 5). Não encontrámos um prazo.
 Por agora, não há prazo.
 
 ## Pedido 5: credenciais, acessos, modelos de impressão e recibos
@@ -152,8 +156,17 @@ Por agora, leva os da fatura.
 **7.5. Em que série vai a nota que tira uma fatura do regime de IVA de caixa?** O Decreto-Lei n.º 71/2013 pede uma série especial para as faturas deste regime (anexo, artigo 6.º, n.º 1), e a AT diz que os documentos retificativos também a têm (pergunta frequente 2769). Mas quando o regime deixa de se aplicar a uma fatura por pagar, é obrigatória uma nota a dizê-lo (artigo 6.º, n.º 6), e nada diz de que lado fica.
 Por agora, uma nota está sempre no regime da fatura, e essa nota especial não existe.
 
-**7.6. Uma nota de débito pode cobrar unidades que faltaram na fatura por engano?** O Ofício-Circulado n.º 25120/2026 manda emitir uma nota de débito quando se faturou a menos, e dá o exemplo de um valor mal escrito (pontos 1 e 23, exemplo 7). Mas o Despacho não deixa registar transmissões em documentos de retificação (3.3.9), e o programa não distingue uma unidade esquecida de uma venda nova.
+**7.6. Uma nota de débito pode cobrar unidades que faltaram na fatura por engano?** O Ofício-Circulado n.º 25131/2026 manda emitir uma nota de débito quando se faturou a menos, e dá o exemplo de um valor mal escrito (pontos 1 e 21, exemplo 7). Mas o Despacho não deixa registar transmissões em documentos de retificação (3.3.9), e o programa não distingue uma unidade esquecida de uma venda nova.
 Por agora, não. Uma nota de débito só aumenta o preço das unidades que estão na fatura. As que faltaram vão noutra fatura.
 
 **7.7. Uma fatura está "totalmente retificada" quando já não tem valor, ou só quando também não há unidades por devolver?** O Despacho proíbe notas de crédito sobre documentos "já totalmente retificados" (3.3.7), sem dizer o que isso é. Muda o que se faz quando o cliente devolve uma oferta depois de creditado o resto.
 Por agora, basta não ter valor. Numa fatura toda gratuita, contam as unidades.
+
+**7.8. Com que taxa sai no SAF-T uma nota só de IVA, quando a venda não devia ter imposto?** A AT manda pôr a taxa "que deve ser aplicada" e tirar daí a base: `TaxBase = imposto / (taxa × quantidade)` (pergunta frequente 2958). Se 1000 euros saíram a 23% e deviam ser isentos, há 230 euros a devolver, e nenhuma base vezes 0% dá 230. O esquema também não deixa pôr o motivo de isenção ao lado de uma taxa que não seja zero, e o Ofício-Circulado n.º 25131/2026 pede a menção "IVA - autoliquidação" na nota (exemplo 8), mas não fala do SAF-T.
+Por agora, neste caso vai a taxa que foi cobrada: 23%, com uma base de 1000. O motivo é obrigatório e fica para o documento impresso. Nos outros casos vai a taxa certa, como a AT pede, mesmo que a base não seja a da venda: de 23% para 6%, os 170 euros a devolver dão uma base de 2833,33. Está em `motor/src/totals.rs`, em `filed_under`.
+
+**7.9. Como se corrige a região do imposto?** Uma venda de 1000 euros saiu a 23% no continente e devia ter saído a 16% nos Açores. O Ofício-Circulado n.º 25131/2026 só fala de taxas erradas (pontos 22 a 25). Uma nota só pela diferença, de 70 euros, deixava os 230 no continente e tirava 70 aos Açores, que deviam ter 160.
+Por agora, uma nota só de IVA não passa de uma taxa para a de outra região ou país. Se a venda saiu sem imposto, ou não o devia ter, passa: a nota leva o imposto todo, e não uma diferença. Nos outros casos, resta creditar tudo e faturar de novo (ponto 65). Está em `motor/src/totals.rs`.
+
+**7.10. Que data de entrega leva uma nota?** O campo `TaxPointDate` é a data em que os bens seguiram ou o serviço foi prestado (Portaria n.º 302/2016, anexo I, 4.1.4.19.9), e numa fatura tem de ser a verdadeira, se for anterior (pergunta frequente 2772). Nenhum dos dois diz qual é numa nota. No ficheiro de demonstração da AT, a nota de débito `1N 8/00001` corrige uma fatura de outubro e leva a data da nota, de dezembro.
+Por agora, fica a da nota, como nesse ficheiro, e quem a escreve pode pôr outra. Está em `servidor/src/draft.rs`.

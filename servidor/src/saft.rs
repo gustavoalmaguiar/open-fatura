@@ -508,7 +508,7 @@ pub(crate) fn with_invoice<T>(
     for ((line, amounts), references) in document.lines.iter().zip(lines).zip(&references) {
         let exemption = line.exemption_code.as_deref();
         invoice_lines.push(InvoiceLine {
-            line: amounts,
+            line: amounts.into(),
             product_code: &line.product_code,
             product_description: &line.product_description,
             description: &line.description,

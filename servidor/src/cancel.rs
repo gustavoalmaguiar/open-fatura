@@ -195,7 +195,7 @@ fn check_in_saft(cancellation: &Cancellation) -> Result<(), SaftError> {
         system_entry_date: "2000-01-01T00:00:00",
         customer_id: "A",
         lines: &[InvoiceLine {
-            line: &line,
+            line: (&line).into(),
             product_code: "A",
             product_description: "AA",
             description: "A",

@@ -25,4 +25,4 @@ pub use series::{
 };
 pub use signature::{PublicKey, SignatureError, SignedFields, printed_characters};
 pub use tax::{TaxRegion, VatCategory};
-pub use totals::{Line, TaxSummary, Totals, TotalsError, totals};
+pub use totals::{AnyLine, Line, LineTax, TaxSummary, Totals, TotalsError, VatOnlyLine, totals};

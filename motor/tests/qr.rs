@@ -4,8 +4,8 @@
 #![allow(clippy::unwrap_used)]
 
 use open_fatura_motor::{
-    Amounts, Decimal, DocumentNumber, InvalidValidationCode, QrError, QrFields, TaxRegion,
-    TaxSummary, VatCategory, printed_characters,
+    Amounts, Decimal, DocumentNumber, InvalidValidationCode, LineTax, QrError, QrFields, TaxRegion,
+    TaxSummary, VatCategory, VatOnlyLine, printed_characters, totals,
 };
 
 fn dec(value: &str) -> Decimal {
@@ -207,6 +207,30 @@ fn example_6_debit_note_with_vat_only() {
         "A:123456789*B:500000000*C:PT*D:ND*E:N*F:20190216*G:M1F KLG/6145*H:RQD8L6DG-6145\
          *I1:PT-MA*I6:26.50*N:26.50*O:26.50*Q:h1rB*R:9999"
     );
+}
+
+#[test]
+fn a_vat_only_line_gives_the_summary_of_example_6() {
+    // 331.25 euros charged at 4% instead of 12% are 26.50 euros short.
+    let madeira = |vat_category, vat_percent| LineTax {
+        tax_region: TaxRegion::MADEIRA,
+        vat_category,
+        vat_percent,
+    };
+    let line = VatOnlyLine {
+        quantity: Decimal::ONE,
+        charged: madeira(VatCategory::Reduced, Decimal::from(4)),
+        due: madeira(VatCategory::Intermediate, Decimal::from(12)),
+        vat: Decimal::new(2650, 2),
+    };
+    let taxes = totals([&line]).unwrap().taxes;
+    let signature = signature("h1rB");
+    let message = fields(&taxes, &signature).message().unwrap();
+    let amounts: Vec<&str> = message
+        .split('*')
+        .filter(|field| field.starts_with(['I', 'N', 'O']))
+        .collect();
+    assert_eq!(amounts, ["I1:PT-MA", "I6:26.50", "N:26.50", "O:26.50"]);
 }
 
 #[test]

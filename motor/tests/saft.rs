@@ -8,7 +8,10 @@ use open_fatura_motor::saft::{
     ProductType, Reference, SaftError, SaftWriter, SalesSummary, StatusChange, TaxTableEntry,
     Withholding,
 };
-use open_fatura_motor::{Decimal, ExemptionReason, Line, TaxRegion, Totals, VatCategory, totals};
+use open_fatura_motor::{
+    AnyLine, Decimal, ExemptionReason, Line, LineTax, TaxRegion, Totals, VatCategory, VatOnlyLine,
+    totals,
+};
 use xsd_schema::SchemaSetBuilder;
 use xsd_schema::validation::{
     CollectingValidationSink, SchemaValidator, ValidationFlags, drive_quick_xml,
@@ -111,7 +114,7 @@ fn line(quantity: &str, price: &str, discount: &str, category: VatCategory) -> L
 
 fn invoice_line(line: &Line) -> InvoiceLine<'_> {
     InvoiceLine {
-        line,
+        line: line.into(),
         product_code: "S1",
         product_description: "Consultoria",
         description: "Consultoria de março",
@@ -164,13 +167,14 @@ fn write_with(header: &Header<'_>, invoices: &[Invoice<'_>]) -> Result<Vec<u8>, 
     let mut saft = SaftWriter::new(&mut file, header)?;
     saft.customer(&CUSTOMER)?;
     saft.product(&PRODUCT)?;
-    for (vat_category, percent) in [
-        (VatCategory::Normal, "23"),
-        (VatCategory::Exempt, "0"),
-        (VatCategory::NotSubject, "0"),
+    for (tax_region, vat_category, percent) in [
+        (TaxRegion::MAINLAND, VatCategory::Normal, "23"),
+        (TaxRegion::MAINLAND, VatCategory::Reduced, "6"),
+        (TaxRegion::MAINLAND, VatCategory::Exempt, "0"),
+        (TaxRegion::MAINLAND, VatCategory::NotSubject, "0"),
     ] {
         saft.tax(&TaxTableEntry {
-            tax_region: TaxRegion::MAINLAND,
+            tax_region,
             vat_category,
             vat_percent: dec(percent),
             description: "Taxa",
@@ -638,10 +642,10 @@ fn refuses_invoices_that_use_something_missing_from_the_tables() {
         );
         let azores = Line {
             tax_region: TaxRegion::AZORES,
-            ..good_line.line.clone()
+            ..line("1", "100", "0", VatCategory::Normal)
         };
         let lines = [InvoiceLine {
-            line: &azores,
+            line: AnyLine::Sale(&azores),
             ..good_line
         }];
         assert_eq!(
@@ -983,4 +987,260 @@ fn the_atcud_is_the_one_of_the_document() {
             );
         }
     });
+}
+
+const fn tax(tax_region: TaxRegion, vat_category: VatCategory, vat_percent: u32) -> LineTax {
+    LineTax {
+        tax_region,
+        vat_category,
+        vat_percent: Decimal::from_parts(vat_percent, 0, 0, false, 0),
+    }
+}
+
+const NORMAL: LineTax = tax(TaxRegion::MAINLAND, VatCategory::Normal, 23);
+const REDUCED: LineTax = tax(TaxRegion::MAINLAND, VatCategory::Reduced, 6);
+const EXEMPT: LineTax = tax(TaxRegion::MAINLAND, VatCategory::Exempt, 0);
+
+const INVOICE: Reference<'static> = Reference::Invoice {
+    number: "FT A/1",
+    reason: Some("Taxa errada"),
+};
+
+/// Exports a note with these lines, which correct `FT A/1`. The totals are the ones of the engine.
+fn export_note(kind: InvoiceType, lines: &[VatOnlyLine]) -> Result<Vec<u8>, SaftError> {
+    let references = [INVOICE];
+    let document_totals = totals(lines)?;
+    let lines: Vec<_> = lines
+        .iter()
+        .map(|line| vat_only(line, &references))
+        .collect();
+    let number = format!("{} A/1", kind.code());
+    write(&[Invoice {
+        kind,
+        ..invoice(&number, &lines, &document_totals)
+    }])
+}
+
+fn vat_only<'a>(line: &'a VatOnlyLine, references: &'a [Reference<'a>]) -> InvoiceLine<'a> {
+    InvoiceLine {
+        line: line.into(),
+        product_code: "S1",
+        product_description: "Consultoria",
+        description: "Correção da taxa de IVA",
+        unit: "h",
+        tax_point_date: "2026-03-10",
+        references,
+        exemption: if line.due.vat_category.is_taxed() {
+            None
+        } else {
+            ExemptionReason::from_code("M31")
+        },
+    }
+}
+
+fn correction(quantity: &str, charged: LineTax, due: LineTax, vat: &str) -> VatOnlyLine {
+    VatOnlyLine {
+        quantity: dec(quantity),
+        charged,
+        due,
+        vat: dec(vat),
+    }
+}
+
+#[test]
+fn a_wrong_rate_is_corrected_with_a_line_that_has_only_vat() {
+    // A sale of 1000 euros, as in examples 9, 11, 10 and 8 of Ofício-Circulado n.º 25131/2026.
+    const CREDIT: InvoiceType = InvoiceType::CreditNote;
+    const DEBIT: InvoiceType = InvoiceType::DebitNote;
+    for (kind, charged, due, vat, base, filed) in [
+        (CREDIT, NORMAL, REDUCED, "170.00", "2833.3333333", REDUCED),
+        (DEBIT, REDUCED, NORMAL, "170.00", "739.1304348", NORMAL),
+        (DEBIT, EXEMPT, NORMAL, "230.00", "1000", NORMAL),
+        (CREDIT, NORMAL, EXEMPT, "230.00", "1000", NORMAL),
+    ] {
+        let file = export_note(kind, &[correction("1", charged, due, vat)]).unwrap();
+        assert_eq!(problems(&file), Vec::<String>::new());
+        let xml = windows_1252(&file);
+        assert_eq!(values(&xml, "TaxBase"), [base]);
+        // The assertions of the schema want both at zero.
+        assert_eq!(values(&xml, "UnitPrice"), ["0"]);
+        let (used, unused) = match kind {
+            InvoiceType::CreditNote => ("DebitAmount", "CreditAmount"),
+            _ => ("CreditAmount", "DebitAmount"),
+        };
+        assert_eq!(values(&xml, used), ["0"]);
+        assert_eq!(values(&xml, unused), Vec::<&str>::new());
+        let line = xml.split("<Line>").nth(1).unwrap();
+        assert_eq!(values(line, "TaxCountryRegion"), [filed.tax_region.code()]);
+        assert_eq!(values(line, "TaxCode"), [filed.vat_category.code()]);
+        assert_eq!(
+            values(line, "TaxPercentage"),
+            [filed.vat_percent.to_string()]
+        );
+        // The schema refuses a reason next to a rate that isn't zero.
+        assert_eq!(values(line, "TaxExemptionCode"), Vec::<&str>::new());
+        assert_eq!(values(line, "TaxPayable"), [vat]);
+        assert_eq!(values(line, "NetTotal"), ["0.00"]);
+        assert_eq!(values(line, "GrossTotal"), [vat]);
+        // TaxBase isn't revenue (4.1.4.19.8), so it doesn't count here either.
+        assert_eq!(values(&xml, "TotalDebit"), ["0.00"]);
+        assert_eq!(values(&xml, "TotalCredit"), ["0.00"]);
+    }
+}
+
+#[test]
+fn quantity_times_base_times_rate_gives_the_vat_of_every_line() {
+    // The formula of the AT, in frequently asked question 2958.
+    let quantities = ["1", "3", "0.001", "7.77", "123456789.123", "99999999999"];
+    let vats = ["0.01", "0.07", "170", "26.5", "999999999.99"];
+    for quantity in quantities {
+        for vat in vats {
+            for (kind, charged, due) in [
+                (InvoiceType::CreditNote, NORMAL, REDUCED),
+                (InvoiceType::DebitNote, REDUCED, NORMAL),
+                (InvoiceType::CreditNote, NORMAL, EXEMPT),
+            ] {
+                let file = export_note(kind, &[correction(quantity, charged, due, vat)]).unwrap();
+                assert_eq!(problems(&file), Vec::<String>::new());
+                let xml = windows_1252(&file);
+                let line = xml.split("<Line>").nth(1).unwrap();
+                let read = |name| dec(values(line, name)[0]);
+                let ours = read("Quantity") * read("TaxBase") * read("TaxPercentage")
+                    / Decimal::ONE_HUNDRED;
+                let error = (ours - dec(vat)).abs();
+                // A thousand lines together are still far from half a cent.
+                assert!(error < dec("0.000001"), "{quantity} {vat}: {error}");
+            }
+        }
+    }
+}
+
+#[test]
+fn too_much_vat_goes_in_a_credit_note_and_too_little_in_a_debit_note() {
+    // Ofício-Circulado n.º 25131/2026, points 23 and 25.
+    let too_much = correction("1", NORMAL, REDUCED, "170");
+    let too_little = correction("1", REDUCED, NORMAL, "170");
+    for (kind, line, accepted) in [
+        (InvoiceType::CreditNote, too_much, true),
+        (InvoiceType::CreditNote, too_little, false),
+        (InvoiceType::DebitNote, too_little, true),
+        (InvoiceType::DebitNote, too_much, false),
+        // Only a note can correct an invoice.
+        (InvoiceType::Invoice, too_much, false),
+        (InvoiceType::Invoice, too_little, false),
+        (InvoiceType::InvoiceReceipt, too_little, false),
+        (InvoiceType::SimplifiedInvoice, too_little, false),
+    ] {
+        let result = export_note(kind, &[line]);
+        assert_eq!(result.is_ok(), accepted, "{kind:?} {line:?}");
+        assert!(accepted || matches!(result, Err(SaftError::InvalidField("TaxBase"))));
+    }
+}
+
+#[test]
+fn a_correction_to_exempt_needs_a_reason() {
+    // The document has to give it (Despacho n.º 8632/2014, 3.2.6), even if SAF-T has no room.
+    let reason = ExemptionReason::from_code("M31");
+    let references = [INVOICE];
+    for (due, exemption, accepted) in [
+        (EXEMPT, reason, true),
+        (EXEMPT, None, false),
+        (REDUCED, None, true),
+        (REDUCED, reason, false),
+    ] {
+        let line = correction("1", NORMAL, due, "1");
+        let document_totals = totals([&line]).unwrap();
+        let lines = [InvoiceLine {
+            exemption,
+            ..vat_only(&line, &references)
+        }];
+        let result = Invoice {
+            kind: InvoiceType::CreditNote,
+            ..invoice("NC A/1", &lines, &document_totals)
+        }
+        .check();
+        assert_eq!(result.is_ok(), accepted, "{due:?} {exemption:?}");
+        assert!(accepted || matches!(result, Err(SaftError::InvalidField("TaxExemptionCode"))));
+    }
+}
+
+#[test]
+fn a_vat_only_line_says_which_invoice_it_corrects() {
+    // A period is only for volume discounts. AT, frequently asked question 2958: "os documentos
+    // retificativos de fatura devem referenciar a fatura implícita".
+    let line = correction("1", NORMAL, REDUCED, "170");
+    let document_totals = totals([&line]).unwrap();
+    let period = Reference::Period("2026");
+    for (references, accepted) in [
+        (&[INVOICE][..], true),
+        (&[period], false),
+        (&[INVOICE, period], false),
+        (&[], false),
+    ] {
+        let lines = [vat_only(&line, references)];
+        let result = Invoice {
+            kind: InvoiceType::CreditNote,
+            ..invoice("NC A/1", &lines, &document_totals)
+        }
+        .check();
+        assert_eq!(result.is_ok(), accepted, "{references:?}");
+        assert!(accepted || matches!(result, Err(SaftError::InvalidField("References"))));
+    }
+}
+
+#[test]
+fn a_note_can_have_vat_only_lines_next_to_others() {
+    let sale = line("1", "100", "0", VatCategory::Normal);
+    let fix = correction("2", NORMAL, REDUCED, "34");
+    let document_totals = totals([AnyLine::Sale(&sale), AnyLine::VatOnly(&fix)]).unwrap();
+    let references = [Reference::Invoice {
+        number: "FT A/1",
+        reason: Some("Devolução e taxa errada"),
+    }];
+    let lines = [
+        InvoiceLine {
+            references: &references,
+            ..invoice_line(&sale)
+        },
+        vat_only(&fix, &references),
+    ];
+    let note = Invoice {
+        kind: InvoiceType::CreditNote,
+        ..invoice("NC A/1", &lines, &document_totals)
+    };
+    let cancelled = Invoice {
+        number: "NC A/2",
+        atcud: "CSDF7T5H-2",
+        status: StatusChange {
+            status: InvoiceStatus::Cancelled,
+            ..note.status
+        },
+        ..note
+    };
+    // A cancelled one is exported whole (AT, frequently asked question 2798).
+    let file = write(&[note, cancelled]).unwrap();
+    assert_eq!(problems(&file), Vec::<String>::new());
+    let xml = windows_1252(&file);
+    let base = "283.3333333";
+    assert_eq!(values(&xml, "TaxBase"), [base, base]);
+    assert_eq!(values(&xml, "DebitAmount"), ["100", "0", "100", "0"]);
+    assert_eq!(values(&xml, "TaxPayable"), ["57.00", "57.00"]);
+    assert_eq!(values(&xml, "NetTotal"), ["100.00", "100.00"]);
+    assert_eq!(values(&xml, "TotalDebit"), ["100.00"]);
+    assert_eq!(values(&xml, "NumberOfEntries"), ["2"]);
+}
+
+#[test]
+fn the_rate_of_a_vat_only_line_is_in_the_tax_table() {
+    let line = correction("1", NORMAL, REDUCED, "170");
+    let references = [INVOICE];
+    let document_totals = totals([&line]).unwrap();
+    let lines = [vat_only(&line, &references)];
+    let note = Invoice {
+        kind: InvoiceType::CreditNote,
+        ..invoice("NC A/1", &lines, &document_totals)
+    };
+    // This table only has the rate that was charged, 23%, and the line goes under 6%.
+    let result = ready(&SalesSummary::default()).invoice(&note);
+    assert!(matches!(result, Err(SaftError::NotInTables("TaxCode"))));
 }

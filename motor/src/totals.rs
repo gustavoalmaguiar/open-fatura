@@ -19,6 +19,80 @@ pub struct Line {
     pub vat_percent: Decimal,
 }
 
+/// The VAT of a line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LineTax {
+    pub tax_region: TaxRegion,
+    pub vat_category: VatCategory,
+    /// Zero if the category isn't taxed, more than zero if it is.
+    pub vat_percent: Decimal,
+}
+
+/// A line of a credit or debit note that corrects only the VAT of a sale, because its rate was
+/// wrong. The sale itself doesn't change, so the line has no amount.
+///
+/// Law: Ofício-Circulado n.º 25131/2026, points 23 and 25.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VatOnlyLine {
+    /// How many of the units in the invoice had the wrong rate.
+    pub quantity: Decimal,
+    /// What they had before this correction.
+    pub charged: LineTax,
+    /// What they should have.
+    pub due: LineTax,
+    /// The difference between the two, in whole cents. Work it out from the totals of the
+    /// invoice, before and after. The rounding depends on its other lines.
+    pub vat: Decimal,
+}
+
+impl VatOnlyLine {
+    /// The rate the difference goes under, in the summary, in the QR code and in SAF-T.
+    ///
+    /// The AT asks for the rate that should have been charged (frequently asked question 2958).
+    /// If there is none, because the sale was exempt or not subject, no base times 0% gives the
+    /// VAT to return. Then it's the rate that was charged, whose base is the one of the sale. No
+    /// official text has this case (docs/duvidas-at.md, 7.8). To change it, change only this.
+    pub fn filed_under(&self) -> LineTax {
+        if self.due.vat_category.is_taxed() {
+            self.due
+        } else {
+            self.charged
+        }
+    }
+}
+
+/// Any line a document can have.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AnyLine<'a> {
+    Sale(&'a Line),
+    VatOnly(&'a VatOnlyLine),
+}
+
+impl<'a> From<&'a Line> for AnyLine<'a> {
+    fn from(line: &'a Line) -> Self {
+        Self::Sale(line)
+    }
+}
+
+impl<'a> From<&'a VatOnlyLine> for AnyLine<'a> {
+    fn from(line: &'a VatOnlyLine) -> Self {
+        Self::VatOnly(line)
+    }
+}
+
+impl AnyLine<'_> {
+    pub(crate) fn tax(&self) -> LineTax {
+        match self {
+            Self::Sale(line) => LineTax {
+                tax_region: line.tax_region,
+                vat_category: line.vat_category,
+                vat_percent: line.vat_percent,
+            },
+            Self::VatOnly(line) => line.filed_under(),
+        }
+    }
+}
+
 /// What a document charges in one region at one VAT rate, rounded to cents.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaxSummary {
@@ -45,6 +119,13 @@ pub enum TotalsError {
     VatOutOfRange,
     /// A taxed line with a zero rate, or an exempt one with a rate.
     VatDoesNotMatchCategory,
+    /// A line that corrects only the VAT, between two equal rates.
+    SameVatRate,
+    /// A line that corrects only the VAT, between rates of two regions or countries.
+    DifferentRegions,
+    /// A line that corrects only the VAT and has no units, or whose VAT isn't in whole cents above
+    /// zero.
+    InvalidVatCorrection,
     /// The exact result has more digits than a `Decimal` can hold.
     TooPrecise,
 }
@@ -57,6 +138,14 @@ impl fmt::Display for TotalsError {
             Self::VatOutOfRange => "the VAT rate must be between 0 and 100%",
             Self::VatDoesNotMatchCategory => {
                 "exempt and not subject lines have a zero VAT rate, and the others don't"
+            }
+            Self::SameVatRate => "there is no VAT to correct between two equal rates",
+            Self::DifferentRegions => {
+                "a note with only VAT can't move the tax to another region or country"
+            }
+            Self::InvalidVatCorrection => {
+                "a VAT correction needs a quantity, and an amount of at least one cent without \
+                 fractions of a cent"
             }
             Self::TooPrecise => "the values have too many digits to be calculated exactly",
         })
@@ -86,28 +175,42 @@ impl std::error::Error for TotalsError {}
 /// - Whether to round each group or only the document. We round each group, so that the summary in
 ///   the QR code and in SAF-T adds up to the totals. The total can differ by a cent from rounding
 ///   once, even without VAT: 0.335 exempt and 0.335 not subject add up to 0.68.
-pub fn totals(lines: &[Line]) -> Result<Totals, TotalsError> {
-    let mut bases = BTreeMap::<(TaxRegion, VatCategory, Decimal), Decimal>::new();
+///
+/// The lines that correct only the VAT add it to the group of [`VatOnlyLine::filed_under`], and
+/// nothing to its base (Portaria n.º 302/2016, annex I, 4.1.4.19.8).
+pub fn totals<'a, L: Into<AnyLine<'a>>>(
+    lines: impl IntoIterator<Item = L>,
+) -> Result<Totals, TotalsError> {
+    /// What the lines of a group add up to: the base, and the VAT that comes without one.
+    type Sums = (Decimal, Decimal);
+    let mut groups = BTreeMap::<(TaxRegion, VatCategory, Decimal), Sums>::new();
     for line in lines {
-        let net = line_amounts(line)?.net;
-        let tax = (
-            line.tax_region,
-            line.vat_category,
-            line.vat_percent.normalize(),
-        );
-        let base = bases.entry(tax).or_default();
-        *base = add(*base, net)?;
+        let line = line.into();
+        let (net, corrected) = match line {
+            AnyLine::Sale(line) => (line_amounts(line)?.net, Decimal::ZERO),
+            AnyLine::VatOnly(line) => {
+                unit_tax_base(line)?;
+                (Decimal::ZERO, line.vat)
+            }
+        };
+        let tax = line.tax();
+        let percent = tax.vat_percent.normalize();
+        let sums = groups
+            .entry((tax.tax_region, tax.vat_category, percent))
+            .or_default();
+        *sums = (add(sums.0, net)?, add(sums.1, corrected)?);
     }
 
-    let mut taxes = Vec::with_capacity(bases.len());
+    let mut taxes = Vec::with_capacity(groups.len());
     let (mut net, mut vat) = (Decimal::ZERO, Decimal::ZERO);
-    for ((tax_region, vat_category, vat_percent), base) in bases {
+    for ((tax_region, vat_category, vat_percent), (base, corrected)) in groups {
+        let charged = to_cents(percent_of(base, vat_percent)?);
         let tax = TaxSummary {
             tax_region,
             vat_category,
             vat_percent,
             base: to_cents(base),
-            vat: to_cents(percent_of(base, vat_percent)?),
+            vat: to_cents(add(charged, corrected)?),
         };
         net = add(net, tax.base)?;
         vat = add(vat, tax.vat)?;
@@ -133,19 +236,13 @@ pub(crate) struct LineAmounts {
 }
 
 pub(crate) fn line_amounts(line: &Line) -> Result<LineAmounts, TotalsError> {
-    let percentages = Decimal::ZERO..=Decimal::ONE_HUNDRED;
     if line.quantity < Decimal::ZERO || line.unit_price < Decimal::ZERO {
         return Err(TotalsError::NegativeValue);
     }
-    if !percentages.contains(&line.discount_percent) {
+    if !is_percentage(line.discount_percent) {
         return Err(TotalsError::DiscountOutOfRange);
     }
-    if !percentages.contains(&line.vat_percent) {
-        return Err(TotalsError::VatOutOfRange);
-    }
-    if line.vat_category.is_taxed() == line.vat_percent.is_zero() {
-        return Err(TotalsError::VatDoesNotMatchCategory);
-    }
+    check_rate(line.vat_category, line.vat_percent)?;
     let paid = Decimal::ONE_HUNDRED - line.discount_percent;
     let full = multiply(line.quantity, line.unit_price)?;
     Ok(LineAmounts {
@@ -153,6 +250,63 @@ pub(crate) fn line_amounts(line: &Line) -> Result<LineAmounts, TotalsError> {
         unit_price: percent_of(line.unit_price, paid)?,
         discount: percent_of(full, line.discount_percent)?,
     })
+}
+
+/// The base that gives the VAT of the line: `vat / (quantity x rate)`. `TaxBase` in SAF-T.
+///
+/// The formula is in the frequently asked question 2958 of the AT. It isn't the base of the sale:
+/// 1000 euros charged at 23% instead of 6% give 170 euros of VAT and a base of 2833.33... SAF-T
+/// doesn't limit the decimal places (frequently asked question 2797). We write as few as it takes
+/// to get the VAT back with an error under a millionth of a cent, so that adding up many lines
+/// never moves a cent.
+pub(crate) fn unit_tax_base(line: &VatOnlyLine) -> Result<Decimal, TotalsError> {
+    /// 10^-8 euros.
+    const LARGEST_ERROR: Decimal = Decimal::from_parts(1, 0, 0, false, 8);
+    for tax in [line.charged, line.due] {
+        check_rate(tax.vat_category, tax.vat_percent)?;
+    }
+    // No official text says how to correct the region (docs/duvidas-at.md, 7.9). A note with only
+    // the difference would leave the whole tax in the wrong one. If one of them has no VAT, the
+    // note has all the tax, and goes where it was charged or where it's due.
+    let both_taxed = line.charged.vat_category.is_taxed() && line.due.vat_category.is_taxed();
+    if both_taxed && line.charged.tax_region != line.due.tax_region {
+        return Err(TotalsError::DifferentRegions);
+    }
+    if line.charged.vat_percent == line.due.vat_percent {
+        return Err(TotalsError::SameVatRate);
+    }
+    if line.quantity <= Decimal::ZERO
+        || line.vat <= Decimal::ZERO
+        || line.vat.normalize().scale() > 2
+    {
+        return Err(TotalsError::InvalidVatCorrection);
+    }
+    let factor = percent_of(line.quantity, line.filed_under().vat_percent)?;
+    let base = line
+        .vat
+        .checked_div(factor)
+        .ok_or(TotalsError::TooPrecise)?;
+    (2..=Decimal::MAX_SCALE)
+        .map(|places| base.round_dp_with_strategy(places, RoundingStrategy::MidpointAwayFromZero))
+        .find(|base| {
+            let vat = base.checked_mul(factor);
+            vat.is_some_and(|vat| (vat - line.vat).abs() < LARGEST_ERROR)
+        })
+        .ok_or(TotalsError::TooPrecise)
+}
+
+fn is_percentage(value: Decimal) -> bool {
+    (Decimal::ZERO..=Decimal::ONE_HUNDRED).contains(&value)
+}
+
+fn check_rate(category: VatCategory, percent: Decimal) -> Result<(), TotalsError> {
+    if !is_percentage(percent) {
+        return Err(TotalsError::VatOutOfRange);
+    }
+    if category.is_taxed() == percent.is_zero() {
+        return Err(TotalsError::VatDoesNotMatchCategory);
+    }
+    Ok(())
 }
 
 fn percent_of(value: Decimal, percent: Decimal) -> Result<Decimal, TotalsError> {
