@@ -510,9 +510,9 @@ fn long_text_stays_on_the_page() {
 fn characters_that_nobody_sees_do_not_stop_it() {
     let mut sheet = sheet(&[
         "Um\tdois\u{a0}três",
-        "Con\u{ad}sul\u{200b}ta\u{200d}\u{feff}\u{96}\u{180e}\u{e0101}",
+        "Con\u{ad}sul\u{200b}ta\u{200d}\u{feff}\u{7}\u{180e}\u{e0101}",
     ]);
-    sheet.customer = vec![text("Rua Um\r\n2.º Esq\rPorto\u{2028}Fim\u{3000}\u{7f}Já")];
+    sheet.customer = vec![text("Rua Um\r\n2.º Esq\rPorto\u{2028}Fim\u{3000}\u{1b}Já")];
     // It would show the amounts in another order.
     sheet.reasons = vec![text("(1) \u{202e}Isento\u{2066}")];
     let page = pages(&print(&sheet).unwrap()).join(" ");
@@ -681,22 +681,58 @@ fn every_system_gives_the_same_bytes() {
         .collect();
     assert_eq!(
         hash,
-        "c5a15fc703dea72c8641047743504540ab82d82914feebb7cc3a4ff3a262bd86"
+        "077b24bbfb780968459f72d2ddced89e83ee0480841fca941fd6b9a97ada03af"
     );
 }
 
+/// The server doesn't issue these any more, but there are documents from before. They have a PDF, and it
+/// shows that something is missing.
 #[test]
-fn says_which_characters_it_cannot_print() {
-    assert!(print(&sheet(&["Łódź Ñandú Дмитрий Ελλάς – “aspas” ½ m² €"])).is_ok());
-    for (description, missing) in [
-        ("Loja 😀", "😀"),
-        ("北京公司", "北京公司"),
-        ("a北b\u{7}", "北"),
+fn shows_an_empty_box_for_what_it_cannot_print() {
+    for (name, expected) in [
+        (
+            "Łódź Ñandú Дмитрий Ελλάς – “aspas” ½ m² €",
+            "Łódź Ñandú Дмитрий Ελλάς – “aspas” ½ m² €",
+        ),
+        ("Loja 😀", "Loja □"),
+        ("北京公司", "□□□□"),
+        ("Vale 50\u{80} \u{e001}", "Vale 50□ □"),
+        ("a北b\u{7}", "a□b"),
     ] {
         let mut sheet = sheet(&["Consultoria"]);
-        sheet.customer = vec![text(description)];
-        let result = print(&sheet);
-        assert_eq!(result, Err(PrintError::MissingCharacters(text(missing))));
+        sheet.customer = vec![text(name)];
+        let page = &pages(&print(&sheet).unwrap())[0];
+        let page = page.replace(' ', "");
+        assert!(
+            page.contains(&expected.replace(' ', "")),
+            "{expected}: {page}"
+        );
+    }
+}
+
+/// In Portuguese a hyphen at the end of a line is written again in the next one. In a number that would
+/// be another number.
+#[test]
+fn a_hyphen_is_never_written_twice() {
+    for number in [
+        "NC 2026-LOJA/1",
+        "NC LOJA-DO-PORTO-2026-SERIE-LONGA-DE-FORMACAO/12",
+    ] {
+        for count in 1..=9 {
+            let words = format!("{}111-11 guarda-chuva-azul ABC-1 -5 ºC", "x".repeat(count));
+            let mut sheet = wide(&[&words.repeat(3)], AMOUNTS);
+            sheet.title = text("Nota de crédito");
+            sheet.number = text(number);
+            sheet.customer = vec![text("Cliente"), words.clone()];
+            sheet.details = vec![(text("Corrige a fatura"), number.repeat(2))];
+            let page = pages(&print(&sheet).unwrap())[0].replace([' ', '\n'], "");
+            for expected in [&words.repeat(3), &words, &number.repeat(2), number] {
+                assert!(
+                    page.contains(&expected.replace(' ', "")),
+                    "{expected}: {page}"
+                );
+            }
+        }
     }
 }
 

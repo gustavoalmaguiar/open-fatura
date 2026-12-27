@@ -57,8 +57,6 @@ pub struct Row {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PrintError {
-    /// The font doesn't have these characters, and the document would show empty boxes.
-    MissingCharacters(String),
     InvalidSheet(&'static str),
     Failed(String),
 }
@@ -66,9 +64,6 @@ pub enum PrintError {
 impl fmt::Display for PrintError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::MissingCharacters(characters) => {
-                write!(f, "the font doesn't have these characters: {characters}")
-            }
             Self::InvalidSheet(field) => write!(f, "the field {field} isn't valid"),
             Self::Failed(why) => write!(f, "the PDF could not be made: {why}"),
         }
@@ -77,8 +72,8 @@ impl fmt::Display for PrintError {
 
 impl std::error::Error for PrintError {}
 
-/// Whether a document can have this character. The server has the same list, to ask before it issues
-/// something that could never be printed.
+/// Whether a new document can have this character. The server has the same list, to ask before it issues
+/// a document. In the older ones, the PDF has an empty box instead.
 pub fn can_print(character: char) -> bool {
     world::can_print(character)
 }
@@ -116,10 +111,6 @@ pub fn print(sheet: &Sheet) -> Result<Vec<u8>, PrintError> {
     let sheet = &with_places_to_break(sheet);
     let mut content = serde_json::to_value(sheet).map_err(|it| failed(it.to_string()))?;
     world::clean(&mut content);
-    let missing = world::missing(&content);
-    if !missing.is_empty() {
-        return Err(PrintError::MissingCharacters(missing));
-    }
     content["year"] = year.into();
     content["month"] = month.into();
     content["day"] = day.into();

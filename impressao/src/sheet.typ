@@ -25,11 +25,21 @@
 
 // A word that is wider than its column has no place to break, and would go over the next one. It's cut
 // where the line ends, so that a word that fits stays whole when someone copies the text.
+//
+// One with a hyphen that fits is never divided there. In Portuguese the hyphen would be written again in
+// the next line, and `NC 2026-LOJA/1` would have two.
 #let fit(value, width) = {
   let (parts, end) = ((), 0)
-  for word in value.matches(regex("[^ \\n]{10,}")) {
-    if measure(word.text).width <= width { continue }
+  for word in value.matches(regex("[^ \\n]{10,}|[^ \\n]*-[^ \\n]*")) {
+    let has-hyphen = word.text.contains("-")
+    let fits = measure(word.text).width <= width
+    if fits and not has-hyphen { continue }
     parts.push(value.slice(end, word.start))
+    end = word.end
+    if fits {
+      parts.push(box(word.text))
+      continue
+    }
     // Letters have about the same width, so the first guess is almost right. Measuring each one would
     // take seconds in a long document.
     let letters = word.text.clusters()
@@ -40,11 +50,11 @@
       let stop = calc.min(letters.len(), start + calc.max(1, calc.floor(width / average)))
       while stop > start + 1 and not is-fitting(start, stop) { stop -= 1 }
       while stop < letters.len() and is-fitting(start, stop + 1) { stop += 1 }
-      parts.push(letters.slice(start, stop).join())
+      let part = letters.slice(start, stop).join()
+      parts.push(if has-hyphen { box(part) } else { part })
       if stop < letters.len() { parts.push(linebreak()) }
       start = stop
     }
-    end = word.end
   }
   parts.push(value.slice(end))
   parts.map(it => [#it]).join()

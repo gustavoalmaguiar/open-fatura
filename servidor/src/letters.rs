@@ -67,6 +67,14 @@ fn is_in(runs: &[(u32, u32)], character: char) -> bool {
     after > 0 && code <= runs[after - 1].1
 }
 
+/// Whether it corrects an invoice.
+fn is_note(document: &Document) -> bool {
+    document
+        .lines
+        .iter()
+        .any(|line| line.corrects_line.is_some())
+}
+
 /// Whether the paper would show nothing.
 fn is_blank(text: &str) -> bool {
     let is_unseen = |it: char| it.is_whitespace() || is_in(&INVISIBLE, it);
@@ -74,35 +82,45 @@ fn is_blank(text: &str) -> bool {
 }
 
 /// The characters of a document that its PDF couldn't show, each one once. An issued document can't be
-/// changed, so with one of these it would never have a PDF.
+/// changed, and would always have an empty box there.
+///
+/// A note copies the customer and the unit from its invoice, which may be from before this rule. It
+/// can't change them, so they aren't looked at, or that invoice could never be corrected.
 pub(crate) fn unprintable(document: &Document) -> String {
-    let document_texts = [
+    let own_texts = [
         &document.issuer_name,
         &document.issuer_address,
         &document.issuer_city,
         &document.issuer_postal_code,
         &document.issuer_nif,
+        &document.document_number,
+        &document.atcud,
+    ];
+    let customer = [
         &document.customer_name,
         &document.customer_address,
         &document.customer_city,
         &document.customer_postal_code,
         &document.customer_country,
         &document.customer_nif,
-        &document.document_number,
-        &document.atcud,
     ];
+    let copies = is_note(document);
     let line_texts = document.lines.iter().flat_map(|line| {
-        let always = [&line.description, &line.unit, &line.tax_region];
+        let always = [&line.description, &line.tax_region];
         let sometimes = [
             &line.exemption_mention,
             &line.corrects_document_number,
             &line.correction_reason,
         ];
-        always.into_iter().chain(sometimes.into_iter().flatten())
+        let unit = (!copies).then_some(&line.unit);
+        let sometimes = sometimes.into_iter().flatten();
+        always.into_iter().chain(sometimes).chain(unit)
     });
     let mut missing = String::new();
-    for character in document_texts
+    let customer = customer.into_iter().filter(|_| !copies);
+    for character in own_texts
         .into_iter()
+        .chain(customer)
         .chain(line_texts)
         .flat_map(|it| it.chars())
     {
@@ -115,9 +133,10 @@ pub(crate) fn unprintable(document: &Document) -> String {
 
 /// The field that would show nothing on paper, with the name that it has in SAF-T.
 pub(crate) fn blank_field(document: &Document) -> Option<&'static str> {
-    let names = [&document.customer_name, &document.issuer_name];
+    let customer = (!is_note(document)).then_some(&document.customer_name);
     let mut descriptions = document.lines.iter().map(|line| &line.description);
-    if names.into_iter().any(|it| is_blank(it)) {
+    let mut names = customer.into_iter().chain([&document.issuer_name]);
+    if names.any(|it| is_blank(it)) {
         Some("CompanyName")
     } else if descriptions.any(|it| is_blank(it)) {
         Some("Description")

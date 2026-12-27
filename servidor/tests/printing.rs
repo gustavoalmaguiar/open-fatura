@@ -2,13 +2,13 @@
 #![allow(clippy::unwrap_used)]
 mod common;
 
-use common::{Setup, setup};
+use common::{APP, Setup, setup};
 use open_fatura_impressao::Sheet;
 use open_fatura_motor::saft::SaftError;
 use open_fatura_servidor::{
     Document, IssueError, Issuer, Keys, PrintRequest, PrintingError, PrintingProgram,
 };
-use sqlx::{Connection, Executor};
+use sqlx::{AssertSqlSafe, Connection, Executor};
 use std::fs::{self, File};
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
@@ -377,6 +377,27 @@ async fn only_the_first_one_is_the_original() {
     let document = it.it.issue().await;
     let (one, two) = tokio::join!(it.try_print(document.id), it.try_print(document.id));
     assert_ne!(one.unwrap().1, two.unwrap().1);
+    // Nor if someone else is about to get it. Whoever comes next waits, and gets a copy.
+    let document = it.it.issue().await;
+    let request = it.request(document.id);
+    let mut other = it.it.server.connect(APP).await;
+    let gets_it = format!(
+        "begin; set local open_fatura.company_id = '{0}';
+         select from lock_document('{1}', '{2}');
+         insert into audit_log (company_id, user_code, action, details)
+         values ('{0}', 'ana', 'printed the original', jsonb_build_object('document_id', '{1}'))",
+        request.company, request.document, request.user
+    );
+    other
+        .execute(sqlx::raw_sql(AssertSqlSafe(gets_it)))
+        .await
+        .unwrap();
+    let ends = async {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        other.execute("commit").await.unwrap();
+    };
+    let (printed, ()) = tokio::join!(it.try_print(document.id), ends);
+    assert!(!printed.unwrap().1);
 }
 
 /// AT, frequently asked questions 2764 and 4443.

@@ -73,8 +73,7 @@ impl World for Closed {
     }
 }
 
-/// Leaves out what nobody sees. It comes from other programs and from the browser, SAF-T takes it, and
-/// the font doesn't have it. Some of it would even change the order of the letters on the page.
+/// Leaves out what nobody sees, and shows a box for what the font doesn't have. It comes from other programs and from the browser, SAF-T takes it. Some of it would even change the order of the letters on the page.
 pub(crate) fn clean(content: &mut Json) {
     match content {
         Json::String(text) => {
@@ -82,7 +81,7 @@ pub(crate) fn clean(content: &mut Json) {
             for (joined, letters) in JOINED {
                 text_of_page = text_of_page.replace(joined, letters);
             }
-            *text = text_of_page.chars().filter_map(visible).collect();
+            *text = text_of_page.chars().filter_map(printed).collect();
         }
         Json::Array(list) => list.iter_mut().for_each(clean),
         Json::Object(fields) => fields.values_mut().for_each(clean),
@@ -117,15 +116,30 @@ fn is_lost(character: char) -> bool {
 
 /// Whether a new document can have this character. It may be one that nobody sees and is left out.
 pub(crate) fn can_print(character: char) -> bool {
-    if is_lost(character) {
-        return false;
-    }
-    let is_known = |it: char| {
-        let covers = |font: &Font| font.info().coverage.contains(it.into());
-        FONTS.iter().all(covers)
-    };
-    JOINED.iter().any(|(joined, _)| *joined == character) || visible(character).is_none_or(is_known)
+    let is_joined = JOINED.iter().any(|(joined, _)| *joined == character);
+    is_joined || !is_lost(character) && visible(character).is_none_or(is_in_the_fonts)
 }
+
+fn is_in_the_fonts(character: char) -> bool {
+    let covers = |font: &Font| font.info().coverage.contains(character.into());
+    FONTS.iter().all(covers)
+}
+
+/// What goes on paper for a character. The server doesn't issue one that can't be printed, but it did
+/// before, and those documents need a PDF too. An empty box shows that something is missing.
+fn printed(character: char) -> Option<char> {
+    if is_lost(character) {
+        return Some(EMPTY_BOX);
+    }
+    let visible = visible(character)?;
+    Some(if is_in_the_fonts(visible) {
+        visible
+    } else {
+        EMPTY_BOX
+    })
+}
+
+const EMPTY_BOX: char = '□';
 
 fn visible(character: char) -> Option<char> {
     match character {
@@ -133,7 +147,6 @@ fn visible(character: char) -> Option<char> {
         // more than a page.
         '\n' | '\r' | '\u{85}' | '\u{2028}' | '\u{2029}' => Some(' '),
         '\t' | '\u{3000}' => Some(' '),
-        character if is_lost(character) => None,
         // Soft hyphens, joiners, marks of direction and of byte order, and variants of a letter.
         '\u{ad}' | '\u{61c}' | '\u{180b}'..='\u{180e}' | '\u{200b}'..='\u{200f}' => None,
         '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{fe00}'..='\u{fe0f}' => None,
@@ -141,28 +154,6 @@ fn visible(character: char) -> Option<char> {
         // SAF-T takes some of these, which come from a file read with the wrong letters.
         character if character.is_control() => None,
         character => Some(character),
-    }
-}
-
-/// The characters that a font doesn't have, each one once.
-pub(crate) fn missing(content: &Json) -> String {
-    let mut missing = String::new();
-    collect(content, &mut missing);
-    missing
-}
-
-fn collect(content: &Json, missing: &mut String) {
-    match content {
-        Json::String(text) => {
-            for it in text.chars() {
-                if !can_print(it) && !missing.contains(it) {
-                    missing.push(it);
-                }
-            }
-        }
-        Json::Array(list) => list.iter().for_each(|it| collect(it, missing)),
-        Json::Object(fields) => fields.values().for_each(|it| collect(it, missing)),
-        _ => {}
     }
 }
 
