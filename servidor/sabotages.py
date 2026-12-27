@@ -417,4 +417,17 @@ SABOTAGES = [
     ("original of a document cancelled in the meantime", "servidor/src/print.rs", "self.is_original == other.is_original && is_cancelled(self) == is_cancelled(other)", "is_cancelled(self) == is_cancelled(other) || other.is_original", ["--test", "printing"]),
     ("copy of a document cancelled in the meantime", "servidor/src/print.rs", "self.is_original == other.is_original && is_cancelled(self) == is_cancelled(other)", "self.is_original == other.is_original", ["--test", "printing"]),
     ("description cut by the end of a page", "impressao/src/sheet.typ", "table.cell(breakable: false, description)", "table.cell(breakable: true, description)", ["-p", "open-fatura-impressao", "--test", "printing"]),
+    # The contract with the screens
+    ("the API can issue", "servidor/contract/src/requests.rs", "\"/app/companies/{company}/drafts/{id}/issue\"", "\"/api/v1/companies/{company}/drafts/{id}/issue\"", ["--lib"]),
+    ("issuing doesn't say that it issues", "servidor/contract/src/requests.rs", "effect: Issues,", "effect: Writes,", ["--lib"]),
+    ("the PDF is a GET", "servidor/contract/src/requests.rs", "PrintDocument: Post", "PrintDocument: Get", ["--lib"]),
+    ("a line takes unknown fields", "servidor/contract/src/types.rs", "#[serde(deny_unknown_fields)]\npub struct SaveDraftLine", "pub struct SaveDraftLine", ["--lib"]),
+    ("a code takes unknown fields", "servidor/contract/src/types.rs", "#[serde(tag = \"action\", rename_all = \"snake_case\", deny_unknown_fields)]", "#[serde(tag = \"action\", rename_all = \"snake_case\")]", ["--lib"]),
+    ("a field can be missing", "servidor/contract/src/types.rs", "    /// Without VAT.\n    #[serde(deserialize_with = \"nullable\")]\n", "    /// Without VAT.\n", ["--lib"]),
+    ("passwords in the log", "servidor/contract/src/values.rs", "f.write_str(\"Secret\")", "f.write_str(&self.0)", ["--lib"]),
+    ("unknown names come back", "servidor/contract/src/problem.rs", "                path.pop();\n", "", ["--lib"]),
+    ("names of a broken body come back", "servidor/contract/src/problem.rs", "            path.clear();\n", "", ["--lib"]),
+    ("something after the body", "servidor/contract/src/problem.rs", "    json.end().map_err(|_| invalid(vec![]))?;\n", "", ["--lib"]),
+    ("any error is an answer", "servidor/contract/src/requests.rs", "        is_known\n            && ", "        ", ["--lib"]),
+    ("readers are not refused", "servidor/contract/src/requests.rs", "SignedOut, MustChangePassword, NotAllowed, NotFound, DraftDeleted, DraftChanged,", "SignedOut, MustChangePassword, NotFound, DraftDeleted, DraftChanged,", ["--lib"]),
 ]

@@ -1,0 +1,9 @@
+{
+  "status": 409,
+  "code": "company_stopped",
+  "detail": "Não se pode emitir, porque um documento já emitido foi alterado. Avise quem gere o programa: é preciso um relatório técnico para continuar.",
+  "errors": [],
+  "to_confirm": [],
+  "retry_after": null,
+  "support_id": null
+}

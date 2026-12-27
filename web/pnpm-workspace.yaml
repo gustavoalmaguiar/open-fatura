@@ -1,0 +1,6 @@
+# No package runs a script when it's installed. One that needs to has to be written here.
+strictDepBuilds: true
+allowBuilds: {}
+# New versions wait three days, which is when most of the malicious ones are found.
+minimumReleaseAge: 4320
+saveExact: true

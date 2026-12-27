@@ -1,0 +1,9 @@
+{
+  "status": 413,
+  "code": "too_large",
+  "detail": "O pedido é demasiado grande. Divida-o em partes.",
+  "errors": [],
+  "to_confirm": [],
+  "retry_after": null,
+  "support_id": null
+}

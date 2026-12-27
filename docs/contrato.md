@@ -1,0 +1,182 @@
+# O contrato entre o servidor e os ecrãs
+
+O que os ecrãs podem pedir, o que o servidor responde e como diz que não. Está escrito uma só vez, em Rust, em [`servidor/contract`](../servidor/contract/src/requests.rs). Os ficheiros de `web/src/contract/` são gerados a partir daí e ficam no Git, para que uma mudança se leia no pull request. **Ainda não há servidor HTTP nem ecrãs:** isto fixa só o que vão dizer um ao outro.
+
+| Ficheiro | O que tem |
+|---|---|
+| `servidor/contract/src/requests.rs` | A tabela dos pedidos: método, caminho, efeito, tipos, códigos HTTP e erros |
+| `servidor/contract/src/types.rs` | Os tipos do que se envia e do que se recebe |
+| `servidor/contract/src/problem.rs` | A lista completa dos códigos de erro, com o código HTTP e o texto em português |
+| `servidor/contract/examples/` | Um exemplo de cada pedido e de cada erro, com dados inventados |
+| `web/src/contract/` | Os tipos, uma função por pedido e os exemplos, em TypeScript. **Não se altera à mão** |
+| `web/src/call.ts` | Como se faz qualquer pedido. Este é escrito à mão |
+
+Os nomes e o sentido são os do servidor. Os códigos dos campos são os de `ProblemCode`: quem juntar um num lado junta-o no outro.
+
+Estes tipos não são os da base de dados. O resumo de um documento e a impressão digital de um rascunho dependem dos nomes de `Document` e `Draft`, em `servidor/src/`, e esses nunca mudam para agradar a um ecrã.
+
+## Juntar ou mudar um pedido
+
+1. Muda a tabela e os tipos em `servidor/contract/src/`.
+2. Escreve o exemplo em `servidor/contract/examples/`. Um erro novo também precisa de um, em `problems/`.
+3. Gera os ficheiros e corre as verificações:
+
+```sh
+UPDATE_CONTRACT=1 cargo test --locked -p open-fatura-servidor-contract
+cd web && pnpm install --frozen-lockfile && pnpm check && pnpm test
+```
+
+Sem o passo 3, o teste `the_files_of_the_screens_are_up_to_date` falha.
+
+## Regras
+
+- **Emitir e anular só existem em `/app`.** Um pedido desses leva `effect: Issues`, e o teste `only_the_application_issues` falha se alguém o puser em `/api`, ou se lhe der outro efeito.
+- **Um `GET` nunca muda nada.** O browser pode repeti-lo sozinho. Há uma exceção que não vem do pedido: se, ao ler, o servidor descobrir que um documento foi alterado, pára a empresa.
+- **O PDF pede-se com `POST`**, porque o pedido deixa marca: só o primeiro é o original, e a resposta diz se é esse, em `is_original`. A lei manda que uma 2.ª via se identifique. Tratar como 2.ª via cada descarga seguinte é escolha nossa ([dúvida 6.12](duvidas-at.md)). Os ecrãs só o pedem quando a pessoa quer o ficheiro: nunca para pré-visualizar, nem outra vez sem ela o dizer. `original_printed`, no documento, diz antes se o original já saiu.
+- **Uma nota nunca se mostra como fatura.** Num documento, `kind` diz o que é. Num rascunho, é uma nota se `corrects` não for `null`.
+- **Dinheiro, quantidades e percentagens são texto**, como `"12.50"`. Um número é recusado.
+- **O que se envia tem os campos todos, e só esses.** Um campo a mais ou em falta é recusado. Só `null` quer dizer vazio. Quem lê uma resposta ignora os campos que não conhece.
+- **A forma confere-se aqui, os valores no servidor.** Um rascunho pode ter uma quantidade que não se consegue emitir. O servidor diz tudo o que está errado, com a linha e o campo, em vez de o pedido parar no primeiro erro.
+- **A empresa vai no endereço**, para dois separadores com empresas diferentes nunca se confundirem.
+- **Quem cria escolhe o identificador** (UUID). Repetir o pedido não cria dois.
+- **Gravar ou apagar um rascunho leva a revisão que se leu**, em `If-Match: "3"`. Para criar, leva `If-None-Match: *`. Se outra pessoa gravou entretanto, a resposta é 412: o ecrã lê a versão atual e mostra as duas. A impressão digital serve só para emitir, porque também muda quando se corrige a morada do cliente.
+- **Repetir um pedido que já resultou volta a resultar.** Gravar outra vez o mesmo conteúdo, apagar um rascunho já apagado ou emitir o mesmo rascunho é um sucesso. Há três exceções:
+  - **Usar um código** (`redeemCode`): só serve uma vez. Se a resposta se perder, o ecrã tenta entrar com o nome e a palavra-passe escolhidos. Se era para aceitar um convite, volta a ler a sessão e vê se a empresa já lá está.
+  - **Mudar a palavra-passe:** se a resposta se perder, o ecrã tenta entrar com a nova e, se não der, com a antiga.
+  - **Pedir o PDF:** o segundo já não é o original, mesmo que o primeiro nunca tenha chegado.
+- **Nada pode falhar depois de o que se pediu estar feito.** Por isso, gravar um rascunho devolve só o identificador, a revisão e a hora, que saem da mesma transação. Usar um código devolve só o nome de entrada, e mudar a palavra-passe não devolve nada: o ecrã pede a seguir o que lhe faltar.
+- **Clientes e artigos não têm revisão.** Se duas pessoas gravarem ao mesmo tempo, fica o último. O código pode ir a `null`, e o servidor escolhe um. A morada que não se conhece também vai a `null`.
+- **Quem só lê** (`reader`) recebe `not_allowed` em tudo o que grava ou emite. Pode pedir o PDF.
+- **Quem tem de mudar a palavra-passe** recebe `must_change_password` em tudo, menos ao ler a sessão, ao mudá-la e ao sair.
+- **Códigos de acesso e palavras-passe vão no corpo**, nunca no endereço, e não aparecem nos registos. A sessão só existe no cookie.
+
+### Validar um rascunho
+
+`checkDraft` devolve três listas:
+
+| Lista | O que tem |
+|---|---|
+| `problems` | Tudo o que impede a emissão |
+| `warnings` | O que é permitido, mas pode ser engano. Não impede nada |
+| `to_confirm` | Os avisos que alguém tem de confirmar. Vão em `confirmed`, ao emitir. Também estão em `warnings`, com o campo |
+
+## Erros
+
+Seguem a [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457.html), com `application/problem+json`:
+
+```json
+{
+  "status": 422,
+  "code": "invalid_draft",
+  "detail": "O rascunho ainda não pode ser emitido. Corrija os campos assinalados.",
+  "errors": [
+    {
+      "code": "negative",
+      "pointer": "/lines/2/unit_price",
+      "line": 3,
+      "field": "unit_price",
+      "value": null,
+      "detail": "Não pode ser negativo."
+    }
+  ],
+  "to_confirm": [],
+  "retry_after": null,
+  "support_id": null
+}
+```
+
+- Os programas usam o `code`. O `detail` é para pessoas, diz o que fazer e pode mudar.
+- `value` tem o que o texto menciona, para o escrever noutra língua: o mínimo de caracteres em `too_short`, o primeiro dia possível em `date_before_last` e os caracteres que o PDF não sabe escrever em `cannot_print`.
+- Não há `type` nem `title`. Sem um `type` próprio, a RFC quer em `title` o nome do código HTTP, que não diz nada a quem lê.
+- O `pointer` vai sem o `#` que a RFC usa nos exemplos. É uma extensão nossa.
+- `invalid_draft` e `invalid_fields` trazem todos os erros. `invalid_request` traz só o primeiro, porque a leitura pára aí. Aparece num separador que ficou aberto antes de uma atualização, e por isso manda copiar o trabalho e recarregar. Nunca repete o que recebeu, nem o nome de um campo desconhecido.
+
+### Quando a resposta se perde
+
+`problem` vem a `null` em dois casos:
+
+- **Não houve resposta** (`outdated: false`): a ligação falhou, passou um minuto e meio, ou respondeu outro programa pelo caminho. O pedido pode repetir-se. O minuto e meio é só paciência: o servidor pode demorar mais, e desistir não o pára.
+- **A página está desatualizada** (`outdated: true`): veio um sucesso em JSON, mas sem os campos que esta página conhece. Não vale a pena repetir, e pode não se ter gravado nada. O ecrã diz para copiar o que se escreveu, recarregar e procurar o que se pediu. Quem recarrega é a pessoa: a página nunca o faz sozinha. Uma rede que responda com o seu próprio JSON também cai aqui.
+
+Um sucesso só conta se vier em `application/json`, com os campos todos. Um erro só conta se vier em `application/problem+json`, com a forma certa e um código que esse pedido possa ter. Ao emitir, o documento tem de ter o identificador do rascunho enviado.
+
+### Emitir sem dar duas faturas ao cliente
+
+**Nenhuma recusa prova que um pedido perdido não emitiu.** O primeiro pode ainda estar à espera quando o segundo é recusado. Só um documento com o identificador do rascunho prova que a fatura saiu.
+
+Uma venda é sempre o mesmo rascunho. Pedir outra vez a emissão é sempre seguro, porque dá o mesmo documento. Por isso, o ecrã faz assim:
+
+1. Se a resposta se perder, ou for `internal_error` ou `try_again`, repete o pedido poucas vezes, com pausas.
+2. Se ainda não tiver o documento, lê-o com o identificador do rascunho. Se existir, mostra-o. Isto vale também quando a repetição recebe outra recusa qualquer, porque ela não diz o que aconteceu ao pedido perdido.
+3. Se não o encontrar, mostra a última recusa, se houve alguma, com o seu `support_id`, e ao lado: "Não sabemos se a fatura foi emitida. Volte a este rascunho e emita-o outra vez. Não crie outro."
+4. Esse aviso fica até haver documento. Se a leitura também for recusada, por exemplo com `signed_out`, o ecrã volta a procurar depois de a pessoa entrar.
+
+Uma recusa só se mostra sozinha, sem procurar o documento e sem o aviso, quando nenhuma resposta se perdeu nem houve `internal_error`.
+
+Se a página estiver desatualizada, não repete. Mostra o aviso e, depois de a pessoa recarregar, começa no passo 2.
+
+**O documento pode não ser igual ao rascunho que a pessoa reviu**, se outra pessoa o tiver mudado e emitido antes. O ecrã mostra sempre o documento que veio, e não o que tinha.
+
+**O ecrã não propõe outro rascunho para a mesma venda**, com duas exceções em que esse é o caminho certo:
+
+- **`draft_deleted`:** um rascunho apagado não volta e já não pode ser emitido.
+- **Um documento com `cancellation`:** a fatura foi anulada, e pedir outra vez dá sempre essa. O ecrã mostra que foi anulada.
+
+Corrigir o rascunho também é seguro. A emissão bloqueia-o e volta a ler o que lá está. Se o conteúdo mudou, a impressão digital é outra, e o pedido antigo é recusado com `draft_changed`. Se o pedido antigo chegou primeiro, é a gravação que é recusada, com `draft_issued`.
+
+## Browsers
+
+O mais antigo em que isto tem de funcionar é o Chrome ou o Edge 111 (março de 2023), o Firefox 119 (outubro de 2023) ou o Safari 16.4 (março de 2023). Quem marca o limite é [`toWellFormed`](https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/String/toWellFormed), que troca meio emoji por `�` antes de enviar. Sem isso, o JSON não era válido e a pessoa recebia um erro que não tinha a ver com o que escreveu. Palavras-passe e códigos nunca se trocam: se tiverem meio emoji, são recusados antes de seguir, com `invalid_characters` nesse campo.
+
+Ficam de fora por serem mais recentes, segundo a MDN:
+
+- [`AbortSignal.any`](https://developer.mozilla.org/docs/Web/API/AbortSignal/any_static): Chrome 116, Firefox 124 e Safari 17.4.
+- [`URLSearchParams.size`](https://developer.mozilla.org/docs/Web/API/URLSearchParams/size): Chrome 113, Firefox 112 e Safari 17.
+- [`Uint8Array.fromBase64`](https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/Uint8Array/fromBase64), que serviria para abrir o PDF: Chrome 140, Firefox 133 e Safari 18.2. Usa-se `atob`.
+
+## O que é promessa
+
+- **`/app` não é público e muda com os ecrãs**, sem aviso nem versão. Não faças uma integração com estes pedidos.
+- **`/api/v1` será o contrato público** e ainda não existe. Terá versão: juntar campos não a muda, retirar ou mudar o sentido de um obriga a `/api/v2`. Nunca emite nem anula.
+
+## O que o servidor HTTP ainda tem de garantir
+
+O contrato não apanha isto sozinho:
+
+- que cada pedido responde com o tipo, o código HTTP e os erros da tabela. `Request` obriga a tratar todos os pedidos, e `Request::is_answer` serve para os testes conferirem cada resposta;
+- que lê os corpos com `read`, e que os valores são conferidos a seguir, incluindo o carácter U+0000;
+- que recusa o que não for `application/json` em tudo o que muda dados;
+- os limites de `limit` (de 1 a 200) e o que vier nas pesquisas, que chegam no endereço;
+- que uma chave desconhecida, encontrada ao conferir um documento que já existe, é `internal_error`: repetir não muda nada. `signing_unavailable` só vem de uma assinatura nova;
+- que emitir um rascunho apagado responde `draft_deleted`. `Issuer::issue` só diz que não o encontrou, por isso é preciso perguntar a `draft_fate`;
+- recusar a gravação de um rascunho que seja uma nota, com `unsupported_type`: estes tipos só sabem escrever faturas, e apagavam o que ela corrige.
+
+Ficam de fora anular, exportar o SAF-T, notas de crédito e de débito, gerir pessoas e credenciais. `/health` não está na tabela, porque nenhum ecrã o usa.
+
+## Porquê assim
+
+Comparámos quatro maneiras a 27 de dezembro de 2026, com o mesmo servidor, o mesmo ecrã e três pedidos: entrar, gravar um rascunho e emitir. Em cada uma pusemos seis erros no servidor, um de cada vez. O critério, escrito antes, era quantos rebentam a compilação ou um teste sem ninguém reparar neles. Em empate, menos dependências e menos ficheiros.
+
+Todas as colunas têm os mesmos exemplos em JSON, conferidos por testes. Entre parênteses está o que se apanha sem eles.
+
+| Erro posto de propósito | À mão | `ts-rs` | `ts-rs` e tabela | `utoipa` e `orval` |
+|---|---|---|---|---|
+| Campo com outro nome | sim (não) | sim (sim) | sim (sim) | sim (sim) |
+| Campo obrigatório que passa a opcional | **não** (não) | sim (sim) | sim (sim) | sim (sim) |
+| Dinheiro em número | sim (não) | sim (sim) | sim (sim) | sim (sim) |
+| Erro novo sem descrição | sim (não) | sim (sim) | sim (sim) | sim (sim) |
+| Código HTTP de um erro trocado | sim (não) | sim (não) | sim (não) | sim (não) |
+| Pedido removido | **não** (não) | **não** (não) | sim (sim) | sim (sim) |
+| **Total** | **4 (0)** | **5 (4)** | **6 (5)** | **6 (5)** |
+| Crates a mais, contando as indiretas | 0 | 6, só nos testes | 6, só nos testes | 7 |
+| Pacotes de npm a mais | 0 | 0 | 0 | 91 com o TypeScript |
+
+As duas últimas empatam. **Ficou o `ts-rs` com a tabela**, por ter menos dependências: não entram no programa e não é preciso Node para gerar os ficheiros. Também experimentámos trocar o código HTTP de um sucesso, que não estava no critério: só a tabela deu por isso. No `utoipa`, o código escreve-se ao lado da função e nada o compara com o que ela responde.
+
+Repetimos os erros neste código, com um ecrã de ensaio, e foram todos apanhados, tanto antes como depois de voltar a gerar os ficheiros. Enquanto não houver ecrãs, um campo de uma resposta que passe a opcional só é apanhado antes de gerar.
+
+**O que ficou de fora, e porquê**
+
+- **`openapi-typescript` 7.13.0 e `@hey-api/openapi-ts` 0.99.0** não correm com o TypeScript 7.1.2: os dois param com um `TypeError`.
+- **`orval` 8.57.0** funciona com o TypeScript 7. Traz 27 dependências diretas, e um campo que em Rust pode ser `null` passa a poder faltar sem aviso.
+- **`utoipa` 6.0.0** volta a ser candidato quando houver `/api/v1`, porque um contrato público precisa de um ficheiro OpenAPI. A tabela não o impede.

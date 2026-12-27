@@ -1,0 +1,9 @@
+{
+  "status": 403,
+  "code": "not_allowed",
+  "detail": "Não tem permissão para isto. Peça a um administrador da empresa.",
+  "errors": [],
+  "to_confirm": [],
+  "retry_after": null,
+  "support_id": null
+}

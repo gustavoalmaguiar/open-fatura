@@ -1,0 +1,9 @@
+{
+  "status": 403,
+  "code": "other_site",
+  "detail": "O pedido veio de outro endereço. Abra o programa no endereço habitual e tente outra vez.",
+  "errors": [],
+  "to_confirm": [],
+  "retry_after": null,
+  "support_id": null
+}

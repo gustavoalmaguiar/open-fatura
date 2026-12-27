@@ -1,0 +1,14 @@
+{
+  "path": "/app/codes/about",
+  "revision": null,
+  "query": null,
+  "body": {
+    "code": "0123-4567-89ab-cdef-0123-4567-89ab-cdef"
+  },
+  "status": 200,
+  "answer": {
+    "for": "invitation",
+    "company_name": "Empresa de Exemplo, Lda.",
+    "name": "Ana Exemplo"
+  }
+}

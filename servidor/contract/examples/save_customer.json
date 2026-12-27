@@ -1,0 +1,46 @@
+{
+  "path": "/app/companies/01980000-0000-7000-8000-000000000001/customers/01980000-0000-7000-b000-000000000002",
+  "revision": null,
+  "query": null,
+  "body": {
+    "code": null,
+    "nif": null,
+    "name": "Pessoa de Exemplo",
+    "address": null,
+    "city": null,
+    "postal_code": null,
+    "country": "PT"
+  },
+  "status": 201,
+  "answer": {
+    "customer": {
+      "id": "01980000-0000-7000-b000-000000000002",
+      "code": "2",
+      "nif": null,
+      "name": "Pessoa de Exemplo",
+      "address": null,
+      "city": null,
+      "postal_code": null,
+      "country": "PT"
+    },
+    "has_documents": false,
+    "warnings": [
+      {
+        "code": "customer_without_nif",
+        "pointer": "/nif",
+        "line": null,
+        "field": "nif",
+        "value": null,
+        "detail": "A fatura precisa do NIF se o cliente for empresa ou tiver atividade aberta."
+      },
+      {
+        "code": "customer_without_address",
+        "pointer": "/address",
+        "line": null,
+        "field": "address",
+        "value": null,
+        "detail": "A fatura precisa da morada se o cliente for empresa ou tiver atividade aberta."
+      }
+    ]
+  }
+}

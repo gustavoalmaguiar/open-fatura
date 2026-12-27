@@ -1,0 +1,15 @@
+{
+  "path": "/app/codes/redeem",
+  "revision": null,
+  "query": null,
+  "body": {
+    "action": "join",
+    "code": "0123-4567-89ab-cdef-0123-4567-89ab-cdef",
+    "login": "ana",
+    "password": "uma frase só de exemplo"
+  },
+  "status": 200,
+  "answer": {
+    "login": "ana"
+  }
+}

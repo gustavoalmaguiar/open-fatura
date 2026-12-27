@@ -1,0 +1,95 @@
+{
+  "path": "/app/companies/01980000-0000-7000-8000-000000000001/drafts/01980000-0000-7000-a000-000000000001/issue",
+  "revision": null,
+  "query": null,
+  "body": {
+    "fingerprint": "5f1d7a84db00d2fce00b31a7fc73224f1d5f0a0d4c1b8e6f3a9c2b7d8e4f6a10",
+    "confirmed": [
+      "clock_behind"
+    ]
+  },
+  "status": 200,
+  "answer": {
+    "id": "01980000-0000-7000-a000-000000000001",
+    "series_id": "01980000-0000-7000-9000-000000000001",
+    "kind": "FT",
+    "document_number": "FT FORMACAO/7",
+    "atcud": "ABCD1234-7",
+    "date": "2026-12-28",
+    "system_entry_date": "2026-12-28T10:15:30",
+    "user_code": "ana",
+    "cash_vat": false,
+    "training": true,
+    "customer": {
+      "id": "01980000-0000-7000-b000-000000000001",
+      "nif": "599999993",
+      "name": "Cliente de Exemplo, Lda.",
+      "address": "Rua Inventada, 1",
+      "city": "Lisboa",
+      "postal_code": "1000-001",
+      "country": "PT"
+    },
+    "corrects": null,
+    "lines": [
+      {
+        "product_id": "01980000-0000-7000-c000-000000000001",
+        "product_code": "HORA",
+        "description": "Hora de consultoria",
+        "unit": "h",
+        "quantity": "10",
+        "unit_price": "45.00",
+        "discount_percent": "0",
+        "tax_region": "PT",
+        "vat_category": "NOR",
+        "vat_percent": "23",
+        "exemption_code": null,
+        "exemption_mention": null,
+        "tax_point_date": "2026-12-28",
+        "corrects_line": null,
+        "units_returned": null,
+        "vat_correction": null
+      },
+      {
+        "product_id": "01980000-0000-7000-c000-000000000002",
+        "product_code": "LIVRO",
+        "description": "Livro técnico, 2.ª edição",
+        "unit": "un",
+        "quantity": "2",
+        "unit_price": "19.905",
+        "discount_percent": "10",
+        "tax_region": "PT",
+        "vat_category": "RED",
+        "vat_percent": "6",
+        "exemption_code": null,
+        "exemption_mention": null,
+        "tax_point_date": "2026-12-20",
+        "corrects_line": null,
+        "units_returned": null,
+        "vat_correction": null
+      }
+    ],
+    "totals": {
+      "taxes": [
+        {
+          "tax_region": "PT",
+          "vat_category": "RED",
+          "vat_percent": "6",
+          "base": "35.83",
+          "vat": "2.15"
+        },
+        {
+          "tax_region": "PT",
+          "vat_category": "NOR",
+          "vat_percent": "23",
+          "base": "450.00",
+          "vat": "103.50"
+        }
+      ],
+      "net": "485.83",
+      "vat": "105.65",
+      "gross": "591.48"
+    },
+    "cancellation": null,
+    "original_printed": false
+  }
+}

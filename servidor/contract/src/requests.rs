@@ -1,0 +1,392 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+use crate::problem::{Code, FieldProblem, Problem};
+use crate::types::*;
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Method {
+    Get,
+    Post,
+    Put,
+    Delete,
+}
+
+impl Method {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Get => "GET",
+            Self::Post => "POST",
+            Self::Put => "PUT",
+            Self::Delete => "DELETE",
+        }
+    }
+}
+
+/// What stays different after a request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Effect {
+    Reads,
+    Writes,
+    /// Makes or cancels a document, which can't be undone. Only a person in the application can ask
+    /// for it, so it only exists under `/app/`.
+    Issues,
+}
+
+/// What is known about a request.
+#[derive(Debug, Clone, Copy)]
+pub struct Spec {
+    pub method: Method,
+    /// As the server writes it, with the parameters between braces.
+    pub path: &'static str,
+    pub effect: Effect,
+    /// Needs `If-Match` with the revision that was read, or `If-None-Match: *` to create.
+    pub needs_revision: bool,
+    /// 201 means that it didn't exist yet, and 204 that the answer has no body.
+    pub statuses: &'static [u16],
+    /// The ones that only some requests have. All of them also have [`COMMON_ERRORS`].
+    pub errors: &'static [Code],
+    /// The names of the types. `()` is nothing.
+    pub query: &'static str,
+    pub body: &'static str,
+    pub answer: &'static str,
+}
+
+impl Spec {
+    fn is_problem(&self, status: u16, answer: &Value) -> bool {
+        let Ok(problem) = serde_json::from_value::<Problem>(answer.clone()) else {
+            return false;
+        };
+        let is_known = self.errors.contains(&problem.code) || COMMON_ERRORS.contains(&problem.code);
+        let has_values = |it: &FieldProblem| it.value.is_some() == it.code.needs_value();
+        is_known
+            && is_same::<Problem>(answer)
+            && (status, problem.status) == (problem.code.status(), status)
+            && problem.errors.iter().all(has_values)
+    }
+}
+
+/// Whether it has everything that the type has, and nothing else.
+fn is_same<T: Serialize + DeserializeOwned>(value: &Value) -> bool {
+    let same = serde_json::from_value::<T>(value.clone()).and_then(serde_json::to_value);
+    same.is_ok_and(|same| same == *value)
+}
+
+/// What any request can have for an answer.
+pub const COMMON_ERRORS: &[Code] = &[
+    Code::InvalidRequest,
+    Code::OtherSite,
+    Code::TooLarge,
+    Code::InternalError,
+    Code::TryAgain,
+];
+
+/// The types of a request, for the tests.
+#[cfg(test)]
+pub(crate) struct Types {
+    pub query: crate::tests::Type,
+    pub body: crate::tests::Type,
+    pub answer: crate::tests::Type,
+}
+
+macro_rules! requests {
+    ($(
+        $(#[doc = $doc:literal])*
+        $name:ident: $method:ident $path:literal {
+            effect: $effect:ident,
+            needs_revision: $revision:literal,
+            query: $query:ty,
+            body: $body:ty,
+            answer: $statuses:tt $answer:ty,
+            errors: [$($code:ident),*],
+        }
+    )*) => {
+        /// Every request that the screens can make. A server that matches on this doesn't compile
+        /// until it has all of them.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub enum Request { $($(#[doc = $doc])* $name,)* }
+
+        impl Request {
+            pub const ALL: &[Self] = &[$(Self::$name,)*];
+
+            pub const fn spec(self) -> Spec {
+                match self {
+                    $(Self::$name => Spec {
+                        method: Method::$method,
+                        path: $path,
+                        effect: Effect::$effect,
+                        needs_revision: $revision,
+                        statuses: &$statuses,
+                        errors: &[$(Code::$code),*],
+                        query: stringify!($query),
+                        body: stringify!($body),
+                        answer: stringify!($answer),
+                    },)*
+                }
+            }
+
+            /// Whether the request can answer this, with nothing missing and nothing more. An error
+            /// has to be one that it can have. For the tests of the server, which can put every
+            /// answer through it. Without a body, `answer` is `null`.
+            pub fn is_answer(self, status: u16, answer: &Value) -> bool {
+                let spec = self.spec();
+                if !spec.statuses.contains(&status) {
+                    return spec.is_problem(status, answer);
+                }
+                match self { $(Self::$name => is_same::<$answer>(answer),)* }
+            }
+
+            #[cfg(test)]
+            pub(crate) fn types(self) -> Types {
+                match self {
+                    $(Self::$name => Types {
+                        query: crate::tests::Type::of::<$query>(),
+                        body: crate::tests::Type::of::<$body>(),
+                        answer: crate::tests::Type::of::<$answer>(),
+                    },)*
+                }
+            }
+
+            #[cfg(test)]
+            pub(crate) fn docs(self) -> &'static [&'static str] {
+                match self { $(Self::$name => &[$($doc),*],)* }
+            }
+        }
+    };
+}
+
+requests! {
+    /// The cookie of the session comes with the answer.
+    SignIn: Post "/app/session" {
+        effect: Writes,
+        needs_revision: false,
+        query: (),
+        body: SignIn,
+        answer: [200] Session,
+        errors: [WrongCredentials, TooManyAttempts, InvalidFields],
+    }
+    /// Who is signed in, and in which companies they are.
+    GetSession: Get "/app/session" {
+        effect: Reads,
+        needs_revision: false,
+        query: (),
+        body: (),
+        answer: [200] Session,
+        errors: [SignedOut],
+    }
+    /// It works even if the session already ended.
+    SignOut: Delete "/app/session" {
+        effect: Writes,
+        needs_revision: false,
+        query: (),
+        body: (),
+        answer: [204] (),
+        errors: [],
+    }
+    /// What a code is for, without using it.
+    AboutCode: Post "/app/codes/about" {
+        effect: Reads,
+        needs_revision: false,
+        query: (),
+        body: AboutCode,
+        answer: [200] CodeUse,
+        errors: [InvalidCode, InvalidFields],
+    }
+    /// Uses a code. It opens no session: whoever joined or recovered the access signs in next. A code
+    /// works once, so asking again after a lost answer is always refused. Sign in with the name and the
+    /// password that were chosen, to know if it was used.
+    RedeemCode: Post "/app/codes/redeem" {
+        effect: Writes,
+        needs_revision: false,
+        query: (),
+        body: RedeemCode,
+        answer: [200] RedeemedCode,
+        errors: [
+            SignedOut, MustChangePassword, InvalidCode, InvalidFields, LoginTaken, AlreadyMember,
+            TooManyAttempts
+        ],
+    }
+    /// Ends all the sessions of the person, and starts another one here. The cookie comes with the
+    /// answer. It has nothing else, for the same reason as with a code: ask for the session next.
+    /// After a lost answer, sign in with the new password, and then with the old one.
+    ChangePassword: Put "/app/password" {
+        effect: Writes,
+        needs_revision: false,
+        query: (),
+        body: ChangePassword,
+        answer: [204] (),
+        errors: [SignedOut, WrongPassword, TooManyAttempts, InvalidFields],
+    }
+    GetCompany: Get "/app/companies/{company}" {
+        effect: Reads,
+        needs_revision: false,
+        query: (),
+        body: (),
+        answer: [200] Company,
+        errors: [SignedOut, MustChangePassword, NotFound],
+    }
+    ListSeries: Get "/app/companies/{company}/series" {
+        effect: Reads,
+        needs_revision: false,
+        query: (),
+        body: (),
+        answer: [200] SeriesList,
+        errors: [SignedOut, MustChangePassword, NotFound],
+    }
+    /// By name.
+    ListCustomers: Get "/app/companies/{company}/customers" {
+        effect: Reads,
+        needs_revision: false,
+        query: Search,
+        body: (),
+        answer: [200] Page<Customer>,
+        errors: [SignedOut, MustChangePassword, NotFound],
+    }
+    GetCustomer: Get "/app/companies/{company}/customers/{id}" {
+        effect: Reads,
+        needs_revision: false,
+        query: (),
+        body: (),
+        answer: [200] SavedCustomer,
+        errors: [SignedOut, MustChangePassword, NotFound],
+    }
+    /// Creates or changes. Whoever creates chooses the identifier, so that asking twice doesn't make
+    /// two. If two people change it at the same time, the last one wins.
+    SaveCustomer: Put "/app/companies/{company}/customers/{id}" {
+        effect: Writes,
+        needs_revision: false,
+        query: (),
+        body: SaveCustomer,
+        answer: [200, 201] SavedCustomer,
+        errors: [SignedOut, MustChangePassword, NotAllowed, NotFound, InvalidFields],
+    }
+    /// By description.
+    ListProducts: Get "/app/companies/{company}/products" {
+        effect: Reads,
+        needs_revision: false,
+        query: Search,
+        body: (),
+        answer: [200] Page<Product>,
+        errors: [SignedOut, MustChangePassword, NotFound],
+    }
+    GetProduct: Get "/app/companies/{company}/products/{id}" {
+        effect: Reads,
+        needs_revision: false,
+        query: (),
+        body: (),
+        answer: [200] SavedProduct,
+        errors: [SignedOut, MustChangePassword, NotFound],
+    }
+    /// The same as with customers.
+    SaveProduct: Put "/app/companies/{company}/products/{id}" {
+        effect: Writes,
+        needs_revision: false,
+        query: (),
+        body: SaveProduct,
+        answer: [200, 201] SavedProduct,
+        errors: [SignedOut, MustChangePassword, NotAllowed, NotFound, InvalidFields],
+    }
+    /// The newest comes first. Saving one doesn't change its place.
+    ListDrafts: Get "/app/companies/{company}/drafts" {
+        effect: Reads,
+        needs_revision: false,
+        query: List,
+        body: (),
+        answer: [200] Page<DraftSummary>,
+        errors: [SignedOut, MustChangePassword, NotFound],
+    }
+    GetDraft: Get "/app/companies/{company}/drafts/{id}" {
+        effect: Reads,
+        needs_revision: false,
+        query: (),
+        body: (),
+        answer: [200] Draft,
+        errors: [
+            SignedOut, MustChangePassword, NotFound, DraftDeleted, DraftIssued, CompanyStopped
+        ],
+    }
+    /// Creates or changes. It takes a draft that isn't finished. If the answer gets lost, ask again:
+    /// saving the same content twice gives the same answer. A draft of a note isn't saved with this:
+    /// it's `invalid_fields`, with `unsupported_type`.
+    SaveDraft: Put "/app/companies/{company}/drafts/{id}" {
+        effect: Writes,
+        needs_revision: true,
+        query: (),
+        body: SaveDraft,
+        answer: [200, 201] SavedDraft,
+        errors: [
+            SignedOut, MustChangePassword, NotAllowed, NotFound, InvalidFields,
+            PreconditionRequired, ChangedMeanwhile, DraftDeleted, DraftIssued
+        ],
+    }
+    /// Deleting it again is a success.
+    DeleteDraft: Delete "/app/companies/{company}/drafts/{id}" {
+        effect: Writes,
+        needs_revision: true,
+        query: (),
+        body: (),
+        answer: [204] (),
+        errors: [
+            SignedOut, MustChangePassword, NotAllowed, NotFound, PreconditionRequired,
+            ChangedMeanwhile, DraftIssued
+        ],
+    }
+    /// What is missing to issue the draft that is saved, and its totals.
+    CheckDraft: Post "/app/companies/{company}/drafts/{id}/check" {
+        effect: Reads,
+        needs_revision: false,
+        query: (),
+        body: (),
+        answer: [200] DraftCheck,
+        errors: [
+            SignedOut, MustChangePassword, NotFound, DraftDeleted, DraftIssued, CompanyStopped
+        ],
+    }
+    /// Asking again to issue the same draft is always safe: it gives the same document, and never makes
+    /// another. If an answer gets lost, no refusal afterwards proves that nothing was issued. Only the
+    /// document proves that it was. Never offer another draft for the same sale, unless this one was
+    /// deleted, which can't be issued any more, or its document was cancelled, which is what asking
+    /// again would give. If someone else issued it first, the document can be different from the draft
+    /// that was seen: show the document.
+    IssueDraft: Post "/app/companies/{company}/drafts/{id}/issue" {
+        effect: Issues,
+        needs_revision: false,
+        query: (),
+        body: IssueDraft,
+        answer: [200] Document,
+        errors: [
+            SignedOut, MustChangePassword, NotAllowed, NotFound, DraftDeleted, DraftChanged,
+            NeedsConfirmation, SeriesClosed, CompanyStopped, InvalidDraft, SigningUnavailable
+        ],
+    }
+    /// The last issued comes first. With a customer, it finds their last invoice: notes, and invoices
+    /// that were cancelled or credited, are also here and say so.
+    ListDocuments: Get "/app/companies/{company}/documents" {
+        effect: Reads,
+        needs_revision: false,
+        query: ListDocuments,
+        body: (),
+        answer: [200] Page<DocumentSummary>,
+        errors: [SignedOut, MustChangePassword, NotFound],
+    }
+    GetDocument: Get "/app/companies/{company}/documents/{id}" {
+        effect: Reads,
+        needs_revision: false,
+        query: (),
+        body: (),
+        answer: [200] Document,
+        errors: [SignedOut, MustChangePassword, NotFound, CompanyStopped],
+    }
+    /// Makes the PDF. Only the first one is the original, so ask for it only when a person wants the
+    /// file, and never to show a preview or to try again without asking. `original_printed` in the
+    /// document says if that one is already gone, which also happens when the answer gets lost.
+    PrintDocument: Post "/app/companies/{company}/documents/{id}/pdf" {
+        effect: Writes,
+        needs_revision: false,
+        query: (),
+        body: (),
+        answer: [200] PrintedDocument,
+        errors: [SignedOut, MustChangePassword, NotFound, CompanyStopped],
+    }
+}

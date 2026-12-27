@@ -1,0 +1,9 @@
+{
+  "status": 503,
+  "code": "try_again",
+  "detail": "O servidor está ocupado, e este pedido não foi feito. Repita-o tal como estava.",
+  "errors": [],
+  "to_confirm": [],
+  "retry_after": 1,
+  "support_id": null
+}

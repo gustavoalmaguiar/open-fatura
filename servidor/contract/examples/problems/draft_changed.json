@@ -1,0 +1,9 @@
+{
+  "status": 409,
+  "code": "draft_changed",
+  "detail": "O rascunho mudou desde que o viu. Reveja-o antes de emitir.",
+  "errors": [],
+  "to_confirm": [],
+  "retry_after": null,
+  "support_id": null
+}

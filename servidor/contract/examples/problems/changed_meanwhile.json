@@ -1,0 +1,9 @@
+{
+  "status": 412,
+  "code": "changed_meanwhile",
+  "detail": "Foi alterado entretanto noutro sítio. Compare as duas versões antes de gravar.",
+  "errors": [],
+  "to_confirm": [],
+  "retry_after": null,
+  "support_id": null
+}

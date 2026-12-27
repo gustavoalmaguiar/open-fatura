@@ -1,0 +1,26 @@
+{
+  "path": "/app/companies/01980000-0000-7000-8000-000000000001/customers",
+  "revision": null,
+  "query": {
+    "q": "exemplo",
+    "after": null,
+    "limit": 50
+  },
+  "body": null,
+  "status": 200,
+  "answer": {
+    "items": [
+      {
+        "id": "01980000-0000-7000-b000-000000000001",
+        "code": "C1",
+        "nif": "599999993",
+        "name": "Cliente de Exemplo, Lda.",
+        "address": "Rua Inventada, 1",
+        "city": "Lisboa",
+        "postal_code": "1000-001",
+        "country": "PT"
+      }
+    ],
+    "next": null
+  }
+}

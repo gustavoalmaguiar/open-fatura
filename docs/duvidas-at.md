@@ -148,6 +148,9 @@ Por agora, não incluem: o código tem pelo menos 30 mm sem a margem. Está em `
 **6.11. Voltar a enviar o mesmo PDF por email é uma 2.ª via?** O Despacho manda dizer que uma 2.ª via não é o original (2.2.15), mas não diz o que ela é quando o documento é um ficheiro.
 Por agora, só o primeiro PDF que o programa faz é o original. Todos os outros dizem que são 2.ª via. Reenviar o ficheiro que se guardou da primeira vez não passa pelo programa. Está em `servidor/src/print.rs`.
 
+**6.12. Descarregar outra vez o PDF de uma fatura dá uma 2.ª via?** O Despacho manda que uma 2.ª via indique que não é um original (2.2.15). Esse ponto fala de "impressão" e de "reimpressão", e não diz se descarregar outra vez o mesmo ficheiro é uma delas.
+Por agora, sim, e é escolha nossa: só o primeiro PDF é o original, e o pedido responde qual deles é. Está em `servidor/contract/src/types.rs`, em `PrintedDocument`.
+
 ## Pedido 7: notas de crédito e de débito
 
 **7.1. O que se faz ao cêntimo que sobra, ou que falta, quando se credita uma fatura às partes?** Cada nota arredonda o seu total. Três unidades a 0,335 euros dão 1,01, e três notas de uma unidade dão 1,02. O Despacho manda controlar as notas parciais "face às quantidades e valores" da fatura (3.2.7), mas não fala do arredondamento.

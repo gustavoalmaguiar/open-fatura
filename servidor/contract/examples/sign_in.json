@@ -1,0 +1,22 @@
+{
+  "path": "/app/session",
+  "revision": null,
+  "query": null,
+  "body": {
+    "login": "ana",
+    "password": "uma frase só de exemplo"
+  },
+  "status": 200,
+  "answer": {
+    "login": "ana",
+    "must_change_password": false,
+    "companies": [
+      {
+        "company_id": "01980000-0000-7000-8000-000000000001",
+        "company_name": "Empresa de Exemplo, Lda.",
+        "user_code": "ana",
+        "role": "admin"
+      }
+    ]
+  }
+}
