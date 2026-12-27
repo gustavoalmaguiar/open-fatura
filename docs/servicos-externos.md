@@ -29,7 +29,7 @@ O que o programa tem de oferecer para que outros serviços trabalhem com ele sem
 
 ## O que precisa quem aloja
 
-- **Um programa que se instala e se configura.** Hoje, `servidor/` é só uma biblioteca.
+- **Um programa que se instala e se configura.** O [programa que responde aos ecrãs](servidor-http.md) já arranca e já se configura, mas ainda não está ligado à base de dados. Falta também uma versão pronta a instalar.
 - **Modo real por configuração.** Depois da certificação, a versão publicada tem de servir para faturas reais sem se alterar o código. Só o alojamento do produtor o pode ligar, até a AT responder à dúvida 1.1. O programa tem de recusar uma chave que não seja a do produtor: o número do certificado é público, e qualquer pessoa consegue criar uma chave. Em todos os outros casos, fica em modo de formação. Hoje, a base de dados só aceita séries de formação.
 - **Listar as empresas**, para a verificação diária e para as cópias. Hoje, nenhuma das duas contas da base de dados o consegue.
 - **Voltar a abrir uma empresa** que parou por falha de integridade, com um comando que deixe registo.

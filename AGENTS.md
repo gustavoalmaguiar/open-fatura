@@ -146,6 +146,13 @@ scripts/build-wasm.sh
 scripts/test-wasm-in-browser.sh
 ```
 
+Programa que responde aos ecrãs. Ainda não faz o que lhe pedem: o que falta, e como se configura, está em [docs/servidor-http.md](docs/servidor-http.md). Precisa do perfil `servidor`, porque com `--release` um só pedido podia deitar abaixo os outros.
+
+```sh
+cargo build --locked --profile servidor -p open-fatura-servidor-http
+OPEN_FATURA_ORIGIN=http://localhost:8080 target/servidor/open-fatura serve
+```
+
 Programa de assinatura, para experimentar. Usa sempre uma chave feita na hora, fora do repositório.
 
 ```sh
@@ -166,4 +173,4 @@ Base de dados. Um administrador corre `servidor/setup.sql` uma vez, que cria as 
 
 Uma migração que já está na `main` nunca se altera: junta-se outra.
 
-Ainda não há API nem ecrãs. Quando mudares algum comando, mantém esta secção certa.
+Ainda não há API pública nem ecrãs. Quando mudares algum comando, mantém esta secção certa.

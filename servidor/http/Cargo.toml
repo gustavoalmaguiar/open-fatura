@@ -1,0 +1,30 @@
+[package]
+name = "open-fatura-servidor-http"
+description = "The program that answers the screens of open-fatura"
+license = "AGPL-3.0-or-later"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "open-fatura"
+path = "src/main.rs"
+
+[dependencies]
+axum = { version = "=0.8.9", default-features = false }
+form_urlencoded = "=1.2.3"
+hyper = { version = "=1.13.1", features = ["http1", "server"] }
+hyper-util = { version = "=0.1.22", features = ["http1", "server-graceful", "service", "tokio"] }
+open-fatura-servidor-contract = { path = "../contract" }
+serde = "=1.0.230"
+serde_json = "=1.0.157"
+tokio = { version = "=1.55.0", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+uuid = { version = "=1.30.0", features = ["v4"] }
+
+[dev-dependencies]
+tokio = { version = "=1.55.0", features = ["io-util"] }
