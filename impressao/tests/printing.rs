@@ -551,6 +551,29 @@ fn the_atcud_is_whole_with_small_letters() {
     assert!(small > capitals + 0.4, "{small} {capitals}");
 }
 
+/// The database takes validation codes of up to 50 characters.
+#[test]
+fn a_long_atcud_stays_away_from_the_totals() {
+    for length in [8, 20, 35, 50] {
+        let atcud = format!("ATCUD:{}-1", "W".repeat(length));
+        let mut sheet = sheet(&["Consultoria"]);
+        sheet.atcud = atcud.clone();
+        sheet.reasons = vec![];
+        let pdf = print(&sheet).unwrap();
+        let drawn = Drawn::new(&pdf, 0);
+        let (_, [_, top, ..]) = drawn.qr_code().unwrap();
+        // Between the QR code and the totals there is nothing, because there are no reasons.
+        for y in (0..drawn.height).filter(|y| (top - 14.0..top).contains(&millimetres(*y))) {
+            let row = &drawn.ink[y * drawn.width..][..drawn.width];
+            let is_free = |x: usize| (72.0..117.0).contains(&millimetres(x));
+            let covered = row.iter().enumerate().any(|(x, ink)| *ink && is_free(x));
+            assert!(!covered, "{length}: {}", millimetres(y));
+        }
+        let page = pages(&pdf)[0].replace([' ', '\n'], "");
+        assert!(page.contains(&atcud), "{page}");
+    }
+}
+
 /// The paper has to say what was signed, and Inter turns some of these into other symbols.
 #[test]
 fn letters_are_drawn_as_they_were_written() {
@@ -703,7 +726,7 @@ fn every_system_gives_the_same_bytes() {
         .collect();
     assert_eq!(
         hash,
-        "a78604b3f5dfc0958d45f27446eb3f19b267ffdd7e8926483747ad03e59e8c80"
+        "56623b96e37ee32744d8939b4b6852438fedcb05b51b7fbab73d32f1ff242207"
     );
 }
 

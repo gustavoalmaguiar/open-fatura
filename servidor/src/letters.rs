@@ -138,17 +138,27 @@ pub(crate) fn unprintable(document: &Document, copied: &[String]) -> String {
 
 /// The field that would show nothing on paper, with the name that it has in SAF-T.
 pub(crate) fn blank_field(document: &Document, copied: &[String]) -> Option<&'static str> {
-    let customer = (!is_note(document)).then_some(&document.customer_name);
-    let descriptions = document.lines.iter().map(|line| &line.description);
-    let mut descriptions = descriptions.filter(|it| !copied.contains(it));
-    let mut names = customer.into_iter().chain([&document.issuer_name]);
-    if names.any(|it| is_blank(it)) {
-        Some("CompanyName")
-    } else if descriptions.any(|it| is_blank(it)) {
-        Some("Description")
-    } else {
-        None
-    }
+    let is_sale = !is_note(document);
+    let customer = [
+        ("CompanyName", &document.customer_name),
+        ("AddressDetail", &document.customer_address),
+        ("City", &document.customer_city),
+        ("PostalCode", &document.customer_postal_code),
+    ];
+    let lines = document.lines.iter().flat_map(|line| {
+        let description = Some(&line.description).filter(|it| !copied.contains(it));
+        [
+            ("Description", description),
+            ("UnitOfMeasure", is_sale.then_some(&line.unit)),
+            ("Reason", line.correction_reason.as_ref()),
+        ]
+    });
+    [("CompanyName", &document.issuer_name)]
+        .into_iter()
+        .chain(customer.into_iter().filter(|_| is_sale))
+        .chain(lines.filter_map(|(field, text)| Some((field, text?))))
+        .find(|(_, text)| is_blank(text))
+        .map(|(field, _)| field)
 }
 
 #[cfg(test)]

@@ -265,7 +265,8 @@
   block(breakable: false, width: 100%, above: 8mm, grid(
     columns: (auto, 1fr, side), column-gutter: 9mm,
     {
-      small(it.atcud)
+      // Long codes are divided. The totals and the reasons need the rest of the line.
+      block(width: calc.min(measure(small(it.atcud)).width + 1pt, 50mm), small(lines((it.atcud,))))
       // The white around it keeps the watermark away. The code above has more room than that, or the
       // white would hide the part of a `j` that goes under the line.
       block(above: 3.4mm, below: 2.6mm, fill: white, outset: 2.5mm, image(

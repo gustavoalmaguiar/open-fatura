@@ -306,6 +306,23 @@ async fn a_credit_note_says_if_the_units_came_back() {
              update drafts set correction_reason = 'Acordo' where id = '{draft}'"
         ))
         .await;
+        // A reason that nobody sees isn't one.
+        it.run(
+            "update drafts set correction_reason = E'\\u200b' where correction_reason = 'Acordo'",
+        )
+        .await;
+        let result = it.it.try_issue(draft).await;
+        assert!(
+            matches!(
+                result,
+                Err(IssueError::Invalid(SaftError::InvalidField("Reason")))
+            ),
+            "{result:?}"
+        );
+        it.run(
+            "update drafts set correction_reason = 'Acordo' where correction_reason = E'\\u200b'",
+        )
+        .await;
         let note = it.it.try_issue(draft).await.unwrap();
         let page = it.print(&note).await;
         assert_has(&page, &[expected]);
@@ -586,6 +603,23 @@ async fn letters_that_cannot_be_printed_are_not_issued() {
             "update customers set name = E' \\u200b' where '{}' <> ''",
             "CompanyName",
         ),
+        (
+            "update customers set name = 'A', address = '   ' where '{}' <> ''",
+            "AddressDetail",
+        ),
+        (
+            "update customers set address = 'A', city = E'\\u00ad' where '{}' <> ''",
+            "City",
+        ),
+        (
+            "update customers set city = 'A', postal_code = E'\\u200b' where '{}' <> ''",
+            "PostalCode",
+        ),
+        (
+            "update customers set postal_code = '4000-001';
+             update products set unit = E'\\u200b' where '{}' <> ''",
+            "UnitOfMeasure",
+        ),
     ] {
         let draft = it.it.company.draft(&mut it.it.app).await;
         it.run(&sql.replace("{}", &draft.to_string())).await;
@@ -595,7 +629,7 @@ async fn letters_that_cannot_be_printed_are_not_issued() {
             "{sql}: {result:?}"
         );
     }
-    it.run("update customers set name = 'Cliente de Exemplo'")
+    it.run("update customers set name = 'Cliente de Exemplo'; update products set unit = 'h'")
         .await;
     // Refused before it's signed: without the signing program, the answer is the same.
     let draft = it.it.company.draft(&mut it.it.app).await;
