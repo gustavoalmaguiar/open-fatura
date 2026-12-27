@@ -73,6 +73,31 @@ impl World for Closed {
     }
 }
 
+/// Leaves out what nobody sees. It comes from other programs and from the browser, SAF-T takes it, and
+/// the font doesn't have it. Some of it would even change the order of the letters on the page.
+pub(crate) fn clean(content: &mut Json) {
+    match content {
+        Json::String(text) => {
+            let lines = text.replace("\r\n", "\n");
+            *text = lines.chars().filter_map(visible).collect();
+        }
+        Json::Array(list) => list.iter_mut().for_each(clean),
+        Json::Object(fields) => fields.values_mut().for_each(clean),
+        _ => {}
+    }
+}
+
+fn visible(character: char) -> Option<char> {
+    match character {
+        '\r' | '\u{85}' | '\u{2028}' | '\u{2029}' => Some('\n'),
+        '\t' => Some(' '),
+        // Soft hyphens, joiners, marks of direction and of byte order.
+        '\u{ad}' | '\u{61c}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' => None,
+        '\u{2060}'..='\u{206f}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}' => None,
+        character => Some(character),
+    }
+}
+
 /// The characters that a font doesn't have, each one once.
 pub(crate) fn missing(content: &Json) -> String {
     let mut missing = String::new();

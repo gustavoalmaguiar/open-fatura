@@ -9,7 +9,9 @@ use std::fs::{self, File};
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
+use tokio::task::JoinSet;
 use uuid::Uuid;
 
 /// Not a test. A script of [`Printer`] runs it, to have the printing program in another process.
@@ -417,6 +419,18 @@ async fn a_failure_does_not_use_up_the_original() {
         result,
         Err(IssueError::Printing(PrintingError::Refused(why))) if why == "no such letter"
     ));
+    // It crashed, or the system ended it. That says nothing about the document.
+    for commands in ["cat >/dev/null; kill -9 $$", "cat >/dev/null; exit 101"] {
+        let program = good("crashes", commands);
+        let result = it.it.issuer.print(&program, request).await;
+        assert!(
+            matches!(
+                result,
+                Err(IssueError::Printing(PrintingError::Unavailable(_)))
+            ),
+            "{commands}"
+        );
+    }
     // Half a file, or something else.
     for commands in [
         "cat >/dev/null; printf '%%PDF-1.7 half'",
@@ -436,4 +450,35 @@ async fn a_failure_does_not_use_up_the_original() {
     ));
     assert!(start.elapsed() < Duration::from_secs(5));
     assert!(it.try_print(document.id).await.unwrap().1);
+}
+
+/// Whoever waits to print holds nothing that others need.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stuck_printer_does_not_stop_the_invoices() {
+    let mut it = printer().await;
+    let stuck = script(&it.it, "stuck", "exec sleep 60");
+    let stuck = PrintingProgram::new(stuck).with_patience(Duration::from_secs(4));
+    let stuck = Arc::new(stuck);
+    let mut requests = Vec::new();
+    // More than all the connections.
+    for _ in 0..12 {
+        let document = it.it.issue().await;
+        requests.push(it.request(document.id));
+    }
+    let draft = it.it.company.draft(&mut it.it.app).await;
+    let mut printing = JoinSet::new();
+    for request in requests {
+        let (issuer, stuck) = (Arc::clone(&it.it.issuer), Arc::clone(&stuck));
+        printing.spawn(async move { issuer.print(&stuck, request).await });
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let start = Instant::now();
+    it.it.try_issue(draft).await.unwrap();
+    assert!(start.elapsed() < Duration::from_secs(2), "{start:?}");
+    for result in printing.join_all().await {
+        assert!(matches!(
+            result,
+            Err(IssueError::Printing(PrintingError::TimedOut))
+        ));
+    }
 }

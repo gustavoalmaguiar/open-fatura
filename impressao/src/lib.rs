@@ -11,7 +11,8 @@ use qr::QrDrawing;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
-/// Everything that a document shows. It's all text that is printed as it is, and never code.
+/// Everything that a document shows. It's all text that is printed as it is, and never code. Only what
+/// nobody sees is left out, such as a tab or the end of a line written in another way.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Sheet {
@@ -102,6 +103,7 @@ pub fn print(sheet: &Sheet) -> Result<Vec<u8>, PrintError> {
 
     let failed = |why: String| PrintError::Failed(why);
     let mut content = serde_json::to_value(sheet).map_err(|it| failed(it.to_string()))?;
+    world::clean(&mut content);
     let missing = world::missing(&content);
     if !missing.is_empty() {
         return Err(PrintError::MissingCharacters(missing));

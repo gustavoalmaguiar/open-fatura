@@ -16,13 +16,13 @@ use std::time::Duration;
 use std::{fmt, io};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
-use tokio::sync::Semaphore;
+use tokio::sync::{Semaphore, SemaphorePermit};
 use tokio::time::timeout;
 use uuid::Uuid;
 
-/// How long a document can take, with the time it waits for others. One with 200 lines takes less
-/// than a tenth of a second. The document stays locked, so this has to be less than the limits in
-/// `begin`.
+/// How long a document can wait for others, and then how long it can take. One with 200 lines takes
+/// about a tenth of a second. The document stays locked while it's printed, so this has to be less
+/// than the limits in `begin`.
 const PATIENCE: Duration = Duration::from_secs(8);
 /// No document gets near this.
 const LARGEST_PDF: u64 = 64 * 1024 * 1024;
@@ -122,6 +122,16 @@ struct SheetRow {
 }
 
 impl PrintingProgram {
+    /// Waits for one of the others to end. Only then can a document use the database, or whoever
+    /// waits here would leave no connections to issue invoices.
+    async fn turn(&self) -> Result<SemaphorePermit<'_>, PrintingError> {
+        match timeout(self.patience, self.running.acquire()).await {
+            Ok(Ok(permit)) => Ok(permit),
+            // Nothing closes the semaphore, so it's only this.
+            _ => Err(PrintingError::TimedOut),
+        }
+    }
+
     async fn run(&self, sheet: &Sheet) -> Result<Vec<u8>, PrintingError> {
         timeout(self.patience, self.ask(sheet))
             .await
@@ -131,8 +141,6 @@ impl PrintingProgram {
     async fn ask(&self, sheet: &Sheet) -> Result<Vec<u8>, PrintingError> {
         let sheet =
             serde_json::to_vec(sheet).map_err(|error| PrintingError::Unavailable(error.into()))?;
-        // It only fails if the semaphore is closed, and nothing closes it.
-        let _permit = self.running.acquire().await;
         let mut program = Command::new(&self.program)
             // It needs nothing from here, and these can have passwords.
             .env_clear()
@@ -163,9 +171,19 @@ impl PrintingProgram {
         );
         read.map_err(PrintingError::Unavailable)?;
         let status = program.wait().await.map_err(PrintingError::Unavailable)?;
-        if !status.success() {
-            let why = String::from_utf8_lossy(&why).trim().to_string();
-            return Err(PrintingError::Refused(why));
+        match status.code() {
+            Some(0) => {}
+            // It says why, and it would say the same again.
+            Some(1) => {
+                let why = String::from_utf8_lossy(&why).trim().to_string();
+                return Err(PrintingError::Refused(why));
+            }
+            // It crashed, or the system ended it.
+            _ => {
+                return Err(PrintingError::Unavailable(io::Error::other(
+                    status.to_string(),
+                )));
+            }
         }
         let is_whole = pdf.starts_with(b"%PDF-") && pdf.trim_ascii_end().ends_with(b"%%EOF");
         if !is_whole {
@@ -193,6 +211,7 @@ impl Issuer {
         let PrintRequest {
             company, document, ..
         } = request;
+        let _turn = program.turn().await.map_err(IssueError::Printing)?;
         let mut tx = begin(&self.pool, company).await?;
         // Whoever cancels it, or prints it too, waits.
         let row = sqlx::query("select * from lock_document($1, $2)")
@@ -382,6 +401,7 @@ fn rows(document: &Document, reasons: &mut Vec<String>) -> Result<Rows, IssueErr
     }
     let mut sum = Decimal::ZERO;
     let mut rows = Vec::new();
+    let has_one_date = operation_date(document).is_some();
     for line in &document.lines {
         let quantity = decimal(&line.quantity, "Quantity")?;
         let price = decimal(&line.unit_price, "UnitPrice")?;
@@ -394,7 +414,7 @@ fn rows(document: &Document, reasons: &mut Vec<String>) -> Result<Rows, IssueErr
         .ok_or(SaftError::InvalidField("UnitPrice"))?;
         sum = add(sum, value)?;
         let mut cells = vec![
-            description(document, line),
+            description(line, has_one_date),
             format!("{} {}", number(quantity, 0), line.unit),
             format!("{} €", number(price, 2)),
             rate_of(line, reasons)?,
@@ -430,6 +450,7 @@ fn vat_rows(document: &Document, reasons: &mut Vec<String>) -> Result<Rows, Issu
     ];
     let mut sum = Decimal::ZERO;
     let mut rows = Vec::new();
+    let has_one_date = operation_date(document).is_some();
     for line in &document.lines {
         let amount = |it: &Option<String>| {
             let text = it.as_deref().ok_or(SaftError::InvalidField("TaxBase"))?;
@@ -445,7 +466,7 @@ fn vat_rows(document: &Document, reasons: &mut Vec<String>) -> Result<Rows, Issu
         let charged_percent = line.charged_vat_percent.as_deref().unwrap_or_default();
         rows.push(SheetRow {
             cells: vec![
-                description(document, line),
+                description(line, has_one_date),
                 format!(
                     "{} {}",
                     number(decimal(&line.quantity, "Quantity")?, 0),
@@ -469,10 +490,12 @@ fn add(sum: Decimal, value: Decimal) -> Result<Decimal, SaftError> {
         .ok_or(SaftError::InvalidField("NetTotal"))
 }
 
-fn description(document: &Document, line: &DocumentLine) -> String {
-    match operation_date(document) {
-        Some(_) => line.description.clone(),
-        None => format!("{} ({})", line.description, line.tax_point_date),
+/// With its date, unless all the lines have the same one.
+fn description(line: &DocumentLine, has_one_date: bool) -> String {
+    if has_one_date {
+        line.description.clone()
+    } else {
+        format!("{} ({})", line.description, line.tax_point_date)
     }
 }
 

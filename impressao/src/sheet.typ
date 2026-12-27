@@ -48,12 +48,10 @@
 #let strong(body) = text(weight: "semibold", body)
 #let fact(name, value) = stack(spacing: 0.55em, small(name), value)
 
-// The sum up to the end of a page (Despacho n.º 8632/2014, 2.2.11).
-#let carried(page) = {
-  let before = query(<carried>).filter(it => it.location().page() <= page)
-  if before.len() == 0 { it.nothing_carried } else { before.last().value }
-}
-#let transport(name, page) = [#small(name) #h(2mm) #strong(carried(page))]
+// The sum up to here (Despacho n.º 8632/2014, 2.2.11). In a header it's the one of the pages before,
+// and in a footer it already has the lines of this page.
+#let carried = state("carried", it.nothing_carried)
+#let transport(name) = [#small(name) #h(2mm) #strong(carried.get())]
 
 // The number isn't on the first line, which a printer may cut (2.2.12).
 #let heading-of-page = grid(
@@ -79,16 +77,56 @@
 
 #let facts = {
   let all = (("Data", it.date),) + it.details
-  // Dates are short, and go side by side.
+  // Dates are short, and go two by two.
   let is-short = ((_, value)) => value.len() <= 10
   stack(
     spacing: 4mm,
-    stack(dir: ltr, spacing: 10mm, ..all.filter(is-short).map(((name, value)) => fact(name, value))),
+    grid(
+      columns: 2, column-gutter: 10mm, row-gutter: 4mm,
+      ..all.filter(is-short).map(((name, value)) => fact(name, value)),
+    ),
     ..all.filter(it => not is-short(it)).map(((name, value)) => fact(name, lines((value,)))),
   )
 }
 
-#let rows = {
+// How much room the columns after the description need, from the longest text of each one.
+#let others = {
+  let longest(column) = {
+    let texts = it.rows.map(row => row.cells.at(column))
+    texts.fold(it.columns.at(column), (a, b) => if b.len() > a.len() { b } else { a })
+  }
+  range(1, it.columns.len()).map(longest)
+}
+
+#let rows-under-descriptions() = {
+  let count = it.columns.len() - 1
+  let of-page = 210mm - 2 * margin
+  table(
+    columns: (auto,) * (count - 1) + (1fr,),
+    align: (x, _) => bottom + if x == 0 { left } else { right },
+    inset: (x, y) => (
+      left: if x == 0 { 0pt } else { 5pt },
+      right: if x == count - 1 { 0pt } else { 5pt },
+      y: if y == 0 { 4.5pt } else { 6.5pt },
+    ),
+    stroke: (_, y) => (bottom: if y == 0 { rule } else { hairline }),
+    table.header(..it.columns.enumerate().slice(1).map(((place, name)) => text(
+      weight: "medium",
+      small(if place == 1 { it.columns.first() + " / " + name } else { name }),
+    ))),
+    ..for row in it.rows {
+      // The description goes over the whole line, but in the first cell, so that a page never ends
+      // between it and its amounts.
+      let description = block(width: of-page, text(weight: "medium", lines(row.cells.slice(0, 1))))
+      let height = measure(description).height
+      (stack(spacing: 0.7em, box(width: 0pt, height: height, place(description)), [#row.cells.at(1)]),)
+      row.cells.slice(2, -1).map(it => [#it])
+      ([#row.cells.last()#carried.update(row.carried)],)
+    },
+  )
+}
+
+#let rows-beside-descriptions() = {
   let last = it.columns.len() - 1
   table(
     columns: (1fr,) + (auto,) * last,
@@ -103,7 +141,7 @@
     ..for row in it.rows {
       (text(weight: "medium", lines(row.cells.slice(0, 1))),)
       row.cells.slice(1, -1).map(it => [#it])
-      ([#row.cells.last()#metadata(row.carried)<carried>],)
+      ([#row.cells.last()#carried.update(row.carried)],)
     },
   )
 }
@@ -140,6 +178,8 @@
 // Its height depends on the names, so the margin has to follow it.
 #context {
   let height = measure(heading-of-page, width: 210mm - 2 * margin).height
+  let needed = others.map(it => measure(text(number-width: "tabular", it)).width + 14pt).sum()
+  let is-narrow = 210mm - 2 * margin - needed < 50mm
   set page(
     paper: "a4",
     margin: (x: margin, top: 15mm + height + 9mm, bottom: 24mm),
@@ -151,17 +191,18 @@
       text(size: 74pt, fill: luma(232), tracking: 0.04em, strong(it.watermark)),
     )),
     header: {
-      heading-of-page
+      // What repeats isn't read out loud, so the first page has it in the text.
+      block(height: height, spacing: 0pt, context if here().page() > 1 { heading-of-page })
       block(height: 9mm, width: 100%, spacing: 0pt, align(right + bottom, pad(
         bottom: 2mm,
-        context if here().page() > 1 { transport("Transportado", here().page() - 1) },
+        context if here().page() > 1 { transport("Transportado") },
       )))
     },
     footer: context {
       let (page, last) = (here().page(), counter(page).final().first())
       block(height: 9mm, width: 100%, spacing: 0pt, align(
         right + horizon,
-        if page < last { transport("A transportar", page) },
+        if page < last { transport("A transportar") },
       ))
       line(length: 100%, stroke: hairline)
       v(1.5mm)
@@ -175,11 +216,12 @@
     },
   )
 
+  place(top, dy: -height - 9mm, heading-of-page)
   // The window of an envelope is on the right, and so is the customer.
   v(6mm)
   grid(columns: (1fr, side), column-gutter: 10mm, facts, customer)
   v(9mm)
-  rows
+  if is-narrow { rows-under-descriptions() } else { rows-beside-descriptions() }
   // All of this is only on the last page (2.2.11).
   block(breakable: false, width: 100%, above: 8mm, grid(
     columns: (auto, 1fr, side), column-gutter: 9mm,

@@ -288,6 +288,18 @@ Mede-se com `scripts/measure-export.py`. Uma empresa com 100 mil documentos num 
 
 O Postgres é o dos testes, com só 16 MB para guardar dados em memória, e a máquina tinha outros programas a gastar três núcleos. Com 128 MB, o ano demorou 16,8 s ± 1%. À mesma proporção, mil documentos demoram cerca de 0,2 s. Isso já não foi medido.
 
+### Imprimir um documento
+
+O programa `impressao/`, compilado para produção e corrido uma vez por documento, três vezes cada. A máquina estava ocupada com outras compilações, por isso os tempos são por cima.
+
+| Documento | Tempo | Memória | Ficheiro |
+|---|---|---|---|
+| 4 linhas | 20 e 28 ms | 19 MB | 61 KB |
+| 40 linhas | 38 a 40 ms | 26 MB | 92 KB |
+| 200 linhas, com descrições de 200 letras | 129 a 214 ms | 76 MB | 259 KB |
+
+A primeira vez que o programa correu demorou 519 ms, porque ainda não estava em memória. O programa ocupa 32 MB em disco.
+
 ## O que rejeitei
 
 - **Desenhar o PDF linha a linha, com a biblioteca krilla.** Gasta 7 MB de memória em vez de 56 MB, e o programa é dez vezes mais pequeno. Mas a paginação, as quebras de linha e as etiquetas para leitores de ecrã seriam código nosso. No protótipo, o texto extraído saía com as descrições separadas dos valores. O Typst usa a krilla por dentro e faz isso tudo.

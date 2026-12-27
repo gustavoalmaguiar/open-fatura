@@ -4,6 +4,8 @@ use hayro::hayro_interpret::InterpreterSettings;
 use hayro::hayro_syntax::Pdf;
 use hayro::{RenderCache, RenderSettings, render};
 use open_fatura_impressao::{PrintError, Row, Sheet, print};
+use sha2::{Digest, Sha256};
+use std::time::{Duration, Instant};
 
 const QR: &str = "A:599999993*B:999999990*C:PT*D:FT*E:N*F:20261227*G:FT FORM/1*H:FORM0001-1*I1:PT*\
                   I7:100.00*I8:23.00*N:23.00*O:123.00*Q:AbCd*R:0";
@@ -101,6 +103,17 @@ impl Drawn {
     fn right_edge(&self) -> f32 {
         let inked = self.ink.iter().enumerate().filter(|(_, ink)| **ink);
         millimetres(inked.map(|(place, _)| place % self.width).max().unwrap())
+    }
+
+    /// The widest white space between two inked columns, in a strip of the page from one height to
+    /// another. All in millimetres.
+    fn widest_gap(&self, top: f32, bottom: f32) -> f32 {
+        let rows = (0..self.height).filter(|row| (top..bottom).contains(&millimetres(*row)));
+        let rows: Vec<_> = rows.collect();
+        let is_inked = |x: &usize| rows.iter().any(|y| self.ink[y * self.width + x]);
+        let inked: Vec<_> = (0..self.width).filter(is_inked).collect();
+        let gaps = inked.windows(2).map(|it| millimetres(it[1] - it[0]));
+        gaps.fold(0.0, f32::max)
     }
 
     /// The text of the QR code and where it is: left, top, right and bottom, in millimetres.
@@ -306,6 +319,138 @@ fn long_text_stays_on_the_page() {
     }
 }
 
+/// They come from other programs and from the browser, and SAF-T takes them. An issued document can't
+/// be changed, so it could never be printed.
+#[test]
+fn characters_that_nobody_sees_do_not_stop_it() {
+    let mut sheet = sheet(&[
+        "Um\tdois\u{a0}três",
+        "Con\u{ad}sul\u{200b}ta\u{200d}\u{feff}",
+    ]);
+    sheet.customer = vec![text("Rua Um\r\n2.º Esq\rPorto\u{2028}Fim")];
+    // It would show the amounts in another order.
+    sheet.reasons = vec![text("(1) \u{202e}Isento\u{2066}")];
+    let page = pages(&print(&sheet).unwrap()).join(" ");
+    let page = page.replace(' ', "");
+    for expected in [
+        "Umdoistrês",
+        "Consulta1",
+        "RuaUm2.ºEsqPortoFim",
+        "(1)Isento",
+    ] {
+        assert!(page.contains(expected), "{expected}: {page}");
+    }
+}
+
+/// How far to the right the ink goes, in the part of the page above the lines.
+#[test]
+fn many_short_facts_do_not_reach_the_customer() {
+    let mut sheet = sheet(&["Consultoria"]);
+    let facts = [
+        ("Corrige a fatura", "FT 2026/12"),
+        ("Motivo", "Desconto"),
+        ("Data da operação", "2026-12-20"),
+    ];
+    sheet.customer = vec![text(" ")];
+    sheet.details = facts
+        .map(|(name, value)| (text(name), text(value)))
+        .to_vec();
+    let drawn = Drawn::new(&print(&sheet).unwrap(), 0);
+    // The customer starts at 118 mm, and only the word `Cliente` is there.
+    assert!(drawn.widest_gap(35.0, 75.0) > 8.0);
+}
+
+#[test]
+fn many_columns_leave_room_for_the_description() {
+    let description = "Consultoria e instalação de equipamento";
+    let mut sheet = sheet(&[description; 20]);
+    let titles = [
+        "Descrição",
+        "Qtd.",
+        "Base",
+        "Taxa faturada",
+        "IVA faturado",
+        "Taxa certa",
+        "IVA certo",
+        "Diferença",
+    ];
+    sheet.columns = titles.map(text).to_vec();
+    for row in &mut sheet.rows {
+        let amounts = [
+            "1 000 Unidades",
+            "100 000,00 €",
+            "22% Madeira",
+            "22 000,00 €",
+            "12% Madeira",
+            "12 000,00 €",
+            "10 000,00 €",
+        ];
+        row.cells.truncate(1);
+        row.cells.extend(amounts.map(text));
+    }
+    let pdf = print(&sheet).unwrap();
+    // In a few millimetres it would take a line for each letter.
+    let pages = pages(&pdf);
+    assert!(pages.len() <= 2, "{}", pages.len());
+    let first = &pages[0];
+    assert!(
+        first.contains(&format!("{description} 1 000 Unidades")),
+        "{first}"
+    );
+    let edge = Drawn::new(&pdf, 0).right_edge();
+    assert!((189.0..190.5).contains(&edge), "{edge}");
+}
+
+/// The largest that `Issuer::print` can ask for. It stops waiting after 8 seconds, and this isn't
+/// even compiled for speed.
+#[test]
+fn the_longest_document_is_printed_in_time() {
+    let start = Instant::now();
+    let pdf = print(&sheet(&vec!["Consultoria"; 9999])).unwrap();
+    assert!(pdf.len() > 1_000_000);
+    let limit = if cfg!(debug_assertions) { 60 } else { 6 };
+    assert!(
+        start.elapsed() < Duration::from_secs(limit),
+        "{:?}",
+        start.elapsed()
+    );
+}
+
+/// What repeats on each page isn't read out loud, so the first heading can't be one of those.
+#[test]
+fn a_screen_reader_says_who_issued_it_and_that_it_is_for_training() {
+    let pdf = print(&sheet(&["Consultoria"])).unwrap();
+    let document = pdf_extract::Document::load_mem(&pdf).unwrap();
+    let page = document.get_pages()[&1];
+    let content = document.get_and_decode_page_content(page).unwrap();
+    let (mut open, mut skipped, mut read) = (Vec::new(), 0, 0);
+    for operation in content.operations {
+        match operation.operator.as_str() {
+            "BMC" | "BDC" => open.push(operation.operands[0].as_name().unwrap() == b"Artifact"),
+            "EMC" => drop(open.pop()),
+            "Tj" | "TJ" => {
+                let shown = operation
+                    .operands
+                    .iter()
+                    .flat_map(|it| match it.as_array() {
+                        Ok(parts) => parts.clone(),
+                        Err(_) => vec![it.clone()],
+                    });
+                // Two bytes for each letter.
+                let letters: usize = shown
+                    .filter_map(|it| Some(it.as_str().ok()?.len() / 2))
+                    .sum();
+                let is_skipped = open.contains(&true);
+                *(if is_skipped { &mut skipped } else { &mut read }) += letters;
+            }
+            _ => {}
+        }
+    }
+    // Only the watermark and `Página 1 de 1`.
+    assert!(skipped <= 25, "{skipped}, {read}");
+    assert!(read > 250, "{read}");
+}
+
 /// Two servers, or two years, have to give the same file.
 #[test]
 fn the_same_document_gives_the_same_bytes() {
@@ -317,6 +462,20 @@ fn the_same_document_gives_the_same_bytes() {
         ..sheet
     };
     assert!(first != print(&other).unwrap());
+}
+
+/// The CI runs this on Linux, and the value comes from a Mac. It changes when the design does.
+#[test]
+fn every_system_gives_the_same_bytes() {
+    let pdf = print(&sheet(&["Consultoria"; 40])).unwrap();
+    let hash: String = Sha256::digest(&pdf)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    assert_eq!(
+        hash,
+        "f9362ced4ee8a80a0903afe7f2254c449024f81b7ea50f60c6f8ca57186f425f"
+    );
 }
 
 #[test]
