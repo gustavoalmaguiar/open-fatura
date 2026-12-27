@@ -539,11 +539,7 @@ async fn letters_that_cannot_be_printed_are_not_issued() {
     it.run("update customers set name = 'Cliente de Exemplo'")
         .await;
     // Nobody sees these, so the paper would say less than what was signed, or nothing.
-    for (description, expected) in [
-        ("Vale 50\u{80}", "\u{80}"),
-        ("Loja \u{e001}", "\u{e001}"),
-        ("\u{200b}\u{ad}", "\u{200b}\u{ad}"),
-    ] {
+    for (description, expected) in [("Vale 50\u{80}", "\u{80}"), ("Loja \u{e001}", "\u{e001}")] {
         let draft = it.it.company.draft(&mut it.it.app).await;
         it.run(&format!(
             "update draft_lines set description = '{description}' where draft_id = '{draft}'"
@@ -555,6 +551,31 @@ async fn letters_that_cannot_be_printed_are_not_issued() {
             "{result:?}"
         );
     }
+    // Text that shows nothing isn't a problem of its characters, so the error says which field it is.
+    for (sql, field) in [
+        (
+            "update draft_lines set description = E'\\u200b\\u00ad' where draft_id = '{}'",
+            "Description",
+        ),
+        (
+            "update draft_lines set description = '   ' where draft_id = '{}'",
+            "Description",
+        ),
+        (
+            "update customers set name = E' \\u200b' where '{}' <> ''",
+            "CompanyName",
+        ),
+    ] {
+        let draft = it.it.company.draft(&mut it.it.app).await;
+        it.run(&sql.replace("{}", &draft.to_string())).await;
+        let result = it.it.try_issue(draft).await;
+        assert!(
+            matches!(&result, Err(IssueError::Invalid(SaftError::InvalidField(it))) if *it == field),
+            "{sql}: {result:?}"
+        );
+    }
+    it.run("update customers set name = 'Cliente de Exemplo'")
+        .await;
     // Refused before it's signed: without the signing program, the answer is the same.
     let draft = it.it.company.draft(&mut it.it.app).await;
     it.run(&format!(

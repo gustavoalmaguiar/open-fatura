@@ -110,16 +110,20 @@ pub(crate) fn unprintable(document: &Document) -> String {
             missing.push(character);
         }
     }
-    let names = [&document.customer_name, &document.issuer_name];
-    let descriptions = document.lines.iter().map(|line| &line.description);
-    let blank = names
-        .into_iter()
-        .chain(descriptions)
-        .find(|it| is_blank(it));
-    if let Some(blank) = blank.filter(|_| missing.is_empty()) {
-        missing.clone_from(blank);
-    }
     missing
+}
+
+/// The field that would show nothing on paper, with the name that it has in SAF-T.
+pub(crate) fn blank_field(document: &Document) -> Option<&'static str> {
+    let names = [&document.customer_name, &document.issuer_name];
+    let mut descriptions = document.lines.iter().map(|line| &line.description);
+    if names.into_iter().any(|it| is_blank(it)) {
+        Some("CompanyName")
+    } else if descriptions.any(|it| is_blank(it)) {
+        Some("Description")
+    } else {
+        None
+    }
 }
 
 #[cfg(test)]

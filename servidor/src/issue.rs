@@ -2,7 +2,7 @@
 use crate::document::{Document, DocumentTax, Issued, MotorLine};
 use crate::draft::{Draft, DraftCustomer};
 use crate::integrity::{Keys, Problem, Stored};
-use crate::letters::unprintable;
+use crate::letters::{blank_field, unprintable};
 use crate::print::PrintingError;
 use crate::saft::{is_generated, product, with_invoice};
 use crate::signer::{SignerError, SigningProgram};
@@ -347,6 +347,9 @@ impl Issuer {
         let missing = unprintable(&document);
         if !missing.is_empty() {
             return Err(IssueError::CannotPrint(missing));
+        }
+        if let Some(field) = blank_field(&document) {
+            return Err(SaftError::InvalidField(field).into());
         }
         if content.corrects.is_some() {
             // The database checks it again when it's saved, but by then it's already signed.
