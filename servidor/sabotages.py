@@ -356,7 +356,7 @@ SABOTAGES = [
     ("debit note at a rate that goes away", "servidor/migrations/0005_vat.sql", "                                and a.corrects_line = l.corrects_line\n", "                                and false\n", ["--test", "correcting"]),
     ("note cancelled before a later one", "servidor/src/cancel.rs", ".bind(invoice.unwrap_or(document))", ".bind(document)", ["--test", "correcting"]),
     # Printing. What is about the page itself also runs the tests of `impressao`.
-    ("document printed without the check", "servidor/src/print.rs", "        let issued = match stored.check(&self.keys) {\n            Ok(issued) => issued,\n            Err(problem) => return Err(refuse(tx, company, problem).await?),\n        };\n        let was_printed", "        let issued = match stored.check(&self.keys) {\n            Ok(issued) => issued,\n            Err(_) => return Err(IssueError::NotFound),\n        };\n        let was_printed", ["--test", "printing"]),
+    ("document printed without the check", "servidor/src/print.rs", "            Err(problem) => return Err(refuse(tx, company, problem).await?),\n        };\n        let was_printed", "            Err(_) => return Err(IssueError::NotFound),\n        };\n        let was_printed", ["--test", "printing"]),
     ("strangers can print", "servidor/src/print.rs", "user_code.ok_or(IssueError::UnknownUser)?", "user_code.unwrap_or_default()", ["--test", "printing"]),
     ("second original", "servidor/src/print.rs", "let is_original = !was_printed && issued", "let is_original = issued", ["--test", "printing"]),
     ("original of a cancelled document", "servidor/src/print.rs", "!was_printed && issued.cancellation.is_none()", "!was_printed", ["--test", "printing"]),
@@ -386,7 +386,6 @@ SABOTAGES = [
     ("date that does not exist", "impressao/src/lib.rs", "(1..=last).contains(&day)", "(1..=31).contains(&day)", ["-p", "open-fatura-impressao", "--test", "printing"]),
     ("files open to the page", "impressao/src/world.rs", "    fn file(&self, _: FileId) -> FileResult<Bytes> {\n        Err(FileError::AccessDenied)\n    }", "    fn file(&self, id: FileId) -> FileResult<Bytes> {\n        std::fs::read(id.vpath().get_with_slash())\n            .map(Bytes::new)\n            .map_err(|_| FileError::AccessDenied)\n    }", ["-p", "open-fatura-impressao", "--lib"]),
     ("number on the first line", "impressao/src/sheet.typ", "    text(weight: \"medium\", lines(it.notices)),\n", "", ["-p", "open-fatura-impressao", "--test", "printing"]),
-    ("waiting to print uses up the connections", "servidor/src/print.rs", "        let _turn = program.turn().await.map_err(IssueError::Printing)?;\n        let mut tx = begin(&self.pool, company).await?;\n", "        let mut tx = begin(&self.pool, company).await?;\n        let _turn = program.turn().await.map_err(IssueError::Printing)?;\n", ["--test", "printing"]),
     ("crash blamed on the document", "servidor/src/print.rs", "            Some(1) => {\n", "            _ if true => {\n", ["--test", "printing"]),
     ("invisible characters stop the printing", "impressao/src/world.rs", "        character => Some(character),\n    }", "        character => Some(character),\n    }.or(Some(character))", ["-p", "open-fatura-impressao", "--test", "printing"]),
     ("tab that sticks two words together", "impressao/src/world.rs", "        '\\t' | '\\u{3000}' => Some(' '),\n", "", ["-p", "open-fatura-impressao", "--test", "printing"]),
@@ -413,4 +412,7 @@ SABOTAGES = [
     ("description over the quantity", "impressao/src/sheet.typ", "        size: base,\n        number-width: \"tabular\",\n", "        size: base,\n", ["-p", "open-fatura-impressao", "--test", "printing"]),
     ("description that shows nothing", "servidor/src/letters.rs", "blank.filter(|_| missing.is_empty())", "blank.filter(|_| false)", ["--test", "printing"]),
     ("printing program looked for in another folder", "servidor/src/print.rs", "program: std::path::absolute(&program).unwrap_or(program),", "program,", ["--test", "printing"]),
+    ("document locked while it is printed", "servidor/src/print.rs", "            tx.commit().await?;\n            let pdf", "            let _held = tx;\n            let pdf", ["--test", "printing"]),
+    ("original of a document cancelled in the meantime", "servidor/src/print.rs", "            if !now.is_original {\n", "            if false {\n", ["--test", "printing"]),
+    ("description cut by the end of a page", "impressao/src/sheet.typ", "table.cell(breakable: false, description)", "table.cell(breakable: true, description)", ["-p", "open-fatura-impressao", "--test", "printing"]),
 ]

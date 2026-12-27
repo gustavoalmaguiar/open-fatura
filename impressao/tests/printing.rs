@@ -350,23 +350,31 @@ fn a_description_full_of_digits_does_not_cover_the_quantity() {
     }
 }
 
-/// In the normal layout too.
+/// In the normal layout too. With three lines or less, Typst never cuts it.
 #[test]
 fn a_long_description_is_never_cut_by_the_end_of_a_page() {
-    let long =
-        "Consultoria e instalação de equipamento, com deslocação e formação da equipa. ".repeat(3);
-    let long = format!("INÍCIO {} FIM", &long[..150]);
+    let long = "Consultoria e instalação de equipamento, com deslocação e formação. ".repeat(3);
+    let long = format!("INÍCIO {} FIM", long.trim());
+    let mut cut = 0;
     // The page ends in another place of the description each time.
     for short in 0..=11 {
         let mut descriptions = vec!["Consultoria"; short];
-        descriptions.resize(short + 16, &long);
-        let pages = pages(&print(&sheet(&descriptions)).unwrap());
+        descriptions.resize(short + 12, &long);
+        let mut sheet = sheet(&descriptions);
+        sheet.columns.insert(3, text("Desc."));
+        for row in &mut sheet.rows {
+            row.cells[1] = text("100 Unidades");
+            row.cells[2] = text("1\u{a0}234\u{a0}567,50\u{a0}€");
+            row.cells.insert(3, text("12,5%"));
+            row.cells[5] = text("123\u{a0}456\u{a0}789,00\u{a0}€");
+        }
+        let pages = pages(&print(&sheet).unwrap());
         assert!(pages.len() > 1);
         for page in &pages {
-            let starts = page.matches("INÍCIO").count();
-            assert_eq!(page.matches("FIM").count(), starts, "{short}: {page}");
+            cut += usize::from(page.matches("INÍCIO").count() != page.matches("FIM").count());
         }
     }
+    assert_eq!(cut, 0, "pages that end in the middle of a description");
 }
 
 #[test]
@@ -490,6 +498,9 @@ fn long_text_stays_on_the_page() {
         let squeeze = |it: &str| it.replace(char::is_whitespace, "");
         let found = squeeze(&page).matches(&squeeze(long)).count();
         assert_eq!(found, 4, "{page}");
+        // Only a word that is too long is cut, and never the ones of a sentence.
+        let whole = long.matches("compridas").count();
+        assert_eq!(page.matches("compridas").count(), whole * 4, "{page}");
     }
 }
 

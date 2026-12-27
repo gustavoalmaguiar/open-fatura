@@ -8,21 +8,20 @@ use crate::saft::decimal;
 use open_fatura_motor::saft::{Address, InvoiceType, SaftError};
 use open_fatura_motor::{Decimal, RoundingStrategy, printed_characters};
 use serde::Serialize;
-use sqlx::Row;
 use sqlx::types::Json;
+use sqlx::{Postgres, Row, Transaction};
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::time::Duration;
 use std::{fmt, io};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
-use tokio::sync::{Semaphore, SemaphorePermit};
+use tokio::sync::Semaphore;
 use tokio::time::timeout;
 use uuid::Uuid;
 
-/// How long a document can wait for others, and then how long it can take. One with 200 lines takes
-/// about a tenth of a second. The document stays locked while it's printed, so this has to be less
-/// than the limits in `begin`. The longest documents take 3.5 seconds in a fast computer.
+/// How long a document can wait for others, and then how long it can take. The longest documents take
+/// 3.5 seconds in a fast computer.
 const PATIENCE: Duration = Duration::from_secs(20);
 /// No document gets near this.
 const LARGEST_PDF: u64 = 64 * 1024 * 1024;
@@ -124,17 +123,12 @@ struct SheetRow {
 }
 
 impl PrintingProgram {
-    /// Waits for one of the others to end. Only then can a document use the database, or whoever
-    /// waits here would leave no connections to issue invoices.
-    async fn turn(&self) -> Result<SemaphorePermit<'_>, PrintingError> {
-        match timeout(self.patience, self.running.acquire()).await {
-            Ok(Ok(permit)) => Ok(permit),
-            // Nothing closes the semaphore, so it's only this.
-            _ => Err(PrintingError::TimedOut),
-        }
-    }
-
+    /// Waits for its turn, and then for the program.
     async fn run(&self, sheet: &Sheet) -> Result<Vec<u8>, PrintingError> {
+        // Nothing closes the semaphore, so it only fails if it takes too long.
+        let Ok(Ok(_turn)) = timeout(self.patience, self.running.acquire()).await else {
+            return Err(PrintingError::TimedOut);
+        };
         timeout(self.patience, self.ask(sheet))
             .await
             .unwrap_or(Err(PrintingError::TimedOut))
@@ -210,10 +204,53 @@ impl Issuer {
         program: &PrintingProgram,
         request: PrintRequest,
     ) -> Result<Printed, IssueError> {
+        loop {
+            // Nothing is locked while the program runs. It can take seconds, and someone may want to
+            // cancel the document or correct it.
+            let (tx, seen) = self.look(request).await?;
+            tx.commit().await?;
+            let pdf = program
+                .run(&sheet(&seen.issued, seen.is_original)?)
+                .await
+                .map_err(IssueError::Printing)?;
+            if !seen.is_original {
+                return Ok(Printed {
+                    pdf,
+                    is_original: false,
+                });
+            }
+            let (mut tx, now) = self.look(request).await?;
+            if !now.is_original {
+                // In the meantime someone else got the original, or cancelled the document. This one
+                // is never given to anyone.
+                continue;
+            }
+            sqlx::query(
+                "insert into audit_log (company_id, user_code, action, details)
+                 values ($1, $2, 'printed the original', jsonb_build_object('document_id', $3))",
+            )
+            .bind(request.company)
+            .bind(now.user_code)
+            .bind(request.document)
+            .execute(&mut *tx)
+            .await?;
+            tx.commit().await?;
+            return Ok(Printed {
+                pdf,
+                is_original: true,
+            });
+        }
+    }
+
+    /// Reads a document to print it, and checks that it's as it was issued. It stays locked until the
+    /// end of the transaction.
+    async fn look(
+        &self,
+        request: PrintRequest,
+    ) -> Result<(Transaction<'static, Postgres>, Seen), IssueError> {
         let PrintRequest {
             company, document, ..
         } = request;
-        let _turn = program.turn().await.map_err(IssueError::Printing)?;
         let mut tx = begin(&self.pool, company).await?;
         // Whoever cancels it, or prints it too, waits.
         let row = sqlx::query("select * from lock_document($1, $2)")
@@ -239,24 +276,21 @@ impl Issuer {
         .fetch_one(&mut *tx)
         .await?;
         let is_original = !was_printed && issued.cancellation.is_none();
-        let pdf = program
-            .run(&sheet(&issued, is_original)?)
-            .await
-            .map_err(IssueError::Printing)?;
-        if is_original {
-            sqlx::query(
-                "insert into audit_log (company_id, user_code, action, details)
-                 values ($1, $2, 'printed the original', jsonb_build_object('document_id', $3))",
-            )
-            .bind(company)
-            .bind(user_code)
-            .bind(document)
-            .execute(&mut *tx)
-            .await?;
-        }
-        tx.commit().await?;
-        Ok(Printed { pdf, is_original })
+        let seen = Seen {
+            user_code,
+            issued,
+            is_original,
+        };
+        Ok((tx, seen))
     }
+}
+
+/// A document as it is in the database, and who wants to print it.
+struct Seen {
+    user_code: String,
+    issued: Issued,
+    /// Nobody has the original yet, and it isn't cancelled.
+    is_original: bool,
 }
 
 /// Every word of a document. The law asks for them in the Código do IVA, article 36, and in the

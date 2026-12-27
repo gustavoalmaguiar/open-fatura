@@ -583,6 +583,35 @@ async fn letters_that_cannot_be_printed_are_not_issued() {
     );
 }
 
+/// The PDF takes its time, and nobody else has to wait for it. The original isn't given if the
+/// document was cancelled in the meantime.
+#[tokio::test(flavor = "multi_thread")]
+async fn cancelling_does_not_wait_for_the_printer() {
+    let mut it = printer().await;
+    let document = it.it.issue().await;
+    let slow = format!(
+        "sleep 2; exec '{}'",
+        it.it.server.folder().join("print").display()
+    );
+    let slow = PrintingProgram::new(script(&it.it, "slow", &slow));
+    let (issuer, request) = (Arc::clone(&it.it.issuer), it.request(document.id));
+    let printing = tokio::spawn(async move { issuer.print(&slow, request).await });
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let start = Instant::now();
+    let company = it.it.company.clone();
+    company
+        .cancel(&it.it.issuer, document.id, "Engano")
+        .await
+        .unwrap();
+    assert!(start.elapsed() < Duration::from_secs(1), "{start:?}");
+    let printed = printing.await.unwrap().unwrap();
+    assert!(!printed.is_original);
+    assert_has(
+        &text(&printed.pdf),
+        &["DOCUMENTO ANULADO", "2.ª via, não é o original"],
+    );
+}
+
 /// Someone can write where it is from the folder of the server.
 #[tokio::test]
 async fn the_program_can_have_a_relative_path() {

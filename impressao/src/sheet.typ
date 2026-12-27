@@ -166,7 +166,9 @@
     stroke: (_, y) => (bottom: if y == 0 { rule } else { hairline }),
     table.header(..it.columns.map(it => text(weight: "medium", small(it)))),
     ..for row in it.rows {
-      (text(weight: "medium", lines(row.cells.slice(0, 1))),)
+      // Whole, so that a page never ends in the middle of it.
+      let description = text(weight: "medium", lines(row.cells.slice(0, 1)))
+      (table.cell(breakable: false, description),)
       row.cells.slice(1, -1).map(it => [#it])
       ([#row.cells.last()#carried.update(row.carried)],)
     },
