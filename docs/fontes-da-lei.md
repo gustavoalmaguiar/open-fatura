@@ -22,8 +22,8 @@ Os textos oficiais que o código segue, e para que serve cada um. As ligações 
 **[Ofício-Circulado n.º 25131/2026](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/instrucoes_administrativas/Documents/Oficio-circulado-25131-2026.pdf)**, de 21 de dezembro de 2026, sobre corrigir e anular faturas:
 - uma nota diz o que altera na fatura (ponto 2);
 - um erro formal, como o NIF, ou uma venda que não existiu resolvem-se com a anulação da fatura (4 a 6);
-- uma taxa errada corrige-se com uma nota só do imposto (23 e 25, exemplos 8 a 11 e 14);
-- a um consumidor final não se cobra o imposto que faltou: considera-se incluído no preço, e a fatura não se retifica (61 a 63, exemplo 16);
+- uma taxa errada corrige-se com uma nota só do imposto (23 e 25, exemplos 8 a 11 e 14), que só serve para o recuperar com prova de que o cliente soube (11 a 15) e dentro do prazo (21 e 27);
+- a um consumidor final não se cobra o imposto que faltou: considera-se incluído no preço, e a fatura não precisa de ser retificada, a não ser que o preço tenha sido acordado ou anunciado sem IVA (59 a 63, exemplo 16);
 - em alternativa, pode creditar-se tudo e faturar de novo, até estar aplicada a Diretiva (UE) 2025/516, o que está previsto por fases até 2030. A nova fatura tem de referir a que corrige (65 e 66).
 
 Repete quase todo o [n.º 25120/2026](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/instrucoes_administrativas/Documents/Ofcio-circulado-25120-2026.pdf), de 28 de julho, com outra numeração, e revoga o que o contrarie (67). O de julho só aceitava a alternativa até ao fim de 2026, e dizia que uma nota de crédito não servia para anular faturas. Os comentários do código anteriores a 27 de dezembro ainda citam o de julho.

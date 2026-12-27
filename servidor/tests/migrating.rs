@@ -41,6 +41,11 @@ async fn first_tables(server: &Server, count: usize) {
             "cancel",
             include_str!("../migrations/0003_cancel.sql").into_sql_str(),
         ),
+        (
+            4,
+            "correct",
+            include_str!("../migrations/0004_correct.sql").into_sql_str(),
+        ),
     ]
     .map(|(version, name, sql)| {
         Migration::new(version, name.into(), MigrationType::Simple, sql, false)
@@ -59,6 +64,14 @@ async fn documents_from_before_cancelling_are_still_intact() {
 async fn documents_from_before_notes_are_still_intact() {
     documents_are_still_intact(3).await;
 }
+
+#[tokio::test]
+async fn documents_from_before_corrections_of_vat_are_still_intact() {
+    documents_are_still_intact(4).await;
+}
+
+/// A credit note as the first version that had them wrote it: one unit of the first line of `FT A/2`.
+const NOTE: &str = r#"{"company_id":"{company}","id":"{id}","series_id":"{series}","number":1,"document_number":"NC V/1","atcud":"NCV000000-1","date":"{date}","system_entry_date":"{time}","saved_at":{saved_at},"user_code":"ana","cash_vat":false,"issuer_nif":"599999993","issuer_name":"Produtor de Exemplo","issuer_address":"Rua do Exemplo","issuer_city":"Lisboa","issuer_postal_code":"1000-001","customer_id":"{customer}","customer_code":"C1","customer_nif":"599999993","customer_name":"Cliente de Exemplo","customer_address":"Rua Um","customer_city":"Porto","customer_postal_code":"4000-001","customer_country":"PT","taxes":[{"tax_region":"PT","vat_category":"NOR","vat_percent":"23","base":"10.01","vat":"2.30"}],"net":"10.01","vat":"2.30","gross":"12.31","signature":"{signature}","key_version":1,"lines":[{"line_number":1,"product_id":"{product}","product_code":"P1","product_kind":"S","product_description":"Consultoria","description":"Consultoria","unit":"h","quantity":"1","unit_price":"10.01","discount_percent":"0","tax_region":"PT","vat_category":"NOR","vat_percent":"23","exemption_code":null,"exemption_mention":null,"tax_point_date":"{date}","corrects_document_id":"{invoice}","corrects_document_number":"FT A/2","corrects_line":1,"correction_reason":"Devolução","units_returned":true}]}"#;
 
 fn sha256(text: &str) -> String {
     let hash = Sha256::digest(text);
@@ -130,6 +143,45 @@ async fn documents_are_still_intact(migrations: usize) {
         }
     }
 
+    let mut old_note = None;
+    if migrations > 3 {
+        let series = company.add_series(&mut app, "NC", "V").await;
+        let lines = [(1, "1", "10.01")];
+        let draft = company.note(&mut app, series, drafts[1], &lines).await;
+        let begin = format!("begin; set local open_fatura.company_id = '{}'", company.id);
+        app.execute(AssertSqlSafe(begin)).await.unwrap();
+        let now: String = app.fetch_one(NOW).await.unwrap().get(0);
+        let (time, saved_at) = now.split_once(' ').unwrap();
+        let signature = signer
+            .sign(&SignRequest {
+                date: time[..10].into(),
+                system_entry_date: time.into(),
+                number: "NC V/1".into(),
+                gross: "12.31".into(),
+                previous_signature: None,
+            })
+            .unwrap();
+        let note = NOTE
+            .replace("{company}", &company.id.to_string())
+            .replace("{id}", &draft.to_string())
+            .replace("{series}", &series.to_string())
+            .replace("{customer}", &company.customer.to_string())
+            .replace("{product}", &company.product.to_string())
+            .replace("{invoice}", &drafts[1].to_string())
+            .replace("{date}", &time[..10])
+            .replace("{time}", time)
+            .replace("{saved_at}", saved_at)
+            .replace("{signature}", &signature);
+        let hash = sha256(&note);
+        let save = format!(
+            "select issue_document('{note}'::jsonb || '{{\"content_hash\": \"{hash}\"}}'); commit"
+        );
+        app.execute(sqlx::raw_sql(AssertSqlSafe(save)))
+            .await
+            .unwrap();
+        old_note = Some((draft, hash));
+    }
+
     let mut owner = server.connect(OWNER).await;
     open_fatura_servidor::migrate(&mut owner).await.unwrap();
     owner.execute("analyze").await.unwrap();
@@ -143,6 +195,30 @@ async fn documents_are_still_intact(migrations: usize) {
     let request = company.request(drafts[0], "");
     let first = issuer.issue(request).await.unwrap();
     assert_eq!(first.cancellation.is_some(), migrations > 2);
+    if let Some((note, hash)) = old_note {
+        assert_eq!(
+            company.issue(&issuer, note).await.unwrap().content_hash,
+            hash
+        );
+        // It counts for what's left to correct, and has to go before its invoice.
+        let series = company.add_series(&mut app, "NC", "W").await;
+        let draft = Uuid::now_v7();
+        let correction = format!(
+            "insert into drafts (company_id, id, series_id, corrects_document_id, correction_reason)
+                 values ('{0}', '{draft}', '{series}', '{1}', 'Taxa errada');
+             insert into draft_lines (company_id, draft_id, line_number, corrects_line,
+                     corrects_vat, vat_category, vat_percent)
+                 values ('{0}', '{draft}', 1, 1, true, 'RED', 6)",
+            company.id, drafts[1]
+        );
+        company.run(&mut app, &correction).await.unwrap();
+        let correction = company.issue(&issuer, draft).await.unwrap();
+        // 5.01 are left, with 1.15 of VAT that should be 0.30.
+        assert_eq!(correction.vat, "0.85");
+        for document in [draft, note] {
+            company.cancel(&issuer, document, "Engano").await.unwrap();
+        }
+    }
     // The series goes on, and the old documents can be corrected and cancelled.
     let draft = company.draft(&mut app).await;
     let next = company.issue(&issuer, draft).await.unwrap();

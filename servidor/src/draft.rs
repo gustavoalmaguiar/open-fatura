@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-use crate::document::{DocumentLine, DocumentTax, sha256};
-use open_fatura_motor::saft::SaftError;
-use open_fatura_motor::{ExemptionReason, Line, TaxRegion, VatCategory, parse_decimal};
+use crate::document::{DocumentLine, DocumentTax, MotorLine, sha256, vat_only_line};
+use crate::issue::{CorrectionError, FINAL_CONSUMER_NIF, IssueError};
+use open_fatura_motor::saft::{InvoiceType, SaftError};
+use open_fatura_motor::{ExemptionReason, Line, LineTax, TaxRegion, VatCategory, parse_decimal};
 use serde::{Deserialize, Serialize};
 use sqlx::postgres::PgConnection;
 use sqlx::types::Json;
@@ -34,10 +35,14 @@ pub struct DraftCorrection {
     pub last_saved_at: i64,
     /// Why it's being corrected. It goes in SAF-T.
     pub reason: Option<String>,
+    /// Someone says that the price was agreed or announced without VAT.
+    pub price_without_vat: bool,
     pub cancelled: bool,
     pub taxes: Vec<DocumentTax>,
-    /// The sum of the credit notes that still count.
+    /// The sum of the credit notes that still count, without the ones that correct only the VAT.
     pub credited: Vec<DocumentTax>,
+    /// What's left at each rate, after the credit notes and the corrections of VAT.
+    pub left: Vec<DocumentTax>,
     /// The numbers of all the notes that still count. One that adds something doesn't show above.
     pub notes: Vec<String>,
 }
@@ -89,6 +94,20 @@ pub struct DraftLine {
     /// Only in notes. Then the product and the tax are the ones of this line.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub corrects: Option<CorrectedLine>,
+    /// Only in lines that correct just the VAT. The tax above is the one the line should have had.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vat_correction: Option<VatCorrection>,
+}
+
+/// What a line that corrects only the VAT changes. The database works it out.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VatCorrection {
+    pub charged_vat_category: String,
+    pub charged_vat_percent: String,
+    /// What's left of the line, without VAT.
+    pub vat_base: String,
+    pub charged_vat: String,
+    pub due_vat: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -121,22 +140,84 @@ impl Draft {
 
     /// If this is a note, every line has to correct one of the invoice (Despacho n.º 8632/2014, 1.4),
     /// and it has to say why (Portaria n.º 302/2016, annex I, 4.1.4.19.10.2).
-    pub(crate) fn check_corrections(&self) -> Result<(), SaftError> {
+    pub(crate) fn check_corrections(&self) -> Result<(), IssueError> {
         let Some(invoice) = &self.corrects else {
             return Ok(());
         };
         if self.lines.iter().any(|line| line.corrects.is_none()) {
-            return Err(SaftError::InvalidField("References"));
+            return Err(SaftError::InvalidField("References").into());
         }
         // SAF-T takes spaces, but they don't say why.
         if invoice.reason.as_deref().unwrap_or("").trim().is_empty() {
-            return Err(SaftError::InvalidField("Reason"));
+            return Err(SaftError::InvalidField("Reason").into());
+        }
+        self.check_vat_corrections()
+    }
+
+    /// What the engine would refuse without saying why. The database checks the same, but only once
+    /// there is a document.
+    fn check_vat_corrections(&self) -> Result<(), IssueError> {
+        let refuse = |why| Err(IssueError::CannotCorrect(why));
+        if !self.corrects_vat() {
+            return Ok(());
+        }
+        let (mut changes, mut is_known) = (false, true);
+        for line in &self.lines {
+            let Some(correction) = &line.vat_correction else {
+                continue;
+            };
+            let percent = line.vat_percent.as_deref().and_then(parse_decimal);
+            if percent.is_some() && percent == parse_decimal(&correction.charged_vat_percent) {
+                return refuse(CorrectionError::SameRate);
+            }
+            // The rounding can hide the difference in a cheap line, but not in all of them.
+            changes |= parse_decimal(&correction.charged_vat) != parse_decimal(&correction.due_vat);
+            is_known &= percent.is_some();
+        }
+        if is_known && !changes {
+            return refuse(CorrectionError::ChangesNothing);
         }
         Ok(())
     }
 
+    /// Whether a series of this kind can have the correction of VAT, if this is one.
+    pub(crate) fn check_vat_note(&self, kind: &str) -> Result<(), IssueError> {
+        let refuse = |why| Err(IssueError::CannotCorrect(why));
+        let is_credit = kind == InvoiceType::CreditNote.code();
+        for line in &self.lines {
+            let Some(correction) = &line.vat_correction else {
+                continue;
+            };
+            let due = line.vat_percent.as_deref().and_then(parse_decimal);
+            if (due < parse_decimal(&correction.charged_vat_percent)) != is_credit {
+                return refuse(CorrectionError::OtherKindOfNote);
+            }
+        }
+        let confirmed = self
+            .corrects
+            .as_ref()
+            .is_some_and(|it| it.price_without_vat);
+        if self.charges_final_consumer(kind) && !confirmed {
+            return refuse(CorrectionError::VatInPrice);
+        }
+        Ok(())
+    }
+
+    /// Whether it asks a customer without a NIF for VAT that was missing. `number` can be just the
+    /// type of the document.
+    pub(crate) fn charges_final_consumer(&self, number: &str) -> bool {
+        let is_debit = number.split(' ').next() == Some(InvoiceType::DebitNote.code());
+        let nif = self.customer.as_ref().and_then(|it| it.nif.as_deref());
+        is_debit && self.corrects_vat() && nif.is_none_or(|nif| nif == FINAL_CONSUMER_NIF)
+    }
+
+    /// Whether some line corrects only the VAT.
+    pub(crate) fn corrects_vat(&self) -> bool {
+        self.lines.iter().any(|line| line.vat_correction.is_some())
+    }
+
     /// The lines for the engine, or the SAF-T name of what is missing or isn't valid.
-    pub(crate) fn motor_lines(&self) -> Result<Vec<Line>, SaftError> {
+    pub(crate) fn motor_lines(&self) -> Result<Vec<MotorLine>, SaftError> {
         let decimal = |value: Option<&str>, field| {
             value
                 .and_then(parse_decimal)
@@ -145,19 +226,31 @@ impl Draft {
         self.lines
             .iter()
             .map(|line| {
-                Ok(Line {
+                let tax_region = TaxRegion::from_code(&line.tax_region)
+                    .ok_or(SaftError::InvalidField("TaxCountryRegion"))?;
+                let vat_category = line
+                    .vat_category
+                    .as_deref()
+                    .and_then(VatCategory::from_code)
+                    .ok_or(SaftError::InvalidField("TaxCode"))?;
+                let vat_percent = decimal(line.vat_percent.as_deref(), "TaxPercentage")?;
+                if let Some(correction) = &line.vat_correction {
+                    let due = LineTax {
+                        tax_region,
+                        vat_category,
+                        vat_percent,
+                    };
+                    let quantity = line.quantity.as_deref().unwrap_or_default();
+                    return vat_only_line(quantity, due, correction);
+                }
+                Ok(MotorLine::Sale(Line {
                     quantity: decimal(line.quantity.as_deref(), "Quantity")?,
                     unit_price: decimal(line.unit_price.as_deref(), "UnitPrice")?,
                     discount_percent: decimal(Some(&line.discount_percent), "SettlementAmount")?,
-                    tax_region: TaxRegion::from_code(&line.tax_region)
-                        .ok_or(SaftError::InvalidField("TaxCountryRegion"))?,
-                    vat_category: line
-                        .vat_category
-                        .as_deref()
-                        .and_then(VatCategory::from_code)
-                        .ok_or(SaftError::InvalidField("TaxCode"))?,
-                    vat_percent: decimal(line.vat_percent.as_deref(), "TaxPercentage")?,
-                })
+                    tax_region,
+                    vat_category,
+                    vat_percent,
+                }))
             })
             .collect()
     }
@@ -175,10 +268,11 @@ impl Draft {
                 let description = line.description.as_ref().unwrap_or(&product.description);
                 let exemption_code = line.exemption_code.clone();
                 let corrects = self.corrects.as_ref().zip(line.corrects.as_ref());
+                let vat = line.vat_correction.as_ref();
                 let exemption_mention = match corrects {
-                    // As it was printed in the invoice.
-                    Some((_, original)) => original.exemption_mention.clone(),
-                    None => exemption_code
+                    // As it was printed in the invoice, or in the note that corrected its VAT.
+                    Some((_, original)) if vat.is_none() => original.exemption_mention.clone(),
+                    _ => exemption_code
                         .as_deref()
                         .and_then(ExemptionReason::from_code)
                         .map(|reason| reason.mention().to_string()),
@@ -207,6 +301,14 @@ impl Draft {
                     corrects_line: corrects.map(|(_, original)| original.line_number),
                     correction_reason: corrects.and_then(|(invoice, _)| invoice.reason.clone()),
                     units_returned: corrects.map(|_| line.units_returned.unwrap_or(false)),
+                    charged_vat_category: vat.map(|it| it.charged_vat_category.clone()),
+                    charged_vat_percent: vat.map(|it| it.charged_vat_percent.clone()),
+                    vat_base: vat.map(|it| it.vat_base.clone()),
+                    charged_vat: vat.map(|it| it.charged_vat.clone()),
+                    due_vat: vat.map(|it| it.due_vat.clone()),
+                    corrects_after: vat
+                        .and(self.corrects.as_ref())
+                        .map(|invoice| invoice.notes.clone()),
                 })
             })
             .collect()

@@ -472,6 +472,92 @@ async fn whoever_changes_what_a_note_corrects_waits_while_it_is_issued() {
     company.cancel(&good, first, "Engano").await.unwrap();
 }
 
+/// Two corrections of the VAT of each invoice, when only one can be, and a return that has to go at
+/// the right rate, while everything dies around them.
+#[tokio::test(flavor = "multi_thread")]
+async fn corrections_of_vat_are_whole_when_postgres_or_the_signing_program_die() {
+    let mut server = Server::new().await;
+    let mut signing = Signing::start(&server);
+    let mut app = server.connect(APP).await;
+    let company = Company::new(&mut app, 1).await;
+    let series = [
+        company.add_series(&mut app, "NC", "N").await,
+        company.add_series(&mut app, "NC", "O").await,
+    ];
+    let issuer = Arc::new(issuer(&server, signing.key(), signing.program()).await);
+    let mut drafts = Vec::new();
+    for _ in 0..30 {
+        let invoice = company.draft(&mut app).await;
+        company.issue(&issuer, invoice).await.unwrap();
+        for series in series {
+            let draft = Uuid::now_v7();
+            let sql = format!(
+                "insert into drafts (company_id, id, series_id, corrects_document_id,
+                         correction_reason)
+                     values ('{0}', '{draft}', '{series}', '{invoice}', 'Taxa errada');
+                 insert into draft_lines (company_id, draft_id, line_number, corrects_line,
+                         corrects_vat, vat_category, vat_percent)
+                     values ('{0}', '{draft}', 1, 1, true, 'RED', 6)",
+                company.id
+            );
+            company.run(&mut app, &sql).await.unwrap();
+            drafts.push(draft);
+        }
+        let line = [(1, "0.5", "10.01")];
+        drafts.push(company.note(&mut app, series[0], invoice, &line).await);
+    }
+    let mut tasks = JoinSet::new();
+    for first in 0..8 {
+        let part: Vec<Uuid> = drafts.iter().skip(first).step_by(8).copied().collect();
+        let (issuer, company) = (Arc::clone(&issuer), company.clone());
+        tasks.spawn(async move {
+            let start = Instant::now();
+            let mut told = Vec::new();
+            for draft in part {
+                loop {
+                    assert!(start.elapsed().as_secs() < 30);
+                    sleep(Duration::from_millis(5)).await;
+                    match company.issue(&issuer, draft).await {
+                        Ok(document) => break told.push(document),
+                        Err(IssueError::CannotCorrect(CorrectionError::SameRate)) => break,
+                        Err(error) => assert!(may_pass(&error), "{error}"),
+                    }
+                }
+                sleep(Duration::from_millis(20)).await;
+            }
+            told
+        });
+    }
+    let mut deaths = 0;
+    let mut told = Vec::new();
+    loop {
+        match timeout(Duration::from_millis(60), tasks.join_next()).await {
+            Ok(Some(documents)) => told.extend(documents.unwrap()),
+            Ok(None) => break,
+            Err(_) if deaths < 6 => {
+                if deaths % 2 == 0 {
+                    server.crash();
+                    server.restart();
+                } else {
+                    signing.kill();
+                    signing.restart();
+                }
+                deaths += 1;
+            }
+            Err(_) => {}
+        }
+    }
+    assert!(deaths >= 3, "it ended too soon: {deaths}");
+    // One correction and one return for each invoice.
+    assert_eq!(told.len(), 60);
+    for note in &told {
+        assert!(company.issue(&issuer, note.id).await.unwrap() == *note);
+    }
+    let problems = issuer.verify(company.id).await.unwrap();
+    assert_eq!(problems, Vec::<String>::new());
+    assert_intact(&server, &signing, 90).await;
+}
+
 /// Four notes over each invoice, when only three fit, while everything dies around them.
 #[tokio::test(flavor = "multi_thread")]
 async fn notes_are_whole_when_postgres_or_the_signing_program_die() {

@@ -4,16 +4,14 @@
 //! Law: Portaria n.º 302/2016, annex I. The numbers in the comments are its field numbers.
 
 use crate::cancel::Cancellation;
-use crate::document::{Document, sha256};
+use crate::document::{Document, MotorLine, sha256};
 use crate::integrity::snapshot;
 use crate::issue::{FINAL_CONSUMER_NIF, IssueError, Issuer, begin};
 use open_fatura_motor::saft::{
     Address, Customer, Header, Invoice, InvoiceLine, InvoiceStatus, Product, ProductType,
     Reference, SaftError, SaftWriter, SalesSummary, StatusChange, TaxTableEntry,
 };
-use open_fatura_motor::{
-    Decimal, ExemptionReason, Line, TaxRegion, Totals, VatCategory, parse_decimal,
-};
+use open_fatura_motor::{Decimal, ExemptionReason, TaxRegion, Totals, VatCategory, parse_decimal};
 use serde_json::json;
 use sqlx::postgres::{PgConnection, PgRow};
 use sqlx::types::Json;
@@ -395,19 +393,22 @@ async fn write_products<W: Write>(
         .await
 }
 
-/// Writes the taxes in the documents of the period.
+/// Writes the taxes in the documents of the period. They come from the totals and not from the lines,
+/// because a line that corrects only the VAT has two rates, and just one goes in the file.
 async fn write_taxes<W: Write>(
     tx: &mut PgConnection,
     scope: &Scope,
     saft: &mut SaftWriter<W>,
 ) -> Result<(), IssueError> {
     let query =
-        "select l.tax_region, l.vat_category, trim_scale(l.vat_percent)::text as vat_percent
+        "select t.tax_region, t.vat_category, trim_scale(t.vat_percent)::text as vat_percent
          from documents d
-             join document_lines l on l.company_id = current_company() and l.document_id = d.id
+             cross join jsonb_to_recordset(d.taxes) as t(
+                 tax_region text, vat_category text, vat_percent numeric
+             )
          where d.company_id = current_company() and d.date between $1::date and $2::date
-         group by 1, 2, trim_scale(l.vat_percent)
-         order by 1, 2, trim_scale(l.vat_percent)";
+         group by 1, 2, trim_scale(t.vat_percent)
+         order by 1, 2, trim_scale(t.vat_percent)";
     scope
         .for_each_row(tx, "taxes_of_file", query, |row| {
             let (tax_region, vat_category, vat_percent) = tax(
@@ -490,7 +491,7 @@ async fn for_each_document(
 pub(crate) fn with_invoice<T>(
     document: &Document,
     cancellation: Option<&Cancellation>,
-    lines: &[Line],
+    lines: &[MotorLine],
     totals: &Totals,
     then: impl FnOnce(&Invoice<'_>) -> Result<T, SaftError>,
 ) -> Result<T, SaftError> {

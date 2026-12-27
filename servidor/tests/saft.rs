@@ -171,6 +171,84 @@ async fn the_oddest_documents_fit_in_the_official_schema() {
     assert_eq!(all(&text, "CreditAmount").len(), 3 + 2);
 }
 
+/// A note that corrects only the VAT has `TaxBase` and no amount (AT, frequently asked question 2958),
+/// and the file has only the rates it uses (2747).
+#[tokio::test]
+async fn corrections_of_vat_fit_in_the_official_schema() {
+    let mut it = setup().await;
+    let (mut corrected, date) = (Vec::new(), "2026-02-01");
+    for (kind, charged, due) in [
+        ("NC", "'NOR', 23, null", "'RED', 6, null"),
+        ("ND", "'RED', 6, null", "'NOR', 23, null"),
+        ("ND", "'ISE', 0, 'M07'", "'INT', 13, null"),
+        // Reverse charge goes under the rate that was charged (docs/duvidas-at.md, 7.8).
+        ("NC", "'INT', 13, null", "'ISE', 0, 'M31'"),
+    ] {
+        let tax = "(vat_category, vat_percent, exemption_code)";
+        let sale = format!("update draft_lines set {tax} = ({charged}), quantity = 1.234567");
+        let invoice = issue(&mut it, date, &sale).await;
+        let code = format!("{kind}{}", corrected.len());
+        let series = it.company.add_series(&mut it.app, kind, &code).await;
+        let note = Uuid::now_v7();
+        let company = it.company.id;
+        let lines = format!(
+            "insert into drafts (company_id, id, series_id, corrects_document_id,
+                     correction_reason)
+                 values ('{company}', '{note}', '{series}', '{}', 'Taxa errada');
+             insert into draft_lines (company_id, draft_id, line_number, corrects_line,
+                     corrects_vat, vat_category, vat_percent, exemption_code)
+                 select '{company}', '{note}', line, line, true, {due}
+                 from generate_series(1, 2) as line",
+            invoice.id
+        );
+        it.company.run(&mut it.app, &lines).await.unwrap();
+        corrected.push(issue_draft(&mut it, note, date, "").await);
+    }
+    let cancelled = it.company.cancel(&it.issuer, corrected[3].id, "Engano");
+    cancelled.await.unwrap();
+    let (_, text) = export(&it, YEAR).await.unwrap();
+    let invoices = all(&text, "Invoice");
+    assert_eq!(all(&text, "TaxBase").len(), 8);
+    for (note, rate) in corrected.iter().zip(["6", "23", "13", "13"]) {
+        let number = format!("<InvoiceNo>{}</InvoiceNo>", note.document_number);
+        let exported = invoices.iter().find(|it| it.contains(&number)).unwrap();
+        assert_eq!(all(exported, "TaxPercentage"), [rate; 2]);
+        assert_eq!(all(exported, "UnitPrice"), ["0"; 2]);
+        assert_eq!(all(exported, "NetTotal"), ["0.00"]);
+        assert_eq!(all(exported, "TaxPayable"), [&note.vat]);
+        assert_eq!(all(exported, "GrossTotal"), [&note.gross]);
+        assert_eq!(all(exported, "TaxExemptionCode").len(), 0);
+    }
+    // None of it is revenue, so the totals only have the four invoices.
+    assert_eq!(all(&text, "TotalDebit"), ["0.00"]);
+    let table = all(&text, "TaxTableEntry");
+    let codes: Vec<_> = table.iter().map(|it| all(it, "TaxCode")[0]).collect();
+    assert_eq!(codes, ["INT", "ISE", "NOR", "RED"]);
+}
+
+/// The table of taxes has the rate that a note goes under, and not the other one.
+#[tokio::test]
+async fn the_file_has_no_rate_that_it_does_not_use() {
+    let mut it = setup().await;
+    let invoice = issue(&mut it, "2026-01-31", "").await;
+    let series = it.company.add_series(&mut it.app, "NC", "N").await;
+    let (company, note) = (it.company.id, Uuid::now_v7());
+    let lines = format!(
+        "insert into drafts (company_id, id, series_id, corrects_document_id, correction_reason)
+             values ('{company}', '{note}', '{series}', '{}', 'Taxa errada');
+         insert into draft_lines (company_id, draft_id, line_number, corrects_line, corrects_vat,
+                 vat_category, vat_percent, exemption_code)
+             values ('{company}', '{note}', 1, 1, true, 'ISE', 0, 'M31')",
+        invoice.id
+    );
+    it.company.run(&mut it.app, &lines).await.unwrap();
+    issue_draft(&mut it, note, "2026-02-01", "").await;
+    let (_, text) = export(&it, month(2)).await.unwrap();
+    let table = all(&text, "TaxTableEntry");
+    assert_eq!(table.len(), 1);
+    assert_eq!(all(table[0], "TaxPercentage"), ["23"]);
+}
+
 /// Portaria n.º 302/2016, annex I, 4.1.1 to 4.1.3: cancelled documents count, but not their amounts.
 /// Without a certificate there is no signature (docs/duvidas-at.md, 6.6).
 #[tokio::test]

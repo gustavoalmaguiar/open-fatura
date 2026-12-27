@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-use crate::document::{Document, DocumentTax, Issued};
+use crate::document::{Document, DocumentTax, Issued, MotorLine};
 use crate::draft::{Draft, DraftCustomer};
 use crate::integrity::{Keys, Problem, Stored};
 use crate::saft::{is_generated, product, with_invoice};
 use crate::signer::{SignerError, SigningProgram};
 use open_fatura_motor::saft::{Address, InvoiceStatus, InvoiceType, SaftError};
 use open_fatura_motor::{
-    Amounts, Clock, Decimal, DocumentNumber, ExemptionReason, LastDocument, Line, NumberingError,
+    Amounts, Clock, Decimal, DocumentNumber, ExemptionReason, LastDocument, NumberingError,
     QrError, QrFields, SeriesState, SignedFields, Totals, Warning, totals,
 };
 use sqlx::postgres::{PgConnection, PgPool};
@@ -37,6 +37,8 @@ pub enum IssueError {
     /// The document has notes that still count. They have to be cancelled first (Despacho n.º
     /// 8632/2014, 3.3.8).
     HasCorrections,
+    /// Later notes over the same invoice count with this one. They have to be cancelled first.
+    HasLaterNotes,
     /// Someone has to confirm all of these. Ask again with them in `confirmed`.
     NeedsConfirmation(Vec<Warning>),
     Numbering(NumberingError),
@@ -85,6 +87,19 @@ pub enum CorrectionError {
     /// Each note rounds its own base and VAT, so the last one may not fit, although the units and the
     /// price do. A lower price usually does (docs/duvidas-at.md, 7.1).
     TooMuchInTotal,
+    /// A note that corrects the VAT has each line of the invoice once, and nothing else.
+    OnlyVat,
+    /// The line already has the rate it should have.
+    SameRate,
+    /// Too much VAT goes in a credit note, and too little in a debit note.
+    OtherKindOfNote,
+    /// The line has a debit note, which would stay with the wrong rate. It has to be cancelled first.
+    DebitedBefore,
+    /// Around a correction of the VAT, the dates of the notes are in the order they were issued.
+    BeforeOtherNotes,
+    /// What a final consumer paid already had the VAT that is missing, unless the price was agreed or
+    /// announced without it (Ofício-Circulado n.º 25131/2026, points 59 to 61).
+    VatInPrice,
 }
 
 impl CorrectionError {
@@ -102,6 +117,11 @@ impl CorrectionError {
             "correction_within_price" => Self::PriceTooHigh,
             "correction_within_value" => Self::TooMuchValue,
             "correction_within_total" => Self::TooMuchInTotal,
+            "correction_only_of_vat" => Self::OnlyVat,
+            "correction_of_rate" => Self::SameRate,
+            "correction_in_right_note" => Self::OtherKindOfNote,
+            "correction_before_debits" => Self::DebitedBefore,
+            "correction_in_order" => Self::BeforeOtherNotes,
             _ => return None,
         })
     }
@@ -122,6 +142,14 @@ impl fmt::Display for CorrectionError {
             Self::PriceTooHigh => "the price is higher than in the invoice",
             Self::TooMuchValue => "the value is more than what's left of the line",
             Self::TooMuchInTotal => "the total is more than what's left of the invoice",
+            Self::OnlyVat => "a note that corrects the VAT has each line once, and nothing else",
+            Self::SameRate => "the line already has this VAT rate",
+            Self::OtherKindOfNote => {
+                "too much VAT goes in a credit note, and too little in a debit note"
+            }
+            Self::DebitedBefore => "the line has a debit note that has to be cancelled first",
+            Self::BeforeOtherNotes => "the note is older than others that it counts with",
+            Self::VatInPrice => "what a final consumer paid already had the VAT",
         })
     }
 }
@@ -140,6 +168,7 @@ impl fmt::Display for IssueError {
             Self::UnsupportedType(kind) => write!(f, "{kind} can't be issued yet"),
             Self::CannotCorrect(error) => error.fmt(f),
             Self::HasCorrections => f.write_str("the document has notes that still count"),
+            Self::HasLaterNotes => f.write_str("there are later notes that count with this one"),
             Self::NeedsConfirmation(_) => f.write_str("the date or the clock needs confirmation"),
             Self::Numbering(error) => error.fmt(f),
             Self::Invalid(error) => error.fmt(f),
@@ -300,7 +329,8 @@ impl Issuer {
             &totals,
             &self.producer,
         )?;
-        check(&document, &lines, &totals)?;
+        let invoice_date = content.corrects.as_ref().map(|it| it.date.as_str());
+        check(&document, invoice_date, &lines, &totals)?;
         if content.corrects.is_some() {
             // The database checks it again when it's saved, but by then it's already signed.
             sqlx::query("select check_correction($1)")
@@ -320,6 +350,18 @@ impl Issuer {
             .await?;
         let user_code = &document.user_code;
         log_confirmed(&mut tx, company, user_code, draft, &warnings).await?;
+        if content.charges_final_consumer(&document.document_number) {
+            sqlx::query(
+                "insert into audit_log (company_id, user_code, action, details)
+                 values ($1, $2, 'confirmed that the price had no VAT',
+                     jsonb_build_object('document_id', $3))",
+            )
+            .bind(company)
+            .bind(user_code)
+            .bind(draft)
+            .execute(&mut *tx)
+            .await?;
+        }
         tx.commit().await?;
         Ok(Issued {
             document,
@@ -613,7 +655,11 @@ impl Series {
         if draft.corrects.is_some() != is_note {
             return Err(SaftError::InvalidField("References").into());
         }
-        let unknown = draft.lines.iter().any(|line| line.units_returned.is_none());
+        draft.check_vat_note(&self.kind)?;
+        let unknown = draft
+            .lines
+            .iter()
+            .any(|line| line.units_returned.is_none() && line.vat_correction.is_none());
         if self.kind == InvoiceType::CreditNote.code() && unknown {
             return Err(IssueError::CannotCorrect(CorrectionError::ReturnOrDiscount));
         }
@@ -705,7 +751,12 @@ impl Series {
 /// It doesn't compare the VAT rates with the ones in the engine. That list may be missing a regional
 /// budget, and refusing a rate that is right would stop someone from invoicing. The screen is what
 /// has to warn about a rate that isn't in the list.
-fn check(document: &Document, lines: &[Line], totals: &Totals) -> Result<(), SaftError> {
+fn check(
+    document: &Document,
+    invoice_date: Option<&str>,
+    lines: &[MotorLine],
+    totals: &Totals,
+) -> Result<(), SaftError> {
     // Its header doesn't take periods before this, so no file could have the document.
     let is_recent = |date: &str| date >= "2000-01-01";
     if !is_recent(&document.date) {
@@ -721,11 +772,17 @@ fn check(document: &Document, lines: &[Line], totals: &Totals) -> Result<(), Saf
         if !is_recent(&line.tax_point_date) {
             return Err(SaftError::InvalidField("TaxPointDate"));
         }
-        // The one in a note is from the invoice, which may be older.
+        // The one in a note is from the invoice, which may be older. If the note corrects the VAT, the
+        // reason is new, but it's for the sale (Código do IVA, article 18(9)).
         let exemption = line.exemption_code.as_deref();
         let reason = exemption.and_then(ExemptionReason::from_code);
-        if line.corrects_line.is_none() && reason.is_some_and(|it| !it.is_valid_on(&document.date))
-        {
+        let used_on = match (line.corrects_line, &line.charged_vat_percent) {
+            (None, _) => Some(document.date.as_str()),
+            (Some(_), Some(_)) => invoice_date,
+            (Some(_), None) => None,
+        };
+        let has_ended = |it: ExemptionReason| used_on.is_some_and(|date| !it.is_valid_on(date));
+        if reason.is_some_and(has_ended) {
             return Err(SaftError::InvalidField("TaxExemptionCode"));
         }
     }
