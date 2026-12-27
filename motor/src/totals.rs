@@ -129,7 +129,8 @@ pub enum TotalsError {
     /// A line that corrects only the VAT, between rates of two regions or countries.
     DifferentRegions,
     /// A line that corrects only the VAT and has no units, or whose VAT is negative or has fractions
-    /// of a cent. Also when all the lines like that add up to zero.
+    /// of a cent. Also when all the lines like that add up to zero, in the whole note or in one
+    /// of the invoices it corrects.
     InvalidVatCorrection,
     /// The exact result has more digits than a `Decimal` can hold.
     TooPrecise,
@@ -207,7 +208,17 @@ pub fn totals<'a, L: Into<AnyLine<'a>>>(
         *sums = (add(sums.0, net)?, add(sums.1, corrected)?);
     }
 
-    check_something_corrected(lines)?;
+    // None of the corrections is negative, so one is enough.
+    let mut corrections = lines.iter().filter_map(|line| match line {
+        AnyLine::Sale(_) => None,
+        AnyLine::VatOnly(line) => Some(line.vat),
+    });
+    if corrections
+        .next()
+        .is_some_and(|first| first.is_zero() && corrections.all(|it| it.is_zero()))
+    {
+        return Err(TotalsError::InvalidVatCorrection);
+    }
 
     let mut taxes = Vec::with_capacity(groups.len());
     let (mut net, mut vat) = (Decimal::ZERO, Decimal::ZERO);
@@ -258,23 +269,6 @@ pub(crate) fn line_amounts(line: &Line) -> Result<LineAmounts, TotalsError> {
         unit_price: percent_of(line.unit_price, paid)?,
         discount: percent_of(full, line.discount_percent)?,
     })
-}
-
-/// Refuses lines that correct only the VAT if all of them together have none to correct.
-pub(crate) fn check_something_corrected<'a>(
-    lines: impl IntoIterator<Item = AnyLine<'a>>,
-) -> Result<(), TotalsError> {
-    let mut corrections = lines.into_iter().filter_map(|line| match line {
-        AnyLine::Sale(_) => None,
-        AnyLine::VatOnly(line) => Some(line.vat),
-    });
-    // None of them is negative, so one is enough.
-    match corrections.next() {
-        Some(first) if first.is_zero() && corrections.all(|vat| vat.is_zero()) => {
-            Err(TotalsError::InvalidVatCorrection)
-        }
-        _ => Ok(()),
-    }
 }
 
 /// The base that gives the VAT of the line: `vat / (quantity x rate)`. `TaxBase` in SAF-T.

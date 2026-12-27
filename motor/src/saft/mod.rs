@@ -17,12 +17,12 @@ pub use types::{
 
 use crate::dates::{is_date, is_date_time};
 use crate::tax::is_country;
-use crate::totals::{check_something_corrected, line_amounts, unit_tax_base};
+use crate::totals::{line_amounts, unit_tax_base};
 use crate::{
     AnyLine, Decimal, DocumentNumber, TaxRegion, TotalsError, VatCategory, VatOnlyLine,
     printed_characters,
 };
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 use std::io::{self, Write};
 use sum::ExactSum;
@@ -458,8 +458,7 @@ fn write_invoice<W: Write>(xml: &mut Xml<W>, invoice: &Invoice<'_>) -> Result<()
     if invoice.lines.is_empty() {
         return Err(SaftError::InvalidField("Line"));
     }
-    // The totals of the invoice may not come from `totals`, which also checks this.
-    check_something_corrected(invoice.lines.iter().map(|line| line.line))?;
+    check_each_invoice_is_corrected(invoice.lines)?;
     for (number, line) in (1..).zip(invoice.lines) {
         write_line(xml, number, line, invoice.kind)?;
     }
@@ -504,6 +503,27 @@ fn write_status<W: Write>(xml: &mut Xml<W>, status: &StatusChange<'_>) -> Result
     // P: made in this program.
     xml.text("SourceBilling", "P", 1)?;
     xml.tag("</DocumentStatus>\n")
+}
+
+/// Lines that correct only the VAT need at least one cent in each invoice they correct. `totals` only
+/// knows about the whole note, and the totals of this one may come from somewhere else.
+fn check_each_invoice_is_corrected(lines: &[InvoiceLine]) -> Result<(), SaftError> {
+    let mut invoices = BTreeMap::new();
+    for line in lines {
+        let AnyLine::VatOnly(correction) = line.line else {
+            continue;
+        };
+        for reference in line.references {
+            if let Reference::Invoice { number, .. } = reference {
+                *invoices.entry(*number).or_insert(false) |= !correction.vat.is_zero();
+            }
+        }
+    }
+    if invoices.values().all(|is_corrected| *is_corrected) {
+        Ok(())
+    } else {
+        Err(TotalsError::InvalidVatCorrection.into())
+    }
 }
 
 fn write_line<W: Write>(

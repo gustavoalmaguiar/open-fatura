@@ -1159,6 +1159,49 @@ fn a_note_that_corrects_nothing_does_not_fit() {
 }
 
 #[test]
+fn a_note_corrects_something_in_each_invoice() {
+    let nothing = correction("1", NORMAL, REDUCED, "0");
+    let one_cent = correction("1", NORMAL, REDUCED, "0.01");
+    let document_totals = totals([&one_cent, &nothing]).unwrap();
+    let other = Reference::Invoice {
+        number: "FT A/2",
+        reason: Some("Taxa errada"),
+    };
+    let (first, second, both) = ([INVOICE], [other], [INVOICE, other]);
+    for (lines, accepted) in [
+        // Nothing changes in FT A/2, in any order.
+        (
+            vec![vat_only(&one_cent, &first), vat_only(&nothing, &second)],
+            false,
+        ),
+        (
+            vec![vat_only(&nothing, &second), vat_only(&one_cent, &first)],
+            false,
+        ),
+        (
+            vec![vat_only(&one_cent, &first), vat_only(&nothing, &both)],
+            false,
+        ),
+        // Each one has its cent, maybe in a line that is of both.
+        (
+            vec![vat_only(&one_cent, &first), vat_only(&one_cent, &second)],
+            true,
+        ),
+        (
+            vec![vat_only(&one_cent, &both), vat_only(&nothing, &second)],
+            true,
+        ),
+    ] {
+        let note = Invoice {
+            kind: InvoiceType::CreditNote,
+            ..invoice("NC A/1", &lines, &document_totals)
+        };
+        let result = note.check();
+        assert_eq!(result.is_ok(), accepted, "{result:?}");
+    }
+}
+
+#[test]
 fn too_much_vat_goes_in_a_credit_note_and_too_little_in_a_debit_note() {
     // Ofício-Circulado n.º 25131/2026, points 23 and 25.
     let too_much = correction("1", NORMAL, REDUCED, "170");
