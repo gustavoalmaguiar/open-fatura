@@ -402,4 +402,7 @@ SABOTAGES = [
     ("printing reads the whole log", "servidor/src/print.rs", "and document_id = $1", "and details ->> 'document_id' = $1::text", ["--test", "printing"]),
     ("two originals in the log", "servidor/migrations/0006_print.sql", "create unique index", "create index", ["--test", "printing"]),
     ("rates of another note as the ones of the invoice", "servidor/src/print.rs", "\"Taxa anterior\"", "\"Taxa faturada\"", ["--test", "printing"]),
+    ("issued with letters that cannot be printed", "servidor/src/issue.rs", "        if !missing.is_empty() {\n", "        if false {\n", ["--test", "printing"]),
+    ("letters of the customer not checked", "servidor/src/letters.rs", "        &document.customer_name,\n", "", ["--test", "printing"]),
+    ("letters in one piece stop the printing", "impressao/src/world.rs", "            for (joined, letters) in JOINED {\n", "            for (joined, letters) in [] as [(char, &str); 0] {\n", ["-p", "open-fatura-impressao", "--test", "printing"]),
 ]

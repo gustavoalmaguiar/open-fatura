@@ -7,6 +7,7 @@ mod document;
 mod draft;
 mod integrity;
 mod issue;
+mod letters;
 mod print;
 mod saft;
 mod signer;

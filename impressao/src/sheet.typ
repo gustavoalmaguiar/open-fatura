@@ -29,15 +29,20 @@
   for word in value.matches(regex("\\S{10,}")) {
     if measure(word.text).width <= width { continue }
     parts.push(value.slice(end, word.start))
-    let line = ""
-    for letter in word.text.clusters() {
-      if measure(line + letter).width > width {
-        parts += (line, linebreak())
-        line = ""
-      }
-      line += letter
+    // Letters have about the same width, so the first guess is almost right. Measuring each one would
+    // take seconds in a long document.
+    let letters = word.text.clusters()
+    let average = measure(word.text).width / letters.len()
+    let is-fitting(from, to) = measure(letters.slice(from, to).join()).width <= width
+    let start = 0
+    while start < letters.len() {
+      let stop = calc.min(letters.len(), start + calc.max(1, calc.floor(width / average)))
+      while stop > start + 1 and not is-fitting(start, stop) { stop -= 1 }
+      while stop < letters.len() and is-fitting(start, stop + 1) { stop += 1 }
+      parts.push(letters.slice(start, stop).join())
+      if stop < letters.len() { parts.push(linebreak()) }
+      start = stop
     }
-    parts.push(line)
     end = word.end
   }
   parts.push(value.slice(end))

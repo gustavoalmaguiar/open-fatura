@@ -78,13 +78,36 @@ impl World for Closed {
 pub(crate) fn clean(content: &mut Json) {
     match content {
         Json::String(text) => {
-            let lines = text.replace("\r\n", "\n");
-            *text = lines.chars().filter_map(visible).collect();
+            let mut text_of_page = text.replace("\r\n", "\n");
+            for (joined, letters) in JOINED {
+                text_of_page = text_of_page.replace(joined, letters);
+            }
+            *text = text_of_page.chars().filter_map(visible).collect();
         }
         Json::Array(list) => list.iter_mut().for_each(clean),
         Json::Object(fields) => fields.values_mut().for_each(clean),
         _ => {}
     }
+}
+
+/// Letters that some PDF have in one piece, and that come along when someone copies from them.
+const JOINED: [(char, &str); 7] = [
+    ('\u{fb00}', "ff"),
+    ('\u{fb01}', "fi"),
+    ('\u{fb02}', "fl"),
+    ('\u{fb03}', "ffi"),
+    ('\u{fb04}', "ffl"),
+    ('\u{fb05}', "st"),
+    ('\u{fb06}', "st"),
+];
+
+/// Whether a document can have this character. It may be one that nobody sees and is left out.
+pub(crate) fn can_print(character: char) -> bool {
+    let is_known = |it: char| {
+        let covers = |font: &Font| font.info().coverage.contains(it.into());
+        it == '\n' || FONTS.iter().all(covers)
+    };
+    JOINED.iter().any(|(joined, _)| *joined == character) || visible(character).is_none_or(is_known)
 }
 
 fn visible(character: char) -> Option<char> {
@@ -113,8 +136,7 @@ fn collect(content: &Json, missing: &mut String) {
     match content {
         Json::String(text) => {
             for it in text.chars() {
-                let known = |font: &Font| font.info().coverage.contains(it.into());
-                if it != '\n' && !FONTS.iter().all(known) && !missing.contains(it) {
+                if !can_print(it) && !missing.contains(it) {
                     missing.push(it);
                 }
             }

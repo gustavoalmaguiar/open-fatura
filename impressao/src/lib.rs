@@ -77,6 +77,12 @@ impl fmt::Display for PrintError {
 
 impl std::error::Error for PrintError {}
 
+/// Whether a document can have this character. The server has the same list, to ask before it issues
+/// something that could never be printed.
+pub fn can_print(character: char) -> bool {
+    world::can_print(character)
+}
+
 /// The PDF of a document. It's a PDF/A-2a, which has no code, brings its fonts and can be read out
 /// loud. The law doesn't ask for that standard.
 pub fn print(sheet: &Sheet) -> Result<Vec<u8>, PrintError> {

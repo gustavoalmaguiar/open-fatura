@@ -206,6 +206,8 @@ O primeiro PDF fica em `audit_log`, e um índice da base de dados recusa um segu
 
 **Quem espera pela vez de imprimir** não ocupa nenhuma ligação à base de dados. Se o programa encravar, ao fim de 8 segundos diz-se que demorou demais, e o original continua por fazer.
 
+**Só se emite o que se consegue imprimir.** A Inter tem os alfabetos latino, grego e cirílico. Um nome em chinês, ou com um emoji, recusa-se antes de assinar, e o programa diz que letras são. A lista está em `servidor/src/letters.rs`, e um teste compara-a com a do programa que faz o PDF. É uma regra nossa: quem se chamar assim tem de usar o nome em letras latinas.
+
 **O que ninguém vê não se imprime.** Tabulações, marcas de direção, caracteres de controlo e espaços que não partem a linha podem estar gravados, porque o SAF-T os aceita. O PDF tira-os ou troca-os por espaços normais.
 
 O texto dos clientes nunca é código, e o desenho não lê ficheiros, rede nem relógio. O ficheiro é um PDF/A-2a: traz as letras, não tem código (Decreto-Lei n.º 28/2019, artigo 29.º) e pode ser lido em voz alta. A lei não pede esse formato. O mesmo documento dá sempre os mesmos bytes.
@@ -303,9 +305,10 @@ O programa `impressao/`, compilado para produção e corrido uma vez por documen
 | 4 linhas | 14 e 15 ms | 19 MB | 62 KB |
 | 40 linhas | 23 ms | 24 MB | 92 KB |
 | 200 linhas, com descrições de 200 letras | 67 e 68 ms | 63 MB | 260 KB |
-| 9999 linhas, só para testar | 2,4 a 2,6 s | 950 MB | 9 MB |
+| 2000 linhas, com descrições de 200 letras | 1,1 s | 460 MB | 2,7 MB |
+| 2000 linhas, com 200 letras sem espaços | 1,8 s | 609 MB | 2,8 MB |
 
-A primeira vez que o programa correu demorou 358 ms, porque ainda não estava em memória. Correm quatro ao mesmo tempo, no máximo. Por isso, um documento não pode ter mais de 5000 linhas: recusa-se antes de assinar, porque depois já não se podia encurtar, e ficava sem PDF. É uma regra nossa. Quatro documentos desse tamanho gastam cerca de 2 GB. O programa ocupa 32 MB em disco.
+A primeira vez que o programa correu demorou 358 ms, porque ainda não estava em memória. Correm quatro ao mesmo tempo, no máximo. Por isso, um documento não pode ter mais de 2000 linhas: recusa-se antes de assinar, porque depois já não se podia encurtar, e ficava sem PDF. É uma regra nossa. Quatro dos piores ao mesmo tempo gastam cerca de 2,4 GB. O programa ocupa 32 MB em disco.
 
 ## O que rejeitei
 
@@ -322,7 +325,6 @@ A primeira vez que o programa correu demorou 358 ms, porque ainda não estava em
 
 ## O que isto não resolve
 
-- **Letras que a fonte não tem.** A Inter tem os alfabetos latino, grego e cirílico. Um nome em chinês, ou com um emoji, não se imprime, e o programa diz que letras faltam. O documento já foi emitido. Falta avisar antes de emitir.
 - **Anos fiscais que não começam em janeiro.** A exportação conta sempre com o ano civil.
 - **Mudar a região do imposto.** Uma nota só de IVA fica na região da fatura, mesmo quando o motor aceitaria outra ([dúvida 7.9](duvidas-at.md)). Resta creditar tudo e faturar de novo.
 - **Corrigir a taxa do que uma nota de débito acrescentou.** Anula-se a nota de débito, corrige-se a fatura e emite-se outra.

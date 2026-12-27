@@ -5,7 +5,7 @@ use std::error::Error;
 use std::io::{self, Read, Write};
 use std::process::ExitCode;
 
-/// No document gets near this. The longest that the server issues has 5000 lines.
+/// No document gets near this. The longest that the server issues has 2000 lines.
 const LARGEST_INPUT: u64 = 64 * 1024 * 1024;
 
 fn main() -> ExitCode {

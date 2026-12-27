@@ -495,13 +495,13 @@ fn many_columns_leave_room_for_the_description() {
     assert!((189.0..190.5).contains(&edge), "{edge}");
 }
 
-/// The largest that `Issuer::print` can ask for. It stops waiting after 8 seconds, and this isn't
-/// even compiled for speed.
+/// The largest that the server issues. It stops waiting after 8 seconds, and this isn't even compiled
+/// for speed.
 #[test]
 fn the_longest_document_is_printed_in_time() {
     let start = Instant::now();
-    let pdf = print(&sheet(&vec!["Consultoria"; 9999])).unwrap();
-    assert!(pdf.len() > 1_000_000);
+    let pdf = print(&sheet(&vec!["Consultoria"; 2000])).unwrap();
+    assert!(pdf.len() > 500_000);
     let limit = if cfg!(debug_assertions) { 60 } else { 6 };
     assert!(
         start.elapsed() < Duration::from_secs(limit),

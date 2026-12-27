@@ -463,7 +463,7 @@ async fn a_failure_does_not_use_up_the_original() {
 async fn a_document_that_is_too_long_to_print_is_not_issued() {
     let mut it = printer().await;
     let (company, product) = (it.it.company.id, it.it.company.product);
-    for (lines, is_issued) in [(5001, false), (5000, true)] {
+    for (lines, is_issued) in [(2001, false), (2000, true)] {
         let draft = it.it.company.draft(&mut it.it.app).await;
         it.run(&format!(
             "delete from draft_lines where draft_id = '{draft}';
@@ -482,6 +482,45 @@ async fn a_document_that_is_too_long_to_print_is_not_issued() {
             ));
         }
     }
+}
+
+/// An issued document can't be changed, so it would never have a PDF.
+#[tokio::test]
+async fn letters_that_cannot_be_printed_are_not_issued() {
+    let mut it = printer().await;
+    let line = ["Consultoria", "1", "10", "0", "NOR", "23", "", ""];
+    let company = it.it.company.id;
+    for (place, sql) in [
+        (
+            "line",
+            "update draft_lines set description = 'Loja 😀 北京' where draft_id = '{}'",
+        ),
+        (
+            "customer",
+            "update customers set name = 'Loja 😀 北京' where '{}' <> ''",
+        ),
+    ] {
+        let draft = it.it.company.draft(&mut it.it.app).await;
+        it.run(&sql.replace("{}", &draft.to_string())).await;
+        let result = it.it.try_issue(draft).await;
+        assert!(
+            matches!(&result, Err(IssueError::CannotPrint(it)) if it == "😀北京"),
+            "{place}: {result:?}"
+        );
+    }
+    it.run(&format!(
+        "update customers set name = 'Conﬁança, Lda.' where company_id = '{company}'"
+    ))
+    .await;
+    // Copied from another PDF, where two letters are one.
+    let mut copied = line;
+    copied[0] = "Conﬁguração\tdo servidor – 5 m²";
+    let document = it.invoice(&[copied]).await;
+    let page = it.print(&document).await;
+    assert_has(
+        &page,
+        &["Configuração do servidor – 5 m²", "Confiança, Lda."],
+    );
 }
 
 /// The printing program has no business with the passwords of this one.

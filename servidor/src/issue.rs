@@ -2,6 +2,7 @@
 use crate::document::{Document, DocumentTax, Issued, MotorLine};
 use crate::draft::{Draft, DraftCustomer};
 use crate::integrity::{Keys, Problem, Stored};
+use crate::letters::unprintable;
 use crate::print::PrintingError;
 use crate::saft::{is_generated, product, with_invoice};
 use crate::signer::{SignerError, SigningProgram};
@@ -53,6 +54,8 @@ pub enum IssueError {
     Stopped,
     /// The customer or a product changed at the same time, or the series is too busy. Try again.
     Busy,
+    /// Its PDF couldn't show these characters, such as an emoji. Nothing was issued.
+    CannotPrint(String),
     /// The document exists, but there is no PDF of it.
     Printing(PrintingError),
     /// There is no such year or month, or it hasn't started yet.
@@ -179,6 +182,9 @@ impl fmt::Display for IssueError {
             Self::Signer(error) => error.fmt(f),
             Self::Stopped => f.write_str("the company is stopped, because its documents changed"),
             Self::Busy => f.write_str("something else is changing the same data, try again"),
+            Self::CannotPrint(characters) => {
+                write!(f, "a document can't have these characters: {characters}")
+            }
             Self::Printing(error) => error.fmt(f),
             Self::InvalidPeriod => f.write_str("there is no such period, or it hasn't started"),
             Self::File(error) => error.fmt(f),
@@ -222,8 +228,9 @@ impl From<io::Error> for IssueError {
     }
 }
 
-/// How many lines a document can have. This many take about a second to print, and half a gigabyte.
-const LONGEST_DOCUMENT: usize = 5000;
+/// How many lines a document can have. With the longest descriptions, this many take up to 2 seconds
+/// to print, and 600 MB.
+const LONGEST_DOCUMENT: usize = 2000;
 /// What goes in the documents of final consumers (Portaria n.º 302/2016, annex I, 2.2).
 pub(crate) const FINAL_CONSUMER: &str = "Consumidor final";
 pub(crate) const FINAL_CONSUMER_NIF: &str = "999999990";
@@ -348,6 +355,10 @@ impl Issuer {
 
         self.sign(&mut document, totals.gross, last.as_ref())
             .await?;
+        let missing = unprintable(&document);
+        if !missing.is_empty() {
+            return Err(IssueError::CannotPrint(missing));
+        }
         check_qr(&document, &totals)?;
         document.content_hash = document.hash();
         sqlx::query("select issue_document($1)")
