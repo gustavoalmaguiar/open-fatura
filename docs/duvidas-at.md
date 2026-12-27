@@ -139,6 +139,15 @@ Por agora, vai `F`. Está em `motor/src/saft/mod.rs`.
 **6.8. Um cliente com NIF que mudou de morada a meio do período tem um registo ou dois?** Só pode haver um registo por `CustomerID` (anexo I, 2.2.1). Para quem não deu o NIF, a AT pede um por cada identificação, "por exemplo nome ou morada" (pergunta frequente 2753). Não diz o que fazer quando há NIF.
 Por agora, tem um, com os dados da última venda. Está em `servidor/src/saft.rs`.
 
+**6.9. Um documento de formação de um programa sem certificado leva impressos os quatro caracteres da assinatura?** A Portaria n.º 363/2010 pede-os nos "documentos assinados", com o número do certificado (artigo 6.º, n.º 3), e o Despacho junta-os a "Processado por programa certificado" (2.2.2). Um programa sem certificado não pode escrever essa frase.
+Por agora, vão só os quatro caracteres, sem mais nada. Está em `servidor/src/print.rs`.
+
+**6.10. Os 30 x 30 milímetros do código QR incluem a margem de segurança?** As especificações técnicas pedem um mínimo de 30 x 30 mm e uma margem de 0,25 cm (secção 2), e não dizem se uma conta com a outra.
+Por agora, não incluem: o código tem pelo menos 30 mm sem a margem. Está em `impressao/src/qr.rs`.
+
+**6.11. Voltar a enviar o mesmo PDF por email é uma 2.ª via?** O Despacho manda dizer que uma 2.ª via não é o original (2.2.15), mas não diz o que ela é quando o documento é um ficheiro.
+Por agora, só o primeiro PDF que o programa faz é o original. Todos os outros dizem que são 2.ª via. Reenviar o ficheiro que se guardou da primeira vez não passa pelo programa. Está em `servidor/src/print.rs`.
+
 ## Pedido 7: notas de crédito e de débito
 
 **7.1. O que se faz ao cêntimo que sobra, ou que falta, quando se credita uma fatura às partes?** Cada nota arredonda o seu total. Três unidades a 0,335 euros dão 1,01, e três notas de uma unidade dão 1,02. O Despacho manda controlar as notas parciais "face às quantidades e valores" da fatura (3.2.7), mas não fala do arredondamento.

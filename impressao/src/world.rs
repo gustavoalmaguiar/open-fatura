@@ -10,11 +10,12 @@ use typst::{Library, LibraryExt, World};
 use typst_layout::PagedDocument;
 use typst_pdf::{PdfOptions, PdfStandard, PdfStandards};
 
-/// Noto Sans 2.015, under the licence in `fonts/OFL.txt`.
+/// Inter 4.1, under the licence in `fonts/LICENSE.txt`.
 static FONTS: LazyLock<Vec<Font>> = LazyLock::new(|| {
-    let files: [&[u8]; 2] = [
-        include_bytes!("../fonts/NotoSans-Regular.ttf"),
-        include_bytes!("../fonts/NotoSans-Bold.ttf"),
+    let files: [&[u8]; 3] = [
+        include_bytes!("../fonts/Inter-Regular.ttf"),
+        include_bytes!("../fonts/Inter-Medium.ttf"),
+        include_bytes!("../fonts/Inter-SemiBold.ttf"),
     ];
     let fonts = files.into_iter().map(|it| Font::new(Bytes::new(it), 0));
     fonts.flatten().collect()
@@ -26,6 +27,16 @@ struct Closed {
     library: LazyHash<Library>,
     book: LazyHash<FontBook>,
     page: Source,
+}
+
+impl Closed {
+    fn new(inputs: Dict, page: &str) -> Self {
+        Self {
+            library: LazyHash::new(Library::builder().with_inputs(inputs).build()),
+            book: LazyHash::new(FontBook::from_fonts(FONTS.iter())),
+            page: Source::detached(page),
+        }
+    }
 }
 
 impl World for Closed {
@@ -88,11 +99,7 @@ fn collect(content: &Json, missing: &mut String) {
 pub(crate) fn pdf(content: &Json) -> Result<Vec<u8>, String> {
     let mut inputs = Dict::new();
     inputs.insert(Str::from("sheet"), Value::Str(content.to_string().into()));
-    let world = Closed {
-        library: LazyHash::new(Library::builder().with_inputs(inputs).build()),
-        book: LazyHash::new(FontBook::from_fonts(FONTS.iter())),
-        page: Source::detached(include_str!("sheet.typ")),
-    };
+    let world = Closed::new(inputs, include_str!("sheet.typ"));
     let compiled = typst::compile::<PagedDocument>(&world);
     let warnings: Vec<_> = compiled.warnings.into_iter().collect();
     if !warnings.is_empty() {
@@ -110,4 +117,28 @@ pub(crate) fn pdf(content: &Json) -> Result<Vec<u8>, String> {
 fn explain(problems: &[SourceDiagnostic]) -> String {
     let problems: Vec<_> = problems.iter().map(|it| it.message.as_str()).collect();
     problems.join("; ")
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    /// The text of a customer is never code. If it were, it still couldn't reach anything.
+    #[test]
+    fn a_page_reaches_nothing() {
+        for (page, expected) in [
+            ("#read(\"/etc/passwd\")", "access denied"),
+            ("#read(\"/etc/hosts\", encoding: none)", "access denied"),
+            ("#include \"/etc/passwd\"", "access denied"),
+            ("#image(\"/etc/passwd\")", "access denied"),
+            ("#import \"@preview/cetz:0.3.0\"", "access denied"),
+            ("#datetime.today()", "unable to get the current date"),
+        ] {
+            let world = Closed::new(Dict::new(), page);
+            let result = typst::compile::<PagedDocument>(&world).output;
+            let why = explain(&result.unwrap_err());
+            assert!(why.contains(expected), "{page}: {why}");
+        }
+    }
 }

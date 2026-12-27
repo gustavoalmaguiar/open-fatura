@@ -47,7 +47,7 @@ Repete quase todo o [n.º 25120/2026](https://info.portaldasfinancas.gov.pt/pt/i
 | 2798 | Um documento anulado exporta-se inteiro, só com o estado mudado |
 | 2958 | Uma linha só de imposto usa o campo `TaxBase` e preço zero, com a taxa "que deve ser aplicada" |
 
-**[Perguntas frequentes sobre o código QR](https://info.portaldasfinancas.gov.pt/pt/apoio_contribuinte/questoes_frequentes/Pages/faqs-00084.aspx):** a 4119 diz em que documentos tem de estar.
+**[Perguntas frequentes sobre o código QR](https://info.portaldasfinancas.gov.pt/pt/apoio_contribuinte/questoes_frequentes/Pages/faqs-00084.aspx):** a 4119 diz em que documentos tem de estar, a 4125 que não pode ficar junto aos limites da página, e a 4443 que não muda numa reimpressão, mesmo que o documento tenha sido anulado.
 
 **[Perguntas frequentes sobre o Decreto-Lei n.º 28/2019](https://info.portaldasfinancas.gov.pt/pt/apoio_ao_contribuinte/Negocios/Faturacao/Regras_de_faturacao/Documents/FAQ_DL28_2019_2019_10_01.pdf)**, de outubro de 2019.
 

@@ -7,7 +7,7 @@ Open source invoicing software, starting with Portugal. [Ler em português](READ
 
 ## Where it stands
 
-The project started in December 2026. There is nothing to install yet. The engine can already add up the lines of a document and work out VAT. It gives the same totals as the 22 VAT invoices in the demo SAF-T published by the AT, and confirms that the 19 series in that file, with 36 signed documents, are complete and unchanged. It writes the ATCUD and the text of the QR code, checked against the seven examples from the AT. It exports invoices to SAF-T, validated with the official schema. It also runs in the browser, in about 75 KB compressed. The program that holds the key and signs documents works too. The database exists and issues training invoices: it numbers, signs and saves them in a single step, and refuses to change or delete anything that was issued. It can also cancel them, with the reason and who did it, and issues credit and debit notes. Credit notes never add up to more than the invoice has. It can also correct only the VAT, when the rate was wrong. It exports a year or a month to SAF-T, after checking that nothing was changed. There is no API and there are no screens yet, so only the tests use it. How it works and what was measured is in [docs/base-de-dados.md](docs/base-de-dados.md) (in Portuguese). To try it, follow the commands in [AGENTS.md](AGENTS.md#comandos) (in Portuguese).
+The project started in December 2026. There is nothing to install yet. The engine can already add up the lines of a document and work out VAT. It gives the same totals as the 22 VAT invoices in the demo SAF-T published by the AT, and confirms that the 19 series in that file, with 36 signed documents, are complete and unchanged. It writes the ATCUD and the text of the QR code, checked against the seven examples from the AT. It exports invoices to SAF-T, validated with the official schema. It also runs in the browser, in about 75 KB compressed. The program that holds the key and signs documents works too. The database exists and issues training invoices: it numbers, signs and saves them in a single step, and refuses to change or delete anything that was issued. It can also cancel them, with the reason and who did it, and issues credit and debit notes. Credit notes never add up to more than the invoice has. It can also correct only the VAT, when the rate was wrong. It makes the PDF of each document, marked as training, with the ATCUD and the QR code. It exports a year or a month to SAF-T, after checking that nothing was changed. There is no API and there are no screens yet, so only the tests use it. How it works and what was measured is in [docs/base-de-dados.md](docs/base-de-dados.md) (in Portuguese). To try it, follow the commands in [AGENTS.md](AGENTS.md#comandos) (in Portuguese).
 
 ## What we want to build
 
@@ -46,7 +46,7 @@ No feature of the application depends on their code. Whatever one of these servi
 |---|---|---|
 | `motor/` | Tax rules in Rust | Apache-2.0 |
 | `conformidade/` | Examples and tests, for any language | Apache-2.0 |
-| `servidor/`, `assinatura/`, `web/` and everything else | The application | [AGPL-3.0-or-later](LICENSE) |
+| `servidor/`, `assinatura/`, `impressao/`, `web/` and everything else | The application | [AGPL-3.0-or-later](LICENSE) |
 
 You can use the engine in any program, commercial ones included. If you change the application and make it available over a network, you must offer the changed code to its users.
 

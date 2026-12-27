@@ -176,9 +176,35 @@ Se dois separadores gravarem o mesmo rascunho, o último ganha. A impressão dig
 
 Um rascunho que já foi emitido não volta a existir, mesmo que um separador esquecido o tente gravar outra vez.
 
-## O que a reimpressão precisa
+## Imprimir um documento
 
-Uma reimpressão tem de sair igual ao original (Despacho, 2.2.15). Por isso, o documento guarda tudo o que mostra: os dados de quem emite, os do cliente, o resumo do IVA e o texto dos motivos de isenção. Nas séries de formação, quem emite é quem produz o programa, e não a empresa (Despacho, 1.5).
+`Issuer::print` devolve o PDF de um documento emitido. Usa só o que ficou gravado, e confere-o antes: um documento alterado não se imprime, e a empresa pára. Se o cliente mudar de morada, a 2.ª via mantém a antiga.
+
+**Quem escreve e quem desenha.** O servidor decide todas as palavras, em `servidor/src/print.rs`. Um programa à parte, em `impressao/`, só as põe na página. Corre uma vez por documento, recebe texto e devolve o PDF. Assim, uma falha a desenhar nunca pára quem emite faturas, e o servidor não fica com as 290 bibliotecas de que o desenho precisa.
+
+| O que aparece | De onde vem |
+|---|---|
+| Cabeçalho com os dados de quem produz o programa e "Documento emitido para fins de Formação" | Despacho n.º 8632/2014, 1.5 |
+| Marca de água | Regra nossa |
+| Tipo, número, frase de formação, ATCUD e "Página x de y" em todas as páginas, com o valor transportado e a transportar | Despacho, 2.2.11; Portaria n.º 195/2020, artigo 4.º, n.º 3 |
+| Totais só na última página | Despacho, 2.2.11 |
+| O número do documento e os quatro caracteres da assinatura, nunca na primeira nem na última linha | Despacho, 2.2.12 |
+| A taxa de cada linha, ou o número do motivo por que não a tem | Despacho, 2.2.14 |
+| A data da operação, se não for a do documento | Código do IVA, artigo 36.º, n.º 5, alínea f) |
+| Numa nota, a fatura que corrige e o motivo. O motivo não é obrigatório | Código do IVA, artigo 36.º, n.º 6 |
+| Numa nota só de IVA, as duas taxas | Ofício-Circulado n.º 25131/2026, exemplo 9 |
+| "Consumidor final", se não houver NIF | Despacho, 2.2.5 |
+| Código QR com 30 mm ou mais, com o ATCUD logo acima. Não muda depois de uma anulação | Especificações técnicas, secção 2; Portaria n.º 195/2020, artigo 4.º, n.º 3; pergunta frequente 4443 |
+| "2.ª via, não é o original", em todos menos no primeiro | Despacho, 2.2.15 ([dúvida 6.11](duvidas-at.md)) |
+| "DOCUMENTO ANULADO" | Pergunta frequente 2764 |
+
+**Nunca aparece** "Processado por programa certificado", porque ainda não há certificado.
+
+**O desenho é um só**, a preto e branco, feito por nós (Despacho, 3.2.9). A empresa ainda não pode mudar nada ([dúvida 5.4](duvidas-at.md)). O logótipo dela também não aparece, porque um documento de formação leva os dados de quem produz o programa. O cliente está à direita, a pensar na janela dos envelopes, mas ainda não o experimentámos com um.
+
+O primeiro PDF fica em `audit_log`. Se a resposta se perder no caminho, o seguinte já diz que é 2.ª via, porque ninguém sabe se o cliente recebeu o outro.
+
+O texto dos clientes nunca é código, e o desenho não lê ficheiros, rede nem relógio. O ficheiro é um PDF/A-2a: traz as letras, não tem código (Decreto-Lei n.º 28/2019, artigo 29.º) e pode ser lido em voz alta. A lei não pede esse formato. O mesmo documento dá sempre os mesmos bytes.
 
 ## Medições
 
@@ -264,6 +290,7 @@ O Postgres é o dos testes, com só 16 MB para guardar dados em memória, e a m�
 
 ## O que rejeitei
 
+- **Desenhar o PDF linha a linha, com a biblioteca krilla.** Gasta 7 MB de memória em vez de 56 MB, e o programa é dez vezes mais pequeno. Mas a paginação, as quebras de linha e as etiquetas para leitores de ecrã seriam código nosso. No protótipo, o texto extraído saía com as descrições separadas dos valores. O Typst usa a krilla por dentro e faz isso tudo.
 - **Reservar o número com `update … returning`.** É igualmente rápido, mas gasta o número antes de se ler a hora e o último documento. Bloquear primeiro é mais fácil de seguir.
 - **Bloqueio consultivo.** Não é mais rápido e só protege contra quem também o pedir. O bloqueio da linha protege contra qualquer escrita.
 - **Assinar antes de bloquear.** Com 32 pedidos na mesma série, deita fora cerca de 14 assinaturas por cada documento e escreve mais 70% no registo do Postgres, sem emitir mais faturas.
@@ -276,6 +303,7 @@ O Postgres é o dos testes, com só 16 MB para guardar dados em memória, e a m�
 
 ## O que isto não resolve
 
+- **Letras que a fonte não tem.** A Inter tem os alfabetos latino, grego e cirílico. Um nome em chinês, ou com um emoji, não se imprime, e o programa diz que letras faltam. O documento já foi emitido. Falta avisar antes de emitir.
 - **Anos fiscais que não começam em janeiro.** A exportação conta sempre com o ano civil.
 - **Mudar a região do imposto.** Uma nota só de IVA fica na região da fatura, mesmo quando o motor aceitaria outra ([dúvida 7.9](duvidas-at.md)). Resta creditar tudo e faturar de novo.
 - **Corrigir a taxa do que uma nota de débito acrescentou.** Anula-se a nota de débito, corrige-se a fatura e emite-se outra.

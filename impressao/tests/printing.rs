@@ -7,8 +7,8 @@ use open_fatura_impressao::{PrintError, Row, Sheet, print};
 
 const QR: &str = "A:599999993*B:999999990*C:PT*D:FT*E:N*F:20261227*G:FT FORM/1*H:FORM0001-1*I1:PT*\
                   I7:100.00*I8:23.00*N:23.00*O:123.00*Q:AbCd*R:0";
-/// Pixels for each point when a page is drawn.
-const SCALE: f32 = 3.0;
+/// Pixels for each point when a page is drawn. It gives 288 per inch, close to what a printer does.
+const SCALE: f32 = 4.0;
 
 fn text(it: &str) -> String {
     it.to_string()
@@ -185,6 +185,29 @@ fn every_page_says_what_the_law_asks() {
     assert_eq!(carried, 120);
 }
 
+/// Despacho n.º 8632/2014, 2.2.12: a printer may cut the first and the last line.
+#[test]
+fn nothing_the_law_asks_for_is_on_the_first_or_last_line() {
+    let descriptions = ["Consultoria"; 60];
+    for lines in [1, 60] {
+        let pages = pages(&print(&sheet(&descriptions[..lines])).unwrap());
+        for page in &pages {
+            let place = |text: &str| page.find(text).unwrap();
+            assert!(
+                place("fins de Formação") < place("Fatura FT FORM/1"),
+                "{page}"
+            );
+        }
+        let last = pages.last().unwrap();
+        assert!(
+            last.find("AbCd").unwrap() < last.rfind("Página").unwrap(),
+            "{last}"
+        );
+        let below = last.split("AbCd").nth(1).unwrap();
+        assert!(below.contains("Página"), "{below}");
+    }
+}
+
 /// Every number of lines, so that the totals fall in every place of a page.
 #[test]
 fn no_line_is_lost_wherever_the_page_ends() {
@@ -216,7 +239,8 @@ fn the_qr_code_can_be_read_and_has_the_right_size() {
         "{QR}*S:{}",
         "TB;PT50000000000000000000000;1230.00;".repeat(5)
     );
-    for (content, lines) in [(QR, 1), (QR, 120), (&long, 1)] {
+    // The long one has 69 modules, and each one needs half a millimetre to be read by a phone.
+    for (content, lines, side) in [(QR, 1, 30.0), (QR, 120, 30.0), (&long, 1, 34.5)] {
         let sheet = Sheet {
             qr: text(content),
             ..sheet(&vec!["Consultoria"; lines])
@@ -226,10 +250,12 @@ fn the_qr_code_can_be_read_and_has_the_right_size() {
         for page in 0..last {
             assert_eq!(Drawn::new(&pdf, page).qr_code(), None);
         }
-        let (read, [left, top, right, bottom]) = Drawn::new(&pdf, last).qr_code().unwrap();
+        let found = Drawn::new(&pdf, last).qr_code();
+        let (read, [left, top, right, bottom]) = found.expect(content);
         assert_eq!(read, content);
         // The drawing is measured in pixels, with an error of up to 0.2 mm.
-        assert!(right - left > 29.8 && bottom - top > 29.8, "{left} {right}");
+        let smallest = f32::min(right - left, bottom - top);
+        assert!(smallest > side - 0.2, "{smallest}");
         assert!(left > 9.0 && right < 201.0 && top > 9.0 && bottom < 288.0);
     }
 }
@@ -270,9 +296,9 @@ fn long_text_stays_on_the_page() {
         sheet.issuer = vec![text(long), text("Rua A, 1")];
         sheet.details = vec![(text("Motivo"), text(long))];
         let pdf = print(&sheet).unwrap();
-        // The page has 210 mm, and a margin of 15.
+        // The page has 210 mm, and a margin of 20.
         let edge = Drawn::new(&pdf, 0).right_edge();
-        assert!((194.0..195.5).contains(&edge), "{edge}");
+        assert!((189.0..190.5).contains(&edge), "{edge}");
         let page = pages(&pdf).join(" ");
         let squeeze = |it: &str| it.replace(char::is_whitespace, "");
         let found = squeeze(&page).matches(&squeeze(long)).count();

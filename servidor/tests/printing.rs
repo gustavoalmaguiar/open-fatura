@@ -9,7 +9,7 @@ use std::fs::{self, File};
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 /// Not a test. A script of [`Printer`] runs it, to have the printing program in another process.
@@ -145,7 +145,7 @@ async fn an_invoice_has_all_that_the_law_asks() {
         &page,
         &[
             "Fatura FT A/1",
-            &format!("Data: {}", document.date),
+            &format!("Data {}", document.date),
             // Who makes the program, and not the company.
             "Produtor de Exemplo",
             "Rua do Exemplo",
@@ -428,10 +428,12 @@ async fn a_failure_does_not_use_up_the_original() {
         assert!(matches!(result, Err(IssueError::Printing(_))), "{commands}");
     }
     let slow = good("slow", "exec sleep 60").with_patience(Duration::from_millis(300));
+    let start = Instant::now();
     let result = it.it.issuer.print(&slow, request).await;
     assert!(matches!(
         result,
         Err(IssueError::Printing(PrintingError::TimedOut))
     ));
+    assert!(start.elapsed() < Duration::from_secs(5));
     assert!(it.try_print(document.id).await.unwrap().1);
 }
