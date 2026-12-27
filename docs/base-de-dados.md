@@ -208,7 +208,7 @@ O primeiro PDF fica em `audit_log`, e um índice da base de dados recusa um segu
 
 **Só se emite o que se consegue imprimir.** A Inter tem os alfabetos latino, grego e cirílico. Um nome em chinês, ou com um emoji, recusa-se antes de assinar, e o programa diz que letras são. A lista está em `servidor/src/letters.rs`, e um teste compara-a com a do programa que faz o PDF. É uma regra nossa: quem se chamar assim tem de usar o nome em letras latinas.
 
-**O que ninguém vê não se imprime.** Tabulações, marcas de direção, caracteres de controlo e espaços que não partem a linha podem estar gravados, porque o SAF-T os aceita. O PDF tira-os ou troca-os por espaços normais.
+**O que ninguém vê não se imprime.** Tabulações, marcas de direção, caracteres de controlo e espaços que não partem a linha podem estar gravados, porque o SAF-T os aceita. O PDF tira-os ou troca-os por espaços normais. Um fim de linha também passa a espaço: uma descrição pode ter cem, e ocupava mais do que uma página.
 
 O texto dos clientes nunca é código, e o desenho não lê ficheiros, rede nem relógio. O ficheiro é um PDF/A-2a: traz as letras, não tem código (Decreto-Lei n.º 28/2019, artigo 29.º) e pode ser lido em voz alta. A lei não pede esse formato. O mesmo documento dá sempre os mesmos bytes.
 

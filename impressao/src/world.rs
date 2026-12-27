@@ -78,7 +78,7 @@ impl World for Closed {
 pub(crate) fn clean(content: &mut Json) {
     match content {
         Json::String(text) => {
-            let mut text_of_page = text.replace("\r\n", "\n");
+            let mut text_of_page = text.replace("\r\n", " ");
             for (joined, letters) in JOINED {
                 text_of_page = text_of_page.replace(joined, letters);
             }
@@ -105,16 +105,19 @@ const JOINED: [(char, &str); 7] = [
 pub(crate) fn can_print(character: char) -> bool {
     let is_known = |it: char| {
         let covers = |font: &Font| font.info().coverage.contains(it.into());
-        it == '\n' || FONTS.iter().all(covers)
+        FONTS.iter().all(covers)
     };
     JOINED.iter().any(|(joined, _)| *joined == character) || visible(character).is_none_or(is_known)
 }
 
 fn visible(character: char) -> Option<char> {
     match character {
-        '\r' | '\u{85}' | '\u{2028}' | '\u{2029}' => Some('\n'),
-        '\n' => Some('\n'),
+        // Everything is one sentence. A description can have a hundred ends of lines, and would take
+        // more than a page.
+        '\n' | '\r' | '\u{85}' | '\u{2028}' | '\u{2029}' => Some(' '),
         '\t' | '\u{3000}' => Some(' '),
+        // Icons that only have a meaning in the page they were copied from. PDF/A refuses them.
+        '\u{e000}'..='\u{f8ff}' | '\u{f0000}'..='\u{10ffff}' => None,
         // Soft hyphens, joiners, marks of direction and of byte order, and variants of a letter.
         '\u{ad}' | '\u{61c}' | '\u{180b}'..='\u{180e}' | '\u{200b}'..='\u{200f}' => None,
         '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{fe00}'..='\u{fe0f}' => None,

@@ -16,7 +16,8 @@
   title: it.title + " " + it.number,
   date: datetime(year: it.year, month: it.month, day: it.day, hour: 0, minute: 0, second: 0),
 )
-#set text(font: "Inter", size: base, fill: ink, lang: "pt", region: "PT", hyphenate: false, ligatures: false)
+#set text(font: "Inter", size: base, fill: ink, lang: "pt", region: "PT", hyphenate: false, ligatures: false, features: (calt: 0))
+// Without `calt`, or Inter would draw `->` as an arrow and `3x4` as a multiplication.
 #set par(leading: 0.6em, spacing: 0.8em)
 #set smartquote(enabled: false)
 // So that numbers line up in columns. Elsewhere it would push the dashes of a date apart.
@@ -26,7 +27,7 @@
 // where the line ends, so that a word that fits stays whole when someone copies the text.
 #let fit(value, width) = {
   let (parts, end) = ((), 0)
-  for word in value.matches(regex("\\S{10,}")) {
+  for word in value.matches(regex("[^ \\n]{10,}")) {
     if measure(word.text).width <= width { continue }
     parts.push(value.slice(end, word.start))
     // Letters have about the same width, so the first guess is almost right. Measuring each one would
@@ -112,7 +113,7 @@
   let sizes = (base, base - 1pt, base - 2pt)
   let is-enough(size) = {
     let widths = others.slice(1).map(it => measure(text(size: size, number-width: "tabular", it)).width)
-    of-page - widths.sum(default: 0pt) - 2 * gap * (count - 1) >= 24mm
+    of-page - widths.sum(default: 0pt) - 2 * gap * (count - 1) >= 30mm
   }
   let size = sizes.find(is-enough)
   if size == none { size = sizes.last() }

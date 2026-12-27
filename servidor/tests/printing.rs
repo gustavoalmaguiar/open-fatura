@@ -552,6 +552,8 @@ async fn printing_does_not_read_the_whole_log() {
     let mut it = printer().await;
     let document = it.it.issue().await;
     it.print(&document).await;
+    // The one that isn't there yet is the one that takes the longest to look for.
+    let new = it.it.issue().await;
     let mut admin = it.it.server.connect(common::ADMIN).await;
     let log = "insert into audit_log (company_id, action, details)
         select company_id, action,
@@ -567,14 +569,9 @@ async fn printing_does_not_read_the_whole_log() {
     let signer = it.it.signing.program();
     let issuer = Issuer::new(pool.clone(), keys, signer, common::producer());
     let issuer = issuer.await.unwrap();
-    let request = it.request(document.id);
-    assert!(
-        !issuer
-            .print(&it.program, request)
-            .await
-            .unwrap()
-            .is_original
-    );
+    let request = it.request(new.id);
+    let printed = issuer.print(&it.program, request).await.unwrap();
+    assert!(printed.is_original);
     pool.close().await;
     let rows = it.it.rows_read().await - before;
     assert!((1..1000).contains(&rows), "{rows} rows");

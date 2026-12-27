@@ -3,7 +3,7 @@
 use hayro::hayro_interpret::InterpreterSettings;
 use hayro::hayro_syntax::Pdf;
 use hayro::{RenderCache, RenderSettings, render};
-use open_fatura_impressao::{PrintError, Row, Sheet, print};
+use open_fatura_impressao::{PrintError, Row, Sheet, can_print, print};
 use sha2::{Digest, Sha256};
 use std::time::{Duration, Instant};
 
@@ -334,6 +334,15 @@ fn large_amounts_do_not_touch() {
             "35\u{a0}755,50\u{a0}€",
         ],
         [
+            "1\u{a0}234\u{a0}567,123456 metros\u{202f}quadrados",
+            "99\u{a0}999\u{a0}999,99\u{a0}€",
+            "22% Madeira (1)",
+            "21\u{a0}999\u{a0}999,99\u{a0}€",
+            "12% Madeira (2)",
+            "11\u{a0}999\u{a0}999,99\u{a0}€",
+            "9\u{a0}999\u{a0}999,99\u{a0}€",
+        ],
+        [
             "12\u{a0}345,678 quilogramas-líquido",
             "99\u{a0}999\u{a0}999,99\u{a0}€",
             "22% Madeira (1)",
@@ -349,7 +358,7 @@ fn large_amounts_do_not_touch() {
         // The titles, their line, the description, maybe the start of a long unit, and the amounts.
         let pieces = drawn.pieces(62.0, 100.0);
         let amounts_at = pieces.iter().rposition(|it| *it == 7).unwrap();
-        assert!((3..=4).contains(&amounts_at), "{amounts:?}: {pieces:?}");
+        assert!((3..=5).contains(&amounts_at), "{amounts:?}: {pieces:?}");
         let above = &pieces[..amounts_at];
         assert_eq!(above[0], 7, "{amounts:?}: {pieces:?}");
         assert!(
@@ -460,6 +469,50 @@ fn characters_that_nobody_sees_do_not_stop_it() {
     }
 }
 
+/// The paper has to say what was signed, and Inter turns some of these into other symbols.
+#[test]
+fn letters_are_drawn_as_they_were_written() {
+    let drawn = |text: &str| Drawn::new(&print(&sheet(&[text])).unwrap(), 0).ink;
+    for (written, similar) in [
+        ("Voo LIS->OPO", "Voo LIS→OPO"),
+        ("Congelados <-18 ºC", "Congelados ←18 ºC"),
+        ("Caixa -->", "Caixa ⟶"),
+        ("Placa 3x4", "Placa 3×4"),
+    ] {
+        assert!(drawn(written) != drawn(similar), "{written}");
+    }
+}
+
+/// The server only asks about this list before it issues a document.
+#[test]
+fn everything_in_the_list_can_be_printed() {
+    let all: Vec<char> = ('\0'..=char::MAX).filter(|it| can_print(*it)).collect();
+    let texts: Vec<String> = all.chunks(100).map(|it| it.iter().collect()).collect();
+    for texts in texts.chunks(500) {
+        let texts: Vec<_> = texts.iter().map(String::as_str).collect();
+        assert_eq!(print(&sheet(&texts)).err(), None);
+    }
+}
+
+/// A description has up to 200 characters, and all of them can be ends of lines.
+#[test]
+fn many_short_lines_are_one_sentence() {
+    let numbers: Vec<_> = (1..=60).map(|it| format!("A{it}")).collect();
+    let mut sheet = wide(&[&numbers.join("\r\n")], AMOUNTS);
+    sheet.customer = vec![numbers.join("\n")];
+    let pages = pages(&print(&sheet).unwrap());
+    let [page] = &pages[..] else {
+        panic!("{} pages", pages.len());
+    };
+    let sentence = numbers.join("");
+    assert_eq!(
+        page.replace(' ', "").matches(&sentence).count(),
+        2,
+        "{page}"
+    );
+    assert!(page.contains("1 000 Unidades"), "{page}");
+}
+
 /// How far to the right the ink goes, in the part of the page above the lines.
 #[test]
 fn many_short_facts_do_not_reach_the_customer() {
@@ -568,7 +621,7 @@ fn every_system_gives_the_same_bytes() {
         .collect();
     assert_eq!(
         hash,
-        "f9362ced4ee8a80a0903afe7f2254c449024f81b7ea50f60c6f8ca57186f425f"
+        "c5a15fc703dea72c8641047743504540ab82d82914feebb7cc3a4ff3a262bd86"
     );
 }
 

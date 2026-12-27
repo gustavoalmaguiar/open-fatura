@@ -485,7 +485,7 @@ fn add(sum: Decimal, value: Decimal) -> Result<Decimal, SaftError> {
 
 /// With its unit. The space between them can end a line, and so can the ones in the unit.
 fn quantity_of(line: &DocumentLine) -> Result<String, SaftError> {
-    let unit = line.unit.replace('\u{a0}', " ");
+    let unit = line.unit.replace(['\u{a0}', '\u{2007}', '\u{202f}'], " ");
     Ok(format!(
         "{} {unit}",
         number(decimal(&line.quantity, "Quantity")?, 0)

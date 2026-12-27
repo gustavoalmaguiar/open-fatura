@@ -405,4 +405,7 @@ SABOTAGES = [
     ("issued with letters that cannot be printed", "servidor/src/issue.rs", "        if !missing.is_empty() {\n", "        if false {\n", ["--test", "printing"]),
     ("letters of the customer not checked", "servidor/src/letters.rs", "        &document.customer_name,\n", "", ["--test", "printing"]),
     ("letters in one piece stop the printing", "impressao/src/world.rs", "            for (joined, letters) in JOINED {\n", "            for (joined, letters) in [] as [(char, &str); 0] {\n", ["-p", "open-fatura-impressao", "--test", "printing"]),
+    ("letters that turn into arrows", "impressao/src/sheet.typ", ", features: (calt: 0))", ")", ["-p", "open-fatura-impressao", "--test", "printing"]),
+    ("icons that PDF/A refuses", "impressao/src/world.rs", "        '\\u{e000}'..='\\u{f8ff}' | '\\u{f0000}'..='\\u{10ffff}' => None,\n", "", ["-p", "open-fatura-impressao", "--test", "printing"]),
+    ("a hundred ends of lines in a description", "impressao/src/world.rs", "        '\\n' | '\\r' | '\\u{85}'", "        '\\n' => Some('\\n'),\n        '\\r' | '\\u{85}'", ["-p", "open-fatura-impressao", "--test", "printing"]),
 ]
