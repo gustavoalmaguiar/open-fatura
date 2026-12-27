@@ -1786,6 +1786,8 @@ async fn the_database_refuses_corrections_of_vat_out_of_place() {
         (
             with(&|it| {
                 let line = &mut it.lines[1];
+                line.vat_category = "NOR".into();
+                line.vat_percent = "23".into();
                 line.charged_vat_category = None;
                 line.charged_vat_percent = None;
                 line.vat_base = None;
