@@ -38,8 +38,9 @@ COPIES = ROOT / ".cache" / "sabotages"
 # Each test has its own Postgres. macOS only has room for 32, and the ones that were killed keep their
 # place until the computer restarts.
 THREADS = 3
-# Breaking something can also make a test wait forever.
-SECONDS = 240
+# Breaking something can also make a test wait forever. This is how many times longer than everything
+# together, when nothing is broken.
+PATIENCE = 3
 # What the output has when the tests didn't get to say anything about the protection.
 PROBLEMS = {
     "could not compile": "DOES NOT COMPILE",
@@ -136,16 +137,16 @@ def cargo_test(copy, *arguments, limit=None):
         running.discard(process)
 
 
-def failures(copy, arguments):
+def failures(copy, arguments, limit=None):
     """The tests that failed, and why that says nothing about the protection, if it doesn't."""
     # Building doesn't count for the limit, because in a busy computer it can take longer.
     code, output = cargo_test(copy, "--no-run", *arguments)
     if not code:
         # Without this option, a test that has nothing to do with it could hide the ones after it.
-        code, output = cargo_test(copy, "--no-fail-fast", *arguments, limit=SECONDS)
+        code, output = cargo_test(copy, "--no-fail-fast", *arguments, limit=limit)
     (copy / "target" / "tests.log").write_text(output)
     if code is None:
-        return [], f"HUNG for {SECONDS} s"
+        return [], f"HUNG for {limit:.0f} s"
     for sign, problem in PROBLEMS.items():
         if sign in output:
             return [], problem
@@ -155,7 +156,7 @@ def failures(copy, arguments):
     return failed, None
 
 
-def sabotage(entry, copies):
+def sabotage(entry, copies, limit):
     _, file, old, new, arguments = entry
     copy = copies.get()
     path = copy / file
@@ -167,10 +168,10 @@ def sabotage(entry, copies):
         path.write_text(original.replace(old, new))
         # First the tests in the list, which are faster, and then all of them.
         for attempt in [arguments, []] if arguments else [[]]:
-            failed, problem = failures(copy, attempt)
+            failed, problem = failures(copy, attempt, limit)
             if failed:
                 # Again, because a test can also fail when the computer is too busy.
-                failed, problem = failures(copy, [*attempt, "--", "--exact", *failed])
+                failed, problem = failures(copy, [*attempt, "--", "--exact", *failed], limit)
             if problem:
                 return problem
             if failed:
@@ -191,7 +192,7 @@ def build(copy, source=ROOT):
 
 
 def prepare(workers):
-    """The copies, up to date and with the tests passing in all of them."""
+    """The copies, up to date and with the tests passing in all of them, and how long to wait."""
     first, *others = [COPIES / str(number) for number in range(workers)]
     print("building", flush=True)
     build(first)
@@ -202,6 +203,7 @@ def prepare(workers):
         # All with the same code, even if someone changes it in the meantime.
         list(pool.map(build, others, [first] * len(others)))
     print("checking that everything passes, or any failure would look like a catch", flush=True)
+    start = time.monotonic()
     # In all of them at once, which is as busy as it gets.
     with ThreadPoolExecutor(workers) as pool:
         results = pool.map(failures, [first, *others], [[]] * workers)
@@ -212,7 +214,7 @@ def prepare(workers):
     copies = queue.Queue()
     for copy in [first, *others]:
         copies.put(copy)
-    return copies
+    return copies, PATIENCE * (time.monotonic() - start)
 
 
 def main():
@@ -251,10 +253,10 @@ def main():
         signal.signal(way_to_stop, interrupted)
 
     workers = max(1, min(options.workers, len(entries)))
-    copies = prepare(workers)
+    copies, limit = prepare(workers)
     start, caught = time.monotonic(), 0
     with ThreadPoolExecutor(workers) as pool:
-        jobs = {pool.submit(sabotage, entry, copies): entry[0] for entry in entries}
+        jobs = {pool.submit(sabotage, entry, copies, limit): entry[0] for entry in entries}
         for job in as_completed(jobs):
             result = job.result()
             caught += result.startswith("caught by")
