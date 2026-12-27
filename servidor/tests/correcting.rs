@@ -1495,8 +1495,8 @@ async fn corrects_one_of_the_lines_of_a_rate() {
     it.correct_vat(it.credit, &[(2, "RED", "6", "")])
         .await
         .unwrap();
-    // 10.15 x 23% = 2.3345 and 10.15 x 6% = 0.609.
-    assert_eq!(it.left().await, ["6: 10.15 + 0.61", "23: 1.01 + 0.24"]);
+    // 10.15 x 6% = 0.609, and 1.005 x 23% = 0.23115 is what the other one needs.
+    assert_eq!(it.left().await, ["6: 10.15 + 0.61", "23: 1.01 + 0.23"]);
     // The last one at 23% takes everything that is left there.
     it.correct_vat(it.credit, &[TO_REDUCED]).await.unwrap();
     assert_eq!(it.left().await, ["6: 11.16 + 0.67"]);
@@ -1524,6 +1524,190 @@ async fn what_was_corrected_can_always_come_back_whole() {
         assert!(back.is_ok(), "{price}: {:?}", back.err());
         assert_eq!(it.left().await, Vec::<String>::new(), "{price}");
     }
+}
+
+/// The engine rounds the VAT of a return once for each rate, and not line by line.
+#[tokio::test]
+async fn several_lines_can_come_back_together_after_a_correction() {
+    let mut it = notes().await;
+    let (first, second) = (TO_REDUCED, (2, "RED", "6", ""));
+    let everything = [(1, "1", "1.24"), (2, "1", "1.24")];
+    for other in ["NOR", "RED"] {
+        let percent = if other == "NOR" { "23" } else { "6" };
+        let lines = [("1", "1.24", "NOR", "23"), ("1", "1.24", other, percent)];
+        // Both are corrected, in one note or in two, or the other one stays as it was.
+        let mut ways = vec![vec![vec![first]]];
+        if other == "NOR" {
+            ways.push(vec![vec![first, second]]);
+            ways.push(vec![vec![first], vec![second]]);
+        }
+        for way in ways {
+            for together in [true, false] {
+                it.invoice_of(&lines).await;
+                for note in &way {
+                    it.correct_vat(it.credit, note).await.unwrap();
+                }
+                if together {
+                    it.credit(&everything).await.unwrap();
+                } else {
+                    // The one that wasn't corrected first.
+                    let last = it.credit(&everything[1..]).await;
+                    assert!(last.is_ok(), "{other} {way:?}: {:?}", last.err());
+                }
+            }
+        }
+    }
+    // 2.48 x 6% = 0.1488.
+    it.invoice_of(&[("1", "1.24", "NOR", "23"), ("1", "1.24", "NOR", "23")])
+        .await;
+    it.correct_vat(it.credit, &[first, second]).await.unwrap();
+    assert_eq!(it.left().await, ["6: 2.48 + 0.15"]);
+}
+
+/// With prices in cents, what is left at each rate is what a single note takes to give everything back.
+/// The numbers come from a fixed sequence, so a failure happens again.
+#[tokio::test]
+async fn whatever_was_corrected_the_rest_fits_in_one_note() {
+    let mut it = notes().await;
+    let mut state = 27_122_026_u64;
+    let mut random = |limit: usize| {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1);
+        usize::try_from(state >> 33).unwrap() % limit
+    };
+    let rates = [("NOR", "23"), ("INT", "13"), ("RED", "6")];
+    let mut corrected = 0;
+    for _ in 0..30 {
+        let prices: Vec<_> = (0..2 + random(4))
+            .map(|_| format!("{}.{:02}", random(9), 30 + random(70)))
+            .collect();
+        let lines: Vec<_> = prices
+            .iter()
+            .map(|price| {
+                let (category, percent) = rates[random(3)];
+                ("1", price.as_str(), category, percent)
+            })
+            .collect();
+        it.invoice_of(&lines).await;
+        for _ in 0..4 {
+            // Several lines to the same rate, in an order that isn't the one of the invoice.
+            let (category, percent) = rates[random(3)];
+            let mut wanted: Vec<_> = (1..=u16::try_from(lines.len()).unwrap())
+                .rev()
+                .filter(|_| random(2) == 0)
+                .map(|line| (line, category, percent, ""))
+                .collect();
+            for series in [it.credit, it.debit] {
+                let result = it.correct_vat(series, &wanted).await;
+                corrected += i32::from(result.is_ok());
+            }
+            wanted.truncate(1);
+            for series in [it.credit, it.debit] {
+                let result = it.correct_vat(series, &wanted).await;
+                corrected += i32::from(result.is_ok());
+            }
+        }
+        let everything: Vec<_> = (1..)
+            .zip(&prices)
+            .map(|(line, it)| (line, "1", &**it))
+            .collect();
+        if random(2) == 0 {
+            let one = random(prices.len());
+            let result = it.credit(&everything[one..=one]).await;
+            assert!(result.is_ok(), "{lines:?} {one}: {:?}", result.err());
+        } else {
+            let result = it.credit(&everything).await;
+            assert!(result.is_ok(), "{lines:?}: {:?}", result.err());
+            assert_eq!(it.left().await, Vec::<String>::new());
+        }
+    }
+    assert!(corrected > 40, "{corrected}");
+}
+
+/// Each line rounds its VAT, and the last one can't be left with all the difference.
+#[tokio::test]
+async fn corrects_an_invoice_with_many_cheap_lines() {
+    let mut it = notes().await;
+    for (price, charged, series, due, left) in [
+        (
+            "0.33",
+            ("NOR", "23"),
+            it.credit,
+            ("RED", "6"),
+            "6: 6.60 + 0.40",
+        ),
+        (
+            "0.24",
+            ("RED", "6"),
+            it.debit,
+            ("NOR", "23"),
+            "23: 4.80 + 1.10",
+        ),
+    ] {
+        it.invoice_of(&[("1", price, charged.0, charged.1); 20])
+            .await;
+        let lines: Vec<_> = (1..=20).map(|line| (line, due.0, due.1, "")).collect();
+        let note = it.correct_vat(series, &lines).await;
+        assert!(note.is_ok(), "{price}: {:?}", note.err());
+        assert_eq!(it.left().await, [left]);
+        let lines: Vec<_> = (1..=20).map(|line| (line, "1", price)).collect();
+        it.credit(&lines).await.unwrap();
+        assert_eq!(it.left().await, Vec::<String>::new());
+    }
+}
+
+/// The rate depends on the order of the notes, so their dates can't say otherwise. If not, a return
+/// of January could use a correction of February.
+#[tokio::test]
+async fn notes_around_a_correction_have_their_dates_in_order() {
+    let mut it = notes().await;
+    let january = "update drafts set date = '2026-01-10'";
+    // The first series already has an invoice of today.
+    let draft = it.it.company.draft_in(&mut it.it.app, 1).await;
+    it.run(january).await;
+    it.invoice = it.it.try_issue(draft).await.unwrap();
+    let first = it.draft(it.credit, &[(1, "0.5", "10.01")]).await;
+    it.run("update drafts set date = '2026-01-20'").await;
+    it.it.try_issue(first).await.unwrap();
+    // It counts with the return, which is of the 20th.
+    let debit = it.debit;
+    let other = it.it.company.add_series(&mut it.it.app, "NC", "O").await;
+    let correction = it.vat_draft(other, &[TO_REDUCED]).await;
+    it.run("update drafts set date = '2026-01-19'").await;
+    let result = it.it.try_issue(correction).await;
+    assert!(refused(&result, CorrectionError::BeforeOtherNotes));
+    it.run("update drafts set date = '2026-02-02'").await;
+    it.it.try_issue(correction).await.unwrap();
+    // The series of the first one still takes January, and the one of debit notes has none.
+    for series in [it.credit, debit] {
+        let late = it.draft(series, &[(1, "0.5", "1")]).await;
+        it.run("update drafts set date = '2026-01-31'").await;
+        let result = it.it.try_issue(late).await;
+        assert!(refused(&result, CorrectionError::BeforeOtherNotes));
+        it.run("update drafts set date = '2026-02-02'").await;
+        it.it.try_issue(late).await.unwrap();
+    }
+}
+
+/// Whoever chose a line that isn't there has to be able to see the draft and fix it.
+#[tokio::test]
+async fn a_correction_of_a_line_that_does_not_exist_can_be_fixed() {
+    let mut it = notes().await;
+    let Company { id, user, .. } = it.it.company;
+    let draft = it.vat_draft(it.credit, &[(9, "RED", "6", "")]).await;
+    let seen = it.it.issuer.draft(id, user, draft).await.unwrap();
+    assert!(seen.lines[0].vat_correction.is_none());
+    assert!(invalid(&it.it.try_issue(draft).await, "References"));
+    it.run("update draft_lines set corrects_line = 1").await;
+    assert!(it.it.try_issue(draft).await.is_ok());
+    // Nor without an invoice.
+    let draft = it.vat_draft(it.credit, &[TO_REDUCED]).await;
+    it.run("update drafts set corrects_document_id = null")
+        .await;
+    assert!(it.it.issuer.draft(id, user, draft).await.is_ok());
+    let result = it.it.try_issue(draft).await;
+    assert!(matches!(result, Err(IssueError::Invalid(_))));
 }
 
 /// Nine units came back one by one, and each note rounded its own VAT (docs/duvidas-at.md, 7.1).

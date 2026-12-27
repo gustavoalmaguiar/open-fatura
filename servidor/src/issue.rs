@@ -95,6 +95,8 @@ pub enum CorrectionError {
     OtherKindOfNote,
     /// The line has a debit note, which would stay with the wrong rate. It has to be cancelled first.
     DebitedBefore,
+    /// Around a correction of the VAT, the dates of the notes are in the order they were issued.
+    BeforeOtherNotes,
     /// What a final consumer paid already had the VAT that is missing, unless the price was agreed or
     /// announced without it (Ofício-Circulado n.º 25131/2026, points 59 to 61).
     VatInPrice,
@@ -119,6 +121,7 @@ impl CorrectionError {
             "correction_of_rate" => Self::SameRate,
             "correction_in_right_note" => Self::OtherKindOfNote,
             "correction_before_debits" => Self::DebitedBefore,
+            "correction_in_order" => Self::BeforeOtherNotes,
             _ => return None,
         })
     }
@@ -145,6 +148,7 @@ impl fmt::Display for CorrectionError {
                 "too much VAT goes in a credit note, and too little in a debit note"
             }
             Self::DebitedBefore => "the line has a debit note that has to be cancelled first",
+            Self::BeforeOtherNotes => "the note is older than others that it counts with",
             Self::VatInPrice => "what a final consumer paid already had the VAT",
         })
     }

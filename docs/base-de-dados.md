@@ -89,6 +89,7 @@ As regras estão numa função da base de dados, `check_correction`. A aplicaç�
 | O IVA cobrado a mais sai numa nota de crédito, e o que falta numa nota de débito | Ofício-Circulado n.º 25131/2026, pontos 23 e 25 |
 | Só se cobra a um consumidor final o IVA que faltou se alguém disser que o preço foi acordado ou anunciado sem IVA | Ofício-Circulado n.º 25131/2026, pontos 59 a 61 ([dúvida 7.14](duvidas-at.md)) |
 | Uma linha com uma nota de débito não muda de taxa antes de essa nota ser anulada | Regra nossa ([dúvida 7.3](duvidas-at.md)) |
+| À volta de uma correção de IVA, as datas das notas seguem a ordem em que saíram. Senão, uma devolução de janeiro usava uma taxa só corrigida em fevereiro | Regra nossa |
 | À volta de uma correção de IVA, as notas anulam-se da última para a primeira | Regra nossa ([dúvida 7.15](duvidas-at.md)) |
 
 **Corrigir só o IVA.** Se a taxa estava errada, a nota corrige o imposto e não mexe no preço ([Ofício-Circulado n.º 25131/2026](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/instrucoes_administrativas/Documents/Oficio-circulado-25131-2026.pdf), pontos 23 e 25). Quem a escreve escolhe a linha e a taxa que ela devia ter, com o motivo de isenção, se for caso disso. O programa calcula o resto, e ninguém escreve o valor à mão.
@@ -103,7 +104,7 @@ Corrige-se tudo o que ainda resta da linha. A partir daí, a linha tem a taxa no
 
 Cada linha da nota guarda as duas taxas, a base, o IVA a cada uma delas e as notas que já existiam. Essa lista é que diz a ordem, porque dois documentos podem ter a mesma hora. As contas estão em `vat_to_correct`. A aplicação mostra-as no rascunho, e as tabelas voltam a fazê-las ao gravar.
 
-Nos cêntimos, se não restar mais nada à taxa antiga, sai todo o IVA que lá estava, e entra o IVA certo do que resta. Assim, o que resta pode sempre ser devolvido por inteiro.
+Nos cêntimos, cada linha leva a diferença que faz no total da sua taxa, e não o seu IVA arredondado. Se não restar mais nada à taxa antiga, sai todo o IVA que lá estava. Assim, com preços ao cêntimo, o que resta de uma fatura corrigida pode sempre ser devolvido numa só nota. Com frações de cêntimo, linhas que passam a ter taxas diferentes podem ficar com um cêntimo por creditar ([dúvida 7.1](duvidas-at.md)). Uma linha de poucos cêntimos, em que a taxa certa dá o mesmo IVA, é recusada.
 
 **O que o ecrã terá de perguntar ou avisar**, porque o programa não o consegue saber:
 - **Se o cliente soube da correção.** Sem prova disso, ou de que o imposto lhe foi devolvido, quem emite não pode recuperar o IVA (Código do IVA, artigo 78.º, n.º 5; ofício, pontos 11 a 15 e 23).

@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: AGPL-3.0-or-later
 -- Credit and debit notes that correct only the VAT of an invoice, because its rate was wrong
--- (Ofício-Circulado n.º 25131/2026, points 23 and 25). The price stays the same. From then on, the line
--- has the rate it should have had, and that's the one that later notes use.
+-- (Ofício-Circulado n.º 25131/2026, points 23 and 25). The price stays the same. From then on, the
+-- line has the rate it should have had, and that's the one that later notes use.
 
 alter table document_lines
     -- The rate that the line had before this note. The one it should have had is in `vat_category`
@@ -158,9 +158,11 @@ $$;
 -- What a note has to say to give each line of an invoice the rate it should have had. `p_lines` has
 -- the line, the category and the rate, in the order of the note.
 --
--- It corrects everything that is left of the line. The law doesn't say what to do with the cents
--- (docs/duvidas-at.md, 7.1). If nothing else is left at the old rate, all of its VAT goes away, and
--- what comes in its place is the right VAT of what is left. So the units can still come back whole.
+-- It corrects everything that is left of the line. A note rounds the VAT of each rate only once, so
+-- each line takes the difference that it makes in what is left at the two rates, and not its own VAT
+-- rounded. If not, what is left could be a cent short of what a return of everything takes. The law
+-- doesn't say what to do with the cents (docs/duvidas-at.md, 7.1). When nothing else is left at the
+-- old rate, everything that is still there goes away.
 create function vat_to_correct(p_invoice uuid, p_except uuid, p_lines jsonb)
     returns table (
         line smallint, quantity numeric, charged_vat_category text, charged_vat_percent numeric,
@@ -168,67 +170,83 @@ create function vat_to_correct(p_invoice uuid, p_except uuid, p_lines jsonb)
     ) language plpgsql stable as $$
 declare
     wanted record;
-    original document_lines;
-    tax record;
-    credited record;
-    remaining record;
-    left_net numeric;
-    done smallint[] := '{}';
-    -- What the lines before took from each rate.
-    taken_base jsonb := '{}';
-    taken_vat jsonb := '{}';
-    rate text;
+    original record;
+    -- What is left of each line, not rounded, and the rate it has. They change along the way.
+    nets jsonb := '{}';
+    rates jsonb := '{}';
+    -- What is left at each rate, from the notes.
+    bases jsonb := '{}';
+    vats jsonb := '{}';
+    old_rate text;
+    new_rate text;
+    net numeric;
+    old_net numeric;
+    new_net numeric;
 begin
-    for wanted in
-        select * from jsonb_to_recordset(p_lines) as w(
-            line smallint, vat_category text, vat_percent numeric
-        )
+    for original in
+        select o.line_number,
+            greatest(line_net(o) - (credited_line(p_invoice, o.line_number, p_except)).net, 0) as net,
+            concat_ws(' ', o.tax_region, t.vat_category, trim_scale(t.vat_percent)) as rate
+        from document_lines o
+            cross join lateral current_tax(p_invoice, o.line_number, p_except) t
+        where o.company_id = current_company() and o.document_id = p_invoice
     loop
-        select * into original from document_lines o
-            where o.company_id = current_company() and o.document_id = p_invoice
-                and o.line_number = wanted.line;
-        select * into tax from current_tax(p_invoice, wanted.line, p_except);
-        select * into credited from credited_line(p_invoice, wanted.line, p_except);
-        left_net := greatest(line_net(original) - credited.net, 0);
-        rate := concat_ws(' ', original.tax_region, tax.vat_category, trim_scale(tax.vat_percent));
-        select coalesce(sum(r.base), 0) - coalesce((taken_base ->> rate)::numeric, 0) as base,
-                coalesce(sum(r.vat), 0) - coalesce((taken_vat ->> rate)::numeric, 0) as vat
-            into remaining
-            from remaining_taxes(p_invoice, p_except) r
-            where (r.tax_region, r.vat_category, r.vat_percent)
-                = (original.tax_region, tax.vat_category, tax.vat_percent);
-        done := done || wanted.line;
+        nets := nets || jsonb_build_object(original.line_number, original.net);
+        rates := rates || jsonb_build_object(original.line_number, original.rate);
+    end loop;
+    select jsonb_object_agg(r.rate, r.base), jsonb_object_agg(r.rate, r.vat) into bases, vats
+        from (
+            select concat_ws(' ', t.tax_region, t.vat_category, t.vat_percent) as rate, t.base, t.vat
+            from remaining_taxes(p_invoice, p_except) t
+        ) r;
+
+    for wanted in
+        select w.*, o.tax_region, o.quantity as sold, t.vat_category as old_category,
+            t.vat_percent as old_percent,
+            (credited_line(p_invoice, o.line_number, p_except)).returned
+        from rows from (jsonb_to_recordset(p_lines) as (
+                line smallint, vat_category text, vat_percent numeric
+            )) with ordinality as w(line, vat_category, vat_percent, position)
+            join document_lines o on o.company_id = current_company()
+                and o.document_id = p_invoice and o.line_number = w.line
+            cross join lateral current_tax(p_invoice, w.line, p_except) t
+        order by w.position
+    loop
+        old_rate := rates ->> wanted.line::text;
+        new_rate := concat_ws(
+            ' ', wanted.tax_region, wanted.vat_category, trim_scale(wanted.vat_percent)
+        );
+        net := (nets ->> wanted.line::text)::numeric;
+        select coalesce(sum(n.value::numeric) filter (where rates ->> n.key = old_rate), 0),
+                coalesce(sum(n.value::numeric) filter (where rates ->> n.key = new_rate), 0)
+            into old_net, new_net
+            from jsonb_each_text(nets) n;
 
         line := wanted.line;
         -- If they all came back for less than they cost, what's left is still of all of them.
-        quantity := coalesce(nullif(original.quantity - credited.returned, 0), original.quantity);
-        charged_vat_category := tax.vat_category;
-        charged_vat_percent := tax.vat_percent;
-        if left_net > 0 and not exists (
-            select from document_lines o
-                cross join lateral current_tax(p_invoice, o.line_number, p_except) t
-            where o.company_id = current_company() and o.document_id = p_invoice
-                and o.line_number <> all(done) and o.tax_region = original.tax_region
-                and (t.vat_category, t.vat_percent) = (tax.vat_category, tax.vat_percent)
-                and (credited_line(p_invoice, o.line_number, p_except)).net < line_net(o)
-        ) then
-            vat_base := remaining.base;
-            charged_vat := remaining.vat;
-        else
-            vat_base := least(round(left_net, 2), remaining.base);
-            charged_vat := least(round(left_net * tax.vat_percent * 0.01, 2), remaining.vat);
+        quantity := coalesce(nullif(wanted.sold - wanted.returned, 0), wanted.sold);
+        charged_vat_category := wanted.old_category;
+        charged_vat_percent := wanted.old_percent;
+        vat_base := (bases ->> old_rate)::numeric;
+        charged_vat := (vats ->> old_rate)::numeric;
+        if net = 0 then
+            vat_base := 0;
+            charged_vat := 0;
+        elsif old_net > net then
+            vat_base := least(round(old_net, 2) - round(old_net - net, 2), vat_base);
+            charged_vat := least(
+                round(old_net * wanted.old_percent * 0.01, 2)
+                    - round((old_net - net) * wanted.old_percent * 0.01, 2),
+                charged_vat
+            );
         end if;
-        -- The one of the unrounded value is what a return of everything would take.
-        due_vat := case when left_net = 0 then 0 else greatest(
-            round(left_net * wanted.vat_percent * 0.01, 2),
-            round(vat_base * wanted.vat_percent * 0.01, 2)
-        ) end;
-        taken_base := taken_base || jsonb_build_object(
-            rate, coalesce((taken_base ->> rate)::numeric, 0) + vat_base
+        due_vat := round((new_net + net) * wanted.vat_percent * 0.01, 2)
+            - round(new_net * wanted.vat_percent * 0.01, 2);
+        rates := rates || jsonb_build_object(wanted.line, new_rate);
+        bases := bases || jsonb_build_object(
+            old_rate, (bases ->> old_rate)::numeric - vat_base
         );
-        taken_vat := taken_vat || jsonb_build_object(
-            rate, coalesce((taken_vat ->> rate)::numeric, 0) + charged_vat
-        );
+        vats := vats || jsonb_build_object(old_rate, (vats ->> old_rate)::numeric - charged_vat);
         return next;
     end loop;
 end $$;
@@ -428,6 +446,19 @@ begin
             using errcode = 'restrict_violation';
     end if;
 
+    -- The rates depend on the order of the notes, so the dates can't say otherwise. If not, a return of
+    -- January could use a rate that was only corrected in February.
+    if exists (
+        select from active_notes(invoice.id) n
+        where n.id <> note.id and n.date > note.date and (only_vat or exists (
+            select from document_lines l
+            where l.company_id = current_company() and l.document_id = n.id
+                and l.charged_vat_percent is not null
+        ))
+    ) then
+        raise exception 'the note is older than others that it counts with'
+            using errcode = 'restrict_violation', constraint = 'correction_in_order';
+    end if;
     if only_vat then
         perform check_vat_correction(note, lines);
         return;
@@ -670,7 +701,7 @@ create or replace function draft_json(p_draft uuid) returns jsonb language sql s
                             'credited_net',
                                 (credited_line(i.id, o.line_number, null)).net::text
                         )
-                    ) end || case when not l.corrects_vat then '{}' else jsonb_build_object(
+                    ) end || case when v.line is null then '{}' else jsonb_build_object(
                         'quantity', v.quantity::text,
                         'unit_price', '0',
                         'vat_category', l.vat_category,
