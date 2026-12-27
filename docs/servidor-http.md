@@ -17,7 +17,7 @@ OPEN_FATURA_ORIGIN=http://localhost:8080 target/servidor/open-fatura serve
 | `OPEN_FATURA_LISTEN` | Onde espera pelos pedidos. Se faltar, `127.0.0.1:8080` |
 | `OPEN_FATURA_SCREENS` | A pasta com os ecrãs. Se faltar, não os serve |
 
-Uma variável começada por `OPEN_FATURA_` que o programa não conheça é recusada, para um engano no nome não passar em silêncio.
+Uma variável começada por `OPEN_FATURA_` que o programa não conheça é recusada, para um engano no nome não passar em silêncio. Só não contam as que o [Kubernetes cria](https://kubernetes.io/docs/concepts/services-networking/service/#environment-variables) para um serviço chamado `open-fatura`, como `OPEN_FATURA_PORT`.
 
 **Em `http://localhost`, usa o Chrome, o Edge ou o Firefox.** O Safari [não guarda aí um cookie `Secure`](https://bugs.webkit.org/show_bug.cgi?id=232088), e ninguém consegue entrar. Com HTTPS não há este problema.
 
@@ -61,10 +61,15 @@ server {
 
 ```caddyfile
 {
+	log default {
+		format filter {
+			request>uri regexp \?.* ""
+		}
+	}
 	servers {
 		timeouts {
 			read_header 10s
-			read_body 30s
+			read_body 2m
 		}
 	}
 }
@@ -85,14 +90,16 @@ faturas.exemplo.pt {
 ```
 
 - **Tamanho:** a documentação do Caddy [não indica um limite](https://caddyserver.com/docs/caddyfile/directives/request_body) por omissão.
-- **Tempos:** por omissão, [não limita o envio do corpo](https://caddyserver.com/docs/caddyfile/options#timeouts).
+- **Tempos:** por omissão, [não limita o envio do corpo](https://caddyserver.com/docs/caddyfile/options#timeouts). Os 2 minutos são os que o programa dá a um rascunho.
 - **Pedidos por endereço:** o Caddy de origem não o faz. Há um [módulo à parte](https://github.com/mholt/caddy-ratelimit), que não é oficial.
 
 ### As pesquisas nos registos dele
 
 Uma pesquisa leva no endereço o nome ou o NIF que a pessoa escreveu. O nginx [grava os endereços completos](https://nginx.org/en/docs/http/ngx_http_log_module.html) por omissão, e o Caddy também, [se lhe pedirem registos](https://caddyserver.com/docs/caddyfile/directives/log). As configurações acima tiram a parte da pesquisa.
 
-**No nginx, isso não chega ao `error_log`**, que escreve o pedido completo quando o programa não responde, e não tem um formato que se escolha. Trata esse ficheiro como dados de clientes: pouca gente a lê-lo, e apagado cedo.
+No Caddy, é preciso o filtro nos dois sítios. O do endereço trata dos registos de acesso, e o [`log default`](https://caddyserver.com/docs/caddyfile/options#log) trata dos erros, que também levam o endereço: por exemplo, quando o programa está parado.
+
+**No nginx, isso não chega ao `error_log`**, que escreve o pedido completo quando o programa não responde, e não tem um formato que se escolha. Não se consegue tirar. Trata esse ficheiro como dados de clientes: pouca gente a lê-lo, e apagado cedo.
 
 ### Obrigar ao HTTPS
 
@@ -119,11 +126,14 @@ Vem da tabela do contrato, por isso um pedido novo não entra sem isto:
 | O corpo não passa de 2 MB num rascunho, que chega para 2000 linhas, e de 64 KB no resto | `too_large` |
 | O corpo é o do contrato, e não há corpo nem parâmetros onde ninguém os lê | `invalid_request` |
 | Nas pesquisas, `limit` vai de 1 a 200, nada se repete e não há U+0000 | `invalid_request` |
-| O corpo chega em 30 segundos, cabe nos 64 MB que todos partilham e há menos de 64 pedidos a ser respondidos | `try_again` |
+| O corpo chega em 30 segundos. O de um rascunho tem 2 minutos, e não pode parar mais de 15 segundos | `try_again` |
+| Há memória para o rascunho, e menos de 64 pedidos a ser respondidos | `try_again` |
 
 - **Um pedido que começou acaba sempre**, mesmo que a ligação caia ou que a pessoa desista. Ao fim de 55 segundos sem resultado, a resposta é `internal_error`, mas o trabalho continua.
 - **Um corpo recusado lê-se até ao fim**, até 16 MB, sem o guardar. Sem isso, o browser ainda estava a enviar quando a ligação fechava, e a pessoa nunca sabia o motivo.
-- **Uma ligação fecha-se se ninguém ler nada da resposta durante um minuto.** Quem lê devagar tem o tempo que precisar.
+- **Cada ligação tem memória para um corpo de 64 KB**, que nunca espera pelos outros. O que um rascunho tiver a mais sai de 64 MB que todos partilham.
+- **A velocidade mínima para gravar um rascunho** depende do tamanho. Um normal, com 2000 linhas, tem cerca de 500 KB e passa a 5 KB por segundo. Com 200 letras em cada linha, precisa de 11, e os 2 MB inteiros precisam de 18. O ecrã desiste mais cedo, ao fim de [minuto e meio](contrato.md#quando-a-resposta-se-perde), por isso pede um pouco mais: 6 KB por segundo no rascunho normal.
+- **Uma ligação fecha-se se a resposta não avançar durante 3 minutos.** Quem lê a menos de cerca de 2 KB por segundo pode ser cortado: o sistema de quem lê só diz que tem espaço de tempos a tempos. No macOS medimos 256 KB de cada vez.
 - **Os limites estão em `Limits`**, em `serve.rs`, com a razão de cada um.
 - **`405` não existe:** um método errado é `not_found`, porque o contrato não tem outro código.
 - **Fora disto fica o que nem chega a ser HTTP:** o hyper responde `400` ou `431` sem corpo, ou fecha a ligação.
@@ -172,8 +182,9 @@ O programa compila-se com um perfil próprio, `servidor`. No `release`, um `pani
 | Chega | JSON partido, campo a mais, número em vez de texto | `invalid_request`, sem repetir o que veio |
 | Chega | Corpo sem fim, ou sem dizer o tamanho | `too_large`, sem o guardar |
 | Chega | Cabeçalhos ou corpo a conta-gotas | A ligação fecha, ou `try_again` |
-| Chega | Mais corpos ao mesmo tempo do que a memória para eles | `try_again`, e a memória volta quando cada um acaba |
+| Chega | Mais rascunhos grandes ao mesmo tempo do que a memória para eles | `try_again`, e a memória volta quando cada um acaba. Os corpos pequenos passam sempre |
 | Chega | Quem pede e não lê a resposta | A ligação fecha |
+| Chega | Um rascunho por uma rede lenta | Tem 2 minutos, se não parar |
 | Chega | Metade de um pedido, e a ligação cai | Nada se faz |
 | Chega | `../`, ficheiros escondidos e ligações simbólicas na pasta dos ecrãs | Nunca se servem |
 | Encontra | Dois separadores, com empresas diferentes | A empresa vai no endereço |
@@ -214,5 +225,6 @@ E também:
 - a ligação à base de dados, o programa de assinatura e as chaves, na configuração;
 - os dados do produtor, que são os de quem faz o programa. Quem o instala não os pode trocar pelos da sua empresa, por isso não são uma variável como as outras;
 - conferir todos os documentos ao arrancar e uma vez por dia, e apagar as entradas antigas;
+- um máximo de memória e de lugares por sessão, quando as sessões forem conferidas. Até lá, uma pessoa pode gastar o que é de todos;
 - dizer nos registos porque falhou a base de dados, só com o código do erro (`SQLSTATE`) e o nome da regra. Nunca com o `Debug` do erro, que traz a linha recusada;
 - fechar as ligações à base de dados depois de `serve`.

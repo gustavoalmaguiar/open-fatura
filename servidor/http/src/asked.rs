@@ -4,6 +4,7 @@
 
 use crate::answer::{Failure, busy, invalid};
 use crate::config::Origin;
+use crate::serve::Limits;
 use crate::session::Session;
 use axum::body::{Body, HttpBody};
 use axum::http::header::{AsHeaderName, CONTENT_TYPE, IF_MATCH, IF_NONE_MATCH, ORIGIN};
@@ -28,15 +29,16 @@ const MOST_IGNORED: usize = 16 * 1024 * 1024;
 /// A body gets memory in blocks of this size.
 const BLOCK: usize = 64 * 1024;
 
-/// The memory for the bodies of all the requests together. Each one has its part from the moment it
-/// starts to arrive until there is an answer, and gives it back however that ends.
+/// The memory that all the bodies share. The first block of each one doesn't count, because there is
+/// always room for one in every connection. Only drafts need more. They have their part while they arrive
+/// and until there is an answer, and give it back however that ends.
 #[derive(Debug, Clone)]
 pub(crate) struct Memory {
     free: Arc<Semaphore>,
     patience: Duration,
 }
 
-/// The body of a request, and its part of the memory.
+/// The body of a request, and its part of the memory that is shared.
 #[derive(Default)]
 pub(crate) struct Content {
     bytes: Vec<u8>,
@@ -56,14 +58,17 @@ impl Memory {
         let (now, length) = (content.bytes.capacity(), content.bytes.len() + data.len());
         if length > now {
             let size = length.next_multiple_of(BLOCK).min(longest);
-            let more = u32::try_from(size - now).map_err(|_| Code::TooLarge)?;
-            let part = Arc::clone(&self.free).acquire_many_owned(more);
-            let Ok(Ok(part)) = timeout(self.patience, part).await else {
-                return Err(busy());
-            };
-            match &mut content.part {
-                Some(all) => all.merge(part),
-                none => *none = Some(part),
+            let more = size.saturating_sub(now.max(BLOCK));
+            if more > 0 {
+                let more = u32::try_from(more).map_err(|_| Code::TooLarge)?;
+                let part = Arc::clone(&self.free).acquire_many_owned(more);
+                let Ok(Ok(part)) = timeout(self.patience, part).await else {
+                    return Err(busy());
+                };
+                match &mut content.part {
+                    Some(all) => all.merge(part),
+                    none => *none = Some(part),
+                }
             }
             content.bytes.reserve_exact(size - content.bytes.len());
         }
@@ -167,23 +172,49 @@ impl Asked {
     }
 }
 
-/// How long the body can be.
-pub(crate) fn longest_body(request: Request) -> usize {
-    match request {
-        Request::SaveDraft => LONGEST_DRAFT,
-        _ => LONGEST_BODY,
+/// How a body can get here.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Pace {
+    /// In bytes. The rest is only taken out of the way.
+    pub longest: usize,
+    /// How long it can take.
+    pub whole: Duration,
+    /// How long it can go without any part of it getting here.
+    pub pause: Duration,
+}
+
+impl Pace {
+    pub fn of(request: Request, limits: &Limits) -> Self {
+        match request {
+            Request::SaveDraft => Self {
+                longest: LONGEST_DRAFT,
+                whole: limits.draft,
+                pause: limits.pause,
+            },
+            _ => Self {
+                longest: LONGEST_BODY,
+                whole: limits.body,
+                pause: limits.body,
+            },
+        }
     }
 }
 
 /// Reads the body, or only takes it out of the way if there is no use for it. Without that, the browser
 /// could still be sending it when the connection closes, and never read the answer.
-pub(crate) async fn read_body(
-    mut body: Body,
-    longest: usize,
-    memory: &Memory,
-) -> Result<Content, Failure> {
+pub(crate) async fn read_body(body: Body, pace: Pace, memory: &Memory) -> Result<Content, Failure> {
+    let content = timeout(pace.whole, read_parts(body, pace, memory)).await;
+    content.unwrap_or_else(|_| Err(busy()))
+}
+
+async fn read_parts(mut body: Body, pace: Pace, memory: &Memory) -> Result<Content, Failure> {
+    let longest = pace.longest;
     let (mut content, mut length) = (Ok(Content::default()), 0);
-    while let Some(frame) = poll_fn(|cx| Pin::new(&mut body).poll_frame(cx)).await {
+    loop {
+        let frame = poll_fn(|cx| Pin::new(&mut body).poll_frame(cx));
+        let Some(frame) = timeout(pace.pause, frame).await.map_err(|_| busy())? else {
+            break;
+        };
         // The connection was cut, or what came isn't HTTP.
         let frame = frame.map_err(|_| invalid("", FieldCode::Invalid))?;
         let Ok(data) = frame.into_data() else {

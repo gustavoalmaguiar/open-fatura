@@ -8,9 +8,8 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::{TcpListener, TcpSocket, TcpStream};
 use tokio::time::{Sleep, sleep};
 
-/// What the system keeps of an answer that nobody read yet, in bytes. It only says that there is room
-/// when a good part of this left, so with much more someone who reads slowly would look like someone who
-/// doesn't read.
+/// What the system keeps of an answer that nobody read yet, in bytes. With much more, someone who reads
+/// slowly would look like someone who doesn't read.
 const UNREAD: u32 = 64 * 1024;
 
 /// Waits for connections in this address. They get the size of the buffer from here.
@@ -26,8 +25,9 @@ pub(crate) fn listen(address: SocketAddr) -> io::Result<TcpListener> {
     socket.listen(1024)
 }
 
-/// A connection that ends if nobody reads what is sent, for some time. Any part that is read starts
-/// the time again.
+/// A connection that ends if the other side has no room for more of what is sent, for some time. Each
+/// time it has room, the time starts again. That isn't the same as each time that something is read,
+/// which nobody here can see: [`crate::serve::Limits::unread`] says how slow someone can be.
 pub(crate) struct Stream {
     connection: TcpStream,
     unread: Duration,

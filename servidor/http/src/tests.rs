@@ -5,7 +5,7 @@
 
 use crate::answer::{Answer, Failure};
 use crate::app::router;
-use crate::asked::{Asked, Memory, Revision, read_body};
+use crate::asked::{Asked, Memory, Pace, Revision, read_body};
 use crate::config::Origin;
 use crate::screens::Screens;
 use crate::serve::{Limits, serve};
@@ -731,8 +731,9 @@ impl HttpBody for Cut {
 /// Even if what got here could be read by itself.
 #[tokio::test]
 async fn half_a_request_is_never_done() {
+    let pace = Pace::of(Request::AboutCode, &Limits::default());
     let cut = Body::new(Cut(["{\"code\":", "\"a\"}"].into()));
-    assert!(read_body(cut, 100, &Memory::new(100, LONG)).await.is_err());
+    assert!(read_body(cut, pace, &Memory::new(100, LONG)).await.is_err());
     // The same, through a connection.
     let server = Server::usual().await;
     let asking = Asking::example(Request::AboutCode);
@@ -769,7 +770,7 @@ async fn nobody_holds_a_connection_by_being_slow() {
 }
 
 /// A file that takes long to read.
-const LARGE: usize = 8 * 1024 * 1024;
+const LARGE: usize = 3 * 512 * 1024;
 
 async fn ask_for_a_large_file(address: SocketAddr) -> TcpStream {
     let socket = TcpSocket::new_v4().unwrap();
@@ -786,21 +787,19 @@ async fn nobody_holds_a_connection_by_not_reading() {
     let folder = Folder::new(&[("index.html", ""), ("assets/large.js", &large)]);
     let limits = Limits {
         connections: 1,
-        unread: 5 * SHORT,
+        unread: 10 * SHORT,
         ..Limits::default()
     };
     let server = Server::start(limits, Screens::load(&folder.0).unwrap()).await;
-    // Slowly, but never without reading for that long.
+    // Slowly, in small parts: 512 KB in the time that an answer can stay without anyone reading it. The
+    // system of whoever reads can wait until 256 KB are gone before it says that there is room for more.
     let mut slow = ask_for_a_large_file(server.address).await;
     let started = Instant::now();
-    let (mut part, mut length) = (vec![0; 64 * 1024], 0);
-    loop {
-        let read = timeout(LONG, slow.read(&mut part)).await.unwrap().unwrap();
-        if read == 0 {
-            break;
-        }
+    let (mut part, mut length) = (vec![0; 4 * 1024], 0);
+    while let read @ 1.. = timeout(LONG, slow.read(&mut part)).await.unwrap().unwrap() {
         length += read;
-        sleep(SHORT / 5).await;
+        let expected = limits.unread.mul_f64(length as f64 / (512.0 * 1024.0));
+        sleep(expected.saturating_sub(started.elapsed())).await;
     }
     assert!(length > LARGE);
     assert!(started.elapsed() > 2 * limits.unread);
@@ -811,45 +810,102 @@ async fn nobody_holds_a_connection_by_not_reading() {
     got.got_through(request);
 }
 
+/// docs/servidor-http.md says that 2 KB per second are enough.
+#[test]
+fn a_slow_network_has_time_to_read() {
+    // The same as above, in KB.
+    let read = 2 * Limits::default().unread.as_secs();
+    assert!(read > 256);
+}
+
 #[tokio::test]
-async fn all_the_bodies_share_the_same_memory() {
+async fn a_draft_can_take_longer_than_the_others() {
+    let limits = Limits {
+        body: SHORT,
+        draft: 20 * SHORT,
+        pause: 5 * SHORT,
+        ..Limits::default()
+    };
+    let server = Server::start(limits, Screens::default()).await;
+    let request = Request::SaveDraft;
+    let draft = Asking::example(request);
+    let start = async |length: usize| {
+        let mut connection = server.connect().await;
+        let head = format!("{}Content-Length: {length}\r\n\r\n", draft.head());
+        connection.write_all(head.as_bytes()).await.unwrap();
+        connection
+    };
+    // Slowly, but never stopping for long.
+    let mut connection = start(draft.body.len()).await;
+    for part in draft.body.chunks(draft.body.len().div_ceil(8)) {
+        connection.write_all(part).await.unwrap();
+        sleep(SHORT).await;
+    }
+    read_all(&mut connection).await[0].got_through(request);
+    // It stopped.
+    let started = Instant::now();
+    let mut connection = start(1000).await;
+    connection.write_all(b"{").await.unwrap();
+    let got = read_all(&mut connection).await;
+    got[0].refuses(request, Code::TryAgain);
+    assert!(started.elapsed() < limits.draft);
+    // It never stops, and never ends.
+    let connection = start(1_000_000).await;
+    let (mut read, mut write) = connection.into_split();
+    let sending = tokio::spawn(async move {
+        while write.write_all(b" ").await.is_ok() {
+            sleep(SHORT).await;
+        }
+    });
+    let mut byte = [0];
+    timeout(LONG, read.read_exact(&mut byte))
+        .await
+        .expect("it should have been refused")
+        .unwrap();
+    sending.abort();
+}
+
+#[tokio::test]
+async fn all_the_drafts_share_the_same_memory() {
     let block = 64 * 1024;
     let limits = Limits {
-        bodies: 3 * block,
+        bodies: 2 * block,
         room: SHORT,
         ..Limits::default()
     };
     let server = Server::start(limits, Screens::default()).await;
     let request = Request::SaveDraft;
-    let mut asking = Asking::example(request);
-    asking.body.resize(2 * block, b' ');
+    let with_length = |request, length| {
+        let mut asking = Asking::example(request);
+        asking.body.resize(length, b' ');
+        asking
+    };
+    let large = with_length(request, 3 * block);
     // One that is still getting here.
     let mut first = server.connect().await;
-    let head = format!("{}Content-Length: 1000000\r\n\r\n", asking.head());
+    let head = format!("{}Content-Length: 1000000\r\n\r\n", large.head());
     first.write_all(head.as_bytes()).await.unwrap();
-    first.write_all(&asking.body).await.unwrap();
-    let got = server.send_until(&asking, 503).await;
+    first.write_all(&large.body[..2 * block]).await.unwrap();
+    let got = server.send_until(&large, 503).await;
     let problem = got.refuses(request, Code::TryAgain);
     assert!(problem.retry_after.is_some());
-    let small = Request::SignIn;
-    let got = server.send(&Asking::example(small)).await;
-    got.got_through(small);
+    // The small ones never wait for that, and neither does a small draft.
+    for request in [Request::SignIn, Request::SaveCustomer, request] {
+        let got = server.send(&with_length(request, block)).await;
+        got.got_through(request);
+    }
     // What was cut, refused or answered doesn't take any of it.
     drop(first);
-    let got = server.send_until(&asking, 500).await;
+    let got = server.send_until(&large, 500).await;
     got.got_through(request);
     for _ in 0..3 {
-        server.send(&asking).await.got_through(request);
-        let refused = asking.clone().without("Cookie");
-        server
-            .send(&refused)
-            .await
-            .refuses(request, Code::SignedOut);
-        let wrong = asking.clone().body(vec![b'['; 2 * block]);
-        server
-            .send(&wrong)
-            .await
-            .refuses(request, Code::InvalidRequest);
+        server.send(&large).await.got_through(request);
+        let refused = large.clone().without("Cookie");
+        let got = server.send(&refused).await;
+        got.refuses(request, Code::SignedOut);
+        let wrong = large.clone().body(vec![b'['; 3 * block]);
+        let got = server.send(&wrong).await;
+        got.refuses(request, Code::InvalidRequest);
     }
 }
 

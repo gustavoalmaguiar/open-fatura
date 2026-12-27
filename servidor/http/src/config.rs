@@ -37,6 +37,7 @@ impl Config {
                     listen = Some(address);
                 }
                 "SCREENS" => screens = Some(PathBuf::from(value)),
+                name if is_from_kubernetes(name) => {}
                 // With the name of another one written wrong, the program would start without it.
                 _ => return Err(format!("{name} não existe. Confirme o nome da variável.")),
             }
@@ -50,6 +51,26 @@ impl Config {
             screens,
         })
     }
+}
+
+/// Kubernetes puts these in every program, for each service. One called `open-fatura` gets our prefix.
+/// <https://kubernetes.io/docs/concepts/services-networking/service/#environment-variables>
+fn is_from_kubernetes(name: &str) -> bool {
+    if ["SERVICE_HOST", "SERVICE_PORT", "PORT"].contains(&name) {
+        return true;
+    }
+    // A port of the service can have a name.
+    if let Some(port) = name.strip_prefix("SERVICE_PORT_") {
+        return !port.is_empty();
+    }
+    // Such as `PORT_8080_TCP_ADDR`.
+    let mut parts = name.split('_');
+    let is_port = |port: &str| !port.is_empty() && port.bytes().all(|it| it.is_ascii_digit());
+    parts.next() == Some("PORT")
+        && parts.next().is_some_and(is_port)
+        && matches!(parts.next(), Some("TCP" | "UDP" | "SCTP"))
+        && matches!(parts.next(), None | Some("PROTO" | "PORT" | "ADDR"))
+        && parts.next().is_none()
 }
 
 /// The scheme, the name and the port, as a browser writes them in `Origin`.
@@ -125,6 +146,44 @@ mod tests {
         assert_eq!(config.listen, "127.0.0.1:8080".parse().unwrap());
         assert_eq!(config.screens, None);
         assert!(read(&[]).unwrap_err().contains("OPEN_FATURA_ORIGIN"));
+    }
+
+    /// Kubernetes writes these for a service called `open-fatura`.
+    #[test]
+    fn the_names_of_kubernetes_are_not_ours() {
+        let origin = ("OPEN_FATURA_ORIGIN", "https://faturas.exemplo.pt");
+        let expected = read(&[origin]).unwrap();
+        for (name, value) in [
+            ("OPEN_FATURA_SERVICE_HOST", "10.0.0.11"),
+            ("OPEN_FATURA_SERVICE_PORT", "8080"),
+            ("OPEN_FATURA_SERVICE_PORT_HTTP", "8080"),
+            ("OPEN_FATURA_PORT", "tcp://10.0.0.11:8080"),
+            ("OPEN_FATURA_PORT_8080_TCP", "tcp://10.0.0.11:8080"),
+            ("OPEN_FATURA_PORT_8080_TCP_PROTO", "tcp"),
+            ("OPEN_FATURA_PORT_8080_TCP_PORT", "8080"),
+            ("OPEN_FATURA_PORT_8080_TCP_ADDR", "10.0.0.11"),
+            ("OPEN_FATURA_PORT_53_UDP", "udp://10.0.0.11:53"),
+        ] {
+            assert_eq!(read(&[origin, (name, value)]).as_ref(), Ok(&expected));
+        }
+        for wrong in [
+            "OPEN_FATURA_PORTS",
+            "OPEN_FATURA_PORT_",
+            "OPEN_FATURA_PORT_HTTP",
+            "OPEN_FATURA_PORT_8080",
+            "OPEN_FATURA_PORT_8080_HTTP",
+            "OPEN_FATURA_PORT_8080_TCP_LISTEN",
+            "OPEN_FATURA_PORT__TCP",
+            "OPEN_FATURA_SERVICE",
+            "OPEN_FATURA_SERVICE_PORT_",
+            "OPEN_FATURA_SERVICE_HOSTS",
+        ] {
+            assert!(
+                read(&[origin, (wrong, "8080")])
+                    .unwrap_err()
+                    .contains(wrong)
+            );
+        }
     }
 
     #[test]

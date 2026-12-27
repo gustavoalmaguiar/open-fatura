@@ -2,7 +2,7 @@
 //! The addresses, and what answers each one.
 
 use crate::answer::{Answer, Failure, busy, finish, protect, refuse};
-use crate::asked::{Asked, Memory, longest_body, read_body};
+use crate::asked::{Asked, Memory, Pace, read_body};
 use crate::config::Origin;
 use crate::log::Entry;
 use crate::screens::Screens;
@@ -19,7 +19,6 @@ use open_fatura_servidor_contract::{
     SaveCustomer, SaveDraft, SaveProduct, Search, SignIn,
 };
 use std::sync::Arc;
-use tokio::time::timeout;
 
 struct App {
     origin: Origin,
@@ -78,16 +77,12 @@ async fn handle(app: Arc<App>, request: Request, http: HttpRequest) -> Response 
     let entry = Entry::new(request.spec(), &app.origin);
     let (parts, body) = http.into_parts();
     let asked = Asked::check(request, &parts, &app.origin);
-    let longest = if asked.is_ok() {
-        longest_body(request)
-    } else {
-        0
-    };
-    let body = timeout(app.limits.body, read_body(body, longest, &app.memory)).await;
-    let asked = asked.and_then(|asked| match body {
-        Ok(body) => asked.with_body(request, body?),
-        Err(_) => Err(busy()),
-    });
+    let mut pace = Pace::of(request, &app.limits);
+    if asked.is_err() {
+        pace.longest = 0;
+    }
+    let body = read_body(body, pace, &app.memory).await;
+    let asked = asked.and_then(|asked| asked.with_body(request, body?));
     let asked = match asked {
         Ok(asked) => asked,
         Err(failure) => return finish(&entry, Err(failure)),
