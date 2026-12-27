@@ -3,7 +3,7 @@
 
 use crate::cancel::Cancellation;
 use crate::document::{Document, Issued};
-use crate::issue::{IssueError, Issuer, Series, begin, stop};
+use crate::issue::{IssueError, Issuer, Series, begin, begin_as, stop};
 use crate::signer::SignerError;
 use open_fatura_motor::{DocumentNumber, Notice, PublicKey, SeriesVerifier, SignedFields};
 use serde::Deserialize;
@@ -307,11 +307,7 @@ pub(crate) async fn snapshot(
     pool: &PgPool,
     company: Uuid,
 ) -> Result<Transaction<'static, Postgres>, sqlx::Error> {
-    let mut tx = begin(pool, company).await?;
-    sqlx::query("set transaction isolation level repeatable read read only")
-        .execute(&mut *tx)
-        .await?;
-    Ok(tx)
+    begin_as(pool, "repeatable read read only", company).await
 }
 
 /// Looks for lines whose document is gone, and for notes whose invoice is. If they were the last ones
@@ -365,6 +361,7 @@ async fn first_changed_cancellation(tx: &mut PgConnection) -> Result<Option<Stri
     .execute(&mut *tx)
     .await?;
     loop {
+        // Safe, because the size of the page is always the same.
         let page = sqlx::query(AssertSqlSafe(format!("fetch {PAGE} from cancelled")))
             .fetch_all(&mut *tx)
             .await?;
