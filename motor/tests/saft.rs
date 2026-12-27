@@ -1167,7 +1167,7 @@ fn a_note_corrects_something_in_each_invoice() {
         number: "FT A/2",
         reason: Some("Taxa errada"),
     };
-    let (first, second, both) = ([INVOICE], [other], [INVOICE, other]);
+    let (first, second) = ([INVOICE], [other]);
     for (lines, accepted) in [
         // Nothing changes in FT A/2, in any order.
         (
@@ -1178,17 +1178,17 @@ fn a_note_corrects_something_in_each_invoice() {
             vec![vat_only(&nothing, &second), vat_only(&one_cent, &first)],
             false,
         ),
-        (
-            vec![vat_only(&one_cent, &first), vat_only(&nothing, &both)],
-            false,
-        ),
-        // Each one has its cent, maybe in a line that is of both.
+        // Each one has its cent.
         (
             vec![vat_only(&one_cent, &first), vat_only(&one_cent, &second)],
             true,
         ),
         (
-            vec![vat_only(&one_cent, &both), vat_only(&nothing, &second)],
+            vec![
+                vat_only(&one_cent, &first),
+                vat_only(&nothing, &first),
+                vat_only(&one_cent, &second),
+            ],
             true,
         ),
     ] {
@@ -1262,6 +1262,8 @@ fn a_vat_only_line_says_which_invoice_it_corrects() {
         (&[period], false),
         (&[INVOICE, period], false),
         (&[], false),
+        // The difference is rounded in each invoice, so a line can't be of two.
+        (&[INVOICE, INVOICE], false),
     ] {
         let lines = [vat_only(&line, references)];
         let result = Invoice {

@@ -45,8 +45,8 @@ pub struct VatOnlyLine {
     /// difference between the totals of the invoice, before and after.
     ///
     /// Changing one line at a time can give minus one cent in some of them, and documents and
-    /// SAF-T have no negative values. To share the cents, follow the highest difference so far, but
-    /// never go over the one of the whole note.
+    /// SAF-T have no negative values. To share the cents of each invoice, follow the highest
+    /// difference so far, but never go over the final one of that invoice.
     pub vat: Decimal,
 }
 
