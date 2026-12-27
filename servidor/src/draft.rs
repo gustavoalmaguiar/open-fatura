@@ -161,10 +161,6 @@ impl Draft {
         if !self.corrects_vat() {
             return Ok(());
         }
-        // A line that is there twice only has amounts once.
-        if self.lines.iter().any(|line| line.vat_correction.is_none()) {
-            return refuse(CorrectionError::OnlyVat);
-        }
         for line in &self.lines {
             let Some(correction) = &line.vat_correction else {
                 continue;

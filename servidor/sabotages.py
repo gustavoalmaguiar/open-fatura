@@ -332,7 +332,6 @@ SABOTAGES = [
     ("draft without what is left", "servidor/migrations/0005_vat.sql", "from remaining_taxes(i.id, null) t where (t.base, t.vat) <> (0, 0)", "from remaining_taxes(i.id, null) t where false", ["--test", "correcting"]),
     ("correction of the same rate not explained", "servidor/src/draft.rs", "return refuse(CorrectionError::SameRate);", "{}", ["--test", "correcting"]),
     ("correction of no VAT not explained", "servidor/src/draft.rs", "return refuse(CorrectionError::ChangesNothing);", "{}", ["--test", "correcting"]),
-    ("correction next to a return not explained", "servidor/src/draft.rs", "return refuse(CorrectionError::OnlyVat);", "{}", ["--test", "correcting"]),
     ("wrong kind of note not explained", "servidor/src/draft.rs", "return refuse(CorrectionError::OtherKindOfNote);", "{}", ["--test", "correcting"]),
     ("final consumer charged twice", "servidor/src/draft.rs", "return refuse(CorrectionError::VatInPrice);", "{}", ["--test", "correcting"]),
     ("charge to a final consumer not logged", "servidor/src/issue.rs", "if content.charges_final_consumer(&document.document_number) {", "if false {", ["--test", "correcting"]),
