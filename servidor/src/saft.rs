@@ -260,7 +260,8 @@ impl Scope {
         query: &'static str,
         mut then: impl FnMut(&PgRow) -> Result<(), IssueError>,
     ) -> Result<(), IssueError> {
-        // A cursor sorts everything only once.
+        // A cursor sorts everything only once. The texts are safe, because the name and the query are
+        // always written in the code, and the dates are parameters.
         let declare = format!("declare {name} no scroll cursor for {query}");
         sqlx::query(AssertSqlSafe(declare))
             .bind(&self.start_date)
