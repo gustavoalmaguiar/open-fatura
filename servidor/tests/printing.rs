@@ -592,7 +592,7 @@ async fn letters_that_cannot_be_printed_are_not_issued() {
     // Text that shows nothing isn't a problem of its characters, so the error says which field it is.
     for (sql, field) in [
         (
-            "update draft_lines set description = E'\\u200b\\u00ad' where draft_id = '{}'",
+            "update draft_lines set description = E'\\u200b\\u00ad\\u034f' where draft_id = '{}'",
             "Description",
         ),
         (

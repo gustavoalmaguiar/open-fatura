@@ -148,7 +148,9 @@ fn visible(character: char) -> Option<char> {
         '\n' | '\r' | '\u{85}' | '\u{2028}' | '\u{2029}' => Some(' '),
         '\t' | '\u{3000}' => Some(' '),
         // Soft hyphens, joiners, marks of direction and of byte order, and variants of a letter.
-        '\u{ad}' | '\u{61c}' | '\u{180b}'..='\u{180e}' | '\u{200b}'..='\u{200f}' => None,
+        '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{180b}'..='\u{180e}' | '\u{200b}'..='\u{200f}' => {
+            None
+        }
         '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{fe00}'..='\u{fe0f}' => None,
         '\u{feff}' | '\u{e0000}'..='\u{e0fff}' => None,
         // SAF-T takes some of these, which come from a file read with the wrong letters.
@@ -184,6 +186,37 @@ fn explain(problems: &[SourceDiagnostic]) -> String {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use typst::layout::Abs;
+    use typst::text::{FontInstance, FontVariations};
+
+    /// Otherwise a text could have only letters that leave the paper empty.
+    #[test]
+    fn every_letter_that_counts_as_visible_has_a_shape() {
+        let normal = |font: &Font| {
+            let variations = FontVariations::default();
+            font.clone()
+                .instantiate(font.info().variant, Abs::pt(10.0), &variations)
+        };
+        let fonts: Vec<FontInstance> = FONTS.iter().map(normal).collect();
+        let mut empty = Vec::new();
+        for character in ('\0'..=char::MAX).filter(|it| can_print(*it)) {
+            if is_invisible(character) || character.is_whitespace() {
+                continue;
+            }
+            // The ones in one piece are printed as normal letters.
+            let Some(shown) = visible(character).filter(|it| is_in_the_fonts(*it)) else {
+                continue;
+            };
+            let has_shape = |font: &FontInstance| {
+                let glyph = font.ttf().glyph_index(shown);
+                glyph.is_some_and(|it| font.ttf().glyph_bounding_box(it).is_some())
+            };
+            if !fonts.iter().all(has_shape) {
+                empty.push(format!("{:#06x}", u32::from(character)));
+            }
+        }
+        assert_eq!(empty, Vec::<String>::new());
+    }
 
     /// The text of a customer is never code. If it were, it still couldn't reach anything.
     #[test]

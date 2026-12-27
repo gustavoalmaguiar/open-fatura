@@ -375,6 +375,7 @@ SABOTAGES = [
     ("unit that shows nothing", "servidor/src/letters.rs", "is_sale.then_some(&line.unit)", "None", ["--test", "printing"]),
     ("address that shows nothing", "servidor/src/letters.rs", "        (\"AddressDetail\", &document.customer_address),\n        (\"City\", &document.customer_city),\n", "        (\"AddressDetail\", &document.customer_name),\n        (\"City\", &document.customer_name),\n", ["--test", "printing"]),
     ("long ATCUD over the totals", "impressao/src/sheet.typ", "measure(small(it.atcud)).width + 1pt, 50mm)", "measure(small(it.atcud)).width + 1pt, 170mm)", ["-p", "open-fatura-impressao", "--test", "printing"]),
+    ("letter without a shape counts as visible", "impressao/src/world.rs", " | '\\u{34f}'", "", ["-p", "open-fatura-impressao", "--lib"]),
     ("two people get the original at once", "servidor/src/print.rs", "\"select * from lock_document($1, $2)\"", "\"select active_code($2) as user_code, issued_json($1) as issued\"", ["--test", "printing"]),
     ("cancelled document that looks good", "servidor/src/print.rs", "        notices.push(\"DOCUMENTO ANULADO\");\n", "", ["--test", "printing"]),
     ("copy that looks like the original", "servidor/src/print.rs", "        notices.push(\"2.ª via, não é o original\");\n", "", ["--test", "printing"]),
