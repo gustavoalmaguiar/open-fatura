@@ -1,0 +1,134 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Takes the connections, and lets go of them. `axum::serve` has no limit of time for the headers, and
+//! no limit of connections, so this uses hyper, which axum already brings.
+
+use crate::log;
+use crate::stream::Stream;
+use crate::work::Work;
+use axum::Router;
+use hyper::server::conn::http1;
+use hyper_util::rt::{TokioIo, TokioTimer};
+use hyper_util::server::graceful::GracefulShutdown;
+use hyper_util::service::TowerToHyperService;
+use std::io;
+use std::pin::pin;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::net::{TcpListener, TcpStream};
+use tokio::select;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::time::{sleep, timeout};
+
+/// What keeps one request, or many, from using up the program.
+#[derive(Debug, Clone, Copy)]
+pub struct Limits {
+    /// The next ones wait for one to end.
+    pub connections: usize,
+    /// How long a connection can go without the headers of a request. It's longer than what a proxy
+    /// keeps one without use: 60 seconds in nginx and 2 minutes in Caddy. If this was shorter, it could
+    /// close it just when the proxy sends a request.
+    pub idle: Duration,
+    /// For the headers of a request, in bytes.
+    pub headers: usize,
+    /// How long a body can take to get here.
+    pub body: Duration,
+    /// The memory for all the bodies together, in bytes.
+    pub bodies: usize,
+    /// How long a body waits for others to leave that memory.
+    pub room: Duration,
+    /// How long an answer can stay without anyone reading any of it. Whoever reads slowly has all the
+    /// time they need.
+    pub unread: Duration,
+    /// Requests being answered at the same time. The next ones are refused.
+    pub requests: u32,
+    /// How long someone waits for an answer. It's shorter than the 60 seconds that nginx waits, so that
+    /// people get the `support_id`.
+    pub answer: Duration,
+    /// How long the last answers can take to leave when the program stops.
+    pub goodbye: Duration,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            connections: 512,
+            idle: Duration::from_secs(125),
+            headers: 64 * 1024,
+            body: Duration::from_secs(30),
+            bodies: 64 * 1024 * 1024,
+            room: Duration::from_secs(2),
+            unread: Duration::from_secs(60),
+            requests: 64,
+            answer: Duration::from_secs(55),
+            goodbye: Duration::from_secs(5),
+        }
+    }
+}
+
+/// Answers until `stop` ends. Then it takes no more connections, waits for everything that already
+/// started, and only then returns.
+pub(crate) async fn serve(
+    listener: TcpListener,
+    router: Router,
+    work: Arc<Work>,
+    limits: Limits,
+    stop: impl Future<Output = ()>,
+) {
+    let connections = GracefulShutdown::new();
+    let places = Arc::new(Semaphore::new(limits.connections));
+    let mut stop = pin!(stop);
+    loop {
+        let accepted = select! {
+            biased;
+            () = &mut stop => break,
+            it = accept(&listener, &places) => it,
+        };
+        let Some((stream, place)) = accepted else {
+            continue;
+        };
+        let connection = http1::Builder::new()
+            .timer(TokioTimer::new())
+            .header_read_timeout(limits.idle)
+            .max_buf_size(limits.headers)
+            .serve_connection(
+                TokioIo::new(Stream::new(stream, limits.unread)),
+                TowerToHyperService::new(router.clone()),
+            );
+        let connection = connections.watch(connection);
+        tokio::spawn(async move {
+            let _place = place;
+            // It fails if the other side is gone, idle or not following the protocol.
+            let _ = connection.await;
+        });
+    }
+    drop(listener);
+    log::note("stopping, after what already started");
+    let connections = tokio::spawn(connections.shutdown());
+    work.finish().await;
+    // Only answers are missing now, and a body that never got here in full.
+    let _ = timeout(limits.goodbye, connections).await;
+    log::note("stopped");
+}
+
+async fn accept(
+    listener: &TcpListener,
+    places: &Arc<Semaphore>,
+) -> Option<(TcpStream, OwnedSemaphorePermit)> {
+    let place = Arc::clone(places).acquire_owned().await.ok()?;
+    match listener.accept().await {
+        Ok((stream, _)) => {
+            // Answers are small, and shouldn't wait for more.
+            let _ = stream.set_nodelay(true);
+            Some((stream, place))
+        }
+        Err(error) => {
+            // Whoever connected can be gone already.
+            if error.kind() != io::ErrorKind::ConnectionAborted {
+                log::failure("can't take a connection", &error);
+                // It's usually a lack of files or memory. Don't make it worse by trying at once.
+                sleep(Duration::from_millis(100)).await;
+            }
+            None
+        }
+    }
+}

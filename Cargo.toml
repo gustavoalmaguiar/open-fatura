@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["motor", "motor/wasm", "assinatura", "servidor", "servidor/contract"]
+members = ["motor", "motor/wasm", "assinatura", "servidor", "servidor/contract", "servidor/http"]
 
 [workspace.package]
 version = "0.0.0"
@@ -24,3 +24,9 @@ lto = true
 codegen-units = 1
 strip = "debuginfo"
 panic = "abort"
+
+# For the program in servidor/http. With `abort`, one request that panics would end all the others.
+# cargo build --locked --profile servidor -p open-fatura-servidor-http
+[profile.servidor]
+inherits = "release"
+panic = "unwind"
