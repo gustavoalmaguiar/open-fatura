@@ -44,7 +44,8 @@ def main():
         }
 
         def start(test, **options):
-            command = [program, "--ignored", "--exact", test]
+            # Without the last option, the reason of a failure would go with the rest of the output.
+            command = [program, "--ignored", "--exact", test, "--nocapture"]
             return subprocess.Popen(
                 command, cwd=ROOT / "servidor", stdout=subprocess.DEVNULL, **options
             )

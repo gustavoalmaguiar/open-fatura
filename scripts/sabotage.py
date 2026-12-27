@@ -46,6 +46,7 @@ PATIENCE = 3
 PROBLEMS = {
     "could not compile": "DOES NOT COMPILE",
     "ExecuteMigration(": "POSTGRES REFUSES THE MIGRATION",
+    "must be in PATH": "THE POSTGRES 18 PROGRAMS ARE NOT IN THE PATH",
     "made.success()": "POSTGRES DID NOT START, try fewer workers",
     "Postgres doesn't answer": "POSTGRES DID NOT START, try fewer workers",
 }
