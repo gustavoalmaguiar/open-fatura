@@ -40,9 +40,12 @@ pub struct VatOnlyLine {
     pub charged: LineTax,
     /// What they should have.
     pub due: LineTax,
-    /// The difference between the two, in whole cents. Work it out from the totals of the
-    /// invoice, before and after. The rounding depends on its other lines, so it can be zero in a
-    /// cheap one. Not in all of them, or there would be nothing to correct.
+    /// The difference between the two, in whole cents. The rounding depends on the other lines of
+    /// the invoice, so it can be zero in a cheap one, but not in all of them. Together they are the
+    /// difference between the totals of the invoice, before and after.
+    ///
+    /// Changing one line at a time can give minus one cent in some of them. Documents and SAF-T
+    /// have no negative values, so whoever shares the cents leaves that one for the next line.
     pub vat: Decimal,
 }
 
@@ -193,8 +196,10 @@ pub fn totals<'a, L: Into<AnyLine<'a>>>(
             AnyLine::Sale(line) => (line_amounts(line)?.net, Decimal::ZERO),
             AnyLine::VatOnly(line) => {
                 unit_tax_base(line)?;
-                all_corrected = Some(add(all_corrected.unwrap_or_default(), line.vat)?);
-                (Decimal::ZERO, line.vat)
+                // Without the sign of a negative zero.
+                let vat = line.vat.normalize();
+                all_corrected = Some(add(all_corrected.unwrap_or_default(), vat)?);
+                (Decimal::ZERO, vat)
             }
         };
         let tax = line.tax();

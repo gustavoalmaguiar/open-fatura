@@ -506,3 +506,44 @@ fn a_line_can_change_its_rate_without_moving_a_cent() {
     let lines = [AnyLine::VatOnly(&nothing), AnyLine::Sale(&sale)];
     assert_eq!(totals(lines), Err(TotalsError::InvalidVatCorrection));
 }
+
+#[test]
+fn a_correction_of_minus_zero_is_zero() {
+    // What `before - after` negated gives when both are the same. Documents have no negative values
+    // (Despacho n.º 8632/2014, 2.2.6), and this one would print "-0.00".
+    let nothing = VatOnlyLine {
+        due: mainland(VatCategory::Intermediate, "13"),
+        vat: -dec("0.00"),
+        ..from_23_to_6("1")
+    };
+    assert!(nothing.vat.is_sign_negative());
+    let t = totals([&from_23_to_6("0.02"), &nothing]).unwrap();
+    let shown: Vec<_> = t.taxes.iter().map(|tax| tax.vat.to_string()).collect();
+    assert_eq!(shown, ["0.02", "0.00"]);
+}
+
+#[test]
+fn the_cents_of_a_correction_can_be_shared_without_negative_lines() {
+    // Ten lines of 0.10 euros at 22% that should be at 23%. One at a time, the VAT of the invoice
+    // goes 0.22, 0.22, 0.23, 0.22, and the third line would take a cent back.
+    let sale = |percent| crate::line("1", "0.10", "0", percent);
+    let vat = |changed: usize| {
+        let lines: Vec<_> = (0..10)
+            .map(|line| sale(if line < changed { "23" } else { "22" }))
+            .collect();
+        totals(&lines).unwrap().vat
+    };
+    assert!(vat(3) < vat(2));
+    // The highest total so far never goes down, and it ends where it should.
+    let (mut lines, mut highest) = (Vec::new(), vat(0));
+    for changed in 1..=10 {
+        let next = highest.max(vat(changed).min(vat(10)));
+        lines.push(VatOnlyLine {
+            charged: mainland(VatCategory::Normal, "22"),
+            due: mainland(VatCategory::Normal, "23"),
+            ..from_23_to_6(&(next - highest).to_string())
+        });
+        highest = next;
+    }
+    assert_eq!(totals(&lines).unwrap().vat, vat(10) - vat(0));
+}
