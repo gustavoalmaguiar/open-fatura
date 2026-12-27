@@ -1,6 +1,6 @@
 # O contrato entre o servidor e os ecrãs
 
-O que os ecrãs podem pedir, o que o servidor responde e como diz que não. Está escrito uma só vez, em Rust, em [`servidor/contract`](../servidor/contract/src/requests.rs). Os ficheiros de `web/src/contract/` são gerados a partir daí e ficam no Git, para que uma mudança se leia no pull request. **Ainda não há servidor HTTP nem ecrãs:** isto fixa só o que vão dizer um ao outro.
+O que os ecrãs podem pedir, o que o servidor responde e como diz que não. Está escrito uma só vez, em Rust, em [`servidor/contract`](../servidor/contract/src/requests.rs). Os ficheiros de `web/src/contract/` são gerados a partir daí e ficam no Git, para que uma mudança se leia no pull request. O [programa que responde](servidor-http.md) já lê e confere todos os pedidos, mas ainda não faz o que eles pedem. Ainda não há ecrãs.
 
 | Ficheiro | O que tem |
 |---|---|
@@ -139,14 +139,13 @@ Ficam de fora por serem mais recentes, segundo a MDN:
 - **`/app` não é público e muda com os ecrãs**, sem aviso nem versão. Não faças uma integração com estes pedidos.
 - **`/api/v1` será o contrato público** e ainda não existe. Terá versão: juntar campos não a muda, retirar ou mudar o sentido de um obriga a `/api/v2`. Nunca emite nem anula.
 
-## O que o servidor HTTP ainda tem de garantir
+## O que o servidor HTTP tem de garantir
 
-O contrato não apanha isto sozinho:
+O contrato não apanha isto sozinho. O [programa](servidor-http.md) já trata da forma dos pedidos, do `application/json` e dos limites das pesquisas. O resto falta, e fica aqui até estar ligado:
 
 - que cada pedido responde com o tipo, o código HTTP e os erros da tabela. `Request` obriga a tratar todos os pedidos, e `Request::is_answer` serve para os testes conferirem cada resposta;
-- que lê os corpos com `read`, e que os valores são conferidos a seguir, incluindo o carácter U+0000;
-- que recusa o que não for `application/json` em tudo o que muda dados;
-- os limites de `limit` (de 1 a 200) e o que vier nas pesquisas, que chegam no endereço;
+- que os valores são conferidos depois de `read`, incluindo o carácter U+0000;
+- que um `after` que não veio de uma página anterior é `invalid_request`;
 - que uma chave desconhecida, encontrada ao conferir um documento que já existe, é `internal_error`: repetir não muda nada. `signing_unavailable` só vem de uma assinatura nova;
 - que emitir um rascunho apagado responde `draft_deleted`. `Issuer::issue` só diz que não o encontrou, por isso é preciso perguntar a `draft_fate`;
 - recusar a gravação de um rascunho que seja uma nota, com `unsupported_type`: estes tipos só sabem escrever faturas, e apagavam o que ela corrige.
