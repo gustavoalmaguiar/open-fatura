@@ -30,6 +30,7 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
@@ -258,7 +259,12 @@ def main():
     with ThreadPoolExecutor(workers) as pool:
         jobs = {pool.submit(sabotage, entry, copies, limit): entry[0] for entry in entries}
         for job in as_completed(jobs):
-            result = job.result()
+            try:
+                result = job.result()
+            except Exception:
+                # Its copy may still be broken, so nothing after this could be trusted.
+                traceback.print_exc()
+                interrupted()
             caught += result.startswith("caught by")
             print(f"{jobs[job]}: {result}", flush=True)
     print(f"{caught} of {len(entries)} caught, in {time.monotonic() - start:.0f} s")
