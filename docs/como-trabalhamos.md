@@ -1,6 +1,6 @@
 # Como trabalhamos
 
-As regras obrigatórias estão no [AGENTS.md](../AGENTS.md). Este documento junta o método e o que já nos custou tempo, para ninguém o descobrir outra vez. Vale para pessoas e para agentes.
+As regras obrigatórias estão no [AGENTS.md](../AGENTS.md). Este documento junta o método e o que já nos custou tempo, para ninguém o descobrir outra vez. Vale para pessoas e para agentes. Se é a tua primeira contribuição, começa pelo [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 Aplica-se por inteiro ao que mexe em dados ou em regras fiscais. Uma correção de texto não precisa disto tudo.
 
@@ -15,7 +15,7 @@ Aplica-se por inteiro ao que mexe em dados ou em regras fiscais. Uma correção 
 7. **Outra revisão, se a correção mudou o código.** Repete até não aparecer nada importante. No pull request das notas de crédito foram dez, e quase todas encontraram um problema verdadeiro, às vezes criado pela correção anterior.
 8. **Só depois o pull request**, com a tabela em "Como testei".
 9. **Lê todas as execuções do CI**, incluindo as de commits que já substituíste. Um teste que falhou e depois passou sozinho tem uma causa: procura-a.
-10. **Junta exatamente o commit revisto**, com `gh pr merge <n> --merge --match-head-commit <sha>`, e espera pelo CI da `main`.
+10. **Quem mantém o projeto junta exatamente o commit revisto**, com `gh pr merge <n> --merge --match-head-commit <sha>`, e espera pelo CI da `main`.
 
 **Quando parar de rever.** Se duas revisões pedirem coisas opostas, já não é um erro no código: é uma dúvida da lei. Escreve-a em [duvidas-at.md](duvidas-at.md) e segue.
 

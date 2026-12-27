@@ -75,6 +75,12 @@ Se um segredo chegar a um commit, considera-o perdido: revoga-o primeiro, limpa 
 
 ## Comandos
 
+Precisas de Linux ou macOS, porque o servidor e o programa de assinatura usam sockets Unix. E também de:
+
+- [Rust](https://rustup.rs), pelo `rustup`;
+- Python 3.9 ou mais recente e `rsync`, para os programas em `scripts/`;
+- os programas do [Postgres 18](https://www.postgresql.org/download/) no `PATH`, só para os testes de `servidor/`. Costumam ficar fora dele: em Debian e Ubuntu estão em `/usr/lib/postgresql/18/bin`, e no Homebrew em `$(brew --prefix postgresql@18)/bin`. Não é preciso ter o Postgres a correr.
+
 Verificar as regras do repositório, em todo o histórico ou só num intervalo de commits:
 
 ```sh
@@ -86,7 +92,7 @@ Com `PR_TITLE="feat: ..."` antes do comando, verifica também o título do pull 
 
 Se mudares essa verificação, corre `scripts/test_check_repository.py`. Ela não apanha tudo: nomes, moradas e ficheiros comprimidos continuam a precisar de alguém que os veja.
 
-Motor, com o [Rust](https://rustup.rs) instalado. A versão certa está em `rust-toolchain.toml` e o `rustup` descarrega-a sozinho. O segundo comando traz os ficheiros oficiais da AT para `.cache/` e confere-os por hash.
+Motor. A versão certa do Rust está em `rust-toolchain.toml` e o `rustup` descarrega-a sozinho. O segundo comando traz os ficheiros oficiais da AT para `.cache/` e confere-os por hash.
 
 ```sh
 cargo fmt --all --check
@@ -95,7 +101,7 @@ cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
 ```
 
-Sabotagens do servidor. O primeiro comando só confirma que todas ainda se aplicam ao código. O segundo corre-as em cópias, em `.cache/sabotages`, e leva um quarto de hora num computador rápido. Também aceita parte de um nome, para correr só essas.
+Sabotagens do servidor. O primeiro comando só confirma que todas ainda se aplicam ao código. O segundo corre-as em cópias, em `.cache/sabotages`, e levou 22 minutos num MacBook com M5 Pro. Também aceita parte de um nome, para correr só essas.
 
 ```sh
 scripts/sabotage.py --check
