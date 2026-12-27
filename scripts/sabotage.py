@@ -194,7 +194,15 @@ def build(copy, source=ROOT):
         sys.exit(output[-3000:])
 
 
-def prepare(workers):
+def packages(entries):
+    """The other packages whose tests the entries run, as arguments."""
+    named = set()
+    for *_, arguments in entries:
+        named.update(name for option, name in zip(arguments, arguments[1:]) if option == "-p")
+    return [argument for name in sorted(named) for argument in ("-p", name)]
+
+
+def prepare(workers, others_tested):
     """The copies, up to date and with the tests passing in all of them, and how long to wait."""
     first, *others = [COPIES / str(number) for number in range(workers)]
     print("building", flush=True)
@@ -209,7 +217,7 @@ def prepare(workers):
     start = time.monotonic()
     # In all of them at once, which is as busy as it gets.
     with ThreadPoolExecutor(workers) as pool:
-        results = pool.map(failures, [first, *others], [[]] * workers)
+        results = pool.map(failures, [first, *others], [others_tested] * workers)
         for copy, (failed, problem) in zip([first, *others], results):
             if failed or problem:
                 print(f"the tests already fail: {problem or ', '.join(failed)}")
@@ -256,7 +264,7 @@ def main():
         signal.signal(way_to_stop, interrupted)
 
     workers = max(1, min(options.workers, len(entries)))
-    copies, limit = prepare(workers)
+    copies, limit = prepare(workers, packages(entries))
     start, caught = time.monotonic(), 0
     with ThreadPoolExecutor(workers) as pool:
         jobs = {pool.submit(sabotage, entry, copies, limit): entry[0] for entry in entries}

@@ -139,6 +139,15 @@ Por agora, vai `F`. Está em `motor/src/saft/mod.rs`.
 **6.8. Um cliente com NIF que mudou de morada a meio do período tem um registo ou dois?** Só pode haver um registo por `CustomerID` (anexo I, 2.2.1). Para quem não deu o NIF, a AT pede um por cada identificação, "por exemplo nome ou morada" (pergunta frequente 2753). Não diz o que fazer quando há NIF.
 Por agora, tem um, com os dados da última venda. Está em `servidor/src/saft.rs`.
 
+**6.9. Um documento de formação de um programa sem certificado leva impressos os quatro caracteres da assinatura?** A Portaria n.º 363/2010 pede-os nos "documentos assinados", com o número do certificado (artigo 6.º, n.º 3), e o Despacho junta-os a "Processado por programa certificado" (2.2.2). Um programa sem certificado não pode escrever essa frase.
+Por agora, vão só os quatro caracteres, sem mais nada. Está em `servidor/src/print.rs`.
+
+**6.10. Os 30 x 30 milímetros do código QR incluem a margem de segurança?** As especificações técnicas pedem um mínimo de 30 x 30 mm e uma margem de 0,25 cm (secção 2), e não dizem se uma conta com a outra.
+Por agora, não incluem: o código tem pelo menos 30 mm sem a margem. Está em `impressao/src/qr.rs`.
+
+**6.11. Voltar a enviar o mesmo PDF por email é uma 2.ª via?** O Despacho manda dizer que uma 2.ª via não é o original (2.2.15), mas não diz o que ela é quando o documento é um ficheiro.
+Por agora, só o primeiro PDF que o programa faz é o original. Todos os outros dizem que são 2.ª via. Reenviar o ficheiro que se guardou da primeira vez não passa pelo programa. Está em `servidor/src/print.rs`.
+
 **6.12. Descarregar outra vez o PDF de uma fatura dá uma 2.ª via?** O Despacho manda que uma 2.ª via indique que não é um original (2.2.15). Esse ponto fala de "impressão" e de "reimpressão", e não diz se descarregar outra vez o mesmo ficheiro é uma delas.
 Por agora, sim, e é escolha nossa: só o primeiro PDF é o original, e o pedido responde qual deles é. Está em `servidor/contract/src/types.rs`, em `PrintedDocument`.
 
