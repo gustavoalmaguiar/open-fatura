@@ -9,8 +9,12 @@ use common::{
 };
 use open_fatura_assinatura::{SignRequest, Signer};
 use open_fatura_motor::{NumberingError, Warning};
-use open_fatura_servidor::{Document, IssueError, Issuer, Keys, SignerError};
+use open_fatura_servidor::{
+    Document, ExportRequest, IssueError, Issuer, Keys, Period, SignerError,
+};
+use sqlx::postgres::PgConnection;
 use sqlx::{AssertSqlSafe, Connection, Executor};
+use std::pin::pin;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::task::JoinSet;
@@ -888,6 +892,81 @@ async fn whoever_left_while_waiting_issues_nothing() {
     assert!(matches!(result, Err(IssueError::UnknownUser)));
     let issued = "select count(*) from documents";
     assert_eq!(it.company.get::<i64>(&mut it.app, issued).await, 0);
+}
+
+/// Runs an operation one step at a time, and keeps the text of the statements that another connection
+/// of the application sees in the meantime.
+async fn watch<T>(
+    app: &mut PgConnection,
+    seen: &mut Vec<String>,
+    operation: impl Future<Output = T>,
+) -> T {
+    let mut operation = pin!(operation);
+    loop {
+        // It only goes on when it's asked to, so each statement stays there until the next step.
+        tokio::select! {
+            biased;
+            result = &mut operation => return result,
+            () = async {} => {}
+        }
+        sleep(Duration::from_millis(5)).await;
+        let others = "select query from pg_stat_activity
+            where usename = current_user and pid <> pg_backend_pid()";
+        let statements = sqlx::query_scalar(others).fetch_all(&mut *app).await;
+        seen.extend(statements.unwrap());
+    }
+}
+
+/// The company goes as a parameter, like everything else that varies.
+#[tokio::test]
+async fn the_company_goes_as_a_parameter() {
+    let mut it = setup().await;
+    let draft = it.company.draft(&mut it.app).await;
+    // In the period that is exported below, whatever the year.
+    let date = "update drafts set date = '2026-03-10'";
+    it.company.run(&mut it.app, date).await.unwrap();
+    let (company, issuer) = (it.company.clone(), Arc::clone(&it.issuer));
+    let path = it.server.folder().join("saft.xml");
+    let request = ExportRequest {
+        company: company.id,
+        user: company.admin,
+        period: Period::Year(2026),
+        path: &path,
+    };
+    let mut seen = Vec::new();
+    let document = watch(&mut it.app, &mut seen, company.issue(&issuer, draft)).await;
+    let document = document.unwrap();
+    let problems = watch(&mut it.app, &mut seen, issuer.verify(company.id)).await;
+    assert_eq!(problems.unwrap(), Vec::<String>::new());
+    let export = watch(&mut it.app, &mut seen, issuer.export_saft(request)).await;
+    export.unwrap();
+    let cancelled = company.cancel(&issuer, document.id, "Engano");
+    watch(&mut it.app, &mut seen, cancelled).await.unwrap();
+
+    // Otherwise, this could be looking at the wrong moments.
+    for start in [
+        "begin isolation level read committed",
+        "begin isolation level repeatable read read only",
+        "select set_config('open_fatura.company_id', $1, true)",
+    ] {
+        assert!(
+            seen.iter().any(|it| it.starts_with(start)),
+            "{start}: {seen:#?}"
+        );
+    }
+    let series = company.series[0];
+    for value in [
+        company.id,
+        company.user,
+        company.admin,
+        company.customer,
+        series,
+        draft,
+    ] {
+        let value = value.to_string();
+        let with_value = seen.iter().find(|it| it.contains(&value));
+        assert_eq!(with_value, None);
+    }
 }
 
 /// Issuing takes the same time in a large company, because it never goes through all of its rows.

@@ -39,7 +39,7 @@ Nenhuma das duas pode ser superutilizador nem ter `BYPASSRLS`. A separação ent
 - **IVA de caixa numa série própria.** As faturas deste regime "devem ter uma série especial" ([Decreto-Lei n.º 71/2013](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Decreto_Lei_71_2013.pdf), anexo, artigo 6.º, n.º 1). O regime é da série e não da empresa, porque há vendas que ficam de fora, como as feitas a consumidores (artigo 1.º, n.º 3). Escolher a série certa para cada venda fica para os ecrãs.
 - **Fichas bloqueadas pelo uso.** O primeiro documento marca o cliente e os artigos. A partir daí, a base de dados aplica os bloqueios do Despacho.
 - **Empresa parada.** Enquanto houver uma falha aberta em `integrity_failures`, a empresa não recebe documentos nem anulações. Só a conta que cria as tabelas a pode fechar.
-- **Uma empresa de cada vez.** Cada transação diz de que empresa é, com `open_fatura.company_id`. Sem isso, não aparece nada e não se escreve nada. As ligações entre tabelas incluem sempre a empresa, porque as chaves estrangeiras não obedecem a esta separação.
+- **Uma empresa de cada vez.** Cada transação diz de que empresa é, com `open_fatura.company_id`. Sem isso, não aparece nada e não se escreve nada. O valor de `open_fatura.company_id` define-se com um parâmetro, nunca no texto da consulta. Os filtros continuam a usar `current_company()`. As ligações entre tabelas incluem sempre a empresa, porque as chaves estrangeiras não obedecem a esta separação.
 - **Valores exatos.** Dinheiro e quantidades estão em `numeric` sem casas fixas. Um `numeric(12,2)` arredondaria sem avisar.
 
 ## Emitir uma fatura
@@ -187,6 +187,8 @@ Feitas em dezembro de 2026, num MacBook com M5 Pro e Postgres 18.7, sobre um mil
 **Estes números servem para comparar alternativas, não para prever um servidor.** Quase todo o tempo de uma emissão é a espera pelo disco, que muda de máquina para máquina.
 
 ### O código final
+
+Medido a 26 de dezembro de 2026. Desde então, cada emissão faz mais duas idas e voltas à base de dados. Volta a medir-se quando houver contas de utilizadores.
 
 | Situação | Metade das faturas demora até | 99 em 100 demoram até | Faturas por segundo |
 |---|---|---|---|
