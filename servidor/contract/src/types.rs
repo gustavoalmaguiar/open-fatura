@@ -1,0 +1,730 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! The bodies of the requests refuse fields that nobody knows and fields that are missing, so that a
+//! mistake doesn't get lost in silence. Only `null` means empty: every `Option` in a body needs
+//! [`nullable`]. Whoever reads an answer ignores what they don't know, so that a field can be added.
+
+use crate::problem::FieldProblem;
+use crate::values::{Day, Decimal, Secret, nullable};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+// People
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(test, derive(Serialize, ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct SignIn {
+    pub login: String,
+    pub password: Secret,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(test, derive(Serialize, ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct ChangePassword {
+    pub current: Secret,
+    pub new: Secret,
+}
+
+/// Goes in a body, because addresses stay in logs.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(test, derive(Serialize, ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct AboutCode {
+    pub code: Secret,
+}
+
+/// What a code is for, so that the screen knows what to ask.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(tag = "for", rename_all = "snake_case")]
+pub enum CodeUse {
+    /// To work in a company. Someone new joins, and someone who already signs in accepts.
+    Invitation { company_name: String, name: String },
+    /// To choose another password.
+    Recovery { login: String },
+}
+
+/// Without a session, except to accept. What comes after a code is used can't fail, or someone would be
+/// told to try again with a code that doesn't work any more.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(test, derive(Serialize, ts_rs::TS))]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+pub enum RedeemCode {
+    /// Someone new chooses how to sign in.
+    Join {
+        code: Secret,
+        login: String,
+        password: Secret,
+    },
+    /// Someone who is signed in gets one more company.
+    Accept { code: Secret },
+    /// Someone who forgot the password chooses another one.
+    Recover { code: Secret, password: Secret },
+}
+
+/// A code that was used. Whoever joined or recovered the access signs in next, with this name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct RedeemedCode {
+    pub login: String,
+}
+
+/// Who is signed in. The session itself only goes in the cookie, and never here.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct Session {
+    pub login: String,
+    /// Someone asked for another password. Until it changes, there are no companies and every other
+    /// request answers `must_change_password`.
+    pub must_change_password: bool,
+    pub companies: Vec<Membership>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct Membership {
+    pub company_id: Uuid,
+    pub company_name: String,
+    /// `SourceID` in SAF-T.
+    pub user_code: String,
+    pub role: Role,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum Role {
+    /// Also cancels documents, exports them, and says who is in the company.
+    Admin,
+    Member,
+    /// Only sees and exports, such as an accountant.
+    Reader,
+}
+
+// The company, its customers and its products
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct Company {
+    pub id: Uuid,
+    pub nif: String,
+    pub name: String,
+    pub address: String,
+    pub city: String,
+    pub postal_code: String,
+    /// Such as `Europe/Lisbon`. Documents have the local time of the company.
+    pub time_zone: String,
+    pub cash_vat: bool,
+    /// Of whoever is asking.
+    pub role: Role,
+    /// Nothing can be issued, because a document was changed.
+    pub stopped: bool,
+    /// Documents aren't real invoices. The screens always have to say so.
+    pub training: bool,
+}
+
+/// Only the ones that are open.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct SeriesList {
+    pub items: Vec<Series>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct Series {
+    pub id: Uuid,
+    pub kind: DocumentKind,
+    pub code: String,
+    pub cash_vat: bool,
+    pub training: bool,
+}
+
+/// `InvoiceType` in SAF-T.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub enum DocumentKind {
+    #[serde(rename = "FT")]
+    Invoice,
+    #[serde(rename = "FS")]
+    SimplifiedInvoice,
+    #[serde(rename = "FR")]
+    InvoiceReceipt,
+    #[serde(rename = "ND")]
+    DebitNote,
+    #[serde(rename = "NC")]
+    CreditNote,
+}
+
+/// What goes in the address to look for something.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct Search {
+    /// Part of the name, the code or the NIF.
+    pub q: Option<String>,
+    /// The `next` of the page before.
+    pub after: Option<String>,
+    /// From 1 to 200. Without it, 50.
+    pub limit: Option<u8>,
+}
+
+/// What goes in the address to list documents.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct ListDocuments {
+    /// Only the ones of this customer.
+    pub customer_id: Option<Uuid>,
+    /// The `next` of the page before.
+    pub after: Option<String>,
+    /// From 1 to 200. Without it, 50.
+    pub limit: Option<u8>,
+}
+
+/// What goes in the address to list something.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct List {
+    /// The `next` of the page before.
+    pub after: Option<String>,
+    /// From 1 to 200. Without it, 50.
+    pub limit: Option<u8>,
+}
+
+/// Part of a list. It doesn't say how many there are, because counting reads all of them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct Page<T> {
+    pub items: Vec<T>,
+    /// Goes in `after` to get the next page. What it has inside can change. `null` in the last page.
+    pub next: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct Customer {
+    pub id: Uuid,
+    pub code: String,
+    /// Without the country. `null` if it isn't known.
+    pub nif: Option<String>,
+    pub name: String,
+    /// `null` if it isn't known, as in the other three.
+    pub address: Option<String>,
+    pub city: Option<String>,
+    pub postal_code: Option<String>,
+    /// Two letters, such as `PT`.
+    pub country: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct SaveCustomer {
+    /// `null` for the server to choose one. In a customer that exists, it stays the same.
+    #[serde(deserialize_with = "nullable")]
+    pub code: Option<String>,
+    /// Without the country. `null` if it isn't known.
+    #[serde(deserialize_with = "nullable")]
+    pub nif: Option<String>,
+    pub name: String,
+    /// `null` if it isn't known, as in the other three.
+    #[serde(deserialize_with = "nullable")]
+    pub address: Option<String>,
+    #[serde(deserialize_with = "nullable")]
+    pub city: Option<String>,
+    #[serde(deserialize_with = "nullable")]
+    pub postal_code: Option<String>,
+    /// Two letters, such as `PT`.
+    #[serde(deserialize_with = "nullable")]
+    pub country: Option<String>,
+}
+
+/// The record of a customer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct SavedCustomer {
+    pub customer: Customer,
+    /// The first document locks part of the record. The code never changes again. The NIF can only be
+    /// added, if there was none or it was `999999990` (Despacho n.º 8632/2014, 3.3.3). The name can't
+    /// change while there is no NIF, and can from the moment one is added (3.3.4).
+    pub has_documents: bool,
+    /// What may be a mistake. After the first document it can be too late to correct it.
+    pub warnings: Vec<FieldProblem>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct Product {
+    pub id: Uuid,
+    pub code: String,
+    pub kind: ProductKind,
+    pub description: String,
+    pub unit: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct SaveProduct {
+    /// `null` for the server to choose one. In a product that exists, it stays the same.
+    #[serde(deserialize_with = "nullable")]
+    pub code: Option<String>,
+    pub kind: ProductKind,
+    pub description: String,
+    pub unit: String,
+}
+
+/// The record of a product.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct SavedProduct {
+    pub product: Product,
+    /// The code and the description never change again (Despacho n.º 8632/2014, 3.3.5).
+    pub has_documents: bool,
+}
+
+/// `ProductType` in SAF-T.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub enum ProductKind {
+    #[serde(rename = "P")]
+    Product,
+    #[serde(rename = "S")]
+    Service,
+    #[serde(rename = "O")]
+    Other,
+    #[serde(rename = "E")]
+    ExciseDuty,
+    #[serde(rename = "I")]
+    TaxOrCharge,
+}
+
+// Drafts
+
+/// `TaxCode` in SAF-T, and `NS` for what is outside the scope of VAT.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub enum VatCategory {
+    #[serde(rename = "ISE")]
+    Exempt,
+    #[serde(rename = "RED")]
+    Reduced,
+    #[serde(rename = "INT")]
+    Intermediate,
+    #[serde(rename = "NOR")]
+    Normal,
+    #[serde(rename = "NS")]
+    NotSubject,
+}
+
+/// Someone may still be writing it, so most of it can be `null`. Only an invoice: credit and debit
+/// notes will have their own requests, and this one never writes over them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct SaveDraft {
+    pub series_id: Uuid,
+    /// `null` for the day in which it's issued.
+    #[serde(deserialize_with = "nullable")]
+    pub date: Option<Day>,
+    pub customer: CustomerChoice,
+    pub lines: Vec<SaveDraftLine>,
+}
+
+/// Who the invoice is for. A final consumer has to be chosen, so that nobody issues an invoice
+/// without a customer by mistake.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum CustomerChoice {
+    /// Nobody chose yet, so it can't be issued.
+    Missing,
+    FinalConsumer,
+    /// The identifier of a customer.
+    Record(Uuid),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct SaveDraftLine {
+    #[serde(deserialize_with = "nullable")]
+    pub product_id: Option<Uuid>,
+    /// `null` for the description of the product.
+    #[serde(deserialize_with = "nullable")]
+    pub description: Option<String>,
+    #[serde(deserialize_with = "nullable")]
+    pub quantity: Option<Decimal>,
+    /// Without VAT.
+    #[serde(deserialize_with = "nullable")]
+    pub unit_price: Option<Decimal>,
+    pub discount_percent: Decimal,
+    /// `PT`, `PT-AC`, `PT-MA` or the code of another country.
+    pub tax_region: String,
+    #[serde(deserialize_with = "nullable")]
+    pub vat_category: Option<VatCategory>,
+    #[serde(deserialize_with = "nullable")]
+    pub vat_percent: Option<Decimal>,
+    /// Such as `M07`.
+    #[serde(deserialize_with = "nullable")]
+    pub exemption_code: Option<String>,
+    /// `null` for the date of the document.
+    #[serde(deserialize_with = "nullable")]
+    pub tax_point_date: Option<Day>,
+}
+
+/// What saving a draft gives back. To show what comes from the records, read it or check it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct SavedDraft {
+    pub id: Uuid,
+    /// To send the next time.
+    pub revision: i64,
+    /// Seconds since 1970 (UTC).
+    pub changed_at: i64,
+}
+
+/// Who wrote a draft.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(tag = "kind", content = "name", rename_all = "snake_case")]
+pub enum Actor {
+    /// The code of someone in the company.
+    Person(String),
+    /// The name of a program, such as an integration.
+    Service(String),
+}
+
+/// If `corrects` isn't `null`, it's a credit or debit note, and never an invoice. The screen has to say
+/// so, and can't save it yet.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct Draft {
+    pub id: Uuid,
+    /// Changes each time it's saved. Whoever saves it sends the one they read.
+    pub revision: i64,
+    /// `null` in the ones from before this was kept.
+    pub created_by: Option<Actor>,
+    pub changed_by: Option<Actor>,
+    /// Seconds since 1970 (UTC).
+    pub changed_at: i64,
+    /// Of everything that would go to the document. Also changes if the customer or a product does.
+    /// Whoever issues sends the one they saw.
+    pub fingerprint: String,
+    pub series_id: Uuid,
+    pub cash_vat: bool,
+    /// `null` for the day in which it's issued.
+    pub date: Option<Day>,
+    /// The day it would have if it was issued now. `null` if it has a date. The fingerprint changes
+    /// with it.
+    pub today: Option<Day>,
+    /// `null` for a final consumer, or while nobody chose.
+    pub customer: Option<Customer>,
+    /// Nobody chose yet, so it can't be issued.
+    pub customer_missing: bool,
+    /// The invoice that a note corrects.
+    pub corrects: Option<DraftCorrection>,
+    pub lines: Vec<DraftLine>,
+}
+
+/// The invoice of a note, and what other notes already took from it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct DraftCorrection {
+    pub id: Uuid,
+    /// Such as `FT A/1`.
+    pub document_number: String,
+    pub date: Day,
+    pub reason: Option<String>,
+    /// Someone says that the price was agreed or announced without VAT.
+    pub price_without_vat: bool,
+    pub cancelled: bool,
+    pub taxes: Vec<Tax>,
+    /// The sum of the credit notes that still count, without the ones that correct only the VAT.
+    pub credited: Vec<Tax>,
+    /// What's left at each rate.
+    pub left: Vec<Tax>,
+    /// The numbers of the notes that still count.
+    pub notes: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct DraftLine {
+    pub product: Option<Product>,
+    /// `null` for the description of the product.
+    pub description: Option<String>,
+    pub quantity: Option<Decimal>,
+    /// Without VAT.
+    pub unit_price: Option<Decimal>,
+    pub discount_percent: Decimal,
+    pub tax_region: String,
+    /// One of `VatCategory`, unless something other than the screens wrote it.
+    pub vat_category: Option<String>,
+    pub vat_percent: Option<Decimal>,
+    pub exemption_code: Option<String>,
+    /// `null` for the date of the document.
+    pub tax_point_date: Option<Day>,
+    /// The line of the invoice. `null` outside notes, as in the other two.
+    pub corrects: Option<CorrectedLine>,
+    /// Whether the customer gave the units back. Also `null` until someone says it.
+    pub units_returned: Option<bool>,
+    /// Only in lines that correct just the VAT.
+    pub vat_correction: Option<VatCorrection>,
+}
+
+/// The line of an invoice that a line of a note corrects.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct CorrectedLine {
+    /// From 1.
+    pub line_number: u16,
+    pub quantity: Decimal,
+    pub unit_price: Decimal,
+    pub discount_percent: Decimal,
+    pub exemption_mention: Option<String>,
+    /// The units that came back, in the credit notes that still count.
+    pub returned_quantity: Decimal,
+    /// What those notes took from the line, without VAT and not rounded.
+    pub credited_net: Decimal,
+}
+
+/// What a line that corrects only the VAT changes. The line itself has the rate it should have had.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct VatCorrection {
+    /// The rate that was charged.
+    pub charged_vat_category: VatCategory,
+    pub charged_vat_percent: Decimal,
+    /// What was left of the line, without VAT. It doesn't count for the total of the note.
+    pub vat_base: Decimal,
+    pub charged_vat: Decimal,
+    pub due_vat: Decimal,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct DraftSummary {
+    pub id: Uuid,
+    pub revision: i64,
+    /// `null` in the ones from before this was kept.
+    pub created_by: Option<Actor>,
+    pub changed_by: Option<Actor>,
+    /// Seconds since 1970 (UTC).
+    pub changed_at: i64,
+    pub series_id: Uuid,
+    pub date: Option<Day>,
+    /// `null` for a final consumer, or while nobody chose.
+    pub customer_name: Option<String>,
+    pub customer_missing: bool,
+    /// The number of the invoice that a note corrects. If it isn't `null`, this is a note.
+    pub corrects: Option<String>,
+    /// How many.
+    pub lines: u32,
+}
+
+/// What would happen if the draft was issued now. Nothing is saved.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct DraftCheck {
+    /// Of the draft that was checked, as in `Draft`.
+    pub revision: i64,
+    pub fingerprint: String,
+    /// The date the document would have. Without one in the draft, it's today.
+    pub date: Day,
+    /// Everything that keeps it from being issued.
+    pub problems: Vec<FieldProblem>,
+    /// What is allowed, but may be a mistake. The ones to confirm are here too, with their place.
+    pub warnings: Vec<FieldProblem>,
+    /// The ones that whoever issues has to confirm.
+    pub to_confirm: Vec<Warning>,
+    /// `null` while they can't be calculated.
+    pub totals: Option<Totals>,
+}
+
+/// Someone has to confirm it. The codes are the same as in `FieldCode`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum Warning {
+    /// The date is after today. Once issued, the series can't go back to an earlier one (Despacho
+    /// n.º 8632/2014, 3.4.2).
+    FutureDate,
+    /// The clock of the server is behind the last document (3.4.3).
+    ClockBehind,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct Totals {
+    pub taxes: Vec<Tax>,
+    /// Without VAT.
+    pub net: Decimal,
+    pub vat: Decimal,
+    pub gross: Decimal,
+}
+
+/// What is charged in one region at one VAT rate.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct Tax {
+    pub tax_region: String,
+    pub vat_category: VatCategory,
+    pub vat_percent: Decimal,
+    pub base: Decimal,
+    pub vat: Decimal,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct IssueDraft {
+    /// Of the draft that the person saw.
+    pub fingerprint: String,
+    /// The warnings that the person saw and accepted.
+    pub confirmed: Vec<Warning>,
+}
+
+// Documents
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct DocumentSummary {
+    pub id: Uuid,
+    pub series_id: Uuid,
+    /// Notes are here too, and are never shown as invoices.
+    pub kind: DocumentKind,
+    /// Such as `FT A/1`.
+    pub document_number: String,
+    pub date: Day,
+    /// Seconds since 1970 (UTC). `null` if someone put something that isn't a time in the database.
+    pub saved_at: Option<i64>,
+    /// `null` for a final consumer.
+    pub customer_id: Option<Uuid>,
+    pub customer_name: String,
+    pub customer_nif: String,
+    pub net: Decimal,
+    pub vat: Decimal,
+    pub gross: Decimal,
+    /// Whoever shows it has to say so.
+    pub is_cancelled: bool,
+    /// The invoice that a note corrects. `null` in an invoice.
+    pub corrects: Option<DocumentReference>,
+    /// Some credit note over this invoice still counts, even if it's only for part of it. Then it isn't
+    /// offered as the last invoice of the customer.
+    pub is_credited: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct DocumentReference {
+    pub id: Uuid,
+    /// Such as `FT A/1`.
+    pub document_number: String,
+}
+
+/// A document as it was issued. The PDF is what goes to the customer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct Document {
+    /// The one of the draft it came from.
+    pub id: Uuid,
+    pub series_id: Uuid,
+    pub kind: DocumentKind,
+    /// Such as `FT A/1`.
+    pub document_number: String,
+    pub atcud: String,
+    pub date: Day,
+    /// Local time, as `YYYY-MM-DDThh:mm:ss`.
+    pub system_entry_date: String,
+    pub user_code: String,
+    pub cash_vat: bool,
+    pub training: bool,
+    pub customer: DocumentCustomer,
+    /// What a note corrects. `null` in an invoice.
+    pub corrects: Option<DocumentCorrection>,
+    pub lines: Vec<DocumentLine>,
+    pub totals: Totals,
+    /// `null` if it still counts. Whoever shows a cancelled one has to say so.
+    pub cancellation: Option<Cancellation>,
+    /// Someone already asked for the PDF, so the next one won't be the original.
+    pub original_printed: bool,
+}
+
+/// As it was printed, even if the customer changed since then.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct DocumentCustomer {
+    /// `null` for a final consumer.
+    pub id: Option<Uuid>,
+    pub nif: String,
+    pub name: String,
+    /// `null` if it wasn't known, as in the other three.
+    pub address: Option<String>,
+    pub city: Option<String>,
+    pub postal_code: Option<String>,
+    pub country: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct DocumentCorrection {
+    /// The invoice.
+    pub id: Uuid,
+    /// Such as `FT A/1`.
+    pub document_number: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct DocumentLine {
+    pub product_id: Uuid,
+    pub product_code: String,
+    pub description: String,
+    pub unit: String,
+    pub quantity: Decimal,
+    /// Without VAT.
+    pub unit_price: Decimal,
+    pub discount_percent: Decimal,
+    pub tax_region: String,
+    pub vat_category: VatCategory,
+    pub vat_percent: Decimal,
+    /// Such as `M07`. `null` if there is VAT.
+    pub exemption_code: Option<String>,
+    /// Why there is no VAT, as it was printed.
+    pub exemption_mention: Option<String>,
+    pub tax_point_date: Day,
+    /// The line of the invoice, from 1. `null` outside notes, as in the other two.
+    pub corrects_line: Option<u16>,
+    /// Whether the customer gave the units back. If not, only the price changes.
+    pub units_returned: Option<bool>,
+    /// Only in lines that correct just the VAT.
+    pub vat_correction: Option<VatCorrection>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct Cancellation {
+    /// Local time, as `YYYY-MM-DDThh:mm:ss`.
+    pub system_entry_date: String,
+    pub user_code: String,
+    pub reason: String,
+}
+
+/// A PDF to give to the customer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct PrintedDocument {
+    /// In base64.
+    pub pdf: String,
+    /// Only the first one that is asked for. The law wants a second copy to say that it isn't the
+    /// original (Despacho n.º 8632/2014, 2.2.15). Taking every other download for a second copy is
+    /// our choice (docs/duvidas-at.md, 6.12).
+    pub is_original: bool,
+    /// Such as `FT-A-1.pdf`, without anything about the customer.
+    pub file_name: String,
+}

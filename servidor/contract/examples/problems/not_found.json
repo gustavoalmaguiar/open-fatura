@@ -1,0 +1,9 @@
+{
+  "status": 404,
+  "code": "not_found",
+  "detail": "Não existe, ou já não tem acesso.",
+  "errors": [],
+  "to_confirm": [],
+  "retry_after": null,
+  "support_id": null
+}

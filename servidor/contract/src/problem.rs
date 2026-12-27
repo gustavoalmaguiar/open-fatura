@@ -1,0 +1,345 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+use crate::types::Warning;
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use serde_json::error::Category;
+use serde_path_to_error::Segment;
+
+/// The codes with their HTTP status and what they say to people, in Portuguese (Despacho n.º
+/// 8632/2014, 3.2.11). Whoever calls uses the code, which never changes. The text can.
+macro_rules! codes {
+    ($($(#[$doc:meta])* $name:ident $status:literal $detail:literal,)*) => {
+        /// Why the server said no.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+        #[cfg_attr(test, derive(ts_rs::TS))]
+        #[serde(rename_all = "snake_case")]
+        pub enum Code { $($(#[$doc])* $name,)* }
+
+        impl Code {
+            pub const ALL: &[Self] = &[$(Self::$name,)*];
+
+            pub fn status(self) -> u16 {
+                match self { $(Self::$name => $status,)* }
+            }
+
+            pub fn detail(self) -> &'static str {
+                match self { $(Self::$name => $detail,)* }
+            }
+        }
+    };
+}
+
+codes! {
+    /// The body isn't what the contract says: broken JSON, a field that is missing or that nobody
+    /// knows, a number instead of text. `errors` says where, but only for the first one. It also
+    /// happens in a page that was open before an update.
+    InvalidRequest 400 "Esta página está desatualizada. Copie o que escreveu e recarregue-a.",
+    /// There is no session, or it ended.
+    SignedOut 401 "A sessão terminou. Entre outra vez.",
+    /// It never says which of the two is wrong.
+    WrongCredentials 401 "O nome ou a palavra-passe não estão certos.",
+    /// The current one, when changing it.
+    WrongPassword 403 "A palavra-passe atual não está certa.",
+    /// Someone asked for another password. The session only reads itself, changes the password and
+    /// ends.
+    MustChangePassword 403 "Antes de continuar, tem de mudar a palavra-passe.",
+    /// The role of the person doesn't allow it.
+    NotAllowed 403 "Não tem permissão para isto. Peça a um administrador da empresa.",
+    /// The request came from another site.
+    OtherSite 403 "O pedido veio de outro endereço. Abra o programa no endereço habitual e tente outra vez.",
+    /// Also a company that the person isn't in, so that nobody can find out which ones exist.
+    NotFound 404 "Não existe, ou já não tem acesso.",
+    /// The screen may be showing an old draft. Read it again before asking again.
+    DraftChanged 409 "O rascunho mudou desde que o viu. Reveja-o antes de emitir.",
+    /// `to_confirm` has the ones that are missing. Ask again with them in `confirmed`.
+    NeedsConfirmation 409 "É preciso confirmar os avisos antes de emitir.",
+    SeriesClosed 409 "A série está fechada. Escolha outra.",
+    /// A document was changed after it was issued. Nothing can be issued until there is a technical
+    /// report (Decreto-Lei n.º 28/2019, article 11(2)(c)).
+    CompanyStopped 409 "Não se pode emitir, porque um documento já emitido foi alterado. Avise quem gere o programa: é preciso um relatório técnico para continuar.",
+    /// Somebody else already signs in with this name.
+    LoginTaken 409 "Esse nome de entrada já existe. Se for o seu, entre e aceite o convite. Se não, escolha outro.",
+    /// The invitation is for a company where the person already works.
+    AlreadyMember 409 "Já faz parte desta empresa. Pode entrar nela sem o convite.",
+    /// It doesn't come back.
+    DraftDeleted 410 "O rascunho foi apagado. Se ainda precisa dele, crie outro.",
+    /// It's a document now, with the same identifier.
+    DraftIssued 410 "O rascunho já foi emitido. Abra o documento.",
+    /// Someone else saved it first. Read it again and show both.
+    ChangedMeanwhile 412 "Foi alterado entretanto noutro sítio. Compare as duas versões antes de gravar.",
+    TooLarge 413 "O pedido é demasiado grande. Divida-o em partes.",
+    /// `errors` has all of them.
+    InvalidDraft 422 "O rascunho ainda não pode ser emitido. Corrija os campos assinalados.",
+    /// `errors` has all of them.
+    InvalidFields 422 "Há campos por corrigir.",
+    /// It doesn't exist, was already used or ran out of time. It never says which.
+    InvalidCode 422 "O código não existe, já foi usado ou passou do prazo. Peça outro a quem lho deu.",
+    /// `If-Match` or `If-None-Match` is missing.
+    PreconditionRequired 428 "Esta página não disse que versão estava a alterar. Copie o que escreveu e recarregue-a.",
+    /// `retry_after` says how long to wait.
+    TooManyAttempts 429 "Demasiadas tentativas. Espere um pouco antes de tentar outra vez.",
+    /// Nobody knows if it was done: the server may have lost the database while saving. After asking to
+    /// issue, the document may exist (docs/contrato.md). What happened stays in the log of the server.
+    InternalError 500 "Algo falhou no servidor, e pode ter ficado feito. Se estava a emitir, volte a emitir este mesmo rascunho, e não crie outro.",
+    /// Something else is changing the same data. This request did nothing, and can be made again. Like
+    /// any other refusal, it doesn't prove that an earlier one, whose answer got lost, did nothing.
+    TryAgain 503 "O servidor está ocupado, e este pedido não foi feito. Repita-o tal como estava.",
+    /// Only a new signature can fail like this. This request used no number, and can be made again.
+    SigningUnavailable 503 "Não foi possível assinar o documento. Tente outra vez.",
+}
+
+/// The names are the ones of `ProblemCode` in the server, and the text says what to do. `{}` is the
+/// place of `value`.
+macro_rules! field_codes {
+    ($($(#[$doc:meta])* $name:ident $detail:literal,)*) => {
+        /// What is wrong with a field, or odd.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+        #[cfg_attr(test, derive(ts_rs::TS))]
+        #[serde(rename_all = "snake_case")]
+        pub enum FieldCode { $($(#[$doc])* $name,)* }
+
+        impl FieldCode {
+            pub const ALL: &[Self] = &[$(Self::$name,)*];
+
+            const fn text(self) -> &'static str {
+                match self { $(Self::$name => $detail,)* }
+            }
+        }
+    };
+}
+
+field_codes! {
+    Required "Falta preencher.",
+    /// Not a decimal, a date, or a code that exists.
+    Invalid "O valor não é válido.",
+    TooPrecise "O valor tem demasiados algarismos. Arredonde-o.",
+    /// `value` is the least that it can have.
+    TooShort "Tem de ter pelo menos {} caracteres.",
+    TooLong "É demasiado longo. Encurte-o.",
+    InvalidCharacters "Tem caracteres que não pode ter. Escreva-o outra vez, sem o colar.",
+    /// The company has no such series, customer, product, invoice, or line in the invoice.
+    NotFound "Já não existe. Escolha outra vez.",
+    /// More than 2000.
+    TooManyLines "Um documento tem no máximo 2000 linhas. Divida-o em dois.",
+    ComesFromInvoice "Numa nota, isto vem da fatura. Deixe em branco.",
+    OnlyInNotes "Só as notas de crédito e de débito têm isto. Deixe em branco.",
+    /// SAF-T has another customer with this code.
+    Reserved "Esse código está reservado. Escolha outro.",
+    /// Another record of the company has this code.
+    Taken "Esse código já existe. Escolha outro.",
+    /// It was in a document (Despacho n.º 8632/2014, 3.3.3 to 3.3.5). `has_documents` in the record
+    /// says what can still change.
+    HasDocuments "Já há documentos com este dado, que por isso não pode mudar. Crie outra ficha.",
+    /// Only a warning.
+    NifCheckDigit "Este NIF pode ter um engano. Confirme-o com o cliente.",
+    /// Only a warning.
+    CustomerWithoutNif "A fatura precisa do NIF se o cliente for empresa ou tiver atividade aberta.",
+    /// Only a warning.
+    CustomerWithoutAddress "A fatura precisa da morada se o cliente for empresa ou tiver atividade aberta.",
+    CompanyStopped "Não se pode emitir, porque um documento já emitido foi alterado. Avise quem gere o programa.",
+    SeriesClosed "A série está fechada. Escolha outra.",
+    SeriesFull "A série já não tem números. Escolha outra.",
+    UnsupportedType "Ainda não é possível trabalhar com este tipo de documento. Escolha uma série de faturas.",
+    /// A sale in a series of notes, or a note in a series of invoices.
+    WrongSeries "Esta série é de outro tipo de documento. Escolha outra.",
+    DateTooOld "A data não pode ser anterior a 2000.",
+    /// Despacho n.º 8632/2014, 3.2.1 and 3.4.2. `value` is the first day that it can have.
+    DateBeforeLast "A série já tem um documento de {}. Escolha esse dia ou um posterior, ou outra série.",
+    Negative "Não pode ser negativo.",
+    OutOfRange "Tem de estar entre 0 e 100.",
+    VatDoesNotMatchCategory "A taxa não corresponde ao tipo de IVA. Escolha outro tipo ou outra taxa.",
+    OnlyWithoutVat "Só uma linha sem IVA tem motivo de isenção. Retire-o ou mude o tipo de IVA.",
+    NotValidOnDate "Este motivo de isenção não vale nesta data. Escolha outro.",
+    MarginScheme "Os regimes da margem de lucro ainda não são suportados.",
+    /// The QR code only has room for three.
+    TooManyRegions "O documento tem mais de três regiões de IVA. Divida-o.",
+    TooLarge "O total é demasiado alto para um só documento. Divida-o.",
+    /// The PDF doesn't have these letters, and this request issued nothing. `value` has them.
+    CannotPrint "O PDF não sabe escrever {}. Retire ou troque esses caracteres.",
+    /// Issuing refuses it for a reason that has no code.
+    Refused "Não pode ser emitido assim. Reveja este ponto ou peça ajuda.",
+    /// Someone has to confirm it.
+    FutureDate "A data é futura. Depois deste documento, a série não aceita outro com uma data anterior.",
+    /// Someone has to confirm it.
+    ClockBehind "O relógio do servidor está atrasado em relação ao último documento. Confirme a hora.",
+    SamePassword "Escolha uma palavra-passe diferente da atual.",
+    /// Whoever knows the name would know the password.
+    PasswordIsLogin "A palavra-passe não pode ser igual ao nome de entrada.",
+    InvalidLogin "Use entre 3 e 100 caracteres: letras sem acentos, algarismos e ._@+-.",
+    // Only in credit and debit notes.
+    NotAnInvoice "Só se podem corrigir faturas. Uma nota errada anula-se.",
+    InvoiceCancelled "A fatura foi anulada, e já não se corrige.",
+    AlreadyCredited "A fatura já foi creditada por inteiro.",
+    OtherVatScheme "A fatura tem outro regime de IVA. Escolha uma série com o mesmo.",
+    BeforeInvoice "A nota não pode ser anterior à fatura. Mude a data.",
+    ReturnOrDiscount "Diga se as unidades foram devolvidas ou se só o preço muda.",
+    NoQuantity "Falta a quantidade a corrigir.",
+    ChangesNothing "Não muda nada na fatura. Corrija-o ou retire a linha.",
+    TooMuchQuantity "É mais do que o que resta da fatura. Baixe a quantidade.",
+    PriceTooHigh "O preço é mais alto do que o da fatura. Baixe-o.",
+    TooMuchValue "O valor é mais do que o que resta da linha. Baixe-o.",
+    TooMuchInTotal "O total é mais do que o que resta da fatura. Baixe um pouco o preço.",
+    OnlyVat "Uma nota que só corrige o IVA leva cada linha uma vez, e mais nada.",
+    SameRate "A linha já tem esta taxa de IVA. Escolha a certa.",
+    OtherKindOfNote "O IVA a mais corrige-se com uma nota de crédito, e o que falta com uma de débito.",
+    DebitedBefore "Esta linha tem uma nota de débito, que é preciso anular primeiro.",
+    BeforeOtherNotes "Há notas mais recentes sobre esta fatura. Mude a data.",
+    VatInPrice "O que um consumidor final pagou já tinha o IVA. Só segue se o preço tiver sido combinado sem ele.",
+}
+
+impl FieldCode {
+    /// Whether the text only makes sense with a `value`.
+    pub const fn needs_value(self) -> bool {
+        matches!(
+            self,
+            Self::TooShort | Self::DateBeforeLast | Self::CannotPrint
+        )
+    }
+
+    pub fn detail(self, value: Option<&str>) -> String {
+        self.text().replace("{}", value.unwrap_or("?"))
+    }
+}
+
+/// One thing to correct, or to look at.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct FieldProblem {
+    pub code: FieldCode,
+    /// Where it is, as in RFC 6901: `/lines/1/quantity`. In RFC 9457 it starts with `#`. Here it
+    /// doesn't. What comes from a record has the name of the record first: `/lines/1/product/unit`.
+    pub pointer: String,
+    /// As people count them, from 1. `null` outside the lines.
+    pub line: Option<u32>,
+    /// Such as `quantity` or `product.unit`. `null` if it's about the whole line or the whole request.
+    pub field: Option<String>,
+    /// What `detail` mentions, to write it in another language: the least number of characters in
+    /// `too_short`, the first day in `date_before_last` and the characters in `cannot_print`.
+    pub value: Option<String>,
+    /// In Portuguese.
+    pub detail: String,
+}
+
+impl FieldProblem {
+    /// About something outside the lines. An empty name is the whole request, and `customer.city` is
+    /// a field inside another.
+    pub fn in_field(field: &str, code: FieldCode) -> Self {
+        Self::at(parts(field).collect(), code, None)
+    }
+
+    /// About a line, counted from 1. The name is the same as in [`Self::in_field`], and an empty one is
+    /// the whole line.
+    pub fn in_line(line: u32, field: &str, code: FieldCode) -> Self {
+        let path = ["lines".into(), line.saturating_sub(1).to_string()];
+        Self::at(path.into_iter().chain(parts(field)).collect(), code, None)
+    }
+
+    /// With what the text mentions. See [`FieldCode::needs_value`].
+    #[must_use]
+    pub fn with_value(self, value: &str) -> Self {
+        Self {
+            detail: self.code.detail(Some(value)),
+            value: Some(value.into()),
+            ..self
+        }
+    }
+
+    pub(crate) fn at(path: Vec<String>, code: FieldCode, value: Option<String>) -> Self {
+        let index = match path.as_slice() {
+            [lines, index, ..] if lines == "lines" => index.parse::<u32>().ok(),
+            _ => None,
+        };
+        let names = path.get(if index.is_some() { 2 } else { 0 }..);
+        let names = names.filter(|names| !names.is_empty());
+        let escape = |part: &String| format!("/{}", part.replace('~', "~0").replace('/', "~1"));
+        Self {
+            code,
+            pointer: path.iter().map(escape).collect(),
+            line: index.map(|index| index.saturating_add(1)),
+            field: names.map(|names| names.join(".")),
+            detail: code.detail(value.as_deref()),
+            value,
+        }
+    }
+}
+
+fn parts(field: &str) -> impl Iterator<Item = String> {
+    let parts = field.split('.').filter(|part| !part.is_empty());
+    parts.map(String::from)
+}
+
+/// The body of every answer that isn't a success, as `application/problem+json` (RFC 9457).
+///
+/// `code` tells what happened, so there is no `type`. Without one, the RFC wants the name of the
+/// HTTP status in `title`, which says nothing to people, so there is no `title` either.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct Problem {
+    pub status: u16,
+    pub code: Code,
+    /// In Portuguese, to show to people.
+    pub detail: String,
+    pub errors: Vec<FieldProblem>,
+    /// The ones that someone still has to confirm.
+    pub to_confirm: Vec<Warning>,
+    /// Seconds. The same as in `Retry-After`.
+    pub retry_after: Option<u32>,
+    /// To find what happened in the log of the server.
+    pub support_id: Option<String>,
+}
+
+impl From<Code> for Problem {
+    fn from(code: Code) -> Self {
+        Self {
+            status: code.status(),
+            code,
+            detail: code.detail().into(),
+            errors: Vec::new(),
+            to_confirm: Vec::new(),
+            retry_after: None,
+            support_id: None,
+        }
+    }
+}
+
+/// Reads the body of a request. The problem says where the first mistake is, but never repeats what
+/// was sent, which can be a password. The name of a field that nobody knows was also sent, so then it's
+/// the place of what has that field.
+///
+/// This only looks at the shape. The server still has to look at the values, including the character
+/// U+0000, which Postgres can't keep in a text.
+pub fn read<T: DeserializeOwned>(body: &[u8]) -> Result<T, Problem> {
+    let invalid = |path| Problem {
+        errors: vec![FieldProblem::at(path, FieldCode::Invalid, None)],
+        ..Code::InvalidRequest.into()
+    };
+    let mut json = serde_json::Deserializer::from_slice(body);
+    let content = serde_path_to_error::deserialize(&mut json).map_err(|error| {
+        let part = |part: &Segment| match part {
+            Segment::Seq { index } => Some(index.to_string()),
+            Segment::Map { key } => Some(key.clone()),
+            Segment::Enum { .. } | Segment::Unknown => None,
+        };
+        let mut path: Vec<_> = error.path().iter().filter_map(part).collect();
+        // Then the last name wasn't looked at yet, and can be anything.
+        if error.inner().classify() != Category::Data {
+            path.clear();
+        }
+        // Serde has no other way of telling them apart.
+        let message = error.inner().to_string();
+        if ["unknown field", "unknown variant"]
+            .iter()
+            .any(|it| message.starts_with(it))
+        {
+            let unknown = path
+                .last()
+                .is_some_and(|last| message.contains(&format!("`{last}`")));
+            if unknown {
+                path.pop();
+            }
+        }
+        invalid(path)
+    })?;
+    json.end().map_err(|_| invalid(vec![]))?;
+    Ok(content)
+}

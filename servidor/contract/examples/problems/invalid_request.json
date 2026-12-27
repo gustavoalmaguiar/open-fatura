@@ -1,0 +1,18 @@
+{
+  "status": 400,
+  "code": "invalid_request",
+  "detail": "Esta página está desatualizada. Copie o que escreveu e recarregue-a.",
+  "errors": [
+    {
+      "code": "invalid",
+      "pointer": "/lines/0/quantity",
+      "line": 1,
+      "field": "quantity",
+      "value": null,
+      "detail": "O valor não é válido."
+    }
+  ],
+  "to_confirm": [],
+  "retry_after": null,
+  "support_id": null
+}

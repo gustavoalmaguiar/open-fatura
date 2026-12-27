@@ -36,6 +36,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 COPIES = ROOT / ".cache" / "sabotages"
+PACKAGES = ["-p", "open-fatura-servidor", "-p", "open-fatura-servidor-contract"]
 # Each test has its own Postgres. macOS only has room for 32, and the ones that were killed keep their
 # place until the computer restarts.
 THREADS = 3
@@ -119,7 +120,7 @@ def cargo_test(copy, *arguments, limit=None):
         if stopping:
             return 1, "stopped"
         process = subprocess.Popen(
-            ["cargo", "test", "--locked", "-p", "open-fatura-servidor", *arguments],
+            ["cargo", "test", "--locked", *PACKAGES, *arguments],
             cwd=copy,
             env=environment,
             stdout=subprocess.PIPE,

@@ -1,0 +1,1023 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Makes `web/src/contract/`, and checks that what is in Git is what these types say. The examples
+//! are in `examples/`. To write the files again: `UPDATE_CONTRACT=1 cargo test -p
+//! open-fatura-servidor-contract`.
+
+#![allow(clippy::unwrap_used)]
+
+use crate::*;
+use open_fatura_motor as motor;
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::fmt::Write;
+use std::path::{Path, PathBuf};
+use std::{env, fs};
+use ts_rs::{Config, TS, TypeVisitor};
+
+/// What the tests need to know about a type of a request.
+pub(crate) struct Type {
+    /// In TypeScript.
+    name: String,
+    /// What every value of this type has, whichever variant it is.
+    fields: Vec<String>,
+    /// The fields that are a [`Secret`], in any of its variants.
+    secrets: Vec<String>,
+    round_trip: fn(&Value) -> Result<Value, String>,
+    read: fn(&Value) -> Result<(), Problem>,
+    declare: fn(&mut Declarations),
+}
+
+impl Type {
+    pub fn of<T: TS + Serialize + DeserializeOwned + 'static>() -> Self {
+        Self {
+            name: T::name(&config()),
+            fields: common_fields(&T::inline(&config())),
+            secrets: secret_fields(&T::inline(&config())),
+            round_trip: |value| {
+                serde_json::from_value::<T>(value.clone())
+                    .and_then(serde_json::to_value)
+                    .map_err(|error| error.to_string())
+            },
+            read: |value| read::<T>(value.to_string().as_bytes()).map(|_| ()),
+            declare: |all| all.visit::<T>(),
+        }
+    }
+
+    fn is_nothing(&self) -> bool {
+        self.name == "null"
+    }
+}
+
+/// The name and the type of each field, in each of the objects of a type, from its TypeScript.
+fn objects(inline: &str) -> Vec<Vec<(String, String)>> {
+    let mut objects: Vec<Vec<(String, String)>> = vec![];
+    let (mut depth, mut name, mut kind) = (0, String::new(), None::<String>);
+    let mut rest = inline;
+    while let Some(letter) = rest.chars().next() {
+        if rest.starts_with("/*") {
+            rest = &rest[rest.find("*/").unwrap() + 2..];
+            continue;
+        }
+        rest = &rest[letter.len_utf8()..];
+        if "}>])".contains(letter) {
+            depth -= 1;
+        }
+        match letter {
+            '{' if depth == 0 => {
+                objects.push(vec![]);
+                name.clear();
+            }
+            // Each one ends with a comma, also the last.
+            ',' if depth == 1 => {
+                let field = name.trim().trim_matches('"').to_string();
+                let kind = kind.take().unwrap().trim().to_string();
+                objects.last_mut().unwrap().push((field, kind));
+                name.clear();
+            }
+            ':' if depth == 1 && kind.is_none() => kind = Some(String::new()),
+            _ => match &mut kind {
+                Some(kind) => kind.push(letter),
+                None => name.push(letter),
+            },
+        }
+        if "{<[(".contains(letter) {
+            depth += 1;
+        }
+    }
+    objects
+}
+
+fn common_fields(inline: &str) -> Vec<String> {
+    let names = |object: Vec<(String, String)>| object.into_iter().map(|(name, _)| name);
+    let mut objects = objects(inline).into_iter();
+    let mut common: Vec<_> = objects.next().into_iter().flat_map(names).collect();
+    for object in objects {
+        let others: Vec<_> = names(object).collect();
+        common.retain(|name| others.contains(name));
+    }
+    common
+}
+
+fn secret_fields(inline: &str) -> Vec<String> {
+    let mut all = vec![];
+    for (name, kind) in objects(inline).into_iter().flatten() {
+        if kind == "Secret" && !all.contains(&name) {
+            all.push(name);
+        }
+    }
+    all
+}
+
+/// Every type that a request reaches, by name, so that none can be forgotten.
+#[derive(Default)]
+struct Declarations(BTreeMap<String, String>);
+
+impl TypeVisitor for Declarations {
+    fn visit<T: TS + 'static + ?Sized>(&mut self) {
+        T::visit_generics(self);
+        // Only our own types have a file.
+        if T::output_path().is_none() || self.0.contains_key(&T::ident(&config())) {
+            return;
+        }
+        let docs = T::docs().unwrap_or_default();
+        let declaration = format!("{docs}export {}\n", layout(&T::decl(&config())));
+        self.0.insert(T::ident(&config()), declaration);
+        T::visit_dependencies(self);
+    }
+}
+
+/// One field or code in each line, so that a change is easy to see in a pull request.
+fn layout(declaration: &str) -> String {
+    let (mut all, mut depth) = (String::new(), 0);
+    let mut lines = declaration.lines().peekable();
+    while let Some(line) = lines.next() {
+        // The lines of a comment, or the code between two of them.
+        if line.starts_with("/**") || line.starts_with(" *") {
+            write!(all, "\n{}{line}", "  ".repeat(depth)).unwrap();
+            continue;
+        }
+        let mut code = line.trim().chars().peekable();
+        if all.ends_with("*/") {
+            write!(all, "\n{}", "  ".repeat(depth)).unwrap();
+        }
+        while let Some(letter) = code.next() {
+            match letter {
+                '{' => depth += 1,
+                '}' => depth -= 1,
+                _ => {}
+            }
+            let is_last = code.peek().is_none() && lines.peek().is_some();
+            match letter {
+                '}' => write!(all, "\n{}}}", "  ".repeat(depth)).unwrap(),
+                '{' | ',' if depth > 0 => {
+                    all.push(letter);
+                    code.next_if_eq(&' ');
+                    if !is_last && code.peek().is_some_and(|next| *next != '}') {
+                        write!(all, "\n{}", "  ".repeat(depth)).unwrap();
+                    }
+                }
+                '|' if depth == 0 => all.push_str("\n  |"),
+                _ => all.push(letter),
+            }
+        }
+    }
+    let lines: Vec<_> = all.lines().map(str::trim_end).collect();
+    lines.join("\n")
+}
+
+fn config() -> Config {
+    // `JSON.parse` never gives a `bigint`. The only integers here are revisions and seconds, which are
+    // far from what a number can't hold.
+    Config::new().with_large_int("number")
+}
+
+fn folder(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join(name)
+}
+
+const HEADER: &str = "// SPDX-License-Identifier: AGPL-3.0-or-later
+// Made from servidor/contract. To change it, see docs/contrato.md.
+
+";
+
+fn types() -> String {
+    let mut all = Declarations::default();
+    for request in Request::ALL {
+        let types = request.types();
+        for it in [types.query, types.body, types.answer] {
+            (it.declare)(&mut all);
+        }
+    }
+    all.visit::<Problem>();
+    let declarations: Vec<_> = all.0.into_values().collect();
+    format!("{HEADER}{}", declarations.join("\n"))
+}
+
+/// `SignIn` as `signIn`, which is its name in the screens, or as `sign_in`, which is its file.
+fn camel_case(request: Request) -> String {
+    let name = format!("{request:?}");
+    name[..1].to_lowercase() + &name[1..]
+}
+
+fn snake_case(name: &str) -> String {
+    let mut snake = String::new();
+    for letter in name.chars() {
+        if letter.is_uppercase() && !snake.is_empty() {
+            snake.push('_');
+        }
+        snake.extend(letter.to_lowercase());
+    }
+    snake
+}
+
+fn code_name(code: Code) -> String {
+    json!(code).as_str().unwrap().into()
+}
+
+fn parameters(path: &str) -> impl Iterator<Item = &str> {
+    path.split('/')
+        .filter_map(|part| part.strip_prefix('{')?.strip_suffix('}'))
+}
+
+/// As TypeScript writes a list of texts.
+fn list(texts: impl IntoIterator<Item = String>) -> String {
+    let texts: Vec<_> = texts.into_iter().map(|it| format!("'{it}'")).collect();
+    format!("[{}]", texts.join(", "))
+}
+
+fn requests() -> String {
+    let mut all = format!(
+        "{HEADER}import {{ call, path }} from '../call.ts'\nimport type * as T from './types.ts'\n"
+    );
+    for request in Request::ALL {
+        let (spec, types) = (request.spec(), request.types());
+        let mut arguments: Vec<_> = parameters(spec.path)
+            .map(|name| format!("{name}: string"))
+            .collect();
+        let mut options = vec![];
+        // Whatever was asked by its identifier has to come back with the same one.
+        if parameters(spec.path).any(|it| it == "id") && types.answer.fields.contains(&"id".into())
+        {
+            options.push("id");
+        }
+        if spec.needs_revision {
+            // Only what is saved can be deleted.
+            let creates = spec.statuses.contains(&201);
+            arguments.push(format!(
+                "revision: number{}",
+                if creates { " | null" } else { "" }
+            ));
+            options.push("revision");
+        }
+        for (name, it) in [("query", &types.query), ("body", &types.body)] {
+            if !it.is_nothing() {
+                arguments.push(format!("{name}: T.{}", it.name));
+                options.push(name);
+            }
+        }
+        let secrets = match types.body.secrets.as_slice() {
+            [] => String::new(),
+            secrets => format!("    secrets: {},\n", list(secrets.to_vec())),
+        };
+        let docs = request.docs();
+        if !docs.is_empty() {
+            write!(all, "\n/**").unwrap();
+            docs.iter()
+                .for_each(|line| write!(all, "\n *{line}").unwrap());
+            write!(all, "\n */").unwrap();
+        }
+        arguments.push("signal?: AbortSignal".into());
+        options.push("signal");
+        writeln!(
+            all,
+            "\nexport const {} = ({}) =>\n  call<{}>()({{\n    method: '{}',\n    address: path`{}`,\n    \
+             statuses: {:?},\n    fields: {},\n    errors: {},\n{secrets}    {},\n  }})",
+            camel_case(*request),
+            arguments.join(", "),
+            in_typescript(&types.answer),
+            spec.method.name(),
+            spec.path.replace('{', "${"),
+            spec.statuses,
+            list(types.answer.fields),
+            list(spec.errors.iter().map(|code| code_name(*code))),
+            options.join(", "),
+        )
+        .unwrap();
+    }
+    all
+}
+
+/// With the prefix of the import, also inside `Page<Customer>`.
+fn in_typescript(it: &Type) -> String {
+    if it.is_nothing() {
+        return "null".into();
+    }
+    format!("T.{}", it.name.replace('<', "<T."))
+}
+
+fn read_json(path: &Path) -> Value {
+    let text = fs::read_to_string(path).unwrap_or_else(|_| panic!("{} is missing", path.display()));
+    serde_json::from_str(&text).unwrap()
+}
+
+fn example(request: Request) -> Value {
+    read_json(&folder("examples").join(snake_case(&format!("{request:?}")) + ".json"))
+}
+
+fn problem(code: Code) -> Value {
+    read_json(&folder("examples/problems").join(code_name(code) + ".json"))
+}
+
+fn codes() -> String {
+    let problem = Problem {
+        errors: vec![FieldProblem::in_field("", FieldCode::InvalidCharacters)],
+        ..Code::InvalidFields.into()
+    };
+    format!(
+        "{HEADER}import type {{ Code, Problem }} from './types.ts'\n\n\
+         /** What any request can have for an answer. */\n\
+         export const commonCodes = {} as const satisfies readonly Code[]\n\n\
+         /** What the server says about a text that isn't whole. It still needs the field. */\n\
+         export const invalidCharacters: Problem & {{ code: 'invalid_fields' }} = {}\n",
+        list(COMMON_ERRORS.iter().map(|code| code_name(*code))),
+        serde_json::to_string_pretty(&json!(problem)).unwrap(),
+    )
+}
+
+fn examples() -> String {
+    let mut all = format!(
+        "{HEADER}import type * as T from './types.ts'\n\n\
+         type Example<Query, Body, Answer> = {{\n  path: string\n  revision: number | null\n  \
+         query: Query\n  body: Body\n  status: number\n  answer: Answer\n}}\n\n\
+         /** One of each request, to use the screens without a server. The data is made up. */\n\
+         export const examples = {{\n"
+    );
+    for request in Request::ALL {
+        let types = request.types();
+        let names = [types.query, types.body, types.answer].map(|it| in_typescript(&it));
+        let content = serde_json::to_string_pretty(&example(*request)).unwrap();
+        writeln!(
+            all,
+            "  {}: {} satisfies Example<{}>,",
+            camel_case(*request),
+            content.replace('\n', "\n  "),
+            names.join(", ")
+        )
+        .unwrap();
+    }
+    all +=
+        "}\n\n/** One of each problem. */\nexport const problems: Record<T.Code, T.Problem> = {\n";
+    for code in Code::ALL {
+        let content = serde_json::to_string_pretty(&problem(*code)).unwrap();
+        writeln!(
+            all,
+            "  {}: {},",
+            code_name(*code),
+            content.replace('\n', "\n  ")
+        )
+        .unwrap();
+    }
+    all + "}\n"
+}
+
+#[test]
+fn the_files_of_the_screens_are_up_to_date() {
+    let folder = folder("../../web/src/contract");
+    let files = [
+        ("codes.ts", codes()),
+        ("examples.ts", examples()),
+        ("requests.ts", requests()),
+        ("types.ts", types()),
+    ];
+    if env::var_os("UPDATE_CONTRACT").is_some() {
+        for (name, content) in &files {
+            fs::write(folder.join(name), content).unwrap();
+        }
+    }
+    let mut found: Vec<_> = fs::read_dir(&folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    found.sort();
+    assert_eq!(
+        found,
+        files.each_ref().map(|(name, _)| *name),
+        "only made files go there"
+    );
+    for (name, content) in &files {
+        let saved = fs::read_to_string(folder.join(name)).unwrap();
+        assert!(
+            saved == *content,
+            "{name} is out of date, see docs/contrato.md"
+        );
+    }
+}
+
+/// Each problem of a list of requests that breaks a rule about where a request can be.
+fn misplaced(name: &str, spec: &Spec) -> Option<&'static str> {
+    let in_app = spec.path.starts_with("/app/");
+    // By its looks, in case someone gets the effect wrong.
+    let looks_like_issuing = ["issue", "cancel"].iter().any(|word| {
+        spec.path.contains(word)
+            || name.to_lowercase().contains(word)
+            || spec.body.contains("Issue")
+    });
+    match spec.effect {
+        Effect::Issues if !in_app => Some("only the application issues"),
+        Effect::Reads | Effect::Writes if looks_like_issuing => {
+            Some("it has to say that it issues")
+        }
+        Effect::Writes | Effect::Issues if spec.method == Method::Get => {
+            Some("a GET changes nothing")
+        }
+        _ if !in_app && !spec.path.starts_with("/api/v1/") => {
+            Some("neither in /app nor in /api/v1")
+        }
+        _ => None,
+    }
+}
+
+/// AGENTS.md: the API makes drafts, and the application is what issues.
+#[test]
+fn only_the_application_issues() {
+    for request in Request::ALL {
+        assert_eq!(
+            misplaced(&format!("{request:?}"), &request.spec()),
+            None,
+            "{request:?}"
+        );
+    }
+    let issue = Request::IssueDraft.spec();
+    assert_eq!(issue.effect, Effect::Issues);
+
+    let path = "/api/v1/companies/{company}/drafts/{id}/issue";
+    let refused = |spec| misplaced("IssueDraft", &spec).is_some();
+    assert!(refused(Spec { path, ..issue }));
+    assert!(refused(Spec {
+        path,
+        effect: Effect::Writes,
+        ..issue
+    }));
+    assert!(refused(Spec {
+        method: Method::Get,
+        ..issue
+    }));
+    // The most similar one that the API can have.
+    let save = Request::SaveDraft.spec();
+    let path = "/api/v1/companies/{company}/drafts/{id}";
+    assert_eq!(misplaced("SaveDraft", &Spec { path, ..save }), None);
+}
+
+/// A browser can repeat a GET by itself, and only the first PDF is the original.
+#[test]
+fn asking_for_the_pdf_is_never_a_get() {
+    let spec = Request::PrintDocument.spec();
+    assert_eq!((spec.method, spec.effect), (Method::Post, Effect::Writes));
+}
+
+#[test]
+fn every_request_is_different() {
+    let mut all: Vec<_> = Request::ALL
+        .iter()
+        .map(|request| (request.spec().path, request.spec().method.name()))
+        .collect();
+    all.sort();
+    all.dedup();
+    assert_eq!(all.len(), Request::ALL.len());
+}
+
+#[test]
+fn every_request_has_a_valid_example() {
+    for request in Request::ALL {
+        let (spec, types, example) = (request.spec(), request.types(), example(*request));
+        let fields: Vec<_> = example.as_object().unwrap().keys().collect();
+        assert_eq!(
+            fields,
+            ["answer", "body", "path", "query", "revision", "status"],
+            "{request:?}"
+        );
+        for (name, it) in [
+            ("query", &types.query),
+            ("body", &types.body),
+            ("answer", &types.answer),
+        ] {
+            assert_eq!(
+                (it.round_trip)(&example[name]).as_ref(),
+                Ok(&example[name]),
+                "{request:?} {name}"
+            );
+        }
+        let names = example["answer"]
+            .as_object()
+            .map(|it| it.keys().cloned().collect());
+        let names: Vec<_> = names.unwrap_or_default();
+        let mut fields = types.answer.fields.clone();
+        fields.sort();
+        // This one has two forms.
+        let expected = match request {
+            Request::AboutCode => vec!["for".to_string()],
+            _ => names,
+        };
+        assert_eq!(fields, expected, "{request:?}");
+        let status = u16::try_from(example["status"].as_u64().unwrap()).unwrap();
+        assert!(spec.statuses.contains(&status), "{request:?}");
+        assert!(request.is_answer(status, &example["answer"]), "{request:?}");
+        assert_eq!(
+            spec.statuses.contains(&204),
+            types.answer.is_nothing(),
+            "{request:?}"
+        );
+        assert_eq!(
+            example["revision"].is_i64(),
+            spec.needs_revision,
+            "{request:?}"
+        );
+
+        let path = example["path"].as_str().unwrap();
+        let (parts, pattern): (Vec<_>, Vec<_>) =
+            (path.split('/').collect(), spec.path.split('/').collect());
+        assert_eq!(parts.len(), pattern.len(), "{request:?}");
+        for (part, pattern) in parts.iter().zip(pattern) {
+            let fits = match pattern.starts_with('{') {
+                true => uuid::Uuid::parse_str(part).is_ok(),
+                false => *part == pattern,
+            };
+            assert!(fits, "{request:?} {part}");
+        }
+    }
+}
+
+#[test]
+fn every_code_has_a_valid_example() {
+    for code in Code::ALL {
+        let content = problem(*code);
+        let it: Problem = serde_json::from_value(content.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&it).unwrap(), content, "{code:?}");
+        assert_eq!(
+            (it.code, it.status, it.detail.as_str()),
+            (*code, code.status(), code.detail())
+        );
+        for error in &it.errors {
+            let path = error.pointer.split('/').skip(1).map(String::from).collect();
+            let same = FieldProblem::at(path, error.code, error.value.clone());
+            assert_eq!(*error, same, "{code:?}");
+            assert_eq!(error.value.is_some(), error.code.needs_value(), "{code:?}");
+        }
+        let has_errors = matches!(
+            code,
+            Code::InvalidRequest | Code::InvalidFields | Code::InvalidDraft
+        );
+        assert_eq!(!it.errors.is_empty(), has_errors, "{code:?}");
+        assert_eq!(
+            !it.to_confirm.is_empty(),
+            *code == Code::NeedsConfirmation,
+            "{code:?}"
+        );
+        let waits = matches!(
+            code,
+            Code::TooManyAttempts | Code::TryAgain | Code::SigningUnavailable
+        );
+        assert_eq!(it.retry_after.is_some(), waits, "{code:?}");
+        assert_eq!(
+            it.support_id.is_some(),
+            *code == Code::InternalError,
+            "{code:?}"
+        );
+    }
+}
+
+/// A code that nothing can answer would only be more text to translate.
+#[test]
+fn every_code_is_used() {
+    for code in Code::ALL {
+        let used = Request::ALL
+            .iter()
+            .any(|it| it.spec().errors.contains(code));
+        assert!(used != COMMON_ERRORS.contains(code), "{code:?}");
+    }
+}
+
+/// The folder doesn't keep examples of what is gone.
+#[test]
+fn no_example_is_left_over() {
+    let count = |name| {
+        let files = fs::read_dir(folder(name)).unwrap();
+        files
+            .filter(|it| it.as_ref().unwrap().path().is_file())
+            .count()
+    };
+    assert_eq!(count("examples"), Request::ALL.len());
+    assert_eq!(count("examples/problems"), Code::ALL.len());
+}
+
+/// Every place inside a value, as a pointer.
+fn places(value: &Value, here: &str, all: &mut Vec<String>) {
+    all.push(here.into());
+    match value {
+        Value::Array(items) => items
+            .iter()
+            .enumerate()
+            .for_each(|(i, it)| places(it, &format!("{here}/{i}"), all)),
+        Value::Object(fields) => fields
+            .iter()
+            .for_each(|(name, it)| places(it, &format!("{here}/{name}"), all)),
+        _ => {}
+    }
+}
+
+/// The body of every example, and the ones that no example has.
+fn bodies() -> Vec<(Request, Value)> {
+    let mut all: Vec<_> = Request::ALL
+        .iter()
+        .filter(|request| !request.types().body.is_nothing())
+        .map(|request| (*request, example(*request)["body"].clone()))
+        .collect();
+    let others = [
+        json!({ "action": "accept", "code": "abcd" }),
+        json!({ "action": "recover", "code": "abcd", "password": "uma frase" }),
+    ];
+    all.extend(others.map(|body| (Request::RedeemCode, body)));
+    all
+}
+
+/// Changes one place at a time in every body. `change` says whether it changed something.
+fn try_every_body(change: impl Fn(&mut Value) -> bool, check: impl Fn(&str, Problem)) -> usize {
+    let mut tried = 0;
+    for (request, original) in bodies() {
+        let body = request.types().body;
+        assert_eq!((body.read)(&original), Ok(()), "{request:?}");
+        let mut all = vec![];
+        places(&original, "", &mut all);
+        for place in all {
+            let mut changed = original.clone();
+            if !change(changed.pointer_mut(&place).unwrap()) {
+                continue;
+            }
+            tried += 1;
+            match (body.read)(&changed) {
+                Ok(()) => panic!("{request:?} takes a mistake in {place:?}"),
+                Err(problem) => {
+                    assert_eq!(problem.code, Code::InvalidRequest);
+                    check(&place, problem);
+                }
+            }
+        }
+    }
+    tried
+}
+
+/// The name can be anything that someone pasted in the wrong place, so it doesn't come back.
+#[test]
+fn unknown_fields_are_refused_in_every_body() {
+    let tried = try_every_body(
+        |it| {
+            let fields = it.as_object_mut();
+            fields
+                .map(|it| it.insert("quantidade".into(), json!("1")))
+                .is_some()
+        },
+        |place, problem| {
+            assert_eq!(problem.errors[0].pointer, place);
+            assert!(!json!(problem).to_string().contains("quantidade"));
+        },
+    );
+    assert!(tried > 8);
+}
+
+/// Only `null` means empty. A field that someone forgot could be an amount.
+#[test]
+fn every_field_of_every_body_has_to_be_there() {
+    let mut tried = 0;
+    for (request, original) in bodies() {
+        let mut all = vec![];
+        places(&original, "", &mut all);
+        for place in all {
+            let Some(fields) = original.pointer(&place).unwrap().as_object() else {
+                continue;
+            };
+            for name in fields.keys() {
+                let mut changed = original.clone();
+                let object = changed.pointer_mut(&place).unwrap();
+                object.as_object_mut().unwrap().remove(name);
+                let result = (request.types().body.read)(&changed);
+                assert!(result.is_err(), "{request:?} doesn't miss {place}/{name}");
+                tried += 1;
+            }
+        }
+    }
+    assert!(tried > 40);
+}
+
+/// And the ones that can be empty are the ones that say so.
+#[test]
+fn null_is_taken_where_a_draft_can_be_incomplete() {
+    let mut body = example(Request::SaveDraft)["body"].clone();
+    for name in [
+        "product_id",
+        "description",
+        "quantity",
+        "unit_price",
+        "vat_percent",
+    ] {
+        body["lines"][0][name] = Value::Null;
+    }
+    assert!(read::<SaveDraft>(body.to_string().as_bytes()).is_ok());
+    body["lines"][0]["discount_percent"] = Value::Null;
+    assert!(read::<SaveDraft>(body.to_string().as_bytes()).is_err());
+}
+
+#[test]
+fn amounts_are_never_numbers_in_a_body() {
+    let tried = try_every_body(
+        |it| {
+            let number = it.as_str().and_then(motor::parse_decimal);
+            let number = number.and_then(|it| it.to_string().parse::<serde_json::Number>().ok());
+            number.map(|number| *it = number.into()).is_some()
+        },
+        |place, problem| assert_eq!(problem.errors[0].pointer, place),
+    );
+    assert!(tried > 4);
+}
+
+/// The server refuses these with the line and the field of each one, together with everything else
+/// that is wrong. Here it would only be the first, as if the page was out of date.
+#[test]
+fn the_values_are_for_the_server_to_check() {
+    let mut body = example(Request::SaveDraft)["body"].clone();
+    body["date"] = json!("1999-12-31");
+    body["lines"][0]["quantity"] = json!("1,5");
+    body["lines"][1]["unit_price"] = json!("0.12345678901234567890123456789012");
+    let draft: SaveDraft = read(body.to_string().as_bytes()).unwrap();
+    assert_eq!(serde_json::to_value(draft).unwrap(), body);
+}
+
+/// In the answers, a number with a fraction could only be an amount that someone forgot to write as
+/// text.
+#[test]
+fn no_example_has_a_number_with_a_fraction() {
+    for request in Request::ALL {
+        let example = example(*request);
+        let mut all = vec![];
+        places(&example, "", &mut all);
+        for place in all {
+            let value = example.pointer(&place).unwrap();
+            assert!(!value.is_f64(), "{request:?} {place}");
+        }
+    }
+}
+
+#[test]
+fn a_mistake_in_a_line_says_where_it_is() {
+    let mut body = example(Request::SaveDraft)["body"].clone();
+    body["lines"][1]["quantity"] = json!(1.5);
+    let problem = read::<SaveDraft>(body.to_string().as_bytes()).unwrap_err();
+    let error = FieldProblem::in_line(2, "quantity", FieldCode::Invalid);
+    assert_eq!(problem.errors, [error]);
+
+    let place = |it: FieldProblem| (it.pointer, it.line, it.field);
+    let code = FieldCode::Invalid;
+    for (it, pointer, line, field) in [
+        (
+            FieldProblem::in_line(2, "quantity", code),
+            "/lines/1/quantity",
+            Some(2),
+            Some("quantity"),
+        ),
+        (
+            FieldProblem::in_line(1, "product.unit", code),
+            "/lines/0/product/unit",
+            Some(1),
+            Some("product.unit"),
+        ),
+        (
+            FieldProblem::in_line(2, "", code),
+            "/lines/1",
+            Some(2),
+            None,
+        ),
+        (
+            FieldProblem::in_field("date", code),
+            "/date",
+            None,
+            Some("date"),
+        ),
+        (
+            FieldProblem::in_field("customer.city", code),
+            "/customer/city",
+            None,
+            Some("customer.city"),
+        ),
+        (
+            FieldProblem::in_field("lines", code),
+            "/lines",
+            None,
+            Some("lines"),
+        ),
+        (FieldProblem::in_field("", code), "", None, None),
+    ] {
+        assert_eq!(place(it), (pointer.into(), line, field.map(String::from)));
+    }
+}
+
+#[test]
+fn the_text_says_what_the_value_is() {
+    for code in FieldCode::ALL {
+        let has_place = code.detail(Some("\u{1}")).contains('\u{1}');
+        assert_eq!(has_place, code.needs_value(), "{code:?}");
+    }
+    let problem = FieldProblem::in_field("password", FieldCode::TooShort).with_value("15");
+    assert_eq!(problem.detail, "Tem de ter pelo menos 15 caracteres.");
+    assert_eq!(problem.value.as_deref(), Some("15"));
+    let problem =
+        FieldProblem::in_field("date", FieldCode::DateBeforeLast).with_value("2027-01-15");
+    assert!(problem.detail.contains("2027-01-15"));
+}
+
+/// A warning to confirm is also in the other list, with its place.
+#[test]
+fn a_warning_has_the_same_name_in_both_lists() {
+    for (warning, code) in [
+        (Warning::FutureDate, FieldCode::FutureDate),
+        (Warning::ClockBehind, FieldCode::ClockBehind),
+    ] {
+        assert_eq!(json!(warning), json!(code));
+    }
+}
+
+#[test]
+fn whoever_has_to_change_the_password_does_nothing_else() {
+    let works = [
+        Request::GetSession,
+        Request::ChangePassword,
+        Request::SignOut,
+    ];
+    for request in Request::ALL {
+        let errors = request.spec().errors;
+        let expected = errors.contains(&Code::SignedOut) && !works.contains(request);
+        assert_eq!(
+            errors.contains(&Code::MustChangePassword),
+            expected,
+            "{request:?}"
+        );
+    }
+}
+
+/// Printing also writes, but someone who only reads can ask for the PDF.
+#[test]
+fn whoever_only_reads_changes_nothing() {
+    for request in Request::ALL {
+        let spec = request.spec();
+        let changes = spec.effect != Effect::Reads && *request != Request::PrintDocument;
+        let expected = changes && spec.path.contains("{company}");
+        assert_eq!(
+            spec.errors.contains(&Code::NotAllowed),
+            expected,
+            "{request:?}"
+        );
+    }
+}
+
+/// A secret that isn't whole is refused before it's sent, so the screen has to expect that.
+#[test]
+fn a_request_with_a_secret_can_refuse_its_fields() {
+    let with_secrets = |it: &&Request| !it.types().body.secrets.is_empty();
+    let all: Vec<_> = Request::ALL.iter().filter(with_secrets).collect();
+    assert_eq!(all.len(), 4);
+    for request in all {
+        assert!(
+            request.spec().errors.contains(&Code::InvalidFields),
+            "{request:?}"
+        );
+    }
+    assert_eq!(
+        Request::RedeemCode.types().body.secrets,
+        ["code", "password"]
+    );
+}
+
+/// Whoever changes the password already signed in, so only the current password can be wrong.
+#[test]
+fn a_wrong_password_never_blames_the_name() {
+    let errors = Request::ChangePassword.spec().errors;
+    assert!(!errors.contains(&Code::WrongCredentials));
+    let about_password = errors.iter().filter(|it| it.status() == 403);
+    for code in about_password {
+        assert!(!code.detail().contains("nome"), "{code:?}");
+    }
+}
+
+/// The screen offers the last invoice of a customer again. A note isn't one, and an invoice that was
+/// credited shouldn't be offered.
+#[test]
+fn a_list_of_documents_says_what_was_corrected() {
+    let answer = &example(Request::ListDocuments)["answer"];
+    let items = answer["items"].as_array().unwrap();
+    let (notes, invoices): (Vec<_>, Vec<_>) = items.iter().partition(|it| it["kind"] == "NC");
+    assert!(
+        notes
+            .iter()
+            .all(|it| it["corrects"]["document_number"].is_string())
+    );
+    assert!(invoices.iter().all(|it| it["corrects"].is_null()));
+    assert!(invoices.iter().any(|it| it["is_credited"] == true));
+    assert!(invoices.iter().any(|it| it["is_credited"] == false));
+}
+
+/// Only a new signature can be tried again. Without the key of a document that already exists, nothing
+/// changes by asking twice.
+#[test]
+fn only_issuing_waits_for_a_signature() {
+    for request in Request::ALL {
+        let signs = request.spec().errors.contains(&Code::SigningUnavailable);
+        assert_eq!(signs, *request == Request::IssueDraft, "{request:?}");
+    }
+}
+
+#[test]
+fn an_answer_has_to_be_in_the_table() {
+    let request = Request::DeleteDraft;
+    assert!(request.is_answer(204, &Value::Null));
+    assert!(!request.is_answer(200, &Value::Null));
+    assert!(request.is_answer(412, &problem(Code::ChangedMeanwhile)));
+    // One of every request.
+    assert!(request.is_answer(500, &problem(Code::InternalError)));
+    // Another status, a code that this request can't have, and something that isn't a problem.
+    assert!(!request.is_answer(409, &problem(Code::ChangedMeanwhile)));
+    assert!(!request.is_answer(410, &problem(Code::DraftDeleted)));
+    assert!(!request.is_answer(500, &json!({ "message": "error" })));
+
+    let mut more = problem(Code::ChangedMeanwhile);
+    more["constraint"] = json!("drafts_pkey");
+    assert!(!request.is_answer(412, &more));
+
+    let mut without_value = problem(Code::InvalidDraft);
+    assert!(Request::IssueDraft.is_answer(422, &without_value));
+    without_value["errors"][0]["value"] = Value::Null;
+    assert!(!Request::IssueDraft.is_answer(422, &without_value));
+
+    let mut draft = example(Request::GetDraft)["answer"].clone();
+    assert!(Request::GetDraft.is_answer(200, &draft));
+    draft.as_object_mut().unwrap().remove("corrects");
+    assert!(!Request::GetDraft.is_answer(200, &draft));
+}
+
+#[test]
+fn what_is_not_one_json_value_is_refused() {
+    for body in ["", "{", "[]", "null", "\u{feff}{}"] {
+        let problem = read::<SignIn>(body.as_bytes()).unwrap_err();
+        assert_eq!(problem.code, Code::InvalidRequest, "{body:?}");
+    }
+    let once = r#"{"login": "ana", "password": "x"}"#;
+    assert!(read::<SignIn>(once.as_bytes()).is_ok());
+    assert!(read::<SignIn>(format!("{once} {once}").as_bytes()).is_err());
+    // The second one would win, and whoever checked the first would never know.
+    let twice = r#"{"login": "ana", "login": "rui", "password": "x"}"#;
+    assert!(read::<SignIn>(twice.as_bytes()).is_err());
+}
+
+#[test]
+fn passwords_and_codes_never_show() {
+    let secret = "correct horse battery";
+    let body = json!({ "login": "ana", "password": secret });
+    let it: SignIn = read(body.to_string().as_bytes()).unwrap();
+    assert_eq!(it.password.expose(), secret);
+    assert!(!format!("{it:?}").contains(secret));
+
+    // Serde repeats what it got in some of its messages.
+    for body in [
+        json!({ "login": "ana", "password": [secret] }),
+        json!({ "login": "ana", "password": "x", secret: "x" }),
+        json!({ "login": "ana", "password": "x", "a": { secret: "x" } }),
+    ] {
+        let problem = read::<SignIn>(body.to_string().as_bytes()).unwrap_err();
+        assert!(!json!(problem).to_string().contains(secret));
+    }
+    // Cut in the middle, or with something wrong after a name that nobody knows.
+    for body in [
+        format!(r#"{{"action": "join", "{secret}": "#),
+        format!(r#"{{"action": "join", "{secret}": 1 2"#),
+        format!(r#"{{"{secret}": "\ud83d"}}"#),
+    ] {
+        let problem = read::<RedeemCode>(body.as_bytes()).unwrap_err();
+        assert!(!json!(problem).to_string().contains(secret), "{body}");
+        assert_eq!(problem.errors[0].pointer, "");
+    }
+    let body = json!({ "action": secret, "code": "x" });
+    let problem = read::<RedeemCode>(body.to_string().as_bytes()).unwrap_err();
+    assert!(!json!(problem).to_string().contains(secret));
+}
+
+/// The names here have to be the ones that the engine, SAF-T and the database use.
+#[test]
+fn the_names_are_the_ones_of_the_engine() {
+    use VatCategory::*;
+    for it in [Exempt, Reduced, Intermediate, Normal, NotSubject] {
+        let name = json!(it);
+        let known = motor::VatCategory::from_code(name.as_str().unwrap()).unwrap();
+        assert_eq!(format!("{known:?}"), format!("{it:?}"));
+    }
+    use motor::saft::{InvoiceType, ProductType};
+    for (it, known) in [
+        (DocumentKind::Invoice, InvoiceType::Invoice),
+        (
+            DocumentKind::SimplifiedInvoice,
+            InvoiceType::SimplifiedInvoice,
+        ),
+        (DocumentKind::InvoiceReceipt, InvoiceType::InvoiceReceipt),
+        (DocumentKind::DebitNote, InvoiceType::DebitNote),
+        (DocumentKind::CreditNote, InvoiceType::CreditNote),
+    ] {
+        assert_eq!(json!(it), known.code());
+    }
+    for (it, known) in [
+        (ProductKind::Product, ProductType::Product),
+        (ProductKind::Service, ProductType::Service),
+        (ProductKind::Other, ProductType::Other),
+        (ProductKind::ExciseDuty, ProductType::ExciseDuty),
+        (ProductKind::TaxOrCharge, ProductType::TaxOrCharge),
+    ] {
+        assert_eq!(json!(it), known.code());
+    }
+}

@@ -1,0 +1,9 @@
+{
+  "status": 429,
+  "code": "too_many_attempts",
+  "detail": "Demasiadas tentativas. Espere um pouco antes de tentar outra vez.",
+  "errors": [],
+  "to_confirm": [],
+  "retry_after": 60,
+  "support_id": null
+}

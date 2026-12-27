@@ -1,0 +1,9 @@
+{
+  "status": 503,
+  "code": "signing_unavailable",
+  "detail": "Não foi possível assinar o documento. Tente outra vez.",
+  "errors": [],
+  "to_confirm": [],
+  "retry_after": 5,
+  "support_id": null
+}

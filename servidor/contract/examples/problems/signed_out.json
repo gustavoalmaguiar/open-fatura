@@ -1,0 +1,9 @@
+{
+  "status": 401,
+  "code": "signed_out",
+  "detail": "A sessão terminou. Entre outra vez.",
+  "errors": [],
+  "to_confirm": [],
+  "retry_after": null,
+  "support_id": null
+}

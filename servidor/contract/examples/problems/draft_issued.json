@@ -1,0 +1,9 @@
+{
+  "status": 410,
+  "code": "draft_issued",
+  "detail": "O rascunho já foi emitido. Abra o documento.",
+  "errors": [],
+  "to_confirm": [],
+  "retry_after": null,
+  "support_id": null
+}

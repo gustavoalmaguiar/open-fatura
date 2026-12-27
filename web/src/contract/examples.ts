@@ -1,0 +1,1069 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Made from servidor/contract. To change it, see docs/contrato.md.
+
+import type * as T from './types.ts'
+
+type Example<Query, Body, Answer> = {
+  path: string
+  revision: number | null
+  query: Query
+  body: Body
+  status: number
+  answer: Answer
+}
+
+/** One of each request, to use the screens without a server. The data is made up. */
+export const examples = {
+  signIn: {
+    "answer": {
+      "companies": [
+        {
+          "company_id": "01980000-0000-7000-8000-000000000001",
+          "company_name": "Empresa de Exemplo, Lda.",
+          "role": "admin",
+          "user_code": "ana"
+        }
+      ],
+      "login": "ana",
+      "must_change_password": false
+    },
+    "body": {
+      "login": "ana",
+      "password": "uma frase só de exemplo"
+    },
+    "path": "/app/session",
+    "query": null,
+    "revision": null,
+    "status": 200
+  } satisfies Example<null, T.SignIn, T.Session>,
+  getSession: {
+    "answer": {
+      "companies": [
+        {
+          "company_id": "01980000-0000-7000-8000-000000000001",
+          "company_name": "Empresa de Exemplo, Lda.",
+          "role": "admin",
+          "user_code": "ana"
+        }
+      ],
+      "login": "ana",
+      "must_change_password": false
+    },
+    "body": null,
+    "path": "/app/session",
+    "query": null,
+    "revision": null,
+    "status": 200
+  } satisfies Example<null, null, T.Session>,
+  signOut: {
+    "answer": null,
+    "body": null,
+    "path": "/app/session",
+    "query": null,
+    "revision": null,
+    "status": 204
+  } satisfies Example<null, null, null>,
+  aboutCode: {
+    "answer": {
+      "company_name": "Empresa de Exemplo, Lda.",
+      "for": "invitation",
+      "name": "Ana Exemplo"
+    },
+    "body": {
+      "code": "0123-4567-89ab-cdef-0123-4567-89ab-cdef"
+    },
+    "path": "/app/codes/about",
+    "query": null,
+    "revision": null,
+    "status": 200
+  } satisfies Example<null, T.AboutCode, T.CodeUse>,
+  redeemCode: {
+    "answer": {
+      "login": "ana"
+    },
+    "body": {
+      "action": "join",
+      "code": "0123-4567-89ab-cdef-0123-4567-89ab-cdef",
+      "login": "ana",
+      "password": "uma frase só de exemplo"
+    },
+    "path": "/app/codes/redeem",
+    "query": null,
+    "revision": null,
+    "status": 200
+  } satisfies Example<null, T.RedeemCode, T.RedeemedCode>,
+  changePassword: {
+    "answer": null,
+    "body": {
+      "current": "uma frase só de exemplo",
+      "new": "outra frase só de exemplo"
+    },
+    "path": "/app/password",
+    "query": null,
+    "revision": null,
+    "status": 204
+  } satisfies Example<null, T.ChangePassword, null>,
+  getCompany: {
+    "answer": {
+      "address": "Avenida Inventada, 2",
+      "cash_vat": false,
+      "city": "Porto",
+      "id": "01980000-0000-7000-8000-000000000001",
+      "name": "Empresa de Exemplo, Lda.",
+      "nif": "599999993",
+      "postal_code": "4000-001",
+      "role": "admin",
+      "stopped": false,
+      "time_zone": "Europe/Lisbon",
+      "training": true
+    },
+    "body": null,
+    "path": "/app/companies/01980000-0000-7000-8000-000000000001",
+    "query": null,
+    "revision": null,
+    "status": 200
+  } satisfies Example<null, null, T.Company>,
+  listSeries: {
+    "answer": {
+      "items": [
+        {
+          "cash_vat": false,
+          "code": "FORMACAO",
+          "id": "01980000-0000-7000-9000-000000000001",
+          "kind": "FT",
+          "training": true
+        }
+      ]
+    },
+    "body": null,
+    "path": "/app/companies/01980000-0000-7000-8000-000000000001/series",
+    "query": null,
+    "revision": null,
+    "status": 200
+  } satisfies Example<null, null, T.SeriesList>,
+  listCustomers: {
+    "answer": {
+      "items": [
+        {
+          "address": "Rua Inventada, 1",
+          "city": "Lisboa",
+          "code": "C1",
+          "country": "PT",
+          "id": "01980000-0000-7000-b000-000000000001",
+          "name": "Cliente de Exemplo, Lda.",
+          "nif": "599999993",
+          "postal_code": "1000-001"
+        }
+      ],
+      "next": null
+    },
+    "body": null,
+    "path": "/app/companies/01980000-0000-7000-8000-000000000001/customers",
+    "query": {
+      "after": null,
+      "limit": 50,
+      "q": "exemplo"
+    },
+    "revision": null,
+    "status": 200
+  } satisfies Example<T.Search, null, T.Page<T.Customer>>,
+  getCustomer: {
+    "answer": {
+      "customer": {
+        "address": "Rua Inventada, 1",
+        "city": "Lisboa",
+        "code": "C1",
+        "country": "PT",
+        "id": "01980000-0000-7000-b000-000000000001",
+        "name": "Cliente de Exemplo, Lda.",
+        "nif": "599999993",
+        "postal_code": "1000-001"
+      },
+      "has_documents": false,
+      "warnings": []
+    },
+    "body": null,
+    "path": "/app/companies/01980000-0000-7000-8000-000000000001/customers/01980000-0000-7000-b000-000000000001",
+    "query": null,
+    "revision": null,
+    "status": 200
+  } satisfies Example<null, null, T.SavedCustomer>,
+  saveCustomer: {
+    "answer": {
+      "customer": {
+        "address": null,
+        "city": null,
+        "code": "2",
+        "country": "PT",
+        "id": "01980000-0000-7000-b000-000000000002",
+        "name": "Pessoa de Exemplo",
+        "nif": null,
+        "postal_code": null
+      },
+      "has_documents": false,
+      "warnings": [
+        {
+          "code": "customer_without_nif",
+          "detail": "A fatura precisa do NIF se o cliente for empresa ou tiver atividade aberta.",
+          "field": "nif",
+          "line": null,
+          "pointer": "/nif",
+          "value": null
+        },
+        {
+          "code": "customer_without_address",
+          "detail": "A fatura precisa da morada se o cliente for empresa ou tiver atividade aberta.",
+          "field": "address",
+          "line": null,
+          "pointer": "/address",
+          "value": null
+        }
+      ]
+    },
+    "body": {
+      "address": null,
+      "city": null,
+      "code": null,
+      "country": "PT",
+      "name": "Pessoa de Exemplo",
+      "nif": null,
+      "postal_code": null
+    },
+    "path": "/app/companies/01980000-0000-7000-8000-000000000001/customers/01980000-0000-7000-b000-000000000002",
+    "query": null,
+    "revision": null,
+    "status": 201
+  } satisfies Example<null, T.SaveCustomer, T.SavedCustomer>,
+  listProducts: {
+    "answer": {
+      "items": [
+        {
+          "code": "HORA",
+          "description": "Hora de consultoria",
+          "id": "01980000-0000-7000-c000-000000000001",
+          "kind": "S",
+          "unit": "h"
+        }
+      ],
+      "next": null
+    },
+    "body": null,
+    "path": "/app/companies/01980000-0000-7000-8000-000000000001/products",
+    "query": {
+      "after": null,
+      "limit": 50,
+      "q": "hora"
+    },
+    "revision": null,
+    "status": 200
+  } satisfies Example<T.Search, null, T.Page<T.Product>>,
+  getProduct: {
+    "answer": {
+      "has_documents": true,
+      "product": {
+        "code": "HORA",
+        "description": "Hora de consultoria",
+        "id": "01980000-0000-7000-c000-000000000001",
+        "kind": "S",
+        "unit": "h"
+      }
+    },
+    "body": null,
+    "path": "/app/companies/01980000-0000-7000-8000-000000000001/products/01980000-0000-7000-c000-000000000001",
+    "query": null,
+    "revision": null,
+    "status": 200
+  } satisfies Example<null, null, T.SavedProduct>,
+  saveProduct: {
+    "answer": {
+      "has_documents": false,
+      "product": {
+        "code": "HORA",
+        "description": "Hora de consultoria",
+        "id": "01980000-0000-7000-c000-000000000001",
+        "kind": "S",
+        "unit": "h"
+      }
+    },
+    "body": {
+      "code": null,
+      "description": "Hora de consultoria",
+      "kind": "S",
+      "unit": "h"
+    },
+    "path": "/app/companies/01980000-0000-7000-8000-000000000001/products/01980000-0000-7000-c000-000000000001",
+    "query": null,
+    "revision": null,
+    "status": 201
+  } satisfies Example<null, T.SaveProduct, T.SavedProduct>,
+  listDrafts: {
+    "answer": {
+      "items": [
+        {
+          "changed_at": 1798452900,
+          "changed_by": {
+            "kind": "person",
+            "name": "ana"
+          },
+          "corrects": null,
+          "created_by": {
+            "kind": "person",
+            "name": "ana"
+          },
+          "customer_missing": false,
+          "customer_name": "Cliente de Exemplo, Lda.",
+          "date": null,
+          "id": "01980000-0000-7000-a000-000000000001",
+          "lines": 2,
+          "revision": 4,
+          "series_id": "01980000-0000-7000-9000-000000000001"
+        },
+        {
+          "changed_at": 1798452900,
+          "changed_by": {
+            "kind": "person",
+            "name": "ana"
+          },
+          "corrects": "FT FORMACAO/6",
+          "created_by": {
+            "kind": "person",
+            "name": "ana"
+          },
+          "customer_missing": false,
+          "customer_name": "Cliente de Exemplo, Lda.",
+          "date": null,
+          "id": "01980000-0000-7000-a000-000000000002",
+          "lines": 1,
+          "revision": 4,
+          "series_id": "01980000-0000-7000-9000-000000000002"
+        }
+      ],
+      "next": null
+    },
+    "body": null,
+    "path": "/app/companies/01980000-0000-7000-8000-000000000001/drafts",
+    "query": {
+      "after": null,
+      "limit": null
+    },
+    "revision": null,
+    "status": 200
+  } satisfies Example<T.List, null, T.Page<T.DraftSummary>>,
+  getDraft: {
+    "answer": {
+      "cash_vat": false,
+      "changed_at": 1798452900,
+      "changed_by": {
+        "kind": "person",
+        "name": "ana"
+      },
+      "corrects": null,
+      "created_by": {
+        "kind": "person",
+        "name": "ana"
+      },
+      "customer": {
+        "address": "Rua Inventada, 1",
+        "city": "Lisboa",
+        "code": "C1",
+        "country": "PT",
+        "id": "01980000-0000-7000-b000-000000000001",
+        "name": "Cliente de Exemplo, Lda.",
+        "nif": "599999993",
+        "postal_code": "1000-001"
+      },
+      "customer_missing": false,
+      "date": null,
+      "fingerprint": "5f1d7a84db00d2fce00b31a7fc73224f1d5f0a0d4c1b8e6f3a9c2b7d8e4f6a10",
+      "id": "01980000-0000-7000-a000-000000000001",
+      "lines": [
+        {
+          "corrects": null,
+          "description": null,
+          "discount_percent": "0",
+          "exemption_code": null,
+          "product": {
+            "code": "HORA",
+            "description": "Hora de consultoria",
+            "id": "01980000-0000-7000-c000-000000000001",
+            "kind": "S",
+            "unit": "h"
+          },
+          "quantity": "10",
+          "tax_point_date": null,
+          "tax_region": "PT",
+          "unit_price": "45.00",
+          "units_returned": null,
+          "vat_category": "NOR",
+          "vat_correction": null,
+          "vat_percent": "23"
+        },
+        {
+          "corrects": null,
+          "description": "Livro técnico, 2.ª edição",
+          "discount_percent": "10",
+          "exemption_code": null,
+          "product": {
+            "code": "LIVRO",
+            "description": "Livro técnico",
+            "id": "01980000-0000-7000-c000-000000000002",
+            "kind": "P",
+            "unit": "un"
+          },
+          "quantity": "2",
+          "tax_point_date": "2026-12-20",
+          "tax_region": "PT",
+          "unit_price": "19.905",
+          "units_returned": null,
+          "vat_category": "RED",
+          "vat_correction": null,
+          "vat_percent": "6"
+        }
+      ],
+      "revision": 4,
+      "series_id": "01980000-0000-7000-9000-000000000001",
+      "today": "2026-12-28"
+    },
+    "body": null,
+    "path": "/app/companies/01980000-0000-7000-8000-000000000001/drafts/01980000-0000-7000-a000-000000000001",
+    "query": null,
+    "revision": null,
+    "status": 200
+  } satisfies Example<null, null, T.Draft>,
+  saveDraft: {
+    "answer": {
+      "changed_at": 1798452900,
+      "id": "01980000-0000-7000-a000-000000000001",
+      "revision": 4
+    },
+    "body": {
+      "customer": {
+        "record": "01980000-0000-7000-b000-000000000001"
+      },
+      "date": null,
+      "lines": [
+        {
+          "description": null,
+          "discount_percent": "0",
+          "exemption_code": null,
+          "product_id": "01980000-0000-7000-c000-000000000001",
+          "quantity": "10",
+          "tax_point_date": null,
+          "tax_region": "PT",
+          "unit_price": "45.00",
+          "vat_category": "NOR",
+          "vat_percent": "23"
+        },
+        {
+          "description": "Livro técnico, 2.ª edição",
+          "discount_percent": "10",
+          "exemption_code": null,
+          "product_id": "01980000-0000-7000-c000-000000000002",
+          "quantity": "2",
+          "tax_point_date": "2026-12-20",
+          "tax_region": "PT",
+          "unit_price": "19.905",
+          "vat_category": "RED",
+          "vat_percent": "6"
+        }
+      ],
+      "series_id": "01980000-0000-7000-9000-000000000001"
+    },
+    "path": "/app/companies/01980000-0000-7000-8000-000000000001/drafts/01980000-0000-7000-a000-000000000001",
+    "query": null,
+    "revision": 3,
+    "status": 200
+  } satisfies Example<null, T.SaveDraft, T.SavedDraft>,
+  deleteDraft: {
+    "answer": null,
+    "body": null,
+    "path": "/app/companies/01980000-0000-7000-8000-000000000001/drafts/01980000-0000-7000-a000-000000000001",
+    "query": null,
+    "revision": 4,
+    "status": 204
+  } satisfies Example<null, null, null>,
+  checkDraft: {
+    "answer": {
+      "date": "2026-12-28",
+      "fingerprint": "5f1d7a84db00d2fce00b31a7fc73224f1d5f0a0d4c1b8e6f3a9c2b7d8e4f6a10",
+      "problems": [],
+      "revision": 4,
+      "to_confirm": [
+        "clock_behind"
+      ],
+      "totals": {
+        "gross": "591.48",
+        "net": "485.83",
+        "taxes": [
+          {
+            "base": "35.83",
+            "tax_region": "PT",
+            "vat": "2.15",
+            "vat_category": "RED",
+            "vat_percent": "6"
+          },
+          {
+            "base": "450.00",
+            "tax_region": "PT",
+            "vat": "103.50",
+            "vat_category": "NOR",
+            "vat_percent": "23"
+          }
+        ],
+        "vat": "105.65"
+      },
+      "warnings": [
+        {
+          "code": "clock_behind",
+          "detail": "O relógio do servidor está atrasado em relação ao último documento. Confirme a hora.",
+          "field": null,
+          "line": null,
+          "pointer": "",
+          "value": null
+        }
+      ]
+    },
+    "body": null,
+    "path": "/app/companies/01980000-0000-7000-8000-000000000001/drafts/01980000-0000-7000-a000-000000000001/check",
+    "query": null,
+    "revision": null,
+    "status": 200
+  } satisfies Example<null, null, T.DraftCheck>,
+  issueDraft: {
+    "answer": {
+      "atcud": "ABCD1234-7",
+      "cancellation": null,
+      "cash_vat": false,
+      "corrects": null,
+      "customer": {
+        "address": "Rua Inventada, 1",
+        "city": "Lisboa",
+        "country": "PT",
+        "id": "01980000-0000-7000-b000-000000000001",
+        "name": "Cliente de Exemplo, Lda.",
+        "nif": "599999993",
+        "postal_code": "1000-001"
+      },
+      "date": "2026-12-28",
+      "document_number": "FT FORMACAO/7",
+      "id": "01980000-0000-7000-a000-000000000001",
+      "kind": "FT",
+      "lines": [
+        {
+          "corrects_line": null,
+          "description": "Hora de consultoria",
+          "discount_percent": "0",
+          "exemption_code": null,
+          "exemption_mention": null,
+          "product_code": "HORA",
+          "product_id": "01980000-0000-7000-c000-000000000001",
+          "quantity": "10",
+          "tax_point_date": "2026-12-28",
+          "tax_region": "PT",
+          "unit": "h",
+          "unit_price": "45.00",
+          "units_returned": null,
+          "vat_category": "NOR",
+          "vat_correction": null,
+          "vat_percent": "23"
+        },
+        {
+          "corrects_line": null,
+          "description": "Livro técnico, 2.ª edição",
+          "discount_percent": "10",
+          "exemption_code": null,
+          "exemption_mention": null,
+          "product_code": "LIVRO",
+          "product_id": "01980000-0000-7000-c000-000000000002",
+          "quantity": "2",
+          "tax_point_date": "2026-12-20",
+          "tax_region": "PT",
+          "unit": "un",
+          "unit_price": "19.905",
+          "units_returned": null,
+          "vat_category": "RED",
+          "vat_correction": null,
+          "vat_percent": "6"
+        }
+      ],
+      "original_printed": false,
+      "series_id": "01980000-0000-7000-9000-000000000001",
+      "system_entry_date": "2026-12-28T10:15:30",
+      "totals": {
+        "gross": "591.48",
+        "net": "485.83",
+        "taxes": [
+          {
+            "base": "35.83",
+            "tax_region": "PT",
+            "vat": "2.15",
+            "vat_category": "RED",
+            "vat_percent": "6"
+          },
+          {
+            "base": "450.00",
+            "tax_region": "PT",
+            "vat": "103.50",
+            "vat_category": "NOR",
+            "vat_percent": "23"
+          }
+        ],
+        "vat": "105.65"
+      },
+      "training": true,
+      "user_code": "ana"
+    },
+    "body": {
+      "confirmed": [
+        "clock_behind"
+      ],
+      "fingerprint": "5f1d7a84db00d2fce00b31a7fc73224f1d5f0a0d4c1b8e6f3a9c2b7d8e4f6a10"
+    },
+    "path": "/app/companies/01980000-0000-7000-8000-000000000001/drafts/01980000-0000-7000-a000-000000000001/issue",
+    "query": null,
+    "revision": null,
+    "status": 200
+  } satisfies Example<null, T.IssueDraft, T.Document>,
+  listDocuments: {
+    "answer": {
+      "items": [
+        {
+          "corrects": {
+            "document_number": "FT FORMACAO/6",
+            "id": "01980000-0000-7000-a000-000000000009"
+          },
+          "customer_id": "01980000-0000-7000-b000-000000000001",
+          "customer_name": "Cliente de Exemplo, Lda.",
+          "customer_nif": "599999993",
+          "date": "2026-12-28",
+          "document_number": "NC FORMACAO/1",
+          "gross": "55.35",
+          "id": "01980000-0000-7000-a000-000000000002",
+          "is_cancelled": false,
+          "is_credited": false,
+          "kind": "NC",
+          "net": "45.00",
+          "saved_at": 1798453900,
+          "series_id": "01980000-0000-7000-9000-000000000002",
+          "vat": "10.35"
+        },
+        {
+          "corrects": null,
+          "customer_id": "01980000-0000-7000-b000-000000000001",
+          "customer_name": "Cliente de Exemplo, Lda.",
+          "customer_nif": "599999993",
+          "date": "2026-12-28",
+          "document_number": "FT FORMACAO/7",
+          "gross": "591.48",
+          "id": "01980000-0000-7000-a000-000000000001",
+          "is_cancelled": false,
+          "is_credited": false,
+          "kind": "FT",
+          "net": "485.83",
+          "saved_at": 1798452900,
+          "series_id": "01980000-0000-7000-9000-000000000001",
+          "vat": "105.65"
+        },
+        {
+          "corrects": null,
+          "customer_id": "01980000-0000-7000-b000-000000000001",
+          "customer_name": "Cliente de Exemplo, Lda.",
+          "customer_nif": "599999993",
+          "date": "2026-12-28",
+          "document_number": "FT FORMACAO/6",
+          "gross": "591.48",
+          "id": "01980000-0000-7000-a000-000000000009",
+          "is_cancelled": false,
+          "is_credited": true,
+          "kind": "FT",
+          "net": "485.83",
+          "saved_at": 1798451900,
+          "series_id": "01980000-0000-7000-9000-000000000001",
+          "vat": "105.65"
+        }
+      ],
+      "next": "eyJhIjoxfQ"
+    },
+    "body": null,
+    "path": "/app/companies/01980000-0000-7000-8000-000000000001/documents",
+    "query": {
+      "after": null,
+      "customer_id": "01980000-0000-7000-b000-000000000001",
+      "limit": 20
+    },
+    "revision": null,
+    "status": 200
+  } satisfies Example<T.ListDocuments, null, T.Page<T.DocumentSummary>>,
+  getDocument: {
+    "answer": {
+      "atcud": "EFGH5678-1",
+      "cancellation": null,
+      "cash_vat": false,
+      "corrects": {
+        "document_number": "FT FORMACAO/6",
+        "id": "01980000-0000-7000-a000-000000000009",
+        "reason": "Hora que não foi feita"
+      },
+      "customer": {
+        "address": "Rua Inventada, 1",
+        "city": "Lisboa",
+        "country": "PT",
+        "id": "01980000-0000-7000-b000-000000000001",
+        "name": "Cliente de Exemplo, Lda.",
+        "nif": "599999993",
+        "postal_code": "1000-001"
+      },
+      "date": "2026-12-28",
+      "document_number": "NC FORMACAO/1",
+      "id": "01980000-0000-7000-a000-000000000002",
+      "kind": "NC",
+      "lines": [
+        {
+          "corrects_line": 1,
+          "description": "Hora de consultoria",
+          "discount_percent": "0",
+          "exemption_code": null,
+          "exemption_mention": null,
+          "product_code": "HORA",
+          "product_id": "01980000-0000-7000-c000-000000000001",
+          "quantity": "1",
+          "tax_point_date": "2026-12-28",
+          "tax_region": "PT",
+          "unit": "h",
+          "unit_price": "45.00",
+          "units_returned": true,
+          "vat_category": "NOR",
+          "vat_correction": null,
+          "vat_percent": "23"
+        }
+      ],
+      "original_printed": true,
+      "series_id": "01980000-0000-7000-9000-000000000002",
+      "system_entry_date": "2026-12-28T10:15:30",
+      "totals": {
+        "gross": "55.35",
+        "net": "45.00",
+        "taxes": [
+          {
+            "base": "45.00",
+            "tax_region": "PT",
+            "vat": "10.35",
+            "vat_category": "NOR",
+            "vat_percent": "23"
+          }
+        ],
+        "vat": "10.35"
+      },
+      "training": true,
+      "user_code": "ana"
+    },
+    "body": null,
+    "path": "/app/companies/01980000-0000-7000-8000-000000000001/documents/01980000-0000-7000-a000-000000000002",
+    "query": null,
+    "revision": null,
+    "status": 200
+  } satisfies Example<null, null, T.Document>,
+  printDocument: {
+    "answer": {
+      "file_name": "FT-FORMACAO-7.pdf",
+      "is_original": true,
+      "pdf": "JVBERi0xLjcKJSVFT0YK"
+    },
+    "body": null,
+    "path": "/app/companies/01980000-0000-7000-8000-000000000001/documents/01980000-0000-7000-a000-000000000001/pdf",
+    "query": null,
+    "revision": null,
+    "status": 200
+  } satisfies Example<null, null, T.PrintedDocument>,
+}
+
+/** One of each problem. */
+export const problems: Record<T.Code, T.Problem> = {
+  invalid_request: {
+    "code": "invalid_request",
+    "detail": "Esta página está desatualizada. Copie o que escreveu e recarregue-a.",
+    "errors": [
+      {
+        "code": "invalid",
+        "detail": "O valor não é válido.",
+        "field": "quantity",
+        "line": 1,
+        "pointer": "/lines/0/quantity",
+        "value": null
+      }
+    ],
+    "retry_after": null,
+    "status": 400,
+    "support_id": null,
+    "to_confirm": []
+  },
+  signed_out: {
+    "code": "signed_out",
+    "detail": "A sessão terminou. Entre outra vez.",
+    "errors": [],
+    "retry_after": null,
+    "status": 401,
+    "support_id": null,
+    "to_confirm": []
+  },
+  wrong_credentials: {
+    "code": "wrong_credentials",
+    "detail": "O nome ou a palavra-passe não estão certos.",
+    "errors": [],
+    "retry_after": null,
+    "status": 401,
+    "support_id": null,
+    "to_confirm": []
+  },
+  wrong_password: {
+    "code": "wrong_password",
+    "detail": "A palavra-passe atual não está certa.",
+    "errors": [],
+    "retry_after": null,
+    "status": 403,
+    "support_id": null,
+    "to_confirm": []
+  },
+  must_change_password: {
+    "code": "must_change_password",
+    "detail": "Antes de continuar, tem de mudar a palavra-passe.",
+    "errors": [],
+    "retry_after": null,
+    "status": 403,
+    "support_id": null,
+    "to_confirm": []
+  },
+  not_allowed: {
+    "code": "not_allowed",
+    "detail": "Não tem permissão para isto. Peça a um administrador da empresa.",
+    "errors": [],
+    "retry_after": null,
+    "status": 403,
+    "support_id": null,
+    "to_confirm": []
+  },
+  other_site: {
+    "code": "other_site",
+    "detail": "O pedido veio de outro endereço. Abra o programa no endereço habitual e tente outra vez.",
+    "errors": [],
+    "retry_after": null,
+    "status": 403,
+    "support_id": null,
+    "to_confirm": []
+  },
+  not_found: {
+    "code": "not_found",
+    "detail": "Não existe, ou já não tem acesso.",
+    "errors": [],
+    "retry_after": null,
+    "status": 404,
+    "support_id": null,
+    "to_confirm": []
+  },
+  draft_changed: {
+    "code": "draft_changed",
+    "detail": "O rascunho mudou desde que o viu. Reveja-o antes de emitir.",
+    "errors": [],
+    "retry_after": null,
+    "status": 409,
+    "support_id": null,
+    "to_confirm": []
+  },
+  needs_confirmation: {
+    "code": "needs_confirmation",
+    "detail": "É preciso confirmar os avisos antes de emitir.",
+    "errors": [],
+    "retry_after": null,
+    "status": 409,
+    "support_id": null,
+    "to_confirm": [
+      "clock_behind"
+    ]
+  },
+  series_closed: {
+    "code": "series_closed",
+    "detail": "A série está fechada. Escolha outra.",
+    "errors": [],
+    "retry_after": null,
+    "status": 409,
+    "support_id": null,
+    "to_confirm": []
+  },
+  company_stopped: {
+    "code": "company_stopped",
+    "detail": "Não se pode emitir, porque um documento já emitido foi alterado. Avise quem gere o programa: é preciso um relatório técnico para continuar.",
+    "errors": [],
+    "retry_after": null,
+    "status": 409,
+    "support_id": null,
+    "to_confirm": []
+  },
+  login_taken: {
+    "code": "login_taken",
+    "detail": "Esse nome de entrada já existe. Se for o seu, entre e aceite o convite. Se não, escolha outro.",
+    "errors": [],
+    "retry_after": null,
+    "status": 409,
+    "support_id": null,
+    "to_confirm": []
+  },
+  already_member: {
+    "code": "already_member",
+    "detail": "Já faz parte desta empresa. Pode entrar nela sem o convite.",
+    "errors": [],
+    "retry_after": null,
+    "status": 409,
+    "support_id": null,
+    "to_confirm": []
+  },
+  draft_deleted: {
+    "code": "draft_deleted",
+    "detail": "O rascunho foi apagado. Se ainda precisa dele, crie outro.",
+    "errors": [],
+    "retry_after": null,
+    "status": 410,
+    "support_id": null,
+    "to_confirm": []
+  },
+  draft_issued: {
+    "code": "draft_issued",
+    "detail": "O rascunho já foi emitido. Abra o documento.",
+    "errors": [],
+    "retry_after": null,
+    "status": 410,
+    "support_id": null,
+    "to_confirm": []
+  },
+  changed_meanwhile: {
+    "code": "changed_meanwhile",
+    "detail": "Foi alterado entretanto noutro sítio. Compare as duas versões antes de gravar.",
+    "errors": [],
+    "retry_after": null,
+    "status": 412,
+    "support_id": null,
+    "to_confirm": []
+  },
+  too_large: {
+    "code": "too_large",
+    "detail": "O pedido é demasiado grande. Divida-o em partes.",
+    "errors": [],
+    "retry_after": null,
+    "status": 413,
+    "support_id": null,
+    "to_confirm": []
+  },
+  invalid_draft: {
+    "code": "invalid_draft",
+    "detail": "O rascunho ainda não pode ser emitido. Corrija os campos assinalados.",
+    "errors": [
+      {
+        "code": "date_before_last",
+        "detail": "A série já tem um documento de 2027-01-15. Escolha esse dia ou um posterior, ou outra série.",
+        "field": "date",
+        "line": null,
+        "pointer": "/date",
+        "value": "2027-01-15"
+      },
+      {
+        "code": "negative",
+        "detail": "Não pode ser negativo.",
+        "field": "unit_price",
+        "line": 3,
+        "pointer": "/lines/2/unit_price",
+        "value": null
+      },
+      {
+        "code": "cannot_print",
+        "detail": "O PDF não sabe escrever 😀. Retire ou troque esses caracteres.",
+        "field": "description",
+        "line": 1,
+        "pointer": "/lines/0/description",
+        "value": "😀"
+      }
+    ],
+    "retry_after": null,
+    "status": 422,
+    "support_id": null,
+    "to_confirm": []
+  },
+  invalid_fields: {
+    "code": "invalid_fields",
+    "detail": "Há campos por corrigir.",
+    "errors": [
+      {
+        "code": "too_short",
+        "detail": "Tem de ter pelo menos 15 caracteres.",
+        "field": "password",
+        "line": null,
+        "pointer": "/password",
+        "value": "15"
+      },
+      {
+        "code": "invalid_login",
+        "detail": "Use entre 3 e 100 caracteres: letras sem acentos, algarismos e ._@+-.",
+        "field": "login",
+        "line": null,
+        "pointer": "/login",
+        "value": null
+      }
+    ],
+    "retry_after": null,
+    "status": 422,
+    "support_id": null,
+    "to_confirm": []
+  },
+  invalid_code: {
+    "code": "invalid_code",
+    "detail": "O código não existe, já foi usado ou passou do prazo. Peça outro a quem lho deu.",
+    "errors": [],
+    "retry_after": null,
+    "status": 422,
+    "support_id": null,
+    "to_confirm": []
+  },
+  precondition_required: {
+    "code": "precondition_required",
+    "detail": "Esta página não disse que versão estava a alterar. Copie o que escreveu e recarregue-a.",
+    "errors": [],
+    "retry_after": null,
+    "status": 428,
+    "support_id": null,
+    "to_confirm": []
+  },
+  too_many_attempts: {
+    "code": "too_many_attempts",
+    "detail": "Demasiadas tentativas. Espere um pouco antes de tentar outra vez.",
+    "errors": [],
+    "retry_after": 60,
+    "status": 429,
+    "support_id": null,
+    "to_confirm": []
+  },
+  internal_error: {
+    "code": "internal_error",
+    "detail": "Algo falhou no servidor, e pode ter ficado feito. Se estava a emitir, volte a emitir este mesmo rascunho, e não crie outro.",
+    "errors": [],
+    "retry_after": null,
+    "status": 500,
+    "support_id": "01980000-0000-7000-d000-000000000001",
+    "to_confirm": []
+  },
+  try_again: {
+    "code": "try_again",
+    "detail": "O servidor está ocupado, e este pedido não foi feito. Repita-o tal como estava.",
+    "errors": [],
+    "retry_after": 1,
+    "status": 503,
+    "support_id": null,
+    "to_confirm": []
+  },
+  signing_unavailable: {
+    "code": "signing_unavailable",
+    "detail": "Não foi possível assinar o documento. Tente outra vez.",
+    "errors": [],
+    "retry_after": 5,
+    "status": 503,
+    "support_id": null,
+    "to_confirm": []
+  },
+}
