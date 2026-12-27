@@ -882,8 +882,7 @@ fn a_request_with_a_secret_can_refuse_its_fields() {
 fn a_wrong_password_never_blames_the_name() {
     let errors = Request::ChangePassword.spec().errors;
     assert!(!errors.contains(&Code::WrongCredentials));
-    let about_password = errors.iter().filter(|it| it.status() == 403);
-    for code in about_password {
+    for code in errors.iter().filter(|it| it.status() == 403) {
         assert!(!code.detail().contains("nome"), "{code:?}");
     }
 }
@@ -981,7 +980,7 @@ fn passwords_and_codes_never_show() {
         format!(r#"{{"{secret}": "\ud83d"}}"#),
     ] {
         let problem = read::<RedeemCode>(body.as_bytes()).unwrap_err();
-        assert!(!json!(problem).to_string().contains(secret), "{body}");
+        assert!(!json!(problem).to_string().contains(secret));
         assert_eq!(problem.errors[0].pointer, "");
     }
     let body = json!({ "action": secret, "code": "x" });
