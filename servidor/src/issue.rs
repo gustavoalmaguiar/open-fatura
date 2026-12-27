@@ -503,8 +503,7 @@ impl Issuer {
     }
 }
 
-/// Starts a transaction for one company. The company is only set until the end of it, so the next
-/// one to use the connection has to say which company it wants.
+/// Starts a transaction for one company, to read and write.
 ///
 /// Read committed is needed: after waiting for a series, the next statement has to see what the
 /// others saved in the meantime.
@@ -512,14 +511,31 @@ pub(crate) async fn begin(
     pool: &PgPool,
     company: Uuid,
 ) -> Result<Transaction<'static, Postgres>, sqlx::Error> {
-    // Safe, because the only thing that varies is a UUID.
-    pool.begin_with(AssertSqlSafe(format!(
-        "begin isolation level read committed;
-         set local open_fatura.company_id = '{company}';
+    begin_as(pool, "read committed", company).await
+}
+
+/// Starts a transaction of this kind for one company. The company is only set until the end of it,
+/// so the next one to use the connection has to say which company it wants.
+///
+/// The kind can't change afterwards, because setting the company is already a query.
+pub(crate) async fn begin_as(
+    pool: &PgPool,
+    kind: &'static str,
+    company: Uuid,
+) -> Result<Transaction<'static, Postgres>, sqlx::Error> {
+    // Safe, because the kind is always written in the code.
+    let begin = AssertSqlSafe(format!(
+        "begin isolation level {kind};
          set local lock_timeout = '10s';
          set local idle_in_transaction_session_timeout = '30s'"
-    )))
-    .await
+    ));
+    let mut tx = pool.begin_with(begin).await?;
+    // What changes from one transaction to another goes here, always as a parameter.
+    sqlx::query("select set_config('open_fatura.company_id', $1, true)")
+        .bind(company.to_string())
+        .execute(&mut *tx)
+        .await?;
+    Ok(tx)
 }
 
 /// Nothing goes on until someone confirms every warning.
