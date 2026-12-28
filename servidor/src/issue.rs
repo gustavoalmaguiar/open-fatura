@@ -324,7 +324,7 @@ pub(crate) async fn descriptions(
 
 /// How many lines a document can have. In the worst case, this many take 3.7 seconds to print, and
 /// 950 MB.
-const LONGEST_DOCUMENT: usize = 2000;
+pub(crate) const LONGEST_DOCUMENT: usize = 2000;
 
 /// Whether a document has too many lines. `corrected` has the line of the invoice that each one
 /// corrects, if the invoice has it.

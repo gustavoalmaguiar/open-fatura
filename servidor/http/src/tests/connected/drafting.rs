@@ -16,7 +16,7 @@ fn customer(name: &str) -> Value {
     })
 }
 
-fn line(product: Uuid) -> Value {
+pub(super) fn line(product: Uuid) -> Value {
     json!({
         "product_id": product, "description": null, "quantity": "2", "unit_price": "10.00",
         "discount_percent": "0", "tax_region": "PT", "vat_category": "NOR", "vat_percent": "23",
@@ -25,7 +25,7 @@ fn line(product: Uuid) -> Value {
 }
 
 /// An invoice of 24.60, for the customer of the test.
-fn sale(company: &Company) -> Value {
+pub(super) fn sale(company: &Company) -> Value {
     json!({
         "series_id": company.series[0], "date": null, "customer": {"record": company.customer},
         "lines": [line(company.product)],
@@ -38,6 +38,23 @@ pub(super) fn since(asking: Asking, revision: Option<i64>) -> Asking {
         Some(revision) => asking.with("If-Match", &format!("\"{revision}\"")),
         None => asking.with("If-None-Match", "*"),
     }
+}
+
+/// A note for everything that is left of an invoice.
+pub(super) fn everything(series: Uuid, invoice: Uuid) -> Value {
+    let correction = json!({"everything": {"units_returned": true}});
+    note(series, invoice, &correction)
+}
+
+pub(super) fn note(series: Uuid, invoice: Uuid, correction: &Value) -> Value {
+    json!({
+        "series_id": series, "date": null, "invoice_id": invoice, "reason": "Engano",
+        "correction": correction,
+    })
+}
+
+pub(super) fn cancelling() -> Value {
+    json!({"reason": "Cliente errado", "original_recovered": true, "confirmed": []})
 }
 
 /// Sends it, waits for the answer and never reads it.
@@ -59,13 +76,13 @@ impl Browser<'_> {
         got.answers(request)
     }
 
-    async fn save(&self, draft: Uuid, revision: Option<i64>, body: &Value) -> Got {
+    pub(super) async fn save(&self, draft: Uuid, revision: Option<i64>, body: &Value) -> Got {
         self.save_as(Request::SaveDraft, draft, revision, body)
             .await
     }
 
     /// Also for customers and products.
-    async fn save_as(
+    pub(super) async fn save_as(
         &self,
         request: Request,
         id: Uuid,
@@ -76,7 +93,7 @@ impl Browser<'_> {
         self.server.send(&since(asking, revision)).await
     }
 
-    async fn delete(&self, draft: Uuid, revision: i64) -> Got {
+    pub(super) async fn delete(&self, draft: Uuid, revision: i64) -> Got {
         let asking = self.asking(Request::DeleteDraft, draft, &Value::Null);
         self.server.send(&since(asking, Some(revision))).await
     }
@@ -101,7 +118,7 @@ impl Browser<'_> {
     }
 
     /// The numbers of the documents, from the newest.
-    async fn numbers(&mut self) -> Vec<String> {
+    pub(super) async fn numbers(&mut self) -> Vec<String> {
         let list = self.gets(Request::ListDocuments, Uuid::nil()).await;
         let items = list["items"].as_array().unwrap().iter();
         let number = |it: &Value| it["document_number"].as_str().unwrap().to_string();
@@ -110,7 +127,7 @@ impl Browser<'_> {
 }
 
 /// The code and the place of each problem.
-fn told(problems: &Value) -> Vec<(&str, &str)> {
+pub(super) fn told(problems: &Value) -> Vec<(&str, &str)> {
     let problems = problems.as_array().unwrap().iter();
     let told = problems.map(|it| {
         (
@@ -122,7 +139,7 @@ fn told(problems: &Value) -> Vec<(&str, &str)> {
 }
 
 /// Runs this as someone with full access to the server, without the protections.
-async fn change(server: &Connected, sql: &str) {
+pub(super) async fn change(server: &Connected, sql: &str) {
     let mut admin = server.place.postgres.connect(ADMIN).await;
     let sql = format!("set session_replication_role = replica; {sql}");
     admin.execute(AssertSqlSafe(sql)).await.unwrap();
@@ -477,6 +494,7 @@ async fn whoever_only_reads_changes_nothing() {
     let Company {
         customer, product, ..
     } = server.company;
+    let kind = server.company.series[0];
     for (request, id) in [
         (Request::ListCustomers, draft),
         (Request::GetCustomer, customer),
@@ -488,6 +506,7 @@ async fn whoever_only_reads_changes_nothing() {
         (Request::ListDocuments, draft),
         (Request::GetDocument, issued),
         (Request::PrintDocument, issued),
+        (Request::GetCorrectable, issued),
     ] {
         reader.gets(request, id).await;
     }
@@ -497,6 +516,12 @@ async fn whoever_only_reads_changes_nothing() {
     got.refuses(Request::SaveDraft, Code::NotAllowed);
     let got = reader.delete(draft, 7).await;
     got.refuses(Request::DeleteDraft, Code::NotAllowed);
+    let note = since(
+        reader.asking(Request::SaveNote, draft, &everything(kind, issued)),
+        Some(7),
+    );
+    let got = server.send(&note).await;
+    got.refuses(Request::SaveNote, Code::NotAllowed);
     let product = json!({"code": null, "kind": "S", "description": "", "unit": ""});
     for (request, id, body) in [
         (
@@ -507,6 +532,7 @@ async fn whoever_only_reads_changes_nothing() {
         (Request::SaveProduct, draft, product),
         (Request::IssueDraft, draft, seen.clone()),
         (Request::IssueDraft, issued, seen),
+        (Request::CancelDocument, issued, cancelling()),
     ] {
         let mut asking = reader.asking(request, id, &body);
         if request.spec().needs_revision {
@@ -526,6 +552,7 @@ async fn whoever_only_reads_changes_nothing() {
 async fn nothing_of_another_company_shows() {
     let (server, elsewhere) = (Connected::usual().await, Connected::usual().await);
     let ana = Browser::with(&server, &server.company.ana);
+    let chefe = Browser::with(&server, &server.company.chefe);
     let mut theirs = Browser::with(&elsewhere, &elsewhere.company.ana);
     let (issued, draft) = (theirs.draft().await, theirs.draft().await);
     let seen = theirs.seen(issued).await;
@@ -555,6 +582,13 @@ async fn nothing_of_another_company_shows() {
         (Request::IssueDraft, issued, seen.clone()),
         (Request::ListDocuments, draft, Value::Null),
         (Request::GetDocument, issued, Value::Null),
+        (Request::GetCorrectable, issued, Value::Null),
+        (Request::CancelDocument, issued, cancelling()),
+        (
+            Request::SaveNote,
+            draft,
+            everything(elsewhere.company.series[0], issued),
+        ),
     ] {
         for company in [elsewhere.company.id, server.company.id] {
             let has_id = request.spec().path.contains("{id}");
@@ -562,7 +596,12 @@ async fn nothing_of_another_company_shows() {
                 continue;
             }
             let mut ask = asking(company, request, id, &body);
-            ask = ask.with("Cookie", ana.cookie.as_ref().unwrap());
+            // Whoever can't cancel here finds that out before anything else.
+            let asks = match request {
+                Request::CancelDocument => &chefe,
+                _ => &ana,
+            };
+            ask = ask.with("Cookie", asks.cookie.as_ref().unwrap());
             if request.spec().needs_revision {
                 ask = since(ask, Some(1));
             }
@@ -693,9 +732,9 @@ async fn an_odd_date_or_clock_has_to_be_confirmed() {
     );
 }
 
-/// The screens can only write invoices, and would erase what a note corrects.
+/// Whoever only knows invoices would erase what a note corrects.
 #[tokio::test]
-async fn a_draft_of_a_note_is_only_shown() {
+async fn a_draft_of_a_note_is_never_saved_as_an_invoice() {
     let server = Connected::usual().await;
     let mut ana = Browser::with(&server, &server.company.ana);
     let (invoice, app) = (
@@ -713,10 +752,7 @@ async fn a_draft_of_a_note_is_only_shown() {
     let revision = shown["revision"].as_i64();
     let got = ana.save(note, revision, &sale(&server.company)).await;
     let problem = got.refuses(Request::SaveDraft, Code::InvalidFields);
-    assert_eq!(
-        told(&json!(problem.errors)),
-        [("unsupported_type", "/series_id")]
-    );
+    assert_eq!(told(&json!(problem.errors)), [("other_draft", "")]);
     let seen = ana.seen(note).await;
     let issued = ana.issue(note, &seen).await.answers(Request::IssueDraft);
     assert_eq!(
@@ -1018,7 +1054,7 @@ async fn a_made_up_producer_never_mixes_with_another() {
     got.refuses(Request::GetDocument, Code::CompanyStopped);
 }
 
-async fn issue_one(server: &Connected) -> Uuid {
+pub(super) async fn issue_one(server: &Connected) -> Uuid {
     let mut ana = Browser::with(server, &server.company.ana);
     let draft = ana.draft().await;
     let seen = ana.seen(draft).await;

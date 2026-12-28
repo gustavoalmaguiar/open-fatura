@@ -1,0 +1,43 @@
+{
+  "path": "/app/companies/01980000-0000-7000-8000-000000000001/drafts/01980000-0000-7000-a000-000000000009/note",
+  "revision": 1,
+  "query": null,
+  "body": {
+    "series_id": "01980000-0000-7000-9000-000000000002",
+    "date": null,
+    "invoice_id": "01980000-0000-7000-a000-000000000001",
+    "reason": "Devolução de 2 horas e desconto",
+    "correction": {
+      "lines": [
+        {
+          "line_number": 1,
+          "change": {
+            "returned": {
+              "unit_value": null
+            }
+          },
+          "units": "2",
+          "description": null,
+          "tax_point_date": null
+        },
+        {
+          "line_number": 2,
+          "change": {
+            "less": {
+              "by": "1.50"
+            }
+          },
+          "units": "2",
+          "description": null,
+          "tax_point_date": null
+        }
+      ]
+    }
+  },
+  "status": 200,
+  "answer": {
+    "id": "01980000-0000-7000-a000-000000000009",
+    "revision": 2,
+    "changed_at": 1798456500
+  }
+}

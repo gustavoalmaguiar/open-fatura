@@ -5,6 +5,7 @@
 use crate::access::{Session, begin_for};
 use crate::draft::Draft;
 use crate::issue::{IssueError, Issuer, is_too_long, refuse};
+use crate::note::{Correctable, NoteCorrection};
 use crate::problem::{FieldProblem, ProblemCode, amount, date, storable};
 use serde::{Deserialize, Serialize};
 use sqlx::postgres::{PgConnection, PgPool};
@@ -140,6 +141,9 @@ pub struct OpenDraft {
     /// With what comes from the records and from the invoice. Its [`Draft::fingerprint`] is what
     /// issuing asks for.
     pub shown: Draft,
+    /// In a note, what someone chose to correct, to save it again with [`Issuer::save_note`]. `None` if it
+    /// can't be said like that.
+    pub correction: Option<NoteCorrection>,
 }
 
 /// What to save, and who saves it.
@@ -421,8 +425,26 @@ impl SavedDraft {
     }
 }
 
+/// What someone chose to correct in this invoice.
+async fn chosen(
+    tx: &mut PgConnection,
+    content: &DraftContent,
+    invoice: Uuid,
+) -> Result<Option<NoteCorrection>, sqlx::Error> {
+    let kind: Option<String> = sqlx::query_scalar(
+        "select kind from series where company_id = current_company() and id = $1",
+    )
+    .bind(content.series_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let invoice = Correctable::read(tx, invoice).await?;
+    Ok(kind
+        .zip(invoice)
+        .and_then(|(kind, invoice)| NoteCorrection::from_draft(content, &kind, &invoice)))
+}
+
 /// Why there is no such draft.
-async fn missing(tx: &mut PgConnection, draft: Uuid) -> Result<DraftError, sqlx::Error> {
+pub(crate) async fn missing(tx: &mut PgConnection, draft: Uuid) -> Result<DraftError, sqlx::Error> {
     let fate: Option<String> = sqlx::query_scalar("select draft_fate($1)")
         .bind(draft)
         .fetch_one(tx)
@@ -461,7 +483,8 @@ impl Issuer {
     /// again. Saving one that someone else saved in the meantime is refused, and gives that one. A draft
     /// that was deleted or issued never comes back.
     ///
-    /// The draft of a note never becomes an invoice, because it would lose what it corrects.
+    /// The draft of a note never becomes an invoice, because it would lose what it corrects, and an invoice
+    /// never becomes a note.
     pub async fn save_draft(&self, request: SaveDraft<'_>) -> Result<SavedDraft, DraftError> {
         let SaveDraft {
             company,
@@ -470,14 +493,25 @@ impl Issuer {
             revision,
             content,
         } = request;
-        let (mut tx, code) = begin_to_write(&self.pool, company, session).await?;
+        let (tx, code) = begin_to_write(&self.pool, company, session).await?;
+        Self::save(tx, &code, draft, revision, content).await
+    }
+
+    /// The same, for whoever already started. `code` is of whoever saves it.
+    pub(crate) async fn save(
+        mut tx: Transaction<'static, Postgres>,
+        code: &str,
+        draft: Uuid,
+        revision: Option<i64>,
+        content: &DraftContent,
+    ) -> Result<SavedDraft, DraftError> {
         let content = content.as_saved().map_err(DraftError::Invalid)?;
         if let Some(revision) = revision {
             match lock(&mut tx, draft, revision).await {
                 // The same person already saved this.
                 Err(DraftError::Changed(saved))
                     if revision < saved.revision
-                        && saved.changed_by == Some(Actor::Person(code))
+                        && saved.changed_by == Some(Actor::Person(code.into()))
                         && saved.content == content =>
                 {
                     return Ok(*saved);
@@ -491,8 +525,8 @@ impl Issuer {
             .bind(draft)
             .fetch_one(&mut *tx)
             .await?;
-            if is_note && content.corrects.is_none() {
-                let problem = FieldProblem::new(ProblemCode::UnsupportedType, "series_id");
+            if is_note != content.corrects.is_some() {
+                let problem = FieldProblem::anywhere(ProblemCode::OtherDraft);
                 return Err(DraftError::Invalid(vec![problem]));
             }
         }
@@ -594,7 +628,18 @@ impl Issuer {
         let saved: Option<Json<SavedDraft>> = row.try_get("saved")?;
         let shown: Option<Json<Draft>> = row.try_get("shown")?;
         match (saved, shown) {
-            (Some(Json(saved)), Some(Json(shown))) => Ok((tx, OpenDraft { saved, shown })),
+            (Some(Json(saved)), Some(Json(shown))) => {
+                let correction = match invoice.flatten() {
+                    Some(invoice) => chosen(&mut tx, &saved.content, invoice).await?,
+                    None => None,
+                };
+                let open = OpenDraft {
+                    saved,
+                    shown,
+                    correction,
+                };
+                Ok((tx, open))
+            }
             _ => Err(missing(&mut tx, draft).await?),
         }
     }
