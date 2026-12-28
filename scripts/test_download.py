@@ -27,17 +27,21 @@ class Download(unittest.TestCase):
         self.asked = 0
 
     def serve(self, *answers):
-        """Each request gets the next answer, and then always the last one. Without a status, the connection ends."""
+        """Each request gets the next answer, and then always the last one: a status, with what it says in
+        `Retry-After` if it does. Without a status, the connection ends."""
         test = self
+        answers = [(it,) if isinstance(it, int) else it for it in answers]
 
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):
-                status = answers[min(test.asked, len(answers) - 1)]
+                status, *after = answers[min(test.asked, len(answers) - 1)] or [None]
                 test.asked += 1
                 if status is None:
                     self.close_connection = True
                     return
                 self.send_response(status)
+                for value in after:
+                    self.send_header("Retry-After", value)
                 self.end_headers()
                 self.wfile.write(b"the file")
 
@@ -80,6 +84,17 @@ class Download(unittest.TestCase):
         self.assertEqual((done.returncode, done.stdout), (0, "went on\n"))
         self.assertEqual((self.folder / "got").read_text(), "the file")
         self.assertEqual(self.waits(), [5, 10, 20, 40, 60, 60, 60])
+
+    def test_waits_for_as_long_as_the_site_asks(self):
+        date = "Mon, 28 Dec 2026 12:00:00 GMT"
+        done = self.download(self.serve((429, "90"), (503, "2"), (429, date), 200))
+        self.assertEqual((done.returncode, done.stdout), (0, "went on\n"))
+        self.assertEqual(self.waits(), [90, 60, 60])
+
+    def test_does_not_ask_before_the_time_that_the_site_said(self):
+        done = self.download(self.serve((429, "3600")))
+        self.assertEqual((done.returncode, self.asked, self.waits()), (1, 1, []))
+        self.assertIn("asks to wait for 3600 seconds. This isn't a problem of the code", done.stderr)
 
     def test_says_that_it_was_the_site_and_not_the_code(self):
         with socket.socket() as free:
