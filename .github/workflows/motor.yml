@@ -62,7 +62,7 @@ jobs:
           echo "$RUNNER_TEMP/postgres/usr/lib/postgresql/18/bin" >> "$GITHUB_PATH"
       - run: scripts/ci_jobs.py test server
 
-  # Half of the time of the server, in three files of tests.
+  # Half of the time of the server, in a few files of tests. scripts/ci_jobs.py says which.
   server-long:
     name: Server (long tests)
     runs-on: ubuntu-24.04
