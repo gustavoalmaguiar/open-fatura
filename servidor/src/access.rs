@@ -281,6 +281,14 @@ impl Session {
         from_hex(cookie).map(Self::with)
     }
 
+    /// Which session it is, for whoever may know it but not use it, such as the screens. Nobody can sign in with
+    /// it or find the value from it, and it isn't what the database has.
+    pub fn entry(&self) -> String {
+        let mut hash = Sha256::new_with_prefix(b"open-fatura entry");
+        hash.update(self.value);
+        to_hex(&hash.finalize()[..16])
+    }
+
     /// The value of the cookie.
     pub fn expose(&self) -> String {
         to_hex(&self.value)

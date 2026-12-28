@@ -345,16 +345,17 @@ Depois dos passos de [Experimentar](#experimentar), com a empresa, a sessão e a
    target/debug/open-fatura serve
    ```
 
-2. No outro terminal, isto evita repetir o mesmo em cada pedido. O primeiro mostra o identificador da empresa, em `company_id`:
+2. No outro terminal, isto evita repetir o mesmo em cada pedido. O primeiro mostra o identificador da empresa, em `company_id`, e o da entrada, em `entry`:
 
    ```sh
-   pede() { curl -sS -w '\n' -b ~/open-fatura-dados/sessao -H 'Origin: http://localhost:8080' -H 'Content-Type: application/json' "$@"; }
+   pede() { curl -sS -w '\n' -b ~/open-fatura-dados/sessao -H "Open-Fatura-Entry: $ENTRADA" -H 'Origin: http://localhost:8080' -H 'Content-Type: application/json' "$@"; }
    pede http://localhost:8080/app/session
    ```
 
-   Com ele, o segundo mostra o identificador da série, em `id`:
+   Com eles, o segundo mostra o identificador da série, em `id`. Todos os pedidos seguintes levam a entrada, [para o servidor conferir que é a do cookie](contrato.md#regras). Se voltares a entrar, repete este passo, porque a entrada muda:
 
    ```sh
+   ENTRADA=<identificador da entrada>
    EMPRESA=http://localhost:8080/app/companies/<identificador da empresa>
    pede $EMPRESA/series
    ```
@@ -428,6 +429,7 @@ server {
 	log default {
 		format filter {
 			request>uri regexp \?.* ""
+			request>headers>Open-Fatura-Entry delete
 		}
 	}
 	servers {
@@ -450,6 +452,7 @@ faturas.exemplo.pt {
 	log {
 		format filter {
 			request>uri regexp \?.* ""
+			request>headers>Open-Fatura-Entry delete
 		}
 	}
 }
@@ -463,7 +466,9 @@ faturas.exemplo.pt {
 
 Uma pesquisa leva no endereço o nome ou o NIF que a pessoa escreveu. Passar à página seguinte não junta mais nada: leva só o identificador da última ficha. O nginx [grava os endereços completos](https://nginx.org/en/docs/http/ngx_http_log_module.html) por omissão, e o Caddy também, [se lhe pedirem registos](https://caddyserver.com/docs/caddyfile/directives/log). As configurações acima tiram a parte da pesquisa.
 
-No Caddy, é preciso o filtro nos dois sítios. O do endereço trata dos registos de acesso, e o [`log default`](https://caddyserver.com/docs/caddyfile/options#log) trata dos erros, que também levam o endereço: por exemplo, quando o programa está parado.
+O Caddy também grava os cabeçalhos dos pedidos. [Já esconde o cookie](https://caddyserver.com/docs/caddyfile/directives/log), e a configuração acima tira a [entrada](contrato.md#regras), que não é segredo, mas junta os pedidos da mesma sessão.
+
+No Caddy, são precisos os filtros nos dois sítios. Os do endereço tratam dos registos de acesso, e o [`log default`](https://caddyserver.com/docs/caddyfile/options#log) trata dos erros, que também levam o endereço: por exemplo, quando o programa está parado.
 
 **No nginx, isso não chega ao `error_log`**, que escreve o pedido completo quando o programa não responde, com o texto da pesquisa, e não tem um formato que se escolha. Não se consegue tirar. Trata esse ficheiro como dados de clientes: pouca gente a lê-lo, e apagado cedo.
 
@@ -487,6 +492,7 @@ Vem da tabela do contrato, por isso um pedido novo não entra sem isto:
 | O endereço existe, com identificadores válidos | `not_found` |
 | `Sec-Fetch-Site` e `Origin` dizem que vem dos ecrãs. Para mudar dados, pelo menos um tem de vir | `other_site` |
 | Tudo o que não seja `GET` vem em `application/json` | `invalid_request` |
+| Nos pedidos que precisam de sessão, [`Open-Fatura-Entry`](contrato.md#regras) vem uma só vez e é a entrada do cookie. Sem ele, a página é de uma versão antiga | `other_entry` ou `invalid_request` |
 | Há uma sessão que ainda vale, nos pedidos que podem responder `signed_out`. Pergunta-se à base de dados antes de receber o corpo | `signed_out` |
 | A pessoa não tem de mudar primeiro a palavra-passe | `must_change_password` |
 | A pessoa tem menos de 8 pedidos ao mesmo tempo. O seguinte espera 2 segundos | `try_again` |
@@ -608,7 +614,8 @@ O programa compila-se com um perfil próprio, `servidor`. No `release`, um `pani
 | Encontra | A máquina do Postgres desaparece, e as ligações ficam abertas | O pedido responde ao fim de 55 segundos e devolve o lugar ao fim de 5 minutos. A verificação desiste ao fim de 3 |
 | Encontra | Sair com a base de dados em baixo | `try_again`, e o cookie fica, porque a sessão não acabou |
 | Encontra | Dois separadores, com empresas diferentes | A empresa vai no endereço |
-| Encontra | Dois separadores, e um sai ou muda de pessoa | É o mesmo cookie: o outro recebe `signed_out`, ou `not_found` nas empresas que não são da pessoa nova |
+| Encontra | Dois separadores, e um sai ou muda de pessoa | É o mesmo cookie: o outro recebe `other_entry`, ou `signed_out` se ninguém voltou a entrar. O pedido não faz nada |
+| Encontra | Sair, e a resposta chega depois de alguém voltar a entrar | O browser apaga o cookie novo, e é preciso entrar outra vez. O servidor não o pode evitar, porque um cookie apaga-se pelo nome, e não pelo valor |
 | Repete | Usar um código, e a resposta perde-se | Repetir dá `invalid_code`. Entrar com o que se escolheu funciona |
 | Repete | Mudar a palavra-passe, e a resposta perde-se | A sessão antiga acabou. Entra-se com a nova |
 | Repete | Pedir um código para alguém, e a resposta perde-se | Pedir outra vez dá um código novo, e só esse serve |
