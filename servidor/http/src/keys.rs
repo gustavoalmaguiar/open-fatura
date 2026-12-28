@@ -14,6 +14,10 @@ use std::path::Path;
 /// `1.por-confirmar` is version 1. The program doesn't start with one of these in the folder.
 pub(crate) const TO_CONFIRM: &str = ".por-confirmar";
 
+/// Whoever has no way of confirming it would be tempted to just change the name.
+pub(crate) const NOTHING_TO_COMPARE: &str = "Se não tiver com que a comparar, não a confirme: fale com quem \
+    produz o programa.";
+
 /// Writes the ones that are missing, and says what to do with them.
 pub(crate) async fn recover(place: &KeyPlace) -> Result<String, String> {
     let mut checks = for_checks(&place.database).await?;
@@ -65,7 +69,7 @@ pub(crate) async fn recover(place: &KeyPlace) -> Result<String, String> {
              trocar lá a chave. Se tiver a chave privada dessa versão, este comando não pode mostrar \
              diferenças:\n\n  openssl pkey -in <chave privada> -pubout | diff - {version}{TO_CONFIRM}\n\n\
              Sem ela, compare com uma cópia que não tenha estado neste servidor. Só depois lhe mude o nome \
-             para {version}.txt. Até lá, o programa não arranca."
+             para {version}.txt. Até lá, o programa não arranca. {NOTHING_TO_COMPARE}"
         ));
     }
     Ok(said.join("\n"))

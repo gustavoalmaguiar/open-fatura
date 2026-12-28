@@ -3,7 +3,7 @@
 //! are in Portuguese, with what to do. Nothing that Postgres says goes in them.
 
 use crate::config::{Database, Outside};
-use crate::keys::TO_CONFIRM;
+use crate::keys::{NOTHING_TO_COMPARE, TO_CONFIRM};
 use crate::log::{self, Cause};
 use crate::people::cause;
 use crate::serve::Limits;
@@ -437,10 +437,18 @@ fn read_keys(folder: &Path) -> Result<Keys, String> {
         if name.starts_with('.') {
             continue;
         }
-        if name.ends_with(TO_CONFIRM) {
+        if let Some(version) = name.strip_suffix(TO_CONFIRM) {
+            // Changing its name would put it in the place of one that is already right.
+            if folder.join(format!("{version}.txt")).exists() {
+                return Err(format!(
+                    "Em OPEN_FATURA_KEYS já está {version}.txt. Tire de lá {name}, que veio da base de dados e \
+                     ninguém confirmou."
+                ));
+            }
             return Err(format!(
-                "{name}, em OPEN_FATURA_KEYS, veio da base de dados e ninguém a confirmou. Compare-a com a \
-                 chave privada e, se for a certa, troque-lhe {TO_CONFIRM} por .txt no nome."
+                "{name}, em OPEN_FATURA_KEYS, veio da base de dados e ninguém a confirmou. É preciso compará-la \
+                 com a chave privada, porque quem altere a base de dados também pode trocar lá a chave. Se for a \
+                 certa, troque-lhe {TO_CONFIRM} por .txt no nome. {NOTHING_TO_COMPARE}"
             ));
         }
         let version = name.strip_suffix(".txt").and_then(|it| it.parse().ok());
