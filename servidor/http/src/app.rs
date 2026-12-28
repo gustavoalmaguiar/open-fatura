@@ -25,9 +25,12 @@ use open_fatura_servidor_contract::{
     CancelDocument, Code, ListOutstanding, ListReceipts, Method, ReceiptContent, Request,
 };
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::time::timeout;
+
+/// How long before the end of the time for an answer a file is given up.
+const SOONER: Duration = Duration::from_secs(1);
 
 struct App {
     origin: Origin,
@@ -144,7 +147,9 @@ async fn handle(app: Arc<App>, request: Request, http: HttpRequest) -> Response 
     let ending = entry.clone();
     let services = Arc::clone(&app.services);
     let left = app.limits.answer.saturating_sub(spent);
-    let files = (Arc::clone(&app.exports), Instant::now() + left);
+    // A little sooner, so that whoever asked hears that it was given up, and the log too.
+    let until = Instant::now() + left.saturating_sub(SOONER);
+    let files = (Arc::clone(&app.exports), until);
     let task = async move {
         let _kept = kept;
         let places = std::mem::take(&mut asked.places);
@@ -223,7 +228,7 @@ impl From<NoResult> for Failure {
 /// Without one of the requests, this doesn't compile. Never add a `_`. `files` has the places for files, and when
 /// whoever asked gives up.
 async fn answer(
-    services: &Services,
+    services: &Arc<Services>,
     files: &(Arc<Exports>, Instant),
     request: Request,
     asked: Asked,
@@ -232,9 +237,8 @@ async fn answer(
         access,
         issuer,
         printing,
-        temporary,
         ..
-    } = services;
+    } = &**services;
     match request {
         Request::SignIn => people::sign_in(access, &asked).await,
         Request::GetSession => people::get_session(access, &asked).await,
@@ -272,7 +276,7 @@ async fn answer(
         Request::CancelDocument => documents::cancel_document(issuer, &asked).await,
         Request::ExportSaft => {
             let (places, until) = files;
-            exports::export_saft(access, issuer, temporary, places, *until, &asked).await
+            exports::export_saft(services, places, *until, &asked).await
         }
         Request::CheckReceipt | Request::IssueReceipt => {
             let ReceiptContent { .. } = asked.body()?;

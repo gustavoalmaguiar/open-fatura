@@ -13,7 +13,8 @@ use crate::log;
 use crate::people::{self, Places};
 use crate::refusals::{no_file, refused};
 use crate::serve::Limits;
-use open_fatura_servidor::{Access, ExportRequest, Issuer, Period};
+use crate::services::Services;
+use open_fatura_servidor::{ExportRequest, Period};
 use open_fatura_servidor_contract as contract;
 use std::fs::{self, DirBuilder, File};
 use std::io;
@@ -21,7 +22,9 @@ use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use tokio::runtime::Handle;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::task::spawn_blocking;
 use tokio::time::{timeout, timeout_at};
 use uuid::Uuid;
 
@@ -138,38 +141,48 @@ pub(crate) fn delete_left_over(parent: &Path) {
 
 /// Nothing about the file goes to the log, not even its name. `until` is when whoever asked gives up.
 pub(crate) async fn export_saft(
-    access: &Access,
-    issuer: &Issuer,
-    temporary: &Path,
+    services: &Arc<Services>,
     exports: &Exports,
     until: Instant,
     asked: &Asked,
 ) -> Result<Answer, Failure> {
     let contract::ExportSaft { year, month } = asked.body()?;
     let (company, session) = (asked.company()?, asked.session()?);
-    let about = access.company(company, session).await;
+    let about = services.access.company(company, session).await;
     let about = about.map_err(|error| people::refused(error, ""))?;
-    let [_making, leaving] = exports.places_for(company).await?;
-    let folder = Folder::new(temporary).map_err(|error| no_file(&error))?;
-    let path = folder.path.join("saft.xml");
-    let request = ExportRequest {
-        company,
-        session,
-        period: match month {
-            Some(month) => Period::Month { year, month },
-            None => Period::Year(year),
-        },
-        path: &path,
+    let [making, leaving] = exports.places_for(company).await?;
+    let folder = Folder::new(&services.temporary).map_err(|error| no_file(&error))?;
+    let period = match month {
+        Some(month) => Period::Month { year, month },
+        None => Period::Year(year),
     };
-    // Nobody would get the file any more, and it would keep others waiting. It can stop at any moment: it only
-    // reads, and the last thing that it does is to say in the log of the company that there is a file. If it was
-    // about to stop the company, the next export or the daily check finds the same.
-    let exported = timeout_at(until.into(), issuer.export_saft(request)).await;
-    let exported =
-        exported.map_err(|_| Failure::internal("the file took too long, and was given up"))?;
-    exported.map_err(|error| refused(error, company))?;
-    let file = File::open(&path).map_err(|error| no_file(&error))?;
-    drop(folder);
+    let (services, session) = (Arc::clone(services), session.clone());
+    let runtime = Handle::current();
+    // It checks and writes a thousand documents at a time, without a pause. In a thread of its own, nobody else waits
+    // for that. The place and the folder go with it, because it has them until it ends.
+    let made = spawn_blocking(move || {
+        let _making = making;
+        let path = folder.path.join("saft.xml");
+        let request = ExportRequest {
+            company,
+            session: &session,
+            period,
+            path: &path,
+        };
+        // Nobody would get the file any more, and it would keep others waiting. It can stop at any moment: it only
+        // reads, and the last thing that it does is to say in the log of the company that there is a file. If it was
+        // about to stop the company, the next export or the daily check finds the same.
+        let exporting =
+            async { timeout_at(until.into(), services.issuer.export_saft(request)).await };
+        match runtime.block_on(exporting) {
+            Ok(Ok(_)) => File::open(&path).map_err(|error| no_file(&error)),
+            Ok(Err(error)) => Err(refused(error, company)),
+            Err(_) => Err(Failure::internal(
+                "the file took too long, and was given up",
+            )),
+        }
+    });
+    let file = made.await.map_err(|_| Failure::internal("it panicked"))??;
     let name = file_name(about.training, &about.nif, year, month);
     Answer::file(file, "application/xml; charset=windows-1252", &name)
         .map(|answer| answer.holding(leaving))

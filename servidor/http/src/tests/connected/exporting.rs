@@ -250,11 +250,7 @@ fn half_made(server: &Connected) -> usize {
 /// What was asked goes on, but the file is only for whoever is there.
 #[tokio::test]
 async fn whoever_goes_away_leaves_no_file() {
-    let limits = Limits {
-        answer: 20 * SHORT,
-        ..Limits::default()
-    };
-    let server = alone(limits).await;
+    let server = alone(Limits::default()).await;
     Issuing::new(&server).await.issue_on("2026-01-31", "").await;
     let ask = export(&server, &server.company.chefe, 2026, None);
 
@@ -273,7 +269,7 @@ async fn whoever_goes_away_leaves_no_file() {
 #[tokio::test]
 async fn a_file_that_takes_too_long_is_given_up() {
     let limits = Limits {
-        answer: 20 * SHORT,
+        answer: 30 * SHORT,
         making: 1,
         room: SHORT,
         ..Limits::default()
@@ -282,8 +278,13 @@ async fn a_file_that_takes_too_long_is_given_up() {
     Issuing::new(&server).await.issue_on("2026-01-31", "").await;
     let ask = export(&server, &server.company.chefe, 2026, None);
     let mut admin = stop_exports(&server).await;
+    let before = log::WRITTEN.with_borrow(Vec::len);
     let got = server.send(&ask).await;
     got.refuses(Request::ExportSaft, Code::InternalError);
+    // Whoever reads the log sees it once, and not that it goes on.
+    let written = log::WRITTEN.with_borrow(|it| it[before..].to_vec());
+    assert_eq!(written.len(), 1, "{written:?}");
+    assert!(written[0].ends_with("was given up"), "{written:?}");
     // What stopped it is still there. By itself, it would only end after waiting for Postgres for 10 seconds.
     is_empty_in(&server, LONG / 4).await;
     admin.execute("rollback").await.unwrap();
@@ -330,6 +331,36 @@ async fn only_some_files_are_made_at_a_time() {
         assert_eq!(read_all(connection).await[0].status, 200);
     }
     assert_eq!(server.send_until(&of(&third), 200).await.status, 200);
+}
+
+/// These tests have only one thread for everything else, as a small server can.
+#[tokio::test]
+async fn nobody_waits_while_a_file_is_written() {
+    let server = alone(Limits::default()).await;
+    let mut it = Issuing::new(&server).await;
+    for _ in 0..4 {
+        it.issue_long("2026-01-31").await;
+    }
+    let ticking = tokio::spawn(async {
+        let mut longest = Duration::ZERO;
+        loop {
+            let start = Instant::now();
+            sleep(SHORT / 50).await;
+            longest = longest.max(start.elapsed());
+            LONGEST.set(longest);
+        }
+    });
+    let start = Instant::now();
+    let ask = export(&server, &server.company.chefe, 2026, None);
+    assert_eq!(server.send(&ask).await.status, 200);
+    let all = start.elapsed();
+    ticking.abort();
+    let longest = LONGEST.get();
+    assert!(longest < all / 4, "{longest:?} of {all:?}");
+}
+
+thread_local! {
+    static LONGEST: std::cell::Cell<Duration> = const { std::cell::Cell::new(Duration::ZERO) };
 }
 
 /// Someone who doesn't work there gets no place, or could keep it from whoever does.
@@ -404,7 +435,7 @@ async fn start_reading(server: &Connected, ask: &Asking) -> (TcpStream, Vec<u8>)
 #[tokio::test]
 async fn a_slow_network_gets_the_whole_file() {
     let limits = Limits {
-        answer: 20 * SHORT,
+        answer: 60 * SHORT,
         making: 1,
         room: SHORT,
         ..Limits::default()

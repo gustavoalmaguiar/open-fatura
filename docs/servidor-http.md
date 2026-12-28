@@ -496,7 +496,7 @@ Vem da tabela do contrato, por isso um pedido novo não entra sem isto:
 - **Sem ligação à base de dados**, a resposta é `try_again`, porque nada se fez. Se a ligação cair a meio, é `internal_error`, porque ninguém sabe.
 - **Cada ligação tem memória para um corpo de 64 KB**, que nunca espera pelos outros. O que um rascunho tiver a mais sai de 64 MB que todos partilham.
 - **A velocidade mínima para gravar um rascunho** depende do tamanho. Um normal, com 2000 linhas, tem cerca de 500 KB e passa a 5 KB por segundo. Com 200 letras em cada linha, precisa de 11, e os 2 MB inteiros precisam de 18. O ecrã desiste mais cedo, ao fim de [minuto e meio](contrato.md#quando-a-resposta-se-perde), por isso pede um pouco mais: 6 KB por segundo no rascunho normal.
-- **Um ficheiro SAF-T tem dois prazos.** Os 55 segundos são para o fazer. Se não chegarem, o programa desiste dele: já ninguém o recebia, e continuava a ocupar o lugar de outro. Depois tem um minuto para sair, mais o tempo que o tamanho levar a 50 KB por segundo. São cerca de 4 minutos para 9 MB, e uma hora para 177.
+- **Um ficheiro SAF-T tem dois prazos.** Os 55 segundos são para o fazer. Um segundo antes do fim, o programa desiste dele: já ninguém o recebia, e continuava a ocupar o lugar de outro. Depois tem um minuto para sair, mais o tempo que o tamanho levar a 50 KB por segundo. São cerca de 4 minutos para 9 MB, e uma hora para 177.
 - **E tem lugares próprios**, que só ocupa quem trabalha na empresa. O seguinte espera 2 segundos e recebe `try_again`:
 
   | O quê | Ao mesmo tempo | Porquê |
@@ -504,7 +504,7 @@ Vem da tabela do contrato, por isso um pedido novo não entra sem isto:
   | A ser feitos | 2, e 1 por empresa | Cada um lê todos os documentos da empresa |
   | No disco, desde o início até ao último byte | 8, 2 por empresa e 1 por pessoa | O disco pode ser o do Postgres |
 
-  Oito ligações lentas, de pelo menos quatro empresas, deixam as outras à espera. Nunca mais do que o prazo de cima, que é curto para ficheiros pequenos.
+  Oito ligações lentas, de pelo menos quatro empresas, deixam as outras à espera. É no máximo o prazo de cima, que é curto para ficheiros pequenos, mais 3 minutos se quem lê parar mesmo no fim.
 - **Uma ligação fecha-se se a resposta não avançar durante 3 minutos.** Quem lê a menos de cerca de 3 KB por segundo pode ser cortado: o sistema de quem lê só diz que tem espaço de tempos a tempos. Medimo-lo em macOS. Com um servidor web à frente, conta [o prazo dele](#o-servidor-web-à-frente).
 - **Os limites estão em `Limits`**, em `serve.rs`, com a razão de cada um.
 - **`405` não existe:** um método errado é `not_found`, porque o contrato não tem outro código.
