@@ -4,10 +4,10 @@
 
 mod common;
 
-use common::{DETAILS, OWNER, Server};
+use common::{ADMIN, DETAILS, OWNER, Server};
 use open_fatura_servidor::{
-    CompanyDetails, Created, NewSeries, ProblemCode, check_administrator, check_company,
-    check_series, create_company, create_company_once, create_series,
+    AccessError, CompanyDetails, Created, NewSeries, ProblemCode, check_administrator,
+    check_company, check_series, create_company, create_company_once, create_series,
 };
 use sqlx::Executor;
 use uuid::Uuid;
@@ -19,33 +19,62 @@ const OTHER_DEFAULT: &str = "set default_transaction_isolation = 'repeatable rea
 #[tokio::test]
 async fn a_company_is_created_once() {
     let server = Server::new().await;
-    // Made-up NIFs, one for each time.
-    for last in 0..5 {
-        let (mut one, mut two) = (server.connect(OWNER).await, server.connect(OWNER).await);
-        let nif = &format!("59999999{last}");
+    // Each time in a database of its own. In the last ones, they ask for different companies.
+    for time in 0..6 {
+        let database = &format!("time_{time}");
+        server.another_database(database).await;
+        let mut one = server.connect_to(database, OWNER).await;
+        let mut two = server.connect_to(database, OWNER).await;
+        let nif = "599999993";
+        let other = if time < 3 { nif } else { "599999990" };
         for connection in [&mut one, &mut two] {
             connection.execute(OTHER_DEFAULT).await.unwrap();
         }
         let (one, two) = tokio::join!(
             create_company_once(&mut one, nif, DETAILS, "chefe", "Chefe"),
-            create_company_once(&mut two, nif, DETAILS, "chefe", "Chefe"),
+            create_company_once(&mut two, other, DETAILS, "chefe", "Chefe"),
         );
         let new = [&one, &two].map(|it| matches!(it, Ok(Created::New(..))));
         let there = [&one, &two].map(|it| match it {
-            Ok(Created::AlreadyThere(companies)) => companies.len() == 1,
+            Ok(Created::AlreadyThere(company)) => [nif, other].contains(&company.nif.as_str()),
             _ => false,
         });
-        assert_eq!(new.iter().chain(&there).filter(|it| **it).count(), 2);
+        assert_eq!(new.iter().filter(|it| **it).count(), 1);
+        assert_eq!(there.iter().filter(|it| **it).count(), 1);
+        let mut owner = server.connect_to(database, OWNER).await;
+        let companies = open_fatura_servidor::list_companies(&mut owner).await;
+        assert_eq!(companies.unwrap().len(), 1);
     }
+}
+
+/// The AT doesn't accept shared tables (docs/duvidas-at.md, 4.4). Not even the owner of the tables gets a second
+/// company in, with the function or without it.
+#[tokio::test]
+async fn a_database_has_only_one_company() {
+    let server = Server::new().await;
     let mut owner = server.connect(OWNER).await;
+    let first = create_company(&mut owner, "599999993", DETAILS, "chefe", "Chefe").await;
+    let (first, _) = first.unwrap();
+    for nif in ["599999993", "599999990"] {
+        let second = create_company(&mut owner, nif, DETAILS, "chefe", "Chefe").await;
+        assert!(matches!(second, Err(AccessError::AnotherCompany)));
+    }
+    let mut admin = server.connect(ADMIN).await;
+    let by_hand = "insert into companies (nif, name, address, city, postal_code)
+                   values ('599999990', 'Outra', 'Rua', 'Lisboa', '1000-001')";
+    let refused = admin.execute(by_hand).await.unwrap_err();
+    let refused = refused.into_database_error().unwrap();
+    assert_eq!(refused.constraint(), Some("only_one_company"));
     let companies = open_fatura_servidor::list_companies(&mut owner).await;
-    assert_eq!(companies.unwrap().len(), 5);
+    let companies: Vec<Uuid> = companies.unwrap().iter().map(|it| it.company).collect();
+    assert_eq!(companies, [first]);
 }
 
 /// The tables have the last word, so this can never take what they refuse.
 #[tokio::test]
 async fn what_the_tables_refuse_is_refused_before() {
     let server = Server::new().await;
+    server.let_companies_share().await;
     let mut owner = server.connect(OWNER).await;
     let zone = |time_zone| CompanyDetails {
         time_zone,

@@ -12,7 +12,7 @@ Os textos oficiais não respondem a estas perguntas ou deixam mais do que uma le
 | 6 | Modo de formação e ficheiros da AT | Respondido a 28 de dezembro de 2026, em parte. Da 6.7 à 6.13, por enviar |
 | 7 | Notas de crédito e de débito | Por enviar |
 
-**O que as respostas mudam, e ainda não está feito:** uma base de dados por empresa e autenticação em cada uma (4.4), a assinatura dos recibos no papel (5.6), `assinatura/` e `impressao/` fora deste repositório (pedido 2), mais casas decimais e o arredondamento por taxa revisto (3.3 e 3.4), e séries novas se mudar quem produz o programa (6.14). E nada se abre ao público antes da certificação (6.1).
+**O que as respostas mudam, e ainda não está feito:** servir várias empresas, cada uma com a sua base de dados e a sua entrada (4.4), a assinatura dos recibos no papel (5.6), `assinatura/` e `impressao/` fora deste repositório (pedido 2), mais casas decimais e o arredondamento por taxa revisto (3.3 e 3.4), e séries novas se mudar quem produz o programa (6.14). E nada se abre ao público antes da certificação (6.1).
 
 **Por enviar não quer dizer que se vá enviar.** A AT respondeu que cabe ao produtor interpretar as normas, com competências próprias ou apoio especializado. As dúvidas que restam vão primeiro a um especialista.
 
@@ -113,9 +113,11 @@ Por agora, fecham-se sempre, porque o programa ainda não faz essa prova. Depois
 
 **4.4. Quando a integridade falha, pára só a empresa afetada?** Decreto-Lei n.º 28/2019, artigo 11.º, n.º 2, alínea c).
 **Resposta: sim**, só a empresa afetada. E junta uma regra: "os programas multiempresa têm de utilizar bases de dados distintas por sujeito passivo utilizador, não sendo admissíveis bases de dados e/ou tabelas partilhadas. Também tem de existir controlo de acessos sempre que pretenda aceder a cada uma dessas empresas, autenticando-se para o efeito."
-**Por fazer:** hoje, todas as empresas estão nas mesmas tabelas, separadas por regras da base de dados, e entra-se uma vez para todas. Cada uma vai ter a sua base de dados, e vai ser preciso autenticar-se em cada uma. Se as pessoas têm uma conta em cada empresa ou um registo comum, sem dados fiscais, está por decidir. Muda também a 5.9 e o [contrato](contrato.md), que contam com um só nome de entrada.
+Cada base de dados só aceita uma empresa (`servidor/migrations/0016_one_company.sql`), e as pessoas e as palavras-passe estão nessa base. Lemos "bases de dados distintas" como bases do Postgres diferentes, que podem estar no mesmo servidor.
+A AT não o diz nem o proíbe.
+**Por fazer:** o programa ainda só se liga a uma base de dados, por isso só serve uma empresa. Também ainda nada impede que o mesmo NIF fique em duas bases, com séries repetidas. Vai servir várias, cada uma com a sua base, as suas contas e a sua entrada. Muda também a 5.9 e o [contrato](contrato.md), que contam com pessoas em várias empresas.
 Hoje, a empresa pára por inteiro. Não emite nem anula documentos.
-Há uma exceção, só em instalações com documentos de antes de a base de dados guardar que chave é cada versão. Se a assinatura de um documento não for de nenhuma das chaves configuradas, e nenhum outro documento provar que a chave dessa versão é a certa, não se sabe se foi o documento que mudou ou se a chave está trocada. Nesse caso, só não se emite na série em que ele é o último, e os registos avisam quem gere a instalação, que tem de confirmar a chave. Se ela for a certa, a empresa deve ser tratada como parada. Está em [base-de-dados.md](base-de-dados.md#uma-chave-trocada-ou-um-documento-alterado).
+Há uma exceção, só em instalações com documentos de antes de a base de dados guardar que chave é cada versão. Se a assinatura de um documento não for de nenhuma das chaves configuradas, e nenhum outro documento provar que a chave dessa versão é a certa, não se sabe se foi o documento que mudou ou se a chave está trocada. Nesse caso, como cada base só tem uma empresa, o programa não arranca com ela, e diz a quem gere a instalação que tem de confirmar a chave. Se ela for a certa, a empresa deve ser tratada como parada. Está em [base-de-dados.md](base-de-dados.md#uma-chave-trocada-ou-um-documento-alterado).
 
 **4.5. O relato técnico do produtor envia-se à AT ou guarda-se?**
 **Resposta:** envia-se, pelo e-Balcão.
