@@ -36,6 +36,7 @@ As ligações estão em [fontes-da-lei.md](fontes-da-lei.md).
 
 - **Filtra a empresa com `company_id = current_company()`**, tal como está nas regras de acesso. Com um parâmetro, o Postgres escolhe o índice errado quando há muitos documentos.
 - **Uma conta dentro do filtro lê a empresa inteira.** As regras de acesso correm primeiro, e `d.number - 1` só é comparado depois. Dentro de um subselect, `(select d.number - 1)`, já usa o índice.
+- **Um `coalesce` no filtro também.** Numa página de uma lista, `(saved_at, id) < (coalesce($1, 'infinity'), $2)` lia todas as linhas anteriores. Resolve o valor antes da consulta.
 - **Lê a hora depois de bloquear**, com `clock_timestamp()`. `now()` é a hora a que a transação começou.
 - **Os bloqueios têm sempre a mesma ordem:** rascunho, fatura, série. Quem mexe numa nota bloqueia também a fatura dela.
 - **Cada cursor precisa de um nome próprio.** O `sqlx` guarda as colunas pelo texto da consulta, e dois `fetch` iguais confundem-se.

@@ -9,9 +9,13 @@ mod draft;
 mod integrity;
 mod issue;
 mod letters;
+mod list;
 mod print;
+mod problem;
+mod records;
 mod saft;
 mod signer;
+mod writing;
 
 pub use access::{
     Access, AccessError, Code, CodeUse, CompanyDetails, CompanyPeople, Invitation, Membership,
@@ -25,15 +29,22 @@ pub use draft::{
 };
 pub use integrity::{Checked, Checker, Keys};
 pub use issue::{CorrectionError, IssueError, IssueRequest, Issuer, Producer};
+pub use list::{DocumentReference, DocumentSummary, DraftSummary, Page};
 pub use print::{PrintRequest, Printed, PrintingError, PrintingProgram};
+pub use problem::{FieldProblem, ProblemCode};
+pub use records::{CustomerContent, ProductContent, RecordError, SavedCustomer, SavedProduct};
 pub use saft::{Export, ExportRequest, Period};
 pub use signer::{SignerError, SigningProgram};
+pub use writing::{
+    Actor, CorrectionContent, CustomerChoice, DraftContent, DraftError, LineContent, OpenDraft,
+    SaveDraft, SavedDraft,
+};
 
 use sqlx::migrate::{MigrateError, Migration, MigrationType, Migrator};
 use sqlx::{PgConnection, SqlSafeStr};
 
 /// Never change a migration that is already in `main`. Add another one.
-const MIGRATIONS: [(i64, &str, &str); 10] = [
+const MIGRATIONS: [(i64, &str, &str); 11] = [
     (1, "tables", include_str!("../migrations/0001_tables.sql")),
     (2, "issue", include_str!("../migrations/0002_issue.sql")),
     (3, "cancel", include_str!("../migrations/0003_cancel.sql")),
@@ -48,6 +59,7 @@ const MIGRATIONS: [(i64, &str, &str); 10] = [
     ),
     (9, "choices", include_str!("../migrations/0009_choices.sql")),
     (10, "nif", include_str!("../migrations/0010_nif.sql")),
+    (11, "drafts", include_str!("../migrations/0011_drafts.sql")),
 ];
 
 /// Creates or updates the tables. Connect with the account `open_fatura_owner`. The accounts come
