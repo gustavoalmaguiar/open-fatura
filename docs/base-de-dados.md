@@ -283,7 +283,7 @@ Nos dois casos, a assinatura não bate certo com o documento. Mas uma chave troc
 |---|---|
 | A chave dessa versão fez a assinatura, mas para outros dados | O documento foi alterado |
 | Outra chave, que já deu provas, fez a assinatura | A versão da chave foi alterada |
-| O número da versão não está em `signing_keys`, nem sequer sem chave. Nunca assinou nada | O documento foi alterado. Quem pára a empresa é a verificação que corre ao arrancar e todos os dias. Até lá, o documento não se mostra nem se exporta |
+| A chave dessa versão não está na configuração, e o número também não está em `signing_keys`, nem sequer sem chave. Nunca assinou nada | O documento foi alterado. Quem pára a empresa é a verificação que corre ao arrancar e todos os dias. Até lá, o documento não se mostra nem se exporta |
 | Nenhuma chave a fez, e a dessa versão já deu provas noutro documento | A assinatura foi alterada |
 | Nenhuma chave a fez, e a dessa versão ainda não deu provas. Só numa instalação antiga | Não se sabe. Se for ao arrancar, o programa não arranca até alguém [confirmar a chave](servidor-http.md#arrancar-e-parar). Se for com ele a correr, a empresa não pára, mas o documento não se mostra nem se emite a seguir a ele |
 

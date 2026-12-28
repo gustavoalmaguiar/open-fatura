@@ -277,24 +277,22 @@ fn changed(document: &Document, why: &str) -> Problem {
 #[derive(Default)]
 pub(crate) struct Found {
     pub problems: Vec<String>,
-    /// Every version that isn't here, or that nothing proves yet.
-    pub unknown_keys: BTreeSet<u32>,
+    /// Every version that isn't here, or that nothing proves yet, with the first of each series that has it.
+    pub unknown_keys: Vec<(u32, String)>,
     /// What kept the rest from being checked.
     ended: Option<sqlx::Error>,
 }
 
 impl Found {
-    /// Adds the first of each series with a key that never signed anything, unless it already has another
-    /// problem. Those aren't keys that are missing here.
-    fn blame(&mut self, keys_of_nothing: Vec<(String, Vec<i32>)>) {
-        for (name, versions) in keys_of_nothing {
-            let is_known = |it: &String| it.starts_with(&format!("{name}: "));
-            if !self.problems.iter().any(is_known) {
+    /// Whatever has a version that isn't one of these is a problem, and no key is missing here because of it. The
+    /// first document of a version registers it, in the same transaction.
+    fn blame_unregistered(&mut self, registered: &[i32]) {
+        for (version, name) in std::mem::take(&mut self.unknown_keys) {
+            if i32::try_from(version).is_ok_and(|it| registered.contains(&it)) {
+                self.unknown_keys.push((version, name));
+            } else {
                 let problem = format!("{name}: its key never signed anything");
                 self.problems.push(problem);
-            }
-            for version in versions {
-                self.unknown_keys.remove(&version.unsigned_abs());
             }
         }
     }
@@ -320,7 +318,7 @@ impl Found {
             return Err(error.into());
         }
         match self.unknown_keys.first() {
-            Some(version) => Err(IssueError::UnknownKey(*version)),
+            Some((version, _)) => Err(IssueError::UnknownKey(*version)),
             None => Ok(self.problems),
         }
     }
@@ -513,42 +511,26 @@ impl Checker {
     /// changed. Issuing only checks the last one of the series, and what a note corrects. Exporting
     /// SAF-T also does this, except for what needs `signing_keys`.
     ///
-    /// Gives the first problem of each series, and the first one of the cancellations. It's empty if
+    /// Gives the first problem of each series, the keys that never signed anything, and the first problem of the
+    /// cancellations. It's empty if
     /// everything is intact.
     pub async fn verify(&self, company: Uuid) -> Result<Vec<String>, IssueError> {
         let tx = snapshot(&self.pool, company).await?;
         let Err(mut found) = check_snapshot(&self.keys, tx).await else {
             return Ok(Vec::new());
         };
-        // In another transaction, because after an error Postgres answers nothing more in that one.
-        match self.keys_of_nothing(company).await {
-            Ok(unregistered) => found.blame(unregistered),
+        // Apart from that transaction, because after an error Postgres answers nothing more in it.
+        let registered = sqlx::query_scalar("select version from signing_keys")
+            .fetch_all(&self.pool)
+            .await;
+        match registered {
+            Ok(registered) => found.blame_unregistered(&registered),
             Err(error) => found.ended = found.ended.or(Some(error)),
         }
         if found.problems.is_empty() {
             return found.answer();
         }
         found.stop(begin(&self.pool, company).await?, company).await
-    }
-
-    /// The first of each series with a key that never signed anything, and the versions of those keys in the
-    /// series. The first document of a version registers it, in the same transaction.
-    async fn keys_of_nothing(&self, company: Uuid) -> Result<Vec<(String, Vec<i32>)>, sqlx::Error> {
-        let mut tx = snapshot(&self.pool, company).await?;
-        sqlx::query_as(
-            "select (array_agg(document_number order by number))[1], array_agg(distinct key_version) from (
-                 select series_id, number, document_number, key_version from documents
-                 where company_id = current_company()
-                 union all
-                 select series_id, number, document_number, key_version from receipts
-                 where company_id = current_company()
-             ) signed
-             where not exists (select from signing_keys k where k.version = signed.key_version)
-             group by series_id
-             order by 1",
-        )
-        .fetch_all(&mut *tx)
-        .await
     }
 }
 
@@ -615,7 +597,7 @@ async fn check_everything(
                  {last_document}"
             )))
         };
-        let (mut after, mut is_unknown, mut previous) = (0, false, None);
+        let (mut after, mut unknown, mut previous) = (0, BTreeSet::new(), None);
         while after < last_number && result.is_ok() {
             // By number and not by how many, which would sort the rest of the series each time and leave out what
             // is there twice. For `limit all`, see `Rows`.
@@ -633,17 +615,19 @@ async fn check_everything(
             let mut is_empty = true;
             while let Some(Json(document)) = page.next().await? {
                 is_empty = false;
-                let checked = match is_unknown {
-                    false => check_next(keys, &mut verifier, &document),
+                let checked = match unknown.is_empty() {
+                    true => check_next(keys, &mut verifier, &document),
                     // The chain can't go on, but each one still says if the one before was changed.
-                    true => check(&document, previous.as_deref(), keys).map(drop),
+                    false => check(&document, previous.as_deref(), keys).map(drop),
                 };
                 previous = document["signature"].as_str().map(str::to_string);
                 match checked {
                     Ok(()) => {}
                     Err(Problem::UnknownKey(version)) => {
-                        is_unknown = true;
-                        found.unknown_keys.insert(version);
+                        if unknown.insert(version) {
+                            let name = document["document_number"].as_str().unwrap_or_default();
+                            found.unknown_keys.push((version, name.into()));
+                        }
                     }
                     Err(changed) => {
                         result = Err(changed);
@@ -667,9 +651,8 @@ async fn check_everything(
         match result {
             Ok(()) => {}
             Err(Problem::Changed(what)) => found.problems.push(what),
-            Err(Problem::UnknownKey(version)) => {
-                found.unknown_keys.insert(version);
-            }
+            // It was noted above.
+            Err(Problem::UnknownKey(_)) => {}
         }
     }
     found.problems.extend(first_changed_cancellation(tx).await?);

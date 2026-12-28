@@ -1972,13 +1972,23 @@ async fn a_key_that_signed_nothing_is_found_even_if_the_check_fails() {
         let mut it = receipts().await;
         let invoice = it.it.issue().await;
         let mut receipt = it.receive(&invoice, "1").await;
+        it.series = it.it.company.add_series(&mut it.it.app, "RG", "S").await;
+        it.receive(&invoice, "2").await;
         it.sign_with_nothing(&mut receipt).await;
-        let mut owner = it.it.server.connect(OWNER).await;
+        // Only for the next series.
+        let mut admin = it.it.server.connect(ADMIN).await;
         let broken = format!(
-            "create or replace function receipt_json(r receipts) returns jsonb language plpgsql stable
-             as $$ begin raise exception 'broken' using errcode = '{error}'; end $$"
+            "alter function issued_receipt_json(uuid) rename to whole;
+             create function issued_receipt_json(p_receipt uuid) returns jsonb language plpgsql stable as $$
+             begin
+                 if exists (select from receipts where id = p_receipt and document_number = 'RG S/1') then
+                     raise exception 'broken' using errcode = '{error}';
+                 end if;
+                 return whole(p_receipt);
+             end $$;
+             grant execute on function issued_receipt_json(uuid) to public"
         );
-        owner.execute(AssertSqlSafe(broken)).await.unwrap();
+        admin.execute(AssertSqlSafe(broken)).await.unwrap();
         let result = it.it.checker.verify(it.it.company.id).await;
         assert!(
             matches!(result, Err(IssueError::Database(_) | IssueError::Busy)),

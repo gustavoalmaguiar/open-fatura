@@ -912,6 +912,27 @@ async fn an_unknown_key_does_not_hide_other_changes() {
     assert_eq!(problem, "FT B/1: the content isn't the one that was issued");
 }
 
+/// The cancellation is another problem, and the technical report needs both.
+#[tokio::test]
+async fn a_changed_cancellation_does_not_hide_a_key_that_signed_nothing() {
+    let mut it = setup().await;
+    let mut document = it.issue().await;
+    let cancelled = it.company.cancel(&it.issuer, document.id, "Engano").await;
+    cancelled.unwrap();
+    document.signature = "A".repeat(172);
+    document.key_version = 9;
+    it.replace(&mut document).await;
+    it.tamper("delete from cancellations").await;
+    let found = it.checker.verify(it.company.id).await.unwrap();
+    assert_eq!(
+        found,
+        [
+            "FT A/1: the cancellation is gone",
+            "FT A/1: its key never signed anything"
+        ]
+    );
+}
+
 /// The content hash has no secret, so anyone can work it out again. The signature is what stops
 /// them, for what it covers.
 #[tokio::test]
