@@ -192,8 +192,9 @@ pub enum Reference<'a> {
 /// A receipt of table 4.4, as it was issued. It's always one of type `RG`, without the VAT separate.
 ///
 /// It only says what was received. Whoever issues it has to check that the payments and the withholdings
-/// add up to the lines, and that no document gets more than its total. There's no place yet for a discount
-/// given in the payment (AT, frequently asked question 2796).
+/// add up to the lines, that no document gets more than its total, and that the dates of a series never go
+/// back (2790). There's no place yet for a discount given in the payment (AT, frequently asked question
+/// 2796).
 #[derive(Debug, Clone, Copy)]
 pub struct Receipt<'a> {
     pub number: &'a str,
@@ -205,7 +206,8 @@ pub struct Receipt<'a> {
     pub customer_id: &'a str,
     /// Whether it has to separate the VAT. That's when the cash accounting scheme applies to the invoice, or
     /// when a customer who is in it asks (Decreto-Lei n.º 71/2013, annex, article 6(2) and (3)). It isn't
-    /// supported yet, so such a receipt is refused.
+    /// supported yet, so such a receipt is refused. The invoice in the file doesn't say it, because the
+    /// scheme can end before it's paid (article 2(3)).
     pub separate_vat: bool,
     /// Their sum is the total of the receipt.
     pub lines: &'a [ReceiptLine<'a>],
@@ -219,8 +221,8 @@ pub struct ReceiptLine<'a> {
     /// Its number, as it is in the file if it's there. The AT suggests `Omisso` for one that nobody knows,
     /// with 1900-01-01 or the date of the receipt (frequently asked question 2790).
     pub document: &'a str,
-    /// `None` for a document of another program, or one that nobody knows. Credit notes aren't supported
-    /// yet.
+    /// `None` for a document of another program, or one that nobody knows. A credit note or an
+    /// invoice-receipt is refused.
     pub document_kind: Option<InvoiceType>,
     pub document_date: &'a str,
     pub amount: Decimal,

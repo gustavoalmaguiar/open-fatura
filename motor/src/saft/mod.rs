@@ -606,11 +606,16 @@ fn write_receipt<W: Write>(xml: &mut Xml<W>, receipt: &Receipt<'_>) -> Result<()
         xml.tag("<Line>\n")?;
         xml.text("LineNumber", &number.to_string(), 10)?;
         xml.tag("<SourceDocumentID>\n")?;
-        // It isn't money that came in, and would go to debit (4.4.4.14.4).
-        if line.document_kind == Some(InvoiceType::CreditNote) {
+        let can_be_paid = match line.document_kind {
+            // What came back would go to debit (4.4.4.14.4), and the other one was paid when it was issued.
+            Some(InvoiceType::CreditNote | InvoiceType::InvoiceReceipt) => false,
+            Some(_) => DocumentNumber::parse(line.document).is_ok(),
+            // Any text: it may be from another program (4.4.4.14.2.1), or unknown (2790).
+            None => true,
+        };
+        if !can_be_paid {
             return Err(SaftError::InvalidField("OriginatingON"));
         }
-        // Any text: it may be from another program (4.4.4.14.2.1), or unknown (2790).
         xml.text("OriginatingON", line.document, 60)?;
         write_date(xml, "InvoiceDate", line.document_date)?;
         xml.tag("</SourceDocumentID>\n")?;

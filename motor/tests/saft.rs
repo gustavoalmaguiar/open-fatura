@@ -1543,6 +1543,7 @@ fn refuses_receipts_that_the_file_can_not_have() {
             "OriginatingON",
             ReceiptLine {
                 document: &"9".repeat(61),
+                document_kind: None,
                 ..line
             },
         ),
@@ -1742,32 +1743,39 @@ fn an_invoice_and_a_receipt_can_not_share_a_code() {
     }
 }
 
-/// It isn't money that came in, and would go to debit (4.4.4.14.4). The text of the number doesn't say
-/// what it is: each program has its own codes.
+/// A credit note isn't money that came in, and would go to debit (4.4.4.14.4). An invoice-receipt was
+/// paid when it was issued, and would count twice. The text of the number doesn't say what it is: each
+/// program has its own codes.
 #[test]
-fn a_receipt_is_not_of_a_credit_note() {
-    for (document_kind, is_good) in [
+fn a_receipt_is_of_something_that_can_be_paid() {
+    let kinds = [
         (Some(InvoiceType::Invoice), true),
         (Some(InvoiceType::SimplifiedInvoice), true),
         (Some(InvoiceType::DebitNote), true),
-        (None, true),
         (Some(InvoiceType::CreditNote), false),
-    ] {
-        let lines = [
-            RECEIVED[0],
-            ReceiptLine {
-                document: "NC A/1",
-                document_kind,
-                ..RECEIVED[0]
-            },
-        ];
-        let result = receipt("RG A/1", "RGDF7T5H-1", &lines).check();
-        match is_good {
-            true => result.unwrap(),
-            false => assert!(matches!(
-                result,
-                Err(SaftError::InvalidField("OriginatingON"))
-            )),
+        (Some(InvoiceType::InvoiceReceipt), false),
+        (None, true),
+    ];
+    for (document_kind, is_good) in kinds {
+        // The number of a document of this program is one that the file can have.
+        for (document, is_number) in [("NC A/1", true), ("Omisso", false)] {
+            let lines = [
+                RECEIVED[0],
+                ReceiptLine {
+                    document,
+                    document_kind,
+                    ..RECEIVED[0]
+                },
+            ];
+            let result = receipt("RG A/1", "RGDF7T5H-1", &lines).check();
+            if is_good && (is_number || document_kind.is_none()) {
+                result.unwrap();
+            } else {
+                assert!(matches!(
+                    result,
+                    Err(SaftError::InvalidField("OriginatingON"))
+                ));
+            }
         }
     }
 }
