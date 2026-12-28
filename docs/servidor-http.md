@@ -69,6 +69,14 @@ Ainda não serve para faturar: o programa não está certificado pela AT e não 
    cp ~/open-fatura-dados/assinatura/public-key.txt ~/open-fatura-dados/chaves/1.txt
    ```
 
+   **O programa recusa-se a criar a chave dentro de um repositório Git**, de onde ela podia ir parar a outros. Se for a tua pasta pessoal que está num, por exemplo para guardar configurações, cria outra e usa-a em vez de `~/open-fatura-dados` em todos os passos:
+
+   ```text
+   sudo install -d -m 700 -o "$(id -un)" /srv/open-fatura
+   ```
+
+   Em macOS não se pode criar `/srv`. Usa `/Users/Shared/open-fatura`.
+
    Noutro terminal, também na pasta do código, deixa o programa de assinatura a correr. O último valor é o **socket**: um ficheiro por onde dois programas da mesma máquina falam um com o outro.
 
    ```sh
