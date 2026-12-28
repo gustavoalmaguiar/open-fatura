@@ -1448,6 +1448,25 @@ async fn receipts_go_on_with_a_new_key() {
     let shown = forgot.receipt(company, &it.it.company.ana, second.id).await;
     assert!(matches!(shown, Err(IssueError::UnknownKey(2))), "{shown:?}");
     assert!(!it.it.is_stopped().await);
+
+    // Once it's stopped for another reason, that is what matters.
+    let stop = "insert into integrity_failures (company_id, problem) select id, 'x' from companies";
+    it.it.as_owner(stop).await;
+    let shown = forgot.receipt(company, &it.it.company.ana, second.id).await;
+    assert!(matches!(shown, Err(IssueError::Stopped)), "{shown:?}");
+    let cancelled = forgot.cancel_receipt(it.cancel_request(second.id, &it.it.company.chefe));
+    let cancelled = cancelled.await;
+    assert!(
+        matches!(cancelled, Err(IssueError::Stopped)),
+        "{cancelled:?}"
+    );
+    let result = forgot
+        .issue_receipt(it.request(Uuid::now_v7(), &content))
+        .await;
+    assert!(
+        matches!(result, Err(ReceiptError::Other(IssueError::Stopped))),
+        "{result:?}"
+    );
 }
 
 /// Without the key of a receipt, nothing says whether its signature is right. The rest still shows what was

@@ -813,7 +813,17 @@ pub(crate) async fn refuse(
     problem: Problem,
 ) -> Result<IssueError, sqlx::Error> {
     match problem {
-        Problem::UnknownKey(version) => Ok(IssueError::UnknownKey(version)),
+        Problem::UnknownKey(version) => {
+            // Then it isn't about the keys, and nobody has to look at them.
+            let is_stopped = "select exists (
+                select from integrity_failures
+                where company_id = current_company() and closed_at is null
+            )";
+            if sqlx::query_scalar(is_stopped).fetch_one(&mut *tx).await? {
+                return Ok(IssueError::Stopped);
+            }
+            Ok(IssueError::UnknownKey(version))
+        }
         Problem::Changed(what) => {
             stop(&mut tx, company, &what).await?;
             tx.commit().await?;
