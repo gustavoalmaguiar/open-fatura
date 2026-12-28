@@ -92,7 +92,7 @@ class Download(unittest.TestCase):
         self.assertEqual(self.waits(), [90, 60, 60])
 
     def test_does_not_ask_before_the_time_that_the_site_said(self):
-        done = self.download(self.serve((429, "3600")))
+        done = self.download(self.serve((429, "3600")), patience="2")
         self.assertEqual((done.returncode, self.asked, self.waits()), (1, 1, []))
         self.assertIn("asks to wait for 3600 seconds. This isn't a problem of the code", done.stderr)
 
