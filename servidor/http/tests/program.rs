@@ -630,7 +630,7 @@ async fn a_company_is_created_with_a_command() {
     std::fs::remove_file(&code).unwrap();
     let (status, said) = run(&create);
     assert_eq!(status, Some(3));
-    assert!(said.contains("Já existe uma empresa"), "{said}");
+    assert!(said.contains("já tem uma empresa"), "{said}");
 
     // The same if it was done, and only then the screen is gone. Whoever tries again would lose the code.
     let login = folder.join("login.json");

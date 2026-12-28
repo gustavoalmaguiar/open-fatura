@@ -15,8 +15,11 @@ workspace = true
 base64ct = { version = "=1.8.3", features = ["alloc"] }
 getrandom = { version = "=0.4.4", features = ["sys_rng"] }
 open-fatura-motor = { path = "../motor" }
+open-fatura-servidor-protocol = { path = "../servidor/protocol" }
 rsa = { version = "=0.10.0", default-features = false, features = ["encoding", "pkcs1v15", "sha1"] }
-serde = { version = "=1.0.230", features = ["derive"] }
-serde_json = "=1.0.157"
 sha1 = { version = "=0.11.0", default-features = false }
 zeroize = "=1.9.2"
+
+[dev-dependencies]
+open-fatura-servidor-protocol = { path = "../servidor/protocol", features = ["checks"] }
+serde_json = "=1.0.157"

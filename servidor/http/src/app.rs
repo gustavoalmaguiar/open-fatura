@@ -10,6 +10,7 @@ use crate::drafts;
 use crate::exports::{self, Exports};
 use crate::log::Entry;
 use crate::people::{self, Places};
+use crate::receipts;
 use crate::records;
 use crate::screens::Screens;
 use crate::serve::Limits;
@@ -21,9 +22,7 @@ use axum::http::Method as HttpMethod;
 use axum::middleware::map_response;
 use axum::response::Response;
 use axum::routing::{MethodFilter, get, on};
-use open_fatura_servidor_contract::{
-    CancelDocument, Code, ListOutstanding, ListReceipts, Method, ReceiptContent, Request,
-};
+use open_fatura_servidor_contract::{Code, Method, Request};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
@@ -278,27 +277,13 @@ async fn answer(
             let (places, until) = files;
             exports::export_saft(services, places, *until, &asked).await
         }
-        Request::CheckReceipt | Request::IssueReceipt => {
-            let ReceiptContent { .. } = asked.body()?;
-            Err(no_receipts())
-        }
-        Request::ListReceipts => {
-            let ListReceipts { .. } = asked.query()?;
-            Err(no_receipts())
-        }
-        Request::CancelReceipt => {
-            let CancelDocument { .. } = asked.body()?;
-            Err(no_receipts())
-        }
-        Request::ListOutstanding => {
-            let ListOutstanding { .. } = asked.query()?;
-            Err(no_receipts())
-        }
-        Request::GetReceipt | Request::PrintReceipt => Err(no_receipts()),
+        Request::CheckReceipt => receipts::check_receipt(issuer, &asked).await,
+        Request::IssueReceipt => receipts::issue_receipt(issuer, &asked).await,
+        Request::ListReceipts => receipts::list_receipts(issuer, &asked).await,
+        Request::GetReceipt => receipts::get_receipt(issuer, &asked).await,
+        Request::CancelReceipt => receipts::cancel_receipt(issuer, &asked).await,
+        Request::ListOutstanding => receipts::list_outstanding(issuer, &asked).await,
+        // docs/servidor-http.md has what is missing.
+        Request::PrintReceipt => Err(Failure::internal("not connected yet: the PDF of receipts")),
     }
-}
-
-/// docs/servidor-http.md has the list of what is missing.
-fn no_receipts() -> Failure {
-    Failure::internal("not connected yet: receipts")
 }

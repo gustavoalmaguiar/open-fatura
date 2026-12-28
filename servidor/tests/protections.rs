@@ -7,6 +7,7 @@ mod common;
 
 use common::{ADMIN, APP, CHECKS, OWNER, Server};
 use open_fatura_motor::is_series_identifier;
+use open_fatura_servidor_protocol::letters::{can_print, is_invisible};
 use sqlx::postgres::PgConnection;
 use sqlx::{AssertSqlSafe, Executor, Row};
 
@@ -182,6 +183,7 @@ async fn run(
 /// A server with companies A and B, and an issued document in each.
 async fn two_companies() -> Server {
     let server = Server::new().await;
+    server.let_companies_share().await;
     let mut app = server.connect(APP).await;
     let mut owner = server.connect(OWNER).await;
     let mut admin = server.connect(ADMIN).await;
@@ -1374,9 +1376,7 @@ async fn a_nif_only_has_letters_that_can_be_printed() {
         .map(|it| char::from_u32(it.try_into().unwrap()).unwrap())
         .collect();
     for it in &found {
-        let shows = open_fatura_impressao::can_print(*it)
-            && !open_fatura_impressao::is_invisible(*it)
-            && !it.is_whitespace();
+        let shows = can_print(*it) && !is_invisible(*it) && !it.is_whitespace();
         assert!(shows, "{:#06x}", u32::from(*it));
     }
     // The ones of other countries too: a Mexican one can have these two.

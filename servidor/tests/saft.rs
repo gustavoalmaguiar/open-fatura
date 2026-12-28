@@ -703,7 +703,7 @@ async fn whoever_loses_the_role_half_way_leaves_no_file() {
 async fn only_an_administrator_of_the_company_exports() {
     let mut it = setup().await;
     issue(&mut it, "2026-01-01", "").await;
-    let other = Company::new(&it.server, 1).await;
+    let other = Company::another(&it.server, 1).await;
     let path = folder(&it).join("saft.xml");
     let request = ExportRequest {
         company: it.company.id,

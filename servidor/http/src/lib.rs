@@ -15,6 +15,7 @@ mod keys;
 mod log;
 mod people;
 mod producer;
+mod receipts;
 mod records;
 mod refusals;
 mod screens;

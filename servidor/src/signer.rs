@@ -2,7 +2,9 @@
 //! Asks the signing program for signatures. The private key never comes here.
 
 use open_fatura_motor::SignedFields;
-use serde::{Deserialize, Serialize};
+use open_fatura_servidor_protocol::signing::{
+    CONNECTIONS, LONGEST_ANSWER, PATIENCE, SignRequest, SignResponse,
+};
 use std::path::PathBuf;
 use std::time::Duration;
 use std::{error, fmt, io};
@@ -10,13 +12,6 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
 use tokio::sync::Semaphore;
 use tokio::time::timeout;
-
-/// Longer than any valid answer.
-const LONGEST_ANSWER: u64 = 4096;
-/// The program takes 32 connections. It may take a moment to notice that one has ended.
-const CONNECTIONS: usize = 16;
-/// The series stays locked during this time, so everyone who issues in it waits too.
-const PATIENCE: Duration = Duration::from_secs(5);
 
 #[derive(Debug)]
 pub enum SignerError {
@@ -53,29 +48,6 @@ pub struct SigningProgram {
     connections: Semaphore,
 }
 
-/// The same as `SignRequest` in the signing program. That crate can read the private key, so this
-/// one doesn't depend on it.
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct Request<'a> {
-    date: &'a str,
-    system_entry_date: &'a str,
-    number: &'a str,
-    gross: String,
-    previous_signature: Option<&'a str>,
-}
-
-#[derive(Deserialize)]
-#[serde(
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase",
-    tag = "result"
-)]
-enum Answer {
-    Signed { signature: String, key_version: u32 },
-    Refused { reason: String },
-}
-
 impl SigningProgram {
     pub fn new(socket: impl Into<PathBuf>) -> Self {
         Self {
@@ -104,12 +76,12 @@ impl SigningProgram {
     /// Each signature has its own connection. One that was kept could be closed by now, or still
     /// have the late answer to another document.
     async fn ask(&self, fields: &SignedFields<'_>) -> Result<(String, u32), SignerError> {
-        let request = Request {
-            date: fields.date,
-            system_entry_date: fields.system_entry_date,
-            number: fields.number,
+        let request = SignRequest {
+            date: fields.date.into(),
+            system_entry_date: fields.system_entry_date.into(),
+            number: fields.number.into(),
             gross: fields.gross.to_string(),
-            previous_signature: fields.previous_signature,
+            previous_signature: fields.previous_signature.map(Into::into),
         };
         let mut request = serde_json::to_vec(&request).map_err(|_| SignerError::BadAnswer)?;
         request.push(b'\n');
@@ -134,11 +106,11 @@ impl SigningProgram {
             return Err(SignerError::Unavailable(error));
         }
         match serde_json::from_slice(&answer) {
-            Ok(Answer::Signed {
+            Ok(SignResponse::Signed {
                 signature,
                 key_version,
             }) => Ok((signature, key_version)),
-            Ok(Answer::Refused { reason }) => Err(SignerError::Refused(reason)),
+            Ok(SignResponse::Refused { reason }) => Err(SignerError::Refused(reason)),
             Err(_) => Err(SignerError::BadAnswer),
         }
     }

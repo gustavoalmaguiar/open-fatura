@@ -1274,8 +1274,11 @@ fn decimal(value: &Value) -> motor::Decimal {
 #[test]
 fn what_was_received_and_withheld_is_what_was_settled() {
     let [checked, issued] = [Request::CheckReceipt, Request::IssueReceipt].map(example);
-    // What was checked is what is issued. Only what was confirmed can be different.
+    // What was checked is what is issued, with the day that checking showed and what was confirmed.
+    assert_eq!(checked["body"]["date"], Value::Null);
+    assert_eq!(issued["body"]["date"], checked["answer"]["date"]);
     let mut content = issued["body"].clone();
+    content["date"] = Value::Null;
     content["confirmed"] = json!([]);
     assert_eq!(checked["body"], content);
 

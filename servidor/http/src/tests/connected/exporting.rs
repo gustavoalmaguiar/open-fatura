@@ -342,24 +342,28 @@ async fn nobody_waits_while_a_file_is_written() {
         it.issue_long("2026-01-31").await;
     }
     let ticking = tokio::spawn(async {
-        let mut longest = Duration::ZERO;
         loop {
             let start = Instant::now();
             sleep(SHORT / 50).await;
-            longest = longest.max(start.elapsed());
-            LONGEST.set(longest);
+            LONGEST.set(LONGEST.get().max(start.elapsed()));
         }
     });
-    let start = Instant::now();
     let ask = export(&server, &server.company.chefe, 2026, None);
-    assert_eq!(server.send(&ask).await.status, 200);
-    let all = start.elapsed();
+    let mut found = vec![];
+    // More than once, because a busy computer also makes everybody wait.
+    for _ in 0..3 {
+        LONGEST.set(Duration::ZERO);
+        let start = Instant::now();
+        assert_eq!(server.send(&ask).await.status, 200);
+        found.push((LONGEST.get(), start.elapsed()));
+    }
     ticking.abort();
-    let longest = LONGEST.get();
-    assert!(longest < all / 4, "{longest:?} of {all:?}");
+    let is_short = |&(longest, all): &(Duration, Duration)| longest < all / 10;
+    assert!(found.iter().any(is_short), "{found:?}");
 }
 
 thread_local! {
+    /// The longest that something else waited.
     static LONGEST: std::cell::Cell<Duration> = const { std::cell::Cell::new(Duration::ZERO) };
 }
 

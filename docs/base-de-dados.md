@@ -61,7 +61,7 @@ Os documentos antigos ficam com o código de quem os emitiu.
 - **IVA de caixa numa série própria.** As faturas deste regime "devem ter uma série especial" ([Decreto-Lei n.º 71/2013](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Decreto_Lei_71_2013.pdf), anexo, artigo 6.º, n.º 1). O regime é da série e não da empresa, porque há vendas que ficam de fora, como as feitas a consumidores (artigo 1.º, n.º 3). Escolher a série certa para cada venda fica para os ecrãs.
 - **Fichas bloqueadas pelo uso.** O primeiro documento marca o cliente e os artigos. A partir daí, a base de dados aplica os bloqueios do Despacho.
 - **Empresa parada.** Enquanto houver uma falha aberta em `integrity_failures`, a empresa não recebe documentos nem anulações. Só a conta que cria as tabelas a pode fechar.
-- **Uma empresa de cada vez.** A AT exige uma base de dados por empresa e autenticação em cada uma ([dúvida 4.4](duvidas-at.md)). Hoje estão todas na mesma, separadas assim, e isto vai mudar. Cada transação diz de que empresa é, com `open_fatura.company_id`. Sem isso, não aparece nada e não se escreve nada. O valor de `open_fatura.company_id` define-se com um parâmetro, nunca no texto da consulta. Os filtros continuam a usar `current_company()`. As ligações entre tabelas incluem sempre a empresa, porque as chaves estrangeiras não obedecem a esta separação.
+- **Uma empresa de cada vez.** Cada base de dados só aceita uma empresa, porque a AT não admite que partilhem bases de dados nem tabelas ([dúvida 4.4](duvidas-at.md)). A migração `0016_one_company.sql` recusa uma segunda, seja qual for a conta. As regras por empresa ficam, para o caso de o programa se ligar à base errada: a empresa que ele procura não está lá, e não recebe nada. Cada transação diz de que empresa é, com `open_fatura.company_id`. Sem isso, não aparece nada e não se escreve nada. O valor de `open_fatura.company_id` define-se com um parâmetro, nunca no texto da consulta. Os filtros continuam a usar `current_company()`. As ligações entre tabelas incluem sempre a empresa, porque as chaves estrangeiras não obedecem a esta separação.
 - **Só com a sessão de alguém da empresa.** A transação diz também que sessão é, em `open_fatura.session`, com o SHA-256 do seu valor. Em cada consulta da aplicação, a base de dados confere se a sessão está aberta e se a pessoa trabalha nessa empresa. Um pedido que se esqueça de o verificar é recusado. Os identificadores das empresas aparecem em endereços, e a separação não pode depender de ninguém os conhecer.
 - **Só uma pessoa emite e anula.** Um gatilho em `documents` e em `cancellations` exige uma sessão, e que o código no documento seja o da pessoa que a abriu. Nem a dona das tabelas escapa a isto.
 - **Três papéis.** Quem é `admin` faz tudo, incluindo anular e gerir as pessoas. Quem é `member` emite. Quem é `reader` só vê, exporta e pede o PDF, como um contabilista. Se para exportar fosse preciso ser administrador, o contabilista podia ficar com a conta do cliente. A base de dados recusa qualquer alteração de quem só lê.
@@ -205,9 +205,10 @@ Anula-se um documento que foi "invalidamente emitido". O original não pode fica
 1. **Bloqueia o documento**, e antes dele a fatura, se for uma nota. Quem quiser anular o mesmo espera. A hora lê-se depois disso.
 2. **Confirma quem pede.** Só um administrador da empresa anula.
 3. **Confere o documento.** Se foi alterado, a empresa pára e nada se anula. Se já estava anulado, devolve a anulação que existe, mesmo que o motivo agora seja outro. Se tiver notas ou recibos por anular, recusa. A lei só o diz das notas ([dúvida 5.12](duvidas-at.md)).
-4. **Pede confirmação** de que o original não ficou com o cliente e, se o relógio estiver atrasado, de que a hora está certa. As duas ficam em `audit_log`.
+4. **Pede confirmação de que o original não ficou com o cliente**, que fica em `audit_log`.
 5. **Confirma que o motivo cabe no SAF-T:** entre 1 e 50 caracteres, e não só espaços.
-6. **Grava** a anulação e o seu registo em `audit_log`, na mesma transação, através de uma função da base de dados.
+6. **Se o relógio estiver atrasado, pede confirmação** de que a hora está certa, que também fica em `audit_log`. Vem depois do que a pessoa tem de corrigir, para ninguém confirmar e ser recusado a seguir.
+7. **Grava** a anulação e o seu registo em `audit_log`, na mesma transação, através de uma função da base de dados.
 
 `Issuer::issue` devolve sempre o documento juntamente com a anulação, se houver. Assim, quem voltar a pedir uma fatura anulada fica a saber.
 
@@ -234,6 +235,15 @@ O programa não sabe o que já foi devolvido. Por isso, uma fatura pode mostrar 
 O recibo copia os dados do cliente da fatura mais recente que liquida, e dá sempre preferência a uma que já tenha o NIF. Uma nota de débito conta como a fatura que corrige, porque só repete os dados dela, que podem ser antigos. Só o código QR os pode recusar. Uma fatura antiga com um NIF que hoje já não se aceita continua a poder dar-se como recebida, porque o dinheiro entrou.
 
 Anular um recibo segue as mesmas regras de uma fatura, e o que ele liquidou volta a faltar.
+
+### Verificar sem emitir
+
+`Issuer::check_receipt` diz o que está errado num recibo, o que é preciso confirmar, a data que teria e os totais. Não grava nada, não bloqueia ninguém, e quem só lê também pode perguntar.
+
+- **Usa as mesmas regras da emissão** (`examine`), por isso o que passa aqui é emitido, se nada mudar entretanto. Quase todos os testes que emitem um recibo perguntam antes e comparam as duas respostas.
+- **Lê tudo do mesmo instante.** Se alguém emitir outro recibo a meio, metade da resposta de antes e metade de depois parecia uma alteração na base de dados, e parava a empresa sem razão.
+- **Um recibo que já existe** dá sempre `AlreadyIssued`, mesmo com outro conteúdo.
+- **Para emitir é preciso a data que a pessoa viu.** Sem data, a verificação diz a de hoje. A emissão recusa: a meia-noite pode ter passado entretanto, e o recibo sairia com um dia que ninguém viu, até noutro ano.
 
 ### Ver os recibos e o que falta receber
 
@@ -270,14 +280,14 @@ Nos dois casos, a assinatura não bate certo com o documento. Mas uma chave troc
 | A chave dessa versão fez a assinatura, mas para outros dados | O documento foi alterado |
 | Outra chave, que já deu provas, fez a assinatura | A versão da chave foi alterada |
 | Nenhuma chave a fez, e a dessa versão já deu provas noutro documento | A assinatura foi alterada |
-| Nenhuma chave a fez, e a dessa versão ainda não deu provas. Só numa instalação antiga | Não se sabe. A empresa não pára, mas o documento não se mostra nem se emite a seguir a ele. As outras séries continuam, até alguém [confirmar a chave](servidor-http.md#arrancar-e-parar) |
+| Nenhuma chave a fez, e a dessa versão ainda não deu provas. Só numa instalação antiga | Não se sabe. Se for ao arrancar, o programa não arranca até alguém [confirmar a chave](servidor-http.md#arrancar-e-parar). Se for com ele a correr, a empresa não pára, mas o documento não se mostra nem se emite a seguir a ele |
 
 **Um número de versão é de uma só chave, para sempre.** Se uma chave nova ficasse com o número de uma antiga, os documentos da antiga passavam a parecer alterados. Isto é uma conclusão nossa: o [Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf) só pede que as versões sejam números inteiros seguidos (2.1.3) e que o produtor comunique a mudança (2.1.4). Por isso, a base de dados guarda em `signing_keys` que chave é cada versão:
 
 - **O primeiro documento de uma versão regista a chave**, na mesma transação, dentro de `issue_document`. A aplicação não tem outra maneira de lá escrever, nem lê a tabela. Se já lá estiver outra chave, o documento não se grava, não se gasta o número e a emissão responde `KeyReused`. O programa de assinatura só diz a versão com a assinatura, por isso confere-se depois de assinar e antes de gravar. Essa assinatura não sai da memória.
 - **Dois primeiros documentos ao mesmo tempo** não se bloqueiam. O registo é o último passo que pode esperar, e espera só que o outro acabe de gravar. Depois disso, ninguém volta a esperar.
 - **Ninguém muda nem apaga uma linha**, nem a dona das tabelas.
-- **Numa instalação que já tinha documentos**, a migração só sabe os números das versões. Uma versão fica sem chave até um documento provar qual é, ao arrancar ou na verificação diária (`prove_key`). Até lá não serve para emitir em nenhuma empresa, e a resposta é `KeyNotProved`. É o que acontece se só uma empresa tiver documentos dessa chave e o que a provava tiver sido alterado. A saída é usar uma chave nova com um número novo.
+- **Numa instalação que já tinha documentos**, a migração só sabe os números das versões. Uma versão fica sem chave até um documento provar qual é, ao arrancar ou na verificação diária (`prove_key`). Até lá não serve para emitir em nenhuma empresa, e a resposta é `KeyNotProved`. É o que acontece se o único documento que a provava tiver sido alterado. Enquanto só houver dados inventados, a saída é guardar essa base e começar outra.
 - **Se duas chaves já tiveram o mesmo número antes de esta tabela existir**, fica registada a primeira que se provar, e as empresas com documentos da outra param na verificação seguinte, mesmo que ninguém os tenha alterado. Os dois documentos dizem a mesma versão, por isso não há maneira de os distinguir. Só pode ter acontecido em experiências, porque nenhuma versão emitiu ainda documentos a sério: começa outra base de dados.
 - **Uma cópia de segurança reposta não conhece as versões usadas depois dela.** Os números continuam gastos, porque os documentos que assinaram já podem ter saído. Repõe a base de dados, mas nunca a pasta das chaves por uma mais antiga, e dá à chave nova o número a seguir ao maior que alguma vez usaste.
 - **A pasta das chaves é que manda.** A cópia na base de dados serve para comparar e para a [recuperar](servidor-http.md#recuperar-as-chaves-públicas), e nunca chega para dar um documento por bom: quem alterasse os documentos na base de dados podia trocar lá também a chave.
@@ -288,7 +298,7 @@ Só a última linha deixa dúvidas, e só enquanto a versão não estiver regist
 
 `Checker::wrong_keys` corre ao arrancar. Se faltar uma chave registada, ou se for outra, o programa não arranca. Se todas estiverem registadas, não lê nenhum documento.
 
-Para as que não estão, procura a prova no primeiro e no último documento de cada série, para não atrasar quem está à espera: com 1000 empresas e 10 mil séries, demora 0,9 s na máquina das [medições](#medições). Nesse caso, só se recusa a arrancar se a dúvida for de mais de uma empresa, ou se não houver outras. Uma chave antiga que só apareça a meio das séries encontra-se na verificação de todos os documentos, que também não pára ninguém por isso.
+Para as que não estão, procura a prova no primeiro e no último documento de cada série, para não atrasar quem está à espera: com 1000 empresas e 10 mil séries, demora 0,9 s na máquina das [medições](#medições). Nesse caso, recusa-se a arrancar, porque a base só tem uma empresa. Uma chave antiga que só apareça a meio das séries encontra-se na verificação de todos os documentos, que também não pára ninguém por isso.
 
 ## Exportar o SAF-T
 
@@ -408,7 +418,7 @@ Uma lista não confere se os documentos foram alterados. Antes de mostrar ou imp
 
 `Issuer::print` devolve o PDF de um documento emitido. Usa só o que ficou gravado, e confere-o antes: um documento alterado não se imprime, e a empresa pára. Se o cliente mudar de morada, a 2.ª via mantém a antiga. Qualquer pessoa da empresa o pode pedir.
 
-**Quem escreve e quem desenha.** O servidor decide todas as palavras, em `servidor/src/print.rs`. Um programa à parte, em `impressao/`, só as põe na página. Corre uma vez por documento, recebe texto e devolve o PDF. Assim, uma falha a desenhar nunca pára quem emite faturas, e o servidor não fica com as 290 bibliotecas de que o desenho precisa.
+**Quem escreve e quem desenha.** O servidor decide todas as palavras, em `servidor/src/print.rs`. Um programa à parte, em `impressao/`, só as põe na página. Corre uma vez por documento, recebe texto e devolve o PDF. Assim, uma falha a desenhar nunca pára quem emite faturas, e o servidor não fica com as 290 bibliotecas de que o desenho precisa. O que um diz ao outro está em [assinar-e-imprimir.md](assinar-e-imprimir.md).
 
 | O que aparece | De onde vem |
 |---|---|
@@ -534,7 +544,7 @@ A 28 de dezembro de 2026, com a máquina muito mais ocupada (carga entre 14 e 24
 | Emitir, sem mais nada | 5 a 8 ms | 5 a 12 ms | 50 ms |
 | Emitir durante a exportação, que demorou entre 11 e 14 s | 4 a 6 ms | 9 a 13 ms | 39 ms |
 
-A exportação lê uma fotografia da base de dados, e não bloqueia nada do que a emissão precisa. Só medimos uma de cada vez.
+A exportação lê uma fotografia da base de dados, e não bloqueia nada do que a emissão precisa. Só medimos uma de cada vez, e antes de cada transação passar a [escolher os seus planos](#muitas-empresas-na-mesma-ligação), o que acrescenta alguns milissegundos a cada emissão. Falta repetir as duas medições com a máquina livre.
 
 ### Listar recibos e o que falta receber
 
