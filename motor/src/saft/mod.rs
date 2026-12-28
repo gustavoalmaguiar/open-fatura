@@ -3,9 +3,10 @@
 //!
 //! Law: Portaria n.º 302/2016, annex I. The numbers in the comments are its field numbers.
 //!
-//! It has the sales documents of table 4.1 and the receipts of table 4.4. Of these, the ones of the cash
-//! accounting scheme aren't supported yet, and neither are the ones with something to debit, such as a
-//! credit note or a receipt that undoes another one. Transport documents (4.2) and working documents (4.3) aren't supported yet, and
+//! It has the sales documents of table 4.1 and the receipts of table 4.4. Of these, some aren't supported
+//! yet: the ones that separate the VAT, as in the cash accounting scheme, the ones with a discount for
+//! paying early, and the ones with something to debit, such as a credit note or a receipt that undoes
+//! another one. Transport documents (4.2) and working documents (4.3) aren't supported yet, and
 //! neither are stamp duty and foreign currencies.
 
 mod sum;
@@ -172,8 +173,6 @@ pub struct SaftWriter<W> {
     last_numbers: HashMap<String, u64>,
     /// By the internal code of the type, which doesn't have to be the one of the AT.
     kinds: HashMap<String, &'static str>,
-    /// The series of the cash accounting scheme, which has its own (AT, frequently asked question 2769).
-    cash_vat: HashSet<String>,
     expected: SalesSummary,
     written: SalesSummary,
     expected_receipts: ReceiptsSummary,
@@ -232,7 +231,6 @@ impl<W: Write> SaftWriter<W> {
             period: (header.start_date.to_string(), header.end_date.to_string()),
             last_numbers: HashMap::new(),
             kinds: HashMap::new(),
-            cash_vat: HashSet::new(),
             expected: SalesSummary::default(),
             written: SalesSummary::default(),
             expected_receipts: ReceiptsSummary::default(),
@@ -327,13 +325,6 @@ impl<W: Write> SaftWriter<W> {
         if invoice.signature.is_some() != self.certified {
             return Err(SaftError::InvalidField("Hash"));
         }
-        if invoice.cash_vat {
-            let series = invoice
-                .number
-                .rsplit_once('/')
-                .map_or("", |(series, _)| series);
-            self.cash_vat.insert(series.to_string());
-        }
         self.written.add(invoice)?;
         write_invoice(&mut self.xml, invoice)
     }
@@ -385,8 +376,11 @@ impl<W: Write> SaftWriter<W> {
         if !self.customers.contains(receipt.customer_id) {
             return Err(SaftError::NotInTables("CustomerID"));
         }
-        for line in receipt.lines {
-            self.check_received(line.document)?;
+        // One that was cancelled adds nothing, and has to be in the file (2798).
+        if receipt.status.status != InvoiceStatus::Cancelled {
+            for line in receipt.lines {
+                self.check_received(line.document)?;
+            }
         }
         self.written_receipts.add(receipt)?;
         write_receipt(&mut self.xml, receipt)
@@ -456,20 +450,12 @@ impl<W: Write> SaftWriter<W> {
         Ok(())
     }
 
-    /// Refuses what doesn't go in an `RG` or doesn't go to credit. It only knows about the types and series
-    /// that have an invoice in the file.
+    /// Refuses a credit note, which would count as money that came in (4.4.4.14.4). It only knows the ones
+    /// of a type that is in the file.
     fn check_received(&self, document: &str) -> Result<(), SaftError> {
-        let Ok(number) = DocumentNumber::parse(document) else {
-            return Ok(());
-        };
-        // It needs `RC`, and a line for each rate (4.4.4.6 and 4.4.4.14.6).
-        let series = format!("{} {}", number.kind, number.series);
-        if self.cash_vat.contains(&series) {
-            return Err(SaftError::InvalidField("PaymentType"));
-        }
-        // It would count as money that came in (4.4.4.14.4).
+        let kind = DocumentNumber::parse(document).ok().map(|it| it.kind);
         let credit_note = InvoiceType::CreditNote.code();
-        if self.kinds.get(number.kind) == Some(&credit_note) {
+        if kind.is_some_and(|kind| self.kinds.get(kind) == Some(&credit_note)) {
             return Err(SaftError::InvalidField("OriginatingON"));
         }
         Ok(())
@@ -627,6 +613,9 @@ fn write_receipt<W: Write>(xml: &mut Xml<W>, receipt: &Receipt<'_>) -> Result<()
 
     if receipt.lines.is_empty() {
         return Err(SaftError::InvalidField("Line"));
+    }
+    if receipt.separate_vat {
+        return Err(SaftError::InvalidField("Tax"));
     }
     let mut total = Decimal::ZERO;
     for (number, line) in (1..).zip(receipt.lines) {

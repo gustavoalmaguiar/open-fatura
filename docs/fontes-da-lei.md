@@ -48,7 +48,7 @@ Repete quase todo o [n.º 25120/2026](https://info.portaldasfinancas.gov.pt/pt/i
 | 2792 | Um recibo que desfaz outro vai em `DebitAmount`. Nós anulamos o recibo errado, e não precisamos dele |
 | 2793 | Os recibos dizem o que se recebeu, e não os movimentos da conta corrente |
 | 2794 e 2795 | Um recibo que não separa os impostos tem imposto zero e os dois totais iguais. A taxa pode faltar. Não é claro se isso vale quando o programa conhece o IVA ([dúvida 5.7](duvidas-at.md)). A que a AT sugere em alternativa (`NS`, `NA` e `0`) não passa no esquema sem um motivo de isenção |
-| 2796 | Um desconto dado no pagamento não muda o IVA |
+| 2796 | Um desconto dado no pagamento não muda o IVA, e vai em campos próprios. Ainda não o suportamos |
 | 2797 | Como acertar os cêntimos dos recibos parciais no IVA de caixa, e que o SAF-T só limita as casas decimais do total com impostos |
 | 2798 | Um documento anulado exporta-se inteiro, só com o estado mudado |
 | 2958 | Uma linha só de imposto usa o campo `TaxBase` e preço zero, com a taxa "que deve ser aplicada" |

@@ -189,12 +189,11 @@ pub enum Reference<'a> {
     Period(&'a str),
 }
 
-/// A receipt of table 4.4, as it was issued. It's always one of type `RG`. The cash accounting scheme has
-/// `RC`, in other series and with the VAT of each line, and isn't supported yet.
+/// A receipt of table 4.4, as it was issued. It's always one of type `RG`, without the VAT separate.
 ///
 /// It only says what was received. Whoever issues it has to check that the payments and the withholdings
-/// add up to the lines, that no document gets more than its total, and that none is a credit note or of the
-/// cash accounting scheme. [`SaftWriter`](super::SaftWriter) refuses those two if it wrote their series.
+/// add up to the lines, that no document gets more than its total, and that none is a credit note. There's
+/// no place yet for a discount given in the payment (AT, frequently asked question 2796).
 #[derive(Debug, Clone, Copy)]
 pub struct Receipt<'a> {
     pub number: &'a str,
@@ -204,6 +203,10 @@ pub struct Receipt<'a> {
     pub user: &'a str,
     pub system_entry_date: &'a str,
     pub customer_id: &'a str,
+    /// Whether it has to separate the VAT. That's when the cash accounting scheme applies to the invoice, or
+    /// when a customer who is in it asks (Decreto-Lei n.º 71/2013, annex, article 6(2) and (3)). It isn't
+    /// supported yet, so such a receipt is refused.
+    pub separate_vat: bool,
     /// Their sum is the total of the receipt.
     pub lines: &'a [ReceiptLine<'a>],
     pub payments: &'a [Payment<'a>],

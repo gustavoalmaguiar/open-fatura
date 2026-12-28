@@ -116,7 +116,7 @@ Por agora, os rascunhos só são vistos por utilizadores do programa.
 Por agora, vai `0`, que é o que o SAF-T usa quando falta a assinatura. Está em `motor/src/qr.rs`.
 
 **5.7. Um recibo fora do IVA de caixa pode juntar o IVA ao valor recebido, quando o programa sabe qual ele é?** A Portaria n.º 302/2016 define `CreditAmount` e `NetTotal` como valores sem impostos (4.4.4.14.5 e 4.4.4.15.2), mas só pede a taxa nos recibos que discriminem impostos (4.4.4.14.6). A pergunta frequente 2795 admite recibos que não os discriminam. A 2794 manda pôr o valor recebido, com imposto zero, "nas situações em que não seja possível determinar os impostos".
-Por agora, o valor é o que se recebeu, com o IVA lá dentro, e o imposto é zero. O campo L do código QR também existe para "recibos gerais sem discriminação de imposto". Está em `motor/src/saft/mod.rs`.
+Por agora, o valor é o que se recebeu, com o IVA lá dentro, e o imposto é zero. Os recibos que têm mesmo de separar o IVA, por causa do regime de IVA de caixa, recusam-se (Decreto-Lei n.º 71/2013, anexo, artigo 6.º, n.º 3). O campo L do código QR também existe para "recibos gerais sem discriminação de imposto". Está em `motor/src/saft/mod.rs`.
 
 ## Pedido 6: modo de formação e ficheiros da AT
 

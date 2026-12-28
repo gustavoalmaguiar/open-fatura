@@ -1353,6 +1353,7 @@ fn receipt<'a>(number: &'a str, atcud: &'a str, lines: &'a [ReceiptLine<'a>]) ->
         user: "ana",
         system_entry_date: "2026-04-02T10:00:00",
         customer_id: "C1",
+        separate_vat: false,
         lines,
         payments: &[],
         withholdings: &[],
@@ -1584,6 +1585,14 @@ fn refuses_receipts_that_the_file_can_not_have() {
         amount: dec("1"),
     };
     for (field, bad) in [
+        // Decreto-Lei n.º 71/2013, annex, article 6(3).
+        (
+            "Tax",
+            Receipt {
+                separate_vat: true,
+                ..good
+            },
+        ),
         (
             "PaymentRefNo",
             Receipt {
@@ -1730,10 +1739,10 @@ fn an_invoice_and_a_receipt_can_not_share_a_code() {
     }
 }
 
-/// The cash accounting scheme needs `RC` and the VAT of each line (4.4.4.6 and 4.4.4.14.6). And a credit
-/// note isn't money that came in: it would go to debit (4.4.4.14.4).
+/// It isn't money that came in, and would go to debit (4.4.4.14.4). But one that was cancelled adds
+/// nothing, and has to be in the file whole (AT, frequently asked question 2798).
 #[test]
-fn a_receipt_is_not_of_a_credit_note_or_of_cash_accounting() {
+fn a_receipt_is_not_of_a_credit_note() {
     let line = line("1", "100", "0", VatCategory::Normal);
     let document_totals = totals(std::slice::from_ref(&line)).unwrap();
     let sold = [invoice_line(&line)];
@@ -1748,11 +1757,6 @@ fn a_receipt_is_not_of_a_credit_note_or_of_cash_accounting() {
     let normal = invoice("FT A/1", &sold, &document_totals);
     let invoices = [
         normal,
-        Invoice {
-            number: "FT CAIXA/1",
-            cash_vat: true,
-            ..normal
-        },
         Invoice {
             kind: InvoiceType::CreditNote,
             ..invoice("NC A/1", &returned, &document_totals)
@@ -1771,7 +1775,6 @@ fn a_receipt_is_not_of_a_credit_note_or_of_cash_accounting() {
         ("ND A/1", None),
         // From before this file, but the series says enough.
         ("FT A/0", None),
-        ("FT CAIXA/9", Some("PaymentType")),
         ("NC A/9", Some("OriginatingON")),
         ("NC B/1", Some("OriginatingON")),
     ] {
@@ -1796,6 +1799,23 @@ fn a_receipt_is_not_of_a_credit_note_or_of_cash_accounting() {
             Err(error) => panic!("{error}"),
         };
         assert_eq!(field, refused, "{document}");
+
+        let cancelled = Receipt {
+            status: StatusChange {
+                status: InvoiceStatus::Cancelled,
+                ..receipt.status
+            },
+            ..receipt
+        };
+        let mut summary = ReceiptsSummary::default();
+        summary.add(&cancelled).unwrap();
+        let mut saft = ready(&sales);
+        for invoice in &invoices {
+            saft.invoice(invoice).unwrap();
+        }
+        saft.start_receipts(&summary).unwrap();
+        saft.receipt(&cancelled).unwrap();
+        saft.finish().unwrap();
     }
 }
 
