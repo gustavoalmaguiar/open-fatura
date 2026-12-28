@@ -1,7 +1,7 @@
 {
   "status": 409,
   "code": "receipts_not_exported",
-  "detail": "Este período tem recibos, e o programa ainda não os sabe pôr no SAF-T. Não se fez o ficheiro, porque ficava incompleto. Se pediu um ano, pode exportar os meses que não têm recibos.",
+  "detail": "Este período tem recibos, e o programa ainda não os sabe pôr no SAF-T. Não se fez o ficheiro, porque ficava incompleto. Se pediu um ano, pode exportar os meses que não têm recibos. Ainda não há outra forma de o tirar neste programa.",
   "errors": [],
   "to_confirm": [],
   "retry_after": null,

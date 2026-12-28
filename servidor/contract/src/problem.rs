@@ -91,10 +91,10 @@ codes! {
     /// was sent isn't the same. Read the receipt and show it.
     AlreadyIssued 409 "Este recibo já foi emitido. Se estiver errado, anule-o antes de passar outro.",
     /// The file would be missing the receipts, and nobody would notice. It's only until the program can write them.
-    ReceiptsNotExported 409 "Este período tem recibos, e o programa ainda não os sabe pôr no SAF-T. Não se fez o ficheiro, porque ficava incompleto. Se pediu um ano, pode exportar os meses que não têm recibos.",
+    ReceiptsNotExported 409 "Este período tem recibos, e o programa ainda não os sabe pôr no SAF-T. Não se fez o ficheiro, porque ficava incompleto. Se pediu um ano, pode exportar os meses que não têm recibos. Ainda não há outra forma de o tirar neste programa.",
     /// There is no empty file, or someone could send it to the AT. A company that issued nothing says so in another
     /// way (Decreto-Lei n.º 198/2012, article 3(9)).
-    NothingToExport 409 "Não há documentos neste período, por isso não há ficheiro. Se a empresa não passou mesmo nenhuma fatura durante um mês, nem noutro programa, tem de o dizer à AT no Portal das Finanças, até ao dia 5 do mês seguinte.",
+    NothingToExport 409 "Não há documentos neste período, por isso não há ficheiro. Se a empresa não passou mesmo nenhuma fatura durante um mês, nem noutro programa, tem de o dizer à AT no Portal das Finanças, no prazo da comunicação mensal.",
     /// It doesn't come back.
     DraftDeleted 410 "O rascunho foi apagado. Se ainda precisa dele, crie outro.",
     /// It's a document now, with the same identifier.

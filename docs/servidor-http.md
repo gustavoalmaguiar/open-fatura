@@ -645,6 +645,7 @@ O programa compila-se com um perfil próprio, `servidor`. No `release`, um `pani
 - **Um gabinete com vários colegas e muitos clientes convida-os um a um.** Não há grupos: cinco colegas e quarenta clientes são duzentos convites, e outros tantos passos quando um colega sai. Partilhar uma conta não é solução, porque deixa de se saber quem fez o quê, e retirar uma pessoa retirava todas.
 - **A lista de empresas de uma pessoa só tem o nome, o código e o papel.** Não diz o NIF, e duas empresas com nomes parecidos confundem-se. Também não diz quais estão paradas: só se vê ao abrir cada uma.
 - **Uma empresa muito grande pode não conseguir exportar.** Cada exportação confere primeiro todos os documentos da empresa, e não só os do período. Com [cerca de 6,5 segundos por 100 mil](base-de-dados.md#exportar-o-saf-t-1), os 55 segundos chegam ao fim perto dos 800 mil, e antes disso num servidor mais lento ou ocupado. Recebe `internal_error`, mesmo para um só mês. A saída é separar o pedido em dois, um para preparar o ficheiro e outro para o descarregar.
+- **O contabilista ainda não tem tudo o que precisa no SAF-T.** O ecrã não mostra os totais do período, para os conferir com o ficheiro. Não diz que períodos já foram exportados, embora a empresa o tenha registado, nem o que mudou desde então, como uma fatura anulada depois. E um trimestre são três pedidos.
 - **Parar o programa corta os ficheiros que estão a sair**, ao fim de 5 segundos. Quem os esperava pede outra vez.
 - **`/health` não vê a base de dados.** Quem o vigia não sabe por ele se é possível emitir.
 

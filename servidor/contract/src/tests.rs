@@ -549,13 +549,15 @@ fn asking_for_a_file_is_never_a_get() {
     assert!(name.starts_with("FORMACAO-SAFT-"));
 }
 
-/// Whoever reads that there is nothing to export could think that nothing is left to do.
+/// Whoever reads that there is nothing to export could think that nothing is left to do. The day isn't here,
+/// because the law changes it (docs/contrato.md).
 #[test]
 fn a_month_without_invoices_is_still_said_to_the_at() {
     let detail = Code::NothingToExport.detail();
-    for part in ["Portal das Finanças", "dia 5", "nem noutro programa"] {
+    for part in ["Portal das Finanças", "no prazo", "nem noutro programa"] {
         assert!(detail.contains(part), "{part}");
     }
+    assert!(!detail.contains(|it: char| it.is_ascii_digit()));
 }
 
 #[test]
