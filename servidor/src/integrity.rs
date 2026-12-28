@@ -10,7 +10,7 @@ use serde_json::Value;
 use sqlx::postgres::{PgConnection, PgPool};
 use sqlx::types::Json;
 use sqlx::{AssertSqlSafe, Postgres, Row, Transaction};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
 /// The public keys, by version. Each document keeps the version it was signed with.
@@ -191,14 +191,66 @@ impl Checker {
         Ok(Self { pool, keys })
     }
 
+    /// The versions of the keys that signed documents and aren't here, or that are the wrong ones. With
+    /// a wrong key every document looks changed, so without this a mistake in the configuration would stop
+    /// every company. Call it before anything else.
+    ///
+    /// A key is right if one of the last documents that it signed is intact, in any company.
+    pub async fn wrong_keys(&self) -> Result<Vec<u32>, sqlx::Error> {
+        let (mut right, mut used) = (BTreeSet::new(), BTreeSet::new());
+        for company in self.companies().await? {
+            let mut tx = snapshot(&self.pool, company).await?;
+            let versions: Vec<i32> = sqlx::query_scalar(
+                "select distinct key_version from documents where company_id = current_company()",
+            )
+            .fetch_all(&mut *tx)
+            .await?;
+            for version in versions {
+                let number = version.unsigned_abs();
+                used.insert(number);
+                if right.contains(&number) || !self.keys.contains_key(&number) {
+                    continue;
+                }
+                let documents: Vec<(Json<Value>, Option<String>)> = sqlx::query_as(
+                    "select document_json(d), (
+                         select p.signature from documents p
+                         where p.company_id = current_company() and p.series_id = d.series_id
+                             and p.number = (select d.number - 1)
+                     )
+                     from documents d
+                     where d.company_id = current_company() and d.key_version = $1
+                     order by d.saved_at desc limit 20",
+                )
+                .bind(version)
+                .fetch_all(&mut *tx)
+                .await?;
+                let is_intact = |(Json(document), previous): &(Json<Value>, Option<String>)| {
+                    check(document, previous.as_deref(), &self.keys).is_ok()
+                };
+                if documents.iter().any(is_intact) {
+                    right.insert(number);
+                }
+            }
+        }
+        Ok(used.difference(&right).copied().collect())
+    }
+
+    /// Ends the connections, after the ones that are being used. Nothing works afterwards.
+    pub async fn close(&self) {
+        self.pool.close().await;
+    }
+
+    async fn companies(&self) -> Result<Vec<Uuid>, sqlx::Error> {
+        sqlx::query_scalar("select companies_to_check()")
+            .fetch_all(&self.pool)
+            .await
+    }
+
     /// Checks every company, as [`Self::verify`] does. This has to run when the application starts and
     /// once a day. An error in a company doesn't keep the next ones from being checked.
     pub async fn verify_all(&self) -> Result<Vec<Checked>, sqlx::Error> {
-        let companies: Vec<Uuid> = sqlx::query_scalar("select companies_to_check()")
-            .fetch_all(&self.pool)
-            .await?;
         let mut checked = Vec::new();
-        for company in companies {
+        for company in self.companies().await? {
             let result = self.verify(company).await;
             checked.push(Checked { company, result });
         }

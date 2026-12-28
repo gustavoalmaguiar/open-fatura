@@ -10,12 +10,13 @@ mod integrity;
 mod issue;
 mod letters;
 mod print;
+mod reading;
 mod saft;
 mod signer;
 
 pub use access::{
     Access, AccessError, Code, CodeUse, CompanyDetails, CompanyPeople, Invitation, Membership,
-    Person, Role, Session, SessionLimits, SignedIn, create_company, expire_password,
+    Person, Role, Session, SessionLimits, SignedIn, check_choices, create_company, expire_password,
     invite_administrator, list_companies, reset_access,
 };
 pub use cancel::{CancelRequest, Cancellation};
@@ -26,6 +27,7 @@ pub use draft::{
 pub use integrity::{Checked, Checker, Keys};
 pub use issue::{CorrectionError, IssueError, IssueRequest, Issuer, Producer};
 pub use print::{PrintRequest, Printed, PrintingError, PrintingProgram};
+pub use reading::{CompanyCard, OpenSeries, ShownDocument};
 pub use saft::{Export, ExportRequest, Period};
 pub use signer::{SignerError, SigningProgram};
 
@@ -48,6 +50,19 @@ const MIGRATIONS: [(i64, &str, &str); 9] = [
     ),
     (9, "choices", include_str!("../migrations/0009_choices.sql")),
 ];
+
+/// Something that only the last migration makes. Whoever adds a migration changes this too, and
+/// `only_the_last_migration_makes_the_tables_ready` in `tests/migrating.rs` fails until then.
+const LAST_MADE: &str = "shown_draft_json(uuid)";
+
+/// Whether [`migrate`] already ran with this version. Any account can ask, because the ones that the
+/// application uses can't read which migrations ran.
+pub async fn is_migrated(connection: &mut PgConnection) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar("select to_regprocedure($1) is not null")
+        .bind(LAST_MADE)
+        .fetch_one(connection)
+        .await
+}
 
 /// Creates or updates the tables. Connect with the account `open_fatura_owner`. The accounts come
 /// from `setup.sql`.

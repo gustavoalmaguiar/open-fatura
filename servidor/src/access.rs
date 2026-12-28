@@ -317,7 +317,7 @@ impl Role {
         }
     }
 
-    fn from_name(name: &str) -> Result<Self, sqlx::Error> {
+    pub(crate) fn from_name(name: &str) -> Result<Self, sqlx::Error> {
         [Self::Admin, Self::Member, Self::Reader]
             .into_iter()
             .find(|role| role.name() == name)
@@ -466,6 +466,16 @@ fn check_new(password: &str, login: &str) -> Result<String, AccessError> {
     Ok(password)
 }
 
+/// Everything that is wrong with the name and the password that someone new chose. [`Access::join`] only
+/// says the first thing, and this lets a screen show both.
+pub fn check_choices(login: &str, password: &str) -> Vec<AccessError> {
+    let login_problem = check_login(login).err();
+    login_problem
+        .into_iter()
+        .chain(check_new(password, login).err())
+        .collect()
+}
+
 /// A new password, as the database gets it.
 struct NewPassword {
     salt: [u8; 16],
@@ -475,7 +485,7 @@ struct NewPassword {
 /// Signs people in, and changes who can.
 #[derive(Debug)]
 pub struct Access {
-    pool: PgPool,
+    pub(crate) pool: PgPool,
     limits: SessionLimits,
     places: Arc<Semaphore>,
 }
@@ -737,6 +747,11 @@ impl Access {
             .await?;
         tx.commit().await?;
         Ok(login)
+    }
+
+    /// Ends the connections, after the ones that are being used. Nothing works afterwards.
+    pub async fn close(&self) {
+        self.pool.close().await;
     }
 
     /// Deletes the failed attempts of more than a day ago, and the sessions and codes that ended more
