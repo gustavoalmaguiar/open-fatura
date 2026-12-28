@@ -1,7 +1,7 @@
 {
   "status": 409,
   "code": "company_stopped",
-  "detail": "Não se pode emitir nem exportar o SAF-T, porque um documento já emitido foi alterado. Avise quem gere o programa: é preciso um relatório técnico para continuar.",
+  "detail": "Não se pode emitir nem exportar o SAF-T, porque um documento já emitido foi alterado. Avise quem gere o programa: é preciso um relatório técnico para continuar. Se tiver de faturar entretanto, use o Portal das Finanças ou impressos de uma tipografia autorizada.",
   "errors": [],
   "to_confirm": [],
   "retry_after": null,
