@@ -241,6 +241,12 @@ pub fn totals<'a, L: Into<AnyLine<'a>>>(
     })
 }
 
+/// What a line costs without VAT, not rounded: exactly what [`totals`] adds up. It doesn't work out the VAT of
+/// the line, which can need more digits than there are even if the one of the whole document doesn't.
+pub fn line_net(line: &Line) -> Result<Decimal, TotalsError> {
+    Ok(line_amounts(line)?.net)
+}
+
 /// The amounts of a line without VAT, not rounded. SAF-T needs all three, so a line that can't
 /// give one of them exactly can't be issued either.
 pub(crate) struct LineAmounts {
@@ -329,7 +335,8 @@ fn percent_of(value: Decimal, percent: Decimal) -> Result<Decimal, TotalsError> 
     multiply(multiply(value, percent)?, PERCENT)
 }
 
-fn to_cents(value: Decimal) -> Decimal {
+/// Rounds as in the totals of a document. Only for what shows: nothing else is rounded before adding up.
+pub fn to_cents(value: Decimal) -> Decimal {
     let mut cents = value.round_dp_with_strategy(2, RoundingStrategy::MidpointAwayFromZero);
     cents.rescale(2);
     cents

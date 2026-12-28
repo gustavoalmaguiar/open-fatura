@@ -14,10 +14,17 @@ async fn four_units(ana: &mut Browser<'_>) -> Uuid {
 }
 
 async fn issue(ana: &mut Browser<'_>, draft: Uuid) -> Value {
+    let check = ana.gets(Request::CheckDraft, draft).await;
     let seen = ana.seen(draft).await;
     let got = ana.issue(draft, &seen).await;
     assert_eq!(got.status, 200);
-    got.answers(Request::IssueDraft)
+    let issued = got.answers(Request::IssueDraft);
+    // Whoever reviews it sees what the document says.
+    let lines = issued["lines"].as_array().unwrap().iter();
+    let amounts: Vec<_> = lines.map(|it| it["amounts"].clone()).collect();
+    assert_eq!(json!(amounts), check["lines"]);
+    assert_eq!(issued["totals"], check["totals"]);
+    issued
 }
 
 async fn save_note(ana: &Browser<'_>, id: Uuid, revision: Option<i64>, body: &Value) -> Got {
@@ -215,6 +222,9 @@ async fn notes_around_a_correction_of_vat_go_from_the_last() {
         "description": null, "tax_point_date": null,
     }]}});
     let correction = correct(&mut chefe, &note(credit, invoice, &vat)).await;
+    let shown = chefe.gets(Request::GetDocument, correction).await;
+    let amounts = json!({"net": null, "corrected_vat": "6.80"});
+    assert_eq!(shown["lines"][0]["amounts"], amounts);
     let now = chefe.gets(Request::GetCorrectable, invoice).await;
     assert_eq!(now["lines"][0]["vat_percent"], json!("6"));
     assert_eq!(now["left"].as_array().unwrap().len(), 1);
