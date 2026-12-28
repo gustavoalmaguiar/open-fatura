@@ -393,7 +393,7 @@ Seguem a [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457.html), com `applicati
 - **Não houve resposta** (`outdated: false`): a ligação falhou, passou um minuto e meio, ou respondeu outro programa pelo caminho. O pedido pode repetir-se. O minuto e meio é só paciência: o servidor pode demorar mais, e desistir não o pára.
 - **A página está desatualizada** (`outdated: true`): veio um sucesso em JSON, mas sem os campos que esta página conhece. Não vale a pena repetir, e pode não se ter gravado nada. O ecrã diz para copiar o que se escreveu, recarregar e procurar o que se pediu. Quem recarrega é a pessoa: a página nunca o faz sozinha. Uma rede que responda com o seu próprio JSON também cai aqui.
 
-Um sucesso só conta se vier em `application/json`, com os campos todos. Um ficheiro só conta se vier em `application/xml`, com nome e até ao fim do XML, porque nem todos os browsers dão erro quando a ligação cai a meio: o minuto e meio é para o servidor o fazer, e depois tem uma hora para chegar. Um erro só conta se vier em `application/problem+json`, com a forma certa e um código que esse pedido possa ter. Ao emitir, o documento ou o recibo tem de ter o identificador que se enviou.
+Um sucesso só conta se vier em `application/json`, com os campos todos. Um ficheiro só conta se vier em `application/xml`, com nome e até ao fim do XML, porque nem todos os browsers dão erro quando a ligação cai a meio: o minuto e meio é para o servidor o fazer, e depois tem um prazo que cresce com o tamanho. Um erro só conta se vier em `application/problem+json`, com a forma certa e um código que esse pedido possa ter. Ao emitir, o documento ou o recibo tem de ter o identificador que se enviou.
 
 ### Emitir sem dar dois documentos ao cliente
 

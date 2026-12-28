@@ -248,7 +248,7 @@ test('a file has much longer than an answer, but not forever', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const { body } = examples.exportSaft
   const settle = () => new Promise(setImmediate)
-  for (const [minutes, isWhole] of [[59, true], [61, false]] as const) {
+  for (const [minutes, isWhole] of [[179, true], [181, false]] as const) {
     let end = () => {}
     let cut = (_: unknown) => {}
     const slow = new ReadableStream({

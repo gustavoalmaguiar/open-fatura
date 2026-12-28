@@ -24,8 +24,12 @@ async fn is_empty_soon(server: &Connected) {
 }
 
 fn export(server: &Connected, session: &Session, year: u16, month: Option<u8>) -> Asking {
+    export_of(&server.company, session, year, month)
+}
+
+fn export_of(company: &Company, session: &Session, year: u16, month: Option<u8>) -> Asking {
     let body = json!({"year": year, "month": month});
-    let ask = asking(server.company.id, Request::ExportSaft, Uuid::nil(), &body);
+    let ask = asking(company.id, Request::ExportSaft, Uuid::nil(), &body);
     ask.signed_in(session)
 }
 
@@ -35,33 +39,47 @@ async fn exports_in_log(server: &Connected) -> i64 {
     server.company.get(&mut app, log).await
 }
 
+/// Until line 2000, each with a long description.
+const LONG_INVOICE: &str =
+    "insert into draft_lines (company_id, draft_id, line_number, product_id, description,
+        quantity, unit_price, discount_percent, vat_category, vat_percent, exemption_code)
+    select l.company_id, l.draft_id, n, l.product_id, repeat('a', 200), l.quantity, l.unit_price,
+        l.discount_percent, l.vat_category, l.vat_percent, l.exemption_code
+    from draft_lines l, generate_series(4, 2000) n
+    where l.line_number = 1 and l.draft_id = (select id from drafts order by id desc limit 1)";
+
 impl Issuing<'_> {
     /// An invoice with this date, after running something on its draft.
     async fn issue_on(&mut self, date: &str, change: &str) -> Document {
-        let draft = self.server.company.draft(&mut self.app).await;
+        let company = self.server.company.clone();
+        self.issue_of(&company, date, change).await
+    }
+
+    async fn issue_of(&mut self, company: &Company, date: &str, change: &str) -> Document {
+        let draft = company.draft(&mut self.app).await;
         let change = format!("update drafts set date = '{date}' where id = '{draft}'; {change}");
-        let company = &self.server.company;
         company.run(&mut self.app, &change).await.unwrap();
-        self.issue_this(draft).await
+        company.issue(&self.issuer, draft).await.unwrap()
     }
 
     /// One that is much longer than what a connection keeps.
     async fn issue_long(&mut self, date: &str) {
-        let lines = "insert into draft_lines (company_id, draft_id, line_number, product_id, description,
-                quantity, unit_price, discount_percent, vat_category, vat_percent, exemption_code)
-            select l.company_id, l.draft_id, n, l.product_id, repeat('a', 200), l.quantity, l.unit_price,
-                l.discount_percent, l.vat_category, l.vat_percent, l.exemption_code
-            from draft_lines l, generate_series(4, 2000) n
-            where l.line_number = 1 and l.draft_id = (select id from drafts order by id desc limit 1)";
-        self.issue_on(date, lines).await;
+        self.issue_on(date, LONG_INVOICE).await;
+    }
+
+    /// Another company, with one invoice.
+    async fn another(&mut self, change: &str) -> Company {
+        let company = Company::new(&self.server.place.postgres, 1).await;
+        self.issue_of(&company, "2026-01-31", change).await;
+        company
     }
 }
 
-/// Nothing can be written in the log of the company until this ends, so an export stops when its file is
-/// almost ready.
+/// Nothing can be written in the log of the company until this ends, but everybody can read it. So an export
+/// stops with its file made, just before it says so.
 async fn stop_exports(server: &Connected) -> PgConnection {
     let mut admin = server.place.postgres.connect(ADMIN).await;
-    let lock = "begin; lock table audit_log in access exclusive mode";
+    let lock = "begin; lock table audit_log in exclusive mode";
     admin.execute(lock).await.unwrap();
     admin
 }
@@ -218,6 +236,13 @@ async fn what_can_not_be_exported_says_why() {
     got.refuses(request, Code::InternalError);
 }
 
+/// How many files are being made, whatever is in them.
+fn half_made(server: &Connected) -> usize {
+    let folders = fs::read_dir(&server.place.outside.temporary).unwrap();
+    let files = folders.map(|it| fs::read_dir(it.unwrap().path()).unwrap().count());
+    files.sum()
+}
+
 /// What was asked goes on, but the file is only for whoever is there.
 #[tokio::test]
 async fn whoever_goes_away_leaves_no_file() {
@@ -233,47 +258,129 @@ async fn whoever_goes_away_leaves_no_file() {
     let mut gone = server.connect().await;
     gone.write_all(&ask.bytes()).await.unwrap();
     are_waiting(&server, 1).await;
-    assert_eq!(left_over(&server), 1);
+    assert_eq!(half_made(&server), 1);
     drop(gone);
     admin.execute("rollback").await.unwrap();
     is_empty_soon(&server).await;
-
-    // The same if it takes too long, and nobody waits any more.
-    let mut admin = stop_exports(&server).await;
-    let got = server.send(&ask).await;
-    got.refuses(Request::ExportSaft, Code::InternalError);
-    assert_eq!(left_over(&server), 1);
-    admin.execute("rollback").await.unwrap();
-    is_empty_soon(&server).await;
+    assert_eq!(exports_in_log(&server).await, 1);
 }
 
-/// Making them takes Postgres from everybody else.
+/// Nobody waits any more, so it stops, instead of keeping the places from others.
 #[tokio::test]
-async fn only_some_files_are_made_at_a_time() {
+async fn a_file_that_takes_too_long_is_given_up() {
     let limits = Limits {
-        exports: 1,
-        room: 2 * SHORT,
+        answer: 20 * SHORT,
+        making: 1,
+        room: SHORT,
         ..Limits::default()
     };
     let server = alone(limits).await;
     Issuing::new(&server).await.issue_on("2026-01-31", "").await;
+    let ask = export(&server, &server.company.chefe, 2026, None);
+    let mut admin = stop_exports(&server).await;
+    let got = server.send(&ask).await;
+    got.refuses(Request::ExportSaft, Code::InternalError);
+    // What stopped it is still there.
+    is_empty_soon(&server).await;
+    admin.execute("rollback").await.unwrap();
+    assert_eq!(server.send_until(&ask, 200).await.status, 200);
+    // The log never says that there was a file if there wasn't.
+    assert_eq!(exports_in_log(&server).await, 1);
+}
+
+/// Making them takes Postgres from everybody else, and one company never keeps the others from theirs.
+#[tokio::test]
+async fn only_some_files_are_made_at_a_time() {
+    let limits = Limits {
+        room: 2 * SHORT,
+        ..Limits::default()
+    };
+    assert_eq!(limits.making, 2);
+    let server = alone(limits).await;
+    let mut it = Issuing::new(&server).await;
+    it.issue_on("2026-01-31", "").await;
+    let (other, third) = (it.another("").await, it.another("").await);
     let mut app = server.place.postgres.connect(APP).await;
     let reader = server.company.invite(&mut app, "conta", "reader").await;
     let request = Request::ExportSaft;
-    let first = export(&server, &server.company.chefe, 2026, None);
-    let second = export(&server, &reader, 2026, None);
+    let of = |company: &Company| export_of(company, &company.chefe, 2026, None);
 
     let mut admin = stop_exports(&server).await;
-    let mut making = server.connect().await;
-    making.write_all(&first.bytes()).await.unwrap();
-    are_waiting(&server, 1).await;
-    server.send(&second).await.refuses(request, Code::TryAgain);
+    let mut making = vec![];
+    for company in [&server.company, &other] {
+        let mut connection = server.connect().await;
+        connection.write_all(&of(company).bytes()).await.unwrap();
+        making.push(connection);
+        are_waiting(&server, making.len().try_into().unwrap()).await;
+        // Someone else of the same company.
+        let again = export(&server, &reader, 2026, None);
+        server.send(&again).await.refuses(request, Code::TryAgain);
+    }
+    let got = server.send(&of(&third)).await;
+    got.refuses(request, Code::TryAgain);
     // Everything else goes on.
     let get = server.example(Request::ListDocuments);
     assert_eq!(server.send(&get).await.status, 200);
     admin.execute("rollback").await.unwrap();
+    for connection in &mut making {
+        assert_eq!(read_all(connection).await[0].status, 200);
+    }
+    assert_eq!(server.send_until(&of(&third), 200).await.status, 200);
+}
+
+/// Someone who doesn't work there gets no place, or could keep it from whoever does.
+#[tokio::test]
+async fn nobody_takes_the_place_of_another_company() {
+    let limits = Limits {
+        room: LONG,
+        ..Limits::default()
+    };
+    let server = alone(limits).await;
+    let mut it = Issuing::new(&server).await;
+    it.issue_on("2026-01-31", "").await;
+    let other = it.another("").await;
+    let mut admin = stop_exports(&server).await;
+    let mut making = server.connect().await;
+    let ask = export(&server, &server.company.chefe, 2026, None);
+    making.write_all(&ask.bytes()).await.unwrap();
+    are_waiting(&server, 1).await;
+    // It doesn't even wait.
+    let ask = export(&server, &other.chefe, 2026, None);
+    let got = timeout(LONG / 2, server.send(&ask)).await.unwrap();
+    got.refuses(Request::ExportSaft, Code::NotFound);
+    admin.execute("rollback").await.unwrap();
     assert_eq!(read_all(&mut making).await[0].status, 200);
-    assert_eq!(server.send_until(&second, 200).await.status, 200);
+}
+
+/// Each one takes room on the disk until the last byte, and the disk can be the one of Postgres.
+#[tokio::test]
+async fn only_some_files_leave_at_a_time() {
+    let limits = Limits {
+        leaving: 2,
+        leaving_of_company: 1,
+        room: SHORT,
+        ..Limits::default()
+    };
+    let all = Limits::default();
+    assert!(all.leaving_of_company < all.leaving);
+    let server = alone(limits).await;
+    let mut it = Issuing::new(&server).await;
+    it.issue_long("2026-01-31").await;
+    let (other, third) = (it.another(LONG_INVOICE).await, it.another("").await);
+    let mut app = server.place.postgres.connect(APP).await;
+    let reader = server.company.invite(&mut app, "conta", "reader").await;
+    let request = Request::ExportSaft;
+    let of = |company: &Company| export_of(company, &company.chefe, 2026, None);
+
+    let (mut first, _) = start_reading(&server, &of(&server.company)).await;
+    let again = export(&server, &reader, 2026, None);
+    server.send(&again).await.refuses(request, Code::TryAgain);
+    let (_second, _) = start_reading(&server, &of(&other)).await;
+    let got = server.send(&of(&third)).await;
+    got.refuses(request, Code::TryAgain);
+    let rest = timeout(LONG, first.read_to_end(&mut vec![])).await;
+    rest.unwrap().unwrap();
+    assert_eq!(server.send_until(&of(&third), 200).await.status, 200);
 }
 
 /// Reads one part, and then only when it's told to.
@@ -294,7 +401,7 @@ async fn start_reading(server: &Connected, ask: &Asking) -> (TcpStream, Vec<u8>)
 async fn a_slow_network_gets_the_whole_file() {
     let limits = Limits {
         answer: 20 * SHORT,
-        exports: 1,
+        making: 1,
         room: SHORT,
         ..Limits::default()
     };
@@ -371,12 +478,32 @@ async fn stopping_does_not_wait_for_a_file_that_is_leaving() {
     timeout(LONG, services.close()).await.unwrap();
 }
 
+/// A program that was still running when this one started, and that died later.
+#[tokio::test]
+async fn what_another_program_left_goes_away_once_a_day() {
+    let server = alone(Limits::default()).await;
+    let rhythm = Rhythm {
+        day: SHORT,
+        soon: SHORT,
+        ..Rhythm::default()
+    };
+    let services = Arc::clone(&server.services);
+    let watching = tokio::spawn(async move { services.watch(rhythm).await });
+    let name = format!("open-fatura-saft-{}", Uuid::new_v4());
+    let dead = server.place.outside.temporary.join(name);
+    fs::create_dir(&dead).unwrap();
+    fs::write(dead.join("saft.xml.1.partial"), "<AuditFile>").unwrap();
+    is_empty_soon(&server).await;
+    watching.abort();
+}
+
 /// Someone who reads just enough to keep the connection. What they have never looks whole, because the answer
 /// said how long it was.
 #[tokio::test]
 async fn a_file_does_not_wait_forever() {
     let limits = Limits {
         download: 10 * SHORT,
+        slowest: u64::MAX,
         room: SHORT,
         ..Limits::default()
     };

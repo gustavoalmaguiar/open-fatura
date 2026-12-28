@@ -53,8 +53,8 @@ type Request<Body, Errors extends Code> = {
  */
 const PATIENCE = 90_000
 
-/** How long a file can take to get here, after the server made it. The server gives up after the same time. */
-const DOWNLOAD = 60 * 60_000
+/** How long a file can take to get here, after the server made it. The server ends a slow one much sooner. */
+const DOWNLOAD = 3 * 60 * 60_000
 
 /** An address whose parameters can't change the rest of it. */
 export function path(parts: TemplateStringsArray, ...parameters: string[]): string {

@@ -92,6 +92,8 @@ fn no_log(error: std::io::Error) -> String {
 
 async fn run(config: Config) -> Result<(), String> {
     log::start().map_err(no_log)?;
+    // Before Postgres, which may not start with the disk full.
+    exports::delete_left_over(&config.outside.temporary);
     let screens = match &config.screens {
         Some(folder) => Screens::load(folder)?,
         None => Screens::default(),

@@ -67,13 +67,8 @@ struct Running {
 
 impl Running {
     fn start(place: &Place) -> Self {
-        Self::start_with(place, &[])
-    }
-
-    fn start_with(place: &Place, more: &[(&str, OsString)]) -> Self {
         let mut program = program();
         program.arg("serve").envs(place.variables());
-        program.envs(more.iter().map(|(name, value)| (name, value)));
         let mut child = program.spawn().unwrap();
         let log = BufReader::new(child.stderr.take().unwrap());
         // Before anything that can fail, because this is what ends the program.
@@ -431,11 +426,11 @@ async fn it_checks_the_documents_when_it_starts() {
     assert_eq!(company.get::<i64>(&mut app, stopped).await, 1);
 }
 
-/// A program that was killed while exporting left everything about the customers of a company there.
-#[tokio::test]
-async fn a_file_that_was_left_behind_goes_away_when_it_starts() {
-    let place = Place::new().await;
-    let temporary = place.postgres.folder().join("temporary");
+/// A program that was killed while exporting left everything about the customers of a company there. It can also be
+/// what fills the disk, and then there is no Postgres until it goes away.
+#[test]
+fn a_file_that_was_left_behind_goes_away_before_anything_else() {
+    let temporary = std::env::temp_dir().join(format!("open-fatura-test-{}", uuid::Uuid::new_v4()));
     fs::create_dir(&temporary).unwrap();
     let [dead, in_use] = [1, 2].map(|id| {
         let name = format!("open-fatura-saft-{}", uuid::Uuid::from_u128(id));
@@ -447,15 +442,31 @@ async fn a_file_that_was_left_behind_goes_away_when_it_starts() {
     // The version from before, which is still ending.
     let lock = fs::File::open(&in_use).unwrap();
     lock.lock().unwrap();
-    let with_folder = [("TMPDIR", temporary.into())];
-    let running = Running::start_with(&place, &with_folder);
+    let nobody = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = nobody.local_addr().unwrap();
+    drop(nobody);
+    let variables = [
+        ("OPEN_FATURA_ORIGIN", ORIGIN.into()),
+        ("OPEN_FATURA_LISTEN", "127.0.0.1:0".into()),
+        (
+            "OPEN_FATURA_DATABASE",
+            format!("postgres://{address}/open_fatura"),
+        ),
+        ("OPEN_FATURA_SIGNING", "/nowhere".into()),
+        ("OPEN_FATURA_PRINTING", "/bin/cat".into()),
+        ("OPEN_FATURA_KEYS", "/nowhere".into()),
+        ("TMPDIR", temporary.to_str().unwrap().to_string()),
+    ];
+    let mut child = program().arg("serve").envs(variables).spawn().unwrap();
     let limit = Instant::now() + Duration::from_secs(20);
-    while dead.exists() {
-        assert!(Instant::now() < limit, "the file stays there");
+    while dead.exists() && Instant::now() < limit {
         std::thread::sleep(Duration::from_millis(10));
     }
-    running.stop("-TERM");
-    assert!(in_use.join("saft.xml.1.partial").exists());
+    let _ = child.kill();
+    let _ = child.wait();
+    let left = (dead.exists(), in_use.join("saft.xml.1.partial").exists());
+    fs::remove_dir_all(temporary).unwrap();
+    assert_eq!(left, (false, true));
 }
 
 /// The company stops because someone opened a document, and not only once a day.

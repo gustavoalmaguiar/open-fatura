@@ -7,18 +7,68 @@
 //! - After that, it has no name. The system takes it away when the answer ends, or when the program does.
 //! - If the program dies while making one, the next start deletes it ([`delete_left_over`]).
 
-use crate::answer::{Answer, Failure};
+use crate::answer::{Answer, Failure, busy};
 use crate::asked::Asked;
 use crate::log;
-use crate::people;
+use crate::people::{self, Places};
 use crate::refusals::{no_file, refused};
+use crate::serve::Limits;
 use open_fatura_servidor::{Access, ExportRequest, Issuer, Period};
 use open_fatura_servidor_contract as contract;
 use std::fs::{self, DirBuilder, File};
 use std::io;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::time::{timeout, timeout_at};
 use uuid::Uuid;
+
+/// The places for files, besides the one that each person has. They are of whoever is in the company, so nobody
+/// else can take them.
+pub(crate) struct Exports {
+    making: Arc<Semaphore>,
+    leaving: Arc<Semaphore>,
+    /// The same, for each company.
+    making_here: Places,
+    leaving_here: Places,
+    patience: Duration,
+}
+
+impl Exports {
+    pub fn new(limits: &Limits) -> Self {
+        Self {
+            making: Arc::new(Semaphore::new(limits.making)),
+            leaving: Arc::new(Semaphore::new(limits.leaving)),
+            making_here: Places::new(1, limits.room),
+            leaving_here: Places::new(limits.leaving_of_company, limits.room),
+            patience: limits.room,
+        }
+    }
+
+    /// First the places until the file is made, and then the ones until it left. All of them before it's made, or it
+    /// would be for nothing.
+    async fn places_for(&self, company: Uuid) -> Result<[Vec<OwnedSemaphorePermit>; 2], Failure> {
+        let company = company.to_string();
+        let places = async {
+            // The ones of the company first, so that nobody waits for it while it has one of the others.
+            let leaving_here = self.leaving_here.one_for(&company).await?;
+            let making_here = self.making_here.one_for(&company).await?;
+            let leaving = Arc::clone(&self.leaving).acquire_owned().await;
+            let making = Arc::clone(&self.making).acquire_owned().await;
+            let closed = |_| busy();
+            Ok::<_, Failure>([
+                vec![making_here, making.map_err(closed)?],
+                vec![leaving_here, leaving.map_err(closed)?],
+            ])
+        };
+        match timeout(self.patience, places).await {
+            Ok(Ok(places)) => Ok(places),
+            _ => Err(busy().because("too many files at the same time")),
+        }
+    }
+}
 
 /// How the folders are called, in the one for temporary files. After it comes an identifier.
 const FOLDER: &str = "open-fatura-saft-";
@@ -86,17 +136,20 @@ pub(crate) fn delete_left_over(parent: &Path) {
     }
 }
 
-/// Nothing about the file goes to the log, not even its name.
+/// Nothing about the file goes to the log, not even its name. `until` is when whoever asked gives up.
 pub(crate) async fn export_saft(
     access: &Access,
     issuer: &Issuer,
     temporary: &Path,
+    exports: &Exports,
+    until: Instant,
     asked: &Asked,
 ) -> Result<Answer, Failure> {
     let contract::ExportSaft { year, month } = asked.body()?;
     let (company, session) = (asked.company()?, asked.session()?);
     let about = access.company(company, session).await;
     let about = about.map_err(|error| people::refused(error, ""))?;
+    let [_making, leaving] = exports.places_for(company).await?;
     let folder = Folder::new(temporary).map_err(|error| no_file(&error))?;
     let path = folder.path.join("saft.xml");
     let request = ExportRequest {
@@ -108,12 +161,18 @@ pub(crate) async fn export_saft(
         },
         path: &path,
     };
-    let exported = issuer.export_saft(request).await;
+    // Nobody would get the file any more, and it would keep others waiting. It can stop at any moment: it only
+    // reads, and the last thing that it does is to say in the log of the company that there is a file. If it was
+    // about to stop the company, the next export or the daily check finds the same.
+    let exported = timeout_at(until.into(), issuer.export_saft(request)).await;
+    let exported =
+        exported.map_err(|_| Failure::internal("the file took too long, and was given up"))?;
     exported.map_err(|error| refused(error, company))?;
     let file = File::open(&path).map_err(|error| no_file(&error))?;
     drop(folder);
     let name = file_name(about.training, &about.nif, year, month);
     Answer::file(file, "application/xml; charset=windows-1252", &name)
+        .map(|answer| answer.holding(leaving))
         .map_err(|error| no_file(&error))
 }
 

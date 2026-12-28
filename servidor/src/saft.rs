@@ -85,7 +85,8 @@ impl Issuer {
     /// was changed, the company stops and there is no file. The check and the file see the database at
     /// the same moment, even if others go on issuing.
     ///
-    /// The file only gets its name when it's complete. Until then it ends in `.partial`, and it's
+    /// The file only gets its name when it's complete. Nobody waits for it to be on the disk, which would keep a thread
+    /// and slow Postgres down: if the machine fails, ask again. Until then it ends in `.partial`, and it's
     /// deleted if anything fails. One that is still there belongs to an export that is running, or to
     /// a program that died.
     ///
@@ -144,7 +145,6 @@ impl Issuer {
         let partial = Partial::create(path, scope.id)?;
         let documents = self.write_saft(&mut tx, &scope, &partial.file).await?;
         drop(tx);
-        partial.file.sync_all()?;
 
         // Before the file has its name, so that there is never one that isn't in the log.
         let mut tx = begin_for(&self.pool, company, session).await?;

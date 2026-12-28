@@ -58,18 +58,22 @@ pub struct Limits {
     /// with `strangers`, it's below what `requests` allows.
     pub checks: usize,
     /// How long someone waits for an answer, without the time of the body. It's shorter than the 60 seconds
-    /// that nginx waits, so that people get the `support_id`. A draft can also wait as long as `room`,
-    /// and so can a SAF-T file.
+    /// that nginx waits, so that people get the `support_id`. A draft can also wait as long as `room`.
     pub answer: Duration,
-    /// SAF-T files being made at the same time. The next ones wait as long as `room`. Each one reads every document
-    /// of a company, which takes Postgres more than anything else here. A file that is already leaving doesn't
-    /// count.
-    pub exports: usize,
-    /// How long a file can take to leave after it's made, which only depends on the network of whoever asked. Until
-    /// then, it takes room on the disk.
+    /// SAF-T files being made at the same time, and never two of a company. The next ones wait as long as `room`.
+    /// Each one reads every document of a company, which takes Postgres more than anything else here.
+    pub making: usize,
+    /// SAF-T files that take room on the disk, from when they start being made until the last byte left. The next
+    /// ones wait as long as `room`.
+    pub leaving: usize,
+    /// How many of those can be of one company. It's less than all of them, or its slow connections would leave
+    /// the others without any.
+    pub leaving_of_company: usize,
+    /// How long a file can take to leave, plus the time that its length takes at the `slowest` speed, in bytes per
+    /// second. That's what ends the wait of whoever comes behind slow connections.
     pub download: Duration,
-    /// After this, something that didn't end never will. Nothing here takes a minute, except the SAF-T
-    /// file of a very large company, and by then nobody waits for it.
+    pub slowest: u64,
+    /// After this, something that didn't end never will. Nothing here takes a minute.
     pub longest: Duration,
     /// How long the last answers can take to leave when the program stops. Then, how long the check and the
     /// connections to Postgres can take to end.
@@ -94,8 +98,11 @@ impl Default for Limits {
             strangers: 16,
             checks: 16,
             answer: Duration::from_secs(55),
-            exports: 2,
-            download: Duration::from_secs(60 * 60),
+            making: 2,
+            leaving: 8,
+            leaving_of_company: 2,
+            download: Duration::from_secs(60),
+            slowest: 50 * 1000,
             longest: Duration::from_secs(5 * 60),
             goodbye: Duration::from_secs(5),
         }

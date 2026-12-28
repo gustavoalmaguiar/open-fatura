@@ -2,6 +2,7 @@
 //! What goes back. docs/contrato.md says what each request can have.
 
 use crate::log::{Cause, Entry};
+use crate::serve::Limits;
 use axum::body::{Body, Bytes, HttpBody};
 use axum::http::header::{
     CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_SECURITY_POLICY, CONTENT_TYPE, HeaderName,
@@ -31,6 +32,8 @@ pub(crate) struct Answer {
     status: StatusCode,
     body: Content,
     cookie: Option<HeaderValue>,
+    /// Until all of it left.
+    places: Vec<OwnedSemaphorePermit>,
 }
 
 #[derive(Debug)]
@@ -57,6 +60,7 @@ impl Answer {
             status,
             body: Content::Json(body),
             cookie: None,
+            places: Vec::new(),
         })
     }
 
@@ -72,6 +76,7 @@ impl Answer {
                 place: place.map_err(io::Error::other)?,
             },
             cookie: None,
+            places: Vec::new(),
         })
     }
 
@@ -80,7 +85,12 @@ impl Answer {
             status: StatusCode::NO_CONTENT,
             body: Content::Nothing,
             cookie: None,
+            places: Vec::new(),
         }
+    }
+
+    pub fn holding(self, places: Vec<OwnedSemaphorePermit>) -> Self {
+        Self { places, ..self }
     }
 
     pub fn with_cookie(self, cookie: HeaderValue) -> Self {
@@ -90,8 +100,7 @@ impl Answer {
         }
     }
 
-    /// `download` is how long a file can take to leave.
-    fn into_response(self, download: Duration) -> Response {
+    fn into_response(self, limits: &Limits) -> Response {
         let mut response = Response::new(Body::empty());
         *response.status_mut() = self.status;
         match self.body {
@@ -106,7 +115,7 @@ impl Answer {
                 kind,
                 place,
             } => {
-                *response.body_mut() = Body::new(Download::new(file, length, download));
+                *response.body_mut() = Body::new(Download::new(file, length, limits));
                 set(&mut response, CONTENT_TYPE, kind);
                 response.headers_mut().insert(CONTENT_DISPOSITION, place);
                 // Otherwise nginx would keep a copy of it on its disk.
@@ -116,7 +125,7 @@ impl Answer {
         if let Some(cookie) = self.cookie {
             response.headers_mut().insert(SET_COOKIE, cookie);
         }
-        response
+        hold(response, self.places)
     }
 }
 
@@ -219,16 +228,12 @@ pub(crate) fn not_done(error: &sqlx::Error) -> Failure {
     }
 }
 
-/// Writes it in the log and gives what goes back. `download` is how long a file can take to leave.
-pub(crate) fn finish(
-    entry: &Entry,
-    result: Result<Answer, Failure>,
-    download: Duration,
-) -> Response {
+/// Writes it in the log and gives what goes back.
+pub(crate) fn finish(entry: &Entry, result: Result<Answer, Failure>, limits: &Limits) -> Response {
     let Failure { mut problem, cause } = match result {
         Ok(answer) => {
             entry.end(answer.status.as_u16(), None, None);
-            return answer.into_response(download);
+            return answer.into_response(limits);
         }
         Err(failure) => failure,
     };
@@ -255,7 +260,8 @@ struct Download {
 }
 
 impl Download {
-    fn new(file: File, length: u64, time: Duration) -> Self {
+    fn new(file: File, length: u64, limits: &Limits) -> Self {
+        let time = limits.download + Duration::from_secs(length / limits.slowest.max(1));
         Self {
             file: tokio::fs::File::from_std(file),
             left: length,
@@ -282,8 +288,8 @@ impl HttpBody for Download {
         if *left == 0 {
             return Poll::Ready(None);
         }
-        // Someone who reads just enough to keep the connection would keep the file for days. Whoever doesn't read
-        // at all never gets here, and `Limits::unread` ends that.
+        // Someone who reads just enough to keep the connection would keep the file, and a place, for days. Whoever
+        // doesn't read at all never gets here, and `Limits::unread` ends that.
         if Instant::now() > *until {
             return Poll::Ready(Some(Err(ErrorKind::TimedOut.into())));
         }

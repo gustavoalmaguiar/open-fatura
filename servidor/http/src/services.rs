@@ -136,10 +136,10 @@ impl Services {
     /// that is in the database: the log only helps to find it sooner.
     pub async fn watch(&self, rhythm: Rhythm) {
         loop {
-            // First, because the rest waits for Postgres.
-            exports::delete_left_over(&self.temporary);
             let is_whole = self.check_all(rhythm.pulse).await;
             sleep(if is_whole { rhythm.day } else { rhythm.soon }).await;
+            // The program before this one could still be running when this one started.
+            exports::delete_left_over(&self.temporary);
         }
     }
 

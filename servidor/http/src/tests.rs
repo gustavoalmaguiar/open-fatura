@@ -1356,7 +1356,7 @@ async fn a_success_is_what_the_contract_says() {
     };
     let entry = crate::log::Entry::new(Request::SaveDraft.spec(), &Origin::parse(HERE).unwrap());
     let respond = async |result: Result<Answer, Failure>| {
-        let mut response = crate::answer::finish(&entry, result, LONG);
+        let mut response = crate::answer::finish(&entry, result, &Limits::default());
         crate::answer::protect(&mut response);
         let (parts, body) = response.into_parts();
         let headers = parts.headers.iter();
@@ -1407,10 +1407,31 @@ async fn half_a_file_is_an_error() {
         }
         let entry =
             crate::log::Entry::new(Request::ExportSaft.spec(), &Origin::parse(HERE).unwrap());
-        let response = crate::answer::finish(&entry, Ok(answer.unwrap()), LONG);
+        let response = crate::answer::finish(&entry, Ok(answer.unwrap()), &Limits::default());
         assert_eq!(response.body().size_hint().exact(), Some(12));
         let read = to_bytes(response.into_body(), 100).await;
         assert_eq!(read.is_ok(), is_whole, "{name}");
+    }
+}
+
+/// Whoever comes behind slow connections waits as long as the files are, and not an hour for a small one.
+#[tokio::test]
+async fn a_longer_file_has_more_time_to_leave() {
+    let folder = Folder::new(&[("file", &"a".repeat(1000))]);
+    for (slowest, is_whole) in [(100, true), (1_000_000, false)] {
+        let limits = Limits {
+            download: SHORT,
+            slowest,
+            ..Limits::default()
+        };
+        let file = fs::File::open(folder.0.join("file")).unwrap();
+        let answer = Answer::file(file, "application/xml", "a.xml").unwrap();
+        let entry =
+            crate::log::Entry::new(Request::ExportSaft.spec(), &Origin::parse(HERE).unwrap());
+        let response = crate::answer::finish(&entry, Ok(answer), &limits);
+        sleep(3 * SHORT).await;
+        let read = to_bytes(response.into_body(), 2000).await;
+        assert_eq!(read.is_ok(), is_whole, "{slowest}");
     }
 }
 
