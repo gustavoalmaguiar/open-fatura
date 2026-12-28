@@ -855,6 +855,37 @@ async fn cancelling_does_not_wait_for_the_printer() {
     }
 }
 
+/// The same that the screens show, line by line.
+#[tokio::test]
+async fn each_line_has_the_amount_that_the_screens_show() {
+    let mut it = printer().await;
+    let document = it
+        .invoice(&[
+            ["Primeira", "3", "0.335", "0", "NOR", "23", "", ""],
+            ["Segunda", "2", "19.905", "10", "RED", "6", "", ""],
+        ])
+        .await;
+    let page = it.print(&document).await;
+    let shown = document.line_amounts();
+    let shown: Vec<_> = shown.iter().map(|it| it.net.as_deref().unwrap()).collect();
+    assert_eq!(shown, ["1.01", "35.83"]);
+    assert_has(&page, &["0,335 € 23% 1,01 €", "19,905 € 10% 6% 35,83 €"]);
+}
+
+/// Nobody can take it back, so nothing about one line can keep it without a PDF.
+#[tokio::test]
+async fn a_document_prints_even_if_the_vat_of_a_line_alone_has_too_many_digits() {
+    let mut it = printer().await;
+    let price = |digits: &'static str| ["Metade", "1", digits, "0", "NOR", "23", "", ""];
+    let lines = [
+        "0.555555555555555555555555556",
+        "0.444444444444444444444444444",
+    ];
+    let document = it.invoice(&lines.map(price)).await;
+    let page = it.print(&document).await;
+    assert_has(&page, &["23% 0,56 €", "23% 0,44 €", "Total sem IVA 1,00 €"]);
+}
+
 /// Each rate is rounded by itself, so the lines added all together can be a cent away from the total.
 #[tokio::test]
 async fn the_amount_carried_over_is_the_same_as_the_total() {
