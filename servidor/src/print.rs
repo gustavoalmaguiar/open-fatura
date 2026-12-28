@@ -89,6 +89,8 @@ pub struct PrintRequest<'a> {
 /// The PDF of a document.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Printed {
+    /// Of the document, such as `FT A/1`.
+    pub document_number: String,
     pub pdf: Vec<u8>,
     /// Only the first one is. The others say that they aren't (Despacho n.º 8632/2014, 2.2.15).
     pub is_original: bool,
@@ -234,6 +236,7 @@ impl Issuer {
             }
             tx.commit().await?;
             return Ok(Printed {
+                document_number: now.issued.document.document_number,
                 pdf,
                 is_original: now.is_original,
             });

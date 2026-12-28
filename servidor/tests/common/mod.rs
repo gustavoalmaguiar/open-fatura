@@ -79,6 +79,12 @@ impl Server {
         server
     }
 
+    /// Where it is, as the configuration of the program says it.
+    pub fn address(&self) -> String {
+        let folder = self.folder.to_str().unwrap().replace('/', "%2F");
+        format!("postgres://{folder}/open_fatura")
+    }
+
     pub async fn connect(&self, role: &str) -> PgConnection {
         self.connect_to("open_fatura", role).await
     }
@@ -97,6 +103,13 @@ impl Server {
         &self.folder
     }
 
+    /// The shared memory of this server. Postgres writes which one it is next to the data.
+    pub fn memory(&self) -> Option<String> {
+        let file = fs::read_to_string(self.folder.join("data/postmaster.pid")).ok()?;
+        let line = file.lines().nth(6)?;
+        line.split_whitespace().nth(1).map(Into::into)
+    }
+
     /// Kills every process of the server at once. What was in memory is lost.
     pub fn crash(&mut self) {
         let id = self.process.id().to_string();
@@ -106,6 +119,14 @@ impl Server {
         kill.args(["-KILL", &id]).args(children.split_whitespace());
         // Some may have ended by themselves in the meantime.
         kill.stderr(Stdio::null()).status().unwrap();
+        self.process.wait().unwrap();
+    }
+
+    /// As an administrator stops it. It takes its socket away, which `crash` leaves there.
+    pub fn stop(&mut self) {
+        let mut stop = Command::new("kill");
+        stop.args(["-INT", &self.process.id().to_string()]);
+        assert!(stop.status().unwrap().success());
         self.process.wait().unwrap();
     }
 
@@ -150,11 +171,18 @@ impl Server {
 
 impl Drop for Server {
     fn drop(&mut self) {
-        // SIGQUIT: stop at once. What's in the folder doesn't matter any more.
-        let _ = Command::new("kill")
-            .args(["-QUIT", &self.process.id().to_string()])
-            .status();
-        let _ = self.process.wait();
+        if let Ok(Some(_)) = self.process.try_wait() {
+            // After `crash`, only another server in the same folder would give the memory back.
+            if let Some(memory) = self.memory() {
+                let _ = Command::new("ipcrm").args(["-m", &memory]).status();
+            }
+        } else {
+            // SIGQUIT: stop at once. What's in the folder doesn't matter any more.
+            let _ = Command::new("kill")
+                .args(["-QUIT", &self.process.id().to_string()])
+                .status();
+            let _ = self.process.wait();
+        }
         let _ = fs::remove_dir_all(&self.folder);
     }
 }
@@ -205,6 +233,20 @@ impl Signing {
         PublicKey::from_pem(&key).unwrap()
     }
 
+    /// The folder of public keys that the program takes, with only this one.
+    pub fn keys(&self) -> PathBuf {
+        let keys = self.folder.join("keys");
+        let version = fs::read_to_string(self.folder.join("version")).unwrap();
+        fs::create_dir_all(&keys).unwrap();
+        let key = keys.join(format!("{version}.txt"));
+        fs::copy(self.folder.join("public-key.txt"), key).unwrap();
+        keys
+    }
+
+    pub fn socket(&self) -> PathBuf {
+        self.folder.join("s")
+    }
+
     pub fn private_key(&self) -> PathBuf {
         self.folder.join("private-key.pem")
     }
@@ -231,8 +273,11 @@ const SIGNING_FOLDER: &str = "OPEN_FATURA_TEST_SIGNING_FOLDER";
 
 /// Runs [`signing_program`] in another process.
 fn sign_in(folder: &Path) -> Child {
+    // In the tests of servidor/http, this file is inside another module.
+    let (_, here) = module_path!().split_once("::").unwrap();
     let process = Command::new(std::env::current_exe().unwrap())
-        .args(["--ignored", "--exact", "common::signing_program"])
+        .args(["--ignored", "--exact"])
+        .arg(format!("{here}::signing_program"))
         .env(SIGNING_FOLDER, folder)
         .stdout(Stdio::null())
         .spawn()

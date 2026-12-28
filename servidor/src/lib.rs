@@ -13,6 +13,7 @@ mod letters;
 mod list;
 mod print;
 mod problem;
+mod reading;
 mod records;
 mod saft;
 mod signer;
@@ -20,7 +21,7 @@ mod writing;
 
 pub use access::{
     Access, AccessError, Code, CodeUse, CompanyDetails, CompanyPeople, Invitation, Membership,
-    Person, Role, Session, SessionLimits, SignedIn, create_company, expire_password,
+    Person, Role, Session, SessionLimits, SignedIn, check_choices, create_company, expire_password,
     invite_administrator, list_companies, reset_access,
 };
 pub use cancel::{CancelRequest, Cancellation};
@@ -34,6 +35,7 @@ pub use issue::{CorrectionError, IssueError, IssueRequest, Issuer, Producer};
 pub use list::{DocumentReference, DocumentSummary, DraftSummary, Page};
 pub use print::{PrintRequest, Printed, PrintingError, PrintingProgram};
 pub use problem::{FieldProblem, ProblemCode};
+pub use reading::{CompanyCard, OpenSeries, ShownDocument};
 pub use records::{CustomerContent, ProductContent, RecordError, SavedCustomer, SavedProduct};
 pub use saft::{Export, ExportRequest, Period};
 pub use signer::{SignerError, SigningProgram};
@@ -63,6 +65,19 @@ const MIGRATIONS: [(i64, &str, &str); 11] = [
     (10, "nif", include_str!("../migrations/0010_nif.sql")),
     (11, "drafts", include_str!("../migrations/0011_drafts.sql")),
 ];
+
+/// Something that only the last migration makes. Whoever adds a migration changes this too, and
+/// `only_the_last_migration_makes_the_tables_ready` in `tests/migrating.rs` fails until then.
+const LAST_MADE: &str = "draft_fate(uuid)";
+
+/// Whether [`migrate`] already ran with this version. Any account can ask, because the ones that the
+/// application uses can't read which migrations ran.
+pub async fn is_migrated(connection: &mut PgConnection) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar("select to_regprocedure($1) is not null")
+        .bind(LAST_MADE)
+        .fetch_one(connection)
+        .await
+}
 
 /// Creates or updates the tables. Connect with the account `open_fatura_owner`. The accounts come
 /// from `setup.sql`.

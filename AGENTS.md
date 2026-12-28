@@ -117,6 +117,13 @@ cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
 ```
 
+No CI, os testes correm divididos por jobs. Quem cria um pacote no workspace junta-o a `scripts/ci_jobs.py`, e confirma com o primeiro comando. O segundo repete aqui um job que falhou lá: `engine`, `server` ou `server-long`.
+
+```sh
+scripts/test_ci_jobs.py
+scripts/ci_jobs.py test server
+```
+
 Contrato entre o servidor e os ecrãs. Os ficheiros de `web/src/contract/` são gerados pelos testes: não os alteres à mão. Se mudares `servidor/contract/`, gera-os outra vez com o primeiro comando. O resto está em [docs/contrato.md](docs/contrato.md).
 
 ```sh
@@ -146,18 +153,20 @@ scripts/build-wasm.sh
 scripts/test-wasm-in-browser.sh
 ```
 
-Programa que responde aos ecrãs. Ainda não faz o que lhe pedem: o que falta, e como se configura, está em [docs/servidor-http.md](docs/servidor-http.md). Precisa do perfil `servidor`, porque com `--release` um só pedido podia deitar abaixo os outros.
+Programa que responde aos ecrãs. Já deixa entrar as pessoas e mostra os documentos, mas ainda não emite. Como se instala para experimentar, o que cada variável é e o que falta está em [docs/servidor-http.md](docs/servidor-http.md). Precisa do perfil `servidor`, porque com `--release` um só pedido podia deitar abaixo os outros.
 
 ```sh
 cargo build --locked --profile servidor -p open-fatura-servidor-http
-OPEN_FATURA_ORIGIN=http://localhost:8080 target/servidor/open-fatura serve
+target/servidor/open-fatura migrate
+target/servidor/open-fatura serve
 ```
 
 Programa de assinatura, para experimentar. Usa sempre uma chave feita na hora, fora do repositório: dentro de um, o programa não a cria.
 
 ```sh
-cargo run -p open-fatura-assinatura -- generate-key <pasta>
-cargo run -p open-fatura-assinatura -- serve <pasta>/private-key.pem 1 <pasta>/socket
+mkdir -m 700 ~/open-fatura-dados ~/open-fatura-dados/assinatura
+cargo run -p open-fatura-assinatura -- generate-key ~/open-fatura-dados/assinatura
+cargo run -p open-fatura-assinatura -- serve ~/open-fatura-dados/assinatura/private-key.pem 1 ~/open-fatura-dados/socket
 ```
 
 Quem conseguir abrir o socket consegue assinar documentos. Em produção, o socket fica numa pasta onde só entram o dono e o grupo da aplicação.
@@ -169,7 +178,7 @@ cargo build --release -p open-fatura-impressao
 OPEN_FATURA_KEEP_PDF=<pasta> cargo test --locked -p open-fatura-servidor --test printing
 ```
 
-Base de dados. Um administrador corre `servidor/setup.sql`, que cria as contas, e depois cria a base de dados. Se uma versão nova precisar de mais contas, a migração pára e pede para o correr outra vez. As tabelas criam-se com `open_fatura_servidor::migrate`, ligado com a conta `open_fatura_owner`. Só depois se cria a primeira empresa, com `open_fatura_servidor::create_company` e a mesma conta. Essa função devolve um código para o primeiro administrador, que o usa com `Access::join`, onde escolhe o nome e a palavra-passe, e entra com `Access::sign_in`. As séries ainda se criam por SQL, numa transação com a empresa e a sessão definidas, como em `servidor/tests/common/mod.rs`. A aplicação liga-se com a conta `open_fatura_app`, e a verificação diária com a `open_fatura_checks`. Com a primeira não se vê nada sem a sessão de alguém que trabalhe na empresa. O desenho está em [docs/base-de-dados.md](docs/base-de-dados.md).
+Base de dados. Um administrador corre `servidor/setup.sql`, que cria as contas, e depois cria a base de dados. Se uma versão nova precisar de mais contas, a migração pára e pede para o correr outra vez. As tabelas criam-se com `open-fatura migrate`, que se liga com a conta `open_fatura_owner`. Só depois se cria a primeira empresa, com `open_fatura_servidor::create_company` e a mesma conta. Essa função devolve um código para o primeiro administrador, que o usa com `Access::join`, onde escolhe o nome e a palavra-passe, e entra com `Access::sign_in`. As séries ainda se criam por SQL, numa transação com a empresa e a sessão definidas, como em `servidor/tests/common/mod.rs`. A aplicação liga-se com a conta `open_fatura_app`, e a verificação diária com a `open_fatura_checks`. Com a primeira não se vê nada sem a sessão de alguém que trabalhe na empresa. O desenho está em [docs/base-de-dados.md](docs/base-de-dados.md).
 
 Uma migração que já está na `main` nunca se altera: junta-se outra.
 

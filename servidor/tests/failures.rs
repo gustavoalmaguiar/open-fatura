@@ -688,3 +688,21 @@ async fn nothing_is_lost_when_whoever_asked_goes_away() {
     assert_intact(&server, &signing, 60).await;
     assert_kept(&issuer, &work, &told).await;
 }
+
+/// macOS only has room for 32 of them at the same time. A test that fails between `crash` and `restart`
+/// ends like this.
+#[tokio::test]
+async fn a_server_that_was_killed_gives_its_memory_back() {
+    let mut server = Server::new().await;
+    let memory = server.memory().unwrap();
+    let is_there = || {
+        let list = std::process::Command::new("ipcs").arg("-m").output();
+        let list = String::from_utf8(list.unwrap().stdout).unwrap();
+        list.split_whitespace().any(|it| it == memory)
+    };
+    assert!(is_there());
+    server.crash();
+    assert!(is_there());
+    drop(server);
+    assert!(!is_there());
+}

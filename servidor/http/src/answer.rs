@@ -1,16 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! What goes back. docs/contrato.md says what each request can have.
 
-use crate::log::Entry;
-use axum::body::Body;
+use crate::log::{Cause, Entry};
+use axum::body::{Body, Bytes, HttpBody};
 use axum::http::header::{
     CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE, HeaderName, REFERRER_POLICY, RETRY_AFTER,
     SET_COOKIE, X_CONTENT_TYPE_OPTIONS,
 };
 use axum::http::{HeaderValue, StatusCode};
 use axum::response::Response;
+use hyper::body::{Frame, SizeHint};
 use open_fatura_servidor_contract::{Code, FieldCode, FieldProblem, Problem};
 use serde::Serialize;
+use std::io::ErrorKind;
+use std::pin::Pin;
+use std::task::{Context, Poll, ready};
+use tokio::sync::OwnedSemaphorePermit;
 
 /// Everything comes from here, no other site can show these pages inside its own, and a form never
 /// sends itself, which would put a password in the address if the scripts didn't load.
@@ -25,10 +30,13 @@ pub(crate) struct Answer {
     cookie: Option<HeaderValue>,
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "no request is connected yet"))]
 impl Answer {
-    pub fn json(status: StatusCode, content: &impl Serialize) -> Result<Self, Failure> {
-        let body = serde_json::to_vec(content).map_err(|_| Failure::Internal("not JSON"))?;
+    pub fn json(content: &impl Serialize) -> Result<Self, Failure> {
+        Self::json_with(StatusCode::OK, content)
+    }
+
+    pub fn json_with(status: StatusCode, content: &impl Serialize) -> Result<Self, Failure> {
+        let body = serde_json::to_vec(content).map_err(|_| Failure::internal("not JSON"))?;
         Ok(Self {
             status,
             body: Some(body),
@@ -44,8 +52,11 @@ impl Answer {
         }
     }
 
-    pub fn with_cookie(self, cookie: Option<HeaderValue>) -> Self {
-        Self { cookie, ..self }
+    pub fn with_cookie(self, cookie: HeaderValue) -> Self {
+        Self {
+            cookie: Some(cookie),
+            ..self
+        }
     }
 
     fn into_response(self) -> Response {
@@ -64,16 +75,40 @@ impl Answer {
 
 /// Why there is no success.
 #[derive(Debug)]
-pub(crate) enum Failure {
-    Refused(Box<Problem>),
-    /// What happened, for the log. It's never what an error says about itself, because the ones of
-    /// Postgres can have the row that failed, with the data of a customer.
-    Internal(&'static str),
+pub(crate) struct Failure {
+    problem: Box<Problem>,
+    /// What happened, for the log. It's never what an error says about itself.
+    cause: Option<Cause>,
+}
+
+impl Failure {
+    /// Nobody knows whether it was done, and asking again may not help.
+    pub fn internal(cause: impl Into<Cause>) -> Self {
+        Self::from(Code::InternalError).because(cause)
+    }
+
+    pub fn because(self, cause: impl Into<Cause>) -> Self {
+        Self {
+            cause: Some(cause.into()),
+            ..self
+        }
+    }
+
+    /// The fields to correct, if that's all it says.
+    pub fn into_errors(self) -> Result<Vec<FieldProblem>, Self> {
+        match self.problem.code {
+            Code::InvalidFields => Ok(self.problem.errors),
+            _ => Err(self),
+        }
+    }
 }
 
 impl From<Problem> for Failure {
     fn from(problem: Problem) -> Self {
-        Self::Refused(problem.into())
+        Self {
+            problem: problem.into(),
+            cause: None,
+        }
     }
 }
 
@@ -81,6 +116,24 @@ impl From<Code> for Failure {
     fn from(code: Code) -> Self {
         Problem::from(code).into()
     }
+}
+
+/// Some fields have to be corrected, and these are all of them.
+pub(crate) fn invalid_fields(errors: Vec<FieldProblem>) -> Failure {
+    let problem = Problem {
+        errors,
+        ..Code::InvalidFields.into()
+    };
+    problem.into()
+}
+
+/// It can only be tried again after this many seconds.
+pub(crate) fn too_many_attempts(seconds: u32) -> Failure {
+    let problem = Problem {
+        retry_after: Some(seconds),
+        ..Code::TooManyAttempts.into()
+    };
+    problem.into()
 }
 
 /// The request isn't what the contract says. An empty field is all of it.
@@ -92,7 +145,7 @@ pub(crate) fn invalid(field: &str, code: FieldCode) -> Failure {
     problem.into()
 }
 
-/// Nothing was done, because there is no place now.
+/// Nothing was done, and it can be asked again.
 pub(crate) fn busy() -> Failure {
     let problem = Problem {
         retry_after: Some(1),
@@ -101,21 +154,97 @@ pub(crate) fn busy() -> Failure {
     problem.into()
 }
 
+const NO_SUCH_MACHINE: &str = "failed to lookup address information";
+
+/// What a failure of Postgres means to whoever asked. Without a connection, nothing was done. After that,
+/// nobody knows.
+pub(crate) fn not_done(error: &sqlx::Error) -> Failure {
+    match error {
+        sqlx::Error::PoolTimedOut | sqlx::Error::PoolClosed => busy().because(error),
+        // Only connecting gives this one: Postgres takes its socket away when it stops.
+        sqlx::Error::Io(why) if why.kind() == ErrorKind::NotFound => busy().because(error),
+        // And this one, when the name of its machine is gone, such as the one of a container that stopped.
+        // There is no kind of error for it, only this text of the standard library.
+        sqlx::Error::Io(why) if why.to_string().starts_with(NO_SUCH_MACHINE) => {
+            busy().because(error)
+        }
+        _ => Failure::internal(error),
+    }
+}
+
 /// Writes it in the log and gives what goes back.
 pub(crate) fn finish(entry: &Entry, result: Result<Answer, Failure>) -> Response {
-    let (mut problem, cause) = match result {
+    let Failure { mut problem, cause } = match result {
         Ok(answer) => {
             entry.end(answer.status.as_u16(), None, None);
             return answer.into_response();
         }
-        Err(Failure::Refused(problem)) => (*problem, None),
-        Err(Failure::Internal(cause)) => (Code::InternalError.into(), Some(cause)),
+        Err(failure) => failure,
     };
     if problem.code == Code::InternalError {
         problem.support_id = Some(entry.id.to_string());
     }
-    entry.end(problem.status, Some(problem.code), cause);
+    entry.end(problem.status, Some(problem.code), cause.as_ref());
     refuse(&problem)
+}
+
+/// How much of an answer the connection gets at a time.
+const PART: usize = 64 * 1024;
+
+/// An answer that keeps the place of whoever asked until it left, because it takes memory until then. All
+/// at once, the connection would keep the rest without anyone knowing.
+struct Held {
+    body: Body,
+    part: Bytes,
+    _place: OwnedSemaphorePermit,
+}
+
+pub(crate) fn hold(response: Response, place: Option<OwnedSemaphorePermit>) -> Response {
+    let Some(place) = place else {
+        return response;
+    };
+    response.map(|body| {
+        Body::new(Held {
+            body,
+            part: Bytes::new(),
+            _place: place,
+        })
+    })
+}
+
+impl HttpBody for Held {
+    type Data = Bytes;
+    type Error = axum::Error;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, axum::Error>>> {
+        if self.part.is_empty() {
+            let frame = match ready!(Pin::new(&mut self.body).poll_frame(cx)) {
+                Some(Ok(frame)) => frame,
+                end => return Poll::Ready(end),
+            };
+            match frame.into_data() {
+                Ok(data) => self.part = data,
+                Err(frame) => return Poll::Ready(Some(Ok(frame))),
+            }
+        }
+        let next = self.part.len().min(PART);
+        Poll::Ready(Some(Ok(Frame::data(self.part.split_to(next)))))
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.part.is_empty() && self.body.is_end_stream()
+    }
+
+    fn size_hint(&self) -> SizeHint {
+        let part = self.part.len() as u64;
+        match self.body.size_hint().exact() {
+            Some(rest) => SizeHint::with_exact(rest + part),
+            None => SizeHint::default(),
+        }
+    }
 }
 
 pub(crate) fn refuse(problem: &Problem) -> Response {

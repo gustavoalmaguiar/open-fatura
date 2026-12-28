@@ -4,17 +4,85 @@
 use crate::cancel::Cancellation;
 use crate::document::{Document, Issued};
 use crate::issue::{IssueError, Series, begin, begin_as, refuse_privileges, stop};
-use open_fatura_motor::{DocumentNumber, Notice, PublicKey, SeriesVerifier, SignedFields};
+use open_fatura_motor::{
+    DocumentNumber, Notice, PublicKey, SeriesProblem, SeriesVerifier, SignatureError, SignedFields,
+};
 use serde::Deserialize;
 use serde_json::Value;
 use sqlx::postgres::{PgConnection, PgPool};
 use sqlx::types::Json;
 use sqlx::{AssertSqlSafe, Postgres, Row, Transaction};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use uuid::Uuid;
 
 /// The public keys, by version. Each document keeps the version it was signed with.
-pub type Keys = BTreeMap<u32, PublicKey>;
+///
+/// A key in the wrong place makes every document look changed. So a signature that doesn't match only says
+/// that the document was changed if some key here made it, or if the key of that version already proved to be
+/// the right one, with any document. Until then, the key is unknown. The copies of this share what they
+/// found, so give the same one to everything.
+#[derive(Debug, Clone, Default)]
+pub struct Keys {
+    keys: BTreeMap<u32, PublicKey>,
+    /// The versions that made the signature of a document that says so.
+    right: Arc<Mutex<BTreeSet<u32>>>,
+}
+
+impl<const N: usize> From<[(u32, PublicKey); N]> for Keys {
+    fn from(keys: [(u32, PublicKey); N]) -> Self {
+        Self {
+            keys: keys.into(),
+            right: Arc::default(),
+        }
+    }
+}
+
+impl Keys {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn insert(&mut self, version: u32, key: PublicKey) {
+        self.keys.insert(version, key);
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.keys.is_empty()
+    }
+
+    pub(crate) fn get(&self, version: &u32) -> Option<&PublicKey> {
+        self.keys.get(version)
+    }
+
+    fn right(&self) -> MutexGuard<'_, BTreeSet<u32>> {
+        self.right.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Whether it's the document that is wrong, when its signature doesn't match. If not, it can be the key.
+    fn blames_document(&self, version: u32, signature: &str) -> bool {
+        if self.get(&version).is_some_and(|key| key.made(signature)) {
+            self.right().insert(version);
+        }
+        let right = self.right();
+        // The last ones find a version that was changed. Two keys in the place of each other aren't right.
+        right.contains(&version)
+            || right
+                .iter()
+                .filter_map(|version| self.get(version))
+                .any(|key| key.made(signature))
+    }
+
+    fn mismatch(&self, document: &Document, why: &str) -> Problem {
+        if self.blames_document(document.key_version, &document.signature) {
+            changed(document, why)
+        } else {
+            Problem::UnknownKey(document.key_version)
+        }
+    }
+}
+
+const MISMATCH: &str = "the signature doesn't match the document";
 
 /// How many documents are in memory at a time.
 const PAGE: i64 = 1000;
@@ -93,9 +161,9 @@ fn check_cancellation(
 /// one before it in the series.
 fn check(document: &Value, previous: Option<&str>, keys: &Keys) -> Result<Document, Problem> {
     let document = read(document).map_err(Problem::Changed)?;
-    let key = keys
-        .get(&document.key_version)
-        .ok_or(Problem::UnknownKey(document.key_version))?;
+    let Some(key) = keys.get(&document.key_version) else {
+        return Err(keys.mismatch(&document, MISMATCH));
+    };
     let intact = document.signed().is_some_and(|signed| {
         let fields = SignedFields {
             date: signed.date,
@@ -107,12 +175,10 @@ fn check(document: &Value, previous: Option<&str>, keys: &Keys) -> Result<Docume
         key.verify(&fields, signed.signature).is_ok()
     });
     if intact {
+        keys.right().insert(document.key_version);
         Ok(document)
     } else {
-        Err(changed(
-            &document,
-            "the signature doesn't match the document",
-        ))
+        Err(keys.mismatch(&document, MISMATCH))
     }
 }
 
@@ -191,16 +257,72 @@ impl Checker {
         Ok(Self { pool, keys })
     }
 
+    /// The versions of the keys that aren't here, or that are the wrong ones. [`Self::verify`] doesn't
+    /// stop a company because of them, but nothing can be issued either, so ask this before anything else.
+    ///
+    /// It looks at the first and the last document of each series, and not at all of them, because the
+    /// program waits for it. A company that is the only one with a doubt isn't enough, unless there are no
+    /// others: its documents may have been changed, and the others have to go on working.
+    pub async fn wrong_keys(&self) -> Result<Vec<u32>, sqlx::Error> {
+        let companies = self.companies().await?;
+        let mut doubts = Vec::new();
+        for company in &companies {
+            let mut tx = snapshot(&self.pool, *company).await?;
+            let documents: Vec<(Json<Value>, Option<String>)> = sqlx::query_as(
+                "select document_json(d), p.signature
+                 from series s
+                     join documents d on d.company_id = current_company() and d.series_id = s.id
+                         and d.number in (1, s.last_number)
+                     left join documents p on p.company_id = current_company()
+                         and p.series_id = s.id and p.number = d.number - 1
+                 where s.company_id = current_company()",
+            )
+            .fetch_all(&mut *tx)
+            .await?;
+            for (Json(document), previous) in documents {
+                if let Err(Problem::UnknownKey(version)) =
+                    check(&document, previous.as_deref(), &self.keys)
+                {
+                    let signature = document["signature"].as_str().unwrap_or_default();
+                    doubts.push((version, *company, signature.to_string()));
+                }
+            }
+        }
+        let mut wrong = BTreeMap::<u32, BTreeSet<Uuid>>::new();
+        for (version, company, signature) in doubts {
+            // A later one may have proved that the key is right.
+            if !self.keys.blames_document(version, &signature) {
+                wrong.entry(version).or_default().insert(company);
+            }
+        }
+        wrong.retain(|_, theirs| theirs.len() > 1 || companies.len() == 1);
+        Ok(wrong.into_keys().collect())
+    }
+
+    /// Ends the connections, after the ones that are being used. Nothing works afterwards.
+    pub async fn close(&self) {
+        self.pool.close().await;
+    }
+
+    async fn companies(&self) -> Result<Vec<Uuid>, sqlx::Error> {
+        sqlx::query_scalar("select companies_to_check()")
+            .fetch_all(&self.pool)
+            .await
+    }
+
     /// Checks every company, as [`Self::verify`] does. This has to run when the application starts and
     /// once a day. An error in a company doesn't keep the next ones from being checked.
     pub async fn verify_all(&self) -> Result<Vec<Checked>, sqlx::Error> {
-        let companies: Vec<Uuid> = sqlx::query_scalar("select companies_to_check()")
-            .fetch_all(&self.pool)
-            .await?;
         let mut checked = Vec::new();
-        for company in companies {
+        for company in self.companies().await? {
             let result = self.verify(company).await;
             checked.push(Checked { company, result });
+        }
+        // The documents of another company may have proved in the meantime that the key is right.
+        for doubt in &mut checked {
+            if let Err(IssueError::UnknownKey(_)) = doubt.result {
+                doubt.result = self.verify(doubt.company).await;
+            }
         }
         Ok(checked)
     }
@@ -285,7 +407,7 @@ async fn check_everything(
                  {last_document}"
             )))
         };
-        let mut after = 0;
+        let (mut after, mut unknown, mut previous) = (0, None, None);
         while after < last_number && result.is_ok() {
             // By number instead of `limit`, which would sort the rest of the series each time.
             let page: Vec<Json<Value>> = sqlx::query_scalar(
@@ -306,9 +428,19 @@ async fn check_everything(
                 break;
             }
             after += PAGE;
-            result = page
-                .iter()
-                .try_for_each(|Json(document)| check_next(keys, &mut verifier, document));
+            result = page.iter().try_for_each(|Json(document)| {
+                let checked = match unknown {
+                    None => check_next(keys, &mut verifier, document),
+                    // The chain can't go on, but each one still says if the one before was changed.
+                    Some(_) => check(document, previous.as_deref(), keys).map(drop),
+                };
+                previous = document["signature"].as_str().map(str::to_string);
+                match checked {
+                    Err(Problem::UnknownKey(version)) => unknown = Some(version),
+                    checked => checked?,
+                }
+                Ok(())
+            });
         }
         // Whoever issues next compares the clock with this time.
         if result.is_ok() && !series.try_get::<bool, _>("same_time")? {
@@ -316,6 +448,7 @@ async fn check_everything(
                 "the series {kind} {code} doesn't have the time of its last document"
             )));
         }
+        found.unknown_key = unknown.or(found.unknown_key);
         match result {
             Ok(()) => {}
             Err(Problem::Changed(what)) => found.problems.push(what),
@@ -329,15 +462,21 @@ async fn check_everything(
 
 fn check_next(keys: &Keys, verifier: &mut SeriesVerifier, document: &Value) -> Result<(), Problem> {
     let document = &read(document).map_err(Problem::Changed)?;
-    let key = keys
-        .get(&document.key_version)
-        .ok_or(Problem::UnknownKey(document.key_version))?;
+    let Some(key) = keys.get(&document.key_version) else {
+        return Err(keys.mismatch(document, MISMATCH));
+    };
     let signed = document
         .signed()
         .ok_or_else(|| changed(document, "the total isn't a number"))?;
     let notices = verifier
         .check(&signed, key)
-        .map_err(|problem| changed(document, &problem.to_string()))?;
+        .map_err(|problem| match problem {
+            SeriesProblem::Signature(SignatureError::Mismatch) => {
+                keys.mismatch(document, &problem.to_string())
+            }
+            problem => changed(document, &problem.to_string()),
+        })?;
+    keys.right().insert(document.key_version);
     // The other notices are normal, but nothing here starts a chain again.
     if notices.contains(&Notice::ChainRestarted) {
         return Err(changed(document, "the chain of signatures is broken"));
