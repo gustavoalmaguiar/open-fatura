@@ -189,10 +189,13 @@ impl SeriesAnswers {
     fn problems(&self) -> Vec<String> {
         let problems = check_series(self.series());
         let explain = |problem: &FieldProblem| match problem.field {
-            Some("kind") => "o tipo: tem de ser FT, NC ou ND",
+            Some("kind") => "o tipo: tem de ser FT, NC, ND ou RG",
             Some("code") => {
                 "o código da série: tem até 35 letras sem acentos ou algarismos, que se podem separar com \
                  . _ ou -, e não começa por AT"
+            }
+            Some("cash_vat") => {
+                "o IVA de caixa: ainda não há recibos nesse regime, por isso uma série RG não pode ser dele"
             }
             _ => {
                 "o código de validação: tem entre 8 e 50 letras ou algarismos, como a AT o dá, e não começa por \
@@ -814,7 +817,7 @@ impl Terminal<'_> {
             code: "A".into(),
             ..SeriesAnswers::default()
         };
-        let question = "Tipo: FT fatura, NC nota de crédito, ND nota de débito:";
+        let question = "Tipo: FT fatura, NC nota de crédito, ND nota de débito, RG recibo:";
         asked.kind = self
             .ask(question, |it| with_kind(it).problems())?
             .to_uppercase();
@@ -833,6 +836,10 @@ impl Terminal<'_> {
         };
         let question = "Código de validação da AT, se comunicou a série como de formação [nenhum]:";
         asked.validation_code = self.ask(question, |it| with_validation(it).problems())?;
+        // There are no receipts in that scheme yet.
+        if asked.kind == "RG" {
+            return Ok(asked);
+        }
         let answer = self.ask(
             "IVA de caixa? Só se a empresa optou por esse regime; na dúvida, pergunte ao contabilista. sim ou não \
              [não]:",

@@ -340,7 +340,8 @@ async fn it_stops_when_asked() {
         let mut start = [0; 12];
         connection.read_exact(&mut start).unwrap();
         assert_eq!(&start, b"HTTP/1.1 200");
-        assert!(running.stop(signal).ends_with("stopped\n"));
+        let log = running.stop(signal);
+        assert!(log.ends_with("stopped\n"), "{log}");
     }
 }
 
@@ -415,16 +416,13 @@ async fn it_checks_the_documents_when_it_starts() {
     let change = "set session_replication_role = replica;
         update documents set customer_name = 'Outro' where number = 1";
     admin.execute(change).await.unwrap();
-    let running = Running::start(&place);
-    let stopped = "select count(*) from integrity_failures where closed_at is null";
-    let limit = Instant::now() + Duration::from_secs(20);
-    while company.get::<i64>(&mut app, stopped).await == 0 {
-        assert!(Instant::now() < limit, "nobody checked them");
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    let log = running.stop("-TERM");
+    let mut running = Running::start(&place);
+    // It's in the database before it's in the log, and stopping in between would lose the line.
+    let line = running.next_line();
     let expected = format!("company {} is stopped: 1 problems", company.id);
-    assert!(log.contains(&expected), "{log}");
+    assert!(line.starts_with(&expected), "{line}");
+    let stopped = "select count(*) from integrity_failures where closed_at is null";
+    assert_eq!(company.get::<i64>(&mut app, stopped).await, 1);
 }
 
 /// The company stops because someone opened a document, and not only once a day.

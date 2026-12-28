@@ -184,7 +184,7 @@ Uma variável começada por `OPEN_FATURA_` que o programa não conheça é recus
 - **Ninguém pede nem mostra uma palavra-passe.** Um código aparece uma só vez, e só num terminal. Nada disto se escreve nos argumentos, que qualquer pessoa na mesma máquina consegue ver.
 - **O NIF não se corrige depois**, nem o código de utilizador. Se o último algarismo do NIF não for o esperado, o comando avisa antes de continuar.
 - **Uma empresa nova fica só em modo de formação.** Os documentos servem para experimentar, e não são faturas.
-- **Todas as séries são de formação**, até o programa estar certificado. Uma série não se apaga nem muda, e o código nunca se repete na mesma empresa para o mesmo tipo de documento, nem noutro programa ([Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf), 1.8). O comando só conhece as séries deste programa, por isso não gastes numa série de formação um código que a empresa use ou venha a usar a sério. Por agora, só há faturas (`FT`), notas de crédito (`NC`) e notas de débito (`ND`).
+- **Todas as séries são de formação**, até o programa estar certificado. Uma série não se apaga nem muda, e o código nunca se repete na mesma empresa para o mesmo tipo de documento, nem noutro programa ([Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf), 1.8). O comando só conhece as séries deste programa, por isso não gastes numa série de formação um código que a empresa use ou venha a usar a sério. Por agora, só há faturas (`FT`), notas de crédito (`NC`), notas de débito (`ND`) e recibos (`RG`). A série de recibos já se pode criar, mas os ecrãs ainda não passam recibos.
 - **O código de validação** é o que a AT dá ao comunicar a série, e vai no ATCUD. Sem ele, a série fica com um que começa por `FORMACAO`, para ninguém o tomar por um da AT. Por isso, o comando recusa um assim escrito à mão. Se é obrigatório comunicar estas séries ainda está em dúvida ([6.2](duvidas-at.md)).
 - **Antes de `reset-access`, confirma por um meio em que confies que é mesmo a pessoa que o pede.** O que ele não resolve está em [base-de-dados.md](base-de-dados.md#entrar).
 
@@ -210,7 +210,7 @@ open-fatura create-company --from empresa.json --yes --code-file codigo
 }
 ```
 
-`time_zone` é `Europe/Lisbon`, `Atlantic/Madeira` ou `Atlantic/Azores`. Para `invite-administrator`, o ficheiro tem `company`, com o NIF ou o identificador, e `administrator`. Para `reset-access` e `expire-password`, tem só `login`. Para `create-series`, tem `company`, `kind`, `code` e, se for preciso, `validation_code` e `cash_vat`, que é `true` numa série do regime de IVA de caixa.
+`time_zone` é `Europe/Lisbon`, `Atlantic/Madeira` ou `Atlantic/Azores`. Para `invite-administrator`, o ficheiro tem `company`, com o NIF ou o identificador, e `administrator`. Para `reset-access` e `expire-password`, tem só `login`. Para `create-series`, tem `company`, `kind`, `code` e, se for preciso, `validation_code` e `cash_vat`, que é `true` numa série do regime de IVA de caixa. Uma série de recibos (`RG`) não pode ser desse regime, porque ainda não há recibos com o IVA separado.
 
 | Momento | Caso | O que acontece |
 |---|---|---|
@@ -289,7 +289,11 @@ O documento seguinte já sai com a chave nova, na mesma série. A chave pública
 
 **Em `http://localhost`, usa o Chrome, o Edge ou o Firefox.** O Safari [não guarda aí um cookie `Secure`](https://bugs.webkit.org/show_bug.cgi?id=232088), e ninguém consegue entrar. Com HTTPS não há este problema.
 
-**Para parar**, `SIGTERM` ou Ctrl-C. Deixa de aceitar pedidos, espera que acabe tudo o que já tinha começado e só depois sai. Quase sempre são segundos. Só se o Postgres desaparecer a meio é que pode esperar 5 minutos. Quem o gere pode ter um limite seu, e deve dar-lhe pelo menos um minuto. O Docker, por omissão, só dá [10 segundos](https://docs.docker.com/reference/cli/docker/container/stop/). Mesmo que o matem a meio de uma emissão, a base de dados grava tudo ou nada.
+**Para parar**, `SIGTERM` ou Ctrl-C. Deixa de aceitar pedidos, espera que acabe tudo o que já tinha começado e só depois sai. Uma verificação a meio é interrompida, e o arranque seguinte faz outra. No fim, escreve `stopped` nos registos. Quase sempre são segundos. Só se o Postgres desaparecer a meio é que pode esperar 5 minutos. Quem o gere pode ter um limite seu, e deve dar-lhe pelo menos um minuto. O Docker, por omissão, só dá [10 segundos](https://docs.docker.com/reference/cli/docker/container/stop/).
+
+**`stopped` só fala do `open-fatura`.** Antes de desligar a máquina ou de copiar os ficheiros da base de dados, pára também o programa de assinatura e o Postgres, por esta ordem. Uma cópia dos ficheiros com o Postgres a correr [não serve](https://www.postgresql.org/docs/18/backup-file.html). O [`pg_dump`](https://www.postgresql.org/docs/18/backup-dump.html) não precisa de nada parado.
+
+**Se `stopped` não aparecer, o que conta é o processo ter acabado.** Parado antes de escrever `ready at`, sai sem o dizer. Se o mataram, basta arrancá-lo outra vez. De uma emissão a meio, a base de dados grava tudo ou nada: quem a pediu emite o mesmo rascunho outra vez, e recebe o documento que já existe ou um novo, nunca os dois.
 
 `GET /health` diz só que o programa está vivo. Não pergunta nada à base de dados, ou quem o vigia reiniciava-o sem razão.
 
@@ -613,6 +617,7 @@ O programa compila-se com um perfil próprio, `servidor`. No `release`, um `pani
 | Acaba | Retira-se um convite no momento em que alguém o usa | Espera, e responde `invitation_used` se a pessoa entrou |
 | Acaba | O programa pára com a emissão a meio | Espera por ela e entrega a resposta |
 | Acaba | O programa pára com um corpo que nunca mais chega | Não espera, porque nada começou |
+| Acaba | O programa pára com a verificação dos documentos a meio | Interrompe-a e larga o Postgres, em 5 segundos no máximo. Só depois escreve `stopped` |
 
 ## O que isto não resolve
 
@@ -634,7 +639,8 @@ Cada pedido tem o seu lugar em `answer`, em `app.rs`. Um que falte não compila.
 | Pedidos | O que falta |
 |---|---|
 | `issueReceipt`, `cancelReceipt` | Chamar `Issuer::issue_receipt` e `Issuer::cancel_receipt`, que já pedem a sessão. Ao anular, falta dizer todos os erros de uma vez |
-| `checkReceipt`, `getReceipt`, `listReceipts`, `printReceipt`, `listOutstanding` | Funções que verifiquem um recibo sem o emitir, que os leiam e listem, e o PDF |
+| `getReceipt`, `listReceipts`, `listOutstanding` | Chamar `Issuer::receipt`, `Issuer::list_receipts` e `Issuer::list_outstanding`, que já pedem a sessão |
+| `checkReceipt`, `printReceipt` | Uma função que verifique um recibo sem o emitir, e o PDF |
 
 E também:
 
