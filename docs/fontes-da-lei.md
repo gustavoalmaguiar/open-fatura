@@ -21,6 +21,8 @@ Os textos oficiais que o código segue, e para que serve cada um. As ligações 
 
 ## O que a AT já respondeu
 
+**Aos nossos pedidos**, a 28 de dezembro de 2026: está em [duvidas-at.md](duvidas-at.md), em cada pergunta.
+
 **[Ofício-Circulado n.º 25131/2026](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/instrucoes_administrativas/Documents/Oficio-circulado-25131-2026.pdf)**, de 21 de dezembro de 2026, sobre corrigir e anular faturas:
 - uma nota diz o que altera na fatura (ponto 2);
 - um erro formal, como o NIF, ou uma venda que não existiu resolvem-se com a anulação da fatura (4 a 6);
