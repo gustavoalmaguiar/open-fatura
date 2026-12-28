@@ -2,10 +2,11 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Breaks each protection of the server on purpose, and says which test notices.
 
-Usage: scripts/sabotage.py [--check] [--workers N] [part of a name ...]
+Usage: scripts/sabotage.py [--check] [--workers N] [--part TURN/PARTS] [--results FILE] [--exactly]
+                           [part of a name ...]
 
-The list is in servidor/sabotages.py. With SABOTAGE_ROOT, it's the sabotages.py of another repository, such as
-one with a program that signs or prints. Each entry changes one piece of the code, runs the tests and
+The list is in servidor/sabotages.py. With SABOTAGE_ROOT, it works on another folder: another copy of this
+repository, or one with a sabotages.py of its own, such as one with a program that signs or prints. Each entry changes one piece of the code, runs the tests and
 puts the code back. If they still pass, nothing would warn whoever broke that by mistake: write the
 missing test, or drop an entry that doesn't break anything.
 
@@ -14,12 +15,19 @@ tests fail with one, look at what it changes.
 
 --check only says which entries don't apply any more. It takes less than a second.
 
+--part runs only some of them: 0/20 is the first of 20 parts, 1/20 the next one, and 20/20 is the first one
+again. Whoever adds one to the turn every night goes around the whole list, without having to remember where
+it was. An entry stays in its part when others come and go.
+
+--results also writes them to a file, in JSON, after each one. --exactly takes whole names, and not parts.
+
 It needs the same programs as the tests, and rsync. It works in copies, in .cache/sabotages, which
 take a few GB each. They make the next run faster, and can be deleted.
 """
 
 import argparse
 import fcntl
+import json
 import os
 import platform
 import queue
@@ -32,33 +40,41 @@ import sys
 import threading
 import time
 import traceback
+import zlib
+from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent.parent
 ROOT = Path(os.environ.get("SABOTAGE_ROOT", HERE)).resolve()
-LIST = runpy.run_path(str(ROOT / ("servidor/sabotages.py" if ROOT == HERE else "sabotages.py")))
+LIST = runpy.run_path(str(next(ROOT.glob("servidor/sabotages.py"), ROOT / "sabotages.py")))
 COPIES = ROOT / ".cache" / "sabotages"
 PACKAGES = [part for name in LIST["PACKAGES"] for part in ("-p", name)]
 # Each test has its own Postgres. macOS only has room for 32, and the ones that were killed keep their
 # place until the computer restarts.
 THREADS = 3
-# Breaking something can also make a test wait forever. This is how many times longer than everything
-# together, when nothing is broken.
+# Breaking something can also make a test wait forever. This is how many times longer than the same tests
+# take when nothing is broken, and the least in seconds, because some protections are about how long to wait.
 PATIENCE = 3
-# What the output has when the tests didn't get to say anything about the protection.
+SHORTEST_WAIT = 300
+# What the output has when the tests didn't get to say anything about the protection. A list can have more of
+# its own, in PROBLEMS, for what only breaks when the program runs, such as a template.
 PROBLEMS = {
     "could not compile": "DOES NOT COMPILE",
     "ExecuteMigration(": "POSTGRES REFUSES THE MIGRATION",
     "must be in PATH": "THE POSTGRES 18 PROGRAMS ARE NOT IN THE PATH",
     "made.success()": "POSTGRES DID NOT START, try fewer workers",
     "Postgres doesn't answer": "POSTGRES DID NOT START, try fewer workers",
+    **LIST.get("PROBLEMS", {}),
 }
 
 running = set()
 stopping = False
 # The signal can arrive while this same thread has it.
 starting = threading.RLock()
+# How long each group of tests takes when nothing is broken, by its arguments. Only one copy finds out.
+times = {}
+timing = defaultdict(threading.Lock)
 
 
 def update(copy, source=ROOT):
@@ -150,6 +166,7 @@ def failures(copy, arguments, limit=None):
     if not code:
         # Without this option, a test that has nothing to do with it could hide the ones after it.
         code, output = cargo_test(copy, "--no-fail-fast", *arguments, limit=limit)
+    (copy / "target").mkdir(exist_ok=True)
     (copy / "target" / "tests.log").write_text(output)
     if code is None:
         return [], f"HUNG for {limit:.0f} s"
@@ -162,7 +179,20 @@ def failures(copy, arguments, limit=None):
     return failed, None
 
 
-def sabotage(entry, copies, limit):
+def patience(copy, arguments):
+    """How long to wait for these tests, or why they can't prove anything. The code can't be broken yet."""
+    with timing[tuple(arguments)]:
+        if tuple(arguments) not in times:
+            start = time.monotonic()
+            failed, problem = failures(copy, arguments)
+            if failed or problem:
+                # Any failure would look like a catch.
+                return None, f"THE TESTS ALREADY FAIL WITHOUT IT: {problem or ', '.join(failed)}"
+            times[tuple(arguments)] = time.monotonic() - start
+        return max(SHORTEST_WAIT, PATIENCE * times[tuple(arguments)]), None
+
+
+def sabotage(entry, copies):
     _, file, old, new, arguments = entry
     copy = copies.get()
     path = copy / file
@@ -171,9 +201,13 @@ def sabotage(entry, copies, limit):
         original = path.read_text()
         if original.count(old) != 1:
             return "DOES NOT APPLY, the code changed after the run started"
-        path.write_text(original.replace(old, new))
         # First the tests in the list, which are faster, and then all of them.
         for attempt in [arguments, []] if arguments else [[]]:
+            path.write_text(original)
+            limit, problem = patience(copy, attempt)
+            if problem:
+                return problem
+            path.write_text(original.replace(old, new))
             failed, problem = failures(copy, attempt, limit)
             if failed:
                 # Again, because a test can also fail when the computer is too busy.
@@ -189,6 +223,26 @@ def sabotage(entry, copies, limit):
         copies.put(copy)
 
 
+def timed(*arguments):
+    """What happened with an entry, and how many seconds it took."""
+    start = time.monotonic()
+    return sabotage(*arguments), time.monotonic() - start
+
+
+def turn_and_parts(text):
+    """What --part says, as two numbers."""
+    found = re.fullmatch(r"(\d+)/([1-9]\d*)", text)
+    if not found:
+        raise argparse.ArgumentTypeError(f"{text} isn't a turn and a number of parts, such as 3/20")
+    return int(found[1]), int(found[2])
+
+
+def is_in(name, turn, parts):
+    # By the name and not by the place in the list, or a new entry would send the ones after it to other
+    # parts, and some would wait for another whole round.
+    return zlib.crc32(name.encode()) % parts == turn % parts
+
+
 def build(copy, source=ROOT):
     """Brings a copy up to date. Building everything can take longer than any test."""
     update(copy, source)
@@ -197,44 +251,34 @@ def build(copy, source=ROOT):
         sys.exit(output[-3000:])
 
 
-def packages(entries):
-    """The other packages whose tests the entries run, as arguments."""
-    named = set()
-    for *_, arguments in entries:
-        named.update(name for option, name in zip(arguments, arguments[1:]) if option == "-p")
-    return [argument for name in sorted(named) for argument in ("-p", name)]
-
-
-def prepare(workers, others_tested):
-    """The copies, up to date and with the tests passing in all of them, and how long to wait."""
+def prepare(workers):
+    """The copies, up to date."""
     first, *others = [COPIES / str(number) for number in range(workers)]
     print("building", flush=True)
-    build(first)
+    if others:
+        # Everything, so that the others start with it.
+        build(first)
+    else:
+        update(first)
     for copy in others:
         if not copy.exists():
             clone(first, copy)
     with ThreadPoolExecutor(workers) as pool:
         # All with the same code, even if someone changes it in the meantime.
         list(pool.map(build, others, [first] * len(others)))
-    print("checking that everything passes, or any failure would look like a catch", flush=True)
-    start = time.monotonic()
-    # In all of them at once, which is as busy as it gets.
-    with ThreadPoolExecutor(workers) as pool:
-        results = pool.map(failures, [first, *others], [others_tested] * workers)
-        for copy, (failed, problem) in zip([first, *others], results):
-            if failed or problem:
-                print(f"the tests already fail: {problem or ', '.join(failed)}")
-                sys.exit(f"what they said is in {copy / 'target' / 'tests.log'}")
     copies = queue.Queue()
     for copy in [first, *others]:
         copies.put(copy)
-    return copies, PATIENCE * (time.monotonic() - start)
+    return copies
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--check", action="store_true", help="only see if every entry applies")
     parser.add_argument("--workers", type=int, default=min(6, max(1, (os.cpu_count() or 2) // 2)))
+    parser.add_argument("--part", type=turn_and_parts, metavar="TURN/PARTS", help="run only this part of them")
+    parser.add_argument("--results", type=Path, metavar="FILE", help="write them here too")
+    parser.add_argument("--exactly", action="store_true", help="the names are whole")
     parser.add_argument("names", nargs="*", help="run only the ones with this in the name")
     options = parser.parse_args()
 
@@ -251,10 +295,14 @@ def main():
     if options.check:
         print(f"{len(entries)} sabotages, and all of them apply")
         return
-    if options.names:
+    if options.exactly:
+        entries = [entry for entry in entries if entry[0] in options.names]
+    elif options.names:
         entries = [entry for entry in entries if any(name in entry[0] for name in options.names)]
+    if options.part:
+        entries = [entry for entry in entries if is_in(entry[0], *options.part)]
     if not entries:
-        sys.exit("no sabotage has that in its name")
+        sys.exit("no sabotage is in that part, or has that in its name")
 
     COPIES.mkdir(parents=True, exist_ok=True)
     lock = (COPIES / "lock").open("w")
@@ -267,19 +315,22 @@ def main():
         signal.signal(way_to_stop, interrupted)
 
     workers = max(1, min(options.workers, len(entries)))
-    copies, limit = prepare(workers, packages(entries))
-    start, caught = time.monotonic(), 0
+    copies = prepare(workers)
+    start, caught, results = time.monotonic(), 0, {}
     with ThreadPoolExecutor(workers) as pool:
-        jobs = {pool.submit(sabotage, entry, copies, limit): entry[0] for entry in entries}
+        jobs = {pool.submit(timed, entry, copies): entry[0] for entry in entries}
         for job in as_completed(jobs):
             try:
-                result = job.result()
+                result, seconds = job.result()
             except Exception:
                 # Its copy may still be broken, so nothing after this could be trusted.
                 traceback.print_exc()
                 interrupted()
             caught += result.startswith("caught by")
-            print(f"{jobs[job]}: {result}", flush=True)
+            print(f"{jobs[job]}: {result} ({seconds:.0f} s)", flush=True)
+            if options.results:
+                results[jobs[job]] = {"result": result, "seconds": round(seconds)}
+                options.results.write_text(json.dumps(results))
     print(f"{caught} of {len(entries)} caught, in {time.monotonic() - start:.0f} s")
     sys.exit(caught != len(entries))
 
