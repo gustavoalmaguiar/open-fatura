@@ -107,7 +107,7 @@ impl Issuer {
         if !self.producer.is_known() {
             return Err(IssueError::NoProducer);
         }
-        let checked = check_snapshot(&self.keys, tx).await?;
+        let checked = check_snapshot(&self.keys, tx).await;
         let mut tx = match checked {
             Ok(tx) => tx,
             Err(found) => {

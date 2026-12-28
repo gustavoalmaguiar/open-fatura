@@ -580,7 +580,9 @@ async fn changed_receipt(
             match receipt.check_signature(keys, previous.as_deref()) {
                 Ok(()) => {}
                 Err(Problem::Changed(what)) => return Ok(Some(what)),
-                Err(Problem::UnknownKey(version)) => found.unknown_key = Some(version),
+                Err(Problem::UnknownKey(version)) => {
+                    found.unknown_keys.insert(version);
+                }
             }
         }
         after += PAGE;

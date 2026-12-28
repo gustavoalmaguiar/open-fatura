@@ -277,21 +277,25 @@ fn changed(document: &Document, why: &str) -> Problem {
 #[derive(Default)]
 pub(crate) struct Found {
     pub problems: Vec<String>,
-    pub unknown_key: Option<u32>,
+    /// Every version that isn't here, or that nothing proves yet.
+    pub unknown_keys: BTreeSet<u32>,
     /// What kept the rest from being checked.
     ended: Option<sqlx::Error>,
 }
 
 impl Found {
-    /// Adds what has these keys, unless it already has another problem. They aren't keys that are missing here.
-    fn blame(&mut self, keys_of_nothing: Vec<(String, i32)>) {
-        for (name, version) in keys_of_nothing {
+    /// Adds the first of each series with a key that never signed anything, unless it already has another
+    /// problem. Those aren't keys that are missing here.
+    fn blame(&mut self, keys_of_nothing: Vec<(String, Vec<i32>)>) {
+        for (name, versions) in keys_of_nothing {
             let is_known = |it: &String| it.starts_with(&format!("{name}: "));
             if !self.problems.iter().any(is_known) {
                 let problem = format!("{name}: its key never signed anything");
                 self.problems.push(problem);
             }
-            self.unknown_key = self.unknown_key.filter(|it| *it != version.unsigned_abs());
+            for version in versions {
+                self.unknown_keys.remove(&version.unsigned_abs());
+            }
         }
     }
 
@@ -307,11 +311,18 @@ impl Found {
         }
         tx.commit().await?;
         // Only now, so that an error half way doesn't hide what was already found.
+        self.answer()
+    }
+
+    /// The problems, unless something wasn't checked.
+    fn answer(self) -> Result<Vec<String>, IssueError> {
         if let Some(error) = self.ended {
             return Err(error.into());
         }
-        check_known(self.unknown_key)?;
-        Ok(self.problems)
+        match self.unknown_keys.first() {
+            Some(version) => Err(IssueError::UnknownKey(*version)),
+            None => Ok(self.problems),
+        }
     }
 }
 
@@ -506,39 +517,35 @@ impl Checker {
     /// everything is intact.
     pub async fn verify(&self, company: Uuid) -> Result<Vec<String>, IssueError> {
         let tx = snapshot(&self.pool, company).await?;
-        let mut found = match check_snapshot(&self.keys, tx).await {
-            Ok(Ok(_)) => return Ok(Vec::new()),
-            Ok(Err(found)) => found,
-            Err(IssueError::UnknownKey(version)) => Found {
-                unknown_key: Some(version),
-                ..Found::default()
-            },
-            Err(IssueError::Database(error)) => Found {
-                ended: Some(error),
-                ..Found::default()
-            },
-            Err(error) => return Err(error),
+        let Err(mut found) = check_snapshot(&self.keys, tx).await else {
+            return Ok(Vec::new());
         };
         // In another transaction, because after an error Postgres answers nothing more in that one.
         match self.keys_of_nothing(company).await {
             Ok(unregistered) => found.blame(unregistered),
             Err(error) => found.ended = found.ended.or(Some(error)),
         }
+        if found.problems.is_empty() {
+            return found.answer();
+        }
         found.stop(begin(&self.pool, company).await?, company).await
     }
 
-    /// The versions of the keys that never signed anything, each with something that says it has it. The first
-    /// document of a version registers it, in the same transaction.
-    async fn keys_of_nothing(&self, company: Uuid) -> Result<Vec<(String, i32)>, sqlx::Error> {
+    /// The first of each series with a key that never signed anything, and the versions of those keys in the
+    /// series. The first document of a version registers it, in the same transaction.
+    async fn keys_of_nothing(&self, company: Uuid) -> Result<Vec<(String, Vec<i32>)>, sqlx::Error> {
         let mut tx = snapshot(&self.pool, company).await?;
         sqlx::query_as(
-            "select distinct on (key_version) document_number, key_version from (
-                 select document_number, key_version from documents where company_id = current_company()
+            "select (array_agg(document_number order by number))[1], array_agg(distinct key_version) from (
+                 select series_id, number, document_number, key_version from documents
+                 where company_id = current_company()
                  union all
-                 select document_number, key_version from receipts where company_id = current_company()
+                 select series_id, number, document_number, key_version from receipts
+                 where company_id = current_company()
              ) signed
              where not exists (select from signing_keys k where k.version = signed.key_version)
-             order by key_version, document_number",
+             group by series_id
+             order by 1",
         )
         .fetch_all(&mut *tx)
         .await
@@ -550,17 +557,15 @@ impl Checker {
 pub(crate) async fn check_snapshot(
     keys: &Keys,
     mut tx: Transaction<'static, Postgres>,
-) -> Result<Result<Transaction<'static, Postgres>, Found>, IssueError> {
+) -> Result<Transaction<'static, Postgres>, Found> {
     let mut found = Found::default();
-    let ended = check_everything(keys, &mut tx, &mut found).await;
-    if !found.problems.is_empty() {
+    found.ended = check_everything(keys, &mut tx, &mut found).await.err();
+    let is_intact = found.problems.is_empty() && found.unknown_keys.is_empty();
+    match is_intact && found.ended.is_none() {
+        true => Ok(tx),
         // Nothing was written, and the connection may be gone.
-        found.ended = ended.err();
-        return Ok(Err(found));
+        false => Err(found),
     }
-    ended?;
-    check_known(found.unknown_key)?;
-    Ok(Ok(tx))
 }
 
 async fn check_everything(
@@ -610,7 +615,7 @@ async fn check_everything(
                  {last_document}"
             )))
         };
-        let (mut after, mut unknown, mut previous) = (0, None, None);
+        let (mut after, mut is_unknown, mut previous) = (0, false, None);
         while after < last_number && result.is_ok() {
             // By number and not by how many, which would sort the rest of the series each time and leave out what
             // is there twice. For `limit all`, see `Rows`.
@@ -628,15 +633,18 @@ async fn check_everything(
             let mut is_empty = true;
             while let Some(Json(document)) = page.next().await? {
                 is_empty = false;
-                let checked = match unknown {
-                    None => check_next(keys, &mut verifier, &document),
+                let checked = match is_unknown {
+                    false => check_next(keys, &mut verifier, &document),
                     // The chain can't go on, but each one still says if the one before was changed.
-                    Some(_) => check(&document, previous.as_deref(), keys).map(drop),
+                    true => check(&document, previous.as_deref(), keys).map(drop),
                 };
                 previous = document["signature"].as_str().map(str::to_string);
                 match checked {
                     Ok(()) => {}
-                    Err(Problem::UnknownKey(version)) => unknown = Some(version),
+                    Err(Problem::UnknownKey(version)) => {
+                        is_unknown = true;
+                        found.unknown_keys.insert(version);
+                    }
                     Err(changed) => {
                         result = Err(changed);
                         break;
@@ -656,11 +664,12 @@ async fn check_everything(
                 "the series {kind} {code} doesn't have the time of its last document"
             )));
         }
-        found.unknown_key = unknown.or(found.unknown_key);
         match result {
             Ok(()) => {}
             Err(Problem::Changed(what)) => found.problems.push(what),
-            Err(Problem::UnknownKey(version)) => found.unknown_key = Some(version),
+            Err(Problem::UnknownKey(version)) => {
+                found.unknown_keys.insert(version);
+            }
         }
     }
     found.problems.extend(first_changed_cancellation(tx).await?);
@@ -691,13 +700,6 @@ fn check_next(keys: &Keys, verifier: &mut SeriesVerifier, document: &Value) -> R
         return Err(changed(document, "the chain of signatures is broken"));
     }
     Ok(())
-}
-
-fn check_known(unknown_key: Option<u32>) -> Result<(), IssueError> {
-    match unknown_key {
-        Some(version) => Err(IssueError::UnknownKey(version)),
-        None => Ok(()),
-    }
 }
 
 /// A transaction that sees the company as it is now, even if others go on issuing.

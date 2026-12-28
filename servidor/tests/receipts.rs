@@ -131,6 +131,13 @@ impl Receipts {
         result
     }
 
+    /// As if a key that never existed had signed it.
+    async fn sign_with_nothing(&mut self, receipt: &mut Receipt) {
+        receipt.signature = "A".repeat(172);
+        receipt.key_version = 9;
+        self.forge(receipt).await;
+    }
+
     /// Without asking first.
     async fn receive_again(
         &self,
@@ -1429,9 +1436,7 @@ async fn a_receipt_can_not_have_a_key_that_signed_nothing() {
     let mut it = receipts().await;
     let invoice = it.it.issue().await;
     let mut receipt = it.receive(&invoice, "10").await;
-    receipt.signature = "A".repeat(172);
-    receipt.key_version = 9;
-    it.forge(&mut receipt).await;
+    it.sign_with_nothing(&mut receipt).await;
     let problem = "RG R/1: its key never signed anything";
     assert_eq!(it.verify().await, [problem]);
     assert!(it.it.is_stopped().await);
@@ -1959,22 +1964,70 @@ async fn a_changed_receipt_stops_the_company_even_if_the_check_fails() {
     assert!(it.it.is_stopped().await);
 }
 
-/// The same for a key that never signed anything.
+/// The same for a key that never signed anything, whatever the error is.
 #[tokio::test]
 async fn a_key_that_signed_nothing_is_found_even_if_the_check_fails() {
+    // The second one is what Postgres says when it waited too long for somebody else.
+    for error in ["22012", "55P03"] {
+        let mut it = receipts().await;
+        let invoice = it.it.issue().await;
+        let mut receipt = it.receive(&invoice, "1").await;
+        it.sign_with_nothing(&mut receipt).await;
+        let mut owner = it.it.server.connect(OWNER).await;
+        let broken = format!(
+            "create or replace function receipt_json(r receipts) returns jsonb language plpgsql stable
+             as $$ begin raise exception 'broken' using errcode = '{error}'; end $$"
+        );
+        owner.execute(AssertSqlSafe(broken)).await.unwrap();
+        let result = it.it.checker.verify(it.it.company.id).await;
+        assert!(
+            matches!(result, Err(IssueError::Database(_) | IssueError::Busy)),
+            "{result:?}"
+        );
+        assert!(it.it.is_stopped().await, "{error}");
+    }
+}
+
+/// Each series has its own problem, and a key that is really missing is still missing.
+#[tokio::test]
+async fn a_key_that_signed_nothing_hides_nothing_else() {
     let mut it = receipts().await;
     let invoice = it.it.issue().await;
-    let mut receipt = it.receive(&invoice, "1").await;
-    receipt.signature = "A".repeat(172);
-    receipt.key_version = 9;
-    it.forge(&mut receipt).await;
-    let mut owner = it.it.server.connect(OWNER).await;
-    let broken = "create or replace function receipt_json(r receipts) returns jsonb
-        language sql stable return to_jsonb(1 / 0)";
-    owner.execute(broken).await.unwrap();
-    let result = it.it.checker.verify(it.it.company.id).await;
-    assert!(matches!(result, Err(IssueError::Database(_))), "{result:?}");
-    assert!(it.it.is_stopped().await);
+    let other = it.it.issue().await;
+    let new = Signing::with_version(&it.it.server, 2);
+    let both = Keys::from([(1, it.it.signing.key()), (2, new.key())]);
+    let pool = it.it.server.pool(APP).await;
+    let issuer = Issuer::new(pool, both.clone(), new.program(), common::producer());
+    let content = it.content(&[(&other, "1")]);
+    let request = it.request(Uuid::now_v7(), &content);
+    issuer.await.unwrap().issue_receipt(request).await.unwrap();
+    let mut signed = Vec::new();
+    for code in ["S", "T", "U"] {
+        it.series = it.it.company.add_series(&mut it.it.app, "RG", code).await;
+        signed.push(it.receive(&invoice, "2").await);
+    }
+    for receipt in &mut signed {
+        it.sign_with_nothing(receipt).await;
+    }
+    it.tamper("update receipts set waives_withholding = true where document_number = 'RG S/1'")
+        .await;
+    let company = it.it.company.id;
+    // Without the key of the first one.
+    let result = it.it.checker.verify(company).await;
+    assert!(
+        matches!(result, Err(IssueError::UnknownKey(2))),
+        "{result:?}"
+    );
+    let checker = Checker::new(it.it.server.pool(CHECKS).await, both);
+    let found = checker.await.unwrap().verify(company).await.unwrap();
+    assert_eq!(
+        found,
+        [
+            "RG S/1: the receipt isn't the one that was issued",
+            "RG T/1: its key never signed anything",
+            "RG U/1: its key never signed anything"
+        ]
+    );
 }
 
 /// After a debit note corrects the VAT, a credit note of everything also takes back what that one charged.
