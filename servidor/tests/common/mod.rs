@@ -16,6 +16,8 @@ use open_fatura_testes::{Signer, key_to_keep, serve};
 use sha2::{Digest, Sha256};
 use sqlx::postgres::{PgConnectOptions, PgConnection, PgPool, PgPoolOptions};
 use sqlx::{AssertSqlSafe, Connection, Executor, Row};
+use std::collections::BTreeMap;
+use std::ffi::OsStr;
 use std::fs;
 use std::io::{self, Read, Write};
 use std::os::unix::fs::DirBuilderExt;
@@ -148,14 +150,76 @@ impl Server {
 
     /// Kills every process of the server at once. What was in memory is lost.
     pub fn crash(&mut self) {
+        self.crash_while(|| {});
+    }
+
+    /// The same, with something that happens after listing the processes.
+    ///
+    /// The server stops before that, or it could still make another process. If that one waited for a lock that a
+    /// dead one had, it would never end, and Postgres doesn't start while anyone has the memory of the old server.
+    pub fn crash_while(&mut self, meanwhile: impl FnOnce()) {
         let id = self.process.id().to_string();
-        let children = Command::new("pgrep").args(["-P", &id]).output().unwrap();
-        let children = String::from_utf8(children.stdout).unwrap();
-        let mut kill = Command::new("kill");
-        kill.args(["-KILL", &id]).args(children.split_whitespace());
+        signal("-STOP", [&id]);
+        // The signal only counts after what it was doing, which can be making a process.
+        let is_stopped = || output("ps", &["-o", "state=", "-p", &id]).starts_with('T');
+        let start = Instant::now();
+        while !is_stopped() {
+            assert!(start.elapsed().as_secs() < 10, "Postgres doesn't stop");
+        }
+        let children = self.children();
+        meanwhile();
         // Some may have ended by themselves in the meantime.
-        kill.stderr(Stdio::null()).status().unwrap();
+        signal("-KILL", [&id].into_iter().chain(&children));
         self.process.wait().unwrap();
+        let start = Instant::now();
+        loop {
+            let left = self.processes();
+            if left.is_empty() {
+                return;
+            }
+            if start.elapsed().as_secs() >= 10 {
+                // Or it would keep the memory after the test.
+                let ids = left.iter().filter_map(|it| it.split_whitespace().next());
+                signal("-KILL", ids);
+                panic!("it wasn't killed: {left:#?}");
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    /// Only the first process. The others see that it's gone and end by themselves, unless they are waiting for
+    /// something.
+    pub fn kill_alone(&mut self) {
+        signal("-KILL", [self.id().to_string()]);
+        self.process.wait().unwrap();
+    }
+
+    /// The numbers of the processes that the server made.
+    pub fn children(&self) -> Vec<String> {
+        children_of(self.id())
+    }
+
+    pub fn id(&self) -> u32 {
+        self.process.id()
+    }
+
+    /// Every process of this server that is still there, or of one that was in the same folder. [`run`] gives them the
+    /// name of the folder. One that was just made still has the command of the server, with its data.
+    pub fn processes(&self) -> Vec<String> {
+        let names = [
+            format!("postgres: {}: ", name_of(&self.folder)),
+            format!("postgres -D {}/data ", self.folder.display()),
+        ];
+        let all = output("ps", &["-axo", "pid=,ppid=,state=,command="]);
+        let is_here = |line: &&str| {
+            // One that ended and is still in the list has no memory.
+            let is_dead = line
+                .split_whitespace()
+                .nth(2)
+                .is_some_and(|it| it.starts_with('Z'));
+            names.iter().any(|name| line.contains(name)) && !is_dead
+        };
+        all.lines().filter(is_here).map(Into::into).collect()
     }
 
     /// As an administrator stops it. It takes its socket away, which `crash` leaves there.
@@ -169,17 +233,42 @@ impl Server {
     /// Postgres refuses to start while a process of the old server is still dying, so this insists,
     /// like the programs that keep services running.
     pub fn restart(&mut self) {
+        let result = self.restart_in(Duration::from_secs(10));
+        result.unwrap_or_else(|why| panic!("{why}"));
+    }
+
+    /// If it doesn't start in this time, says why: each attempt deletes the log of the one before it.
+    pub fn restart_in(&mut self, limit: Duration) -> Result<(), String> {
         let start = Instant::now();
+        let mut said = BTreeMap::<String, u32>::new();
         self.process = run(&self.folder).unwrap();
         loop {
-            let ended = self.process.try_wait().unwrap().is_some();
+            let ended = self.process.try_wait().unwrap();
             let log = fs::read_to_string(self.folder.join("log")).unwrap();
             // It only gets to say this after it takes the place of the old one.
-            if !ended && log.contains("database system was") {
-                return;
+            if ended.is_none() && log.contains("database system was") {
+                return Ok(());
             }
-            assert!(start.elapsed().as_secs() < 10, "{log}");
-            if ended {
+            let is_late = start.elapsed() >= limit;
+            if ended.is_some() || is_late {
+                let how = ended.map_or("still starting".into(), |it| it.to_string());
+                // Without the time and the number of the process, which are never the same.
+                let lines = log
+                    .lines()
+                    .map(|it| it.split_once("] ").map_or(it, |(_, what)| what));
+                let what: Vec<_> = lines.collect();
+                *said
+                    .entry(format!("{how}: {}", what.join(" / ")))
+                    .or_default() += 1;
+            }
+            if is_late {
+                let left = self.processes();
+                return Err(format!(
+                    "Postgres didn't start in {limit:?}. What each attempt said, and how many did: {said:#?}. \
+                     The processes that are still there: {left:#?}"
+                ));
+            }
+            if ended.is_some() {
                 self.process = run(&self.folder).unwrap();
             }
             std::thread::sleep(Duration::from_millis(1));
@@ -272,6 +361,28 @@ fn make_apart(folder: &Path) {
     }
 }
 
+fn name_of(folder: &Path) -> &str {
+    folder.file_name().unwrap().to_str().unwrap()
+}
+
+/// What another program says. If it finds nothing, it's empty.
+fn output(program: &str, arguments: &[&str]) -> String {
+    let output = Command::new(program).args(arguments).output().unwrap();
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+pub fn children_of(process: u32) -> Vec<String> {
+    let found = output("pgrep", &["-P", &process.to_string()]);
+    found.split_whitespace().map(Into::into).collect()
+}
+
+/// To some processes, which may not be there any more.
+pub fn signal(which: &str, processes: impl IntoIterator<Item = impl AsRef<OsStr>>) {
+    let mut kill = Command::new("kill");
+    kill.arg(which).args(processes).stderr(Stdio::null());
+    kill.status().unwrap();
+}
+
 fn run(folder: &Path) -> io::Result<Child> {
     Command::new("postgres")
         .arg("-D")
@@ -281,6 +392,8 @@ fn run(folder: &Path) -> io::Result<Child> {
         .args(["-c", "listen_addresses=", "-c", "shared_buffers=16MB"])
         // `restart` reads the log.
         .args(["-c", "logging_collector=off"])
+        // In the name of each process, for `processes`.
+        .args(["-c", &format!("cluster_name={}", name_of(folder))])
         .stdout(Stdio::null())
         .stderr(fs::File::create(folder.join("log"))?)
         .spawn()

@@ -2,6 +2,7 @@
 //! Someone asks for the SAF-T file. What is in it is tested in `servidor/tests/saft.rs`.
 
 use super::*;
+use crate::exports::HELD;
 
 /// The company of the server exports from a folder that no other test uses.
 async fn alone(limits: Limits) -> Connected {
@@ -337,34 +338,25 @@ async fn only_some_files_are_made_at_a_time() {
 #[tokio::test]
 async fn nobody_waits_while_a_file_is_written() {
     let server = alone(Limits::default()).await;
-    let mut it = Issuing::new(&server).await;
-    for _ in 0..4 {
-        it.issue_long("2026-01-31").await;
-    }
-    let ticking = tokio::spawn(async {
-        loop {
-            let start = Instant::now();
-            sleep(SHORT / 50).await;
-            LONGEST.set(LONGEST.get().max(start.elapsed()));
-        }
-    });
+    let invoice = Issuing::new(&server).await.issue_on("2026-01-31", "").await;
+    let held = server.place.outside.temporary.join(HELD);
+    fs::write(&held, "").unwrap();
+    let mut making = server.connect().await;
     let ask = export(&server, &server.company.chefe, 2026, None);
-    let mut found = vec![];
-    // More than once, because a busy computer also makes everybody wait.
-    for _ in 0..3 {
-        LONGEST.set(Duration::ZERO);
-        let start = Instant::now();
-        assert_eq!(server.send(&ask).await.status, 200);
-        found.push((LONGEST.get(), start.elapsed()));
+    making.write_all(&ask.bytes()).await.unwrap();
+    // The folder of the file is there, besides the one that holds it.
+    let limit = Instant::now() + LONG;
+    while left_over(&server) < 2 {
+        assert!(Instant::now() < limit, "nobody makes the file");
+        sleep(SHORT / 10).await;
     }
-    ticking.abort();
-    let is_short = |&(longest, all): &(Duration, Duration)| longest < all / 10;
-    assert!(found.iter().any(is_short), "{found:?}");
-}
-
-thread_local! {
-    /// The longest that something else waited.
-    static LONGEST: std::cell::Cell<Duration> = const { std::cell::Cell::new(Duration::ZERO) };
+    let request = Request::GetDocument;
+    let ask = asking(server.company.id, request, invoice.id, &Value::Null);
+    let got = server.send(&ask.signed_in(&server.company.ana)).await;
+    assert_eq!(got.status, 200);
+    assert!(held.exists(), "it only got an answer after the file");
+    fs::remove_file(&held).unwrap();
+    assert_eq!(read_all(&mut making).await[0].status, 200);
 }
 
 /// Someone who doesn't work there gets no place, or could keep it from whoever does.
