@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+use crate::access::{Session, begin_for};
 use crate::document::{Document, DocumentLine, Issued};
 use crate::integrity::Stored;
-use crate::issue::{
-    FINAL_CONSUMER, FINAL_CONSUMER_NIF, IssueError, Issuer, begin, qr_message, refuse,
-};
+use crate::issue::{FINAL_CONSUMER, FINAL_CONSUMER_NIF, IssueError, Issuer, qr_message, refuse};
 use crate::saft::decimal;
 use open_fatura_motor::saft::{Address, InvoiceType, SaftError};
 use open_fatura_motor::{Decimal, RoundingStrategy, printed_characters};
@@ -80,9 +79,10 @@ impl PrintingProgram {
 }
 
 #[derive(Debug, Clone, Copy)]
-pub struct PrintRequest {
+pub struct PrintRequest<'a> {
     pub company: Uuid,
-    pub user: Uuid,
+    /// Of anyone in the company, even someone who only reads.
+    pub session: &'a Session,
     pub document: Uuid,
 }
 
@@ -193,7 +193,8 @@ impl PrintingProgram {
 }
 
 impl Issuer {
-    /// The PDF of a document, from what was saved when it was issued. Anyone in the company can ask.
+    /// The PDF of a document, from what was saved when it was issued. Anyone in the company can ask,
+    /// and their session has to last until the PDF is ready.
     ///
     /// Only the first one is the original. If the answer is lost on the way, the next one says that
     /// it isn't: nobody can tell whether the customer got it. Keep the file to send it again.
@@ -203,7 +204,7 @@ impl Issuer {
     pub async fn print(
         &self,
         program: &PrintingProgram,
-        request: PrintRequest,
+        request: PrintRequest<'_>,
     ) -> Result<Printed, IssueError> {
         loop {
             // Nothing is locked while the program runs. It can take seconds, and someone may want to
@@ -243,20 +244,18 @@ impl Issuer {
     /// end of the transaction.
     async fn look(
         &self,
-        request: PrintRequest,
+        request: PrintRequest<'_>,
     ) -> Result<(Transaction<'static, Postgres>, Seen), IssueError> {
         let PrintRequest {
             company, document, ..
         } = request;
-        let mut tx = begin(&self.pool, company).await?;
+        let mut tx = begin_for(&self.pool, company, request.session).await?;
         // Whoever cancels it, or prints it too, waits.
-        let row = sqlx::query("select * from lock_document($1, $2)")
+        let row = sqlx::query("select * from lock_document($1)")
             .bind(document)
-            .bind(request.user)
             .fetch_one(&mut *tx)
             .await?;
-        let user_code: Option<String> = row.try_get("user_code")?;
-        let user_code = user_code.ok_or(IssueError::UnknownUser)?;
+        let user_code = row.try_get("user_code")?;
         let stored: Option<Json<Stored>> = row.try_get("issued")?;
         let Json(stored) = stored.ok_or(IssueError::NotFound)?;
         let issued = match stored.check(&self.keys) {

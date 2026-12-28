@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+use crate::access::{Session, begin_for};
 use crate::document::{Document, DocumentTax, Issued, MotorLine};
 use crate::draft::{Draft, DraftCustomer};
 use crate::integrity::{Keys, Problem, Stored};
@@ -25,9 +26,14 @@ pub enum IssueError {
     NotFound,
     /// The draft isn't the one that the user saw any more. Show it again.
     DraftChanged,
-    /// The user isn't in the company, or has left it.
+    /// There is no session, or it ended.
+    SignedOut,
+    /// Someone asked for another password, and nothing else works before that.
+    MustChangePassword,
+    /// The person isn't in the company, or has left it. The same for a company that doesn't exist.
     UnknownUser,
-    /// Only administrators can cancel documents and export them.
+    /// Only administrators can cancel documents. Whoever only reads can export them, as administrators
+    /// do, but can't issue.
     NotAllowed,
     /// Someone has to say that the customer doesn't have the original (AT, frequently asked question
     /// 2764).
@@ -170,8 +176,10 @@ impl fmt::Display for IssueError {
         match self {
             Self::NotFound => f.write_str("there is no such draft"),
             Self::DraftChanged => f.write_str("the draft has changed"),
-            Self::UnknownUser => f.write_str("the user doesn't belong to the company"),
-            Self::NotAllowed => f.write_str("only an administrator can do this"),
+            Self::SignedOut => f.write_str("the session ended"),
+            Self::MustChangePassword => f.write_str("the password has to change first"),
+            Self::UnknownUser => f.write_str("the person doesn't work in this company"),
+            Self::NotAllowed => f.write_str("the role of the person doesn't allow this"),
             Self::OriginalNotRecovered => f.write_str("the customer may still have the original"),
             Self::SeriesClosed => f.write_str("the series is closed"),
             Self::UnsupportedType(kind) => write!(f, "{kind} can't be issued yet"),
@@ -201,9 +209,15 @@ impl error::Error for IssueError {}
 impl From<sqlx::Error> for IssueError {
     fn from(error: sqlx::Error) -> Self {
         let database = error.as_database_error();
-        let correction = database
-            .and_then(|error| error.constraint())
-            .and_then(CorrectionError::from_constraint);
+        let rule = database.and_then(|error| error.constraint());
+        match rule {
+            Some("needs_a_session") => return Self::SignedOut,
+            Some("needs_a_new_password") => return Self::MustChangePassword,
+            Some("needs_a_membership") => return Self::UnknownUser,
+            Some("needs_to_write") => return Self::NotAllowed,
+            _ => {}
+        }
+        let correction = rule.and_then(CorrectionError::from_constraint);
         if let Some(why) = correction {
             return Self::CannotCorrect(why);
         }
@@ -279,7 +293,8 @@ pub struct Producer {
 #[derive(Debug, Clone, Copy)]
 pub struct IssueRequest<'a> {
     pub company: Uuid,
-    pub user: Uuid,
+    /// Of whoever issues it. The document gets their code.
+    pub session: &'a Session,
     pub draft: Uuid,
     /// The [`Draft::fingerprint`] of what the user saw.
     pub seen: &'a str,
@@ -306,20 +321,7 @@ impl Issuer {
         signer: SigningProgram,
         producer: Producer,
     ) -> Result<Self, sqlx::Error> {
-        // A superuser sees every company, and the owner of the tables can turn the protections off.
-        let gets_around: bool = sqlx::query_scalar(
-            "select rolsuper or rolbypassrls or exists (
-                 select from pg_class
-                 where oid = 'documents'::regclass and pg_has_role(relowner, 'member')
-             )
-             from pg_roles where rolname = current_user",
-        )
-        .fetch_one(&pool)
-        .await?;
-        if gets_around {
-            let reason = "the application can't use an account that gets around the protections";
-            return Err(sqlx::Error::Configuration(reason.into()));
-        }
+        refuse_privileges(&pool).await?;
         Ok(Self {
             pool,
             keys,
@@ -335,12 +337,12 @@ impl Issuer {
     pub async fn issue(&self, request: IssueRequest<'_>) -> Result<Issued, IssueError> {
         let IssueRequest {
             company,
-            user,
+            session,
             draft,
             ..
         } = request;
-        let mut tx = begin(&self.pool, company).await?;
-        if let Err(problem) = self.check_corrected(&mut tx, user, draft, true).await? {
+        let mut tx = begin_for(&self.pool, company, session).await?;
+        if let Err(problem) = self.check_corrected(&mut tx, draft, true).await? {
             return Err(refuse(tx, company, problem).await?);
         }
         let Some(content) = Draft::read(&mut tx, draft).await? else {
@@ -354,7 +356,7 @@ impl Issuer {
         let lines = content.motor_lines()?;
         let totals = totals(&lines).map_err(SaftError::from)?;
 
-        let series = Series::lock(&mut tx, content.series_id, user).await?;
+        let series = Series::lock(&mut tx, content.series_id).await?;
         if series.stopped {
             return Err(IssueError::Stopped);
         }
@@ -421,41 +423,36 @@ impl Issuer {
         })
     }
 
-    /// Whether the user belongs to the company, and whether what a draft corrects is intact. It comes
-    /// before reading the draft, which adds up the amounts of the notes. After a change they may not
-    /// even be numbers.
+    /// Whether what a draft corrects is intact. It comes before reading the draft, which adds up the
+    /// amounts of the notes. After a change they may not even be numbers.
     ///
     /// With `lock`, nobody else can change the draft or issue it until the end of the transaction.
     async fn check_corrected(
         &self,
         tx: &mut PgConnection,
-        user: Uuid,
         draft: Uuid,
         lock: bool,
     ) -> Result<Result<(), Problem>, IssueError> {
-        let row = sqlx::query(if lock {
-            "select active_code($1) is not null as is_user, lock_draft($2) as invoice"
+        let invoice: Option<Uuid> = sqlx::query_scalar(if lock {
+            "select lock_draft($1)"
         } else {
-            "select active_code($1) is not null as is_user, (
+            "select (
                  select corrects_document_id from drafts
-                 where company_id = current_company() and id = $2
-             ) as invoice"
+                 where company_id = current_company() and id = $1
+             )"
         })
-        .bind(user)
         .bind(draft)
         .fetch_one(&mut *tx)
         .await?;
-        if !row.try_get::<bool, _>("is_user")? {
-            return Err(IssueError::UnknownUser);
-        }
-        match row.try_get::<Option<Uuid>, _>("invoice")? {
+        match invoice {
             Some(invoice) => Ok(self.check_related(tx, invoice).await?),
             None => Ok(Ok(())),
         }
     }
 
     /// Whether an invoice and the notes that say they correct it are intact. What's left to correct
-    /// comes from them. Only [`Self::verify`] finds a note that was moved to another invoice.
+    /// comes from them. Only [`Checker::verify`](crate::Checker::verify) finds a note that was moved to
+    /// another invoice.
     pub(crate) async fn check_related(
         &self,
         tx: &mut PgConnection,
@@ -494,9 +491,14 @@ impl Issuer {
 
     /// A draft as it is now, for a user of the company to see before issuing it. A note shows its
     /// invoice, so a change there stops the company here too.
-    pub async fn draft(&self, company: Uuid, user: Uuid, draft: Uuid) -> Result<Draft, IssueError> {
-        let mut tx = begin(&self.pool, company).await?;
-        if let Err(problem) = self.check_corrected(&mut tx, user, draft, false).await? {
+    pub async fn draft(
+        &self,
+        company: Uuid,
+        session: &Session,
+        draft: Uuid,
+    ) -> Result<Draft, IssueError> {
+        let mut tx = begin_for(&self.pool, company, session).await?;
+        if let Err(problem) = self.check_corrected(&mut tx, draft, false).await? {
             return Err(refuse(tx, company, problem).await?);
         }
         let draft = Draft::read(&mut tx, draft).await?;
@@ -551,7 +553,36 @@ impl Issuer {
     }
 }
 
-/// Starts a transaction for one company, to read and write.
+/// Refuses an account that gets around the protections. A superuser sees every company, the owner of the
+/// tables can turn the protections off, and `open_fatura_access` can take the place of anyone. So only the
+/// owner of the tables can become that one, and not even it sees the same without asking.
+pub(crate) async fn refuse_privileges(pool: &PgPool) -> Result<(), sqlx::Error> {
+    let gets_around: bool = sqlx::query_scalar(
+        "select rolsuper or rolbypassrls or pg_has_role('open_fatura_access', 'member') or exists (
+             select from pg_class
+             where oid = 'documents'::regclass and pg_has_role(relowner, 'member')
+         ) or exists (
+             select from pg_roles a
+             where a.rolname = 'open_fatura_access' and (a.rolcanlogin or exists (
+                 select from pg_auth_members m
+                 where m.roleid = a.oid and (m.inherit_option or m.set_option and m.member not in (
+                     select relowner from pg_class where oid = 'documents'::regclass
+                 ))
+             ))
+         )
+         from pg_roles where rolname = current_user",
+    )
+    .fetch_one(pool)
+    .await?;
+    if gets_around {
+        let reason = "the application can't use an account that gets around the protections";
+        return Err(sqlx::Error::Configuration(reason.into()));
+    }
+    Ok(())
+}
+
+/// Starts a transaction for one company, to read and write. With this alone the application sees
+/// nothing: it also needs a session, from [`begin_for`].
 ///
 /// Read committed is needed: after waiting for a series, the next statement has to see what the
 /// others saved in the meantime.
@@ -679,10 +710,9 @@ pub(crate) struct Series {
 }
 
 impl Series {
-    async fn lock(tx: &mut PgConnection, series: Uuid, user: Uuid) -> Result<Self, sqlx::Error> {
-        let row = sqlx::query("select * from lock_series($1, $2)")
+    async fn lock(tx: &mut PgConnection, series: Uuid) -> Result<Self, sqlx::Error> {
+        let row = sqlx::query("select * from lock_series($1, (current_session()).person)")
             .bind(series)
-            .bind(user)
             .fetch_one(tx)
             .await?;
         Ok(Self {

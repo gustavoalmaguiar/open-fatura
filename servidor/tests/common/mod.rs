@@ -6,8 +6,8 @@
 use open_fatura_assinatura::{Limits, Signer, generate_key, listen, serve};
 use open_fatura_motor::{IssuedDocument, PublicKey, SeriesVerifier, Warning, parse_decimal};
 use open_fatura_servidor::{
-    CancelRequest, Cancellation, Document, IssueError, IssueRequest, Issuer, Keys, Producer,
-    SigningProgram,
+    CancelRequest, Cancellation, Checker, Code, CompanyDetails, Document, IssueError, IssueRequest,
+    Issuer, Keys, Producer, Session, SigningProgram, create_company,
 };
 use sha2::{Digest, Sha256};
 use sqlx::postgres::{PgConnectOptions, PgConnection, PgPool, PgPoolOptions};
@@ -26,6 +26,7 @@ use uuid::Uuid;
 pub const ADMIN: &str = "postgres";
 pub const OWNER: &str = "open_fatura_owner";
 pub const APP: &str = "open_fatura_app";
+pub const CHECKS: &str = "open_fatura_checks";
 
 /// Stops and goes away at the end of the test.
 pub struct Server {
@@ -264,6 +265,49 @@ fn signing_program() {
     );
 }
 
+pub const DETAILS: CompanyDetails = CompanyDetails {
+    name: "Empresa de Exemplo",
+    address: "Rua",
+    city: "Lisboa",
+    postal_code: "1000-001",
+    time_zone: "Europe/Lisbon",
+};
+
+fn new_session() -> Session {
+    let random = [Uuid::new_v4(), Uuid::new_v4()].map(|it| it.simple().to_string());
+    Session::parse(&random.concat()).unwrap()
+}
+
+pub fn new_code() -> Code {
+    Code::parse(&Uuid::new_v4().to_string()).unwrap()
+}
+
+/// What the database knows about a session or a code, in hexadecimal.
+pub fn hash_of(secret: &str) -> String {
+    let digits: Vec<u8> = secret.bytes().filter(|it| *it != b'-').collect();
+    let bytes: Vec<u8> = digits
+        .chunks(2)
+        .map(|it| u8::from_str_radix(std::str::from_utf8(it).unwrap(), 16).unwrap())
+        .collect();
+    let hash = Sha256::digest(bytes);
+    hash.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// Uses an invitation and signs in, without working out Argon2id, which is slow in the tests. The
+/// database doesn't know the difference.
+async fn come_in(app: &mut PgConnection, code: &Code, login: &str) -> Session {
+    let session = new_session();
+    let sql = format!(
+        "select join_company('\\x{}', '{login}', substring(sha256('{login}') for 16), 19456, 2, 1,
+             sha256('{login}'));
+         select sign_in(sha256('{login}'), sha256('{login}'), '\\x{}', '12 hours', '60 minutes')",
+        hash_of(&code.expose()),
+        hash_of(&session.expose())
+    );
+    app.execute(AssertSqlSafe(sql)).await.unwrap();
+    session
+}
+
 /// A company with a customer, a product and some series, and what's needed to issue for it.
 #[derive(Debug, Clone)]
 pub struct Company {
@@ -271,6 +315,10 @@ pub struct Company {
     pub user: Uuid,
     /// Whoever can cancel documents.
     pub admin: Uuid,
+    /// The session of the user, whose code is `ana`.
+    pub ana: Session,
+    /// The session of the administrator, whose code is `chefe`.
+    pub chefe: Session,
     pub customer: Uuid,
     pub product: Uuid,
     /// Invoices in series `A`, `B`, and so on.
@@ -278,44 +326,99 @@ pub struct Company {
 }
 
 impl Company {
-    pub async fn new(app: &mut PgConnection, series: usize) -> Self {
-        let company = Self {
-            id: Uuid::now_v7(),
-            user: Uuid::now_v7(),
-            admin: Uuid::now_v7(),
-            customer: Uuid::now_v7(),
-            product: Uuid::now_v7(),
-            series: (0..series).map(|_| Uuid::now_v7()).collect(),
-        };
+    pub async fn new(server: &Server, series: usize) -> Self {
+        let mut owner = server.connect(OWNER).await;
+        let app = &mut server.connect(APP).await;
+        let created = create_company(&mut owner, "599999993", DETAILS, "chefe", "Chefe").await;
+        let (id, code) = created.unwrap();
+        let mut company = Self::without_people(id, series);
+        company.chefe = come_in(app, &code, &format!("chefe-{id}")).await;
+        company.ana = company.invite(app, "ana", "member").await;
+        let user = |code: &str| format!("select user_id from memberships where code = '{code}'");
+        company.user = company.get(app, &user("ana")).await;
+        company.admin = company.get(app, &user("chefe")).await;
+        company.add_records(app).await;
+        company
+    }
+
+    /// Someone else in the company, who already signed in.
+    pub async fn invite(&self, app: &mut PgConnection, user_code: &str, role: &str) -> Session {
+        let code = new_code();
+        let invite = format!(
+            "select invite('\\x{}', '{user_code}', 'Pessoa', '{role}')",
+            hash_of(&code.expose())
+        );
+        self.run_as(&self.chefe, app, &invite).await.unwrap();
+        come_in(app, &code, &format!("{user_code}-{}", self.id)).await
+    }
+
+    /// A company as they were before people could sign in. The application could write everything.
+    pub async fn before_access(app: &mut PgConnection, series: usize) -> Self {
+        let company = Self::without_people(Uuid::now_v7(), series);
         let Self {
-            id,
-            user,
-            admin,
-            customer,
-            product,
-            ..
+            id, user, admin, ..
         } = &company;
-        let mut sql = format!(
+        let sql = format!(
             "insert into companies (id, nif, name, address, city, postal_code)
                  values ('{id}', '599999993', 'Empresa de Exemplo', 'Rua', 'Lisboa', '1000-001');
              insert into users values ('{user}'), ('{admin}');
              insert into memberships values ('{id}', '{user}', 'ana', 'Ana', 'member'),
-                 ('{id}', '{admin}', 'chefe', 'Chefe', 'admin');
-             insert into customers (company_id, id, code, nif, name, address, city, postal_code,
+                 ('{id}', '{admin}', 'chefe', 'Chefe', 'admin');"
+        );
+        company.run(app, &sql).await.unwrap();
+        company.add_records(app).await;
+        company
+    }
+
+    /// Gives a session to the people of [`Self::before_access`], after the migrations.
+    pub async fn let_in(&self, server: &Server) {
+        let mut admin = server.connect(ADMIN).await;
+        for (user, session) in [(self.user, &self.ana), (self.admin, &self.chefe)] {
+            let sql = format!(
+                "insert into sign_ins values
+                     ('{user}', 'old-{user}', sha256('old-{user}'), substring(sha256('') for 16), 19456, 2, 1, sha256(''));
+                 select add_session('{user}', '\\x{}', '12 hours', '60 minutes')",
+                hash_of(&session.expose())
+            );
+            admin.execute(AssertSqlSafe(sql)).await.unwrap();
+        }
+    }
+
+    fn without_people(id: Uuid, series: usize) -> Self {
+        Self {
+            id,
+            user: Uuid::now_v7(),
+            admin: Uuid::now_v7(),
+            ana: new_session(),
+            chefe: new_session(),
+            customer: Uuid::now_v7(),
+            product: Uuid::now_v7(),
+            series: (0..series).map(|_| Uuid::now_v7()).collect(),
+        }
+    }
+
+    async fn add_records(&self, app: &mut PgConnection) {
+        let Self {
+            id,
+            customer,
+            product,
+            ..
+        } = self;
+        let mut sql = format!(
+            "insert into customers (company_id, id, code, nif, name, address, city, postal_code,
                      country)
                  values ('{id}', '{customer}', 'C1', '599999993', 'Cliente de Exemplo', 'Rua Um',
                      'Porto', '4000-001', 'PT');
              insert into products (company_id, id, code, kind, description, unit)
                  values ('{id}', '{product}', 'P1', 'S', 'Consultoria', 'h');"
         );
-        for (series, code) in company.series.iter().zip('A'..) {
+        for (series, code) in self.series.iter().zip('A'..) {
             sql += &format!(
                 "insert into series (company_id, id, kind, code, validation_code)
                      values ('{id}', '{series}', 'FT', '{code}', 'AAAA{code}{code}{code}{code}');"
             );
         }
-        company.run(app, &sql).await.unwrap();
-        company
+        self.run(app, &sql).await.unwrap();
     }
 
     /// A series of another type.
@@ -358,7 +461,7 @@ impl Company {
 
     /// Issues a draft as it is now, or gives the document if it was already issued.
     pub async fn issue(&self, issuer: &Issuer, draft: Uuid) -> Result<Document, IssueError> {
-        let seen = match issuer.draft(self.id, self.user, draft).await {
+        let seen = match issuer.draft(self.id, &self.ana, draft).await {
             Ok(draft) => draft.fingerprint(),
             Err(IssueError::NotFound) => String::new(),
             Err(error) => return Err(error),
@@ -377,10 +480,10 @@ impl Company {
         issuer.cancel(self.cancel_request(document, reason)).await
     }
 
-    pub fn cancel_request<'a>(&self, document: Uuid, reason: &'a str) -> CancelRequest<'a> {
+    pub fn cancel_request<'a>(&'a self, document: Uuid, reason: &'a str) -> CancelRequest<'a> {
         CancelRequest {
             company: self.id,
-            user: self.admin,
+            session: &self.chefe,
             document,
             reason,
             original_recovered: true,
@@ -388,24 +491,47 @@ impl Company {
         }
     }
 
-    pub fn request<'a>(&self, draft: Uuid, seen: &'a str) -> IssueRequest<'a> {
+    pub fn request<'a>(&'a self, draft: Uuid, seen: &'a str) -> IssueRequest<'a> {
         IssueRequest {
             company: self.id,
-            user: self.user,
+            session: &self.ana,
             draft,
             seen,
             confirmed: &[],
         }
     }
 
-    /// Runs statements in one transaction of this company.
+    /// Runs statements in one transaction of this company, as `ana`.
     pub async fn run(&self, connection: &mut PgConnection, sql: &str) -> Result<u64, sqlx::Error> {
-        let set = format!("begin; set local open_fatura.company_id = '{}'", self.id);
-        connection.execute(AssertSqlSafe(set)).await?;
+        self.run_as(&self.ana, connection, sql).await
+    }
+
+    pub async fn run_as(
+        &self,
+        session: &Session,
+        connection: &mut PgConnection,
+        sql: &str,
+    ) -> Result<u64, sqlx::Error> {
+        connection
+            .execute(AssertSqlSafe(self.begin_as(session)))
+            .await?;
         let result = connection.execute(AssertSqlSafe(sql.to_string())).await;
         let end = if result.is_ok() { "commit" } else { "rollback" };
         connection.execute(end).await?;
         Ok(result?.rows_affected())
+    }
+
+    /// Starts a transaction of this company, as `ana`.
+    pub fn begin(&self) -> String {
+        self.begin_as(&self.ana)
+    }
+
+    pub fn begin_as(&self, session: &Session) -> String {
+        format!(
+            "begin; set local open_fatura.company_id = '{}'; set local open_fatura.session = '{}'",
+            self.id,
+            hash_of(&session.expose())
+        )
     }
 
     /// The first column of the only row that comes out of a query.
@@ -413,8 +539,8 @@ impl Company {
     where
         T: for<'r> sqlx::Decode<'r, sqlx::Postgres> + sqlx::Type<sqlx::Postgres>,
     {
-        let set = format!("begin; set local open_fatura.company_id = '{}'", self.id);
-        connection.execute(AssertSqlSafe(set)).await.unwrap();
+        let begin = AssertSqlSafe(self.begin());
+        connection.execute(begin).await.unwrap();
         let sql = AssertSqlSafe(sql.to_string());
         let row = sqlx::query(sql).fetch_one(&mut *connection).await.unwrap();
         connection.execute("commit").await.unwrap();
@@ -448,6 +574,12 @@ pub async fn issuer(server: &Server, key: PublicKey, signer: SigningProgram) -> 
     let keys = Keys::from([(1, key)]);
     let pool = server.pool(APP).await;
     Issuer::new(pool, keys, signer, producer()).await.unwrap()
+}
+
+/// What checks the companies, with a connection of its own.
+pub async fn checker(server: &Server, key: PublicKey) -> Checker {
+    let pool = server.pool(CHECKS).await;
+    Checker::new(pool, Keys::from([(1, key)])).await.unwrap()
 }
 
 pub fn producer() -> Producer {
@@ -514,6 +646,7 @@ pub struct Setup {
     pub server: Server,
     pub signing: Signing,
     pub issuer: Arc<Issuer>,
+    pub checker: Arc<Checker>,
     pub app: PgConnection,
     pub company: Company,
 }
@@ -523,12 +656,14 @@ pub async fn setup() -> Setup {
     let server = Server::new().await;
     let signing = Signing::start(&server);
     let issuer = Arc::new(issuer(&server, signing.key(), signing.program()).await);
-    let mut app = server.connect(APP).await;
-    let company = Company::new(&mut app, 2).await;
+    let checker = Arc::new(checker(&server, signing.key()).await);
+    let app = server.connect(APP).await;
+    let company = Company::new(&server, 2).await;
     Setup {
         server,
         signing,
         issuer,
+        checker,
         app,
         company,
     }
@@ -553,8 +688,8 @@ impl Setup {
         draft: Uuid,
         confirmed: &[Warning],
     ) -> Result<Document, IssueError> {
-        let Company { id, user, .. } = self.company;
-        let seen = match self.issuer.draft(id, user, draft).await {
+        let Company { id, ana, .. } = &self.company;
+        let seen = match self.issuer.draft(*id, ana, draft).await {
             Ok(draft) => draft.fingerprint(),
             Err(IssueError::NotFound) => String::new(),
             Err(error) => return Err(error),
@@ -597,6 +732,16 @@ impl Setup {
         .await;
     }
 
+    /// Changes rows as whoever runs the installation. The application can't write in every table, and this
+    /// account can't see every one: without rows to change, the test would prove nothing.
+    pub async fn as_owner(&self, sql: &str) {
+        let mut owner = self.server.connect(OWNER).await;
+        assert!(
+            self.company.run(&mut owner, sql).await.unwrap() > 0,
+            "{sql}"
+        );
+    }
+
     /// Calls the function of the database directly, some seconds away from now.
     pub async fn save(&mut self, document: &Document, seconds: i64) -> Result<u64, String> {
         let result = self
@@ -606,12 +751,14 @@ impl Setup {
         result.map_err(message)
     }
 
-    /// How many rows were read since the server started.
+    /// How many rows were read since the server started, without the ones that say who is asking. Those are
+    /// read more than once in each query, but they are always the same few.
     pub async fn rows_read(&self) -> i64 {
         tokio::time::sleep(Duration::from_millis(300)).await;
         let mut admin = self.server.connect(ADMIN).await;
         let read = "select sum(coalesce(seq_tup_read, 0) + coalesce(idx_tup_fetch, 0))::bigint
-            from pg_stat_user_tables";
+            from pg_stat_user_tables
+            where relname not in ('sessions', 'sign_ins', 'memberships')";
         self.company.get(&mut admin, read).await
     }
 

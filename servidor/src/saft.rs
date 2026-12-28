@@ -3,10 +3,11 @@
 //!
 //! Law: Portaria n.º 302/2016, annex I. The numbers in the comments are its field numbers.
 
+use crate::access::{Session, begin_for, set_session};
 use crate::cancel::Cancellation;
 use crate::document::{Document, MotorLine, sha256};
-use crate::integrity::snapshot;
-use crate::issue::{FINAL_CONSUMER_NIF, IssueError, Issuer, begin};
+use crate::integrity::{check_snapshot, snapshot};
+use crate::issue::{FINAL_CONSUMER_NIF, IssueError, Issuer};
 use open_fatura_motor::saft::{
     Address, Customer, Header, Invoice, InvoiceLine, InvoiceStatus, Product, ProductType,
     Reference, SaftError, SaftWriter, SalesSummary, StatusChange, TaxTableEntry,
@@ -59,8 +60,9 @@ impl Period {
 #[derive(Debug, Clone, Copy)]
 pub struct ExportRequest<'a> {
     pub company: Uuid,
-    /// Has to be an administrator of the company.
-    pub user: Uuid,
+    /// Of an administrator of the company, or of someone who only reads. It can end while the file is being written, but then the
+    /// export isn't in the log and there is no file.
+    pub session: &'a Session,
     pub period: Period,
     /// If there is already a file here, the new one takes its place once it's complete.
     pub path: &'a Path,
@@ -79,9 +81,9 @@ pub struct Export {
 impl Issuer {
     /// Writes the SAF-T file of a period, with every document of the company.
     ///
-    /// First it checks everything, as [`Self::verify`] does. If something was changed, the company
-    /// stops and there is no file. The check and the file see the database at the same moment, even
-    /// if others go on issuing.
+    /// First it checks everything, as [`Checker::verify`](crate::Checker::verify) does. If something
+    /// was changed, the company stops and there is no file. The check and the file see the database at
+    /// the same moment, even if others go on issuing.
     ///
     /// The file only gets its name when it's complete. Until then it ends in `.partial`, and it's
     /// deleted if anything fails. One that is still there belongs to an export that is running, or to
@@ -90,11 +92,24 @@ impl Issuer {
     /// Only for training documents. The header has whoever makes the program, as the documents do
     /// (docs/duvidas-at.md, 6.2). When there are real ones, it has to be the company.
     pub async fn export_saft(&self, request: ExportRequest<'_>) -> Result<Export, IssueError> {
-        let ExportRequest { company, path, .. } = request;
+        let ExportRequest {
+            company,
+            session,
+            path,
+            ..
+        } = request;
         let mut tx = snapshot(&self.pool, company).await?;
+        set_session(&mut tx, session).await?;
         let scope = Scope::read(&mut tx, request).await?;
-        let Some(mut tx) = self.check_snapshot(tx, company).await?.ok() else {
-            return Err(IssueError::Stopped);
+        let checked = check_snapshot(&self.keys, tx).await?;
+        let mut tx = match checked {
+            Ok(tx) => tx,
+            Err(found) => {
+                // If the session ended, nothing stops the company here. The daily check does it.
+                let tx = begin_for(&self.pool, company, session).await?;
+                found.stop(tx, company).await?;
+                return Err(IssueError::Stopped);
+            }
         };
         let partial = Partial::create(path, scope.id)?;
         let documents = self.write_saft(&mut tx, &scope, &partial.file).await?;
@@ -102,7 +117,11 @@ impl Issuer {
         partial.file.sync_all()?;
 
         // Before the file has its name, so that there is never one that isn't in the log.
-        let mut tx = begin(&self.pool, company).await?;
+        let mut tx = begin_for(&self.pool, company, session).await?;
+        // The role may have changed while the file was being written.
+        if !sqlx::query_scalar(MAY_EXPORT).fetch_one(&mut *tx).await? {
+            return Err(IssueError::NotAllowed);
+        }
         let stopped = "select exists (
             select from integrity_failures
             where company_id = current_company() and closed_at is null
@@ -182,6 +201,9 @@ impl Issuer {
     }
 }
 
+/// Administrators, and whoever only reads, such as an accountant.
+const MAY_EXPORT: &str = "select (current_session()).role in ('admin', 'reader')";
+
 /// What the file covers, and who asked for it.
 struct Scope {
     /// Of the export, in the log.
@@ -196,26 +218,20 @@ struct Scope {
 
 impl Scope {
     async fn read(tx: &mut PgConnection, request: ExportRequest<'_>) -> Result<Self, IssueError> {
+        if !sqlx::query_scalar(MAY_EXPORT).fetch_one(&mut *tx).await? {
+            return Err(IssueError::NotAllowed);
+        }
         let row = sqlx::query(
-            "select uuidv7() as id, active_code($1) as user_code, exists (
-                 select from memberships
-                 where company_id = current_company() and user_id = $1 and role = 'admin'
-             ) as is_admin, exists (
+            "select uuidv7() as id, s.code as user_code, exists (
                  select from integrity_failures
                  where company_id = current_company() and closed_at is null
              ) as stopped,
              to_char(clock_timestamp() at time zone c.time_zone, 'YYYY-MM-DD') as today
-             from companies c where c.id = current_company()",
+             from current_session() s, companies c where c.id = current_company()",
         )
-        .bind(request.user)
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or(IssueError::UnknownUser)?;
-        let user_code: Option<String> = row.try_get("user_code")?;
-        let user_code = user_code.ok_or(IssueError::UnknownUser)?;
-        if !row.try_get::<bool, _>("is_admin")? {
-            return Err(IssueError::NotAllowed);
-        }
+        .fetch_one(&mut *tx)
+        .await?;
+        let user_code: String = row.try_get("user_code")?;
         if row.try_get("stopped")? {
             return Err(IssueError::Stopped);
         }
