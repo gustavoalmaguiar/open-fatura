@@ -21,6 +21,7 @@ mod received;
 mod records;
 mod saft;
 mod signer;
+mod warning;
 mod writing;
 
 pub use access::{
@@ -61,6 +62,7 @@ pub use received::{
 pub use records::{CustomerContent, ProductContent, RecordError, SavedCustomer, SavedProduct};
 pub use saft::{Export, ExportRequest, Period};
 pub use signer::{SignerError, SigningProgram};
+pub use warning::DocumentWarning;
 pub use writing::{
     Actor, CorrectionContent, CustomerChoice, DraftContent, DraftError, LineContent, OpenDraft,
     SaveDraft, SavedDraft,
@@ -70,7 +72,7 @@ use sqlx::migrate::{MigrateError, Migration, MigrationType, Migrator};
 use sqlx::{PgConnection, SqlSafeStr};
 
 /// Never change a migration that is already in `main`. Add another one.
-const MIGRATIONS: [(i64, &str, &str); 16] = [
+const MIGRATIONS: [(i64, &str, &str); 17] = [
     (1, "tables", include_str!("../migrations/0001_tables.sql")),
     (2, "issue", include_str!("../migrations/0002_issue.sql")),
     (3, "cancel", include_str!("../migrations/0003_cancel.sql")),
@@ -103,16 +105,21 @@ const MIGRATIONS: [(i64, &str, &str); 16] = [
         "one company",
         include_str!("../migrations/0016_one_company.sql"),
     ),
+    (
+        17,
+        "vat rate warning",
+        include_str!("../migrations/0017_vat_rate_warning.sql"),
+    ),
 ];
 
 /// Something that only the last migration makes. Whoever adds a migration changes this too, and
 /// `only_the_last_migration_makes_the_tables_ready` in `tests/migrating.rs` fails until then.
-const LAST_MADE: &str = "only_one_company";
+const LAST_MADE: &str = "application_logs(text)";
 
 /// Whether [`migrate`] already ran with this version. Any account can ask, because the ones that the
 /// application uses can't read which migrations ran.
 pub async fn is_migrated(connection: &mut PgConnection) -> Result<bool, sqlx::Error> {
-    sqlx::query_scalar("select to_regclass($1) is not null")
+    sqlx::query_scalar("select to_regprocedure($1) is not null")
         .bind(LAST_MADE)
         .fetch_one(connection)
         .await

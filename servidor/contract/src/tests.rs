@@ -968,6 +968,7 @@ fn a_warning_has_the_same_name_in_both_lists() {
     for (warning, code) in [
         (Warning::FutureDate, FieldCode::FutureDate),
         (Warning::ClockBehind, FieldCode::ClockBehind),
+        (Warning::UnusualVatRate, FieldCode::UnusualVatRate),
         (Warning::RepeatedReceipt, FieldCode::RepeatedReceipt),
     ] {
         assert_eq!(json!(warning), json!(code));

@@ -9,11 +9,12 @@ use common::{
     producer, saving, setup,
 };
 use open_fatura_assinatura::{SignRequest, Signer};
-use open_fatura_motor::{NumberingError, Warning};
+use open_fatura_motor::NumberingError;
 use open_fatura_servidor::{
-    Access, CancelReceiptRequest, Checker, Document, Draft, ExportRequest, IssueError,
-    IssueRequest, Issuer, Keys, Period, ProblemCode, Producer, ReceiptContent, ReceiptContentLine,
-    ReceiptPayment, ReceiptRequest, Session, SessionLimits, SignerError, WrongKey,
+    Access, CancelReceiptRequest, Checker, Document, DocumentWarning as Warning, Draft,
+    ExportRequest, IssueError, IssueRequest, Issuer, Keys, Period, ProblemCode, Producer,
+    ReceiptContent, ReceiptContentLine, ReceiptPayment, ReceiptRequest, Session, SessionLimits,
+    SignerError, WrongKey,
 };
 use sqlx::postgres::PgConnection;
 use sqlx::{AssertSqlSafe, Connection, Executor};
@@ -227,7 +228,7 @@ async fn a_date_in_the_future_needs_confirmation() {
     let change = "update drafts set date = '2999-01-01'";
     it.company.run(&mut it.app, change).await.unwrap();
     let asked = it.try_issue(draft).await;
-    let Err(IssueError::NeedsConfirmation(warnings)) = asked else {
+    let Err(IssueError::NeedsConfirmation { warnings, .. }) = asked else {
         panic!("{:?}", asked.err());
     };
     assert_eq!(warnings, [Warning::FutureDate]);
@@ -259,11 +260,11 @@ async fn a_clock_that_is_behind_needs_confirmation() {
     let asked = it.try_issue(draft).await;
     assert!(matches!(
         asked,
-        Err(IssueError::NeedsConfirmation(warnings)) if warnings == [Warning::ClockBehind]
+        Err(IssueError::NeedsConfirmation { warnings, .. }) if warnings == [Warning::ClockBehind]
     ));
     // Confirming something else isn't enough.
     let other = it.try_issue_confirming(draft, &[Warning::FutureDate]).await;
-    assert!(matches!(other, Err(IssueError::NeedsConfirmation(_))));
+    assert!(matches!(other, Err(IssueError::NeedsConfirmation { .. })));
     let confirmed = it
         .try_issue_confirming(draft, &[Warning::ClockBehind])
         .await;

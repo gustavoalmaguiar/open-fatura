@@ -16,11 +16,12 @@ use crate::issue::{
 use crate::note::{Correctable, NoteCorrection, debit_notes, left_behind};
 use crate::problem::{FieldProblem, ProblemCode, check_letters, decimal, text_in};
 use crate::records::{customer_problems, customer_warnings, product_problems};
+use crate::warning::{DocumentWarning, free_lines, unusual_rates};
 use crate::writing::{DraftContent, DraftError, LineContent, OpenDraft};
 use open_fatura_motor::saft::{InvoiceType, SaftError};
 use open_fatura_motor::{
-    Decimal, ExemptionReason, NumberingError, TaxRegion, Totals, TotalsError, VatCategory, Warning,
-    is_date, parse_decimal, totals,
+    Decimal, ExemptionReason, NumberingError, TaxRegion, Totals, TotalsError, VatCategory, is_date,
+    parse_decimal, totals,
 };
 use serde::Serialize;
 use sqlx::postgres::PgConnection;
@@ -39,7 +40,7 @@ pub struct DraftCheck {
     /// What is allowed, but may be a mistake.
     pub warnings: Vec<FieldProblem>,
     /// The warnings that someone has to confirm, for `IssueRequest::confirmed`.
-    pub to_confirm: Vec<Warning>,
+    pub to_confirm: Vec<DocumentWarning>,
     /// `None` until every line can be added up.
     pub totals: Option<DraftTotals>,
 }
@@ -180,7 +181,13 @@ impl Issuer {
             }
         }
 
-        let mut warnings: Vec<_> = to_confirm.iter().map(|it| (*it).into()).collect();
+        let mut warnings: Vec<_> = to_confirm.into_iter().map(FieldProblem::from).collect();
+        if let Some(date) = shown.date.as_deref().or(shown.today.as_deref()) {
+            warnings.extend(unusual_rates(shown, date));
+        }
+        // The same that issuing asks for. Nobody has to confirm any of the others.
+        let to_confirm = DocumentWarning::among(&warnings);
+        warnings.extend(free_lines(shown));
         // In a note, the customer is the one of the invoice, and nobody can change it.
         if let (None, Some(customer)) = (&shown.corrects, &shown.customer) {
             warnings.extend(customer_warnings(customer));

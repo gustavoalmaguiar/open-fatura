@@ -5,9 +5,9 @@
 mod common;
 
 use common::{ADMIN, Company, OWNER, Setup, message, setup};
-use open_fatura_motor::Warning;
 use open_fatura_servidor::{
-    Document, DraftCheck, DraftError, FieldProblem, IssueError, IssueRequest, ProblemCode,
+    Document, DocumentWarning as Warning, DraftCheck, DraftError, FieldProblem, IssueError,
+    IssueRequest, ProblemCode,
 };
 use sqlx::Executor;
 use std::collections::BTreeMap;
@@ -290,6 +290,142 @@ async fn warns_without_refusing() {
     let checked = check(&it, draft).await;
     assert_eq!(checked.warnings.len(), 2);
     assert!(issue(&it, &checked).await.is_ok());
+}
+
+/// Código do IVA, article 18. It's never a refusal, because our list may be missing a regional budget.
+#[tokio::test]
+async fn a_vat_rate_that_is_not_the_usual_one_needs_confirmation() {
+    let mut it = setup().await;
+    let draft = it.company.draft(&mut it.app).await;
+    let october = "'2024-10-01'";
+    for (tax, date, sold, usual) in [
+        ("'PT', 'NOR', 23", "null", "null", None),
+        ("'PT', 'NOR', 5", "null", "null", Some("23")),
+        ("'PT', 'NOR', 6", "null", "null", Some("23")),
+        ("'PT', 'INT', 12.5", "null", "null", Some("13")),
+        // The one of the mainland, in the islands.
+        ("'PT-AC', 'NOR', 23", "null", "null", Some("16")),
+        ("'PT-MA', 'NOR', 22", "null", "null", None),
+        // It went down to 4% that day (Ofício Circulado n.º 25045/2024). We don't know the one before.
+        ("'PT-MA', 'RED', 5", october, "null", Some("4")),
+        ("'PT-MA', 'RED', 5", october, "'2024-09-30'", None),
+        ("'PT-MA', 'RED', 5", "'2024-09-30'", october, None),
+        ("'PT-MA', 'RED', 5", "'2024-09-30'", "null", None),
+        // Nor the ones of other countries.
+        ("'ES', 'NOR', 5", "null", "null", None),
+        ("'PT', 'ISE', 0", "null", "null", None),
+        // Already refused.
+        ("'PT', 'NOR', 0", "null", "null", None),
+        ("'PT', 'NOR', 101", "null", "null", None),
+        ("'PT', 'ISE', 5", "null", "null", None),
+    ] {
+        let change = format!(
+            "update drafts set date = {date};
+             update draft_lines set (tax_region, vat_category, vat_percent) = ({tax}),
+                 tax_point_date = {sold} where line_number = 3"
+        );
+        run(&mut it, &change).await;
+        let checked = check(&it, draft).await;
+        let odd: Vec<_> = usual
+            .map(|_| ("unusual_vat_rate", 2, "vat_percent"))
+            .into_iter()
+            .collect();
+        assert_eq!(told(&checked.warnings), odd, "{change}");
+        let values: Vec<_> = checked
+            .warnings
+            .iter()
+            .map(|it| it.value.as_deref())
+            .collect();
+        assert_eq!(values, usual.map(Some).into_iter().collect::<Vec<_>>());
+        let expected: &[_] = if usual.is_some() {
+            &[Warning::UnusualVatRate]
+        } else {
+            &[]
+        };
+        assert_eq!(checked.to_confirm, expected);
+        // Issuing says the same, with the same lines, before it signs anything.
+        if usual.is_some() {
+            let Err(IssueError::NeedsConfirmation { warnings, details }) =
+                it.try_issue(draft).await
+            else {
+                panic!("{change}");
+            };
+            assert_eq!(warnings, expected);
+            assert_eq!(details, checked.warnings);
+        }
+    }
+    let both = "update drafts set date = null;
+        update draft_lines set (tax_region, vat_category, vat_percent) = ('PT', 'NOR', 5),
+            tax_point_date = null";
+    run(&mut it, both).await;
+    let checked = check(&it, draft).await;
+    assert_eq!(checked.problems, []);
+    // Each line is there, and it's confirmed once.
+    assert_eq!(checked.warnings.len(), 2);
+    assert_eq!(checked.to_confirm, [Warning::UnusualVatRate]);
+    let clock = it
+        .try_issue_confirming(draft, &[Warning::ClockBehind])
+        .await;
+    assert!(matches!(clock, Err(IssueError::NeedsConfirmation { .. })));
+    let (_, document) = agree(&it, draft).await;
+    assert_eq!(document.unwrap().document_number, "FT A/1");
+    let log = "select string_agg(user_code || ' ' || action, ', ') from audit_log
+        where action like 'confirmed%'";
+    let log = it.company.get::<String>(&mut it.app, log).await;
+    assert_eq!(log, "ana confirmed an unusual VAT rate");
+}
+
+/// It's legal, and someone may have forgotten the price. Nobody has to confirm it.
+#[tokio::test]
+async fn a_line_that_costs_nothing_is_only_told() {
+    let mut it = setup().await;
+    for (change, field) in [
+        ("unit_price = 0", "unit_price"),
+        ("unit_price = 0.00, discount_percent = 100", "unit_price"),
+        ("discount_percent = 100", "discount_percent"),
+    ] {
+        let draft = it.company.draft(&mut it.app).await;
+        let change = format!("update draft_lines set {change} where line_number = 3");
+        run(&mut it, &change).await;
+        let (checked, document) = agree(&it, draft).await;
+        assert!(document.is_some());
+        assert_eq!(told(&checked.warnings), [("free_line", 2, field)]);
+        assert_eq!(checked.to_confirm, []);
+    }
+    let draft = it.company.draft(&mut it.app).await;
+    let almost = "update draft_lines set unit_price = 0.01, discount_percent = 99.99";
+    run(&mut it, almost).await;
+    assert_eq!(check(&it, draft).await.warnings, []);
+}
+
+/// Its lines have the rate and the price of the invoice, and nobody can change them there.
+#[tokio::test]
+async fn a_note_says_nothing_about_the_rates_and_prices_of_its_invoice() {
+    let mut it = setup().await;
+    let sale = it.company.draft(&mut it.app).await;
+    let odd = "update draft_lines set vat_percent = 5;
+        update draft_lines set unit_price = 0 where line_number = 3";
+    run(&mut it, odd).await;
+    let (checked, invoice) = agree(&it, sale).await;
+    assert_eq!(checked.warnings.len(), 3);
+    let invoice = invoice.unwrap().id;
+    // After the credit note, half a unit is left of the first line. A debit note only has what costs more.
+    let returned = [(1, "1", "10.01"), (2, "1", "0")];
+    for (kind, code, lines) in [
+        ("NC", "N", &returned[..]),
+        ("ND", "D", &[(1, "0.5", "1")][..]),
+    ] {
+        let series = it.company.add_series(&mut it.app, kind, code).await;
+        let note = it.company.note(&mut it.app, series, invoice, lines).await;
+        let checked = check(&it, note).await;
+        assert_eq!(
+            (checked.problems, checked.warnings),
+            (vec![], vec![]),
+            "{kind}"
+        );
+        assert_eq!(checked.to_confirm, []);
+        it.try_issue(note).await.unwrap();
+    }
 }
 
 /// Someone may be issuing in the same series, and that can take some seconds.

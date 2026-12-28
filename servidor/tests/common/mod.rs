@@ -6,10 +6,11 @@
 pub mod made_up;
 
 use open_fatura_assinatura::{Limits, SignRequest, Signer, generate_key, listen, serve};
-use open_fatura_motor::{IssuedDocument, PublicKey, SeriesVerifier, Warning, parse_decimal};
+use open_fatura_motor::{IssuedDocument, PublicKey, SeriesVerifier, parse_decimal};
 use open_fatura_servidor::{
-    CancelRequest, Cancellation, Checker, Code, CompanyDetails, Document, IssueError, IssueRequest,
-    Issuer, Keys, Producer, Session, SigningProgram, create_company,
+    CancelRequest, Cancellation, Checker, Code, CompanyDetails, Document,
+    DocumentWarning as Warning, IssueError, IssueRequest, Issuer, Keys, Producer, Session,
+    SigningProgram, create_company,
 };
 use sha2::{Digest, Sha256};
 use sqlx::postgres::{PgConnectOptions, PgConnection, PgPool, PgPoolOptions};

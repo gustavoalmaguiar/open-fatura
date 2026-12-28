@@ -6,9 +6,10 @@ mod common;
 
 use common::{APP, Company, OWNER, Setup, assert_intact, cancellation_hash, message, setup};
 use open_fatura_motor::saft::SaftError;
-use open_fatura_motor::{Decimal, Warning, parse_decimal};
+use open_fatura_motor::{Decimal, parse_decimal};
 use open_fatura_servidor::{
-    CancelRequest, Cancellation, CorrectionError, Document, IssueError, Issuer,
+    CancelRequest, Cancellation, CorrectionError, Document, DocumentWarning as Warning, IssueError,
+    Issuer,
 };
 use std::sync::Arc;
 use std::time::Duration;
@@ -958,7 +959,7 @@ async fn a_note_is_not_issued_before_its_invoice() {
     let result = it.it.try_issue(draft).await;
     assert!(matches!(
         result,
-        Err(IssueError::NeedsConfirmation(warnings)) if warnings == [Warning::ClockBehind]
+        Err(IssueError::NeedsConfirmation { warnings, .. }) if warnings == [Warning::ClockBehind]
     ));
     let confirmed = [Warning::ClockBehind];
     let note = it.it.try_issue_confirming(draft, &confirmed).await.unwrap();
@@ -976,13 +977,13 @@ async fn nothing_comes_before_the_cancellation_of_a_note() {
     let behind = [Warning::ClockBehind];
     assert!(matches!(
         result,
-        Err(IssueError::NeedsConfirmation(warnings)) if warnings == behind
+        Err(IssueError::NeedsConfirmation { warnings, .. }) if warnings == behind
     ));
     let draft = it.draft(it.credit, &EVERYTHING).await;
     let result = it.it.try_issue(draft).await;
     assert!(matches!(
         result,
-        Err(IssueError::NeedsConfirmation(warnings)) if warnings == behind
+        Err(IssueError::NeedsConfirmation { warnings, .. }) if warnings == behind
     ));
     let request = CancelRequest {
         confirmed: &behind,
@@ -2051,7 +2052,7 @@ async fn nothing_comes_before_the_cancellation_of_a_later_note() {
     let behind = [Warning::ClockBehind];
     assert!(matches!(
         result,
-        Err(IssueError::NeedsConfirmation(warnings)) if warnings == behind
+        Err(IssueError::NeedsConfirmation { warnings, .. }) if warnings == behind
     ));
     let request = CancelRequest {
         confirmed: &behind,

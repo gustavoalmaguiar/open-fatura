@@ -49,10 +49,19 @@
         "field": null,
         "value": null,
         "detail": "O relógio do servidor está atrasado em relação ao último documento. Confirme que a hora está certa antes de continuar."
+      },
+      {
+        "code": "repeated_receipt",
+        "pointer": "/lines/0/document_id",
+        "line": 1,
+        "field": "document_id",
+        "value": null,
+        "detail": "Já há um recibo deste documento com o mesmo valor e a mesma data. Confirme que recebeu duas vezes antes de passar outro."
       }
     ],
     "to_confirm": [
-      "clock_behind"
+      "clock_behind",
+      "repeated_receipt"
     ],
     "totals": {
       "total": "691.48",

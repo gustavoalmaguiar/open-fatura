@@ -67,6 +67,18 @@ Sem o passo 3, o teste `the_files_of_the_screens_are_up_to_date` falha.
 | `warnings` | O que é permitido, mas pode ser engano. Não impede nada |
 | `to_confirm` | Os avisos que alguém tem de confirmar. Vão em `confirmed`, ao emitir. Também estão em `warnings`, com o campo e o texto. Se só se descobrirem ao emitir ou ao anular, a recusa é `needs_confirmation`, e o texto vem em `errors` |
 
+**O que se confirma ao emitir uma fatura.** Cada código vai uma só vez em `to_confirm`, mesmo que haja várias linhas com ele em `warnings`.
+
+| Aviso | O que a pessoa confirma |
+|---|---|
+| `future_date` | A data. Depois deste documento, a série não aceita outro com uma data anterior |
+| `clock_behind` | A hora do servidor |
+| `unusual_vat_rate`, em `vat_percent` de cada linha | A taxa de IVA. `value` traz a que conhecemos. O ecrã oferece trocá-la antes de deixar confirmar |
+
+**Uma linha a zero só avisa** (`free_line`, em `unit_price` ou em `discount_percent`). O ecrã mostra o aviso ao pé da linha e deixa emitir.
+
+Nenhum dos dois últimos aparece numa nota: a taxa e o preço vêm da fatura. As razões e as fontes estão em [validar sem emitir](base-de-dados.md#validar-sem-emitir).
+
 ### Anular ou corrigir
 
 O programa não sabe o que aconteceu. **O ecrã pergunta-o primeiro**, com as palavras da coluna do meio, e leva a pessoa ao pedido certo.

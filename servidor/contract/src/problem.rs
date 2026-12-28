@@ -208,6 +208,12 @@ field_codes! {
     FutureDate "A data é futura. Depois deste documento, a série não aceita outro com uma data anterior.",
     /// Someone has to confirm it.
     ClockBehind "O relógio do servidor está atrasado em relação ao último documento. Confirme que a hora está certa antes de continuar.",
+    /// Someone has to confirm it. Only in the lines of an invoice. `value` is the rate that we know for that
+    /// region and the date of the invoice.
+    UnusualVatRate "Nesta região e nesta data, conhecemos {}% para este tipo de IVA. Corrija a taxa ou confirme que é a certa.",
+    /// Only a warning, in the lines of an invoice. A gift of something whose VAT was deducted has VAT, unless
+    /// it's a sample or a small gift (Código do IVA, articles 3(3)(f) and 3(7)).
+    FreeLine "O preço desta linha fica a zero. Uma oferta pode pagar IVA: confirme com o contabilista.",
     /// Someone has to confirm it.
     RepeatedReceipt "Já há um recibo deste documento com o mesmo valor e a mesma data. Confirme que recebeu duas vezes antes de passar outro.",
     SamePassword "Escolha uma palavra-passe diferente da atual.",
@@ -293,6 +299,7 @@ impl FieldCode {
                 | Self::LeavesCents
                 | Self::CentsForAnotherNote
                 | Self::DebitNotesStay
+                | Self::UnusualVatRate
         )
     }
 
@@ -308,6 +315,7 @@ impl FieldCode {
             Self::DoesNotAddUp
             | Self::MoreThanOutstanding
             | Self::LeavesCents
+            | Self::UnusualVatRate
             | Self::CentsForAnotherNote => self.text().replace("{}", &value.replace('.', ",")),
             _ => self.text().replace("{}", value),
         }
@@ -332,7 +340,8 @@ pub struct FieldProblem {
     /// What `detail` mentions, to write it in another language: the least number of characters in
     /// `too_short`, the first day in `date_before_last`, the characters in `cannot_print`, the sum of the
     /// lines in `does_not_add_up`, what is outstanding in `more_than_outstanding`, what stays in
-    /// `leaves_cents` and `cents_for_another_note`, the numbers of the notes in `debit_notes_stay` and the date of the document in `before_document`. In `locked_nif` and `locked_name`, the
+    /// `leaves_cents` and `cents_for_another_note`, the numbers of the notes in `debit_notes_stay`, the
+    /// usual rate in `unusual_vat_rate` and the date of the document in `before_document`. In `locked_nif` and `locked_name`, the
     /// characters that the PDF can't write, if any: the text doesn't say them.
     pub value: Option<String>,
     /// In Portuguese.

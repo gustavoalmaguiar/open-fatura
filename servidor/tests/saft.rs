@@ -6,11 +6,11 @@
 mod common;
 
 use common::{ADMIN, APP, Company, OWNER, Setup, producer, setup};
-use open_fatura_motor::Warning;
 use open_fatura_motor::saft::SaftError;
 use open_fatura_servidor::{
-    Access, AccessError, CustomerContent, Document, Export, ExportRequest, Invitation, IssueError,
-    Issuer, Keys, Period, Producer, Role, Session, SessionLimits,
+    Access, AccessError, CustomerContent, Document, DocumentWarning as Warning, Export,
+    ExportRequest, Invitation, IssueError, Issuer, Keys, Period, Producer, Role, Session,
+    SessionLimits,
 };
 use sqlx::{Executor, PgConnection, Row};
 use std::fs;
