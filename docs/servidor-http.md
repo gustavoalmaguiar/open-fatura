@@ -100,7 +100,7 @@ Ainda não serve para faturar: o programa não está certificado pela AT e não 
 | `OPEN_FATURA_DATABASE` | A base de dados, como `postgres://localhost/open_fatura`. Obrigatória. É a única de que o `migrate` precisa. Usa `localhost`, mesmo que o Postgres esteja na mesma máquina: [a razão](#ligar-ao-postgres-por-um-socket) |
 | `OPEN_FATURA_SIGNING` | O socket do programa de assinatura. Obrigatória |
 | `OPEN_FATURA_PRINTING` | O programa que faz os PDF, `open-fatura-impressao`. Obrigatória |
-| `OPEN_FATURA_KEYS` | A pasta com as chaves públicas, cada uma com o número da versão, como `1.txt`. Obrigatória. Guarda também as antigas, que ainda conferem os documentos que assinaram |
+| `OPEN_FATURA_KEYS` | A pasta com as chaves públicas, cada uma com o número da versão, como `1.txt`. Obrigatória. Guarda também as antigas, que ainda conferem os documentos que assinaram. **O número de uma versão nunca se volta a usar**, nem que a chave se tenha perdido: uma chave nova tem sempre um número novo |
 
 Uma variável começada por `OPEN_FATURA_` que o programa não conheça é recusada, para um engano no nome não passar em silêncio. Só não contam as que o [Kubernetes cria](https://kubernetes.io/docs/concepts/services-networking/service/#environment-variables) para um serviço chamado `open-fatura`, como `OPEN_FATURA_PORT=tcp://10.0.0.11:80`. Se houver outros serviços com nomes começados por `open-fatura-`, põe [`enableServiceLinks: false`](https://kubernetes.io/docs/tutorials/services/connect-applications-service/#accessing-the-service) no pod, e ele deixa de as criar.
 

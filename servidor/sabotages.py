@@ -918,4 +918,6 @@ SABOTAGES = [
     ("the check waits for a machine that is gone", "servidor/http/src/services.rs", "                _ => missed + 1,", "                _ => 0,", ["--lib"]),
     ("a long check is cut", "servidor/http/src/services.rs", "                Ok(Ok(true)) => 0,", "                Ok(Ok(true)) => missed + 1,", ["--lib"]),
     ("a session that ended has no companies", "servidor/http/src/people.rs", "that isn't an answer.\n    let person = access.session(session).await.map_err(refused_here)?;", "that isn't an answer.\n    let person = access.session(session).await.unwrap_or(SignedIn { login: String::new(), must_change_password: false });", ["--lib"]),
+    ("a connection that says nothing keeps its place", "servidor/http/src/services.rs", "match timeout(WAIT_FOR_CONNECTION, connection.ping()).await {", "match timeout(WAIT_FOR_CONNECTION * 1000, connection.ping()).await {", ["--lib"]),
+    ("a machine without a name looks like a mistake", "servidor/http/src/answer.rs", "why.to_string().starts_with(NO_SUCH_MACHINE)", "why.to_string() == NO_SUCH_MACHINE", ["--lib"]),
 ]

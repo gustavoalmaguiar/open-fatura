@@ -709,6 +709,25 @@ async fn the_check_only_gives_up_if_postgres_is_gone() {
     sleep(pulse).await;
     cut.send(true).unwrap();
     assert!(!timeout(LONG, checking).await.unwrap().unwrap());
+    // The machine comes back, and the connection from before is still open and says nothing.
+    admin.execute("rollback").await.unwrap();
+    cut.send(false).unwrap();
+    let start = Instant::now();
+    while !services.check_all(LONG).await {
+        assert!(start.elapsed() < LONG);
+    }
+}
+
+/// Such as the one of a container that stopped. Nothing was done, so it can be asked again.
+#[tokio::test]
+async fn the_name_of_a_machine_can_go_away() {
+    use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+    let options = PgConnectOptions::new_without_pgpass().host("base.invalid");
+    let pool = PgPoolOptions::new().connect_lazy_with(options);
+    let error = pool.acquire().await.unwrap_err();
+    assert!(matches!(error, sqlx::Error::Io(_)), "{error:?}");
+    let failure = format!("{:?}", crate::answer::not_done(&error));
+    assert!(failure.contains("TryAgain"));
 }
 
 /// With its own Postgres, because the others would stop too. Killed, or as an administrator stops it.
