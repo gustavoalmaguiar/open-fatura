@@ -165,7 +165,7 @@ async fn another_company_needs_another_database() {
         )
     };
     let options = ["--from", file.to_str().unwrap(), "--yes"];
-    std::fs::write(&file, other("599999990")).unwrap();
+    std::fs::write(&file, other("599999985")).unwrap();
     let (result, _) = desk.run(Name::CreateCompany, &options, "").await;
     let reason = result.unwrap_err();
     assert!(reason.contains("OPEN_FATURA_DATABASE"), "{reason}");
@@ -333,7 +333,7 @@ async fn a_code_can_go_to_a_file() {
     // Without a code, there is no file.
     fs::remove_file(file("code")).unwrap();
     let (result, _) = desk.run(Name::CreateCompany, &right, "").await;
-    assert!(already(result).contains("Já existe"));
+    assert!(already(result).contains("já tem uma empresa"));
     assert!(!Path::new(&file("code")).exists());
     let answers = "599999993\nRita\nrita\nsim\n";
     let options = ["--code-file", &file("code")];
@@ -593,7 +593,14 @@ async fn a_lost_connection_says_to_ask_again() {
         admin.execute(cut).await.unwrap();
         admin.execute("rollback").await.unwrap();
     };
-    let ((result, _), ()) = tokio::join!(desk.run(Name::CreateCompany, &[], ANSWERS), cut);
+    // With the answers in a file, so that it's lost while the company is being created.
+    let file = desk.postgres.folder().join("company.json");
+    let answers = r#"{"nif": "599999993", "name": "Empresa", "address": "Rua", "city": "Lisboa",
+        "postal_code": "1000-001", "time_zone": "Europe/Lisbon",
+        "administrator": {"user_code": "rita", "name": "Rita"}}"#;
+    fs::write(&file, answers).unwrap();
+    let options = ["--from", file.to_str().unwrap(), "--yes"];
+    let ((result, _), ()) = tokio::join!(desk.run(Name::CreateCompany, &options, ""), cut);
     let reason = result.unwrap_err();
     assert!(reason.contains("não se sabe se ficou feito"), "{reason}");
     assert!(reason.contains("não cria outra"), "{reason}");

@@ -564,11 +564,14 @@ impl Terminal<'_> {
         options: &Options,
         owner: &mut PgConnection,
     ) -> Result<Ending, String> {
+        let again = "Se a empresa já existir, o programa di-lo e não cria outra.";
         let company = match &options.from {
             Some(path) => read_file(path)?,
             None => {
                 // Before the questions, so that nobody answers them for nothing.
-                let there = list_companies(owner).await.map_err(|it| failed(&it, ""))?;
+                let there = list_companies(owner)
+                    .await
+                    .map_err(|it| failed(&it, again))?;
                 if let Some(there) = there.first() {
                     return Ok(Ending::AlreadyThere(already_has(there)));
                 }
@@ -605,7 +608,6 @@ impl Terminal<'_> {
         }
         self.confirm(options)?;
         let kept = options.code_file.as_deref().map(Kept::new).transpose()?;
-        let again = "Se a empresa já existir, o programa di-lo e não cria outra.";
         let created = create_company_once(owner, &company.nif, details, user_code, name).await;
         match undo_kept(kept, created, again)? {
             (kept, Created::New(id, code)) => {

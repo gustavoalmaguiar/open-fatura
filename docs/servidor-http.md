@@ -260,7 +260,7 @@ local   open_fatura   open_fatura_owner,open_fatura_app,open_fatura_checks   scr
 
 **Uma chave trocada não pára nenhuma empresa**, e um documento alterado numa empresa não impede as outras de trabalhar. [As duas coisas distinguem-se](base-de-dados.md#uma-chave-trocada-ou-um-documento-alterado) pela própria assinatura. A base de dados sabe que chave é cada versão desde o primeiro documento que ela assinou, e com outra o programa não arranca.
 
-Só uma instalação com documentos de antes disso pode ficar em dúvida. Como cada base só tem uma empresa, o programa não arranca enquanto a dúvida durar. Confirma então que a chave dessa versão, em `OPEN_FATURA_KEYS`, é a certa. **Se for, alguém alterou o documento: trata a empresa como parada**, como se diz [mais à frente](#sem-ninguém-pedir), e não emitas mais nada nela. Se esse for o único documento da chave, nenhuma empresa consegue emitir com ela, e todas recebem `key_not_proved`: faz [uma chave nova, com um número novo](#mudar-de-chave).
+Só uma instalação com documentos de antes disso pode ficar em dúvida. Como cada base só tem uma empresa, o programa não arranca enquanto a dúvida durar. Confirma então que a chave dessa versão, em `OPEN_FATURA_KEYS`, é a certa. **Se for, alguém alterou o documento: trata a empresa como parada**, como se diz [mais à frente](#sem-ninguém-pedir), e não emitas mais nada nela. Se nenhum outro documento provar a chave, a dúvida não acaba, nem com uma chave nova: guarda esta base como está e começa outra. Só há dados inventados, por isso não se perde nada.
 
 ### Recuperar as chaves públicas
 
