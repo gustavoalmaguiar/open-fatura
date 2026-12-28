@@ -70,8 +70,9 @@ Sem o passo 3, o teste `the_files_of_the_screens_are_up_to_date` falha.
 **O ecrã nunca faz contas com os valores.** Mostra os que o servidor manda:
 
 - **`lines` diz o valor de cada linha**, pela ordem do rascunho e já arredondado. É o que vai estar no documento e no PDF, e `getDocument` diz o mesmo em `amounts`. Uma linha por acabar, ou com um valor impossível, não tem `net`, e as outras continuam a tê-lo. O ecrã deixa esse lugar vazio: zero seria outra coisa.
-- **Uma linha que só corrige o IVA não muda o preço.** Em vez de `net`, traz `corrected_vat`, o imposto que a linha corrige. Pode ser zero numa linha de poucos cêntimos ([dúvida 7.17](duvidas-at.md)).
-- **A soma das linhas pode não dar o total ao cêntimo.** Cada linha arredonda-se sozinha para se mostrar, e o total só depois de somar as linhas de cada taxa. Duas linhas de 0,335 € mostram 0,34 € cada, e o total é 0,67 €. Quando isso acontece, `lines_add_up` vem `false`, e o ecrã diz por baixo do total: "O total é calculado com os valores exatos. Por isso, pode diferir em cêntimos da soma das linhas, que estão arredondadas." Nada está errado, e o ecrã não acerta nenhuma linha.
+- **Numa nota, `net` é o que a linha tira ou acrescenta**, e não o preço novo. Um desconto de 2 € em cada uma de 3 unidades dá 6 €, custassem elas o que custassem.
+- **Uma linha que só corrige o IVA não muda o preço.** Em vez de `net`, traz `corrected_vat`, o imposto que a linha corrige. O ecrã chama-lhe "Diferença de IVA": no PDF, a coluna é "Diferença". Pode ser zero numa linha de poucos cêntimos ([dúvida 7.17](duvidas-at.md)).
+- **A soma das linhas pode não dar o total ao cêntimo.** Cada linha arredonda-se sozinha para se mostrar, e o total só depois de somar as linhas de cada taxa. Duas linhas de 0,335 € mostram 0,34 € cada, e o total sem IVA é 0,67 €. Quando isso acontece, `lines_add_up` vem `false`, e o ecrã explica-o junto do "Total sem IVA", que é o que não bate certo com as linhas: "Calculado com os valores exatos. Pode diferir em cêntimos da soma das linhas, que estão arredondadas." Nada está errado, e o ecrã não acerta nenhuma linha.
 - **As casas decimais são as que vierem.** Hoje são duas nos valores, mas a AT respondeu que devem ser mais em quase todos ([dúvida 3.4](duvidas-at.md)). O ecrã não corta nem arredonda.
 
 ### Anular ou corrigir
