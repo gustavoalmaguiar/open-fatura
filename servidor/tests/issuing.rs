@@ -6,15 +6,15 @@ mod common;
 
 use common::{
     ADMIN, APP, CHECKS, Company, OWNER, Server, Setup, Signing, assert_intact, hash_of, message,
-    producer, saving, setup,
+    producer, real_producer, saving, setup,
 };
-use open_fatura_assinatura::{SignRequest, Signer};
 use open_fatura_motor::{NumberingError, Warning};
 use open_fatura_servidor::{
     Access, CancelReceiptRequest, Checker, Document, Draft, ExportRequest, IssueError,
     IssueRequest, Issuer, Keys, Period, ProblemCode, Producer, ReceiptContent, ReceiptContentLine,
     ReceiptPayment, ReceiptRequest, Session, SessionLimits, SignerError, WrongKey,
 };
+use open_fatura_servidor_protocol::signing::SignRequest;
 use sqlx::postgres::PgConnection;
 use sqlx::{AssertSqlSafe, Connection, Executor};
 use std::collections::BTreeMap;
@@ -936,7 +936,7 @@ async fn a_new_hash_does_not_hide_a_change() {
     assert_eq!(problems, [mismatch]);
 
     // Signed with the right key, but outside the chain.
-    let signer = Signer::load(&it.signing.private_key(), 1).unwrap();
+    let signer = it.signing.signer();
     let request = SignRequest {
         date: second.date.clone(),
         system_entry_date: second.system_entry_date.clone(),
@@ -1456,6 +1456,34 @@ async fn refuses_accounts_that_get_around_the_protections() {
     }
 }
 
+/// The ones of the programs in `testes/` are only for the made-up producer. No number is used, and the
+/// database doesn't learn the key.
+#[tokio::test]
+async fn a_real_producer_takes_no_key_for_tests() {
+    let mut it = setup().await;
+    let draft = it.company.draft(&mut it.app).await;
+    let pool = it.server.pool(APP).await;
+    let keys = Keys::from([(1, it.signing.key())]);
+    let issuer = Issuer::new(pool.clone(), keys, it.signing.program(), real_producer());
+    let result = it.company.issue(&issuer.await.unwrap(), draft).await;
+    assert!(
+        matches!(result, Err(IssueError::Signer(SignerError::UnknownKey(1)))),
+        "{result:?}"
+    );
+    let mut admin = it.server.connect(ADMIN).await;
+    let known: i64 = sqlx::query_scalar("select count(*) from signing_keys")
+        .fetch_one(&mut admin)
+        .await
+        .unwrap();
+    assert_eq!(known, 0);
+
+    let own = Signing::of_a_producer(&it.server);
+    let keys = Keys::from([(1, own.key())]);
+    let issuer = Issuer::new(pool, keys, own.program(), real_producer());
+    let document = it.company.issue(&issuer.await.unwrap(), draft).await;
+    assert_eq!(document.unwrap().number, 1);
+}
+
 /// Despacho n.º 8632/2014, 2.1.3 and 2.1.4: the producer can change keys in the middle of a series,
 /// and each document keeps the version it was signed with.
 #[tokio::test]
@@ -1609,7 +1637,7 @@ async fn a_change_in_one_company_never_stops_the_others() {
 
     // A signature that no key here made, in the only document of its key.
     let third = Signing::with_version(&two.it.server, 3);
-    let signer = Signer::load(&third.private_key(), 3).unwrap();
+    let signer = third.signer();
     let signed = signer.sign(&SignRequest {
         date: second.date.clone(),
         system_entry_date: second.system_entry_date.clone(),

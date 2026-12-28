@@ -28,7 +28,7 @@ async fn prepare() {
         return;
     };
     let (it, company) = many_documents().await;
-    let key = it.signing.private_key().with_file_name("public-key.txt");
+    let key = it.signing.socket().with_file_name("public-key.txt");
     let folder = Path::new(&folder);
     fs::copy(key, folder.join("public-key.txt")).unwrap();
     let facts = [

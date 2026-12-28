@@ -152,6 +152,13 @@ impl PublicKey {
             .map_err(|_| SignatureError::InvalidKey)
     }
 
+    /// Whether it has the public exponent of almost every key, 65537, which is also what OpenSSL uses if nobody
+    /// says otherwise. A program can give another one to the keys that aren't for real documents.
+    pub fn has_common_exponent(&self) -> bool {
+        let key: &rsa::PublicKey = self.0.as_ref();
+        *key.e() == BoxedUint::from(65537_u32)
+    }
+
     /// Checks the signature of one document. To check a series, pass each signature on as the
     /// `previous_signature` of the next document.
     pub fn verify(&self, fields: &SignedFields<'_>, signature: &str) -> Result<(), SignatureError> {

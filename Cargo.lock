@@ -2358,6 +2358,7 @@ dependencies = [
  "getrandom 0.4.4",
  "open-fatura-motor",
  "open-fatura-servidor-protocol",
+ "open-fatura-testes",
  "rsa",
  "serde_json",
  "sha1",
@@ -2409,16 +2410,18 @@ name = "open-fatura-servidor"
 version = "0.0.0"
 dependencies = [
  "argon2",
+ "base64ct",
  "futures-util",
  "getrandom 0.4.4",
- "open-fatura-assinatura",
- "open-fatura-impressao",
  "open-fatura-motor",
  "open-fatura-servidor-protocol",
+ "open-fatura-testes",
  "pdf-extract",
  "quick-xml 0.43.0",
+ "rsa",
  "serde",
  "serde_json",
+ "sha1",
  "sha2 0.11.3",
  "sqlx",
  "tokio",
@@ -2446,14 +2449,18 @@ dependencies = [
  "axum",
  "base64ct",
  "form_urlencoded",
+ "getrandom 0.4.4",
  "hyper",
  "hyper-util",
- "open-fatura-assinatura",
  "open-fatura-motor",
  "open-fatura-servidor",
  "open-fatura-servidor-contract",
+ "open-fatura-servidor-protocol",
+ "open-fatura-testes",
+ "rsa",
  "serde",
  "serde_json",
+ "sha1",
  "sha2 0.11.3",
  "sqlx",
  "tokio",
@@ -2470,6 +2477,19 @@ dependencies = [
  "rqrr",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "open-fatura-testes"
+version = "0.0.0"
+dependencies = [
+ "base64ct",
+ "getrandom 0.4.4",
+ "open-fatura-motor",
+ "open-fatura-servidor-protocol",
+ "pdf-extract",
+ "rsa",
+ "sha1",
 ]
 
 [[package]]

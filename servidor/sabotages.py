@@ -8,6 +8,17 @@ and part of the permissions.
 If a migration replaces a function, the entries about it have to point to the new one.
 """
 
+# Whose tests run for every entry that has none of its own.
+PACKAGES = [
+    "open-fatura-assinatura",
+    "open-fatura-motor",
+    "open-fatura-servidor",
+    "open-fatura-servidor-contract",
+    "open-fatura-servidor-http",
+    "open-fatura-servidor-protocol",
+    "open-fatura-testes",
+]
+
 # Its number can still change until it is in `main`.
 PEOPLE = "servidor/migrations/0015_people.sql"
 
@@ -561,7 +572,7 @@ SABOTAGES = [
     # Printing. What is about the page itself also runs the tests of `impressao`.
     ("document printed without the check", "servidor/src/print.rs", "            Err(problem) => return Err(refuse(tx, company, problem).await?),\n        };\n        let was_printed", "            Err(_) => return Err(IssueError::NotFound),\n        };\n        let was_printed", ["--test", "printing"]),
     ("printed for a session that had ended", "servidor/migrations/0007_access.sql", "s.token_hash = p_session and s.ended_at is null and s.ends_at > now()\n$$;", "s.token_hash = p_session and s.ends_at > now()\n$$;", ["--test", "printing"]),
-    ("printed after the session ended", "servidor/src/print.rs", "            let (mut tx, now) = self.look(request).await?;\n", "            let Ok((mut tx, now)) = self.look(request).await else {\n                return Ok(Printed { pdf, is_original: seen.is_original });\n            };\n", ["--test", "printing"]),
+    ("printed after the session ended", "servidor/src/print.rs", "            let (mut tx, now) = self.look(request).await?;\n", "            let Ok((mut tx, now)) = self.look(request).await else {\n                return Ok(Printed { document_number: seen.issued.document.document_number, pdf, is_original: seen.is_original });\n            };\n", ["--test", "printing"]),
     ("readers can't print", "servidor/migrations/0008_people_issue.sql", "    perform session_code();\n    perform from documents where company_id = current_company() and id = p_document\n        for no key update;\n    -- Again", "    perform may_write();\n    perform from documents where company_id = current_company() and id = p_document\n        for no key update;\n    -- Again", ["--test", "printing"]),
     ("second original", "servidor/src/print.rs", "let is_original = !was_printed && issued", "let is_original = issued", ["--test", "printing"]),
     ("original of a cancelled document", "servidor/src/print.rs", "!was_printed && issued.cancellation.is_none()", "!was_printed", ["--test", "printing"]),
@@ -611,7 +622,7 @@ SABOTAGES = [
     ("nothing carried to the next page", "impressao/src/sheet.typ", "context if here().page() > 1 { transport(\"Transportado\") }", "context if false { transport(\"Transportado\") }", ["-p", "open-fatura-impressao", "--test", "printing"]),
     ("nothing carried from the page", "impressao/src/sheet.typ", "if page < last { transport(\"A transportar\") }", "if false { transport(\"A transportar\") }", ["-p", "open-fatura-impressao", "--test", "printing"]),
     ("pages without the ATCUD", "impressao/src/sheet.typ", "if page < last { it.atcud }", "if false { it.atcud }", ["-p", "open-fatura-impressao", "--test", "printing"]),
-    ("date that does not exist", "servidor/protocol/src/printing.rs", "(1..=last).contains(&day)", "(1..=31).contains(&day)", ["-p", "open-fatura-impressao", "--test", "printing", "refuses_what"]),
+    ("date that does not exist", "servidor/protocol/src/printing.rs", "(1..=last).contains(&day)", "(1..=31).contains(&day)", ["--test", "programs"]),
     ("files open to the page", "impressao/src/world.rs", "    fn file(&self, _: FileId) -> FileResult<Bytes> {\n        Err(FileError::AccessDenied)\n    }", "    fn file(&self, id: FileId) -> FileResult<Bytes> {\n        std::fs::read(id.vpath().get_with_slash())\n            .map(Bytes::new)\n            .map_err(|_| FileError::AccessDenied)\n    }", ["-p", "open-fatura-impressao", "--lib"]),
     ("number on the first line", "impressao/src/sheet.typ", "    text(weight: \"medium\", lines(it.notices)),\n", "", ["-p", "open-fatura-impressao", "--test", "printing"]),
     ("crash blamed on the document", "servidor/src/print.rs", "            Some(code) if code == i32::from(REFUSED) => {\n", "            _ if true => {\n", ["--test", "printing"]),
@@ -974,10 +985,10 @@ SABOTAGES = [
     ("a list that starts nowhere looks like a mistake of the server", "servidor/http/src/refusals.rs", "IssueError::InvalidCursor => invalid(\"after\", FieldCode::Invalid),", "IssueError::InvalidCursor => Failure::internal(\"x\"),", ["--lib"]),
     ("a code of the server has another name", "servidor/http/src/refusals.rs", "ProblemCode::SeriesClosed => FieldCode::SeriesClosed,", "ProblemCode::SeriesClosed => FieldCode::SeriesFull,", ["--lib"]),
     ("a stopped signing program looks like a mistake", "servidor/http/src/refusals.rs", "Failure::from(Code::SigningUnavailable)", "Failure::from(Code::InternalError)", ["--lib"]),
-    ("made-up documents mix with real ones", "servidor/http/src/producer.rs", "    if before.contains(EXAMPLE_NIF) {", "    if false && before.contains(EXAMPLE_NIF) {", ["--lib"]),
+    ("made-up documents mix with real ones", "servidor/http/src/producer.rs", "    if before.contains(Producer::MADE_UP) {", "    if false && before.contains(Producer::MADE_UP) {", ["--lib"]),
     ("nobody knows that this version does not issue", "servidor/http/src/producer.rs", "    if !producer.is_known() {", "    if false && !producer.is_known() {", ["--test", "program"]),
     ("someone tries the program with real documents", "servidor/http/src/producer.rs", "        return if others {", "        return if others && false {", ["--lib"]),
-    ("nobody looks at who made the documents", "servidor/http/src/services.rs", "        producer::check(&before.map_err(|error| refused(&error, CHECKS))?, &producer)?;\n", "        let _ = producer::check(&before.map_err(|error| refused(&error, CHECKS))?, &producer);\n", ["--lib"]),
+    ("nobody looks at who made the documents", "servidor/http/src/services.rs", "        producer::check(&before, &producer, &keys)?;\n", "        let _ = producer::check(&before, &producer, &keys);\n", ["--lib"]),
     ("issues without who makes the program", "servidor/src/issue.rs", "        if !self.producer.is_known() {\n            return Err(IssueError::NoProducer);", "        if false && !self.producer.is_known() {\n            return Err(IssueError::NoProducer);", ["--test", "issuing"]),
     ("check says nothing about who makes the program", "servidor/src/check.rs", "        if !self.producer.is_known() {", "        if false && !self.producer.is_known() {", ["--test", "issuing"]),
     ("half a producer is enough", "servidor/src/issue.rs", "all.iter().all(|it| !it.trim().is_empty())", "all.iter().any(|it| !it.trim().is_empty())", ["--test", "issuing"]),
@@ -1361,10 +1372,27 @@ SABOTAGES = [
     ("file deleted to make a socket", "servidor/protocol/src/signing.rs", ".is_ok_and(|file| file.file_type().is_socket());\n    if is_socket\n        && let Err(error) = UnixStream::connect(socket)\n        && error.kind() == io::ErrorKind::ConnectionRefused\n", ".is_ok();\n    if is_socket && UnixStream::connect(socket).is_err()\n", ["--lib", "signing::tests"]),
     ("request to sign longer than any", "servidor/protocol/src/signing.rs", "(&mut reader).take(LONGEST_REQUEST)", "(&mut reader).take(16 * LONGEST_REQUEST)", ["--test", "signing"]),
     ("QR code of something else", "impressao/src/lib.rs", "QrDrawing::new(&sheet.qr)", "QrDrawing::new(&sheet.atcud)", ["-p", "open-fatura-impressao", "--test", "printing", "does_what"]),
-    ("sheet with something that nobody prints", "servidor/protocol/src/printing.rs", "#[serde(deny_unknown_fields)]\npub struct Sheet {", "pub struct Sheet {", ["-p", "open-fatura-impressao", "--test", "printing", "does_what"]),
-    ("reason lost when a sheet is refused", "servidor/protocol/src/printing.rs", "    let _ = writeln!(io::stderr(), \"{why}\");\n", "    let _ = why;\n", ["-p", "open-fatura-impressao", "--test", "printing", "does_what"]),
     ("a database of any account is ours", "servidor/http/src/databases.rs", "where r.rolname = 'open_fatura_owner' order", "where r.rolname is not null order", ["-p", "open-fatura-servidor-http", "--lib", "commands::"]),
     ("a person is chosen while a company can't be read", "servidor/http/src/commands.rs", "if company.is_empty() && !found.unread.is_empty() {", "if false && company.is_empty() && !found.unread.is_empty() {", ["-p", "open-fatura-servidor-http", "--lib", "commands::"]),
+    ("sheet with something that nobody prints", "servidor/protocol/src/printing.rs", "#[serde(deny_unknown_fields)]\npub struct Sheet {", "pub struct Sheet {", ["--test", "programs"]),
+    ("reason lost when a sheet is refused", "servidor/protocol/src/printing.rs", "    let _ = writeln!(io::stderr(), \"{why}\");\n", "    let _ = why;\n", ["--test", "programs"]),
+    ("QR code that fits in no paper", "servidor/protocol/src/printing.rs", " || self.qr.len() > LONGEST_QR", "", ["--test", "programs"]),
+    # The programs that are only for tests
+    ("key made elsewhere in the program for tests", "testes/src/signing.rs", "if *private.e() != BoxedUint::from(TEST_EXPONENT) {", "if false {", ["--test", "programs"]),
+    ("key for tests in the real program", "assinatura/src/key.rs", "if *private.e() != BoxedUint::from(EXPONENT) {", "if false {", ["--test", "signing"]),
+    ("key for tests like all the others", "testes/src/signing.rs", "TEST_EXPONENT: u64 = 257", "TEST_EXPONENT: u64 = 65537", ["--test", "signing"]),
+    ("signature that forgets the one before", "testes/src/signing.rs", "previous_signature: request.previous_signature.as_deref(),", "previous_signature: None,", ["--test", "programs"]),
+    ("signature that says another key", "testes/src/signing.rs", "key_version: signer.key_version,", "key_version: 1,", ["--test", "programs"]),
+    ("page for tests that looks like an invoice", "testes/src/printing.rs", "/B 16 Tf 40 800 Td <{warning}> Tj ET\"", "/B 16 Tf 40 800 Td <> Tj ET\" /* {warning} */", ["--test", "programs"]),
+    ("letter without a shape in the page for tests", "testes/src/printing.rs", "            let _ = write!(shown, \"[U+{:04X}]\", u32::from(character));\n", "", ["--test", "programs"]),
+    ("total that looks like one to pay", "testes/src/printing.rs", "        *total = format!(\"{total} {WITHOUT_VALUE}\");\n", "        let _ = (total, WITHOUT_VALUE);\n", ["--test", "programs"]),
+    ("QR code of something else in the page for tests", "testes/src/printing.rs", "format!(\"QR: {}\", sheet.qr)", "format!(\"QR: {}\", sheet.atcud)", ["--test", "programs"]),
+    ("number of a key used again", "testes/src/bin/signing.rs", "    Ok(last + 1)\n", "    Ok(last.max(1))\n", ["--test", "programs"]),
+    ("key for tests next to a real one", "testes/src/bin/signing.rs", "        if !is_for_tests {\n", "        if false && !is_for_tests {\n", ["--test", "programs"]),
+    ("every key has the common exponent", "motor/src/signature.rs", "        *key.e() == BoxedUint::from(65537_u32)", "        *key.e() != BoxedUint::from(0_u32)", ["--test", "signature"]),
+    ("real producer that signs with a key for tests", "servidor/src/issue.rs", "        let key = key.filter(|key| self.producer.takes(key));\n", "", ["--test", "issuing", "a_real_producer"]),
+    ("real producer that starts with a key for tests", "servidor/http/src/producer.rs", "refused.next().filter(|_| producer.is_known())", "refused.next().filter(|_| false)", ["--lib", "a_made_up_producer"]),
+    ("version without a producer that does not start", "servidor/http/src/producer.rs", "refused.next().filter(|_| producer.is_known())", "refused.next()", ["--lib", "a_made_up_producer"]),
     ("a file without a certificate doesn't say so", "servidor/src/saft.rs", "comment: comment(CERTIFICATE)", "comment: comment(CERTIFICATE).filter(|_| false)", ["--test", "saft"]),
     ("a certified program warns too", "servidor/src/saft.rs", "(certificate == 0).then_some(WITHOUT_CERTIFICATE)", "(certificate < 10_000).then_some(WITHOUT_CERTIFICATE)", ["--lib"]),
     ("a comment in many lines", "motor/src/saft/mod.rs", "fits(comment, 255) && !comment.contains(['\\n', '\\r'])", "fits(comment, 255)", ["-p", "open-fatura-motor", "--test", "saft"]),

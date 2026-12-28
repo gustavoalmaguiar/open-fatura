@@ -8,11 +8,11 @@
 mod common;
 
 use common::{ADMIN, Setup, checker, issuer, setup};
-use open_fatura_assinatura::{SignRequest, Signer};
 use open_fatura_servidor::{
     Document, ExportRequest, IssueError, Period, Receipt, ReceiptContent, ReceiptContentLine,
     ReceiptError, ReceiptPayment, ReceiptRequest, ReceiptWarning,
 };
+use open_fatura_servidor_protocol::signing::SignRequest;
 use sha2::{Digest, Sha256};
 use sqlx::{AssertSqlSafe, Error, Executor};
 use uuid::Uuid;
@@ -260,7 +260,7 @@ async fn a_receipt_with_the_number_of_another_is_noticed() {
     let first = it.issuer.issue_receipt(request(&it, &content)).await;
     let first = first.unwrap().receipt;
     // Each one is signed with the one before it.
-    let signer = Signer::load(&it.signing.private_key(), 1).unwrap();
+    let signer = it.signing.signer();
     let mut signatures = vec![first.signature.clone()];
     for number in 2..=1002 {
         let request = SignRequest {

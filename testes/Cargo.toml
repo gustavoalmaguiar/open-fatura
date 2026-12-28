@@ -1,0 +1,33 @@
+[package]
+name = "open-fatura-testes"
+description = "Stand-ins for the programs that sign and print, to test and develop open-fatura"
+license = "AGPL-3.0-or-later"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# With optimizations neither of them compiles (src/lib.rs).
+[[bin]]
+name = "open-fatura-assinatura-de-teste"
+path = "src/bin/signing.rs"
+
+[[bin]]
+name = "open-fatura-impressao-de-teste"
+path = "src/bin/printing.rs"
+
+[dependencies]
+base64ct = { version = "=1.8.3", features = ["alloc"] }
+getrandom = { version = "=0.4.4", features = ["sys_rng"] }
+open-fatura-motor = { path = "../motor" }
+open-fatura-servidor-protocol = { path = "../servidor/protocol" }
+rsa = { version = "=0.10.0", default-features = false, features = ["encoding", "pkcs1v15", "sha1"] }
+sha1 = { version = "=0.11.0", default-features = false }
+
+[dev-dependencies]
+open-fatura-servidor-protocol = { path = "../servidor/protocol", features = ["checks"] }
+pdf-extract = "=0.12.1"

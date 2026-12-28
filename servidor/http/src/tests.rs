@@ -65,10 +65,19 @@ struct Place {
 
 impl Place {
     async fn new() -> Self {
+        Self::with(Signing::start).await
+    }
+
+    /// For the versions of [`common::real_producer`].
+    async fn of_a_producer() -> Self {
+        Self::with(Signing::of_a_producer).await
+    }
+
+    async fn with(sign: fn(&common::Server) -> Signing) -> Self {
         let postgres = common::Server::new().await;
         // The tests share this one, each with its own company.
         postgres.let_companies_share().await;
-        let signing = Signing::start(&postgres);
+        let signing = sign(&postgres);
         Self {
             outside: outside(&postgres, &signing),
             postgres,

@@ -95,7 +95,7 @@ impl Services {
         let signer = SigningProgram::new(&outside.signing);
         let issuer = Issuer::new(app, keys.clone(), signer, producer.clone()).await;
         let checks = pool(&outside.database, CHECKS, CONNECTIONS_TO_CHECK).await?;
-        let checker = Checker::new(checks, keys).await;
+        let checker = Checker::new(checks, keys.clone()).await;
         let services = Self {
             access,
             issuer: issuer.map_err(|error| refused(&error, APP))?,
@@ -106,7 +106,8 @@ impl Services {
         };
         services.check_keys().await?;
         let before = services.checker.producers().await;
-        producer::check(&before.map_err(|error| refused(&error, CHECKS))?, &producer)?;
+        let before = before.map_err(|error| refused(&error, CHECKS))?;
+        producer::check(&before, &producer, &keys)?;
         Ok(services)
     }
 
@@ -534,6 +535,6 @@ fn printing_program(path: &Path) -> Result<PrintingProgram, String> {
     if is_program {
         Ok(PrintingProgram::new(path))
     } else {
-        Err("OPEN_FATURA_PRINTING não é um programa. É o caminho do open-fatura-impressao.".into())
+        Err("OPEN_FATURA_PRINTING não é um programa. É o caminho do que faz os PDF.".into())
     }
 }
