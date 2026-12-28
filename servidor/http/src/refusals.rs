@@ -4,10 +4,9 @@
 
 use crate::answer::{Failure, busy, invalid, invalid_fields, not_done};
 use crate::log;
-use open_fatura_motor::Warning;
 use open_fatura_servidor::{
-    CorrectionError, DraftError, FieldProblem, IssueError, PrintingError, ProblemCode, RecordError,
-    SignerError, check_reason,
+    CorrectionError, DocumentWarning, DraftError, FieldProblem, IssueError, PrintingError,
+    ProblemCode, RecordError, SignerError, check_reason,
 };
 use open_fatura_servidor_contract as contract;
 use open_fatura_servidor_contract::{Code, FieldCode, Problem};
@@ -32,7 +31,9 @@ pub(crate) fn refused(error: IssueError, company: Uuid) -> Failure {
             .because("the key of the signing program has the version of another key"),
         IssueError::KeyNotProved => Failure::from(Code::KeyNotProved)
             .because("no document proved which key the signing program has"),
-        IssueError::NeedsConfirmation(warnings) => needs_confirmation(&warnings),
+        IssueError::NeedsConfirmation { warnings, details } => {
+            needs_confirmation(&warnings, details)
+        }
         IssueError::InvalidCursor => invalid("after", FieldCode::Invalid),
         // Of what was asked for. The other documents can still be seen in a company that already stopped.
         IssueError::Stopped => {
@@ -214,8 +215,8 @@ pub(crate) fn refused_record<T>(error: RecordError<T>, company: Uuid) -> Failure
 }
 
 /// With the text of each one, because whoever issues may not have seen them before.
-fn needs_confirmation(warnings: &[Warning]) -> Failure {
-    let errors = warnings.iter().map(|it| field((*it).into()));
+fn needs_confirmation(warnings: &[DocumentWarning], details: Vec<FieldProblem>) -> Failure {
+    let errors = details.into_iter().map(field);
     let problem = Problem {
         errors: errors.collect(),
         to_confirm: to_confirm(warnings),
@@ -224,19 +225,21 @@ fn needs_confirmation(warnings: &[Warning]) -> Failure {
     problem.into()
 }
 
-pub(crate) fn to_confirm(warnings: &[Warning]) -> Vec<contract::Warning> {
-    let warning = |it: &Warning| match it {
-        Warning::FutureDate => contract::Warning::FutureDate,
-        Warning::ClockBehind => contract::Warning::ClockBehind,
+pub(crate) fn to_confirm(warnings: &[DocumentWarning]) -> Vec<contract::Warning> {
+    let warning = |it: &DocumentWarning| match it {
+        DocumentWarning::FutureDate => contract::Warning::FutureDate,
+        DocumentWarning::ClockBehind => contract::Warning::ClockBehind,
+        DocumentWarning::UnusualVatRate => contract::Warning::UnusualVatRate,
     };
     warnings.iter().map(warning).collect()
 }
 
 /// The ones that an invoice can have.
-pub(crate) fn confirmed(warnings: &[contract::Warning]) -> Vec<Warning> {
+pub(crate) fn confirmed(warnings: &[contract::Warning]) -> Vec<DocumentWarning> {
     let warning = |it: &contract::Warning| match it {
-        contract::Warning::FutureDate => Some(Warning::FutureDate),
-        contract::Warning::ClockBehind => Some(Warning::ClockBehind),
+        contract::Warning::FutureDate => Some(DocumentWarning::FutureDate),
+        contract::Warning::ClockBehind => Some(DocumentWarning::ClockBehind),
+        contract::Warning::UnusualVatRate => Some(DocumentWarning::UnusualVatRate),
         contract::Warning::RepeatedReceipt => None,
     };
     warnings.iter().filter_map(warning).collect()
@@ -312,6 +315,8 @@ fn field_code(code: ProblemCode) -> FieldCode {
         ProblemCode::Refused => FieldCode::Refused,
         ProblemCode::FutureDate => FieldCode::FutureDate,
         ProblemCode::ClockBehind => FieldCode::ClockBehind,
+        ProblemCode::UnusualVatRate => FieldCode::UnusualVatRate,
+        ProblemCode::FreeLine => FieldCode::FreeLine,
         ProblemCode::Correction(why) => match why {
             Why::NotAnInvoice => FieldCode::NotAnInvoice,
             Why::Cancelled => FieldCode::InvoiceCancelled,
@@ -428,6 +433,8 @@ mod tests {
             Is::Refused,
             Is::FutureDate,
             Is::ClockBehind,
+            Is::UnusualVatRate,
+            Is::FreeLine,
         ];
         for code in others.into_iter().chain(notes.map(Is::Correction)) {
             assert_eq!(json!(field_code(code)), json!(code.code()));

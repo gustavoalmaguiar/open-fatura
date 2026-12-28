@@ -54,10 +54,12 @@ fn content(asked: &Asked) -> Result<(ReceiptContent, Vec<ReceiptWarning>), Failu
         withholdings: withholdings.collect::<Result<_, Failure>>()?,
         waives_withholding,
     };
-    let confirmed = confirmed.iter().map(|it| match it {
-        Warning::FutureDate => ReceiptWarning::FutureDate,
-        Warning::ClockBehind => ReceiptWarning::ClockBehind,
-        Warning::RepeatedReceipt => ReceiptWarning::RepeatedReceipt,
+    let confirmed = confirmed.iter().filter_map(|it| match it {
+        Warning::FutureDate => Some(ReceiptWarning::FutureDate),
+        Warning::ClockBehind => Some(ReceiptWarning::ClockBehind),
+        Warning::RepeatedReceipt => Some(ReceiptWarning::RepeatedReceipt),
+        // Only invoices have it.
+        Warning::UnusualVatRate => None,
     });
     Ok((content, confirmed.collect()))
 }

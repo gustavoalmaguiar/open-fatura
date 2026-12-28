@@ -13,8 +13,10 @@ use crate::issue::{
     FINAL_CONSUMER_NIF, IssueError, Issuer, Series, confirm, log_confirmed, refuse, refuse_to_save,
 };
 use crate::letters::{is_blank, missing_from_font};
+use crate::problem::FieldProblem;
 use crate::received::ReceiptTotals;
 use crate::rows::Rows;
+use crate::warning::DocumentWarning;
 use crate::writing::begin_to_write;
 use open_fatura_motor::saft::{self, InvoiceStatus, InvoiceType, SaftError, StatusChange};
 use open_fatura_motor::{
@@ -304,7 +306,7 @@ pub struct CancelReceiptRequest<'a> {
     /// The user says that the original never got to the customer, or came back (docs/duvidas-at.md, 5.13).
     pub original_recovered: bool,
     /// The warnings that the user saw and accepted.
-    pub confirmed: &'a [open_fatura_motor::Warning],
+    pub confirmed: &'a [DocumentWarning],
 }
 
 impl Receipt {
@@ -1452,7 +1454,8 @@ impl Issuer {
             saved => saved?,
         };
         let user_code = &receipt.user_code;
-        log_confirmed(&mut tx, company, user_code, id, &review.clock).await?;
+        let clock: Vec<_> = review.clock.into_iter().map(FieldProblem::from).collect();
+        log_confirmed(&mut tx, company, user_code, id, &clock).await?;
         if warnings.contains(&ReceiptWarning::RepeatedReceipt) {
             sqlx::query(
                 "insert into audit_log (company_id, user_code, action, details)
@@ -1519,11 +1522,8 @@ impl Issuer {
         let now: i64 = row.try_get("now")?;
         let company_saved_at: Option<i64> = row.try_get("company_saved_at")?;
         let behind = company_saved_at.max(Some(issued.receipt.saved_at)) > Some(now);
-        let warnings = if behind {
-            &[Warning::ClockBehind][..]
-        } else {
-            &[]
-        };
+        let warnings = behind.then(|| Warning::ClockBehind.into());
+        let warnings = warnings.as_slice();
         let mut cancellation = ReceiptCancellation {
             company_id: company,
             receipt_id: receipt,

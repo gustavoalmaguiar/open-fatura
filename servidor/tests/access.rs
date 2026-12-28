@@ -2205,6 +2205,8 @@ async fn the_application_only_logs_what_it_does() {
         "confirmed a date in the future",
         "confirmed a clock that is behind",
         "confirmed that the price had no VAT",
+        "confirmed an unusual VAT rate",
+        "confirmed a repeated receipt",
         "exported SAF-T",
         "printed the original",
     ] {

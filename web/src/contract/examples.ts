@@ -1099,7 +1099,8 @@ export const examples = {
       "date": "2026-12-28",
       "problems": [],
       "to_confirm": [
-        "clock_behind"
+        "clock_behind",
+        "repeated_receipt"
       ],
       "totals": {
         "received": "579.74",
@@ -1113,6 +1114,14 @@ export const examples = {
           "field": null,
           "line": null,
           "pointer": "",
+          "value": null
+        },
+        {
+          "code": "repeated_receipt",
+          "detail": "Já há um recibo deste documento com o mesmo valor e a mesma data. Confirme que recebeu duas vezes antes de passar outro.",
+          "field": "document_id",
+          "line": 1,
+          "pointer": "/lines/0/document_id",
           "value": null
         }
       ]
@@ -1222,7 +1231,8 @@ export const examples = {
     },
     "body": {
       "confirmed": [
-        "clock_behind"
+        "clock_behind",
+        "repeated_receipt"
       ],
       "date": "2026-12-28",
       "lines": [
@@ -1571,12 +1581,12 @@ export const problems: Record<T.Code, T.Problem> = {
         "value": null
       },
       {
-        "code": "repeated_receipt",
-        "detail": "Já há um recibo deste documento com o mesmo valor e a mesma data. Confirme que recebeu duas vezes antes de passar outro.",
-        "field": "document_id",
-        "line": 1,
-        "pointer": "/lines/0/document_id",
-        "value": null
+        "code": "unusual_vat_rate",
+        "detail": "Confirme a região, o tipo de IVA e a taxa desta linha. Nesta região, a taxa que escreveu é a intermédia.",
+        "field": "vat_category",
+        "line": 2,
+        "pointer": "/lines/1/vat_category",
+        "value": "INT"
       }
     ],
     "retry_after": null,
@@ -1584,7 +1594,7 @@ export const problems: Record<T.Code, T.Problem> = {
     "support_id": null,
     "to_confirm": [
       "clock_behind",
-      "repeated_receipt"
+      "unusual_vat_rate"
     ]
   },
   series_closed: {

@@ -6,10 +6,11 @@
 pub mod made_up;
 mod producer;
 
-use open_fatura_motor::{IssuedDocument, PublicKey, SeriesVerifier, Warning, parse_decimal};
+use open_fatura_motor::{IssuedDocument, PublicKey, SeriesVerifier, parse_decimal};
 use open_fatura_servidor::{
-    CancelRequest, Cancellation, Checker, Code, CompanyDetails, Document, IssueError, IssueRequest,
-    Issuer, Keys, Producer, Session, SigningProgram, create_company,
+    CancelRequest, Cancellation, Checker, Code, CompanyDetails, Document,
+    DocumentWarning as Warning, IssueError, IssueRequest, Issuer, Keys, Producer, Session,
+    SigningProgram, create_company,
 };
 use open_fatura_servidor_protocol::signing::{SignRequest, listen};
 use open_fatura_testes::{Signer, key_to_keep, serve};

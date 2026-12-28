@@ -739,6 +739,34 @@ async fn an_odd_date_or_clock_has_to_be_confirmed() {
     );
 }
 
+/// Any screen, and any other program, hears about it before there is a document.
+#[tokio::test]
+async fn an_odd_vat_rate_has_to_be_confirmed_and_a_free_line_does_not() {
+    let server = Connected::usual().await;
+    let mut ana = Browser::with(&server, &server.company.ana);
+    let (draft, mut body) = (Uuid::now_v7(), sale(&server.company));
+    let mut free = line(server.company.product);
+    free["unit_price"] = json!("0");
+    body["lines"] = json!([line(server.company.product), free]);
+    body["lines"][0]["vat_percent"] = json!("13");
+    assert_eq!(ana.save(draft, None, &body).await.status, 201);
+    let check = ana.gets(Request::CheckDraft, draft).await;
+    let odd = ("unusual_vat_rate", "/lines/0/vat_category");
+    let expected = [odd, ("free_line", "/lines/1/unit_price")];
+    assert_eq!(told(&check["warnings"]), expected);
+    assert_eq!(check["warnings"][0]["value"], json!("INT"));
+    assert_eq!(check["to_confirm"], json!(["unusual_vat_rate"]));
+    let mut seen = json!({"fingerprint": check["fingerprint"], "confirmed": []});
+    let got = ana.issue(draft, &seen).await;
+    let problem = got.refuses(Request::IssueDraft, Code::NeedsConfirmation);
+    assert_eq!(json!(problem.to_confirm), check["to_confirm"]);
+    assert_eq!(json!(problem.errors), json!([check["warnings"][0]]));
+    assert_eq!(ana.numbers().await, [""; 0]);
+    seen["confirmed"] = check["to_confirm"].clone();
+    let issued = ana.issue(draft, &seen).await.answers(Request::IssueDraft);
+    assert_eq!(issued["document_number"], json!("FT A/1"));
+}
+
 /// Whoever only knows invoices would erase what a note corrects.
 #[tokio::test]
 async fn a_draft_of_a_note_is_never_saved_as_an_invoice() {
