@@ -66,7 +66,7 @@ Sem o passo 3, o teste `the_files_of_the_screens_are_up_to_date` falha.
 
 `listPeople` traz duas listas: `items`, com quem está ou esteve na empresa, e `invitations`, com os convites que ninguém aceitou.
 
-- **Quem saiu continua na lista**, com `has_left`, porque o código de utilizador dessa pessoa nunca mais pode ser de outra. O ecrã mostra-a à parte.
+- **Quem saiu continua na lista**, com `has_left`, e o ecrã mostra-a à parte. O código de utilizador tem de ficar, porque nunca mais pode ser de outra pessoa. **A lei não diz o mesmo do nome**, e por quanto tempo se pode mostrar ainda está por decidir, sobretudo se a pessoa nunca emitiu nada ([dúvida 5.15](duvidas-at.md)).
 - **`can_sign_in` diz quem consegue entrar.** É `false` para quem saiu, para quem espera por um código de quem gere a instalação e para quem vem de antes de haver nomes de entrada. O ecrã mostra-o, porque explica `last_administrator`: um administrador que não consegue entrar não conta.
 - **O nome de entrada nunca aparece**, porque também serve noutras empresas. Quem o esqueceu vê-o ao usar um código.
 - **Um convite fora do prazo continua na lista**, com `ends_at` no passado, para se ver que a pessoa não entrou. Convidá-la outra vez substitui-o.
@@ -75,13 +75,15 @@ Sem o passo 3, o teste `the_files_of_the_screens_are_up_to_date` falha.
 
 | Papel | Para quem | Pode |
 |---|---|---|
-| `admin` | Quem manda na empresa | Tudo, incluindo anular e gerir as pessoas |
-| `member` | Quem passa faturas | Gravar, emitir e receber |
-| `reader` | O contabilista, ou quem só consulta | Ver tudo e pedir os PDF. Quando houver exportação, também exporta |
+| `admin` | Quem manda na empresa | Tudo, incluindo anular e gerir as pessoas. **Pode retirar qualquer outra pessoa, também quem criou a empresa** |
+| `member` | Quem passa faturas | Gravar, emitir e receber. **Vê toda a faturação da empresa**, e não só a sua |
+| `reader` | O contabilista, ou quem só consulta | Ver toda a faturação e pedir os PDF. Quando houver exportação, também exporta |
 
-**Convidar o contabilista é o caso mais comum, e o papel certo é `reader`.** O trabalho dele é ler e exportar. Com `member`, podia emitir um documento em nome da empresa, e isso não se desfaz. Com `admin`, podia também anular documentos e retirar pessoas. O ecrã de convidar pergunta primeiro "É o contabilista?" e, se for, escolhe `reader` e explica porquê. Se um dia for preciso mais, muda-se o papel, e vale logo. Atenção ao PDF: o primeiro que alguém pede é o original, seja quem for, e o ecrã avisa também o contabilista.
+**Convidar o contabilista é o caso mais comum, e o papel certo é `reader`.** O trabalho dele é ler e exportar. Com `member`, podia emitir um documento em nome da empresa, e isso não se desfaz. Com `admin`, podia também anular documentos e retirar pessoas. O ecrã de convidar pergunta primeiro "É o contabilista?" e, se for, escolhe `reader` e explica porquê. Se um dia for preciso mais, muda-se o papel, e vale logo.
 
-**O código de utilizador** vai em cada documento que a pessoa emitir (`SourceID`) e não muda. O ecrã sugere um a partir do nome e diz isto antes de enviar. Quem volta à empresa também tem de ser convidado com um código que ninguém tenha usado. Se aceitar com a conta que já tinha, fica com o código antigo, e o novo não se gasta.
+O ecrã diz as duas frases a negrito da tabela a quem está a escolher o papel, antes de enviar o convite.
+
+**O código de utilizador** vai em cada documento que a pessoa emitir (`SourceID`) e não muda, nem quando se corrige o nome dela. O ecrã sugere um a partir do nome e diz isto antes de enviar. Quem volta à empresa também tem de ser convidado com um código que ninguém tenha usado. Se aceitar com a conta que já tinha, fica com o código antigo, e o novo não se gasta.
 
 **Mostrar um código.** Só aparece na resposta a `invitePerson` e a `offerRecovery`. O ecrã:
 
@@ -89,9 +91,18 @@ Sem o passo 3, o teste `the_files_of_the_screens_are_up_to_date` falha.
 2. só fecha quando alguém carregar em "Já o copiei". Não o guarda no browser nem o põe no endereço da página, nem numa ligação para enviar;
 3. se se perder, volta a pedi-lo: para um convite, com o mesmo código de utilizador, o mesmo nome e o mesmo papel.
 
+**Se o código foi parar à pessoa errada**, o ecrã diz o que fazer, ao lado do convite e da pessoa:
+
+| Era | Ainda ninguém o usou | Já o usaram |
+|---|---|---|
+| Um convite | Retirar o convite. O código deixa logo de servir | A resposta é `invitation_used`. Retirar da empresa a pessoa que entrou |
+| Uma recuperação | Pedir outro código para a mesma pessoa. O primeiro deixa de servir | Retirar a pessoa da empresa, porque alguém entra em nome dela |
+
+Se já o usaram, é preciso também falar com quem gere a instalação, que pode repor o acesso, e ver na lista de documentos o que saiu entretanto. Quando a pessoa certa voltar a ser convidada, precisa de outro código de utilizador.
+
 **O texto para a pessoa convidada**, que o administrador copia e envia. Serve a quem nunca viu o programa:
 
-> Tem um convite de **{empresa}** para entrar no programa onde a empresa passa as faturas.
+> **{nome de quem convida}**, de **{empresa}**, convidou-o para o programa onde a empresa passa as faturas. Na dúvida, telefone-lhe antes de abrir, para um número que já conheça.
 >
 > 1. Abra {endereço} no computador ou no telemóvel. Não é preciso instalar nada.
 > 2. Escolha "Tenho um código" e escreva: **{código}**
@@ -99,9 +110,15 @@ Sem o passo 3, o teste `the_files_of_the_screens_are_up_to_date` falha.
 >
 > Se já entra neste endereço por causa de outra empresa, entre como costuma e escreva lá o código.
 >
-> O código serve uma só vez, até {dia e hora}. Se já não funcionar, peça outro a quem lho deu. Não o mostre a mais ninguém. Se não estava à espera deste convite, não faça nada.
+> O código serve uma só vez, até {dia e hora}. Se já não funcionar, peça outro a quem lho deu. Não o mostre a mais ninguém.
+>
+> *O programa ainda está em formação: os documentos que faz não são faturas.*
 
-Para um `reader`, junta-se: "Vai poder ver e guardar os documentos da empresa. Não consegue emitir nem mudar nada, por isso pode explorar à vontade."
+O nome de quem convida vem de `listPeople`, com o código de utilizador que está na sessão. A última frase só aparece enquanto `training`, em `getCompany`, for `true`.
+
+Para um `reader`, junta-se: "Vai poder ver os documentos da empresa e descarregar os PDF. Não consegue emitir nem mudar nada. Só tem de ter cuidado com uma coisa: o primeiro PDF que alguém descarrega de cada documento é o original, que é para o cliente. O programa avisa quando ele ainda não saiu. Nesse caso, fale primeiro com a empresa."
+
+O aviso é preciso porque, se for o contabilista a ficar com o original, o cliente recebe uma 2.ª via. O ecrã mostra-o também a ele, antes de pedir o PDF, quando `original_printed` for `false`.
 
 **O que acontece a quem tem a sessão aberta**
 
@@ -115,6 +132,8 @@ Para um `reader`, junta-se: "Vai poder ver e guardar os documentos da empresa. N
 Um pedido que já tinha começado pode acabar. Quem deixa de ser administrador, ou sai, leva consigo os convites que fez e que ninguém usou: o ecrã avisa antes, e lê a lista outra vez depois.
 
 **Recuperar o acesso ou pedir outra palavra-passe?** `offerRecovery` é para quem se esqueceu. `requireNewPassword` é para quando chegou a altura de a mudar, e a pessoa tem de saber a antiga. Nenhum dos dois serve se outra pessoa puder conhecer a palavra-passe. Nesse caso, um administrador retira logo a pessoa da empresa e pede a [quem gere a instalação](base-de-dados.md#entrar) que lhe reponha o acesso. O ecrã pergunta o que aconteceu, e não qual dos pedidos fazer.
+
+**Quem se esqueceu da palavra-passe não consegue entrar para pedir ajuda**, e pode ser a única pessoa que administra a empresa. Por isso, o ecrã de entrada diz sempre a quem a pedir: "Esqueceu-se da palavra-passe? Peça um código a um administrador da sua empresa. Se não houver outro, fale com quem gere este programa." É igual para toda a gente e não depende do nome que se escreveu, ou dizia quem existe. Falta um [contacto que quem aloja o programa possa configurar](servidor-http.md#o-que-falta-ligar): até lá, o ecrã não sabe dizer quem é essa pessoa.
 
 **O que cada recusa quer dizer**
 
@@ -136,8 +155,17 @@ Um pedido que já tinha começado pode acabar. Quem deixa de ser administrador, 
 
 - **Os documentos já emitidos ficam como estão.** Cada um tem a sua cópia dos dados de quem o emitiu.
 - **Um rascunho aberto fica igual, e o que a pessoa reviu continua a valer.** Os documentos de treino levam os dados de quem produz o programa, e não os da empresa, por isso mudar a empresa não dá `draft_changed`. Depois de gravar, o ecrã diz: "Os documentos já emitidos não mudam. Os rascunhos também ficam como estão." Quem tem um rascunho aberto não vê nenhum aviso.
+- **Em formação, os dados novos não aparecem em nenhum documento**, nem nos próximos. O ecrã diz isso ao gravar, para ninguém os procurar no PDF e pensar que falhou.
 - **Quando houver documentos a sério, isto muda.** Os dados da empresa passam a ir em cada um. Têm então de entrar na impressão digital do rascunho, para ninguém emitir com uma morada que não viu.
 - **Só o fuso horário já conta.** Os Açores têm uma hora a menos. Perto da meia-noite, o dia pode passar a ser outro: um rascunho sem data dá `draft_changed`, e uma série com um documento do dia seguinte só volta a emitir com esse dia ou um posterior. O ecrã pede uma confirmação antes de mudar o fuso, e diz isto.
+- **Mudar o fuso não muda as taxas de IVA.** A região escolhe-se em cada linha, com `tax_region`. O ecrã di-lo ao lado do fuso, porque quem muda a empresa para os Açores ou para a Madeira pode pensar que as taxas vão atrás.
+
+**Mudar aqui não avisa as Finanças.** Depois de gravar um nome ou uma morada, o ecrã diz: "Esta mudança só fica no programa. Pode ter de a comunicar também às Finanças, e há prazos. Confirme com o seu contabilista." O ecrã não diz se é preciso, porque depende da empresa:
+
+- Quando muda alguma coisa do que se declarou no início da atividade, é preciso entregar uma declaração de alterações, em regra em 15 dias. Há dispensa para o que está sujeito a registo na conservatória do registo comercial, e para as entidades inscritas no ficheiro central de pessoas coletivas que não estejam sujeitas a esse registo ([Código do IVA](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/codigos_tributarios/civa_rep/Pages/iva32.aspx), artigo 32.º, n.ºs 1 a 3).
+- Mudar o domicílio fiscal também se comunica, e só produz efeitos depois disso ([Lei Geral Tributária](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/codigos_tributarios/lgt/Pages/lgt19.aspx), artigo 19.º, n.ºs 3 e 4). O programa não sabe se a morada da empresa é o domicílio fiscal.
+
+As duas ligações foram abertas a 28 de dezembro de 2026.
 
 ### Recibos
 

@@ -455,6 +455,9 @@ O programa compila-se com um perfil próprio, `servidor`. No `release`, um `pani
   - uma migração, com uma revisão em `customers` e em `products`, que suba sozinha quando o conteúdo muda e não quando um documento bloqueia a ficha;
   - `If-Match` ou `If-None-Match` em `saveCustomer` e `saveProduct`, e a revisão no que se lê. Muda o contrato;
   - bloquear a ficha e comparar a revisão antes de gravar. Repetir o mesmo conteúdo com a revisão antiga continua a resultar, para uma resposta perdida não parecer um conflito.
+- **Ninguém sai de uma empresa por sua vontade.** Só um administrador retira alguém. Um contabilista que deixou um cliente tem de lho pedir, e continua a ver a faturação até lá. O único administrador nem isso pode fazer.
+- **Um gabinete com vários colegas e muitos clientes convida-os um a um.** Não há grupos: cinco colegas e quarenta clientes são duzentos convites, e outros tantos passos quando um colega sai. Partilhar uma conta não é solução, porque deixa de se saber quem fez o quê, e retirar uma pessoa retirava todas.
+- **A lista de empresas de uma pessoa só tem o nome, o código e o papel.** Não diz o NIF, e duas empresas com nomes parecidos confundem-se. Também não diz quais estão paradas: só se vê ao abrir cada uma.
 - **`/health` não vê a base de dados.** Quem o vigia não sabe por ele se é possível emitir.
 
 ## O que falta ligar
@@ -468,6 +471,7 @@ Cada pedido tem o seu lugar em `answer`, em `app.rs`. Um que falte não compila.
 E também:
 
 - [os dados do produtor](#quem-produz-o-programa), sem os quais nada se emite;
+- um contacto de quem gere a instalação, configurado por quem a aloja, para o ecrã de entrada e as recusas que mandam falar com essa pessoa (`only_installation`, `code_for_oneself`). Por agora, os textos só dizem "quem gere esta instalação";
 - criar séries. Só se faz por SQL, numa transação com a empresa e a sessão definidas, como em `servidor/tests/common/mod.rs`;
 - os comandos de quem instala. O código já existe em `servidor/src/access.rs`, mas só se chama a partir de Rust: criar a primeira empresa (`create_company`), convidar um administrador (`invite_administrator`), repor o acesso de quem o perdeu (`reset_access`), obrigar alguém a mudar a palavra-passe (`expire_password`) e ver as empresas e as pessoas (`list_companies`);
 - voltar a abrir uma empresa que parou, com o relato técnico. Para isto ainda não há código.
