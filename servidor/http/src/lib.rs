@@ -8,6 +8,7 @@ mod asked;
 mod commands;
 mod company;
 mod config;
+mod databases;
 mod documents;
 mod drafts;
 mod exports;
@@ -53,10 +54,10 @@ pub async fn start(config: Config) -> Result<(), String> {
 
 /// Creates or updates the tables, and ends. The reason why it can't is in Portuguese.
 #[tokio::main]
-pub async fn update(database: Database) -> Result<(), String> {
+pub async fn update(database: Database) -> Result<String, String> {
     log::hide_panic_messages();
     log::start().map_err(no_log)?;
-    let result = services::update(&database).await;
+    let result = databases::update_all(&database).await;
     log::finish();
     result
 }

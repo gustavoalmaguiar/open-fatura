@@ -59,7 +59,8 @@ pub(crate) fn check(before: &BTreeSet<String>, producer: &Producer) -> Result<()
         return if others {
             Err(
                 "Esta compilação tem um produtor fictício, e a base de dados tem documentos de uma versão \
-                 verdadeira. Crie outra base de dados para experimentar."
+                 verdadeira. Para experimentar, use outro começo de nome em OPEN_FATURA_DATABASE: veja docs/servidor-http.md, em \
+                 Outra empresa."
                     .into(),
             )
         } else {
@@ -69,7 +70,8 @@ pub(crate) fn check(before: &BTreeSet<String>, producer: &Producer) -> Result<()
     if before.contains(EXAMPLE_NIF) {
         return Err(
             "A base de dados tem documentos de um produtor fictício, feitos por uma compilação para \
-             experimentar. Crie outra base de dados para esta versão."
+             experimentar. Para esta versão, use outro começo de nome em OPEN_FATURA_DATABASE: veja \
+             docs/servidor-http.md, em Outra empresa."
                 .into(),
         );
     }

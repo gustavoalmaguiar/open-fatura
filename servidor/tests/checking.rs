@@ -224,6 +224,61 @@ async fn says_which_line_has_too_many_digits() {
     assert_eq!(nets(&checked), [None, None]);
 }
 
+/// The VAT is worked out for each rate, so a line can only be wrong because of the ones with the same rate.
+#[tokio::test]
+async fn only_the_lines_to_round_have_too_many_digits() {
+    let mut it = setup().await;
+    let third = "insert into draft_lines (company_id, draft_id, line_number, product_id, quantity, unit_price,
+            vat_category, vat_percent)
+        select company_id, draft_id, 4, product_id, 1, 0.777777777777777777777777777, 'RED', 6
+        from draft_lines where line_number = 1";
+    let large_and_small = "update draft_lines set quantity = 1, discount_percent = 0,
+        vat_category = 'NOR', vat_percent = 23,
+        unit_price = case line_number when 1 then 1000000 else 0.0000000000000000000000001 end";
+    // The first two are 1 euro together.
+    for (change, line) in [
+        (format!("{TOGETHER};{third}"), 3),
+        (large_and_small.into(), 2),
+    ] {
+        let draft = it.company.draft(&mut it.app).await;
+        run(&mut it, &change).await;
+        let (checked, document) = agree(&it, draft).await;
+        assert_eq!(
+            told(&checked.problems),
+            [("too_precise", line, "unit_price")]
+        );
+        assert!(document.is_none());
+        run(&mut it, "delete from draft_lines; delete from drafts").await;
+    }
+}
+
+/// Rounding any other field of the line changes nothing.
+#[tokio::test]
+async fn says_which_field_has_too_many_digits() {
+    let mut it = setup().await;
+    let draft = it.company.draft(&mut it.app).await;
+    let long = "0.123456789012345678901234";
+    for (quantity, price, discount, field) in [
+        (
+            "3.5",
+            "12.345",
+            "33.333333333333333333333333",
+            "discount_percent",
+        ),
+        (long, "12.345", "33.3333", "quantity"),
+        ("3.5678", long, "33.3333", "unit_price"),
+    ] {
+        let change = format!(
+            "update draft_lines set quantity = {quantity}, unit_price = {price},
+                 discount_percent = {discount} where line_number = 1"
+        );
+        run(&mut it, &change).await;
+        let (checked, document) = agree(&it, draft).await;
+        assert_eq!(told(&checked.problems), [("too_precise", 1, field)]);
+        assert!(document.is_none());
+    }
+}
+
 /// Two lines that are exactly 1 euro together.
 const TOGETHER: &str = "update draft_lines set quantity = 1, discount_percent = 0,
     unit_price = case line_number when 1 then 0.555555555555555555555555556
@@ -343,11 +398,14 @@ async fn says_what_is_wrong_with_the_whole_draft() {
         ),
         (regions, ("too_many_regions", "lines")),
         (
-            // Each line can be calculated, but not all of them together.
+            // Each line can be calculated, but not all of them together, and none has cents to round.
             &(move_to("B")
-                + "; update draft_lines set unit_price = 1, discount_percent = 0,
-                       quantity = case line_number when 1 then 9999999999999
-                           else 0.0000000000000001 end"),
+                + "; update draft_lines set quantity = 1, unit_price = 700000000000000000000000000,
+                       discount_percent = 0;
+                   insert into draft_lines (company_id, draft_id, line_number, product_id, quantity,
+                           unit_price, vat_category, vat_percent)
+                       select company_id, draft_id, 3 + n, product_id, 1, unit_price, 'NOR', 23
+                       from draft_lines, generate_series(1, 4) n where line_number = 1"),
             ("too_precise", "lines"),
         ),
     ] {
@@ -1078,7 +1136,7 @@ async fn says_that_it_cannot_be_added_up_next_to_the_rest() {
     let (checked, _) = agree(&it, draft).await;
     assert_eq!(
         told(&checked.problems),
-        [("required", 0, "customer"), ("too_precise", 0, "lines")]
+        [("required", 0, "customer"), ("too_precise", 2, "quantity")]
     );
 }
 

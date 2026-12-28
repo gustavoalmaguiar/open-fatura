@@ -123,7 +123,7 @@ impl Issuer {
         let Json(stored): Json<StoredReceipt> = row.try_get("issued")?;
         // As in a document, without its series it's shown as what every receipt is for now.
         let training: Option<bool> = row.try_get("training")?;
-        match stored.check() {
+        match stored.check(&self.keys) {
             Ok(issued) => Ok(ShownReceipt {
                 totals: issued.receipt.totals(),
                 issued,
