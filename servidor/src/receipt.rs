@@ -28,7 +28,7 @@ use serde_json::Value;
 use sqlx::Row;
 use sqlx::postgres::PgConnection;
 use sqlx::types::Json;
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::{error, fmt};
 use uuid::Uuid;
 
@@ -546,7 +546,7 @@ async fn changed_receipt(
     code: &str,
     last_number: i64,
 ) -> Result<Option<String>, sqlx::Error> {
-    let mut after = 0;
+    let (mut after, mut unknown) = (0, BTreeSet::new());
     while after < last_number {
         let page = sqlx::query_scalar(
             "select issued_receipt_json(id) from receipts
@@ -582,7 +582,11 @@ async fn changed_receipt(
             match receipt.check_signature(keys, previous.as_deref()) {
                 Ok(()) => {}
                 Err(Problem::Changed(what)) => return Ok(Some(what)),
-                Err(Problem::UnknownKey(version)) => found.unknown_key = Some(version),
+                Err(Problem::UnknownKey(version)) => {
+                    if unknown.insert(version) {
+                        found.unknown_keys.push((version, expected));
+                    }
+                }
             }
         }
         after += PAGE;

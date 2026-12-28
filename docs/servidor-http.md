@@ -296,7 +296,7 @@ O documento seguinte já sai com a chave nova, na mesma série. A chave pública
 
 ### Sem ninguém pedir
 
-Ao arrancar e uma vez por dia, confere os documentos de todas as empresas, apaga as sessões e tentativas antigas e os [ficheiros SAF-T](#o-ficheiro-saf-t) que ficaram de um programa que morreu. Se um documento foi alterado, a empresa pára e o motivo fica na base de dados, em `integrity_failures`. O mesmo acontece se alguém abrir esse documento antes. Os registos só ajudam a dar por isso mais cedo: `company ... is stopped`. Se a verificação não chegar ao fim, repete passados 15 minutos. O prazo de um dia conta-se desde a última vez, e não depende das horas do relógio.
+Ao arrancar e uma vez por dia, confere os documentos de todas as empresas, apaga as sessões e tentativas antigas e os [ficheiros SAF-T](#o-ficheiro-saf-t) que ficaram de um programa que morreu. Se um documento foi alterado, a empresa pára e o motivo fica na base de dados, em `integrity_failures`. O mesmo acontece quase sempre se alguém abrir esse documento antes: [a exceção](base-de-dados.md#uma-chave-trocada-ou-um-documento-alterado) é uma chave que nunca foi registada. Os registos só ajudam a dar por isso mais cedo: `company ... is stopped`. Se a verificação não chegar ao fim, repete passados 15 minutos. O prazo de um dia conta-se desde a última vez, e não depende das horas do relógio.
 
 Conferir demora cerca de 8 segundos por cada 100 mil documentos, numa máquina ocupada, e gasta cerca de 10 MB de memória com faturas normais: só tem um documento em memória de cada vez ([medições](base-de-dados.md#conferir-a-cadeia)).
 
