@@ -253,6 +253,33 @@ async fn only_the_lines_to_round_have_too_many_digits() {
     }
 }
 
+/// Rounding any other field of the line changes nothing.
+#[tokio::test]
+async fn says_which_field_has_too_many_digits() {
+    let mut it = setup().await;
+    let draft = it.company.draft(&mut it.app).await;
+    let long = "0.123456789012345678901234";
+    for (quantity, price, discount, field) in [
+        (
+            "3.5",
+            "12.345",
+            "33.333333333333333333333333",
+            "discount_percent",
+        ),
+        (long, "12.345", "33.3333", "quantity"),
+        ("3.5678", long, "33.3333", "unit_price"),
+    ] {
+        let change = format!(
+            "update draft_lines set quantity = {quantity}, unit_price = {price},
+                 discount_percent = {discount} where line_number = 1"
+        );
+        run(&mut it, &change).await;
+        let (checked, document) = agree(&it, draft).await;
+        assert_eq!(told(&checked.problems), [("too_precise", 1, field)]);
+        assert!(document.is_none());
+    }
+}
+
 /// Two lines that are exactly 1 euro together.
 const TOGETHER: &str = "update draft_lines set quantity = 1, discount_percent = 0,
     unit_price = case line_number when 1 then 0.555555555555555555555555556
