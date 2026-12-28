@@ -1238,7 +1238,7 @@ async fn issuing_reads_the_same_in_a_company_with_thousands_of_rows() {
     let other = it.company.add_series(&mut it.app, "RG", "S").await;
     let content = |amount: &str| ReceiptContent {
         series_id: series,
-        date: None,
+        date: Some(paid.date.clone()),
         lines: vec![ReceiptContentLine {
             document_id: paid.id,
             amount: amount.into(),

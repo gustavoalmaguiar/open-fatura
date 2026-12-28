@@ -234,7 +234,7 @@ async fn what_was_received_is_not_owed() {
     let series = company.add_series(&mut it.app, "RG", "R").await;
     let content = ReceiptContent {
         series_id: series,
-        date: None,
+        date: Some(invoice.date.clone()),
         lines: vec![ReceiptContentLine {
             document_id: invoice.id,
             amount: "100.00".into(),
