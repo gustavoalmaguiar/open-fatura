@@ -29,7 +29,7 @@ O que o programa tem de oferecer para que outros serviços trabalhem com ele sem
 
 ## O que precisa quem aloja
 
-- **Um programa que se instala e se configura.** O [programa que responde aos ecrãs](servidor-http.md) já arranca e já se configura, mas ainda não está ligado à base de dados. Falta também uma versão pronta a instalar.
+- **Um programa que se instala e se configura.** O [programa que responde aos ecrãs](servidor-http.md) já se configura e já deixa entrar as pessoas, mas ainda não emite. Falta também uma versão pronta a instalar.
 - **Modo real por configuração.** Depois da certificação, a versão publicada tem de servir para faturas reais sem se alterar o código. Só o alojamento do produtor o pode ligar, até a AT responder à dúvida 1.1. O programa tem de recusar uma chave que não seja a do produtor: o número do certificado é público, e qualquer pessoa consegue criar uma chave. Em todos os outros casos, fica em modo de formação. Hoje, a base de dados só aceita séries de formação.
 - **Verificar todas as empresas uma vez por dia.** `Checker::verify_all` já o faz, com a conta `open_fatura_checks`. Falta o programa que a chama. Essa conta não serve para cópias de segurança, porque só lê uma parte das tabelas.
 - **Uma conta só para criar empresas e recuperar acessos.** Hoje, as duas coisas fazem-se com a conta dona das tabelas, que também pode desligar as proteções. Quem aloja não a devia usar todos os dias.
