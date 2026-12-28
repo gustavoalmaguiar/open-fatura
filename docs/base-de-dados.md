@@ -114,7 +114,7 @@ Cada linha de `audit_log` guarda o identificador da sessão, que não é o seu v
 O número, a hora, a assinatura e a gravação estão na mesma transação. Se um passo falhar, nada fica gravado e o número não se gasta.
 
 1. **Bloqueia o rascunho** e lê o que ele leva da empresa, do cliente e dos artigos. Se o rascunho já deu uma fatura, devolve essa fatura.
-2. **Compara com o que a pessoa viu.** Quem emite envia a impressão digital do que estava no ecrã. Se alguma coisa mudou entretanto, incluindo o nome do cliente ou a unidade de um artigo, a emissão é recusada.
+2. **Compara com o que a pessoa viu.** Quem emite envia a impressão digital do que estava no ecrã. Se alguma coisa mudou entretanto, incluindo o nome do cliente ou a unidade de um artigo, a emissão é recusada. Um rascunho sem data também muda à meia-noite.
 3. **Bloqueia a série.** Quem chegar a seguir espera. Só depois disso se lê a hora e o último documento.
 4. **Confere o último documento:** a série, o número, a assinatura e o resumo do conteúdo. Se algum falhar, a empresa inteira deixa de poder emitir (Decreto-Lei n.º 28/2019, artigo 11.º, n.º 2, alínea c)).
 5. **Confirma que o documento cabe no SAF-T**, antes de o assinar.
@@ -242,6 +242,10 @@ Os ecrãs gravam o rascunho enquanto a pessoa escreve, mesmo com linhas por acab
 Se dois separadores gravarem o mesmo rascunho, o último ganha. Quem vai avisar disso é um número de revisão, que sobe a cada gravação e já está no [contrato dos ecrãs](contrato.md).
 
 Um rascunho que já foi emitido não volta a existir, mesmo que um separador esquecido o tente gravar outra vez.
+
+**Cliente por escolher.** Não é o mesmo que consumidor final, que também tem de ser escolhido. Enquanto ninguém escolher, o rascunho grava-se mas não se emite. Os rascunhos sem cliente que já existiam ficaram por escolher, porque não há como saber qual dos dois eram.
+
+**O dia da fatura.** Sem data, a fatura leva a do dia em que é emitida. Quem a revisse às 23:59 e a emitisse às 00:01 ficava com outra data sem dar por isso. Por isso, a impressão digital de um rascunho sem data inclui o dia de hoje, no fuso da empresa. À meia-noite deixa de servir, e mostra-se tudo outra vez. O dia volta a comparar-se depois de esperar pela série. Preferimos isto a gravar a data ao rever, porque um rascunho guardado para amanhã deve sair com a data de amanhã, e a pedir o dia à parte, porque alguém se podia esquecer de o enviar. Os rascunhos com data mantêm a impressão digital que sempre tiveram.
 
 ## Imprimir um documento
 
