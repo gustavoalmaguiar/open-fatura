@@ -202,13 +202,8 @@ impl Receipts {
     /// Changes a receipt with its hash, here and in the log, as someone who knows this code and can write in
     /// the database without protections would.
     async fn forge(&self, receipt: &mut Receipt) {
-        let content = Receipt {
-            content_hash: String::new(),
-            signature: String::new(),
-            key_version: 0,
-            ..receipt.clone()
-        };
-        let hash = Sha256::digest(serde_json::to_vec(&content).unwrap());
+        receipt.content_hash = String::new();
+        let hash = Sha256::digest(serde_json::to_vec(receipt).unwrap());
         receipt.content_hash = hash.iter().map(|byte| format!("{byte:02x}")).collect();
         let Receipt {
             id,
@@ -1226,6 +1221,7 @@ async fn a_receipt_that_was_changed_stops_the_company() {
     for change in [
         "update receipts set total = total + 1 where number = 1",
         "update receipts set waives_withholding = true where number = 1",
+        "update receipts set key_version = 99, signature = repeat('A', 172) where number = 1",
         "update receipt_lines set amount = 1.00 where amount = 10",
         "update receipt_payments set date = date - 1 where amount = 10",
         "delete from receipt_withholdings",
@@ -1452,6 +1448,53 @@ async fn receipts_go_on_with_a_new_key() {
     let shown = forgot.receipt(company, &it.it.company.ana, second.id).await;
     assert!(matches!(shown, Err(IssueError::UnknownKey(2))), "{shown:?}");
     assert!(!it.it.is_stopped().await);
+}
+
+/// Without the key of a receipt, nothing says whether its signature is right. The rest still shows what was
+/// changed, there or in another receipt of the same invoice.
+#[tokio::test]
+async fn an_unknown_key_does_not_hide_a_changed_receipt() {
+    let changes = [
+        "delete from receipt_cancellations",
+        "update receipt_lines set amount = 9.00 where amount = 10",
+        "update receipts set number = 5, document_number = 'RG R/5' where number = 1;
+         update series set last_number = 5 where kind = 'RG'",
+    ];
+    // Each one by itself, because the first one to notice stops the company.
+    for (change, checks) in changes.iter().flat_map(|it| [(*it, true), (*it, false)]) {
+        let mut it = receipts().await;
+        let invoice = it.it.issue().await;
+        let first = it.receive(&invoice, "11").await;
+        it.cancel(&first).await.unwrap();
+        // The key of the first ones isn't there any more.
+        let new = Signing::with_version(&it.it.server, 2);
+        let only_new = Keys::from([(2, new.key())]);
+        let pool = it.it.server.pool(APP).await;
+        let both = Keys::from([(1, it.it.signing.key()), (2, new.key())]);
+        let issuer = Issuer::new(pool.clone(), both, new.program(), common::producer());
+        let content = it.content(&[(&invoice, "10")]);
+        let request = it.request(Uuid::now_v7(), &content);
+        issuer.await.unwrap().issue_receipt(request).await.unwrap();
+        it.tamper(change).await;
+        if checks {
+            let checker = Checker::new(it.it.server.pool(CHECKS).await, only_new);
+            let result = checker.await.unwrap().verify(it.it.company.id).await;
+            assert!(
+                matches!(result, Err(IssueError::UnknownKey(1))),
+                "{result:?}"
+            );
+        } else {
+            let forgot = Issuer::new(pool, only_new, new.program(), common::producer());
+            let content = it.content(&[(&invoice, "1")]);
+            let request = it.request(Uuid::now_v7(), &content);
+            let result = forgot.await.unwrap().issue_receipt(request).await;
+            assert!(
+                matches!(result, Err(ReceiptError::Other(IssueError::Stopped))),
+                "{change}: {result:?}"
+            );
+        }
+        assert!(it.it.is_stopped().await, "{change}, {checks}");
+    }
 }
 
 /// Despacho n.º 8632/2014, 3.4.3. Once someone confirms a clock that is behind, the last document of the

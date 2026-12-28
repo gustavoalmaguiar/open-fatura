@@ -567,7 +567,7 @@ requests! {
         answer: [200] Receipt,
         errors: [
             SignedOut, MustChangePassword, NotAllowed, NotFound, AlreadyIssued, NeedsConfirmation,
-            CompanyStopped, NoProducer, InvalidReceipt
+            CompanyStopped, NoProducer, InvalidReceipt, SigningUnavailable, KeyReused, KeyNotProved
         ],
     }
     /// The last issued comes first. The cancelled ones are also here, and say so.

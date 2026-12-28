@@ -1065,7 +1065,8 @@ fn only_issuing_waits_for_a_signature() {
             Code::KeyNotProved,
         ] {
             let signs = request.spec().errors.contains(&code);
-            assert_eq!(signs, *request == Request::IssueDraft, "{request:?}");
+            let issues = matches!(request, Request::IssueDraft | Request::IssueReceipt);
+            assert_eq!(signs, issues, "{request:?}");
         }
     }
 }

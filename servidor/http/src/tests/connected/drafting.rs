@@ -966,7 +966,7 @@ async fn a_key_that_is_not_the_right_one_issues_nothing() {
 }
 
 /// What the database takes for the key of the only version.
-async fn know_key(server: &Connected, key: Option<&[u8]>) {
+pub(super) async fn know_key(server: &Connected, key: Option<&[u8]>) {
     let mut admin = server.place.postgres.connect(ADMIN).await;
     let alone = "set session_replication_role = replica";
     admin.execute(alone).await.unwrap();

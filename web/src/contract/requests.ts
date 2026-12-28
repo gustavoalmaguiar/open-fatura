@@ -490,7 +490,7 @@ export const issueReceipt = (company: string, id: string, body: T.ReceiptContent
     address: path`/app/companies/${company}/receipts/${id}/issue`,
     statuses: [200],
     fields: ['id', 'series_id', 'document_number', 'atcud', 'date', 'system_entry_date', 'user_code', 'training', 'customer', 'lines', 'payments', 'withholdings', 'waives_withholding', 'totals', 'cancellation', 'original_printed'],
-    errors: ['signed_out', 'must_change_password', 'not_allowed', 'not_found', 'already_issued', 'needs_confirmation', 'company_stopped', 'no_producer', 'invalid_receipt'],
+    errors: ['signed_out', 'must_change_password', 'not_allowed', 'not_found', 'already_issued', 'needs_confirmation', 'company_stopped', 'no_producer', 'invalid_receipt', 'signing_unavailable', 'key_reused', 'key_not_proved'],
     id, body, signal,
   })
 
