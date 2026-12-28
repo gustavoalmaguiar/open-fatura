@@ -214,15 +214,15 @@ fn read() -> String {
                 date_trunc('second', p.usual_price_since) > of_price.saved_at, false
             ),
             'vat_is_newer', coalesce(
-                date_trunc('second', p.usual_vat_since) > of_vat.saved_at, false
+                date_trunc('second', p.usual_vat_since) > of_vat.vat_since, false
             ),
             'price_sale', {},
             'vat_sale', {}
         )
         from companies c
             join products p on p.company_id = current_company() and p.id = $1
-            left join lateral last_sale(p.id, $2, true) of_price on true
-            left join lateral last_sale(p.id, $2, false) of_vat on true
+            left join lateral last_sale(p.id, $2, true, $3) of_price on true
+            left join lateral last_sale(p.id, $2, false, $3) of_vat on true
         where c.id = current_company() and ($2 is null or exists (
             select from customers where company_id = current_company() and id = $2
         ))",
@@ -238,17 +238,6 @@ fn home_region(time_zone: &str) -> TaxRegion {
         "Atlantic/Madeira" => TaxRegion::MADEIRA,
         _ => TaxRegion::MAINLAND,
     }
-}
-
-/// The category of VAT and the reason for not having it.
-type Vat = (String, Option<String>);
-
-fn is_taxed((category, _): &Vat) -> bool {
-    VatCategory::from_code(category).is_some_and(VatCategory::is_taxed)
-}
-
-fn reason((_, code): &Vat) -> Option<ExemptionReason> {
-    code.as_deref().and_then(ExemptionReason::from_code)
 }
 
 /// Which sources have something to say, with the last sale first.
@@ -284,53 +273,49 @@ impl Known {
         from.into_iter().filter_map(price).collect()
     }
 
-    /// Also the reason that doesn't apply on that date, if there is one.
+    /// Also the reason that doesn't apply on that date, if there is one. Then the other source is what is left.
     fn vat(&self, date: &str, tax_point_date: &str) -> (Vec<ProposedVat>, Option<String>) {
-        let sale = self.vat_sale.as_ref();
-        let last: Option<Vat> = sale.map(|it| (it.vat_category.clone(), it.exemption_code.clone()));
-        let record = self.usual.vat_category.clone();
-        let record: Option<Vat> = record.map(|it| (it, self.usual.exemption_code.clone()));
-        // The record can only say something about the product.
-        let is_theirs = last
-            .as_ref()
-            .and_then(reason)
-            .is_some_and(ExemptionReason::depends_on_customer);
-        let changed = self.vat_is_newer && !is_theirs && last != record;
-        let rates = last.as_ref().is_some_and(is_taxed) && record.as_ref().is_some_and(is_taxed);
-        let from = if changed && rates {
-            // The product went from one rate to another, and that's for everyone.
-            vec![ProposalSource::Record]
-        } else {
-            sources(last.is_some(), record.is_some(), changed)
+        let mut ended = None;
+        let mut on_date = |category: &str, code: Option<&String>| {
+            let reason = code.and_then(|it| ExemptionReason::from_code(it));
+            if reason.is_some_and(|it| !it.is_valid_on(date)) {
+                ended = ended.take().or(code.cloned());
+                return None;
+            }
+            Some((category.to_string(), reason))
         };
+        let sale = self.vat_sale.as_ref();
+        let last = sale.and_then(|it| on_date(&it.vat_category, it.exemption_code.as_ref()));
+        let record = self.usual.vat_category.as_ref();
+        let record = record.and_then(|it| on_date(it, self.usual.exemption_code.as_ref()));
+
+        // The record can only say something about the product.
+        let reason = last.as_ref().and_then(|(_, reason)| *reason);
+        let is_theirs = reason.is_some_and(ExemptionReason::depends_on_customer);
+        // Nobody's rate changes in silence.
+        let both = self.vat_is_newer && !is_theirs && last != record;
         // It depends on where the customer is, and never on the product.
         let region = sale.map_or(home_region(&self.time_zone).code(), |it| &it.tax_region);
-        let (mut proposed, mut ended) = (Vec::new(), None);
-        for source in from {
-            let (vat, sale) = match source {
-                ProposalSource::LastSale => (&last, sale),
-                ProposalSource::Record => (&record, None),
+        let vat = |source| {
+            let ((category, reason), sale) = match source {
+                ProposalSource::LastSale => (last.clone()?, sale),
+                ProposalSource::Record => (record.clone()?, None),
             };
-            let Some(vat) = vat else { continue };
-            let reason = reason(vat);
-            if reason.is_some_and(|it| !it.is_valid_on(date)) {
-                ended = ended.or(vat.1.clone());
-                continue;
-            }
             let percent = TaxRegion::from_code(region)
-                .zip(VatCategory::from_code(&vat.0))
+                .zip(VatCategory::from_code(&category))
                 .and_then(|(region, category)| vat_rate(region, category, tax_point_date));
-            proposed.push(ProposedVat {
+            Some(ProposedVat {
                 source,
                 tax_region: region.into(),
-                vat_category: vat.0.clone(),
+                vat_category: category,
                 vat_percent: percent.map(in_text),
-                exemption_code: vat.1.clone(),
+                exemption_code: reason.map(|it| it.code().into()),
                 exemption_mention: reason.map(|it| it.mention().into()),
                 sale: sale.cloned(),
-            });
-        }
-        (proposed, ended)
+            })
+        };
+        let from = sources(last.is_some(), record.is_some(), both);
+        (from.into_iter().filter_map(vat).collect(), ended)
     }
 }
 
@@ -354,10 +339,15 @@ impl Issuer {
             }
         }
         let (mut tx, _) = begin_to_write(&self.pool, request.company, request.session).await?;
+        let customer_reasons: Vec<_> = ExemptionReason::all()
+            .filter(|it| it.depends_on_customer())
+            .map(ExemptionReason::code)
+            .collect();
         // Safe, because all of it is written here.
         let known: Option<Json<Known>> = sqlx::query_scalar(AssertSqlSafe(read()))
             .bind(request.product)
             .bind(request.customer)
+            .bind(customer_reasons)
             .fetch_optional(&mut *tx)
             .await?;
         let Json(known) = known.ok_or(IssueError::NotFound)?;

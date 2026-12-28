@@ -122,7 +122,7 @@ const MIGRATIONS: [(i64, &str, &str); 18] = [
 
 /// Something that only the last migration makes. Whoever adds a migration changes this too, and
 /// `only_the_last_migration_makes_the_tables_ready` in `tests/migrating.rs` fails until then.
-const LAST_MADE: &str = "last_sale(uuid, uuid, boolean)";
+const LAST_MADE: &str = "last_sale(uuid, uuid, boolean, text[])";
 
 /// Whether [`migrate`] already ran with this version. Any account can ask, because the ones that the
 /// application uses can't read which migrations ran.

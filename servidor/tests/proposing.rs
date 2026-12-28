@@ -193,14 +193,14 @@ async fn proposes_what_is_known_and_says_where_it_comes_from() {
     assert_eq!(terms_of_sale, ["3", "h", "50", "10"]);
     assert_eq!(from_sale.vat[0].sale.as_ref(), Some(last));
 
-    // Someone changes the record after the sale. The price can be one that was agreed with this customer, so a
-    // person chooses. The rate is about the product.
+    // Someone changes the record after the sale. The price can be one that was agreed with this customer, and
+    // nobody's rate changes in silence, so a person chooses.
     set_usual(&it, terms("65", "RED", "")).await;
     age_usual(&it, 60).await;
     let newer = propose(&it).await;
     assert_eq!(prices(&newer), [("50", LastSale), ("65", Record)]);
-    let expected = ("RED", "PT", Some("6"), None, Record);
-    assert_eq!(vat(&newer), Some(expected));
+    let record = ("RED", "PT", Some("6"), None, Record);
+    assert_eq!(vats(&newer), [expected, record]);
     assert_eq!(newer.prices[0].sale.as_ref().unwrap().unit_price, "50");
 
     // The same price written in another way is no doubt.
@@ -213,7 +213,9 @@ async fn proposes_what_is_known_and_says_where_it_comes_from() {
     // And then sold it again, which answers it for the next one.
     set_usual(&it, terms("65", "RED", "")).await;
     sell(&mut it, "unit_price = 55").await;
-    assert_eq!(price(&propose(&it).await), Some(("55", LastSale)));
+    let answered = propose(&it).await;
+    assert_eq!(price(&answered), Some(("55", LastSale)));
+    assert_eq!(vat(&answered), Some(expected));
 
     // What this customer pays says nothing about the others.
     for customer in [None, Some(another_customer(&mut it).await)] {
@@ -432,6 +434,17 @@ async fn the_reason_goes_by_the_document_and_the_rate_by_the_operation() {
             .any(|it| it.field == Some("exemption_code"));
         assert_eq!(refused, !applies, "{date}");
     }
+    // Then what the record says is what is left.
+    set_usual(&it, terms("50", "RED", "")).await;
+    let request = ProposalRequest {
+        date: Some("2026-06-30"),
+        ..asking(&it.company)
+    };
+    let proposal = it.issuer.propose_line(request).await.unwrap();
+    let record = ("RED", "PT", Some("6"), None, Record);
+    assert_eq!(vat(&proposal), Some(record));
+    assert_eq!(proposal.ended_exemption.as_deref(), Some("M35"));
+
     // The old rate of Madeira, for something from before it changed.
     sell(
         &mut it,
@@ -555,6 +568,53 @@ async fn only_a_sale_that_still_stands_counts() {
     // The first of the two lines with this product, and nothing in between.
     it.issue().await;
     is(&it, "10.01").await;
+}
+
+/// Something for free can have a reason just because it's free, and that says nothing about the next sale.
+#[tokio::test]
+async fn a_free_sample_only_says_the_vat_if_it_is_about_the_customer() {
+    let mut it = setup().await;
+    set_usual(&it, terms("50", "NOR", "")).await;
+    let free = async |it: &mut Setup, set: &str| {
+        sell(it, &format!("unit_price = 0, {set}")).await;
+        vat(&propose(it).await).map(|(category, _, _, reason, source)| {
+            (category.to_string(), reason.map(str::to_string), source)
+        })
+    };
+    let without = |reason: &str| {
+        format!("vat_category = 'ISE', vat_percent = 0, exemption_code = '{reason}'")
+    };
+    let record = ("NOR".to_string(), None, Record);
+    assert_eq!(free(&mut it, &without("M99")).await, Some(record));
+    // With an older sale, it's that one.
+    sell(&mut it, "vat_category = 'RED', vat_percent = 6").await;
+    let older = ("RED".to_string(), None, LastSale);
+    assert_eq!(free(&mut it, &without("M99")).await, Some(older));
+    // These two say something.
+    let rate = ("INT".to_string(), None, LastSale);
+    let set = "vat_category = 'INT', vat_percent = 13";
+    assert_eq!(free(&mut it, set).await, Some(rate));
+    let theirs = ("ISE".to_string(), Some("M40".to_string()), LastSale);
+    assert_eq!(free(&mut it, &without("M40")).await, Some(theirs));
+}
+
+/// What a note said is as new as the note, and not as the sale.
+#[tokio::test]
+async fn a_note_after_the_record_is_the_newest() {
+    let mut it = setup().await;
+    set_usual(&it, terms("50", "NOR", "")).await;
+    let invoice = sell(&mut it, "unit_price = 50").await;
+    // Documents have no fractions of a second.
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    set_usual(&it, terms("50", "INT", "")).await;
+    let sale = ("NOR", "PT", Some("23"), None, LastSale);
+    let record = ("INT", "PT", Some("13"), None, Record);
+    assert_eq!(vats(&propose(&it).await), [sale, record]);
+    let set = "corrects_vat = true, quantity = null, unit_price = null, units_returned = null,
+        vat_category = 'RED', vat_percent = 6";
+    correct(&mut it, "NC", &invoice, ("1", "1"), set).await;
+    let corrected = ("RED", "PT", Some("6"), None, LastSale);
+    assert_eq!(vat(&propose(&it).await), Some(corrected));
 }
 
 /// The price stays, and the VAT is the one that it should have had.
@@ -823,7 +883,7 @@ async fn nothing_comes_from_another_company() {
     // Nor through the function by itself.
     let mut app = it.server.connect(APP).await;
     let (product, customer) = (it.company.product, it.company.customer);
-    let count = format!("select count(*) from last_sale('{product}', '{customer}', false)");
+    let count = format!("select count(*) from last_sale('{product}', '{customer}', false, '{{}}')");
     assert_eq!(other.get::<i64>(&mut app, &count).await, 0);
     assert_eq!(it.company.get::<i64>(&mut app, &count).await, 1);
 }

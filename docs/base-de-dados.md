@@ -420,14 +420,12 @@ Um artigo pode ter um preço, uma categoria de IVA e um motivo de isenção habi
 |---|---|
 | O cliente já comprou o artigo | O preço e o IVA dessa venda, com a taxa do dia da operação |
 | Alguém preencheu depois uma ficha que estava vazia | O mesmo: isso não diz nada sobre quem já comprava |
-| Alguém mudou o preço na ficha depois dessa venda | Os dois, e a pessoa escolhe: o da venda pode ter sido combinado com o cliente |
-| Alguém mudou a taxa na ficha depois dessa venda | A da ficha, porque foi o artigo que mudou |
-| O mesmo, mas a venda ou a ficha são sem IVA | Os dois, e a pessoa escolhe |
-| O mesmo, mas a venda foi sem IVA por causa de quem compra | A da venda. A ficha só fala do artigo |
+| Alguém mudou o preço ou o IVA na ficha depois dessa venda | Os dois, e a pessoa escolhe: o preço da venda pode ter sido combinado com o cliente, e a taxa de um cliente nunca muda em silêncio |
+| O mesmo, mas a venda foi sem IVA por causa de quem compra | O IVA da venda. A ficha só fala do artigo |
 | O cliente nunca o comprou, ou é um consumidor final | A ficha |
 | A venda foi noutra região, ou noutro país | O IVA dessa região, também quando a categoria vem da ficha, porque é provável que o cliente lá continue. Não se conhecem as taxas de outros países, e essa fica por escrever |
 | A unidade do artigo mudou desde a venda | O preço da ficha, ou nenhum |
-| A lei já não tem o motivo de isenção na data da fatura | Esse não, e diz que motivo era |
+| A lei já não tem o motivo de isenção na data da fatura | Esse não, e diz que motivo era. Fica o da ficha, se houver |
 | Ninguém sabe | Nada |
 
 **O preço e o IVA têm datas separadas na ficha.** Subir um preço em janeiro não pode pôr em dúvida o IVA de um cliente que nunca o teve. A venda seguinte fica a ser a mais recente, e por isso só se pergunta uma vez.
@@ -440,9 +438,9 @@ Um artigo pode ter um preço, uma categoria de IVA e um motivo de isenção habi
 
 **O preço é o de uma unidade.** Se a unidade do artigo mudar, o preço da ficha apaga-se, a não ser que se escreva outro na mesma gravação. Fica guardado o que saiu, em `dropped_price`, até haver um novo. Assim, a resposta di-lo, e repetir o mesmo pedido continua a resultar.
 
-**As vendas que não contam** são as anuladas e as que foram creditadas por inteiro. Nesses casos conta a anterior. Uma devolução de parte das unidades não muda nada. Se uma nota corrigiu o IVA, propõe-se o corrigido.
+**As vendas que não contam** são as anuladas e as que foram creditadas por inteiro. Nesses casos conta a anterior. Uma devolução de parte das unidades não muda nada. Se uma nota corrigiu o IVA, propõe-se o corrigido, que conta a partir da data da nota.
 
-**Para o preço, também não contam** as que tiveram o preço corrigido por uma nota, nem o que se deu, a zero ou com 100% de desconto. Continuam a dizer o IVA do cliente. Por isso, o preço pode vir de uma venda e o IVA de outra mais recente.
+**Para o preço, também não contam** as que tiveram o preço corrigido por uma nota, nem o que se deu, a zero ou com 100% de desconto. Continuam a dizer o IVA do cliente, e por isso o preço pode vir de uma venda e o IVA de outra mais recente. O que se deu só conta para o IVA se tiver uma taxa, ou um motivo que dependa de quem compra: outro qualquer pode lá estar só por ser grátis.
 
 **Só se olha para os documentos mais recentes do cliente:** até 200, e sem começar mais nenhum depois de 4000 linhas. Se a venda for mais antiga, vale a ficha. Com 200 faturas de 2000 linhas, que é o máximo de cada uma, a proposta levou 22 a 78 ms, medida a 28 de dezembro de 2026, seis vezes seguidas, num MacBook com M5 Pro ocupado com outros trabalhos (carga de 25). Se a mesma fatura tiver o artigo em várias linhas, conta a primeira. A venda não se confere, como numa lista: se alguém a tiver alterado, quem o descobre é a emissão.
 

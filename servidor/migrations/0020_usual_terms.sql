@@ -53,20 +53,31 @@ create trigger follows_usual_terms before insert or update on products
     for each row execute function follow_usual_terms();
 
 -- The last sale of a product to a customer that still stands: not the ones that were cancelled, and not the ones
--- with nothing left. A note may have corrected its VAT, and then this is the one that the line should have had.
+-- with nothing left. A note may have corrected its VAT, and then this is the one that the line should have had, and
+-- `vat_since` is when the note was issued.
 --
 -- With `p_with_price`, also not the ones whose price is no guide for the next one: what a note corrected, and what
--- was given for free.
+-- was given for free. Without it, what was given for free only counts if its VAT says something about the next sale:
+-- a rate, or one of the reasons in `p_customer_reasons`. Any other can be there just because it was free.
 --
 -- Only the newest documents of the customer are looked at, up to 200 of them and some thousands of lines, so that
 -- one with many or with long ones takes about as long as the others.
-create function last_sale(p_product uuid, p_customer uuid, p_with_price boolean) returns table (
-    document_id uuid, document_number text, document_date date, saved_at timestamptz, quantity numeric,
+create function last_sale(
+    p_product uuid, p_customer uuid, p_with_price boolean, p_customer_reasons text[]
+) returns table (
+    document_id uuid, document_number text, document_date date, saved_at timestamptz,
+    vat_since timestamptz, quantity numeric,
     unit text, unit_price numeric, discount_percent numeric, tax_region text, vat_category text,
     vat_percent numeric, exemption_code text
 ) language sql stable as $$
-    select d.id, d.document_number, d.date, d.saved_at, l.quantity, l.unit, l.unit_price,
-        l.discount_percent, l.tax_region, t.vat_category, t.vat_percent, t.exemption_code
+    select d.id, d.document_number, d.date, d.saved_at,
+        greatest(d.saved_at, (
+            select max(n.saved_at) from active_notes(d.id) n
+                join document_lines c on c.company_id = current_company() and c.document_id = n.id
+            where c.corrects_line = l.line_number and c.charged_vat_percent is not null
+        )),
+        l.quantity, l.unit, l.unit_price, l.discount_percent, l.tax_region, t.vat_category,
+        t.vat_percent, t.exemption_code
     from (
         select r.*, sum(m.lines) over (
             order by r.saved_at desc, r.series_id desc, r.number desc
@@ -88,7 +99,7 @@ create function last_sale(p_product uuid, p_customer uuid, p_with_price boolean)
             where s.company_id = current_company() and s.document_id = d.id
                 and s.product_id = p_product and s.corrects_line is null
                 and (credited_line(d.id, s.line_number, null)).returned < s.quantity
-                and (not p_with_price or (
+                and case when p_with_price then
                     s.unit_price > 0 and s.discount_percent < 100 and not exists (
                         select from active_notes(d.id) n
                             join document_lines c
@@ -96,7 +107,12 @@ create function last_sale(p_product uuid, p_customer uuid, p_with_price boolean)
                         where c.corrects_line = s.line_number and not c.units_returned
                             and c.charged_vat_percent is null
                     )
-                ))
+                else
+                    (s.unit_price > 0 and s.discount_percent < 100) or exists (
+                        select from current_tax(d.id, s.line_number, null) v
+                        where v.vat_percent > 0 or v.exemption_code = any(p_customer_reasons)
+                    )
+                end
             order by s.line_number limit 1
         ) l
         cross join lateral current_tax(d.id, l.line_number, null) t
