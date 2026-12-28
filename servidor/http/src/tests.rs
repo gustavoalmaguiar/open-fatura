@@ -163,7 +163,12 @@ impl Connected {
 
     /// The example of the contract, from someone who works in this company.
     fn example(&self, request: Request) -> Asking {
-        let mut asking = Asking::example(request).signed_in(&self.company.ana);
+        // Only administrators find out whether there is something to cancel.
+        let session = match request {
+            Request::CancelDocument => &self.company.chefe,
+            _ => &self.company.ana,
+        };
+        let mut asking = Asking::example(request).signed_in(session);
         let company = format!("/companies/{}", self.company.id);
         asking.path = asking.path.replace(EXAMPLE, &company);
         if request == Request::SignOut {
@@ -487,11 +492,14 @@ async fn every_request_of_the_contract_has_an_answer() {
             | Request::SaveProduct
             | Request::GetDraft
             | Request::SaveDraft
+            | Request::SaveNote
             | Request::DeleteDraft
             | Request::CheckDraft
             | Request::IssueDraft
             | Request::GetDocument
-            | Request::PrintDocument => "not_found",
+            | Request::PrintDocument
+            | Request::GetCorrectable
+            | Request::CancelDocument => "not_found",
             Request::GetSession
             | Request::GetCompany
             | Request::ListSeries

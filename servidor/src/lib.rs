@@ -12,6 +12,7 @@ mod integrity;
 mod issue;
 mod letters;
 mod list;
+mod note;
 mod print;
 mod problem;
 mod reading;
@@ -27,7 +28,7 @@ pub use access::{
     check_choices, create_company, expire_password, invite_administrator, list_companies,
     reset_access,
 };
-pub use cancel::{CancelRequest, Cancellation};
+pub use cancel::{CancelRequest, Cancellation, check_reason};
 pub use check::{DraftCheck, DraftTotals};
 pub use document::{Document, DocumentLine, DocumentTax, Issued};
 pub use draft::{
@@ -41,6 +42,10 @@ pub use integrity::{Checked, Checker, Keys, WrongKey, registered_keys};
 pub use issue::{CorrectionError, IssueError, IssueRequest, Issuer, Producer};
 pub use letters::is_hidden;
 pub use list::{DocumentReference, DocumentSummary, DraftSummary, Page};
+pub use note::{
+    Correctable, CorrectableLine, LineChange, NoteChange, NoteContent, NoteCorrection, NoteLine,
+    NoteVatLine, SaveNote,
+};
 pub use print::{PrintRequest, Printed, PrintingError, PrintingProgram};
 pub use problem::{FieldProblem, ProblemCode};
 pub use reading::{CompanyCard, OpenSeries, ShownDocument};

@@ -211,7 +211,7 @@ impl Pace {
 
     pub fn of(request: Request, limits: &Limits) -> Self {
         match request {
-            Request::SaveDraft => Self {
+            Request::SaveDraft | Request::SaveNote => Self {
                 longest: LONGEST_DRAFT,
                 whole: limits.draft,
                 pause: limits.pause,

@@ -5,10 +5,11 @@ use crate::answer::{Answer, Failure};
 use crate::asked::Asked;
 use crate::people::{self, role};
 use crate::records::USUAL_PAGE;
-use crate::refusals::refused;
+use crate::refusals::{confirmed, refused, refused_cancellation};
 use base64ct::{Base64, Encoding};
 use open_fatura_servidor::{
-    Access, DocumentTax, Issued, Issuer, Page, PrintRequest, PrintingProgram, ShownDocument,
+    Access, CancelRequest, Cancellation, DocumentReference, DocumentTax, Issued, Issuer, Page,
+    PrintRequest, PrintingProgram, ShownDocument,
 };
 use open_fatura_servidor_contract as contract;
 use open_fatura_servidor_contract::{Day, Decimal};
@@ -83,6 +84,82 @@ pub(crate) fn tax(tax: DocumentTax) -> Result<contract::Tax, Failure> {
     })
 }
 
+/// What is left to correct in an invoice.
+pub(crate) async fn get_correctable(issuer: &Issuer, asked: &Asked) -> Result<Answer, Failure> {
+    let company = asked.company()?;
+    let found = issuer
+        .correctable(company, asked.session()?, asked.id()?)
+        .await
+        .map_err(|error| refused(error, company))?;
+    let credited = found.is_credited();
+    let lines = found.lines.into_iter().map(|line| {
+        Ok(contract::CorrectableLine {
+            line_number: line.line_number,
+            units_left: line.units_left().map(Decimal),
+            value_left: line.value_left().map(Decimal),
+            unit_price_now: line.unit_price_now().map(Decimal),
+            left_of_returned: line.left_of_returned().map(Decimal),
+            description: line.description,
+            unit: line.unit,
+            quantity: Decimal(line.quantity),
+            unit_price: Decimal(line.unit_price),
+            discount_percent: Decimal(line.discount_percent),
+            tax_region: line.tax_region,
+            vat_category: named(&line.vat_category)?,
+            vat_percent: Decimal(line.vat_percent),
+            exemption_code: line.exemption_code,
+        })
+    });
+    let left = found.left.into_iter().map(tax);
+    Answer::json(&contract::Correctable {
+        id: found.invoice.id,
+        document_number: found.invoice.document_number,
+        date: Day(found.date),
+        cash_vat: found.cash_vat,
+        cancelled: found.cancelled,
+        credited,
+        notes: found.notes.into_iter().map(reference).collect(),
+        left: left.collect::<Result<_, _>>()?,
+        lines: lines.collect::<Result<_, Failure>>()?,
+    })
+}
+
+fn reference(it: DocumentReference) -> contract::DocumentReference {
+    contract::DocumentReference {
+        id: it.id,
+        document_number: it.document_number,
+    }
+}
+
+/// Asking again gives the cancellation that exists. A refusal is only about this request.
+pub(crate) async fn cancel_document(issuer: &Issuer, asked: &Asked) -> Result<Answer, Failure> {
+    let contract::CancelDocument {
+        reason,
+        original_recovered,
+        confirmed: warnings,
+    } = asked.body()?;
+    let company = asked.company()?;
+    let request = CancelRequest {
+        company,
+        session: asked.session()?,
+        document: asked.id()?,
+        reason: &reason,
+        original_recovered,
+        confirmed: &confirmed(&warnings),
+    };
+    let cancellation = issuer.cancel(request).await;
+    let cancellation = cancellation.map_err(|error| refused_cancellation(error, company, &reason));
+    Answer::json(&cancelled(cancellation?))
+}
+
+fn cancelled(it: Cancellation) -> contract::Cancellation {
+    contract::Cancellation {
+        system_entry_date: it.system_entry_date,
+        user_code: it.user_code,
+        reason: it.reason,
+    }
+}
+
 pub(crate) async fn list_documents(issuer: &Issuer, asked: &Asked) -> Result<Answer, Failure> {
     let contract::ListDocuments {
         customer_id,
@@ -110,10 +187,7 @@ pub(crate) async fn list_documents(issuer: &Issuer, asked: &Asked) -> Result<Ans
             vat: Decimal(it.vat),
             gross: Decimal(it.gross),
             is_cancelled: it.is_cancelled,
-            corrects: it.corrects.map(|it| contract::DocumentReference {
-                id: it.id,
-                document_number: it.document_number,
-            }),
+            corrects: it.corrects.map(reference),
             is_credited: it.is_credited,
             outstanding: it.outstanding.map(Decimal),
             to_return: it.to_return.map(Decimal),
@@ -176,11 +250,7 @@ pub(crate) fn document(shown: ShownDocument) -> Result<contract::Document, Failu
             .into_iter()
             .map(line)
             .collect::<Result<_, _>>()?,
-        cancellation: cancellation.map(|it| contract::Cancellation {
-            system_entry_date: it.system_entry_date,
-            user_code: it.user_code,
-            reason: it.reason,
-        }),
+        cancellation: cancellation.map(cancelled),
         original_printed,
         outstanding: outstanding.map(Decimal),
         to_return: to_return.map(Decimal),

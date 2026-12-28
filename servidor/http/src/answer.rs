@@ -76,7 +76,7 @@ impl Answer {
 /// Why there is no success.
 #[derive(Debug)]
 pub(crate) struct Failure {
-    problem: Box<Problem>,
+    pub(crate) problem: Box<Problem>,
     /// What happened, for the log. It's never what an error says about itself.
     cause: Option<Cause>,
 }
