@@ -513,6 +513,8 @@ Há um cuidado a ter. Se uma consulta filtrar a empresa com um parâmetro, além
 | Só as assinaturas | 1,0 s por 100 mil documentos |
 | **Assinaturas e conteúdo (`Checker::verify`)** | **6,4 s ± 1% por 100 mil documentos** |
 
+Mediu-se outra vez a 28 de dezembro de 2026, já a ler os documentos um a um e com a máquina muito mais ocupada (carga entre 24 e 48): 8,2 s ± 12% por 100 mil documentos, com 10 MB de memória.
+
 ### Exportar o SAF-T
 
 Mede-se com `scripts/measure-export.py`. Uma empresa com 100 mil documentos num ano, em 20 séries, com 2000 clientes e 5% de anulados. Cada exportação correu num processo só dela, três vezes. O tempo inclui conferir a empresa inteira.
@@ -524,6 +526,12 @@ Mede-se com `scripts/measure-export.py`. Uma empresa com 100 mil documentos num 
 | **O ano, com 100 mil documentos** | **18,3 s ± 4%** | **33 MB** | **177 MB** |
 
 O Postgres é o dos testes, com só 16 MB para guardar dados em memória, e a máquina tinha outros programas a gastar três núcleos. Com 128 MB, o ano demorou 16,8 s ± 1%. À mesma proporção, mil documentos demoram cerca de 0,2 s. Isso já não foi medido.
+
+**A tabela é de antes de os documentos se lerem um a um.** Agora o processo ocupa 10 MB a conferir e 11 MB a exportar os mesmos 100 mil. Para comparar os tempos, corremos as duas versões à vez sobre os mesmos 20 mil documentos, em quatro conjuntos de seis voltas: com nenhum, 5% e metade anulados, e outra vez com 5% e a versão final, porque as três primeiras davam a vez aos outros pedidos vezes demais.
+
+- **Ao conferir, não se viu diferença.** Demorou em média entre 0,84 e 1,01 vezes o que demorava.
+- **Exportar pode demorar um pouco mais.** Ficou em média entre 1,01 e 1,27 vezes o que demorava, e o programa gasta cerca de 25% mais processador na versão final. Com mais anulados não ficou pior.
+- **Isto não chega para ter a certeza.** A máquina estava muito ocupada (carga entre 19 e 48), e em todos os conjuntos o intervalo inclui o tempo de antes. Falta medir num servidor livre.
 
 ### Listar recibos e o que falta receber
 
