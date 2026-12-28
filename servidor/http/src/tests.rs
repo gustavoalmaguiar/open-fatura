@@ -24,7 +24,7 @@ use axum::http::{Request as HttpRequest, StatusCode};
 use axum::routing::get;
 use common::{Company, Signing};
 use hyper::body::Frame;
-use open_fatura_servidor::Session;
+use open_fatura_servidor::{Producer, Session};
 use open_fatura_servidor_contract::{COMMON_ERRORS, Code, Method, Problem, Request, SavedDraft};
 use serde_json::{Value, json};
 use std::collections::{HashMap, VecDeque};
@@ -131,11 +131,18 @@ impl Connected {
     }
 
     async fn start_in(place: Arc<Place>, limits: Limits, screens: Screens) -> Self {
-        let services = Arc::new(
-            Services::open(&place.outside, common::producer())
-                .await
-                .unwrap(),
-        );
+        Self::start_by(common::producer(), place, limits, screens).await
+    }
+
+    /// A version made by this producer.
+    async fn start_by(
+        producer: Producer,
+        place: Arc<Place>,
+        limits: Limits,
+        screens: Screens,
+    ) -> Self {
+        let services = Services::open(&place.outside, producer).await;
+        let services = Arc::new(services.unwrap());
         let company = Company::new(&place.postgres, 2).await;
         let origin = Origin::parse(HERE).unwrap();
         let server = Server::with(limits, |work| {
@@ -768,7 +775,7 @@ async fn what_someone_looks_for_has_limits() {
         "",
         "limit=1",
         "limit=200&q=",
-        "q=caf%C3%A9+%26+ch%C3%A1&after=01980000000070008000000000000001caf%C3%A9",
+        &format!("q=caf%C3%A9+%26+ch%C3%A1&after={}", server.company.customer),
     ] {
         let got = server.send(&customers.clone().query(right)).await;
         got.got_through(Request::ListCustomers);

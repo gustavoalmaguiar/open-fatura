@@ -1223,7 +1223,7 @@ export const problems: Record<T.Code, T.Problem> = {
   },
   draft_changed: {
     "code": "draft_changed",
-    "detail": "O rascunho mudou desde que o viu. Reveja-o antes de emitir.",
+    "detail": "Alguma coisa mudou desde que reviu este rascunho: o que lá está, uma ficha ou o dia da fatura. Reveja-o antes de emitir.",
     "errors": [],
     "retry_after": null,
     "status": 409,

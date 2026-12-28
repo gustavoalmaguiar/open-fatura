@@ -1260,7 +1260,7 @@ export type SavedProduct = {
  */
 export type Search = {
   /**
-   * Part of the name, the code or the NIF.
+   * Each word is part of the name, the code or the NIF, with or without accents.
    */
   q: string | null,
   /**

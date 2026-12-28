@@ -13,9 +13,9 @@ use crate::writing::{begin_to_write, finish_writing};
 use open_fatura_motor::{TaxRegion, is_likely_nif};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
+use sqlx::AssertSqlSafe;
 use sqlx::postgres::PgConnection;
 use sqlx::types::Json;
-use sqlx::{AssertSqlSafe, Row};
 use std::{error, fmt};
 use uuid::Uuid;
 
@@ -165,6 +165,8 @@ trait Record: DeserializeOwned + Send + Unpin + 'static {
     /// Where someone can look for part of a text.
     const LOOKED_IN: &'static str;
 
+    fn id(&self) -> Uuid;
+
     fn content(&self) -> &Self::Content;
 
     fn code(content: &mut Self::Content) -> &mut Option<String>;
@@ -227,6 +229,10 @@ impl Record for SavedCustomer {
                     'country', nullif(country, 'Desconhecido'),
                     'is_taxable_person', is_taxable_person))";
 
+    fn id(&self) -> Uuid {
+        self.id
+    }
+
     fn content(&self) -> &CustomerContent {
         &self.content
     }
@@ -275,6 +281,10 @@ impl Record for SavedProduct {
         jsonb_build_object('id', id, 'has_documents', has_documents, 'content',
                 jsonb_build_object('code', code, 'kind', kind, 'description', description,
                     'unit', unit))";
+
+    fn id(&self) -> Uuid {
+        self.id
+    }
 
     fn content(&self) -> &ProductContent {
         &self.content
@@ -415,18 +425,23 @@ fn simple(text: &str) -> String {
     )
 }
 
-/// Where a list goes on: the identifier of the last one, and its place in the order. It works even if someone
-/// changes that record.
-fn cursor(id: Uuid, place: &str) -> String {
-    format!("{}{place}", id.simple())
-}
+/// The most pieces of a search, because each one is looked for in every record. Each piece is a word, and the last
+/// one has all the words that are left, in the order they were written.
+const MOST_WORDS: usize = 8;
 
-fn read_cursor(cursor: &str) -> Result<(Uuid, &str), IssueError> {
-    let read = || {
-        let (id, place) = cursor.split_at_checked(32)?;
-        Some((Uuid::try_parse(id).ok()?, place))
+/// A pattern for each word, or nothing if there are none. Whatever is special in a pattern counts as it is.
+fn patterns(search: &str) -> Option<Vec<String>> {
+    let mut words: Vec<_> = search.split_whitespace().collect();
+    let rest = words.split_off(words.len().min(MOST_WORDS - 1)).join(" ");
+    words.extend((!rest.is_empty()).then_some(rest.as_str()));
+    let pattern = |word: &&str| {
+        let escaped = word
+            .replace('\\', r"\\")
+            .replace('%', r"\%")
+            .replace('_', r"\_");
+        format!("%{escaped}%")
     };
-    read().ok_or(IssueError::InvalidCursor)
+    (!words.is_empty()).then(|| words.iter().map(pattern).collect())
 }
 
 impl SavedCustomer {
@@ -525,8 +540,9 @@ impl Issuer {
         Ok(customer.with_warnings())
     }
 
-    /// The customers of a company, by name. `search` is part of the name, the code or the NIF, with or without
-    /// accents. `after` is the [`Page::next`] of the page before.
+    /// The customers of a company, by name. Each word of `search` is part of the name, the code or the NIF, with
+    /// or without accents. `after` is the [`Page::next`] of the page before. If someone changes the name of the
+    /// last one of a page, the next page goes on from its new place.
     pub async fn list_customers(
         &self,
         company: Uuid,
@@ -584,16 +600,33 @@ impl Issuer {
         after: Option<&str>,
         limit: u16,
     ) -> Result<Page<T>, IssueError> {
-        let after = after.map(read_cursor).transpose()?;
         let limit = limit.clamp(1, LONGEST_PAGE);
         let mut tx = begin_for(&self.pool, company, session).await?;
-        // Safe, because everything that goes in is written here. Only the ones of the page are turned into
-        // JSON. It reads every record of the company, which has thousands and not millions.
+        // Records never go away, so the identifier of the last one is enough to go on from it. Its name would
+        // stay in the logs of whoever is in front of the server.
+        let after: Option<(Uuid, String)> = match after {
+            None => None,
+            Some(cursor) => {
+                let id = cursor.parse().map_err(|_| IssueError::InvalidCursor)?;
+                // Safe, because everything that goes in is written here, as below.
+                let find = AssertSqlSafe(format!(
+                    "select {} from {} where company_id = current_company() and id = $1",
+                    simple(T::TITLE),
+                    T::TABLE
+                ));
+                let place = sqlx::query_scalar(find).bind(id).fetch_optional(&mut *tx);
+                Some((id, place.await?.ok_or(IssueError::InvalidCursor)?))
+            }
+        };
+        // Only the ones of the page are turned into JSON. It reads every record of the company, which has
+        // thousands and not millions. The patterns are worked out once, and the text once for each record.
         let list = AssertSqlSafe(format!(
-            "select {json} as record, id, place from (
+            "select {json} as record from (
                  select id as found, {place} as place from {table}
                  where company_id = current_company()
-                     and ($1::text is null or strpos({looked_in}, {search}) > 0)
+                     and ($1::text[] is null or {looked_in} like all (
+                         (select array_agg({pattern}) from unnest($1) as words(word))::text[]
+                     ))
              ) as found join {table} on company_id = current_company() and id = found
              where $2::uuid is null or (place, id) > ($3::text, $2)
              order by place, id limit $4",
@@ -601,29 +634,23 @@ impl Issuer {
             table = T::TABLE,
             place = simple(T::TITLE),
             looked_in = simple(T::LOOKED_IN),
-            search = simple("$1::text"),
+            pattern = simple("word"),
         ));
-        let mut rows = sqlx::query(list)
-            .bind(search.map(str::trim).filter(|it| !it.is_empty()))
-            .bind(after.map(|(id, _)| id))
-            .bind(after.map(|(_, place)| place))
+        let mut rows: Vec<Json<T>> = sqlx::query_scalar(list)
+            .bind(search.and_then(patterns))
+            .bind(after.as_ref().map(|(id, _)| id))
+            .bind(after.as_ref().map(|(_, place)| place))
             // One more, to know if there is another page.
             .bind(i64::from(limit) + 1)
             .fetch_all(&mut *tx)
             .await?;
         let has_more = rows.len() > usize::from(limit);
         rows.truncate(limit.into());
-        let next = match rows.last() {
-            Some(last) if has_more => Some(cursor(last.try_get("id")?, last.try_get("place")?)),
-            _ => None,
-        };
-        let items = rows.iter().map(|row| {
-            let Json(record) = row.try_get::<Json<T>, _>("record")?;
-            Ok(record)
-        });
+        let items: Vec<T> = rows.into_iter().map(|Json(record)| record).collect();
+        let last = items.last().filter(|_| has_more);
         Ok(Page {
-            items: items.collect::<Result<_, sqlx::Error>>()?,
-            next,
+            next: last.map(|last| last.id().to_string()),
+            items,
         })
     }
 

@@ -2,7 +2,16 @@
 //! Records, drafts and issuing. The cases are in docs/servidor-http.md.
 
 use super::*;
-use open_fatura_servidor::Producer;
+
+/// Not the one of the examples. The check digit is wrong, so nobody has it.
+const REAL: &str = "500000001";
+
+fn real_producer() -> Producer {
+    Producer {
+        nif: REAL.into(),
+        ..common::producer()
+    }
+}
 
 /// With a Postgres and a signing program that nobody else uses, for the tests that break them.
 async fn alone() -> Connected {
@@ -823,7 +832,9 @@ async fn the_signing_program_is_stopped() {
 /// As in every version, until there is a producer to put in it.
 #[tokio::test]
 async fn a_version_without_a_producer_only_shows() {
-    let server = Connected::usual().await;
+    let place = Arc::new(Place::new().await);
+    let limits = Limits::default();
+    let server = Connected::start_by(real_producer(), place, limits, Screens::default()).await;
     let mut ana = Browser::with(&server, &server.company.ana);
     let (issued, draft) = (ana.draft().await, ana.draft().await);
     let seen = ana.seen(issued).await;
@@ -833,7 +844,6 @@ async fn a_version_without_a_producer_only_shows() {
     assert!(!nobody.is_known());
     let services = Services::open(&server.place.outside, nobody).await.unwrap();
     let services = Arc::new(services);
-    let limits = Limits::default();
     let origin = Origin::parse(HERE).unwrap();
     let without = Server::with(limits, |work| {
         router(origin, Screens::default(), limits, work, services)
@@ -858,31 +868,34 @@ async fn a_version_without_a_producer_only_shows() {
 async fn a_made_up_producer_never_mixes_with_another() {
     let server = alone().await;
     let outside = &server.place.outside;
-    let real = Producer {
-        nif: "500000000".into(),
-        ..common::producer()
-    };
+    let (real, nobody) = (real_producer(), crate::producer::producer());
     // Nothing was issued yet.
     assert!(Services::open(outside, real.clone()).await.is_ok());
     let mut ana = Browser::with(&server, &server.company.ana);
     let draft = ana.draft().await;
     let seen = ana.seen(draft).await;
     ana.issue(draft, &seen).await;
-    let Err(reason) = Services::open(outside, real.clone()).await else {
-        panic!("it should have been refused");
-    };
-    assert!(reason.contains("produtor fictício"), "{reason}");
+    // Also by a version that issues nothing, or the first one that does would find it too late.
+    for normal in [real.clone(), nobody.clone()] {
+        let Err(reason) = Services::open(outside, normal).await else {
+            panic!("it should have been refused");
+        };
+        assert!(reason.contains("produtor fictício"), "{reason}");
+    }
     assert!(Services::open(outside, common::producer()).await.is_ok());
 
-    change(&server, "update documents set issuer_nif = '500000000'").await;
+    let real_ones = format!("update documents set issuer_nif = '{REAL}'");
+    change(&server, &real_ones).await;
     let Err(reason) = Services::open(outside, common::producer()).await else {
         panic!("it should have been refused");
     };
     assert!(reason.contains("versão verdadeira"), "{reason}");
     // A project can change hands.
     let other = Producer {
+        // Also with a wrong check digit.
         nif: "510000000".into(),
         ..real
     };
     assert!(Services::open(outside, other).await.is_ok());
+    assert!(Services::open(outside, nobody).await.is_ok());
 }

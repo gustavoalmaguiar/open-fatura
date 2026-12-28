@@ -64,6 +64,13 @@ impl Running {
         let mut child = program.spawn().unwrap();
         let mut log = BufReader::new(child.stderr.take().unwrap());
         let mut line = String::new();
+        // Until there is a producer to put in it (src/producer.rs).
+        log.read_line(&mut line).unwrap();
+        assert!(
+            line.starts_with("Esta versão não emite documentos"),
+            "{line}"
+        );
+        line.clear();
         log.read_line(&mut line).unwrap();
         let address = line.trim().strip_prefix("ready at ").unwrap().into();
         Self {
@@ -340,6 +347,7 @@ async fn it_checks_the_documents_when_it_starts() {
     }
     let mut admin = postgres.connect(common::ADMIN).await;
     let change = "set session_replication_role = replica;
+        update documents set issuer_nif = '500000001';
         update documents set customer_name = 'Outro' where number = 1";
     admin.execute(change).await.unwrap();
     let running = Running::start(&place);

@@ -49,8 +49,9 @@ codes! {
     OtherSite 403 "O pedido veio de outro endereço. Abra o programa no endereço habitual e tente outra vez.",
     /// Also a company that the person isn't in, so that nobody can find out which ones exist.
     NotFound 404 "Não existe, ou já não tem acesso.",
-    /// The screen may be showing an old draft. Read it again before asking again.
-    DraftChanged 409 "O rascunho mudou desde que o viu. Reveja-o antes de emitir.",
+    /// The draft, a record that it has or, without a date, the day. The screen may be showing an old one: read it
+    /// again before asking again.
+    DraftChanged 409 "Alguma coisa mudou desde que reviu este rascunho: o que lá está, uma ficha ou o dia da fatura. Reveja-o antes de emitir.",
     /// `to_confirm` has the ones that are missing, and `errors` has the text of each one. Ask again with
     /// them in `confirmed`.
     NeedsConfirmation 409 "É preciso confirmar os avisos antes de continuar.",

@@ -7,9 +7,11 @@ use crate::log;
 use open_fatura_servidor::Producer;
 use std::collections::BTreeSet;
 
-/// It can only be in a program for its own developers to try.
-#[cfg(all(feature = "example-producer", not(debug_assertions)))]
-compile_error!(
+/// It can only be in a program for its own developers to try, and nothing else compiles. It isn't a
+/// `compile_error!` because CodeQL reads the code with every feature, and would leave this file out.
+#[cfg(feature = "example-producer")]
+const _: () = assert!(
+    cfg!(debug_assertions),
     "no version for others can have a made-up producer: build it without `example-producer`"
 );
 
@@ -44,20 +46,22 @@ pub(crate) fn producer() -> Producer {
     }
 }
 
-/// Made-up documents never mix with others, because nobody can take them away afterwards. Two real producers
-/// can: a project can change hands, and stopping the program would leave its people without a way out.
+/// Made-up documents never mix with others, because nobody can take them away afterwards. A version without a
+/// producer refuses them too: it would only be found out much later, when the first one with a producer
+/// started, with the records of everybody already there. Two real producers can follow each other
+/// (docs/duvidas-at.md, 6.14).
 pub(crate) fn check(before: &BTreeSet<String>, producer: &Producer) -> Result<(), String> {
     let others = before.iter().any(|nif| *nif != producer.nif);
-    // Without a producer nothing is issued, so nothing mixes.
-    if !producer.is_known() || !others {
-        return Ok(());
-    }
     if producer.nif == EXAMPLE_NIF {
-        return Err(
-            "Esta compilação tem um produtor fictício, e a base de dados tem documentos de uma versão \
-             verdadeira. Crie outra base de dados para experimentar."
-                .into(),
-        );
+        return if others {
+            Err(
+                "Esta compilação tem um produtor fictício, e a base de dados tem documentos de uma versão \
+                 verdadeira. Crie outra base de dados para experimentar."
+                    .into(),
+            )
+        } else {
+            Ok(())
+        };
     }
     if before.contains(EXAMPLE_NIF) {
         return Err(
@@ -66,6 +70,13 @@ pub(crate) fn check(before: &BTreeSet<String>, producer: &Producer) -> Result<()
                 .into(),
         );
     }
-    log::note("the database has documents of a version made by someone else");
+    if !producer.is_known() {
+        log::note(
+            "Esta versão não emite documentos, porque não diz quem a produz. O resto funciona: \
+             veja docs/servidor-http.md, em Quem produz o programa.",
+        );
+    } else if others {
+        log::note("the database has documents of a version made by someone else");
+    }
     Ok(())
 }

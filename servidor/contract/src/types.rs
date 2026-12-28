@@ -185,7 +185,7 @@ pub enum DocumentKind {
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(deny_unknown_fields)]
 pub struct Search {
-    /// Part of the name, the code or the NIF.
+    /// Each word is part of the name, the code or the NIF, with or without accents.
     pub q: Option<String>,
     /// The `next` of the page before.
     pub after: Option<String>,

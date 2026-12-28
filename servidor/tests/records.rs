@@ -837,6 +837,14 @@ async fn finds_customers_by_part_of_the_name_the_code_or_the_nif() {
         ("_", &[]),
         ("  loja2 ", &["Zulmira"]),
         ("0123", &["Zulmira"]),
+        // Each word by itself, in any order and in any of the three.
+        ("exemplo CLIENTE", &["Cliente de Exemplo"]),
+        ("599 999 993 c1", &["Cliente de Exemplo"]),
+        ("cliente zulmira", &[]),
+        // More words than the ones that are looked for apart: the rest is as it's written.
+        ("c l i e n t e de exemplo", &["Cliente de Exemplo"]),
+        ("c l i e n t e exemplo de", &[]),
+        (r"\", &[]),
         ("ninguém", &[]),
     ] {
         assert_eq!(
@@ -848,7 +856,7 @@ async fn finds_customers_by_part_of_the_name_the_code_or_the_nif() {
     assert_eq!(customers_by_name(&it, Some("  ")).await.len(), 7);
 }
 
-/// Neither if the last one of the page changes its name before the next page.
+/// The page only says which one was the last, because the name of a customer would stay in other logs.
 #[tokio::test]
 async fn a_list_of_records_goes_on_from_where_it_was() {
     let it = setup().await;
@@ -875,6 +883,10 @@ async fn a_list_of_records_goes_on_from_where_it_was() {
     };
     let first = list(None).await;
     assert_eq!(found(&first), ids[..2]);
+    assert_eq!(first.next, Some(ids[1].to_string()));
+    let second = list(first.next.as_deref()).await;
+    assert_eq!((found(&second), &second.next), (ids[2..].to_vec(), &None));
+    // If someone changes its name meanwhile, the list goes on from there.
     let content = ProductContent {
         description: "Artigo Z".into(),
         ..product("B")
@@ -884,9 +896,9 @@ async fn a_list_of_records_goes_on_from_where_it_was() {
         .change_product(company, ana, ids[1], &content)
         .await;
     assert!(changed.is_ok());
-    let second = list(first.next.as_deref()).await;
-    assert_eq!(found(&second), ids[2..]);
-    for wrong in ["", "x", "é".repeat(40).as_str(), &"0".repeat(31)] {
+    assert!(found(&list(first.next.as_deref()).await).is_empty());
+    let nobody = Uuid::now_v7().to_string();
+    for wrong in ["", "x", &nobody, &it.company.product.to_string()[..35]] {
         let page = it
             .issuer
             .list_products(company, ana, None, Some(wrong), 2)
