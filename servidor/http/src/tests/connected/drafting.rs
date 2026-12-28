@@ -4,7 +4,7 @@
 use super::*;
 
 /// With a Postgres and a signing program that nobody else uses, for the tests that break them.
-async fn alone() -> Connected {
+pub(super) async fn alone() -> Connected {
     let place = Arc::new(Place::new().await);
     Connected::start_in(place, Limits::default(), Screens::default()).await
 }
@@ -33,7 +33,7 @@ fn sale(company: &Company) -> Value {
 }
 
 /// The header that some requests need: the revision that was read, or none to create.
-fn since(asking: Asking, revision: Option<i64>) -> Asking {
+pub(super) fn since(asking: Asking, revision: Option<i64>) -> Asking {
     match revision {
         Some(revision) => asking.with("If-Match", &format!("\"{revision}\"")),
         None => asking.with("If-None-Match", "*"),
@@ -41,26 +41,38 @@ fn since(asking: Asking, revision: Option<i64>) -> Asking {
 }
 
 /// Sends it, waits for the answer and never reads it.
-async fn lose(server: &Connected, asking: &Asking) {
+pub(super) async fn lose(server: &Connected, asking: &Asking) {
     let mut connection = server.connect().await;
     connection.write_all(&asking.bytes()).await.unwrap();
     timeout(LONG, connection.readable()).await.unwrap().unwrap();
 }
 
 impl Browser<'_> {
-    fn asking(&self, request: Request, id: Uuid, body: &Value) -> Asking {
+    pub(super) fn asking(&self, request: Request, id: Uuid, body: &Value) -> Asking {
         let asking = asking(self.server.company.id, request, id, body);
         asking.with("Cookie", self.cookie.as_ref().unwrap())
     }
 
-    async fn gets(&mut self, request: Request, id: Uuid) -> Value {
+    pub(super) async fn gets(&mut self, request: Request, id: Uuid) -> Value {
         let got = self.ask_about(request, id, Value::Null).await;
         assert_eq!(got.status, 200, "{request:?}");
         got.answers(request)
     }
 
     async fn save(&self, draft: Uuid, revision: Option<i64>, body: &Value) -> Got {
-        let asking = self.asking(Request::SaveDraft, draft, body);
+        self.save_as(Request::SaveDraft, draft, revision, body)
+            .await
+    }
+
+    /// Also for customers and products.
+    async fn save_as(
+        &self,
+        request: Request,
+        id: Uuid,
+        revision: Option<i64>,
+        body: &Value,
+    ) -> Got {
+        let asking = self.asking(request, id, body);
         self.server.send(&since(asking, revision)).await
     }
 
@@ -70,7 +82,7 @@ impl Browser<'_> {
     }
 
     /// A draft that can be issued.
-    async fn draft(&self) -> Uuid {
+    pub(super) async fn draft(&self) -> Uuid {
         let id = Uuid::now_v7();
         let got = self.save(id, None, &sale(&self.server.company)).await;
         assert_eq!(got.answers(Request::SaveDraft)["revision"], json!(1));
@@ -78,12 +90,12 @@ impl Browser<'_> {
     }
 
     /// What issuing sends, for the draft as it is now.
-    async fn seen(&mut self, draft: Uuid) -> Value {
+    pub(super) async fn seen(&mut self, draft: Uuid) -> Value {
         let check = self.gets(Request::CheckDraft, draft).await;
         json!({"fingerprint": check["fingerprint"], "confirmed": []})
     }
 
-    async fn issue(&mut self, draft: Uuid, seen: &Value) -> Got {
+    pub(super) async fn issue(&mut self, draft: Uuid, seen: &Value) -> Got {
         self.ask_about(Request::IssueDraft, draft, seen.clone())
             .await
     }
@@ -127,7 +139,9 @@ async fn an_invoice_from_signing_in_to_the_pdf() {
 
     let (client, thing) = (Uuid::now_v7(), Uuid::now_v7());
     let body = customer("Joana Exemplo");
-    let got = rita.ask_about(Request::SaveCustomer, client, body).await;
+    let got = rita
+        .save_as(Request::SaveCustomer, client, None, &body)
+        .await;
     assert_eq!(got.status, 201);
     let saved = got.answers(Request::SaveCustomer);
     assert_eq!(saved["customer"]["name"], json!("Joana Exemplo"));
@@ -136,7 +150,7 @@ async fn an_invoice_from_signing_in_to_the_pdf() {
         (&json!([]), &json!(false))
     );
     let body = json!({"code": "H", "kind": "S", "description": "Hora de trabalho", "unit": "h"});
-    let got = rita.ask_about(Request::SaveProduct, thing, body).await;
+    let got = rita.save_as(Request::SaveProduct, thing, None, &body).await;
     assert_eq!(got.status, 201);
     for (request, search) in [
         (Request::ListCustomers, "q=joana&limit=1"),
@@ -219,6 +233,14 @@ async fn an_invoice_from_signing_in_to_the_pdf() {
     // From now on part of the record is locked.
     let saved = rita.gets(Request::GetCustomer, client).await;
     assert_eq!(saved["has_documents"], json!(true));
+    // But nobody changed it, so whoever has it open can still save.
+    assert_eq!(saved["revision"], json!(1));
+    let mut moved = customer("Joana Exemplo");
+    moved["city"] = json!("Faro");
+    let got = rita
+        .save_as(Request::SaveCustomer, client, Some(1), &moved)
+        .await;
+    assert_eq!(got.answers(Request::SaveCustomer)["revision"], json!(2));
 }
 
 /// Of every request that saves something. Asking again as it was gives what the first one did.
@@ -232,11 +254,22 @@ async fn an_answer_that_was_lost_is_asked_again() {
         (Request::SaveCustomer, id, customer("Rui")),
         (Request::SaveProduct, thing, product),
     ] {
-        lose(&server, &ana.asking(request, id, &body)).await;
-        let first = ana.ask_about(request, id, body.clone()).await;
-        assert_eq!(first.status, 200, "{request:?}");
-        let again = ana.ask_about(request, id, body).await;
-        assert_eq!(again.answers(request), first.answers(request));
+        let mut body = body;
+        for (revision, status, now) in [(None, 201, 1), (Some(1), 200, 2)] {
+            lose(&server, &since(ana.asking(request, id, &body), revision)).await;
+            let first = ana.save_as(request, id, revision, &body).await;
+            assert_eq!(first.status, status, "{request:?}");
+            assert_eq!(first.answers(request)["revision"], json!(now));
+            let again = ana.save_as(request, id, revision, &body).await;
+            assert_eq!(again.answers(request), first.answers(request));
+            // What the second round changes.
+            let field = if request == Request::SaveProduct {
+                "unit"
+            } else {
+                "city"
+            };
+            body[field] = json!("Faro");
+        }
     }
     let customers = ana.gets(Request::ListCustomers, Uuid::nil()).await;
     assert_eq!(customers["items"].as_array().unwrap().len(), 2);
@@ -323,26 +356,67 @@ async fn two_tabs_with_the_same_draft() {
     assert_eq!(ana.delete(draft, 1).await.status, 204);
 }
 
-/// The last one wins, even if both thought that they were creating it.
+/// Whoever is late finds out, and what the other one corrected stays.
 #[tokio::test]
 async fn two_tabs_with_the_same_record() {
     let server = Connected::usual().await;
     let request = Request::SaveCustomer;
+    let mut ana = Browser::with(&server, &server.company.ana);
+    let chefe = Browser::with(&server, &server.company.chefe);
+    // Both thought that they were creating it.
     for _ in 0..5 {
         let id = Uuid::now_v7();
-        let mut ana = Browser::with(&server, &server.company.ana);
-        let mut chefe = Browser::with(&server, &server.company.chefe);
+        let bodies = [customer("Um"), customer("Outro")];
         let (one, other) = tokio::join!(
-            ana.ask_about(request, id, customer("Um")),
-            chefe.ask_about(request, id, customer("Outro")),
+            ana.save_as(request, id, None, &bodies[0]),
+            chefe.save_as(request, id, None, &bodies[1]),
         );
-        for (got, name) in [(&one, "Um"), (&other, "Outro")] {
-            assert!([200, 201].contains(&got.status), "{}", got.status);
-            assert_eq!(got.answers(request)["customer"]["name"], json!(name));
-        }
+        let (won, lost, name) = match one.status {
+            201 => (one, other, "Um"),
+            _ => (other, one, "Outro"),
+        };
+        assert_eq!(won.status, 201);
+        lost.refuses(request, Code::ChangedMeanwhile);
         let saved = ana.gets(Request::GetCustomer, id).await;
-        let name = saved["customer"]["name"].as_str().unwrap();
-        assert!(["Um", "Outro"].contains(&name));
+        assert_eq!(saved, won.answers(request));
+        assert_eq!(saved["customer"]["name"], json!(name));
+    }
+
+    // One corrects the address, and the other one had already read the old one.
+    let mut unit = json!({"code": null, "kind": "S", "description": "Consultoria", "unit": "dia"});
+    let mut address = customer("Cliente");
+    address["address"] = json!("Rua Certa");
+    let mut late = customer("Cliente");
+    late["city"] = json!("Faro");
+    let late_unit = unit.clone();
+    unit["unit"] = json!("mês");
+    let Company {
+        customer: client,
+        product,
+        ..
+    } = server.company;
+    for (request, read, id, first, late) in [
+        (request, Request::GetCustomer, client, address, late),
+        (
+            Request::SaveProduct,
+            Request::GetProduct,
+            product,
+            unit,
+            late_unit,
+        ),
+    ] {
+        assert_eq!(ana.gets(read, id).await["revision"], json!(1));
+        let got = chefe.save_as(request, id, Some(1), &first).await;
+        let saved = got.answers(request);
+        assert_eq!((got.status, &saved["revision"]), (200, &json!(2)));
+        for old in [Some(1), Some(3), None] {
+            let got = ana.save_as(request, id, old, &late).await;
+            got.refuses(request, Code::ChangedMeanwhile);
+        }
+        assert_eq!(ana.gets(read, id).await, saved);
+        // After comparing both.
+        let got = ana.save_as(request, id, Some(2), &late).await;
+        assert_eq!(got.answers(request)["revision"], json!(3));
     }
 }
 
@@ -350,12 +424,16 @@ async fn two_tabs_with_the_same_record() {
 #[tokio::test]
 async fn a_record_keeps_only_what_was_said() {
     let server = Connected::usual().await;
-    let mut ana = Browser::with(&server, &server.company.ana);
+    let ana = Browser::with(&server, &server.company.ana);
     let (request, id) = (Request::SaveCustomer, Uuid::now_v7());
     let mut body = customer("Rita");
-    for is_taxable in [json!(false), Value::Null, json!(true)] {
+    for (revision, is_taxable) in [
+        (None, json!(false)),
+        (Some(1), Value::Null),
+        (Some(2), json!(true)),
+    ] {
         body["is_taxable_person"] = is_taxable.clone();
-        let got = ana.ask_about(request, id, body.clone()).await;
+        let got = ana.save_as(request, id, revision, &body).await;
         assert_eq!(
             got.answers(request)["customer"]["is_taxable_person"],
             is_taxable
@@ -363,7 +441,7 @@ async fn a_record_keeps_only_what_was_said() {
     }
     body["nif"] = Value::Null;
     body["address"] = Value::Null;
-    let got = ana.ask_about(request, id, body.clone()).await;
+    let got = ana.save_as(request, id, Some(3), &body).await;
     let saved = got.answers(request);
     assert_eq!(saved["customer"]["address"], Value::Null);
     let expected = [
@@ -375,12 +453,12 @@ async fn a_record_keeps_only_what_was_said() {
     body["name"] = json!("");
     body["country"] = json!("Portugal");
     body["code"] = json!("C1");
-    let got = ana.ask_about(request, id, body.clone()).await;
+    let got = ana.save_as(request, id, Some(4), &body).await;
     let problem = got.refuses(request, Code::InvalidFields);
     assert_eq!(pointers(&problem), ["/name", "/country"]);
     body["name"] = json!("Rita");
     body["country"] = json!("PT");
-    let got = ana.ask_about(request, id, body).await;
+    let got = ana.save_as(request, id, Some(4), &body).await;
     let problem = got.refuses(request, Code::InvalidFields);
     assert_eq!(told(&json!(problem.errors)), [("taken", "/code")]);
 }
@@ -430,7 +508,11 @@ async fn whoever_only_reads_changes_nothing() {
         (Request::IssueDraft, draft, seen.clone()),
         (Request::IssueDraft, issued, seen),
     ] {
-        let got = reader.ask_about(request, id, body).await;
+        let mut asking = reader.asking(request, id, &body);
+        if request.spec().needs_revision {
+            asking = since(asking, Some(7));
+        }
+        let got = server.send(&asking).await;
         got.refuses(request, Code::NotAllowed);
     }
     assert_eq!(
@@ -475,9 +557,8 @@ async fn nothing_of_another_company_shows() {
         (Request::GetDocument, issued, Value::Null),
     ] {
         for company in [elsewhere.company.id, server.company.id] {
-            let is_new = [Request::SaveCustomer, Request::SaveProduct].contains(&request);
             let has_id = request.spec().path.contains("{id}");
-            if company == server.company.id && (is_new || !has_id) {
+            if company == server.company.id && !has_id {
                 continue;
             }
             let mut ask = asking(company, request, id, &body);
@@ -1050,15 +1131,16 @@ async fn a_draft_that_is_issued_while_it_is_refused() {
 #[tokio::test]
 async fn two_people_create_the_same_record() {
     let server = Connected::usual().await;
-    let ana = Browser::with(&server, &server.company.ana);
+    let mut ana = Browser::with(&server, &server.company.ana);
     let company = server.company.id;
     let (one, other) = (Uuid::now_v7(), Uuid::now_v7());
     let product = json!({"code": "X", "kind": "S", "description": "Deste", "unit": "h"});
     let mut client = customer("Deste");
     client["code"] = json!("X");
-    for (request, id, body, insert, place) in [
+    for (request, read, id, body, insert, place) in [
         (
             Request::SaveCustomer,
+            Request::GetCustomer,
             one,
             client,
             format!(
@@ -1069,6 +1151,7 @@ async fn two_people_create_the_same_record() {
         ),
         (
             Request::SaveProduct,
+            Request::GetProduct,
             other,
             product,
             format!(
@@ -1081,13 +1164,13 @@ async fn two_people_create_the_same_record() {
         let mut admin = server.place.postgres.connect(ADMIN).await;
         let begin = format!("set session_replication_role = replica; begin; {insert}");
         admin.execute(AssertSqlSafe(begin)).await.unwrap();
-        let asking = ana.asking(request, id, &body);
-        let (got, ()) = tokio::join!(server.send(&asking), async {
+        let (got, ()) = tokio::join!(ana.save_as(request, id, None, &body), async {
             sleep(5 * SHORT).await;
             admin.execute("commit").await.unwrap();
         });
-        assert_eq!(got.status, 200, "{request:?}");
-        assert_eq!(got.answers(request).pointer(place), Some(&json!("Deste")));
+        got.refuses(request, Code::ChangedMeanwhile);
+        let saved = ana.gets(read, id).await;
+        assert_eq!(saved.pointer(place), Some(&json!("Do outro")));
     }
 }
 

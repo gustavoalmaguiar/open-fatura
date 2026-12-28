@@ -235,6 +235,100 @@ requests! {
         answer: [200] Company,
         errors: [SignedOut, MustChangePassword, NotFound],
     }
+    /// Only for administrators, as everything about people. No document that was issued changes. Saving the same
+    /// content twice gives the same answer.
+    ChangeCompany: Put "/app/companies/{company}" {
+        effect: Writes,
+        needs_revision: true,
+        query: (),
+        body: ChangeCompany,
+        answer: [200] NewRevision,
+        errors: [
+            SignedOut, MustChangePassword, NotAllowed, NotFound, InvalidFields,
+            PreconditionRequired, ChangedMeanwhile
+        ],
+    }
+    /// Who is in the company. Only for administrators: the others see their own role in the session.
+    ListPeople: Get "/app/companies/{company}/people" {
+        effect: Reads,
+        needs_revision: false,
+        query: (),
+        body: (),
+        answer: [200] People,
+        errors: [SignedOut, MustChangePassword, NotAllowed, NotFound],
+    }
+    /// Gives a code that works for 72 hours, and shows it only this once. If the answer gets lost, ask again: the
+    /// same person gets another code, and the one before stops working.
+    InvitePerson: Post "/app/companies/{company}/invitations" {
+        effect: Writes,
+        needs_revision: false,
+        query: (),
+        body: InvitePerson,
+        answer: [200] NewCode,
+        errors: [
+            SignedOut, MustChangePassword, NotAllowed, NotFound, InvalidFields, UserCodeTaken,
+            AlreadyInvited
+        ],
+    }
+    /// The code stops working. It's also a success if there is no such invitation any more.
+    WithdrawInvitation: Delete "/app/companies/{company}/invitations/{id}" {
+        effect: Writes,
+        needs_revision: false,
+        query: (),
+        body: (),
+        answer: [204] (),
+        errors: [SignedOut, MustChangePassword, NotAllowed, NotFound, InvitationUsed],
+    }
+    /// The name and the role. It counts from the next request of that person, also with a session open.
+    ChangePerson: Put "/app/companies/{company}/people/{id}" {
+        effect: Writes,
+        needs_revision: true,
+        query: (),
+        body: ChangePerson,
+        answer: [200] NewRevision,
+        errors: [
+            SignedOut, MustChangePassword, NotAllowed, NotFound, InvalidFields,
+            PreconditionRequired, ChangedMeanwhile, LastAdministrator
+        ],
+    }
+    /// The next request of that person in this company gets `not_found`. Their other companies stay the same.
+    /// Asking twice changes nothing, and it never takes out someone who came back in the meantime.
+    RemovePerson: Delete "/app/companies/{company}/people/{id}" {
+        effect: Writes,
+        needs_revision: true,
+        query: (),
+        body: (),
+        answer: [204] (),
+        errors: [
+            SignedOut, MustChangePassword, NotAllowed, NotFound, PreconditionRequired,
+            ChangedMeanwhile, LastAdministrator
+        ],
+    }
+    /// For someone who forgot the password: a code that works for 24 hours, shown only this once. If the answer
+    /// gets lost, ask again, and the one before stops working. It ends nothing until the person uses it.
+    OfferRecovery: Post "/app/companies/{company}/people/{id}/recovery" {
+        effect: Writes,
+        needs_revision: false,
+        query: (),
+        body: (),
+        answer: [200] NewCode,
+        errors: [
+            SignedOut, MustChangePassword, NotAllowed, NotFound, OnlyInstallation, CodeForOneself,
+            NeedsInvitation
+        ],
+    }
+    /// Ends the sessions of that person, who signs in with the old password and has to choose another one. If
+    /// someone else may know the old one, this isn't enough (docs/contrato.md).
+    RequireNewPassword: Post "/app/companies/{company}/people/{id}/new-password" {
+        effect: Writes,
+        needs_revision: false,
+        query: (),
+        body: (),
+        answer: [204] (),
+        errors: [
+            SignedOut, MustChangePassword, NotAllowed, NotFound, OnlyInstallation, NeedsInvitation
+        ],
+    }
     ListSeries: Get "/app/companies/{company}/series" {
         effect: Reads,
         needs_revision: false,
@@ -260,15 +354,19 @@ requests! {
         answer: [200] SavedCustomer,
         errors: [SignedOut, MustChangePassword, NotFound],
     }
-    /// Creates or changes. Whoever creates chooses the identifier, so that asking twice doesn't make
-    /// two. If two people change it at the same time, the last one wins.
+    /// Creates or changes, with the revision that was read, so that nobody puts back what someone else
+    /// already corrected. Whoever creates chooses the identifier. If the answer gets lost, ask again: saving
+    /// the same content twice gives the same answer.
     SaveCustomer: Put "/app/companies/{company}/customers/{id}" {
         effect: Writes,
-        needs_revision: false,
+        needs_revision: true,
         query: (),
         body: SaveCustomer,
         answer: [200, 201] SavedCustomer,
-        errors: [SignedOut, MustChangePassword, NotAllowed, NotFound, InvalidFields],
+        errors: [
+            SignedOut, MustChangePassword, NotAllowed, NotFound, InvalidFields,
+            PreconditionRequired, ChangedMeanwhile
+        ],
     }
     /// By description.
     ListProducts: Get "/app/companies/{company}/products" {
@@ -290,11 +388,14 @@ requests! {
     /// The same as with customers.
     SaveProduct: Put "/app/companies/{company}/products/{id}" {
         effect: Writes,
-        needs_revision: false,
+        needs_revision: true,
         query: (),
         body: SaveProduct,
         answer: [200, 201] SavedProduct,
-        errors: [SignedOut, MustChangePassword, NotAllowed, NotFound, InvalidFields],
+        errors: [
+            SignedOut, MustChangePassword, NotAllowed, NotFound, InvalidFields,
+            PreconditionRequired, ChangedMeanwhile
+        ],
     }
     /// The newest comes first. Saving one doesn't change its place.
     ListDrafts: Get "/app/companies/{company}/drafts" {

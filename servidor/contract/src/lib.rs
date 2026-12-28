@@ -15,4 +15,4 @@ mod values;
 pub use problem::{Code, FieldCode, FieldProblem, Problem, read};
 pub use requests::{COMMON_ERRORS, Effect, Method, Request, Spec};
 pub use types::*;
-pub use values::{Day, Decimal, Secret};
+pub use values::{Day, Decimal, NewSecret, Secret};

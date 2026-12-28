@@ -112,8 +112,8 @@ pub(crate) fn refused_draft(error: DraftError, company: Uuid) -> Failure {
 pub(crate) fn refused_record<T>(error: RecordError<T>, company: Uuid) -> Failure {
     match error {
         RecordError::Invalid(problems) => invalid_fields(fields(problems)),
-        // Someone created it a moment ago, and this one saved nothing.
-        RecordError::Exists(_) => busy().because("someone created the same record"),
+        // As with a draft.
+        RecordError::Changed(_) => Code::ChangedMeanwhile.into(),
         RecordError::Other(error) => refused(error, company),
     }
 }
@@ -178,6 +178,7 @@ fn field_code(code: ProblemCode) -> FieldCode {
         ProblemCode::TooShort => FieldCode::TooShort,
         ProblemCode::TooLong => FieldCode::TooLong,
         ProblemCode::InvalidCharacters => FieldCode::InvalidCharacters,
+        ProblemCode::InvalidUserCode => FieldCode::InvalidUserCode,
         ProblemCode::NotFound => FieldCode::NotFound,
         ProblemCode::TooManyLines => FieldCode::TooManyLines,
         ProblemCode::ComesFromInvoice => FieldCode::ComesFromInvoice,
@@ -270,6 +271,7 @@ mod tests {
             Is::TooShort,
             Is::TooLong,
             Is::InvalidCharacters,
+            Is::InvalidUserCode,
             Is::NotFound,
             Is::TooManyLines,
             Is::ComesFromInvoice,

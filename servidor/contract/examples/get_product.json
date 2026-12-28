@@ -12,6 +12,7 @@
       "description": "Hora de consultoria",
       "unit": "h"
     },
+    "revision": 2,
     "has_documents": true
   }
 }

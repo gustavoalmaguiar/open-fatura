@@ -76,7 +76,7 @@ Por agora, o motor aceita o M31, que é o código do mesmo artigo (2.º, n.º 1,
 ## Pedido 4: horas, falhas e cópias de segurança
 
 **4.1. Como se verifica a ordem dos documentos na hora que se repete em outubro, ou entre lojas de Lisboa e dos Açores?** O Despacho manda comparar a hora do sistema com o `SystemEntryDate` do último documento e pedir confirmação se for anterior (3.4.3). Esse campo tem a hora local, sem fuso (Portaria n.º 302/2016, anexo I, 1 j)). À letra, o programa pediria confirmações sem haver nada de errado no relógio.
-Por agora, afastamo-nos da letra: a ordem verifica-se em UTC e o documento leva a hora local. Está em `motor/src/series.rs`.
+Por agora, afastamo-nos da letra: a ordem verifica-se em UTC e o documento leva a hora local. O mesmo acontece quando uma empresa muda de fuso: de Lisboa para os Açores, a hora local do documento seguinte pode ser anterior à do último, na mesma série, e não se pede nada. Está em `motor/src/series.rs`.
 
 **4.2. Numa loja dos Açores, regista-se a hora dos Açores ou a de Lisboa?**
 Por agora, a hora local de quem emite.
@@ -140,6 +140,9 @@ Por agora, sim: quem anula tem de confirmar que o cliente não ficou com ele. Se
 
 **5.14. Pode passar-se um recibo só com o imposto que o cliente reteve, sem nenhum valor recebido?** Serve a quem recebeu o resto noutro recibo e se esqueceu da retenção. A Portaria n.º 302/2016 não marca a forma de pagamento como obrigatória (anexo I, 4.4.4.10), embora mande preencher os campos assim quando há informação. O esquema do SAF-T também a deixa faltar, e o total do recibo não desconta a retenção (4.4.4.15.3). Mas a pergunta frequente 2793 diz que os recibos são emitidos "pelas importâncias embolsadas", e aqui não se embolsa nada.
 Por agora, sim. A outra saída é anular o primeiro recibo e passar outro com tudo. Está em `servidor/src/receipt.rs`.
+
+**5.15. Por quanto tempo se pode mostrar o nome de quem já saiu da empresa?** Esta não é para a AT, mas para quem souber de proteção de dados. O Despacho proíbe voltar a usar o código de um utilizador que já tenha feito movimentos fiscalmente relevantes (3.3.6), o que obriga a guardar o código, mas não fala do nome. O [RGPD](https://eur-lex.europa.eu/legal-content/PT/TXT/?uri=CELEX:32016R0679) limita os dados ao necessário, e só durante o tempo necessário (artigo 5.º, n.º 1, alíneas c) e e)). A pessoa pode pedir que se apaguem quando deixam de o ser (artigo 17.º, n.º 1, alínea a)), a não ser que uma lei obrigue a tratá-los (n.º 3, alínea b)). Os registos da faturação guardam-se 10 anos, com o que for preciso para reconstituir as operações (Decreto-Lei n.º 28/2019, artigo 19.º, n.º 1 e n.º 3, alínea a), iii)). Saber quem está por trás do código de quem emitiu pode fazer parte disso. O nome de quem nunca emitiu nada parece não ter essa razão.
+Por agora, o nome fica guardado sem prazo. Veem-no os administradores da empresa e, com `open-fatura list-companies`, quem gere a instalação. Ainda não há código para o apagar. O registo das ações (`audit_log`) e os documentos só têm o código. A escolha que nos parece melhor é apagar o nome 10 anos depois do último documento da pessoa, e logo que ela saia se nunca emitiu. Está em `servidor/migrations/0015_people.sql`.
 
 ## Pedido 6: modo de formação e ficheiros da AT
 

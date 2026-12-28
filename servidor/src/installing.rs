@@ -5,6 +5,7 @@
 use crate::access::{
     AccessError, Code, CompanyDetails, CompanyPeople, create_company, list_companies,
 };
+use crate::letters::is_blank;
 use crate::problem::{FieldProblem, ProblemCode, check_letters, text_in, text_problem};
 use crate::receipt::RECEIPT;
 use open_fatura_motor::{is_likely_nif, is_series_identifier};
@@ -30,10 +31,18 @@ pub fn check_company(nif: &str, details: CompanyDetails<'_>) -> Vec<FieldProblem
             None => FieldProblem::new(ProblemCode::Invalid, "nif"),
         });
     }
+    problems.extend(check_details(details));
+    problems
+}
+
+/// The part of a company that can change later.
+pub(crate) fn check_details(details: CompanyDetails<'_>) -> Vec<FieldProblem> {
+    let mut problems = Vec::new();
     for (field, text, longest) in [
         ("name", details.name, 100),
         ("address", details.address, 210),
         ("city", details.city, 50),
+        // In the address of a customer it can be longer.
         ("postal_code", details.postal_code, 8),
     ] {
         problems.extend(text_in(field, text, 1, longest));
@@ -51,21 +60,25 @@ pub fn is_likely_company(nif: &str) -> bool {
     is_likely_nif(nif)
 }
 
-/// The same for someone who is invited. The fields have the names of [`Invitation`](crate::Invitation).
+/// The same for someone who is invited, whatever they are going to do. The fields have the names of
+/// [`Invitation`](crate::Invitation).
 pub fn check_administrator(user_code: &str, name: &str) -> Vec<FieldProblem> {
-    let mut problems = Vec::new();
     let is_code = |byte: u8| byte.is_ascii_alphanumeric() || b"._@-".contains(&byte);
-    // The number of characters that `SourceID` takes in SAF-T.
-    problems.extend(text_in("user_code", user_code, 1, 30));
-    if problems.is_empty() && !user_code.bytes().all(is_code) {
-        problems.push(FieldProblem::new(
-            ProblemCode::InvalidCharacters,
-            "user_code",
-        ));
-    }
-    problems.extend(text_in("name", name, 1, 100));
-    check_letters(&mut problems, "name", name);
-    problems
+    let code = match user_code {
+        "" => Some(ProblemCode::Required),
+        // The number of characters that `SourceID` takes in SAF-T.
+        code if code.len() <= 30 && code.bytes().all(is_code) => None,
+        _ => Some(ProblemCode::InvalidUserCode),
+    };
+    let code = code.map(|code| FieldProblem::new(code, "user_code"));
+    code.into_iter().chain(check_name(name)).collect()
+}
+
+/// The name of a person. No document has it, so it can have letters that the PDF doesn't, and how long it can be is
+/// our choice.
+pub(crate) fn check_name(name: &str) -> Option<FieldProblem> {
+    let missing = is_blank(name).then(|| FieldProblem::new(ProblemCode::Required, "name"));
+    missing.or_else(|| text_in("name", name, 1, 100))
 }
 
 /// Whoever waits for another one has to see what that one did. In an installation where Postgres starts

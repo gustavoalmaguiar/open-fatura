@@ -2,6 +2,7 @@
 //! What the requests do, with a database and through a real connection.
 
 mod drafting;
+mod managing;
 
 use super::common::made_up::made_up;
 use super::common::{ADMIN, APP, DETAILS, OWNER};
@@ -239,7 +240,7 @@ async fn invite(server: &Connected, user_code: &str) -> String {
     };
     let Company { id, chefe, .. } = &server.company;
     let code = server.services.access.invite(*id, chefe, invitation).await;
-    code.unwrap().expose()
+    code.unwrap().code.expose()
 }
 
 /// Someone who already signs in, with the first of the made-up passwords.
@@ -296,7 +297,7 @@ async fn whoever_forgot_the_password_chooses_another() {
     let Company { id, chefe, .. } = &server.company;
     let access = &server.services.access;
     let rita = user(&server, "rita").await;
-    let code = access.offer_recovery(*id, chefe, rita).await.unwrap();
+    let code = access.offer_recovery(*id, chefe, rita).await.unwrap().code;
     let mut browser = Browser::new(&server);
     let about = json!({"code": code.expose()});
     let got = browser.ask(Request::AboutCode, about).await;

@@ -16,6 +16,7 @@
       "country": "PT",
       "is_taxable_person": true
     },
+    "revision": 3,
     "has_documents": false,
     "warnings": []
   }

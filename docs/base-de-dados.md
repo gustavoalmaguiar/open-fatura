@@ -11,7 +11,7 @@ A regra geral é esta: o que nunca pode falhar está na própria base de dados. 
 | `companies` | Empresa, NIF, morada, fuso horário | Sim, menos o NIF |
 | `users`, `memberships` | Pessoas, e o nome, o papel e o código de cada uma em cada empresa | Sim. O código nunca muda nem se reutiliza (Despacho n.º 8632/2014, 3.3.6) |
 | `series` | Tipo, código, código de validação da AT, se é de IVA de caixa, último número usado | Só o último número, de um em um, e o fecho |
-| `customers`, `products` | Fichas | Sim. Depois do primeiro documento, com os bloqueios do Despacho (3.3.3 a 3.3.5) |
+| `customers`, `products` | Fichas, com a revisão | Sim. Depois do primeiro documento, com os bloqueios do Despacho (3.3.3 a 3.3.5) |
 | `drafts`, `draft_lines` | Rascunhos, que podem estar incompletos, com a revisão e quem os escreveu | Sim, e apagam-se |
 | `deleted_drafts` | O identificador de cada rascunho que já não existe, emitido ou apagado, e quem o tinha escrito | Nunca. Só se acrescenta |
 | `documents`, `document_lines` | Documentos emitidos, com uma cópia dos dados de quem emite, do cliente, dos artigos e das taxas. Cada linha de uma nota diz que linha de que fatura corrige, e porquê | **Nunca** |
@@ -69,7 +69,7 @@ Os documentos antigos ficam com o código de quem os emitiu.
 
 ## Entrar
 
-As regras estão em [`0007_access.sql`](../servidor/migrations/0007_access.sql), e `servidor/src/access.rs` trata do que tem de ser aleatório e do Argon2id.
+As regras estão em [`0007_access.sql`](../servidor/migrations/0007_access.sql) e, para gerir as pessoas e a empresa, em [`0015_people.sql`](../servidor/migrations/0015_people.sql). `servidor/src/access.rs` trata do que tem de ser aleatório e do Argon2id.
 
 **Quem decide é a base de dados.** A aplicação pede o sal de um nome, calcula o Argon2id (19 MiB, 2 passagens, 1 via, o mínimo da [OWASP](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html)) e envia um resumo do resultado. A base de dados diz se está certo e abre a sessão. Assim, os resumos das palavras-passe nunca saem de lá, e a aplicação não consegue abrir sessões em nome de ninguém sem a palavra-passe certa.
 
@@ -81,7 +81,8 @@ As regras estão em [`0007_access.sql`](../servidor/migrations/0007_access.sql),
 **Códigos de uso único.** É assim que se entra pela primeira vez e que se recupera o acesso. Quem entrega o código nunca escolhe nem vê a palavra-passe (Despacho, 3.1.1, [dúvida 5.8](duvidas-at.md)). Um convite dura 72 horas e uma recuperação 24.
 
 - **A primeira pessoa** de uma empresa recebe o código de quem gere a instalação, com `open-fatura create-company` e a conta `open_fatura_owner`. De propósito, não se pode fazer isto por um ecrã: a empresa ficava para quem o abrisse antes dos outros.
-- **Convidar** é escolher o nome, o papel e o código de utilizador (`SourceID`). O nome de entrada é sempre a pessoa que o escolhe. Se já tiver conta, entra e aceita. À quinta vez que escolher um nome que já existe, o convite deixa de valer. Ao fim de 20 desses nomes num dia, ninguém entra nessa empresa com um convite até ao dia seguinte. Senão, os convites serviam para descobrir quem usa o programa. Quem volta a uma empresa fica com o código que tinha.
+- **Convidar** é escolher o nome, o papel e o código de utilizador (`SourceID`). O nome de entrada é sempre a pessoa que o escolhe. Se já tiver conta, entra e aceita. Convidar outra vez a mesma pessoa, com o mesmo código, nome e papel, dá um código de acesso novo ao mesmo convite, e o anterior deixa de servir. Se a pessoa estiver a entrar nesse momento com o primeiro, espera-se por ela, e a resposta é que o código de utilizador já é de alguém. Com outro nome ou outro papel é recusado, enquanto o primeiro convite estiver dentro do prazo. À quinta vez que escolher um nome que já existe, o convite deixa de valer. Ao fim de 20 desses nomes num dia, ninguém entra nessa empresa com um convite até ao dia seguinte. Senão, os convites serviam para descobrir quem usa o programa. Quem volta a uma empresa fica com o código que tinha.
+- **Retirar um convite** que ninguém usou faz com que o código deixe de servir. Se alguém estiver a usá-lo nesse momento, espera-se para saber, e quem o quis retirar fica a saber que a pessoa entrou. Cada convite tem um identificador, para se poder falar dele sem o código nem o resumo do código.
 - **Repor o acesso** tem três comandos. Cada um faz uma coisa inteira, e a ordem em que se usam não estraga nada:
 
   | Situação | Comando | O que faz |
@@ -98,6 +99,8 @@ As regras estão em [`0007_access.sql`](../servidor/migrations/0007_access.sql),
   Um administrador só o faz a quem trabalha apenas na empresa dele. Senão, podia entrar nas outras ([dúvida 5.9](duvidas-at.md)). Nesse caso, é com quem gere a instalação. A aplicação não consegue chamar as funções dessa pessoa. Ninguém gera um código para si próprio: para mudar a sua palavra-passe, é preciso saber a atual.
 - **Quem gere a instalação** encontra as empresas e as pessoas com `open-fatura list-companies`, que diz também com que nome cada uma entra.
 - **Quem aceita um convite** perde os códigos de recuperação que tinha por usar. Um administrador que sai, ou que deixa de o ser, leva consigo os convites que fez. O mesmo acontece quando alguém muda ou recupera a palavra-passe.
+- **Os administradores veem quem está na empresa** e os convites por aceitar, com `Access::people`. O nome de entrada não vem nessa lista, porque também serve noutras empresas.
+- **Mudar ou retirar uma pessoa, ou mudar os dados da empresa, leva a revisão que se leu.** Sem isso, um ecrã antigo podia devolver o papel de administrador a quem acabou de o perder, e um pedido repetido podia retirar quem já tinha voltado. Repetir o mesmo conteúdo resulta com qualquer revisão, porque a primeira resposta pode ter-se perdido.
 - **Uma empresa fica sempre com um administrador** que consiga entrar. Depois de `reset_access`, um administrador só volta a contar quando usar o código.
 
 Quem espera por um bloqueio volta a ler a sessão depois dele. Senão, um pedido feito antes de alguém sair ainda contava. A ordem dos bloqueios é sempre a mesma, e está escrita na migração.
@@ -380,7 +383,11 @@ Uma ficha antiga pode ter bloqueado um NIF ou um nome que já não se consegue e
 
 A ficha de um cliente pode dizer se ele é sujeito passivo de IVA: sim, não, ou não se sabe. Só muda os avisos. Não vai para os documentos nem para a impressão digital. Um programa que não conheça este campo não o apaga ao gravar a ficha.
 
-Se dois separadores mudarem a mesma ficha, o último ganha. Só os bloqueios do Despacho são recusados, com o campo.
+**Gravar por cima de outra pessoa.** Quem grava uma ficha diz a revisão que tinha, como num rascunho. Se for antiga, nada se grava e devolve-se a ficha atual. Sem isto, quem tivesse a ficha aberta repunha em silêncio uma morada que um colega já tinha corrigido, porque o pedido leva os campos todos.
+
+A revisão conta o que as pessoas mudam. Não sobe quando o primeiro documento bloqueia a ficha, nem quando se grava o que já lá está. Quem a conta é a base de dados, e a aplicação não a pode escrever. Uma coluna nova conta sozinha.
+
+**Repetir um pedido.** Com uma revisão antiga, mas o mesmo conteúdo que lá está, é um sucesso: ou a resposta se perdeu, ou outra pessoa gravou o mesmo, e nenhum trabalho se perde. Ao criar é igual. As fichas de antes desta migração começam na revisão 1.
 
 **Procurar.** `list_customers` procura no nome, no código e no NIF, e `list_products` na descrição e no código. Cada palavra pode estar em qualquer um deles e por qualquer ordem: `joao silva` encontra `João Manuel Silva`, e `599 999 993` encontra o NIF. A partir da oitava palavra, o resto procura-se junto, tal como foi escrito. Um texto com mais de 300 letras não encontra nada, porque nenhuma ficha tem tantas. Os acentos e as maiúsculas não contam: `joao` encontra `João`, e `Álvaro` aparece no `A`. Não depende da língua com que a base de dados foi criada. Cada pesquisa lê todas as fichas da empresa. São milhares, e não milhões, por isso não há um índice: com 20 mil clientes, uma pesquisa levou entre 60 e 145 milissegundos num MacBook com M5 Pro, só na base de dados.
 

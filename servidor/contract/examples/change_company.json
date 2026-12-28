@@ -1,0 +1,16 @@
+{
+  "path": "/app/companies/01980000-0000-7000-8000-000000000001",
+  "revision": 2,
+  "query": null,
+  "body": {
+    "name": "Empresa de Exemplo, Lda.",
+    "address": "Rua Inventada, 10",
+    "city": "Porto",
+    "postal_code": "4000-002",
+    "time_zone": "Europe/Lisbon"
+  },
+  "status": 200,
+  "answer": {
+    "revision": 3
+  }
+}

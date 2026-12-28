@@ -212,8 +212,15 @@ async fn a_file_has_all_the_answers() {
     let mut desk = Desk::new().await;
     let bad = r#"{"nif": "segredo", "name": "Loja 😀", "city": " ", "postal_code": "1000-001 Lisboa",
                   "time_zone": "Europe/Madrid", "administrator": {"user_code": "ã"}}"#;
+    let long = "a".repeat(101);
+    let long = format!(
+        r#"{{"nif": "599999993", "name": "{long}", "address": "Rua Um", "city": "Porto",
+            "postal_code": "4000-001", "time_zone": "Europe/Lisbon",
+            "administrator": {{"user_code": "rita", "name": "{long}"}}}}"#
+    );
     let folder = Folder::new(&[
         ("bad.json", bad),
+        ("long.json", &long),
         ("other.json", r#"{"nif": "599999993", "segredo": 1}"#),
         ("broken.json", "{\n\"nif\": segredo"),
         ("company.json", FILE),
@@ -240,6 +247,16 @@ async fn a_file_has_all_the_answers() {
         assert!(reason.contains(wrong), "{wrong}");
     }
     assert!(!reason.contains("segredo"));
+    // Only the name of the company goes in an invoice.
+    let options = ["--from", &file("long.json"), "--yes"];
+    let (result, _) = desk.run(Name::CreateCompany, &options, "").await;
+    let reason = result.unwrap_err();
+    for wrong in [
+        "o nome da empresa: é demasiado comprido para uma fatura",
+        "o nome do administrador: tem até 100 caracteres",
+    ] {
+        assert!(reason.contains(wrong), "{wrong}");
+    }
     for (name, place) in [
         ("other.json", "linha 1"),
         ("broken.json", "linha 2"),

@@ -7,8 +7,8 @@ mod common;
 use common::made_up::made_up;
 use common::{ADMIN, APP, CHECKS, Company, DETAILS, OWNER, Server, hash_of, message, new_code};
 use open_fatura_servidor::{
-    Access, AccessError, Code, CodeUse, CompanyDetails, Invitation, Membership, Role, Session,
-    SessionLimits, create_company, expire_password, invite_administrator, list_companies,
+    Access, AccessError, Code, CodeUse, CompanyDetails, FieldProblem, Invitation, Membership, Role,
+    Session, SessionLimits, create_company, expire_password, invite_administrator, list_companies,
     reset_access,
 };
 use sqlx::postgres::{PgConnection, PgRow};
@@ -63,7 +63,12 @@ impl World {
         login: &str,
         person: Invitation<'_>,
     ) -> (Uuid, Session) {
-        let code = self.access.invite(company, chefe, person).await.unwrap();
+        let code = self
+            .access
+            .invite(company, chefe, person)
+            .await
+            .unwrap()
+            .code;
         self.access.join(&code, login, *PASSWORD).await.unwrap();
         let session = self.sign_in(login, *PASSWORD).await.unwrap();
         (self.user(login).await, session)
@@ -191,10 +196,14 @@ async fn only_administrators_change_who_is_in_the_company() {
             (
                 "change",
                 access
-                    .change_member(company, session, bia, "Bia", Role::Admin)
-                    .await,
+                    .change_member(company, session, bia, 1, "Bia", Role::Admin)
+                    .await
+                    .map(drop),
             ),
-            ("remove", access.remove_member(company, session, bia).await),
+            (
+                "remove",
+                access.remove_member(company, session, bia, 1).await,
+            ),
             (
                 "recover",
                 access.offer_recovery(company, session, bia).await.map(drop),
@@ -203,9 +212,19 @@ async fn only_administrators_change_who_is_in_the_company() {
                 "require",
                 access.require_new_password(company, session, bia).await,
             ),
+            ("list", access.people(company, session).await.map(drop)),
+            (
+                "withdraw",
+                access
+                    .withdraw_invitation(company, session, Uuid::now_v7())
+                    .await,
+            ),
             (
                 "company",
-                access.change_company(company, session, details).await,
+                access
+                    .change_company(company, session, 1, details)
+                    .await
+                    .map(drop),
             ),
         ] {
             let error = result.unwrap_err().to_string();
@@ -216,15 +235,16 @@ async fn only_administrators_change_who_is_in_the_company() {
     let nowhere = access.invite(Uuid::now_v7(), &chefe, BIA).await;
     assert!(matches!(nowhere, Err(AccessError::NotInCompany)));
     access
-        .change_company(company, &chefe, details)
+        .change_company(company, &chefe, 1, details)
         .await
         .unwrap();
     let no_name = access
-        .change_member(company, &chefe, bia, " ", Role::Admin)
+        .change_member(company, &chefe, bia, 1, " ", Role::Admin)
         .await;
-    assert!(matches!(no_name, Err(AccessError::MissingName)));
+    let error = no_name.unwrap_err().to_string();
+    assert_eq!(error, "há campos por corrigir: nome");
     access
-        .change_member(company, &chefe, bia, "Beatriz", Role::Admin)
+        .change_member(company, &chefe, bia, 1, "Beatriz", Role::Admin)
         .await
         .unwrap();
     let companies = access.companies(&session).await.unwrap();
@@ -352,7 +372,7 @@ async fn attempts_at_the_same_time_all_count() {
 async fn a_name_is_only_of_one_person() {
     let mut it = world().await;
     let (company, chefe) = it.company("rita").await;
-    let code = it.access.invite(company, &chefe, BIA).await.unwrap();
+    let code = it.access.invite(company, &chefe, BIA).await.unwrap().code;
     for (login, password, expected) in [
         ("RITA", *PASSWORD, "esse nome"),
         ("é a bia", *PASSWORD, "o nome de entrada"),
@@ -513,7 +533,8 @@ async fn the_old_password_does_not_slip_in() {
         .access
         .offer_recovery(company, &chefe, bia)
         .await
-        .unwrap();
+        .unwrap()
+        .code;
     let mut app = it.server.connect(APP).await;
     let recover = format!(
         "begin; select recover_access('\\x{}', substring(sha256('') for 16), 19456, 2, 1, sha256(''))",
@@ -538,8 +559,16 @@ async fn whoever_forgot_the_password_gets_a_code() {
     let (company, chefe) = it.company("rita").await;
     let (bia, session) = it.person(company, &chefe, "bia", BIA).await;
     let access = Arc::clone(&it.access);
-    let lost = access.offer_recovery(company, &chefe, bia).await.unwrap();
-    let code = access.offer_recovery(company, &chefe, bia).await.unwrap();
+    let lost = access
+        .offer_recovery(company, &chefe, bia)
+        .await
+        .unwrap()
+        .code;
+    let code = access
+        .offer_recovery(company, &chefe, bia)
+        .await
+        .unwrap()
+        .code;
     assert!(matches!(
         access.about(&lost).await,
         Err(AccessError::InvalidCode)
@@ -574,7 +603,7 @@ async fn whoever_forgot_the_password_gets_a_code() {
         user_code: "carla",
         ..BIA
     };
-    let invitation = access.invite(company, &chefe, carla).await.unwrap();
+    let invitation = access.invite(company, &chefe, carla).await.unwrap().code;
     assert!(matches!(
         access.recover(&invitation, *PASSWORD).await,
         Err(AccessError::InvalidCode)
@@ -594,8 +623,12 @@ async fn an_administrator_never_gets_into_another_company() {
     let (second, other_chefe) = it.company("nuno").await;
     let (bia, session) = it.person(first, &chefe, "bia", BIA).await;
     let access = Arc::clone(&it.access);
-    let pending = access.offer_recovery(first, &chefe, bia).await.unwrap();
-    let invitation = access.invite(second, &other_chefe, BIA).await.unwrap();
+    let pending = access
+        .offer_recovery(first, &chefe, bia)
+        .await
+        .unwrap()
+        .code;
+    let invitation = access.invite(second, &other_chefe, BIA).await.unwrap().code;
     let login = access.accept(&session, &invitation).await;
     assert_eq!(login.unwrap(), "bia");
     assert_eq!(access.companies(&session).await.unwrap().len(), 2);
@@ -622,7 +655,7 @@ async fn an_administrator_never_gets_into_another_company() {
         Err(AccessError::UnknownMember)
     ));
     assert!(matches!(
-        access.remove_member(first, &chefe, nuno).await,
+        access.remove_member(first, &chefe, nuno, 1).await,
         Err(AccessError::UnknownMember)
     ));
     // Whoever runs the installation can, and both companies know.
@@ -646,7 +679,7 @@ async fn an_administrator_never_gets_into_another_company() {
         Err(AccessError::UnknownLogin)
     ));
     // After leaving one, the other can again.
-    access.remove_member(first, &chefe, bia).await.unwrap();
+    access.remove_member(first, &chefe, bia, 1).await.unwrap();
     access
         .offer_recovery(second, &other_chefe, bia)
         .await
@@ -660,7 +693,12 @@ async fn a_code_does_not_slip_in_while_someone_joins_another_company() {
     let (first, chefe) = it.company("rita").await;
     let (second, other_chefe) = it.company("nuno").await;
     let (bia, session) = it.person(first, &chefe, "bia", BIA).await;
-    let code = it.access.invite(second, &other_chefe, BIA).await.unwrap();
+    let code = it
+        .access
+        .invite(second, &other_chefe, BIA)
+        .await
+        .unwrap()
+        .code;
     let mut app = it.server.connect(APP).await;
     let accept = format!(
         "begin; select accept_invite('\\x{}', '\\x{}')",
@@ -713,8 +751,12 @@ async fn codes_do_not_last() {
         ..BIA
     };
     let access = Arc::clone(&it.access);
-    let invitation = access.invite(company, &chefe, carla).await.unwrap();
-    let recovery = access.offer_recovery(company, &chefe, bia).await.unwrap();
+    let invitation = access.invite(company, &chefe, carla).await.unwrap().code;
+    let recovery = access
+        .offer_recovery(company, &chefe, bia)
+        .await
+        .unwrap()
+        .code;
     let lasts =
         "select string_agg(extract(epoch from ends_at - created_at)::int / 3600 || ' h', ', '
         order by ends_at) from access_codes where used_at is null";
@@ -752,13 +794,13 @@ async fn the_code_of_a_user_is_never_of_someone_else() {
     let (company, chefe) = it.company("rita").await;
     let access = Arc::clone(&it.access);
     // The first invitation was lost.
-    let lost = access.invite(company, &chefe, BIA).await.unwrap();
+    let lost = access.invite(company, &chefe, BIA).await.unwrap().code;
     let (bia, session) = it.person(company, &chefe, "bia", BIA).await;
     assert!(matches!(
         access.about(&lost).await,
         Err(AccessError::InvalidCode)
     ));
-    access.remove_member(company, &chefe, bia).await.unwrap();
+    access.remove_member(company, &chefe, bia, 1).await.unwrap();
     assert!(access.companies(&session).await.unwrap().is_empty());
     for user_code in ["bia", "BIA"] {
         let again = Invitation { user_code, ..BIA };
@@ -766,9 +808,17 @@ async fn the_code_of_a_user_is_never_of_someone_else() {
         assert!(matches!(result, Err(AccessError::UserCodeTaken)));
     }
     for (user_code, name, expected) in [
-        ("com espaço", "Bia", "o código de utilizador tem"),
-        (&"a".repeat(31), "Bia", "o código de utilizador tem"),
-        ("b", " ", "falta o nome"),
+        (
+            "com espaço",
+            "Bia",
+            "há campos por corrigir: código de utilizador (",
+        ),
+        (
+            &"a".repeat(31),
+            "Bia",
+            "há campos por corrigir: código de utilizador (",
+        ),
+        ("b", " ", "há campos por corrigir: nome"),
     ] {
         let wrong = Invitation {
             user_code,
@@ -784,7 +834,7 @@ async fn the_code_of_a_user_is_never_of_someone_else() {
         name: "Beatriz",
         role: Role::Admin,
     };
-    let code = access.invite(company, &chefe, back).await.unwrap();
+    let code = access.invite(company, &chefe, back).await.unwrap().code;
     access.accept(&session, &code).await.unwrap();
     let companies = access.companies(&session).await.unwrap();
     assert_eq!(
@@ -792,12 +842,464 @@ async fn the_code_of_a_user_is_never_of_someone_else() {
         ("bia", Role::Admin)
     );
     // And nobody is twice in the same company. The code isn't wasted.
-    let code = access.invite(company, &chefe, back).await.unwrap();
+    let code = access.invite(company, &chefe, back).await.unwrap().code;
     assert!(matches!(
         access.accept(&session, &code).await,
         Err(AccessError::AlreadyMember)
     ));
     access.join(&code, "carla", *PASSWORD).await.unwrap();
+}
+
+/// Whoever was invited first would only find out when the code didn't work.
+#[tokio::test]
+async fn an_invitation_never_takes_the_place_of_someone_else() {
+    let mut it = world().await;
+    let (company, chefe) = it.company("rita").await;
+    let access = Arc::clone(&it.access);
+    let first = access.invite(company, &chefe, BIA).await.unwrap().code;
+    for other in [
+        Invitation {
+            name: "Beatriz",
+            ..BIA
+        },
+        Invitation {
+            role: Role::Admin,
+            ..BIA
+        },
+        Invitation {
+            user_code: "BIA",
+            name: "Beatriz",
+            ..BIA
+        },
+    ] {
+        let result = access.invite(company, &chefe, other).await;
+        assert!(matches!(result, Err(AccessError::AlreadyInvited)));
+        assert!(access.about(&first).await.is_ok());
+    }
+    // The same one only needs another code.
+    let again = access.invite(company, &chefe, BIA).await.unwrap().code;
+    assert!(access.about(&first).await.is_err());
+    assert!(access.about(&again).await.is_ok());
+    assert_eq!(it.count("access_codes where member_code = 'bia'").await, 1);
+    // Nobody can come in with one that ran out of time.
+    it.change("update access_codes set ends_at = now() where member_code = 'bia'")
+        .await;
+    let other = Invitation {
+        name: "Beatriz",
+        ..BIA
+    };
+    access.invite(company, &chefe, other).await.unwrap();
+}
+
+/// Someone withdraws what an old list has, after someone else asked for another code.
+#[tokio::test]
+async fn a_new_code_is_still_the_same_invitation() {
+    let mut it = world().await;
+    let (company, chefe) = it.company("rita").await;
+    let access = Arc::clone(&it.access);
+    let pending = async || {
+        let staff = access.people(company, &chefe).await.unwrap();
+        assert_eq!(staff.invitations.len(), 1);
+        staff.invitations[0].id
+    };
+    access.invite(company, &chefe, BIA).await.unwrap();
+    let seen = pending().await;
+    // Also in the case of the code, and after its time.
+    it.change("update access_codes set ends_at = now() where used_at is null")
+        .await;
+    let again = Invitation {
+        user_code: "BIA",
+        ..BIA
+    };
+    let code = access.invite(company, &chefe, again).await.unwrap().code;
+    assert_eq!(pending().await, seen);
+    let withdrawn = access.withdraw_invitation(company, &chefe, seen).await;
+    withdrawn.unwrap();
+    assert!(access.join(&code, "bia", *PASSWORD).await.is_err());
+
+    // Whoever runs the installation can do the same.
+    let first = invite_administrator(&mut it.owner, company, "carla", "Carla").await;
+    first.unwrap();
+    let seen = pending().await;
+    let code = invite_administrator(&mut it.owner, company, "carla", "Carla").await;
+    assert_eq!(pending().await, seen);
+    let withdrawn = access.withdraw_invitation(company, &chefe, seen).await;
+    withdrawn.unwrap();
+    assert!(access.about(&code.unwrap()).await.is_err());
+
+    // Someone else has another one.
+    invite_administrator(&mut it.owner, company, "carla", "Carla")
+        .await
+        .unwrap();
+    let seen = pending().await;
+    invite_administrator(&mut it.owner, company, "carla", "Carla Maria")
+        .await
+        .unwrap();
+    assert_ne!(pending().await, seen);
+}
+
+/// The person comes in with the first code while someone asks for another one. Nobody could use that one.
+#[tokio::test]
+async fn inviting_again_waits_for_whoever_is_coming_in() {
+    let mut it = world().await;
+    let (company, chefe) = it.company("rita").await;
+    let code = it.access.invite(company, &chefe, BIA).await.unwrap().code;
+    let mut joining = it.server.connect(ADMIN).await;
+    let join = format!(
+        "begin; select join_company('\\x{}', 'bia', substring(sha256('') for 16), 19456, 2, 1,
+             sha256(''))",
+        hash_of(&code.expose())
+    );
+    joining.execute(AssertSqlSafe(join)).await.unwrap();
+    let again = {
+        let (access, session) = (Arc::clone(&it.access), chefe.clone());
+        tokio::spawn(async move { access.invite(company, &session, BIA).await })
+    };
+    it.someone_waits().await;
+    joining.execute("commit").await.unwrap();
+    let result = again.await.unwrap();
+    assert!(
+        matches!(result, Err(AccessError::UserCodeTaken)),
+        "{result:?}"
+    );
+    let staff = it.access.people(company, &chefe).await.unwrap();
+    assert_eq!(staff.invitations, []);
+}
+
+#[tokio::test]
+async fn a_withdrawn_invitation_opens_nothing() {
+    let mut it = world().await;
+    let (company, chefe) = it.company("rita").await;
+    let (second, other_chefe) = it.company("nuno").await;
+    let access = Arc::clone(&it.access);
+    let code = access.invite(company, &chefe, BIA).await.unwrap().code;
+    let theirs = access.invite(second, &other_chefe, BIA).await.unwrap().code;
+    let pending = async |company: Uuid, session: &Session| {
+        let staff = access.people(company, session).await.unwrap();
+        staff.invitations[0].id
+    };
+    let (invitation, other) = (
+        pending(company, &chefe).await,
+        pending(second, &other_chefe).await,
+    );
+    // The second time, and one that is of another company or of nobody, look the same.
+    for id in [invitation, invitation, other, Uuid::now_v7()] {
+        let withdrawn = access.withdraw_invitation(company, &chefe, id).await;
+        withdrawn.unwrap();
+    }
+    assert!(access.join(&code, "bia", *PASSWORD).await.is_err());
+    assert!(access.about(&theirs).await.is_ok());
+    let log = format!(
+        "audit_log where company_id = '{company}' and action = 'withdrew an invitation'
+             and user_code = 'chefe' and details = '{{\"user_code\": \"bia\", \"role\": \"member\"}}'"
+    );
+    assert_eq!(it.count(&log).await, 1);
+    assert_eq!(
+        it.count("audit_log where action = 'withdrew an invitation'")
+            .await,
+        1
+    );
+
+    // After someone came in with it, it has to say so.
+    access.join(&theirs, "bia", *PASSWORD).await.unwrap();
+    let late = access.withdraw_invitation(second, &other_chefe, other);
+    assert!(matches!(late.await, Err(AccessError::InvitationUsed)));
+    // A code to recover the access isn't an invitation.
+    let bia = it.user("bia").await;
+    let recovery = access.offer_recovery(second, &other_chefe, bia);
+    let recovery = recovery.await.unwrap().code;
+    let id = it
+        .row("select id from access_codes where user_id is not null")
+        .await
+        .get(0);
+    let nothing = access.withdraw_invitation(second, &other_chefe, id).await;
+    nothing.unwrap();
+    assert!(access.about(&recovery).await.is_ok());
+}
+
+/// Whoever withdraws it can't believe that nobody came in.
+#[tokio::test]
+async fn withdrawing_waits_for_whoever_is_using_it() {
+    let mut it = world().await;
+    let (company, chefe) = it.company("rita").await;
+    let code = it.access.invite(company, &chefe, BIA).await.unwrap().code;
+    let staff = it.access.people(company, &chefe).await.unwrap();
+    let invitation = staff.invitations[0].id;
+    let mut joining = it.server.connect(ADMIN).await;
+    let take = format!(
+        "begin; update access_codes set used_at = now() where code_hash = '\\x{}'",
+        hash_of(&code.expose())
+    );
+    joining.execute(AssertSqlSafe(take)).await.unwrap();
+    let withdraw = {
+        let access = Arc::clone(&it.access);
+        let session = chefe.clone();
+        tokio::spawn(async move {
+            access
+                .withdraw_invitation(company, &session, invitation)
+                .await
+        })
+    };
+    it.someone_waits().await;
+    joining.execute("commit").await.unwrap();
+    let result = withdraw.await.unwrap();
+    assert!(
+        matches!(result, Err(AccessError::InvitationUsed)),
+        "{result:?}"
+    );
+}
+
+#[tokio::test]
+async fn administrators_see_who_is_in_the_company() {
+    let mut it = world().await;
+    let (company, chefe) = it.company("rita").await;
+    let (second, other_chefe) = it.company("nuno").await;
+    let access = Arc::clone(&it.access);
+    let person = |user_code: &'static str, role| Invitation {
+        user_code,
+        role,
+        ..BIA
+    };
+    let (zita, _) = it
+        .person(company, &chefe, "zita", person("Zita", Role::Reader))
+        .await;
+    let (bia, _) = it.person(company, &chefe, "bia", BIA).await;
+    access
+        .remove_member(company, &chefe, zita, 1)
+        .await
+        .unwrap();
+    let carla = person("carla", Role::Admin);
+    let invited = access.invite(company, &chefe, carla).await.unwrap();
+    // Of another company, and a code that isn't an invitation.
+    access.invite(second, &other_chefe, BIA).await.unwrap();
+    access.offer_recovery(company, &chefe, bia).await.unwrap();
+    // Someone from before there were names to sign in with.
+    it.change(&format!(
+        "with u as (insert into users values ('{0}'))
+         insert into memberships values ('{company}', '{0}', 'antigo', 'Antigo', 'member')",
+        Uuid::now_v7()
+    ))
+    .await;
+
+    let list = async || {
+        let staff = access.people(company, &chefe).await.unwrap();
+        let people = staff.people.into_iter().map(|it| {
+            let state = (it.has_left, it.can_sign_in);
+            (it.user_code, it.role, it.revision, state)
+        });
+        (people.collect::<Vec<_>>(), staff.invitations)
+    };
+    let (people, invitations) = list().await;
+    let one = |code: &str, role, revision, state| (code.to_string(), role, revision, state);
+    let expected = [
+        one("antigo", Role::Member, 1, (false, false)),
+        one("bia", Role::Member, 1, (false, true)),
+        one("chefe", Role::Admin, 1, (false, true)),
+        one("Zita", Role::Reader, 2, (true, false)),
+    ];
+    assert_eq!(people, expected);
+    assert_eq!(invitations.len(), 1);
+    let waiting = &invitations[0];
+    assert_eq!(
+        (waiting.user_code.as_str(), waiting.role, waiting.ends_at),
+        ("carla", Role::Admin, invited.ends_at)
+    );
+
+    // Until the code is used, the old password is good for nothing.
+    reset_access(&mut it.owner, "bia").await.unwrap();
+    let (people, _) = list().await;
+    assert_eq!(people[1].3, (false, false));
+    // It stays in the list after its time, so that someone sees that nobody came.
+    it.change(
+        "update access_codes set ends_at = now() - interval '1 day' where member_code = 'carla'",
+    )
+    .await;
+    let (_, invitations) = list().await;
+    assert_eq!(invitations.len(), 1);
+    assert!(invitations[0].ends_at < invited.ends_at);
+}
+
+#[tokio::test]
+async fn a_new_code_says_until_when_it_works() {
+    let mut it = world().await;
+    let (company, chefe) = it.company("rita").await;
+    let (bia, _) = it.person(company, &chefe, "bia", BIA).await;
+    let access = Arc::clone(&it.access);
+    let carla = Invitation {
+        user_code: "carla",
+        ..BIA
+    };
+    let invited = access.invite(company, &chefe, carla).await.unwrap();
+    let recovery = access.offer_recovery(company, &chefe, bia).await.unwrap();
+    let now: i64 = it
+        .row("select floor(extract(epoch from now()))::bigint")
+        .await
+        .get(0);
+    for (new, hours) in [(invited, 72), (recovery, 24)] {
+        let left = new.ends_at - now;
+        assert!((hours * 3600 - 60..=hours * 3600).contains(&left), "{left}");
+    }
+}
+
+/// Two administrators have the same list open, and one takes the role of someone away. The other one only
+/// corrects the name.
+#[tokio::test]
+async fn an_old_screen_gives_no_role_back() {
+    let mut it = world().await;
+    let (company, chefe) = it.company("rita").await;
+    let admin = Invitation {
+        role: Role::Admin,
+        ..BIA
+    };
+    let (bia, session) = it.person(company, &chefe, "bia", admin).await;
+    let access = Arc::clone(&it.access);
+    let change =
+        |revision, name, role| access.change_member(company, &chefe, bia, revision, name, role);
+    assert_eq!(change(1, "Bia", Role::Member).await.unwrap(), 2);
+    let old = change(1, "Beatriz", Role::Admin).await;
+    assert!(matches!(old, Err(AccessError::Changed)));
+    let companies = access.companies(&session).await.unwrap();
+    assert_eq!(companies[0].role, Role::Member);
+    // The answer was lost, and nothing changes the second time.
+    assert_eq!(change(1, "Bia", Role::Member).await.unwrap(), 2);
+    assert_eq!(
+        it.count("audit_log where action = 'changed a person'")
+            .await,
+        1
+    );
+    assert_eq!(change(2, "Beatriz", Role::Member).await.unwrap(), 3);
+
+    // Whoever leaves and comes back isn't the same as before.
+    access.remove_member(company, &chefe, bia, 3).await.unwrap();
+    let left = change(3, "Beatriz", Role::Admin).await;
+    assert!(matches!(left, Err(AccessError::UnknownMember)));
+    let back = Invitation {
+        user_code: "bia2",
+        name: "Beatriz",
+        role: Role::Reader,
+    };
+    let code = access.invite(company, &chefe, back).await.unwrap().code;
+    access.accept(&session, &code).await.unwrap();
+    let old = change(3, "Beatriz", Role::Admin).await;
+    assert!(matches!(old, Err(AccessError::Changed)));
+    // Not even the request that took them out, if it gets here again.
+    let again = access.remove_member(company, &chefe, bia, 3).await;
+    assert!(matches!(again, Err(AccessError::Changed)));
+    assert_eq!(access.companies(&session).await.unwrap().len(), 1);
+    access.remove_member(company, &chefe, bia, 5).await.unwrap();
+}
+
+#[tokio::test]
+async fn removing_twice_is_right() {
+    let mut it = world().await;
+    let (company, chefe) = it.company("rita").await;
+    let (bia, _) = it.person(company, &chefe, "bia", BIA).await;
+    for _ in 0..2 {
+        it.access
+            .remove_member(company, &chefe, bia, 1)
+            .await
+            .unwrap();
+    }
+    assert_eq!(
+        it.count("audit_log where action = 'removed a person'")
+            .await,
+        1
+    );
+    let nobody = it
+        .access
+        .remove_member(company, &chefe, Uuid::now_v7(), 1)
+        .await;
+    assert!(matches!(nobody, Err(AccessError::UnknownMember)));
+}
+
+#[tokio::test]
+async fn an_old_screen_puts_no_address_back() {
+    let mut it = world().await;
+    let (company, chefe) = it.company("rita").await;
+    let access = Arc::clone(&it.access);
+    let change = |revision, details| access.change_company(company, &chefe, revision, details);
+    let moved = CompanyDetails {
+        address: "Rua Inventada, 10",
+        ..DETAILS
+    };
+    assert_eq!(change(1, moved).await.unwrap(), 2);
+    assert_eq!(change(1, moved).await.unwrap(), 2);
+    let renamed = CompanyDetails {
+        name: "Outra",
+        ..DETAILS
+    };
+    assert!(matches!(
+        change(1, renamed).await,
+        Err(AccessError::Changed)
+    ));
+    let card = access.company(company, &chefe).await.unwrap();
+    assert_eq!(
+        (card.revision, card.name.as_str(), card.address.as_str()),
+        (2, DETAILS.name, moved.address)
+    );
+    assert_eq!(
+        it.count("audit_log where action = 'changed the company'")
+            .await,
+        1
+    );
+}
+
+/// One day these go in every document.
+#[tokio::test]
+async fn the_data_of_a_company_can_be_printed() {
+    let mut it = world().await;
+    let (company, chefe) = it.company("rita").await;
+    let long = "a".repeat(211);
+    let right = "a".repeat(210);
+    let found = |error: AccessError| match error {
+        AccessError::Fields(problems) => {
+            let told = |it: FieldProblem| format!("{} {}", it.field.unwrap(), it.code.code());
+            problems.into_iter().map(told).collect::<Vec<_>>()
+        }
+        error => panic!("{error:?}"),
+    };
+    let wrong = CompanyDetails {
+        name: "",
+        address: &long,
+        city: " ",
+        postal_code: "4000\u{0}",
+        time_zone: "Europe/Madrid",
+    };
+    let expected = [
+        "name required",
+        "address too_long",
+        "city required",
+        "postal_code invalid_characters",
+        "time_zone invalid",
+    ];
+    let refused = it.access.change_company(company, &chefe, 1, wrong).await;
+    assert_eq!(found(refused.unwrap_err()), expected);
+    let refused = create_company(&mut it.owner, "599999993", wrong, "chefe", "Chefe").await;
+    assert_eq!(found(refused.unwrap_err()), expected);
+    let refused = create_company(&mut it.owner, "599999993", DETAILS, "", " ").await;
+    let expected = ["user_code required", "name required"];
+    assert_eq!(found(refused.unwrap_err()), expected);
+    let unseen = CompanyDetails {
+        name: "公司",
+        ..DETAILS
+    };
+    let refused = it.access.change_company(company, &chefe, 1, unseen).await;
+    assert_eq!(found(refused.unwrap_err()), ["name cannot_print"]);
+    // The header of a SAF-T file has no room for more.
+    let too_long = CompanyDetails {
+        postal_code: "4000-0011",
+        ..DETAILS
+    };
+    let refused = it.access.change_company(company, &chefe, 1, too_long).await;
+    assert_eq!(found(refused.unwrap_err()), ["postal_code too_long"]);
+    let longest = CompanyDetails {
+        address: &right,
+        postal_code: "4000-001",
+        time_zone: "Atlantic/Azores",
+        ..DETAILS
+    };
+    let changed = it.access.change_company(company, &chefe, 1, longest).await;
+    assert_eq!(changed.unwrap(), 2);
 }
 
 #[tokio::test]
@@ -807,11 +1309,12 @@ async fn a_company_always_has_an_administrator() {
     let access = Arc::clone(&it.access);
     let rita = it.user("rita").await;
     let last = |result| assert!(matches!(result, Err(AccessError::LastAdministrator)));
-    last(access.remove_member(company, &chefe, rita).await);
+    last(access.remove_member(company, &chefe, rita, 1).await);
     last(
         access
-            .change_member(company, &chefe, rita, "Rita", Role::Member)
-            .await,
+            .change_member(company, &chefe, rita, 1, "Rita", Role::Member)
+            .await
+            .map(drop),
     );
     let second = Invitation {
         role: Role::Admin,
@@ -830,9 +1333,9 @@ async fn a_company_always_has_an_administrator() {
     ))
     .await;
 
-    access.remove_member(company, &chefe, bia).await.unwrap();
-    last(access.remove_member(company, &chefe, rita).await);
-    let back = access.invite(company, &chefe, again).await.unwrap();
+    access.remove_member(company, &chefe, bia, 1).await.unwrap();
+    last(access.remove_member(company, &chefe, rita, 1).await);
+    let back = access.invite(company, &chefe, again).await.unwrap().code;
     access.accept(&session, &back).await.unwrap();
 
     // Each one removes the other at the same time.
@@ -840,11 +1343,16 @@ async fn a_company_always_has_an_administrator() {
     busy.execute("begin; select from companies for update")
         .await
         .unwrap();
-    let remove = |session: &Session, user: Uuid| {
+    let remove = |session: &Session, user: Uuid, revision: i64| {
         let (access, session) = (Arc::clone(&it.access), session.clone());
-        tokio::spawn(async move { access.remove_member(company, &session, user).await })
+        tokio::spawn(async move {
+            access
+                .remove_member(company, &session, user, revision)
+                .await
+        })
     };
-    let results = [remove(&chefe, bia), remove(&session, rita)];
+    // One of them left and came back before.
+    let results = [remove(&chefe, bia, 3), remove(&session, rita, 1)];
     it.someone_waits().await;
     sleep(Duration::from_millis(200)).await;
     busy.execute("rollback").await.unwrap();
@@ -876,10 +1384,10 @@ async fn an_administrator_without_a_password_does_not_count() {
     it.person(company, &chefe, "bia", admin).await;
     let code = reset_access(&mut it.owner, "bia").await.unwrap();
 
-    let change = || access.change_member(company, &chefe, rita, "Rita", Role::Member);
+    let change = || access.change_member(company, &chefe, rita, 1, "Rita", Role::Member);
     for result in [
-        change().await,
-        access.remove_member(company, &chefe, rita).await,
+        change().await.map(drop),
+        access.remove_member(company, &chefe, rita, 1).await,
     ] {
         assert!(
             matches!(result, Err(AccessError::LastAdministrator)),
@@ -904,25 +1412,28 @@ async fn an_administrator_who_leaves_takes_the_invitations_away() {
     let from_rita = access
         .invite(company, &chefe, person("carla"))
         .await
-        .unwrap();
+        .unwrap()
+        .code;
     let from_bia = access
         .invite(company, &session, person("duarte"))
         .await
-        .unwrap();
+        .unwrap()
+        .code;
     access
-        .change_member(company, &chefe, bia, "Bia", Role::Member)
+        .change_member(company, &chefe, bia, 1, "Bia", Role::Member)
         .await
         .unwrap();
     assert!(access.about(&from_bia).await.is_err());
     access
-        .change_member(company, &chefe, bia, "Bia", Role::Admin)
+        .change_member(company, &chefe, bia, 2, "Bia", Role::Admin)
         .await
         .unwrap();
     let from_bia = access
         .invite(company, &session, person("duarte"))
         .await
-        .unwrap();
-    access.remove_member(company, &chefe, bia).await.unwrap();
+        .unwrap()
+        .code;
+    access.remove_member(company, &chefe, bia, 3).await.unwrap();
     assert!(access.about(&from_bia).await.is_err());
     assert!(access.about(&from_rita).await.is_ok());
     // It works at once, with the session still open.
@@ -953,7 +1464,7 @@ async fn a_new_password_can_be_required() {
     assert!(access.companies(&session).await.unwrap().is_empty());
     let result = access.invite(company, &session, BIA).await;
     assert!(matches!(result, Err(AccessError::MustChangePassword)));
-    let invitation = access.invite(second, &other_chefe, BIA).await.unwrap();
+    let invitation = access.invite(second, &other_chefe, BIA).await.unwrap().code;
     let result = access.accept(&session, &invitation).await;
     assert!(matches!(result, Err(AccessError::MustChangePassword)));
     let changed = access
@@ -982,7 +1493,11 @@ async fn a_company_can_get_another_first_administrator() {
         ..DETAILS
     };
     let wrong = create_company(&mut it.owner, "599999993", zone, "chefe", "Chefe").await;
-    assert!(matches!(wrong, Err(AccessError::InvalidTimeZone)));
+    let error = wrong.unwrap_err().to_string();
+    assert!(
+        error.starts_with("há campos por corrigir: fuso horário"),
+        "{error}"
+    );
     let wrong = create_company(&mut it.owner, "099999993", DETAILS, "chefe", "Chefe").await;
     assert!(matches!(wrong, Err(AccessError::InvalidNif)));
     assert_eq!(it.count("companies").await, 1);
@@ -995,7 +1510,10 @@ async fn whoever_runs_the_installation_finds_companies_and_people() {
     let mut it = world().await;
     let (company, chefe) = it.company("rita").await;
     let (bia, _) = it.person(company, &chefe, "bia", BIA).await;
-    it.access.remove_member(company, &chefe, bia).await.unwrap();
+    it.access
+        .remove_member(company, &chefe, bia, 1)
+        .await
+        .unwrap();
     let created = create_company(&mut it.owner, "599999993", DETAILS, "chefe", "Chefe").await;
     let (empty, _) = created.unwrap();
     // Without a person, and with one from before there were names to sign in with.
@@ -1043,7 +1561,7 @@ async fn whoever_signs_out_while_waiting_changes_nothing() {
         ..BIA
     };
     access.invite(company, &chefe, carla).await.unwrap();
-    let invitation = access.invite(second, &other_chefe, BIA).await.unwrap();
+    let invitation = access.invite(second, &other_chefe, BIA).await.unwrap().code;
     let person = "select from sign_ins where login = 'bia' for update";
     let member = "select from memberships where code = 'bia' for update";
     let own = "select from sign_ins where login = 'rita' for update";
@@ -1073,12 +1591,13 @@ async fn whoever_signs_out_while_waiting_changes_nothing() {
                         .await
                         .map(drop),
                     "require" => access.require_new_password(company, &session, bia).await,
-                    "remove" => access.remove_member(company, &session, bia).await,
+                    "remove" => access.remove_member(company, &session, bia, 1).await,
                     "change" => {
                         let role = Role::Member;
                         access
-                            .change_member(company, &session, bia, "Outra", role)
+                            .change_member(company, &session, bia, 1, "Outra", role)
                             .await
+                            .map(drop)
                     }
                     "invite" => access.invite(company, &session, carla).await.map(drop),
                     "accept" => access.accept(&session, &invitation).await.map(drop),
@@ -1117,7 +1636,7 @@ async fn nobody_waits_for_each_other() {
         user_code: "bia2",
         ..BIA
     };
-    let invitation = access.invite(company, &chefe, again).await.unwrap();
+    let invitation = access.invite(company, &chefe, again).await.unwrap().code;
     for operation in ["offer", "require", "remove"] {
         let session = it.sign_in("bia", *PASSWORD).await.unwrap();
         let mut busy = it.server.connect(ADMIN).await;
@@ -1136,7 +1655,7 @@ async fn nobody_waits_for_each_other() {
                 match operation {
                     "offer" => access.offer_recovery(company, &chefe, bia).await.map(drop),
                     "require" => access.require_new_password(company, &chefe, bia).await,
-                    _ => access.remove_member(company, &chefe, bia).await,
+                    _ => access.remove_member(company, &chefe, bia, 1).await,
                 }
             }
         });
@@ -1162,10 +1681,18 @@ async fn nobody_joins_a_company_while_the_password_changes() {
     for (user_code, recovers) in [("bia", true), ("duarte", false)] {
         let person = Invitation { user_code, ..BIA };
         let (user, session) = it.person(first, &chefe, user_code, person).await;
-        let invitation = access.invite(second, &other_chefe, person).await.unwrap();
+        let invitation = access
+            .invite(second, &other_chefe, person)
+            .await
+            .unwrap()
+            .code;
         let mut app = it.server.connect(APP).await;
         let change = if recovers {
-            let code = access.offer_recovery(first, &chefe, user).await.unwrap();
+            let code = access
+                .offer_recovery(first, &chefe, user)
+                .await
+                .unwrap()
+                .code;
             format!(
                 "begin; select recover_access('\\x{}', substring(sha256('') for 16), 19456, 2, 1,
                      sha256(''))",
@@ -1238,7 +1765,7 @@ async fn an_invitation_only_tries_a_few_names() {
     let mut it = world().await;
     let (company, chefe) = it.company("rita").await;
     let access = Arc::clone(&it.access);
-    let code = access.invite(company, &chefe, BIA).await.unwrap();
+    let code = access.invite(company, &chefe, BIA).await.unwrap().code;
     for _ in 0..4 {
         let result = access.join(&code, "rita", *PASSWORD).await;
         assert!(matches!(result, Err(AccessError::LoginTaken)));
@@ -1249,7 +1776,7 @@ async fn an_invitation_only_tries_a_few_names() {
         user_code: "carla",
         ..BIA
     };
-    let code = access.invite(company, &chefe, carla).await.unwrap();
+    let code = access.invite(company, &chefe, carla).await.unwrap().code;
     for _ in 0..5 {
         let result = access.join(&code, "rita", *PASSWORD).await;
         assert!(matches!(result, Err(AccessError::LoginTaken)));
@@ -1266,12 +1793,12 @@ async fn a_company_only_tries_some_names_in_a_day() {
     let (second, other_chefe) = it.company("nuno").await;
     let access = Arc::clone(&it.access);
     let mut taken = 0;
-    let mut last = access.invite(company, &chefe, BIA).await.unwrap();
+    let mut last = access.invite(company, &chefe, BIA).await.unwrap().code;
     loop {
         match access.join(&last, "rita", *PASSWORD).await {
             Err(AccessError::LoginTaken) => taken += 1,
             Err(AccessError::InvalidCode) => {
-                last = access.invite(company, &chefe, BIA).await.unwrap();
+                last = access.invite(company, &chefe, BIA).await.unwrap().code;
             }
             Err(error) => {
                 assert!(
@@ -1294,7 +1821,7 @@ async fn a_company_only_tries_some_names_in_a_day() {
     let error = access.join(&last, "bia", *PASSWORD).await.unwrap_err();
     assert!(error.to_string().ends_with("aguarde 24 horas"), "{error}");
     // Another company goes on.
-    let code = access.invite(second, &other_chefe, BIA).await.unwrap();
+    let code = access.invite(second, &other_chefe, BIA).await.unwrap().code;
     access.join(&code, "carla", *PASSWORD).await.unwrap();
     it.change("update taken_names set since = since - interval '25 hours'")
         .await;
@@ -1316,11 +1843,13 @@ async fn a_new_password_ends_the_invitations_of_that_person() {
     let kept = access
         .invite(company, &chefe, person("carla"))
         .await
-        .unwrap();
+        .unwrap()
+        .code;
     let mut ended = access
         .invite(company, &session, person("duarte"))
         .await
-        .unwrap();
+        .unwrap()
+        .code;
     let session = access
         .change_password(&session, *PASSWORD, *OTHER_PASSWORD)
         .await
@@ -1329,8 +1858,13 @@ async fn a_new_password_ends_the_invitations_of_that_person() {
     ended = access
         .invite(company, &session, person("duarte"))
         .await
-        .unwrap();
-    let code = access.offer_recovery(company, &chefe, bia).await.unwrap();
+        .unwrap()
+        .code;
+    let code = access
+        .offer_recovery(company, &chefe, bia)
+        .await
+        .unwrap()
+        .code;
     access.recover(&code, *PASSWORD).await.unwrap();
     assert!(access.about(&ended).await.is_err());
     assert!(access.about(&kept).await.is_ok());
@@ -1355,7 +1889,7 @@ async fn each_command_does_the_same_in_any_order() {
         user_code: "duarte",
         ..BIA
     };
-    let kept = access.invite(company, &chefe, duarte).await.unwrap();
+    let kept = access.invite(company, &chefe, duarte).await.unwrap().code;
     for operations in [
         ["offer", "expire"],
         ["expire", "offer"],
@@ -1369,12 +1903,18 @@ async fn each_command_does_the_same_in_any_order() {
         ["reset", "reset"],
     ] {
         let session = it.sign_in("bia", *PASSWORD).await.unwrap();
-        let invitation = access.invite(company, &session, carla).await.unwrap();
+        let invitation = access.invite(company, &session, carla).await.unwrap().code;
         let mut codes = Vec::new();
         for operation in operations {
             match operation {
                 "offer" => {
-                    codes.push(access.offer_recovery(company, &chefe, bia).await.unwrap());
+                    codes.push(
+                        access
+                            .offer_recovery(company, &chefe, bia)
+                            .await
+                            .unwrap()
+                            .code,
+                    );
                 }
                 "reset" => codes.push(reset_access(&mut it.owner, "bia").await.unwrap()),
                 "expire" => expire_password(&mut it.owner, "bia").await.unwrap(),
@@ -1471,7 +2011,11 @@ async fn no_code_outlives_the_access_of_who_is_making_it() {
         for ending in ["expire", "reset", "recover", "change"] {
             let what = format!("{making} while {ending}");
             let session = it.sign_in("bia", *PASSWORD).await.unwrap();
-            let recovery = access.offer_recovery(company, &chefe, bia).await.unwrap();
+            let recovery = access
+                .offer_recovery(company, &chefe, bia)
+                .await
+                .unwrap()
+                .code;
             let code = new_code();
             let hash = hash_of(&code.expose());
             let make = if making == "invite" {
@@ -1566,8 +2110,12 @@ async fn whoever_leaves_has_no_code_left() {
         .access
         .offer_recovery(company, &chefe, bia)
         .await
+        .unwrap()
+        .code;
+    it.access
+        .remove_member(company, &chefe, bia, 1)
+        .await
         .unwrap();
-    it.access.remove_member(company, &chefe, bia).await.unwrap();
     assert!(it.access.about(&code).await.is_err());
     // The one from whoever runs the installation isn't of the company.
     let code = reset_access(&mut it.owner, "bia").await.unwrap();
@@ -1590,7 +2138,7 @@ async fn the_name_and_the_password_are_not_the_same() {
     let (company, chefe) = it.company("rita").await;
     let access = Arc::clone(&it.access);
     let same = made_up("same as the name");
-    let code = access.invite(company, &chefe, BIA).await.unwrap();
+    let code = access.invite(company, &chefe, BIA).await.unwrap().code;
     let error = access.join(&code, "O-mesmo.que-o-nome ", same).await;
     let expected = "a palavra-passe não pode ser igual ao nome";
     let starts = |error: AccessError| error.to_string().starts_with(expected);
@@ -1695,10 +2243,10 @@ async fn only_these_functions_see_how_people_sign_in() {
     for (role, expected) in [
         (
             APP,
-            "about_code accept_invite change_company change_member change_password \
-             current_session end_session forget_old_access invite join_company my_companies \
-             offer_recovery recover_access remove_member require_new_password sign_in \
-             sign_in_parameters use_session",
+            "about_code accept_invite change_company change_member change_password code_deadline \
+             company_people current_session end_session forget_old_access invite join_company \
+             my_companies offer_recovery recover_access remove_member require_new_password sign_in \
+             sign_in_parameters use_session withdraw_invitation",
         ),
         (
             OWNER,
@@ -1767,7 +2315,7 @@ async fn secrets_stay_out_of_the_log(without_parameters: bool) {
     for wrong in [*PASSWORD, without_spaces] {
         access.sign_in(wrong, &PASSWORD[..0]).await.unwrap_err();
     }
-    let invitation = access.invite(company, &chefe, BIA).await.unwrap();
+    let invitation = access.invite(company, &chefe, BIA).await.unwrap().code;
     access
         .join(&invitation, *PASSWORD, *OTHER_PASSWORD)
         .await
@@ -1781,12 +2329,16 @@ async fn secrets_stay_out_of_the_log(without_parameters: bool) {
             user_code: "outra",
             ..BIA
         };
-        let code = access.invite(company, &chefe, other).await.unwrap();
+        let code = access.invite(company, &chefe, other).await.unwrap().code;
         access.join(&code, could_be, *PASSWORD).await.unwrap();
     }
     access.join(&invitation, "bia", *PASSWORD).await.unwrap();
     let bia = it.user("bia").await;
-    let recovery = access.offer_recovery(company, &chefe, bia).await.unwrap();
+    let recovery = access
+        .offer_recovery(company, &chefe, bia)
+        .await
+        .unwrap()
+        .code;
     access.recover(&recovery, *OTHER_PASSWORD).await.unwrap();
     let session = access.sign_in("bia", *OTHER_PASSWORD).await.unwrap();
     access.session(&session).await.unwrap();

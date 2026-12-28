@@ -95,8 +95,117 @@ export const getCompany = (company: string, signal?: AbortSignal) =>
     method: 'GET',
     address: path`/app/companies/${company}`,
     statuses: [200],
-    fields: ['id', 'nif', 'name', 'address', 'city', 'postal_code', 'time_zone', 'cash_vat', 'role', 'stopped', 'training'],
+    fields: ['id', 'revision', 'nif', 'name', 'address', 'city', 'postal_code', 'time_zone', 'cash_vat', 'role', 'stopped', 'training'],
     errors: ['signed_out', 'must_change_password', 'not_found'],
+    signal,
+  })
+
+/**
+ * Only for administrators, as everything about people. No document that was issued changes. Saving the same
+ * content twice gives the same answer.
+ */
+export const changeCompany = (company: string, revision: number, body: T.ChangeCompany, signal?: AbortSignal) =>
+  call<T.NewRevision>()({
+    method: 'PUT',
+    address: path`/app/companies/${company}`,
+    statuses: [200],
+    fields: ['revision'],
+    errors: ['signed_out', 'must_change_password', 'not_allowed', 'not_found', 'invalid_fields', 'precondition_required', 'changed_meanwhile'],
+    revision, body, signal,
+  })
+
+/**
+ * Who is in the company. Only for administrators: the others see their own role in the session.
+ */
+export const listPeople = (company: string, signal?: AbortSignal) =>
+  call<T.People>()({
+    method: 'GET',
+    address: path`/app/companies/${company}/people`,
+    statuses: [200],
+    fields: ['items', 'invitations'],
+    errors: ['signed_out', 'must_change_password', 'not_allowed', 'not_found'],
+    signal,
+  })
+
+/**
+ * Gives a code that works for 72 hours, and shows it only this once. If the answer gets lost, ask again: the
+ * same person gets another code, and the one before stops working.
+ */
+export const invitePerson = (company: string, body: T.InvitePerson, signal?: AbortSignal) =>
+  call<T.NewCode>()({
+    method: 'POST',
+    address: path`/app/companies/${company}/invitations`,
+    statuses: [200],
+    fields: ['code', 'ends_at'],
+    errors: ['signed_out', 'must_change_password', 'not_allowed', 'not_found', 'invalid_fields', 'user_code_taken', 'already_invited'],
+    body, signal,
+  })
+
+/**
+ * The code stops working. It's also a success if there is no such invitation any more.
+ */
+export const withdrawInvitation = (company: string, id: string, signal?: AbortSignal) =>
+  call<null>()({
+    method: 'DELETE',
+    address: path`/app/companies/${company}/invitations/${id}`,
+    statuses: [204],
+    fields: [],
+    errors: ['signed_out', 'must_change_password', 'not_allowed', 'not_found', 'invitation_used'],
+    signal,
+  })
+
+/**
+ * The name and the role. It counts from the next request of that person, also with a session open.
+ */
+export const changePerson = (company: string, id: string, revision: number, body: T.ChangePerson, signal?: AbortSignal) =>
+  call<T.NewRevision>()({
+    method: 'PUT',
+    address: path`/app/companies/${company}/people/${id}`,
+    statuses: [200],
+    fields: ['revision'],
+    errors: ['signed_out', 'must_change_password', 'not_allowed', 'not_found', 'invalid_fields', 'precondition_required', 'changed_meanwhile', 'last_administrator'],
+    revision, body, signal,
+  })
+
+/**
+ * The next request of that person in this company gets `not_found`. Their other companies stay the same.
+ * Asking twice changes nothing, and it never takes out someone who came back in the meantime.
+ */
+export const removePerson = (company: string, id: string, revision: number, signal?: AbortSignal) =>
+  call<null>()({
+    method: 'DELETE',
+    address: path`/app/companies/${company}/people/${id}`,
+    statuses: [204],
+    fields: [],
+    errors: ['signed_out', 'must_change_password', 'not_allowed', 'not_found', 'precondition_required', 'changed_meanwhile', 'last_administrator'],
+    revision, signal,
+  })
+
+/**
+ * For someone who forgot the password: a code that works for 24 hours, shown only this once. If the answer
+ * gets lost, ask again, and the one before stops working. It ends nothing until the person uses it.
+ */
+export const offerRecovery = (company: string, id: string, signal?: AbortSignal) =>
+  call<T.NewCode>()({
+    method: 'POST',
+    address: path`/app/companies/${company}/people/${id}/recovery`,
+    statuses: [200],
+    fields: ['code', 'ends_at'],
+    errors: ['signed_out', 'must_change_password', 'not_allowed', 'not_found', 'only_installation', 'code_for_oneself', 'needs_invitation'],
+    signal,
+  })
+
+/**
+ * Ends the sessions of that person, who signs in with the old password and has to choose another one. If
+ * someone else may know the old one, this isn't enough (docs/contrato.md).
+ */
+export const requireNewPassword = (company: string, id: string, signal?: AbortSignal) =>
+  call<null>()({
+    method: 'POST',
+    address: path`/app/companies/${company}/people/${id}/new-password`,
+    statuses: [204],
+    fields: [],
+    errors: ['signed_out', 'must_change_password', 'not_allowed', 'not_found', 'only_installation', 'needs_invitation'],
     signal,
   })
 
@@ -128,23 +237,24 @@ export const getCustomer = (company: string, id: string, signal?: AbortSignal) =
     method: 'GET',
     address: path`/app/companies/${company}/customers/${id}`,
     statuses: [200],
-    fields: ['customer', 'has_documents', 'warnings'],
+    fields: ['customer', 'revision', 'has_documents', 'warnings'],
     errors: ['signed_out', 'must_change_password', 'not_found'],
     signal,
   })
 
 /**
- * Creates or changes. Whoever creates chooses the identifier, so that asking twice doesn't make
- * two. If two people change it at the same time, the last one wins.
+ * Creates or changes, with the revision that was read, so that nobody puts back what someone else
+ * already corrected. Whoever creates chooses the identifier. If the answer gets lost, ask again: saving
+ * the same content twice gives the same answer.
  */
-export const saveCustomer = (company: string, id: string, body: T.SaveCustomer, signal?: AbortSignal) =>
+export const saveCustomer = (company: string, id: string, revision: number | null, body: T.SaveCustomer, signal?: AbortSignal) =>
   call<T.SavedCustomer>()({
     method: 'PUT',
     address: path`/app/companies/${company}/customers/${id}`,
     statuses: [200, 201],
-    fields: ['customer', 'has_documents', 'warnings'],
-    errors: ['signed_out', 'must_change_password', 'not_allowed', 'not_found', 'invalid_fields'],
-    body, signal,
+    fields: ['customer', 'revision', 'has_documents', 'warnings'],
+    errors: ['signed_out', 'must_change_password', 'not_allowed', 'not_found', 'invalid_fields', 'precondition_required', 'changed_meanwhile'],
+    revision, body, signal,
   })
 
 /**
@@ -165,7 +275,7 @@ export const getProduct = (company: string, id: string, signal?: AbortSignal) =>
     method: 'GET',
     address: path`/app/companies/${company}/products/${id}`,
     statuses: [200],
-    fields: ['product', 'has_documents'],
+    fields: ['product', 'revision', 'has_documents'],
     errors: ['signed_out', 'must_change_password', 'not_found'],
     signal,
   })
@@ -173,14 +283,14 @@ export const getProduct = (company: string, id: string, signal?: AbortSignal) =>
 /**
  * The same as with customers.
  */
-export const saveProduct = (company: string, id: string, body: T.SaveProduct, signal?: AbortSignal) =>
+export const saveProduct = (company: string, id: string, revision: number | null, body: T.SaveProduct, signal?: AbortSignal) =>
   call<T.SavedProduct>()({
     method: 'PUT',
     address: path`/app/companies/${company}/products/${id}`,
     statuses: [200, 201],
-    fields: ['product', 'has_documents'],
-    errors: ['signed_out', 'must_change_password', 'not_allowed', 'not_found', 'invalid_fields'],
-    body, signal,
+    fields: ['product', 'revision', 'has_documents'],
+    errors: ['signed_out', 'must_change_password', 'not_allowed', 'not_found', 'invalid_fields', 'precondition_required', 'changed_meanwhile'],
+    revision, body, signal,
   })
 
 /**

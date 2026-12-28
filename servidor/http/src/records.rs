@@ -2,16 +2,15 @@
 //! The records of customers and products.
 
 use crate::answer::{Answer, Failure};
-use crate::asked::Asked;
+use crate::asked::{Asked, Revision};
 use crate::documents::named;
 use crate::refusals::{fields, refused, refused_record};
 use axum::http::StatusCode;
 use open_fatura_servidor::{
-    CustomerContent, IssueError, Issuer, Page, ProductContent, RecordError, SavedCustomer,
-    SavedProduct,
+    CustomerContent, Issuer, Page, ProductContent, SavedCustomer, SavedProduct,
 };
 use open_fatura_servidor_contract as contract;
-use open_fatura_servidor_contract::Search;
+use open_fatura_servidor_contract::{Code, Search};
 
 /// How many come in a page, if nobody says it.
 pub(crate) const USUAL_PAGE: u8 = 50;
@@ -36,8 +35,8 @@ pub(crate) async fn get_customer(issuer: &Issuer, asked: &Asked) -> Result<Answe
     Answer::json(&saved_customer(saved))
 }
 
-/// Creates or changes. If two people do it at the same time, the last one wins, even when both thought that they
-/// were creating it.
+/// Creates or changes. Nobody saves over what someone else changed, even when both thought that they were
+/// creating it.
 pub(crate) async fn save_customer(issuer: &Issuer, asked: &Asked) -> Result<Answer, Failure> {
     let contract::SaveCustomer {
         code,
@@ -61,16 +60,17 @@ pub(crate) async fn save_customer(issuer: &Issuer, asked: &Asked) -> Result<Answ
         is_taxable_person: Some(is_taxable_person),
     };
     let (company, session, id) = (asked.company()?, asked.session()?, asked.id()?);
-    let mut status = StatusCode::OK;
-    let mut saved = issuer.change_customer(company, session, id, content).await;
-    if let Err(RecordError::Other(IssueError::NotFound)) = saved {
-        status = StatusCode::CREATED;
-        saved = issuer.create_customer(company, session, id, content).await;
-        if let Err(RecordError::Exists(_)) = saved {
-            status = StatusCode::OK;
-            saved = issuer.change_customer(company, session, id, content).await;
+    let (saved, status) = match asked.revision.ok_or(Code::PreconditionRequired)? {
+        // Also when it's asked again, or whoever lost the first answer would get another one.
+        Revision::New => {
+            let saved = issuer.create_customer(company, session, id, content);
+            (saved.await, StatusCode::CREATED)
         }
-    }
+        Revision::Read(revision) => {
+            let saved = issuer.change_customer(company, session, id, revision, content);
+            (saved.await, StatusCode::OK)
+        }
+    };
     let saved = saved.map_err(|error| refused_record(error, company))?;
     Answer::json_with(status, &saved_customer(saved))
 }
@@ -102,6 +102,7 @@ fn customer(saved: SavedCustomer) -> contract::Customer {
 
 fn saved_customer(mut saved: SavedCustomer) -> contract::SavedCustomer {
     contract::SavedCustomer {
+        revision: saved.revision,
         has_documents: saved.has_documents,
         warnings: fields(std::mem::take(&mut saved.warnings)),
         customer: customer(saved),
@@ -144,16 +145,16 @@ pub(crate) async fn save_product(issuer: &Issuer, asked: &Asked) -> Result<Answe
         unit,
     };
     let (company, session, id) = (asked.company()?, asked.session()?, asked.id()?);
-    let mut status = StatusCode::OK;
-    let mut saved = issuer.change_product(company, session, id, content).await;
-    if let Err(RecordError::Other(IssueError::NotFound)) = saved {
-        status = StatusCode::CREATED;
-        saved = issuer.create_product(company, session, id, content).await;
-        if let Err(RecordError::Exists(_)) = saved {
-            status = StatusCode::OK;
-            saved = issuer.change_product(company, session, id, content).await;
+    let (saved, status) = match asked.revision.ok_or(Code::PreconditionRequired)? {
+        Revision::New => {
+            let saved = issuer.create_product(company, session, id, content);
+            (saved.await, StatusCode::CREATED)
         }
-    }
+        Revision::Read(revision) => {
+            let saved = issuer.change_product(company, session, id, revision, content);
+            (saved.await, StatusCode::OK)
+        }
+    };
     let saved = saved.map_err(|error| refused_record(error, company))?;
     Answer::json_with(status, &saved_product(saved)?)
 }
@@ -184,6 +185,7 @@ fn product(saved: SavedProduct) -> Result<contract::Product, Failure> {
 
 fn saved_product(saved: SavedProduct) -> Result<contract::SavedProduct, Failure> {
     Ok(contract::SavedProduct {
+        revision: saved.revision,
         has_documents: saved.has_documents,
         product: product(saved)?,
     })
