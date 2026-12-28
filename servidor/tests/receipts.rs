@@ -2,6 +2,8 @@
 //! Receipts: what was received for invoices and debit notes, with what the customer withheld.
 #![allow(clippy::unwrap_used)]
 
+#[path = "receipts/asking.rs"]
+mod asking;
 mod common;
 #[path = "receipts/reading.rs"]
 mod reading;
@@ -67,7 +69,7 @@ impl Receipts {
             .sum();
         ReceiptContent {
             series_id: self.series,
-            date: None,
+            date: Some(self.today.clone()),
             lines: lines
                 .iter()
                 .map(|(document, amount)| ReceiptContentLine {
@@ -99,9 +101,32 @@ impl Receipts {
         }
     }
 
+    /// Asks before, and what it says is always what happens.
     async fn issue(&self, content: &ReceiptContent) -> Result<IssuedReceipt, ReceiptError> {
-        let request = self.request(Uuid::now_v7(), content);
-        self.it.issuer.issue_receipt(request).await
+        let id = Uuid::now_v7();
+        let (company, issuer) = (&self.it.company, &self.it.issuer);
+        let checked = issuer.check_receipt(company.id, &company.ana, id, content);
+        let checked = checked.await;
+        let result = issuer.issue_receipt(self.request(id, content)).await;
+        match (checked, &result) {
+            (Ok(check), Ok(issued)) => {
+                assert_eq!((check.problems, check.to_confirm), (vec![], vec![]));
+                assert_eq!(check.date.as_ref(), Some(&issued.receipt.date));
+                assert_eq!(check.totals.unwrap().total, issued.receipt.total);
+            }
+            (Ok(check), Err(ReceiptError::Invalid(problems))) => {
+                assert_eq!(&check.problems, problems);
+            }
+            (Ok(check), Err(ReceiptError::NeedsConfirmation { warnings, repeated })) => {
+                assert_eq!(check.problems, []);
+                assert_eq!((&check.to_confirm, &check.repeated), (warnings, repeated));
+            }
+            (checked, result) => assert_eq!(
+                format!("{:?}", checked.unwrap_err()),
+                format!("{:?}", result.as_ref().unwrap_err())
+            ),
+        }
+        result
     }
 
     async fn receive(&self, document: &Document, amount: &str) -> Receipt {
@@ -678,7 +703,7 @@ async fn asking_again_gives_the_same_receipt() {
         .await
         .unwrap();
     let mut same = content.clone();
-    same.date = Some(it.today.clone());
+    same.date = None;
     same.lines[0].amount = "40.50".into();
     same.payments[0].amount = "030.500".into();
     for content in [&content, &same] {
@@ -1285,10 +1310,17 @@ async fn nothing_comes_before_what_it_depends_on() {
     let mut receipt = it.receive(&second, "2").await;
     receipt.saved_at += 3600;
     it.forge(&mut receipt).await;
+    // First what someone has to correct, or they would confirm it and then be refused.
+    let company = it.it.company.clone();
+    let without_reason = CancelReceiptRequest {
+        reason: " ",
+        ..it.cancel_request(receipt.id, &company.chefe)
+    };
+    let result = it.it.issuer.cancel_receipt(without_reason).await;
+    assert!(matches!(result, Err(IssueError::Invalid(_))), "{result:?}");
     let result = it.cancel(&receipt).await;
     let is_behind = |result: &Result<_, IssueError>| matches!(result, Err(IssueError::NeedsConfirmation(it)) if *it == [Warning::ClockBehind]);
     assert!(is_behind(&result.map(drop)));
-    let company = it.it.company.clone();
     let request = CancelReceiptRequest {
         confirmed: &[Warning::ClockBehind],
         ..it.cancel_request(receipt.id, &company.chefe)
@@ -1429,7 +1461,10 @@ async fn what_a_receipt_counts_with_has_to_be_intact() {
         it.receive(&invoice, "100").await;
         it.receive(&other, "1").await;
         it.tamper(change).await;
-        let result = it.issue(&it.content(&[(&invoice, "20")])).await;
+        // Without asking first, because that also stops the company.
+        let content = it.content(&[(&invoice, "20")]);
+        let request = it.request(Uuid::now_v7(), &content);
+        let result = it.it.issuer.issue_receipt(request).await;
         assert!(
             matches!(result, Err(ReceiptError::Other(IssueError::Stopped))),
             "{change}: {result:?}"
@@ -1906,7 +1941,10 @@ async fn a_receipt_and_a_credit_note_wait_for_each_other() {
             .note(&mut it.it.app, notes, invoice.id, &lines)
             .await;
         let content = it.content(&[(&invoice, TOTAL)]);
-        let (note, receipt) = tokio::join!(it.it.try_issue(draft), it.issue(&content));
+        // Without asking before, because the note can come in between.
+        let request = it.request(Uuid::now_v7(), &content);
+        let receiving = it.it.issuer.issue_receipt(request);
+        let (note, receipt) = tokio::join!(it.it.try_issue(draft), receiving);
         note.unwrap();
         let expected = match receipt {
             // The money came first, and a part has to be given back.

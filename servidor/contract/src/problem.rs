@@ -243,6 +243,8 @@ field_codes! {
     OneDocumentEach "Sem cliente identificado, cada recibo é de um só documento. Passe um recibo para cada um.",
     /// Our choice: a receipt is of what was already received.
     PaymentAfterReceipt "O pagamento tem uma data posterior à do recibo. Corrija uma das datas.",
+    /// Our choice, even if someone confirms a receipt with a date in the future.
+    PaymentInFuture "O pagamento tem uma data que ainda não chegou. Se a data está errada, corrija-a. Se ainda não recebeu, passe o recibo nesse dia.",
     /// Our choice. `value` is the date of the document.
     BeforeDocument "Este documento é de {}, e o recibo não pode ser anterior. Mude a data do recibo.",
     // Only when cancelling.
