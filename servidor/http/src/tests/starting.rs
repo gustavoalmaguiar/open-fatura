@@ -95,7 +95,7 @@ async fn an_account_that_is_wrong_is_explained() {
         ..outside
     });
     let reason = reason.await;
-    assert!(reason.contains("createdb"), "{reason}");
+    assert!(reason.contains("open-fatura create-company"), "{reason}");
 }
 
 /// `createdb` can choose another encoding by itself, from the language of the machine.

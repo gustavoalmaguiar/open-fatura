@@ -12,7 +12,7 @@ Antes de mexer em dados ou em regras fiscais, lê [docs/como-trabalhamos.md](doc
 4. **A API cria rascunhos; quem emite é a aplicação.** Nenhum outro caminho assina documentos.
 5. **Dinheiro em decimais exatos.** Nunca vírgula flutuante. Na API, os valores vão como texto.
 6. **Só o programa de assinatura acede à chave privada.**
-7. **Os dados de uma empresa nunca aparecem noutra.** A separação é imposta também na base de dados. A AT exige uma base de dados por empresa e autenticação em cada uma ([dúvida 4.4](docs/duvidas-at.md)). Cada base de dados só aceita uma, e o programa ainda só se liga a uma base. Não juntes nada que dependa de as empresas partilharem tabelas ou a entrada.
+7. **Os dados de uma empresa nunca aparecem noutra.** A separação é imposta também na base de dados. A AT exige uma base de dados por empresa e autenticação em cada uma ([dúvida 4.4](docs/duvidas-at.md)). Cada base de dados só aceita uma, e o `serve` ainda só se liga a uma base. Não juntes nada que dependa de as empresas partilharem tabelas ou a entrada.
 
 ## Nunca entra no repositório
 
@@ -157,7 +157,7 @@ Programa que responde aos ecrãs. Já grava rascunhos e mostra os documentos, ma
 
 ```sh
 cargo build --locked --profile servidor -p open-fatura-servidor-http
-target/servidor/open-fatura migrate
+target/servidor/open-fatura create-company
 target/servidor/open-fatura serve
 ```
 
@@ -187,7 +187,7 @@ cargo build --release -p open-fatura-impressao
 OPEN_FATURA_KEEP_PDF=<pasta> cargo test --locked -p open-fatura-servidor --test printing
 ```
 
-Base de dados. Um administrador corre `servidor/setup.sql`, que cria as contas, e depois cria a base de dados. Se uma versão nova precisar de mais contas, a migração pára e pede para o correr outra vez. As tabelas criam-se com `open-fatura migrate`, que se liga com a conta `open_fatura_owner`. Só depois se cria a primeira empresa, com `open-fatura create-company` e a mesma conta. O comando dá um código ao primeiro administrador, que o usa para escolher o nome e a palavra-passe. Os outros comandos estão em [docs/servidor-http.md](docs/servidor-http.md#os-comandos-de-quem-instala). As séries criam-se com `open-fatura create-series`. A aplicação liga-se com a conta `open_fatura_app`, e a verificação diária com a `open_fatura_checks`. Com a primeira não se vê nada sem a sessão de alguém que trabalhe na empresa. O desenho está em [docs/base-de-dados.md](docs/base-de-dados.md).
+Base de dados. Um administrador corre `servidor/setup.sql`, que cria as contas. As bases de dados, uma por empresa, faz-as o `open-fatura create-company`. Se uma versão nova precisar de mais contas, a migração pára e pede para o correr outra vez. As tabelas de todas as empresas atualizam-se com `open-fatura migrate`, que se liga com a conta `open_fatura_owner`. O `create-company` dá um código ao primeiro administrador, que o usa para escolher o nome e a palavra-passe. Os outros comandos estão em [docs/servidor-http.md](docs/servidor-http.md#os-comandos-de-quem-instala). As séries criam-se com `open-fatura create-series`. A aplicação liga-se com a conta `open_fatura_app`, e a verificação diária com a `open_fatura_checks`. Com a primeira não se vê nada sem a sessão de alguém que trabalhe na empresa. O desenho está em [docs/base-de-dados.md](docs/base-de-dados.md).
 
 Uma migração que já está na `main` nunca se altera: junta-se outra.
 
