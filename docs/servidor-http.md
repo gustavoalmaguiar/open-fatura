@@ -44,7 +44,7 @@ Está em [`servidor/http`](../servidor/http/src/app.rs) e chama-se `open-fatura`
 2. Cria as contas e a base de dados, como administrador do Postgres 18. Em macOS, com o Homebrew, o administrador é a tua conta: tira o `sudo -u postgres` das três linhas.
 
    ```sh
-   sudo -u postgres psql -d postgres < servidor/setup.sql
+   sudo -u postgres psql -v ON_ERROR_STOP=1 -d postgres < servidor/setup.sql
    sudo -u postgres createdb -E UTF8 -T template0 -O open_fatura_owner open_fatura
    sudo -u postgres psql -d postgres
    ```

@@ -97,6 +97,33 @@ class TheRealGuide(unittest.TestCase):
         for path in paths:
             with self.subTest(path=path):
                 self.assertTrue((HERE.parent / path.replace("/**", "")).exists())
+        for needed in self.what_the_guide_uses():
+            with self.subTest(needed=needed):
+                folders = [path[:-2] for path in paths if path.endswith("/**")]
+                self.assertTrue(needed in paths or f"{needed}/".startswith(tuple(folders)))
+
+    def what_the_guide_uses(self):
+        """The folders of the programs it builds, with the ones they depend on, and every file it mentions."""
+        root = HERE.parent
+        members = re.search(r"(?m)^members = \[(.*)\]", (root / "Cargo.toml").read_text())[1]
+        folders = {}
+        for folder in re.findall(r'"([^"]+)"', members):
+            folders[re.search(r'(?m)^name = "([^"]+)"', (root / folder / "Cargo.toml").read_text())[1]] = root / folder
+        text = "\n".join(each.text for each in self.steps)
+        waiting = [folders[name] for name in re.findall(r" -p (\S+)", text)]
+        found = set()
+        while waiting:
+            folder = waiting.pop().resolve()
+            if folder not in found:
+                found.add(folder)
+                others = re.findall(r'\{ path = "([^"]+)"', (folder / "Cargo.toml").read_text())
+                waiting += [folder / other for other in others]
+        self.assertGreater(len(found), 3)
+        files = {word for word in text.split() if "/" in word and (root / word).is_file()}
+        self.assertIn("servidor/setup.sql", files)
+        always = {"Cargo.lock", "Cargo.toml", "rust-toolchain.toml", "docs/servidor-http.md", str(WORKFLOW.relative_to(root))}
+        always |= {f"scripts/{name}" for name in ["follow_install_guide.py", "test_follow_install_guide.py"]}
+        return sorted({str(folder.relative_to(root.resolve())) for folder in found} | files | always)
 
 
 class Following(unittest.TestCase):
@@ -109,11 +136,15 @@ class Following(unittest.TestCase):
         for name in ["open-fatura", "programs"]:
             (self.home / name).mkdir()
         self.addCleanup(lambda: [each.close() for each in list(guide.Terminal.everyone)])
-        self.walk = guide.Walk(self.home, {"PATH": f"{self.home}/programs:{os.environ['PATH']}", "TERM": "dumb", "LC_ALL": "C.UTF-8"})
+        self.start()
         for name in ["QUIET", "QUIET_IN_A_LINE"]:
             change = mock.patch.object(guide, name, 5 if name == "QUIET" else 1)
             change.start()
             self.addCleanup(change.stop)
+
+    def start(self):
+        """Someone who has done nothing yet."""
+        self.walk = guide.Walk(self.home, {"PATH": f"{self.home}/programs:{os.environ['PATH']}", "TERM": "dumb", "LC_ALL": "C.UTF-8"})
 
     def follow(self, text):
         self.blocks = guide.read_blocks(small(text))
@@ -206,6 +237,14 @@ class Following(unittest.TestCase):
             echo '{"status":422,"code":"invalid_request"}'
             ```
             """))
+
+    def test_an_error_of_the_database_fails(self):
+        for line in ["ERROR:  role is missing", "psql:setup.sql:3: ERROR:  role is missing"]:
+            with self.subTest(line=line):
+                self.assertIn("role is missing", self.follow(f"```sh\necho '{line}'\n```"))
+
+    def test_what_fails_before_a_pipe_fails(self):
+        self.assertIn("ended with 3", self.follow("```sh\n(exit 3) | cat\n```"))
 
     def test_values_come_from_the_answers(self):
         self.assertIsNone(self.follow("""
@@ -312,11 +351,13 @@ class Following(unittest.TestCase):
         # Not a key: only the shape of the file.
         (data / "assinatura" / "private-key.pem").write_text("-----BEGIN-----\nkey-key-key\n-----END-----\n")
         (data / "sessao").write_text("# Netscape\n#HttpOnly_localhost\tFALSE\t/\tFALSE\t0\tname\tsession-session\n")
-        self.walk.passwords["rita"] = "password-password"
         for file, secret in [("assinatura/private-key.pem", "key-key-key"), ("sessao", "session-session")]:
             with self.subTest(file=file):
+                self.start()
                 self.assertIn("was on the screen", self.follow(f"```sh\ncat ~/open-fatura-dados/{file}\n```"))
                 self.assertNotIn(secret, self.screen)
+        self.start()
+        self.walk.passwords["rita"] = "password-password"
         self.assertIn("was on the screen", self.follow("```sh\nread -rs PALAVRA\necho $PALAVRA\n```"))
         self.assertNotIn("password-password", self.screen)
 
@@ -351,6 +392,48 @@ class Following(unittest.TestCase):
         self.assertIn("was on the screen", failure)
         self.assertNotIn("password-password", self.screen)
         self.assertIn("3 of 3 blocks followed", guide.report(self.blocks, self.results))
+
+    def test_a_secret_is_noticed_when_a_command_fails(self):
+        self.walk.passwords["rita"] = "password-password"
+        self.program("open-fatura", "echo ready at 127.0.0.1:8080; while ! [ -e ~/out ]; do sleep 0.1; done; echo password-password; touch ~/said; sleep 60")
+        failure = self.follow("""
+            ```sh
+            open-fatura serve
+            ```
+            Noutro terminal:
+            ```sh
+            touch ~/out
+            until [ -e ~/said ]; do sleep 0.1; done
+            (exit 3)
+            ```
+            """)
+        self.assertIn("ended with 3", failure)
+        self.assertIn("was on the screen", failure)
+        self.assertNotIn("password-password", self.screen)
+
+    def test_a_secret_that_is_written_over_is_noticed(self):
+        self.walk.passwords["rita"] = "password-password"
+        (self.home / "secret").write_text("password-password\rdone\n")
+        self.assertIn("was on the screen", self.follow("```sh\ncat ~/secret\n```"))
+        self.assertNotIn("password-password", self.screen)
+
+    def test_a_service_that_dies_later_fails(self):
+        for ending in ["exit 5", "exit 0"]:
+            with self.subTest(ending=ending):
+                self.start()
+                (self.home / "out").unlink(missing_ok=True)
+                self.program("open-fatura", f"echo ready at 127.0.0.1:8080; while ! [ -e ~/out ]; do sleep 0.1; done; {ending}")
+                failure = self.follow("""
+                    ```sh
+                    open-fatura serve
+                    ```
+                    Noutro terminal:
+                    ```sh
+                    touch ~/out
+                    sleep 0.5
+                    ```
+                    """)
+                self.assertIn(f"the end of the guide: open-fatura serve ended by itself, with {ending[-1]}", failure)
 
     def test_a_service_stays_until_ctrl_c(self):
         self.program("open-fatura", "trap 'echo stopped; exit 0' INT; echo ready at 127.0.0.1:8080; while :; do sleep 0.1; done")
@@ -392,17 +475,29 @@ class Following(unittest.TestCase):
 
 
 class TheInvoice(unittest.TestCase):
-    TEXT = """FORMAÇÃO\nProdutor Fictício\nDocumento emitido para fins de Formação\nFatura FT FORM2026/1
-        Cliente de Exemplo\nTotal sem IVA 20,00\u00a0€\nTotal        24,60\u00a0€\n"""
+    # As `pdftotext -raw` gave it.
+    TEXT = """FORM\nAÇÃO\nProdutor Fictício\nDocumento emitido para fins de Formação\nFatura FT FORM2026/1
+        Cliente de Exemplo\nHora de trabalho 2 h 10,00 € 23% 20,00\u00a0€\nTaxa Base IVA\n23% 20,00 € 4,60 €
+        Total sem IVA 20,00\u00a0€\nIVA 4,60 €\nTotal        24,60\u00a0€\n"""
 
     def wrong(self, text):
-        return guide.wrong_in_pdf(text, "FT FORM2026/1", "24.60")
+        return guide.wrong_in_pdf(text, "FT FORM2026/1")
 
     def test_the_right_one_passes(self):
         self.assertEqual(self.wrong(self.TEXT), [])
 
     def test_each_thing_has_to_be_there(self):
-        for each in ["FT FORM2026/1", "24,60", "Documento emitido para fins de Formação", "Produtor Fictício"]:
+        for each in [
+            "FT FORM2026/1",
+            "24,60",
+            "Documento emitido para fins de Formação",
+            "Produtor Fictício",
+            "Cliente de Exemplo",
+            "Hora de trabalho",
+            "Total sem IVA",
+            "IVA 4,60",
+            "AÇÃO",
+        ]:
             with self.subTest(each=each):
                 self.assertEqual(len(self.wrong(self.TEXT.replace(each, ""))), 1)
 

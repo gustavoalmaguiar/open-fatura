@@ -13,12 +13,12 @@ on:
       - Cargo.toml
       - assinatura/**
       - docs/servidor-http.md
+      - impressao/**
+      - motor/**
       - rust-toolchain.toml
       - scripts/follow_install_guide.py
       - scripts/test_follow_install_guide.py
-      - servidor/http/**
-      - servidor/migrations/**
-      - servidor/setup.sql
+      - servidor/**
   push:
     branches: [main]
 
@@ -40,6 +40,7 @@ jobs:
       # everyone can open. Git, a C compiler and rustup stay, so nothing here proves how those are installed.
       - name: Make the machine like a new one
         run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
           sudo apt-get purge --yes --quiet 'postgresql*'
           sudo rm -rf /etc/postgresql /etc/postgresql-common /var/lib/postgresql /var/lib/apt/lists
           sudo rm -f /etc/apt/apt.conf.d/90assumeyes

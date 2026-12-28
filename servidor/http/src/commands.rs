@@ -567,8 +567,8 @@ impl Terminal<'_> {
             "\nEmpresa a criar:\n  NIF              {}\n  Nome             {}\n  Morada           {}\n  \
              Localidade       {} {}\n  Fuso horário     {}\n  Administrador    {} (código de utilizador {})\n\n\
              O NIF não se corrige depois, nem o código de utilizador. O resto, um administrador pode mudar.\n\
-             Esta empresa é só para desenvolver, com dados inventados. Os documentos não são faturas, e nenhuma empresa \
-             verdadeira pode usar este programa, nem em formação: não está certificado.",
+             Esta empresa é só para desenvolver, com dados inventados. Os documentos não são faturas, e \
+             nenhuma empresa verdadeira pode usar este programa, nem em formação: não está certificado.",
             company.nif,
             clean(details.name),
             clean(details.address),

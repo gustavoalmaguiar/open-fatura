@@ -163,7 +163,9 @@ class Terminal:
                 signal.signal(signal.SIGINT, signal.SIG_DFL)
                 os.chdir(folder)
                 prompts = {"PS1": f"[{self.mark} $?] ", "PS2": f"[{self.mark} more] "}
-                os.execvpe("bash", ["bash", "--norc", "--noediting", "-i"], {**environment, **prompts})
+                # `pipefail` only changes how a line ends: what fails before a `|` is a failure too.
+                options = ["--norc", "--noediting", "-o", "pipefail", "-i"]
+                os.execvpe("bash", ["bash", *options], {**environment, **prompts})
             finally:
                 os._exit(1)
         fcntl.ioctl(self.screen, termios.TIOCSWINSZ, struct.pack("HHHH", 50, 200, 0, 0))
@@ -185,9 +187,13 @@ class Terminal:
             else:
                 screens[screen].close()
 
-    def text(self, start=0):
+    def everything(self, start=0):
+        """Also what was written over."""
         text = self.seen[start:].decode("utf-8", "replace")
-        text = re.sub(r"\x1b(?:\[[0-9;?]*[A-Za-z]|[78])", "", text)
+        return re.sub(r"\x1b(?:\[[0-9;?]*[A-Za-z]|[78])", "", text)
+
+    def text(self, start=0):
+        text = self.everything(start)
         # Whoever goes back to the start of a line writes over it, as `apt` does to count.
         return re.sub(r"[^\n]*\r(?!\n)", "", re.sub(r"\r+\n", "\n", text))
 
@@ -280,6 +286,15 @@ class Walk:
         return text
 
     def say(self, terminal):
+        self.show(terminal)
+        self.look_for_secrets([terminal])
+
+    def look_for_secrets(self, terminals):
+        hidden = self.never_shown()
+        if any(each in terminal.everything() for terminal in terminals for each in hidden):
+            raise Failed("a password, the private key or the session was on the screen")
+
+    def show(self, terminal):
         """Shows what is new in a terminal, without what nobody else can know."""
         text = terminal.text(terminal.printed)
         terminal.printed = len(terminal.seen)
@@ -292,8 +307,6 @@ class Walk:
         text = re.sub(rf"\[{terminal.mark} more\] ", "> ", text)
         if text:
             print(self.hide(text), end="" if text.endswith("\n") else "\n", flush=True)
-        if any(each in text for each in self.never_shown()):
-            raise Failed("a password, the private key or the session was on the screen")
 
     def say_all(self):
         for number, terminal in enumerate(self.terminals, 1):
@@ -301,7 +314,16 @@ class Walk:
             prompt = terminal.prompt(new)
             if new and not (prompt and prompt.start() == 0):
                 print(f"--- what is new in terminal {number}")
-                self.say(terminal)
+                self.show(terminal)
+        self.look_for_secrets(self.terminals)
+
+    def check_services(self):
+        """What runs until someone stops it has to be there at the end."""
+        for terminal in self.terminals:
+            if terminal.service:
+                ended = terminal.prompt(terminal.text())
+                if ended or terminal not in Terminal.everyone:
+                    raise Failed(f"{terminal.service} ended by itself{f', with {ended[1]}' if ended else ''}")
 
     def go_to_terminal(self, before):
         """Follows what the text says about terminals. Without anything, it goes on in the same one."""
@@ -393,10 +415,10 @@ class Walk:
             raise Failed(f"{service} ended with {detail} instead of staying")
         if event == "end" and detail not in ("0", "more"):
             raise Failed(f"this ended with {detail}: {line}")
-        # `curl` succeeds even when the answer is a refusal.
-        refused = re.search(r'(?m)^\{"status":[45]\d\d.*', terminal.text(start))
+        # `curl` succeeds even when the answer is a refusal, and so does `psql` when the database gives an error.
+        refused = re.search(r'(?m)^(?:\{"status":[45]\d\d|(?:psql:\S+ )?ERROR:  ).*', terminal.text(start))
         if refused:
-            raise Failed(f"the program refused it: {refused[0]}")
+            raise Failed(f"this was refused: {refused[0]}")
         return detail == "more"
 
     def answer(self, terminal, answer):
@@ -437,17 +459,25 @@ def follow_all(walk, blocks):
     steps = route(blocks)
     try:
         for number, block in enumerate(steps, 1):
+            where = f"line {block.line} of the guide"
             print(f"\n=== {number} of {len(steps)}: line {block.line}, {block.section}", flush=True)
             start = time.monotonic()
             results[block] = ("**failed**", None)
             walk.follow(block)
             results[block] = ("followed", time.monotonic() - start)
+        where = "the end of the guide"
+        Terminal.read_all()
+        walk.check_services()
         walk.say_all()
     except Failed as failure:
-        # What the others wrote can explain it.
-        with contextlib.suppress(Failed):
+        reasons = [str(failure)]
+        # What the others wrote can explain it, and can also have a secret.
+        try:
+            Terminal.read_all()
             walk.say_all()
-        return results, walk.hide(f"line {block.line} of the guide: {failure}")
+        except Failed as other:
+            reasons += [str(other)] if str(other) not in reasons else []
+        return results, walk.hide(f"{where}: {'. Also: '.join(reasons)}")
     return results, None
 
 
@@ -469,14 +499,27 @@ def report(blocks, results):
     return "\n".join(lines)
 
 
-def wrong_in_pdf(text, number, total):
-    """What the invoice should have and doesn't. `total` comes with a dot, as in the answers of the program."""
-    text = " ".join(text.split())
-    expected = [number, f"Total {total.replace('.', ',')} €", "Documento emitido para fins de Formação", "Produtor Fictício"]
+def wrong_in_pdf(text, number):
+    """What the invoice should have and doesn't. The number is the one that the program answered. The rest is
+    what the guide asks for, worked out here: 2 hours at 10 €, with VAT at 23%."""
+    words = text.split()
+    text = " ".join(words)
+    expected = [
+        number,
+        "Produtor Fictício",
+        "Documento emitido para fins de Formação",
+        "Cliente de Exemplo",
+        "Hora de trabalho 2 h 10,00 € 23% 20,00 €",
+        "Total sem IVA 20,00 €",
+        "IVA 4,60 €",
+        "Total 24,60 €",
+    ]
     # The company isn't there, and no document can say that the program is certified.
     refused = ["Empresa de Exemplo", "Processado por programa certificado"]
     return [
         *(f"the PDF doesn't have: {each}" for each in expected if each not in text),
+        # In the middle of the page, one or more letters at a time.
+        *(["the PDF doesn't have the watermark"] if "FORMAÇÃO" not in "".join(words) else []),
         *(f"the PDF can't have: {each}" for each in refused if each in text),
     ]
 
@@ -523,7 +566,7 @@ def follow_in_this_machine(blocks):
         return "ERROR: the guide didn't clone the commit being tested. See ADDRESS"
     text = read_pdf(home / "open-fatura-dados" / "fatura.pdf")
     print(text)
-    wrong = wrong_in_pdf(text, walk.shown("document_number"), walk.shown("gross"))
+    wrong = wrong_in_pdf(text, walk.shown("document_number"))
     if wrong:
         return "\n".join(["ERROR:", *wrong])
     print("The guide was followed up to the invoice, and the invoice is right")
