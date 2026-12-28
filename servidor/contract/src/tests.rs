@@ -992,13 +992,15 @@ fn whoever_has_to_change_the_password_does_nothing_else() {
     }
 }
 
-/// Printing also writes, but someone who only reads can ask for the PDF.
+/// Printing also writes, but someone who only reads can ask for the PDF. The people of the company are the only
+/// thing that not everybody can read.
 #[test]
 fn whoever_only_reads_changes_nothing() {
     for request in Request::ALL {
         let spec = request.spec();
         let changes = spec.effect != Effect::Reads && spec.answer != "PrintedDocument";
-        let expected = changes && spec.path.contains("{company}");
+        let is_about_people = *request == Request::ListPeople;
+        let expected = (changes || is_about_people) && spec.path.contains("{company}");
         assert_eq!(
             spec.errors.contains(&Code::NotAllowed),
             expected,
@@ -1178,6 +1180,52 @@ fn passwords_and_codes_never_show() {
     let body = json!({ "action": secret, "code": "x" });
     let problem = read::<RedeemCode>(body.to_string().as_bytes()).unwrap_err();
     assert!(!json!(problem).to_string().contains(secret));
+}
+
+/// Nothing else can give a code, and the list of the invitations doesn't have it.
+#[test]
+fn a_new_code_is_only_in_the_answer_to_whoever_asked_for_it() {
+    let code = json!("0123-4567-89ab-cdef-0123-4567-89ab-cdef");
+    for request in Request::ALL {
+        let is_new = [Request::InvitePerson, Request::OfferRecovery].contains(request);
+        let answer = example(*request)["answer"].clone();
+        assert_eq!(
+            answer.to_string().contains(&code.to_string()),
+            is_new,
+            "{request:?}"
+        );
+        assert_eq!(
+            request.types().answer.name == "NewCode",
+            is_new,
+            "{request:?}"
+        );
+        // Not in the address either, which stays in logs.
+        assert!(!request.spec().path.contains("{code}"), "{request:?}");
+    }
+    let new = json!({ "code": code, "ends_at": 0 });
+    let new: NewCode = serde_json::from_value(new).unwrap();
+    assert!(!format!("{new:?}").contains("0123"));
+}
+
+/// The name to sign in with also works in other companies. Only a code to recover the access says it.
+#[test]
+fn the_list_of_people_does_not_say_how_they_sign_in() {
+    let people = &example(Request::ListPeople)["answer"];
+    let mut names = vec![];
+    places(people, "", &mut names);
+    assert!(!names.is_empty());
+    assert!(!names.iter().any(|it| it.contains("login")), "{names:?}");
+}
+
+/// Whoever is refused needs to know who can do it, because asking again changes nothing.
+#[test]
+fn what_nobody_in_the_company_can_do_says_who_can() {
+    for code in [Code::OnlyInstallation, Code::CodeForOneself] {
+        assert!(
+            code.detail().contains("quem gere esta instalação"),
+            "{code:?}"
+        );
+    }
 }
 
 /// The amounts of a list, added up. The examples are what whoever makes the screens looks at.

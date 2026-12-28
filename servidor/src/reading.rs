@@ -13,6 +13,8 @@ use uuid::Uuid;
 /// A company, for someone who works there.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompanyCard {
+    /// To say when changing it, in [`Access::change_company`].
+    pub revision: i64,
     pub nif: String,
     pub name: String,
     pub address: String,
@@ -50,31 +52,22 @@ pub struct ShownDocument {
     pub training: bool,
     /// Someone already asked for the PDF, so the next one won't be the original.
     pub original_printed: bool,
-    /// The total without the credit notes that still count. There are no receipts yet, so nothing says what
-    /// was paid. `None`, like the next one, in credit notes and in what was cancelled: nobody pays those.
+    /// What a receipt can still have. `None`, like the next one, in credit notes and in what was cancelled:
+    /// nobody pays those.
     pub outstanding: Option<String>,
-    /// What the credit notes have above the total.
+    /// What the credit notes and the receipts have above the total.
     pub to_return: Option<String>,
 }
 
-/// What is owed of the document `d`: the total without the credit notes that still count, and what they have
-/// above it. Whoever makes the receipts has to count them here.
+/// What is owed of the document `d`, and what there is to give back. The credit notes and the receipts that
+/// still count are already in it. Nothing for what was cancelled, because nobody pays it, and a list would
+/// read the notes of each one for nothing. As a `where`, Postgres would only look at that afterwards.
 pub(crate) const OWED: &str = "
-    select greatest(d.gross - credits.gross, 0.00)::text as outstanding,
-        greatest(credits.gross - d.gross, 0.00)::text as to_return
-    from (
-        select coalesce(sum(n.gross), 0.00) as gross from documents n
-        where n.company_id = current_company()
-            and n.id = any (array(
-                select l.document_id from document_lines l
-                where l.company_id = current_company() and l.corrects_document_id = d.id
-            ))
-            and is_credit_note(n.document_number)
-            and (
-                select c.document_id from cancellations c
-                where c.company_id = current_company() and c.document_id = n.id
-            ) is null
-    ) as credits";
+    select b.outstanding::text as outstanding, b.to_return::text as to_return
+    from document_balance(case when (
+        select c.document_id from cancellations c
+        where c.company_id = current_company() and c.document_id = d.id
+    ) is null then d.id end) as b";
 
 /// Whether someone pays a document. Nobody pays a credit note, or what was cancelled.
 pub(crate) fn is_paid(kind: &str, is_cancelled: bool) -> bool {
@@ -89,7 +82,7 @@ impl Access {
     ) -> Result<CompanyCard, AccessError> {
         let mut tx = begin_for(&self.pool, company, session).await?;
         let row = sqlx::query(
-            "select nif, name, address, city, postal_code, time_zone,
+            "select revision, nif, name, address, city, postal_code, time_zone,
                  (current_session()).role,
                  exists (
                      select from series
@@ -107,6 +100,7 @@ impl Access {
         .fetch_one(&mut *tx)
         .await?;
         Ok(CompanyCard {
+            revision: row.try_get("revision")?,
             nif: row.try_get("nif")?,
             name: row.try_get("name")?,
             address: row.try_get("address")?,
@@ -166,7 +160,7 @@ impl Issuer {
                          and document_id = d.id and action = 'printed the original'
                  ) as original_printed,
                  owed.outstanding, owed.to_return
-             from documents d cross join lateral ({OWED}) as owed
+             from documents d left join lateral ({OWED}) as owed on true
              where d.company_id = current_company() and d.id = $1"
         )))
         .bind(document)
@@ -182,7 +176,7 @@ impl Issuer {
                 let number = &issued.document.document_number;
                 let kind = number.split(' ').next().unwrap_or_default();
                 let is_paid = is_paid(kind, is_cancelled);
-                let amount = |name| Ok::<_, sqlx::Error>(is_paid.then_some(row.try_get(name)?));
+                let amount = |name| is_paid.then(|| row.try_get(name)).transpose();
                 Ok(ShownDocument {
                     training: training.unwrap_or(true),
                     original_printed: row.try_get("original_printed")?,

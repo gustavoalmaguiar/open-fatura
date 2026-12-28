@@ -215,8 +215,14 @@ async fn nothing_of_a_request_gets_to_the_log() {
         ("SEGREDO /app/session".into(), "application/json", ""),
     ] {
         let length = body.len();
+        // Without it, nobody would look at the body of a record.
+        let new = if line.starts_with("PUT ") {
+            "If-None-Match: *\r\n"
+        } else {
+            ""
+        };
         answers.push(running.send(&format!(
-            "{line} HTTP/1.1\r\n{common}Content-Type: {kind}\r\nContent-Length: {length}\r\n\r\n{body}"
+            "{line} HTTP/1.1\r\n{common}{new}Content-Type: {kind}\r\nContent-Length: {length}\r\n\r\n{body}"
         )));
     }
     // What Postgres says when something is wrong there can have a whole row.
@@ -267,6 +273,59 @@ async fn nothing_of_a_request_gets_to_the_log() {
     assert!(expected.ends_with(&format!(": expected {ORIGIN}")));
     let customers = "GET /app/companies/{company}/customers 400 InvalidRequest ";
     assert!(log.contains(customers));
+}
+
+/// Whoever has it comes into the company.
+#[tokio::test]
+async fn a_code_to_come_in_is_only_in_the_answer_that_gives_it() {
+    let place = Place::new().await;
+    let running = Running::start(&place);
+    let ours = Company::new(&place.postgres, 1).await;
+    let (company, person) = (ours.id, ours.user);
+    let cookie = ours.chefe.expose();
+    let ask = |line: &str, body: &str| {
+        let length = body.len();
+        running.send(&format!(
+            "{line} HTTP/1.1\r\nHost: a\r\nOrigin: {ORIGIN}\r\nSec-Fetch-Site: same-origin\r\n\
+             Cookie: __Host-session={cookie}\r\nConnection: close\r\n\
+             Content-Type: application/json\r\nContent-Length: {length}\r\n\r\n{body}"
+        ))
+    };
+    let code_in = |answer: &str| {
+        let (_, code) = answer.split_once(r#""code":""#).unwrap();
+        code[..39].to_string()
+    };
+    let invite = format!("POST /app/companies/{company}/invitations");
+    let invited = ask(
+        &invite,
+        r#"{"user_code": "rita", "name": "Rita", "role": "member"}"#,
+    );
+    let recovery = format!("POST /app/companies/{company}/people/{person}/recovery");
+    let offered = ask(&recovery, "");
+    let codes = [code_in(&invited), code_in(&offered)];
+    let about = |code: &str| format!(r#"{{"code": "{code}"}}"#);
+    let mut answers = vec![
+        ask(&format!("GET /app/companies/{company}/people"), ""),
+        // Someone else with the same user code, and someone who asks for what doesn't exist.
+        ask(
+            &invite,
+            r#"{"user_code": "rita", "name": "Rui", "role": "member"}"#,
+        ),
+        ask(&format!("GET /app/codes/{}", codes[0]), ""),
+        ask(&format!("GET /app/session?code={}", codes[0]), ""),
+    ];
+    for code in &codes {
+        answers.push(ask("POST /app/codes/about", &about(code)));
+    }
+    assert!(answers[4].starts_with("HTTP/1.1 200"));
+    let log = running.stop("-TERM");
+    for code in &codes {
+        assert_eq!(code.matches('-').count(), 7);
+        for shown in [code.clone(), code.replace('-', "")] {
+            assert!(!log.contains(&shown), "a code is in the log");
+            assert!(answers.iter().all(|it| !it.contains(&shown)));
+        }
+    }
 }
 
 #[tokio::test]
@@ -472,6 +531,107 @@ async fn the_tables_are_made_with_a_command() {
         assert!(output.stderr.is_empty());
     }
     assert!(is_migrated(&mut app).await.unwrap());
+}
+
+/// From a new installation until someone can sign in, without anyone answering.
+#[tokio::test]
+async fn a_company_is_created_with_a_command() {
+    let postgres = Server::empty().await;
+    let folder = postgres.folder();
+    let answers = folder.join("company.json");
+    let company = r#"{"nif": "599999993", "name": "Empresa de Exemplo", "address": "Rua Um",
+        "city": "Lisboa", "postal_code": "1000-001", "time_zone": "Europe/Lisbon",
+        "administrator": {"user_code": "rita", "name": "Rita"}}"#;
+    std::fs::write(&answers, company).unwrap();
+    let run = |arguments: &[&str]| {
+        let mut program = program();
+        program.args(arguments).stdin(Stdio::null());
+        let output = program
+            .env("OPEN_FATURA_DATABASE", postgres.address())
+            .output()
+            .unwrap();
+        let said = [output.stdout, output.stderr].concat();
+        (output.status.code(), String::from_utf8(said).unwrap())
+    };
+    let (answers, code) = (answers.to_str().unwrap(), folder.join("code"));
+    let create = [
+        "create-company",
+        "--from",
+        answers,
+        "--yes",
+        "--code-file",
+        code.to_str().unwrap(),
+    ];
+    // In this order: the tables, a place for the code, and then the company.
+    let (status, said) = run(&create);
+    assert_eq!(status, Some(1));
+    assert!(said.contains("open-fatura migrate"), "{said}");
+    assert_eq!(run(&["migrate"]).0, Some(0));
+    let (status, said) = run(&create[..4]);
+    assert_eq!(status, Some(1));
+    assert!(said.contains("--code-file"), "{said}");
+    let (status, said) = run(&create);
+    assert_eq!(status, Some(0), "{said}");
+    let kept = std::fs::read_to_string(&code).unwrap();
+    assert!(!said.contains(kept.trim()));
+    let once = open_fatura_servidor::Code::parse(&kept).unwrap();
+    let pool = postgres.pool(APP).await;
+    let access = open_fatura_servidor::Access::new(pool, Default::default());
+    let access = access.await.unwrap();
+    let password = common::made_up::made_up("right");
+    access.join(&once, "rita", password).await.unwrap();
+    access.sign_in("rita", password).await.unwrap();
+    let (status, said) = run(&["list-companies"]);
+    assert_eq!(status, Some(0));
+    assert!(said.contains("entra como rita"), "{said}");
+    // Whoever writes a script can tell this from something that failed.
+    std::fs::remove_file(&code).unwrap();
+    let (status, said) = run(&create);
+    assert_eq!(status, Some(3));
+    assert!(said.contains("Já existe uma empresa"), "{said}");
+
+    // The same if it was done, and only then the screen is gone. Whoever tries again would lose the code.
+    let login = folder.join("login.json");
+    std::fs::write(&login, r#"{"login": "rita"}"#).unwrap();
+    let mut admin = postgres.connect(common::ADMIN).await;
+    let hold = "begin; select from sign_ins for update";
+    admin.execute(hold).await.unwrap();
+    let mut reset = program();
+    reset.args(["reset-access", "--from", login.to_str().unwrap(), "--yes"]);
+    reset.args(["--code-file", code.to_str().unwrap()]);
+    reset.env("OPEN_FATURA_DATABASE", postgres.address());
+    let reset = reset.stdin(Stdio::null()).stdout(Stdio::piped());
+    let mut reset = reset.stderr(Stdio::piped()).spawn().unwrap();
+    // Until the last thing that it says before doing it.
+    let screen = BufReader::new(reset.stdout.take().unwrap());
+    let mut lines = screen.lines().map(Result::unwrap);
+    assert!(lines.any(|line| line.contains("podia gerar outro código")));
+    drop(lines);
+    admin.execute("rollback").await.unwrap();
+    let output = reset.wait_with_output().unwrap();
+    let said = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(output.status.code(), Some(4), "{said}");
+    assert!(said.starts_with("O acesso está reposto"), "{said}");
+    let kept = std::fs::read_to_string(&code).unwrap();
+    let again = open_fatura_servidor::Code::parse(&kept).unwrap();
+    let password = common::made_up::made_up("other");
+    access.recover(&again, password).await.unwrap();
+
+    // Anything else in the arguments is a mistake, and isn't repeated.
+    for wrong in [
+        &["reset-access", "segredo"][..],
+        &["segredo"],
+        &["serve", "--yes"],
+    ] {
+        let (status, said) = run(wrong);
+        assert_eq!(status, Some(2));
+        assert!(said.contains("Uso:") && !said.contains("segredo"));
+    }
+    let refuse = "alter role open_fatura_owner nologin";
+    admin.execute(refuse).await.unwrap();
+    let (status, said) = run(&["list-companies"]);
+    assert_eq!(status, Some(1));
+    assert!(said.contains("a conta open_fatura_owner"), "{said}");
 }
 
 /// Someone put the database back in another machine, and lost the folder. What comes from the database is

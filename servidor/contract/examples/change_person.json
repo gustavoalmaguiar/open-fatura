@@ -1,0 +1,13 @@
+{
+  "path": "/app/companies/01980000-0000-7000-8000-000000000001/people/01980000-0000-7000-d000-000000000002",
+  "revision": 1,
+  "query": null,
+  "body": {
+    "name": "Bia Exemplo",
+    "role": "admin"
+  },
+  "status": 200,
+  "answer": {
+    "revision": 2
+  }
+}

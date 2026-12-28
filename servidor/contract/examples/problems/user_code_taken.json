@@ -1,0 +1,9 @@
+{
+  "status": 409,
+  "code": "user_code_taken",
+  "detail": "Esse código de utilizador já foi usado nesta empresa. Escolha outro. Se for para alguém que volta, ao aceitar fica com o código que tinha.",
+  "errors": [],
+  "to_confirm": [],
+  "retry_after": null,
+  "support_id": null
+}

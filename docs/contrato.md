@@ -39,17 +39,23 @@ Sem o passo 3, o teste `the_files_of_the_screens_are_up_to_date` falha.
 - **A forma confere-se aqui, os valores no servidor.** Um rascunho pode ter uma quantidade que não se consegue emitir. O servidor diz tudo o que está errado, com a linha e o campo, em vez de o pedido parar no primeiro erro.
 - **A empresa vai no endereço**, para dois separadores com empresas diferentes nunca se confundirem.
 - **Quem cria escolhe o identificador** (UUID). Repetir o pedido não cria dois.
-- **Gravar ou apagar um rascunho leva a revisão que se leu**, em `If-Match: "3"`. Para criar, leva `If-None-Match: *`. Se outra pessoa gravou entretanto, a resposta é 412: o ecrã lê a versão atual e mostra as duas. A impressão digital serve só para emitir, porque também muda quando se corrige a morada do cliente.
-- **Repetir um pedido que já resultou volta a resultar.** Gravar outra vez o mesmo conteúdo, apagar um rascunho já apagado, emitir o mesmo rascunho ou o mesmo recibo, ou anular outra vez é um sucesso. Há três exceções:
+- **Gravar ou apagar um rascunho, gravar um cliente ou um artigo, mudar ou retirar uma pessoa e mudar a empresa leva a revisão que se leu**, em `If-Match: "3"`. Para criar, leva `If-None-Match: *`, que as pessoas e a empresa recusam, porque não se criam assim. Se outra pessoa gravou entretanto, a resposta é 412 e nada se grava. A impressão digital serve só para emitir, porque também muda quando se corrige a morada do cliente.
+- **Depois de um 412, o ecrã só pergunta o que for preciso.** O servidor recusa sempre, e quem junta as duas versões é o ecrã:
+  1. Lê a versão atual.
+  2. Se faltou a resposta a um pedido anterior e o que lá está é o que esse pedido enviou, ninguém mais mexeu: segue com a revisão nova, sem perguntar nada. Sem isto, quem corrigisse mais alguma coisa depois de perder uma resposta era recusado pela sua própria alteração. Um código que foi a `null` conta como igual, porque foi o servidor que o escolheu.
+  3. Se não, compara campo a campo três versões: a que a pessoa leu, a que ela escreveu e a atual. Se só uma das duas últimas for diferente da que se leu, fica essa. Se forem ambas, e não disserem o mesmo, escolhe a pessoa. A morada, a localidade, o código postal e o país contam como um só campo, para não sair uma morada que ninguém escreveu. As linhas de um rascunho também.
+  4. Grava com a revisão que acabou de ler. Se vier outro 412, recomeça.
+- **Repetir um pedido que já resultou volta a resultar.** Gravar outra vez o mesmo conteúdo, apagar um rascunho já apagado, emitir o mesmo rascunho ou o mesmo recibo, ou anular outra vez é um sucesso. Pedir outra vez um código para a mesma pessoa também resulta, mas o código é outro e o anterior deixa de servir. Há três exceções:
   - **Usar um código** (`redeemCode`): só serve uma vez. Se a resposta se perder, o ecrã tenta entrar com o nome e a palavra-passe escolhidos. Se era para aceitar um convite, volta a ler a sessão e vê se a empresa já lá está.
   - **Mudar a palavra-passe:** se a resposta se perder, o ecrã tenta entrar com a nova e, se não der, com a antiga.
   - **Pedir o PDF:** o segundo já não é o original, mesmo que o primeiro nunca tenha chegado.
-- **Nada pode falhar depois de o que se pediu estar feito.** Por isso, gravar um rascunho devolve só o identificador, a revisão e a hora, que saem da mesma transação. Usar um código devolve só o nome de entrada, e mudar a palavra-passe não devolve nada: o ecrã pede a seguir o que lhe faltar.
-- **Clientes e artigos não têm revisão.** Se duas pessoas gravarem ao mesmo tempo, fica o último, [mesmo que tenha lido a ficha antes da correção do outro](servidor-http.md#o-que-isto-não-resolve). Por isso, o ecrã lê a ficha outra vez quando a pessoa a começa a alterar. O mesmo pedido cria e muda: o servidor tenta mudar a ficha e, se não existir, cria-a. Se outra pessoa a criou entretanto, volta a mudar. Por isso, repetir o pedido dá o mesmo resultado. Um identificador que só exista noutra empresa conta como se não existisse. O código pode ir a `null`, e o servidor escolhe um. A morada que não se conhece também vai a `null`. O mesmo com `is_taxable_person`, que diz se o cliente é sujeito passivo de IVA: `null` é "não se sabe". Como o pedido leva os campos todos, o ecrã envia o que leu, para não apagar o que outra pessoa escreveu.
+- **Nada pode falhar depois de o que se pediu estar feito.** Por isso, gravar um rascunho devolve só o identificador, a revisão e a hora, que saem da mesma transação. Usar um código devolve só o nome de entrada, e mudar a palavra-passe não devolve nada: o ecrã pede a seguir o que lhe faltar. Mudar uma pessoa ou a empresa devolve só a revisão nova.
+- **Uma ficha só sobe de revisão quando alguém muda alguma coisa nela.** Um documento bloqueia parte da ficha sem a mudar, por isso não estraga o trabalho de quem a tem aberta. Gravar o que já lá está também não a sobe. Se a resposta se perder, o mesmo pedido volta a resultar, desde que ninguém tenha mudado a ficha entretanto. O mesmo identificador com outro conteúdo, ao criar, é 412. Um identificador que só exista noutra empresa conta como se não existisse. O código pode ir a `null`, e o servidor escolhe um. A morada que não se conhece também vai a `null`. O mesmo com `is_taxable_person`, que diz se o cliente é sujeito passivo de IVA: `null` é "não se sabe". Como o pedido leva os campos todos, o ecrã envia o que leu, para não apagar o que outra pessoa escreveu.
 - **Quem só lê** (`reader`) recebe `not_allowed` em tudo o que grava ou emite. Pode pedir o PDF e validar um rascunho.
+- **Só um administrador vê e gere as pessoas** e muda os dados da empresa. Os outros recebem `not_allowed`, também ao ler a lista. O seu próprio papel e o seu código estão na sessão, e o código de quem emitiu está em cada documento.
 - **Quem escreveu um rascunho vem da sessão**, e nenhum pedido o pode dizer. Nos rascunhos antigos, `created_by`, `changed_by` e `changed_at` são `null`, e o ecrã diz "não se sabe quando". Nunca mostra outra data no lugar dessa.
 - **Quem tem de mudar a palavra-passe** recebe `must_change_password` em tudo, menos ao ler a sessão, ao mudá-la e ao sair.
-- **Códigos de acesso e palavras-passe vão no corpo**, nunca no endereço, e não aparecem nos registos. A sessão só existe no cookie.
+- **Códigos de acesso e palavras-passe vão no corpo**, nunca no endereço, e não aparecem nos registos. A sessão só existe no cookie. Um código novo só está na resposta a quem o pediu (`NewCode`), e nenhum outro pedido o volta a mostrar.
 
 ### Validar um rascunho
 
@@ -130,8 +136,8 @@ O ecrã parte de uma fatura e nunca copia valores. `getCorrectable` diz o que re
 | Recusa | O que a pessoa faz |
 |---|---|
 | `has_notes` | Se as notas também foram um engano, anula-as primeiro (Despacho n.º 8632/2014, 3.3.8). Se a venda existiu, corrige o resto com outra nota |
+| `has_receipts` | Anula primeiro os recibos, se a fatura foi mesmo um engano ([dúvida 5.12](duvidas-at.md)). Numa devolução ou num desconto, faz antes uma nota de crédito |
 | `has_later_notes` | Anula primeiro as notas mais recentes da mesma fatura que contam com esta, da última para a primeira ([dúvida 7.15](duvidas-at.md)) |
-| `has_receipts` | Anula primeiro os recibos ([dúvida 5.12](duvidas-at.md)) |
 | `original_not_recovered`, em `original_recovered` | Recupera o original. Se não conseguir, e for uma fatura, faz uma nota de crédito com tudo (ofício, 65) |
 | `required`, `too_long` ou `invalid_characters`, em `reason` | Corrige o motivo, que tem até 50 caracteres |
 | `needs_confirmation`, com `clock_behind` | Confirma que a hora do servidor está certa |
@@ -139,6 +145,115 @@ O ecrã parte de uma fatura e nunca copia valores. `getCorrectable` diz o que re
 - **Vem uma recusa de cada vez**, pela ordem da tabela, porque cada uma pode mudar a seguinte.
 - **Repetir dá a mesma anulação**, mesmo com outro motivo.
 - **Se a resposta se perder, nenhuma recusa posterior prova que não ficou anulado.** O ecrã lê o documento e vê `cancellation`.
+
+### Pessoas
+
+`listPeople` traz duas listas: `items`, com quem está ou esteve na empresa, e `invitations`, com os convites que ninguém aceitou.
+
+- **Quem saiu continua na lista**, com `has_left`, e o ecrã mostra-a à parte. O código de utilizador tem de ficar, porque nunca mais pode ser de outra pessoa. **A lei não diz o mesmo do nome**, e por quanto tempo se pode mostrar ainda está por decidir, sobretudo se a pessoa nunca emitiu nada ([dúvida 5.15](duvidas-at.md)).
+- **`can_sign_in` diz quem consegue entrar.** É `false` para quem saiu, para quem espera por um código de quem gere a instalação e para quem vem de antes de haver nomes de entrada. O ecrã mostra-o, porque explica `last_administrator`: um administrador que não consegue entrar não conta.
+- **A lista não traz o nome de entrada**, porque também serve noutras empresas. Mas não é um segredo para um administrador: `aboutCode` di-lo a quem tiver um código de recuperação, porque quem se esqueceu da palavra-passe também pode não saber o nome. Quem pede esse código para alguém consegue por isso vê-lo. Só o pode pedir para quem trabalha apenas na sua empresa.
+- **Um convite fora do prazo continua na lista**, com `ends_at` no passado, para se ver que a pessoa não entrou. Convidá-la outra vez dá um código novo ao mesmo convite.
+
+**Que papel escolher**
+
+| Papel | Para quem | Pode |
+|---|---|---|
+| `admin` | Quem manda na empresa | Tudo, incluindo anular e gerir as pessoas. **Pode retirar qualquer outra pessoa, também quem criou a empresa** |
+| `member` | Quem passa faturas | Gravar, emitir e receber. **Vê toda a faturação da empresa**, e não só a sua |
+| `reader` | O contabilista, ou quem só consulta | Ver toda a faturação e pedir os PDF. Quando houver exportação, também exporta |
+
+**Convidar o contabilista é o caso mais comum, e o papel certo é `reader`.** O trabalho dele é ler e exportar. Com `member`, podia emitir um documento em nome da empresa, e isso não se desfaz. Com `admin`, podia também anular documentos e retirar pessoas. O ecrã de convidar pergunta primeiro "É o contabilista?" e, se for, escolhe `reader` e explica porquê. Se um dia for preciso mais, muda-se o papel, e vale logo.
+
+O ecrã diz as duas frases a negrito da tabela a quem está a escolher o papel, antes de enviar o convite.
+
+**O código de utilizador** vai em cada documento que a pessoa emitir (`SourceID`) e não muda, nem quando se corrige o nome dela. O ecrã sugere um a partir do nome e diz isto antes de enviar. Quem volta à empresa também tem de ser convidado com um código que ninguém tenha usado. Se aceitar com a conta que já tinha, fica com o código antigo, e o novo não se gasta.
+
+**Mostrar um código.** Só aparece na resposta a `invitePerson` e a `offerRecovery`. O ecrã:
+
+1. mostra-o com o prazo (`ends_at`) e um botão para copiar, e diz: "Este código só aparece agora. Entregue-o só a esta pessoa: quem o tiver entra no lugar dela.";
+2. só fecha quando alguém carregar em "Já o copiei". Não o guarda no browser nem o põe no endereço da página, nem numa ligação para enviar;
+3. se se perder, volta a pedi-lo: para um convite, com o mesmo código de utilizador, o mesmo nome e o mesmo papel.
+
+**Se o código foi parar à pessoa errada**, o ecrã diz o que fazer, ao lado do convite e da pessoa:
+
+| Era | Ainda ninguém o usou | Já o usaram |
+|---|---|---|
+| Um convite | Retirar o convite. O código deixa logo de servir, mesmo que alguém o tenha pedido outra vez entretanto | A resposta é `invitation_used`. Retirar da empresa a pessoa que entrou |
+| Uma recuperação | Pedir outro código para a mesma pessoa. O primeiro deixa de servir | Retirar a pessoa da empresa, porque alguém entra em nome dela |
+
+**Numa recuperação, o programa não diz se o código já foi usado.** Na dúvida, trate-o como usado.
+
+Se já o usaram, é preciso também falar com quem gere a instalação, que pode repor o acesso, e ver na lista de documentos o que saiu entretanto. Quando a pessoa certa voltar a ser convidada, precisa de outro código de utilizador.
+
+**O texto para a pessoa convidada**, que o administrador copia e envia. Serve a quem nunca viu o programa:
+
+> **{nome de quem convida}**, de **{empresa}**, convidou-o para o programa onde a empresa passa as faturas. Na dúvida, telefone-lhe antes de abrir, para um número que já conheça.
+>
+> 1. Abra {endereço} no computador ou no telemóvel. Não é preciso instalar nada.
+> 2. Escolha "Tenho um código" e escreva: **{código}**
+> 3. Invente um nome para entrar e uma palavra-passe com 15 caracteres ou mais. Quatro palavras ao acaso são uma boa escolha. Mais ninguém fica a saber a palavra-passe, nem quem o convidou.
+>
+> Se já entra neste endereço por causa de outra empresa, entre como costuma e escreva lá o código.
+>
+> O código serve uma só vez, até {dia e hora}. Se já não funcionar, peça outro a quem lho deu. Não o mostre a mais ninguém.
+>
+> *O programa ainda está em formação: os documentos que faz não são faturas.*
+
+O nome de quem convida vem de `listPeople`, com o código de utilizador que está na sessão. A última frase só aparece enquanto `training`, em `getCompany`, for `true`.
+
+Para um `reader`, junta-se: "Vai poder ver os documentos da empresa e descarregar os PDF. Não consegue emitir nem mudar nada. Só tem de ter cuidado com uma coisa: o primeiro PDF que alguém descarrega de cada documento é o original, que é para o cliente. O programa avisa quando ele ainda não saiu. Nesse caso, fale primeiro com a empresa."
+
+O aviso é preciso porque, se for o contabilista a ficar com o original, o cliente recebe uma 2.ª via. O ecrã mostra-o também a ele, antes de pedir o PDF, quando `original_printed` for `false`.
+
+**O que acontece a quem tem a sessão aberta**
+
+| O que o administrador fez | O pedido seguinte dessa pessoa |
+|---|---|
+| Mudou o papel | Já conta o papel novo. O que deixou de poder dá `not_allowed` |
+| Retirou-a da empresa | `not_found` em tudo o que é desta empresa. A sessão continua, porque pode servir noutras, e `getSession` já não traz esta |
+| Deu-lhe um código para recuperar o acesso | Nada muda até ela o usar. Aí acabam todas as sessões |
+| Pediu outra palavra-passe | `signed_out`. Entra com a antiga e só pode escolher outra |
+
+Um pedido que já tinha começado pode acabar. Quem deixa de ser administrador, ou sai, leva consigo os convites que fez e que ninguém usou: o ecrã avisa antes, e lê a lista outra vez depois.
+
+**Recuperar o acesso ou pedir outra palavra-passe?** `offerRecovery` é para quem se esqueceu. `requireNewPassword` é para quando chegou a altura de a mudar, e a pessoa tem de saber a antiga. Nenhum dos dois serve se outra pessoa puder conhecer a palavra-passe. Nesse caso, um administrador retira logo a pessoa da empresa e pede a [quem gere a instalação](base-de-dados.md#entrar) que lhe reponha o acesso. O ecrã pergunta o que aconteceu, e não qual dos pedidos fazer.
+
+**Quem se esqueceu da palavra-passe não consegue entrar para pedir ajuda**, e pode ser a única pessoa que administra a empresa. Por isso, o ecrã de entrada diz sempre a quem a pedir: "Esqueceu-se da palavra-passe? Peça um código a um administrador da sua empresa. Se não houver outro, fale com quem gere este programa." É igual para toda a gente e não depende do nome que se escreveu, ou dizia quem existe. Falta um [contacto que quem aloja o programa possa configurar](servidor-http.md#o-que-falta-ligar): até lá, o ecrã não sabe dizer quem é essa pessoa.
+
+**O que cada recusa quer dizer**
+
+| Código | Quando | De onde vem |
+|---|---|---|
+| `user_code_taken` | Alguém tem ou teve esse código de utilizador | Despacho n.º 8632/2014, 3.3.6. Recusá-lo mesmo a quem nunca emitiu nada é escolha nossa |
+| `already_invited` | Há um convite dentro do prazo com esse código, para outro nome ou outro papel | Escolha nossa: o primeiro convidado ficava com um código que não funciona, sem ninguém saber |
+| `invitation_used` | Quis-se retirar um convite que já foi aceite | Escolha nossa |
+| `last_administrator` | Mais ninguém que consiga entrar é administrador. Vale também para dois que saiam ao mesmo tempo: só um consegue | Escolha nossa |
+| `only_installation` | A pessoa também trabalha noutra empresa | Escolha nossa ([dúvida 5.9](duvidas-at.md)) |
+| `code_for_oneself` | Um administrador pediu um código para si próprio | Escolha nossa: quem apanhasse a sessão aberta ficava com a conta |
+| `needs_invitation` | A pessoa vem de antes de haver nomes de entrada | Escolha nossa |
+
+**Se um administrador se retirar a si próprio** e a resposta se perder, repetir dá `not_found`, porque já não está na empresa. Se deixou de ser administrador, dá `not_allowed`. Nos dois casos, o ecrã lê a sessão e mostra o que ela tiver. Retirar um convite que já não existe é um sucesso, mesmo que nunca tenha existido: o que se queria já é verdade. Mas outro administrador pode tê-lo retirado antes e ter convidado a mesma pessoa de novo, com um código que ainda serve. Por isso, depois de retirar um convite, o ecrã lê a lista outra vez. Se o código de utilizador ainda lá estiver, diz: "Esta pessoa tem outro convite."
+
+**Retirar uma pessoa leva a revisão que se leu**, tal como mudá-la. Se a resposta se perder, repetir com a mesma revisão é um sucesso enquanto ela estiver fora. Se entretanto voltou à empresa, a revisão é outra: a resposta é `changed_meanwhile`, e ninguém a retira sem querer. O mesmo acontece se outro administrador lhe mudou o papel ou o nome. Nesse caso, o ecrã mostra a pessoa como está agora e pergunta outra vez.
+
+### Dados da empresa
+
+`changeCompany` muda o nome, a morada e o fuso horário. **O NIF nunca muda**: outro NIF é outra empresa. O regime de IVA também não se muda aqui, porque é de cada série.
+
+- **Os documentos já emitidos ficam como estão.** Cada um tem a sua cópia dos dados de quem o emitiu.
+- **Um rascunho aberto fica igual, e o que a pessoa reviu continua a valer.** Os documentos de treino levam os dados de quem produz o programa, e não os da empresa, por isso mudar a empresa não dá `draft_changed`. Depois de gravar, o ecrã diz: "Os documentos já emitidos não mudam. Os rascunhos também ficam como estão." Quem tem um rascunho aberto não vê nenhum aviso.
+- **Em formação, os dados novos não aparecem em nenhum documento**, nem nos próximos. O ecrã diz isso ao gravar, para ninguém os procurar no PDF e pensar que falhou.
+- **Quando houver documentos a sério, isto muda.** Os dados da empresa passam a ir em cada um. Têm então de entrar na impressão digital do rascunho, para ninguém emitir com uma morada que não viu.
+- **Só o fuso horário já conta.** Os Açores têm uma hora a menos. Perto da meia-noite, o dia pode passar a ser outro: um rascunho sem data dá `draft_changed`, e uma série com um documento do dia seguinte só volta a emitir com esse dia ou um posterior. **A qualquer hora, a hora escrita nos documentos anda para trás na mesma série:** depois de um das 10:15 em Lisboa, pode sair um das 9:20 nos Açores. O programa não avisa nem pede confirmação, porque compara as horas em UTC e a ordem está certa. É escolha nossa ([dúvida 4.1](duvidas-at.md)). O ecrã pede uma confirmação antes de mudar o fuso, e diz isto.
+- **Mudar o fuso não muda as taxas de IVA.** A região escolhe-se em cada linha, com `tax_region`. O ecrã di-lo ao lado do fuso, porque quem muda a empresa para os Açores ou para a Madeira pode pensar que as taxas vão atrás.
+
+**Mudar aqui não avisa as Finanças.** Depois de gravar um nome ou uma morada, o ecrã diz: "Esta mudança só fica no programa. Pode ter de a comunicar também às Finanças, e há prazos. Confirme com o seu contabilista." O ecrã não diz se é preciso, porque depende da empresa:
+
+- Quando muda alguma coisa do que se declarou no início da atividade, é preciso entregar uma declaração de alterações, em regra em 15 dias. Há dispensa para o que está sujeito a registo na conservatória do registo comercial, e para as entidades inscritas no ficheiro central de pessoas coletivas que não estejam sujeitas a esse registo ([Código do IVA](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/codigos_tributarios/civa_rep/Pages/iva32.aspx), artigo 32.º, n.ºs 1 a 3).
+- Mudar o domicílio fiscal também se comunica, e só produz efeitos depois disso ([Lei Geral Tributária](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/codigos_tributarios/lgt/Pages/lgt19.aspx), artigo 19.º, n.ºs 3 e 4). O programa não sabe se a morada da empresa é o domicílio fiscal.
+
+As duas ligações foram abertas a 28 de dezembro de 2026.
 
 ### Recibos
 
@@ -295,7 +410,7 @@ Falta ligar, com os recibos:
 - que dois pedidos com o mesmo identificador de recibo, ao mesmo tempo, dão um só recibo;
 - que `issueReceipt` volta a conferir tudo o que `checkReceipt` disse, porque o que falta receber pode ter mudado entretanto.
 
-Ficam de fora os recibos em IVA de caixa ou pedidos por clientes desse regime, registar devoluções, exportar o SAF-T, gerir pessoas e credenciais. `/health` não está na tabela, porque nenhum ecrã o usa.
+Ficam de fora os recibos em IVA de caixa ou pedidos por clientes desse regime, registar devoluções, exportar o SAF-T e as credenciais de serviços. `/health` não está na tabela, porque nenhum ecrã o usa.
 
 ## Porquê assim
 

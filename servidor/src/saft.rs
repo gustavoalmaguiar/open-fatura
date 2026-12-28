@@ -111,6 +111,19 @@ impl Issuer {
                 return Err(IssueError::Stopped);
             }
         };
+        // The file would be missing them, and nobody would notice.
+        let receipts = "select exists (
+            select from receipts
+            where company_id = current_company() and date between $1::date and $2::date
+        )";
+        if sqlx::query_scalar(receipts)
+            .bind(&scope.start_date)
+            .bind(&scope.end_date)
+            .fetch_one(&mut *tx)
+            .await?
+        {
+            return Err(IssueError::HasReceiptsToExport);
+        }
         let partial = Partial::create(path, scope.id)?;
         let documents = self.write_saft(&mut tx, &scope, &partial.file).await?;
         drop(tx);
@@ -240,11 +253,14 @@ impl Scope {
         if start_date > today {
             return Err(IssueError::InvalidPeriod);
         }
-        // A period that isn't over ends today (annex I, 1(c)), unless there are documents with a
-        // later date, which someone confirmed (Despacho n.º 8632/2014, 3.4.2).
+        // A period that isn't over ends today (annex I, 1(c)), unless there are documents or receipts
+        // with a later date, which someone confirmed (Despacho n.º 8632/2014, 3.4.2).
         let end_date = sqlx::query_scalar(
             "select to_char(least(last, greatest($3::date, (
                  select max(date) from documents
+                 where company_id = current_company() and date between $1::date and last
+             ), (
+                 select max(date) from receipts
                  where company_id = current_company() and date between $1::date and last
              ))), 'YYYY-MM-DD')
              from (select ($1::date + $2::interval - interval '1 day')::date as last) as period",

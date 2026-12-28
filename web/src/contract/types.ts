@@ -49,9 +49,28 @@ export type Cancellation = {
   reason: string,
 };
 
+/**
+ * What an administrator can change. Documents that were already issued stay as they are.
+ */
+export type ChangeCompany = {
+  name: string,
+  address: string,
+  city: string,
+  postal_code: string,
+  /**
+   * `Europe/Lisbon`, `Atlantic/Madeira` or `Atlantic/Azores`.
+   */
+  time_zone: string,
+};
+
 export type ChangePassword = {
   current: Secret,
   new: Secret,
+};
+
+export type ChangePerson = {
+  name: string,
+  role: Role,
 };
 
 /**
@@ -63,6 +82,7 @@ export type Code = "invalid_request"
   | "wrong_password"
   | "must_change_password"
   | "not_allowed"
+  | "only_installation"
   | "other_site"
   | "not_found"
   | "draft_changed"
@@ -74,6 +94,12 @@ export type Code = "invalid_request"
   | "no_producer"
   | "login_taken"
   | "already_member"
+  | "user_code_taken"
+  | "already_invited"
+  | "invitation_used"
+  | "last_administrator"
+  | "code_for_oneself"
+  | "needs_invitation"
   | "already_issued"
   | "draft_deleted"
   | "draft_issued"
@@ -104,6 +130,13 @@ export type CodeUse = {
 
 export type Company = {
   id: string,
+  /**
+   * To send when changing it.
+   */
+  revision: number,
+  /**
+   * It never changes. Another NIF is another company.
+   */
   nif: string,
   name: string,
   address: string,
@@ -697,6 +730,7 @@ export type FieldCode = "required"
   | "repeated_receipt"
   | "same_password"
   | "password_is_login"
+  | "invalid_user_code"
   | "invalid_login"
   | "does_not_add_up"
   | "repeated_document"
@@ -769,6 +803,34 @@ export type FieldProblem = {
    * In Portuguese.
    */
   detail: string,
+};
+
+/**
+ * One that nobody accepted. It doesn't have the code: nobody can read it again.
+ */
+export type Invitation = {
+  id: string,
+  user_code: string,
+  name: string,
+  role: Role,
+  /**
+   * Seconds since 1970 (UTC). After this the code doesn't work, and the invitation stays here for some time, so
+   * that someone sees that it wasn't accepted.
+   */
+  ends_at: number,
+};
+
+export type InvitePerson = {
+  /**
+   * Up to 30 letters without accents, digits and `._@-`. It goes in every document that the person issues, and
+   * never changes. Whoever comes back to the company needs another one here, and still keeps the one they had.
+   */
+  user_code: string,
+  name: string,
+  /**
+   * `reader` for an accountant (docs/contrato.md).
+   */
+  role: Role,
 };
 
 export type IssueDraft = {
@@ -868,6 +930,33 @@ export type Membership = {
   user_code: string,
   role: Role,
 };
+
+/**
+ * A code to hand over. It's only here, so the screen shows it until someone says that they have it.
+ */
+export type NewCode = {
+  code: NewSecret,
+  /**
+   * Seconds since 1970 (UTC).
+   */
+  ends_at: number,
+};
+
+/**
+ * Something that was saved. Only this, so that nothing can fail after saving it.
+ */
+export type NewRevision = {
+  /**
+   * To send the next time.
+   */
+  revision: number,
+};
+
+/**
+ * A code that was just made. Only the answer to whoever asked for it has it, and nobody can read it again. As
+ * with a [`Secret`], it never shows in a log.
+ */
+export type NewSecret = string;
 
 /**
  * How a line changes.
@@ -1086,6 +1175,43 @@ export type PaymentMechanism = "CC"
   | "PR"
   | "TB"
   | "TR";
+
+/**
+ * Everyone who works or worked in the company, and the invitations that nobody accepted yet. Each list is by
+ * user code.
+ */
+export type People = {
+  items: Array<Person>,
+  invitations: Array<Invitation>,
+};
+
+/**
+ * Someone who accepted an invitation. It never has the name that they sign in with, because it also works in
+ * other companies.
+ */
+export type Person = {
+  id: string,
+  /**
+   * To send when changing or removing them.
+   */
+  revision: number,
+  /**
+   * `SourceID` in SAF-T. It never changes, and nobody else can have it (Despacho n.º 8632/2014, 3.3.6). The one
+   * of whoever is asking is in the session.
+   */
+  user_code: string,
+  name: string,
+  role: Role,
+  /**
+   * They still have a user code, and nothing else.
+   */
+  has_left: boolean,
+  /**
+   * `false` for whoever left, for whoever has to use a code first, and for whoever never chose a name to sign
+   * in with. The last administrator who can has to stay.
+   */
+  can_sign_in: boolean,
+};
 
 /**
  * A PDF to give to the customer.
@@ -1466,6 +1592,11 @@ export type SaveProduct = {
 export type SavedCustomer = {
   customer: Customer,
   /**
+   * To send when saving it. It goes up when someone changes something, and not when a document locks part of
+   * the record.
+   */
+  revision: number,
+  /**
    * The first document locks part of the record. The code never changes again. The NIF can only be
    * added, if there was none or it was `999999990` (Despacho n.º 8632/2014, 3.3.3). The name can't
    * change while there is no NIF, and can from the moment one is added (3.3.4).
@@ -1499,6 +1630,10 @@ export type SavedDraft = {
 export type SavedProduct = {
   product: Product,
   /**
+   * To send when saving it, as in a customer.
+   */
+  revision: number,
+  /**
    * The code and the description never change again (Despacho n.º 8632/2014, 3.3.5).
    */
   has_documents: boolean,
@@ -1523,7 +1658,8 @@ export type Search = {
 };
 
 /**
- * A password or a code that is used once. It never shows in a log, and no answer can have one.
+ * A password or a code that is used once, in what someone sends. It never shows in a log, and no answer can
+ * have one: the only thing that an answer gives like this is a [`NewSecret`].
  */
 export type Secret = string;
 

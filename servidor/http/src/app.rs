@@ -3,6 +3,7 @@
 
 use crate::answer::{Answer, Failure, busy, finish, hold, protect, refuse};
 use crate::asked::{Asked, Memory, Pace, needs_session, read_body};
+use crate::company;
 use crate::config::Origin;
 use crate::documents;
 use crate::drafts;
@@ -225,6 +226,14 @@ async fn answer(services: &Services, request: Request, asked: Asked) -> Result<A
         Request::RedeemCode => people::redeem_code(access, &asked).await,
         Request::ChangePassword => people::change_password(access, &asked).await,
         Request::GetCompany => documents::get_company(access, &asked).await,
+        Request::ChangeCompany => company::change_company(access, &asked).await,
+        Request::ListPeople => company::list_people(access, &asked).await,
+        Request::InvitePerson => company::invite_person(access, &asked).await,
+        Request::WithdrawInvitation => company::withdraw_invitation(access, &asked).await,
+        Request::ChangePerson => company::change_person(access, &asked).await,
+        Request::RemovePerson => company::remove_person(access, &asked).await,
+        Request::OfferRecovery => company::offer_recovery(access, &asked).await,
+        Request::RequireNewPassword => company::require_new_password(access, &asked).await,
         Request::ListSeries => documents::list_series(access, &asked).await,
         Request::ListCustomers => records::list_customers(issuer, &asked).await,
         Request::GetCustomer => records::get_customer(issuer, &asked).await,

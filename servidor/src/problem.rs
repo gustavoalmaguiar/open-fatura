@@ -69,6 +69,8 @@ pub enum ProblemCode {
     TooShort,
     TooLong,
     InvalidCharacters,
+    /// The code of a user has 1 to 30 letters without accents, digits or `._@-`.
+    InvalidUserCode,
     /// The company has no such series, customer, product, invoice, or line in the invoice.
     NotFound,
     TooManyLines,
@@ -148,6 +150,7 @@ impl ProblemCode {
             Self::TooShort => "too_short",
             Self::TooLong => "too_long",
             Self::InvalidCharacters => "invalid_characters",
+            Self::InvalidUserCode => "invalid_user_code",
             Self::NotFound => "not_found",
             Self::TooManyLines => "too_many_lines",
             Self::ComesFromInvoice => "comes_from_invoice",
@@ -200,6 +203,7 @@ impl fmt::Display for ProblemCode {
             Self::TooShort => "it's too short",
             Self::TooLong => "it's too long",
             Self::InvalidCharacters => "it has characters that can't be there",
+            Self::InvalidUserCode => "it isn't the code of a user",
             Self::NotFound => "the company doesn't have it",
             Self::TooManyLines => "there are too many lines",
             Self::ComesFromInvoice => "a note takes it from the invoice",

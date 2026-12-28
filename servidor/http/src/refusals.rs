@@ -78,9 +78,10 @@ pub(crate) fn refused(error: IssueError, company: Uuid) -> Failure {
             invalid_field("original_recovered", FieldCode::OriginalNotRecovered)
         }
         IssueError::HasCorrections => invalid_field("", FieldCode::HasNotes),
+        IssueError::HasReceipts => invalid_field("", FieldCode::HasReceipts),
         IssueError::HasLaterNotes => invalid_field("", FieldCode::HasLaterNotes),
         // Only for exporting, which no request does yet.
-        IssueError::InvalidPeriod | IssueError::File(_) => {
+        IssueError::HasReceiptsToExport | IssueError::InvalidPeriod | IssueError::File(_) => {
             Failure::internal("an error of exporting")
         }
     }
@@ -177,8 +178,8 @@ pub(crate) fn refused_draft(error: DraftError, company: Uuid) -> Failure {
 pub(crate) fn refused_record<T>(error: RecordError<T>, company: Uuid) -> Failure {
     match error {
         RecordError::Invalid(problems) => invalid_fields(fields(problems)),
-        // Someone created it a moment ago, and this one saved nothing.
-        RecordError::Exists(_) => busy().because("someone created the same record"),
+        // As with a draft.
+        RecordError::Changed(_) => Code::ChangedMeanwhile.into(),
         RecordError::Other(error) => refused(error, company),
     }
 }
@@ -243,6 +244,7 @@ fn field_code(code: ProblemCode) -> FieldCode {
         ProblemCode::TooShort => FieldCode::TooShort,
         ProblemCode::TooLong => FieldCode::TooLong,
         ProblemCode::InvalidCharacters => FieldCode::InvalidCharacters,
+        ProblemCode::InvalidUserCode => FieldCode::InvalidUserCode,
         ProblemCode::NotFound => FieldCode::NotFound,
         ProblemCode::TooManyLines => FieldCode::TooManyLines,
         ProblemCode::ComesFromInvoice => FieldCode::ComesFromInvoice,
@@ -342,6 +344,7 @@ mod tests {
             Is::TooShort,
             Is::TooLong,
             Is::InvalidCharacters,
+            Is::InvalidUserCode,
             Is::NotFound,
             Is::TooManyLines,
             Is::ComesFromInvoice,
@@ -472,6 +475,7 @@ mod tests {
             || IssueError::Invalid(open_fatura_motor::saft::SaftError::InvalidField("Reason"));
         for (error, reason, code, pointer) in [
             (IssueError::HasCorrections, "", FieldCode::HasNotes, ""),
+            (IssueError::HasReceipts, "", FieldCode::HasReceipts, ""),
             (IssueError::HasLaterNotes, "", FieldCode::HasLaterNotes, ""),
             (
                 IssueError::OriginalNotRecovered,

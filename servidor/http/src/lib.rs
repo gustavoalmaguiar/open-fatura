@@ -5,6 +5,8 @@
 mod answer;
 mod app;
 mod asked;
+mod commands;
+mod company;
 mod config;
 mod documents;
 mod drafts;
@@ -23,6 +25,7 @@ mod stream;
 mod tests;
 mod work;
 
+pub use commands::{Command, Ending, Options};
 pub use config::{Config, Database, KeyPlace, Origin, Outside};
 
 use screens::Screens;
@@ -49,6 +52,20 @@ pub async fn update(database: Database) -> Result<(), String> {
     log::hide_panic_messages();
     log::start().map_err(no_log)?;
     let result = services::update(&database).await;
+    log::finish();
+    result
+}
+
+/// One command, and ends. The reason why it can't is in Portuguese.
+#[tokio::main(flavor = "current_thread")]
+pub async fn command(
+    command: Command,
+    options: Options,
+    database: Database,
+) -> Result<Ending, String> {
+    log::hide_panic_messages();
+    log::start().map_err(no_log)?;
+    let result = commands::run(command, options, database).await;
     log::finish();
     result
 }

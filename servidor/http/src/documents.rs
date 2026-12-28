@@ -27,6 +27,7 @@ pub(crate) async fn get_company(access: &Access, asked: &Asked) -> Result<Answer
     let company = company.map_err(|error| people::refused(error, ""))?;
     Answer::json(&contract::Company {
         id,
+        revision: company.revision,
         nif: company.nif,
         name: company.name,
         address: company.address,

@@ -5,7 +5,9 @@
 mod common;
 
 use common::{ADMIN, APP, Company, producer, setup};
-use open_fatura_servidor::{IssueError, Issuer, Keys};
+use open_fatura_servidor::{
+    IssueError, Issuer, Keys, ReceiptContent, ReceiptContentLine, ReceiptPayment, ReceiptRequest,
+};
 use sqlx::{Connection, Executor};
 use uuid::Uuid;
 
@@ -221,6 +223,46 @@ async fn lists_the_documents_of_a_customer() {
         .list_documents(company, &it.company.ana, nobody, None, 3)
         .await;
     assert!(page.unwrap().items.is_empty());
+}
+
+/// The list says the same as the document, also after a receipt.
+#[tokio::test]
+async fn what_was_received_is_not_owed() {
+    let mut it = setup().await;
+    let invoice = it.issue().await;
+    let company = it.company.clone();
+    let series = company.add_series(&mut it.app, "RG", "R").await;
+    let content = ReceiptContent {
+        series_id: series,
+        date: None,
+        lines: vec![ReceiptContentLine {
+            document_id: invoice.id,
+            amount: "100.00".into(),
+        }],
+        payments: vec![ReceiptPayment {
+            mechanism: "TB".into(),
+            amount: "100.00".into(),
+            date: invoice.date.clone(),
+        }],
+        withholdings: Vec::new(),
+        waives_withholding: false,
+    };
+    let request = ReceiptRequest {
+        company: company.id,
+        session: &company.ana,
+        receipt: Uuid::now_v7(),
+        content: &content,
+        confirmed: &[],
+    };
+    it.issuer.issue_receipt(request).await.unwrap();
+    let page = it
+        .issuer
+        .list_documents(company.id, &company.ana, None, None, 9);
+    let page = page.await.unwrap();
+    // The receipt itself isn't a document of this list.
+    assert_eq!(page.items.len(), 1);
+    assert_eq!(page.items[0].outstanding.as_deref(), Some("29.17"));
+    assert_eq!(page.items[0].to_return.as_deref(), Some("0.00"));
 }
 
 /// A new document doesn't push the others to the next page.

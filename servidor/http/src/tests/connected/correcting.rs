@@ -397,3 +397,95 @@ async fn a_note_with_an_unknown_category_still_shows() {
     assert_eq!(shown["corrects"]["correction"], Value::Null);
     assert_eq!(shown["lines"][0]["vat_category"], json!("XYZ"));
 }
+
+/// Records in the library that this document was paid, because the screens can't do it yet.
+async fn receive(server: &Connected, document: Uuid, amount: &str) -> Uuid {
+    let series = series(server, "RG").await;
+    let mut ana = Browser::with(server, &server.company.ana);
+    let shown = ana.gets(Request::GetDocument, document).await;
+    let content = ReceiptContent {
+        series_id: series,
+        date: None,
+        lines: vec![ReceiptContentLine {
+            document_id: document,
+            amount: amount.into(),
+        }],
+        payments: vec![ReceiptPayment {
+            mechanism: "TB".into(),
+            amount: amount.into(),
+            date: shown["date"].as_str().unwrap().into(),
+        }],
+        withholdings: Vec::new(),
+        waives_withholding: false,
+    };
+    let request = ReceiptRequest {
+        company: server.company.id,
+        session: &server.company.ana,
+        receipt: Uuid::now_v7(),
+        content: &content,
+        confirmed: &[],
+    };
+    let issued = server.services.issuer.issue_receipt(request).await;
+    issued.unwrap();
+    request.receipt
+}
+
+async fn cancel_receipt(server: &Connected, receipt: Uuid) {
+    let request = CancelReceiptRequest {
+        company: server.company.id,
+        session: &server.company.chefe,
+        receipt,
+        reason: "Engano",
+        original_recovered: true,
+        confirmed: &[],
+    };
+    let cancelled = server.services.issuer.cancel_receipt(request).await;
+    cancelled.unwrap();
+}
+
+/// A receipt says which invoice it settles, so that one can't go before it.
+#[tokio::test]
+async fn an_invoice_that_was_paid_is_cancelled_after_its_receipt() {
+    let server = Connected::usual().await;
+    let mut chefe = Browser::with(&server, &server.company.chefe);
+    let invoice = four_units(&mut chefe).await;
+    let receipt = receive(&server, invoice, "49.20").await;
+    assert_eq!(owed(&mut chefe, invoice).await, json!(["0.00", "0.00"]));
+    let cancel = Request::CancelDocument;
+    let got = chefe.ask_about(cancel, invoice, cancelling()).await;
+    assert_eq!(refused(&got, cancel), is("has_receipts", ""));
+    let shown = chefe.gets(Request::GetDocument, invoice).await;
+    assert_eq!(shown["cancellation"], Value::Null);
+    cancel_receipt(&server, receipt).await;
+    let got = chefe.ask_about(cancel, invoice, cancelling()).await;
+    assert_eq!(got.status, 200);
+    assert_eq!(owed(&mut chefe, invoice).await, json!([null, null]));
+}
+
+/// The money has to go back, and the program says how much. The receipt stays, because it was received.
+#[tokio::test]
+async fn a_note_over_a_paid_invoice_says_what_to_give_back() {
+    let server = Connected::usual().await;
+    let mut chefe = Browser::with(&server, &server.company.chefe);
+    let (credit, debit) = (series(&server, "NC").await, series(&server, "ND").await);
+    let invoice = four_units(&mut chefe).await;
+    receive(&server, invoice, "40.00").await;
+    assert_eq!(owed(&mut chefe, invoice).await, json!(["9.20", "0.00"]));
+    // Nobody pays a credit note, and a debit note is owed apart.
+    let more = change("4", &json!({"more": {"by": "1"}}));
+    let raised = correct(&mut chefe, &note(debit, invoice, &more)).await;
+    assert_eq!(owed(&mut chefe, raised).await, json!(["4.92", "0.00"]));
+    assert_eq!(owed(&mut chefe, invoice).await, json!(["9.20", "0.00"]));
+    // First it takes what wasn't paid yet, and only then what was.
+    let one = correct(&mut chefe, &note(credit, invoice, &returned("1"))).await;
+    assert_eq!(owed(&mut chefe, invoice).await, json!(["0.00", "3.10"]));
+    assert_eq!(owed(&mut chefe, one).await, json!([null, null]));
+    let all = correct(&mut chefe, &everything(credit, invoice)).await;
+    assert_eq!(owed(&mut chefe, invoice).await, json!(["0.00", "40.00"]));
+    assert_eq!(owed(&mut chefe, raised).await, json!(["4.92", "0.00"]));
+    let got = chefe
+        .ask_about(Request::CancelDocument, all, cancelling())
+        .await;
+    assert_eq!(got.status, 200);
+    assert_eq!(owed(&mut chefe, invoice).await, json!(["0.00", "3.10"]));
+}

@@ -76,6 +76,8 @@ pub struct ProductContent {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SavedCustomer {
     pub id: Uuid,
+    /// It goes up each time that someone changes something. Not when a document locks the record.
+    pub revision: i64,
     /// Whether part of it is already locked.
     pub has_documents: bool,
     pub content: CustomerContent,
@@ -87,6 +89,8 @@ pub struct SavedCustomer {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SavedProduct {
     pub id: Uuid,
+    /// As in a customer.
+    pub revision: i64,
     /// Whether part of it is already locked.
     pub has_documents: bool,
     pub content: ProductContent,
@@ -98,8 +102,9 @@ pub enum RecordError<T> {
     /// Everything that no document could have. If the database is what refuses it, only the first
     /// thing.
     Invalid(Vec<FieldProblem>),
-    /// There is another one with the same identifier. This is how it is now.
-    Exists(Box<T>),
+    /// Someone else saved it in the meantime, or created another one with the same identifier. This is how it
+    /// is now.
+    Changed(Box<T>),
     /// [`IssueError::NotFound`] if there is nothing to change.
     Other(IssueError),
 }
@@ -108,7 +113,7 @@ impl<T> fmt::Display for RecordError<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Invalid(_) => f.write_str("the record has values that can't be saved"),
-            Self::Exists(_) => f.write_str("there is another record with this identifier"),
+            Self::Changed(_) => f.write_str("someone else saved the record in the meantime"),
             Self::Other(error) => error.fmt(f),
         }
     }
@@ -167,6 +172,8 @@ trait Record: DeserializeOwned + Send + Unpin + 'static {
 
     fn id(&self) -> Uuid;
 
+    fn revision(&self) -> i64;
+
     fn content(&self) -> &Self::Content;
 
     fn code(content: &mut Self::Content) -> &mut Option<String>;
@@ -176,6 +183,17 @@ trait Record: DeserializeOwned + Send + Unpin + 'static {
 
     /// Whether a document already locked a field, and the new content leaves it as it is.
     fn keeps(&self, content: &Self::Content, field: &str) -> bool;
+
+    /// Nobody else changes it until the end of the transaction.
+    async fn lock(tx: &mut PgConnection, id: Uuid) -> Result<(), sqlx::Error> {
+        // Safe, because it's written here.
+        let lock = AssertSqlSafe(format!(
+            "select from {} where company_id = current_company() and id = $1 for no key update",
+            Self::TABLE
+        ));
+        sqlx::query(lock).bind(id).execute(tx).await?;
+        Ok(())
+    }
 
     async fn read(tx: &mut PgConnection, id: Uuid) -> Result<Option<Self>, sqlx::Error> {
         // Safe, because both are written here.
@@ -221,7 +239,7 @@ impl Record for SavedCustomer {
     const TITLE: &'static str = "name";
     const LOOKED_IN: &'static str = "concat_ws(chr(10), name, code, nif)";
     const JSON: &'static str = "
-        jsonb_build_object('id', id, 'has_documents', has_documents, 'content',
+        jsonb_build_object('id', id, 'revision', revision, 'has_documents', has_documents, 'content',
                 jsonb_build_object('code', code, 'nif', nif, 'name', name,
                     'address', nullif(address, 'Desconhecido'),
                     'city', nullif(city, 'Desconhecido'),
@@ -231,6 +249,10 @@ impl Record for SavedCustomer {
 
     fn id(&self) -> Uuid {
         self.id
+    }
+
+    fn revision(&self) -> i64 {
+        self.revision
     }
 
     fn content(&self) -> &CustomerContent {
@@ -278,12 +300,16 @@ impl Record for SavedProduct {
     const TITLE: &'static str = "description";
     const LOOKED_IN: &'static str = "concat_ws(chr(10), description, code)";
     const JSON: &'static str = "
-        jsonb_build_object('id', id, 'has_documents', has_documents, 'content',
+        jsonb_build_object('id', id, 'revision', revision, 'has_documents', has_documents, 'content',
                 jsonb_build_object('code', code, 'kind', kind, 'description', description,
                     'unit', unit))";
 
     fn id(&self) -> Uuid {
         self.id
+    }
+
+    fn revision(&self) -> i64 {
+        self.revision
     }
 
     fn content(&self) -> &ProductContent {
@@ -494,20 +520,21 @@ impl Issuer {
         id: Uuid,
         content: &CustomerContent,
     ) -> Result<SavedCustomer, RecordError<SavedCustomer>> {
-        self.save_customer(company, session, id, content, true)
+        self.save_customer(company, session, id, None, content)
             .await
     }
 
-    /// Changes a customer. The one who saves last wins: only what a document already locked is
-    /// refused.
+    /// Changes a customer, if it's still the one that someone read. If not, it gives the one that is there now.
+    /// Asking twice for the same change is a success, so whoever doesn't get an answer can ask again.
     pub async fn change_customer(
         &self,
         company: Uuid,
         session: &Session,
         id: Uuid,
+        revision: i64,
         content: &CustomerContent,
     ) -> Result<SavedCustomer, RecordError<SavedCustomer>> {
-        self.save_customer(company, session, id, content, false)
+        self.save_customer(company, session, id, Some(revision), content)
             .await
     }
 
@@ -516,18 +543,18 @@ impl Issuer {
         company: Uuid,
         session: &Session,
         id: Uuid,
+        revision: Option<i64>,
         content: &CustomerContent,
-        create: bool,
     ) -> Result<SavedCustomer, RecordError<SavedCustomer>> {
         let content = content.as_saved();
         let problems = customer_problems(&content.in_draft(id));
         let result = self
-            .save_record::<SavedCustomer>(company, session, id, &content, problems, create)
+            .save_record::<SavedCustomer>(company, session, id, revision, &content, problems)
             .await;
         match result {
             Ok(saved) => Ok(saved.with_warnings()),
-            Err(RecordError::Exists(saved)) => {
-                Err(RecordError::Exists(Box::new(saved.with_warnings())))
+            Err(RecordError::Changed(saved)) => {
+                Err(RecordError::Changed(Box::new(saved.with_warnings())))
             }
             Err(error) => Err(error),
         }
@@ -671,18 +698,19 @@ impl Issuer {
         id: Uuid,
         content: &ProductContent,
     ) -> Result<SavedProduct, RecordError<SavedProduct>> {
-        self.save_product(company, session, id, content, true).await
+        self.save_product(company, session, id, None, content).await
     }
 
-    /// Changes a product. The one who saves last wins: only what a document already locked is refused.
+    /// Changes a product, as in [`Self::change_customer`].
     pub async fn change_product(
         &self,
         company: Uuid,
         session: &Session,
         id: Uuid,
+        revision: i64,
         content: &ProductContent,
     ) -> Result<SavedProduct, RecordError<SavedProduct>> {
-        self.save_product(company, session, id, content, false)
+        self.save_product(company, session, id, Some(revision), content)
             .await
     }
 
@@ -691,8 +719,8 @@ impl Issuer {
         company: Uuid,
         session: &Session,
         id: Uuid,
+        revision: Option<i64>,
         content: &ProductContent,
-        create: bool,
     ) -> Result<SavedProduct, RecordError<SavedProduct>> {
         let ProductContent {
             code,
@@ -712,7 +740,7 @@ impl Issuer {
         // A line can have another description, but after the first document this one never changes.
         check_letters(&mut problems, "product.description", &product.description);
         check_letters(&mut problems, "product.unit", &product.unit);
-        self.save_record(company, session, id, content, problems, create)
+        self.save_record(company, session, id, revision, content, problems)
             .await
     }
 
@@ -721,11 +749,27 @@ impl Issuer {
         company: Uuid,
         session: &Session,
         id: Uuid,
+        revision: Option<i64>,
         content: &T::Content,
         problems: Vec<FieldProblem>,
-        create: bool,
     ) -> Result<T, RecordError<T>> {
         let (mut tx, _) = begin_to_write(&self.pool, company, session).await?;
+        let mut asked = content.clone();
+        if let Some(revision) = revision {
+            // The next statement sees what someone saved while this one waited.
+            T::lock(&mut tx, id).await?;
+            let saved = T::read(&mut tx, id).await?;
+            let saved = saved.ok_or(RecordError::Other(IssueError::NotFound))?;
+            if saved.revision() != revision {
+                T::complete(&mut asked, saved.content());
+                // Maybe with this same request. If someone else saved the same, nothing is lost either.
+                return if revision < saved.revision() && *saved.content() == asked {
+                    Ok(saved)
+                } else {
+                    Err(RecordError::Changed(Box::new(saved)))
+                };
+            }
+        }
         let mut problems = in_record(problems);
         if !problems.is_empty() {
             // Nobody can correct what is locked, and that can't stop the rest from changing.
@@ -736,7 +780,7 @@ impl Issuer {
                 return Err(RecordError::Invalid(problems));
             }
         }
-        if !create {
+        if revision.is_some() {
             sqlx::query(T::UPDATE)
                 .bind(id)
                 .bind(Json(content))
@@ -747,7 +791,6 @@ impl Issuer {
             finish_writing(tx).await?;
             return Ok(saved);
         }
-        let mut asked = content.clone();
         let chooses = T::code(&mut asked).is_none();
         for _ in 0..CODES_TO_TRY {
             let mut record = content.clone();
@@ -775,7 +818,7 @@ impl Issuer {
                     return if *saved.content() == asked {
                         Ok(saved)
                     } else {
-                        Err(RecordError::Exists(Box::new(saved)))
+                        Err(RecordError::Changed(Box::new(saved)))
                     };
                 }
                 // Only the code exists. Whoever didn't write it can't do anything about it.

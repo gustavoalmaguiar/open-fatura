@@ -1,10 +1,10 @@
 # O programa que responde aos ecrãs
 
-Está em [`servidor/http`](../servidor/http/src/app.rs) e chama-se `open-fatura`. Recebe os pedidos do [contrato](contrato.md) e serve os ficheiros dos ecrãs. Deixa entrar as pessoas, grava clientes, artigos e rascunhos, mostra os documentos e faz os PDF. **Nenhuma versão emite ainda**, porque nenhuma diz [quem a produz](#quem-produz-o-programa). Também não há recibos. O que falta está [no fim](#o-que-falta-ligar).
+Está em [`servidor/http`](../servidor/http/src/app.rs) e chama-se `open-fatura`. Recebe os pedidos do [contrato](contrato.md) e serve os ficheiros dos ecrãs. Deixa entrar as pessoas, deixa os administradores gerir quem está na empresa e os dados dela, grava clientes, artigos e rascunhos, mostra os documentos e faz os PDF. **Nenhuma versão emite ainda**, porque nenhuma diz [quem a produz](#quem-produz-o-programa). Também não há recibos. O que falta está [no fim](#o-que-falta-ligar).
 
 ## Experimentar
 
-Ainda não serve para faturar: o programa não está certificado pela AT e não emite nada. **Com estes passos chegas a um programa a correr e pronto a receber pedidos, e não mais longe:** não há ecrãs, nem um comando para criar a primeira empresa. Para a criar é preciso escrever código em Rust, com `open_fatura_servidor::create_company`, como diz o [AGENTS.md](../AGENTS.md#comandos). Sem ela, ninguém consegue entrar. **As séries ainda só se criam por SQL**, e sem uma série não há rascunhos.
+Ainda não serve para faturar: o programa não está certificado pela AT e não emite nada. **Com estes passos crias a primeira empresa e o administrador dela entra, e não mais longe:** ainda não há ecrãs, por isso os pedidos fazem-se com o `curl`. Para ver uma fatura de formação, segue depois [estes passos](#emitir-uma-fatura-de-formação).
 
 **Antes de começar**, precisas de Linux ou macOS e disto:
 
@@ -100,19 +100,126 @@ Ainda não serve para faturar: o programa não está certificado pela AT e não 
 
    Está pronto quando escrever `ready at 127.0.0.1:8080`, e `curl -i http://localhost:8080/health` responde `200`.
 
+6. Noutro terminal, na pasta do código, cria a empresa. O comando faz as perguntas, mostra um resumo e só grava depois de confirmares:
+
+   ```sh
+   export PGPASSFILE=~/.pgpass
+   export OPEN_FATURA_DATABASE=postgres://localhost/open_fatura
+   target/servidor/open-fatura create-company
+   ```
+
+   No fim, aparece um código que serve uma vez, durante 72 horas. Entrega-o ao administrador, para o passo seguinte.
+
+7. Quando houver ecrãs, o administrador faz isto no browser. Por agora, faz-se com o `curl`. Corre estes dois comandos, um de cada vez. O primeiro espera pelo código e o segundo pela palavra-passe, que não aparece no ecrã nem fica no histórico do terminal. Ela precisa de pelo menos 15 caracteres e, só por causa destes comandos, não pode ter `"` nem `\`:
+
+   ```sh
+   read -r CODIGO
+   read -rs PALAVRA
+   ```
+
+   Usa o código, que só serve uma vez:
+
+   ```sh
+   printf '{"action": "join", "code": "%s", "login": "rita", "password": "%s"}' "$CODIGO" "$PALAVRA" |
+     curl -H 'Origin: http://localhost:8080' -H 'Content-Type: application/json' --data @- http://localhost:8080/app/codes/redeem
+   ```
+
+   Depois entra. O `curl` guarda a sessão num ficheiro, como o browser guarda o cookie:
+
+   ```sh
+   touch ~/open-fatura-dados/sessao && chmod 600 ~/open-fatura-dados/sessao
+   printf '{"login": "rita", "password": "%s"}' "$PALAVRA" |
+     curl -c ~/open-fatura-dados/sessao -H 'Origin: http://localhost:8080' -H 'Content-Type: application/json' --data @- http://localhost:8080/app/session
+   unset PALAVRA CODIGO
+   ```
+
+   Está certo se este pedido mostrar a empresa:
+
+   ```sh
+   curl -b ~/open-fatura-dados/sessao http://localhost:8080/app/session
+   ```
+
+8. Cria uma série de formação, sem a qual não se emite nada:
+
+   ```sh
+   target/servidor/open-fatura create-series
+   ```
+
+   O código da série tem de ser diferente dos que a empresa já usa, também noutros programas, e dos que quiser usar nas faturas a sério: `FORM2026`, por exemplo. Cada série é de um só tipo de documento. Para corrigir faturas é preciso outra, de notas de crédito (`NC`).
+
 | Variável | O que é |
 |---|---|
 | `OPEN_FATURA_ORIGIN` | O endereço que as pessoas abrem, como `https://faturas.exemplo.pt`. Obrigatório. Sem HTTPS, só aceita `http://localhost` |
 | `OPEN_FATURA_LISTEN` | Onde espera pelos pedidos. Se faltar, `127.0.0.1:8080` |
 | `OPEN_FATURA_SCREENS` | A pasta com os ecrãs. Se faltar, não os serve |
-| `OPEN_FATURA_DATABASE` | A base de dados, como `postgres://localhost/open_fatura`. Obrigatória. É a única de que o `migrate` precisa. Usa `localhost`, mesmo que o Postgres esteja na mesma máquina: [a razão](#ligar-ao-postgres-por-um-socket) |
+| `OPEN_FATURA_DATABASE` | A base de dados, como `postgres://localhost/open_fatura`. Obrigatória. É a única de que os outros comandos precisam, menos o `recover-keys`, que também usa `OPEN_FATURA_KEYS`. Usa `localhost`, mesmo que o Postgres esteja na mesma máquina: [a razão](#ligar-ao-postgres-por-um-socket) |
 | `OPEN_FATURA_SIGNING` | O socket do programa de assinatura. Obrigatória |
 | `OPEN_FATURA_PRINTING` | O programa que faz os PDF, `open-fatura-impressao`. Obrigatória |
 | `OPEN_FATURA_KEYS` | A pasta com as chaves públicas, cada uma com o número da versão, como `1.txt`. Obrigatória. Guarda também as antigas, que ainda conferem os documentos que assinaram. Uma chave nova tem sempre um [número novo](#mudar-de-chave). **Guarda uma cópia desta pasta**, fora do servidor, com as da base de dados: sem ela, [recuperá-la](#recuperar-as-chaves-públicas) dá mais trabalho |
 
 Uma variável começada por `OPEN_FATURA_` que o programa não conheça é recusada, para um engano no nome não passar em silêncio. Só não contam as que o [Kubernetes cria](https://kubernetes.io/docs/concepts/services-networking/service/#environment-variables) para um serviço chamado `open-fatura`, como `OPEN_FATURA_PORT=tcp://10.0.0.11:80`. Se houver outros serviços com nomes começados por `open-fatura-`, põe [`enableServiceLinks: false`](https://kubernetes.io/docs/tutorials/services/connect-applications-service/#accessing-the-service) no pod, e ele deixa de as criar.
 
-**As palavras-passe da base de dados** não entram na configuração. Ficam no ficheiro do passo 3, e `PGPASSFILE` diz onde está. A de `open_fatura_owner` só serve para o `migrate`: no dia a dia, tira essa linha do ficheiro que o `serve` lê. **A ligação não é cifrada:** se o Postgres estiver noutra máquina, usa uma rede privada ou um túnel.
+**As palavras-passe da base de dados** não entram na configuração. Ficam no ficheiro do passo 3, e `PGPASSFILE` diz onde está. [Cada comando usa a sua conta](#os-comandos-de-quem-instala). A de `open_fatura_owner` não serve ao `serve`: tira essa linha do ficheiro que ele lê, e guarda-a noutro, só para quem gere a instalação. **A ligação não é cifrada:** se o Postgres estiver noutra máquina, usa uma rede privada ou um túnel.
+
+### Os comandos de quem instala
+
+| Comando | O que faz | Conta |
+|---|---|---|
+| `serve` | Responde aos ecrãs | `open_fatura_app` e `open_fatura_checks` |
+| `migrate` | Cria ou atualiza as tabelas | `open_fatura_owner` |
+| `create-company` | Cria uma empresa e dá o código do primeiro administrador | `open_fatura_owner` |
+| `invite-administrator` | Dá o código de outro administrador, ou outro código a quem perdeu o primeiro | `open_fatura_owner` |
+| `create-series` | Cria uma série de formação | `open_fatura_owner` |
+| `reset-access` | Repõe o acesso de quem se esqueceu da palavra-passe, ou se outra pessoa a souber. A antiga deixa logo de servir | `open_fatura_owner` |
+| `expire-password` | Termina as sessões de alguém, que tem de mudar a palavra-passe quando voltar a entrar | `open_fatura_owner` |
+| `recover-keys` | [Recupera as chaves públicas](#recuperar-as-chaves-públicas) que faltam em `OPEN_FATURA_KEYS` | `open_fatura_checks` |
+| `list-companies` | Mostra as empresas, quem lá trabalha, com que nome entra, e as que estão paradas, com os documentos alterados | `open_fatura_owner` |
+
+- **Ninguém pede nem mostra uma palavra-passe.** Um código aparece uma só vez, e só num terminal. Nada disto se escreve nos argumentos, que qualquer pessoa na mesma máquina consegue ver.
+- **O NIF não se corrige depois**, nem o código de utilizador. Se o último algarismo do NIF não for o esperado, o comando avisa antes de continuar.
+- **Uma empresa nova fica só em modo de formação.** Os documentos servem para experimentar, e não são faturas.
+- **Todas as séries são de formação**, até o programa estar certificado. Uma série não se apaga nem muda, e o código nunca se repete na mesma empresa para o mesmo tipo de documento, nem noutro programa ([Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf), 1.8). O comando só conhece as séries deste programa, por isso não gastes numa série de formação um código que a empresa use ou venha a usar a sério. Por agora, só há faturas (`FT`), notas de crédito (`NC`) e notas de débito (`ND`).
+- **O código de validação** é o que a AT dá ao comunicar a série, e vai no ATCUD. Sem ele, a série fica com um que começa por `FORMACAO`, para ninguém o tomar por um da AT. Por isso, o comando recusa um assim escrito à mão. Se é obrigatório comunicar estas séries ainda está em dúvida ([6.2](duvidas-at.md)).
+- **Antes de `reset-access`, confirma por um meio em que confies que é mesmo a pessoa que o pede.** O que ele não resolve está em [base-de-dados.md](base-de-dados.md#entrar).
+
+**Se a resposta se perder, corre o comando outra vez.** `create-company` não cria uma segunda empresa com o mesmo NIF: diz qual já existe, e `invite-administrator`, com o mesmo código de utilizador, dá outro código, e o anterior deixa de servir. `reset-access` também dá um código novo no lugar do anterior. `create-series` diz que a série já existe, e `expire-password` pode repetir-se sem mudar nada.
+
+**Como acabam:** com `0` se ficou feito, `1` se falhou, `2` se o comando está mal escrito, `3` se a empresa ou a série já existe, e então não fazem nada, e `4` se ficou feito, mas depois não foi possível guardar o código ou escrever no ecrã. Com `4`, lê o que diz antes de repetir: outro `reset-access` faz o código anterior deixar de servir. `list-companies --json` escreve a lista para outro programa a ler. Os caracteres que não se veem, ou que mudam a direção do texto, vão como `\u202e`.
+
+**Sem ninguém a responder**, as respostas vão num ficheiro JSON e o código fica noutro, que o comando cria e só o dono lê:
+
+```sh
+open-fatura create-company --from empresa.json --yes --code-file codigo
+```
+
+```json
+{
+  "nif": "599999993",
+  "name": "Empresa de Exemplo",
+  "address": "Rua do Exemplo, 1",
+  "city": "Lisboa",
+  "postal_code": "1000-001",
+  "time_zone": "Europe/Lisbon",
+  "administrator": {"user_code": "rita", "name": "Rita Exemplo"}
+}
+```
+
+`time_zone` é `Europe/Lisbon`, `Atlantic/Madeira` ou `Atlantic/Azores`. Para `invite-administrator`, o ficheiro tem `company`, com o NIF ou o identificador, e `administrator`. Para `reset-access` e `expire-password`, tem só `login`. Para `create-series`, tem `company`, `kind`, `code` e, se for preciso, `validation_code` e `cash_vat`, que é `true` numa série do regime de IVA de caixa.
+
+| Momento | Caso | O que acontece |
+|---|---|---|
+| Começa | Falta a conta, a palavra-passe dela ou as tabelas | Pára antes das perguntas, e diz o que fazer |
+| Começa | Não há um terminal, e falta o ficheiro ou `--yes` | Pára, e diz a opção que falta |
+| Começa | O que se escreve vai para um ficheiro ou para os registos | Não dá o código sem `--code-file` |
+| Pergunta | Uma resposta errada | Diz porquê e pergunta outra vez |
+| Lê o ficheiro | Vários campos errados | Diz todos de uma vez, sem repetir o que lá estava |
+| Confirma | Outra coisa que não `sim`, ou Ctrl-C | Nada foi feito |
+| Grava | O ficheiro para o código já existe, ou não se consegue criar | Nada foi feito. Se estiver vazio, de um Ctrl-C depois de confirmar, diz que se pode apagar, depois de confirmar que nenhum outro comando está a correr |
+| Grava | Duas pessoas criam a mesma empresa ao mesmo tempo | Só fica uma |
+| Grava | A série já existe, aberta ou fechada, mesmo com maiúsculas diferentes | Não cria outra |
+| Grava | A ligação cai a meio | Diz que não se sabe, e o que fazer |
+| Entrega | O ecrã desaparece depois de gravar, como com `\| head` | O código já está no ficheiro. Diz o que ficou feito e, sem ficheiro, como pedir outro código. Acaba com `4` |
+| Entrega | O código perde-se ou passa do prazo | Outro comando dá outro, e o anterior deixa de servir |
 
 ### Ligar ao Postgres por um socket
 
@@ -186,24 +293,71 @@ Ao arrancar e uma vez por dia, confere os documentos de todas as empresas e apag
 
 A verificação não tem um prazo, porque uma empresa grande pode demorar muito e tem de ser conferida até ao fim. Em vez disso, uma segunda ligação pergunta ao Postgres, a cada minuto, se a primeira ainda está a trabalhar. Se ele não responder ou já não a conhecer três vezes seguidas, a verificação desiste e volta a tentar.
 
-**Se uma empresa parar**, não emite nem anula, mas os outros documentos continuam a ver-se. Não apagues nada, guarda uma cópia da base de dados como está e avisa quem produz o programa. A lei só deixa voltar a usá-lo depois de o **produtor** fazer um relato técnico a identificar o que aconteceu ([Decreto-Lei n.º 28/2019](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Decreto_Lei_28_2019.pdf), artigo 11.º, n.º 2, alínea c)): quem instala não o pode fazer por ele. O que é preciso repor está em [Encontrar alterações](base-de-dados.md#encontrar-alterações). Ainda não há um comando para voltar a abrir a empresa.
+**Se uma empresa parar**, não emite nem anula, mas os outros documentos continuam a ver-se. Não apagues nada, guarda uma cópia da base de dados como está e avisa quem produz o programa. A lei só deixa voltar a usá-lo depois de o **produtor** fazer um relato técnico a identificar o que aconteceu ([Decreto-Lei n.º 28/2019](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Decreto_Lei_28_2019.pdf), artigo 11.º, n.º 2, alínea c)): quem instala não o pode fazer por ele. O que é preciso repor está em [Encontrar alterações](base-de-dados.md#encontrar-alterações). Ainda não há um comando para voltar a abrir a empresa, e [a razão está no fim](#o-que-falta-ligar). Enquanto só houver documentos de formação, continua noutra base de dados e guarda esta como está.
 
 ### Quem produz o programa
 
 Antes da certificação, todos os documentos são de formação e levam no cabeçalho os dados de quem produz o programa ([Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf), 1.5). Vão ser metidos em cada versão ao publicá-la. Não ficam na configuração, porque quem instala não os pode trocar pelos da sua empresa, nem no código, porque uma versão modificada saía com a nossa identidade. Ainda não existem ([dúvida 6.3](duvidas-at.md)). Até lá, emitir responde `no_producer`, validar um rascunho também o diz, e os registos avisam ao arrancar.
 
-**Para experimentar a emissão**, há uma compilação com um produtor fictício. Também precisa de uma empresa e de uma série, que ainda se criam à mão, como se diz [em cima](#experimentar):
-
-```sh
-cargo build --locked -p open-fatura-servidor-http --features example-producer
-target/debug/open-fatura serve
-```
+**Para experimentar a emissão**, há uma compilação com um produtor fictício. [Usa-se assim](#emitir-uma-fatura-de-formação).
 
 - **Os documentos não servem para nada**, e o programa di-lo ao arrancar.
 - **Nunca se publica.** Com otimizações, como em `--profile servidor` ou `--release`, nem compila, e o CI confirma-o.
 - **Usa uma base de dados só para isto.** Um documento não se apaga, por isso uma compilação destas não arranca com documentos de uma versão verdadeira. Uma versão normal também recusa os documentos fictícios, mesmo que ainda não emita: de outra forma, só se descobria quando saísse a primeira que emite, já com os dados de toda a gente lá dentro.
 
 Se dois produtores verdadeiros usarem a mesma base de dados, o programa arranca, continua as séries e avisa nos registos. Um projeto pode mudar de mãos, e quem o usa não podia ficar sem faturas por isso. Não é certo que as séries possam continuar ([dúvida 6.14](duvidas-at.md)). E o SAF-T só leva um produtor no cabeçalho, que é o da versão que o exporta.
+
+### Emitir uma fatura de formação
+
+Depois dos passos de [Experimentar](#experimentar), com a empresa, a sessão e a série já criadas. **A partir daqui, esta base de dados só serve para experiências.**
+
+1. No terminal do `open-fatura serve`, pára-o com Ctrl-C e arranca a compilação com o produtor fictício, com as mesmas variáveis:
+
+   ```sh
+   cargo build --locked -p open-fatura-servidor-http --features example-producer
+   target/debug/open-fatura serve
+   ```
+
+2. No outro terminal, isto evita repetir o mesmo em cada pedido. O primeiro mostra o identificador da empresa, em `company_id`:
+
+   ```sh
+   pede() { curl -sS -w '\n' -b ~/open-fatura-dados/sessao -H 'Origin: http://localhost:8080' -H 'Content-Type: application/json' "$@"; }
+   pede http://localhost:8080/app/session
+   ```
+
+   Com ele, o segundo mostra o identificador da série, em `id`:
+
+   ```sh
+   EMPRESA=http://localhost:8080/app/companies/<identificador da empresa>
+   pede $EMPRESA/series
+   ```
+
+3. Cria um cliente, um artigo e um rascunho. Quem pede é que escolhe os identificadores. O preço é sem IVA:
+
+   ```sh
+   SERIE=<identificador da série>
+   CLIENTE=01980000-0000-7000-b000-000000000001
+   ARTIGO=01980000-0000-7000-c000-000000000001
+   FATURA=01980000-0000-7000-a000-000000000001
+   pede -X PUT $EMPRESA/customers/$CLIENTE --data '{"code": null, "nif": "599999993", "name": "Cliente de Exemplo", "address": "Rua Inventada, 1", "city": "Lisboa", "postal_code": "1000-001", "country": "PT", "is_taxable_person": true}'
+   pede -X PUT $EMPRESA/products/$ARTIGO --data '{"code": null, "kind": "S", "description": "Hora de trabalho", "unit": "h"}'
+   pede -X PUT -H 'If-None-Match: *' $EMPRESA/drafts/$FATURA --data '{"series_id": "'$SERIE'", "date": null, "customer": {"record": "'$CLIENTE'"}, "lines": [{"product_id": "'$ARTIGO'", "description": null, "quantity": "2", "unit_price": "10.00", "discount_percent": "0", "tax_region": "PT", "vat_category": "NOR", "vat_percent": "23", "exemption_code": null, "tax_point_date": null}]}'
+   ```
+
+4. Confere o rascunho. A resposta traz os totais, o que falta corrigir em `problems` e o `fingerprint`, que diz que versão do rascunho foi vista:
+
+   ```sh
+   pede -X POST $EMPRESA/drafts/$FATURA/check
+   ```
+
+5. Emite-o com esse `fingerprint` e guarda o PDF. Se a resposta se perder, repete o pedido: dá a mesma fatura, e nunca outra.
+
+   ```sh
+   pede $EMPRESA/drafts/$FATURA/issue --data '{"fingerprint": "<fingerprint>", "confirmed": []}'
+   pede -X POST $EMPRESA/documents/$FATURA/pdf | sed 's/.*"pdf":"\([^"]*\)".*/\1/' | base64 -d > ~/open-fatura-dados/fatura.pdf
+   ```
+
+Está certo se `~/open-fatura-dados/fatura.pdf` abrir com "Documento emitido para fins de Formação", com os dados do produtor fictício no cabeçalho em vez dos da empresa.
 
 ## O servidor web à frente
 
@@ -385,6 +539,14 @@ O programa compila-se com um perfil próprio, `servidor`. No `release`, um `pani
 | Chega | Uma sessão inventada, com a forma certa | `signed_out`, antes de receber o corpo |
 | Chega | Um nome de entrada que não existe | A mesma resposta, o mesmo tempo de cálculo e a mesma contagem de um que existe |
 | Chega | Dois campos errados ao usar um convite | Os dois na mesma resposta |
+| Chega | Um convite com um código de utilizador errado e sem nome | Os dois na mesma resposta |
+| Chega | Um nome de empresa vazio, ou com letras que o PDF não sabe escrever | `invalid_fields`, também para quem cria a empresa |
+| Encontra | O código de utilizador de quem já saiu | `user_code_taken` |
+| Encontra | Um convite para outra pessoa com o mesmo código, ainda dentro do prazo | `already_invited`, e o primeiro continua a servir |
+| Encontra | Dois administradores com a mesma lista aberta. Um tira o papel a uma pessoa, e o outro corrige-lhe o nome | O segundo recebe `changed_meanwhile`, e o papel não volta |
+| Encontra | Dois administradores saem, ou deixam de o ser, ao mesmo tempo | Só um consegue. O outro recebe `last_administrator` |
+| Encontra | Uma pessoa que também trabalha noutra empresa | `only_installation`, ao recuperar o acesso ou ao pedir outra palavra-passe |
+| Encontra | Quem não é administrador pede a lista das pessoas | `not_allowed`. De outra empresa, `not_found` |
 | Encontra | O Postgres ainda não arrancou | Espera por ele, e só depois aceita pedidos |
 | Encontra | Tabelas de outra versão, conta em falta ou com privilégios a mais, chave trocada | Não arranca, e diz o que fazer |
 | Encontra | Falta uma chave que já assinou documentos | Não arranca, e diz qual e como a [recuperar](#recuperar-as-chaves-públicas) |
@@ -398,14 +560,22 @@ O programa compila-se com um perfil próprio, `servidor`. No `release`, um `pani
 | Encontra | Dois separadores, e um sai ou muda de pessoa | É o mesmo cookie: o outro recebe `signed_out`, ou `not_found` nas empresas que não são da pessoa nova |
 | Repete | Usar um código, e a resposta perde-se | Repetir dá `invalid_code`. Entrar com o que se escolheu funciona |
 | Repete | Mudar a palavra-passe, e a resposta perde-se | A sessão antiga acabou. Entra-se com a nova |
+| Repete | Pedir um código para alguém, e a resposta perde-se | Pedir outra vez dá um código novo, e só esse serve |
+| Repete | Mudar ou retirar uma pessoa, ou mudar a empresa, e a resposta perde-se | Repetir é um sucesso, e nada muda segunda vez |
+| Repete | Retirar uma pessoa, e o mesmo pedido chega outra vez depois de ela voltar | `changed_meanwhile`, e fica na empresa |
+| Repete | Pedir outro código para um convite, e retirar esse convite num ecrã antigo | Retira-se o convite com o código novo, que deixa de servir |
+| Encontra | Convidar outra vez uma pessoa que está a entrar nesse momento | Espera por ela, e responde `user_code_taken` |
+| Segue | A empresa muda de Lisboa para os Açores | A hora dos documentos seguintes anda para trás, sem aviso, porque a ordem é a de UTC |
 | Repete | Cinco palavras-passe erradas seguidas | `too_many_attempts`, com o tempo de espera |
 | Repete | Pedir o PDF outra vez | Já não é o original |
-| Repete | Gravar uma ficha, e a resposta perde-se | Repetir devolve a mesma ficha. Não cria outra |
+| Repete | Gravar uma ficha, e a resposta perde-se | Repetir, com a revisão que se tinha, devolve a mesma ficha. Não cria outra |
 | Repete | Gravar um rascunho, e a resposta perde-se | Repetir com a revisão que se tinha devolve o que ficou gravado, com a revisão nova |
 | Repete | Apagar um rascunho, e a resposta perde-se | Repetir é um sucesso |
 | Repete | Anular, e a resposta perde-se | Repetir dá a mesma anulação, e o documento também a mostra |
 | Repete | Emitir, e a resposta perde-se | Repetir dá o mesmo documento, mesmo com o programa de assinatura parado |
 | Segue | A sessão acaba entre a chegada do pedido e a resposta | A base de dados confere-a outra vez, e responde `signed_out` |
+| Segue | Muda o papel de quem tem a sessão aberta, ou a pessoa sai | Conta logo no pedido seguinte |
+| Segue | Mudam os dados da empresa com um rascunho aberto | O que se reviu continua a valer, e emite-se. O documento que já existe não muda |
 | Segue | Passa a meia-noite entre rever e emitir um rascunho sem data | `draft_changed`. A pessoa vê a data nova antes de emitir |
 | Segue | O relógio está atrasado em relação ao último documento | `needs_confirmation`, com o texto de cada aviso |
 | Segue | O Postgres cai com a emissão a meio | `internal_error`, porque ninguém sabe. Quando voltar, repetir emite ou dá o documento que já existe |
@@ -415,14 +585,15 @@ O programa compila-se com um perfil próprio, `servidor`. No `release`, um `pani
 | Acaba | Um documento foi alterado | Quem o pede recebe `company_stopped`, e a empresa pára. Os outros documentos continuam a ver-se |
 | Encontra | Dois separadores a gravar o mesmo rascunho | A revisão diz qual está atrasado, e esse recebe `changed_meanwhile` |
 | Encontra | Dois separadores a emitir o mesmo rascunho ao mesmo tempo | Sai um só documento, e os dois o recebem |
-| Encontra | Dois separadores a criar a mesma ficha, com dados diferentes | Há uma só ficha, com os dados do último |
+| Encontra | Dois separadores a criar a mesma ficha, com dados diferentes | Há uma só ficha, com os dados do primeiro. O outro recebe `changed_meanwhile` |
+| Encontra | Dois separadores a mudar a mesma ficha | A revisão diz qual está atrasado, e esse recebe `changed_meanwhile`. O que o outro corrigiu fica |
 | Encontra | Um rascunho que outra pessoa apagou | `draft_deleted`. Apagá-lo outra vez é um sucesso |
 | Encontra | Um rascunho que outra pessoa emitiu | Abrir, gravar, validar ou apagar dá `draft_issued`. Emitir dá o documento dela |
 | Encontra | Um rascunho, uma ficha ou uma lista de outra empresa | `not_found`, sem dizer se existe |
 | Encontra | Gravar uma fatura por cima do rascunho de uma nota, ou o contrário | `invalid_fields`, com `other_draft`, e o rascunho fica como estava |
 | Encontra | Outra nota saiu depois de alguém escolher creditar tudo | Emitir dá `draft_changed`, e a verificação diz o que já não cabe |
 | Encontra | Uma nota numa série do sentido contrário | `invalid_fields` ao gravar, porque o rascunho não guarda o sentido |
-| Encontra | Anular uma fatura com notas, ou uma nota com que outras contam | `has_notes` ou `has_later_notes`, e nada se anula |
+| Encontra | Anular uma fatura com notas ou com recibos, ou uma nota com que outras contam | `has_notes`, `has_receipts` ou `has_later_notes`, e nada se anula |
 | Encontra | Quem não é administrador tenta anular | `not_allowed` |
 | Encontra | Quem só lê tenta gravar ou emitir | `not_allowed`, antes de qualquer outra recusa. Pode ler, listar e validar |
 | Encontra | Uma versão sem os dados de quem a produz | `no_producer`, e nada se emite. Os documentos que já existem continuam a ver-se |
@@ -433,6 +604,7 @@ O programa compila-se com um perfil próprio, `servidor`. No `release`, um `pani
 | Segue | A ligação cai com a emissão a meio | A emissão acaba, e repetir o pedido dá o mesmo documento |
 | Segue | Ninguém lê os registos | Os pedidos continuam, e contam-se as linhas perdidas |
 | Segue | Um pedido faz `panic` | `internal_error` nesse, e os outros continuam |
+| Acaba | Retira-se um convite no momento em que alguém o usa | Espera, e responde `invitation_used` se a pessoa entrou |
 | Acaba | O programa pára com a emissão a meio | Espera por ela e entrega a resposta |
 | Acaba | O programa pára com um corpo que nunca mais chega | Não espera, porque nada começou |
 
@@ -444,10 +616,9 @@ O programa compila-se com um perfil próprio, `servidor`. No `release`, um `pani
 - **Uma base de dados de uma versão mais nova** não é recusada. Não voltes a uma versão antiga depois do `migrate`: repõe a cópia de segurança.
 - **Quem repõe uma cópia tem de encerrar as séries em uso e criar outras** antes de voltar a emitir ([Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf), 2.5.1). Os documentos emitidos depois da cópia já não estão nela, e a série repetia os números deles. O programa não sabe que a base de dados foi reposta, por isso não o faz sozinho nem avisa.
 - **Atualizar tem alguns segundos sem programa.** O que já começou acaba, mas os pedidos novos não têm quem os receba. Com `lb_try_duration`, o Caddy fica com eles e volta a tentar. O nginx responde `502`. Para o evitar, se a versão nova não mudar as tabelas, arranca-a noutra porta, muda o `proxy_pass`, [recarrega a configuração](https://nginx.org/en/docs/control.html) e só depois pára a antiga. Se for preciso correr o `migrate`, pára a antiga primeiro: as funções da base de dados mudam com ele, e ela pode deixar de conseguir emitir.
-- **Uma ficha antiga pode apagar uma correção.** Os rascunhos têm uma revisão, e as fichas não. Se alguém abrir um cliente, um colega lhe corrigir a morada e a primeira pessoa gravar depois outro campo, a morada antiga volta sem ninguém dar por isso, porque o ecrã envia tudo o que leu. Para o resolver como nos rascunhos, é preciso:
-  - uma migração, com uma revisão em `customers` e em `products`, que suba sozinha quando o conteúdo muda e não quando um documento bloqueia a ficha;
-  - `If-Match` ou `If-None-Match` em `saveCustomer` e `saveProduct`, e a revisão no que se lê. Muda o contrato;
-  - bloquear a ficha e comparar a revisão antes de gravar. Repetir o mesmo conteúdo com a revisão antiga continua a resultar, para uma resposta perdida não parecer um conflito.
+- **Ninguém sai de uma empresa por sua vontade.** Só um administrador retira alguém. Um contabilista que deixou um cliente tem de lho pedir, e continua a ver a faturação até lá. O único administrador nem isso pode fazer.
+- **Um gabinete com vários colegas e muitos clientes convida-os um a um.** Não há grupos: cinco colegas e quarenta clientes são duzentos convites, e outros tantos passos quando um colega sai. Partilhar uma conta não é solução, porque deixa de se saber quem fez o quê, e retirar uma pessoa retirava todas.
+- **A lista de empresas de uma pessoa só tem o nome, o código e o papel.** Não diz o NIF, e duas empresas com nomes parecidos confundem-se. Também não diz quais estão paradas: só se vê ao abrir cada uma.
 - **`/health` não vê a base de dados.** Quem o vigia não sabe por ele se é possível emitir.
 
 ## O que falta ligar
@@ -456,11 +627,14 @@ Cada pedido tem o seu lugar em `answer`, em `app.rs`. Um que falte não compila.
 
 | Pedidos | O que falta |
 |---|---|
-| Tudo dos recibos, e `listOutstanding` | Os recibos, que o servidor ainda não tem. Quando existirem, têm de contar em `OWED` (`servidor/src/reading.rs`), que é de onde vêm `outstanding` e `to_return`: por agora, só contam as notas de crédito |
+| `issueReceipt`, `cancelReceipt` | Chamar `Issuer::issue_receipt` e `Issuer::cancel_receipt`, que já pedem a sessão. Ao anular, falta dizer todos os erros de uma vez |
+| `checkReceipt`, `getReceipt`, `listReceipts`, `printReceipt`, `listOutstanding` | Funções que verifiquem um recibo sem o emitir, que os leiam e listem, e o PDF |
 
 E também:
 
 - [os dados do produtor](#quem-produz-o-programa), sem os quais nada se emite;
-- criar séries. Só se faz por SQL, numa transação com a empresa e a sessão definidas, como em `servidor/tests/common/mod.rs`;
-- os comandos de quem instala. O código já existe em `servidor/src/access.rs`, mas só se chama a partir de Rust: criar a primeira empresa (`create_company`), convidar um administrador (`invite_administrator`), repor o acesso de quem o perdeu (`reset_access`), obrigar alguém a mudar a palavra-passe (`expire_password`) e ver as empresas e as pessoas (`list_companies`);
-- voltar a abrir uma empresa que parou, com o relato técnico. Para isto ainda não há código.
+- um contacto de quem gere a instalação, configurado por quem a aloja, para o ecrã de entrada e as recusas que mandam falar com essa pessoa (`only_installation`, `code_for_oneself`). Por agora, os textos só dizem "quem gere esta instalação";
+- voltar a abrir uma empresa que parou. A lei só o permite depois de o produtor fazer o relato técnico, e hoje o programa não consegue saber se foi ele que o fez: um comando que aceitasse qualquer texto servia para esconder uma alteração. Falta:
+  - o produtor assinar cada relato, com uma chave que não seja a das faturas, a dizer a empresa e as falhas a que responde;
+  - guardar com a falha fechada quem a fechou e o relato, sem nunca mais se poderem mudar;
+  - conferir a empresa inteira e fechar as falhas na mesma transação, para nada mudar entre uma coisa e a outra.
