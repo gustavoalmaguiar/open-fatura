@@ -467,6 +467,71 @@ class OnRequest(unittest.TestCase):
         self.assertLess(set(chosen), set(everyone))
         self.assertIn("1 were left out", said)
 
+    def test_chooses_the_ones_whose_test_the_branch_changes(self):
+        def tests(*names, change=""):
+            return "".join(f"#[tokio::test]\nasync fn {name}() {{\n    1;{change}\n}}\n\n" for name in names)
+
+        def chosen(branch, files, gone=()):
+            self.git("checkout", "-q", "main")
+            self.git("checkout", "-q", "-b", branch)
+            for name, text in files.items():
+                (self.repository / name).write_text(text)
+            for name in gone:
+                (self.repository / name).unlink()
+            self.git("add", "--all", "servidor", "code.txt")
+            self.git("commit", "-q", "-m", "test: change")
+            self.git("update-ref", f"refs/remotes/origin/{branch}", "HEAD")
+            code, said, _, jobs = self.plan(branch)
+            return code, said, sorted(name for job in jobs for name in job["names"])
+
+        ways = {
+            "one": ["--test", "a"],
+            "two": ["--test", "a"],
+            "nobody knows": ["--test", "a", "part"],
+            "in another file": ["--test", "b"],
+            "inside": ["--lib"],
+        }
+        entries = [(name, "code.txt", "good", "noticed", way) for name, way in ways.items()]
+        caught = {"one": "first", "two": "module::second", "in another file": "first", "inside": "tests::inner"}
+        a, b, inside = "servidor/tests/a.rs", "servidor/tests/b.rs", "servidor/src/tests.rs"
+        self.commit("main", entries)
+        for file in (a, inside):
+            (self.repository / file).parent.mkdir(parents=True, exist_ok=True)
+        (self.repository / a).write_text(tests("first", "second"))
+        (self.repository / b).write_text(tests("first"))
+        (self.repository / inside).write_text(tests("inner"))
+        (self.repository / "servidor" / "sabotages-caught.json").write_text(json.dumps(caught))
+        self.git("add", "servidor")
+        self.git("commit", "-q", "-m", "test: change")
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+
+        second = tests("first") + tests("second", change=" // Weaker.")
+        code, said, names = chosen("changed", {a: second})
+        self.assertEqual((code, names), (0, ["two"]), said)
+        self.assertIn("1 are there because the branch changes their tests", said)
+        # The other one of that file, and the one that nobody knows which test notices.
+        self.assertIn("Another 2 are about the same files or tests", said)
+        # Taken out, or with the whole file.
+        self.assertEqual(chosen("without", {a: tests("second")})[2], ["one"])
+        self.assertEqual(chosen("both", {a: tests("second", change=" // Weaker.")})[2], ["one", "two"])
+        self.assertEqual(chosen("gone", {}, [a])[2], ["one", "two"])
+        self.assertEqual(chosen("inner", {inside: tests("inner", change="2;")})[2], ["inside"])
+        # And when it's none of them, it says so where people read.
+        code, said, names = chosen("other", {inside: tests("inner", "new")})
+        self.assertEqual((code != 0, names), (True, []))
+        for text in [said, (self.folder / "GITHUB_STEP_SUMMARY").read_text()]:
+            self.assertIn("no test that noticed one", text)
+
+    def test_a_branch_can_take_a_file_out(self):
+        self.commit("main", [("old 1", "gone.txt", "good", "noticed", ["--lib"])], {"gone.txt": "good"})
+        self.git("checkout", "-q", "-b", "without")
+        self.git("rm", "-q", "gone.txt")
+        self.git("commit", "-q", "-m", "test: change")
+        self.git("update-ref", "refs/remotes/origin/without", "HEAD")
+        code, said, _, jobs = self.plan("without")
+        self.assertEqual((code, jobs), (0, [{"number": 1, "names": ["old 1"]}]), said)
+        self.assertNotIn("Traceback", said)
+
     def test_chooses_by_parts_of_the_names(self):
         code, said, _, jobs = self.plan("one", " old 1 ;\nnew ")
         chosen = [name for job in jobs for name in job["names"]]
@@ -501,6 +566,13 @@ class OnRequest(unittest.TestCase):
         self.assertEqual((code, sum(len(job["names"]) for job in jobs)), (0, 200), said)
         for text in [said, (self.folder / "GITHUB_STEP_SUMMARY").read_text()]:
             self.assertIn("3 were left out", text)
+        # The last job says it too, next to how many were caught.
+        written = dict(line.split("=", 1) for line in (self.folder / "GITHUB_OUTPUT").read_text().splitlines())
+        said = self.report(jobs[:1], written["left"])[1]
+        for text in [said.splitlines()[-1], (self.folder / "GITHUB_STEP_SUMMARY").read_text().splitlines()[0]]:
+            self.assertRegex(text, r"0 of 25 caught, in \w+\. 3 were left out")
+        self.assertIn("LEFT: ${{ needs.plan.outputs.left }}", ON_REQUEST)
+        self.assertIn("left: ${{ steps.plan.outputs.left }}", ON_REQUEST)
 
     def test_runs_a_job_and_says_what_happened_in_one_table(self):
         _, _, _, jobs = self.plan("one")
@@ -539,8 +611,9 @@ class OnRequest(unittest.TestCase):
             self.assertIn(f"1 of 1 caught, in {self.wanted}. Could not read {name}", said)
             other.unlink()
 
-    def report(self, jobs):
-        return self.step("sabotage_branch.py report", self.repository, JOBS=json.dumps(jobs), COMMIT=self.wanted)
+    def report(self, jobs, left=""):
+        asked = {"JOBS": json.dumps(jobs), "COMMIT": self.wanted, "LEFT": left}
+        return self.step("sabotage_branch.py report", self.repository, **asked)
 
     def test_says_when_the_tests_of_an_entry_are_not_the_ones_that_notice(self):
         entries = [(name, "code.txt", "good", "noticed", [name]) for name in ["no_such_test", "another_test"]]
