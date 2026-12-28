@@ -13,6 +13,8 @@ use uuid::Uuid;
 /// A company, for someone who works there.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompanyCard {
+    /// To say when changing it, in [`Access::change_company`].
+    pub revision: i64,
     pub nif: String,
     pub name: String,
     pub address: String,
@@ -80,7 +82,7 @@ impl Access {
     ) -> Result<CompanyCard, AccessError> {
         let mut tx = begin_for(&self.pool, company, session).await?;
         let row = sqlx::query(
-            "select nif, name, address, city, postal_code, time_zone,
+            "select revision, nif, name, address, city, postal_code, time_zone,
                  (current_session()).role,
                  exists (
                      select from series
@@ -98,6 +100,7 @@ impl Access {
         .fetch_one(&mut *tx)
         .await?;
         Ok(CompanyCard {
+            revision: row.try_get("revision")?,
             nif: row.try_get("nif")?,
             name: row.try_get("name")?,
             address: row.try_get("address")?,

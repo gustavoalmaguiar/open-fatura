@@ -251,6 +251,8 @@ fn explain(problem: &FieldProblem, of_administrator: bool) -> String {
         ("user_code", _) => {
             "tem entre 1 e 30 letras sem acentos, algarismos ou ._@-, sem espaços".into()
         }
+        // No invoice has it.
+        ("name", ProblemCode::TooLong) if of_administrator => "tem até 100 caracteres".into(),
         (_, ProblemCode::TooLong) => "é demasiado comprido para uma fatura".into(),
         (_, ProblemCode::CannotPrint) => format!(
             "tem caracteres que o PDF não sabe escrever: {}",
@@ -561,7 +563,7 @@ impl Terminal<'_> {
         self.say(&format!(
             "\nEmpresa a criar:\n  NIF              {}\n  Nome             {}\n  Morada           {}\n  \
              Localidade       {} {}\n  Fuso horário     {}\n  Administrador    {} (código de utilizador {})\n\n\
-             O NIF não se corrige depois, nem o código de utilizador. Por agora, o resto também não se muda.\n\
+             O NIF não se corrige depois, nem o código de utilizador. O resto, um administrador pode mudar.\n\
              A empresa fica só em modo de formação: os documentos são para experimentar e não servem de \
              fatura. Falta a certificação da AT.",
             company.nif,

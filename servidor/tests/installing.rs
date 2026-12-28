@@ -10,6 +10,7 @@ use open_fatura_servidor::{
     check_series, create_company, create_company_once, create_series,
 };
 use sqlx::Executor;
+use uuid::Uuid;
 
 /// An installation can have another default. Then whoever waited would only see what was there before.
 const OTHER_DEFAULT: &str = "set default_transaction_isolation = 'repeatable read'";
@@ -73,6 +74,20 @@ async fn what_the_tables_refuse_is_refused_before() {
     ] {
         let mut problems = check_company(nif, details);
         problems.extend(check_administrator(user_code, name));
+        // Straight to the tables, because `create_company` looks at the same things first.
+        let created = sqlx::query("select create_company($1, $2, $3, $4, $5, $6, $7, $8, $9)")
+            .bind(nif)
+            .bind(details.name)
+            .bind(details.address)
+            .bind(details.city)
+            .bind(details.postal_code)
+            .bind(details.time_zone)
+            .bind(Uuid::new_v4().as_bytes().repeat(2))
+            .bind(user_code)
+            .bind(name)
+            .execute(&mut owner)
+            .await;
+        assert_eq!(problems.is_empty(), created.is_ok(), "{problems:?}");
         let created = create_company(&mut owner, nif, details, user_code, name).await;
         assert_eq!(problems.is_empty(), created.is_ok(), "{problems:?}");
     }

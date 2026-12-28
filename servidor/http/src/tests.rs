@@ -472,6 +472,15 @@ async fn every_request_of_the_contract_has_an_answer() {
             Request::SignIn => "wrong_credentials",
             Request::AboutCode | Request::RedeemCode => "invalid_code",
             Request::ChangePassword => "wrong_password",
+            // Whoever asks isn't an administrator.
+            Request::ChangeCompany
+            | Request::ListPeople
+            | Request::InvitePerson
+            | Request::WithdrawInvitation
+            | Request::ChangePerson
+            | Request::RemovePerson
+            | Request::OfferRecovery
+            | Request::RequireNewPassword => "not_allowed",
             Request::GetCustomer
             | Request::SaveCustomer
             | Request::GetProduct

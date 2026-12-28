@@ -4,7 +4,7 @@
 use super::*;
 
 /// With a Postgres and a signing program that nobody else uses, for the tests that break them.
-async fn alone() -> Connected {
+pub(super) async fn alone() -> Connected {
     let place = Arc::new(Place::new().await);
     Connected::start_in(place, Limits::default(), Screens::default()).await
 }
@@ -33,7 +33,7 @@ fn sale(company: &Company) -> Value {
 }
 
 /// The header that some requests need: the revision that was read, or none to create.
-fn since(asking: Asking, revision: Option<i64>) -> Asking {
+pub(super) fn since(asking: Asking, revision: Option<i64>) -> Asking {
     match revision {
         Some(revision) => asking.with("If-Match", &format!("\"{revision}\"")),
         None => asking.with("If-None-Match", "*"),
@@ -41,19 +41,19 @@ fn since(asking: Asking, revision: Option<i64>) -> Asking {
 }
 
 /// Sends it, waits for the answer and never reads it.
-async fn lose(server: &Connected, asking: &Asking) {
+pub(super) async fn lose(server: &Connected, asking: &Asking) {
     let mut connection = server.connect().await;
     connection.write_all(&asking.bytes()).await.unwrap();
     timeout(LONG, connection.readable()).await.unwrap().unwrap();
 }
 
 impl Browser<'_> {
-    fn asking(&self, request: Request, id: Uuid, body: &Value) -> Asking {
+    pub(super) fn asking(&self, request: Request, id: Uuid, body: &Value) -> Asking {
         let asking = asking(self.server.company.id, request, id, body);
         asking.with("Cookie", self.cookie.as_ref().unwrap())
     }
 
-    async fn gets(&mut self, request: Request, id: Uuid) -> Value {
+    pub(super) async fn gets(&mut self, request: Request, id: Uuid) -> Value {
         let got = self.ask_about(request, id, Value::Null).await;
         assert_eq!(got.status, 200, "{request:?}");
         got.answers(request)
@@ -82,7 +82,7 @@ impl Browser<'_> {
     }
 
     /// A draft that can be issued.
-    async fn draft(&self) -> Uuid {
+    pub(super) async fn draft(&self) -> Uuid {
         let id = Uuid::now_v7();
         let got = self.save(id, None, &sale(&self.server.company)).await;
         assert_eq!(got.answers(Request::SaveDraft)["revision"], json!(1));
@@ -90,12 +90,12 @@ impl Browser<'_> {
     }
 
     /// What issuing sends, for the draft as it is now.
-    async fn seen(&mut self, draft: Uuid) -> Value {
+    pub(super) async fn seen(&mut self, draft: Uuid) -> Value {
         let check = self.gets(Request::CheckDraft, draft).await;
         json!({"fingerprint": check["fingerprint"], "confirmed": []})
     }
 
-    async fn issue(&mut self, draft: Uuid, seen: &Value) -> Got {
+    pub(super) async fn issue(&mut self, draft: Uuid, seen: &Value) -> Got {
         self.ask_about(Request::IssueDraft, draft, seen.clone())
             .await
     }
