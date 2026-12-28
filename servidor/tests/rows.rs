@@ -141,7 +141,7 @@ async fn a_note_looks_at_each_document_before_the_next() {
 fn part(series: Uuid, invoice: &Document, amount: &str) -> ReceiptContent {
     ReceiptContent {
         series_id: series,
-        date: None,
+        date: Some(invoice.date.clone()),
         lines: vec![ReceiptContentLine {
             document_id: invoice.id,
             amount: amount.into(),
