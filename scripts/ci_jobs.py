@@ -22,8 +22,6 @@ PACKAGES = {
         "open-fatura-motor",
         "open-fatura-motor-wasm",
         "open-fatura-servidor-protocol",
-        "open-fatura-assinatura",
-        "open-fatura-impressao",
         "open-fatura-testes",
     ],
     "server": [

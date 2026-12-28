@@ -1,6 +1,6 @@
 # Os programas que assinam e imprimem
 
-**Não procures aqui os programas que assinam e desenham faturas verdadeiras.** A AT respondeu que o módulo da assinatura não se disponibiliza e que as fontes dos modelos das faturas não se distribuem ([pedido 2](duvidas-at.md#pedido-2-código-aberto)). As versões de `assinatura/` e `impressao/` que ainda cá estão vão sair, e as próximas já não aparecem aqui. Fica o que o servidor lhes diz, e [dois programas só para testes](#os-programas-só-para-testes), que chegam para desenvolver tudo o resto.
+**Não procures aqui os programas que assinam e desenham faturas verdadeiras.** A AT respondeu que o módulo da assinatura não se disponibiliza e que as fontes dos modelos das faturas não se distribuem ([pedido 2](duvidas-at.md#pedido-2-código-aberto)). As versões de antes dessa resposta só estão no histórico, e nunca trataram uma fatura verdadeira. Aqui fica o que o servidor lhes diz, e [dois programas só para testes](#os-programas-só-para-testes), que chegam para desenvolver tudo o resto.
 
 O servidor não assina nem desenha documentos. Pede-o a dois programas à parte: o que assina é o único que lê a chave privada, e uma falha no que faz os PDF nunca pára quem emite. O servidor não sabe quem os escreveu, nem depende do código deles.
 
@@ -74,8 +74,11 @@ As verificações estão em [`checks`](../servidor/protocol/src/checks.rs). Fala
 
 O que é só de um programa, como a maneira de guardar a chave ou o desenho da página, testa-se ao lado dele, e não aqui.
 
+**O servidor e os programas só se servem do mesmo commit deste pacote.** Um campo novo na folha chega para um programa mais antigo acabar com `1`, sem PDF. É de propósito: é melhor uma fatura por imprimir do que uma sem a informação que falta.
+
 Se mudares o protocolo:
 
 1. Muda os tipos ou os limites, e junta a verificação que falha a quem não os cumprir.
-2. Corre os testes de todos os programas. Um campo novo é recusado por quem não o conhece, de propósito: é melhor uma fatura por imprimir do que uma sem a informação que falta.
-3. Quem tiver um programa noutro repositório só dá pela mudança quando atualizar a versão deste pacote. Diz no pull request o que tem de mudar.
+2. Muda os dois programas de `testes/` no mesmo pull request, e corre os testes deles e do servidor.
+3. Diz no pull request o que muda para quem tem um programa noutro repositório. **O CI daqui não vê esses programas falhar**, e entre eles estão os que vão tratar de faturas verdadeiras, que não são públicos.
+4. Com a mudança na `main`, e antes de se instalar um servidor com ela, passa cada um desses programas para o mesmo commit e corre os testes dele com esse servidor. O servidor e os programas trocam-se ao mesmo tempo, com tudo parado.
