@@ -798,8 +798,8 @@ export type FieldProblem = {
    * What `detail` mentions, to write it in another language: the least number of characters in
    * `too_short`, the first day in `date_before_last`, the characters in `cannot_print`, the sum of the
    * lines in `does_not_add_up`, what is outstanding in `more_than_outstanding`, what stays in
-   * `leaves_cents` and `cents_for_another_note`, the numbers of the notes in `debit_notes_stay`, the
-   * usual rate in `unusual_vat_rate` and the date of the document in `before_document`. In `locked_nif` and `locked_name`, the
+   * `leaves_cents` and `cents_for_another_note`, the numbers of the notes in `debit_notes_stay`,
+   * what would go in the field in `unusual_vat_rate` and the date of the document in `before_document`. In `locked_nif` and `locked_name`, the
    * characters that the PDF can't write, if any: the text doesn't say them.
    */
   value: string | null,

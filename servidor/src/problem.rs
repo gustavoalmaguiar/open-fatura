@@ -18,8 +18,8 @@ pub struct FieldProblem {
     /// What whoever explains it has to mention: the least number of characters in
     /// [`ProblemCode::TooShort`], the first day in [`ProblemCode::DateBeforeLast`], and the characters
     /// in [`ProblemCode::CannotPrint`], what is left in [`ProblemCode::LeavesCents`] or
-    /// [`ProblemCode::CentsForAnotherNote`], the notes in [`ProblemCode::DebitNotesStay`] and the usual
-    /// rate in [`ProblemCode::UnusualVatRate`].
+    /// [`ProblemCode::CentsForAnotherNote`], the notes in [`ProblemCode::DebitNotesStay`], and what
+    /// would go in that field in [`ProblemCode::UnusualVatRate`].
     pub value: Option<String>,
 }
 
@@ -123,7 +123,8 @@ pub enum ProblemCode {
     /// 3.4.3).
     ClockBehind,
     /// Only a warning, but someone has to confirm it: it isn't the VAT rate that we know for this region and
-    /// this date (Código do IVA, article 18). Our list may be missing a regional budget.
+    /// this date (Código do IVA, article 18). Our list may be missing a regional budget. It's in the field that
+    /// may be wrong: the kind of VAT, the region or the rate.
     UnusualVatRate,
     /// Only a warning: the line costs nothing. A gift can also have VAT (Código do IVA, article 3(3)(f)).
     FreeLine,

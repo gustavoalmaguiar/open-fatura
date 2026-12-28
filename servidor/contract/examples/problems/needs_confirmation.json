@@ -13,11 +13,11 @@
     },
     {
       "code": "unusual_vat_rate",
-      "pointer": "/lines/1/vat_percent",
+      "pointer": "/lines/1/vat_category",
       "line": 2,
-      "field": "vat_percent",
-      "value": "6",
-      "detail": "Nesta região e nesta data, conhecemos 6% para este tipo de IVA. Corrija a taxa ou confirme que é a certa."
+      "field": "vat_category",
+      "value": "INT",
+      "detail": "Confirme a região, o tipo de IVA e a taxa desta linha. Nesta região, a taxa que escreveu é a intermédia."
     }
   ],
   "to_confirm": [

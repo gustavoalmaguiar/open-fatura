@@ -1531,11 +1531,11 @@ export const problems: Record<T.Code, T.Problem> = {
       },
       {
         "code": "unusual_vat_rate",
-        "detail": "Nesta região e nesta data, conhecemos 6% para este tipo de IVA. Corrija a taxa ou confirme que é a certa.",
-        "field": "vat_percent",
+        "detail": "Confirme a região, o tipo de IVA e a taxa desta linha. Nesta região, a taxa que escreveu é a intermédia.",
+        "field": "vat_category",
         "line": 2,
-        "pointer": "/lines/1/vat_percent",
-        "value": "6"
+        "pointer": "/lines/1/vat_category",
+        "value": "INT"
       }
     ],
     "retry_after": null,

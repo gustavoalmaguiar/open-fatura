@@ -5,6 +5,14 @@ use crate::draft::{Draft, DraftLine};
 use crate::problem::{FieldProblem, ProblemCode};
 use open_fatura_motor::{Decimal, TaxRegion, VatCategory, Warning, parse_decimal, vat_rate};
 
+const TAXED: [VatCategory; 3] = [
+    VatCategory::Reduced,
+    VatCategory::Intermediate,
+    VatCategory::Normal,
+];
+/// The ones whose rates we know.
+const REGIONS: [TaxRegion; 3] = [TaxRegion::MAINLAND, TaxRegion::AZORES, TaxRegion::MADEIRA];
+
 /// Someone has to confirm it before the document is issued or cancelled.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DocumentWarning {
@@ -57,26 +65,31 @@ pub(crate) fn unusual_rates(draft: &Draft, date: &str) -> Vec<FieldProblem> {
     if draft.corrects.is_some() {
         return Vec::new();
     }
-    let usual = |line| usual_rate(line, date);
+    let usual = |line| what_fits(line, date);
     (1..)
         .zip(&draft.lines)
         .filter_map(|(number, line)| {
+            let (field, value) = usual(line)?;
             let problem = FieldProblem {
-                value: Some(usual(line)?.to_string()),
-                ..FieldProblem::new(ProblemCode::UnusualVatRate, "vat_percent")
+                value: Some(value),
+                ..FieldProblem::new(ProblemCode::UnusualVatRate, field)
             };
             Some(problem.in_line(number))
         })
         .collect()
 }
 
-/// The rate that the line should have, if it has another one.
+/// What the line may have wrong, if we know another rate for it: the field, and what would go there.
+///
+/// Often it's the rate that is right: someone wrote 13%, and left the kind of VAT as it was. So if the same
+/// region has that rate for another kind, it's the kind. If not, and other regions have it for the same kind,
+/// it's the region, which can be more than one. Only then is it the rate.
 ///
 /// The law wants the one of the day in which the tax is due (Código do IVA, article 18(9)). It's the day of
 /// the invoice or, if it's late, the last one in which it could be issued (article 8(1)). Nobody tells us
 /// which, so the one of the day of the sale is also right. If we don't know one of the two, nobody can say
 /// that it's wrong.
-fn usual_rate(line: &DraftLine, date: &str) -> Option<Decimal> {
+fn what_fits(line: &DraftLine, date: &str) -> Option<(&'static str, String)> {
     let region = TaxRegion::from_code(&line.tax_region)?;
     let category = VatCategory::from_code(line.vat_category.as_deref()?)?;
     let percent = parse_decimal(line.vat_percent.as_deref()?)?;
@@ -90,12 +103,29 @@ fn usual_rate(line: &DraftLine, date: &str) -> Option<Decimal> {
         vat_rate(region, category, date)?,
         vat_rate(region, category, sold)?,
     ];
-    (!known.contains(&percent)).then_some(known[0])
+    if known.contains(&percent) {
+        return None;
+    }
+    let has_it = |region, category| {
+        [date, sold]
+            .iter()
+            .any(|day| vat_rate(region, category, day) == Some(percent))
+    };
+    if let Some(category) = TAXED.into_iter().find(|it| has_it(region, *it)) {
+        return Some(("vat_category", category.code().to_string()));
+    }
+    let regions = REGIONS.into_iter().filter(|it| has_it(*it, category));
+    let regions: Vec<_> = regions.map(|it| it.code().to_string()).collect();
+    if !regions.is_empty() {
+        return Some(("tax_region", regions.join(", ")));
+    }
+    Some(("vat_percent", known[0].to_string()))
 }
 
 /// The lines of an invoice that cost nothing. It's legal, but someone may have forgotten the price. A good
 /// that is given away can also be a sale for VAT, over what it cost (Código do IVA, articles 3(3)(f), 3(7)
-/// and 16(2)(b)), and the program can't charge that yet.
+/// and 16(2)(b)), and the program can't charge that yet. A bonus isn't: it's out of the taxable value
+/// (article 16(6)(b)). Nobody tells us which of them it is.
 pub(crate) fn free_lines(draft: &Draft) -> Vec<FieldProblem> {
     if draft.corrects.is_some() {
         return Vec::new();

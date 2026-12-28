@@ -962,6 +962,32 @@ fn the_text_says_what_the_value_is() {
     assert!(problem.detail.contains("2027-01-15"));
 }
 
+/// Whoever wrote the right rate, and left the kind of VAT as it was, isn't told to change the rate.
+#[test]
+fn an_odd_vat_rate_says_what_may_be_wrong() {
+    for (value, ends) in [
+        ("INT", "Nesta região, a taxa que escreveu é a intermédia."),
+        ("RED", "Nesta região, a taxa que escreveu é a reduzida."),
+        ("NOR", "Nesta região, a taxa que escreveu é a normal."),
+        (
+            "PT",
+            "Com este tipo de IVA, a taxa que escreveu é a do continente.",
+        ),
+        (
+            "PT-AC, PT-MA",
+            "Com este tipo de IVA, a taxa que escreveu é a dos Açores ou da Madeira.",
+        ),
+        (
+            "12.5",
+            "Nesta região e com este tipo de IVA, conhecemos 12,5%.",
+        ),
+    ] {
+        let detail = FieldCode::UnusualVatRate.detail(Some(value));
+        let asks = "Confirme a região, o tipo de IVA e a taxa desta linha. ";
+        assert_eq!(detail, format!("{asks}{ends}"));
+    }
+}
+
 /// A warning to confirm is also in the other list, with its place.
 #[test]
 fn a_warning_has_the_same_name_in_both_lists() {

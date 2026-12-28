@@ -300,14 +300,64 @@ async fn a_vat_rate_that_is_not_the_usual_one_needs_confirmation() {
     let october = "'2024-10-01'";
     for (tax, date, sold, usual) in [
         ("'PT', 'NOR', 23", "null", "null", None),
-        ("'PT', 'NOR', 5", "null", "null", Some("23")),
-        ("'PT', 'NOR', 6", "null", "null", Some("23")),
-        ("'PT', 'INT', 12.5", "null", "null", Some("13")),
-        // The one of the mainland, in the islands.
-        ("'PT-AC', 'NOR', 23", "null", "null", Some("16")),
+        (
+            "'PT', 'NOR', 5",
+            "null",
+            "null",
+            Some(("vat_percent", "23")),
+        ),
+        // The rate is right, and the kind of VAT stayed as it was.
+        (
+            "'PT', 'NOR', 13",
+            "null",
+            "null",
+            Some(("vat_category", "INT")),
+        ),
+        (
+            "'PT', 'INT', 6.0",
+            "null",
+            "null",
+            Some(("vat_category", "RED")),
+        ),
+        (
+            "'PT-MA', 'RED', 22",
+            "null",
+            "null",
+            Some(("vat_category", "NOR")),
+        ),
+        (
+            "'PT', 'INT', 12.5",
+            "null",
+            "null",
+            Some(("vat_percent", "13")),
+        ),
+        // The one of another region, or of two.
+        (
+            "'PT-AC', 'NOR', 23",
+            "null",
+            "null",
+            Some(("tax_region", "PT")),
+        ),
+        (
+            "'PT', 'RED', 4",
+            "null",
+            "null",
+            Some(("tax_region", "PT-AC, PT-MA")),
+        ),
+        (
+            "'PT', 'INT', 12",
+            "null",
+            "null",
+            Some(("tax_region", "PT-MA")),
+        ),
         ("'PT-MA', 'NOR', 22", "null", "null", None),
         // It went down to 4% that day (Ofício Circulado n.º 25045/2024). We don't know the one before.
-        ("'PT-MA', 'RED', 5", october, "null", Some("4")),
+        (
+            "'PT-MA', 'RED', 5",
+            october,
+            "null",
+            Some(("vat_percent", "4")),
+        ),
         ("'PT-MA', 'RED', 5", october, "'2024-09-30'", None),
         ("'PT-MA', 'RED', 5", "'2024-09-30'", october, None),
         ("'PT-MA', 'RED', 5", "'2024-09-30'", "null", None),
@@ -327,7 +377,7 @@ async fn a_vat_rate_that_is_not_the_usual_one_needs_confirmation() {
         run(&mut it, &change).await;
         let checked = check(&it, draft).await;
         let odd: Vec<_> = usual
-            .map(|_| ("unusual_vat_rate", 2, "vat_percent"))
+            .map(|(field, _)| ("unusual_vat_rate", 2, field))
             .into_iter()
             .collect();
         assert_eq!(told(&checked.warnings), odd, "{change}");
@@ -336,7 +386,13 @@ async fn a_vat_rate_that_is_not_the_usual_one_needs_confirmation() {
             .iter()
             .map(|it| it.value.as_deref())
             .collect();
-        assert_eq!(values, usual.map(Some).into_iter().collect::<Vec<_>>());
+        assert_eq!(
+            values,
+            usual
+                .map(|(_, value)| Some(value))
+                .into_iter()
+                .collect::<Vec<_>>()
+        );
         let expected: &[_] = if usual.is_some() {
             &[Warning::UnusualVatRate]
         } else {

@@ -208,9 +208,11 @@ field_codes! {
     FutureDate "A data é futura. Depois deste documento, a série não aceita outro com uma data anterior.",
     /// Someone has to confirm it.
     ClockBehind "O relógio do servidor está atrasado em relação ao último documento. Confirme que a hora está certa antes de continuar.",
-    /// Someone has to confirm it. Only in the lines of an invoice. `value` is the rate that we know for that
-    /// region and the date of the invoice.
-    UnusualVatRate "Nesta região e nesta data, conhecemos {}% para este tipo de IVA. Corrija a taxa ou confirme que é a certa.",
+    /// Someone has to confirm it. Only in the lines of an invoice. It's in the field that may be wrong, and
+    /// `value` is what would go there. If the rate is the one of another kind of VAT in that region, it's in
+    /// `vat_category`. If it's the one of that kind in other regions, it's in `tax_region`, and there can be two,
+    /// as in `PT-AC, PT-MA`. If not, it's in `vat_percent`, with the rate that we know.
+    UnusualVatRate "Confirme a região, o tipo de IVA e a taxa desta linha. {}.",
     /// Only a warning, in the lines of an invoice. A gift of something whose VAT was deducted has VAT, unless
     /// it's a sample or a small gift (Código do IVA, articles 3(3)(f) and 3(7)).
     FreeLine "O preço desta linha fica a zero. Uma oferta pode pagar IVA: confirme com o contabilista.",
@@ -315,11 +317,42 @@ impl FieldCode {
             Self::DoesNotAddUp
             | Self::MoreThanOutstanding
             | Self::LeavesCents
-            | Self::UnusualVatRate
             | Self::CentsForAnotherNote => self.text().replace("{}", &value.replace('.', ",")),
+            Self::UnusualVatRate => self.text().replace("{}", &usual(value)),
             _ => self.text().replace("{}", value),
         }
     }
+}
+
+/// What we know about the VAT rate of a line, from what would go in the field that may be wrong.
+fn usual(value: &str) -> String {
+    let regions: Vec<_> = value
+        .split(", ")
+        .filter_map(|code| match code {
+            "PT" => Some("do continente"),
+            "PT-AC" => Some("dos Açores"),
+            "PT-MA" => Some("da Madeira"),
+            _ => None,
+        })
+        .collect();
+    let kind = match value {
+        "RED" => "reduzida",
+        "INT" => "intermédia",
+        "NOR" => "normal",
+        _ if !regions.is_empty() => {
+            return format!(
+                "Com este tipo de IVA, a taxa que escreveu é a {}",
+                regions.join(" ou ")
+            );
+        }
+        _ => {
+            return format!(
+                "Nesta região e com este tipo de IVA, conhecemos {}%",
+                value.replace('.', ",")
+            );
+        }
+    };
+    format!("Nesta região, a taxa que escreveu é a {kind}")
 }
 
 /// One thing to correct, or to look at.
@@ -340,8 +373,8 @@ pub struct FieldProblem {
     /// What `detail` mentions, to write it in another language: the least number of characters in
     /// `too_short`, the first day in `date_before_last`, the characters in `cannot_print`, the sum of the
     /// lines in `does_not_add_up`, what is outstanding in `more_than_outstanding`, what stays in
-    /// `leaves_cents` and `cents_for_another_note`, the numbers of the notes in `debit_notes_stay`, the
-    /// usual rate in `unusual_vat_rate` and the date of the document in `before_document`. In `locked_nif` and `locked_name`, the
+    /// `leaves_cents` and `cents_for_another_note`, the numbers of the notes in `debit_notes_stay`,
+    /// what would go in the field in `unusual_vat_rate` and the date of the document in `before_document`. In `locked_nif` and `locked_name`, the
     /// characters that the PDF can't write, if any: the text doesn't say them.
     pub value: Option<String>,
     /// In Portuguese.

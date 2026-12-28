@@ -741,13 +741,13 @@ async fn an_odd_vat_rate_has_to_be_confirmed_and_a_free_line_does_not() {
     let mut free = line(server.company.product);
     free["unit_price"] = json!("0");
     body["lines"] = json!([line(server.company.product), free]);
-    body["lines"][0]["vat_percent"] = json!("5");
+    body["lines"][0]["vat_percent"] = json!("13");
     assert_eq!(ana.save(draft, None, &body).await.status, 201);
     let check = ana.gets(Request::CheckDraft, draft).await;
-    let odd = ("unusual_vat_rate", "/lines/0/vat_percent");
+    let odd = ("unusual_vat_rate", "/lines/0/vat_category");
     let expected = [odd, ("free_line", "/lines/1/unit_price")];
     assert_eq!(told(&check["warnings"]), expected);
-    assert_eq!(check["warnings"][0]["value"], json!("23"));
+    assert_eq!(check["warnings"][0]["value"], json!("INT"));
     assert_eq!(check["to_confirm"], json!(["unusual_vat_rate"]));
     let mut seen = json!({"fingerprint": check["fingerprint"], "confirmed": []});
     let got = ana.issue(draft, &seen).await;

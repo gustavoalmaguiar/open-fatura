@@ -73,9 +73,17 @@ Sem o passo 3, o teste `the_files_of_the_screens_are_up_to_date` falha.
 |---|---|
 | `future_date` | A data. Depois deste documento, a série não aceita outro com uma data anterior |
 | `clock_behind` | A hora do servidor |
-| `unusual_vat_rate`, em `vat_percent` de cada linha | A taxa de IVA. `value` traz a que conhecemos. O ecrã oferece trocá-la antes de deixar confirmar |
+| `unusual_vat_rate`, em cada linha | A região, o tipo de IVA e a taxa |
 
-**Uma linha a zero só avisa** (`free_line`, em `unit_price` ou em `discount_percent`). O ecrã mostra o aviso ao pé da linha e deixa emitir.
+**O que `unusual_vat_rate` propõe.** A taxa escrita pode ser a certa. Quem puser 13% numa refeição e deixar o tipo `NOR` engana-se no tipo, e não na taxa. Por isso, o aviso vem no campo que pode estar errado, e `value` traz o que lá ficaria. O ecrã oferece essa troca, e deixa sempre confirmar como está.
+
+| `field` | Quando | `value` |
+|---|---|---|
+| `vat_category` | A taxa é a de outro tipo de IVA na mesma região | O outro tipo, como `INT` |
+| `tax_region` | A taxa é a do mesmo tipo noutra região | A região. Podem ser duas, como `PT-AC, PT-MA`, e o ecrã oferece as duas |
+| `vat_percent` | Não a conhecemos em nenhum destes casos | A taxa que conhecemos para aquela região e aquele tipo |
+
+**Uma linha a zero só avisa** (`free_line`, em `unit_price` ou em `discount_percent`). O ecrã mostra o aviso ao pé da linha, **uma só vez por artigo**, e deixa emitir. Quem dá sempre a mesma amostra deixava de o ler, e deixava também de ler os outros.
 
 Nenhum dos dois últimos aparece numa nota: a taxa e o preço vêm da fatura. As razões e as fontes estão em [validar sem emitir](base-de-dados.md#validar-sem-emitir).
 
