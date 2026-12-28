@@ -47,13 +47,8 @@ fn is_nothing(error: &IssueError) -> bool {
     matches!(error, IssueError::Database(Error::ColumnDecode { .. }))
 }
 
-#[tokio::test]
-async fn the_check_looks_at_each_document_before_the_next() {
-    let mut it = setup().await;
-    it.issue().await;
-    it.issue().await;
-    let changed = "whole(it) || '{\"customer_name\": \"Outro\"}'";
-    only_one(&it, "document_json", "documents", changed, "order by").await;
+/// What stopped the company, in a check that then fails with the second one.
+async fn found_before_the_error(it: &mut Setup) -> String {
     let checker = checker(&it.server, it.signing.key()).await;
     let result = checker.verify(it.company.id).await;
     assert!(
@@ -61,8 +56,18 @@ async fn the_check_looks_at_each_document_before_the_next() {
         "{result:?}"
     );
     let found = "select coalesce(min(problem), 'nothing') from integrity_failures";
-    let found: String = it.company.get(&mut it.app, found).await;
-    assert_eq!(found, "FT A/1: the content isn't the one that was issued");
+    it.company.get(&mut it.app, found).await
+}
+
+#[tokio::test]
+async fn the_check_looks_at_each_document_before_the_next() {
+    let mut it = setup().await;
+    it.issue().await;
+    it.issue().await;
+    let changed = "whole(it) || '{\"customer_name\": \"Outro\"}'";
+    only_one(&it, "document_json", "documents", changed, "order by").await;
+    let expected = "FT A/1: the content isn't the one that was issued";
+    assert_eq!(found_before_the_error(&mut it).await, expected);
 }
 
 /// The first document proves which key is the right one, even if the next one can't be read.
@@ -187,20 +192,21 @@ async fn a_receipt_looks_at_each_receipt_of_the_invoice_before_the_next() {
     );
 }
 
+/// It has to be one that can be read: the driver refuses one that can't as soon as it arrives.
 #[tokio::test]
 async fn the_check_looks_at_each_receipt_before_the_next() {
-    let (it, ..) = receipts().await;
+    let (mut it, ..) = receipts().await;
+    let changed = "jsonb_set(whole(it), '{receipt,customer_name}', '\"Outro\"')";
     only_one(
         &it,
         "issued_receipt_json",
         "uuid",
-        NOTHING,
+        changed,
         "order by number",
     )
     .await;
-    let checker = checker(&it.server, it.signing.key()).await;
-    let error = checker.verify(it.company.id).await.unwrap_err();
-    assert!(is_nothing(&error), "{error:?}");
+    let expected = "RG R/1: the receipt isn't the one that was issued";
+    assert_eq!(found_before_the_error(&mut it).await, expected);
 }
 
 /// Saves a receipt as a copy of another one, with its own hash, also in the log.
