@@ -30,16 +30,10 @@
       },
       {
         "id": "01980000-0000-7000-a000-000000000002",
-        "revision": 4,
-        "created_by": {
-          "kind": "person",
-          "name": "ana"
-        },
-        "changed_by": {
-          "kind": "person",
-          "name": "ana"
-        },
-        "changed_at": 1798452900,
+        "revision": 1,
+        "created_by": null,
+        "changed_by": null,
+        "changed_at": null,
         "series_id": "01980000-0000-7000-9000-000000000002",
         "date": null,
         "customer_name": "Cliente de Exemplo, Lda.",

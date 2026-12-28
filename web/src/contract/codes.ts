@@ -13,7 +13,7 @@ export const invalidCharacters: Problem & { code: 'invalid_fields' } = {
   "errors": [
     {
       "code": "invalid_characters",
-      "detail": "Tem caracteres que não pode ter. Escreva-o outra vez, sem o colar.",
+      "detail": "Tem caracteres que não pode ter. Escreva-o outra vez, sem o colar. Num NIF, use só letras, algarismos e o hífen normal (-).",
       "field": null,
       "line": null,
       "pointer": "",

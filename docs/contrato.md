@@ -45,8 +45,9 @@ Sem o passo 3, o teste `the_files_of_the_screens_are_up_to_date` falha.
   - **Mudar a palavra-passe:** se a resposta se perder, o ecrã tenta entrar com a nova e, se não der, com a antiga.
   - **Pedir o PDF:** o segundo já não é o original, mesmo que o primeiro nunca tenha chegado.
 - **Nada pode falhar depois de o que se pediu estar feito.** Por isso, gravar um rascunho devolve só o identificador, a revisão e a hora, que saem da mesma transação. Usar um código devolve só o nome de entrada, e mudar a palavra-passe não devolve nada: o ecrã pede a seguir o que lhe faltar.
-- **Clientes e artigos não têm revisão.** Se duas pessoas gravarem ao mesmo tempo, fica o último. O código pode ir a `null`, e o servidor escolhe um. A morada que não se conhece também vai a `null`.
+- **Clientes e artigos não têm revisão.** Se duas pessoas gravarem ao mesmo tempo, fica o último. O mesmo pedido cria e muda: o servidor tenta mudar a ficha e, se não existir, cria-a. Se outra pessoa a criou entretanto, volta a mudar. Por isso, repetir o pedido dá o mesmo resultado. Um identificador que só exista noutra empresa conta como se não existisse. O código pode ir a `null`, e o servidor escolhe um. A morada que não se conhece também vai a `null`. O mesmo com `is_taxable_person`, que diz se o cliente é sujeito passivo de IVA: `null` é "não se sabe". Como o pedido leva os campos todos, o ecrã envia o que leu, para não apagar o que outra pessoa escreveu.
 - **Quem só lê** (`reader`) recebe `not_allowed` em tudo o que grava ou emite. Pode pedir o PDF.
+- **Quem escreveu um rascunho vem da sessão**, e nenhum pedido o pode dizer. Nos rascunhos antigos, `created_by`, `changed_by` e `changed_at` são `null`, e o ecrã diz "não se sabe quando". Nunca mostra outra data no lugar dessa.
 - **Quem tem de mudar a palavra-passe** recebe `must_change_password` em tudo, menos ao ler a sessão, ao mudá-la e ao sair.
 - **Códigos de acesso e palavras-passe vão no corpo**, nunca no endereço, e não aparecem nos registos. A sessão só existe no cookie.
 
@@ -205,8 +206,9 @@ O contrato não apanha isto sozinho. O [programa](servidor-http.md) já trata da
 - que `issueReceipt` volta a conferir tudo o que `checkReceipt` disse, porque o que falta receber pode ter mudado entretanto;
 - que os valores são conferidos depois de `read`, incluindo o carácter U+0000;
 - que um `after` que não veio de uma página anterior é `invalid_request`;
+- que `is_taxable_person` a `null` chega a `CustomerContent` como `Some(None)`. `None` quer dizer "deixa como está", e assim nunca se voltava a "não se sabe";
 - que `signing_unavailable` só vem de uma assinatura nova. Uma chave desconhecida, ao conferir um documento que já existe, é `internal_error`, porque repetir não muda nada. Já é assim ao ler e ao pedir o PDF;
-- que emitir um rascunho apagado responde `draft_deleted`. `Issuer::issue` só diz que não o encontrou, por isso é preciso perguntar a `draft_fate`;
+- que emitir um rascunho apagado responde `draft_deleted`. `Issuer::issue` devolve `DraftDeleted` nesse caso, e `NotFound` só se o rascunho nunca existiu;
 - recusar a gravação de um rascunho que seja uma nota, com `unsupported_type`: estes tipos só sabem escrever faturas, e apagavam o que ela corrige.
 
 Ficam de fora anular faturas e notas, os recibos em IVA de caixa ou pedidos por clientes desse regime, registar devoluções, exportar o SAF-T, notas de crédito e de débito, gerir pessoas e credenciais. `/health` não está na tabela, porque nenhum ecrã o usa.

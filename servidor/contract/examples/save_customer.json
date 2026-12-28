@@ -9,7 +9,8 @@
     "address": null,
     "city": null,
     "postal_code": null,
-    "country": "PT"
+    "country": "PT",
+    "is_taxable_person": null
   },
   "status": 201,
   "answer": {
@@ -21,7 +22,8 @@
       "address": null,
       "city": null,
       "postal_code": null,
-      "country": "PT"
+      "country": "PT",
+      "is_taxable_person": null
     },
     "has_documents": false,
     "warnings": [

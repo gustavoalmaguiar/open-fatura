@@ -9,8 +9,8 @@ use common::{ADMIN, APP, Company, OWNER, Setup, producer, setup};
 use open_fatura_motor::Warning;
 use open_fatura_motor::saft::SaftError;
 use open_fatura_servidor::{
-    Access, AccessError, Document, Export, ExportRequest, Invitation, IssueError, Issuer, Keys,
-    Period, Producer, Role, Session, SessionLimits,
+    Access, AccessError, CustomerContent, Document, Export, ExportRequest, Invitation, IssueError,
+    Issuer, Keys, Period, Producer, Role, Session, SessionLimits,
 };
 use sqlx::{Executor, PgConnection, Row};
 use std::fs;
@@ -474,6 +474,40 @@ async fn customers_and_products_that_changed() {
     let note = issue_draft(&mut it, draft, "2026-02-01", "").await;
     let (_, text) = export(&it, month(2)).await.unwrap();
     assert_eq!(customer_of(&text, &note), ["C1", "599999993", "Rua Um"]);
+}
+
+/// Portaria n.º 302/2016, annex I, 2.2.6: what isn't known has this word.
+#[tokio::test]
+async fn an_address_that_nobody_wrote() {
+    let mut it = setup().await;
+    let id = Uuid::now_v7();
+    let customer = CustomerContent {
+        code: None,
+        nif: Some("599999993".into()),
+        name: "Sem morada".into(),
+        address: None,
+        city: None,
+        postal_code: None,
+        country: None,
+        is_taxable_person: Some(None),
+    };
+    it.issuer
+        .create_customer(it.company.id, &it.company.ana, id, &customer)
+        .await
+        .unwrap();
+    let to = format!("update drafts set customer_id = '{id}'");
+    let document = issue(&mut it, "2026-01-01", &to).await;
+    let (_, text) = export(&it, YEAR).await.unwrap();
+    assert_eq!(
+        customer_of(&text, &document),
+        ["1", "599999993", "Desconhecido"]
+    );
+    let address = all(&text, "BillingAddress");
+    assert_eq!(address.len(), 1);
+    for name in ["AddressDetail", "City", "PostalCode", "Country"] {
+        let field = format!("<{name}>Desconhecido</{name}>");
+        assert!(address[0].contains(&field), "{name}: {}", address[0]);
+    }
 }
 
 /// AT, frequently asked question 2753: without a NIF, each identification in the documents has a

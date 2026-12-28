@@ -165,6 +165,11 @@ export type Customer = {
    * Two letters, such as `PT`.
    */
   country: string | null,
+  /**
+   * Whether they are a taxable person for VAT, which includes whoever works for themselves. `null`
+   * if nobody knows. It only changes the warnings, and never goes to a document.
+   */
+  is_taxable_person: boolean | null,
 };
 
 /**
@@ -388,9 +393,9 @@ export type Draft = {
   created_by: Actor | null,
   changed_by: Actor | null,
   /**
-   * Seconds since 1970 (UTC).
+   * Seconds since 1970 (UTC). `null` in the ones from before this was kept, until someone saves them.
    */
-  changed_at: number,
+  changed_at: number | null,
   /**
    * Of everything that would go to the document. Also changes if the customer or a product does.
    * Whoever issues sends the one they saw.
@@ -530,9 +535,9 @@ export type DraftSummary = {
   created_by: Actor | null,
   changed_by: Actor | null,
   /**
-   * Seconds since 1970 (UTC).
+   * Seconds since 1970 (UTC). `null` in the ones from before this was kept, until someone saves them.
    */
-  changed_at: number,
+  changed_at: number | null,
   series_id: string,
   date: Day | null,
   /**
@@ -1142,6 +1147,11 @@ export type SaveCustomer = {
    * Two letters, such as `PT`.
    */
   country: string | null,
+  /**
+   * Whether they are a taxable person for VAT. `null` if nobody knows, and never for something that
+   * the screen didn't show: that would erase it.
+   */
+  is_taxable_person: boolean | null,
 };
 
 /**

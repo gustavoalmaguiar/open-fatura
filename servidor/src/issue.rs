@@ -39,6 +39,8 @@ pub enum IssueError {
     /// 2764).
     OriginalNotRecovered,
     SeriesClosed,
+    /// Somebody deleted the draft, and it doesn't come back.
+    DraftDeleted,
     /// Nobody chose the customer of the draft, not even a final consumer.
     CustomerMissing,
     /// Only invoices (`FT`), credit notes (`NC`) and debit notes (`ND`) can be issued for now.
@@ -66,6 +68,8 @@ pub enum IssueError {
     Stopped,
     /// The customer or a product changed at the same time, or the series is too busy. Try again.
     Busy,
+    /// It doesn't say where a list goes on.
+    InvalidCursor,
     /// Its PDF couldn't show these characters, such as an emoji. Nothing was issued. If they are in the
     /// name of a customer with documents and no NIF, that name can't change any more, and it takes a new
     /// customer.
@@ -82,7 +86,7 @@ pub enum IssueError {
 
 /// Why a credit or debit note can't correct an invoice. The database is what decides, in
 /// `check_correction`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CorrectionError {
     /// Notes can't be corrected with another note. They are cancelled.
     NotAnInvoice,
@@ -147,6 +151,32 @@ impl CorrectionError {
     }
 }
 
+impl CorrectionError {
+    /// The name that programs use. It never changes.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::NotAnInvoice => "not_an_invoice",
+            Self::Cancelled => "invoice_cancelled",
+            Self::AlreadyCredited => "already_credited",
+            Self::OtherVatScheme => "other_vat_scheme",
+            Self::BeforeInvoice => "before_invoice",
+            Self::ReturnOrDiscount => "return_or_discount",
+            Self::NoQuantity => "no_quantity",
+            Self::ChangesNothing => "changes_nothing",
+            Self::TooMuchQuantity => "too_much_quantity",
+            Self::PriceTooHigh => "price_too_high",
+            Self::TooMuchValue => "too_much_value",
+            Self::TooMuchInTotal => "too_much_in_total",
+            Self::OnlyVat => "only_vat",
+            Self::SameRate => "same_rate",
+            Self::OtherKindOfNote => "other_kind_of_note",
+            Self::DebitedBefore => "debited_before",
+            Self::BeforeOtherNotes => "before_other_notes",
+            Self::VatInPrice => "vat_in_price",
+        }
+    }
+}
+
 impl fmt::Display for CorrectionError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
@@ -186,6 +216,7 @@ impl fmt::Display for IssueError {
             Self::UnknownUser => f.write_str("the person doesn't work in this company"),
             Self::NotAllowed => f.write_str("the role of the person doesn't allow this"),
             Self::OriginalNotRecovered => f.write_str("the customer may still have the original"),
+            Self::DraftDeleted => f.write_str("the draft was deleted"),
             Self::CustomerMissing => f.write_str("nobody chose the customer"),
             Self::SeriesClosed => f.write_str("the series is closed"),
             Self::UnsupportedType(kind) => write!(f, "{kind} can't be issued yet"),
@@ -205,6 +236,7 @@ impl fmt::Display for IssueError {
             }
             Self::Printing(error) => error.fmt(f),
             Self::InvalidPeriod => f.write_str("there is no such period, or it hasn't started"),
+            Self::InvalidCursor => f.write_str("it doesn't say where the list goes on"),
             Self::File(error) => error.fmt(f),
             Self::Database(error) => error.fmt(f),
         }
@@ -267,16 +299,28 @@ async fn descriptions(tx: &mut PgConnection, invoice: Uuid) -> Result<Vec<String
 /// 950 MB.
 const LONGEST_DOCUMENT: usize = 2000;
 
+/// Whether a document has too many lines. `corrected` has the line of the invoice that each one
+/// corrects, if the invoice has it.
+///
 /// An invoice from before this rule may have more lines, and only a credit note with all of them leaves no
 /// cents to credit. So one that has each line only once can be longer, and never is longer than the
 /// invoice. The other notes can be divided.
-fn is_too_long(draft: &Draft, kind: &str) -> bool {
-    let is_credit = kind == InvoiceType::CreditNote.code() && !draft.corrects_vat();
-    let corrected = draft.lines.iter().filter_map(|line| line.corrects.as_ref());
-    let different: BTreeSet<_> = corrected.map(|line| line.line_number).collect();
-    let has_each_once = is_credit && different.len() == draft.lines.len();
-    draft.lines.len() > LONGEST_DOCUMENT && !has_each_once
+pub(crate) fn is_too_long(kind: &str, corrects_vat: bool, corrected: &[Option<u16>]) -> bool {
+    let is_credit = kind == InvoiceType::CreditNote.code() && !corrects_vat;
+    let different: BTreeSet<_> = corrected.iter().flatten().collect();
+    let has_each_once = is_credit && different.len() == corrected.len();
+    corrected.len() > LONGEST_DOCUMENT && !has_each_once
 }
+
+impl Draft {
+    /// See [`is_too_long`]. The kind is the one of the series.
+    pub(crate) fn is_too_long(&self, kind: &str) -> bool {
+        let corrected = self.lines.iter().map(|line| line.corrects.as_ref());
+        let corrected: Vec<_> = corrected.map(|it| Some(it?.line_number)).collect();
+        is_too_long(kind, self.corrects_vat(), &corrected)
+    }
+}
+
 /// What goes in the documents of final consumers (Portaria n.º 302/2016, annex I, 2.2).
 pub(crate) const FINAL_CONSUMER: &str = "Consumidor final";
 pub(crate) const FINAL_CONSUMER_NIF: &str = "999999990";
@@ -527,8 +571,22 @@ impl Issuer {
         if let Err(problem) = self.check_corrected(&mut tx, draft, false).await? {
             return Err(refuse(tx, company, problem).await?);
         }
-        let draft = Draft::read(&mut tx, draft).await?;
-        draft.ok_or(IssueError::NotFound)
+        match Draft::read(&mut tx, draft).await? {
+            Some(draft) => Ok(draft),
+            None => Err(Self::not_there(&mut tx, draft).await?),
+        }
+    }
+
+    /// Why there is no such draft, if there is no document either.
+    async fn not_there(tx: &mut PgConnection, draft: Uuid) -> Result<IssueError, sqlx::Error> {
+        let fate: Option<String> = sqlx::query_scalar("select draft_fate($1)")
+            .bind(draft)
+            .fetch_one(tx)
+            .await?;
+        Ok(match fate.as_deref() {
+            Some("deleted") => IssueError::DraftDeleted,
+            _ => IssueError::NotFound,
+        })
     }
 
     /// The document that came from a draft. It may be printed again, so it has to be the original,
@@ -543,7 +601,9 @@ impl Issuer {
             .bind(draft)
             .fetch_one(&mut *tx)
             .await?;
-        let Json(stored) = stored.ok_or(IssueError::NotFound)?;
+        let Some(Json(stored)) = stored else {
+            return Err(Self::not_there(&mut tx, draft).await?);
+        };
         match stored.check(&self.keys) {
             Ok(issued) => Ok(issued),
             Err(problem) => Err(refuse(tx, company, problem).await?),
@@ -820,7 +880,7 @@ impl Series {
         }
         // Our rule. An issued document can't be made shorter, and one that is too long to print would
         // never have a PDF.
-        if is_too_long(draft, &self.kind) {
+        if draft.is_too_long(&self.kind) {
             return Err(SaftError::InvalidField("LineNumber").into());
         }
         draft.check_vat_note(&self.kind)?;
@@ -1015,7 +1075,7 @@ mod tests {
             ("ND", &each, true, true),
             ("ND", &each, false, true),
         ] {
-            let result = is_too_long(&draft(lines, corrects_vat), kind);
+            let result = draft(lines, corrects_vat).is_too_long(kind);
             assert_eq!(result, expected, "{kind} {} {corrects_vat}", lines.len());
         }
     }

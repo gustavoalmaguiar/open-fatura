@@ -9,7 +9,8 @@ use common::made_up::made_up;
 use common::{APP, Company, OWNER, Server, Signing, checker, issuer};
 use open_fatura_assinatura::{SignRequest, Signer};
 use open_fatura_servidor::{
-    Access, AccessError, Document, SessionLimits, invite_administrator, is_migrated, list_companies,
+    Access, AccessError, Actor, Document, DraftError, DraftSummary, IssueError, SaveDraft,
+    SessionLimits, invite_administrator, is_migrated, list_companies,
 };
 use sha2::{Digest, Sha256};
 use sqlx::migrate::{Migration, MigrationType, Migrator};
@@ -63,6 +64,16 @@ async fn first_tables(server: &Server, count: usize) {
             "print",
             include_str!("../migrations/0006_print.sql").into_sql_str(),
         ),
+        (
+            7,
+            "access",
+            include_str!("../migrations/0007_access.sql").into_sql_str(),
+        ),
+        (
+            8,
+            "people issue",
+            include_str!("../migrations/0008_people_issue.sql").into_sql_str(),
+        ),
     ]
     .map(|(version, name, sql)| {
         Migration::new(version, name.into(), MigrationType::Simple, sql, false)
@@ -111,9 +122,136 @@ async fn documents_from_before_corrections_of_vat_are_still_intact() {
     documents_are_still_intact(4, "北京公司").await;
 }
 
+/// Drafts are only checked when they are issued, so there may be some that couldn't be saved today.
+#[tokio::test]
+async fn drafts_from_before_their_checks_can_be_corrected() {
+    let server = Server::empty().await;
+    first_tables(&server, 6).await;
+    let signing = Signing::start(&server);
+    let mut app = server.connect(APP).await;
+    let company = Company::before_access(&mut app, 1).await;
+    let draft = company.draft(&mut app).await;
+    let not_a_number = "update draft_lines set quantity = 'NaN' where line_number = 1;
+        update drafts set customer_id = null";
+    company.run(&mut app, not_a_number).await.unwrap();
+
+    // One from 1 January 2026, at noon, and two whose identifiers don't say when they are from.
+    let new_year = Uuid::parse_str("019b796d-d600-7000-8000-000000000001").unwrap();
+    let random = Uuid::parse_str("019b796d-d600-4000-8000-000000000001").unwrap();
+    let ahead = Uuid::parse_str("ffffffff-e000-7000-8000-000000000001").unwrap();
+    for id in [new_year, random, ahead] {
+        let insert = format!(
+            "insert into drafts (company_id, id, series_id) values ('{}', '{id}', '{}')",
+            company.id, company.series[0]
+        );
+        company.run(&mut app, &insert).await.unwrap();
+    }
+
+    let mut owner = server.connect(OWNER).await;
+    open_fatura_servidor::migrate(&mut owner).await.unwrap();
+    company.let_in(&server).await;
+    let when = format!(
+        "select to_char(created_at at time zone 'UTC', 'YYYY-MM-DD HH24') from drafts
+         where id = '{new_year}'"
+    );
+    assert_eq!(
+        company.get::<String>(&mut app, &when).await,
+        "2026-01-01 12"
+    );
+    let recent = "select count(*) from drafts where created_at > now() - interval '1 hour'
+        and created_at <= now()";
+    assert_eq!(company.get::<i64>(&mut app, recent).await, 3);
+    let issuer = issuer(&server, signing.key(), signing.program()).await;
+    // Nobody knows when they were changed, or by whom.
+    let drafts = issuer
+        .list_drafts(company.id, &company.ana, None, 10)
+        .await
+        .unwrap();
+    assert_eq!(drafts.items.len(), 4);
+    assert_eq!(drafts.items[3].id, new_year);
+    let unknown = |it: &DraftSummary| (it.changed_at, &it.changed_by) == (None, &None);
+    assert!(drafts.items.iter().all(unknown));
+    let result = company.issue(&issuer, draft).await;
+    assert!(matches!(result, Err(IssueError::Invalid(_))));
+    let number = "update draft_lines set quantity = 1 where line_number = 1";
+    company.run(&mut app, number).await.unwrap();
+    // It could be a final consumer, or someone who was forgotten.
+    let result = company.issue(&issuer, draft).await;
+    assert!(matches!(result, Err(IssueError::CustomerMissing)));
+    let consumer = "update drafts set final_consumer = true";
+    company.run(&mut app, consumer).await.unwrap();
+    assert_eq!(company.issue(&issuer, draft).await.unwrap().number, 1);
+}
+
 #[tokio::test]
 async fn documents_from_before_people_signed_in_are_still_intact() {
     documents_are_still_intact(6, "Loja 😀").await;
+}
+
+/// People who were already signed in go on with the drafts that they had.
+#[tokio::test]
+async fn people_go_on_with_the_drafts_from_before() {
+    let server = Server::empty().await;
+    first_tables(&server, 8).await;
+    let signing = Signing::start(&server);
+    let mut app = server.connect(APP).await;
+    let company = Company::new(&server, 1).await;
+    let other = Company::new(&server, 1).await;
+    let reader = company.invite(&mut app, "conta", "reader").await;
+    let mut drafts = Vec::new();
+    for _ in 0..3 {
+        drafts.push(company.draft(&mut app).await);
+    }
+    other.draft(&mut app).await;
+
+    let mut owner = server.connect(OWNER).await;
+    open_fatura_servidor::migrate(&mut owner).await.unwrap();
+    let issuer = issuer(&server, signing.key(), signing.program()).await;
+    for who in [&company.ana, &company.chefe, &reader] {
+        let listed = issuer.list_drafts(company.id, who, None, 10).await;
+        let listed = listed.unwrap().items;
+        assert_eq!(listed.len(), 3);
+        let unknown = |it: &DraftSummary| {
+            (&it.created_by, &it.changed_by, it.changed_at) == (&None, &None, None)
+        };
+        assert!(listed.iter().all(unknown));
+    }
+    let listed = issuer.list_drafts(company.id, &other.ana, None, 10).await;
+    assert!(matches!(listed, Err(IssueError::UnknownUser)));
+
+    // Now it's known who changed it, but never who created it.
+    let [changed, deleted, issued] = drafts[..] else {
+        panic!("{drafts:?}")
+    };
+    let opened = issuer.open_draft(company.id, &company.chefe, changed).await;
+    let before = opened.unwrap().saved;
+    assert_eq!((before.revision, before.content.lines.len()), (1, 2));
+    let mut request = SaveDraft {
+        company: company.id,
+        session: &reader,
+        draft: changed,
+        revision: Some(1),
+        content: &before.content,
+    };
+    let refused = issuer.save_draft(request).await;
+    assert!(matches!(
+        refused,
+        Err(DraftError::Other(IssueError::NotAllowed))
+    ));
+    request.session = &company.chefe;
+    let saved = issuer.save_draft(request).await.unwrap();
+    assert_eq!((saved.revision, &saved.created_by), (2, &None));
+    assert_eq!(saved.changed_by, Some(Actor::Person("chefe".into())));
+    assert!(saved.changed_at.is_some());
+    assert_eq!(saved.content, before.content);
+
+    let gone = issuer.delete_draft(company.id, &company.ana, deleted, 1);
+    gone.await.unwrap();
+    let document = company.issue(&issuer, issued).await.unwrap();
+    assert_eq!((document.number, document.user_code.as_str()), (1, "ana"));
+    let kept = "select count(*) from deleted_drafts
+        where num_nonnulls(created_by, changed_by) = 0 and deleted_by = 'ana'";
+    assert_eq!(company.get::<i64>(&mut app, kept).await, 2);
 }
 
 /// The steps in docs/base-de-dados.md for an installation that already had people.

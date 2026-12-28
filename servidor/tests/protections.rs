@@ -27,11 +27,14 @@ const COMPANY: &str = "
         values ('{C}1', '{C}5', 'C1', '599999993', 'Cliente', 'Rua', 'Porto', '4000-001', 'PT');
     insert into products (company_id, id, code, kind, description, unit)
         values ('{C}1', '{C}6', 'P1', 'S', 'Consultoria', 'h');
+    insert into given_codes (company_id, record, last) values ('{C}1', 'customer', 1);
     insert into drafts (company_id, id, series_id, customer_id)
         values ('{C}1', '{C}7', '{C}3', '{C}5');
     insert into draft_lines (company_id, draft_id, line_number, product_id, quantity, unit_price,
             vat_category, vat_percent)
         values ('{C}1', '{C}7', 1, '{C}6', 1, 10, 'NOR', 23);
+    insert into drafts (company_id, id, series_id) values ('{C}1', '{C}a', '{C}3');
+    delete from drafts where id = '{C}a';
     insert into audit_log (company_id, user_code, action) values ('{C}1', 'u1', 'exported SAF-T');
     insert into integrity_failures (company_id, problem) values ('{C}1', 'test');";
 
@@ -65,15 +68,17 @@ fn next_document() -> String {
 }
 
 /// Every table with rows that belong to a company.
-const TABLES: [&str; 13] = [
+const TABLES: [&str; 15] = [
     "companies",
     "users",
     "memberships",
     "series",
     "customers",
     "products",
+    "given_codes",
     "drafts",
     "draft_lines",
+    "deleted_drafts",
     "documents",
     "document_lines",
     "cancellations",
@@ -673,6 +678,7 @@ async fn a_company_never_writes_in_another() {
         "update series set closed_at = now() where company_id = '{C}1' and kind = 'FT'",
         "update customers set name = 'Outro' where company_id = '{C}1'",
         "update products set unit = 'd' where company_id = '{C}1'",
+        "update given_codes set last = 2 where company_id = '{C}1'",
         "update drafts set date = null where company_id = '{C}1'",
         "delete from draft_lines where company_id = '{C}1'",
         "delete from drafts where company_id = '{C}1'",
@@ -856,12 +862,13 @@ async fn functions_with_more_privileges_also_need_a_session() {
     // Whoever adds one has to try it here.
     assert_eq!(
         names,
-        "cancel_document hold_document issue_document lock_document"
+        "cancel_document draft_fate hold_document issue_document lock_document"
     );
     let mut app = server.connect(APP).await;
     let set = of('a', "set local open_fatura.company_id = '{C}1';");
     for (call, works) in [
         ("select hold_document('{C}8')", true),
+        ("select draft_fate('{C}8')", true),
         ("select from lock_document('{C}8')", true),
         // Before looking at anything that they get.
         ("select issue_document('{}')", false),
@@ -1244,6 +1251,24 @@ async fn drafts_can_be_incomplete() {
     }
 }
 
+/// A line without an amount is only incomplete. These would never be right.
+#[tokio::test]
+async fn amounts_in_drafts_are_numbers() {
+    let server = two_companies().await;
+    let mut app = server.connect(APP).await;
+    for column in ["quantity", "unit_price", "discount_percent", "vat_percent"] {
+        for value in ["NaN", "infinity", "-infinity"] {
+            let change = format!("update draft_lines set {column} = '{value}'");
+            refused(&mut app, &change, "draft_amounts_are_numbers").await;
+        }
+        // Issuing refuses it, but it's a number, and someone may be about to correct it.
+        let change = format!("update draft_lines set {column} = -1");
+        accepted(&mut app, &change).await;
+    }
+    let nothing = "update draft_lines set quantity = null, unit_price = null, vat_percent = null";
+    accepted(&mut app, nothing).await;
+}
+
 /// A final consumer is a choice, and never comes together with a customer.
 #[tokio::test]
 async fn a_draft_has_one_customer() {
@@ -1268,6 +1293,38 @@ async fn an_issued_draft_does_not_come_back() {
     accepted(&mut app, &new).await;
 }
 
+/// Neither can a draft that someone deleted, whatever the account.
+#[tokio::test]
+async fn a_deleted_draft_does_not_come_back() {
+    let server = two_companies().await;
+    let again = "insert into drafts (company_id, id, series_id) values ('{C}1', '{C}a', '{C}3')";
+    let mut app = server.connect(APP).await;
+    let mut owner = server.connect(OWNER).await;
+    for connection in [&mut app, &mut owner] {
+        refused(connection, again, "the draft was deleted").await;
+    }
+    // What another company deleted has nothing to do with this one.
+    let theirs = of('b', "'{C}a'");
+    let theirs = again.replace("'{C}a'", &theirs);
+    accepted(&mut app, &theirs).await;
+
+    let insert = "insert into deleted_drafts (company_id, id) values ('{C}1', '{C}b')";
+    refused(&mut app, insert, DENIED).await;
+    for change in [
+        "delete from deleted_drafts",
+        "update deleted_drafts set id = '{C}b'",
+        "truncate deleted_drafts",
+    ] {
+        refused(&mut app, change, DENIED).await;
+        refused(&mut owner, change, IMMUTABLE).await;
+    }
+    // Nobody else asks what happened to a draft.
+    let mut admin = server.connect(ADMIN).await;
+    admin.execute("create role other login").await.unwrap();
+    let mut other = server.connect("other").await;
+    refused(&mut other, "select draft_fate('{C}a')", DENIED).await;
+}
+
 /// These run with the privileges of the owner of the tables or of the accesses, so an account that nobody
 /// gave them to can't call any. What the application can call is in
 /// `functions_with_more_privileges_also_need_a_session`.
@@ -1282,6 +1339,48 @@ async fn nobody_calls_a_privileged_function_by_mistake() {
             and has_function_privilege('other', oid, 'execute')";
     let names: String = admin.fetch_one(callable).await.unwrap().get(0);
     assert_eq!(names, "");
+}
+
+#[tokio::test]
+async fn where_a_draft_came_from_never_changes() {
+    let server = two_companies().await;
+    let mut app = server.connect(APP).await;
+    let writer = "update drafts set changed_by = 'u1', changed_by_kind = 'person'";
+    accepted(&mut app, writer).await;
+    for change in [
+        // It would get around the checks of the drafts that are gone.
+        "id = '{C}8'",
+        "created_at = now()",
+        "created_by = 'u2'",
+        "created_by_kind = 'service'",
+    ] {
+        let change = format!("update drafts set {change} where date is null");
+        refused(&mut app, &change, "where a draft came from never changes").await;
+    }
+    // Whoever is signed in is the one who writes it. Without a session, only the owner of the tables does.
+    let mut owner = server.connect(OWNER).await;
+    let set = of('a', "set local open_fatura.company_id = '{C}1';");
+    for wrong in [
+        "changed_by = null",
+        "changed_by_kind = 'robot'",
+        "changed_by = ''",
+        "changed_by = repeat('a', 101)",
+    ] {
+        let change = format!("{set} update drafts set {wrong}");
+        let error = run(&mut owner, None, &change).await.unwrap_err();
+        assert!(error.contains("drafts_say_who_wrote_them"), "{error}");
+    }
+    // These aren't moments, and a list couldn't put them in order.
+    for column in ["created_at", "changed_at"] {
+        let insert = format!(
+            "insert into drafts (company_id, id, series_id, {column})
+                 values ('{{C}}1', '{{C}}b', '{{C}}3', 'infinity')"
+        );
+        refused(&mut app, &insert, &format!("drafts_{column}_check")).await;
+    }
+    // Whoever writes it can't choose the revision.
+    accepted(&mut app, "update drafts set revision = 1").await;
+    accepted(&mut app, "select from drafts where revision = 3").await;
 }
 
 /// The SAF-T header only takes dates from 2000 on, so one document before that would be left out

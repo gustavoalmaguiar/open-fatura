@@ -45,8 +45,10 @@ fn refused_to_show(error: IssueError, company: Uuid) -> Failure {
             Failure::internal("the printing program refused the document")
         }
         IssueError::Invalid(_) => Failure::internal("the document can't be printed as it is"),
-        // Only for issuing, cancelling and exporting, which no request does yet.
+        // Only for drafts, lists, issuing, cancelling and exporting, which no request does yet.
         IssueError::DraftChanged
+        | IssueError::DraftDeleted
+        | IssueError::InvalidCursor
         | IssueError::OriginalNotRecovered
         | IssueError::SeriesClosed
         | IssueError::UnsupportedType(_)

@@ -79,6 +79,10 @@ pub struct DraftCustomer {
     pub city: String,
     pub postal_code: String,
     pub country: String,
+    /// It doesn't go to the document, and it isn't part of the fingerprint: it only changes the
+    /// warnings.
+    #[serde(default, skip_serializing)]
+    pub is_taxable_person: Option<bool>,
 }
 
 /// Someone may still be writing it, so most of it can be missing.
@@ -376,6 +380,8 @@ mod tests {
             city: text("Porto"),
             postal_code: text("4000-001"),
             country: text("PT"),
+            // It doesn't change the fingerprint.
+            is_taxable_person: Some(true),
         };
         let draft = Draft {
             customer: Some(customer),

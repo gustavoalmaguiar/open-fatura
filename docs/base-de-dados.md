@@ -12,7 +12,8 @@ A regra geral é esta: o que nunca pode falhar está na própria base de dados. 
 | `users`, `memberships` | Pessoas, e o nome, o papel e o código de cada uma em cada empresa | Sim. O código nunca muda nem se reutiliza (Despacho n.º 8632/2014, 3.3.6) |
 | `series` | Tipo, código, código de validação da AT, se é de IVA de caixa, último número usado | Só o último número, de um em um, e o fecho |
 | `customers`, `products` | Fichas | Sim. Depois do primeiro documento, com os bloqueios do Despacho (3.3.3 a 3.3.5) |
-| `drafts`, `draft_lines` | Rascunhos, que podem estar incompletos | Sim, e apagam-se |
+| `drafts`, `draft_lines` | Rascunhos, que podem estar incompletos, com a revisão e quem os escreveu | Sim, e apagam-se |
+| `deleted_drafts` | O identificador de cada rascunho que já não existe, emitido ou apagado, e quem o tinha escrito | Nunca. Só se acrescenta |
 | `documents`, `document_lines` | Documentos emitidos, com uma cópia dos dados de quem emite, do cliente, dos artigos e das taxas. Cada linha de uma nota diz que linha de que fatura corrige, e porquê | **Nunca** |
 | `cancellations` | Quem anulou, quando e porquê. Uma por documento, no máximo | Nunca. Só se acrescenta |
 | `audit_log` | Ações sensíveis | Nunca. Só se acrescenta |
@@ -254,15 +255,66 @@ O ficheiro não leva assinaturas, porque o programa não tem certificado (dúvid
 
 ## Rascunhos
 
-Os ecrãs gravam o rascunho enquanto a pessoa escreve, mesmo com linhas por acabar, para ninguém perder trabalho. Por isso, a base de dados aceita linhas sem artigo, quantidade, preço ou IVA. O que faltar só é recusado ao emitir.
+Os ecrãs gravam o rascunho enquanto a pessoa escreve, mesmo com linhas por acabar, para ninguém perder trabalho. Por isso, a base de dados aceita linhas sem artigo, quantidade, preço ou IVA. O que faltar só é recusado ao emitir. Só não se grava o que não cabe nas tabelas ou não aponta para nada: `NaN`, um dia que não existe, um artigo de outra empresa.
 
-Se dois separadores gravarem o mesmo rascunho, o último ganha. Quem vai avisar disso é um número de revisão, que sobe a cada gravação e já está no [contrato dos ecrãs](contrato.md).
+`Issuer::save_draft`, `open_draft`, `list_drafts` e `delete_draft` são as formas de trabalhar com eles. O que os ecrãs enviam está no [contrato](contrato.md).
 
-Um rascunho que já foi emitido não volta a existir, mesmo que um separador esquecido o tente gravar outra vez.
+**Gravar por cima de outra pessoa.** Cada gravação sobe a revisão do rascunho, e quem grava diz a que tinha. Se for antiga, nada se grava e devolve-se o que lá está, para o ecrã mostrar os dois. A impressão digital não serve para isto: muda quando alguém corrige a ficha de um cliente ou de um artigo, e quem estivesse a escrever recebia um conflito sem ninguém ter tocado no rascunho. Ao emitir é ao contrário: aí interessa tudo o que a pessoa viu, e é a impressão digital que conta.
+
+**Repetir um pedido.** Quem cria um rascunho escolhe o identificador. Se a resposta se perder e o pedido for repetido, devolve-se o que já existe. Se o conteúdo for outro, é recusado. Ao gravar é igual: a mesma pessoa pode repetir o mesmo conteúdo com a revisão que tinha.
+
+**Uma nota não passa a fatura.** Gravar uma fatura por cima do rascunho de uma nota apagava o que ela corrige, e por isso é recusado.
+
+**Até 2000 linhas.** O [limite de um documento](#imprimir-um-documento-1) vale já ao gravar, com a mesma exceção.
+
+**O que acabou não volta.** Um rascunho apagado ou já emitido não volta a existir, mesmo que um separador esquecido o tente gravar outra vez. As tabelas recusam-no, seja qual for a conta, mesmo uma que não possa ler documentos.
+
+**Quem o escreveu.** Fica o código de quem o criou e o do último que o mudou. Vêm da sessão: a base de dados escreve-os, diga o pedido o que disser. Depois de emitido ou apagado, continuam em `deleted_drafts`, com o de quem o emitiu ou apagou. O nome de um serviço virá da sua credencial, que ainda não existe. Até lá, só pessoas escrevem rascunhos. Sem sessão, só a dona das tabelas os escreve, seja qual for a conta.
+
+**Quem só lê** abre e lista rascunhos. Ao gravar ou apagar, fica a saber que não pode antes de qualquer outro erro. Se alguém passar a só ler enquanto o seu pedido espera por outro, nada se grava.
+
+**Os rascunhos de antes desta migração** não dizem quem os criou, nem quem os mudou pela última vez, nem quando. Quem os criou fica `null` para sempre. O resto fica `null` até alguém os gravar: nunca se inventa um nome nem uma data.
 
 **Cliente por escolher.** Não é o mesmo que consumidor final, que também tem de ser escolhido. Enquanto ninguém escolher, o rascunho grava-se mas não se emite. Os rascunhos sem cliente que já existiam ficaram por escolher, porque não há como saber qual dos dois eram.
 
 **O dia da fatura.** Sem data, a fatura leva a do dia em que é emitida. Quem a revisse às 23:59 e a emitisse às 00:01 ficava com outra data sem dar por isso. Por isso, a impressão digital de um rascunho sem data inclui o dia de hoje, no fuso da empresa. À meia-noite deixa de servir, e mostra-se tudo outra vez. O dia volta a comparar-se depois de esperar pela série. Preferimos isto a gravar a data ao rever, porque um rascunho guardado para amanhã deve sair com a data de amanhã, e a pedir o dia à parte, porque alguém se podia esquecer de o enviar. Os rascunhos com data mantêm a impressão digital que sempre tiveram.
+
+## Fichas de clientes e artigos
+
+`Issuer::create_customer`, `change_customer`, `create_product` e `change_product` recusam já o que nenhum documento poderia ter, como um nome com 101 caracteres ou um país por extenso. Os avisos sobre o NIF e a morada aparecem também aqui, porque depois do primeiro documento pode ser tarde para corrigir. Uma morada que não se conhece fica vazia na ficha. No documento fica gravado `Desconhecido`, que também vai no SAF-T, e o PDF não a mostra.
+
+**O que o primeiro documento bloqueia**
+
+| Campo | Regra do Despacho |
+|---|---|
+| O NIF | Já não muda. Só se pode acrescentar, se faltar ou for `999999990` (3.3.3) |
+| O nome de um cliente sem NIF | Já não muda, até alguém acrescentar o NIF (3.3.4). Pode mudar nessa mesma gravação |
+| A descrição de um artigo | Já não muda (3.3.5). Uma linha pode levar outra |
+
+O código também não muda, por escolha nossa. O que ficou bloqueado não se recusa se ficar igual, mesmo que hoje não fosse aceite: ninguém o pode corrigir, e assim o resto da ficha continua a poder mudar.
+
+Uma ficha antiga pode ter bloqueado um NIF ou um nome que já não se consegue emitir. No nome, acrescenta-se o NIF e corrige-se o nome ao mesmo tempo: gravar só o NIF é recusado, porque o nome continua errado. Se não houver NIF, ou se for ele que está errado, cria-se outra ficha para o mesmo cliente.
+
+**Depois de criar outra ficha**, o programa trata as duas como clientes diferentes:
+
+- as faturas antigas ficam na ficha antiga, e as notas sobre elas continuam a sair com os dados que lá estão;
+- a lista de documentos do cliente e os valores por receber ficam separados;
+- um recibo é de uma só ficha ([contrato](contrato.md)). Um pagamento de faturas das duas pede dois recibos;
+- o SAF-T pode levar dois clientes com o mesmo NIF. A Portaria n.º 302/2016 só proíbe repetir o código (anexo I, 2.2.1).
+
+**Códigos por escolher.** Quem não escrever um código recebe o próximo de uma contagem da empresa, que começa em 1, salta os que já existem e nunca repete um que já deu. Não parte do código mais alto que lá está, porque esse pode ser um NIF, e o seguinte seria o NIF de outra pessoa. Se alguém escrever à mão o mesmo código nesse instante, o servidor escolhe outro.
+
+A ficha de um cliente pode dizer se ele é sujeito passivo de IVA: sim, não, ou não se sabe. Só muda os avisos. Não vai para os documentos nem para a impressão digital. Um programa que não conheça este campo não o apaga ao gravar a ficha.
+
+Se dois separadores mudarem a mesma ficha, o último ganha. Só os bloqueios do Despacho são recusados, com o campo.
+
+## Listas
+
+Os documentos vêm do mais recente para o mais antigo, pela hora a que foram gravados. Os do mesmo segundo seguem o número dentro da série. O identificador não serve de ordem, porque vem do rascunho. Podem pedir-se só os de um cliente. Uma nota diz que fatura corrige, e uma fatura diz se tem uma nota de crédito que ainda conte. Os rascunhos vêm pela ordem em que foram criados, que não muda enquanto alguém passa as páginas. Nos que já existiam, essa data vem do identificador, se ele a tiver.
+
+Cada página continua a partir da última linha da anterior, e não de um número de página. Assim, ler a página do meio custa o mesmo que ler a primeira, e nada se repete se alguém emitir entretanto. Não há total, porque contar obrigava a ler a empresa inteira.
+
+Uma lista não confere se os documentos foram alterados. Antes de mostrar ou imprimir um, é preciso pedi-lo.
 
 ## Imprimir um documento
 
@@ -295,7 +347,7 @@ O primeiro PDF fica em `audit_log`, e um índice da base de dados recusa um segu
 
 **Fazer o PDF não prende nada.** Enquanto o programa trabalha, não há ligação à base de dados nem bloqueio, e o documento pode ser anulado ou corrigido. Antes de o entregar, volta a ver-se se a sessão continua aberta e se o PDF ainda diz a verdade. Se o documento foi anulado, ou se outra pessoa já levou o original, esse PDF deita-se fora e faz-se outro. Se o programa encravar, ao fim de 20 segundos diz-se que demorou demais, e o original continua por fazer.
 
-**Só se emite o que se consegue imprimir.** A Inter tem os alfabetos latino, grego e cirílico. Um nome em chinês, ou com um emoji, recusa-se antes de assinar, e o programa diz que letras são. O mesmo acontece a letras lidas da maneira errada, a ícones copiados de páginas web e a textos que não mostravam nada: nome, morada, descrição, unidade ou motivo. Um NIF com uma letra que ninguém vê ou que o PDF não sabe escrever, como quando se copia de uma página, recusa-se ao emitir. A ficha é mais exigente, porque depois do primeiro documento o NIF já não muda: só aceita as letras, os algarismos e os sinais que um NIF pode ter, e recusa, por exemplo, um travessão no lugar de um hífen. Um documento de antes desta regra continua a ter PDF, com um quadrado vazio (□) no lugar de cada letra que falta, e continua a poder corrigir-se: a nota só verifica o que ela própria acrescenta, porque o cliente e a unidade vêm da fatura, e a descrição também, se ninguém a mudar. A lista está em `servidor/src/letters.rs`, e um teste compara-a com a do programa que faz o PDF. É uma regra nossa: quem se chamar assim tem de usar o nome em letras latinas. Se já tiver documentos e não tiver NIF, o nome da ficha não pode mudar (Despacho, 3.3.4), e cria-se outra ficha. O mesmo acontece a um NIF errado que já esteja em documentos (3.3.3).
+**Só se emite o que se consegue imprimir.** A Inter tem os alfabetos latino, grego e cirílico. Um nome em chinês, ou com um emoji, recusa-se antes de assinar, e o programa diz que letras são. O mesmo acontece a letras lidas da maneira errada, a ícones copiados de páginas web e a textos que não mostravam nada: nome, morada, descrição, unidade ou motivo. Um NIF com uma letra que ninguém vê ou que o PDF não sabe escrever, como quando se copia de uma página, recusa-se ao emitir. A ficha é mais exigente, porque depois do primeiro documento o NIF já não muda: só aceita as letras, os algarismos e os sinais que um NIF pode ter, e recusa, por exemplo, um travessão no lugar de um hífen. Um documento de antes desta regra continua a ter PDF, com um quadrado vazio (□) no lugar de cada letra que falta, e continua a poder corrigir-se: a nota só verifica o que ela própria acrescenta, porque o cliente e a unidade vêm da fatura, e a descrição também, se ninguém a mudar. A lista está em `servidor/src/letters.rs`, e um teste compara-a com a do programa que faz o PDF. É uma regra nossa: quem se chamar assim tem de usar o nome em letras latinas. Se a ficha já tiver documentos, vê [o que ainda se pode mudar](#fichas-de-clientes-e-artigos).
 
 **O que ninguém vê não se imprime.** Tabulações, marcas de direção e espaços que não partem a linha podem estar gravados, porque o SAF-T os aceita. O PDF tira-os ou troca-os por espaços normais. Um fim de linha também passa a espaço: uma descrição pode ter cem, e ocupava mais do que uma página.
 
@@ -317,7 +369,7 @@ Medido a 26 de dezembro de 2026. Desde então, cada emissão faz mais duas idas 
 | Muitas empresas, 32 pedidos ao mesmo tempo | 8,1 ms ± 4% | 14,6 ms ± 0% | 3961 ± 1% |
 | 32 pedidos ao mesmo tempo na mesma série | 136 ms ± 0% | 171 ms ± 1% | 246 ± 0% |
 
-Cada documento, com três linhas, ocupa cerca de 1350 bytes em tabelas e 500 em índices.
+Cada documento, com três linhas, ocupa cerca de 1350 bytes em tabelas e 500 em índices. Foi medido antes dos dois índices das listas e de `deleted_drafts`, que acrescentam uma linha pequena a cada emissão. O efeito no tempo ainda não foi medido.
 
 As comparações que se seguem usaram um protótipo mais simples do que o código final. Só se comparam entre si.
 
@@ -418,6 +470,7 @@ A primeira vez que o programa correu demorou 358 ms, porque ainda não estava em
 
 ## O que isto não resolve
 
+- **Os códigos de quem criou, mudou e apagou um rascunho ficam em `deleted_drafts` sem prazo**, mesmo depois de a pessoa sair da empresa. Ainda não decidimos quando se podem apagar.
 - **Programas que entram como se fossem alguém** conseguem emitir, se tiverem a palavra-passe. A base de dados não vê a diferença ([dúvida 5.10](duvidas-at.md)).
 - **Quem tomar conta do programa do servidor** pode usar as sessões de quem estiver a trabalhar, e ler os documentos de todas as empresas com a conta da verificação.
 - **Palavras-passe comuns.** O programa não recusa as que toda a gente usa, como o NIST pede. As listas que encontrámos vêm de fugas de dados. A coleção mais usada, a [SecLists](https://github.com/danielmiessler/SecLists), tem licença MIT, mas junta listas de outros autores sem dizer em que condições. O mínimo de 15 caracteres já afasta quase todas: das cem mil da lista do NCSC que lá está, só 331 chegam a esse tamanho.

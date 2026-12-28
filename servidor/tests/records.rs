@@ -1,0 +1,776 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Customers and products, as screens and other programs save them.
+#![allow(clippy::unwrap_used)]
+
+mod common;
+
+use common::{ADMIN, APP, Company, OWNER, Setup, setup};
+use open_fatura_servidor::{
+    CustomerContent, FieldProblem, IssueError, ProductContent, RecordError, SavedCustomer,
+    SavedProduct,
+};
+use sqlx::Executor;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::task::JoinSet;
+use tokio::time::{sleep, timeout};
+use uuid::Uuid;
+
+/// The one of `Company::new`, with another code.
+fn customer(code: &str) -> CustomerContent {
+    CustomerContent {
+        code: Some(code.into()),
+        nif: Some("599999993".into()),
+        name: "Cliente de Exemplo".into(),
+        address: Some("Rua Um".into()),
+        city: Some("Porto".into()),
+        postal_code: Some("4000-001".into()),
+        country: Some("PT".into()),
+        is_taxable_person: Some(None),
+    }
+}
+
+fn product(code: &str) -> ProductContent {
+    ProductContent {
+        code: Some(code.into()),
+        kind: "S".into(),
+        description: "Consultoria".into(),
+        unit: "h".into(),
+    }
+}
+
+async fn create(it: &Setup, id: Uuid, content: &CustomerContent) -> CustomerResult {
+    let company = it.company.id;
+    it.issuer
+        .create_customer(company, &it.company.ana, id, content)
+        .await
+}
+
+async fn change(it: &Setup, id: Uuid, content: &CustomerContent) -> CustomerResult {
+    let company = it.company.id;
+    it.issuer
+        .change_customer(company, &it.company.ana, id, content)
+        .await
+}
+
+type CustomerResult = Result<SavedCustomer, RecordError<SavedCustomer>>;
+type ProductResult = Result<SavedProduct, RecordError<SavedProduct>>;
+
+fn told(problems: &[FieldProblem]) -> Vec<(&'static str, &'static str)> {
+    problems
+        .iter()
+        .map(|it| (it.code.code(), it.field.unwrap()))
+        .collect()
+}
+
+fn problems<T: std::fmt::Debug>(
+    result: Result<T, RecordError<T>>,
+) -> Vec<(&'static str, &'static str)> {
+    match result {
+        Err(RecordError::Invalid(problems)) => told(&problems),
+        result => panic!("{result:?}"),
+    }
+}
+
+#[tokio::test]
+async fn creates_and_changes_a_customer() {
+    let it = setup().await;
+    let id = Uuid::now_v7();
+    let first = create(&it, id, &customer("C2")).await.unwrap();
+    assert_eq!((first.id, first.has_documents), (id, false));
+    assert_eq!(first.content, customer("C2"));
+    assert_eq!(first.warnings, []);
+    // The answer got lost.
+    assert_eq!(create(&it, id, &customer("C2")).await.unwrap(), first);
+    let result = create(&it, id, &customer("C3")).await;
+    assert!(matches!(result, Err(RecordError::Exists(saved)) if *saved == first));
+    let taken = [("taken", "code")];
+    let other = Uuid::now_v7();
+    assert_eq!(problems(create(&it, other, &customer("C1")).await), taken);
+    assert_eq!(problems(change(&it, id, &customer("C1")).await), taken);
+
+    let moved = CustomerContent {
+        nif: None,
+        address: Some("Rua Nova".into()),
+        ..customer("C3")
+    };
+    let saved = change(&it, id, &moved).await.unwrap();
+    assert_eq!(saved.content, moved);
+    let result = change(&it, other, &moved).await;
+    assert!(matches!(
+        result,
+        Err(RecordError::Other(IssueError::NotFound))
+    ));
+}
+
+#[tokio::test]
+async fn creates_and_changes_a_product() {
+    let mut it = setup().await;
+    let (company, id) = (it.company.id, Uuid::now_v7());
+    let content = product("P2");
+    let create = async |id: Uuid, content: &ProductContent| -> ProductResult {
+        it.issuer
+            .create_product(company, &it.company.ana, id, content)
+            .await
+    };
+    let first = create(id, &content).await.unwrap();
+    assert_eq!(first.content, content);
+    assert_eq!(create(id, &content).await.unwrap(), first);
+    let result = create(id, &product("P3")).await;
+    assert!(matches!(result, Err(RecordError::Exists(saved)) if *saved == first));
+    let taken = [("taken", "code")];
+    let other = Uuid::now_v7();
+    assert_eq!(problems(create(other, &product("P1")).await), taken);
+    let nothing = ProductContent {
+        code: Some(String::new()),
+        kind: "X".into(),
+        description: "A".into(),
+        unit: "a".repeat(21),
+    };
+    assert_eq!(
+        problems(create(other, &nothing).await),
+        [
+            ("required", "code"),
+            ("invalid", "kind"),
+            ("too_short", "description"),
+            ("too_long", "unit"),
+        ]
+    );
+    // Whoever explains it says how many characters it needs.
+    let Err(RecordError::Invalid(found)) = create(other, &nothing).await else {
+        panic!("it was saved");
+    };
+    let values: Vec<_> = found.iter().map(|it| it.value.as_deref()).collect();
+    assert_eq!(values, [None, None, Some("2"), None]);
+
+    // Despacho n.º 8632/2014, 3.3.5: after the first document, the description is locked.
+    it.issue().await;
+    let change = async |id: Uuid, content: &ProductContent| -> ProductResult {
+        it.issuer
+            .change_product(company, &it.company.ana, id, content)
+            .await
+    };
+    assert_eq!(problems(change(id, &product("P1")).await), taken);
+    let id = it.company.product;
+    let other_unit = ProductContent {
+        unit: "dia".into(),
+        kind: "O".into(),
+        ..product("P1")
+    };
+    let saved = change(id, &other_unit).await.unwrap();
+    assert!(saved.has_documents);
+    assert_eq!(saved.content, other_unit);
+    let locked = [("has_documents", "code")];
+    assert_eq!(problems(change(id, &product("P9")).await), locked);
+    let renamed = ProductContent {
+        description: "Outra".into(),
+        ..other_unit
+    };
+    let locked = [("has_documents", "description")];
+    assert_eq!(problems(change(id, &renamed).await), locked);
+}
+
+/// Whoever writes an invoice in a hurry doesn't have to think of a code.
+#[tokio::test]
+async fn the_server_chooses_the_codes_that_nobody_wrote() {
+    let mut it = setup().await;
+    let company = it.company.id;
+    let nameless = CustomerContent {
+        code: None,
+        ..customer("")
+    };
+    let code = |saved: &SavedCustomer| saved.content.code.clone().unwrap();
+    let id = Uuid::now_v7();
+    let first = create(&it, id, &nameless).await.unwrap();
+    assert_eq!(code(&first), "1");
+    // The answer got lost.
+    assert_eq!(create(&it, id, &nameless).await.unwrap(), first);
+    let other = CustomerContent {
+        name: "Outro".into(),
+        ..nameless.clone()
+    };
+    let result = create(&it, id, &other).await;
+    assert!(matches!(result, Err(RecordError::Exists(saved)) if *saved == first));
+    // It counts by itself, and only skips the ones that someone wrote. Some of them have the size of a
+    // NIF, which could be the one of another person.
+    for written in [
+        "3",
+        "7",
+        "0001",
+        "X100",
+        "41",
+        "599999993",
+        "999999990",
+        "999999999",
+        "9999999999",
+    ] {
+        let written = create(&it, Uuid::now_v7(), &customer(written)).await;
+        assert!(written.is_ok());
+    }
+    for expected in ["2", "4"] {
+        let next = create(&it, Uuid::now_v7(), &nameless).await.unwrap();
+        assert_eq!(code(&next), expected);
+    }
+    // Neither does it give one again.
+    let gone = "delete from customers where code = '4'";
+    assert_eq!(it.company.run(&mut it.app, gone).await.unwrap(), 1);
+    // Changing something else leaves it as it is.
+    let changed = change(&it, id, &other).await.unwrap();
+    assert_eq!(
+        (code(&changed).as_str(), changed.content.name),
+        ("1", "Outro".into())
+    );
+
+    // Many at the same time never get the same one.
+    let mut writers = JoinSet::new();
+    for _ in 0..8 {
+        let (issuer, content) = (Arc::clone(&it.issuer), nameless.clone());
+        let ana = it.company.ana.clone();
+        writers.spawn(async move {
+            let id = Uuid::now_v7();
+            issuer.create_customer(company, &ana, id, &content).await
+        });
+    }
+    let mut codes: Vec<u32> = writers
+        .join_all()
+        .await
+        .into_iter()
+        .map(|saved| saved.unwrap().content.code.unwrap().parse().unwrap())
+        .collect();
+    codes.sort_unstable();
+    assert_eq!(codes, [5, 6, 8, 9, 10, 11, 12, 13]);
+    // Another program can have numbered all of them.
+    for code in 14..=30 {
+        let written = customer(&code.to_string());
+        assert!(create(&it, Uuid::now_v7(), &written).await.is_ok());
+    }
+    let next = create(&it, Uuid::now_v7(), &nameless).await.unwrap();
+    assert_eq!(code(&next), "31");
+
+    let nameless = ProductContent {
+        code: None,
+        ..product("")
+    };
+    let id = Uuid::now_v7();
+    let create = async |id| -> SavedProduct {
+        it.issuer
+            .create_product(company, &it.company.ana, id, &nameless)
+            .await
+            .unwrap()
+    };
+    let many = (2..=15).map(|code| code.to_string());
+    let others = ["0001", "999999990", "999999999", "9999999999"].map(String::from);
+    for written in many.chain(others) {
+        let (id, content) = (Uuid::now_v7(), product(&written));
+        let written = it
+            .issuer
+            .create_product(company, &it.company.ana, id, &content);
+        assert!(written.await.is_ok());
+    }
+    let first = create(id).await;
+    assert_eq!(first.content.code.as_deref(), Some("1"));
+    assert_eq!(create(id).await, first);
+    let second = create(Uuid::now_v7()).await;
+    assert_eq!(second.content.code.as_deref(), Some("16"));
+    let changed = it
+        .issuer
+        .change_product(company, &it.company.ana, id, &nameless)
+        .await;
+    assert_eq!(changed.unwrap(), first);
+}
+
+/// Whoever left the code empty can't do anything about a code that exists.
+#[tokio::test]
+async fn the_server_chooses_again_if_someone_takes_the_code() {
+    let it = setup().await;
+    let company = it.company.id;
+    let nameless = CustomerContent {
+        code: None,
+        ..customer("")
+    };
+    // Two people are writing the next two codes, and haven't finished.
+    let mut writing = Vec::new();
+    for code in ["1", "2"] {
+        let mut other = it.server.connect(APP).await;
+        let insert = format!(
+            "{};
+             insert into customers (company_id, code, name, address, city, postal_code, country)
+                 values ('{company}', '{code}', 'Outro', 'Rua', 'Porto', '4000-001', 'PT')",
+            it.company.begin()
+        );
+        other.execute(sqlx::AssertSqlSafe(insert)).await.unwrap();
+        writing.push(other);
+    }
+    let (issuer, content) = (Arc::clone(&it.issuer), nameless.clone());
+    let ana = it.company.ana.clone();
+    let creating = tokio::spawn(async move {
+        let id = Uuid::now_v7();
+        issuer.create_customer(company, &ana, id, &content).await
+    });
+    let mut admin = it.server.connect(ADMIN).await;
+    for mut other in writing {
+        let is_waiting = "select pid from pg_stat_activity
+            where wait_event_type = 'Lock' and usename = 'open_fatura_app'";
+        while admin.fetch_optional(is_waiting).await.unwrap().is_none() {
+            assert!(!creating.is_finished());
+            sleep(Duration::from_millis(10)).await;
+        }
+        other.execute("commit").await.unwrap();
+        // Until it stops waiting for this one.
+        sleep(Duration::from_millis(200)).await;
+    }
+    let saved = creating.await.unwrap().unwrap();
+    assert_eq!(saved.content.code.as_deref(), Some("3"));
+
+    // It doesn't try forever.
+    let mut owner = it.server.connect(OWNER).await;
+    let never = "create function save_nothing() returns trigger language plpgsql
+            as $$ begin return null; end $$;
+        create trigger saves_nothing before insert on customers
+            for each row execute function save_nothing()";
+    owner.execute(never).await.unwrap();
+    let trying = create(&it, Uuid::now_v7(), &nameless);
+    let result = timeout(Duration::from_secs(10), trying).await.unwrap();
+    assert!(
+        matches!(result, Err(RecordError::Other(IssueError::Busy))),
+        "{result:?}"
+    );
+}
+
+/// Something that only knew the fields from before doesn't erase what someone wrote.
+#[tokio::test]
+async fn a_field_that_is_missing_stays_as_it_was() {
+    let it = setup().await;
+    let id = Uuid::now_v7();
+    let read = |written: serde_json::Value| -> CustomerContent {
+        serde_json::from_value(written).unwrap()
+    };
+    let known = serde_json::json!({ "code": "C2", "name": "Um", "is_taxable_person": false });
+    create(&it, id, &read(known)).await.unwrap();
+    let is_person = |saved: &SavedCustomer| {
+        let content = serde_json::to_value(&saved.content).unwrap();
+        content["is_taxable_person"].clone()
+    };
+    let older = read(serde_json::json!({ "code": "C2", "name": "Dois" }));
+    let saved = change(&it, id, &older).await.unwrap();
+    assert_eq!(saved.content.name, "Dois");
+    assert_eq!(is_person(&saved), false);
+    // Someone else may already have written it when the answer gets lost.
+    assert_eq!(create(&it, id, &older).await.unwrap(), saved);
+    // Nobody knows any more, and says so.
+    let unknown = serde_json::json!({ "code": "C2", "name": "Dois", "is_taxable_person": null });
+    let saved = change(&it, id, &read(unknown)).await.unwrap();
+    assert!(is_person(&saved).is_null());
+}
+
+/// Portaria n.º 302/2016, annex I, 2.2. Everything at once, and before any draft uses it.
+#[tokio::test]
+async fn refuses_customers_that_no_document_could_have() {
+    let it = setup().await;
+    let empty = CustomerContent {
+        code: Some(String::new()),
+        nif: Some(String::new()),
+        name: String::new(),
+        address: Some(String::new()),
+        city: Some(String::new()),
+        postal_code: Some(String::new()),
+        country: Some(String::new()),
+        is_taxable_person: Some(None),
+    };
+    let long = CustomerContent {
+        code: Some("é".repeat(31)),
+        nif: Some("5".repeat(31)),
+        name: "é".repeat(101),
+        address: Some("é".repeat(211)),
+        city: Some("é".repeat(51)),
+        postal_code: Some("0".repeat(21)),
+        country: Some("Portugal".into()),
+        is_taxable_person: Some(None),
+    };
+    let fields = [
+        "code",
+        "nif",
+        "name",
+        "address",
+        "city",
+        "postal_code",
+        "country",
+    ];
+    let id = Uuid::now_v7();
+    for (content, code, exception) in [(empty, "required", "nif"), (long, "too_long", "country")] {
+        let expected =
+            fields.map(|field| (if field == exception { "invalid" } else { code }, field));
+        assert_eq!(problems(create(&it, id, &content).await), expected);
+    }
+    let with = |change: fn(&mut CustomerContent)| {
+        let mut content = customer("C2");
+        change(&mut content);
+        content
+    };
+    for (content, expected) in [
+        (
+            with(|it| it.code = Some("Consumidor Final".into())),
+            ("reserved", "code"),
+        ),
+        (
+            with(|it| it.code = Some("C2-9f3a12bc45de6789".into())),
+            ("reserved", "code"),
+        ),
+        (
+            with(|it| it.nif = Some("599 999 993".into())),
+            ("invalid_characters", "nif"),
+        ),
+        (
+            with(|it| it.nif = Some("59*999993".into())),
+            ("invalid_characters", "nif"),
+        ),
+        (
+            with(|it| it.nif = Some("5999\u{85}9993".into())),
+            ("invalid_characters", "nif"),
+        ),
+        (
+            with(|it| it.name = "a\0b".into()),
+            ("invalid_characters", "name"),
+        ),
+        (
+            with(|it| it.country = Some("XX".into())),
+            ("invalid", "country"),
+        ),
+        (
+            with(|it| it.country = Some("PT-AC".into())),
+            ("invalid", "country"),
+        ),
+        (
+            with(|it| it.country = Some("pt".into())),
+            ("invalid", "country"),
+        ),
+    ] {
+        assert_eq!(problems(create(&it, id, &content).await), [expected]);
+    }
+    // The longest and the oddest that fit.
+    let odd = CustomerContent {
+        code: Some("é".repeat(30)),
+        nif: Some("ESX-1234567/L".into()),
+        name: "ł".repeat(100),
+        address: Some("\t\n☀".repeat(70)),
+        city: Some("é".repeat(50)),
+        postal_code: Some("0".repeat(20)),
+        country: Some("ES".into()),
+        is_taxable_person: Some(None),
+    };
+    assert_eq!(create(&it, id, &odd).await.unwrap().warnings, []);
+}
+
+/// After the first document it can be too late to correct them.
+#[tokio::test]
+async fn refuses_letters_that_no_pdf_could_show() {
+    let it = setup().await;
+    let id = Uuid::now_v7();
+    let odd = CustomerContent {
+        nif: Some("5😀".into()),
+        name: "Ana 😀 北 😀".into(),
+        address: Some("\u{200b}".into()),
+        city: Some("  ".into()),
+        postal_code: Some("1000\u{7f}".into()),
+        ..customer("C2")
+    };
+    let Err(RecordError::Invalid(found)) = create(&it, id, &odd).await else {
+        panic!("it was saved");
+    };
+    assert_eq!(
+        told(&found),
+        [
+            ("cannot_print", "nif"),
+            ("cannot_print", "name"),
+            ("required", "address"),
+            ("required", "city"),
+            ("cannot_print", "postal_code"),
+        ]
+    );
+    let values = found.iter().map(|it| it.value.as_deref());
+    let expected = [Some("😀"), Some("😀北"), None, None, Some("\u{7f}")];
+    assert_eq!(values.collect::<Vec<_>>(), expected);
+    let odd = ProductContent {
+        description: "Bolo 🎂".into(),
+        unit: "\u{3000}".into(),
+        ..product("P2")
+    };
+    let result = it
+        .issuer
+        .create_product(it.company.id, &it.company.ana, id, &odd);
+    assert_eq!(
+        problems(result.await),
+        [("cannot_print", "description"), ("required", "unit")]
+    );
+}
+
+/// Nobody would see the difference between two of these on paper.
+#[tokio::test]
+async fn refuses_a_nif_with_characters_that_nobody_sees() {
+    let it = setup().await;
+    for (number, nif) in [
+        "\u{200b}",
+        "599999993\u{200b}",
+        "5999\u{ad}99993",
+        "\u{feff}599999993",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        // The database would only say the first one.
+        let odd = CustomerContent {
+            nif: Some(nif.into()),
+            name: "a".repeat(101),
+            ..customer("C2")
+        };
+        let result = create(&it, Uuid::now_v7(), &odd).await;
+        assert_eq!(
+            problems(result),
+            [("invalid_characters", "nif"), ("too_long", "name")],
+            "{number}"
+        );
+    }
+}
+
+/// The table takes fewer letters in a NIF than a PDF can write (0010_nif.sql).
+#[tokio::test]
+async fn says_which_field_it_is_if_only_the_database_refuses_a_nif() {
+    let it = setup().await;
+    let odd = |code: &str, nif: &str| CustomerContent {
+        nif: Some(nif.into()),
+        ..customer(code)
+    };
+    let refused = [("invalid_characters", "nif")];
+    // The second one has a dash instead of a hyphen.
+    for text in ["5€", "ES—A1"] {
+        let created = create(&it, Uuid::now_v7(), &odd("C2", text)).await;
+        assert_eq!(problems(created), refused, "{text}");
+        let changed = change(&it, it.company.customer, &odd("C1", text)).await;
+        assert_eq!(problems(changed), refused, "{text}");
+    }
+
+    // The rest of what a NIF can't have was already looked for, unless the table changes.
+    let mut owner = it.server.connect(OWNER).await;
+    let stricter = "alter table customers drop constraint customers_nif_check,
+        add constraint customers_nif_check check (nif <> '5-5') not valid";
+    owner.execute(stricter).await.unwrap();
+    let created = create(&it, Uuid::now_v7(), &odd("C2", "5-5")).await;
+    assert_eq!(problems(created), refused);
+}
+
+/// What a document locked stays as it is, so refusing it would only stop the rest from changing.
+#[tokio::test]
+async fn an_old_record_can_still_change() {
+    let mut it = setup().await;
+    let company = it.company.id;
+    let old = ProductContent {
+        description: "Bolo 🎂".into(),
+        unit: "cx 😀".into(),
+        ..product("P1")
+    };
+    let set = "update products set description = 'Bolo 🎂', unit = 'cx 😀'";
+    it.company.run(&mut it.app, set).await.unwrap();
+    let letters = [("cannot_print", "description"), ("cannot_print", "unit")];
+    let id = it.company.product;
+    let result = it
+        .issuer
+        .change_product(company, &it.company.ana, id, &old)
+        .await;
+    assert_eq!(problems(result), letters);
+    it.tamper("update products set has_documents = true").await;
+    // The unit can still change, so it has to.
+    let result = it
+        .issuer
+        .change_product(company, &it.company.ana, id, &old)
+        .await;
+    assert_eq!(problems(result), letters[1..]);
+    let right = ProductContent {
+        unit: "cx".into(),
+        ..old
+    };
+    let result = it
+        .issuer
+        .change_product(company, &it.company.ana, id, &right)
+        .await;
+    assert_eq!(result.unwrap().content, right);
+    let other = ProductContent {
+        description: "Bolos 🎂".into(),
+        ..right
+    };
+    let result = it
+        .issuer
+        .change_product(company, &it.company.ana, id, &other)
+        .await;
+    assert_eq!(problems(result), letters[..1]);
+
+    // Without a NIF, the name is what is locked, until someone adds one.
+    let id = it.company.customer;
+    let set = "update customers set name = 'Loja 😀', nif = null, has_documents = true";
+    it.tamper(set).await;
+    let nameless = CustomerContent {
+        nif: None,
+        name: "Loja 😀".into(),
+        address: Some("Rua Nova".into()),
+        ..customer("C1")
+    };
+    let saved = change(&it, id, &nameless).await.unwrap();
+    assert_eq!(saved.content.address, nameless.address);
+    let with_nif = CustomerContent {
+        nif: Some("599999993".into()),
+        ..nameless.clone()
+    };
+    let name = [("cannot_print", "name")];
+    assert_eq!(problems(change(&it, id, &with_nif).await), name);
+    // With one, it's the NIF that is locked, and the name isn't.
+    let set = "update customers set name = 'Loja', nif = E'5\\u200b'";
+    it.tamper(set).await;
+    let odd = CustomerContent {
+        nif: Some("5\u{200b}".into()),
+        ..nameless
+    };
+    assert_eq!(problems(change(&it, id, &odd).await), name);
+    let renamed = CustomerContent {
+        name: "Loja Nova".into(),
+        ..odd
+    };
+    let saved = change(&it, id, &renamed).await.unwrap();
+    assert_eq!(saved.content.name, "Loja Nova");
+}
+
+/// None of these is certainly wrong, so none is refused.
+#[tokio::test]
+async fn warns_about_customers_that_may_be_wrong() {
+    let it = setup().await;
+    let without_nif = ("customer_without_nif", "nif");
+    let mistake = ("nif_check_digit", "nif");
+    for (nif, country, expected) in [
+        (Some("599999993"), "PT", &[][..]),
+        (Some("599999992"), "PT", &[mistake]),
+        (Some("59999999"), "PT", &[mistake]),
+        // No first digit is refused, because the AT adds new ones.
+        (Some("400000001"), "PT", &[mistake]),
+        (Some("400000000"), "PT", &[mistake]),
+        // Other countries have other sums.
+        (Some("599999992"), "ES", &[]),
+        // The same as not having it.
+        (
+            Some("599999992"),
+            "Desconhecido",
+            &[("customer_without_address", "address")],
+        ),
+        (None, "PT", &[without_nif]),
+        (None, "ES", &[without_nif]),
+        (Some("999999990"), "PT", &[without_nif]),
+    ] {
+        let id = Uuid::now_v7();
+        let content = CustomerContent {
+            nif: nif.map(Into::into),
+            country: Some(country.into()),
+            ..customer(&id.simple().to_string()[..30])
+        };
+        let saved = create(&it, id, &content).await.unwrap();
+        assert_eq!(told(&saved.warnings), expected, "{country}");
+        assert_eq!(create(&it, id, &content).await.unwrap(), saved);
+    }
+    let id = Uuid::now_v7();
+    let nowhere = CustomerContent {
+        nif: None,
+        address: None,
+        city: None,
+        postal_code: None,
+        country: None,
+        ..customer("C2")
+    };
+    let saved = create(&it, id, &nowhere).await.unwrap();
+    let without_address = ("customer_without_address", "address");
+    assert_eq!(told(&saved.warnings), [without_nif, without_address]);
+    assert_eq!(saved.content, nowhere);
+    // Whoever writes what documents have says the same.
+    let written = CustomerContent {
+        address: Some("Desconhecido".into()),
+        ..nowhere.clone()
+    };
+    assert_eq!(create(&it, id, &written).await.unwrap(), saved);
+
+    // An invoice only needs them for a taxable person (Código do IVA, article 36(5)(a)).
+    for (known, expected) in [
+        (Some(true), &[without_nif, without_address][..]),
+        (Some(false), &[]),
+    ] {
+        let content = CustomerContent {
+            is_taxable_person: Some(known),
+            ..nowhere.clone()
+        };
+        let saved = change(&it, id, &content).await.unwrap();
+        assert_eq!(told(&saved.warnings), expected, "{known:?}");
+        assert_eq!(saved.content.is_taxable_person, Some(known));
+    }
+    // A mistake is still a mistake.
+    let person = CustomerContent {
+        nif: Some("599999992".into()),
+        is_taxable_person: Some(Some(false)),
+        ..customer("C2")
+    };
+    let saved = change(&it, id, &person).await.unwrap();
+    assert_eq!(told(&saved.warnings), [mistake]);
+}
+
+/// Despacho n.º 8632/2014, 3.3.3 and 3.3.4.
+#[tokio::test]
+async fn says_what_a_document_locked_in_a_customer() {
+    let mut it = setup().await;
+    let id = it.company.customer;
+    // Until the first document, everything can change.
+    let nameless = CustomerContent {
+        nif: None,
+        ..customer("C1")
+    };
+    change(&it, id, &nameless).await.unwrap();
+    assert!(!it.issue().await.customer_nif.is_empty());
+
+    let renamed = CustomerContent {
+        name: "Outro".into(),
+        ..nameless.clone()
+    };
+    let locked = |field| [("has_documents", field)];
+    assert_eq!(problems(change(&it, id, &renamed).await), locked("name"));
+    let recoded = CustomerContent {
+        code: Some("C9".into()),
+        ..nameless
+    };
+    assert_eq!(problems(change(&it, id, &recoded).await), locked("code"));
+    // The NIF can be added, and with it the name can change.
+    let named = CustomerContent {
+        nif: Some("599999993".into()),
+        ..renamed
+    };
+    assert!(change(&it, id, &named).await.unwrap().has_documents);
+    let other = CustomerContent {
+        nif: Some("999999990".into()),
+        ..named
+    };
+    assert_eq!(problems(change(&it, id, &other).await), locked("nif"));
+}
+
+#[tokio::test]
+async fn a_company_only_changes_its_own_records() {
+    let it = setup().await;
+    let other = Company::new(&it.server, 1).await;
+    let (id, content) = (it.company.customer, customer("C1"));
+    let missing = it
+        .issuer
+        .change_customer(other.id, &other.ana, id, &content)
+        .await;
+    assert!(matches!(
+        missing,
+        Err(RecordError::Other(IssueError::NotFound))
+    ));
+    // The other company can have a customer with the same identifier.
+    let theirs = customer("C2");
+    let create = it
+        .issuer
+        .create_customer(other.id, &other.ana, id, &theirs)
+        .await;
+    assert!(create.is_ok());
+    assert!(change(&it, id, &content).await.is_ok());
+}
