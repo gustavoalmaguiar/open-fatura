@@ -11,7 +11,7 @@ use open_fatura_servidor::{
     Issuer, Keys, Producer, Session, SigningProgram, create_company,
 };
 use open_fatura_servidor_protocol::signing::{SignRequest, listen};
-use open_fatura_testes::{Signer, generate_key, serve};
+use open_fatura_testes::{Signer, key_to_keep, serve};
 use sha2::{Digest, Sha256};
 use sqlx::postgres::{PgConnectOptions, PgConnection, PgPool, PgPoolOptions};
 use sqlx::{AssertSqlSafe, Connection, Executor, Row};
@@ -257,7 +257,7 @@ fn run(folder: &Path) -> io::Result<Child> {
 /// The signing program, in a process of its own, with a key made on the spot.
 pub struct Signing {
     folder: PathBuf,
-    process: Child,
+    process: Option<Child>,
 }
 
 impl Signing {
@@ -273,10 +273,28 @@ impl Signing {
     pub fn in_folder(server: &Server, name: &str, key_version: u32) -> Self {
         let folder = server.folder.join(name);
         fs::create_dir(&folder).unwrap();
-        generate_key(&folder).unwrap();
+        // In a folder where only this user can enter, and that goes away with the test.
+        fs::write(folder.join("key"), key_to_keep().unwrap()).unwrap();
         fs::write(folder.join("version"), key_version.to_string()).unwrap();
+        let public = kept_in(&folder).public_key().unwrap();
+        fs::write(folder.join("public-key.txt"), public).unwrap();
         Self {
-            process: sign_in(&folder),
+            process: Some(sign_in(&folder)),
+            folder,
+        }
+    }
+
+    /// For [`real_producer`], which takes no key for tests. It's in this process, and can't be killed.
+    pub fn of_a_producer(server: &Server) -> Self {
+        let folder = server.folder.join("producer");
+        fs::create_dir(&folder).unwrap();
+        let signer = Signer::of_a_producer(1).unwrap();
+        fs::write(folder.join("version"), "1").unwrap();
+        fs::write(folder.join("public-key.txt"), signer.public_key().unwrap()).unwrap();
+        let listener = listen(&folder.join("s")).unwrap();
+        std::thread::spawn(move || serve(listener, signer));
+        Self {
+            process: None,
             folder,
         }
     }
@@ -311,26 +329,35 @@ impl Signing {
         self.folder.join("s")
     }
 
-    pub fn private_key(&self) -> PathBuf {
-        self.folder.join("private-key.pem")
+    /// Signs with the same key, whatever it's asked.
+    pub fn signer(&self) -> Signer {
+        kept_in(&self.folder)
     }
 
     /// Without any warning, as when the machine runs out of memory.
     pub fn kill(&mut self) {
-        self.process.kill().unwrap();
-        self.process.wait().unwrap();
+        let process = self.process.as_mut().unwrap();
+        process.kill().unwrap();
+        process.wait().unwrap();
     }
 
     pub fn restart(&mut self) {
-        self.process = sign_in(&self.folder);
+        self.process = Some(sign_in(&self.folder));
     }
 }
 
 impl Drop for Signing {
     fn drop(&mut self) {
-        let _ = self.process.kill();
-        let _ = self.process.wait();
+        if let Some(process) = &mut self.process {
+            let _ = process.kill();
+            let _ = process.wait();
+        }
     }
+}
+
+fn kept_in(folder: &Path) -> Signer {
+    let read = |name| fs::read_to_string(folder.join(name)).unwrap();
+    Signer::kept(&read("key"), read("version").parse().unwrap()).unwrap()
 }
 
 const SIGNING_FOLDER: &str = "OPEN_FATURA_TEST_SIGNING_FOLDER";
@@ -366,10 +393,7 @@ fn signing_program() {
         return;
     };
     let folder = Path::new(&folder);
-    let version = fs::read_to_string(folder.join("version")).unwrap();
-    let key = folder.join("private-key.pem");
-    let signer = Signer::load(&key, version.parse().unwrap()).unwrap();
-    serve(listen(&folder.join("s")).unwrap(), signer);
+    serve(listen(&folder.join("s")).unwrap(), kept_in(folder));
 }
 
 pub const DETAILS: CompanyDetails = CompanyDetails {
@@ -966,7 +990,7 @@ impl Setup {
         for (number, line) in (1..).zip(&mut document.lines) {
             line.line_number = number;
         }
-        let signer = Signer::load(&self.signing.private_key(), 1).unwrap();
+        let signer = self.signing.signer();
         let signed = signer.sign(&SignRequest {
             date: document.date.clone(),
             system_entry_date: document.system_entry_date.clone(),

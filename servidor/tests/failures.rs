@@ -9,7 +9,6 @@ use open_fatura_servidor::{
     Cancellation, CorrectionError, Document, IssueError, Issuer, SignerError, SigningProgram,
 };
 use open_fatura_servidor_protocol::signing::{SignRequest, SignResponse};
-use open_fatura_testes::Signer;
 use sqlx::Executor;
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
@@ -54,7 +53,7 @@ async fn a_bad_signing_program_never_uses_a_number() {
     let company = Company::new(&server, 1).await;
     let draft = company.draft(&mut app).await;
 
-    let private_key = signing.private_key();
+    let signer = signing.signer();
     let nobody = SigningProgram::new(server.folder().join("nobody"));
     let silent = impostor(&server, |stream| {
         read(&stream);
@@ -83,10 +82,7 @@ async fn a_bad_signing_program_never_uses_a_number() {
     let other_document = impostor(&server, move |mut stream| {
         let mut request: SignRequest = serde_json::from_str(&read(&stream)).unwrap();
         request.gross = "1.00".into();
-        let signature = Signer::load(&private_key, 1)
-            .unwrap()
-            .sign(&request)
-            .unwrap();
+        let signature = signer.sign(&request).unwrap();
         let answer = SignResponse::Signed {
             signature,
             key_version: 1,
@@ -130,7 +126,7 @@ async fn what_changes_half_way_is_read_again() {
     let signing = Signing::start(&server);
     let mut app = server.connect(APP).await;
     let mut other = server.connect(APP).await;
-    let signer = Signer::load(&signing.private_key(), 1).unwrap();
+    let signer = signing.signer();
     let runtime = tokio::runtime::Handle::current();
     let (sender, changes) = std::sync::mpsc::channel::<(Company, &str)>();
     // The document waits here for its signature, so this is where someone else gets in.
@@ -167,7 +163,7 @@ async fn whoever_changes_a_draft_waits_while_it_is_issued() {
     let server = Server::new().await;
     let signing = Signing::start(&server);
     let mut app = server.connect(APP).await;
-    let signer = Signer::load(&signing.private_key(), 1).unwrap();
+    let signer = signing.signer();
     let runtime = tokio::runtime::Handle::current();
     let (sender, saves) = std::sync::mpsc::channel();
     let slow = impostor(&server, move |mut stream| {
@@ -212,7 +208,7 @@ async fn others_go_on_writing_drafts_while_one_is_issued() {
     other.execute("set lock_timeout = '1s'").await.unwrap();
     let company = Company::new(&server, 1).await;
     let draft = company.draft(&mut app).await;
-    let signer = Signer::load(&signing.private_key(), 1).unwrap();
+    let signer = signing.signer();
     let runtime = tokio::runtime::Handle::current();
     let writer = company.clone();
     let slow = impostor(&server, move |mut stream| {
@@ -450,7 +446,7 @@ async fn whoever_changes_what_a_note_corrects_waits_while_it_is_issued() {
     let first = company.note(&mut app, series, invoice, &half).await;
     company.issue(&good, first).await.unwrap();
     let second = company.note(&mut app, series, invoice, &half).await;
-    let signer = Signer::load(&signing.private_key(), 1).unwrap();
+    let signer = signing.signer();
     let runtime = tokio::runtime::Handle::current();
     let (other, admin) = (Arc::clone(&good), company.clone());
     let slow = impostor(&server, move |mut stream| {

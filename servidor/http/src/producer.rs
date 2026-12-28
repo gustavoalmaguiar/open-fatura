@@ -5,7 +5,7 @@
 //! have our name.
 
 use crate::log;
-use open_fatura_servidor::Producer;
+use open_fatura_servidor::{Keys, Producer};
 use std::collections::BTreeSet;
 
 /// It can only be in a program for its own developers to try, and nothing else compiles. It isn't a
@@ -15,9 +15,6 @@ const _: () = assert!(
     cfg!(debug_assertions),
     "no version for others can have a made-up producer: build it without `example-producer`"
 );
-
-/// The NIF of the examples. Nobody has it.
-const EXAMPLE_NIF: &str = "599999993";
 
 /// There is none yet, and then nothing can be issued, because the header would be blank.
 #[cfg(not(feature = "example-producer"))]
@@ -39,7 +36,7 @@ pub(crate) fn producer() -> Producer {
          para nada, e a base de dados não pode ser usada por outra versão.",
     );
     Producer {
-        nif: EXAMPLE_NIF.into(),
+        nif: Producer::MADE_UP.into(),
         name: "Produtor Fictício".into(),
         address: "Rua de Exemplo, 1".into(),
         city: "Lisboa".into(),
@@ -53,9 +50,13 @@ pub(crate) fn producer() -> Producer {
 ///
 /// Another real producer has to open new series (docs/duvidas-at.md, 6.14). That is still to be done: for now
 /// the old ones go on, and the log says it.
-pub(crate) fn check(before: &BTreeSet<String>, producer: &Producer) -> Result<(), String> {
+pub(crate) fn check(
+    before: &BTreeSet<String>,
+    producer: &Producer,
+    keys: &Keys,
+) -> Result<(), String> {
     let others = before.iter().any(|nif| *nif != producer.nif);
-    if producer.nif == EXAMPLE_NIF {
+    if producer.is_made_up() {
         return if others {
             Err(
                 "Esta compilação tem um produtor fictício, e a base de dados tem documentos de uma versão \
@@ -66,12 +67,20 @@ pub(crate) fn check(before: &BTreeSet<String>, producer: &Producer) -> Result<()
             Ok(())
         };
     }
-    if before.contains(EXAMPLE_NIF) {
+    if before.contains(Producer::MADE_UP) {
         return Err(
             "A base de dados tem documentos de um produtor fictício, feitos por uma compilação para \
              experimentar. Crie outra base de dados para esta versão."
                 .into(),
         );
+    }
+    // One without a producer signs nothing, and only shows what others signed.
+    let mut refused = keys.iter().filter(|(_, key)| !producer.takes(key));
+    if let Some((version, _)) = refused.next().filter(|_| producer.is_known()) {
+        return Err(format!(
+            "{version}.txt, em OPEN_FATURA_KEYS, é uma chave que só serve para testes. Esta versão do programa \
+             só aceita as de quem a produz."
+        ));
     }
     if !producer.is_known() {
         log::note(

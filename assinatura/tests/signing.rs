@@ -155,8 +155,9 @@ fn refuses_files_that_are_not_a_private_key() {
 #[test]
 fn refuses_a_key_that_is_only_for_tests() {
     let folder = Folder::new();
-    open_fatura_testes::generate_key(&folder.0).unwrap();
     let key = folder.0.join("private-key.pem");
+    fs::write(&key, open_fatura_testes::key_to_keep().unwrap()).unwrap();
+    fs::set_permissions(&key, fs::Permissions::from_mode(0o600)).unwrap();
     assert!(matches!(Signer::load(&key, 1), Err(KeyError::ForTests)));
 }
 

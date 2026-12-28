@@ -6,7 +6,7 @@ use getrandom::SysRng;
 use open_fatura_motor::PublicKey;
 use open_fatura_servidor_protocol::checks;
 use open_fatura_servidor_protocol::printing::{Row, Sheet};
-use open_fatura_testes::{Signer, WARNING, generate_key, print};
+use open_fatura_testes::{Signer, WARNING, key_to_keep, print};
 use rsa::pkcs8::{EncodePrivateKey, LineEnding};
 use std::fs;
 use std::io::{BufRead, BufReader};
@@ -41,16 +41,10 @@ impl Drop for Running {
     }
 }
 
-#[test]
-fn signing_does_what_the_server_needs() {
-    let folder = Folder::new("sign");
-    let program = env!("CARGO_BIN_EXE_open-fatura-assinatura-de-teste");
-    let mut generate = Command::new(program);
-    generate.arg("generate-key").arg(&folder.0);
-    assert!(generate.status().unwrap().success());
-    let (key, socket) = (folder.0.join("private-key.pem"), folder.0.join("s"));
-    let mut serve = Command::new(program);
-    serve.arg("serve").arg(key).arg("7").arg(&socket);
+/// Starts the one that signs, and waits until it says that it's ready.
+fn sign(folder: &Folder) -> Running {
+    let mut serve = Command::new(env!("CARGO_BIN_EXE_open-fatura-assinatura-de-teste"));
+    serve.arg(folder.0.join("keys")).arg(folder.0.join("s"));
     let mut running = Running(serve.stdout(Stdio::piped()).spawn().unwrap());
     let mut started = String::new();
     let output = running.0.stdout.take().unwrap();
@@ -59,8 +53,35 @@ fn signing_does_what_the_server_needs() {
         started.contains("nada do que assina é uma fatura"),
         "{started}"
     );
-    let key = fs::read_to_string(folder.0.join("public-key.txt")).unwrap();
-    checks::signing_program(&socket, &PublicKey::from_pem(&key).unwrap(), 7);
+    running
+}
+
+/// The public half of each key is there, and nothing else is. A number is never used again.
+#[test]
+fn signing_does_what_the_server_needs() {
+    let folder = Folder::new("sign");
+    let keys = folder.0.join("keys");
+    fs::create_dir(&keys).unwrap();
+    // From the database, to be confirmed.
+    fs::write(keys.join("6.por-confirmar"), "").unwrap();
+    let key = |version: u32| {
+        let key = fs::read_to_string(keys.join(format!("{version}.txt"))).unwrap();
+        PublicKey::from_pem(&key).unwrap()
+    };
+    for version in [7, 8] {
+        let _running = sign(&folder);
+        assert!(!key(version).has_common_exponent());
+        checks::signing_program(&folder.0.join("s"), &key(version), version);
+    }
+    assert_ne!(key(7).to_der(), key(8).to_der());
+    let names = |folder: &Path| {
+        let files = fs::read_dir(folder).unwrap();
+        let mut names: Vec<_> = files.map(|it| it.unwrap().file_name()).collect();
+        names.sort();
+        names
+    };
+    assert_eq!(names(&keys), ["6.por-confirmar", "7.txt", "8.txt"]);
+    assert_eq!(names(&folder.0), ["keys", "s"]);
 }
 
 #[test]
@@ -69,25 +90,20 @@ fn printing_does_what_the_server_needs() {
     checks::printing_program(Path::new(program), checks::QrCode::Written);
 }
 
-/// One with the exponent that everyone else uses. If this program took it, someone could put the real key
-/// here, or take a document signed here for one that was signed with it.
+/// Not even the tests can sign with a key that comes from somewhere else.
 #[test]
-fn only_signs_with_a_key_for_tests() {
-    let folder = Folder::new("real");
-    let path = folder.0.join("private-key.pem");
-    let real = rsa::PrivateKey::new(&mut SysRng, 1024).unwrap();
-    fs::write(&path, real.to_pkcs8_pem(LineEnding::LF).unwrap()).unwrap();
-    let why = Signer::load(&path, 1).err().unwrap().to_string();
+fn only_signs_with_the_keys_that_it_makes() {
+    let other = rsa::PrivateKey::new(&mut SysRng, 1024).unwrap();
+    let other = other.to_pkcs8_pem(LineEnding::LF).unwrap();
+    let why = Signer::kept(&other, 1).err().unwrap();
     assert!(why.contains("for tests"), "{why}");
-    assert!(generate_key(&folder.0).is_err(), "it replaced a key");
-    assert!(Signer::load(&path, 1).is_err(), "it replaced a key");
-
-    let other = Folder::new("made");
-    generate_key(&other.0).unwrap();
-    let path = other.0.join("private-key.pem");
-    assert!(Signer::load(&path, 1).is_ok());
+    let kept = key_to_keep().unwrap();
+    let same = |signer: Signer| signer.public_key().unwrap();
+    let first = same(Signer::kept(&kept, 1).unwrap());
+    assert_eq!(first, same(Signer::kept(&kept, 2).unwrap()));
+    assert_ne!(first, same(Signer::new(1).unwrap()));
     // SAF-T uses 0 for documents of a program without a certificate.
-    assert!(Signer::load(&path, 0).is_err());
+    assert!(Signer::new(0).is_err());
 }
 
 fn sheet(lines: usize) -> Sheet {
@@ -126,9 +142,15 @@ fn pages(sheet: &Sheet) -> Vec<String> {
 fn every_page_says_that_it_is_not_an_invoice() {
     let pages = pages(&sheet(100));
     assert!(pages.len() > 2);
-    for page in pages {
+    for page in &pages {
         assert!(page.contains(WARNING), "{page}");
     }
+    // Whoever cuts the first line would have to cut the total too.
+    let last = pages.last().unwrap();
+    assert!(
+        last.contains("Total 10,00 € (isto não é uma fatura)"),
+        "{last}"
+    );
 }
 
 /// Courier has fewer letters than the font of the invoices. Nothing goes missing without a sign.

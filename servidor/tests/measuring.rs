@@ -64,7 +64,7 @@ async fn prepare() {
     tasks.join_all().await;
     let mut admin = it.server.connect(ADMIN).await;
     admin.execute("vacuum analyze").await.unwrap();
-    let key = it.signing.private_key().with_file_name("public-key.txt");
+    let key = it.signing.socket().with_file_name("public-key.txt");
     let folder = Path::new(&folder);
     fs::copy(key, folder.join("public-key.txt")).unwrap();
     let facts = [

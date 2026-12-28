@@ -52,6 +52,10 @@ impl Keys {
         self.keys.is_empty()
     }
 
+    pub fn iter(&self) -> impl Iterator<Item = (u32, &PublicKey)> {
+        self.keys.iter().map(|(version, key)| (*version, key))
+    }
+
     pub(crate) fn get(&self, version: &u32) -> Option<&PublicKey> {
         self.keys.get(version)
     }

@@ -7,7 +7,7 @@ mod printing;
 mod signing;
 
 pub use printing::{WARNING, print};
-pub use signing::{Signer, generate_key, serve};
+pub use signing::{Signer, key_to_keep, serve};
 
 /// The programs can only be made for whoever develops open-fatura, as the version of the server with a
 /// made-up producer. The tests can still use what is here in a version made for speed.
