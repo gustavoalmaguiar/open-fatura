@@ -130,11 +130,23 @@ UPDATE_CONTRACT=1 cargo test --locked -p open-fatura-servidor-contract
 cd web && pnpm install --frozen-lockfile && pnpm check && pnpm test
 ```
 
-Sabotagens do servidor. O primeiro comando só confirma que todas ainda se aplicam ao código. O segundo corre-as em cópias, em `.cache/sabotages`, e leva cerca de meia hora num MacBook com M5 Pro. Também aceita parte de um nome, para correr só essas.
+Sabotagens do servidor. Uma sabotagem estraga uma proteção de propósito, para ver se algum teste dá por isso. O primeiro comando só confirma que todas ainda se aplicam ao código. O segundo corre-as em cópias, em `.cache/sabotages`, e todas juntas levam perto de meia hora num MacBook com M5 Pro. Também aceita parte de um nome, para correr só essas. O terceiro testa estes programas, sem compilar nada.
 
 ```sh
 scripts/sabotage.py --check
 scripts/sabotage.py
+scripts/test_sabotage.py
+```
+
+Num Mac só cabem 32 Postgres ao mesmo tempo, e com várias pessoas ou agentes a trabalhar esperam uns pelos outros. **No GitHub não esperam:** corre lá as sabotagens de um ramo que já tenhas enviado. Sem `names`, são as que ele acrescentou ou mudou em relação à `main`, e depois as dos ficheiros em que ele mexeu. No fim, o resumo da corrida tem uma tabela com cada uma, e o registo do último job diz o mesmo. São até 200 de cada vez, e um pedido espera pelo anterior. Se houver mais, o resumo diz quantas ficaram de fora. Só quem mantém o projeto as pode pedir. Quem contribui corre as suas no computador.
+
+**Um ramo que corrige uma falha de segurança não se corre lá.** Os resultados são públicos, e uma que não seja apanhada aponta a proteção que falta. Corre-as no computador e segue o [SECURITY.md](SECURITY.md).
+
+```sh
+gh workflow run sabotage-branch.yml -f branch=<ramo>
+gh workflow run sabotage-branch.yml -f branch=<ramo> -f names="parte de um nome; parte de outro"
+gh run list --workflow sabotage-branch.yml
+gh run watch <número> --interval 60 --exit-status
 ```
 
 Medir a exportação do SAF-T, com 100 mil documentos inventados. Leva alguns minutos e não deve haver mais nada a compilar.
