@@ -463,13 +463,42 @@ impl Company {
 
     /// Issues a draft as it is now, or gives the document if it was already issued.
     pub async fn issue(&self, issuer: &Issuer, draft: Uuid) -> Result<Document, IssueError> {
-        let seen = match issuer.draft(self.id, &self.ana, draft).await {
-            Ok(draft) => draft.fingerprint(),
-            Err(IssueError::NotFound) => String::new(),
-            Err(error) => return Err(error),
-        };
-        let issued = issuer.issue(self.request(draft, &seen)).await?;
-        Ok(issued.document)
+        self.issue_confirming(issuer, draft, &[]).await
+    }
+
+    /// The same, for someone who accepted some warnings. At midnight a draft without a date has to be
+    /// seen again, and that isn't what the tests are about.
+    pub async fn issue_confirming(
+        &self,
+        issuer: &Issuer,
+        draft: Uuid,
+        confirmed: &[Warning],
+    ) -> Result<Document, IssueError> {
+        let mut first_day = None;
+        loop {
+            let (seen, today) = match issuer.draft(self.id, &self.ana, draft).await {
+                Ok(draft) => (draft.fingerprint(), draft.today),
+                Err(IssueError::NotFound) => Default::default(),
+                Err(error) => return Err(error),
+            };
+            let request = IssueRequest {
+                confirmed,
+                ..self.request(draft, &seen)
+            };
+            match issuer.issue(request).await {
+                Err(IssueError::DraftChanged)
+                    if first_day.is_none() && self.day_changed(issuer, draft, &today).await =>
+                {
+                    first_day = today;
+                }
+                result => return Ok(result?.document),
+            }
+        }
+    }
+
+    async fn day_changed(&self, issuer: &Issuer, draft: Uuid, before: &Option<String>) -> bool {
+        let now = issuer.draft(self.id, &self.ana, draft).await;
+        before.is_some() && now.is_ok_and(|now| now.today.is_some() && now.today != *before)
     }
 
     /// Cancels a document as an administrator, who has the original.
@@ -690,17 +719,9 @@ impl Setup {
         draft: Uuid,
         confirmed: &[Warning],
     ) -> Result<Document, IssueError> {
-        let Company { id, ana, .. } = &self.company;
-        let seen = match self.issuer.draft(*id, ana, draft).await {
-            Ok(draft) => draft.fingerprint(),
-            Err(IssueError::NotFound) => String::new(),
-            Err(error) => return Err(error),
-        };
-        let request = IssueRequest {
-            confirmed,
-            ..self.company.request(draft, &seen)
-        };
-        Ok(self.issuer.issue(request).await?.document)
+        self.company
+            .issue_confirming(&self.issuer, draft, confirmed)
+            .await
     }
 
     /// Changes rows as someone with full access to the server would, without the protections.

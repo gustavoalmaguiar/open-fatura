@@ -1189,6 +1189,19 @@ async fn drafts_can_be_incomplete() {
     }
 }
 
+/// A final consumer is a choice, and never comes together with a customer.
+#[tokio::test]
+async fn a_draft_has_one_customer() {
+    let server = two_companies().await;
+    let mut app = server.connect(APP).await;
+    let both = "update drafts set final_consumer = true";
+    refused(&mut app, both, "one_customer").await;
+    accepted(&mut app, "update drafts set customer_id = null").await;
+    accepted(&mut app, both).await;
+    let note = "update drafts set corrects_document_id = '{C}8'";
+    refused(&mut app, note, "one_customer").await;
+}
+
 /// A page that is still open can't bring back a draft that is already a document.
 #[tokio::test]
 async fn an_issued_draft_does_not_come_back() {
@@ -1198,6 +1211,22 @@ async fn an_issued_draft_does_not_come_back() {
     refused(&mut app, again, "the draft was already issued").await;
     let new = again.replace("{C}8", "{C}9");
     accepted(&mut app, &new).await;
+}
+
+/// These run with the privileges of the owner of the tables or of the accesses, so an account that nobody
+/// gave them to can't call any. What the application can call is in
+/// `functions_with_more_privileges_also_need_a_session`.
+#[tokio::test]
+async fn nobody_calls_a_privileged_function_by_mistake() {
+    let server = Server::new().await;
+    let mut admin = server.connect(ADMIN).await;
+    admin.execute("create role other login").await.unwrap();
+    let callable = "select coalesce(string_agg(proname, ' ' order by proname), '') as names
+        from pg_proc
+        where pronamespace = 'public'::regnamespace and prosecdef
+            and has_function_privilege('other', oid, 'execute')";
+    let names: String = admin.fetch_one(callable).await.unwrap().get(0);
+    assert_eq!(names, "");
 }
 
 /// The SAF-T header only takes dates from 2000 on, so one document before that would be left out

@@ -691,7 +691,8 @@ async fn corrects_an_invoice_whose_exemption_has_ended() {
 async fn invoices_a_final_consumer_and_credits_it() {
     let mut it = notes().await;
     let draft = it.it.company.draft(&mut it.it.app).await;
-    it.run("update drafts set customer_id = null").await;
+    it.run("update drafts set customer_id = null, final_consumer = true")
+        .await;
     it.invoice = it.it.try_issue(draft).await.unwrap();
     let note = it.credit(&EVERYTHING).await.unwrap();
     assert_eq!(note.customer_id, None);
@@ -1958,7 +1959,7 @@ async fn a_final_consumer_is_not_charged_vat_that_was_in_the_price() {
     let mut it = notes().await;
     let draft = it.it.company.draft(&mut it.it.app).await;
     it.run(
-        "update drafts set customer_id = null;
+        "update drafts set customer_id = null, final_consumer = true;
          update draft_lines set vat_category = 'RED', vat_percent = 6",
     )
     .await;

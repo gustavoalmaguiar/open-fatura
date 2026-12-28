@@ -430,7 +430,7 @@ fn customer_of<'a>(text: &'a str, document: &Document) -> [&'a str; 3] {
 async fn customers_and_products_that_changed() {
     let mut it = setup().await;
     let notes = it.company.add_series(&mut it.app, "NC", "N").await;
-    let consumer = "update drafts set customer_id = null";
+    let consumer = "update drafts set customer_id = null, final_consumer = true";
     let consumer = issue(&mut it, "2026-01-01", consumer).await;
     let first = issue(&mut it, "2026-01-01", "").await;
     let moved = "update customers set address = 'Rua Nova', name = 'Outro nome';

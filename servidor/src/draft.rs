@@ -15,9 +15,17 @@ pub struct Draft {
     pub series_id: Uuid,
     /// `None` for the day in which it's issued.
     pub date: Option<String>,
+    /// The day that the document would have now, if there is no date. The fingerprint changes with it,
+    /// so nobody issues a document with another date than the one they saw. Drafts with a date don't
+    /// have it, and keep the fingerprint they always had.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub today: Option<String>,
     pub cash_vat: bool,
-    /// `None` for a final consumer.
+    /// `None` for a final consumer, or if nobody chose it yet.
     pub customer: Option<DraftCustomer>,
+    /// Nobody chose the customer yet, so it can't be issued. A final consumer has to be chosen too.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub customer_missing: bool,
     /// The invoice that a credit or debit note corrects. `None` in an invoice.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub corrects: Option<DraftCorrection>,
@@ -131,7 +139,7 @@ impl Draft {
         tx: &mut PgConnection,
         draft: Uuid,
     ) -> Result<Option<Self>, sqlx::Error> {
-        let draft: Option<Json<Self>> = sqlx::query_scalar("select draft_json($1)")
+        let draft: Option<Json<Self>> = sqlx::query_scalar("select shown_draft_json($1)")
             .bind(draft)
             .fetch_one(tx)
             .await?;
@@ -312,5 +320,70 @@ impl Draft {
                 })
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Someone may be looking at a draft while the program is updated, and would have to see it again
+    /// if this changed.
+    #[test]
+    fn the_fingerprint_of_a_draft_with_a_date_never_changes() {
+        let text = |value: &str| value.to_string();
+        let line = DraftLine {
+            product: Some(DraftProduct {
+                id: Uuid::from_u128(3),
+                code: text("P1"),
+                kind: text("S"),
+                description: text("Consultoria"),
+                unit: text("h"),
+            }),
+            description: None,
+            quantity: Some(text("1.50")),
+            unit_price: Some(text("10")),
+            discount_percent: text("0"),
+            tax_region: text("PT"),
+            vat_category: Some(text("NOR")),
+            vat_percent: Some(text("23")),
+            exemption_code: None,
+            tax_point_date: None,
+            units_returned: None,
+            corrects: None,
+            vat_correction: None,
+        };
+        let draft = Draft {
+            series_id: Uuid::from_u128(1),
+            date: Some(text("2026-03-10")),
+            today: None,
+            cash_vat: false,
+            customer: None,
+            customer_missing: false,
+            corrects: None,
+            lines: vec![line],
+        };
+        assert_eq!(
+            draft.fingerprint(),
+            "32007d5195c9ab4a168d4851f3429452b71f3dda691e7fd94ebc1cc7dd5bf8a4"
+        );
+        let customer = DraftCustomer {
+            id: Uuid::from_u128(2),
+            code: text("C1"),
+            nif: Some(text("599999993")),
+            name: text("Cliente de Exemplo"),
+            address: text("Rua Um"),
+            city: text("Porto"),
+            postal_code: text("4000-001"),
+            country: text("PT"),
+        };
+        let draft = Draft {
+            customer: Some(customer),
+            ..draft
+        };
+        assert_eq!(
+            draft.fingerprint(),
+            "36486262886fcdbcfdc050f4f80c2d9e204a692abe2d697f0ff2d1b1b140af68"
+        );
     }
 }

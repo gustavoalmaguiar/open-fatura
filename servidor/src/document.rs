@@ -78,6 +78,19 @@ pub struct DocumentTax {
     pub vat: String,
 }
 
+impl DocumentTax {
+    pub(crate) fn all(totals: &Totals) -> Vec<Self> {
+        let taxes = totals.taxes.iter().map(|tax| Self {
+            tax_region: tax.tax_region.code().to_string(),
+            vat_category: tax.vat_category.code().to_string(),
+            vat_percent: tax.vat_percent.to_string(),
+            base: tax.base.to_string(),
+            vat: tax.vat.to_string(),
+        });
+        taxes.collect()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DocumentLine {
     pub line_number: u16,
