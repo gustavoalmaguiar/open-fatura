@@ -1,0 +1,317 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Whole documents are read one at a time, so the memory is the one of the longest, and not of all together.
+//!
+//! Here, Postgres makes the first one and fails in the second. Whoever looks at the first one before asking
+//! for the next notices what is wrong with it. Whoever reads them all before that only gets the error.
+#![allow(clippy::unwrap_used)]
+
+mod common;
+
+use common::{ADMIN, Setup, checker, issuer, setup};
+use open_fatura_assinatura::{SignRequest, Signer};
+use open_fatura_servidor::{
+    Document, ExportRequest, IssueError, Period, Receipt, ReceiptContent, ReceiptContentLine,
+    ReceiptError, ReceiptPayment, ReceiptRequest, ReceiptWarning,
+};
+use sha2::{Digest, Sha256};
+use sqlx::{AssertSqlSafe, Error, Executor};
+use uuid::Uuid;
+
+/// What Postgres says when it's asked for the second one.
+const SECOND: &str = "only one at a time";
+/// What the application can't even read as a document.
+const NOTHING: &str = "'\"nothing\"'";
+
+/// From here on, `function` only works once in each transaction, and gives `first`. That's only for the
+/// queries that have this text. The connections that are already open may not notice.
+async fn only_one(it: &Setup, function: &str, argument: &str, first: &str, query: &str) {
+    let mut admin = it.server.connect(ADMIN).await;
+    let change = format!(
+        "alter function {function}({argument}) rename to whole;
+         create function {function}(it {argument}) returns jsonb language plpgsql stable as $$
+         begin
+             if strpos(current_query(), '{query}') = 0 then
+                 return whole(it);
+             end if;
+             if current_setting('test.made', true) = 'yes' then
+                 raise exception '{SECOND}';
+             end if;
+             perform set_config('test.made', 'yes', true);
+             return {first};
+         end $$;
+         -- Without the indexes, it has to put the rows in order by itself, as it may do in a large company.
+         alter database open_fatura set enable_indexscan = off;
+         alter database open_fatura set enable_bitmapscan = off"
+    );
+    admin.execute(AssertSqlSafe(change)).await.unwrap();
+}
+
+/// Any other error could come before the first one, and then nothing would be known about it.
+fn assert_second(error: &Error) {
+    let said = error.as_database_error().map(|error| error.message());
+    assert_eq!(said, Some(SECOND), "{error:?}");
+}
+
+fn is_nothing(error: &IssueError) -> bool {
+    matches!(error, IssueError::Database(Error::ColumnDecode { .. }))
+}
+
+/// What stopped the company, in a check that then fails with the second one.
+async fn found_before_the_error(it: &mut Setup) -> String {
+    let checker = checker(&it.server, it.signing.key()).await;
+    match checker.verify(it.company.id).await {
+        Err(IssueError::Database(error)) => assert_second(&error),
+        other => panic!("{other:?}"),
+    }
+    let found = "select coalesce(min(problem), 'nothing') from integrity_failures";
+    it.company.get(&mut it.app, found).await
+}
+
+#[tokio::test]
+async fn the_check_looks_at_each_document_before_the_next() {
+    let mut it = setup().await;
+    it.issue().await;
+    it.issue().await;
+    let changed = "whole(it) || '{\"customer_name\": \"Outro\"}'";
+    only_one(&it, "document_json", "documents", changed, "order by").await;
+    let expected = "FT A/1: the content isn't the one that was issued";
+    assert_eq!(found_before_the_error(&mut it).await, expected);
+}
+
+/// The first document proves which key is the right one, even if the next one can't be read.
+#[tokio::test]
+async fn the_start_looks_at_each_document_before_the_next() {
+    let mut it = setup().await;
+    let mut first = it.issue().await;
+    it.issue_in(1).await;
+    only_one(
+        &it,
+        "document_json",
+        "documents",
+        "whole(it)",
+        "documents p",
+    )
+    .await;
+    let checker = checker(&it.server, it.signing.key()).await;
+    assert_second(&checker.producers().await.unwrap_err());
+    first.signature = "A".repeat(172);
+    it.replace(&mut first).await;
+    // Without that proof, it could also be the key.
+    let problems = checker.verify(it.company.id).await.unwrap();
+    assert_eq!(
+        problems,
+        ["FT A/1: the signature doesn't match the document"]
+    );
+}
+
+#[tokio::test]
+async fn the_file_has_each_document_before_the_next() {
+    let mut it = setup().await;
+    let year = it.issue().await.date[..4].parse().unwrap();
+    it.issue().await;
+    only_one(
+        &it,
+        "document_json",
+        "documents",
+        NOTHING,
+        "as cancellation",
+    )
+    .await;
+    let issuer = issuer(&it.server, it.signing.key(), it.signing.program()).await;
+    let request = ExportRequest {
+        company: it.company.id,
+        session: &it.company.chefe,
+        period: Period::Year(year),
+        path: &it.server.folder().join("saft.xml"),
+    };
+    let error = issuer.export_saft(request).await.unwrap_err();
+    assert!(is_nothing(&error), "{error:?}");
+}
+
+#[tokio::test]
+async fn a_note_looks_at_each_document_before_the_next() {
+    let mut it = setup().await;
+    let notes = it.company.add_series(&mut it.app, "NC", "N").await;
+    let invoice = it.issue().await.id;
+    let line = [(1, "0.50", "10.01")];
+    let note = it.company.note(&mut it.app, notes, invoice, &line).await;
+    it.try_issue(note).await.unwrap();
+    let next = it.company.note(&mut it.app, notes, invoice, &line).await;
+    only_one(&it, "issued_json", "uuid", NOTHING, "as related").await;
+    let issuer = issuer(&it.server, it.signing.key(), it.signing.program()).await;
+    let result = issuer.draft(it.company.id, &it.company.ana, next).await;
+    let error = result.unwrap_err();
+    assert!(is_nothing(&error), "{error:?}");
+}
+
+/// A receipt for part of an invoice.
+fn part(series: Uuid, invoice: &Document, amount: &str) -> ReceiptContent {
+    ReceiptContent {
+        series_id: series,
+        date: Some(invoice.date.clone()),
+        lines: vec![ReceiptContentLine {
+            document_id: invoice.id,
+            amount: amount.into(),
+        }],
+        payments: vec![ReceiptPayment {
+            mechanism: "TB".into(),
+            amount: amount.into(),
+            date: invoice.date.clone(),
+        }],
+        withholdings: Vec::new(),
+        waives_withholding: false,
+    }
+}
+
+fn request<'a>(it: &'a Setup, content: &'a ReceiptContent) -> ReceiptRequest<'a> {
+    ReceiptRequest {
+        company: it.company.id,
+        session: &it.company.ana,
+        receipt: Uuid::now_v7(),
+        content,
+        confirmed: &[ReceiptWarning::ClockBehind],
+    }
+}
+
+/// A company with an invoice, a series of receipts and two receipts for that invoice.
+async fn receipts() -> (Setup, Uuid, Document) {
+    let mut it = setup().await;
+    let series = it.company.add_series(&mut it.app, "RG", "R").await;
+    let invoice = it.issue().await;
+    for amount in ["1", "2"] {
+        let content = part(series, &invoice, amount);
+        let request = request(&it, &content);
+        it.issuer.issue_receipt(request).await.unwrap();
+    }
+    (it, series, invoice)
+}
+
+#[tokio::test]
+async fn a_receipt_looks_at_each_receipt_of_the_invoice_before_the_next() {
+    let (it, series, invoice) = receipts().await;
+    only_one(&it, "issued_receipt_json", "uuid", NOTHING, "as related").await;
+    let issuer = issuer(&it.server, it.signing.key(), it.signing.program()).await;
+    let content = part(series, &invoice, "3");
+    let result = issuer.issue_receipt(request(&it, &content)).await;
+    assert!(
+        matches!(&result, Err(ReceiptError::Other(error)) if is_nothing(error)),
+        "{result:?}"
+    );
+}
+
+/// It has to be one that can be read: the driver refuses one that can't as soon as it arrives.
+#[tokio::test]
+async fn the_check_looks_at_each_receipt_before_the_next() {
+    let (mut it, ..) = receipts().await;
+    let changed = "jsonb_set(whole(it), '{receipt,customer_name}', '\"Outro\"')";
+    only_one(
+        &it,
+        "issued_receipt_json",
+        "uuid",
+        changed,
+        "order by number",
+    )
+    .await;
+    let expected = "RG R/1: the receipt isn't the one that was issued";
+    assert_eq!(found_before_the_error(&mut it).await, expected);
+}
+
+/// Saves a receipt as a copy of another one, with its own hash, also in the log.
+fn copy_of(original: Uuid, copy: &mut Receipt) -> String {
+    copy.content_hash = String::new();
+    let hash = Sha256::digest(serde_json::to_vec(copy).unwrap());
+    copy.content_hash = hash.iter().map(|byte| format!("{byte:02x}")).collect();
+    let Receipt {
+        id,
+        number,
+        document_number,
+        atcud,
+        signature,
+        content_hash,
+        ..
+    } = copy;
+    format!(
+        "insert into receipts select (jsonb_populate_record(r, jsonb_build_object(
+                 'id', '{id}', 'number', {number}, 'document_number', '{document_number}',
+                 'atcud', '{atcud}', 'signature', '{signature}',
+                 'content_hash', '\\x{content_hash}'
+             ))).* from receipts r where id = '{original}';
+         insert into receipt_lines select (jsonb_populate_record(l, jsonb_build_object(
+                 'receipt_id', '{id}'
+             ))).* from receipt_lines l where receipt_id = '{original}';
+         insert into receipt_payments select (jsonb_populate_record(p, jsonb_build_object(
+                 'receipt_id', '{id}'
+             ))).* from receipt_payments p where receipt_id = '{original}';
+         insert into audit_log (company_id, at, user_code, action, details)
+             select company_id, at, user_code, action, details || jsonb_build_object(
+                 'document_id', '{id}', 'content_hash', '{content_hash}'
+             ) from audit_log where document_id = '{original}' and action = 'issued a receipt';"
+    )
+}
+
+/// At the start, in the middle and at the end of what a query reads, which is a thousand numbers. Both have
+/// the right hash, so only the order of the numbers shows it.
+#[tokio::test]
+async fn a_receipt_with_the_number_of_another_is_noticed() {
+    let mut it = setup().await;
+    let series = it.company.add_series(&mut it.app, "RG", "R").await;
+    let invoice = it.issue().await;
+    let content = part(series, &invoice, "0.01");
+    let first = it.issuer.issue_receipt(request(&it, &content)).await;
+    let first = first.unwrap().receipt;
+    // Each one is signed with the one before it.
+    let signer = Signer::load(&it.signing.private_key(), 1).unwrap();
+    let mut signatures = vec![first.signature.clone()];
+    for number in 2..=1002 {
+        let request = SignRequest {
+            date: first.date.clone(),
+            system_entry_date: first.system_entry_date.clone(),
+            number: format!("RG R/{number}"),
+            gross: first.total.clone(),
+            previous_signature: signatures.last().cloned(),
+        };
+        signatures.push(signer.sign(&request).unwrap());
+    }
+    let with = |number: u64| Receipt {
+        id: Uuid::now_v7(),
+        number,
+        document_number: format!("RG R/{number}"),
+        atcud: first.atcud.replace("-1", &format!("-{number}")),
+        signature: signatures[usize::try_from(number).unwrap() - 1].clone(),
+        ..first.clone()
+    };
+    let mut others = String::from("set session_replication_role = replica;");
+    for number in 2..=1002 {
+        others += &copy_of(first.id, &mut with(number));
+    }
+    others += "update series set last_number = 1002 where kind = 'RG';
+        alter table receipts drop constraint receipts_company_id_series_id_number_key";
+    let mut admin = it.server.connect(ADMIN).await;
+    admin.execute(AssertSqlSafe(others)).await.unwrap();
+    let checker = &it.checker;
+    let company = it.company.id;
+    assert!(checker.verify(company).await.unwrap().is_empty());
+    for number in [1, 500, 1000, 1001, 1002] {
+        let mut copy = with(number);
+        let add = copy_of(first.id, &mut copy);
+        admin.execute(AssertSqlSafe(add)).await.unwrap();
+        let found = checker.verify(company).await;
+        if number == 1002 {
+            // Nobody can say which one is the last of the series, so there is an error instead.
+            assert!(matches!(found, Err(IssueError::Database(_))), "{found:?}");
+        } else {
+            let next = number + 1;
+            let twice = format!("RG R/{next} should be there, but it's RG R/{number}");
+            assert_eq!(found.unwrap(), [twice]);
+        }
+        let id = copy.id;
+        let take_away = format!(
+            "delete from receipt_lines where receipt_id = '{id}';
+             delete from receipt_payments where receipt_id = '{id}';
+             delete from receipts where id = '{id}';
+             delete from audit_log where document_id = '{id}'"
+        );
+        admin.execute(AssertSqlSafe(take_away)).await.unwrap();
+    }
+    assert!(checker.verify(company).await.unwrap().is_empty());
+}

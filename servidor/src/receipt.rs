@@ -8,12 +8,13 @@
 use crate::access::{Session, begin_for, set_session};
 use crate::cancel::check_in_saft;
 use crate::document::sha256;
-use crate::integrity::{self, Keys, Problem, snapshot, worst};
+use crate::integrity::{self, Keys, Problem, snapshot, unless_changed};
 use crate::issue::{
     FINAL_CONSUMER_NIF, IssueError, Issuer, Series, confirm, log_confirmed, refuse,
 };
 use crate::letters::{is_blank, missing_from_font};
 use crate::received::ReceiptTotals;
+use crate::rows::Rows;
 use crate::writing::begin_to_write;
 use open_fatura_motor::saft::{self, InvoiceStatus, InvoiceType, SaftError, StatusChange};
 use open_fatura_motor::{
@@ -39,7 +40,7 @@ const MECHANISMS: [&str; 14] = [
 const WITHHOLDINGS: [&str; 3] = ["IRS", "IRC", "IS"];
 /// As in the documents (docs/base-de-dados.md).
 const LONGEST: usize = 2000;
-/// How many receipts are in memory at a time.
+/// How many receipts each query reads. Only one is in memory at a time.
 const PAGE: i64 = 1000;
 
 /// What someone writes in a receipt. There are no drafts of receipts.
@@ -410,6 +411,7 @@ pub(crate) async fn check_receipts_of(
     tx: &mut PgConnection,
     documents: &[Uuid],
 ) -> Result<Result<(), Problem>, sqlx::Error> {
+    let mut result = Ok(());
     let receipts = sqlx::query(
         "select receipt_id, issued_receipt_json(receipt_id) as stored from (
              select distinct l.receipt_id from receipt_lines l
@@ -419,10 +421,9 @@ pub(crate) async fn check_receipts_of(
          ) as related",
     )
     .bind(documents)
-    .fetch_all(tx)
-    .await?;
-    let mut result = Ok(());
-    for row in receipts {
+    .fetch(tx);
+    let mut receipts = Rows::new(receipts);
+    while let Some(row) = receipts.next().await? {
         let stored: Option<Json<StoredReceipt>> = row.try_get("stored")?;
         let checked = match stored {
             Some(Json(stored)) => stored.check(keys).map(drop),
@@ -545,19 +546,20 @@ async fn changed_receipt(
 ) -> Result<Option<String>, sqlx::Error> {
     let mut after = 0;
     while after < last_number {
-        let page: Vec<Json<StoredReceipt>> = sqlx::query_scalar(
+        let page = sqlx::query_scalar(
             "select issued_receipt_json(id) from receipts
              where company_id = current_company() and series_id = $1
                  and number > $2 and number <= $2 + $3
-             order by number",
+             order by number limit all",
         )
         .bind(series)
         .bind(after)
         .bind(PAGE)
-        .fetch_all(&mut *tx)
-        .await?;
+        .fetch(&mut *tx);
+        let mut page = Rows::new(page);
         let mut number = after;
-        for Json(stored) in page {
+        while let Some(Json(stored)) = page.next().await? {
+            let stored: StoredReceipt = stored;
             number += 1;
             let (receipt, previous) = match stored.read() {
                 Ok((issued, previous)) => (issued.receipt, previous),
@@ -1111,19 +1113,26 @@ impl Issuer {
         .bind(&documents)
         .fetch_all(&mut *tx)
         .await?;
-        let mut problems = Vec::new();
+        let mut doubt = None;
         for invoice in invoices {
-            problems.extend(self.check_related(tx, invoice).await?.err());
-        }
-        problems.extend(check_receipts_of(&self.keys, tx, &documents).await?.err());
-        let mut last = None;
-        if let Some(series) = series.as_ref().filter(|it| !it.stopped) {
-            match last_receipt(&self.keys, tx, series, content.series_id).await? {
-                Ok(receipt) => last = receipt,
-                Err(problem) => problems.push(problem),
+            let checked = self.check_related(tx, invoice).await?;
+            if let Err(changed) = unless_changed(&mut doubt, checked) {
+                return Ok(Err(changed));
             }
         }
-        if let Some(problem) = worst(problems) {
+        let checked = check_receipts_of(&self.keys, tx, &documents).await?;
+        if let Err(changed) = unless_changed(&mut doubt, checked) {
+            return Ok(Err(changed));
+        }
+        let mut last = None;
+        if let Some(series) = series.as_ref().filter(|it| !it.stopped) {
+            let checked = last_receipt(&self.keys, tx, series, content.series_id).await?;
+            let checked = checked.map(|receipt| last = receipt);
+            if let Err(changed) = unless_changed(&mut doubt, checked) {
+                return Ok(Err(changed));
+            }
+        }
+        if let Some(problem) = doubt {
             return Ok(Err(problem));
         }
         let settled = Settled::read(tx, &documents).await?;

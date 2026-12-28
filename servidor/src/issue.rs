@@ -5,6 +5,7 @@ use crate::draft::{Draft, DraftCustomer};
 use crate::integrity::{Keys, Problem, Stored};
 use crate::letters::{blank_field, unprintable};
 use crate::print::PrintingError;
+use crate::rows::Rows;
 use crate::saft::{is_generated, product, with_invoice};
 use crate::signer::{SignerError, SigningProgram};
 use crate::writing::begin_to_write;
@@ -611,10 +612,10 @@ impl Issuer {
              ) as related",
         )
         .bind(invoice)
-        .fetch_all(tx)
-        .await?;
+        .fetch(tx);
+        let mut related = Rows::new(related);
         let mut result = Ok(());
-        for row in related {
+        while let Some(row) = related.next().await? {
             let stored: Option<Json<Stored>> = row.try_get("stored")?;
             let checked = match stored {
                 Some(Json(stored)) => stored.check(&self.keys).map(drop),

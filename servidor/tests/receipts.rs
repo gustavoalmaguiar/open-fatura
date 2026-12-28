@@ -131,6 +131,17 @@ impl Receipts {
         result
     }
 
+    /// Without asking first.
+    async fn receive_again(
+        &self,
+        document: &Document,
+        amount: &str,
+    ) -> Result<IssuedReceipt, ReceiptError> {
+        let content = self.content(&[(document, amount)]);
+        let request = self.request(Uuid::now_v7(), &content);
+        self.it.issuer.issue_receipt(request).await
+    }
+
     async fn receive(&self, document: &Document, amount: &str) -> Receipt {
         let content = self.content(&[(document, amount)]);
         let id = Uuid::now_v7();
@@ -1535,6 +1546,39 @@ async fn an_unknown_key_does_not_hide_a_changed_receipt() {
     }
 }
 
+/// What was already found stops the company, even if Postgres can't read the next thing.
+#[tokio::test]
+async fn an_error_does_not_hide_a_change_that_was_found() {
+    let mut it = receipts().await;
+    let invoice = it.it.issue().await;
+    let note = it.credit(&invoice, "1").await.unwrap();
+    let receipt = it.receive(&invoice, "10").await;
+    it.tamper(&format!(
+        "update documents set customer_name = 'Outro' where id = '{}'",
+        note.id
+    ))
+    .await;
+    let mut admin = it.it.server.connect(ADMIN).await;
+    let broken = format!(
+        "create or replace function issued_receipt_json(p_receipt uuid) returns jsonb
+             language plpgsql stable as $$ begin
+                 if p_receipt = '{}' then raise exception 'broken'; end if;
+                 return null;
+             end $$",
+        receipt.id
+    );
+    admin.execute(AssertSqlSafe(broken)).await.unwrap();
+    let result = it.receive_again(&invoice, "5").await;
+    assert!(
+        matches!(result, Err(ReceiptError::Other(IssueError::Stopped))),
+        "{result:?}"
+    );
+    it.tamper("delete from integrity_failures").await;
+    let company = it.it.company.clone();
+    let result = company.cancel(&it.it.issuer, invoice.id, "Engano").await;
+    assert!(matches!(result, Err(IssueError::Stopped)), "{result:?}");
+}
+
 /// The same when the receipt goes to a series that is still empty, whose last receipt can't show anything.
 #[tokio::test]
 async fn an_unknown_key_does_not_hide_a_change_from_another_series() {
@@ -1878,6 +1922,24 @@ async fn a_changed_receipt_stops_the_company_even_if_the_check_fails() {
     let broken =
         "create or replace function receipt_json(r receipts) returns jsonb language sql stable
         return to_jsonb(r) || jsonb_build_object('x', 1 / strpos(r.document_number, 'R/'))";
+    owner.execute(broken).await.unwrap();
+    let result = it.it.checker.verify(it.it.company.id).await;
+    assert!(matches!(result, Err(IssueError::Database(_))), "{result:?}");
+    assert!(it.it.is_stopped().await);
+}
+
+/// The same for a key that never signed anything.
+#[tokio::test]
+async fn a_key_that_signed_nothing_is_found_even_if_the_check_fails() {
+    let mut it = receipts().await;
+    let invoice = it.it.issue().await;
+    let mut receipt = it.receive(&invoice, "1").await;
+    receipt.signature = "A".repeat(172);
+    receipt.key_version = 9;
+    it.forge(&mut receipt).await;
+    let mut owner = it.it.server.connect(OWNER).await;
+    let broken = "create or replace function receipt_json(r receipts) returns jsonb
+        language sql stable return to_jsonb(1 / 0)";
     owner.execute(broken).await.unwrap();
     let result = it.it.checker.verify(it.it.company.id).await;
     assert!(matches!(result, Err(IssueError::Database(_))), "{result:?}");

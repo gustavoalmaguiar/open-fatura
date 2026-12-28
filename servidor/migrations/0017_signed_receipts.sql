@@ -24,6 +24,8 @@ create or replace function issued_receipt_json(p_receipt uuid) returns jsonb lan
                 where p.company_id = current_company() and p.series_id = r.series_id
                     -- Worked out apart, or Postgres would read every receipt, as in `issued_json`.
                     and p.number = (select r.number - 1)
+                -- If someone made two with the same number, whoever counts them says so. An error here would hide it.
+                limit 1
             ),
             'logged', (
                 select coalesce(a.details ->> 'content_hash', '') from audit_log a

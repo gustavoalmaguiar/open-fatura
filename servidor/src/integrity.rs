@@ -5,6 +5,7 @@ use crate::cancel::Cancellation;
 use crate::document::{Document, Issued};
 use crate::issue::{IssueError, Series, begin, begin_as, refuse_privileges, stop};
 use crate::receipt::{RECEIPT, changed_receipts};
+use crate::rows::Rows;
 use open_fatura_motor::{
     DocumentNumber, Notice, PublicKey, SeriesProblem, SeriesVerifier, SignatureError, SignedFields,
 };
@@ -139,7 +140,7 @@ pub enum WrongKey {
     Unproved,
 }
 
-/// How many documents are in memory at a time.
+/// How many documents, or cancellations, each query reads. Only one document is in memory at a time.
 const PAGE: i64 = 1000;
 
 pub(crate) enum Problem {
@@ -148,11 +149,17 @@ pub(crate) enum Problem {
     UnknownKey(u32),
 }
 
-/// The one to act on. Something that was changed matters more than a key that isn't here.
-pub(crate) fn worst(problems: impl IntoIterator<Item = Problem>) -> Option<Problem> {
-    let mut problems: Vec<_> = problems.into_iter().collect();
-    problems.sort_by_key(|it| matches!(it, Problem::UnknownKey(_)));
-    problems.into_iter().next()
+/// Something that was changed is what matters, and it can't wait: an error in the next query would hide it. A key
+/// that isn't here can, and stays in `doubt`.
+pub(crate) fn unless_changed(
+    doubt: &mut Option<Problem>,
+    checked: Result<(), Problem>,
+) -> Result<(), Problem> {
+    match checked {
+        Err(problem @ Problem::UnknownKey(_)) => *doubt = Some(problem),
+        checked => checked?,
+    }
+    Ok(())
 }
 
 impl Series {
@@ -371,15 +378,13 @@ impl Checker {
         let companies = self.companies().await?;
         let mut doubts = Vec::new();
         for company in &companies {
-            let documents = self.ends_of_series(*company).await?;
-            for (Json(document), previous) in documents {
-                if let Err(Problem::UnknownKey(version)) =
-                    check(&document, previous.as_deref(), &self.keys)
-                {
+            self.ends_of_series(*company, |document, previous| {
+                if let Err(Problem::UnknownKey(version)) = check(document, previous, &self.keys) {
                     let signature = document["signature"].as_str().unwrap_or_default();
                     doubts.push((version, *company, signature.to_string()));
                 }
-            }
+            })
+            .await?;
         }
         let mut wrong = BTreeMap::<u32, BTreeSet<Uuid>>::new();
         for (version, company, signature) in doubts {
@@ -392,13 +397,15 @@ impl Checker {
         Ok(wrong.into_keys().collect())
     }
 
-    /// The first and the last document of each series of a company, each with the signature of the one before.
+    /// Goes through the first and the last document of each series of a company, each with the signature of
+    /// the one before.
     async fn ends_of_series(
         &self,
         company: Uuid,
-    ) -> Result<Vec<(Json<Value>, Option<String>)>, sqlx::Error> {
+        mut then: impl FnMut(&Value, Option<&str>),
+    ) -> Result<(), sqlx::Error> {
         let mut tx = snapshot(&self.pool, company).await?;
-        sqlx::query_as(
+        let ends = sqlx::query_as(
             "select document_json(d), p.signature
              from series s
                  join documents d on d.company_id = current_company() and d.series_id = s.id
@@ -407,8 +414,13 @@ impl Checker {
                      and p.series_id = s.id and p.number = d.number - 1
              where s.company_id = current_company()",
         )
-        .fetch_all(&mut *tx)
-        .await
+        .fetch(&mut *tx);
+        let mut ends = Rows::new(ends);
+        while let Some((Json(document), previous)) = ends.next().await? {
+            let previous: Option<String> = previous;
+            then(&document, previous.as_deref());
+        }
+        Ok(())
     }
 
     /// The NIFs of whoever made the program that issued the first and the last document of each series. With
@@ -417,11 +429,12 @@ impl Checker {
     pub async fn producers(&self) -> Result<BTreeSet<String>, sqlx::Error> {
         let mut producers = BTreeSet::new();
         for company in self.companies().await? {
-            for (Json(document), previous) in self.ends_of_series(company).await? {
-                if let Ok(document) = check(&document, previous.as_deref(), &self.keys) {
+            self.ends_of_series(company, |document, previous| {
+                if let Ok(document) = check(document, previous, &self.keys) {
                     producers.insert(document.issuer_nif);
                 }
-            }
+            })
+            .await?;
         }
         Ok(producers)
     }
@@ -497,10 +510,15 @@ pub(crate) async fn check_snapshot(
     sees_keys: bool,
 ) -> Result<Result<Transaction<'static, Postgres>, Found>, IssueError> {
     let mut found = Found::default();
-    let mut ended = check_everything(keys, &mut tx, &mut found).await;
-    if sees_keys && ended.is_ok() && found.unknown_key.is_some() {
-        ended = key_of_nothing(&mut tx, &mut found).await;
-    }
+    // Before anything else, because after an error Postgres answers nothing more.
+    let unregistered = match sees_keys {
+        true => keys_of_nothing(&mut tx, &mut found).await?,
+        false => Vec::new(),
+    };
+    let ended = check_everything(keys, &mut tx, &mut found).await;
+    // It isn't a key that is missing here.
+    let is_registered = |version: &u32| !unregistered.contains(version);
+    found.unknown_key = found.unknown_key.filter(is_registered);
     if !found.problems.is_empty() {
         // Nothing was written, and the connection may be gone.
         found.ended = ended.err();
@@ -511,9 +529,12 @@ pub(crate) async fn check_snapshot(
     Ok(Ok(tx))
 }
 
-/// Whatever says that it has a key that never signed anything. The first document of a version registers it, in
-/// the same transaction, so it isn't a key that is missing here.
-async fn key_of_nothing(tx: &mut PgConnection, found: &mut Found) -> Result<(), sqlx::Error> {
+/// Finds whatever says that it has a key that never signed anything, and gives the versions of those keys. The
+/// first document of a version registers it, in the same transaction.
+async fn keys_of_nothing(
+    tx: &mut PgConnection,
+    found: &mut Found,
+) -> Result<Vec<u32>, sqlx::Error> {
     let unregistered: Vec<(String, i32)> = sqlx::query_as(
         "select distinct on (key_version) document_number, key_version from (
              select document_number, key_version from documents where company_id = current_company()
@@ -525,14 +546,12 @@ async fn key_of_nothing(tx: &mut PgConnection, found: &mut Found) -> Result<(), 
     )
     .fetch_all(tx)
     .await?;
-    for (name, version) in unregistered {
+    let name = |(name, version): (String, i32)| {
         let problem = format!("{name}: its key never signed anything");
         found.problems.push(problem);
-        if found.unknown_key == Some(version.unsigned_abs()) {
-            found.unknown_key = None;
-        }
-    }
-    Ok(())
+        version.unsigned_abs()
+    };
+    Ok(unregistered.into_iter().map(name).collect())
 }
 
 async fn check_everything(
@@ -584,38 +603,43 @@ async fn check_everything(
         };
         let (mut after, mut unknown, mut previous) = (0, None, None);
         while after < last_number && result.is_ok() {
-            // By number instead of `limit`, which would sort the rest of the series each time.
-            let page: Vec<Json<Value>> = sqlx::query_scalar(
+            // By number and not by how many, which would sort the rest of the series each time and leave out what
+            // is there twice. For `limit all`, see `Rows`.
+            let page = sqlx::query_scalar(
                 "select document_json(d) from documents d
                  where d.company_id = current_company() and d.series_id = $1
                      and d.number > $2 and d.number <= $2 + $3
-                 order by d.number",
+                 order by d.number limit all",
             )
             .bind(id)
             .bind(after)
             .bind(PAGE)
-            .fetch_all(&mut *tx)
-            .await?;
-            if page.is_empty() {
-                result = Err(Problem::Changed(format!(
-                    "the series {kind} {code} has documents missing after {after}"
-                )));
-                break;
-            }
-            after += PAGE;
-            result = page.iter().try_for_each(|Json(document)| {
+            .fetch(&mut *tx);
+            let mut page = Rows::new(page);
+            let mut is_empty = true;
+            while let Some(Json(document)) = page.next().await? {
+                is_empty = false;
                 let checked = match unknown {
-                    None => check_next(keys, &mut verifier, document),
+                    None => check_next(keys, &mut verifier, &document),
                     // The chain can't go on, but each one still says if the one before was changed.
-                    Some(_) => check(document, previous.as_deref(), keys).map(drop),
+                    Some(_) => check(&document, previous.as_deref(), keys).map(drop),
                 };
                 previous = document["signature"].as_str().map(str::to_string);
                 match checked {
+                    Ok(()) => {}
                     Err(Problem::UnknownKey(version)) => unknown = Some(version),
-                    checked => checked?,
+                    Err(changed) => {
+                        result = Err(changed);
+                        break;
+                    }
                 }
-                Ok(())
-            });
+            }
+            if is_empty {
+                result = Err(Problem::Changed(format!(
+                    "the series {kind} {code} has documents missing after {after}"
+                )));
+            }
+            after += PAGE;
         }
         // Whoever issues next compares the clock with this time.
         if result.is_ok() && !series.try_get::<bool, _>("same_time")? {
