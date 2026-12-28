@@ -65,7 +65,8 @@ fn draft(open: server::OpenDraft) -> Result<contract::Draft, Failure> {
         shown,
         correction: choice,
     } = open;
-    let choice = choice.map(chosen).transpose()?;
+    // Another program can write a category that isn't in the contract. The rest of the draft still shows.
+    let choice = choice.and_then(|it| chosen(it).ok());
     let corrects = shown.corrects.clone();
     let corrects = corrects.map(|it| correction(it, choice)).transpose()?;
     let lines = shown.lines.iter().cloned().map(line);

@@ -159,8 +159,6 @@ impl Issuer {
         } else {
             &[]
         };
-        confirm(warnings, request.confirmed)?;
-
         let mut cancellation = Cancellation {
             company_id: company,
             document_id: document,
@@ -170,7 +168,9 @@ impl Issuer {
             reason: request.reason.to_string(),
             content_hash: String::new(),
         };
+        // First what someone has to correct, or they would confirm it and then be refused.
         check_in_saft(&cancellation)?;
+        confirm(warnings, request.confirmed)?;
         cancellation.content_hash = cancellation.hash();
         sqlx::query("select cancel_document($1)")
             .bind(Json(&cancellation))

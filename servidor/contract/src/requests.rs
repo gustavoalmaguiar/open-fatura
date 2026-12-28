@@ -332,6 +332,9 @@ requests! {
     /// The same, for a credit or debit note. What it corrects is worked out when it's saved, so save it again to
     /// count with a note that was issued in the meantime. An invoice never becomes a note, nor the other way
     /// around: that's `invalid_fields`, with `other_draft`.
+    ///
+    /// The invoice and its notes are checked first, because the lines come from them. If one was changed, it's
+    /// `company_stopped`, and nothing is saved.
     SaveNote: Put "/app/companies/{company}/drafts/{id}/note" {
         effect: Writes,
         needs_revision: true,
@@ -340,7 +343,8 @@ requests! {
         answer: [200, 201] SavedDraft,
         errors: [
             SignedOut, MustChangePassword, NotAllowed, NotFound, InvalidFields,
-            PreconditionRequired, ChangedMeanwhile, DraftDeleted, DraftIssued
+            PreconditionRequired, ChangedMeanwhile, DraftDeleted, DraftIssued,
+            CompanyStopped
         ],
     }
     /// Deleting it again is a success.

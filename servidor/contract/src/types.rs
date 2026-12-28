@@ -443,7 +443,8 @@ pub enum NoteCorrection {
 }
 
 /// If it's the first note of the invoice, it always leaves it at zero. After others, some cents may stay,
-/// because each note is rounded. Then the check says how many, with `leaves_cents`.
+/// because each note is rounded. Then the check says how many, with `cents_for_another_note` if one more note
+/// takes them, and with `leaves_cents` if it doesn't.
 ///
 /// When someone returns the last units of an invoice, suggest this instead of one more note with lines: fewer
 /// notes leave fewer cents.
@@ -479,9 +480,9 @@ pub struct NoteLine {
 ///
 /// In `less` and `more`, it's by how much each unit changes, and not the right price: after another correction,
 /// the server couldn't tell which price it was. People think of the right price, so the screen asks for that
-/// one and sends the difference to `unit_price_now` of `getCorrectable`, for all the units that are left. It
-/// works it out with whole numbers, or with a library of decimals, and never with a `number` that has a
-/// fraction.
+/// one and sends the difference to `unit_price_now` of `getCorrectable`, for all the units that are left, without
+/// the ones that the same note takes back. It works it out with whole numbers, or with a library of decimals, and
+/// never with a `number` that has a fraction.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
@@ -519,6 +520,7 @@ pub struct NoteDifference {
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(deny_unknown_fields)]
 pub struct NoteVat {
+    /// At least one. The draft only keeps the lines, so without them it couldn't say that it was this.
     pub lines: Vec<NoteVatLine>,
     /// Only for a debit note to a final consumer, who already paid the VAT inside the price
     /// (Ofício-Circulado n.º 25131/2026, points 59 to 61): someone says that the price was agreed or announced
@@ -818,10 +820,13 @@ pub struct CorrectableLine {
     pub units_left: Option<Decimal>,
     /// What can still be credited, without VAT and not rounded.
     pub value_left: Option<Decimal>,
-    /// What each unit that is left costs now, without VAT, with the discount and with everything that the notes
-    /// took and added. If a note changed only some of them, it's the average, so the right price is always for
-    /// all the units that are left. `null` if there are none.
+    /// What each unit that is left costs now, without VAT, with the discount. Only notes that change the price
+    /// change it, and not the units that came back. If a note changed only some of them, it's the average, so
+    /// the right price is always for all the units that are left. `null` if there are none.
     pub unit_price_now: Option<Decimal>,
+    /// The part of `value_left` that is of units that came back for less than they cost. Nothing in
+    /// `unit_price_now` says it, and `everything` takes it.
+    pub left_of_returned: Option<Decimal>,
 }
 
 // Documents

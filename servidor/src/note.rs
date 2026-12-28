@@ -6,7 +6,7 @@
 use crate::access::{Session, begin_for};
 use crate::check::exact;
 use crate::document::DocumentTax;
-use crate::issue::{CorrectionError, IssueError, Issuer, refuse};
+use crate::issue::{CorrectionError, IssueError, Issuer, LONGEST_DOCUMENT, refuse};
 use crate::list::DocumentReference;
 use crate::problem::{FieldProblem, ProblemCode, decimal};
 use crate::writing::{
@@ -18,6 +18,7 @@ use open_fatura_motor::{Decimal, RoundingStrategy, parse_decimal};
 use serde::{Deserialize, Serialize};
 use sqlx::postgres::PgConnection;
 use sqlx::types::Json;
+use sqlx::{Postgres, Transaction};
 use std::collections::BTreeMap;
 use uuid::Uuid;
 
@@ -105,6 +106,8 @@ pub struct Correctable {
     pub invoice: DocumentReference,
     pub date: String,
     pub cash_vat: bool,
+    /// Without VAT, as it was issued.
+    pub net: String,
     /// A cancelled one isn't corrected.
     pub cancelled: bool,
     /// The notes that still count, by number.
@@ -132,8 +135,19 @@ pub struct CorrectableLine {
     pub returned_quantity: String,
     /// What the credit notes took, without VAT and not rounded.
     pub credited_net: String,
-    /// What the debit notes added.
-    pub debited_net: String,
+    /// What the notes over the price did to it, from the first to the last.
+    pub changes: Vec<LineChange>,
+}
+
+/// What a line of a note did to the one of the invoice, unless it only corrects the VAT.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LineChange {
+    /// Of a credit note, and not of a debit note.
+    pub is_credit: bool,
+    pub units_returned: bool,
+    pub quantity: String,
+    /// Without VAT and not rounded.
+    pub net: String,
 }
 
 /// The amounts of a line, without VAT and not rounded.
@@ -145,6 +159,10 @@ struct Amounts {
     units_left: Decimal,
     /// What can still be credited.
     value_left: Decimal,
+    /// The part of it that the units that are left cost now. The rest is of units that came back for less than
+    /// they cost.
+    of_units: Decimal,
+    /// What the debit notes added to the units that are left.
     debited: Decimal,
 }
 
@@ -181,13 +199,56 @@ impl CorrectableLine {
             let left = all.checked_sub(parse_decimal(gone)?)?;
             Some(left.max(Decimal::ZERO))
         };
+        let units_left = left(sold, &self.returned_quantity)?;
+        let value_left = left(exact(sold, price)?, &self.credited_net)?;
+        let (of_units, debited) = self.changed(sold, exact(sold, price)?)?;
+        // What a price that doesn't end leaves behind isn't of any unit.
+        let least = sold.checked_mul(Decimal::new(1, MOST_PLACES))?;
+        let whole = exact(units_left, price)?;
+        let of_units = match value_left.checked_sub(of_units)? {
+            rest if rest <= least => value_left.min(whole),
+            _ => of_units,
+        };
         Some(Amounts {
             sold,
             price,
-            units_left: left(sold, &self.returned_quantity)?,
-            value_left: left(exact(sold, price)?, &self.credited_net)?,
-            debited: parse_decimal(&self.debited_net)?,
+            units_left,
+            value_left,
+            of_units,
+            debited,
         })
+    }
+
+    /// What the units that are left cost after the changes, and what the debit notes added to them. Only a
+    /// change of price changes the price: whoever took a unit back for less than it cost didn't make the others
+    /// more expensive.
+    ///
+    /// Nobody knows which units came back, so each one has its share of what changed before.
+    fn changed(&self, mut units: Decimal, mut value: Decimal) -> Option<(Decimal, Decimal)> {
+        let mut debited = Decimal::ZERO;
+        for change in &self.changes {
+            let (quantity, net) = (
+                parse_decimal(&change.quantity)?,
+                parse_decimal(&change.net)?,
+            );
+            if !change.is_credit {
+                debited = debited.checked_add(net)?;
+            } else if !change.units_returned {
+                value = value.checked_sub(net)?.max(Decimal::ZERO);
+            } else if !units.is_zero() {
+                let share = |all: Decimal| all.checked_mul(quantity)?.checked_div(units);
+                // For more than its share, it leaves less to the others.
+                value = value.checked_sub(net.max(share(value)?))?;
+                debited = debited.checked_sub(share(debited)?)?;
+                units = units.checked_sub(quantity)?;
+                value = value.max(Decimal::ZERO);
+            }
+        }
+        // `Decimal` has 28 digits, so a third of something is a little less than that.
+        Some((
+            value.round_dp(MOST_PLACES + 6),
+            debited.round_dp(MOST_PLACES + 6),
+        ))
     }
 
     /// The units that didn't come back. `None` if the line has amounts that can't be calculated.
@@ -200,27 +261,28 @@ impl CorrectableLine {
         Some(self.amounts()?.value_left.normalize().to_string())
     }
 
-    /// What each of the units that are left costs now, with everything that the notes took and added. If a
-    /// note only changed some of them, it's the average. `None` if there are none left.
+    /// What each of the units that are left costs now, with every change of price. If a note only changed some
+    /// of them, it's the average. `None` if there are none left.
     pub fn unit_price_now(&self) -> Option<String> {
         let it = self.amounts()?;
-        let value = it.value_left.checked_add(it.debited)?;
+        let value = it.of_units.checked_add(it.debited)?;
         Some(share(value, it.units_left)?.to_string())
     }
 
+    /// The part of [`Self::value_left`] that is of units that already came back, for less than they cost.
+    pub fn left_of_returned(&self) -> Option<String> {
+        let it = self.amounts()?;
+        Some((it.value_left - it.of_units).normalize().to_string())
+    }
+
     /// What a unit that comes back is worth, if nobody says it. The price of the invoice, unless a note
-    /// already took part of it.
+    /// already lowered it.
     fn usual_return(&self) -> Option<Price> {
         let it = self.amounts()?;
-        if exact(it.units_left, it.price) == Some(it.value_left) || it.units_left.is_zero() {
+        if exact(it.units_left, it.price) == Some(it.of_units) || it.units_left.is_zero() {
             return Some(self.price());
         }
-        let share = share(it.value_left, it.units_left)?;
-        Some(if share < it.price {
-            Price::plain(share)
-        } else {
-            self.price()
-        })
+        Some(Price::plain(share(it.of_units, it.units_left)?))
     }
 
     /// As the invoice has it, so that the note shows the same price and the same discount.
@@ -261,6 +323,8 @@ struct Part {
     value: Decimal,
     /// The price of the invoice, if it takes exactly that.
     price: Option<Price>,
+    /// What each unit cost in the invoice. No note takes more than that.
+    most: Decimal,
     units_returned: Option<bool>,
 }
 
@@ -277,6 +341,40 @@ impl Part {
 
     fn net(&self, places: u32) -> Option<Decimal> {
         exact(self.units, self.price(places)?.net()?)
+    }
+
+    /// The same value with prices that end: some of the units cost the least more than the others, and one of
+    /// them has the rest. `None` if some price would be above the one of the invoice.
+    fn split(&self, places: u32) -> Option<Vec<Self>> {
+        if self.price.is_some() {
+            return Some(vec![self.clone()]);
+        }
+        let least = Decimal::new(1, places);
+        let low = down(self.value.checked_div(self.units)?, places);
+        if low.checked_add(least)? > self.most {
+            return None;
+        }
+        let over = self.value.checked_sub(exact(self.units, low)?)?;
+        let more = down(over.checked_div(least)?, 0);
+        let rest = over.checked_sub(exact(more, least)?)?;
+        let same = self.units.checked_sub(more)?;
+        let last = same.min(Decimal::ONE);
+        let last_price = low.checked_add(down(rest.checked_div(last)?, MOST_PLACES))?;
+        let parts = [
+            (same.checked_sub(last)?, low),
+            (more, low.checked_add(least)?),
+            (last, last_price),
+        ];
+        let parts = parts.into_iter().filter(|(units, _)| !units.is_zero());
+        let parts = parts.map(|(units, price)| {
+            Some(Self {
+                units,
+                value: exact(units, price)?,
+                price: Some(Price::plain(price)),
+                ..self.clone()
+            })
+        });
+        parts.collect()
     }
 
     fn content(&self, places: u32) -> Option<LineContent> {
@@ -305,7 +403,12 @@ fn rounded(net: Decimal, percent: Decimal) -> Option<(Decimal, Decimal)> {
 /// Lowers what the parts take until the note fits in what is left at their rate. Each note rounds its base
 /// and its VAT, so after some of them the last one can be a few cents above (docs/duvidas-at.md, 7.1). Gives
 /// how many decimal places the prices need.
-fn fit(parts: &mut Vec<Part>, (base, vat): (Decimal, Decimal), percent: Decimal) -> Option<u32> {
+fn fit(
+    parts: &mut Vec<Part>,
+    (base, vat): (Decimal, Decimal),
+    percent: Decimal,
+    may_split: bool,
+) -> Option<u32> {
     let mut values = parts.iter().map(|part| part.value);
     let all = values.try_fold(Decimal::ZERO, |sum, it| sum.checked_add(it))?;
     // Below these, both are rounded to no more than what is left.
@@ -332,42 +435,51 @@ fn fit(parts: &mut Vec<Part>, (base, vat): (Decimal, Decimal), percent: Decimal)
         above -= less;
         taken += less;
     }
-    // As few places as it can, because people read these prices.
+    // A price that never ends can miss half a cent by nothing, and so can one for many units. Then some of
+    // the parts are split: as few as it can, because a document only has room for so many lines, and then with
+    // as few decimal places as it can, because people read these prices.
     let best = rounded(all.checked_sub(taken)?, percent)?;
-    let reaches = |parts: &[Part], places| {
-        let mut nets = parts.iter().map(|part| part.net(places));
-        let net = nets.try_fold(Decimal::ZERO, |sum, net| sum.checked_add(net?));
-        net.and_then(|net| rounded(net, percent)) == Some(best)
-    };
-    if let Some(places) = (2..=MOST_PLACES).find(|places| reaches(parts, *places)) {
-        return Some(places);
-    }
-    // A price that never ends can miss half a cent by nothing. Then one of the units has the rest.
-    let mut whole = Vec::new();
-    for part in parts.drain(..) {
-        let rest = part.units.checked_sub(Decimal::ONE)?;
-        if part.price.is_some() || rest <= Decimal::ZERO {
-            whole.push(part);
-            continue;
-        }
-        let price = down(part.value.checked_div(part.units)?, MOST_PLACES - 2);
-        let value = exact(rest, price)?;
-        let last = Part {
-            units: Decimal::ONE,
-            value: part.value.checked_sub(value)?,
-            ..part.clone()
+    let mut found: Option<(u32, BTreeMap<usize, Vec<Part>>)> = None;
+    for places in 2..=MOST_PLACES {
+        let nets = parts.iter().map(|part| part.net(places));
+        let Some(nets) = nets.collect::<Option<Vec<_>>>() else {
+            break;
         };
-        whole.extend([
-            Part {
-                units: rest,
-                value,
-                ..part
-            },
-            last,
-        ]);
+        let mut net = nets
+            .iter()
+            .try_fold(Decimal::ZERO, |sum, it| sum.checked_add(*it))?;
+        // First the ones that lose more.
+        let mut order: Vec<usize> = (0..parts.len()).collect();
+        order.sort_by_key(|place| std::cmp::Reverse(parts[*place].value - nets[*place]));
+        let mut split = BTreeMap::new();
+        for place in order {
+            if !may_split || rounded(net, percent) == Some(best) {
+                break;
+            }
+            let Some(new) = parts[place].split(places) else {
+                continue;
+            };
+            for part in &new {
+                net = net.checked_add(part.net(places)?)?;
+            }
+            net = net.checked_sub(nets[place])?;
+            split.insert(place, new);
+        }
+        let is_better = found
+            .as_ref()
+            .is_none_or(|(_, before)| split.len() < before.len());
+        if rounded(net, percent) == Some(best) && is_better {
+            found = Some((places, split));
+        }
     }
-    *parts = whole;
-    Some(MOST_PLACES)
+    let Some((places, mut split)) = found else {
+        return Some(MOST_PLACES);
+    };
+    let whole = parts.drain(..).enumerate();
+    *parts = whole
+        .flat_map(|(place, part)| split.remove(&place).unwrap_or_else(|| vec![part]))
+        .collect();
+    Some(places)
 }
 
 impl Correctable {
@@ -381,6 +493,7 @@ impl Correctable {
                  'invoice', jsonb_build_object('id', d.id, 'document_number', d.document_number),
                  'date', d.date,
                  'cash_vat', d.cash_vat,
+                 'net', d.net::text,
                  'cancelled', exists (
                      select from cancellations c
                      where c.company_id = current_company() and c.document_id = d.id
@@ -411,18 +524,22 @@ impl Correctable {
                          'exemption_code', t.exemption_code,
                          'returned_quantity', c.returned::text,
                          'credited_net', c.net::text,
-                         'debited_net', coalesce(a.net, 0)::text
+                         'changes', coalesce(a.changes, '[]')
                      ) order by o.line_number), '[]')
                      from document_lines o
                          cross join lateral credited_line(d.id, o.line_number, null) c
                          cross join lateral current_tax(d.id, o.line_number, null) t
                          left join (
-                             select l.corrects_line, sum(line_net(l)) as net
+                             select l.corrects_line, jsonb_agg(jsonb_build_object(
+                                 'is_credit', is_credit_note(n.document_number),
+                                 'units_returned', coalesce(l.units_returned, false),
+                                 'quantity', l.quantity::text,
+                                 'net', line_net(l)::text
+                             ) order by n.saved_at, n.series_id, n.number, l.line_number) as changes
                              from active_notes(d.id) n
                                  join document_lines l on l.company_id = current_company()
                                      and l.document_id = n.id
-                             where not is_credit_note(n.document_number)
-                                 and l.charged_vat_percent is null
+                             where l.charged_vat_percent is null
                              group by l.corrects_line
                          ) a on a.corrects_line = o.line_number
                      where o.company_id = current_company() and o.document_id = d.id
@@ -438,16 +555,77 @@ impl Correctable {
         Ok(found.map(|Json(found)| found))
     }
 
-    /// Whether no other credit note fits (Despacho n.º 8632/2014, 3.3.7). In a free invoice, only the units
-    /// count. The same as in `check_correction`, in the database.
+    /// Whether no other credit note fits (Despacho n.º 8632/2014, 3.3.7). If the invoice is worth nothing, only
+    /// the units count. The same as in `check_correction`, in the database.
     pub fn is_credited(&self) -> bool {
         let is_zero = |text: &str| parse_decimal(text).is_some_and(|it| it.is_zero());
-        let lines = || self.lines.iter().filter_map(CorrectableLine::amounts);
-        let is_free = lines().all(|it| it.sold.is_zero() || it.price.is_zero());
-        if is_free {
-            return lines().all(|it| it.units_left.is_zero());
+        let mut lines = self.lines.iter().filter_map(CorrectableLine::amounts);
+        if is_zero(&self.net) {
+            return lines.all(|it| it.units_left.is_zero());
         }
-        self.left.iter().all(|tax| is_zero(&tax.base)) || lines().all(|it| it.value_left.is_zero())
+        self.left.iter().all(|tax| is_zero(&tax.base)) || lines.all(|it| it.value_left.is_zero())
+    }
+
+    /// Whether another note for everything, after this one, would leave nothing.
+    pub(crate) fn closes_with_another(
+        &self,
+        note: &[LineContent],
+        units_returned: Option<bool>,
+    ) -> Option<bool> {
+        let next = self.after(note)?;
+        if next.is_credited() {
+            return Some(false);
+        }
+        let last = next.after(&next.everything(units_returned)?)?;
+        let mut left = last.left.iter().flat_map(|tax| [&tax.base, &tax.vat]);
+        Some(left.all(|it| parse_decimal(it).is_some_and(|it| it.is_zero())))
+    }
+
+    /// What would be left after this credit note over the price.
+    fn after(&self, note: &[LineContent]) -> Option<Self> {
+        let mut next = self.clone();
+        let add =
+            |text: &str, more: Decimal| Some(parse_decimal(text)?.checked_add(more)?.to_string());
+        let mut nets: BTreeMap<(String, String, Decimal), Decimal> = BTreeMap::new();
+        for line in note {
+            let number = line.corrects_line?;
+            let original = next.lines.iter_mut().find(|it| it.line_number == number)?;
+            let quantity = parse_decimal(line.quantity.as_deref()?)?;
+            let discount = line.discount_percent.as_deref().unwrap_or("0");
+            let net = exact(quantity, price_of(line.unit_price.as_deref()?, discount)?)?;
+            let units_returned = line.units_returned != Some(false);
+            original.credited_net = add(&original.credited_net, net)?;
+            if units_returned {
+                original.returned_quantity = add(&original.returned_quantity, quantity)?;
+            }
+            original.changes.push(LineChange {
+                is_credit: true,
+                units_returned,
+                quantity: quantity.to_string(),
+                net: net.to_string(),
+            });
+            let percent = parse_decimal(&original.vat_percent)?.normalize();
+            let rate = (
+                original.tax_region.clone(),
+                original.vat_category.clone(),
+                percent,
+            );
+            let sum = nets.entry(rate).or_default();
+            *sum = sum.checked_add(net)?;
+        }
+        for ((region, category, percent), net) in nets {
+            let (base, vat) = rounded(net, percent)?;
+            let left = next.left.iter_mut().find(|tax| {
+                (&tax.tax_region, &tax.vat_category) == (&region, &category)
+                    && parse_decimal(&tax.vat_percent) == Some(percent)
+            });
+            if let Some(left) = left {
+                for (left, taken) in [(&mut left.base, base), (&mut left.vat, vat)] {
+                    *left = parse_decimal(left)?.checked_sub(taken)?.to_string();
+                }
+            }
+        }
+        Some(next)
     }
 
     fn line(&self, number: u16) -> Option<&CorrectableLine> {
@@ -458,6 +636,19 @@ impl Correctable {
     /// ends at zero, because it takes the same lines. After some, it takes as much as the rules let it.
     /// `None` if there is an amount that can't be calculated.
     fn everything(&self, units_returned: Option<bool>) -> Option<Vec<LineContent>> {
+        let lines = self.everything_in(units_returned, true)?;
+        if lines.len() <= LONGEST_DOCUMENT {
+            return Some(lines);
+        }
+        // A cent that stays is better than a note that nobody can issue.
+        self.everything_in(units_returned, false)
+    }
+
+    fn everything_in(
+        &self,
+        units_returned: Option<bool>,
+        may_split: bool,
+    ) -> Option<Vec<LineContent>> {
         let mut parts: BTreeMap<(&str, &str, Decimal), Vec<Part>> = BTreeMap::new();
         for line in &self.lines {
             let percent = parse_decimal(&line.vat_percent)?.normalize();
@@ -479,7 +670,7 @@ impl Correctable {
                 Some(tax) => (parse_decimal(&tax.base)?, parse_decimal(&tax.vat)?),
                 None => (Decimal::ZERO, Decimal::ZERO),
             };
-            let places = fit(&mut parts, left, percent)?;
+            let places = fit(&mut parts, left, percent, may_split)?;
             lines.extend(parts.iter().filter_map(|part| part.content(places)));
         }
         lines.sort_by_key(|line| line.corrects_line);
@@ -492,11 +683,13 @@ impl CorrectableLine {
     fn everything(&self, units_returned: Option<bool>) -> Option<Vec<Part>> {
         let it = self.amounts()?;
         let whole = exact(it.units_left, it.price)?;
+        let of_returned = it.value_left.checked_sub(it.of_units)?;
         let part = |units, value, price: Option<Price>, units_returned| Part {
             line_number: self.line_number,
             units,
             value,
             price,
+            most: it.price,
             units_returned,
         };
         // Over all the units that were sold, which is as many as a change of price can have. Only then does
@@ -504,7 +697,7 @@ impl CorrectableLine {
         let rest = |value| part(it.sold, value, None, Some(false));
         let mut parts = Vec::new();
         if units_returned == Some(false) {
-            if it.value_left > whole {
+            if !of_returned.is_zero() {
                 parts.push(rest(it.value_left));
             } else if !it.value_left.is_zero() {
                 let price = (it.value_left == whole).then(|| self.price());
@@ -513,12 +706,11 @@ impl CorrectableLine {
             return Some(parts);
         }
         if !it.units_left.is_zero() {
-            let price = (it.value_left >= whole).then(|| self.price());
-            let value = it.value_left.min(whole);
-            parts.push(part(it.units_left, value, price, units_returned));
+            let price = (it.of_units == whole).then(|| self.price());
+            parts.push(part(it.units_left, it.of_units, price, units_returned));
         }
-        if it.value_left > whole {
-            parts.push(rest(it.value_left - whole));
+        if !of_returned.is_zero() {
+            parts.push(rest(of_returned));
         }
         Some(parts)
     }
@@ -548,10 +740,18 @@ impl NoteContent {
                     problems.push(FieldProblem::new(code, "series_id"));
                 }
                 if let Some(invoice) = invoice {
-                    let code = ProblemCode::Correction(CorrectionError::AlreadyCredited);
+                    use CorrectionError as Why;
                     match invoice.everything(*units_returned) {
-                        Some(all) if !all.is_empty() && !invoice.is_credited() => lines = all,
-                        Some(_) => problems.push(FieldProblem::new(code, "corrects.invoice_id")),
+                        _ if invoice.is_credited() => {
+                            let code = ProblemCode::Correction(Why::AlreadyCredited);
+                            problems.push(FieldProblem::new(code, "corrects.invoice_id"));
+                        }
+                        Some(all) if !all.is_empty() => lines = all,
+                        // It was free, and the units stay with the customer.
+                        Some(_) => {
+                            let code = ProblemCode::Correction(Why::ChangesNothing);
+                            problems.push(FieldProblem::new(code, "lines"));
+                        }
                         None => {
                             problems.push(FieldProblem::new(ProblemCode::TooPrecise, "lines"));
                         }
@@ -591,6 +791,10 @@ impl NoteContent {
                 price_without_vat: confirmed,
             } => {
                 price_without_vat = *confirmed;
+                // The draft only keeps the lines, so without one nothing would say that it was this.
+                if written.is_empty() {
+                    problems.push(FieldProblem::new(ProblemCode::Required, "lines"));
+                }
                 for (number, line) in (1..).zip(written) {
                     if invoice.is_some_and(|it| it.line(line.line_number).is_none()) {
                         let missing = FieldProblem::new(ProblemCode::NotFound, "corrects_line");
@@ -796,20 +1000,44 @@ impl Issuer {
         session: &Session,
         invoice: Uuid,
     ) -> Result<Correctable, IssueError> {
-        let mut tx = begin_for(&self.pool, company, session).await?;
-        let found = Correctable::read(&mut tx, invoice).await?;
-        let found = found.ok_or(IssueError::NotFound)?;
-        match self.check_related(&mut tx, invoice).await? {
-            Ok(()) => Ok(found),
-            Err(problem) => Err(refuse(tx, company, problem).await?),
+        let tx = begin_for(&self.pool, company, session).await?;
+        let (_, found) = self.read_corrected(tx, company, invoice).await?;
+        found.flatten().ok_or(IssueError::NotFound)
+    }
+
+    /// The outer one is `None` if the company has no such document, and the inner one if it isn't an invoice.
+    /// It's checked before reading it, or what someone wrote in the place of an amount would look like an error
+    /// of the database, and the company would go on.
+    async fn read_corrected(
+        &self,
+        mut tx: Transaction<'static, Postgres>,
+        company: Uuid,
+        document: Uuid,
+    ) -> Result<(Transaction<'static, Postgres>, Option<Option<Correctable>>), IssueError> {
+        let exists: bool = sqlx::query_scalar(
+            "select exists (
+                 select from documents where company_id = current_company() and id = $1
+             )",
+        )
+        .bind(document)
+        .fetch_one(&mut *tx)
+        .await?;
+        if !exists {
+            return Ok((tx, None));
         }
+        if let Err(problem) = self.check_related(&mut tx, document).await? {
+            return Err(refuse(tx, company, problem).await?);
+        }
+        let found = Correctable::read(&mut tx, document).await?;
+        Ok((tx, Some(found)))
     }
 
     /// Creates the draft of a note, or saves it again. The same rules as in [`Self::save_draft`]: it can be
     /// incomplete, and asking twice gives the same. An invoice never becomes a note, nor the other way around.
     ///
     /// What the notes took until now decides the lines of [`NoteCorrection::Everything`] and the price of what
-    /// comes back. If that changes afterwards, checking and issuing say so.
+    /// comes back. If that changes afterwards, checking and issuing say so. So the invoice and its notes are
+    /// checked first, and if one was changed the company stops.
     pub async fn save_note(&self, request: SaveNote<'_>) -> Result<SavedDraft, DraftError> {
         let SaveNote {
             company,
@@ -825,8 +1053,15 @@ impl Issuer {
         .bind(content.series_id)
         .fetch_optional(&mut *tx)
         .await?;
-        let invoice = Correctable::read(&mut tx, content.invoice_id).await?;
-        let content = content.as_draft(kind.as_deref(), invoice.as_ref());
+        let (mut tx, found) = self.read_corrected(tx, company, content.invoice_id).await?;
+        let content = match found {
+            Some(None) => {
+                let code = ProblemCode::Correction(CorrectionError::NotAnInvoice);
+                Err(vec![FieldProblem::new(code, "corrects.invoice_id")])
+            }
+            // One that doesn't exist is found later, with the rest.
+            _ => content.as_draft(kind.as_deref(), found.flatten().as_ref()),
+        };
         let content = match content {
             Ok(content) => content,
             // Once this same note is issued, there may be nothing left. That isn't what went wrong.
@@ -874,7 +1109,7 @@ mod tests {
                     exemption_code: None,
                     returned_quantity: "0".into(),
                     credited_net: "0".into(),
-                    debited_net: "0".into(),
+                    changes: Vec::new(),
                 }
             });
         let mut it = Correctable {
@@ -884,6 +1119,7 @@ mod tests {
             },
             date: "2026-12-28".into(),
             cash_vat: false,
+            net: "0".into(),
             cancelled: false,
             notes: Vec::new(),
             left: Vec::new(),
@@ -897,6 +1133,8 @@ mod tests {
             ..LineContent::default()
         });
         it.left = sum(&it, &all.collect::<Vec<_>>());
+        let bases = it.left.iter().map(|tax| decimal(&tax.base));
+        it.net = bases.sum::<Decimal>().to_string();
         it
     }
 
@@ -954,6 +1192,12 @@ mod tests {
             assert!(returned || !price.is_zero(), "{line:?}");
             assert!(units * price <= before.value_left, "{line:?}");
             let add = |text: &str, more: Decimal| (parse_decimal(text).unwrap() + more).to_string();
+            original.changes.push(LineChange {
+                is_credit: true,
+                units_returned: returned,
+                quantity: units.to_string(),
+                net: (units * price).to_string(),
+            });
             original.credited_net = add(&original.credited_net, units * price);
             if returned {
                 original.returned_quantity = add(&original.returned_quantity, units);
@@ -1140,6 +1384,211 @@ mod tests {
         };
         issue(&mut higher, vec![part(1, cheap, "2")]);
         assert_eq!(price(&higher), is("10", "10"));
+    }
+
+    fn now(it: &Correctable) -> [String; 3] {
+        let line = &it.lines[0];
+        [
+            line.value_left().unwrap(),
+            line.unit_price_now().unwrap_or_default(),
+            line.left_of_returned().unwrap(),
+        ]
+    }
+
+    fn cheap(value: &str, units: &str) -> NoteLine {
+        let unit_value = Some(value.into());
+        part(1, NoteChange::Returned { unit_value }, units)
+    }
+
+    fn debit(it: &mut Correctable, units: &str, net: &str) {
+        it.lines[0].changes.push(LineChange {
+            is_credit: false,
+            units_returned: false,
+            quantity: units.into(),
+            net: net.into(),
+        });
+    }
+
+    /// The screen asks for the right price, and sends the difference to this one.
+    #[test]
+    fn only_a_change_of_price_changes_the_price() {
+        let sold = invoice(&[("4", "10", "0", "23")]);
+        assert_eq!(now(&sold), ["40", "10", "0"]);
+        // One came back for 4. The others still cost 10, and whoever says 9 credits 3.
+        let mut it = sold.clone();
+        issue(&mut it, vec![cheap("4", "1")]);
+        assert_eq!(now(&it), ["36", "10", "6"]);
+        issue(&mut it, vec![less(1, "3", "1")]);
+        assert_eq!(now(&it), ["33", "9", "6"]);
+        // One more, for what it costs now.
+        issue(&mut it, vec![back(1, "1")]);
+        assert_eq!(now(&it), ["24", "9", "6"]);
+        assert_eq!(everything(&mut it, Some(true)), Decimal::ZERO);
+        assert_eq!(now(&it), ["0", "", "0"]);
+
+        // The order doesn't matter: the units that came back had their share of what changed before.
+        let mut it = sold.clone();
+        issue(&mut it, vec![less(1, "4", "1")]);
+        issue(&mut it, vec![back(1, "1")]);
+        assert_eq!(now(&it), ["27", "9", "0"]);
+        // One that came back for more than the average leaves less to the others.
+        let mut it = sold.clone();
+        issue(&mut it, vec![less(1, "2", "1")]);
+        assert_eq!(now(&it), ["38", "9.5", "0"]);
+        issue(&mut it, vec![cheap("10", "1")]);
+        assert_eq!(now(&it), ["28", "9.3333333333", "0"]);
+
+        // A debit note stays with the units that stay, and can't be credited.
+        let mut it = sold;
+        debit(&mut it, "4", "4");
+        assert_eq!(now(&it), ["40", "11", "0"]);
+        issue(&mut it, vec![back(1, "1")]);
+        assert_eq!(now(&it), ["30", "11", "0"]);
+        // What doesn't end isn't of any unit.
+        let mut it = invoice(&[("7", "1", "0", "23")]);
+        issue(&mut it, vec![less(1, "7", "0.1428571428")]);
+        for _ in 0..6 {
+            issue(&mut it, vec![back(1, "1")]);
+            assert_eq!(now(&it)[2], "0", "{it:?}");
+        }
+    }
+
+    /// The last unit alone would cost more than in the invoice.
+    #[test]
+    fn a_long_line_is_split_without_going_above_its_price() {
+        let mut it = invoice(&[("12395", "0.271", "0", "23")]);
+        issue(&mut it, vec![less(1, "12", "0.095")]);
+        // `credit` refuses a higher price.
+        everything(&mut it, Some(true));
+        for (units, price, discount) in [("12395", "0.271", "0"), ("7", "1.0050505", "33.33")] {
+            let it = invoice(&[(units, price, discount, "23")]);
+            let most = price_of(price, discount).unwrap();
+            let units = decimal(units);
+            for less in 1..200 {
+                let value = units * most - Decimal::new(less, 5);
+                let part = Part {
+                    line_number: 1,
+                    units,
+                    value,
+                    price: None,
+                    most,
+                    units_returned: Some(true),
+                };
+                for places in 2..=MOST_PLACES {
+                    let Some(parts) = part.split(places) else {
+                        continue;
+                    };
+                    let all = parts.iter().map(|it| it.units).sum::<Decimal>();
+                    assert_eq!(all, units);
+                    let net = parts
+                        .iter()
+                        .map(|it| it.net(places).unwrap())
+                        .sum::<Decimal>();
+                    assert!(
+                        net <= value && value - net < Decimal::new(1, MOST_PLACES),
+                        "{parts:?}"
+                    );
+                    for it in &parts {
+                        assert!(it.price(places).unwrap().net().unwrap() <= most, "{it:?}");
+                    }
+                }
+            }
+            drop(it);
+        }
+    }
+
+    /// A document has room for 2000 lines, and each of these has a price that never ends.
+    #[test]
+    fn only_what_is_needed_is_split() {
+        let note = |first: Sold, last: Sold| {
+            let mut sold = vec![("3", "1", "0", "0"); 1200];
+            sold[0] = first;
+            sold.push(last);
+            let mut it = invoice(&sold);
+            issue(
+                &mut it,
+                (1..=1200).map(|line| less(line, "1", "0.1")).collect(),
+            );
+            let lines = it.everything(Some(true)).unwrap().len();
+            (lines, everything(&mut it, Some(true)))
+        };
+        // The first line loses more than all the others together.
+        let (lines, stays) = note(("900000", "1", "0", "0"), ("1", "0.005001", "0", "0"));
+        assert!((1202..1206).contains(&lines), "{lines}");
+        assert_eq!(stays, Decimal::ZERO);
+        // Here it would need all of them, and then nobody could issue it.
+        let (lines, stays) = note(("3", "1", "0", "0"), ("1", "0.005", "0", "0"));
+        assert_eq!((lines, stays), (1201, decimal("0.01")));
+    }
+
+    /// With more places it can't be calculated, but with fewer it can.
+    #[test]
+    fn a_price_with_too_many_digits_is_no_reason_to_give_up() {
+        let mut it = invoice(&[("2.3333333333333335", "350", "0", "23")]);
+        issue(&mut it, vec![less(1, "0.3", "20")]);
+        assert!(it.everything(Some(true)).is_some());
+        everything(&mut it, Some(true));
+    }
+
+    /// The text only offers another note if it takes the rest.
+    #[test]
+    fn another_note_can_take_the_last_cents() {
+        let mut found = [0, 0];
+        for (sold, returned) in [
+            (("3", "0.333", "0", "23"), 2),
+            (("10", "1.33", "0", "23"), 9),
+            (("3", "0.333", "0", "0"), 2),
+            (("5", "0.99", "0", "6"), 4),
+            (("7", "0.07", "0", "13"), 5),
+            (("6", "1.115", "0", "23"), 5),
+        ] {
+            let mut it = invoice(&[sold]);
+            for _ in 0..returned {
+                issue(&mut it, vec![back(1, "1")]);
+            }
+            let all = it.everything(Some(true)).unwrap();
+            let closes = it.closes_with_another(&all, Some(true)).unwrap();
+            let next = it.after(&all).unwrap();
+            if everything(&mut it, Some(true)).is_zero() {
+                continue;
+            }
+            assert_eq!(next.lines, it.lines);
+            for (next, left) in next.left.iter().zip(&it.left) {
+                assert_eq!(decimal(&next.base), decimal(&left.base));
+                assert_eq!(decimal(&next.vat), decimal(&left.vat));
+            }
+            let is_closed = !it.is_credited() && everything(&mut it, Some(true)).is_zero();
+            assert_eq!(closes, is_closed, "{sold:?}");
+            found[usize::from(closes)] += 1;
+        }
+        assert!(found[0] > 0 && found[1] > 0, "{found:?}");
+    }
+
+    /// Without value, only the units count, as in the database.
+    #[test]
+    fn an_invoice_worth_nothing_is_not_credited_yet() {
+        let gives = |it: &Correctable, units_returned| {
+            let all = NoteCorrection::Everything { units_returned };
+            let draft = note(all).as_draft(Some("NC"), Some(it));
+            let problem = |all: Vec<FieldProblem>| (all[0].code.code(), all[0].field.unwrap());
+            draft.map(|it| it.lines.len()).map_err(problem)
+        };
+        for sold in [
+            ("1", "10", "100", "23"),
+            ("2", "0", "0", "0"),
+            ("1", "0.004", "0", "23"),
+        ] {
+            let mut it = invoice(&[sold]);
+            assert!(!it.is_credited(), "{sold:?}");
+            assert_eq!(gives(&it, Some(true)), Ok(1));
+            everything(&mut it, Some(true));
+            assert!(it.is_credited(), "{sold:?}");
+            let credited = Err(("already_credited", "corrects.invoice_id"));
+            assert_eq!(gives(&it, Some(true)), credited);
+        }
+        // Nobody can take the price of what was free.
+        let it = invoice(&[("1", "10", "100", "23")]);
+        assert_eq!(gives(&it, Some(false)), Err(("changes_nothing", "lines")));
     }
 
     /// Numbers that change in every step, and always the same ones.
@@ -1429,6 +1878,23 @@ mod tests {
         ] {
             assert_eq!(wrong(kind, correction, Some(&it)), [(code, line, field)]);
         }
+        let vat = |lines| NoteCorrection::Vat {
+            lines,
+            price_without_vat: true,
+        };
+        let line = NoteVatLine {
+            line_number: 2,
+            vat_category: None,
+            vat_percent: None,
+            exemption_code: None,
+            description: None,
+            tax_point_date: None,
+        };
+        let found = wrong("NC", vat(vec![line]), Some(&it));
+        assert_eq!(found, [("not_found", Some(1), "corrects_line")]);
+        // The draft couldn't say that it was this.
+        let found = wrong("NC", vat(Vec::new()), Some(&it));
+        assert_eq!(found, [("required", None, "lines")]);
         let mut gone = it.clone();
         credit(&mut gone, &it.everything(Some(true)).unwrap());
         let found = wrong("NC", all, Some(&gone));

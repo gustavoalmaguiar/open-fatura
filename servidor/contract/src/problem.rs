@@ -234,6 +234,8 @@ field_codes! {
     /// Only a warning, in a note for everything that is left. `value` is how much stays, with VAT
     /// (docs/duvidas-at.md, 7.1).
     LeavesCents "Pode emitir assim. Pelos arredondamentos, ficam {} euros por creditar.",
+    /// The same, if one more note for everything takes them.
+    CentsForAnotherNote "Pode emitir assim. Ficam {} euros por creditar, e uma segunda nota tira-os.",
     /// Only a warning, in the same note. `value` has the numbers of the debit notes, which it doesn't take
     /// (docs/duvidas-at.md, 7.3).
     DebitNotesStay "Esta nota não tira o que as notas de débito acrescentaram. Se o cliente ainda não as pagou, continua a devê-las: {}.",
@@ -269,6 +271,7 @@ impl FieldCode {
                 | Self::MoreThanOutstanding
                 | Self::BeforeDocument
                 | Self::LeavesCents
+                | Self::CentsForAnotherNote
                 | Self::DebitNotesStay
         )
     }
@@ -282,9 +285,10 @@ impl FieldCode {
         let value = value.unwrap_or("?");
         match self {
             // As people write amounts here. `value` stays as in the rest of the contract.
-            Self::DoesNotAddUp | Self::MoreThanOutstanding | Self::LeavesCents => {
-                self.text().replace("{}", &value.replace('.', ","))
-            }
+            Self::DoesNotAddUp
+            | Self::MoreThanOutstanding
+            | Self::LeavesCents
+            | Self::CentsForAnotherNote => self.text().replace("{}", &value.replace('.', ",")),
             _ => self.text().replace("{}", value),
         }
     }
@@ -308,7 +312,7 @@ pub struct FieldProblem {
     /// What `detail` mentions, to write it in another language: the least number of characters in
     /// `too_short`, the first day in `date_before_last`, the characters in `cannot_print`, the sum of the
     /// lines in `does_not_add_up`, what is outstanding in `more_than_outstanding`, what stays in
-    /// `leaves_cents`, the numbers of the notes in `debit_notes_stay` and the date of the document in `before_document`. In `locked_nif` and `locked_name`, the
+    /// `leaves_cents` and `cents_for_another_note`, the numbers of the notes in `debit_notes_stay` and the date of the document in `before_document`. In `locked_nif` and `locked_name`, the
     /// characters that the PDF can't write, if any: the text doesn't say them.
     pub value: Option<String>,
     /// In Portuguese.

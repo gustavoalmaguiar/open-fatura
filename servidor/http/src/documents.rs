@@ -97,6 +97,7 @@ pub(crate) async fn get_correctable(issuer: &Issuer, asked: &Asked) -> Result<An
             units_left: line.units_left().map(Decimal),
             value_left: line.value_left().map(Decimal),
             unit_price_now: line.unit_price_now().map(Decimal),
+            left_of_returned: line.left_of_returned().map(Decimal),
             description: line.description,
             unit: line.unit,
             quantity: Decimal(line.quantity),

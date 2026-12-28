@@ -470,6 +470,7 @@ async fn whoever_only_reads_changes_nothing() {
 async fn nothing_of_another_company_shows() {
     let (server, elsewhere) = (Connected::usual().await, Connected::usual().await);
     let ana = Browser::with(&server, &server.company.ana);
+    let chefe = Browser::with(&server, &server.company.chefe);
     let mut theirs = Browser::with(&elsewhere, &elsewhere.company.ana);
     let (issued, draft) = (theirs.draft().await, theirs.draft().await);
     let seen = theirs.seen(issued).await;
@@ -514,7 +515,12 @@ async fn nothing_of_another_company_shows() {
                 continue;
             }
             let mut ask = asking(company, request, id, &body);
-            ask = ask.with("Cookie", ana.cookie.as_ref().unwrap());
+            // Whoever can't cancel here finds that out before anything else.
+            let asks = match request {
+                Request::CancelDocument => &chefe,
+                _ => &ana,
+            };
+            ask = ask.with("Cookie", asks.cookie.as_ref().unwrap());
             if request.spec().needs_revision {
                 ask = since(ask, Some(1));
             }

@@ -114,6 +114,7 @@ async fn an_invoice_is_credited_in_parts_and_cancelled_after_its_notes() {
         ),
         (&json!("3"), &json!("27"), &json!("9"))
     );
+    assert_eq!(line["left_of_returned"], json!("0"));
     assert_eq!(
         (&now["left"][0]["base"], &now["left"][0]["vat"]),
         (&json!("27.00"), &json!("6.21"))
@@ -181,9 +182,17 @@ async fn a_document_that_can_not_be_cancelled_says_why() {
         let got = chefe.ask_about(cancel, invoice, body).await;
         assert_eq!(refused(&got, cancel), is(code, &format!("/{name}")));
     }
-    let behind = "update series set last_saved_at = now() + interval '1 hour'
-        where last_saved_at is not null";
-    super::drafting::change(&server, behind).await;
+    // The other tests are in the same database.
+    let behind = format!(
+        "update series set last_saved_at = now() + interval '1 hour' where id = '{}'",
+        server.company.series[0]
+    );
+    super::drafting::change(&server, &behind).await;
+    // First what has to be corrected, and only then what has to be confirmed.
+    let mut body = cancelling();
+    body["reason"] = json!("");
+    let got = chefe.ask_about(cancel, invoice, body).await;
+    assert_eq!(refused(&got, cancel), is("required", "/reason"));
     let got = chefe.ask_about(cancel, invoice, cancelling()).await;
     let problem = got.refuses(cancel, Code::NeedsConfirmation);
     assert_eq!(json!(problem.to_confirm), json!(["clock_behind"]));
@@ -311,7 +320,14 @@ async fn a_note_that_can_not_be_saved_says_where() {
         refused(&got, Request::SaveNote),
         is("not_found", "/invoice_id")
     );
+    let vat = json!({"vat": {"price_without_vat": true, "lines": []}});
+    let got = save_note(&ana, Uuid::now_v7(), None, &note(debit, invoice, &vat)).await;
+    let expected = is("required", "/correction/vat/lines");
+    assert_eq!(refused(&got, Request::SaveNote), expected);
     let one = correct(&mut ana, &note(credit, invoice, &returned("1"))).await;
+    let got = save_note(&ana, Uuid::now_v7(), None, &everything(credit, one)).await;
+    let expected = is("not_an_invoice", "/invoice_id");
+    assert_eq!(refused(&got, Request::SaveNote), expected);
     for id in [one, credit] {
         let got = ana
             .ask_about(Request::GetCorrectable, id, Value::Null)
@@ -358,4 +374,26 @@ async fn another_note_comes_before_the_one_for_everything() {
     issue(&mut ana, id).await;
     let gone = ana.gets(Request::GetCorrectable, invoice).await;
     assert_eq!(gone["credited"], json!(true));
+}
+
+/// The tables take any category in a draft. It can't be issued, but people still see it.
+#[tokio::test]
+async fn a_note_with_an_unknown_category_still_shows() {
+    let server = Connected::usual().await;
+    let mut ana = Browser::with(&server, &server.company.ana);
+    let credit = series(&server, "NC").await;
+    let invoice = four_units(&mut ana).await;
+    let vat = json!({"vat": {"price_without_vat": false, "lines": [{
+        "line_number": 1, "vat_category": "RED", "vat_percent": "6", "exemption_code": null,
+        "description": null, "tax_point_date": null,
+    }]}});
+    let id = Uuid::now_v7();
+    let got = save_note(&ana, id, None, &note(credit, invoice, &vat)).await;
+    assert_eq!(got.status, 201);
+    let app = &mut server.place.postgres.connect(APP).await;
+    let odd = format!("update draft_lines set vat_category = 'XYZ' where draft_id = '{id}'");
+    server.company.run(app, &odd).await.unwrap();
+    let shown = ana.gets(Request::GetDraft, id).await;
+    assert_eq!(shown["corrects"]["correction"], Value::Null);
+    assert_eq!(shown["lines"][0]["vat_category"], json!("XYZ"));
 }

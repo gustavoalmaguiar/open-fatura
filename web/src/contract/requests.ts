@@ -225,6 +225,9 @@ export const saveDraft = (company: string, id: string, revision: number | null, 
  * The same, for a credit or debit note. What it corrects is worked out when it's saved, so save it again to
  * count with a note that was issued in the meantime. An invoice never becomes a note, nor the other way
  * around: that's `invalid_fields`, with `other_draft`.
+ *
+ * The invoice and its notes are checked first, because the lines come from them. If one was changed, it's
+ * `company_stopped`, and nothing is saved.
  */
 export const saveNote = (company: string, id: string, revision: number | null, body: T.SaveNote, signal?: AbortSignal) =>
   call<T.SavedDraft>()({
@@ -232,7 +235,7 @@ export const saveNote = (company: string, id: string, revision: number | null, b
     address: path`/app/companies/${company}/drafts/${id}/note`,
     statuses: [200, 201],
     fields: ['id', 'revision', 'changed_at'],
-    errors: ['signed_out', 'must_change_password', 'not_allowed', 'not_found', 'invalid_fields', 'precondition_required', 'changed_meanwhile', 'draft_deleted', 'draft_issued'],
+    errors: ['signed_out', 'must_change_password', 'not_allowed', 'not_found', 'invalid_fields', 'precondition_required', 'changed_meanwhile', 'draft_deleted', 'draft_issued', 'company_stopped'],
     id, revision, body, signal,
   })
 

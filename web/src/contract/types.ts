@@ -196,11 +196,16 @@ export type CorrectableLine = {
    */
   value_left: Decimal | null,
   /**
-   * What each unit that is left costs now, without VAT, with the discount and with everything that the notes
-   * took and added. If a note changed only some of them, it's the average, so the right price is always for
-   * all the units that are left. `null` if there are none.
+   * What each unit that is left costs now, without VAT, with the discount. Only notes that change the price
+   * change it, and not the units that came back. If a note changed only some of them, it's the average, so
+   * the right price is always for all the units that are left. `null` if there are none.
    */
   unit_price_now: Decimal | null,
+  /**
+   * The part of `value_left` that is of units that came back for less than they cost. Nothing in
+   * `unit_price_now` says it, and `everything` takes it.
+   */
+  left_of_returned: Decimal | null,
 };
 
 /**
@@ -710,6 +715,7 @@ export type FieldCode = "required"
   | "has_notes"
   | "has_later_notes"
   | "leaves_cents"
+  | "cents_for_another_note"
   | "debit_notes_stay"
   | "not_an_invoice"
   | "invoice_cancelled"
@@ -755,7 +761,7 @@ export type FieldProblem = {
    * What `detail` mentions, to write it in another language: the least number of characters in
    * `too_short`, the first day in `date_before_last`, the characters in `cannot_print`, the sum of the
    * lines in `does_not_add_up`, what is outstanding in `more_than_outstanding`, what stays in
-   * `leaves_cents`, the numbers of the notes in `debit_notes_stay` and the date of the document in `before_document`. In `locked_nif` and `locked_name`, the
+   * `leaves_cents` and `cents_for_another_note`, the numbers of the notes in `debit_notes_stay` and the date of the document in `before_document`. In `locked_nif` and `locked_name`, the
    * characters that the PDF can't write, if any: the text doesn't say them.
    */
   value: string | null,
@@ -868,9 +874,9 @@ export type Membership = {
  *
  * In `less` and `more`, it's by how much each unit changes, and not the right price: after another correction,
  * the server couldn't tell which price it was. People think of the right price, so the screen asks for that
- * one and sends the difference to `unit_price_now` of `getCorrectable`, for all the units that are left. It
- * works it out with whole numbers, or with a library of decimals, and never with a `number` that has a
- * fraction.
+ * one and sends the difference to `unit_price_now` of `getCorrectable`, for all the units that are left, without
+ * the ones that the same note takes back. It works it out with whole numbers, or with a library of decimals, and
+ * never with a `number` that has a fraction.
  */
 export type NoteChange = {
   "returned": NoteReturn
@@ -904,7 +910,8 @@ export type NoteDifference = {
 
 /**
  * If it's the first note of the invoice, it always leaves it at zero. After others, some cents may stay,
- * because each note is rounded. Then the check says how many, with `leaves_cents`.
+ * because each note is rounded. Then the check says how many, with `cents_for_another_note` if one more note
+ * takes them, and with `leaves_cents` if it doesn't.
  *
  * When someone returns the last units of an invoice, suggest this instead of one more note with lines: fewer
  * notes leave fewer cents.
@@ -947,6 +954,9 @@ export type NoteReturn = {
 };
 
 export type NoteVat = {
+  /**
+   * At least one. The draft only keeps the lines, so without them it couldn't say that it was this.
+   */
   lines: Array<NoteVatLine>,
   /**
    * Only for a debit note to a final consumer, who already paid the VAT inside the price

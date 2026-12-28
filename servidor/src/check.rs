@@ -13,7 +13,7 @@ use crate::issue::{
     CorrectionError, FINAL_CONSUMER_NIF, IssueError, Issuer, Series, check_qr, descriptions,
     is_recent, refuse,
 };
-use crate::note::{NoteCorrection, debit_notes, left_behind};
+use crate::note::{Correctable, NoteCorrection, debit_notes, left_behind};
 use crate::problem::{FieldProblem, ProblemCode, check_letters, decimal, text_in};
 use crate::records::{customer_problems, customer_warnings, product_problems};
 use crate::writing::{DraftContent, DraftError, LineContent, OpenDraft};
@@ -186,12 +186,22 @@ impl Issuer {
             warnings.extend(customer_warnings(customer));
         }
         // Whoever asked for everything has to know what stays.
-        if let (Some(NoteCorrection::Everything { .. }), Some(invoice)) =
+        if let (Some(NoteCorrection::Everything { units_returned }), Some(invoice)) =
             (&open.correction, &shown.corrects)
         {
             let cents = sums.as_ref();
             let cents = cents.and_then(|sums| left_behind(&invoice.left, sums.gross));
-            let cents = cents.map(|cents| (ProblemCode::LeavesCents, cents.to_string()));
+            let closes = match cents {
+                Some(_) => Correctable::read(&mut tx, invoice.id).await?,
+                None => None,
+            };
+            let closes =
+                closes.and_then(|it| it.closes_with_another(&written.lines, *units_returned));
+            let code = match closes {
+                Some(true) => ProblemCode::CentsForAnotherNote,
+                _ => ProblemCode::LeavesCents,
+            };
+            let cents = cents.map(|cents| (code, cents.to_string()));
             let debited = debit_notes(&mut tx, invoice.id).await?;
             let debited = debited.map(|numbers| (ProblemCode::DebitNotesStay, numbers));
             warnings.extend(

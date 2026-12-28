@@ -35,8 +35,8 @@ pub use integrity::{Checked, Checker, Keys, WrongKey, registered_keys};
 pub use issue::{CorrectionError, IssueError, IssueRequest, Issuer, Producer};
 pub use list::{DocumentReference, DocumentSummary, DraftSummary, Page};
 pub use note::{
-    Correctable, CorrectableLine, NoteChange, NoteContent, NoteCorrection, NoteLine, NoteVatLine,
-    SaveNote,
+    Correctable, CorrectableLine, LineChange, NoteChange, NoteContent, NoteCorrection, NoteLine,
+    NoteVatLine, SaveNote,
 };
 pub use print::{PrintRequest, Printed, PrintingError, PrintingProgram};
 pub use problem::{FieldProblem, ProblemCode};

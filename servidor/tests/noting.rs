@@ -44,6 +44,16 @@ async fn notes(lines: &[(&str, &str, &str, &str, &str)]) -> Notes {
     }
 }
 
+fn refused(result: Result<SavedDraft, DraftError>) -> Vec<(&'static str, &'static str)> {
+    let Err(DraftError::Invalid(problems)) = result else {
+        panic!("{result:?}");
+    };
+    let told = problems
+        .into_iter()
+        .map(|it| (it.code.code(), it.field.unwrap()));
+    told.collect()
+}
+
 impl Notes {
     async fn left(&self) -> Correctable {
         let company = &self.it.company;
@@ -95,7 +105,8 @@ impl Notes {
         assert_eq!(checked.problems, [], "{correction:?}");
         assert_eq!(checked.draft.correction, Some(correction));
         let mut warnings = checked.warnings.into_iter();
-        let cents = warnings.find(|it| it.code.code() == "leaves_cents");
+        let cents = warnings
+            .find(|it| ["leaves_cents", "cents_for_another_note"].contains(&it.code.code()));
         let document = self.it.try_issue(draft).await.unwrap();
         (document, cents.map(|it| it.value.unwrap()))
     }
@@ -185,13 +196,15 @@ async fn a_note_for_everything_is_always_issued() {
     };
     it.correct(it.credit, vat).await;
     assert_eq!(it.left().await.lines[2].vat_percent, "13");
-    it.everything().await;
-    assert!(it.left().await.is_credited());
-    // The database says the same.
+    // The rounding of the four notes before it doesn't let this one take the last cent, and it says so.
+    assert_eq!(it.everything().await.1.as_deref(), Some("0.01"));
+    let left = it.left().await;
+    assert!(!left.is_credited());
+    let stays = left.left.iter().map(|tax| (&*tax.base, &*tax.vat));
+    assert_eq!(stays.collect::<Vec<_>>(), [("0.01", "0.00")]);
+    // No other note takes it: there is no price left to lower by that much.
     let result = it.save(it.credit, Uuid::now_v7(), ALL).await;
-    assert!(
-        matches!(result, Err(DraftError::Invalid(why)) if why[0].code.code() == "already_credited")
-    );
+    assert_eq!(refused(result), [("changes_nothing", "lines")]);
 }
 
 /// docs/duvidas-at.md, 7.1.
@@ -254,6 +267,57 @@ async fn whoever_takes_everything_knows_which_debit_notes_stay() {
     assert_eq!(warned().await, [expected]);
 }
 
+/// The same as the database, or a note that it takes would never be written.
+#[tokio::test]
+async fn an_invoice_worth_less_than_a_cent_can_be_credited() {
+    for sold in [
+        ("1", "0.004", "0", "NOR", "23"),
+        ("2", "10", "100", "NOR", "23"),
+    ] {
+        let it = notes(&[sold]).await;
+        assert!(!it.left().await.is_credited());
+        it.everything().await;
+        it.is_over().await;
+        let result = it.save(it.credit, Uuid::now_v7(), ALL).await;
+        assert_eq!(
+            refused(result),
+            [("already_credited", "corrects.invoice_id")]
+        );
+    }
+}
+
+/// A price that never ends, over many units (the last one alone would cost more than in the invoice).
+#[tokio::test]
+async fn a_long_line_can_be_credited_in_full() {
+    let it = notes(&[("12395", "0.271", "0", "NOR", "23")]).await;
+    it.correct(it.credit, less(1, "12", "0.095")).await;
+    it.everything().await;
+}
+
+/// A note is cancelled, and never corrected.
+#[tokio::test]
+async fn a_note_over_a_note_is_never_saved() {
+    let it = notes(&[("4", "10", "0", "NOR", "23")]).await;
+    let (note, _) = it.correct(it.credit, returned(1, "1")).await;
+    let it = Notes {
+        invoice: note.id,
+        ..it
+    };
+    for correction in [ALL, returned(1, "1")] {
+        let draft = Uuid::now_v7();
+        let result = it.save(it.credit, draft, correction).await;
+        assert_eq!(refused(result), [("not_an_invoice", "corrects.invoice_id")]);
+        let open = it
+            .it
+            .issuer
+            .open_draft(it.it.company.id, &it.it.company.ana, draft);
+        assert!(matches!(
+            open.await,
+            Err(DraftError::Other(IssueError::NotFound))
+        ));
+    }
+}
+
 /// What the screen shows before someone chooses.
 #[tokio::test]
 async fn says_what_is_left_of_an_invoice() {
@@ -297,19 +361,59 @@ async fn says_what_is_left_of_an_invoice() {
     assert!(matches!(credited.await, Err(IssueError::NotFound)));
 }
 
-/// What is left comes from the invoice and its notes, so nobody decides over one that was changed.
+/// They can have the same second, and whoever started to write first can be the last to issue.
+#[tokio::test]
+async fn notes_count_in_the_order_of_their_numbers() {
+    // More than one time, because a second can end between the two.
+    for _ in 0..3 {
+        let it = notes(&[("4", "10", "0", "NOR", "23")]).await;
+        let (last, first) = (Uuid::now_v7(), Uuid::now_v7());
+        let cheaper = less(1, "4", "1");
+        let back = change(
+            1,
+            "1",
+            NoteChange::Returned {
+                unit_value: Some("9".into()),
+            },
+        );
+        it.save(it.credit, last, back).await.unwrap();
+        it.save(it.credit, first, cheaper).await.unwrap();
+        it.it.try_issue(first).await.unwrap();
+        it.it.try_issue(last).await.unwrap();
+        assert_eq!(lines(&it.left().await), [is("3", "27", Some("9"))]);
+    }
+}
+
+/// What is left comes from the invoice and its notes, so nobody decides over one that was changed. Something
+/// that isn't a number any more says the same as another number.
 #[tokio::test]
 async fn a_changed_invoice_shows_nothing_that_is_left() {
-    let it = notes(&[("4", "10", "0", "NOR", "23")]).await;
-    it.correct(it.credit, returned(1, "1")).await;
-    it.it
-        .tamper("update documents set net = net + 1 where document_number = 'NC N/1'")
-        .await;
-    let company = &it.it.company;
-    let found = it
-        .it
-        .issuer
-        .correctable(company.id, &company.ana, it.invoice);
-    assert!(matches!(found.await, Err(IssueError::Stopped)));
-    assert!(it.it.is_stopped().await);
+    let changes = [
+        "net = net + 1, gross = gross + 1",
+        "taxes = jsonb_set(taxes, '{0,base}', '\"x\"')",
+    ];
+    for change in changes {
+        for saves in [false, true] {
+            let it = notes(&[("4", "10", "0", "NOR", "23")]).await;
+            it.correct(it.credit, returned(1, "1")).await;
+            let change = format!("update documents set {change} where document_number = 'NC N/1'");
+            it.it.tamper(&change).await;
+            let company = &it.it.company;
+            let error = if saves {
+                let result = it.save(it.credit, Uuid::now_v7(), ALL).await;
+                match result {
+                    Err(DraftError::Other(error)) => error,
+                    other => panic!("{other:?}"),
+                }
+            } else {
+                let found = it
+                    .it
+                    .issuer
+                    .correctable(company.id, &company.ana, it.invoice);
+                found.await.unwrap_err()
+            };
+            assert!(matches!(error, IssueError::Stopped), "{error:?}");
+            assert!(it.it.is_stopped().await);
+        }
+    }
 }

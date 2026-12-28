@@ -47,7 +47,8 @@
         "exemption_code": null,
         "units_left": "8",
         "value_left": "360",
-        "unit_price_now": "45"
+        "unit_price_now": "45",
+        "left_of_returned": "0"
       },
       {
         "line_number": 2,
@@ -62,7 +63,8 @@
         "exemption_code": null,
         "units_left": "2",
         "value_left": "35.829",
-        "unit_price_now": "17.9145"
+        "unit_price_now": "17.9145",
+        "left_of_returned": "0"
       }
     ]
   }
