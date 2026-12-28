@@ -342,15 +342,15 @@ Depois dos passos de [Experimentar](#experimentar), com a empresa, a sessão e a
    pede $EMPRESA/series
    ```
 
-3. Cria um cliente, um artigo e um rascunho. Quem pede é que escolhe os identificadores. O preço é sem IVA:
+3. Cria um cliente, um artigo e um rascunho. Quem pede é que escolhe os identificadores, e `If-None-Match: *` diz que é para criar e não para mudar. O preço é sem IVA:
 
    ```sh
    SERIE=<identificador da série>
    CLIENTE=01980000-0000-7000-b000-000000000001
    ARTIGO=01980000-0000-7000-c000-000000000001
    FATURA=01980000-0000-7000-a000-000000000001
-   pede -X PUT $EMPRESA/customers/$CLIENTE --data '{"code": null, "nif": "599999993", "name": "Cliente de Exemplo", "address": "Rua Inventada, 1", "city": "Lisboa", "postal_code": "1000-001", "country": "PT", "is_taxable_person": true}'
-   pede -X PUT $EMPRESA/products/$ARTIGO --data '{"code": null, "kind": "S", "description": "Hora de trabalho", "unit": "h"}'
+   pede -X PUT -H 'If-None-Match: *' $EMPRESA/customers/$CLIENTE --data '{"code": null, "nif": "599999993", "name": "Cliente de Exemplo", "address": "Rua Inventada, 1", "city": "Lisboa", "postal_code": "1000-001", "country": "PT", "is_taxable_person": true}'
+   pede -X PUT -H 'If-None-Match: *' $EMPRESA/products/$ARTIGO --data '{"code": null, "kind": "S", "description": "Hora de trabalho", "unit": "h"}'
    pede -X PUT -H 'If-None-Match: *' $EMPRESA/drafts/$FATURA --data '{"series_id": "'$SERIE'", "date": null, "customer": {"record": "'$CLIENTE'"}, "lines": [{"product_id": "'$ARTIGO'", "description": null, "quantity": "2", "unit_price": "10.00", "discount_percent": "0", "tax_region": "PT", "vat_category": "NOR", "vat_percent": "23", "exemption_code": null, "tax_point_date": null}]}'
    ```
 
