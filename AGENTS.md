@@ -130,13 +130,15 @@ UPDATE_CONTRACT=1 cargo test --locked -p open-fatura-servidor-contract
 cd web && pnpm install --frozen-lockfile && pnpm check && pnpm test
 ```
 
-Sabotagens do servidor. Uma sabotagem estraga uma proteção de propósito, para ver se algum teste dá por isso. O primeiro comando só confirma que todas ainda se aplicam ao código. O segundo corre-as em cópias, em `.cache/sabotages`, e todas juntas levam perto de meia hora num MacBook com M5 Pro. Também aceita parte de um nome, para correr só essas. O terceiro testa estes programas, sem compilar nada.
+Sabotagens do servidor. Uma sabotagem estraga uma proteção de propósito, para ver se algum teste dá por isso. O primeiro comando só confirma que todas ainda se aplicam ao código. O segundo corre-as em cópias, em `.cache/sabotages`, e todas juntas levam perto de meia hora num MacBook com M5 Pro. Também aceita parte de um nome, para correr só essas. O terceiro testa estes programas, sem compilar nada. O CI corre o primeiro e o terceiro.
 
 ```sh
 scripts/sabotage.py --check
 scripts/sabotage.py
 scripts/test_sabotage.py
 ```
+
+`servidor/sabotages-caught.json` tem o teste que deu por cada uma da última vez, e esse corre primeiro. **Uma sabotagem nova não precisa de lá estar**, só demora mais. Se mudares o nome de um desses testes, o primeiro comando falha: tira a linha, ou volta a correr a sabotagem com `--results <ficheiro>` e depois `--learn <ficheiro>`.
 
 Num Mac só cabem 32 Postgres ao mesmo tempo, e com várias pessoas ou agentes a trabalhar esperam uns pelos outros. **No GitHub não esperam:** corre lá as sabotagens de um ramo que já tenhas enviado. Sem `names`, são as que ele acrescentou ou mudou em relação à `main`, e depois as dos ficheiros em que ele mexeu. No fim, o resumo da corrida tem uma tabela com cada uma, e o registo do último job diz o mesmo. São até 200 de cada vez, e um pedido espera pelo anterior. Se houver mais, o resumo diz quantas ficaram de fora. Só quem mantém o projeto as pode pedir. Quem contribui corre as suas no computador.
 

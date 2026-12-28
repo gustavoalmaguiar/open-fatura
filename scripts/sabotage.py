@@ -4,6 +4,7 @@
 
 Usage: scripts/sabotage.py [--check] [--workers N] [--part TURN/PARTS] [--results FILE] [--exactly]
                            [--discreet] [part of a name ...]
+       scripts/sabotage.py --learn FILE ...
 
 The list is in servidor/sabotages.py. With SABOTAGE_ROOT, it works on another folder: another copy of this
 repository, or one with a sabotages.py of its own, such as one with a program that signs or prints. Each
@@ -26,8 +27,14 @@ it was. An entry stays in its part when others come and go.
 
 --results also writes them to a file, in JSON, after each one. --exactly takes whole names, and not parts.
 
+Next to the list, sabotages-caught.json has the test that noticed each one the last time. It runs before the
+tests of the entry, and when it still notices, nothing else has to run. --learn writes there what the files
+of --results say. Nobody has to do it for a new entry: without it, it only takes longer.
+
 --discreet is for a log that everyone can read. One that isn't caught says where a protection may be missing,
-so it only counts them. It doesn't name the caught ones either, or the one left out would be the other.
+so it only counts them. It doesn't name the caught ones either, or the one left out would be the other. And
+it only speaks at the end: they run in the order of the list, one that escapes takes longer, and GitHub writes
+the time in every line.
 
 It needs the same programs as the tests, and rsync. It works in copies, in .cache/sabotages, which
 take a few GB each. They make the next run faster, and can be deleted.
@@ -49,13 +56,16 @@ import threading
 import time
 import traceback
 import zlib
-from collections import defaultdict
+from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent.parent
 ROOT = Path(os.environ.get("SABOTAGE_ROOT", HERE)).resolve()
-LIST = runpy.run_path(str(next(ROOT.glob("servidor/sabotages.py"), ROOT / "sabotages.py")))
+LIST_FILE = next(ROOT.glob("servidor/sabotages.py"), ROOT / "sabotages.py")
+LIST = runpy.run_path(str(LIST_FILE))
+CAUGHT_FILE = LIST_FILE.with_name("sabotages-caught.json")
+CAUGHT = json.loads(CAUGHT_FILE.read_text()) if CAUGHT_FILE.exists() else {}
 COPIES = ROOT / ".cache" / "sabotages"
 # An old branch can have a list without them, and then every package counts.
 PACKAGES = [part for name in LIST.get("PACKAGES", []) for part in ("-p", name)]
@@ -91,6 +101,8 @@ times = {}
 timing = defaultdict(threading.Lock)
 # The ones that have no tests, such as when someone gives another name to one.
 empty = set()
+# The names of the functions in each group of files, to look for a test there.
+functions = {}
 
 
 def update(copy, source=ROOT):
@@ -213,7 +225,7 @@ def patience(copy, arguments):
 
 
 def sabotage(entry, copies):
-    _, file, old, new, arguments = entry
+    name, file, old, new, arguments = entry
     copy = copies.get()
     path = copy / file
     original = None
@@ -222,23 +234,28 @@ def sabotage(entry, copies):
         if original.count(old) != 1:
             return "DOES NOT APPLY, the code changed after the run started"
         note = ""
-        # First the tests in the list, which are faster, and then all of them.
-        for attempt in [arguments, []] if arguments else [[]]:
+        # First the test that noticed the last time, then the ones in the list, and then all of them. The first
+        # one is among the ones in the list, so those say whether it can be trusted.
+        attempts = [([*arguments, "--", "--exact", CAUGHT[name]], arguments)] if name in CAUGHT else []
+        for attempt, group in [*attempts, *([(arguments, arguments)] if arguments else []), ([], [])]:
             path.write_text(original)
-            limit, problem = patience(copy, attempt)
+            limit, problem = patience(copy, group)
             if problem:
                 return problem
             path.write_text(original.replace(old, new))
             failed, problem = failures(copy, attempt, limit)
             if failed:
                 # Again, because a test can also fail when the computer is too busy.
-                failed, problem = failures(copy, [*attempt, "--", "--exact", *failed], limit)
+                failed, problem = failures(copy, [*group, "--", "--exact", *failed], limit)
             if problem:
                 return problem
             if failed:
                 return "caught by " + ", ".join(failed) + note
-            missing = "there is no such test as" if tuple(attempt) in empty else "it isn't noticed by"
-            note = f". But {missing} what the entry says: {' '.join(attempt)}"
+            if attempt != group:
+                note = f". But not by the one in {CAUGHT_FILE.name}: {CAUGHT[name]}"
+            else:
+                missing = "there is no such test as" if tuple(attempt) in empty else "it isn't noticed by"
+                note = f". But {missing} what the entry says: {' '.join(attempt)}"
         return NOT_CAUGHT
     finally:
         if original is not None:
@@ -250,6 +267,51 @@ def timed(*arguments):
     """What happened with an entry, and how many seconds it took."""
     start = time.monotonic()
     return sabotage(*arguments), time.monotonic() - start
+
+
+def has_test(arguments, test):
+    """Whether one of the files of tests that the entry runs has this one. It only looks at the text."""
+    tops = {Path(entry[1]).parts[0] for entry in LIST["SABOTAGES"]}
+    if "--test" in arguments:
+        file = arguments[arguments.index("--test") + 1]
+        places = [f"**/tests/{file}.rs", f"**/tests/{file}/**/*.rs"]
+    else:
+        places = ["**/src/**/*.rs"] if "--lib" in arguments else ["**/*.rs"]
+    key = tuple(places)
+    if key not in functions:
+        files = {file for top in tops for place in places for file in (ROOT / top).glob(place)}
+        functions[key] = {name for file in files for name in re.findall(r"\bfn (\w+)", file.read_text())}
+    return test.split("::")[-1] in functions[key]
+
+
+def stale():
+    """What the file with the tests says that can't be true any more."""
+    entries = {entry[0]: entry for entry in LIST["SABOTAGES"]}
+    for name, test in CAUGHT.items():
+        if name not in entries:
+            yield f"{name}: it's in {CAUGHT_FILE.name}, but not in the list. Take it out"
+        elif not has_test(entries[name][4], test):
+            yield f"{name}: its tests don't have the one in {CAUGHT_FILE.name}, {test}. Take it out, or --learn"
+
+
+def learn(files):
+    """Keeps the test that noticed each entry, from files of --results."""
+    entries = {entry[0]: entry for entry in LIST["SABOTAGES"]}
+    noticed = {}
+    for file in files:
+        for name, found in json.loads(file.read_text()).items():
+            is_caught, _, tests = found["result"].partition("caught by ")
+            if name in entries and tests and not is_caught:
+                tests = tests.partition(". But ")[0].split(", ")
+                noticed[name] = [test for test in tests if has_test(entries[name][4], test)]
+    others = Counter(test for tests in noticed.values() for test in tests)
+    known = {name: test for name, test in CAUGHT.items() if name in entries}
+    for name, tests in noticed.items():
+        if tests and known.get(name) not in tests:
+            # The one that notices the fewest others says more about this one.
+            known[name] = min(tests, key=lambda test: (others[test], test))
+    CAUGHT_FILE.write_text(json.dumps(dict(sorted(known.items())), indent=0, ensure_ascii=False) + "\n")
+    print(f"{len(known)} of {len(entries)} have the test that notices them")
 
 
 def turn_and_parts(text):
@@ -302,6 +364,7 @@ def main():
     parser.add_argument("--part", type=turn_and_parts, metavar="TURN/PARTS", help="run only this part of them")
     parser.add_argument("--results", type=Path, metavar="FILE", help="write them here too")
     parser.add_argument("--exactly", action="store_true", help="the names are whole")
+    parser.add_argument("--learn", nargs="+", type=Path, metavar="FILE", help="keep which test caught each one")
     parser.add_argument("--discreet", action="store_true", help="don't say which ones aren't caught")
     parser.add_argument("names", nargs="*", help="run only the ones with this in the name")
     options = parser.parse_args()
@@ -314,8 +377,13 @@ def main():
         times = (ROOT / file).read_text().count(old)
         if times != 1:
             wrong.append(f"{name}: its text is {times} times in {file}")
+    if options.check:
+        # In a run it's only slower, because the tests of the entry come next.
+        wrong += stale()
     if wrong:
         sys.exit("\n".join(wrong))
+    if options.learn:
+        return learn(options.learn)
     if options.check:
         print(f"{len(entries)} sabotages, and all of them apply")
         return
@@ -354,19 +422,19 @@ def main():
             results[jobs[job]] = {"result": result, "seconds": round(seconds)}
             if not options.discreet:
                 print(f"{jobs[job]}: {result} ({seconds:.0f} s)", flush=True)
-            elif result == NOT_CAUGHT or result.startswith("caught by"):
-                print(f"{len(results)} of {len(entries)}", flush=True)
-            else:
-                print(f"{len(results)} of {len(entries)}: {jobs[job]}: {result}", flush=True)
             if options.results:
                 # In one go, because whoever stops this can do it half way through a file.
                 partial = options.results.with_suffix(".partial")
                 partial.write_text(json.dumps(results))
                 partial.replace(options.results)
     print(f"{caught} of {len(entries)} caught, in {time.monotonic() - start:.0f} s")
-    missed = sum(found["result"] == NOT_CAUGHT for found in results.values())
-    if options.discreet and missed:
-        print(f"{missed} NOT CAUGHT. To know which, run the same on your computer without --discreet")
+    if options.discreet:
+        for name, found in sorted(results.items()):
+            if found["result"] != NOT_CAUGHT and not found["result"].startswith("caught by"):
+                print(f"{name}: {found['result']}")
+        missed = sum(found["result"] == NOT_CAUGHT for found in results.values())
+        if missed:
+            print(f"{missed} NOT CAUGHT. To know which, run the same on your computer without --discreet")
     sys.exit(caught != len(entries))
 
 

@@ -133,10 +133,12 @@ class Night(unittest.TestCase):
                 said, _ = process.communicate(timeout=60)
                 self.assertIn(expected[code], said)
                 self.assertEqual(process.returncode == 0, code == "noticed", said)
-                # The log is public. It only names the ones that didn't run, and never the ones left out.
-                named = re.findall(r"^\d+ of 2: (.*?): ", said, re.MULTILINE)
+                # The log is public. It only names the ones that didn't run, and never the ones left out. Before
+                # the end it says nothing, or the time of each line would say which one took longer.
+                named = re.findall(r"^\d+: .*", said, re.MULTILINE)
                 self.assertEqual(len(named), 0 if code in ("noticed", "not noticed") else 1, said)
                 self.assertNotIn("caught by", said)
+                self.assertRegex(said, r"\Abuilding\n\d of 2 caught, in ")
 
     def test_tests_that_already_fail_prove_nothing(self):
         process = self.start(PARTS, "good", before="noticed")
@@ -158,6 +160,97 @@ class Night(unittest.TestCase):
         for text in ["continue-on-error", " if:", "|| "]:
             self.assertNotIn(text, WORKFLOW)
         self.assertIn("TURN: ${{ github.run_number }}\n", WORKFLOW)
+
+
+class Caught(unittest.TestCase):
+    """The file with the test that noticed each one the last time."""
+
+    # Says which tests it was asked for. Only `slow` notices.
+    CARGO = """#!/bin/sh
+case "$*" in *--no-run*) exit 0;; esac
+echo "$*" >> asked.txt
+[ "$(cat servidor/src/code.rs)" = good ] || case "$*" in
+    *"--exact slow"*|*--lib) echo "test slow ... FAILED"; exit 101;;
+esac
+echo "test result: ok. 2 passed; 0 failed"
+"""
+
+    def setUp(self):
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name).resolve()
+        make(self.folder, [("one", "servidor/src/code.rs", "good", "bad", ["--lib"])])
+        self.environment = install(self.folder)
+        (self.folder / "bin" / "cargo").write_text(self.CARGO)
+        (self.folder / "servidor" / "src").mkdir()
+        (self.folder / "servidor" / "src" / "code.rs").write_text("good")
+        (self.folder / "servidor" / "src" / "tests.rs").write_text("fn slow() {}\nfn other() {}\n")
+        self.file = self.folder / "servidor" / "sabotages-caught.json"
+
+    def run_it(self, *arguments):
+        command = [self.folder / "scripts" / "sabotage.py", *arguments]
+        done = subprocess.run(
+            command, env=self.environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60
+        )
+        asked = self.folder / ".cache" / "sabotages" / "0" / "asked.txt"
+        said = asked.read_text().splitlines() if asked.exists() else []
+        shutil.rmtree(self.folder / ".cache", ignore_errors=True)
+        return done.returncode, done.stdout, [line.partition("--no-fail-fast ")[2] for line in said]
+
+    def test_only_runs_the_one_that_noticed_the_last_time(self):
+        self.file.write_text('{"one": "slow"}')
+        code, said, asked = self.run_it()
+        self.assertEqual(code, 0, said)
+        self.assertRegex(said, r"one: caught by slow \(")
+        # Without anything broken, all the ones of the entry. Then only that one, twice.
+        self.assertEqual(asked, ["--lib", "--lib -- --exact slow", "--lib -- --exact slow"])
+
+    def test_goes_on_and_says_so_when_that_one_no_longer_notices(self):
+        self.file.write_text('{"one": "other"}')
+        code, said, asked = self.run_it()
+        self.assertEqual(code, 0, said)
+        self.assertIn("one: caught by slow. But not by the one in sabotages-caught.json: other", said)
+        self.assertEqual(asked[1:], ["--lib -- --exact other", "--lib", "--lib -- --exact slow"])
+
+    def test_learns_from_results(self):
+        results = self.folder / "results.json"
+        code, said, _ = self.run_it("--results", str(results))
+        self.assertEqual(code, 0, said)
+        found = json.loads(results.read_text())
+        # One that isn't in the list, and what says nothing about who notices.
+        found["gone"] = {"result": "caught by slow", "seconds": 1}
+        results.write_text(json.dumps(found))
+        self.assertEqual(self.run_it("--learn", str(results))[0], 0)
+        self.assertEqual(json.loads(self.file.read_text()), {"one": "slow"})
+        other = "caught by elsewhere. But it isn't noticed by what the entry says: --lib"
+        for result in ["*** NOT CAUGHT ***", other]:
+            results.write_text(json.dumps({"one": {"result": result, "seconds": 1}}))
+            self.assertEqual(self.run_it("--learn", str(results))[0], 0)
+            self.assertEqual(json.loads(self.file.read_text()), {"one": "slow"})
+        # Of two that notice, the one that notices fewer of the others.
+        self.file.unlink()
+        results.write_text(json.dumps({"one": {"result": "caught by other, slow", "seconds": 1}}))
+        more = self.folder / "more.json"
+        make_more = [("one", "servidor/src/code.rs", "good", "bad", ["--lib"]), ("two", "x", "", "", ["--lib"])]
+        list_file = self.folder / "servidor" / "sabotages.py"
+        before = list_file.read_text()
+        list_file.write_text(before.replace(before[before.index("SABOTAGES") :], f"SABOTAGES = {make_more!r}\n"))
+        (self.folder / "x").write_text("")
+        more.write_text(json.dumps({"two": {"result": "caught by other", "seconds": 1}}))
+        self.run_it("--learn", str(results), str(more))
+        self.assertEqual(json.loads(self.file.read_text()), {"one": "slow", "two": "other"})
+
+    def test_the_check_notices_what_can_no_longer_be_true(self):
+        for text, reason in (
+            ('{"one": "slow"}', None),
+            ('{"gone": "slow"}', "gone: it's in sabotages-caught.json, but not in the list"),
+            ('{"one": "a::renamed"}', "one: its tests don't have the one in sabotages-caught.json, a::renamed"),
+        ):
+            with self.subTest(text):
+                self.file.write_text(text)
+                code, said, _ = self.run_it("--check")
+                self.assertEqual(code == 0, reason is None, said)
+                self.assertIn(reason or "all of them apply", said)
 
 
 class OnRequest(unittest.TestCase):
