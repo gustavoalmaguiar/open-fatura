@@ -69,11 +69,11 @@ const RECEIPT: &str = "
             system_entry_date, saved_at, user_code, issuer_nif, issuer_name, issuer_address,
             issuer_city, issuer_postal_code, customer_id, customer_code, customer_nif, customer_name,
             customer_address, customer_city, customer_postal_code, customer_country,
-            waives_withholding, total, content_hash)
+            waives_withholding, total, signature, key_version, content_hash)
         values ('{C}1', '{C}e', '{C}d', 1, 'RG A/1', 'AAAA3333-1', '2026-03-10',
             '2026-03-10 15:00', '2026-03-10 15:00Z', 'u1', '599999993', 'Produtor', 'Rua', 'Braga',
             '4700-001', '{C}5', 'C1', '599999993', 'Cliente', 'Rua', 'Porto', '4000-001', 'PT', false,
-            12.30, sha256(''));
+            12.30, repeat('a', 172), 1, sha256(''));
     insert into receipt_payments (company_id, receipt_id, line_number, mechanism, amount, date)
         values ('{C}1', '{C}e', 1, 'TB', 10.00, '2026-03-10');
     insert into receipt_withholdings (company_id, receipt_id, line_number, kind, description, amount)
@@ -933,7 +933,7 @@ async fn functions_with_more_privileges_also_need_a_session() {
         ("select issue_document('{}', null)", false),
         ("select cancel_document('{}')", false),
         ("select from lock_receipt('{C}e')", true),
-        ("select issue_receipt('{}')", false),
+        ("select issue_receipt('{}', null)", false),
         ("select cancel_receipt('{}')", false),
     ] {
         let call = of('a', call);
@@ -988,7 +988,7 @@ async fn the_daily_check_only_reads() {
         "delete from signing_keys",
         "select cancel_document('{}')",
         "insert into receipts select * from receipts",
-        "select issue_receipt('{}')",
+        "select issue_receipt('{}', null)",
         "select cancel_receipt('{}')",
         "select lock_receipt('{C}e')",
         "select lock_document('{C}8')",

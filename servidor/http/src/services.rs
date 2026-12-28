@@ -284,6 +284,14 @@ pub(crate) async fn update(database: &Database) -> Result<(), String> {
                         open-fatura create-company."
                     .into();
             }
+            if rule == Some("receipts_are_signed") {
+                return "Esta base de dados tem recibos de antes de serem assinados, e um recibo emitido não se \
+                        altera. Nada se apagou, mas esta versão não a consegue usar. Como os dados são \
+                        inventados, mude-lhe o nome, como administrador, para um que não comece igual aos \
+                        outros, como em alter database open_fatura rename to antiga. Depois crie a empresa \
+                        outra vez, com open-fatura create-company."
+                    .into();
+            }
         }
         // What a migration says is written in it, and nobody is using the program yet.
         format!("Não foi possível atualizar a base de dados: {error}")

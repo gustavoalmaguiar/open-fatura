@@ -233,7 +233,7 @@ open-fatura create-company --from empresa.json --yes --code-file codigo
 
 **Para começar de novo com a mesma empresa inventada**, por exemplo se ela parou ou para a compilação de experiências, usa outro começo de nome, como `postgres://localhost/experiencias`, em todos os comandos. Conta como outra instalação, e não vê a primeira. Por isso, **o programa só impede o mesmo NIF em duas bases com o mesmo começo de nome, no mesmo servidor Postgres**.
 
-**Quem já tinha uma instalação** corre outra vez o `servidor/setup.sql`, que deixa a conta `open_fatura_owner` criar bases de dados, e põe `*` no lugar da base de dados em todas as linhas do ficheiro de palavras-passe. A base que já tinha continua a servir. Uma com mais do que uma empresa não se atualiza: o `migrate` diz o que fazer e não apaga nenhuma.
+**Quem já tinha uma instalação** corre outra vez o `servidor/setup.sql`, que deixa a conta `open_fatura_owner` criar bases de dados, e põe `*` no lugar da base de dados em todas as linhas do ficheiro de palavras-passe. A base que já tinha continua a servir. Uma com mais do que uma empresa, ou com recibos de antes de serem assinados, não se atualiza: o `migrate` diz o que fazer e não apaga nada.
 
 ### Ligar ao Postgres por um socket
 
@@ -620,6 +620,8 @@ O programa compila-se com um perfil próprio, `servidor`. No `release`, um `pani
 | Segue | O relógio está atrasado em relação ao último documento | `needs_confirmation`, com o texto de cada aviso |
 | Segue | O Postgres cai com a emissão a meio | `internal_error`, porque ninguém sabe. Quando voltar, repetir emite ou dá o documento que já existe |
 | Segue | O programa de assinatura está parado | `signing_unavailable`. O número não se gasta, e o rascunho fica |
+| Segue | O mesmo, ao passar um recibo, que não tem rascunho | `signing_unavailable`, e nada se grava. O ecrã guarda o que a pessoa escreveu e repete com o mesmo identificador |
+| Encontra | Atualizar uma base de dados com recibos sem assinatura, de uma compilação para experimentar | `migrate` pára sem mudar nada, e diz o que fazer: muda-se o nome a essa base de dados e cria-se a empresa outra vez |
 | Segue | O documento foi emitido, mas já não se consegue ler para responder | `internal_error`, e nunca uma recusa que pareça dizer que não saiu |
 | Segue | O relógio do servidor muda | As sessões e as tentativas usam a hora da base de dados. A verificação diária conta o tempo que passou |
 | Acaba | Um documento foi alterado | Quem o pede recebe `company_stopped`, e a empresa pára. Os outros documentos continuam a ver-se |

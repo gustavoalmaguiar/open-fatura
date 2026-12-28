@@ -12,6 +12,7 @@ use open_fatura_servidor::{
     Document, ExportRequest, IssueError, Period, Receipt, ReceiptContent, ReceiptContentLine,
     ReceiptError, ReceiptPayment, ReceiptRequest, ReceiptWarning,
 };
+use open_fatura_servidor_protocol::signing::SignRequest;
 use sha2::{Digest, Sha256};
 use sqlx::{AssertSqlSafe, Error, Executor};
 use uuid::Uuid;
@@ -225,13 +226,15 @@ fn copy_of(original: Uuid, copy: &mut Receipt) -> String {
         number,
         document_number,
         atcud,
+        signature,
         content_hash,
         ..
     } = copy;
     format!(
         "insert into receipts select (jsonb_populate_record(r, jsonb_build_object(
                  'id', '{id}', 'number', {number}, 'document_number', '{document_number}',
-                 'atcud', '{atcud}', 'content_hash', '\\x{content_hash}'
+                 'atcud', '{atcud}', 'signature', '{signature}',
+                 'content_hash', '\\x{content_hash}'
              ))).* from receipts r where id = '{original}';
          insert into receipt_lines select (jsonb_populate_record(l, jsonb_build_object(
                  'receipt_id', '{id}'
@@ -256,11 +259,25 @@ async fn a_receipt_with_the_number_of_another_is_noticed() {
     let content = part(series, &invoice, "0.01");
     let first = it.issuer.issue_receipt(request(&it, &content)).await;
     let first = first.unwrap().receipt;
+    // Each one is signed with the one before it.
+    let signer = it.signing.signer();
+    let mut signatures = vec![first.signature.clone()];
+    for number in 2..=1002 {
+        let request = SignRequest {
+            date: first.date.clone(),
+            system_entry_date: first.system_entry_date.clone(),
+            number: format!("RG R/{number}"),
+            gross: first.total.clone(),
+            previous_signature: signatures.last().cloned(),
+        };
+        signatures.push(signer.sign(&request).unwrap());
+    }
     let with = |number: u64| Receipt {
         id: Uuid::now_v7(),
         number,
         document_number: format!("RG R/{number}"),
         atcud: first.atcud.replace("-1", &format!("-{number}")),
+        signature: signatures[usize::try_from(number).unwrap() - 1].clone(),
         ..first.clone()
     };
     let mut others = String::from("set session_replication_role = replica;");

@@ -8,17 +8,19 @@ mod common;
 #[path = "receipts/reading.rs"]
 mod reading;
 
-use common::{ADMIN, APP, OWNER, Setup, message, setup};
+use common::{ADMIN, APP, CHECKS, OWNER, Setup, Signing, issuer, message, setup};
 use open_fatura_motor::Warning;
 use open_fatura_motor::saft::SaftError;
 use open_fatura_servidor::{
-    CancelReceiptRequest, Document, ExportRequest, IssueError, IssuedReceipt, Issuer, Keys, Period,
-    Producer, Receipt, ReceiptCancellation, ReceiptContent, ReceiptContentLine, ReceiptError,
-    ReceiptPayment, ReceiptProblem, ReceiptProblemCode as Code, ReceiptRequest, ReceiptWarning,
-    ReceiptWithholding, Session,
+    CancelReceiptRequest, Checker, Document, ExportRequest, IssueError, IssuedReceipt, Issuer,
+    Keys, Period, Producer, Receipt, ReceiptCancellation, ReceiptContent, ReceiptContentLine,
+    ReceiptError, ReceiptPayment, ReceiptProblem, ReceiptProblemCode as Code, ReceiptRequest,
+    ReceiptWarning, ReceiptWithholding, Session, SigningProgram, registered_keys,
 };
+use open_fatura_servidor_protocol::signing::SignRequest;
 use sha2::{Digest, Sha256};
 use sqlx::{AssertSqlSafe, Executor};
+use std::process::Command;
 use std::sync::Arc;
 use tokio::task::JoinSet;
 use uuid::Uuid;
@@ -129,6 +131,17 @@ impl Receipts {
         result
     }
 
+    /// Without asking first.
+    async fn receive_again(
+        &self,
+        document: &Document,
+        amount: &str,
+    ) -> Result<IssuedReceipt, ReceiptError> {
+        let content = self.content(&[(document, amount)]);
+        let request = self.request(Uuid::now_v7(), &content);
+        self.it.issuer.issue_receipt(request).await
+    }
+
     async fn receive(&self, document: &Document, amount: &str) -> Receipt {
         let content = self.content(&[(document, amount)]);
         let id = Uuid::now_v7();
@@ -183,6 +196,20 @@ impl Receipts {
         assert!(result.unwrap().rows_affected() > 0, "{sql}");
     }
 
+    /// The same as [`Self::forge`], by someone who also has the private key.
+    async fn sign_again(&self, receipt: &mut Receipt, previous: Option<&Receipt>) {
+        let signer = self.it.signing.signer();
+        let request = SignRequest {
+            date: receipt.date.clone(),
+            system_entry_date: receipt.system_entry_date.clone(),
+            number: receipt.document_number.clone(),
+            gross: receipt.total.clone(),
+            previous_signature: previous.map(|it| it.signature.clone()),
+        };
+        receipt.signature = signer.sign(&request).unwrap();
+        self.forge(receipt).await;
+    }
+
     /// Changes a receipt with its hash, here and in the log, as someone who knows this code and can write in
     /// the database without protections would.
     async fn forge(&self, receipt: &mut Receipt) {
@@ -193,12 +220,15 @@ impl Receipts {
             id,
             saved_at,
             total,
+            signature,
+            key_version,
             content_hash,
             ..
         } = receipt;
         let (line, payment) = (&receipt.lines[0].amount, &receipt.payments[0].amount);
         self.tamper(&format!(
             "update receipts set total = {total}, saved_at = to_timestamp({saved_at}),
+                 signature = '{signature}', key_version = {key_version},
                  content_hash = '\\x{content_hash}' where id = '{id}';
              update receipt_lines set amount = {line} where receipt_id = '{id}';
              update receipt_payments set amount = {payment} where receipt_id = '{id}';
@@ -1192,8 +1222,8 @@ async fn only_who_works_in_the_company_issues_receipts() {
     assert!(matches!(result, Err(IssueError::NotFound)), "{result:?}");
 }
 
-/// Decreto-Lei n.º 28/2019, article 11(2)(c). They aren't signed, so what finds a change is the hash, which
-/// is also in the log.
+/// Decreto-Lei n.º 28/2019, article 11(2)(c). The signature doesn't cover everything, so what finds most of these is
+/// the hash, which is also in the log.
 #[tokio::test]
 async fn a_receipt_that_was_changed_stops_the_company() {
     let made_up = "insert into receipts select (jsonb_populate_record(r, jsonb_build_object(
@@ -1202,6 +1232,7 @@ async fn a_receipt_that_was_changed_stops_the_company() {
     for change in [
         "update receipts set total = total + 1 where number = 1",
         "update receipts set waives_withholding = true where number = 1",
+        "update receipts set key_version = 99, signature = repeat('A', 172) where number = 1",
         "update receipt_lines set amount = 1.00 where amount = 10",
         "update receipt_payments set date = date - 1 where amount = 10",
         "delete from receipt_withholdings",
@@ -1249,31 +1280,353 @@ async fn a_receipt_that_was_changed_stops_the_company() {
     }
 }
 
-/// What the hash can't show. Documents are signed, and this can't happen to them: whoever wants to change one
-/// also needs the private key.
+/// The hash alone wouldn't show it, because whoever writes in every table can also write that one.
 #[tokio::test]
-async fn whoever_can_write_everywhere_can_change_a_receipt() {
+async fn whoever_can_write_everywhere_still_needs_the_key() {
     let mut it = receipts().await;
     let invoice = it.it.issue().await;
-    let mut receipt = it.receive(&invoice, "10").await;
+    let right = it.receive(&invoice, "10").await;
+    let second = it.receive(&invoice, "11").await;
+    let mut receipt = right.clone();
     receipt.total = "20.00".into();
     receipt.lines[0].amount = "20.00".into();
     receipt.payments[0].amount = "20.00".into();
     it.forge(&mut receipt).await;
-    assert_eq!(it.verify().await, Vec::<String>::new());
-    // Except what makes no sense: one that doesn't add up, and an invoice with more than its total.
-    receipt.total = "21.00".into();
+    let mismatch = |number| format!("RG R/{number}: the signature doesn't match the document");
+    assert_eq!(it.verify().await, [mismatch(1)]);
+    // The signature of another receipt, and a right one that breaks the chain.
+    receipt.clone_from(&right);
+    receipt.signature.clone_from(&second.signature);
     it.forge(&mut receipt).await;
+    assert_eq!(it.verify().await, [mismatch(1)]);
+    receipt.clone_from(&right);
+    it.forge(&mut receipt).await;
+    it.sign_again(&mut second.clone(), None).await;
+    assert_eq!(it.verify().await, [mismatch(2)]);
+    let result = it.issue(&it.content(&[(&invoice, "5")])).await;
+    assert!(
+        matches!(result, Err(ReceiptError::Other(IssueError::Stopped))),
+        "{result:?}"
+    );
+    it.forge(&mut second.clone()).await;
+    assert_eq!(it.verify().await, Vec::<String>::new());
+
+    // Whoever has the key can't make it add up to something else, or have more than the invoice.
+    receipt.total = "21.00".into();
+    it.sign_again(&mut receipt, None).await;
     assert_eq!(it.verify().await, ["RG R/1: it doesn't add up"]);
     receipt.total = "500.00".into();
     receipt.lines[0].amount = "500.00".into();
     receipt.payments[0].amount = "500.00".into();
-    it.forge(&mut receipt).await;
+    it.sign_again(&mut receipt, None).await;
     let problems = it.verify().await;
     assert!(
-        problems[0].contains("have more than their total: 1"),
+        problems
+            .iter()
+            .any(|it| it.contains("have more than their total: 1")),
         "{problems:?}"
     );
+}
+
+/// What the AT answered on 28 December 2026: the same rules as in an invoice (docs/duvidas-at.md, 5.6). So this
+/// works out the text by itself, as Despacho n.º 8632/2014, 7.1, writes it.
+#[tokio::test]
+async fn each_receipt_is_signed_with_the_one_before_it() {
+    let mut it = receipts().await;
+    let invoice = it.it.issue().await;
+    let first = it.receive(&invoice, "10").await;
+    // The total has what was withheld too (Portaria n.º 302/2016, annex I, 4.4.4.15.3).
+    let content = ReceiptContent {
+        payments: vec![it.payment("15")],
+        withholdings: vec![withheld("5")],
+        ..it.content(&[(&invoice, "20")])
+    };
+    let second = it.issue(&content).await.unwrap().receipt;
+    // One that is cancelled is still in the chain.
+    it.cancel(&second).await.unwrap();
+    let third = it.receive(&invoice, "3").await;
+    // Another series starts its own.
+    let series_id = it.it.company.add_series(&mut it.it.app, "RG", "S").await;
+    let content = ReceiptContent {
+        series_id,
+        ..it.content(&[(&invoice, "4")])
+    };
+    let other = it.issue(&content).await.unwrap().receipt;
+    let folder = it.it.server.folder();
+    let key = folder.join("key.pem");
+    std::fs::write(&key, it.it.signing.key().to_pem().unwrap()).unwrap();
+    for (receipt, total, previous) in [
+        (&first, "10.00", ""),
+        (&second, "20.00", &*first.signature),
+        (&third, "3.00", &*second.signature),
+        (&other, "4.00", ""),
+    ] {
+        let Receipt {
+            date,
+            system_entry_date,
+            document_number,
+            ..
+        } = receipt;
+        let text = format!("{date};{system_entry_date};{document_number};{total};{previous}");
+        let (message, signature) = (folder.join("message"), folder.join("signature"));
+        std::fs::write(&message, text).unwrap();
+        let written = folder.join("written");
+        std::fs::write(&written, &receipt.signature).unwrap();
+        let read = Command::new("openssl")
+            .args(["base64", "-d", "-A", "-in"])
+            .arg(&written)
+            .arg("-out")
+            .arg(&signature)
+            .status();
+        assert!(read.unwrap().success());
+        let checked = Command::new("openssl")
+            .args(["dgst", "-sha1", "-verify"])
+            .arg(&key)
+            .arg("-signature")
+            .args([&signature, &message])
+            .output()
+            .unwrap();
+        assert!(checked.status.success(), "{document_number}");
+        assert_eq!(receipt.key_version, 1);
+    }
+    assert_eq!(it.verify().await, Vec::<String>::new());
+}
+
+/// As with a document: no number is used, and it works afterwards.
+#[tokio::test]
+async fn without_a_signature_no_number_is_used() {
+    let mut it = receipts().await;
+    let invoice = it.it.issue().await;
+    let content = it.content(&[(&invoice, "10")]);
+    let id = Uuid::now_v7();
+    let nobody = SigningProgram::new(it.it.server.folder().join("nobody"));
+    let nobody = issuer(&it.it.server, it.it.signing.key(), nobody).await;
+    // Asking doesn't need it.
+    let (company, session) = (it.it.company.id, &it.it.company.ana);
+    let check = nobody.check_receipt(company, session, id, &content).await;
+    assert_eq!(check.unwrap().problems, []);
+    let result = nobody.issue_receipt(it.request(id, &content)).await;
+    assert!(
+        matches!(result, Err(ReceiptError::Other(IssueError::Signer(_)))),
+        "{result:?}"
+    );
+    // Another key that says it's the same version.
+    let other = Signing::in_folder(&it.it.server, "other", 1);
+    let wrong = issuer(&it.it.server, it.it.signing.key(), other.program()).await;
+    let result = wrong.issue_receipt(it.request(id, &content)).await;
+    assert!(
+        matches!(result, Err(ReceiptError::Other(IssueError::Signer(_)))),
+        "{result:?}"
+    );
+    assert_eq!(it.count("receipts").await, 0);
+    let issued = it.it.issuer.issue_receipt(it.request(id, &content)).await;
+    assert_eq!(issued.unwrap().receipt.document_number, "RG R/1");
+}
+
+/// Nothing says if a receipt is intact without its key, and that never stops a company. The next ones can have
+/// another key.
+#[tokio::test]
+async fn receipts_go_on_with_a_new_key() {
+    let mut it = receipts().await;
+    let invoice = it.it.issue().await;
+    it.receive(&invoice, "10").await;
+    let new = Signing::with_version(&it.it.server, 2);
+    let both = || Keys::from([(1, it.it.signing.key()), (2, new.key())]);
+    let pool = it.it.server.pool(APP).await;
+    let issuer = Issuer::new(pool.clone(), both(), new.program(), common::producer());
+    let issuer = issuer.await.unwrap();
+    let content = it.content(&[(&invoice, "11")]);
+    // The first thing that the new key signs is a receipt, and the database gets to know it.
+    let issued = issuer.issue_receipt(it.request(Uuid::now_v7(), &content));
+    let second = issued.await.unwrap().receipt;
+    assert_eq!((second.number, second.key_version), (2, 2));
+    let checks = it.it.server.pool(CHECKS).await;
+    let known = registered_keys(&checks).await.unwrap();
+    assert_eq!(known[&2], Some(new.key().to_der().unwrap()));
+    let company = it.it.company.id;
+    let checker = Checker::new(checks.clone(), both()).await.unwrap();
+    assert_eq!(checker.verify(company).await.unwrap(), Vec::<String>::new());
+
+    let only_old = Keys::from([(1, it.it.signing.key())]);
+    let forgot = Checker::new(checks, only_old.clone()).await.unwrap();
+    let result = forgot.verify(company).await;
+    assert!(
+        matches!(result, Err(IssueError::UnknownKey(2))),
+        "{result:?}"
+    );
+    let forgot = Issuer::new(pool, only_old, it.it.signing.program(), common::producer());
+    let forgot = forgot.await.unwrap();
+    let shown = forgot.receipt(company, &it.it.company.ana, second.id).await;
+    assert!(matches!(shown, Err(IssueError::UnknownKey(2))), "{shown:?}");
+    assert!(!it.it.is_stopped().await);
+
+    // Once it's stopped for another reason, that is what matters.
+    let stop = "insert into integrity_failures (company_id, problem) select id, 'x' from companies";
+    it.it.as_owner(stop).await;
+    let shown = forgot.receipt(company, &it.it.company.ana, second.id).await;
+    // Except for whoever only wants to see one, which nobody changed.
+    assert!(matches!(shown, Err(IssueError::UnknownKey(2))), "{shown:?}");
+    let cancelled = forgot.cancel_receipt(it.cancel_request(second.id, &it.it.company.chefe));
+    let cancelled = cancelled.await;
+    assert!(
+        matches!(cancelled, Err(IssueError::Stopped)),
+        "{cancelled:?}"
+    );
+    let result = forgot
+        .issue_receipt(it.request(Uuid::now_v7(), &content))
+        .await;
+    assert!(
+        matches!(result, Err(ReceiptError::Other(IssueError::Stopped))),
+        "{result:?}"
+    );
+}
+
+/// Without the key of a receipt, nothing says whether its signature is right. The rest still shows what was
+/// changed, there or in another receipt of the same invoice.
+#[tokio::test]
+async fn an_unknown_key_does_not_hide_a_changed_receipt() {
+    let changes = [
+        "delete from receipt_cancellations",
+        "update receipt_lines set amount = 9.00 where amount = 10",
+        "update receipts set number = 5, document_number = 'RG R/5' where number = 1;
+         update series set last_number = 5 where kind = 'RG'",
+        // The last one is gone, and the one before it has the key that isn't there.
+        "delete from audit_log where document_id in (select id from receipts where number = 2);
+         delete from receipt_lines where receipt_id in (select id from receipts where number = 2);
+         delete from receipt_payments where receipt_id in (select id from receipts where number = 2);
+         delete from receipts where number = 2",
+    ];
+    // Each one by itself, because the first one to notice stops the company.
+    for (change, checks) in changes.iter().flat_map(|it| [(*it, true), (*it, false)]) {
+        let mut it = receipts().await;
+        let invoice = it.it.issue().await;
+        let first = it.receive(&invoice, "11").await;
+        it.cancel(&first).await.unwrap();
+        // The key of the first ones isn't there any more.
+        let new = Signing::with_version(&it.it.server, 2);
+        let only_new = Keys::from([(2, new.key())]);
+        let pool = it.it.server.pool(APP).await;
+        let both = Keys::from([(1, it.it.signing.key()), (2, new.key())]);
+        let issuer = Issuer::new(pool.clone(), both, new.program(), common::producer());
+        let content = it.content(&[(&invoice, "10")]);
+        let request = it.request(Uuid::now_v7(), &content);
+        issuer.await.unwrap().issue_receipt(request).await.unwrap();
+        it.tamper(change).await;
+        if checks {
+            let checker = Checker::new(it.it.server.pool(CHECKS).await, only_new);
+            let result = checker.await.unwrap().verify(it.it.company.id).await;
+            assert!(
+                matches!(result, Err(IssueError::UnknownKey(1))),
+                "{result:?}"
+            );
+        } else {
+            let forgot = Issuer::new(pool, only_new, new.program(), common::producer());
+            let content = it.content(&[(&invoice, "1")]);
+            let request = it.request(Uuid::now_v7(), &content);
+            let result = forgot.await.unwrap().issue_receipt(request).await;
+            assert!(
+                matches!(result, Err(ReceiptError::Other(IssueError::Stopped))),
+                "{change}: {result:?}"
+            );
+        }
+        assert!(it.it.is_stopped().await, "{change}, {checks}");
+    }
+}
+
+/// What was already found stops the company, even if Postgres can't read the next thing.
+#[tokio::test]
+async fn an_error_does_not_hide_a_change_that_was_found() {
+    let mut it = receipts().await;
+    let invoice = it.it.issue().await;
+    let note = it.credit(&invoice, "1").await.unwrap();
+    let receipt = it.receive(&invoice, "10").await;
+    it.tamper(&format!(
+        "update documents set customer_name = 'Outro' where id = '{}'",
+        note.id
+    ))
+    .await;
+    let mut admin = it.it.server.connect(ADMIN).await;
+    let broken = format!(
+        "create or replace function issued_receipt_json(p_receipt uuid) returns jsonb
+             language plpgsql stable as $$ begin
+                 if p_receipt = '{}' then raise exception 'broken'; end if;
+                 return null;
+             end $$",
+        receipt.id
+    );
+    admin.execute(AssertSqlSafe(broken)).await.unwrap();
+    let result = it.receive_again(&invoice, "5").await;
+    assert!(
+        matches!(result, Err(ReceiptError::Other(IssueError::Stopped))),
+        "{result:?}"
+    );
+    it.tamper("delete from integrity_failures").await;
+    let company = it.it.company.clone();
+    let result = company.cancel(&it.it.issuer, invoice.id, "Engano").await;
+    assert!(matches!(result, Err(IssueError::Stopped)), "{result:?}");
+}
+
+/// Cancelling a debit note that corrected the VAT also looks at its invoice and at the other notes.
+#[tokio::test]
+async fn an_unknown_key_does_not_hide_a_change_from_a_cancellation() {
+    let mut it = receipts().await;
+    let company = it.it.company.clone();
+    let invoice = it.at_reduced_rate().await;
+    let debit = company.add_series(&mut it.it.app, "ND", "D").await;
+    let normal = [(1, "NOR", "23"), (2, "NOR", "23")];
+    let added = it.correct_vat(debit, &invoice, &normal).await;
+    let new = Signing::with_version(&it.it.server, 2);
+    let pool = it.it.server.pool(APP).await;
+    let both = Keys::from([(1, it.it.signing.key()), (2, new.key())]);
+    let issuer = Issuer::new(pool.clone(), both, new.program(), common::producer());
+    let content = it.content(&[(&invoice, "1")]);
+    let request = it.request(Uuid::now_v7(), &content);
+    issuer.await.unwrap().issue_receipt(request).await.unwrap();
+    it.tamper(&format!(
+        "update documents set customer_name = 'Outro' where id = '{}'",
+        invoice.id
+    ))
+    .await;
+    // The key of the receipt isn't there.
+    let only_old = Keys::from([(1, it.it.signing.key())]);
+    let forgot = Issuer::new(pool, only_old, it.it.signing.program(), common::producer());
+    let result = company
+        .cancel(&forgot.await.unwrap(), added.id, "Engano")
+        .await;
+    assert!(matches!(result, Err(IssueError::Stopped)), "{result:?}");
+}
+
+/// The same when the receipt goes to a series that is still empty, whose last receipt can't show anything.
+#[tokio::test]
+async fn an_unknown_key_does_not_hide_a_change_from_another_series() {
+    let mut it = receipts().await;
+    let invoice = it.it.issue().await;
+    // More than one, so that some come before the one that was changed, in any order.
+    for amount in ["11", "12", "13", "14"] {
+        it.receive(&invoice, amount).await;
+    }
+    let new = Signing::with_version(&it.it.server, 2);
+    let pool = it.it.server.pool(APP).await;
+    let both = Keys::from([(1, it.it.signing.key()), (2, new.key())]);
+    let issuer = Issuer::new(pool.clone(), both, new.program(), common::producer());
+    let content = it.content(&[(&invoice, "10")]);
+    let request = it.request(Uuid::now_v7(), &content);
+    issuer.await.unwrap().issue_receipt(request).await.unwrap();
+    it.tamper("update receipt_lines set amount = 9.00 where amount = 10")
+        .await;
+    let only_new = Keys::from([(2, new.key())]);
+    let forgot = Issuer::new(pool, only_new, new.program(), common::producer());
+    let other = ReceiptContent {
+        series_id: it.it.company.add_series(&mut it.it.app, "RG", "S").await,
+        ..it.content(&[(&invoice, "1")])
+    };
+    let request = it.request(Uuid::now_v7(), &other);
+    let result = forgot.await.unwrap().issue_receipt(request).await;
+    assert!(
+        matches!(result, Err(ReceiptError::Other(IssueError::Stopped))),
+        "{result:?}"
+    );
+    assert!(it.it.is_stopped().await);
 }
 
 /// Despacho n.º 8632/2014, 3.4.3. Once someone confirms a clock that is behind, the last document of the
@@ -1377,10 +1730,12 @@ async fn the_database_only_takes_a_receipt_of_now() {
     let receipt = it.receive(&invoice, "1").await;
     let company = it.it.company.clone();
     let now = "floor(extract(epoch from clock_timestamp()))::bigint";
+    let key = it.it.signing.key_text();
     let issue = |saved_at: &str, more: &str| {
         format!(
             "select issue_receipt(receipt_json(r) || jsonb_build_object('id', uuidv7(), 'number', 2,
-                 'document_number', 'RG R/2', 'atcud', 'RGR000000-2', 'saved_at', {saved_at}) || '{more}')
+                 'document_number', 'RG R/2', 'atcud', 'RGR000000-2', 'saved_at', {saved_at}) || '{more}',
+                 '{key}')
              from receipts r"
         )
     };

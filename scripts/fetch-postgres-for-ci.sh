@@ -6,14 +6,15 @@
 #
 # Usage: scripts/fetch-postgres-for-ci.sh <folder>
 set -euo pipefail
+source "$(dirname "${BASH_SOURCE[0]}")/download.sh"
 folder="$1"
 mkdir -p "$folder"
 
 fetch() {
   local expected="$1" file="$2"
   # This server also keeps the old versions, so the addresses don't stop working.
-  curl -sSf --retry 3 --connect-timeout 10 --max-time 120 -o "$folder/package.deb" \
-    "https://apt-archive.postgresql.org/pub/repos/apt/pool/main/p/postgresql-18/$file"
+  download "the PostgreSQL project" \
+    "https://apt-archive.postgresql.org/pub/repos/apt/pool/main/p/postgresql-18/$file" "$folder/package.deb" 120
   echo "$expected  $folder/package.deb" | sha256sum --check --quiet
   dpkg-deb --extract "$folder/package.deb" "$folder"
   rm "$folder/package.deb"
