@@ -300,9 +300,11 @@ impl Server {
 
     fn quit(&mut self) {
         // SIGQUIT: stop at once. What's in the folder doesn't matter any more.
-        let _ = Command::new("kill")
-            .args(["-QUIT", &self.process.id().to_string()])
-            .status();
+        // If `crash_while` failed half way, it's still stopped, and only hears that after going on.
+        for which in ["-QUIT", "-CONT"] {
+            let mut kill = Command::new("kill");
+            let _ = kill.args([which, &self.id().to_string()]).status();
+        }
         let _ = self.process.wait();
     }
 

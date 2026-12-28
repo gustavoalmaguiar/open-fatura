@@ -310,6 +310,23 @@ async fn no_process_is_left_when_postgres_is_killed() {
     server.restart();
 }
 
+/// Otherwise the test would wait forever for a stopped server, and never say why it failed.
+#[tokio::test]
+async fn a_failure_while_postgres_is_stopped_ends_the_test() {
+    let mut server = Server::new().await;
+    let id = server.id().to_string();
+    let failing = std::thread::spawn(move || server.crash_while(|| panic!("on purpose")));
+    let start = Instant::now();
+    while !failing.is_finished() && start.elapsed().as_secs() < 10 {
+        sleep(Duration::from_millis(10)).await;
+    }
+    let ended = failing.is_finished();
+    // Or it would stay after this test.
+    signal("-CONT", [id]);
+    assert!(failing.join().is_err());
+    assert!(ended, "it waited for a stopped server");
+}
+
 /// Otherwise nobody would know why a test failed in another computer.
 #[tokio::test]
 async fn a_server_that_does_not_start_says_why() {

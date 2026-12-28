@@ -350,7 +350,8 @@ async fn nobody_waits_while_a_file_is_written() {
     making.write_all(&ask.bytes()).await.unwrap();
     // The folder of the file is there, besides the one that holds it.
     let limit = Instant::now() + LONG;
-    while left_over(&server) < 2 {
+    // If the file goes on by itself, what matters is said below.
+    while held.exists() && left_over(&server) < 2 {
         assert!(Instant::now() < limit, "nobody makes the file");
         sleep(SHORT / 10).await;
     }
