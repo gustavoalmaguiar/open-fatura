@@ -13,6 +13,7 @@ use open_fatura_testes::Signer;
 use sqlx::Executor;
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
+use std::os::unix::fs::MetadataExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -691,20 +692,35 @@ async fn nothing_is_lost_when_whoever_asked_goes_away() {
     assert_kept(&issuer, &work, &told).await;
 }
 
-/// macOS only has room for 32 of them at the same time. A test that fails between `crash` and `restart`
-/// ends like this.
+/// A Mac only has room for some of these, and then no test can start a Postgres.
 #[tokio::test]
-async fn a_server_that_was_killed_gives_its_memory_back() {
+async fn a_server_that_was_killed_leaves_nothing_behind() {
     let mut server = Server::new().await;
-    let memory = server.memory().unwrap();
-    let is_there = || {
-        let list = std::process::Command::new("ipcs").arg("-m").output();
+    let listed = |option: &str| {
+        let list = std::process::Command::new("ipcs").arg(option).output();
         let list = String::from_utf8(list.unwrap().stdout).unwrap();
-        list.split_whitespace().any(|it| it == memory)
+        list.split_whitespace()
+            .map(String::from)
+            .collect::<Vec<_>>()
     };
-    assert!(is_there());
+    let memory = server.memory().unwrap();
+    // Their keys come after the number of the folder. Only a Mac lists them, with the identifier before the key.
+    let folder = std::fs::metadata(server.folder().join("data")).unwrap();
+    let key = format!("0x{:08x}", folder.ino() as u32 + 1);
+    let list = listed("-s");
+    let place = list.iter().position(|it| *it == key);
+    assert_eq!(place.is_some(), cfg!(target_os = "macos"));
+    let semaphores = place.map(|place| list[place - 1].clone());
+    let is_there = || {
+        let semaphores = semaphores
+            .as_ref()
+            .is_some_and(|it| listed("-s").contains(it));
+        (listed("-m").contains(&memory), semaphores)
+    };
+    let before = (true, semaphores.is_some());
+    assert_eq!(is_there(), before);
     server.crash();
-    assert!(is_there());
+    assert_eq!(is_there(), before);
     drop(server);
-    assert!(!is_there());
+    assert_eq!(is_there(), (false, false));
 }
