@@ -6,7 +6,7 @@ O que o programa tem de oferecer para que outros serviços trabalhem com ele sem
 
 - Um serviço externo é outro programa, noutro processo. Fala com a aplicação só pela API pública e pelos webhooks.
 - Nunca abre a base de dados nem o socket da assinatura. Quem abre esse socket consegue assinar documentos.
-- Não usa `servidor/`, `assinatura/` nem `web/` como biblioteca.
+- Não usa `servidor/`, `testes/` nem `web/` como biblioteca.
 - Os nossos serviços não têm atalhos. Se um pedido não existir na API pública, junta-se à API pública.
 - **A aplicação não vende nem anuncia os nossos serviços pagos.** Contratam-se fora dela. Para o Cyber Resilience Act, um programa gratuito que serve para vender outros serviços através dele pode estar a ser colocado no mercado, com as obrigações de um fabricante. Num dos exemplos da Comissão, uma VPN de código aberto que deixa pagar servidores adicionais é considerada colocada no mercado ([C/2026/6013](https://eur-lex.europa.eu/legal-content/PT/TXT/?uri=OJ:C_202606013), ponto 54, exemplo 15, lido a 27 de dezembro de 2026). **Dúvida:** o texto não diz se basta vender fora da aplicação. É a nossa leitura do ponto 56, que deixa de fora os serviços opcionais contratados à parte.
 
