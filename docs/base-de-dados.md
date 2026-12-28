@@ -61,7 +61,7 @@ Os documentos antigos ficam com o código de quem os emitiu.
 - **IVA de caixa numa série própria.** As faturas deste regime "devem ter uma série especial" ([Decreto-Lei n.º 71/2013](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Decreto_Lei_71_2013.pdf), anexo, artigo 6.º, n.º 1). O regime é da série e não da empresa, porque há vendas que ficam de fora, como as feitas a consumidores (artigo 1.º, n.º 3). Escolher a série certa para cada venda fica para os ecrãs.
 - **Fichas bloqueadas pelo uso.** O primeiro documento marca o cliente e os artigos. A partir daí, a base de dados aplica os bloqueios do Despacho.
 - **Empresa parada.** Enquanto houver uma falha aberta em `integrity_failures`, a empresa não recebe documentos nem anulações. Só a conta que cria as tabelas a pode fechar.
-- **Uma empresa de cada vez.** Cada transação diz de que empresa é, com `open_fatura.company_id`. Sem isso, não aparece nada e não se escreve nada. O valor de `open_fatura.company_id` define-se com um parâmetro, nunca no texto da consulta. Os filtros continuam a usar `current_company()`. As ligações entre tabelas incluem sempre a empresa, porque as chaves estrangeiras não obedecem a esta separação.
+- **Uma empresa de cada vez.** A AT exige uma base de dados por empresa e autenticação em cada uma ([dúvida 4.4](duvidas-at.md)). Hoje estão todas na mesma, separadas assim, e isto vai mudar. Cada transação diz de que empresa é, com `open_fatura.company_id`. Sem isso, não aparece nada e não se escreve nada. O valor de `open_fatura.company_id` define-se com um parâmetro, nunca no texto da consulta. Os filtros continuam a usar `current_company()`. As ligações entre tabelas incluem sempre a empresa, porque as chaves estrangeiras não obedecem a esta separação.
 - **Só com a sessão de alguém da empresa.** A transação diz também que sessão é, em `open_fatura.session`, com o SHA-256 do seu valor. Em cada consulta da aplicação, a base de dados confere se a sessão está aberta e se a pessoa trabalha nessa empresa. Um pedido que se esqueça de o verificar é recusado. Os identificadores das empresas aparecem em endereços, e a separação não pode depender de ninguém os conhecer.
 - **Só uma pessoa emite e anula.** Um gatilho em `documents` e em `cancellations` exige uma sessão, e que o código no documento seja o da pessoa que a abriu. Nem a dona das tabelas escapa a isto.
 - **Três papéis.** Quem é `admin` faz tudo, incluindo anular e gerir as pessoas. Quem é `member` emite. Quem é `reader` só vê, exporta e pede o PDF, como um contabilista. Se para exportar fosse preciso ser administrador, o contabilista podia ficar com a conta do cliente. A base de dados recusa qualquer alteração de quem só lê.
@@ -221,7 +221,8 @@ Um recibo (`RG`) diz quanto se recebeu de uma ou mais faturas e notas de débito
 3. **Confere os documentos, as suas notas, os outros recibos que os liquidam e o último da série.** O que falta receber vem daí. Se algum foi alterado, a empresa pára.
 4. **Diz tudo o que está errado** de uma vez, com a linha e o campo. Nunca se recebe mais do que falta. Os pagamentos e as retenções têm de dar a soma das linhas, e nenhum pagamento pode ter uma data que ainda não chegou, mesmo que alguém confirme um recibo com data futura. A consumidor final, cada recibo é de um só documento.
 5. **Pede confirmação** se a data for futura, se o relógio estiver atrasado ou se já houver um recibo igual: o mesmo documento, o mesmo valor e o mesmo dia de pagamento.
-6. **Grava** o recibo e o seu registo em `audit_log`, na mesma transação. A base de dados volta a conferir as somas, o cliente e o que falta.
+6. **Pede a assinatura**, como numa fatura, e confere-a com a chave pública. Cobre a data, a hora, o número, o total sem descontar a retenção e a assinatura do recibo anterior da mesma série. O Despacho (1.1) ainda isenta os recibos, mas a AT respondeu que seguem as mesmas regras ([dúvida 5.6](duvidas-at.md)).
+7. **Grava** o recibo e o seu registo em `audit_log`, na mesma transação do número e da assinatura. A base de dados volta a conferir as somas, o cliente e o que falta.
 
 Uma nota de crédito pode vir depois de a fatura estar paga. Emite-se na mesma, e a diferença aparece como valor a devolver.
 
@@ -265,7 +266,7 @@ A assinatura da AT cobre a data, a hora, o número, o total e a assinatura anter
 
 Uma anulação também guarda um resumo do seu conteúdo, que inclui a empresa e o documento. O mesmo resumo fica em `audit_log`. Sem isso, bastava apagar uma linha para uma fatura anulada parecer válida. Assim, a verificação encontra uma anulação apagada, mudada, passada para outro documento ou inventada. A aplicação não consegue escrever esse registo sem anular.
 
-Com os recibos é igual: o resumo de cada um, e o de cada anulação, ficam também em `audit_log`. A verificação confere ainda que não falta nenhum na série, que cada um está certo nas suas contas e que nenhum documento recebeu mais do que o seu total. As notas de crédito não entram nessa conta, porque uma devolução depois de paga não é um erro.
+Com os recibos é igual: cada um é assinado com o anterior da mesma série, e o resumo de cada um, e o de cada anulação, ficam também em `audit_log`. A verificação confere as assinaturas e ainda que não falta nenhum na série, que cada um está certo nas suas contas e que nenhum documento recebeu mais do que o seu total. As notas de crédito não entram nessa conta, porque uma devolução depois de paga não é um erro.
 
 O resumo não tem segredo. Quem conhecer o código e tiver acesso total ao servidor consegue mudar o nome de um cliente e refazer o resumo. O que a assinatura cobre, não consegue.
 
@@ -284,7 +285,7 @@ Nos dois casos, a assinatura não bate certo com o documento. Mas uma chave troc
 
 **Um número de versão é de uma só chave, para sempre.** Se uma chave nova ficasse com o número de uma antiga, os documentos da antiga passavam a parecer alterados. Isto é uma conclusão nossa: o [Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf) só pede que as versões sejam números inteiros seguidos (2.1.3) e que o produtor comunique a mudança (2.1.4). Por isso, a base de dados guarda em `signing_keys` que chave é cada versão:
 
-- **O primeiro documento de uma versão regista a chave**, na mesma transação, dentro de `issue_document`. A aplicação não tem outra maneira de lá escrever, nem lê a tabela. Se já lá estiver outra chave, o documento não se grava, não se gasta o número e a emissão responde `KeyReused`. O programa de assinatura só diz a versão com a assinatura, por isso confere-se depois de assinar e antes de gravar. Essa assinatura não sai da memória.
+- **O primeiro documento de uma versão regista a chave**, na mesma transação, dentro de `issue_document` ou de `issue_receipt`. Uma chave nova pode aparecer primeiro num recibo. A aplicação não tem outra maneira de lá escrever, nem lê a tabela. Se já lá estiver outra chave, o documento não se grava, não se gasta o número e a emissão responde `KeyReused`. O programa de assinatura só diz a versão com a assinatura, por isso confere-se depois de assinar e antes de gravar. Essa assinatura não sai da memória.
 - **Dois primeiros documentos ao mesmo tempo** não se bloqueiam. O registo é o último passo que pode esperar, e espera só que o outro acabe de gravar. Depois disso, ninguém volta a esperar.
 - **Ninguém muda nem apaga uma linha**, nem a dona das tabelas.
 - **Numa instalação que já tinha documentos**, a migração só sabe os números das versões. Uma versão fica sem chave até um documento provar qual é, ao arrancar ou na verificação diária (`prove_key`). Até lá não serve para emitir em nenhuma empresa, e a resposta é `KeyNotProved`. É o que acontece se só uma empresa tiver documentos dessa chave e o que a provava tiver sido alterado. A saída é usar uma chave nova com um número novo.
@@ -549,7 +550,7 @@ Estas listas leem a empresa inteira, menos a dos recibos de uma fatura, e por is
 
 ### Passar e conferir recibos
 
-Uma empresa com 4000 faturas e um recibo em cada duas, com a máquina ocupada. Um recibo de um documento levou quase sempre entre 6 e 36 ms, um de 100 levou 0,15 a 0,27 s, e um de 700 levou 1,1 s. Conferir a empresa inteira levou cerca de 0,5 s.
+Uma empresa com 4000 faturas e um recibo em cada duas, com a máquina ocupada. Um recibo de um documento levou quase sempre entre 6 e 36 ms, um de 100 levou 0,15 a 0,27 s, e um de 700 levou 1,1 s. Conferir a empresa inteira levou cerca de 0,5 s. Foi antes de os recibos se assinarem.
 
 ### Muitas empresas na mesma ligação
 

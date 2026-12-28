@@ -6,13 +6,13 @@ Antes de mexer em dados ou em regras fiscais, lê [docs/como-trabalhamos.md](doc
 
 ## O que nunca pode falhar
 
-1. **Nenhuma fatura real antes da certificação da AT.** Até lá, todos os documentos saem em modo de formação: série própria, marca de água, cabeçalho com os dados de quem produz o programa em vez dos da empresa e a frase "Documento emitido para fins de Formação" (Despacho n.º 8632/2014, ponto 1.5; a marca de água é regra nossa). Nunca imprimir "Processado por programa certificado".
+1. **Nenhuma fatura real antes da certificação da AT, e nada aberto ao público, nem em formação** ([dúvida 6.1](docs/duvidas-at.md)). O código está à vista, mas só se corre para o desenvolver, com dados inventados. Até lá, todos os documentos saem em modo de formação: série própria, marca de água, cabeçalho com os dados de quem produz o programa em vez dos da empresa e a frase "Documento emitido para fins de Formação" (Despacho n.º 8632/2014, ponto 1.5; a marca de água é regra nossa). Nunca imprimir "Processado por programa certificado".
 2. **Um documento emitido não se altera nem se apaga.** Corrige-se com outro documento ou com um registo de anulação.
 3. **Numeração sem falhas.** Número, data, assinatura e gravação acontecem na mesma transação. Se algo falhar, não se gasta o número.
 4. **A API cria rascunhos; quem emite é a aplicação.** Nenhum outro caminho assina documentos.
 5. **Dinheiro em decimais exatos.** Nunca vírgula flutuante. Na API, os valores vão como texto.
 6. **Só o programa de assinatura acede à chave privada.**
-7. **Os dados de uma empresa nunca aparecem noutra.** A separação é imposta também na base de dados.
+7. **Os dados de uma empresa nunca aparecem noutra.** A separação é imposta também na base de dados. A AT exige uma base de dados por empresa e autenticação em cada uma ([dúvida 4.4](docs/duvidas-at.md)). Hoje partilham as tabelas e a entrada, e isso vai mudar. Não juntes nada que dependa de as partilhar.
 
 ## Nunca entra no repositório
 
@@ -31,13 +31,13 @@ Se um segredo chegar a um commit, considera-o perdido: revoga-o primeiro, limpa 
 | `motor/` | Regras fiscais em Rust: cálculo, IVA, séries, assinatura, SAF-T, QR, ATCUD | Apache-2.0 |
 | `conformidade/` | Exemplos e testes para qualquer linguagem | Apache-2.0 |
 | `servidor/` | API e base de dados | AGPL-3.0-or-later |
-| `assinatura/` | Programa isolado que guarda a chave e assina | AGPL-3.0-or-later |
-| `impressao/` | Programa isolado que faz o PDF. As fontes têm licença própria, em `impressao/fonts/LICENSE.txt` | AGPL-3.0-or-later |
+| `assinatura/` | Programa isolado que guarda a chave e assina. **Vai sair daqui** | AGPL-3.0-or-later |
+| `impressao/` | Programa isolado que faz o PDF. **Vai sair daqui: não juntes modelos novos.** As fontes têm licença própria, em `impressao/fonts/LICENSE.txt` | AGPL-3.0-or-later |
 | `web/` | Ecrãs em React | AGPL-3.0-or-later |
 
 - `motor/` e `conformidade/` **não podem depender nem copiar código** das pastas AGPL. O contrário é permitido.
 - Por agora existem `motor/`, `assinatura/`, `servidor/`, `impressao/` e `web/`, que ainda só tem o contrato com o servidor. Cria `conformidade/` só quando tiver código, com a respetiva licença.
-- **Nada aqui depende dos serviços pagos.** [O que é aberto e o que é pago](README.md#o-que-é-aberto-e-o-que-é-pago) está no README. O que um deles precisar do programa entra aqui, para todos, ou não entra: ver [docs/servicos-externos.md](docs/servicos-externos.md).
+- **Nada aqui depende dos serviços pagos.** [O que é aberto e o que é pago](README.md#o-que-é-aberto-e-o-que-é-pago) está no README. Há duas exceções ([pedido 2](docs/duvidas-at.md)): a assinatura, que a AT diz que não se disponibiliza, e as fontes dos modelos das faturas, que na nossa leitura também não. O resto que um deles precisar do programa entra aqui, para todos, ou não entra: ver [docs/servicos-externos.md](docs/servicos-externos.md).
 
 ## Regras fiscais
 
@@ -50,7 +50,7 @@ Se um segredo chegar a um commit, considera-o perdido: revoga-o primeiro, limpa 
 
 ## Decidir sem perguntar
 
-Para agentes que trabalham a pedido de quem mantém o projeto. As contribuições externas continuam a precisar de um issue aceite.
+Para agentes que trabalham a pedido de quem mantém o projeto. Por agora, não se junta código de fora: ver o [CONTRIBUTING.md](CONTRIBUTING.md).
 
 **Quem mantém o projeto não responde a perguntas.** Não pares à espera de resposta, nem sobre a lei nem sobre escolhas técnicas.
 
@@ -73,7 +73,7 @@ Para agentes que trabalham a pedido de quem mantém o projeto. As contribuiçõe
 - Commits e títulos de pull requests seguem os [Conventional Commits](https://www.conventionalcommits.org/pt-br/v1.0.0/): `tipo(âmbito): descrição`, por exemplo `feat(motor): add document totals`. O âmbito é opcional. Um `!` antes dos dois pontos assinala uma alteração incompatível. Tipos: `feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`, `build`, `ci`, `chore` e `revert`.
 - Não juntar linhas de atribuição a ferramentas de IA.
 - Nada vai direto para `main`. O pull request diz o que muda, porquê e como foi testado.
-- Quem envia tem de perceber e saber explicar o código, com ou sem IA. Contribuições externas começam por um issue aceite.
+- Quem envia tem de perceber e saber explicar o código, com ou sem IA. Por agora, não se junta código de fora: ver o [CONTRIBUTING.md](CONTRIBUTING.md).
 - Não digas que algo funciona sem o teres corrido. Mostra o comando e o resultado.
 - Agentes não publicam versões, pacotes, issues ou respostas sem pedido explícito de quem mantém o projeto.
 
@@ -159,6 +159,13 @@ Programa que responde aos ecrãs. Já grava rascunhos e mostra os documentos, ma
 cargo build --locked --profile servidor -p open-fatura-servidor-http
 target/servidor/open-fatura migrate
 target/servidor/open-fatura serve
+```
+
+Esse guia é só para desenvolver, com dados inventados. O CI segue-o num Ubuntu quase vazio, até ao PDF de uma fatura de formação, para provar que o programa se monta de raiz. Escreve num terminal os blocos tal como lá estão, por isso cada um tem de funcionar sem se mudar nada, a não ser os valores entre `<` e `>`. O primeiro comando diz o que faz a cada bloco e falha se houver algum que não saiba correr. O segundo testa o próprio programa. Nenhum instala nada.
+
+```sh
+scripts/follow_install_guide.py --list
+scripts/test_follow_install_guide.py
 ```
 
 Programa de assinatura, para experimentar. Usa sempre uma chave feita na hora, fora do repositório: dentro de um, o programa não a cria.

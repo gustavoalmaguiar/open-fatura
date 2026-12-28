@@ -84,8 +84,8 @@ async fn first_tables(server: &Server, count: usize) {
     migrator.run(&mut owner).await.unwrap();
 }
 
-/// Every version issued receipts without a signature until this one, but none was published. A series can't have
-/// both kinds, so if someone has one, the update stops before changing anything.
+/// A build made for trying it out could issue receipts without a signature. A series can't have both kinds, so the
+/// update stops before changing anything, and says what to do.
 #[tokio::test]
 async fn receipts_without_a_signature_stop_the_update() {
     let server = Server::empty().await;
@@ -122,6 +122,7 @@ async fn receipts_without_a_signature_stop_the_update() {
     let error = open_fatura_servidor::migrate(&mut owner).await.unwrap_err();
     let error = format!("{error:?}");
     assert!(error.contains("receipts without a signature"), "{error}");
+    assert!(error.contains("start another one"), "{error}");
     assert!(!is_migrated(&mut owner).await.unwrap());
     admin.execute("delete from receipts").await.unwrap();
 }

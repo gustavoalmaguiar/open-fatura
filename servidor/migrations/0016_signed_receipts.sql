@@ -3,15 +3,15 @@
 -- 28 December 2026 the AT answered that they follow the same rules since Decreto-Lei n.º 28/2019
 -- (docs/duvidas-at.md, 5.6).
 
--- No version that issues receipts was ever published. A series can't go from receipts that aren't signed to
--- receipts that are, so if there is one, someone has to look at it.
+-- Only a build made for trying it out could issue one without a signature. A series can't have both kinds, and an
+-- issued receipt never changes, so whoever has one starts again.
 do $$
 begin
     alter table receipts
         add column signature text not null check (length(signature) = 172),
         add column key_version integer not null check (key_version > 0);
 exception when not_null_violation then
-    raise exception 'this database has receipts without a signature, from a version that was never published';
+    raise exception 'this database has receipts without a signature, and nobody can sign them now: keep it as it is, and start another one';
 end $$;
 
 -- As before, and with the signature of the receipt before this one in the series, which this one covers.
