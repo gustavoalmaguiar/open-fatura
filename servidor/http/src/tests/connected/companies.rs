@@ -612,7 +612,13 @@ async fn the_connections_have_a_limit_for_all_the_companies() {
     for _ in 0..2 {
         for company in &all[..11] {
             let services = companies.of(*company).await.unwrap();
-            assert!(services.access.sign_in("nobody", "wrong").await.is_err());
+            assert!(
+                services
+                    .access
+                    .sign_in("nobody", made_up("other"))
+                    .await
+                    .is_err()
+            );
             let count = "select count(distinct datname) from pg_stat_activity
                 where usename = 'open_fatura_app'";
             let open: i64 = sqlx::query_scalar(count)
@@ -1143,7 +1149,12 @@ async fn a_company_that_works_is_not_closed_for_a_moment() {
     companies.doubt(two.other);
     companies.look(Patience::None).await.unwrap();
     assert!(companies.of(two.other).await.is_ok());
-    assert!(held.access.sign_in("nobody", "wrong").await.is_err());
+    assert!(
+        held.access
+            .sign_in("nobody", made_up("other"))
+            .await
+            .is_err()
+    );
     // Without any that answers, whoever asks would only wait. It says so at once.
     slow_down(postgres, &name, true).await;
     companies.doubt(two.other);
