@@ -259,7 +259,10 @@ fn issue_all(issuer: &Arc<Issuer>, work: Vec<(Company, Uuid)>) -> JoinSet<HashMa
 /// Drafts of two companies, most of them in the same series.
 async fn work(server: &Server, drafts: usize) -> Vec<(Company, Uuid)> {
     let mut app = server.connect(APP).await;
-    let companies = [Company::new(server, 1).await, Company::new(server, 2).await];
+    let companies = [
+        Company::new(server, 1).await,
+        Company::another(server, 2).await,
+    ];
     let mut work = Vec::new();
     for number in 0..drafts {
         let (company, series) = match number % 6 {

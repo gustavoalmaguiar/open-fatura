@@ -604,17 +604,22 @@ impl Terminal<'_> {
                 };
                 Ok(self.give(&given, &code, kept))
             }
-            (kept, Created::AlreadyThere(companies)) => {
+            (kept, Created::AlreadyThere(there)) => {
                 forget(kept);
-                let mut reason =
-                    "Já existe uma empresa com este NIF, e não foi criada outra:".to_string();
-                for company in &companies {
-                    reason += &format!("\n  {}, {}", clean(&company.name), company.company);
-                }
-                Ok(Ending::AlreadyThere(
-                    reason
-                        + "\nSe o convite do administrador se perdeu, corra: open-fatura invite-administrator",
-                ))
+                let (name, id) = (clean(&there.name), there.company);
+                Ok(Ending::AlreadyThere(if there.nif == company.nif {
+                    format!(
+                        "Já existe uma empresa com este NIF, e não foi criada outra:\n  {name}, {id}\nSe o \
+                         convite do administrador se perdeu, corra: open-fatura invite-administrator"
+                    )
+                } else {
+                    format!(
+                        "Esta base de dados já é de outra empresa, e não foi criada nenhuma:\n  {name} (NIF {}), \
+                         {id}\nCada empresa tem a sua base de dados. Para esta, crie outra, ponha-a em \
+                         OPEN_FATURA_DATABASE e corra primeiro: open-fatura migrate",
+                        there.nif
+                    )
+                }))
             }
         }
     }

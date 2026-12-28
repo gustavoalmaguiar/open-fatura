@@ -6,7 +6,7 @@
 mod common;
 
 use common::made_up::made_up;
-use common::{APP, Company, OWNER, Server, Signing, checker, hash_of, issuer, new_code};
+use common::{ADMIN, APP, Company, OWNER, Server, Signing, checker, hash_of, issuer, new_code};
 use open_fatura_assinatura::{SignRequest, Signer};
 use open_fatura_servidor::{
     Access, AccessError, Actor, Document, DraftError, DraftSummary, IssueError, SaveDraft,
@@ -197,13 +197,11 @@ async fn people_go_on_with_the_drafts_from_before() {
     let signing = Signing::start(&server);
     let mut app = server.connect(APP).await;
     let company = Company::new(&server, 1).await;
-    let other = Company::new(&server, 1).await;
     let reader = company.invite(&mut app, "conta", "reader").await;
     let mut drafts = Vec::new();
     for _ in 0..3 {
         drafts.push(company.draft(&mut app).await);
     }
-    other.draft(&mut app).await;
     let codes = [new_code(), new_code()];
     for (code, user_code) in codes.iter().zip(["rita", "rui"]) {
         let hash = hash_of(&code.expose());
@@ -236,6 +234,7 @@ async fn people_go_on_with_the_drafts_from_before() {
         };
         assert!(listed.iter().all(unknown));
     }
+    let other = Company::another(&server, 1).await;
     let listed = issuer.list_drafts(company.id, &other.ana, None, 10).await;
     assert!(matches!(listed, Err(IssueError::UnknownUser)));
 
@@ -545,7 +544,7 @@ async fn documents_are_still_intact(migrations: usize, name: &str) {
     let issuer = issuer(&server, signing.key(), signing.program()).await;
     // The migration doesn't know which key it was. Another one can't take its place, and it can't be used
     // until a document proves it.
-    let new = Company::new(&server, 1).await;
+    let new = Company::another(&server, 1).await;
     let draft = new.draft(&mut app).await;
     let early = new.issue(&issuer, draft).await;
     assert!(matches!(early, Err(IssueError::KeyNotProved)), "{early:?}");
@@ -624,4 +623,27 @@ async fn documents_are_still_intact(migrations: usize, name: &str) {
     assert_eq!(note.gross, "108.47");
     let problems = checker.verify(company.id).await.unwrap();
     assert_eq!(problems, Vec::<String>::new());
+}
+
+/// Whoever had several companies in the same tables gets told why, and keeps everything as it was.
+#[tokio::test]
+async fn a_database_with_two_companies_is_not_updated() {
+    let server = Server::empty().await;
+    first_tables(&server, 8).await;
+    let mut admin = server.connect(ADMIN).await;
+    let companies = "insert into companies (nif, name, address, city, postal_code)
+                     select nif, 'Empresa', 'Rua', 'Lisboa', '1000-001'
+                     from unnest(array['599999993', '599999990']) as nif";
+    admin.execute(companies).await.unwrap();
+    let mut owner = server.connect(OWNER).await;
+    let refused = open_fatura_servidor::migrate(&mut owner).await.unwrap_err();
+    let refused = refused.to_string();
+    assert!(refused.contains("a database of its own"), "{refused}");
+    let there: i64 = sqlx::query_scalar("select count(*) from companies")
+        .fetch_one(&mut admin)
+        .await
+        .unwrap();
+    assert_eq!(there, 2);
+    let mut app = server.connect(APP).await;
+    assert!(!is_migrated(&mut app).await.unwrap());
 }

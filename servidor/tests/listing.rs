@@ -311,7 +311,7 @@ async fn a_company_only_lists_its_own_documents() {
     let mut it = setup().await;
     let document = it.issue().await;
     let company = it.company.id;
-    let other = Company::new(&it.server, 1).await;
+    let other = Company::another(&it.server, 1).await;
     let theirs = it
         .issuer
         .list_documents(other.id, &other.ana, None, None, 1)

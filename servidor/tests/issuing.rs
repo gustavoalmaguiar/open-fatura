@@ -161,7 +161,7 @@ async fn the_same_draft_gives_the_same_document() {
 #[tokio::test]
 async fn numbers_have_no_gaps_when_many_issue_at_once() {
     let mut it = setup().await;
-    let other = Company::new(&it.server, 1).await;
+    let other = Company::another(&it.server, 1).await;
     let mut work = Vec::new();
     for number in 0..120 {
         let (company, series) = match number % 6 {
@@ -290,7 +290,7 @@ async fn the_order_is_checked_in_utc() {
 #[tokio::test]
 async fn refuses_what_cannot_be_issued() {
     let mut it = setup().await;
-    let other = Company::new(&it.server, 1).await;
+    let other = Company::another(&it.server, 1).await;
     let theirs = other.draft(&mut it.app).await;
     assert!(matches!(
         it.try_issue(theirs).await,
@@ -550,7 +550,7 @@ async fn an_empty_company_also_needs_a_session() {
 async fn only_users_of_the_company_get_its_documents() {
     let mut it = setup().await;
     let draft = it.company.draft(&mut it.app).await;
-    let other = Company::new(&it.server, 1).await;
+    let other = Company::another(&it.server, 1).await;
     it.try_issue(draft).await.unwrap();
     let stranger = Company {
         ana: other.ana.clone(),
@@ -642,7 +642,7 @@ async fn a_changed_document_stops_the_company() {
         "update series set last_number = 2 where code = 'A'",
         "update series set last_number = 0, last_saved_at = null where code = 'A'",
     ] {
-        it.company = Company::new(&it.server, 2).await;
+        it.company = Company::another(&it.server, 2).await;
         it.issue().await;
         it.tamper(change).await;
         let draft = it.company.draft(&mut it.app).await;
@@ -810,7 +810,7 @@ async fn documents_stay_in_their_company_and_series() {
 
     // To another company, with everything that goes with it.
     let mut it = setup().await;
-    let other = Company::new(&it.server, 0).await.id;
+    let other = Company::another(&it.server, 0).await.id;
     it.issue().await;
     let mut admin = it.server.connect(ADMIN).await;
     let without_triggers = "set session_replication_role = replica";
@@ -877,7 +877,7 @@ async fn never_gives_a_changed_document_as_the_original() {
         "update documents set customer_name = 'Outro'",
         "update documents set taxes = '[{}]'",
     ] {
-        it.company = Company::new(&it.server, 2).await;
+        it.company = Company::another(&it.server, 2).await;
         let draft = it.company.draft(&mut it.app).await;
         it.try_issue(draft).await.unwrap();
         it.tamper(change).await;
@@ -1509,7 +1509,7 @@ impl TwoKeys {
         let mut it = setup().await;
         let second = Signing::with_version(&it.server, 2);
         let first = it.issue().await;
-        let other = Company::new(&it.server, 1).await;
+        let other = Company::another(&it.server, 1).await;
         let mut two = Self {
             documents: [first.clone(), first],
             it,
@@ -1672,7 +1672,7 @@ async fn a_change_in_one_company_never_stops_the_others() {
 async fn a_version_is_always_of_the_same_key() {
     let mut it = setup().await;
     let first = it.issue().await;
-    let other = Company::new(&it.server, 1).await;
+    let other = Company::another(&it.server, 1).await;
     let reused = Signing::in_folder(&it.server, "reused", 1);
     let keys = Keys::from([(1, reused.key())]);
     let pool = it.server.pool(APP).await;
@@ -1766,7 +1766,7 @@ async fn the_check_of_everything_also_proves_keys() {
     let checker = checker.await.unwrap();
     assert_eq!(checker.wrong_keys().await.unwrap(), BTreeMap::new());
     assert_eq!(checker.unproved_keys().await.unwrap(), [2]);
-    let other = Company::new(&it.server, 1).await;
+    let other = Company::another(&it.server, 1).await;
     let draft = other.draft(&mut it.app).await;
     let result = other.issue(&issuer, draft).await;
     assert!(matches!(result, Err(IssueError::KeyNotProved)));
@@ -2012,7 +2012,7 @@ async fn the_daily_check_goes_through_every_company() {
     let intact = Company::new(&it.server, 1).await;
     let draft = intact.draft(&mut it.app).await;
     intact.issue(&it.issuer, draft).await.unwrap();
-    it.company = Company::new(&it.server, 2).await;
+    it.company = Company::another(&it.server, 2).await;
     it.issue().await;
     it.issue().await;
     it.tamper("update documents set customer_name = 'Outro' where number = 1")

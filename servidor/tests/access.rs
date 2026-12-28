@@ -55,6 +55,12 @@ impl World {
         (company, self.sign_in(login, *PASSWORD).await.unwrap())
     }
 
+    /// One more in the same tables. See [`Server::let_companies_share`].
+    async fn another_company(&mut self, login: &str) -> (Uuid, Session) {
+        self.server.let_companies_share().await;
+        self.company(login).await
+    }
+
     /// Someone new in a company, who already signed in.
     async fn person(
         &mut self,
@@ -171,7 +177,7 @@ async fn a_company_starts_with_a_code_for_its_administrator() {
 async fn only_administrators_change_who_is_in_the_company() {
     let mut it = world().await;
     let (company, chefe) = it.company("rita").await;
-    let (_, stranger) = it.company("outra").await;
+    let (_, stranger) = it.another_company("outra").await;
     let (bia, session) = it.person(company, &chefe, "bia", BIA).await;
     let access = Arc::clone(&it.access);
     let details = CompanyDetails {
@@ -620,7 +626,7 @@ async fn whoever_forgot_the_password_gets_a_code() {
 async fn an_administrator_never_gets_into_another_company() {
     let mut it = world().await;
     let (first, chefe) = it.company("rita").await;
-    let (second, other_chefe) = it.company("nuno").await;
+    let (second, other_chefe) = it.another_company("nuno").await;
     let (bia, session) = it.person(first, &chefe, "bia", BIA).await;
     let access = Arc::clone(&it.access);
     let pending = access
@@ -691,7 +697,7 @@ async fn an_administrator_never_gets_into_another_company() {
 async fn a_code_does_not_slip_in_while_someone_joins_another_company() {
     let mut it = world().await;
     let (first, chefe) = it.company("rita").await;
-    let (second, other_chefe) = it.company("nuno").await;
+    let (second, other_chefe) = it.another_company("nuno").await;
     let (bia, session) = it.person(first, &chefe, "bia", BIA).await;
     let code = it
         .access
@@ -970,7 +976,7 @@ async fn inviting_again_waits_for_whoever_is_coming_in() {
 async fn a_withdrawn_invitation_opens_nothing() {
     let mut it = world().await;
     let (company, chefe) = it.company("rita").await;
-    let (second, other_chefe) = it.company("nuno").await;
+    let (second, other_chefe) = it.another_company("nuno").await;
     let access = Arc::clone(&it.access);
     let code = access.invite(company, &chefe, BIA).await.unwrap().code;
     let theirs = access.invite(second, &other_chefe, BIA).await.unwrap().code;
@@ -1053,7 +1059,7 @@ async fn withdrawing_waits_for_whoever_is_using_it() {
 async fn administrators_see_who_is_in_the_company() {
     let mut it = world().await;
     let (company, chefe) = it.company("rita").await;
-    let (second, other_chefe) = it.company("nuno").await;
+    let (second, other_chefe) = it.another_company("nuno").await;
     let access = Arc::clone(&it.access);
     let person = |user_code: &'static str, role| Invitation {
         user_code,
@@ -1447,7 +1453,7 @@ async fn an_administrator_who_leaves_takes_the_invitations_away() {
 async fn a_new_password_can_be_required() {
     let mut it = world().await;
     let (company, chefe) = it.company("rita").await;
-    let (second, other_chefe) = it.company("nuno").await;
+    let (second, other_chefe) = it.another_company("nuno").await;
     let admin = Invitation {
         role: Role::Admin,
         ..BIA
@@ -1514,6 +1520,7 @@ async fn whoever_runs_the_installation_finds_companies_and_people() {
         .remove_member(company, &chefe, bia, 1)
         .await
         .unwrap();
+    it.server.let_companies_share().await;
     let created = create_company(&mut it.owner, "599999993", DETAILS, "chefe", "Chefe").await;
     let (empty, _) = created.unwrap();
     // Without a person, and with one from before there were names to sign in with.
@@ -1553,7 +1560,7 @@ async fn whoever_runs_the_installation_finds_companies_and_people() {
 async fn whoever_signs_out_while_waiting_changes_nothing() {
     let mut it = world().await;
     let (company, chefe) = it.company("rita").await;
-    let (second, other_chefe) = it.company("nuno").await;
+    let (second, other_chefe) = it.another_company("nuno").await;
     let (bia, _) = it.person(company, &chefe, "bia", BIA).await;
     let access = Arc::clone(&it.access);
     let carla = Invitation {
@@ -1676,7 +1683,7 @@ async fn nobody_waits_for_each_other() {
 async fn nobody_joins_a_company_while_the_password_changes() {
     let mut it = world().await;
     let (first, chefe) = it.company("rita").await;
-    let (second, other_chefe) = it.company("nuno").await;
+    let (second, other_chefe) = it.another_company("nuno").await;
     let access = Arc::clone(&it.access);
     for (user_code, recovers) in [("bia", true), ("duarte", false)] {
         let person = Invitation { user_code, ..BIA };
@@ -1790,7 +1797,7 @@ async fn an_invitation_only_tries_a_few_names() {
 async fn a_company_only_tries_some_names_in_a_day() {
     let mut it = world().await;
     let (company, chefe) = it.company("rita").await;
-    let (second, other_chefe) = it.company("nuno").await;
+    let (second, other_chefe) = it.another_company("nuno").await;
     let access = Arc::clone(&it.access);
     let mut taken = 0;
     let mut last = access.invite(company, &chefe, BIA).await.unwrap().code;
