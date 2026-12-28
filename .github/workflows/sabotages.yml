@@ -42,5 +42,7 @@ jobs:
         name: Run the part of tonight
         env:
           TURN: ${{ github.run_number }}
+          # In 81 of them, one took 62 seconds here, so each part takes about three and a half hours.
           PARTS: 7
-        run: scripts/sabotage.py --discreet --part "$TURN/$PARTS"
+        # Two at a time end no sooner, and some tests fail with the machine so busy.
+        run: scripts/sabotage.py --discreet --workers 1 --part "$TURN/$PARTS"

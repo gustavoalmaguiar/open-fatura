@@ -41,7 +41,7 @@ case "$code" in
         echo "test it_works ... ok"; echo "test result: ok. 1 passed; 0 failed";;
     noticed)
         case "$*" in *no_such_test*|*another_test*) echo "test result: ok. 0 passed; 0 failed"; exit 0;; esac
-        echo "test it_works ... FAILED"; exit 101;;
+        printf 'test it_works ... FAILED\\n\\nfailures:\\n\\nthe reason\\n'; exit 101;;
     "not noticed") echo "test it_works ... ok";;
     hangs) sleep 60;;
     "bad template") echo "the template is wrong"; echo "test it_works ... FAILED"; exit 101;;
@@ -141,7 +141,7 @@ class Night(unittest.TestCase):
     def test_tests_that_already_fail_prove_nothing(self):
         process = self.start(PARTS, "good", before="noticed")
         said, _ = process.communicate(timeout=60)
-        self.assertIn("THE TESTS ALREADY FAIL WITHOUT IT: it_works", said)
+        self.assertRegex(said, r"THE TESTS ALREADY FAIL WITHOUT IT: it_works\n\nthe reason")
         self.assertNotEqual(process.returncode, 0)
         process = self.start(PARTS, "good", before="hangs before")
         said, _ = process.communicate(timeout=60)
