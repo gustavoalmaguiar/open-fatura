@@ -1,0 +1,282 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+use crate::letters::{EMPTY_BOX, can_print};
+use crate::printing::{LONGEST_QR, LONGEST_REASON, REFUSED, Row, Sheet, is_whole};
+use std::io::Write;
+use std::path::Path;
+use std::process::{Command, Output, Stdio};
+
+/// Checks a printing program.
+pub fn printing_program(program: &Path) {
+    let program = Program(program);
+    program.prints_every_word();
+    program.every_page_says_what_the_law_asks();
+    program.text_is_only_text();
+    program.leaves_out_what_nobody_sees();
+    program.prints_every_letter_of_the_list();
+    program.refuses_what_does_not_make_a_document();
+    program.the_same_document_gives_the_same_bytes();
+}
+
+struct Program<'a>(&'a Path);
+
+const QR: &str = "A:599999993*B:999999990*C:PT*D:FT*E:N*F:20261227*G:FT FORM/1*H:FORM0001-1*I1:PT*\
+                  I7:100.00*I8:23.00*N:23.00*O:123.00*Q:AbCd*R:0";
+
+fn texts(texts: &[&str]) -> Vec<String> {
+    texts.iter().map(|it| (*it).into()).collect()
+}
+
+fn sheet(descriptions: &[&str]) -> Sheet {
+    let cells = |it: &&str| texts(&[it, "1 h", "10,00 €", "23%", "10,00 €"]);
+    let rows = descriptions.iter().zip(1..).map(|(it, number)| Row {
+        cells: cells(it),
+        carried: format!("{number}0,00 €"),
+    });
+    Sheet {
+        title: "Fatura".into(),
+        number: "FT FORM/1".into(),
+        date: "2026-12-27".into(),
+        issuer: texts(&[
+            "Produtor de Exemplo",
+            "Rua A, 1",
+            "1000-001 Lisboa",
+            "NIF 599999993",
+        ]),
+        notices: texts(&["Documento emitido para fins de Formação"]),
+        watermark: "FORMAÇÃO".into(),
+        customer: texts(&["Consumidor final"]),
+        details: vec![("Motivo".into(), "Desconto combinado".into())],
+        columns: texts(&["Descrição", "Qtd.", "Preço", "IVA", "Valor"]),
+        rows: rows.collect(),
+        nothing_carried: "0,00 €".into(),
+        taxes: vec![
+            texts(&["Taxa", "Base", "IVA"]),
+            texts(&["23%", "100,00 €", "23,00 €"]),
+        ],
+        reasons: texts(&["(1) Isento artigo 9.º do CIVA"]),
+        totals: vec![
+            ("Total sem IVA".into(), "100,00 €".into()),
+            ("Total".into(), "123,00 €".into()),
+        ],
+        signature: "AbCd".into(),
+        atcud: "ATCUD:FORM0001-1".into(),
+        qr: QR.into(),
+    }
+}
+
+/// Without spaces, because what reads a PDF loses the ones between two lines.
+fn squeeze(text: &str) -> String {
+    text.replace(char::is_whitespace, "")
+}
+
+fn assert_has(page: &str, expected: &[&str]) {
+    for expected in expected {
+        assert!(page.contains(&squeeze(expected)), "{expected}: {page}");
+    }
+}
+
+impl Program<'_> {
+    /// As the server runs it.
+    fn run(&self, input: &[u8]) -> Output {
+        let mut program = Command::new(self.0)
+            .env_clear()
+            .current_dir("/")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = program.stdin.take().unwrap();
+        // All at once, or each one could be waiting for the other.
+        std::thread::scope(|scope| {
+            scope.spawn(move || {
+                // If it stops before reading everything, its exit says why.
+                let _ = stdin.write_all(input);
+            });
+            program.wait_with_output().unwrap()
+        })
+    }
+
+    fn print(&self, sheet: &Sheet) -> Vec<u8> {
+        let output = self.run(&serde_json::to_vec(sheet).unwrap());
+        let why = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(0), "{why}");
+        assert!(is_whole(&output.stdout), "it isn't a whole PDF");
+        output.stdout
+    }
+
+    /// The text of each page.
+    fn pages(&self, sheet: &Sheet) -> Vec<String> {
+        let pages = pdf_extract::extract_text_from_mem_by_pages(&self.print(sheet)).unwrap();
+        pages.iter().map(|it| squeeze(it)).collect()
+    }
+
+    fn assert_refuses(&self, input: &[u8], what: &str) {
+        let output = self.run(input);
+        assert_eq!(output.status.code(), Some(REFUSED.into()), "{what}");
+        assert!(output.stdout.is_empty(), "{what}");
+        let why = String::from_utf8(output.stderr).unwrap();
+        let length = u64::try_from(why.len()).unwrap();
+        assert!((2..=LONGEST_REASON).contains(&length), "{what}: {why}");
+    }
+
+    /// All but the QR code, which only has to have the text inside it.
+    fn prints_every_word(&self) {
+        let page = self.pages(&sheet(&["Consultoria", "Reuniões"])).concat();
+        assert_has(
+            &page,
+            &[
+                "Fatura FT FORM/1",
+                "2026-12-27",
+                "Produtor de Exemplo",
+                "Rua A, 1",
+                "1000-001 Lisboa",
+                "NIF 599999993",
+                "Documento emitido para fins de Formação",
+                "FORMAÇÃO",
+                "Consumidor final",
+                "Motivo Desconto combinado",
+                "Descrição Qtd. Preço IVA Valor",
+                "Consultoria 1 h 10,00 € 23% 10,00 €",
+                "Reuniões 1 h 10,00 € 23% 10,00 €",
+                "Taxa Base IVA",
+                "23% 100,00 € 23,00 €",
+                "(1) Isento artigo 9.º do CIVA",
+                "Total sem IVA 100,00 €",
+                "Total 123,00 €",
+                "AbCd",
+                "ATCUD:FORM0001-1",
+                "Página 1 de 1",
+            ],
+        );
+        // Nothing is carried in a single page.
+        assert!(!page.contains("ransport"), "{page}");
+        // It says nothing about a certificate that the server didn't say.
+        assert!(!page.to_lowercase().contains("certificad"), "{page}");
+    }
+
+    /// Despacho n.º 8632/2014, 2.2.11, and Portaria n.º 195/2020, article 4(3). For the training notice,
+    /// 1.5.
+    fn every_page_says_what_the_law_asks(&self) {
+        let sheet = sheet(&["Consultoria"; 120]);
+        let pages = self.pages(&sheet);
+        let count = pages.len();
+        assert!(count > 2, "{count} pages");
+        let mut lines = 0;
+        for (page, number) in pages.iter().zip(1..) {
+            assert_has(
+                page,
+                &[
+                    "Fatura FT FORM/1",
+                    "Produtor de Exemplo",
+                    "Documento emitido para fins de Formação",
+                    "FORMAÇÃO",
+                    "ATCUD:FORM0001-1",
+                    &format!("Página {number} de {count}"),
+                ],
+            );
+            let carried = |lines: usize| match lines {
+                0 => &sheet.nothing_carried,
+                lines => &sheet.rows[lines - 1].carried,
+            };
+            let received = squeeze(&format!("Transportado {}", carried(lines)));
+            assert_eq!(page.contains(&received), number > 1, "{number}: {page}");
+            lines += page.matches("Consultoria").count();
+            let is_last = number == count;
+            let sent = squeeze(&format!("A transportar {}", carried(lines)));
+            assert_eq!(page.contains(&sent), !is_last, "{number}: {page}");
+            // Only on the last page.
+            let totals = squeeze("Total sem IVA 100,00 €");
+            assert_eq!(page.contains(&totals), is_last, "{number}: {page}");
+        }
+        assert_eq!(lines, 120);
+    }
+
+    /// It comes from customers, and from files of other programs.
+    fn text_is_only_text(&self) {
+        let hostile = [
+            r#"#read("/etc/passwd")"#,
+            "$x^2$ *a* _b_ `c` <d> @e",
+            r"(a) Tj ET \) \101 \",
+            "%%EOF endstream endobj",
+            r#"{"rows": []}"#,
+        ];
+        let mut sheet = sheet(&hostile);
+        sheet.customer = texts(&hostile);
+        let page = self.pages(&sheet).concat();
+        for text in hostile {
+            assert_eq!(page.matches(&squeeze(text)).count(), 2, "{text}: {page}");
+        }
+    }
+
+    /// An issued document can't be changed, so none of these can stop it.
+    fn leaves_out_what_nobody_sees(&self) {
+        let mut sheet = sheet(&["Con\u{fb01}guração\tdo\u{a0}servidor\r\n– 5 m²"]);
+        sheet.customer = texts(&["Con\u{fb01}ança\u{200b}\u{202e}, \u{7}Lda."]);
+        let page = self.pages(&sheet).concat();
+        assert_has(
+            &page,
+            &["Configuração do servidor – 5 m²", "Confiança, Lda."],
+        );
+        for invisible in ["\u{fb01}", "\u{200b}", "\u{202e}", "\u{7}"] {
+            assert!(!page.contains(invisible), "{invisible:?}: {page}");
+        }
+        // These aren't invisible. They are missing, and it shows.
+        sheet.customer = texts(&["Loja 北", "Vale 50\u{80}"]);
+        let page = self.pages(&sheet).concat();
+        let is_marked = |text: &str| {
+            let end = page.split_once(text).map(|(_, end)| end);
+            end.is_some_and(|it| it.starts_with([EMPTY_BOX, '[']))
+        };
+        assert!(is_marked("Loja") && is_marked("Vale50"), "{page}");
+    }
+
+    /// The server only asks about this list before it issues a document.
+    fn prints_every_letter_of_the_list(&self) {
+        let all: Vec<char> = ('\0'..=char::MAX).filter(|it| can_print(*it)).collect();
+        let descriptions: Vec<String> = all.chunks(100).map(|it| it.iter().collect()).collect();
+        let descriptions: Vec<_> = descriptions.iter().map(String::as_str).collect();
+        self.print(&sheet(&descriptions));
+    }
+
+    fn refuses_what_does_not_make_a_document(&self) {
+        let refuses = |field: &str, change: &dyn Fn(&mut Sheet)| {
+            let mut sheet = sheet(&["Consultoria"]);
+            change(&mut sheet);
+            self.assert_refuses(&serde_json::to_vec(&sheet).unwrap(), field);
+        };
+        refuses("another order", &|it| it.date = "27-12-2026".into());
+        refuses("not a day", &|it| it.date = "2026-02-30".into());
+        refuses("no lines", &|it| it.rows.clear());
+        refuses("half a line", &|it| drop(it.rows[0].cells.pop()));
+        refuses("half a rate", &|it| drop(it.taxes[1].pop()));
+        refuses("nobody", &|it| it.issuer.clear());
+        refuses("for nobody", &|it| it.customer.clear());
+        refuses("no total", &|it| it.totals.clear());
+        refuses("no QR code", &|it| it.qr.clear());
+        refuses("long QR code", &|it| it.qr = "x".repeat(LONGEST_QR + 1));
+        let good = serde_json::to_string(&sheet(&["Consultoria"])).unwrap();
+        for (what, input) in [
+            ("nothing", String::new()),
+            ("half of it", good[..good.len() / 2].into()),
+            ("not JSON", "nonsense".into()),
+            // Someone on the other side thinks that it's printed.
+            ("unknown field", good.replacen('{', r#"{"new": "","#, 1)),
+            (
+                "missing field",
+                good.replace(r#""watermark":"FORMAÇÃO","#, ""),
+            ),
+        ] {
+            self.assert_refuses(input.as_bytes(), what);
+        }
+        let mut longest = sheet(&["Consultoria"]);
+        longest.qr = "x".repeat(LONGEST_QR);
+        self.print(&longest);
+    }
+
+    /// Two servers, or two years, have to give the same file.
+    fn the_same_document_gives_the_same_bytes(&self) {
+        let sheet = sheet(&["Consultoria"; 40]);
+        assert!(self.print(&sheet) == self.print(&sheet), "the PDF changed");
+    }
+}

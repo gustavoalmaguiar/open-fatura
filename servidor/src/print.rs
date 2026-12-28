@@ -6,7 +6,9 @@ use crate::issue::{FINAL_CONSUMER, FINAL_CONSUMER_NIF, IssueError, Issuer, qr_me
 use crate::saft::decimal;
 use open_fatura_motor::saft::{Address, InvoiceType, SaftError};
 use open_fatura_motor::{Decimal, RoundingStrategy, printed_characters};
-use serde::Serialize;
+use open_fatura_servidor_protocol::printing::{
+    LARGEST_PDF, LONGEST_REASON, PATIENCE, PROGRAMS, REFUSED, Row as SheetRow, Sheet, is_whole,
+};
 use sqlx::types::Json;
 use sqlx::{Postgres, Row, Transaction};
 use std::collections::BTreeMap;
@@ -19,15 +21,6 @@ use tokio::process::Command;
 use tokio::sync::Semaphore;
 use tokio::time::timeout;
 use uuid::Uuid;
-
-/// How long a document can wait for others, and then how long it can take. The longest documents take
-/// 3.7 seconds in a fast computer.
-const PATIENCE: Duration = Duration::from_secs(20);
-/// No document gets near this.
-const LARGEST_PDF: u64 = 64 * 1024 * 1024;
-const LONGEST_REASON: u64 = 2000;
-/// How many documents are printed at once. The others wait.
-const PROGRAMS: usize = 4;
 
 #[derive(Debug)]
 pub enum PrintingError {
@@ -96,35 +89,6 @@ pub struct Printed {
     pub is_original: bool,
 }
 
-/// The same as `Sheet` in the printing program. That crate brings a whole typesetter, so this one
-/// doesn't depend on it.
-#[derive(Debug, Serialize)]
-struct Sheet {
-    title: &'static str,
-    number: String,
-    date: String,
-    issuer: Vec<String>,
-    notices: Vec<&'static str>,
-    watermark: &'static str,
-    customer: Vec<String>,
-    details: Vec<(&'static str, String)>,
-    columns: Vec<&'static str>,
-    rows: Vec<SheetRow>,
-    nothing_carried: String,
-    taxes: Vec<Vec<String>>,
-    reasons: Vec<String>,
-    totals: Vec<(&'static str, String)>,
-    signature: String,
-    atcud: String,
-    qr: String,
-}
-
-#[derive(Debug, Serialize)]
-struct SheetRow {
-    cells: Vec<String>,
-    carried: String,
-}
-
 impl PrintingProgram {
     /// Waits for its turn, and then for the program.
     async fn run(&self, sheet: &Sheet) -> Result<Vec<u8>, PrintingError> {
@@ -173,7 +137,7 @@ impl PrintingProgram {
         match status.code() {
             Some(0) => {}
             // It says why, and it would say the same again.
-            Some(1) => {
+            Some(code) if code == i32::from(REFUSED) => {
                 let why = String::from_utf8_lossy(&why).trim().to_string();
                 return Err(PrintingError::Refused(why));
             }
@@ -184,8 +148,7 @@ impl PrintingProgram {
                 )));
             }
         }
-        let is_whole = pdf.starts_with(b"%PDF-") && pdf.trim_ascii_end().ends_with(b"%%EOF");
-        if !is_whole {
+        if !is_whole(&pdf) {
             return Err(PrintingError::Unavailable(
                 io::ErrorKind::InvalidData.into(),
             ));
@@ -337,8 +300,9 @@ fn sheet(issued: &Issued, is_original: bool) -> Result<Sheet, IssueError> {
     // no certificate is an open question (docs/duvidas-at.md, 6.9).
     let signature = printed_characters(&document.signature)
         .ok_or(IssueError::Invalid(SaftError::InvalidField("Hash")))?;
+    let texts = |it: Vec<&str>| it.into_iter().map(Into::into).collect();
     Ok(Sheet {
-        title,
+        title: title.into(),
         number: document.document_number.clone(),
         date: document.date.clone(),
         issuer: vec![
@@ -347,19 +311,19 @@ fn sheet(issued: &Issued, is_original: bool) -> Result<Sheet, IssueError> {
             format!("{} {}", document.issuer_postal_code, document.issuer_city),
             format!("NIF {}", document.issuer_nif),
         ],
-        notices,
-        watermark: "FORMAÇÃO",
+        notices: texts(notices),
+        watermark: "FORMAÇÃO".into(),
         customer: customer(document),
         details: details(document),
-        columns,
+        columns: texts(columns),
         rows,
         nothing_carried: euros("0")?,
         taxes,
         reasons,
         totals: vec![
-            ("Total sem IVA", euros(&document.net)?),
-            ("IVA", euros(&document.vat)?),
-            ("Total", euros(&document.gross)?),
+            ("Total sem IVA".into(), euros(&document.net)?),
+            ("IVA".into(), euros(&document.vat)?),
+            ("Total".into(), euros(&document.gross)?),
         ],
         signature,
         atcud: format!("ATCUD:{}", document.atcud),
@@ -403,11 +367,11 @@ fn operation_date(document: &Document) -> Option<&str> {
     dates.all(|it| it == first).then_some(first)
 }
 
-fn details(document: &Document) -> Vec<(&'static str, String)> {
+fn details(document: &Document) -> Vec<(String, String)> {
     let mut details = Vec::new();
-    let mut add = |name, value: Option<&str>| {
+    let mut add = |name: &str, value: Option<&str>| {
         if let Some(value) = value {
-            details.push((name, value.to_string()));
+            details.push((name.to_string(), value.to_string()));
         }
     };
     let first = document.lines.first();
