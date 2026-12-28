@@ -1238,7 +1238,7 @@ SABOTAGES = [
     ("series of receipts in the cash accounting scheme", "servidor/src/installing.rs", "series.kind == RECEIPT && series.cash_vat", "false && series.kind == RECEIPT && series.cash_vat", ["--test", "installing"]),
     ("plans of another company", "servidor/src/issue.rs", ";\n         discard plans\"", "\"", ["--test", "receipts", "small_companies"]),
     ("a second company in the same database", "servidor/migrations/0016_one_company.sql", "create unique index only_one_company", "create index only_one_company", ["--test", "installing", "company"]),
-    ("a lost answer is taken for a mistake", "servidor/src/installing.rs", "if let Some(company) = list_companies(&mut tx).await?.pop() {", "if let Some(company) = list_companies(&mut tx).await?.pop().filter(|_| false) {", ["--test", "installing", "company"]),
+    ("a lost answer creates another company", "servidor/src/installing.rs", "if let Some(company) = list_companies(&mut tx).await?.pop() {", "if let Some(company) = list_companies(&mut tx).await?.pop().filter(|_| false) {", ["--test", "installing", "company"]),
     # Asking about a receipt before issuing it
     ("receipt looks for others with a day that does not exist", "servidor/src/receipt.rs", "is_complete && content.has_days()", "is_complete", ["--test", "receipts", "asking::"]),
     ("no day until there is a series", "servidor/src/receipt.rs", "(None, None) => Some(today.as_str()),", "(None, None) => series.as_ref().map(Series::today),", ["--test", "receipts"]),
