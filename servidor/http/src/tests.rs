@@ -3,6 +3,7 @@
 //! to a request of the contract goes through [`Got::answers`].
 #![allow(clippy::unwrap_used)]
 
+mod commands;
 #[path = "../../tests/common/mod.rs"]
 mod common;
 mod connected;
@@ -481,7 +482,9 @@ async fn every_request_of_the_contract_has_an_answer() {
             | Request::OfferRecovery
             | Request::RequireNewPassword => "not_allowed",
             Request::GetCustomer
+            | Request::SaveCustomer
             | Request::GetProduct
+            | Request::SaveProduct
             | Request::GetDraft
             | Request::SaveDraft
             | Request::DeleteDraft
@@ -497,10 +500,6 @@ async fn every_request_of_the_contract_has_an_answer() {
             | Request::ListDrafts
             | Request::ListDocuments => {
                 assert_eq!(got.status, 200);
-                continue;
-            }
-            Request::SaveCustomer | Request::SaveProduct => {
-                assert_eq!(got.status, 201);
                 continue;
             }
             Request::SignOut => {

@@ -2,9 +2,9 @@
 //! Signing in, and the people of each company. The rules are in the database, in
 //! `0007_access.sql`. This makes the random values and works out Argon2id.
 
+use crate::installing::{check_administrator, check_details, check_name};
 use crate::issue::{begin, refuse_privileges};
-use crate::letters::is_blank;
-use crate::problem::{FieldProblem, ProblemCode, check_letters, text_in};
+use crate::problem::FieldProblem;
 use argon2::{Algorithm, Argon2, Params, Version};
 use sha2::{Digest, Sha256};
 use sqlx::postgres::{PgConnection, PgPool, PgRow};
@@ -447,34 +447,11 @@ pub struct PendingInvitation {
     pub ends_at: i64,
 }
 
-/// The ones of `companies` in the database.
-const TIME_ZONES: [&str; 3] = ["Europe/Lisbon", "Atlantic/Madeira", "Atlantic/Azores"];
-
-/// The longest name of a person. It's our choice, because no document has it.
-const LONGEST_NAME: usize = 100;
-
 fn all_right(problems: Vec<FieldProblem>) -> Result<(), AccessError> {
     match problems.is_empty() {
         true => Ok(()),
         false => Err(AccessError::Fields(problems)),
     }
-}
-
-fn check_name(name: &str) -> Option<FieldProblem> {
-    let missing = is_blank(name).then(|| FieldProblem::new(ProblemCode::Required, "name"));
-    missing.or_else(|| text_in("name", name, 1, LONGEST_NAME))
-}
-
-fn check_person(user_code: &str, name: &str) -> Result<(), AccessError> {
-    let right = |byte: u8| byte.is_ascii_alphanumeric() || b"._@-".contains(&byte);
-    let code = match user_code {
-        "" => Some(ProblemCode::Required),
-        // `SourceID` in SAF-T.
-        code if code.len() <= 30 && code.bytes().all(right) => None,
-        _ => Some(ProblemCode::InvalidUserCode),
-    };
-    let code = code.map(|code| FieldProblem::new(code, "user_code"));
-    all_right(code.into_iter().chain(check_name(name)).collect())
 }
 
 /// What an administrator can change in a company. The NIF never changes.
@@ -486,29 +463,6 @@ pub struct CompanyDetails<'a> {
     pub postal_code: &'a str,
     /// Such as `Europe/Lisbon`.
     pub time_zone: &'a str,
-}
-
-impl CompanyDetails<'_> {
-    /// Everything that the header of a SAF-T file couldn't have, or that a document couldn't show. The sizes are the
-    /// ones that the engine writes there.
-    fn check(&self) -> Result<(), AccessError> {
-        let texts = [
-            ("name", self.name, 100),
-            ("address", self.address, 210),
-            ("city", self.city, 50),
-            // Eight is what the header takes, and in the address of a customer it can be longer.
-            ("postal_code", self.postal_code, 8),
-        ];
-        let mut problems = Vec::new();
-        for (field, text, longest) in texts {
-            problems.extend(text_in(field, text, 1, longest));
-            check_letters(&mut problems, field, text);
-        }
-        if !TIME_ZONES.contains(&self.time_zone) {
-            problems.push(FieldProblem::new(ProblemCode::Invalid, "time_zone"));
-        }
-        all_right(problems)
-    }
 }
 
 /// How much work Argon2id takes. It's saved with each password, so that it can go up later.
@@ -936,7 +890,7 @@ impl Access {
     ) -> Result<NewCode, AccessError> {
         let code = Code::new()?;
         let mut tx = begin_for(&self.pool, company, session).await?;
-        check_person(person.user_code, person.name)?;
+        all_right(check_administrator(person.user_code, person.name))?;
         sqlx::query("select invite($1, $2, $3, $4)")
             .bind(&code.hash()[..])
             .bind(person.user_code)
@@ -1053,7 +1007,7 @@ impl Access {
         details: CompanyDetails<'_>,
     ) -> Result<i64, AccessError> {
         let mut tx = begin_for(&self.pool, company, session).await?;
-        details.check()?;
+        all_right(check_details(details))?;
         let revision = sqlx::query_scalar("select change_company($1, $2, $3, $4, $5, $6)")
             .bind(revision)
             .bind(details.name)
@@ -1151,8 +1105,8 @@ pub async fn create_company(
     user_code: &str,
     name: &str,
 ) -> Result<(Uuid, Code), AccessError> {
-    details.check()?;
-    check_person(user_code, name)?;
+    all_right(check_details(details))?;
+    all_right(check_administrator(user_code, name))?;
     let code = Code::new()?;
     let company = sqlx::query_scalar("select create_company($1, $2, $3, $4, $5, $6, $7, $8, $9)")
         .bind(nif)
@@ -1177,7 +1131,7 @@ pub async fn invite_administrator(
     user_code: &str,
     name: &str,
 ) -> Result<Code, AccessError> {
-    check_person(user_code, name)?;
+    all_right(check_administrator(user_code, name))?;
     let code = Code::new()?;
     sqlx::query("select invite_administrator($1, $2, $3, $4)")
         .bind(company)

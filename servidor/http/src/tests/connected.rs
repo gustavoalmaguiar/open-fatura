@@ -7,9 +7,19 @@ mod managing;
 use super::common::made_up::made_up;
 use super::common::{ADMIN, APP, DETAILS, OWNER};
 use super::*;
-use open_fatura_servidor::{Document, Issuer, create_company};
+use open_fatura_servidor::{
+    CancelReceiptRequest, Document, Issuer, ReceiptContent, ReceiptContentLine, ReceiptPayment,
+    ReceiptRequest, create_company,
+};
 use sqlx::postgres::PgConnection;
 use sqlx::{AssertSqlSafe, Executor};
+
+/// What is outstanding in a document, and what there is to give back.
+async fn owed(ana: &mut Browser<'_>, id: Uuid) -> Value {
+    let got = ana.ask_about(Request::GetDocument, id, Value::Null).await;
+    let shown = got.answers(Request::GetDocument);
+    json!([shown["outstanding"], shown["to_return"]])
+}
 
 /// The request, for this company and with this identifier.
 fn asking(company: Uuid, request: Request, id: Uuid, body: &Value) -> Asking {
@@ -481,11 +491,6 @@ async fn a_document_is_shown_as_it_was_issued() {
     assert_eq!(shown["corrects"], Value::Null);
     assert_eq!(shown["cancellation"], Value::Null);
     assert_eq!(shown["original_printed"], json!(false));
-    let owed = async |ana: &mut Browser<'_>, id: Uuid| {
-        let got = ana.ask_about(Request::GetDocument, id, Value::Null).await;
-        let shown = got.answers(Request::GetDocument);
-        json!([shown["outstanding"], shown["to_return"]])
-    };
     assert_eq!(owed(&mut ana, invoice.id).await, json!(["129.17", "0.00"]));
 
     // Only the first PDF is the original.
@@ -532,6 +537,56 @@ async fn a_document_is_shown_as_it_was_issued() {
     let cancelled = company.cancel(&it.issuer, invoice.id, "Não é este").await;
     cancelled.unwrap();
     assert_eq!(owed(&mut ana, invoice.id).await, json!([null, null]));
+}
+
+/// What was received also counts, and a receipt that was cancelled doesn't.
+#[tokio::test]
+async fn an_invoice_that_was_paid_is_not_owed() {
+    let server = Connected::usual().await;
+    let mut it = Issuing::new(&server).await;
+    let invoice = it.issue().await;
+    let mut ana = Browser::with(&server, &server.company.ana);
+    assert_eq!(owed(&mut ana, invoice.id).await, json!(["129.17", "0.00"]));
+    let company = &server.company;
+    let series = company.add_series(&mut it.app, "RG", "R").await;
+    let content = ReceiptContent {
+        series_id: series,
+        date: None,
+        lines: vec![ReceiptContentLine {
+            document_id: invoice.id,
+            amount: "129.17".into(),
+        }],
+        payments: vec![ReceiptPayment {
+            mechanism: "TB".into(),
+            amount: "129.17".into(),
+            date: invoice.date.clone(),
+        }],
+        withholdings: Vec::new(),
+        waives_withholding: false,
+    };
+    let request = ReceiptRequest {
+        company: company.id,
+        session: &company.ana,
+        receipt: Uuid::now_v7(),
+        content: &content,
+        confirmed: &[],
+    };
+    it.issuer.issue_receipt(request).await.unwrap();
+    assert_eq!(owed(&mut ana, invoice.id).await, json!(["0.00", "0.00"]));
+    // The screens also know the series of the receipts.
+    let got = ana.ask(Request::ListSeries, Value::Null).await;
+    let series = got.answers(Request::ListSeries).to_string();
+    assert!(series.contains("\"RG\""), "{series}");
+    let request = CancelReceiptRequest {
+        company: company.id,
+        session: &company.chefe,
+        receipt: request.receipt,
+        reason: "Engano",
+        original_recovered: true,
+        confirmed: &[],
+    };
+    it.issuer.cancel_receipt(request).await.unwrap();
+    assert_eq!(owed(&mut ana, invoice.id).await, json!(["129.17", "0.00"]));
 }
 
 /// A document that was changed isn't shown to anyone, and the company stops.

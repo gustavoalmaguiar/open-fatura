@@ -316,6 +316,7 @@ export const examples = {
         "postal_code": "1000-001"
       },
       "has_documents": false,
+      "revision": 3,
       "warnings": []
     },
     "body": null,
@@ -338,6 +339,7 @@ export const examples = {
         "postal_code": null
       },
       "has_documents": false,
+      "revision": 2,
       "warnings": [
         {
           "code": "customer_without_nif",
@@ -369,8 +371,8 @@ export const examples = {
     },
     "path": "/app/companies/01980000-0000-7000-8000-000000000001/customers/01980000-0000-7000-b000-000000000002",
     "query": null,
-    "revision": null,
-    "status": 201
+    "revision": 1,
+    "status": 200
   } satisfies Example<null, T.SaveCustomer, T.SavedCustomer>,
   listProducts: {
     "answer": {
@@ -404,7 +406,8 @@ export const examples = {
         "id": "01980000-0000-7000-c000-000000000001",
         "kind": "S",
         "unit": "h"
-      }
+      },
+      "revision": 2
     },
     "body": null,
     "path": "/app/companies/01980000-0000-7000-8000-000000000001/products/01980000-0000-7000-c000-000000000001",
@@ -414,25 +417,26 @@ export const examples = {
   } satisfies Example<null, null, T.SavedProduct>,
   saveProduct: {
     "answer": {
-      "has_documents": false,
+      "has_documents": true,
       "product": {
         "code": "HORA",
         "description": "Hora de consultoria",
         "id": "01980000-0000-7000-c000-000000000001",
         "kind": "S",
-        "unit": "h"
-      }
+        "unit": "hora"
+      },
+      "revision": 3
     },
     "body": {
       "code": null,
       "description": "Hora de consultoria",
       "kind": "S",
-      "unit": "h"
+      "unit": "hora"
     },
     "path": "/app/companies/01980000-0000-7000-8000-000000000001/products/01980000-0000-7000-c000-000000000001",
     "query": null,
-    "revision": null,
-    "status": 201
+    "revision": 2,
+    "status": 200
   } satisfies Example<null, T.SaveProduct, T.SavedProduct>,
   listDrafts: {
     "answer": {
@@ -1541,7 +1545,7 @@ export const problems: Record<T.Code, T.Problem> = {
   },
   changed_meanwhile: {
     "code": "changed_meanwhile",
-    "detail": "Foi alterado entretanto noutro sítio. Compare as duas versões antes de gravar.",
+    "detail": "Nada se gravou: isto mudou entretanto, noutro separador ou por outra pessoa. Compare as duas versões e tente outra vez.",
     "errors": [],
     "retry_after": null,
     "status": 412,

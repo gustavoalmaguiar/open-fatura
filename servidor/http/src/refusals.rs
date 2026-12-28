@@ -77,6 +77,8 @@ pub(crate) fn refused(error: IssueError, company: Uuid) -> Failure {
         IssueError::OriginalNotRecovered
         | IssueError::HasCorrections
         | IssueError::HasLaterNotes
+        | IssueError::HasReceipts
+        | IssueError::HasReceiptsToExport
         | IssueError::InvalidPeriod
         | IssueError::File(_) => Failure::internal("an error of cancelling or exporting"),
     }
@@ -110,8 +112,8 @@ pub(crate) fn refused_draft(error: DraftError, company: Uuid) -> Failure {
 pub(crate) fn refused_record<T>(error: RecordError<T>, company: Uuid) -> Failure {
     match error {
         RecordError::Invalid(problems) => invalid_fields(fields(problems)),
-        // Someone created it a moment ago, and this one saved nothing.
-        RecordError::Exists(_) => busy().because("someone created the same record"),
+        // As with a draft.
+        RecordError::Changed(_) => Code::ChangedMeanwhile.into(),
         RecordError::Other(error) => refused(error, company),
     }
 }

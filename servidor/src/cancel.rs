@@ -3,6 +3,7 @@ use crate::access::{Session, begin_for};
 use crate::document::sha256;
 use crate::integrity::Stored;
 use crate::issue::{IssueError, Issuer, confirm, log_confirmed, refuse};
+use crate::receipt::check_receipts_of;
 use open_fatura_motor::saft::{
     Invoice, InvoiceLine, InvoiceStatus, InvoiceType, SaftError, StatusChange,
 };
@@ -115,6 +116,17 @@ impl Issuer {
         {
             return Err(IssueError::HasCorrections);
         }
+        // The same for a receipt that was changed.
+        if let Err(problem) = check_receipts_of(&mut tx, &[document]).await? {
+            return Err(refuse(tx, company, problem).await?);
+        }
+        if sqlx::query_scalar("select exists (select from active_receipt_lines($1))")
+            .bind(document)
+            .fetch_one(&mut *tx)
+            .await?
+        {
+            return Err(IssueError::HasReceipts);
+        }
         // Whether it can go depends on what the other notes of its invoice say.
         let mut lines = issued.document.lines.iter();
         let invoice = lines.find_map(|it| it.corrects_document_id);
@@ -136,14 +148,16 @@ impl Issuer {
         let now: i64 = row.try_get("now")?;
         // The law only asks this for new documents (Despacho n.º 8632/2014, 3.4.3), but otherwise a
         // document could be cancelled before it was issued, or before the notes that had to go first
-        // (3.3.8), which are the ones of the same invoice. The last one of the company can be older than those, if someone confirmed a clock
+        // (3.3.8), which are the ones of the same invoice, or before its receipts. The last one of the company can be older than those, if someone confirmed a clock
         // that was behind. It's compared in UTC, so the local times in SAF-T can still look out of
         // order (docs/duvidas-at.md, 4.7).
         let company_saved_at: Option<i64> = row.try_get("company_saved_at")?;
-        let last_saved_at: Option<i64> = sqlx::query_scalar("select last_saved_at($1)")
-            .bind(invoice.unwrap_or(document))
-            .fetch_one(&mut *tx)
-            .await?;
+        let last_saved_at: Option<i64> =
+            sqlx::query_scalar("select greatest(last_saved_at($1), last_settled_at($2))")
+                .bind(invoice.unwrap_or(document))
+                .bind(document)
+                .fetch_one(&mut *tx)
+                .await?;
         let behind = company_saved_at.max(last_saved_at) > Some(now);
         let warnings = if behind {
             &[Warning::ClockBehind][..]
@@ -161,7 +175,11 @@ impl Issuer {
             reason: request.reason.to_string(),
             content_hash: String::new(),
         };
-        check_in_saft(&cancellation)?;
+        check_in_saft(
+            &cancellation.system_entry_date,
+            &cancellation.reason,
+            &cancellation.user_code,
+        )?;
         cancellation.content_hash = cancellation.hash();
         sqlx::query("select cancel_document($1)")
             .bind(Json(&cancellation))
@@ -178,9 +196,13 @@ impl Issuer {
 ///
 /// It goes in an invoice made up for this. The real one was checked when it was issued, and the
 /// lists of the engine may have changed since then. That can't keep it from being cancelled.
-fn check_in_saft(cancellation: &Cancellation) -> Result<(), SaftError> {
+pub(crate) fn check_in_saft(
+    system_entry_date: &str,
+    reason: &str,
+    user_code: &str,
+) -> Result<(), SaftError> {
     // SAF-T takes spaces, but they don't say why (Portaria n.º 302/2016, annex I, 4.1.4.3.3).
-    if cancellation.reason.trim().is_empty() {
+    if reason.trim().is_empty() {
         return Err(SaftError::InvalidField("Reason"));
     }
     let date = "2000-01-01";
@@ -197,9 +219,9 @@ fn check_in_saft(cancellation: &Cancellation) -> Result<(), SaftError> {
         atcud: "A-1",
         status: StatusChange {
             status: InvoiceStatus::Cancelled,
-            date: &cancellation.system_entry_date,
-            reason: Some(&cancellation.reason),
-            user: &cancellation.user_code,
+            date: system_entry_date,
+            reason: Some(reason),
+            user: user_code,
         },
         signature: None,
         date,

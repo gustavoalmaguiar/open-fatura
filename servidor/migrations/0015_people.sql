@@ -11,17 +11,11 @@ alter table access_codes add column id uuid not null unique default uuidv7();
 alter table companies add column revision bigint not null default 1;
 alter table memberships add column revision bigint not null default 1;
 
--- A new column counts too.
-create function count_company_change() returns trigger language plpgsql as $$
-begin
-    new.revision := old.revision
-        + case when to_jsonb(new) - 'revision' = to_jsonb(old) - 'revision' then 0 else 1 end;
-    return new;
-end $$;
+-- It counts them as the ones of the customers (0014_record_revisions.sql).
 create trigger counts_revisions before update on companies
-    for each row execute function count_company_change();
+    for each row execute function count_record_change();
 create trigger counts_revisions before update on memberships
-    for each row execute function count_company_change();
+    for each row execute function count_record_change();
 
 grant create on schema public to open_fatura_access;
 set local role open_fatura_access;

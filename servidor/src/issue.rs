@@ -54,6 +54,9 @@ pub enum IssueError {
     /// The document has notes that still count. They have to be cancelled first (Despacho n.º
     /// 8632/2014, 3.3.8).
     HasCorrections,
+    /// The document has receipts that still count. They have to be cancelled first, which is our choice
+    /// (docs/duvidas-at.md, 5.12).
+    HasReceipts,
     /// Later notes over the same invoice count with this one. They have to be cancelled first.
     HasLaterNotes,
     /// Someone has to confirm all of these. Ask again with them in `confirmed`.
@@ -88,6 +91,8 @@ pub enum IssueError {
     Printing(PrintingError),
     /// There is no such year or month, or it hasn't started yet.
     InvalidPeriod,
+    /// The period has receipts, and the file would be missing them. It's only until they can be exported.
+    HasReceiptsToExport,
     /// The file to export couldn't be written.
     File(io::Error),
     /// If the connection was lost, the document may have been issued. Asking again tells.
@@ -233,6 +238,7 @@ impl fmt::Display for IssueError {
             Self::UnsupportedType(kind) => write!(f, "{kind} can't be issued yet"),
             Self::CannotCorrect(error) => error.fmt(f),
             Self::HasCorrections => f.write_str("the document has notes that still count"),
+            Self::HasReceipts => f.write_str("the document has receipts that still count"),
             Self::HasLaterNotes => f.write_str("there are later notes that count with this one"),
             Self::NeedsConfirmation(_) => f.write_str("the date or the clock needs confirmation"),
             Self::Numbering(error) => error.fmt(f),
@@ -250,6 +256,9 @@ impl fmt::Display for IssueError {
             Self::Printing(error) => error.fmt(f),
             Self::InvalidPeriod => f.write_str("there is no such period, or it hasn't started"),
             Self::InvalidCursor => f.write_str("it doesn't say where the list goes on"),
+            Self::HasReceiptsToExport => {
+                f.write_str("the period has receipts, which can't be exported yet")
+            }
             Self::File(error) => error.fmt(f),
             Self::Database(error) => error.fmt(f),
         }
@@ -836,15 +845,15 @@ pub(crate) async fn stop(
 /// A locked series, and the time at which it was locked.
 pub(crate) struct Series {
     /// `None` if the user isn't in the company any more.
-    user_code: Option<String>,
+    pub user_code: Option<String>,
     pub kind: String,
     pub code: String,
-    validation_code: String,
+    pub validation_code: String,
     pub last_number: i64,
     pub closed: bool,
     pub stopped: bool,
-    now: i64,
-    local_time: String,
+    pub now: i64,
+    pub local_time: String,
     company_saved_at: Option<i64>,
     /// Only [`Self::check_last`] gives it, after checking it.
     pub last_document: Option<Json<serde_json::Value>>,
@@ -852,7 +861,7 @@ pub(crate) struct Series {
 }
 
 impl Series {
-    async fn lock(tx: &mut PgConnection, series: Uuid) -> Result<Self, sqlx::Error> {
+    pub async fn lock(tx: &mut PgConnection, series: Uuid) -> Result<Self, sqlx::Error> {
         let row = sqlx::query("select * from lock_series($1, (current_session()).person)")
             .bind(series)
             .fetch_one(tx)
@@ -926,24 +935,36 @@ impl Series {
         last: Option<&Document>,
         draft: &Draft,
     ) -> Result<NextDocument, NumberingError> {
-        let today = self.today();
         // The last document of the company can be older than the invoice, if someone confirmed a clock
         // that was behind.
         let invoice_saved_at = draft.corrects.as_ref().map(|it| it.last_saved_at);
+        let last = last.map(|last| LastDocument {
+            sequence: last.number,
+            date: &last.date,
+            saved_at: last.saved_at,
+        });
+        self.number_after(last, draft.date.as_deref(), invoice_saved_at)
+    }
+
+    /// The number that comes after this one, on this date or today. `related_saved_at` is when what it
+    /// depends on was last saved.
+    pub fn number_after(
+        &self,
+        last: Option<LastDocument<'_>>,
+        date: Option<&str>,
+        related_saved_at: Option<i64>,
+    ) -> Result<NextDocument, NumberingError> {
+        let today = self.today();
         let state = SeriesState {
             first: 1,
-            last: last.map(|last| LastDocument {
-                sequence: last.number,
-                date: &last.date,
-                saved_at: last.saved_at,
-            }),
-            latest_saved_at_in_any_series: self.company_saved_at.max(invoice_saved_at),
+            last,
+            latest_saved_at_in_any_series: self.company_saved_at.max(related_saved_at),
         };
         let clock = Clock {
             today,
             now: self.now,
         };
-        state.next(draft.date.as_deref().unwrap_or(today), clock)
+        state.next(date.unwrap_or(today), clock)
     }
 
     /// The next document of the series, still without a signature.

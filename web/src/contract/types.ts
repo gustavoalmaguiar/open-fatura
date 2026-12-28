@@ -1345,6 +1345,11 @@ export type SaveProduct = {
 export type SavedCustomer = {
   customer: Customer,
   /**
+   * To send when saving it. It goes up when someone changes something, and not when a document locks part of
+   * the record.
+   */
+  revision: number,
+  /**
    * The first document locks part of the record. The code never changes again. The NIF can only be
    * added, if there was none or it was `999999990` (Despacho n.º 8632/2014, 3.3.3). The name can't
    * change while there is no NIF, and can from the moment one is added (3.3.4).
@@ -1377,6 +1382,10 @@ export type SavedDraft = {
  */
 export type SavedProduct = {
   product: Product,
+  /**
+   * To send when saving it, as in a customer.
+   */
+  revision: number,
   /**
    * The code and the description never change again (Despacho n.º 8632/2014, 3.3.5).
    */

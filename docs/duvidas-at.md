@@ -132,17 +132,17 @@ Por agora, uma credencial de API nunca poderá emitir, mas o programa não conse
 Por agora, a escolha é nossa: as tentativas falhadas apagam-se ao fim de 1 dia, e as sessões e os códigos 90 dias depois de acabarem. As mudanças de permissões, e quem emitiu ou anulou, ficam para sempre em `audit_log`. Está em `servidor/migrations/0007_access.sql`.
 
 **5.12. Pode anular-se uma fatura que já tem recibos?** O Despacho só proíbe anular um documento quando há sobre ele uma nota de crédito ou de débito por anular (3.3.8), e não fala de recibos. Visto assim, nada o impede: a fatura foi mal emitida, e o recibo continua a dizer que o dinheiro entrou, que é para isso que serve (pergunta frequente 2793). Mas o recibo identifica a fatura que liquida (Portaria n.º 302/2016, anexo I, 4.4.4.14.2), e ficava a dar por paga uma que já não conta.
-Por agora, não. Anulam-se primeiro os recibos, e depois a fatura.
+Por agora, não. Anulam-se primeiro os recibos, e depois a fatura. Está em `servidor/src/cancel.rs`.
 
 **5.13. Para anular um recibo, também é preciso que o original não tenha ficado com o cliente?** A pergunta frequente 2764 diz que o original de um "documento" anulado "em circunstância alguma pode ficar na posse do cliente". Os exemplos dela são faturas e documentos de conferência ou de transporte, o que deixa pensar que só fala desses. Mas no fim remete também para o campo `PaymentStatus`, que é o estado dos recibos.
 E se o recibo seguiu por email, não há papel para devolver.
-Por agora, sim: quem anula tem de confirmar que o cliente não ficou com ele. Se o recebeu por email, pede-se-lhe que o apague.
+Por agora, sim: quem anula tem de confirmar que o cliente não ficou com ele. Se o recebeu por email, pede-se-lhe que o apague. Está em `servidor/src/receipt.rs`.
 
 **5.14. Pode passar-se um recibo só com o imposto que o cliente reteve, sem nenhum valor recebido?** Serve a quem recebeu o resto noutro recibo e se esqueceu da retenção. A Portaria n.º 302/2016 não marca a forma de pagamento como obrigatória (anexo I, 4.4.4.10), embora mande preencher os campos assim quando há informação. O esquema do SAF-T também a deixa faltar, e o total do recibo não desconta a retenção (4.4.4.15.3). Mas a pergunta frequente 2793 diz que os recibos são emitidos "pelas importâncias embolsadas", e aqui não se embolsa nada.
-Por agora, sim. A outra saída é anular o primeiro recibo e passar outro com tudo.
+Por agora, sim. A outra saída é anular o primeiro recibo e passar outro com tudo. Está em `servidor/src/receipt.rs`.
 
 **5.15. Por quanto tempo se pode mostrar o nome de quem já saiu da empresa?** Esta não é para a AT, mas para quem souber de proteção de dados. O Despacho proíbe voltar a usar o código de um utilizador que já tenha feito movimentos fiscalmente relevantes (3.3.6), o que obriga a guardar o código, mas não fala do nome. O [RGPD](https://eur-lex.europa.eu/legal-content/PT/TXT/?uri=CELEX:32016R0679) limita os dados ao necessário, e só durante o tempo necessário (artigo 5.º, n.º 1, alíneas c) e e)). A pessoa pode pedir que se apaguem quando deixam de o ser (artigo 17.º, n.º 1, alínea a)), a não ser que uma lei obrigue a tratá-los (n.º 3, alínea b)). Os registos da faturação guardam-se 10 anos, com o que for preciso para reconstituir as operações (Decreto-Lei n.º 28/2019, artigo 19.º, n.º 1 e n.º 3, alínea a), iii)). Saber quem está por trás do código de quem emitiu pode fazer parte disso. O nome de quem nunca emitiu nada parece não ter essa razão.
-Por agora, o nome fica guardado sem prazo, e só os administradores o veem. Ainda não há código para o apagar. O registo das ações (`audit_log`) e os documentos só têm o código. A escolha que nos parece melhor é apagar o nome 10 anos depois do último documento da pessoa, e logo que ela saia se nunca emitiu. Está em `servidor/migrations/0015_people.sql`.
+Por agora, o nome fica guardado sem prazo. Veem-no os administradores da empresa e, com `open-fatura list-companies`, quem gere a instalação. Ainda não há código para o apagar. O registo das ações (`audit_log`) e os documentos só têm o código. A escolha que nos parece melhor é apagar o nome 10 anos depois do último documento da pessoa, e logo que ela saia se nunca emitiu. Está em `servidor/migrations/0015_people.sql`.
 
 ## Pedido 6: modo de formação e ficheiros da AT
 
@@ -150,7 +150,8 @@ Por agora, o nome fica guardado sem prazo, e só os administradores o veem. Aind
 Por agora, é o que planeamos. Nenhuma versão foi publicada.
 
 **6.2. É obrigatório comunicar as séries de formação, mesmo antes de haver certificado? Os seus documentos levam ATCUD e QR e entram no SAF-T?** O manual de comunicação de séries prevê o tipo F, de formação (Aspetos Específicos, 1.3.6), e aceita um pedido sem número de certificado.
-Por agora, prevemos comunicá-las com o tipo F e tratar os documentos como os outros. O ficheiro SAF-T deles leva no cabeçalho os dados de quem produz o programa, como os próprios documentos (Despacho, 1.5), embora a AT diga que esses campos são do sujeito passivo (pergunta frequente 2745).
+A lei diz que o código que vai no ATCUD é atribuído pela AT quando se comunica a série (Decreto-Lei n.º 28/2019, artigo 35.º, n.º 2; Portaria n.º 195/2020, artigo 3.º, n.º 1). Não encontrámos nada que trate de uma série de formação por comunicar, nem que permita usar outro código.
+Por agora, prevemos comunicá-las com o tipo F e tratar os documentos como os outros. Mas o programa também cria uma série de formação sem o código da AT, para se poder experimentar. Nesse caso, põe um que começa por `FORMACAO`, para ninguém o tomar por um da AT. Esta escolha é nossa. O ficheiro SAF-T deles leva no cabeçalho os dados de quem produz o programa, como os próprios documentos (Despacho, 1.5), embora a AT diga que esses campos são do sujeito passivo (pergunta frequente 2745).
 
 **6.3. Que dados de quem produz o programa vão no cabeçalho, se for uma pessoa e não uma empresa?**
 Por agora, só está escolhido de onde vêm: são metidos em cada versão ao publicá-la. Não estão na configuração, porque quem instala não os pode trocar pelos da sua empresa, nem no código, para uma versão modificada não sair com a nossa identidade. Uma versão sem eles não emite.

@@ -237,23 +237,24 @@ export const getCustomer = (company: string, id: string, signal?: AbortSignal) =
     method: 'GET',
     address: path`/app/companies/${company}/customers/${id}`,
     statuses: [200],
-    fields: ['customer', 'has_documents', 'warnings'],
+    fields: ['customer', 'revision', 'has_documents', 'warnings'],
     errors: ['signed_out', 'must_change_password', 'not_found'],
     signal,
   })
 
 /**
- * Creates or changes. Whoever creates chooses the identifier, so that asking twice doesn't make
- * two. If two people change it at the same time, the last one wins.
+ * Creates or changes, with the revision that was read, so that nobody puts back what someone else
+ * already corrected. Whoever creates chooses the identifier. If the answer gets lost, ask again: saving
+ * the same content twice gives the same answer.
  */
-export const saveCustomer = (company: string, id: string, body: T.SaveCustomer, signal?: AbortSignal) =>
+export const saveCustomer = (company: string, id: string, revision: number | null, body: T.SaveCustomer, signal?: AbortSignal) =>
   call<T.SavedCustomer>()({
     method: 'PUT',
     address: path`/app/companies/${company}/customers/${id}`,
     statuses: [200, 201],
-    fields: ['customer', 'has_documents', 'warnings'],
-    errors: ['signed_out', 'must_change_password', 'not_allowed', 'not_found', 'invalid_fields'],
-    body, signal,
+    fields: ['customer', 'revision', 'has_documents', 'warnings'],
+    errors: ['signed_out', 'must_change_password', 'not_allowed', 'not_found', 'invalid_fields', 'precondition_required', 'changed_meanwhile'],
+    revision, body, signal,
   })
 
 /**
@@ -274,7 +275,7 @@ export const getProduct = (company: string, id: string, signal?: AbortSignal) =>
     method: 'GET',
     address: path`/app/companies/${company}/products/${id}`,
     statuses: [200],
-    fields: ['product', 'has_documents'],
+    fields: ['product', 'revision', 'has_documents'],
     errors: ['signed_out', 'must_change_password', 'not_found'],
     signal,
   })
@@ -282,14 +283,14 @@ export const getProduct = (company: string, id: string, signal?: AbortSignal) =>
 /**
  * The same as with customers.
  */
-export const saveProduct = (company: string, id: string, body: T.SaveProduct, signal?: AbortSignal) =>
+export const saveProduct = (company: string, id: string, revision: number | null, body: T.SaveProduct, signal?: AbortSignal) =>
   call<T.SavedProduct>()({
     method: 'PUT',
     address: path`/app/companies/${company}/products/${id}`,
     statuses: [200, 201],
-    fields: ['product', 'has_documents'],
-    errors: ['signed_out', 'must_change_password', 'not_allowed', 'not_found', 'invalid_fields'],
-    body, signal,
+    fields: ['product', 'revision', 'has_documents'],
+    errors: ['signed_out', 'must_change_password', 'not_allowed', 'not_found', 'invalid_fields', 'precondition_required', 'changed_meanwhile'],
+    revision, body, signal,
   })
 
 /**
