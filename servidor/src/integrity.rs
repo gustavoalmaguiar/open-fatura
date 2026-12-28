@@ -76,10 +76,38 @@ impl Keys {
     }
 
     fn mismatch(&self, document: &Document, why: &str) -> Problem {
-        if self.blames_document(document.key_version, &document.signature) {
-            changed(document, why)
+        self.blame(
+            &document.document_number,
+            document.key_version,
+            &document.signature,
+            why,
+        )
+    }
+
+    fn blame(&self, name: &str, version: u32, signature: &str, why: &str) -> Problem {
+        if self.blames_document(version, signature) {
+            Problem::Changed(format!("{name}: {why}"))
         } else {
-            Problem::UnknownKey(document.key_version)
+            Problem::UnknownKey(version)
+        }
+    }
+
+    /// Whether the key of this version made the signature of this document. With `None`, what it covers makes
+    /// no sense.
+    pub(crate) fn check(
+        &self,
+        name: &str,
+        version: u32,
+        fields: Option<SignedFields<'_>>,
+        signature: &str,
+    ) -> Result<(), Problem> {
+        let mut fields = fields.into_iter();
+        let is_right = |key: &PublicKey| fields.any(|it| key.verify(&it, signature).is_ok());
+        if self.get(&version).is_some_and(is_right) {
+            self.right().insert(version);
+            Ok(())
+        } else {
+            Err(self.blame(name, version, signature, MISMATCH))
         }
     }
 }
@@ -119,6 +147,19 @@ pub(crate) enum Problem {
     /// What was changed. It goes in the database, so it has no personal data.
     Changed(String),
     UnknownKey(u32),
+}
+
+/// Something that was changed is what matters, and it can't wait: an error in the next query would hide it. A key
+/// that isn't here can, and stays in `doubt`.
+pub(crate) fn unless_changed(
+    doubt: &mut Option<Problem>,
+    checked: Result<(), Problem>,
+) -> Result<(), Problem> {
+    match checked {
+        Err(problem @ Problem::UnknownKey(_)) => *doubt = Some(problem),
+        checked => checked?,
+    }
+    Ok(())
 }
 
 impl Series {
@@ -194,25 +235,20 @@ fn check_cancellation(
 /// one before it in the series.
 fn check(document: &Value, previous: Option<&str>, keys: &Keys) -> Result<Document, Problem> {
     let document = read(document).map_err(Problem::Changed)?;
-    let Some(key) = keys.get(&document.key_version) else {
-        return Err(keys.mismatch(&document, MISMATCH));
-    };
-    let intact = document.signed().is_some_and(|signed| {
-        let fields = SignedFields {
-            date: signed.date,
-            system_entry_date: signed.system_entry_date,
-            number: signed.number,
-            gross: signed.gross,
-            previous_signature: previous,
-        };
-        key.verify(&fields, signed.signature).is_ok()
+    let fields = document.signed().map(|signed| SignedFields {
+        date: signed.date,
+        system_entry_date: signed.system_entry_date,
+        number: signed.number,
+        gross: signed.gross,
+        previous_signature: previous,
     });
-    if intact {
-        keys.right().insert(document.key_version);
-        Ok(document)
-    } else {
-        Err(keys.mismatch(&document, MISMATCH))
-    }
+    keys.check(
+        &document.document_number,
+        document.key_version,
+        fields,
+        &document.signature,
+    )?;
+    Ok(document)
 }
 
 /// Reads a document from the database, if its content is the one that was issued. One that was
@@ -240,8 +276,8 @@ fn changed(document: &Document, why: &str) -> Problem {
 /// What was found so far in a company.
 #[derive(Default)]
 pub(crate) struct Found {
-    problems: Vec<String>,
-    unknown_key: Option<u32>,
+    pub problems: Vec<String>,
+    pub unknown_key: Option<u32>,
     /// What kept the rest from being checked.
     ended: Option<sqlx::Error>,
 }
@@ -585,7 +621,7 @@ async fn check_everything(
     }
     found.problems.extend(first_changed_cancellation(tx).await?);
     found.problems.extend(first_line_left_behind(tx).await?);
-    changed_receipts(tx, &mut found.problems).await?;
+    changed_receipts(keys, tx, found).await?;
     Ok(())
 }
 

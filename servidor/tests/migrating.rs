@@ -84,6 +84,49 @@ async fn first_tables(server: &Server, count: usize) {
     migrator.run(&mut owner).await.unwrap();
 }
 
+/// A build made for trying it out could issue receipts without a signature. A series can't have both kinds, so the
+/// update stops before changing anything, and says what to do.
+#[tokio::test]
+async fn receipts_without_a_signature_stop_the_update() {
+    let server = Server::empty().await;
+    let mut owner = server.connect(OWNER).await;
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/migrations");
+    let files = std::fs::read_dir(folder).unwrap();
+    let mut files: Vec<_> = files.map(|file| file.unwrap().path()).collect();
+    files.sort();
+    let is_new = |file: &std::path::PathBuf| file.ends_with("0017_signed_receipts.sql");
+    let before = files.iter().position(is_new).unwrap();
+    let migrations = (1..).zip(&files[..before]).map(|(version, file)| {
+        let sql = AssertSqlSafe(std::fs::read_to_string(file).unwrap()).into_sql_str();
+        Migration::new(version, "".into(), MigrationType::Simple, sql, false)
+    });
+    let migrator = Migrator::with_migrations(migrations.collect());
+    migrator.run(&mut owner).await.unwrap();
+    // Without the protections, because the application of that time isn't here.
+    let mut admin = server.connect(ADMIN).await;
+    let receipt = "set session_replication_role = replica;
+        insert into receipts select (jsonb_populate_record(null::receipts, jsonb_object_agg(
+            attname, case
+                when attname in ('company_id', 'id', 'series_id', 'customer_id') then to_jsonb(uuidv7())
+                when attname = 'content_hash' then to_jsonb('\\x' || repeat('00', 32))
+                when attname = 'document_number' then '\"RG R/1\"'
+                when attname = 'number' then '1'
+                when attname = 'total' then to_jsonb('1.00'::text)
+                when attname = 'waives_withholding' then 'false'
+                when atttypid in ('date'::regtype, 'timestamp'::regtype, 'timestamptz'::regtype)
+                    then '\"2026-12-28\"'
+                else '\"x\"'
+            end
+        ))).* from pg_attribute where attrelid = 'receipts'::regclass and attnum > 0";
+    admin.execute(receipt).await.unwrap();
+    let error = open_fatura_servidor::migrate(&mut owner).await.unwrap_err();
+    let error = format!("{error:?}");
+    assert!(error.contains("receipts without a signature"), "{error}");
+    assert!(error.contains("receipts_are_signed"), "{error}");
+    assert!(!is_migrated(&mut owner).await.unwrap());
+    admin.execute("delete from receipts").await.unwrap();
+}
+
 /// The program asks this before it starts. The folder has every migration, so a new one that forgets to
 /// change what `is_migrated` looks for fails here.
 #[tokio::test]

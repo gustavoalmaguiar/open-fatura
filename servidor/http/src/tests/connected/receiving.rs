@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Receipts, and what is still to be received. The cases are in docs/servidor-http.md.
 
-use super::drafting::told;
+use super::drafting::{alone, know_key, told};
 use super::*;
 
 /// The invoices are of 129.17.
@@ -394,4 +394,40 @@ async fn issuing_needs_the_day_that_checking_showed() {
     body["date"] = check["date"].clone();
     let got = ana.ask_about(Request::IssueReceipt, id, body).await;
     assert_eq!(got.answers(Request::IssueReceipt)["date"], json!(it.today));
+}
+
+/// Whoever is waiting for the receipt gets to know why there is none, and what to do. No number is used.
+#[tokio::test]
+async fn a_receipt_that_can_not_be_signed_says_why() {
+    let mut server = alone().await;
+    let session = server.company.ana.clone();
+    let (body, id) = {
+        let mut it = Receiving::new(&server).await;
+        let invoice = it.it.issue().await;
+        (it.body(&[(invoice.id, "10")], "10"), Uuid::now_v7())
+    };
+    let mut admin = server.place.postgres.connect(ADMIN).await;
+    let right: Vec<u8> = sqlx::query_scalar("select public_key from signing_keys")
+        .fetch_one(&mut admin)
+        .await
+        .unwrap();
+    for (key, code) in [
+        (Some(&b"another"[..]), Code::KeyReused),
+        (None, Code::KeyNotProved),
+    ] {
+        know_key(&server, key).await;
+        let mut ana = Browser::with(&server, &session);
+        let got = ana.ask_about(Request::IssueReceipt, id, body.clone()).await;
+        got.refuses(Request::IssueReceipt, code);
+    }
+    know_key(&server, Some(&right)).await;
+    Arc::get_mut(&mut server.place).unwrap().signing.kill();
+    let mut ana = Browser::with(&server, &session);
+    let got = ana.ask_about(Request::IssueReceipt, id, body.clone()).await;
+    got.refuses(Request::IssueReceipt, Code::SigningUnavailable);
+    Arc::get_mut(&mut server.place).unwrap().signing.restart();
+    let mut ana = Browser::with(&server, &session);
+    let got = ana.ask_about(Request::IssueReceipt, id, body).await;
+    let issued = got.answers(Request::IssueReceipt);
+    assert_eq!(issued["document_number"], json!("RG R/1"));
 }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use crate::access::{Session, begin_for};
 use crate::document::sha256;
-use crate::integrity::Stored;
+use crate::integrity::{Stored, unless_changed};
 use crate::issue::{IssueError, Issuer, confirm, log_confirmed, refuse};
 use crate::problem::{FieldProblem, ProblemCode, text_in};
 use crate::receipt::check_receipts_of;
@@ -114,7 +114,19 @@ impl Issuer {
             return Err(IssueError::Stopped);
         }
         // A note that was changed, or a cancellation made up for it, would let the invoice go.
-        if let Err(problem) = self.check_related(&mut tx, document).await? {
+        // Whether a note can go also depends on what the other notes of its invoice say.
+        let mut lines = issued.document.lines.iter();
+        let invoice = lines.find_map(|it| it.corrects_document_id);
+        let mut doubt = None;
+        for related in [Some(document), invoice].into_iter().flatten() {
+            let checked = self.check_related(&mut tx, related).await?;
+            if let Err(changed) = unless_changed(&mut doubt, checked) {
+                return Err(refuse(tx, company, changed).await?);
+            }
+        }
+        // The same for a receipt that was changed.
+        let checked = check_receipts_of(&self.keys, &mut tx, &[document]).await?;
+        if let Err(problem) = unless_changed(&mut doubt, checked).and(doubt.map_or(Ok(()), Err)) {
             return Err(refuse(tx, company, problem).await?);
         }
         let corrected = "select exists (select from active_notes($1))";
@@ -125,10 +137,6 @@ impl Issuer {
         {
             return Err(IssueError::HasCorrections);
         }
-        // The same for a receipt that was changed.
-        if let Err(problem) = check_receipts_of(&mut tx, &[document]).await? {
-            return Err(refuse(tx, company, problem).await?);
-        }
         if sqlx::query_scalar("select exists (select from active_receipt_lines($1))")
             .bind(document)
             .fetch_one(&mut *tx)
@@ -136,20 +144,13 @@ impl Issuer {
         {
             return Err(IssueError::HasReceipts);
         }
-        // Whether it can go depends on what the other notes of its invoice say.
-        let mut lines = issued.document.lines.iter();
-        let invoice = lines.find_map(|it| it.corrects_document_id);
-        if let Some(invoice) = invoice {
-            if let Err(problem) = self.check_related(&mut tx, invoice).await? {
-                return Err(refuse(tx, company, problem).await?);
-            }
-            if sqlx::query_scalar("select has_later_notes($1)")
+        if invoice.is_some()
+            && sqlx::query_scalar("select has_later_notes($1)")
                 .bind(document)
                 .fetch_one(&mut *tx)
                 .await?
-            {
-                return Err(IssueError::HasLaterNotes);
-            }
+        {
+            return Err(IssueError::HasLaterNotes);
         }
         if !request.original_recovered {
             return Err(IssueError::OriginalNotRecovered);
