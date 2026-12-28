@@ -3,8 +3,11 @@
 use hayro::hayro_interpret::InterpreterSettings;
 use hayro::hayro_syntax::Pdf;
 use hayro::{RenderCache, RenderSettings, render};
-use open_fatura_impressao::{PrintError, Row, Sheet, can_print, print};
+use open_fatura_impressao::{PrintError, Row, Sheet, print};
+use open_fatura_servidor_protocol::checks::{QrCode, printing_program};
+use open_fatura_servidor_protocol::printing::LONGEST_QR;
 use sha2::{Digest, Sha256};
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 const QR: &str = "A:599999993*B:999999990*C:PT*D:FT*E:N*F:20261227*G:FT FORM/1*H:FORM0001-1*I1:PT*\
@@ -199,6 +202,12 @@ impl Drawn {
         let sides = sides.map(|it| millimetres(it.try_into().unwrap()));
         Some((content, sides))
     }
+}
+
+#[test]
+fn does_what_the_server_needs() {
+    let program = Path::new(env!("CARGO_BIN_EXE_open-fatura-impressao"));
+    printing_program(program, QrCode::Drawn);
 }
 
 #[test]
@@ -588,17 +597,6 @@ fn letters_are_drawn_as_they_were_written() {
     }
 }
 
-/// The server only asks about this list before it issues a document.
-#[test]
-fn everything_in_the_list_can_be_printed() {
-    let all: Vec<char> = ('\0'..=char::MAX).filter(|it| can_print(*it)).collect();
-    let texts: Vec<String> = all.chunks(100).map(|it| it.iter().collect()).collect();
-    for texts in texts.chunks(500) {
-        let texts: Vec<_> = texts.iter().map(String::as_str).collect();
-        assert_eq!(print(&sheet(&texts)).err(), None);
-    }
-}
-
 /// A description has up to 200 characters, and all of them can be ends of lines.
 #[test]
 fn many_short_lines_are_one_sentence() {
@@ -795,6 +793,9 @@ fn refuses_what_does_not_make_a_document() {
     assert_eq!(refused(&|it| it.rows.clear()), invalid("rows"));
     assert_eq!(refused(&|it| drop(it.rows[0].cells.pop())), invalid("rows"));
     assert_eq!(refused(&|it| drop(it.taxes[1].pop())), invalid("taxes"));
-    assert_eq!(refused(&|it| it.qr = "x".repeat(4000)), invalid("qr"));
+    assert_eq!(
+        refused(&|it| it.qr = "x".repeat(LONGEST_QR + 1)),
+        invalid("qr")
+    );
     assert_eq!(refused(&|it| it.qr.clear()), invalid("qr"));
 }

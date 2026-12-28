@@ -5,12 +5,14 @@
 use open_fatura_assinatura::{
     KeyError, Limits, SignRequest, SignResponse, Signer, generate_key, listen, serve,
 };
-use open_fatura_motor::{Decimal, PublicKey, SignedFields};
+use open_fatura_motor::PublicKey;
+use open_fatura_servidor_protocol::checks::signing_program;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
@@ -34,11 +36,9 @@ impl Drop for Folder {
     }
 }
 
-fn signer(folder: &Folder) -> (Signer, PublicKey) {
+fn signer(folder: &Folder) -> Signer {
     generate_key(&folder.0).unwrap();
-    let signer = Signer::load(&folder.0.join("private-key.pem"), 1).unwrap();
-    let public = fs::read_to_string(folder.0.join("public-key.txt")).unwrap();
-    (signer, PublicKey::from_pem(&public).unwrap())
+    Signer::load(&folder.0.join("private-key.pem"), 1).unwrap()
 }
 
 fn request() -> SignRequest {
@@ -51,69 +51,33 @@ fn request() -> SignRequest {
     }
 }
 
-fn verify(key: &PublicKey, request: &SignRequest, signature: &str) {
-    let fields = SignedFields {
-        date: &request.date,
-        system_entry_date: &request.system_entry_date,
-        number: &request.number,
-        gross: Decimal::from_str_exact(&request.gross).unwrap(),
-        previous_signature: request.previous_signature.as_deref(),
-    };
-    assert_eq!(key.verify(&fields, signature), Ok(()));
-}
+/// The program itself, as whoever installs it runs it. It ends with the test.
+struct Running(Child);
 
-#[test]
-fn signs_a_chain_the_engine_accepts() {
-    let folder = Folder::new();
-    let (signer, key) = signer(&folder);
-    let first = request();
-    let first_signature = signer.sign(&first).unwrap();
-    verify(&key, &first, &first_signature);
-
-    let second = SignRequest {
-        number: "FT A/2".into(),
-        previous_signature: Some(first_signature),
-        ..request()
-    };
-    verify(&key, &second, &signer.sign(&second).unwrap());
-}
-
-#[test]
-fn refuses_to_sign_what_the_engine_refuses() {
-    let folder = Folder::new();
-    let (signer, _) = signer(&folder);
-    for bad in [
-        SignRequest {
-            date: "10-03-2026".into(),
-            ..request()
-        },
-        SignRequest {
-            number: "FT1".into(),
-            ..request()
-        },
-        SignRequest {
-            gross: "12.305".into(),
-            ..request()
-        },
-        SignRequest {
-            gross: "-1".into(),
-            ..request()
-        },
-        SignRequest {
-            gross: "1_0".into(),
-            ..request()
-        },
-        SignRequest {
-            gross: "abc".into(),
-            ..request()
-        },
-        SignRequest {
-            previous_signature: Some("abc".into()),
-            ..request()
-        },
-    ] {
-        assert!(signer.sign(&bad).is_err(), "{bad:?}");
+impl Drop for Running {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
     }
+}
+
+#[test]
+fn does_what_the_server_needs() {
+    let folder = Folder::new();
+    let program = env!("CARGO_BIN_EXE_open-fatura-assinatura");
+    let mut generate = Command::new(program);
+    generate.arg("generate-key").arg(&folder.0);
+    assert!(generate.status().unwrap().success());
+    let (key, socket) = (folder.0.join("private-key.pem"), folder.0.join("s"));
+    let mut serve = Command::new(program);
+    serve.arg("serve").arg(key).arg("7").arg(&socket);
+    let mut running = Running(serve.stdout(Stdio::piped()).spawn().unwrap());
+    let mut started = String::new();
+    let output = running.0.stdout.take().unwrap();
+    BufReader::new(output).read_line(&mut started).unwrap();
+    assert!(started.starts_with("Signing with version 7 "), "{started}");
+    let key = fs::read_to_string(folder.0.join("public-key.txt")).unwrap();
+    signing_program(&socket, &PublicKey::from_pem(&key).unwrap(), 7);
 }
 
 #[test]
@@ -202,24 +166,17 @@ fn refuses_a_key_version_of_zero() {
 #[test]
 fn never_shows_the_private_key() {
     let folder = Folder::new();
-    let (signer, _) = signer(&folder);
+    let signer = signer(&folder);
     assert_eq!(format!("{signer:?}"), "Signer { key_version: 1, .. }");
 }
 
-/// Starts a server in the background and connects to it.
-fn connect(folder: &Folder) -> (UnixStream, PublicKey) {
-    let key = start(folder, Limits::default());
-    (connect_again(folder), key)
-}
-
-fn start(folder: &Folder, limits: Limits) -> PublicKey {
-    let (signer, key) = signer(folder);
+fn start(folder: &Folder, limits: Limits) {
+    let signer = signer(folder);
     let listener = listen(&folder.0.join("s")).unwrap();
     std::thread::spawn(move || serve(listener, signer, limits));
-    key
 }
 
-fn connect_again(folder: &Folder) -> UnixStream {
+fn connect(folder: &Folder) -> UnixStream {
     let stream = UnixStream::connect(folder.0.join("s")).unwrap();
     let timeout = Some(Duration::from_secs(5));
     stream.set_read_timeout(timeout).unwrap();
@@ -239,81 +196,6 @@ fn ask(stream: &mut UnixStream, line: &str) -> SignResponse {
 }
 
 #[test]
-fn answers_several_requests_on_one_connection() {
-    let folder = Folder::new();
-    let (mut stream, key) = connect(&folder);
-    let request = request();
-    let line = serde_json::to_string(&request).unwrap();
-    for _ in 0..2 {
-        match ask(&mut stream, &line) {
-            SignResponse::Signed {
-                signature,
-                key_version,
-            } => {
-                assert_eq!(key_version, 1);
-                verify(&key, &request, &signature);
-            }
-            other => panic!("{other:?}"),
-        }
-    }
-}
-
-#[test]
-fn a_bad_request_gets_an_error_and_the_next_one_still_works() {
-    let folder = Folder::new();
-    let (mut stream, _) = connect(&folder);
-    // Leaving out the previous signature could break the chain of a series without a warning.
-    let no_previous = r#"{"date":"2026-03-10","systemEntryDate":"2026-03-10T15:00:00","number":"FT A/2","gross":"12.30"}"#;
-    let not_a_document = r#"{"message": "sign this text"}"#;
-    for bad in ["{}", "nonsense", not_a_document, no_previous] {
-        assert!(
-            matches!(ask(&mut stream, bad), SignResponse::Refused { .. }),
-            "{bad}"
-        );
-    }
-    let line = serde_json::to_string(&request()).unwrap();
-    assert!(matches!(
-        ask(&mut stream, &line),
-        SignResponse::Signed { .. }
-    ));
-}
-
-#[test]
-fn closes_the_connection_when_a_request_is_too_long() {
-    let folder = Folder::new();
-    let (mut stream, _) = connect(&folder);
-    // The server may close it before everything is written.
-    let _ = stream.write_all(&vec![b'a'; 100_000]);
-    let mut answer = Vec::new();
-    let _ = stream.read_to_end(&mut answer);
-    assert!(answer.is_empty());
-}
-
-#[test]
-fn only_replaces_a_socket_that_nobody_is_using() {
-    let folder = Folder::new();
-    let path = folder.0.join("s");
-    let first = listen(&path).unwrap();
-    let mode = fs::metadata(&path).unwrap().permissions().mode();
-    assert_eq!(mode & 0o777, 0o660);
-    assert!(listen(&path).is_err());
-    // The file of a socket stays behind when its program ends.
-    drop(first);
-    assert!(path.exists());
-    listen(&path).unwrap();
-}
-
-#[test]
-fn never_deletes_a_file_that_is_not_a_socket() {
-    let folder = Folder::new();
-    generate_key(&folder.0).unwrap();
-    let key = folder.0.join("private-key.pem");
-    let before = fs::read(&key).unwrap();
-    assert!(listen(&key).is_err());
-    assert_eq!(fs::read(&key).unwrap(), before);
-}
-
-#[test]
 fn closes_connections_that_ask_for_nothing() {
     let folder = Folder::new();
     let idle = Duration::from_millis(50);
@@ -324,7 +206,7 @@ fn closes_connections_that_ask_for_nothing() {
             ..Limits::default()
         },
     );
-    assert!(is_closed(&connect_again(&folder)));
+    assert!(is_closed(&connect(&folder)));
 }
 
 #[test]
@@ -339,17 +221,17 @@ fn limits_how_many_connections_are_open() {
         },
     );
     let line = serde_json::to_string(&request()).unwrap();
-    let mut first = connect_again(&folder);
+    let mut first = connect(&folder);
     assert!(matches!(
         ask(&mut first, &line),
         SignResponse::Signed { .. }
     ));
-    assert!(is_closed(&connect_again(&folder)));
+    assert!(is_closed(&connect(&folder)));
     // There's room again once the first one ends.
     drop(first);
     let works_again = (0..100).any(|_| {
         std::thread::sleep(Duration::from_millis(20));
-        let mut stream = connect_again(&folder);
+        let mut stream = connect(&folder);
         writeln!(stream, "{line}").is_ok() && matches!(stream.read(&mut [0]), Ok(1))
     });
     assert!(works_again);
