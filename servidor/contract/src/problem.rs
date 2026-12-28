@@ -151,7 +151,7 @@ field_codes! {
     Required "Falta preencher.",
     /// Not a decimal, a date, or a code that exists.
     Invalid "O valor não é válido.",
-    TooPrecise "O valor tem demasiados algarismos. Arredonde-o.",
+    TooPrecise "O valor tem demasiados algarismos. Tire só as últimas casas decimais, sem arredondar aos cêntimos, e confirme o total.",
     /// `value` is the least that it can have.
     TooShort "Tem de ter pelo menos {} caracteres.",
     TooLong "É demasiado longo. Encurte-o.",
