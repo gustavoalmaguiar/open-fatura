@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use axum::http::Uri;
+use std::env;
 use std::ffi::OsString;
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
@@ -27,6 +28,8 @@ pub struct Outside {
     pub printing: PathBuf,
     /// The folder with the public keys.
     pub keys: PathBuf,
+    /// Where a file waits until it leaves. It's the one of the system, or `TMPDIR`.
+    pub temporary: PathBuf,
 }
 
 /// Where Postgres is. The accounts are always the ones of `servidor/setup.sql`, and their passwords are in
@@ -124,6 +127,7 @@ impl Config {
                 signing,
                 printing,
                 keys,
+                temporary: env::temp_dir(),
             },
         })
     }

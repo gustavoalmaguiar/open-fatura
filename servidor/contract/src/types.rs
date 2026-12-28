@@ -826,8 +826,23 @@ pub struct DraftCheck {
     pub warnings: Vec<FieldProblem>,
     /// The ones that whoever issues has to confirm.
     pub to_confirm: Vec<Warning>,
+    /// One for each line of the draft, in the same order. Even if other lines have something wrong.
+    pub lines: Vec<LineAmounts>,
     /// `null` while they can't be calculated.
     pub totals: Option<Totals>,
+}
+
+/// What a line shows for its amount, already rounded: the same in the check of a draft, in the document and in
+/// its PDF. The screen writes it with the decimal places that come, which can change, and never adds them up.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct LineAmounts {
+    /// Without VAT, and with the discount. `null` while it can't be calculated, and in a line that corrects just
+    /// the VAT, because the price doesn't change.
+    pub net: Option<Decimal>,
+    /// Only in a line that corrects just the VAT: how much it corrects. It's never negative. The type of the
+    /// note says which way it goes. If the two are `null`, the line has something wrong.
+    pub corrected_vat: Option<Decimal>,
 }
 
 /// Someone has to confirm it. The codes are the same as in `FieldCode`.
@@ -854,6 +869,10 @@ pub struct Totals {
     pub net: Decimal,
     pub vat: Decimal,
     pub gross: Decimal,
+    /// `false` if the amounts of the lines, as they show, don't give the total to the cent. Nothing is wrong: they
+    /// are rounded one by one, and the totals only after adding up the lines of each rate. The screen says so
+    /// (docs/contrato.md).
+    pub lines_add_up: bool,
 }
 
 /// What is charged in one region at one VAT rate.
@@ -1055,6 +1074,8 @@ pub struct DocumentLine {
     pub units_returned: Option<bool>,
     /// Only in lines that correct just the VAT.
     pub vat_correction: Option<VatCorrection>,
+    /// The same that `checkDraft` said before it was issued.
+    pub amounts: LineAmounts,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1077,6 +1098,28 @@ pub struct PrintedDocument {
     /// our choice (docs/duvidas-at.md, 6.12).
     pub is_original: bool,
     /// Such as `FT-A-1.pdf`, without anything about the customer.
+    pub file_name: String,
+}
+
+/// A whole year, or one of its months. Nobody can leave out anything else (Portaria n.º 302/2016, annex I, 1(c)
+/// and 1(i), and Despacho n.º 8632/2014, 2.6.4). A period that isn't over yet goes until today.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[cfg_attr(test, derive(Serialize, ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct ExportSaft {
+    pub year: u16,
+    /// From 1 to 12, or `null` for the whole year.
+    #[serde(deserialize_with = "nullable")]
+    pub month: Option<u8>,
+}
+
+/// A file to save, which isn't JSON: the answer is the file itself, and its name is in
+/// `Content-Disposition`. The screens get both.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct ExportedFile {
+    /// Such as `TESTE-SAFT-599999993-2026-11.xml`, with the NIF of the company. Without a certificate, it
+    /// always starts by saying that it's only a test.
     pub file_name: String,
 }
 

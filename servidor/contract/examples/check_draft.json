@@ -22,6 +22,16 @@
     "to_confirm": [
       "clock_behind"
     ],
+    "lines": [
+      {
+        "net": "450.00",
+        "corrected_vat": null
+      },
+      {
+        "net": "35.83",
+        "corrected_vat": null
+      }
+    ],
     "totals": {
       "taxes": [
         {
@@ -41,7 +51,8 @@
       ],
       "net": "485.83",
       "vat": "105.65",
-      "gross": "591.48"
+      "gross": "591.48",
+      "lines_add_up": true
     }
   }
 }
