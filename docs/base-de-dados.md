@@ -543,7 +543,7 @@ A 28 de dezembro de 2026, com a máquina muito mais ocupada (carga entre 14 e 24
 | Emitir, sem mais nada | 5 a 8 ms | 5 a 12 ms | 50 ms |
 | Emitir durante a exportação, que demorou entre 11 e 14 s | 4 a 6 ms | 9 a 13 ms | 39 ms |
 
-A exportação lê uma fotografia da base de dados, e não bloqueia nada do que a emissão precisa. Só medimos uma de cada vez.
+A exportação lê uma fotografia da base de dados, e não bloqueia nada do que a emissão precisa. Só medimos uma de cada vez, e antes de cada transação passar a [escolher os seus planos](#muitas-empresas-na-mesma-ligação), o que acrescenta alguns milissegundos a cada emissão. Falta repetir as duas medições com a máquina livre.
 
 ### Listar recibos e o que falta receber
 
