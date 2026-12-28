@@ -1464,7 +1464,8 @@ async fn receipts_go_on_with_a_new_key() {
     let stop = "insert into integrity_failures (company_id, problem) select id, 'x' from companies";
     it.it.as_owner(stop).await;
     let shown = forgot.receipt(company, &it.it.company.ana, second.id).await;
-    assert!(matches!(shown, Err(IssueError::Stopped)), "{shown:?}");
+    // Except for whoever only wants to see one, which nobody changed.
+    assert!(matches!(shown, Err(IssueError::UnknownKey(2))), "{shown:?}");
     let cancelled = forgot.cancel_receipt(it.cancel_request(second.id, &it.it.company.chefe));
     let cancelled = cancelled.await;
     assert!(
@@ -1562,6 +1563,36 @@ async fn an_error_does_not_hide_a_change_that_was_found() {
     it.tamper("delete from integrity_failures").await;
     let company = it.it.company.clone();
     let result = company.cancel(&it.it.issuer, invoice.id, "Engano").await;
+    assert!(matches!(result, Err(IssueError::Stopped)), "{result:?}");
+}
+
+/// Cancelling a debit note that corrected the VAT also looks at its invoice and at the other notes.
+#[tokio::test]
+async fn an_unknown_key_does_not_hide_a_change_from_a_cancellation() {
+    let mut it = receipts().await;
+    let company = it.it.company.clone();
+    let invoice = it.at_reduced_rate().await;
+    let debit = company.add_series(&mut it.it.app, "ND", "D").await;
+    let normal = [(1, "NOR", "23"), (2, "NOR", "23")];
+    let added = it.correct_vat(debit, &invoice, &normal).await;
+    let new = Signing::with_version(&it.it.server, 2);
+    let pool = it.it.server.pool(APP).await;
+    let both = Keys::from([(1, it.it.signing.key()), (2, new.key())]);
+    let issuer = Issuer::new(pool.clone(), both, new.program(), common::producer());
+    let content = it.content(&[(&invoice, "1")]);
+    let request = it.request(Uuid::now_v7(), &content);
+    issuer.await.unwrap().issue_receipt(request).await.unwrap();
+    it.tamper(&format!(
+        "update documents set customer_name = 'Outro' where id = '{}'",
+        invoice.id
+    ))
+    .await;
+    // The key of the receipt isn't there.
+    let only_old = Keys::from([(1, it.it.signing.key())]);
+    let forgot = Issuer::new(pool, only_old, it.it.signing.program(), common::producer());
+    let result = company
+        .cancel(&forgot.await.unwrap(), added.id, "Engano")
+        .await;
     assert!(matches!(result, Err(IssueError::Stopped)), "{result:?}");
 }
 

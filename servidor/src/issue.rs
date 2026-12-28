@@ -818,23 +818,32 @@ pub(crate) async fn refuse(
     problem: Problem,
 ) -> Result<IssueError, sqlx::Error> {
     match problem {
-        Problem::UnknownKey(version) => {
-            // Then it isn't about the keys, and nobody has to look at them.
-            let is_stopped = "select exists (
-                select from integrity_failures
-                where company_id = current_company() and closed_at is null
-            )";
-            if sqlx::query_scalar(is_stopped).fetch_one(&mut *tx).await? {
-                return Ok(IssueError::Stopped);
-            }
-            Ok(IssueError::UnknownKey(version))
-        }
+        Problem::UnknownKey(version) => Ok(IssueError::UnknownKey(version)),
         Problem::Changed(what) => {
             stop(&mut tx, company, &what).await?;
             tx.commit().await?;
             Ok(IssueError::Stopped)
         }
     }
+}
+
+/// The same for whoever wants to save something. In a stopped company nobody can, whatever the keys are. Whoever
+/// only reads still gets to know about the key.
+pub(crate) async fn refuse_to_save(
+    mut tx: Transaction<'static, Postgres>,
+    company: Uuid,
+    problem: Problem,
+) -> Result<IssueError, sqlx::Error> {
+    let is_stopped = "select exists (
+        select from integrity_failures
+        where company_id = current_company() and closed_at is null
+    )";
+    if matches!(problem, Problem::UnknownKey(_))
+        && sqlx::query_scalar(is_stopped).fetch_one(&mut *tx).await?
+    {
+        return Ok(IssueError::Stopped);
+    }
+    refuse(tx, company, problem).await
 }
 
 /// Stops the company, unless it's already stopped for this reason. It's saved with the rest of the
