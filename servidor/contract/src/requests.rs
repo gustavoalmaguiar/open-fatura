@@ -366,7 +366,8 @@ requests! {
         answer: [200] Document,
         errors: [
             SignedOut, MustChangePassword, NotAllowed, NotFound, DraftDeleted, DraftChanged,
-            NeedsConfirmation, SeriesClosed, CompanyStopped, NoProducer, InvalidDraft, SigningUnavailable
+            NeedsConfirmation, SeriesClosed, CompanyStopped, KeyReused, KeyNotProved, NoProducer,
+            InvalidDraft, SigningUnavailable
         ],
     }
     /// The last issued comes first. With a customer, it finds their last invoice: notes, and invoices

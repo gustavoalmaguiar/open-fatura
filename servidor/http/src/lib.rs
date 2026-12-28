@@ -8,6 +8,7 @@ mod asked;
 mod config;
 mod documents;
 mod drafts;
+mod keys;
 mod log;
 mod people;
 mod producer;
@@ -22,11 +23,12 @@ mod stream;
 mod tests;
 mod work;
 
-pub use config::{Config, Database, Origin, Outside};
+pub use config::{Config, Database, KeyPlace, Origin, Outside};
 
 use screens::Screens;
 use serve::{Limits, serve};
 use services::{Rhythm, Services};
+use std::io::Write;
 use std::sync::Arc;
 use tokio::select;
 use tokio::signal::unix::{Signal, SignalKind, signal};
@@ -49,6 +51,18 @@ pub async fn update(database: Database) -> Result<(), String> {
     let result = services::update(&database).await;
     log::finish();
     result
+}
+
+/// Gets the public keys back from the database, for someone to confirm, and says what to do with them. The
+/// reason why it can't is in Portuguese.
+#[tokio::main]
+pub async fn recover_keys(place: KeyPlace) -> Result<(), String> {
+    log::hide_panic_messages();
+    log::start().map_err(no_log)?;
+    let result = keys::recover(&place).await;
+    log::finish();
+    let written = writeln!(std::io::stdout(), "{}", result?);
+    written.map_err(|error| format!("Não foi possível escrever: {}.", error.kind()))
 }
 
 fn no_log(error: std::io::Error) -> String {

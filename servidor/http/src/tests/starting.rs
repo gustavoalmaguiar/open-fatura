@@ -135,15 +135,30 @@ async fn wrong_keys_stop_no_company() {
     // The wrong one, and then none for that version.
     fs::copy(&second, &right).unwrap();
     let reason = refused(outside.clone()).await;
-    assert!(reason.contains("versão 1."), "{reason}");
+    assert!(
+        reason.contains("1.txt não é a chave que a base de dados conhece"),
+        "{reason}"
+    );
+    assert!(!reason.contains("alterou"), "{reason}");
     fs::copy(&second, outside.keys.join("2.txt")).unwrap();
     fs::remove_file(&right).unwrap();
     let reason = refused(outside.clone()).await;
-    assert!(reason.contains("versão 1."), "{reason}");
+    assert!(reason.contains("Falta a versão 1,"), "{reason}");
+    assert!(!reason.contains("alterou"), "{reason}");
     let stopped = "select count(*) from integrity_failures";
     assert_eq!(server.company.get::<i64>(&mut app, stopped).await, 0);
 
-    // With another company, the doubt can't keep it from working, and no check stops the first one.
+    // In an older installation nobody knows which key it was. With another company, the doubt can't keep it
+    // from working, and no check stops the first one.
+    let mut admin = postgres.connect(ADMIN).await;
+    let forget = "set session_replication_role = replica;
+        update signing_keys set public_key = null";
+    admin.execute(forget).await.unwrap();
+    let reason = refused(outside.clone()).await;
+    assert!(
+        reason.contains("foram os documentos que alguém alterou"),
+        "{reason}"
+    );
     let another = common::Company::new(postgres, 1).await;
     let services = Services::open(&outside, common::producer()).await.unwrap();
     assert!(services.check_all(LONG).await);
@@ -153,7 +168,6 @@ async fn wrong_keys_stop_no_company() {
 
     // One document that was changed isn't a wrong key: the program starts, and stops the company.
     fs::write(&right, &kept).unwrap();
-    let mut admin = postgres.connect(ADMIN).await;
     let change = format!(
         "set session_replication_role = replica;
          update documents set customer_name = 'Outro' where id = '{}'",

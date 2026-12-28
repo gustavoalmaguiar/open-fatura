@@ -86,7 +86,7 @@ Por agora, fecham-se sempre.
 
 **4.4. Quando a integridade falha, pára só a empresa afetada?** Decreto-Lei n.º 28/2019, artigo 11.º, n.º 2, alínea c).
 Por agora, sim: pára essa empresa por inteiro. Não emite nem anula documentos.
-Há uma exceção. Se a assinatura de um documento não for de nenhuma das chaves configuradas, e nenhum outro documento provar que a chave dessa versão é a certa, não se sabe se foi o documento que mudou ou se a chave está trocada. Nesse caso, só não se emite na série em que ele é o último, e os registos avisam quem gere a instalação, que tem de confirmar a chave. Se ela for a certa, a empresa deve ser tratada como parada. Está em [base-de-dados.md](base-de-dados.md#uma-chave-trocada-ou-um-documento-alterado).
+Há uma exceção, só em instalações com documentos de antes de a base de dados guardar que chave é cada versão. Se a assinatura de um documento não for de nenhuma das chaves configuradas, e nenhum outro documento provar que a chave dessa versão é a certa, não se sabe se foi o documento que mudou ou se a chave está trocada. Nesse caso, só não se emite na série em que ele é o último, e os registos avisam quem gere a instalação, que tem de confirmar a chave. Se ela for a certa, a empresa deve ser tratada como parada. Está em [base-de-dados.md](base-de-dados.md#uma-chave-trocada-ou-um-documento-alterado).
 
 **4.5. O relato técnico do produtor envia-se à AT ou guarda-se?**
 

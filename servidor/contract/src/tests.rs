@@ -1000,8 +1000,14 @@ fn a_list_of_documents_says_what_was_corrected() {
 #[test]
 fn only_issuing_waits_for_a_signature() {
     for request in Request::ALL {
-        let signs = request.spec().errors.contains(&Code::SigningUnavailable);
-        assert_eq!(signs, *request == Request::IssueDraft, "{request:?}");
+        for code in [
+            Code::SigningUnavailable,
+            Code::KeyReused,
+            Code::KeyNotProved,
+        ] {
+            let signs = request.spec().errors.contains(&code);
+            assert_eq!(signs, *request == Request::IssueDraft, "{request:?}");
+        }
     }
 }
 

@@ -59,6 +59,11 @@ codes! {
     /// A document was changed after it was issued. Nothing can be issued until there is a technical
     /// report (Decreto-Lei n.º 28/2019, article 11(2)(c)).
     CompanyStopped 409 "Não se pode emitir, porque um documento já emitido foi alterado. Avise quem gere o programa: é preciso um relatório técnico para continuar.",
+    /// Whoever installed the program gave a new key the number of an old one. Asking again changes nothing.
+    KeyReused 409 "Não se pode emitir, porque a chave que assina os documentos tem o número de uma antiga. Avise quem gere o programa: uma chave nova precisa de um número novo.",
+    /// The key is from before the program kept which one each version is, and no document proves that it's the
+    /// right one. Asking again changes nothing.
+    KeyNotProved 409 "Não se pode emitir, porque não há um documento que prove que a chave é a certa. Avise quem gere o programa: pode precisar de uma chave nova, com um número novo.",
     /// This version of the program doesn't say who makes it, and every training document needs that in its
     /// header (Despacho n.º 8632/2014, 1.5). A document that already exists is still given.
     NoProducer 409 "Esta versão do programa ainda não emite documentos, porque não diz quem a produz. Avise quem a instalou.",

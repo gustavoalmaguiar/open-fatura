@@ -11,7 +11,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use sqlx::postgres::{PgConnection, PgPool};
 use sqlx::types::Json;
-use sqlx::{AssertSqlSafe, Postgres, Row, Transaction};
+use sqlx::{AssertSqlSafe, PgExecutor, Postgres, Row, Transaction};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use uuid::Uuid;
@@ -83,6 +83,32 @@ impl Keys {
 }
 
 const MISMATCH: &str = "the signature doesn't match the document";
+
+/// The key of each version that already signed a document, in DER. `None` if no document proved it yet.
+pub async fn registered_keys(
+    checks: impl PgExecutor<'_>,
+) -> Result<BTreeMap<u32, Option<Vec<u8>>>, sqlx::Error> {
+    let versions: Vec<(i32, Option<Vec<u8>>)> =
+        sqlx::query_as("select version, public_key from signing_keys")
+            .fetch_all(checks)
+            .await?;
+    let versions = versions.into_iter();
+    Ok(versions
+        .map(|(version, key)| (version.unsigned_abs(), key))
+        .collect())
+}
+
+/// Why nothing can be checked with the key of a version.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WrongKey {
+    /// The database knows it, and it isn't in the configuration.
+    Missing,
+    /// The database knows it, and the one in the configuration is another.
+    Another,
+    /// No document proved yet which one it is, and the first documents that it signed don't match the one in
+    /// the configuration, if there is one. It can be the key or the documents.
+    Unproved,
+}
 
 /// How many documents are in memory at a time.
 const PAGE: i64 = 1000;
@@ -260,10 +286,52 @@ impl Checker {
     /// The versions of the keys that aren't here, or that are the wrong ones. [`Self::verify`] doesn't
     /// stop a company because of them, but nothing can be issued either, so ask this before anything else.
     ///
-    /// It looks at the first and the last document of each series, and not at all of them, because the
-    /// program waits for it. A company that is the only one with a doubt isn't enough, unless there are no
-    /// others: its documents may have been changed, and the others have to go on working.
-    pub async fn wrong_keys(&self) -> Result<Vec<u32>, sqlx::Error> {
+    /// The database knows which key each version is, since the first document that it signed. Only the
+    /// versions from before that have to be proved by a document. Until then, a company that is the only one
+    /// with a doubt isn't enough, unless there are no others: its documents may have been changed, and the
+    /// others have to go on working.
+    pub async fn wrong_keys(&self) -> Result<BTreeMap<u32, WrongKey>, sqlx::Error> {
+        let mut wrong = BTreeMap::new();
+        let mut unproved = BTreeSet::new();
+        for (version, known) in registered_keys(&self.pool).await? {
+            let ours = self.keys.get(&version);
+            let Some(known) = known else {
+                unproved.insert(version);
+                continue;
+            };
+            match ours.map(PublicKey::to_der) {
+                None => {
+                    wrong.insert(version, WrongKey::Missing);
+                }
+                Some(Ok(ours)) if ours == known => {
+                    self.keys.right().insert(version);
+                }
+                Some(_) => {
+                    wrong.insert(version, WrongKey::Another);
+                }
+            }
+        }
+        if !unproved.is_empty() {
+            let doubts = self.look_for_proof().await?;
+            let doubts = doubts.intersection(&unproved);
+            wrong.extend(doubts.map(|version| (*version, WrongKey::Unproved)));
+            self.prove().await?;
+        }
+        Ok(wrong)
+    }
+
+    /// The versions that nothing can be issued with yet, because no document proved which key each one is.
+    pub async fn unproved_keys(&self) -> Result<Vec<u32>, sqlx::Error> {
+        let versions = registered_keys(&self.pool).await?.into_iter();
+        Ok(versions
+            .filter(|(_, key)| key.is_none())
+            .map(|(version, _)| version)
+            .collect())
+    }
+
+    /// Looks at the first and the last document of each series, and not at all of them, because the program
+    /// waits for it. Gives the versions that are still in doubt.
+    async fn look_for_proof(&self) -> Result<BTreeSet<u32>, sqlx::Error> {
         let companies = self.companies().await?;
         let mut doubts = Vec::new();
         for company in &companies {
@@ -322,6 +390,23 @@ impl Checker {
         Ok(producers)
     }
 
+    /// Says to the database which keys the old versions are, once a document proved it. Nothing changes in
+    /// the ones that it already knows.
+    async fn prove(&self) -> Result<(), sqlx::Error> {
+        let proved: Vec<_> = self.keys.right().iter().copied().collect();
+        for version in proved {
+            let key = self.keys.get(&version).and_then(|key| key.to_der().ok());
+            if let (Ok(number), Some(key)) = (i32::try_from(version), key) {
+                sqlx::query("select prove_key($1, $2)")
+                    .bind(number)
+                    .bind(key)
+                    .execute(&self.pool)
+                    .await?;
+            }
+        }
+        Ok(())
+    }
+
     /// Ends the connections, after the ones that are being used. Nothing works afterwards.
     pub async fn close(&self) {
         self.pool.close().await;
@@ -347,6 +432,8 @@ impl Checker {
                 doubt.result = self.verify(doubt.company).await;
             }
         }
+        // A key may have signed only in the middle of a series.
+        self.prove().await?;
         Ok(checked)
     }
 

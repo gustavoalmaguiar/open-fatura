@@ -829,6 +829,44 @@ async fn the_signing_program_is_stopped() {
     assert_eq!(issued["document_number"], json!("FT A/2"));
 }
 
+/// Whoever installed the program has to look at the keys. No number is used, and what exists is still given.
+#[tokio::test]
+async fn a_key_that_is_not_the_right_one_issues_nothing() {
+    let server = alone().await;
+    let mut ana = Browser::with(&server, &server.company.ana);
+    let (first, second) = (ana.draft().await, ana.draft().await);
+    let (seen, other) = (ana.seen(first).await, ana.seen(second).await);
+    let issued = ana.issue(first, &seen).await.answers(Request::IssueDraft);
+    let mut admin = server.place.postgres.connect(ADMIN).await;
+    let right: Vec<u8> = sqlx::query_scalar("select public_key from signing_keys")
+        .fetch_one(&mut admin)
+        .await
+        .unwrap();
+    for (key, code) in [
+        (Some(&b"another"[..]), Code::KeyReused),
+        (None, Code::KeyNotProved),
+    ] {
+        know_key(&server, key).await;
+        let got = ana.issue(second, &other).await;
+        got.refuses(Request::IssueDraft, code);
+        let again = ana.issue(first, &seen).await;
+        assert_eq!(again.answers(Request::IssueDraft), issued);
+    }
+    know_key(&server, Some(&right)).await;
+    let got = ana.issue(second, &other).await;
+    let issued = got.answers(Request::IssueDraft);
+    assert_eq!(issued["document_number"], json!("FT A/2"));
+}
+
+/// What the database takes for the key of the only version.
+async fn know_key(server: &Connected, key: Option<&[u8]>) {
+    let mut admin = server.place.postgres.connect(ADMIN).await;
+    let alone = "set session_replication_role = replica";
+    admin.execute(alone).await.unwrap();
+    let change = sqlx::query("update signing_keys set public_key = $1").bind(key);
+    change.execute(&mut admin).await.unwrap();
+}
+
 /// As in every version, until there is a producer to put in it.
 #[tokio::test]
 async fn a_version_without_a_producer_only_shows() {

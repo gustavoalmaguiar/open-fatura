@@ -100,7 +100,7 @@ Ainda não serve para faturar: o programa não está certificado pela AT e não 
 | `OPEN_FATURA_DATABASE` | A base de dados, como `postgres://localhost/open_fatura`. Obrigatória. É a única de que o `migrate` precisa. Usa `localhost`, mesmo que o Postgres esteja na mesma máquina: [a razão](#ligar-ao-postgres-por-um-socket) |
 | `OPEN_FATURA_SIGNING` | O socket do programa de assinatura. Obrigatória |
 | `OPEN_FATURA_PRINTING` | O programa que faz os PDF, `open-fatura-impressao`. Obrigatória |
-| `OPEN_FATURA_KEYS` | A pasta com as chaves públicas, cada uma com o número da versão, como `1.txt`. Obrigatória. Guarda também as antigas, que ainda conferem os documentos que assinaram. **O número de uma versão nunca se volta a usar**, nem que a chave se tenha perdido: uma chave nova tem sempre um número novo |
+| `OPEN_FATURA_KEYS` | A pasta com as chaves públicas, cada uma com o número da versão, como `1.txt`. Obrigatória. Guarda também as antigas, que ainda conferem os documentos que assinaram. Uma chave nova tem sempre um [número novo](#mudar-de-chave). **Guarda uma cópia desta pasta**, fora do servidor, com as da base de dados: sem ela, [recuperá-la](#recuperar-as-chaves-públicas) dá mais trabalho |
 
 Uma variável começada por `OPEN_FATURA_` que o programa não conheça é recusada, para um engano no nome não passar em silêncio. Só não contam as que o [Kubernetes cria](https://kubernetes.io/docs/concepts/services-networking/service/#environment-variables) para um serviço chamado `open-fatura`, como `OPEN_FATURA_PORT=tcp://10.0.0.11:80`. Se houver outros serviços com nomes começados por `open-fatura-`, põe [`enableServiceLinks: false`](https://kubernetes.io/docs/tutorials/services/connect-applications-service/#accessing-the-service) no pod, e ele deixa de as criar.
 
@@ -120,7 +120,51 @@ local   open_fatura   open_fatura_owner,open_fatura_app,open_fatura_checks   scr
 
 **Ao arrancar**, o `serve` espera pelo Postgres enquanto ele não responder, e escreve-o nos registos logo ao início e depois a cada minuto. O `migrate` desiste ao fim de 10 segundos. Recusa-se a arrancar, e diz o que fazer, se faltar uma conta, se as tabelas forem de outra versão, se a base de dados não estiver em UTF-8, se uma conta contornar as proteções ou se as chaves não forem as que assinaram os documentos.
 
-**Uma chave trocada não pára nenhuma empresa**, e um documento alterado numa empresa não impede as outras de trabalhar. [As duas coisas distinguem-se](base-de-dados.md#uma-chave-trocada-ou-um-documento-alterado) pela própria assinatura. Se a dúvida for só de uma empresa e houver outras, o programa arranca, e os registos dizem `company ... wasn't checked`. Essa empresa não pára por inteiro: não mostra o documento em causa nem emite na série dele, se for o último, mas as outras séries continuam. Confirma então que a chave dessa versão, em `OPEN_FATURA_KEYS`, é a certa. **Se for, alguém alterou o documento: trata a empresa como parada**, como se diz [mais à frente](#sem-ninguém-pedir), e não emitas mais nada nela.
+**Uma chave trocada não pára nenhuma empresa**, e um documento alterado numa empresa não impede as outras de trabalhar. [As duas coisas distinguem-se](base-de-dados.md#uma-chave-trocada-ou-um-documento-alterado) pela própria assinatura. A base de dados sabe que chave é cada versão desde o primeiro documento que ela assinou, e com outra o programa não arranca.
+
+Só uma instalação com documentos de antes disso pode ficar em dúvida. Se a dúvida for só de uma empresa e houver outras, o programa arranca, e os registos dizem `company ... wasn't checked`. Essa empresa não pára por inteiro: não mostra o documento em causa nem emite na série dele, se for o último, mas as outras séries continuam. Confirma então que a chave dessa versão, em `OPEN_FATURA_KEYS`, é a certa. **Se for, alguém alterou o documento: trata a empresa como parada**, como se diz [mais à frente](#sem-ninguém-pedir), e não emitas mais nada nela. Se esse for o único documento da chave, nenhuma empresa consegue emitir com ela, e todas recebem `key_not_proved`: faz [uma chave nova, com um número novo](#mudar-de-chave).
+
+### Recuperar as chaves públicas
+
+Se perderes a pasta em `OPEN_FATURA_KEYS`, por exemplo ao mudar de máquina, o programa não arranca e diz que versões faltam. Há três maneiras de as repor, da melhor para a pior:
+
+1. **De uma cópia da pasta.**
+2. **A partir da chave privada**, se a tiveres. A pública refaz-se sempre igual:
+
+   ```sh
+   openssl pkey -in ~/open-fatura-dados/assinatura/private-key.pem -pubout -out ~/open-fatura-dados/chaves/1.txt
+   ```
+
+3. **Da base de dados**, que guarda uma cópia de cada chave que já assinou documentos:
+
+   ```sh
+   target/servidor/open-fatura recover-keys
+   ```
+
+   Usa `OPEN_FATURA_DATABASE`, `OPEN_FATURA_KEYS` e a conta `open_fatura_checks`. Não substitui nenhum ficheiro. As que faltam ficam com o nome `1.por-confirmar`, e o programa não arranca enquanto alguém não as confirmar e lhes mudar o nome para `1.txt`. Quem altere documentos na base de dados também pode trocar lá a chave, por isso compara cada uma com a privada ou com uma cópia que não tenha estado nesse servidor. O comando diz como.
+
+**Se o programa disser que `1.txt` não é a chave que a base de dados conhece** e não tiveres mexido nas chaves, não a troques. Refaz a pública a partir da privada, noutro ficheiro, e compara. Se for igual a `1.txt`, foi a base de dados que alguém alterou: guarda uma cópia dela como está e trata as empresas como paradas, como se diz [mais à frente](#sem-ninguém-pedir).
+
+### Mudar de chave
+
+Depois da certificação, só o produtor pode mudar de chave, e tem de o comunicar primeiro à AT ([Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf), 2.1.4). As versões são números seguidos (2.1.3), e **o número de uma chave nunca se volta a usar**, nem que ela se tenha perdido. Esta última regra é [nossa](base-de-dados.md#uma-chave-trocada-ou-um-documento-alterado). Também vale para as experiências: se já emitiste nesta base de dados com uma chave tua como 1, outra chave tem de ser a 2. Se alguém se enganar, o programa recusa-se a emitir e a arrancar com ela, e nenhuma empresa pára.
+
+1. Faz a chave nova noutra pasta, e junta a pública às que já lá estão, com o número a seguir:
+
+   ```sh
+   mkdir -m 700 ~/open-fatura-dados/assinatura-2
+   target/servidor/open-fatura-assinatura generate-key ~/open-fatura-dados/assinatura-2
+   cp ~/open-fatura-dados/assinatura-2/public-key.txt ~/open-fatura-dados/chaves/2.txt
+   ```
+
+2. Reinicia o `open-fatura serve`, que só lê as chaves ao arrancar. Continua a assinar com a antiga.
+3. Pára o programa de assinatura e arranca-o com a chave nova, o número novo e o mesmo socket:
+
+   ```sh
+   target/servidor/open-fatura-assinatura serve ~/open-fatura-dados/assinatura-2/private-key.pem 2 ~/open-fatura-dados/socket
+   ```
+
+O documento seguinte já sai com a chave nova, na mesma série. A chave pública antiga fica na pasta para sempre, porque é com ela que se conferem os documentos que assinou.
 
 **Em `http://localhost`, usa o Chrome, o Edge ou o Firefox.** O Safari [não guarda aí um cookie `Secure`](https://bugs.webkit.org/show_bug.cgi?id=232088), e ninguém consegue entrar. Com HTTPS não há este problema.
 
@@ -335,6 +379,10 @@ O programa compila-se com um perfil próprio, `servidor`. No `release`, um `pani
 | Chega | Dois campos errados ao usar um convite | Os dois na mesma resposta |
 | Encontra | O Postgres ainda não arrancou | Espera por ele, e só depois aceita pedidos |
 | Encontra | Tabelas de outra versão, conta em falta ou com privilégios a mais, chave trocada | Não arranca, e diz o que fazer |
+| Encontra | Falta uma chave que já assinou documentos | Não arranca, e diz qual e como a [recuperar](#recuperar-as-chaves-públicas) |
+| Encontra | Uma chave tirada da base de dados que ninguém confirmou | Não arranca, e diz como a confirmar |
+| Encontra | Uma versão que ainda nenhum documento provou, numa instalação antiga | Arranca, e os registos dizem qual é. Não se emite com ela até a verificação encontrar um documento que a prove |
+| Encontra | Uma chave nova com o número de uma antiga | Não arranca. Se já estivesse a correr, não emite nem gasta o número, e nenhuma empresa pára |
 | Encontra | O Postgres cai a meio e volta | `try_again` enquanto está em baixo. As sessões continuam |
 | Encontra | A máquina do Postgres desaparece, e as ligações ficam abertas | O pedido responde ao fim de 55 segundos e devolve o lugar ao fim de 5 minutos. A verificação desiste ao fim de 3 |
 | Encontra | Sair com a base de dados em baixo | `try_again`, e o cookie fica, porque a sessão não acabou |
@@ -381,7 +429,7 @@ O programa compila-se com um perfil próprio, `servidor`. No `release`, um `pani
 - **Um só endereço pode ocupar os 16 lugares sem sessão.** Enquanto isso durar, ninguém consegue entrar nem usar um código, e recebe `try_again`. Quem já entrou não é afetado. O limite por endereço do servidor web à frente ajuda, mas não o impede.
 - **Uma base de dados de uma versão mais nova** não é recusada. Não voltes a uma versão antiga depois do `migrate`: repõe a cópia de segurança.
 - **Quem repõe uma cópia tem de encerrar as séries em uso e criar outras** antes de voltar a emitir ([Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf), 2.5.1). Os documentos emitidos depois da cópia já não estão nela, e a série repetia os números deles. O programa não sabe que a base de dados foi reposta, por isso não o faz sozinho nem avisa.
-- **Atualizar tem alguns segundos sem programa.** O que já começou acaba, mas os pedidos novos não têm quem os receba. Com `lb_try_duration`, o Caddy fica com eles e volta a tentar. O nginx responde `502`. Para o evitar, arranca a versão nova noutra porta, muda o `proxy_pass`, [recarrega a configuração](https://nginx.org/en/docs/control.html) e só depois pára a antiga.
+- **Atualizar tem alguns segundos sem programa.** O que já começou acaba, mas os pedidos novos não têm quem os receba. Com `lb_try_duration`, o Caddy fica com eles e volta a tentar. O nginx responde `502`. Para o evitar, se a versão nova não mudar as tabelas, arranca-a noutra porta, muda o `proxy_pass`, [recarrega a configuração](https://nginx.org/en/docs/control.html) e só depois pára a antiga. Se for preciso correr o `migrate`, pára a antiga primeiro: as funções da base de dados mudam com ele, e ela pode deixar de conseguir emitir.
 - **Uma ficha antiga pode apagar uma correção.** Os rascunhos têm uma revisão, e as fichas não. Se alguém abrir um cliente, um colega lhe corrigir a morada e a primeira pessoa gravar depois outro campo, a morada antiga volta sem ninguém dar por isso, porque o ecrã envia tudo o que leu. Para o resolver como nos rascunhos, é preciso:
   - uma migração, com uma revisão em `customers` e em `products`, que suba sozinha quando o conteúdo muda e não quando um documento bloqueia a ficha;
   - `If-Match` ou `If-None-Match` em `saveCustomer` e `saveProduct`, e a revisão no que se lê. Muda o contrato;
