@@ -203,6 +203,12 @@ pub(crate) fn not_checked(company: Uuid, cause: &Cause) {
     write(format!("company {company} wasn't checked: {}", cause.0));
 }
 
+pub(crate) fn unproved_key(version: u32) {
+    write(format!(
+        "no document proved yet which key version {version} is: nothing is issued with it"
+    ));
+}
+
 pub(crate) fn checked(companies: usize) {
     write(format!("checked the documents of {companies} companies"));
 }

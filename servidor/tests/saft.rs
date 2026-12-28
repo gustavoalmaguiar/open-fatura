@@ -782,7 +782,9 @@ async fn whoever_only_reads_can_export_and_nothing_else() {
         atcud: "AAAAAAAA-2".into(),
         ..document
     };
-    let error = company.run(&mut it.app, &common::saving(&forged, 0)).await;
+    let error = company
+        .run(&mut it.app, &common::saving(&forged, 0, &it.signing))
+        .await;
     assert_eq!(common::message(error.unwrap_err()), only_reads);
 
     // Nor who is in the company.

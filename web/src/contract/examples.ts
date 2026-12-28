@@ -1277,6 +1277,24 @@ export const problems: Record<T.Code, T.Problem> = {
     "support_id": null,
     "to_confirm": []
   },
+  key_reused: {
+    "code": "key_reused",
+    "detail": "Não se pode emitir, porque a chave que assina os documentos tem o número de uma antiga. Avise quem gere o programa: uma chave nova precisa de um número novo.",
+    "errors": [],
+    "retry_after": null,
+    "status": 409,
+    "support_id": null,
+    "to_confirm": []
+  },
+  key_not_proved: {
+    "code": "key_not_proved",
+    "detail": "Não se pode emitir, porque não há um documento que prove que a chave é a certa. Avise quem gere o programa: pode precisar de uma chave nova, com um número novo.",
+    "errors": [],
+    "retry_after": null,
+    "status": 409,
+    "support_id": null,
+    "to_confirm": []
+  },
   login_taken: {
     "code": "login_taken",
     "detail": "Esse nome de entrada já existe. Se for o seu, entre e aceite o convite. Se não, escolha outro.",

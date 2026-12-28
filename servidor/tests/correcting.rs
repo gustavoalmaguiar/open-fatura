@@ -1186,7 +1186,7 @@ async fn the_database_refuses_notes_out_of_place() {
         let saved = it.it.save(&document, 0).await;
         let refused = matches!(&saved, Err(why) if why.contains(reason));
         assert!(refused, "expected {reason}, got {saved:?}");
-        let sql = common::saving(&document, 0);
+        let sql = common::saving(&document, 0, &it.it.signing);
         let error = it.it.company.run(&mut owner, &sql).await.unwrap_err();
         assert!(message(error).contains(reason), "{reason}");
     }
@@ -1357,7 +1357,9 @@ async fn a_company_never_corrects_the_invoice_of_another() {
         series_id: series,
         ..note
     };
-    let error = other.run(&mut app, &common::saving(&forged, 0)).await;
+    let error = other
+        .run(&mut app, &common::saving(&forged, 0, &it.it.signing))
+        .await;
     assert!(message(error.unwrap_err()).contains("foreign key"));
 }
 
@@ -2220,7 +2222,7 @@ async fn the_database_refuses_corrections_of_vat_out_of_place() {
         let saved = it.it.save(&document, 0).await;
         let refused = matches!(&saved, Err(why) if why.contains(reason));
         assert!(refused, "expected {reason}, got {saved:?}");
-        let sql = common::saving(&document, 0);
+        let sql = common::saving(&document, 0, &it.it.signing);
         let error = it.it.company.run(&mut owner, &sql).await.unwrap_err();
         assert!(message(error).contains(reason), "{reason}");
     }
