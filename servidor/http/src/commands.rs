@@ -286,6 +286,18 @@ fn escaped(json: &str) -> String {
     text
 }
 
+/// Why the database takes no other company, and what to do in each case.
+fn already_has(company: &CompanyPeople) -> String {
+    format!(
+        "Esta base de dados já tem uma empresa, e só aceita uma:\n  {} (NIF {}), {}\nSe é esta e o convite do \
+         administrador se perdeu, corra: open-fatura invite-administrator\nPara outra empresa, crie outra base \
+         de dados, ponha-a em OPEN_FATURA_DATABASE e corra primeiro: open-fatura migrate",
+        clean(&company.name),
+        company.nif,
+        company.company
+    )
+}
+
 /// A sentence, from what the library says.
 fn sentence(error: &AccessError) -> String {
     let text = error.to_string();
@@ -554,7 +566,14 @@ impl Terminal<'_> {
     ) -> Result<Ending, String> {
         let company = match &options.from {
             Some(path) => read_file(path)?,
-            None => self.ask_company()?,
+            None => {
+                // Before the questions, so that nobody answers them for nothing.
+                let there = list_companies(owner).await.map_err(|it| failed(&it, ""))?;
+                if let Some(there) = there.first() {
+                    return Ok(Ending::AlreadyThere(already_has(there)));
+                }
+                self.ask_company()?
+            }
         };
         wrong(company.problems())?;
         let details = company.details();
@@ -606,20 +625,13 @@ impl Terminal<'_> {
             }
             (kept, Created::AlreadyThere(there)) => {
                 forget(kept);
-                let (name, id) = (clean(&there.name), there.company);
-                Ok(Ending::AlreadyThere(if there.nif == company.nif {
-                    format!(
-                        "Já existe uma empresa com este NIF, e não foi criada outra:\n  {name}, {id}\nSe o \
-                         convite do administrador se perdeu, corra: open-fatura invite-administrator"
-                    )
+                let taken = already_has(&there);
+                if there.nif == company.nif {
+                    Ok(Ending::AlreadyThere(taken))
                 } else {
-                    format!(
-                        "Esta base de dados já é de outra empresa, e não foi criada nenhuma:\n  {name} (NIF {}), \
-                         {id}\nCada empresa tem a sua base de dados. Para esta, crie outra, ponha-a em \
-                         OPEN_FATURA_DATABASE e corra primeiro: open-fatura migrate",
-                        there.nif
-                    )
-                }))
+                    // Whoever writes a script would take the other ending for this company.
+                    Err(format!("{taken}\n{NOTHING_DONE}"))
+                }
             }
         }
     }

@@ -152,6 +152,31 @@ async fn a_company_is_created_by_answering() {
     assert!(card.training);
 }
 
+/// Whoever writes a script can tell this from a company that was already created.
+#[tokio::test]
+async fn another_company_needs_another_database() {
+    let mut desk = Desk::new().await;
+    desk.create().await;
+    let file = desk.postgres.folder().join("other.json");
+    let other = |nif: &str| {
+        format!(
+            r#"{{"nif": "{nif}", "name": "Outra", "address": "Rua", "city": "Lisboa", "postal_code": "1000-001",
+                "time_zone": "Europe/Lisbon", "administrator": {{"user_code": "rui", "name": "Rui"}}}}"#
+        )
+    };
+    let options = ["--from", file.to_str().unwrap(), "--yes"];
+    std::fs::write(&file, other("599999990")).unwrap();
+    let (result, _) = desk.run(Name::CreateCompany, &options, "").await;
+    let reason = result.unwrap_err();
+    assert!(reason.contains("OPEN_FATURA_DATABASE"), "{reason}");
+    assert!(reason.contains("599999993"), "{reason}");
+    assert!(reason.contains("Nada foi feito"), "{reason}");
+    std::fs::write(&file, other("599999993")).unwrap();
+    let (result, _) = desk.run(Name::CreateCompany, &options, "").await;
+    assert!(already(result).contains("invite-administrator"));
+    assert_eq!(desk.companies().await, 1);
+}
+
 /// The answer to the first one got lost.
 #[tokio::test]
 async fn asking_again_creates_no_other_company() {
@@ -159,7 +184,9 @@ async fn asking_again_creates_no_other_company() {
     let lost = desk.create().await;
     let (result, said) = desk.run(Name::CreateCompany, &[], ANSWERS).await;
     let reason = already(result);
-    assert!(reason.contains("Já existe uma empresa com este NIF"));
+    assert!(reason.contains("já tem uma empresa"));
+    // Nobody answers the questions for nothing.
+    assert_eq!(said, "");
     assert!(reason.contains("open-fatura invite-administrator"));
     assert!(!said.contains("Código de convite"));
     assert_eq!(desk.companies().await, 1);

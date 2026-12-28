@@ -499,7 +499,7 @@ async fn never_issues_with_another_day_than_the_one_that_was_seen() {
 #[tokio::test]
 async fn an_empty_company_also_needs_a_session() {
     let it = setup().await;
-    let empty = Company::new(&it.server, 0).await;
+    let empty = Company::another(&it.server, 0).await;
     let nobody = Session::parse(&"0".repeat(64)).unwrap();
     for (session, signed_out) in [(&nobody, true), (&it.company.chefe, false)] {
         let company = Company {
@@ -1807,7 +1807,7 @@ async fn one_of_two_keys_gets_the_number() {
     let issuers = [Arc::clone(&it.issuer), Arc::new(other.await.unwrap())];
     let mut tasks = JoinSet::new();
     for number in 0..8 {
-        let company = Company::new(&it.server, 1).await;
+        let company = Company::another(&it.server, 1).await;
         let draft = company.draft(&mut it.app).await;
         let issuer = Arc::clone(&issuers[number % 2]);
         tasks.spawn(async move { (number % 2, company.issue(&issuer, draft).await) });
@@ -1871,7 +1871,7 @@ async fn first_documents_never_stop_each_other() {
     let it = setup().await;
     let mut tasks = JoinSet::new();
     for _ in 0..12 {
-        let company = Company::new(&it.server, 1).await;
+        let company = Company::another(&it.server, 1).await;
         let mut app = it.server.connect(APP).await;
         let draft = company.draft(&mut app).await;
         let issuer = Arc::clone(&it.issuer);
@@ -1905,7 +1905,7 @@ async fn first_documents_never_stop_each_other() {
         let issuer = Issuer::new(pool, keys, signing.program(), producer())
             .await
             .unwrap();
-        let company = Company::new(&it.server, 1).await;
+        let company = Company::another(&it.server, 1).await;
         let (issuing, draft) = (company.clone(), company.draft(&mut app).await);
         let waiting = tokio::spawn(async move { issuing.issue(&issuer, draft).await });
         sleep(Duration::from_millis(300)).await;
@@ -2009,7 +2009,7 @@ async fn the_daily_check_goes_through_every_company() {
         .unwrap();
     let draft = first.draft(&mut it.app).await;
     first.issue(&issuer, draft).await.unwrap();
-    let intact = Company::new(&it.server, 1).await;
+    let intact = Company::another(&it.server, 1).await;
     let draft = intact.draft(&mut it.app).await;
     intact.issue(&it.issuer, draft).await.unwrap();
     it.company = Company::another(&it.server, 2).await;

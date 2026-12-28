@@ -625,7 +625,7 @@ async fn documents_are_still_intact(migrations: usize, name: &str) {
     assert_eq!(problems, Vec::<String>::new());
 }
 
-/// Whoever had several companies in the same tables gets told why, and keeps everything as it was.
+/// Whoever had several companies in the same tables gets told why, and loses none of them.
 #[tokio::test]
 async fn a_database_with_two_companies_is_not_updated() {
     let server = Server::empty().await;

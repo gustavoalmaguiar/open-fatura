@@ -288,7 +288,7 @@ Só a última linha deixa dúvidas, e só enquanto a versão não estiver regist
 
 `Checker::wrong_keys` corre ao arrancar. Se faltar uma chave registada, ou se for outra, o programa não arranca. Se todas estiverem registadas, não lê nenhum documento.
 
-Para as que não estão, procura a prova no primeiro e no último documento de cada série, para não atrasar quem está à espera: com 1000 empresas e 10 mil séries, demora 0,9 s na máquina das [medições](#medições). Nesse caso, só se recusa a arrancar se a dúvida for de mais de uma empresa, ou se não houver outras. Uma chave antiga que só apareça a meio das séries encontra-se na verificação de todos os documentos, que também não pára ninguém por isso.
+Para as que não estão, procura a prova no primeiro e no último documento de cada série, para não atrasar quem está à espera: com 1000 empresas e 10 mil séries, demora 0,9 s na máquina das [medições](#medições). Nesse caso, recusa-se a arrancar, porque a base só tem uma empresa. Uma chave antiga que só apareça a meio das séries encontra-se na verificação de todos os documentos, que também não pára ninguém por isso.
 
 ## Exportar o SAF-T
 

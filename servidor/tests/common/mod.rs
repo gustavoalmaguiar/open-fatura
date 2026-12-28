@@ -86,8 +86,13 @@ impl Server {
     pub async fn let_companies_share(&self) {
         let mut admin = self.connect(ADMIN).await;
         // The name stays, because the program looks for it to know that the tables are ready.
-        let index =
-            "drop index only_one_company; create index only_one_company on companies ((true))";
+        // Only the first time, because the others may already be working.
+        let index = "do $$ begin
+            if (select indisunique from pg_index where indexrelid = 'only_one_company'::regclass) then
+                drop index only_one_company;
+                create index only_one_company on companies ((true));
+            end if;
+        end $$";
         admin.execute(index).await.unwrap();
     }
 

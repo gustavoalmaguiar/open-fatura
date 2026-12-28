@@ -10,5 +10,5 @@ begin
     create unique index only_one_company on companies ((true));
 exception when unique_violation then
     raise exception 'this database has more than one company, and each one needs a database of its own'
-        using errcode = 'restrict_violation';
+        using errcode = 'restrict_violation', constraint = 'only_one_company';
 end $$;
