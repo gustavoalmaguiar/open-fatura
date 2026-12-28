@@ -129,6 +129,81 @@ export type Company = {
 };
 
 /**
+ * What is left to correct in an invoice, after the notes that still count.
+ */
+export type Correctable = {
+  /**
+   * The invoice.
+   */
+  id: string,
+  /**
+   * Such as `FT A/1`.
+   */
+  document_number: string,
+  date: Day,
+  /**
+   * The series of the note has to be the same in this.
+   */
+  cash_vat: boolean,
+  /**
+   * It isn't corrected any more.
+   */
+  cancelled: boolean,
+  /**
+   * It doesn't take any other credit note (Despacho n.º 8632/2014, 3.3.7). A debit note still fits.
+   */
+  credited: boolean,
+  /**
+   * The notes that still count. The invoice can only be cancelled after all of them (3.3.8).
+   */
+  notes: Array<DocumentReference>,
+  /**
+   * What is left at each rate.
+   */
+  left: Array<Tax>,
+  lines: Array<CorrectableLine>,
+};
+
+/**
+ * A line of an invoice, and what is left of it. An amount that can't be worked out is `null`.
+ */
+export type CorrectableLine = {
+  /**
+   * From 1.
+   */
+  line_number: number,
+  description: string,
+  unit: string,
+  /**
+   * As in the invoice, like the next two.
+   */
+  quantity: Decimal,
+  unit_price: Decimal,
+  discount_percent: Decimal,
+  tax_region: string,
+  /**
+   * The rate it has now, if a note already corrected it.
+   */
+  vat_category: VatCategory,
+  vat_percent: Decimal,
+  exemption_code: string | null,
+  /**
+   * The units that didn't come back.
+   */
+  units_left: Decimal | null,
+  /**
+   * What can still be credited, without VAT and not rounded.
+   */
+  value_left: Decimal | null,
+  /**
+   * What each unit that is left costs now, without VAT, with the discount and with everything that the notes
+   * took and added. If a note changed only some of them, it's the average, so the right price is always for
+   * all the units that are left. `null` if there are none.
+   */
+  unit_price_now: Decimal | null,
+};
+
+/**
  * The line of an invoice that a line of a note corrects.
  */
 export type CorrectedLine = {
@@ -382,7 +457,7 @@ export type DocumentSummary = {
 
 /**
  * If `corrects` isn't `null`, it's a credit or debit note, and never an invoice. The screen has to say
- * so, and can't save it yet.
+ * so, and saves it with `saveNote`.
  */
 export type Draft = {
   id: string,
@@ -490,6 +565,18 @@ export type DraftCorrection = {
    * The numbers of the notes that still count.
    */
   notes: Array<string>,
+  /**
+   * What the person chose, to show it and to send it again in `SaveNote`. `lines` is what it takes.
+   *
+   * The draft keeps only those lines. `everything` is what is everything now, so if another note was issued
+   * or cancelled since it was saved, it comes back as `lines`. If they don't fit any more, the check says
+   * so, and issuing always answers `draft_changed`. To take everything again, choose it again. Lines that
+   * take everything also come back as `everything`, because it's the same note.
+   *
+   * `null` if something else wrote it and this can't say it. Then the screen shows the lines and only lets
+   * people issue it or delete it.
+   */
+  correction: NoteCorrection | null,
 };
 
 export type DraftLine = {
@@ -585,6 +672,9 @@ export type FieldCode = "required"
   | "series_full"
   | "unsupported_type"
   | "wrong_series"
+  | "only_in_credit_notes"
+  | "only_in_debit_notes"
+  | "other_draft"
   | "date_too_old"
   | "date_before_last"
   | "negative"
@@ -617,6 +707,9 @@ export type FieldCode = "required"
   | "before_document"
   | "has_receipts"
   | "original_not_recovered"
+  | "has_notes"
+  | "has_later_notes"
+  | "leaves_cents"
   | "not_an_invoice"
   | "invoice_cancelled"
   | "already_credited"
@@ -652,16 +745,17 @@ export type FieldProblem = {
    */
   line: number | null,
   /**
-   * Such as `quantity` or `product.unit`. Outside the lines, it starts with the list:
+   * Such as `quantity` or `product.unit`, and in a note `change.less.by`. Outside the lines, it starts with
+   * the list:
    * `payments.date`. `null` if it's about the whole line or the whole request.
    */
   field: string | null,
   /**
    * What `detail` mentions, to write it in another language: the least number of characters in
    * `too_short`, the first day in `date_before_last`, the characters in `cannot_print`, the sum of the
-   * lines in `does_not_add_up`, what is outstanding in `more_than_outstanding` and the date of the
-   * document in `before_document`. In `locked_nif` and `locked_name`, the characters that the PDF can't
-   * write, if any: the text doesn't say them.
+   * lines in `does_not_add_up`, what is outstanding in `more_than_outstanding`, what stays in
+   * `leaves_cents` and the date of the document in `before_document`. In `locked_nif` and `locked_name`, the
+   * characters that the PDF can't write, if any: the text doesn't say them.
    */
   value: string | null,
   /**
@@ -766,6 +860,123 @@ export type Membership = {
    */
   user_code: string,
   role: Role,
+};
+
+/**
+ * How a line changes.
+ *
+ * In `less` and `more`, it's by how much each unit changes, and not the right price: after another correction,
+ * the server couldn't tell which price it was. People think of the right price, so the screen asks for that
+ * one and sends the difference to `unit_price_now` of `getCorrectable`, for all the units that are left. It
+ * works it out with whole numbers, or with a library of decimals, and never with a `number` that has a
+ * fraction.
+ */
+export type NoteChange = {
+  "returned": NoteReturn
+}
+  | {
+  "less": NoteDifference
+}
+  | {
+  "more": NoteDifference
+};
+
+/**
+ * What a note corrects. The screen starts from `getCorrectable`.
+ */
+export type NoteCorrection = {
+  "everything": NoteEverything
+}
+  | {
+  "lines": Array<NoteLine>
+}
+  | {
+  "vat": NoteVat
+};
+
+export type NoteDifference = {
+  /**
+   * Without VAT, and never negative. `null` while nobody said it.
+   */
+  by: Decimal | null,
+};
+
+/**
+ * If it's the first note of the invoice, it always leaves it at zero. After others, some cents may stay,
+ * because each note is rounded. Then the check says how many, with `leaves_cents`.
+ *
+ * When someone returns the last units of an invoice, suggest this instead of one more note with lines: fewer
+ * notes leave fewer cents.
+ */
+export type NoteEverything = {
+  /**
+   * Whether the customer gave the units back. If not, only the price goes away. `null` while nobody said it,
+   * and then it isn't issued.
+   */
+  units_returned: boolean | null,
+};
+
+export type NoteLine = {
+  /**
+   * Of the invoice, from 1.
+   */
+  line_number: number,
+  change: NoteChange,
+  /**
+   * In how many units. `null` while nobody said it.
+   */
+  units: Decimal | null,
+  /**
+   * `null` for the one in the invoice.
+   */
+  description: string | null,
+  /**
+   * `null` for the date of the note.
+   */
+  tax_point_date: Day | null,
+};
+
+export type NoteReturn = {
+  /**
+   * What each unit is worth, without VAT. `null` for the price of the invoice or, if other notes already took
+   * part of it, for what is left. The server fills it in, so what is read later can have a value here: it's
+   * the one that was right then.
+   */
+  unit_value: Decimal | null,
+};
+
+export type NoteVat = {
+  lines: Array<NoteVatLine>,
+  /**
+   * Only for a debit note to a final consumer, who already paid the VAT inside the price
+   * (Ofício-Circulado n.º 25131/2026, points 59 to 61): someone says that the price was agreed or announced
+   * without it.
+   */
+  price_without_vat: boolean,
+};
+
+/**
+ * The rate that a line should have had. The server works out the VAT of everything that is left of it.
+ */
+export type NoteVatLine = {
+  /**
+   * Of the invoice, from 1.
+   */
+  line_number: number,
+  vat_category: VatCategory | null,
+  vat_percent: Decimal | null,
+  /**
+   * Such as `M07`, if it should have had no VAT.
+   */
+  exemption_code: string | null,
+  /**
+   * `null` for the one in the invoice.
+   */
+  description: string | null,
+  /**
+   * `null` for the date of the note.
+   */
+  tax_point_date: Day | null,
 };
 
 /**
@@ -1163,7 +1374,7 @@ export type SaveCustomer = {
 
 /**
  * Someone may still be writing it, so most of it can be `null`. Only an invoice: credit and debit
- * notes will have their own requests, and this one never writes over them.
+ * notes have `SaveNote`, and none of the two writes over the other.
  */
 export type SaveDraft = {
   series_id: string,
@@ -1201,6 +1412,31 @@ export type SaveDraftLine = {
    * `null` for the date of the document.
    */
   tax_point_date: Day | null,
+};
+
+/**
+ * A credit or debit note over one invoice, which someone may still be writing. It says what changes, and
+ * everything else comes from the invoice: the customer, the products, the prices and the rates. Nobody copies
+ * a value.
+ */
+export type SaveNote = {
+  /**
+   * `NC` for `everything`, `returned` and `less`. `ND` for `more`. For `vat`, `NC` if the rate goes down and
+   * `ND` if it goes up. Another one is refused.
+   */
+  series_id: string,
+  /**
+   * `null` for the day in which it's issued.
+   */
+  date: Day | null,
+  invoice_id: string,
+  /**
+   * Up to 50 characters. The Código do IVA doesn't ask for it: article 36(6) wants the reference to the
+   * invoice and what changes in it. SAF-T does (Portaria n.º 302/2016, annex I, 4.1.4.19.10.2), so nothing
+   * is issued without one. `null` while nobody wrote it.
+   */
+  reason: string | null,
+  correction: NoteCorrection,
 };
 
 export type SaveProduct = {

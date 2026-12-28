@@ -6,10 +6,15 @@ use crate::answer::{Answer, Failure, invalid};
 use crate::asked::{Asked, Revision};
 use crate::documents::{document, known, named, tax};
 use crate::records::{USUAL_PAGE, name_of};
-use crate::refusals::{confirmed, fields, is_about_the_draft, refused, refused_draft, to_confirm};
+use crate::refusals::{
+    confirmed, fields, is_about_the_draft, refused, refused_draft, refused_note, to_confirm,
+};
 use axum::http::StatusCode;
 use open_fatura_servidor as server;
-use open_fatura_servidor::{DraftContent, DraftError, IssueRequest, Issuer, LineContent, Page};
+use open_fatura_servidor::{
+    DraftContent, DraftError, IssueRequest, Issuer, LineContent, NoteChange, NoteContent,
+    NoteCorrection, NoteLine, NoteVatLine, Page,
+};
 use open_fatura_servidor_contract as contract;
 use open_fatura_servidor_contract::{Code, Day, Decimal, FieldCode, FieldProblem, Problem};
 
@@ -55,8 +60,14 @@ pub(crate) async fn get_draft(issuer: &Issuer, asked: &Asked) -> Result<Answer, 
 }
 
 fn draft(open: server::OpenDraft) -> Result<contract::Draft, Failure> {
-    let server::OpenDraft { saved, shown } = open;
-    let corrects = shown.corrects.clone().map(correction).transpose()?;
+    let server::OpenDraft {
+        saved,
+        shown,
+        correction: choice,
+    } = open;
+    let choice = choice.map(chosen).transpose()?;
+    let corrects = shown.corrects.clone();
+    let corrects = corrects.map(|it| correction(it, choice)).transpose()?;
     let lines = shown.lines.iter().cloned().map(line);
     Ok(contract::Draft {
         id: saved.id,
@@ -86,7 +97,10 @@ fn draft(open: server::OpenDraft) -> Result<contract::Draft, Failure> {
     })
 }
 
-fn correction(it: server::DraftCorrection) -> Result<contract::DraftCorrection, Failure> {
+fn correction(
+    it: server::DraftCorrection,
+    choice: Option<contract::NoteCorrection>,
+) -> Result<contract::DraftCorrection, Failure> {
     let taxes = |taxes: Vec<_>| taxes.into_iter().map(tax).collect::<Result<_, _>>();
     Ok(contract::DraftCorrection {
         id: it.id,
@@ -99,6 +113,7 @@ fn correction(it: server::DraftCorrection) -> Result<contract::DraftCorrection, 
         credited: taxes(it.credited)?,
         left: taxes(it.left)?,
         notes: it.notes,
+        correction: choice,
     })
 }
 
@@ -169,11 +184,7 @@ pub(crate) async fn save_draft(issuer: &Issuer, asked: &Asked) -> Result<Answer,
             .collect::<Result<_, Failure>>()?,
     };
     let company = asked.company()?;
-    let (revision, status) = match asked.revision.ok_or(Code::PreconditionRequired)? {
-        // Also when it's asked again, or whoever lost the first answer would get another one.
-        Revision::New => (None, StatusCode::CREATED),
-        Revision::Read(revision) => (Some(revision), StatusCode::OK),
-    };
+    let (revision, status) = had(asked)?;
     let request = server::SaveDraft {
         company,
         session: asked.session()?,
@@ -182,7 +193,22 @@ pub(crate) async fn save_draft(issuer: &Issuer, asked: &Asked) -> Result<Answer,
         content: &content,
     };
     let saved = issuer.save_draft(request).await;
-    let saved = saved.map_err(|error| refused_draft(error, company))?;
+    saved_draft(
+        status,
+        saved.map_err(|error| refused_draft(error, company))?,
+    )
+}
+
+/// The revision that they had, and what to answer.
+fn had(asked: &Asked) -> Result<(Option<i64>, StatusCode), Failure> {
+    Ok(match asked.revision.ok_or(Code::PreconditionRequired)? {
+        // Also when it's asked again, or whoever lost the first answer would get another one.
+        Revision::New => (None, StatusCode::CREATED),
+        Revision::Read(revision) => (Some(revision), StatusCode::OK),
+    })
+}
+
+fn saved_draft(status: StatusCode, saved: server::SavedDraft) -> Result<Answer, Failure> {
     let answer = contract::SavedDraft {
         id: saved.id,
         revision: saved.revision,
@@ -191,8 +217,134 @@ pub(crate) async fn save_draft(issuer: &Issuer, asked: &Asked) -> Result<Answer,
     Answer::json_with(status, &answer)
 }
 
+/// Only credit and debit notes. The library works out the lines from what is left of the invoice.
+pub(crate) async fn save_note(issuer: &Issuer, asked: &Asked) -> Result<Answer, Failure> {
+    let contract::SaveNote {
+        series_id,
+        date,
+        invoice_id,
+        reason,
+        correction: chosen,
+    } = asked.body()?;
+    let content = NoteContent {
+        series_id,
+        date: date.map(|Day(date)| date),
+        invoice_id,
+        reason,
+        correction: correction_from(chosen.clone())?,
+    };
+    let company = asked.company()?;
+    let (revision, status) = had(asked)?;
+    let request = server::SaveNote {
+        company,
+        session: asked.session()?,
+        draft: asked.id()?,
+        revision,
+        content: &content,
+    };
+    let saved = issuer.save_note(request).await;
+    let saved = saved.map_err(|error| refused_note(error, company, &chosen))?;
+    saved_draft(status, saved)
+}
+
+fn text(amount: Option<Decimal>) -> Option<String> {
+    amount.map(|Decimal(text)| text)
+}
+
+fn correction_from(chosen: contract::NoteCorrection) -> Result<NoteCorrection, Failure> {
+    let day = |day: Option<Day>| day.map(|Day(date)| date);
+    Ok(match chosen {
+        contract::NoteCorrection::Everything(it) => NoteCorrection::Everything {
+            units_returned: it.units_returned,
+        },
+        contract::NoteCorrection::Lines(lines) => {
+            let lines = lines.into_iter().map(|line| NoteLine {
+                line_number: line.line_number,
+                change: match line.change {
+                    contract::NoteChange::Returned(it) => NoteChange::Returned {
+                        unit_value: text(it.unit_value),
+                    },
+                    contract::NoteChange::Less(it) => NoteChange::Less { by: text(it.by) },
+                    contract::NoteChange::More(it) => NoteChange::More { by: text(it.by) },
+                },
+                units: text(line.units),
+                description: line.description,
+                tax_point_date: day(line.tax_point_date),
+            });
+            NoteCorrection::Lines(lines.collect())
+        }
+        contract::NoteCorrection::Vat(it) => {
+            let lines = it.lines.into_iter().map(|line| {
+                Ok(NoteVatLine {
+                    line_number: line.line_number,
+                    vat_category: line.vat_category.as_ref().map(name_of).transpose()?,
+                    vat_percent: text(line.vat_percent),
+                    exemption_code: line.exemption_code,
+                    description: line.description,
+                    tax_point_date: day(line.tax_point_date),
+                })
+            });
+            NoteCorrection::Vat {
+                lines: lines.collect::<Result<_, Failure>>()?,
+                price_without_vat: it.price_without_vat,
+            }
+        }
+    })
+}
+
+/// The other way around, for the screen to show what someone chose.
+fn chosen(correction: NoteCorrection) -> Result<contract::NoteCorrection, Failure> {
+    Ok(match correction {
+        NoteCorrection::Everything { units_returned } => {
+            contract::NoteCorrection::Everything(contract::NoteEverything { units_returned })
+        }
+        NoteCorrection::Lines(lines) => {
+            let lines = lines.into_iter().map(|line| contract::NoteLine {
+                line_number: line.line_number,
+                change: match line.change {
+                    NoteChange::Returned { unit_value } => {
+                        contract::NoteChange::Returned(contract::NoteReturn {
+                            unit_value: unit_value.map(Decimal),
+                        })
+                    }
+                    NoteChange::Less { by } => contract::NoteChange::Less(difference(by)),
+                    NoteChange::More { by } => contract::NoteChange::More(difference(by)),
+                },
+                units: line.units.map(Decimal),
+                description: line.description,
+                tax_point_date: line.tax_point_date.map(Day),
+            });
+            contract::NoteCorrection::Lines(lines.collect())
+        }
+        NoteCorrection::Vat {
+            lines,
+            price_without_vat,
+        } => {
+            let lines = lines.into_iter().map(|line| {
+                Ok(contract::NoteVatLine {
+                    line_number: line.line_number,
+                    vat_category: line.vat_category.as_deref().map(named).transpose()?,
+                    vat_percent: line.vat_percent.map(Decimal),
+                    exemption_code: line.exemption_code,
+                    description: line.description,
+                    tax_point_date: line.tax_point_date.map(Day),
+                })
+            });
+            contract::NoteCorrection::Vat(contract::NoteVat {
+                lines: lines.collect::<Result<_, Failure>>()?,
+                price_without_vat,
+            })
+        }
+    })
+}
+
+fn difference(by: Option<String>) -> contract::NoteDifference {
+    contract::NoteDifference {
+        by: by.map(Decimal),
+    }
+}
+
 fn written(line: contract::SaveDraftLine) -> Result<LineContent, Failure> {
-    let text = |it: Option<Decimal>| it.map(|Decimal(text)| text);
     Ok(LineContent {
         product_id: line.product_id,
         description: line.description,

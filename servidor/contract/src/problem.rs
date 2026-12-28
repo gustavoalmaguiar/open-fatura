@@ -166,6 +166,11 @@ field_codes! {
     UnsupportedType "Ainda não é possível trabalhar com este tipo de documento. Escolha uma série de faturas.",
     /// A sale in a series of notes, or a note in a series of invoices.
     WrongSeries "Esta série é de outro tipo de documento. Escolha outra.",
+    /// Everything, units that come back, and a lower price.
+    OnlyInCreditNotes "Devolver unidades ou baixar o preço faz-se numa nota de crédito. Escolha uma série NC.",
+    OnlyInDebitNotes "Subir o preço faz-se numa nota de débito. Escolha uma série ND.",
+    /// A draft of an invoice was saved as a note, or the other way around.
+    OtherDraft "Este rascunho é de outro tipo de documento. Crie um novo.",
     DateTooOld "A data não pode ser anterior a 2000.",
     /// Despacho n.º 8632/2014, 3.2.1 and 3.4.2. `value` is the first day that it can have.
     DateBeforeLast "A série já tem um documento de {}. Escolha esse dia ou um posterior, ou outra série.",
@@ -221,7 +226,14 @@ field_codes! {
     /// Someone has to say that the customer doesn't have it (AT, frequently asked question 2764). What to
     /// do with a file is our choice (docs/duvidas-at.md, 5.13).
     OriginalNotRecovered "Confirme que o cliente não ficou com o original. Se o tem em papel, peça-lho. Se o recebeu por email, peça-lhe que o apague.",
+    /// Of an invoice, before its credit and debit notes (Despacho n.º 8632/2014, 3.3.8).
+    HasNotes "Este documento tem notas de crédito ou de débito. Anule primeiro as notas.",
+    /// Of a note, before the ones after it that count with it. Our choice (docs/duvidas-at.md, 7.15).
+    HasLaterNotes "Há notas mais recentes sobre a mesma fatura que contam com esta. Anule-as primeiro, da última para a primeira.",
     // Only in credit and debit notes.
+    /// Only a warning, in a note for everything that is left. `value` is how much stays, with VAT. A note that is
+    /// already with the customer can only be cancelled if the original comes back (docs/duvidas-at.md, 7.1).
+    LeavesCents "Por causa dos arredondamentos das notas anteriores, ficam {} euros por creditar. Para a fatura ficar a zero, anule essas notas e faça uma só com tudo. Só o pode fazer se os originais ainda não estiverem com o cliente, ou se ele os devolver.",
     NotAnInvoice "Só se podem corrigir faturas. Uma nota errada anula-se.",
     InvoiceCancelled "A fatura foi anulada, e já não se corrige.",
     AlreadyCredited "A fatura já foi creditada por inteiro.",
@@ -253,6 +265,7 @@ impl FieldCode {
                 | Self::DoesNotAddUp
                 | Self::MoreThanOutstanding
                 | Self::BeforeDocument
+                | Self::LeavesCents
         )
     }
 
@@ -265,7 +278,7 @@ impl FieldCode {
         let value = value.unwrap_or("?");
         match self {
             // As people write amounts here. `value` stays as in the rest of the contract.
-            Self::DoesNotAddUp | Self::MoreThanOutstanding => {
+            Self::DoesNotAddUp | Self::MoreThanOutstanding | Self::LeavesCents => {
                 self.text().replace("{}", &value.replace('.', ","))
             }
             _ => self.text().replace("{}", value),
@@ -284,14 +297,15 @@ pub struct FieldProblem {
     /// As people count them, from 1. In a receipt it can also be of the payments or of the withholdings,
     /// and `field` says which. `null` outside these lists.
     pub line: Option<u32>,
-    /// Such as `quantity` or `product.unit`. Outside the lines, it starts with the list:
+    /// Such as `quantity` or `product.unit`, and in a note `change.less.by`. Outside the lines, it starts with
+    /// the list:
     /// `payments.date`. `null` if it's about the whole line or the whole request.
     pub field: Option<String>,
     /// What `detail` mentions, to write it in another language: the least number of characters in
     /// `too_short`, the first day in `date_before_last`, the characters in `cannot_print`, the sum of the
-    /// lines in `does_not_add_up`, what is outstanding in `more_than_outstanding` and the date of the
-    /// document in `before_document`. In `locked_nif` and `locked_name`, the characters that the PDF can't
-    /// write, if any: the text doesn't say them.
+    /// lines in `does_not_add_up`, what is outstanding in `more_than_outstanding`, what stays in
+    /// `leaves_cents` and the date of the document in `before_document`. In `locked_nif` and `locked_name`, the
+    /// characters that the PDF can't write, if any: the text doesn't say them.
     pub value: Option<String>,
     /// In Portuguese.
     pub detail: String,
@@ -308,6 +322,13 @@ impl FieldProblem {
     /// the whole line.
     pub fn in_line(line: u32, field: &str, code: FieldCode) -> Self {
         Self::in_item("lines", line, field, code)
+    }
+
+    /// About a line of what a note corrects, counted from 1. `list` is its place in `SaveNote`:
+    /// `correction.lines` or `correction.vat.lines`.
+    pub fn in_correction(list: &str, line: u32, field: &str, code: FieldCode) -> Self {
+        let place = parts(list).chain([line.saturating_sub(1).to_string()]);
+        Self::at(place.chain(parts(field)).collect(), code, None)
     }
 
     /// The same for another list, such as `payments`.
@@ -327,20 +348,22 @@ impl FieldProblem {
     }
 
     pub(crate) fn at(path: Vec<String>, code: FieldCode, value: Option<String>) -> Self {
-        let index = path.get(1).and_then(|index| index.parse::<u32>().ok());
+        let index = path.iter().position(|part| part.parse::<u32>().is_ok());
+        let line = index.and_then(|place| path[place].parse::<u32>().ok());
         let mut names = path.clone();
-        if index.is_some() {
-            names.remove(1);
-            // The usual one, so nobody has to say it.
-            if names.first().is_some_and(|list| list == "lines") {
-                names.remove(0);
+        if let Some(place) = index {
+            names.remove(place);
+            // The usual ones, so nobody has to say it.
+            let list = path[..place].join(".");
+            if ["lines", "correction.lines", "correction.vat.lines"].contains(&&*list) {
+                names.drain(..place);
             }
         }
         let escape = |part: &String| format!("/{}", part.replace('~', "~0").replace('/', "~1"));
         Self {
             code,
             pointer: path.iter().map(escape).collect(),
-            line: index.map(|index| index.saturating_add(1)),
+            line: line.map(|line| line.saturating_add(1)),
             field: (!names.is_empty()).then(|| names.join(".")),
             detail: code.detail(value.as_deref()),
             value,
@@ -404,7 +427,9 @@ pub fn read<T: DeserializeOwned>(body: &[u8]) -> Result<T, Problem> {
         let part = |part: &Segment| match part {
             Segment::Seq { index } => Some(index.to_string()),
             Segment::Map { key } => Some(key.clone()),
-            Segment::Enum { .. } | Segment::Unknown => None,
+            // In JSON it's also the name of a field: `{"lines": []}`.
+            Segment::Enum { variant } => Some(variant.clone()),
+            Segment::Unknown => None,
         };
         let mut path: Vec<_> = error.path().iter().filter_map(part).collect();
         // Then the last name wasn't looked at yet, and can be anything.

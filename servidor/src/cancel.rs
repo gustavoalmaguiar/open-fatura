@@ -3,6 +3,7 @@ use crate::access::{Session, begin_for};
 use crate::document::sha256;
 use crate::integrity::Stored;
 use crate::issue::{IssueError, Issuer, confirm, log_confirmed, refuse};
+use crate::problem::{FieldProblem, ProblemCode, text_in};
 use open_fatura_motor::saft::{
     Invoice, InvoiceLine, InvoiceStatus, InvoiceType, SaftError, StatusChange,
 };
@@ -58,6 +59,14 @@ impl Cancellation {
         };
         sha256(&content)
     }
+}
+
+/// Why SAF-T can't have this reason, if it can't. [`Issuer::cancel`] refuses the same, without saying why.
+pub fn check_reason(reason: &str) -> Option<FieldProblem> {
+    let blank = reason.trim().is_empty();
+    let blank = blank.then(|| FieldProblem::new(ProblemCode::Required, "reason"));
+    // Portaria n.º 302/2016, annex I, 4.1.4.3.3.
+    blank.or_else(|| text_in("reason", reason, 1, 50))
 }
 
 impl Issuer {

@@ -440,6 +440,7 @@ fn only_the_application_issues() {
     let all: Vec<_> = Request::ALL.iter().filter(issues).collect();
     let expected = [
         Request::IssueDraft,
+        Request::CancelDocument,
         Request::IssueReceipt,
         Request::CancelReceipt,
     ];
@@ -697,6 +698,23 @@ fn bodies() -> Vec<(Request, Value)> {
         json!({ "action": "recover", "code": "abcd", "password": "uma frase" }),
     ];
     all.extend(others.map(|body| (Request::RedeemCode, body)));
+    let note = example(Request::SaveNote)["body"].clone();
+    let others = [
+        json!({ "everything": { "units_returned": true } }),
+        json!({ "vat": { "price_without_vat": false, "lines": [{
+            "line_number": 1, "vat_category": "RED", "vat_percent": "6", "exemption_code": null,
+            "description": null, "tax_point_date": null
+        }] } }),
+        json!({ "lines": [{
+            "line_number": 1, "change": { "more": { "by": "0.50" } }, "units": "1", "description": null,
+            "tax_point_date": null
+        }] }),
+    ];
+    all.extend(others.map(|correction| {
+        let mut body = note.clone();
+        body["correction"] = correction;
+        (Request::SaveNote, body)
+    }));
     all
 }
 
@@ -737,11 +755,38 @@ fn unknown_fields_are_refused_in_every_body() {
                 .is_some()
         },
         |place, problem| {
-            assert_eq!(problem.errors[0].pointer, place);
+            // After the only name that a choice can have, it isn't what it expected in JSON.
+            let is_choice = ["/correction", "/change"]
+                .iter()
+                .any(|it| place.ends_with(it));
+            let pointer = &problem.errors[0].pointer;
+            assert!(
+                pointer == place || (is_choice && pointer.is_empty()),
+                "{place}"
+            );
             assert!(!json!(problem).to_string().contains("quantidade"));
         },
     );
     assert!(tried > 8);
+}
+
+/// The name of a choice was also sent by someone.
+#[test]
+fn an_unknown_choice_does_not_come_back() {
+    let original = example(Request::SaveNote)["body"].clone();
+    for place in ["/correction", "/correction/lines/0/change"] {
+        let mut body = original.clone();
+        *body.pointer_mut(place).unwrap() = json!({ "segredo": {} });
+        let problem = read::<SaveNote>(body.to_string().as_bytes()).unwrap_err();
+        assert_eq!(problem.errors[0].pointer, place);
+        assert!(!json!(problem).to_string().contains("segredo"));
+    }
+    let mut body = original;
+    body["correction"]["lines"][1]["change"]["less"]["by"] = json!(1.5);
+    let problem = read::<SaveNote>(body.to_string().as_bytes()).unwrap_err();
+    let place = "/correction/lines/1/change/less/by";
+    assert_eq!(problem.errors[0].pointer, place);
+    assert_eq!(problem.errors[0].line, Some(2));
 }
 
 /// Only `null` means empty. A field that someone forgot could be an amount.
@@ -886,6 +931,18 @@ fn a_mistake_in_a_line_says_where_it_is() {
             Some("lines"),
         ),
         (FieldProblem::in_field("", code), "", None, None),
+        (
+            FieldProblem::in_correction("correction.lines", 2, "change.less.by", code),
+            "/correction/lines/1/change/less/by",
+            Some(2),
+            Some("change.less.by"),
+        ),
+        (
+            FieldProblem::in_correction("correction.vat.lines", 1, "", code),
+            "/correction/vat/lines/0",
+            Some(1),
+            None,
+        ),
     ] {
         assert_eq!(place(it), (pointer.into(), line, field.map(String::from)));
     }
@@ -1250,7 +1307,11 @@ fn a_document_is_the_same_in_every_example() {
     let mut documents: BTreeMap<String, BTreeMap<&str, Value>> = BTreeMap::new();
     let mut numbers = BTreeMap::new();
     let mut compared = 0;
-    for document in with_field("document_number") {
+    for mut document in with_field("document_number") {
+        // These lines say what is left of the ones in the invoice.
+        if document.get("credited").is_some() {
+            document.as_object_mut().unwrap().remove("lines");
+        }
         let id = document.get("id").or(document.get("document_id"));
         let Some(id) = id.and_then(Value::as_str) else {
             continue;

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! What the requests do, with a database and through a real connection.
 
+mod correcting;
 mod drafting;
 
 use super::common::made_up::made_up;

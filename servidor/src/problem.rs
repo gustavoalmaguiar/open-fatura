@@ -17,7 +17,7 @@ pub struct FieldProblem {
     pub field: Option<&'static str>,
     /// What whoever explains it has to mention: the least number of characters in
     /// [`ProblemCode::TooShort`], the first day in [`ProblemCode::DateBeforeLast`], and the characters
-    /// in [`ProblemCode::CannotPrint`].
+    /// in [`ProblemCode::CannotPrint`] and what is left in [`ProblemCode::LeavesCents`].
     pub value: Option<String>,
 }
 
@@ -100,6 +100,12 @@ pub enum ProblemCode {
     UnsupportedType,
     /// A sale in a series of notes, or a note in a series of invoices.
     WrongSeries,
+    /// Units that come back, and a lower price, only go in a credit note.
+    OnlyInCreditNotes,
+    /// A higher price only goes in a debit note.
+    OnlyInDebitNotes,
+    /// The draft is of an invoice, and what was sent is of a note, or the other way around.
+    OtherDraft,
     DateTooOld,
     /// Despacho n.º 8632/2014, 3.2.1 and 3.4.2.
     DateBeforeLast,
@@ -121,6 +127,9 @@ pub enum ProblemCode {
     /// Only a warning, but someone has to confirm that the clock is right (Despacho n.º 8632/2014,
     /// 3.4.3).
     ClockBehind,
+    /// Only a warning, in a note for everything that is left of an invoice: the rounding of the notes before it
+    /// doesn't let it take the last cents (docs/duvidas-at.md, 7.1).
+    LeavesCents,
     /// The note doesn't fit in its invoice.
     Correction(CorrectionError),
 }
@@ -152,6 +161,9 @@ impl ProblemCode {
             Self::SeriesFull => "series_full",
             Self::UnsupportedType => "unsupported_type",
             Self::WrongSeries => "wrong_series",
+            Self::OnlyInCreditNotes => "only_in_credit_notes",
+            Self::OnlyInDebitNotes => "only_in_debit_notes",
+            Self::OtherDraft => "other_draft",
             Self::DateTooOld => "date_too_old",
             Self::DateBeforeLast => "date_before_last",
             Self::Negative => "negative",
@@ -166,6 +178,7 @@ impl ProblemCode {
             Self::Refused => "refused",
             Self::FutureDate => "future_date",
             Self::ClockBehind => "clock_behind",
+            Self::LeavesCents => "leaves_cents",
             Self::Correction(why) => why.code(),
         }
     }
@@ -202,6 +215,9 @@ impl fmt::Display for ProblemCode {
             Self::SeriesFull => "the series has no numbers left",
             Self::UnsupportedType => "documents of this type can't be issued yet",
             Self::WrongSeries => "invoices and notes have different series",
+            Self::OnlyInCreditNotes => "only a credit note has this",
+            Self::OnlyInDebitNotes => "only a debit note has this",
+            Self::OtherDraft => "the draft is of another type of document",
             Self::DateTooOld => "no SAF-T file could have a date before 2000",
             Self::DateBeforeLast => "the date is before the last document of the series",
             Self::Negative => "it can't be negative",
@@ -220,6 +236,7 @@ impl fmt::Display for ProblemCode {
                 "after this document, the series refuses any other with a date before this one"
             }
             Self::ClockBehind => "the clock is behind the last document of the company",
+            Self::LeavesCents => "after the notes before it, this one can't take the last cents",
             Self::Correction(why) => return why.fmt(f),
         })
     }

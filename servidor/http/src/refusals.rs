@@ -7,7 +7,7 @@ use crate::log;
 use open_fatura_motor::Warning;
 use open_fatura_servidor::{
     CorrectionError, DraftError, FieldProblem, IssueError, PrintingError, ProblemCode, RecordError,
-    SignerError,
+    SignerError, check_reason,
 };
 use open_fatura_servidor_contract as contract;
 use open_fatura_servidor_contract::{Code, FieldCode, Problem};
@@ -73,13 +73,80 @@ pub(crate) fn refused(error: IssueError, company: Uuid) -> Failure {
         | IssueError::Qr(_)
         | IssueError::CustomerMissing
         | IssueError::CannotPrint(_) => Failure::internal("the document can't be as it is"),
-        // Only for cancelling and exporting, which no request does yet.
-        IssueError::OriginalNotRecovered
-        | IssueError::HasCorrections
-        | IssueError::HasLaterNotes
-        | IssueError::InvalidPeriod
-        | IssueError::File(_) => Failure::internal("an error of cancelling or exporting"),
+        // Only cancelling gives these.
+        IssueError::OriginalNotRecovered => {
+            invalid_field("original_recovered", FieldCode::OriginalNotRecovered)
+        }
+        IssueError::HasCorrections => invalid_field("", FieldCode::HasNotes),
+        IssueError::HasLaterNotes => invalid_field("", FieldCode::HasLaterNotes),
+        // Only for exporting, which no request does yet.
+        IssueError::InvalidPeriod | IssueError::File(_) => {
+            Failure::internal("an error of exporting")
+        }
     }
+}
+
+/// The reason can't be corrected after the document is cancelled, so whoever asks has to know what is wrong.
+pub(crate) fn refused_cancellation(error: IssueError, company: Uuid, reason: &str) -> Failure {
+    match (&error, check_reason(reason)) {
+        (IssueError::Invalid(_), Some(problem)) => invalid_fields(fields(vec![problem])),
+        _ => refused(error, company),
+    }
+}
+
+fn invalid_field(name: &str, code: FieldCode) -> Failure {
+    invalid_fields(vec![contract::FieldProblem::in_field(name, code)])
+}
+
+/// The place in `SaveNote` of what is wrong in the draft that it makes.
+pub(crate) fn refused_note(
+    error: DraftError,
+    company: Uuid,
+    correction: &contract::NoteCorrection,
+) -> Failure {
+    let DraftError::Invalid(problems) = error else {
+        return refused_draft(error, company);
+    };
+    let place = |problem: FieldProblem| {
+        let list = match correction {
+            contract::NoteCorrection::Everything(_) => "correction",
+            contract::NoteCorrection::Lines(_) => "correction.lines",
+            contract::NoteCorrection::Vat(_) => "correction.vat.lines",
+        };
+        let change = match (correction, problem.line) {
+            (contract::NoteCorrection::Lines(lines), Some(line)) => {
+                lines.get(usize::from(line).saturating_sub(1))
+            }
+            _ => None,
+        };
+        let name = match problem.field.unwrap_or_default() {
+            "corrects.reason" => "reason",
+            "corrects.invoice_id" => "invoice_id",
+            "corrects_line" => "line_number",
+            "quantity" => "units",
+            "unit_price" | "discount_percent" => match change.map(|it| &it.change) {
+                Some(contract::NoteChange::Returned(_)) => "change.returned.unit_value",
+                Some(contract::NoteChange::More(_)) => "change.more.by",
+                _ => "change.less.by",
+            },
+            "lines" => list,
+            name => name,
+        };
+        let code = field_code(problem.code);
+        let found = match (correction, problem.line) {
+            // The person wrote no lines, so nobody could find it.
+            (contract::NoteCorrection::Everything(_), Some(_)) => {
+                contract::FieldProblem::in_field("correction", code)
+            }
+            (_, Some(line)) => contract::FieldProblem::in_correction(list, line.into(), name, code),
+            (_, None) => contract::FieldProblem::in_field(name, code),
+        };
+        match problem.value {
+            Some(value) => found.with_value(&value),
+            None => found,
+        }
+    };
+    invalid_fields(problems.into_iter().map(place).collect())
 }
 
 /// Whether it's something in the draft that someone can correct.
@@ -194,6 +261,10 @@ fn field_code(code: ProblemCode) -> FieldCode {
         ProblemCode::SeriesFull => FieldCode::SeriesFull,
         ProblemCode::UnsupportedType => FieldCode::UnsupportedType,
         ProblemCode::WrongSeries => FieldCode::WrongSeries,
+        ProblemCode::OnlyInCreditNotes => FieldCode::OnlyInCreditNotes,
+        ProblemCode::OnlyInDebitNotes => FieldCode::OnlyInDebitNotes,
+        ProblemCode::OtherDraft => FieldCode::OtherDraft,
+        ProblemCode::LeavesCents => FieldCode::LeavesCents,
         ProblemCode::DateTooOld => FieldCode::DateTooOld,
         ProblemCode::DateBeforeLast => FieldCode::DateBeforeLast,
         ProblemCode::Negative => FieldCode::Negative,
@@ -232,6 +303,7 @@ fn field_code(code: ProblemCode) -> FieldCode {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
     use serde_json::json;
@@ -286,6 +358,10 @@ mod tests {
             Is::SeriesFull,
             Is::UnsupportedType,
             Is::WrongSeries,
+            Is::OnlyInCreditNotes,
+            Is::OnlyInDebitNotes,
+            Is::OtherDraft,
+            Is::LeavesCents,
             Is::DateTooOld,
             Is::DateBeforeLast,
             Is::Negative,
@@ -303,6 +379,108 @@ mod tests {
         ];
         for code in others.into_iter().chain(notes.map(Is::Correction)) {
             assert_eq!(json!(field_code(code)), json!(code.code()));
+        }
+    }
+    /// Nobody wrote the draft that the server makes, so each problem says where it is in what they sent.
+    #[test]
+    fn each_problem_of_a_note_is_where_the_person_wrote_it() {
+        let line = |change| {
+            json!({"line_number": 1, "change": change, "units": "1", "description": null,
+                "tax_point_date": null})
+        };
+        let changes = ["less", "more"].map(|it| line(json!({it: {"by": "1"}})));
+        let back = line(json!({"returned": {"unit_value": "1"}}));
+        let lines = json!({"lines": [changes[0], changes[1], back]});
+        let vat = json!({"vat": {"lines": [], "price_without_vat": false}});
+        let all = json!({"everything": {"units_returned": true}});
+        for (chosen, line, field, pointer) in [
+            (&lines, None, "corrects.reason", "/reason"),
+            (&lines, None, "corrects.invoice_id", "/invoice_id"),
+            (&lines, None, "series_id", "/series_id"),
+            (&lines, None, "date", "/date"),
+            (&lines, None, "", ""),
+            (&lines, None, "lines", "/correction/lines"),
+            (&vat, None, "lines", "/correction/vat/lines"),
+            (&all, None, "lines", "/correction"),
+            (&all, Some(3), "unit_price", "/correction"),
+            (
+                &lines,
+                Some(1),
+                "unit_price",
+                "/correction/lines/0/change/less/by",
+            ),
+            (
+                &lines,
+                Some(2),
+                "unit_price",
+                "/correction/lines/1/change/more/by",
+            ),
+            (
+                &lines,
+                Some(3),
+                "unit_price",
+                "/correction/lines/2/change/returned/unit_value",
+            ),
+            (&lines, Some(2), "quantity", "/correction/lines/1/units"),
+            (
+                &lines,
+                Some(2),
+                "corrects_line",
+                "/correction/lines/1/line_number",
+            ),
+            (&lines, Some(2), "change", "/correction/lines/1/change"),
+            (
+                &vat,
+                Some(2),
+                "corrects_line",
+                "/correction/vat/lines/1/line_number",
+            ),
+            (
+                &vat,
+                Some(1),
+                "vat_percent",
+                "/correction/vat/lines/0/vat_percent",
+            ),
+        ] {
+            let problem = FieldProblem {
+                code: ProblemCode::Invalid,
+                line,
+                field: Some(field).filter(|it| !it.is_empty()),
+                value: None,
+            };
+            let error = DraftError::Invalid(vec![problem]);
+            let chosen = serde_json::from_value(chosen.clone()).unwrap();
+            let failure = refused_note(error, Uuid::nil(), &chosen);
+            assert_eq!(failure.problem.code, Code::InvalidFields);
+            assert_eq!(failure.problem.errors[0].pointer, pointer);
+        }
+    }
+
+    /// What cancelling refuses, with the place in what was sent.
+    #[test]
+    fn a_refused_cancellation_says_what_to_do() {
+        let of = |error, reason: &str| {
+            let failure = refused_cancellation(error, Uuid::nil(), reason);
+            let error = failure.problem.errors[0].clone();
+            (failure.problem.code, error.code, error.pointer)
+        };
+        let invalid =
+            || IssueError::Invalid(open_fatura_motor::saft::SaftError::InvalidField("Reason"));
+        for (error, reason, code, pointer) in [
+            (IssueError::HasCorrections, "", FieldCode::HasNotes, ""),
+            (IssueError::HasLaterNotes, "", FieldCode::HasLaterNotes, ""),
+            (
+                IssueError::OriginalNotRecovered,
+                "",
+                FieldCode::OriginalNotRecovered,
+                "/original_recovered",
+            ),
+            (invalid(), " ", FieldCode::Required, "/reason"),
+            (invalid(), &"é".repeat(51), FieldCode::TooLong, "/reason"),
+            (invalid(), "a\0", FieldCode::InvalidCharacters, "/reason"),
+        ] {
+            let expected = (Code::InvalidFields, code, pointer.to_string());
+            assert_eq!(of(error, reason), expected);
         }
     }
 }

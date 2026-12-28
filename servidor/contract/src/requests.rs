@@ -317,12 +317,26 @@ requests! {
     }
     /// Creates or changes. It takes a draft that isn't finished. If the answer gets lost, ask again:
     /// saving the same content twice gives the same answer. A draft of a note isn't saved with this:
-    /// it's `invalid_fields`, with `unsupported_type`.
+    /// it's `invalid_fields`, with `other_draft`.
     SaveDraft: Put "/app/companies/{company}/drafts/{id}" {
         effect: Writes,
         needs_revision: true,
         query: (),
         body: SaveDraft,
+        answer: [200, 201] SavedDraft,
+        errors: [
+            SignedOut, MustChangePassword, NotAllowed, NotFound, InvalidFields,
+            PreconditionRequired, ChangedMeanwhile, DraftDeleted, DraftIssued
+        ],
+    }
+    /// The same, for a credit or debit note. What it corrects is worked out when it's saved, so save it again to
+    /// count with a note that was issued in the meantime. An invoice never becomes a note, nor the other way
+    /// around: that's `invalid_fields`, with `other_draft`.
+    SaveNote: Put "/app/companies/{company}/drafts/{id}/note" {
+        effect: Writes,
+        needs_revision: true,
+        query: (),
+        body: SaveNote,
         answer: [200, 201] SavedDraft,
         errors: [
             SignedOut, MustChangePassword, NotAllowed, NotFound, InvalidFields,
@@ -387,6 +401,33 @@ requests! {
         body: (),
         answer: [200] Document,
         errors: [SignedOut, MustChangePassword, NotFound, CompanyStopped],
+    }
+    /// What is left to correct in an invoice. Of any other document, it's `not_found`: a note that is wrong is
+    /// cancelled, and never corrected.
+    GetCorrectable: Get "/app/companies/{company}/documents/{id}/correctable" {
+        effect: Reads,
+        needs_revision: false,
+        query: (),
+        body: (),
+        answer: [200] Correctable,
+        errors: [SignedOut, MustChangePassword, NotFound, CompanyStopped],
+    }
+    /// Only for administrators. The document stays as it was, and its number isn't used again.
+    ///
+    /// `invalid_fields` says what comes first: `has_receipts`, `has_notes` or `has_later_notes`, which are about
+    /// the whole request, or `original_not_recovered`. Asking again gives the cancellation that exists, even with
+    /// another reason. If an answer gets lost, no refusal afterwards proves that it wasn't cancelled: read the
+    /// document, and look at `cancellation`.
+    CancelDocument: Post "/app/companies/{company}/documents/{id}/cancel" {
+        effect: Issues,
+        needs_revision: false,
+        query: (),
+        body: CancelDocument,
+        answer: [200] Cancellation,
+        errors: [
+            SignedOut, MustChangePassword, NotAllowed, NotFound, InvalidFields, NeedsConfirmation,
+            CompanyStopped
+        ],
     }
     /// Makes the PDF. Only the first one is the original, so ask for it only when a person wants the
     /// file, and never to show a preview or to try again without asking. `original_printed` in the

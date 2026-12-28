@@ -13,6 +13,7 @@ use crate::issue::{
     CorrectionError, FINAL_CONSUMER_NIF, IssueError, Issuer, Series, check_qr, descriptions,
     is_recent, refuse,
 };
+use crate::note::{NoteCorrection, left_behind};
 use crate::problem::{FieldProblem, ProblemCode, check_letters, decimal, text_in};
 use crate::records::{customer_problems, customer_warnings, product_problems};
 use crate::writing::{DraftContent, DraftError, LineContent, OpenDraft};
@@ -183,6 +184,16 @@ impl Issuer {
         // In a note, the customer is the one of the invoice, and nobody can change it.
         if let (None, Some(customer)) = (&shown.corrects, &shown.customer) {
             warnings.extend(customer_warnings(customer));
+        }
+        // Whoever asked for everything has to know that some cents stay.
+        if let (Some(NoteCorrection::Everything { .. }), Some(sums), Some(invoice)) =
+            (&open.correction, &sums, &shown.corrects)
+            && let Some(cents) = left_behind(&invoice.left, sums.gross)
+        {
+            warnings.push(FieldProblem {
+                value: Some(cents.to_string()),
+                ..FieldProblem::anywhere(ProblemCode::LeavesCents)
+            });
         }
         Ok(DraftCheck {
             problems: found.problems,
@@ -628,7 +639,7 @@ impl Amounts {
 }
 
 /// Multiplies without losing digits, as the engine does. `Decimal` rounds without saying so.
-fn exact(a: Decimal, b: Decimal) -> Option<Decimal> {
+pub(crate) fn exact(a: Decimal, b: Decimal) -> Option<Decimal> {
     let (a, b) = (a.normalize(), b.normalize());
     let product = a.checked_mul(b)?;
     let is_exact = product.scale() == a.scale() + b.scale() || product.is_zero();

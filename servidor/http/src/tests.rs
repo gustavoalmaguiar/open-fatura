@@ -475,11 +475,14 @@ async fn every_request_of_the_contract_has_an_answer() {
             | Request::GetProduct
             | Request::GetDraft
             | Request::SaveDraft
+            | Request::SaveNote
             | Request::DeleteDraft
             | Request::CheckDraft
             | Request::IssueDraft
             | Request::GetDocument
-            | Request::PrintDocument => "not_found",
+            | Request::PrintDocument
+            | Request::GetCorrectable
+            | Request::CancelDocument => "not_found",
             Request::GetSession
             | Request::GetCompany
             | Request::ListSeries

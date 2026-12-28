@@ -111,7 +111,7 @@ async fn handle(app: Arc<App>, request: Request, http: HttpRequest) -> Response 
     // that the body takes to get here.
     let spent = started.elapsed();
     let mut place = None;
-    if asked.is_ok() && request == Request::SaveDraft {
+    if asked.is_ok() && matches!(request, Request::SaveDraft | Request::SaveNote) {
         match app.arriving.try_acquire() {
             Ok(free) => place = Some(free),
             Err(_) => asked = Err(busy()),
@@ -235,12 +235,15 @@ async fn answer(services: &Services, request: Request, asked: Asked) -> Result<A
         Request::ListDrafts => drafts::list_drafts(issuer, &asked).await,
         Request::GetDraft => drafts::get_draft(issuer, &asked).await,
         Request::SaveDraft => drafts::save_draft(issuer, &asked).await,
+        Request::SaveNote => drafts::save_note(issuer, &asked).await,
         Request::DeleteDraft => drafts::delete_draft(issuer, &asked).await,
         Request::CheckDraft => drafts::check_draft(issuer, &asked).await,
         Request::IssueDraft => drafts::issue_draft(issuer, &asked).await,
         Request::ListDocuments => documents::list_documents(issuer, &asked).await,
         Request::GetDocument => documents::get_document(issuer, &asked).await,
         Request::PrintDocument => documents::print_document(issuer, printing, &asked).await,
+        Request::GetCorrectable => documents::get_correctable(issuer, &asked).await,
+        Request::CancelDocument => documents::cancel_document(issuer, &asked).await,
         Request::CheckReceipt | Request::IssueReceipt => {
             let ReceiptContent { .. } = asked.body()?;
             Err(no_receipts())

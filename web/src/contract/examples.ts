@@ -480,6 +480,49 @@ export const examples = {
     "revision": 3,
     "status": 200
   } satisfies Example<null, T.SaveDraft, T.SavedDraft>,
+  saveNote: {
+    "answer": {
+      "changed_at": 1798456500,
+      "id": "01980000-0000-7000-a000-000000000009",
+      "revision": 2
+    },
+    "body": {
+      "correction": {
+        "lines": [
+          {
+            "change": {
+              "returned": {
+                "unit_value": null
+              }
+            },
+            "description": null,
+            "line_number": 1,
+            "tax_point_date": null,
+            "units": "2"
+          },
+          {
+            "change": {
+              "less": {
+                "by": "1.50"
+              }
+            },
+            "description": null,
+            "line_number": 2,
+            "tax_point_date": null,
+            "units": "2"
+          }
+        ]
+      },
+      "date": null,
+      "invoice_id": "01980000-0000-7000-a000-000000000001",
+      "reason": "Devolução de 2 horas e desconto",
+      "series_id": "01980000-0000-7000-9000-000000000002"
+    },
+    "path": "/app/companies/01980000-0000-7000-8000-000000000001/drafts/01980000-0000-7000-a000-000000000009/note",
+    "query": null,
+    "revision": 1,
+    "status": 200
+  } satisfies Example<null, T.SaveNote, T.SavedDraft>,
   deleteDraft: {
     "answer": null,
     "body": null,
@@ -779,6 +822,91 @@ export const examples = {
     "revision": null,
     "status": 200
   } satisfies Example<null, null, T.Document>,
+  getCorrectable: {
+    "answer": {
+      "cancelled": false,
+      "cash_vat": false,
+      "credited": false,
+      "date": "2026-12-28",
+      "document_number": "FT FORMACAO/7",
+      "id": "01980000-0000-7000-a000-000000000001",
+      "left": [
+        {
+          "base": "35.83",
+          "tax_region": "PT",
+          "vat": "2.15",
+          "vat_category": "RED",
+          "vat_percent": "6"
+        },
+        {
+          "base": "360.00",
+          "tax_region": "PT",
+          "vat": "82.80",
+          "vat_category": "NOR",
+          "vat_percent": "23"
+        }
+      ],
+      "lines": [
+        {
+          "description": "Hora de consultoria",
+          "discount_percent": "0",
+          "exemption_code": null,
+          "line_number": 1,
+          "quantity": "10",
+          "tax_region": "PT",
+          "unit": "h",
+          "unit_price": "45.00",
+          "unit_price_now": "45",
+          "units_left": "8",
+          "value_left": "360",
+          "vat_category": "NOR",
+          "vat_percent": "23"
+        },
+        {
+          "description": "Livro técnico, 2.ª edição",
+          "discount_percent": "10",
+          "exemption_code": null,
+          "line_number": 2,
+          "quantity": "2",
+          "tax_region": "PT",
+          "unit": "un",
+          "unit_price": "19.905",
+          "unit_price_now": "17.9145",
+          "units_left": "2",
+          "value_left": "35.829",
+          "vat_category": "RED",
+          "vat_percent": "6"
+        }
+      ],
+      "notes": [
+        {
+          "document_number": "NC FORMACAO/2",
+          "id": "01980000-0000-7000-a000-000000000008"
+        }
+      ]
+    },
+    "body": null,
+    "path": "/app/companies/01980000-0000-7000-8000-000000000001/documents/01980000-0000-7000-a000-000000000001/correctable",
+    "query": null,
+    "revision": null,
+    "status": 200
+  } satisfies Example<null, null, T.Correctable>,
+  cancelDocument: {
+    "answer": {
+      "reason": "Cliente errado",
+      "system_entry_date": "2026-12-28T11:02:11",
+      "user_code": "ana"
+    },
+    "body": {
+      "confirmed": [],
+      "original_recovered": true,
+      "reason": "Cliente errado"
+    },
+    "path": "/app/companies/01980000-0000-7000-8000-000000000001/documents/01980000-0000-7000-a000-000000000001/cancel",
+    "query": null,
+    "revision": null,
+    "status": 200
+  } satisfies Example<null, T.CancelDocument, T.Cancellation>,
   printDocument: {
     "answer": {
       "file_name": "FT-FORMACAO-7.pdf",
