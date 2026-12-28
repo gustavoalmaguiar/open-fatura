@@ -39,9 +39,9 @@ O que o servidor já faz, à espera da API. O desenho está em [base-de-dados.md
 
 ## O que precisa quem aloja
 
-- **Um programa que se instala e se configura.** O [programa que responde aos ecrãs](servidor-http.md) já arranca e já se configura, mas ainda não está ligado à base de dados. Falta também uma versão pronta a instalar.
+- **Um programa que se instala e se configura.** O [programa que responde aos ecrãs](servidor-http.md) já se configura e já deixa entrar as pessoas, mas ainda não emite. Falta também uma versão pronta a instalar.
 - **Modo real por configuração.** Depois da certificação, a versão publicada tem de servir para faturas reais sem se alterar o código. Só o alojamento do produtor o pode ligar, até a AT responder à dúvida 1.1. O programa tem de recusar uma chave que não seja a do produtor: o número do certificado é público, e qualquer pessoa consegue criar uma chave. Em todos os outros casos, fica em modo de formação. Hoje, a base de dados só aceita séries de formação.
-- **Verificar todas as empresas uma vez por dia.** `Checker::verify_all` já o faz, com a conta `open_fatura_checks`. Falta o programa que a chama. Essa conta não serve para cópias de segurança, porque só lê uma parte das tabelas.
+- **Verificar todas as empresas uma vez por dia.** O [programa](servidor-http.md#sem-ninguém-pedir) já o faz, ao arrancar e depois todos os dias, com a conta `open_fatura_checks`. Essa conta não serve para cópias de segurança, porque só lê uma parte das tabelas.
 - **Uma conta só para criar empresas e recuperar acessos.** Hoje, as duas coisas fazem-se com a conta dona das tabelas, que também pode desligar as proteções. Quem aloja não a devia usar todos os dias.
 - **Voltar a abrir uma empresa** que parou por falha de integridade, com um comando que deixe registo.
 - **Cópias de segurança e recuperação** (Despacho n.º 8632/2014, pontos 2.5 e 3.1.2).

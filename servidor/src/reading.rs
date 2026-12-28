@@ -1,0 +1,184 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! What the screens show and nothing else here needed: the company, its open series, and a document that
+//! was already issued. It changes nothing, except to stop a company whose document was changed.
+
+use crate::access::{Access, AccessError, Role, Session, begin_for};
+use crate::document::Issued;
+use crate::integrity::Stored;
+use crate::issue::{IssueError, Issuer, refuse};
+use sqlx::Row;
+use sqlx::types::Json;
+use uuid::Uuid;
+
+/// A company, for someone who works there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompanyCard {
+    pub nif: String,
+    pub name: String,
+    pub address: String,
+    pub city: String,
+    pub postal_code: String,
+    /// Such as `Europe/Lisbon`.
+    pub time_zone: String,
+    /// Some open series is in the cash accounting scheme. The company itself can't be, because it also has
+    /// operations outside of it (0002_issue.sql).
+    pub cash_vat: bool,
+    /// Of whoever is asking.
+    pub role: Role,
+    /// Nothing can be issued, because a document was changed.
+    pub stopped: bool,
+    /// Every series is for training, and so is every document. A company without series isn't ready for
+    /// anything else either.
+    pub training: bool,
+}
+
+/// A series that isn't closed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenSeries {
+    pub id: Uuid,
+    /// `InvoiceType` in SAF-T, such as `FT`.
+    pub kind: String,
+    pub code: String,
+    pub cash_vat: bool,
+    pub training: bool,
+}
+
+/// A document as it was issued, and what whoever shows it has to say.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShownDocument {
+    pub issued: Issued,
+    pub training: bool,
+    /// Someone already asked for the PDF, so the next one won't be the original.
+    pub original_printed: bool,
+    /// The total without the credit notes that still count. There are no receipts yet, so nothing says what
+    /// was paid. `None`, like the next one, in credit notes and in what was cancelled: nobody pays those.
+    pub outstanding: Option<String>,
+    /// What the credit notes have above the total.
+    pub to_return: Option<String>,
+}
+
+impl Access {
+    pub async fn company(
+        &self,
+        company: Uuid,
+        session: &Session,
+    ) -> Result<CompanyCard, AccessError> {
+        let mut tx = begin_for(&self.pool, company, session).await?;
+        let row = sqlx::query(
+            "select nif, name, address, city, postal_code, time_zone,
+                 (current_session()).role,
+                 exists (
+                     select from series
+                     where company_id = current_company() and closed_at is null and cash_vat
+                 ) as cash_vat,
+                 exists (
+                     select from integrity_failures
+                     where company_id = current_company() and closed_at is null
+                 ) as stopped,
+                 not exists (
+                     select from series where company_id = current_company() and not training
+                 ) as training
+             from companies where id = current_company()",
+        )
+        .fetch_one(&mut *tx)
+        .await?;
+        Ok(CompanyCard {
+            nif: row.try_get("nif")?,
+            name: row.try_get("name")?,
+            address: row.try_get("address")?,
+            city: row.try_get("city")?,
+            postal_code: row.try_get("postal_code")?,
+            time_zone: row.try_get("time_zone")?,
+            cash_vat: row.try_get("cash_vat")?,
+            role: Role::from_name(row.try_get("role")?)?,
+            stopped: row.try_get("stopped")?,
+            training: row.try_get("training")?,
+        })
+    }
+
+    /// The series where something can still be issued.
+    pub async fn open_series(
+        &self,
+        company: Uuid,
+        session: &Session,
+    ) -> Result<Vec<OpenSeries>, AccessError> {
+        let mut tx = begin_for(&self.pool, company, session).await?;
+        let rows = sqlx::query(
+            "select id, kind, code, cash_vat, training from series
+             where company_id = current_company() and closed_at is null order by kind, code, id",
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+        let series = rows.iter().map(|row| {
+            Ok(OpenSeries {
+                id: row.try_get("id")?,
+                kind: row.try_get("kind")?,
+                code: row.try_get("code")?,
+                cash_vat: row.try_get("cash_vat")?,
+                training: row.try_get("training")?,
+            })
+        });
+        series.collect()
+    }
+}
+
+impl Issuer {
+    /// A document that was issued, for anyone in the company. One that was changed isn't shown, and stops
+    /// the company. The others can still be seen after that.
+    pub async fn document(
+        &self,
+        company: Uuid,
+        session: &Session,
+        document: Uuid,
+    ) -> Result<ShownDocument, IssueError> {
+        let mut tx = begin_for(&self.pool, company, session).await?;
+        let row = sqlx::query(
+            "select issued_json(d.id) as issued,
+                 (select training from series s
+                  where s.company_id = current_company() and s.id = d.series_id) as training,
+                 exists (
+                     select from audit_log where company_id = current_company()
+                         and document_id = d.id and action = 'printed the original'
+                 ) as original_printed,
+                 greatest(d.gross - credits.gross, 0.00)::text as outstanding,
+                 greatest(credits.gross - d.gross, 0.00)::text as to_return
+             from documents d cross join lateral (
+                 select coalesce(sum(n.gross), 0.00) as gross
+                 from documents n join series s
+                     on s.company_id = current_company() and s.id = n.series_id and s.kind = 'NC'
+                 where n.company_id = current_company()
+                     and n.id in (
+                         select l.document_id from document_lines l
+                         where l.company_id = current_company() and l.corrects_document_id = d.id
+                     )
+                     and not exists (
+                         select from cancellations c
+                         where c.company_id = current_company() and c.document_id = n.id
+                     )
+             ) credits
+             where d.company_id = current_company() and d.id = $1",
+        )
+        .bind(document)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let row = row.ok_or(IssueError::NotFound)?;
+        let Json(stored): Json<Stored> = row.try_get("issued")?;
+        // Without its series, which nobody can delete, it's shown as what every document is for now.
+        let training: Option<bool> = row.try_get("training")?;
+        match stored.check(&self.keys) {
+            Ok(issued) => {
+                let is_credit = issued.document.document_number.starts_with("NC ");
+                let is_paid = !is_credit && issued.cancellation.is_none();
+                let amount = |name| Ok::<_, sqlx::Error>(is_paid.then_some(row.try_get(name)?));
+                Ok(ShownDocument {
+                    training: training.unwrap_or(true),
+                    original_printed: row.try_get("original_printed")?,
+                    outstanding: amount("outstanding")?,
+                    to_return: amount("to_return")?,
+                    issued,
+                })
+            }
+            Err(problem) => Err(refuse(tx, company, problem).await?),
+        }
+    }
+}
