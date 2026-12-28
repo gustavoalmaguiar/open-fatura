@@ -8,6 +8,7 @@ use crate::cancel::Cancellation;
 use crate::document::{Document, MotorLine, sha256};
 use crate::integrity::{check_snapshot, snapshot};
 use crate::issue::{FINAL_CONSUMER_NIF, IssueError, Issuer};
+use crate::rows::Rows;
 use open_fatura_motor::saft::{
     Address, Customer, Header, Invoice, InvoiceLine, InvoiceStatus, Product, ProductType,
     Reference, SaftError, SaftWriter, SalesSummary, StatusChange, TaxTableEntry,
@@ -23,7 +24,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
-/// How many rows are in memory at a time.
+/// How many rows each query reads. Only one document is in memory at a time.
 const PAGE: i64 = 1000;
 
 /// What a file covers: a year, or a whole month if the year is too big (annex I, 1(c) and 1(i), and
@@ -514,16 +515,16 @@ async fn for_each_document(
                          on c.company_id = current_company() and c.document_id = d.id
                  where d.company_id = current_company() and d.series_id = $1
                      and d.number >= $2 and d.number < $2 + $3 and d.number <= $4
-                 order by d.number",
+                 order by d.number limit all",
             )
             .bind(series)
             .bind(next)
             .bind(PAGE)
             .bind(last)
-            .fetch_all(&mut *tx)
-            .await?;
+            .fetch(&mut *tx);
+            let mut page = Rows::new(page);
             next += PAGE;
-            for row in &page {
+            while let Some(row) = page.next().await? {
                 let Json(mut document): Json<Document> = row.try_get("document")?;
                 let cancellation: Option<Json<Cancellation>> = row.try_get("cancellation")?;
                 let cancellation = cancellation.map(|Json(cancellation)| cancellation);
