@@ -1,6 +1,6 @@
 # Serviços externos
 
-O que o programa tem de oferecer para que outros serviços trabalhem com ele sem o alterar. Vale para os [nossos serviços pagos](../README.md#o-que-é-aberto-e-o-que-é-pago), para quem aloja o programa e para quem faz uma integração. **Nada disto está feito**, exceto onde se diz o contrário.
+O que o programa tem de oferecer para que outros serviços trabalhem com ele sem o alterar. Vale para os [nossos serviços pagos](../README.md#o-que-é-aberto-e-o-que-é-pago), para quem o desenvolve e para quem faz uma integração. **Nada disto está feito**, exceto onde se diz o contrário.
 
 ## A fronteira
 
@@ -39,16 +39,20 @@ O que o servidor já faz, à espera da API. O desenho está em [base-de-dados.md
 
 ## O que precisa quem aloja
 
-- **Um programa que se instala e se configura.** O [programa que responde aos ecrãs](servidor-http.md) já se configura e já deixa entrar as pessoas, mas ainda não emite. Falta também uma versão pronta a instalar.
-- **Modo real por configuração.** Depois da certificação, a versão publicada tem de servir para faturas reais sem se alterar o código. Só o alojamento do produtor o pode ligar, até a AT responder à dúvida 1.1. O programa tem de recusar uma chave que não seja a do produtor: o número do certificado é público, e qualquer pessoa consegue criar uma chave. Em todos os outros casos, fica em modo de formação. Hoje, a base de dados só aceita séries de formação.
+- **Uma base de dados por empresa.** A AT não admite bases de dados nem tabelas partilhadas entre empresas, e pede que se entre em cada uma em separado ([dúvida 4.4](duvidas-at.md)). Hoje estão todas nas mesmas tabelas. É preciso criar, migrar, verificar e copiar cada base.
+- **Um programa que se instala e se configura.** O [programa que responde aos ecrãs](servidor-http.md) já se configura e já deixa entrar as pessoas, mas ainda não emite. Falta também montá-lo de raiz no alojamento do produtor, que é o único que prevemos.
+- **Modo real por configuração.** Depois da certificação, o código publicado tem de servir para faturas reais sem se alterar, com duas partes à parte ([pedido 2](duvidas-at.md)): a assinatura, que a AT diz que não se disponibiliza, e as fontes dos modelos das faturas, que na nossa leitura também não. Só o alojamento do produtor o pode ligar, porque a AT não aceitou a assinatura remota ([dúvida 1.1](duvidas-at.md)). O programa tem de recusar uma chave que não seja a do produtor: o número do certificado é público, e qualquer pessoa consegue criar uma chave. Sem essa chave, o programa nunca emite documentos reais. Quem o desenvolve só usa dados inventados. O modo de formação passa a ser uma parte do programa certificado, e não uma forma de o usar sem certificado ([dúvida 6.1](duvidas-at.md)). Hoje, a base de dados só aceita séries de formação.
 - **Verificar todas as empresas uma vez por dia.** O [programa](servidor-http.md#sem-ninguém-pedir) já o faz, ao arrancar e depois todos os dias, com a conta `open_fatura_checks`. Essa conta não serve para cópias de segurança, porque só lê uma parte das tabelas.
 - **Uma conta só para criar empresas e recuperar acessos.** Hoje, as duas coisas fazem-se com a conta dona das tabelas, que também pode desligar as proteções. Quem aloja não a devia usar todos os dias.
 - **Voltar a abrir uma empresa** que parou por falha de integridade, com um comando que deixe registo.
 - **Cópias de segurança e recuperação** (Despacho n.º 8632/2014, pontos 2.5 e 3.1.2).
 - **Exportar tudo.** O SAF-T só leva os documentos emitidos e as fichas que eles usam. Quem sai também leva o resto.
 
+## O que não vai existir
+
+- **Emissão automática.** A AT não a aceitou ([dúvida 1.3](duvidas-at.md)). Um serviço externo cria rascunhos, e uma pessoa emite-os na aplicação.
+
 ## Por decidir
 
 - **Onde se guardam as despesas.** A base de dados só conhece documentos de venda. Sem isso, um serviço que leia despesas não tem onde as gravar.
-- **Assinar noutra máquina.** O servidor só fala com o programa de assinatura por um socket Unix, que não sai da máquina. Depende também das dúvidas 1.1 e 1.2 em [duvidas-at.md](duvidas-at.md).
-- **Emissão automática.** Não existe, e só pode vir a existir se a AT a aceitar (dúvida 1.3).
+- **Assinar noutra máquina.** O servidor só fala com o programa de assinatura por um socket Unix, que não sai da máquina. A AT não aceitou que o servidor de um cliente peça a assinatura ao produtor, nem a chave na nuvem que essa proposta incluía ([dúvidas 1.1 e 1.2](duvidas-at.md)). Entre duas máquinas do produtor, não lhe perguntámos. Por agora, fica na mesma máquina.
