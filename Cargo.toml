@@ -16,6 +16,27 @@ unsafe_code = "deny"
 float_arithmetic = "deny"
 unwrap_used = "deny"
 
+# The libraries where the tests spend most of their time. Ours aren't here: they stay as they are written.
+# In all of them, `debug_assert` and the checks of overflow stay on. Optimizing the others takes longer than
+# what it saves, because the CI builds everything from scratch.
+[profile.dev.package]
+# Passwords. Not the keys: some tests stop everything half way while documents are signed, and with a faster
+# signature it would be over too soon.
+argon2 = { opt-level = 3 }
+# Making a PDF, and drawing and reading it to check it.
+comemo = { opt-level = 2 }
+ecow = { opt-level = 2 }
+fearless_simd = { opt-level = 2 }
+hashbrown = { opt-level = 2 }
+indexmap = { opt-level = 2 }
+nom = { opt-level = 2 }
+rqrr = { opt-level = 2 }
+siphasher = { opt-level = 2 }
+ttf-parser = { opt-level = 2 }
+vello_common = { opt-level = 2 }
+vello_cpu = { opt-level = 2 }
+zlib-rs = { opt-level = 2 }
+
 [profile.release.package.open-fatura-motor-wasm]
 opt-level = "s"
 
