@@ -9,7 +9,7 @@ Os textos oficiais não respondem a estas perguntas ou deixam mais do que uma le
 | 3 | Arredondamento e ordem dos documentos | Respondido a 28 de dezembro de 2026. A 3.7 está por enviar |
 | 4 | Horas, falhas e cópias de segurança | Respondido a 28 de dezembro de 2026, menos a 4.6. A 4.7 e a 4.8 estão por enviar |
 | 5 | Credenciais, acessos, modelos de impressão e recibos | Respondido a 28 de dezembro de 2026, em parte. Da 5.7 em diante, por enviar |
-| 6 | Modo de formação e ficheiros da AT | Respondido a 28 de dezembro de 2026, em parte. Da 6.7 à 6.13, por enviar |
+| 6 | Modo de formação e ficheiros da AT | Respondido a 28 de dezembro de 2026, em parte. Da 6.7 à 6.13 e a 6.15, por enviar |
 | 7 | Notas de crédito e de débito | Por enviar |
 
 **O que as respostas mudam, e ainda não está feito:** servir várias empresas, cada uma com a sua base de dados e a sua entrada (4.4), recibos assinados (5.6), `assinatura/` e `impressao/` fora deste repositório (pedido 2), mais casas decimais e o arredondamento por taxa revisto (3.3 e 3.4), e séries novas se mudar quem produz o programa (6.14). E nada se abre ao público antes da certificação (6.1).
@@ -233,6 +233,9 @@ Por agora, usamos a conta conhecida, de módulo 11, para todos, e só para avisa
 **6.14. Se o programa passar a ser produzido por outra entidade, as séries que já existem podem continuar?** O Despacho manda que o código de uma série seja "específico de cada um dos estabelecimentos e ou programa(s)" (1.8), e a chave que assina é "de conhecimento exclusivo do produtor do programa" (Portaria n.º 363/2010, artigo 3.º, alínea b)). Visto assim, outro produtor é outro programa, com outra chave, e tem de abrir séries novas. Mas também se pode ler que o programa é o mesmo e só mudou quem o produz: o Despacho prevê que a chave mude, e manda gravar em cada documento a versão da que o assinou (2.1.3 e 2.1.4). Não diz se isso pode acontecer no meio de uma série.
 **Resposta, num anexo ao pedido 2:** com um certificado novo, aos dados que já existem "deverá dar cumprimento ao disposto no ponto 2.3 do Despacho n.º 8632/2014 [...], com as devidas adaptações". Esse ponto trata de documentos vindos de outros programas, e proíbe juntar origens diferentes na mesma série (2.3.3). Lemo-lo assim: os documentos antigos ficam nas séries deles, e o novo produtor abre séries novas.
 **Por fazer:** hoje, as séries continuam, e os registos avisam. Todos os documentos são ainda de formação. O SAF-T leva no cabeçalho só o produtor da versão que o exporta. Está em `servidor/http/src/producer.rs`.
+
+**6.15. O portal da AT recusa um ficheiro SAF-T de formação, se alguém o entregar por engano?** O ficheiro leva no cabeçalho o NIF de quem produz o programa, e não o da empresa, e `0` no número do certificado (6.2 e 6.6). Antes do certificado, não se comunica nenhuma série (6.2), por isso não há nada na AT com que o comparar. Não encontrámos nenhum texto que diga o que o e-Fatura faz a um ficheiro assim, nem um campo do SAF-T para dizer que é de formação.
+Por agora, não contamos com isso. O ecrã avisa antes de descarregar, e o nome do ficheiro começa por `TESTE`. Falta decidir se o aviso também vai dentro do ficheiro, no campo dos comentários (Portaria n.º 302/2016, anexo I, 1.18). Está em `servidor/http/src/exports.rs`.
 
 ## Pedido 7: notas de crédito e de débito
 
