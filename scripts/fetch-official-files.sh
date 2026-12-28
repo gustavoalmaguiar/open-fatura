@@ -6,6 +6,7 @@
 # redistribution.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
+source scripts/download.sh
 mkdir -p .cache/at
 
 sha256() { if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
@@ -16,7 +17,7 @@ fetch() {
     echo "$name: already here"
     return
   fi
-  curl -sSf --retry 3 --connect-timeout 10 --max-time 60 -o "$file.part" "$url"
+  download "the AT" "$url" "$file.part" 60
   local actual
   actual="$(sha256 "$file.part")"
   if [ "$actual" != "$expected" ]; then

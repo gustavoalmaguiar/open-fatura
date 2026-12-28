@@ -27,6 +27,8 @@ jobs:
       - run: cargo fmt --all --check
       - name: Test how the other jobs are divided
         run: scripts/test_ci_jobs.py
+      - name: Test what happens when a site does not answer
+        run: scripts/test_download.py
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       # The one with a made-up producer is only to try the program. Nobody can publish it.
       - run: cargo check --locked -p open-fatura-servidor-http --features example-producer
@@ -53,7 +55,8 @@ jobs:
   server:
     name: Server
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    # The tests take almost 10, and the downloads can wait for 5 (scripts/download.sh).
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -73,7 +76,8 @@ jobs:
   server-long:
     name: Server (long tests)
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    # The tests take almost 10, and the downloads can wait for 5 (scripts/download.sh).
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
