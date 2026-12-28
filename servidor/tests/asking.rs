@@ -16,7 +16,7 @@ use std::time::Duration;
 use tokio::time::sleep;
 use uuid::Uuid;
 
-const READS: [&str; 3] = ["open", "list drafts", "list documents"];
+const READS: [&str; 4] = ["open", "check", "list drafts", "list documents"];
 
 fn content(company: &Company) -> DraftContent {
     DraftContent {
@@ -91,6 +91,10 @@ async fn ask(
         (
             "open",
             of_draft(issuer.open_draft(id, session, draft).await),
+        ),
+        (
+            "check",
+            of_draft(issuer.check_draft(id, session, draft).await),
         ),
         (
             "list drafts",

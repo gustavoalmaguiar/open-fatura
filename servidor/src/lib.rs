@@ -4,6 +4,7 @@
 
 mod access;
 mod cancel;
+mod check;
 mod document;
 mod draft;
 mod integrity;
@@ -23,6 +24,7 @@ pub use access::{
     invite_administrator, list_companies, reset_access,
 };
 pub use cancel::{CancelRequest, Cancellation};
+pub use check::{DraftCheck, DraftTotals};
 pub use document::{Document, DocumentLine, DocumentTax, Issued};
 pub use draft::{
     CorrectedLine, Draft, DraftCorrection, DraftCustomer, DraftLine, DraftProduct, VatCorrection,
