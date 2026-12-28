@@ -16,6 +16,7 @@ PACKAGES = [
     "open-fatura-servidor-contract",
     "open-fatura-servidor-http",
     "open-fatura-servidor-protocol",
+    "open-fatura-testes",
 ]
 
 # Its number can still change until it is in `main`.
@@ -587,7 +588,7 @@ SABOTAGES = [
     ("nothing carried to the next page", "impressao/src/sheet.typ", "context if here().page() > 1 { transport(\"Transportado\") }", "context if false { transport(\"Transportado\") }", ["-p", "open-fatura-impressao", "--test", "printing"]),
     ("nothing carried from the page", "impressao/src/sheet.typ", "if page < last { transport(\"A transportar\") }", "if false { transport(\"A transportar\") }", ["-p", "open-fatura-impressao", "--test", "printing"]),
     ("pages without the ATCUD", "impressao/src/sheet.typ", "if page < last { it.atcud }", "if false { it.atcud }", ["-p", "open-fatura-impressao", "--test", "printing"]),
-    ("date that does not exist", "servidor/protocol/src/printing.rs", "(1..=last).contains(&day)", "(1..=31).contains(&day)", ["-p", "open-fatura-impressao", "--test", "printing", "refuses_what"]),
+    ("date that does not exist", "servidor/protocol/src/printing.rs", "(1..=last).contains(&day)", "(1..=31).contains(&day)", ["--test", "programs"]),
     ("files open to the page", "impressao/src/world.rs", "    fn file(&self, _: FileId) -> FileResult<Bytes> {\n        Err(FileError::AccessDenied)\n    }", "    fn file(&self, id: FileId) -> FileResult<Bytes> {\n        std::fs::read(id.vpath().get_with_slash())\n            .map(Bytes::new)\n            .map_err(|_| FileError::AccessDenied)\n    }", ["-p", "open-fatura-impressao", "--lib"]),
     ("number on the first line", "impressao/src/sheet.typ", "    text(weight: \"medium\", lines(it.notices)),\n", "", ["-p", "open-fatura-impressao", "--test", "printing"]),
     ("crash blamed on the document", "servidor/src/print.rs", "            Some(code) if code == i32::from(REFUSED) => {\n", "            _ if true => {\n", ["--test", "printing"]),
@@ -1255,6 +1256,15 @@ SABOTAGES = [
     ("everyone can ask for signatures", "servidor/protocol/src/signing.rs", "from_mode(0o660)", "from_mode(0o666)", ["--lib", "signing::tests"]),
     ("socket of a program that is running", "servidor/protocol/src/signing.rs", "    if is_socket\n        && let Err(error) = UnixStream::connect(socket)\n        && error.kind() == io::ErrorKind::ConnectionRefused\n", "    if is_socket\n", ["--lib", "signing::tests"]),
     ("file deleted to make a socket", "servidor/protocol/src/signing.rs", ".is_ok_and(|file| file.file_type().is_socket())", ".is_ok()", ["--lib", "signing::tests"]),
-    ("sheet with something that nobody prints", "servidor/protocol/src/printing.rs", "#[serde(deny_unknown_fields)]\npub struct Sheet {", "pub struct Sheet {", ["-p", "open-fatura-impressao", "--test", "printing", "does_what"]),
-    ("reason lost when a sheet is refused", "servidor/protocol/src/printing.rs", "    let _ = writeln!(io::stderr(), \"{why}\");\n", "    let _ = why;\n", ["-p", "open-fatura-impressao", "--test", "printing", "does_what"]),
+    ("sheet with something that nobody prints", "servidor/protocol/src/printing.rs", "#[serde(deny_unknown_fields)]\npub struct Sheet {", "pub struct Sheet {", ["--test", "programs"]),
+    ("reason lost when a sheet is refused", "servidor/protocol/src/printing.rs", "    let _ = writeln!(io::stderr(), \"{why}\");\n", "    let _ = why;\n", ["--test", "programs"]),
+    ("QR code that fits in no paper", "servidor/protocol/src/printing.rs", " || self.qr.len() > LONGEST_QR", "", ["--test", "programs"]),
+    # The programs that are only for tests
+    ("real key in the program for tests", "testes/src/signing.rs", "if *private.e() != BoxedUint::from(TEST_EXPONENT) {", "if false {", ["--test", "programs"]),
+    ("key for tests in the real program", "assinatura/src/key.rs", "if *private.e() != BoxedUint::from(EXPONENT) {", "if false {", ["--test", "signing"]),
+    ("key for tests like all the others", "testes/src/signing.rs", "TEST_EXPONENT: u64 = 257", "TEST_EXPONENT: u64 = 65537", ["--test", "signing"]),
+    ("signature that forgets the one before", "testes/src/signing.rs", "previous_signature: request.previous_signature.as_deref(),", "previous_signature: None,", ["--test", "programs"]),
+    ("signature that says another key", "testes/src/signing.rs", "key_version: signer.key_version,", "key_version: 1,", ["--test", "programs"]),
+    ("page for tests that looks like an invoice", "testes/src/printing.rs", "/B 16 Tf 40 800 Td <{warning}> Tj ET\"", "/B 16 Tf 40 800 Td <> Tj ET\" /* {warning} */", ["--test", "programs"]),
+    ("letter without a shape in the page for tests", "testes/src/printing.rs", "            let _ = write!(shown, \"[U+{:04X}]\", u32::from(character));\n", "", ["--test", "programs"]),
 ]

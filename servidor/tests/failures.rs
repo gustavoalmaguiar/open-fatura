@@ -5,10 +5,11 @@
 mod common;
 
 use common::{APP, Company, Server, Signing, assert_intact, checker, issuer, may_pass};
-use open_fatura_assinatura::{SignRequest, SignResponse, Signer};
 use open_fatura_servidor::{
     Cancellation, CorrectionError, Document, IssueError, Issuer, SignerError, SigningProgram,
 };
+use open_fatura_servidor_protocol::signing::{SignRequest, SignResponse};
+use open_fatura_testes::Signer;
 use sqlx::Executor;
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};

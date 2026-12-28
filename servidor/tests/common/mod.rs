@@ -5,12 +5,13 @@
 
 pub mod made_up;
 
-use open_fatura_assinatura::{Limits, SignRequest, Signer, generate_key, listen, serve};
 use open_fatura_motor::{IssuedDocument, PublicKey, SeriesVerifier, Warning, parse_decimal};
 use open_fatura_servidor::{
     CancelRequest, Cancellation, Checker, Code, CompanyDetails, Document, IssueError, IssueRequest,
     Issuer, Keys, Producer, Session, SigningProgram, create_company,
 };
+use open_fatura_servidor_protocol::signing::{SignRequest, listen};
+use open_fatura_testes::{Signer, generate_key, serve};
 use sha2::{Digest, Sha256};
 use sqlx::postgres::{PgConnectOptions, PgConnection, PgPool, PgPoolOptions};
 use sqlx::{AssertSqlSafe, Connection, Executor, Row};
@@ -319,11 +320,7 @@ fn signing_program() {
     let version = fs::read_to_string(folder.join("version")).unwrap();
     let key = folder.join("private-key.pem");
     let signer = Signer::load(&key, version.parse().unwrap()).unwrap();
-    serve(
-        listen(&folder.join("s")).unwrap(),
-        signer,
-        Limits::default(),
-    );
+    serve(listen(&folder.join("s")).unwrap(), signer);
 }
 
 pub const DETAILS: CompanyDetails = CompanyDetails {

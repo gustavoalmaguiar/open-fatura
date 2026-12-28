@@ -8,13 +8,14 @@ use common::{
     ADMIN, APP, CHECKS, Company, OWNER, Server, Setup, Signing, assert_intact, hash_of, message,
     producer, saving, setup,
 };
-use open_fatura_assinatura::{SignRequest, Signer};
 use open_fatura_motor::{NumberingError, Warning};
 use open_fatura_servidor::{
     Access, CancelReceiptRequest, Checker, Document, Draft, ExportRequest, IssueError,
     IssueRequest, Issuer, Keys, Period, ProblemCode, Producer, ReceiptContent, ReceiptContentLine,
     ReceiptPayment, ReceiptRequest, Session, SessionLimits, SignerError, WrongKey,
 };
+use open_fatura_servidor_protocol::signing::SignRequest;
+use open_fatura_testes::Signer;
 use sqlx::postgres::PgConnection;
 use sqlx::{AssertSqlSafe, Connection, Executor};
 use std::collections::BTreeMap;

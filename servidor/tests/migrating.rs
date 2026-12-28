@@ -7,11 +7,12 @@ mod common;
 
 use common::made_up::made_up;
 use common::{APP, Company, OWNER, Server, Signing, checker, hash_of, issuer, new_code};
-use open_fatura_assinatura::{SignRequest, Signer};
 use open_fatura_servidor::{
     Access, AccessError, Actor, Document, DraftError, DraftSummary, IssueError, SaveDraft,
     SessionLimits, WrongKey, invite_administrator, is_migrated, list_companies,
 };
+use open_fatura_servidor_protocol::signing::SignRequest;
+use open_fatura_testes::Signer;
 use sha2::{Digest, Sha256};
 use sqlx::migrate::{Migration, MigrationType, Migrator};
 use sqlx::{AssertSqlSafe, Executor, Row, SqlSafeStr};

@@ -264,7 +264,7 @@ impl Seen {
 }
 
 /// Every word of a document. The law asks for them in the Código do IVA, article 36, and in the
-/// Despacho n.º 8632/2014, 2.2.
+/// Despacho n.º 8632/2014, 2.2. How the page looks isn't here (docs/duvidas-at.md, 2.7).
 fn sheet(issued: &Issued, is_original: bool) -> Result<Sheet, IssueError> {
     let document = &issued.document;
     let title = match document.kind() {
