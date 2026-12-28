@@ -206,3 +206,27 @@ fn a_signature_is_only_written_in_one_way() {
     assert!(public.made(&Base64::encode_string(&signature)));
     assert!(!public.made(&Base64::encode_string(&sum)));
 }
+
+/// The same key is always the same bytes, however its file was written.
+#[test]
+fn a_key_comes_back_from_what_it_gives() {
+    let private = rsa::PrivateKey::new(&mut SysRng, 1024).unwrap();
+    let [unix, windows] = [LineEnding::LF, LineEnding::CRLF].map(|ending| {
+        let pem = private.to_public_key().to_public_key_pem(ending).unwrap();
+        (PublicKey::from_pem(&pem).unwrap(), pem)
+    });
+    let der = unix.0.to_der().unwrap();
+    assert_eq!(windows.0.to_der().unwrap(), der);
+    let back = PublicKey::from_der(&der).unwrap();
+    assert_eq!(
+        (back.to_der().unwrap(), back.to_pem().unwrap()),
+        (der.clone(), unix.1)
+    );
+    // As when the file is read, only the ones that the law asks for.
+    let long = rsa::PrivateKey::new(&mut SysRng, 2048).unwrap();
+    let long = long.to_public_key().to_public_key_der().unwrap();
+    for wrong in [long.as_bytes(), &der[1..], &[]] {
+        let result = PublicKey::from_der(wrong);
+        assert!(matches!(result, Err(SignatureError::InvalidKey)));
+    }
+}

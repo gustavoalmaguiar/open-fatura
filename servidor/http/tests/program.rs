@@ -459,3 +459,75 @@ async fn the_tables_are_made_with_a_command() {
     }
     assert!(is_migrated(&mut app).await.unwrap());
 }
+
+/// Someone put the database back in another machine, and lost the folder. What comes from the database is
+/// only used after someone confirms it.
+#[tokio::test]
+async fn a_lost_key_comes_back_from_the_database() {
+    let place = Place::new().await;
+    let keys = place.postgres.folder().join("lost");
+    std::fs::create_dir(&keys).unwrap();
+    let run = |command: &str| {
+        let mut program = program();
+        program.arg(command).envs(place.variables());
+        let output = program.env("OPEN_FATURA_KEYS", &keys).output().unwrap();
+        let said = [output.stdout, output.stderr].concat();
+        (output.status.success(), String::from_utf8(said).unwrap())
+    };
+    let (is_right, said) = run("recover-keys");
+    assert!(!is_right && said.contains("ainda não tem chaves"), "{said}");
+    let issuer = common::issuer(
+        &place.postgres,
+        place.signing.key(),
+        place.signing.program(),
+    );
+    let mut app = place.postgres.connect(APP).await;
+    let company = Company::new(&place.postgres, 1).await;
+    let draft = company.draft(&mut app).await;
+    company.issue(&issuer.await, draft).await.unwrap();
+    // One that isn't the one in the folder, and one from before the database kept them.
+    let others = format!(
+        "insert into signing_keys (version, public_key) values (2, '{}'), (3, null)",
+        Signing::with_version(&place.postgres, 2).key_text()
+    );
+    let mut owner = place.postgres.connect(common::OWNER).await;
+    owner.execute(sqlx::AssertSqlSafe(others)).await.unwrap();
+
+    let (is_right, said) = run("serve");
+    assert!(
+        !is_right && said.contains("open-fatura recover-keys"),
+        "{said}"
+    );
+    // One of them is there, and is another.
+    std::fs::copy(place.signing.keys().join("1.txt"), keys.join("2.txt")).unwrap();
+    let (is_right, said) = run("serve");
+    assert!(!is_right && said.contains("Falta a versão 1,"), "{said}");
+    // The second time gives the same.
+    for _ in 0..2 {
+        let (is_right, said) = run("recover-keys");
+        assert!(is_right, "{said}");
+        for told in [
+            "Versão 1: ficou em 1.por-confirmar.",
+            "Versão 2: 2.txt é outra chave.",
+            "Versão 3: a base de dados não a tem",
+            "openssl pkey -in <chave privada> -pubout | diff - 1.por-confirmar",
+        ] {
+            assert!(said.contains(told), "{told}: {said}");
+        }
+    }
+    // As the signing program and `openssl` write it.
+    let made = std::fs::read(place.signing.keys().join("1.txt")).unwrap();
+    let waiting = keys.join("1.por-confirmar");
+    assert_eq!(std::fs::read(&waiting).unwrap(), made);
+    let (is_right, said) = run("serve");
+    assert!(!is_right && said.contains("ninguém a confirmou"), "{said}");
+    std::fs::write(&waiting, "outra coisa").unwrap();
+    let (is_right, _) = run("recover-keys");
+    assert!(!is_right);
+    assert_eq!(std::fs::read(&waiting).unwrap(), b"outra coisa");
+    std::fs::rename(&waiting, keys.join("other")).unwrap();
+    std::fs::write(keys.join("1.txt"), &made).unwrap();
+    let (is_right, said) = run("recover-keys");
+    assert!(is_right && said.contains("1.txt é a mesma."), "{said}");
+    assert!(!said.contains("openssl"), "{said}");
+}

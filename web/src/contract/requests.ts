@@ -261,7 +261,7 @@ export const issueDraft = (company: string, id: string, body: T.IssueDraft, sign
     address: path`/app/companies/${company}/drafts/${id}/issue`,
     statuses: [200],
     fields: ['id', 'series_id', 'kind', 'document_number', 'atcud', 'date', 'system_entry_date', 'user_code', 'cash_vat', 'training', 'customer', 'corrects', 'lines', 'totals', 'outstanding', 'to_return', 'cancellation', 'original_printed'],
-    errors: ['signed_out', 'must_change_password', 'not_allowed', 'not_found', 'draft_deleted', 'draft_changed', 'needs_confirmation', 'series_closed', 'company_stopped', 'invalid_draft', 'signing_unavailable'],
+    errors: ['signed_out', 'must_change_password', 'not_allowed', 'not_found', 'draft_deleted', 'draft_changed', 'needs_confirmation', 'series_closed', 'company_stopped', 'key_reused', 'key_not_proved', 'invalid_draft', 'signing_unavailable'],
     id, body, signal,
   })
 

@@ -208,6 +208,7 @@ O contrato não apanha isto sozinho. O [programa](servidor-http.md) já trata da
 - que um `after` que não veio de uma página anterior é `invalid_request`;
 - que `is_taxable_person` a `null` chega a `CustomerContent` como `Some(None)`. `None` quer dizer "deixa como está", e assim nunca se voltava a "não se sabe";
 - que `signing_unavailable` só vem de uma assinatura nova. Uma chave desconhecida, ao conferir um documento que já existe, é `internal_error`, porque repetir não muda nada. Já é assim ao ler e ao pedir o PDF;
+- que `key_reused` e `key_not_proved` só vêm de emitir. São `IssueError::KeyReused` e `IssueError::KeyNotProved`: a chave que assina tem um número que [já é de outra](base-de-dados.md#uma-chave-trocada-ou-um-documento-alterado), ou que ainda não se sabe de qual é. Não se gastou nenhum número, e repetir não muda nada;
 - que emitir um rascunho apagado responde `draft_deleted`. `Issuer::issue` devolve `DraftDeleted` nesse caso, e `NotFound` só se o rascunho nunca existiu;
 - recusar a gravação de um rascunho que seja uma nota, com `unsupported_type`: estes tipos só sabem escrever faturas, e apagavam o que ela corrige.
 

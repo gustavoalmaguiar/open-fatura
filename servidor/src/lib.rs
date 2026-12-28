@@ -30,7 +30,7 @@ pub use document::{Document, DocumentLine, DocumentTax, Issued};
 pub use draft::{
     CorrectedLine, Draft, DraftCorrection, DraftCustomer, DraftLine, DraftProduct, VatCorrection,
 };
-pub use integrity::{Checked, Checker, Keys};
+pub use integrity::{Checked, Checker, Keys, WrongKey, registered_keys};
 pub use issue::{CorrectionError, IssueError, IssueRequest, Issuer, Producer};
 pub use list::{DocumentReference, DocumentSummary, DraftSummary, Page};
 pub use print::{PrintRequest, Printed, PrintingError, PrintingProgram};

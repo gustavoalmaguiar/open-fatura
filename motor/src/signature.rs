@@ -8,7 +8,7 @@ use base64ct::{Base64, Encoding};
 use rsa::BoxedUint;
 use rsa::hazmat::rsa_encrypt;
 use rsa::pkcs1v15::{Signature, VerifyingKey};
-use rsa::pkcs8::{DecodePublicKey, EncodePublicKey};
+use rsa::pkcs8::{DecodePublicKey, EncodePublicKey, LineEnding};
 use rsa::signature::{SignatureEncoding, Verifier};
 use rsa::traits::PublicKeyParts;
 use rust_decimal::Decimal;
@@ -48,7 +48,7 @@ pub struct SignedFields<'a> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SignatureError {
-    /// Not a public key in PEM, or not one of 1024 bits.
+    /// Not a public key, or not one of 1024 bits.
     InvalidKey,
     InvalidDate,
     InvalidNumber,
@@ -128,6 +128,21 @@ impl PublicKey {
             .filter(|key| key.size() == KEY_BYTES)
             .map(|key| Self(VerifyingKey::new(key)))
             .ok_or(SignatureError::InvalidKey)
+    }
+
+    /// From what [`Self::to_der`] gives.
+    pub fn from_der(der: &[u8]) -> Result<Self, SignatureError> {
+        rsa::PublicKey::from_public_key_der(der)
+            .ok()
+            .filter(|key| key.size() == KEY_BYTES)
+            .map(|key| Self(VerifyingKey::new(key)))
+            .ok_or(SignatureError::InvalidKey)
+    }
+
+    /// As in `openssl pkey -pubout`.
+    pub fn to_pem(&self) -> Result<String, SignatureError> {
+        let pem = self.0.to_public_key_pem(LineEnding::LF);
+        pem.map_err(|_| SignatureError::InvalidKey)
     }
 
     /// The key as it's in `openssl pkey -pubin -outform der`, which is always the same for the same key.

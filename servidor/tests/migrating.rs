@@ -10,11 +10,12 @@ use common::{APP, Company, OWNER, Server, Signing, checker, issuer};
 use open_fatura_assinatura::{SignRequest, Signer};
 use open_fatura_servidor::{
     Access, AccessError, Actor, Document, DraftError, DraftSummary, IssueError, SaveDraft,
-    SessionLimits, invite_administrator, is_migrated, list_companies,
+    SessionLimits, WrongKey, invite_administrator, is_migrated, list_companies,
 };
 use sha2::{Digest, Sha256};
 use sqlx::migrate::{Migration, MigrationType, Migrator};
 use sqlx::{AssertSqlSafe, Executor, Row, SqlSafeStr};
+use std::collections::BTreeMap;
 use uuid::Uuid;
 
 /// A document as the first version of the application wrote it. The content hash is the SHA-256 of
@@ -520,11 +521,12 @@ async fn documents_are_still_intact(migrations: usize, name: &str) {
     let other = Signing::in_folder(&server, "other", 1);
     let wrong = common::checker(&server, other.key()).await;
     // Only one company has documents, so this alone could be a document that was changed.
-    assert_eq!(wrong.wrong_keys().await.unwrap(), Vec::<u32>::new());
+    assert_eq!(wrong.wrong_keys().await.unwrap(), BTreeMap::new());
     let early = new.issue(&issuer, draft).await;
     assert!(matches!(early, Err(IssueError::KeyNotProved)), "{early:?}");
-    assert_eq!(checker.wrong_keys().await.unwrap(), Vec::<u32>::new());
-    assert_eq!(wrong.wrong_keys().await.unwrap(), [1]);
+    assert_eq!(checker.wrong_keys().await.unwrap(), BTreeMap::new());
+    let known = BTreeMap::from([(1, WrongKey::Another)]);
+    assert_eq!(wrong.wrong_keys().await.unwrap(), known);
     assert_eq!(new.issue(&issuer, draft).await.unwrap().number, 1);
     let problems = checker.verify(company.id).await.unwrap();
     assert_eq!(problems, Vec::<String>::new());

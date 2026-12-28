@@ -12,10 +12,11 @@ use open_fatura_assinatura::{SignRequest, Signer};
 use open_fatura_motor::{NumberingError, Warning};
 use open_fatura_servidor::{
     Access, Checker, Document, Draft, ExportRequest, IssueError, Issuer, Keys, Period, Session,
-    SessionLimits, SignerError,
+    SessionLimits, SignerError, WrongKey,
 };
 use sqlx::postgres::PgConnection;
 use sqlx::{AssertSqlSafe, Connection, Executor};
+use std::collections::BTreeMap;
 use std::pin::pin;
 use std::sync::Arc;
 use std::time::Duration;
@@ -1481,14 +1482,14 @@ impl TwoKeys {
         let checker = Checker::new(pool, keys).await.unwrap();
         let wrong = checker.wrong_keys().await.unwrap();
         checker.verify_all().await.unwrap();
-        (wrong, self.stopped().await)
+        (wrong.into_keys().collect(), self.stopped().await)
     }
 
     /// As in an installation from before the database kept which key each version is.
     async fn forget_keys(&self) {
         let mut admin = self.it.server.connect(ADMIN).await;
         let forget = "set session_replication_role = replica;
-            update signing_keys set public_key_hash = null";
+            update signing_keys set public_key = null";
         admin.execute(forget).await.unwrap();
     }
 
@@ -1592,6 +1593,9 @@ async fn a_change_in_one_company_never_stops_the_others() {
     two.issue_with(&other, keys.clone()).await;
     two.forget_keys().await;
     two.it.replace(&mut forged).await;
+    // These haven't proved anything yet.
+    let mut keys = two.keys();
+    keys.insert(3, third.key());
     let pool = two.it.server.pool(CHECKS).await;
     let checker = Checker::new(pool, keys).await.unwrap();
     let checked = checker.verify_all().await.unwrap();
@@ -1619,7 +1623,11 @@ async fn a_version_is_always_of_the_same_key() {
     }
     let checker = Checker::new(it.server.pool(CHECKS).await, keys.clone());
     let checker = checker.await.unwrap();
-    assert_eq!(checker.wrong_keys().await.unwrap(), [1]);
+    let found = checker.wrong_keys().await.unwrap();
+    assert_eq!(found, BTreeMap::from([(1, WrongKey::Another)]));
+    let none = Checker::new(it.server.pool(CHECKS).await, Keys::new());
+    let found = none.await.unwrap().wrong_keys().await.unwrap();
+    assert_eq!(found, BTreeMap::from([(1, WrongKey::Missing)]));
     checker.verify_all().await.unwrap();
     // No company stopped, and no number was used.
     let failures = "select count(*) from integrity_failures";
@@ -1628,15 +1636,15 @@ async fn a_version_is_always_of_the_same_key() {
     }
     let issued = other.issue(&it.issuer, draft).await.unwrap();
     assert_eq!((issued.number, issued.key_version), (1, 1));
-    assert_eq!(it.checker.wrong_keys().await.unwrap(), Vec::<u32>::new());
-    // The hash is the one of `openssl pkey -pubin -outform der`.
+    assert_eq!(it.checker.wrong_keys().await.unwrap(), BTreeMap::new());
+    // It's the one of `openssl pkey -pubin -outform der`.
     let mut admin = it.server.connect(ADMIN).await;
-    let kept = "select version::text || ' \\x' || encode(public_key_hash, 'hex') from signing_keys";
+    let kept = "select version::text || ' \\x' || encode(public_key, 'hex') from signing_keys";
     let kept: String = sqlx::query_scalar(kept)
         .fetch_one(&mut admin)
         .await
         .unwrap();
-    assert_eq!(kept, format!("1 {}", it.signing.key_hash()));
+    assert_eq!(kept, format!("1 {}", it.signing.key_text()));
     // A new key has a new number, and the documents of the old one stay as they were.
     let new = Signing::with_version(&it.server, 2);
     let keys = Keys::from([(1, it.signing.key()), (2, new.key())]);
@@ -1655,7 +1663,7 @@ async fn a_version_is_always_of_the_same_key() {
     assert_eq!((issued.number, issued.key_version), (first.number + 1, 2));
     let checker = Checker::new(it.server.pool(CHECKS).await, keys);
     let checker = checker.await.unwrap();
-    assert_eq!(checker.wrong_keys().await.unwrap(), Vec::<u32>::new());
+    assert_eq!(checker.wrong_keys().await.unwrap(), BTreeMap::new());
     let problems = checker.verify(it.company.id).await.unwrap();
     assert_eq!(problems, Vec::<String>::new());
 }
@@ -1680,9 +1688,9 @@ async fn first_documents_never_stop_each_other() {
     let mut app = it.server.connect(APP).await;
     let other = Signing::in_folder(&it.server, "other", 2);
     for (version, ending, hash) in [
-        (2, "rollback", other.key_hash()),
-        (3, "commit", Signing::with_version(&it.server, 3).key_hash()),
-        (4, "commit", other.key_hash()),
+        (2, "rollback", other.key_text()),
+        (3, "commit", Signing::with_version(&it.server, 3).key_text()),
+        (4, "commit", other.key_text()),
     ] {
         let signing = match version {
             2 => Signing::with_version(&it.server, 2),
@@ -1736,6 +1744,11 @@ async fn a_forged_signature_in_the_middle_is_found() {
     two.it.replace(&mut forged).await;
     let found = two.check(two.keys()).await;
     assert_eq!(found.1, [true, false]);
+    // Even when nobody knows yet which key it was.
+    two.it.tamper("delete from integrity_failures").await;
+    two.forget_keys().await;
+    let found = two.check(two.keys()).await;
+    assert_eq!(found, (vec![], [true, false]));
 }
 
 /// A mistake in the configuration isn't a changed document, whoever asks.

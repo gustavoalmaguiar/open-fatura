@@ -110,22 +110,31 @@ async fn wrong_keys_stop_no_company() {
     // The wrong one, and then none for that version.
     fs::copy(&second, &right).unwrap();
     let reason = refused(outside.clone()).await;
-    assert!(reason.contains("versão 1."), "{reason}");
+    assert!(
+        reason.contains("1.txt não é a chave que a base de dados conhece"),
+        "{reason}"
+    );
+    assert!(!reason.contains("alterou"), "{reason}");
     fs::copy(&second, outside.keys.join("2.txt")).unwrap();
     fs::remove_file(&right).unwrap();
     let reason = refused(outside.clone()).await;
-    assert!(reason.contains("versão 1."), "{reason}");
+    assert!(reason.contains("Falta a versão 1,"), "{reason}");
+    assert!(!reason.contains("alterou"), "{reason}");
     let stopped = "select count(*) from integrity_failures";
     assert_eq!(server.company.get::<i64>(&mut app, stopped).await, 0);
 
     // In an older installation nobody knows which key it was. With another company, the doubt can't keep it
     // from working, and no check stops the first one.
-    let another = common::Company::new(postgres, 1).await;
-    assert!(refused(outside.clone()).await.contains("versão 1."));
     let mut admin = postgres.connect(ADMIN).await;
     let forget = "set session_replication_role = replica;
-        update signing_keys set public_key_hash = null";
+        update signing_keys set public_key = null";
     admin.execute(forget).await.unwrap();
+    let reason = refused(outside.clone()).await;
+    assert!(
+        reason.contains("foram os documentos que alguém alterou"),
+        "{reason}"
+    );
+    let another = common::Company::new(postgres, 1).await;
     let services = Services::open(&outside).await.unwrap();
     assert!(services.check_all(LONG).await);
     assert_eq!(server.company.get::<i64>(&mut app, stopped).await, 0);

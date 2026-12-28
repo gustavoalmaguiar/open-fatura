@@ -917,7 +917,7 @@ async fn the_daily_check_only_reads() {
         "select issue_document('{}', null)",
         "select claim_key(9, '\\x00')",
         "insert into signing_keys (version) values (9)",
-        "update signing_keys set public_key_hash = null",
+        "update signing_keys set public_key = null",
         "delete from signing_keys",
         "select cancel_document('{}')",
         "select lock_document('{C}8')",
@@ -1507,12 +1507,16 @@ async fn nobody_changes_which_key_a_version_is() {
     for denied in [
         "select from signing_keys",
         "insert into signing_keys (version) values (9)",
-        "update signing_keys set public_key_hash = null",
+        "update signing_keys set public_key = null",
         "delete from signing_keys",
+    ] {
+        refused(&mut app, denied, DENIED).await;
+    }
+    for denied in [
         "select claim_key(9, '\\x00')",
         "select prove_key(9, '\\x00')",
     ] {
-        refused(&mut app, denied, DENIED).await;
+        refused(&mut app, denied, "permission denied for function").await;
     }
     let mut owner = server.connect(OWNER).await;
     let new = format!(
@@ -1526,13 +1530,14 @@ async fn nobody_changes_which_key_a_version_is() {
         let prove = format!("select prove_key({version}, {})", hash(digit));
         checks.execute(AssertSqlSafe(prove)).await.unwrap();
     }
-    let kept = "select string_agg(version || left(encode(public_key_hash, 'hex'), 1), ' ' order by version)
+    let kept =
+        "select string_agg(version || left(encode(public_key, 'hex'), 1), ' ' order by version)
         from signing_keys where version in (7, 8, 9)";
     let kept: String = checks.fetch_one(kept).await.unwrap().get(0);
     assert_eq!(kept, "8b 9a");
     for change in [
-        format!("update signing_keys set public_key_hash = {}", hash("c")),
-        "update signing_keys set public_key_hash = null".into(),
+        format!("update signing_keys set public_key = {}", hash("c")),
+        "update signing_keys set public_key = null".into(),
         "update signing_keys set version = version + 10".into(),
         "delete from signing_keys".into(),
         "truncate signing_keys".into(),

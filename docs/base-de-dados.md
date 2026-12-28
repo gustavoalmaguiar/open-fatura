@@ -17,7 +17,7 @@ A regra geral é esta: o que nunca pode falhar está na própria base de dados. 
 | `documents`, `document_lines` | Documentos emitidos, com uma cópia dos dados de quem emite, do cliente, dos artigos e das taxas. Cada linha de uma nota diz que linha de que fatura corrige, e porquê | **Nunca** |
 | `cancellations` | Quem anulou, quando e porquê. Uma por documento, no máximo | Nunca. Só se acrescenta |
 | `audit_log` | Ações sensíveis | Nunca. Só se acrescenta |
-| `signing_keys` | Que chave é cada versão, com o SHA-256 da chave pública. É da instalação, e não de uma empresa | Nunca. Só se acrescenta |
+| `signing_keys` | Que chave é cada versão, com a própria chave pública. É da instalação, e não de uma empresa | Nunca. Só se acrescenta |
 | `integrity_failures` | Alterações encontradas em documentos emitidos | Só para fechar, com um relatório |
 | `sign_ins` | Nome de entrada de cada pessoa e um resumo da palavra-passe | Sim |
 | `sessions`, `access_codes`, `failed_sign_ins` | Sessões, códigos de uso único e tentativas falhadas, só com resumos | Sim, e apagam-se depois de acabarem |
@@ -227,12 +227,13 @@ Nos dois casos, a assinatura não bate certo com o documento. Mas uma chave troc
 | Nenhuma chave a fez, e a dessa versão já deu provas noutro documento | A assinatura foi alterada |
 | Nenhuma chave a fez, e a dessa versão ainda não deu provas. Só numa instalação antiga | Não se sabe. A empresa não pára, mas o documento não se mostra nem se emite a seguir a ele. As outras séries continuam, até alguém [confirmar a chave](servidor-http.md#arrancar-e-parar) |
 
-**Um número de versão é de uma só chave, para sempre.** Se uma chave nova ficasse com o número de uma antiga, os documentos da antiga passavam a parecer alterados. Por isso, a base de dados guarda em `signing_keys` que chave é cada versão:
+**Um número de versão é de uma só chave, para sempre.** Se uma chave nova ficasse com o número de uma antiga, os documentos da antiga passavam a parecer alterados. Isto é uma conclusão nossa: o [Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf) só pede que as versões sejam números inteiros seguidos (2.1.3) e que o produtor comunique a mudança (2.1.4). Por isso, a base de dados guarda em `signing_keys` que chave é cada versão:
 
 - **O primeiro documento de uma versão regista a chave**, na mesma transação, dentro de `issue_document`. A aplicação não tem outra maneira de lá escrever, nem lê a tabela. Se já lá estiver outra chave, o documento não se grava, não se gasta o número e a emissão responde `KeyReused`. O programa de assinatura só diz a versão com a assinatura, por isso confere-se depois de assinar e antes de gravar. Essa assinatura não sai da memória.
 - **Dois primeiros documentos ao mesmo tempo** não se bloqueiam. O registo é o último passo que pode esperar, e espera só que o outro acabe de gravar. Depois disso, ninguém volta a esperar.
 - **Ninguém muda nem apaga uma linha**, nem a dona das tabelas.
-- **Numa instalação que já tinha documentos**, a migração só sabe os números das versões. Uma versão fica sem chave até um documento provar qual é, ao arrancar ou na verificação diária (`prove_key`). Até lá não serve para emitir, e a resposta é `KeyNotProved`. Se nunca se provar, usa-se uma chave nova com um número novo.
+- **Numa instalação que já tinha documentos**, a migração só sabe os números das versões. Uma versão fica sem chave até um documento provar qual é, ao arrancar ou na verificação diária (`prove_key`). Até lá não serve para emitir em nenhuma empresa, e a resposta é `KeyNotProved`. É o que acontece se só uma empresa tiver documentos dessa chave e o que a provava tiver sido alterado. A saída é usar uma chave nova com um número novo.
+- **A pasta das chaves é que manda.** A cópia na base de dados serve para comparar e para a [recuperar](servidor-http.md#recuperar-as-chaves-públicas), e nunca chega para dar um documento por bom: quem alterasse os documentos na base de dados podia trocar lá também a chave.
 
 Uma chave dá provas quando é a que está registada ou, se ainda não houver nenhuma, quando fez a assinatura de um documento, de qualquer empresa, que diz ser da versão dela. Com RSA, a chave pública chega para saber se uma assinatura foi feita pelo seu par, mesmo sem saber para quê (`PublicKey::made`, no motor).
 

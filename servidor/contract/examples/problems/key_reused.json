@@ -1,0 +1,9 @@
+{
+  "status": 409,
+  "code": "key_reused",
+  "detail": "Não se pode emitir, porque a chave que assina os documentos tem o número de uma antiga. Avise quem gere o programa: uma chave nova precisa de um número novo.",
+  "errors": [],
+  "to_confirm": [],
+  "retry_after": null,
+  "support_id": null
+}

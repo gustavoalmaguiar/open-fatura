@@ -241,9 +241,9 @@ impl Signing {
     }
 
     /// What the database keeps of it, as `\x...`.
-    pub fn key_hash(&self) -> String {
-        let hash = Sha256::digest(self.key().to_der().unwrap());
-        let digits: String = hash.iter().map(|byte| format!("{byte:02x}")).collect();
+    pub fn key_text(&self) -> String {
+        let der = self.key().to_der().unwrap();
+        let digits: String = der.iter().map(|byte| format!("{byte:02x}")).collect();
         format!("\\x{digits}")
     }
 
@@ -915,7 +915,7 @@ impl Setup {
         document.content_hash = hash.iter().map(|byte| format!("{byte:02x}")).collect();
         sqlx::query("select issue_document($1, $2::bytea)")
             .bind(sqlx::types::Json(&document))
-            .bind(self.signing.key_hash())
+            .bind(self.signing.key_text())
             .execute(&mut self.app)
             .await
             .unwrap();
@@ -951,7 +951,7 @@ impl Setup {
 /// Saves a document without the application, some seconds away from now.
 pub fn saving(document: &Document, seconds: i64, signing: &Signing) -> String {
     let json = serde_json::to_string(document).unwrap();
-    let key = signing.key_hash();
+    let key = signing.key_text();
     format!(
         "select issue_document(jsonb_set('{json}', '{{saved_at}}',
              to_jsonb(floor(extract(epoch from now()))::bigint + {seconds})), '{key}')"

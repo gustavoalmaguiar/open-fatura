@@ -2,7 +2,7 @@
 use crate::access::{Session, begin_for};
 use crate::document::{Document, DocumentTax, Issued, MotorLine};
 use crate::draft::{Draft, DraftCustomer};
-use crate::integrity::{Keys, Problem, Stored, hash_of};
+use crate::integrity::{Keys, Problem, Stored};
 use crate::letters::{blank_field, unprintable};
 use crate::print::PrintingError;
 use crate::saft::{is_generated, product, with_invoice};
@@ -641,7 +641,7 @@ impl Issuer {
         }
     }
 
-    /// Gives the hash of the public key, for the database to see if it's the one of this version.
+    /// Gives the public key, for the database to see if it's the one of this version.
     async fn sign(
         &self,
         document: &mut Document,
@@ -667,7 +667,8 @@ impl Issuer {
             .map_err(|_| IssueError::Signer(SignerError::BadAnswer))?;
         document.signature = signature;
         document.key_version = version;
-        hash_of(key).ok_or(IssueError::Signer(SignerError::UnknownKey(version)))
+        key.to_der()
+            .map_err(|_| IssueError::Signer(SignerError::UnknownKey(version)))
     }
 }
 
