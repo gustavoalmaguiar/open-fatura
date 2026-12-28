@@ -89,7 +89,7 @@ SABOTAGES = [
     ("any date", "servidor/migrations/0001_tables.sql", "date date not null check (date between '2000-01-01' and '9999-12-31')", "date date not null", ["--test", "protections"]),
     ("any tax point", "servidor/migrations/0001_tables.sql", "tax_point_date date not null check (tax_point_date between '2000-01-01' and '9999-12-31')", "tax_point_date date not null", ["--test", "protections"]),
     ("no lock on the series", "servidor/migrations/0002_issue.sql", "        for no key update;\n    if not found then\n        return;", "        ;\n    if not found then\n        return;", ["--test", "cancelling"]),
-    ("time from the start of the transaction", "servidor/migrations/0002_issue.sql", "date_trunc('second', clock_timestamp());\n    now :=", "date_trunc('second', now());\n    now :=", ["--test", "failures"]),
+    ("time from the start of the transaction", "servidor/migrations/0002_issue.sql", "date_trunc('second', clock_timestamp());\n    now :=", "date_trunc('second', now());\n    now :=", ["--test", "issuing"]),
     ("stopped not told", "servidor/migrations/0002_issue.sql", "stopped := exists (", "stopped := false and exists (", ["--test", "cancelling"]),
     ("database accepts any time", "servidor/migrations/0012_keys.sql", "if document.saved_at not between date_trunc('second', transaction_timestamp())\n        and clock_timestamp()\n    then", "if false then", ["--test", "issuing"]),
     ("database accepts no lines", "servidor/migrations/0012_keys.sql", "raise exception 'a document needs lines' using errcode = 'restrict_violation';", "null;", ["--test", "issuing"]),
