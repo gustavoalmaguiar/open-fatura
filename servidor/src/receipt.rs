@@ -17,8 +17,8 @@ use crate::received::ReceiptTotals;
 use crate::writing::begin_to_write;
 use open_fatura_motor::saft::{self, InvoiceStatus, InvoiceType, SaftError, StatusChange};
 use open_fatura_motor::{
-    Amounts, Decimal, DocumentNumber, LastDocument, NumberingError, QrFields, Warning, is_date,
-    parse_decimal,
+    Amounts, Decimal, DocumentNumber, LastDocument, NumberingError, QrError, QrFields, Warning,
+    is_date, parse_decimal,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -239,8 +239,7 @@ pub enum ReceiptProblemCode {
     SeriesFull,
     /// It isn't a series of receipts.
     WrongSeries,
-    /// SAF-T or the QR code can't have it, for a reason that has no code. The customer comes from the invoices, and
-    /// an old one can have something that is refused today.
+    /// The QR code can't have the customer of this invoice. An old one can have something that is refused today.
     Refused,
     /// This version of the program doesn't say who makes it. It isn't about any field, so that one is empty.
     NoProducer,
@@ -855,13 +854,8 @@ impl Found {
         amounts
     }
 
-    /// What was received and what was withheld. `today` is only known with a series.
-    fn money(
-        &mut self,
-        content: &ReceiptContent,
-        date: Option<&str>,
-        today: Option<&str>,
-    ) -> Vec<Decimal> {
+    /// What was received and what was withheld.
+    fn money(&mut self, content: &ReceiptContent, date: Option<&str>, today: &str) -> Vec<Decimal> {
         use ReceiptProblemCode as Code;
         let mut amounts = Vec::new();
         for (number, payment) in (1..).zip(&content.payments) {
@@ -871,7 +865,7 @@ impl Found {
             amounts.extend(self.amount(&payment.amount, "payments.amount", number));
             if let Some(code) = wrong_date(&payment.date) {
                 self.add(code, "payments.date", Some(number));
-            } else if today.is_some_and(|today| &*payment.date > today) {
+            } else if &*payment.date > today {
                 self.add(Code::PaymentInFuture, "payments.date", Some(number));
             } else if date.is_some_and(|date| &*payment.date > date) {
                 self.add(Code::PaymentAfterReceipt, "payments.date", Some(number));
@@ -1032,18 +1026,9 @@ impl Issuer {
                 return Err(refuse(tx, company, problem).await?.into());
             }
         };
-        let date = match (&review.date, &content.date) {
-            // Without a series, there was nowhere to read it from.
-            (None, None) => {
-                let today = "select (statement_timestamp() at time zone time_zone)::date::text
-                    from companies where id = current_company()";
-                Some(sqlx::query_scalar(today).fetch_one(&mut *tx).await?)
-            }
-            (date, _) => date.clone(),
-        };
         Ok(ReceiptCheck {
             to_confirm: review.warnings(),
-            date,
+            date: review.date,
             problems: review.problems,
             repeated: review.repeated,
             totals: review.totals,
@@ -1105,6 +1090,15 @@ impl Issuer {
                 }
             }
         }
+        let today = match &series {
+            Some(series) => series.today().to_string(),
+            // Whoever hasn't chosen one still sees what is wrong with the days.
+            None => {
+                let today = "select (statement_timestamp() at time zone time_zone)::date::text
+                    from companies where id = current_company()";
+                sqlx::query_scalar(today).fetch_one(&mut *tx).await?
+            }
+        };
         let written = content.date.as_deref();
         let date = match (written, written.and_then(wrong_date)) {
             (_, Some(code)) => {
@@ -1112,7 +1106,7 @@ impl Issuer {
                 None
             }
             (Some(date), None) => Some(date),
-            (None, None) => series.as_ref().map(Series::today),
+            (None, None) => Some(today.as_str()),
         };
         let mut next = None;
         if let (Some(series), Some(date)) = (&series, date) {
@@ -1135,7 +1129,7 @@ impl Issuer {
             }
         }
         let lines = found.lines(content, &settled, date);
-        let money = found.money(content, date, series.as_ref().map(Series::today));
+        let money = found.money(content, date, &today);
         let sum = total(&lines);
         let is_complete = lines.len() == content.lines.len()
             && money.len() == content.payments.len() + content.withholdings.len();
@@ -1193,7 +1187,7 @@ impl Issuer {
         // The customer as the last of these invoices to be issued has it, whatever its date. The clock can go
         // back, but a NIF is only ever added, so one that has it is always later. Only the QR code can refuse
         // it: the money came in, whatever an old invoice has.
-        let customer = documents.iter().max_by_key(|it| {
+        let customer = (1..).zip(&documents).max_by_key(|(_, it)| {
             (
                 it.customer_nif != FINAL_CONSUMER_NIF,
                 it.issued_at,
@@ -1201,7 +1195,7 @@ impl Issuer {
                 it.number,
             )
         });
-        let customer = customer.ok_or(IssueError::NotFound)?;
+        let (customer_line, customer) = customer.ok_or(IssueError::NotFound)?;
         let producer = &self.producer;
         let receipt = Receipt {
             company_id: company,
@@ -1263,11 +1257,13 @@ impl Issuer {
         let kinds: Vec<_> = documents.iter().filter_map(|it| it.kind()).collect();
         match receipt.check(&kinds) {
             Ok(()) => review.receipt = Some(receipt),
-            Err(IssueError::Invalid(_) | IssueError::Qr(_)) => {
+            // The NIF and the country of the customer. Nobody can write the rest, so there it's a failure of the
+            // program, and it goes to the log.
+            Err(IssueError::Qr(QrError::InvalidField("B" | "C"))) => {
                 review.problems.push(ReceiptProblem {
                     code: Code::Refused,
-                    field: "",
-                    line: None,
+                    field: "lines.document_id",
+                    line: Some(customer_line),
                     value: None,
                 })
             }
