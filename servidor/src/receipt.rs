@@ -5,10 +5,10 @@
 //! the log. That finds a receipt that was changed, deleted or made up in only one of the two places.
 //! Someone who can write in both, and knows how, can change one without anybody noticing.
 
-use crate::access::{Session, begin_for};
+use crate::access::{Session, begin_for, set_session};
 use crate::cancel::check_in_saft;
 use crate::document::sha256;
-use crate::integrity::Problem;
+use crate::integrity::{Problem, snapshot};
 use crate::issue::{
     FINAL_CONSUMER_NIF, IssueError, Issuer, Series, confirm, log_confirmed, refuse,
 };
@@ -18,8 +18,8 @@ use crate::rows::Rows;
 use crate::writing::begin_to_write;
 use open_fatura_motor::saft::{self, InvoiceStatus, InvoiceType, SaftError, StatusChange};
 use open_fatura_motor::{
-    Amounts, Decimal, DocumentNumber, LastDocument, NumberingError, QrFields, Warning, is_date,
-    parse_decimal,
+    Amounts, Decimal, DocumentNumber, LastDocument, NumberingError, QrError, QrFields, Warning,
+    is_date, parse_decimal,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -47,7 +47,7 @@ const PAGE: i64 = 1000;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReceiptContent {
     pub series_id: Uuid,
-    /// `None` for the day in which it's issued.
+    /// `None` for today, but only to ask. Issuing needs the one that [`ReceiptCheck`] showed.
     pub date: Option<String>,
     pub lines: Vec<ReceiptContentLine>,
     /// Empty if it's only for what was withheld (docs/duvidas-at.md, 5.14).
@@ -240,6 +240,10 @@ pub enum ReceiptProblemCode {
     SeriesFull,
     /// It isn't a series of receipts.
     WrongSeries,
+    /// The QR code can't have the customer of this invoice. An old one can have something that is refused today.
+    Refused,
+    /// This version of the program doesn't say who makes it. It isn't about any field, so that one is empty.
+    NoProducer,
 }
 
 /// Why a receipt wasn't issued. No number was used.
@@ -296,11 +300,7 @@ pub struct CancelReceiptRequest<'a> {
 impl Receipt {
     pub(crate) fn totals(&self) -> ReceiptTotals {
         // It was checked when it was issued, and after reading it.
-        let text = |sum: Option<Decimal>| {
-            let mut sum = sum.unwrap_or_default();
-            sum.rescale(2);
-            sum.to_string()
-        };
+        let text = |sum: Option<Decimal>| euros(sum.unwrap_or_default());
         ReceiptTotals {
             total: self.total.clone(),
             received: text(sum(self.payments.iter().map(|it| &it.amount))),
@@ -856,13 +856,8 @@ impl Found {
         amounts
     }
 
-    /// What was received and what was withheld. `today` is only known with a series.
-    fn money(
-        &mut self,
-        content: &ReceiptContent,
-        date: Option<&str>,
-        today: Option<&str>,
-    ) -> Vec<Decimal> {
+    /// What was received and what was withheld.
+    fn money(&mut self, content: &ReceiptContent, date: Option<&str>, today: &str) -> Vec<Decimal> {
         use ReceiptProblemCode as Code;
         let mut amounts = Vec::new();
         for (number, payment) in (1..).zip(&content.payments) {
@@ -872,7 +867,7 @@ impl Found {
             amounts.extend(self.amount(&payment.amount, "payments.amount", number));
             if let Some(code) = wrong_date(&payment.date) {
                 self.add(code, "payments.date", Some(number));
-            } else if today.is_some_and(|today| &*payment.date > today) {
+            } else if &*payment.date > today {
                 self.add(Code::PaymentInFuture, "payments.date", Some(number));
             } else if date.is_some_and(|date| &*payment.date > date) {
                 self.add(Code::PaymentAfterReceipt, "payments.date", Some(number));
@@ -900,72 +895,161 @@ impl Found {
     }
 }
 
+async fn series_kind(tx: &mut PgConnection, series: Uuid) -> Result<Option<String>, sqlx::Error> {
+    let kind = "select kind from series where company_id = current_company() and id = $1";
+    let kind = sqlx::query_scalar(kind).bind(series);
+    kind.fetch_optional(tx).await
+}
+
+/// Always with cents.
+fn euros(mut amount: Decimal) -> String {
+    amount.rescale(2);
+    amount.to_string()
+}
+
 fn total(amounts: &[Decimal]) -> Option<Decimal> {
     let mut amounts = amounts.iter();
     amounts.try_fold(Decimal::ZERO, |sum, it| sum.checked_add(*it))
 }
 
-impl Issuer {
-    /// Issues a receipt. If there is already one with this identifier and the same content, gives that one.
-    ///
-    /// The number, the time and the saving are in the same transaction, with the documents and the series
-    /// locked. If anything fails, nothing is saved and the number isn't used.
-    pub async fn issue_receipt(
-        &self,
-        request: ReceiptRequest<'_>,
-    ) -> Result<IssuedReceipt, ReceiptError> {
-        let ReceiptRequest {
-            company,
-            session,
-            receipt: id,
-            content,
-            confirmed,
-        } = request;
-        let (mut tx, _) = begin_to_write(&self.pool, company, session).await?;
-        let list = [
-            &content.lines.len(),
-            &content.payments.len(),
-            &content.withholdings.len(),
-        ];
-        if list.into_iter().any(|it| *it > LONGEST) {
-            let mut found = Found::default();
-            found.add(ReceiptProblemCode::TooManyLines, "lines", None);
-            return Err(ReceiptError::Invalid(found.0));
-        }
+/// What a receipt would have, and everything that keeps it from being issued.
+struct Review {
+    /// `None` while the one that was asked for isn't a date.
+    date: Option<String>,
+    /// `None` while they can't be added up.
+    totals: Option<ReceiptTotals>,
+    problems: Vec<ReceiptProblem>,
+    clock: Vec<Warning>,
+    /// The lines, from 1, that another receipt already has.
+    repeated: Vec<u16>,
+    /// Without its hash. `None` if there are problems.
+    receipt: Option<Receipt>,
+}
 
-        let documents: Vec<Uuid> = content.lines.iter().map(|it| it.document_id).collect();
-        sqlx::query("select hold_settled($1)")
-            .bind(&documents)
-            .execute(&mut *tx)
-            .await?;
-        let kind: Option<String> = sqlx::query_scalar(
-            "select kind from series where company_id = current_company() and id = $1",
-        )
-        .bind(content.series_id)
-        .fetch_optional(&mut *tx)
-        .await?;
+impl Review {
+    /// The ones that someone has to confirm.
+    fn warnings(&self) -> Vec<ReceiptWarning> {
+        let clock = self.clock.iter().map(|warning| match warning {
+            Warning::FutureDate => ReceiptWarning::FutureDate,
+            Warning::ClockBehind => ReceiptWarning::ClockBehind,
+        });
+        let repeated = (!self.repeated.is_empty()).then_some(ReceiptWarning::RepeatedReceipt);
+        clock.chain(repeated).collect()
+    }
+}
+
+impl ReceiptContent {
+    /// Whether each payment has a day that exists.
+    fn has_days(&self) -> bool {
+        self.payments
+            .iter()
+            .all(|it| wrong_date(&it.date).is_none())
+    }
+
+    fn too_long(&self) -> Option<ReceiptProblem> {
+        let sizes = [
+            self.lines.len(),
+            self.payments.len(),
+            self.withholdings.len(),
+        ];
+        let is_too_long = sizes.into_iter().any(|it| it > LONGEST);
+        is_too_long.then_some(ReceiptProblem {
+            code: ReceiptProblemCode::TooManyLines,
+            field: "lines",
+            line: None,
+            value: None,
+        })
+    }
+}
+
+/// What would happen if a receipt was issued now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReceiptCheck {
+    /// The date that it would have. `None` while the one that was asked for isn't valid.
+    pub date: Option<String>,
+    /// Everything that keeps it from being issued. If it's empty, issuing only needs what is in `to_confirm`.
+    pub problems: Vec<ReceiptProblem>,
+    pub to_confirm: Vec<ReceiptWarning>,
+    /// The lines of `RepeatedReceipt`, from 1.
+    pub repeated: Vec<u16>,
+    /// `None` while they can't be calculated.
+    pub totals: Option<ReceiptTotals>,
+}
+
+impl Issuer {
+    /// What is wrong with a receipt, and what someone has to confirm. Nothing is saved and nobody waits for it.
+    /// Anyone in the company can ask, also whoever only reads.
+    ///
+    /// Issuing goes through the same `examine`, so what passes here is issued, unless something
+    /// changes in between. A receipt with this identifier that was already issued is
+    /// [`AlreadyIssued`](ReceiptError::AlreadyIssued), whatever it has.
+    pub async fn check_receipt(
+        &self,
+        company: Uuid,
+        session: &Session,
+        receipt: Uuid,
+        content: &ReceiptContent,
+    ) -> Result<ReceiptCheck, ReceiptError> {
+        // All of it from the same moment. Someone can issue another receipt in the meantime, and one half from
+        // before and the other from after would look like a change, and stop the company.
+        let mut tx = snapshot(&self.pool, company).await?;
+        set_session(&mut tx, session).await?;
+        if let Some(problem) = content.too_long() {
+            return Ok(ReceiptCheck {
+                date: None,
+                problems: vec![problem],
+                to_confirm: Vec::new(),
+                repeated: Vec::new(),
+                totals: None,
+            });
+        }
+        let is_issued = "select exists (
+            select from receipts where company_id = current_company() and id = $1
+        )";
+        if sqlx::query_scalar(is_issued)
+            .bind(receipt)
+            .fetch_one(&mut *tx)
+            .await?
+        {
+            return Err(ReceiptError::AlreadyIssued);
+        }
+        let kind = series_kind(&mut tx, content.series_id).await?;
         let series = match kind.as_deref() {
-            Some(RECEIPT) => Some(Series::lock(&mut tx, content.series_id).await?),
+            Some(RECEIPT) => Some(Series::read(&mut tx, content.series_id).await?),
             _ => None,
         };
-        // Only now, because the same request may have been issued while this one waited.
-        let stored: Option<Json<StoredReceipt>> =
-            sqlx::query_scalar("select issued_receipt_json($1)")
-                .bind(id)
-                .fetch_one(&mut *tx)
-                .await?;
-        if let Some(Json(stored)) = stored {
-            return match stored.check() {
-                Ok(issued) if issued.receipt.is_from(content) => Ok(issued),
-                Ok(_) => Err(ReceiptError::AlreadyIssued),
-                Err(problem) => Err(refuse(tx, company, problem).await?.into()),
-            };
-        }
+        let review = self.examine(&mut tx, company, receipt, content, series, kind.is_some());
+        let review = match review.await? {
+            Ok(review) => review,
+            Err(problem) => {
+                // The other one can't save anything.
+                drop(tx);
+                let tx = begin_for(&self.pool, company, session).await?;
+                return Err(refuse(tx, company, problem).await?.into());
+            }
+        };
+        Ok(ReceiptCheck {
+            to_confirm: review.warnings(),
+            date: review.date,
+            problems: review.problems,
+            repeated: review.repeated,
+            totals: review.totals,
+        })
+    }
 
-        if !self.producer.is_known() {
-            return Err(IssueError::NoProducer.into());
-        }
-
+    /// Everything about a receipt that isn't issued yet. `series` is `None` if it isn't one of receipts, and
+    /// `exists` says whether there is one at all. The outer error is of whoever asks, and the inner one is
+    /// something that was changed.
+    async fn examine(
+        &self,
+        tx: &mut PgConnection,
+        company: Uuid,
+        id: Uuid,
+        content: &ReceiptContent,
+        series: Option<Series>,
+        exists: bool,
+    ) -> Result<Result<Review, Problem>, ReceiptError> {
+        let documents: Vec<Uuid> = content.lines.iter().map(|it| it.document_id).collect();
         // What is outstanding comes from all of these. What is left of a debit note also depends on the other
         // notes of its invoice.
         let invoices: Vec<Uuid> = sqlx::query_scalar(
@@ -976,28 +1060,45 @@ impl Issuer {
         .fetch_all(&mut *tx)
         .await?;
         for invoice in invoices {
-            if let Err(problem) = self.check_related(&mut tx, invoice).await? {
-                return Err(refuse(tx, company, problem).await?.into());
+            if let Err(problem) = self.check_related(tx, invoice).await? {
+                return Ok(Err(problem));
             }
         }
-        if let Err(problem) = check_receipts_of(&mut tx, &documents).await? {
-            return Err(refuse(tx, company, problem).await?.into());
+        if let Err(problem) = check_receipts_of(tx, &documents).await? {
+            return Ok(Err(problem));
         }
-        let settled = Settled::read(&mut tx, &documents).await?;
+        let settled = Settled::read(tx, &documents).await?;
 
         use ReceiptProblemCode as Code;
         let mut found = Found::default();
+        // Before the rest, because the QR code can't have a blank one. Issuing never gets here like this.
+        if !self.producer.is_known() {
+            found.add(Code::NoProducer, "", None);
+        }
+        // Whoever hasn't chosen a series still sees what is wrong with the days, and that nobody can issue.
+        let (today, stopped) = match &series {
+            Some(series) => (series.today().to_string(), series.stopped),
+            None => {
+                let query =
+                    "select (statement_timestamp() at time zone time_zone)::date::text, exists (
+                        select from integrity_failures
+                        where company_id = current_company() and closed_at is null
+                    )
+                    from companies where id = current_company()";
+                sqlx::query_as(query).fetch_one(&mut *tx).await?
+            }
+        };
+        if stopped {
+            return Err(IssueError::Stopped.into());
+        }
         let mut last = None;
         match &series {
-            None if kind.is_none() => found.add(Code::NotFound, "series_id", None),
+            None if !exists => found.add(Code::NotFound, "series_id", None),
             None => found.add(Code::WrongSeries, "series_id", None),
             Some(series) => {
-                if series.stopped {
-                    return Err(IssueError::Stopped.into());
-                }
-                last = match last_receipt(&mut tx, series, content.series_id).await? {
+                last = match last_receipt(tx, series, content.series_id).await? {
                     Ok(last) => last,
-                    Err(problem) => return Err(refuse(tx, company, problem).await?.into()),
+                    Err(problem) => return Ok(Err(problem)),
                 };
                 if series.closed {
                     found.add(Code::SeriesClosed, "series_id", None);
@@ -1011,7 +1112,7 @@ impl Issuer {
                 None
             }
             (Some(date), None) => Some(date),
-            (None, None) => series.as_ref().map(Series::today),
+            (None, None) => Some(today.as_str()),
         };
         let mut next = None;
         if let (Some(series), Some(date)) = (&series, date) {
@@ -1034,7 +1135,7 @@ impl Issuer {
             }
         }
         let lines = found.lines(content, &settled, date);
-        let money = found.money(content, date, series.as_ref().map(Series::today));
+        let money = found.money(content, date, &today);
         let sum = total(&lines);
         let is_complete = lines.len() == content.lines.len()
             && money.len() == content.payments.len() + content.withholdings.len();
@@ -1042,35 +1143,38 @@ impl Issuer {
             let value = sum.map(|sum| sum.to_string());
             found.with(Code::DoesNotAddUp, "payments", None, value);
         }
-        // The last two are never missing if nothing is wrong.
-        let (Some((series, date, next)), Some(total), true) = (next, sum, found.0.is_empty())
-        else {
-            return Err(ReceiptError::Invalid(found.0));
+        let (received, withheld) = money.split_at(content.payments.len().min(money.len()));
+        let totals = match (sum, total(received), total(withheld)) {
+            (Some(sum), Some(received), Some(withheld)) if is_complete => Some(ReceiptTotals {
+                total: euros(sum),
+                received: euros(received),
+                withheld: euros(withheld),
+            }),
+            _ => None,
         };
-
-        let mut warnings: Vec<_> = next
-            .warnings
-            .iter()
-            .map(|warning| match warning {
-                Warning::FutureDate => ReceiptWarning::FutureDate,
-                Warning::ClockBehind => ReceiptWarning::ClockBehind,
-            })
-            .collect();
-        let repeated = repeated_lines(&mut tx, content, date).await?;
-        if !repeated.is_empty() {
-            warnings.push(ReceiptWarning::RepeatedReceipt);
-        }
-        let missing: Vec<_> = warnings
-            .iter()
-            .copied()
-            .filter(|it| !confirmed.contains(it))
-            .collect();
-        if !missing.is_empty() {
-            return Err(ReceiptError::NeedsConfirmation {
-                warnings: missing,
-                repeated,
-            });
-        }
+        let mut review = Review {
+            date: date.map(str::to_string),
+            totals,
+            clock: next
+                .as_ref()
+                .map(|(_, _, next)| next.warnings.clone())
+                .unwrap_or_default(),
+            repeated: match date {
+                // Postgres only takes days that exist, and someone may not have chosen one yet.
+                Some(date) if is_complete && content.has_days() => {
+                    repeated_lines(tx, content, date).await?
+                }
+                _ => Vec::new(),
+            },
+            problems: found.0,
+            receipt: None,
+        };
+        // The last two are never missing if nothing is wrong.
+        let (Some((series, date, next)), Some(total), true) =
+            (next, sum, review.problems.is_empty())
+        else {
+            return Ok(Ok(review));
+        };
 
         let sequence = next.sequence.to_string();
         let number = DocumentNumber {
@@ -1089,7 +1193,7 @@ impl Issuer {
         // The customer as the last of these invoices to be issued has it, whatever its date. The clock can go
         // back, but a NIF is only ever added, so one that has it is always later. Only the QR code can refuse
         // it: the money came in, whatever an old invoice has.
-        let customer = documents.iter().max_by_key(|it| {
+        let customer = (1..).zip(&documents).max_by_key(|(_, it)| {
             (
                 it.customer_nif != FINAL_CONSUMER_NIF,
                 it.issued_at,
@@ -1097,9 +1201,9 @@ impl Issuer {
                 it.number,
             )
         });
-        let customer = customer.ok_or(IssueError::NotFound)?;
+        let (customer_line, customer) = customer.ok_or(IssueError::NotFound)?;
         let producer = &self.producer;
-        let mut receipt = Receipt {
+        let receipt = Receipt {
             company_id: company,
             id,
             series_id: content.series_id,
@@ -1157,7 +1261,103 @@ impl Issuer {
             content_hash: String::new(),
         };
         let kinds: Vec<_> = documents.iter().filter_map(|it| it.kind()).collect();
-        receipt.check(&kinds)?;
+        match receipt.check(&kinds) {
+            Ok(()) => review.receipt = Some(receipt),
+            // The NIF and the country of the customer. Nobody can write the rest, so there it's a failure of the
+            // program, and it goes to the log.
+            Err(IssueError::Qr(QrError::InvalidField("B" | "C"))) => {
+                review.problems.push(ReceiptProblem {
+                    code: Code::Refused,
+                    field: "lines.document_id",
+                    line: Some(customer_line),
+                    value: None,
+                })
+            }
+            Err(error) => return Err(error.into()),
+        }
+        Ok(Ok(review))
+    }
+
+    /// Issues a receipt. If there is already one with this identifier and the same content, gives that one.
+    ///
+    /// The number, the time and the saving are in the same transaction, with the documents and the series
+    /// locked. If anything fails, nothing is saved and the number isn't used.
+    pub async fn issue_receipt(
+        &self,
+        request: ReceiptRequest<'_>,
+    ) -> Result<IssuedReceipt, ReceiptError> {
+        let ReceiptRequest {
+            company,
+            session,
+            receipt: id,
+            content,
+            confirmed,
+        } = request;
+        let (mut tx, _) = begin_to_write(&self.pool, company, session).await?;
+        if let Some(problem) = content.too_long() {
+            return Err(ReceiptError::Invalid(vec![problem]));
+        }
+
+        let documents: Vec<Uuid> = content.lines.iter().map(|it| it.document_id).collect();
+        sqlx::query("select hold_settled($1)")
+            .bind(&documents)
+            .execute(&mut *tx)
+            .await?;
+        let kind = series_kind(&mut tx, content.series_id).await?;
+        let series = match kind.as_deref() {
+            Some(RECEIPT) => Some(Series::lock(&mut tx, content.series_id).await?),
+            _ => None,
+        };
+        // Only now, because the same request may have been issued while this one waited.
+        let stored: Option<Json<StoredReceipt>> =
+            sqlx::query_scalar("select issued_receipt_json($1)")
+                .bind(id)
+                .fetch_one(&mut *tx)
+                .await?;
+        if let Some(Json(stored)) = stored {
+            return match stored.check() {
+                Ok(issued) if issued.receipt.is_from(content) => Ok(issued),
+                Ok(_) => Err(ReceiptError::AlreadyIssued),
+                Err(problem) => Err(refuse(tx, company, problem).await?.into()),
+            };
+        }
+
+        if !self.producer.is_known() {
+            return Err(IssueError::NoProducer.into());
+        }
+
+        let review = self.examine(&mut tx, company, id, content, series, kind.is_some());
+        let mut review = match review.await? {
+            Ok(review) => review,
+            Err(problem) => return Err(refuse(tx, company, problem).await?.into()),
+        };
+        // Midnight may have come since someone saw it, and it would have a day that nobody saw.
+        if content.date.is_none() {
+            review.receipt = None;
+            review.problems.push(ReceiptProblem {
+                code: ReceiptProblemCode::Required,
+                field: "date",
+                line: None,
+                value: None,
+            });
+        }
+        let warnings = review.warnings();
+        // Never missing if nothing is wrong.
+        let Some(mut receipt) = review.receipt else {
+            return Err(ReceiptError::Invalid(review.problems));
+        };
+        let missing: Vec<_> = warnings
+            .iter()
+            .copied()
+            .filter(|it| !confirmed.contains(it))
+            .collect();
+        if !missing.is_empty() {
+            return Err(ReceiptError::NeedsConfirmation {
+                warnings: missing,
+                repeated: review.repeated,
+            });
+        }
+
         receipt.content_hash = receipt.hash();
         let saved = sqlx::query("select issue_receipt($1)")
             .bind(Json(&receipt))
@@ -1178,7 +1378,7 @@ impl Issuer {
             saved => saved?,
         };
         let user_code = &receipt.user_code;
-        log_confirmed(&mut tx, company, user_code, id, &next.warnings).await?;
+        log_confirmed(&mut tx, company, user_code, id, &review.clock).await?;
         if warnings.contains(&ReceiptWarning::RepeatedReceipt) {
             sqlx::query(
                 "insert into audit_log (company_id, user_code, action, details)
@@ -1250,8 +1450,6 @@ impl Issuer {
         } else {
             &[]
         };
-        confirm(warnings, request.confirmed)?;
-
         let mut cancellation = ReceiptCancellation {
             company_id: company,
             receipt_id: receipt,
@@ -1261,11 +1459,13 @@ impl Issuer {
             reason: request.reason.to_string(),
             content_hash: String::new(),
         };
+        // First what someone has to correct, as in a document.
         check_in_saft(
             &cancellation.system_entry_date,
             &cancellation.reason,
             &cancellation.user_code,
         )?;
+        confirm(warnings, request.confirmed)?;
         cancellation.content_hash = cancellation.hash();
         sqlx::query("select cancel_receipt($1)")
             .bind(Json(&cancellation))

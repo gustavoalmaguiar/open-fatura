@@ -205,9 +205,10 @@ Anula-se um documento que foi "invalidamente emitido". O original não pode fica
 1. **Bloqueia o documento**, e antes dele a fatura, se for uma nota. Quem quiser anular o mesmo espera. A hora lê-se depois disso.
 2. **Confirma quem pede.** Só um administrador da empresa anula.
 3. **Confere o documento.** Se foi alterado, a empresa pára e nada se anula. Se já estava anulado, devolve a anulação que existe, mesmo que o motivo agora seja outro. Se tiver notas ou recibos por anular, recusa. A lei só o diz das notas ([dúvida 5.12](duvidas-at.md)).
-4. **Pede confirmação** de que o original não ficou com o cliente e, se o relógio estiver atrasado, de que a hora está certa. As duas ficam em `audit_log`.
+4. **Pede confirmação de que o original não ficou com o cliente**, que fica em `audit_log`.
 5. **Confirma que o motivo cabe no SAF-T:** entre 1 e 50 caracteres, e não só espaços.
-6. **Grava** a anulação e o seu registo em `audit_log`, na mesma transação, através de uma função da base de dados.
+6. **Se o relógio estiver atrasado, pede confirmação** de que a hora está certa, que também fica em `audit_log`. Vem depois do que a pessoa tem de corrigir, para ninguém confirmar e ser recusado a seguir.
+7. **Grava** a anulação e o seu registo em `audit_log`, na mesma transação, através de uma função da base de dados.
 
 `Issuer::issue` devolve sempre o documento juntamente com a anulação, se houver. Assim, quem voltar a pedir uma fatura anulada fica a saber.
 
@@ -234,6 +235,15 @@ O programa não sabe o que já foi devolvido. Por isso, uma fatura pode mostrar 
 O recibo copia os dados do cliente da fatura mais recente que liquida, e dá sempre preferência a uma que já tenha o NIF. Uma nota de débito conta como a fatura que corrige, porque só repete os dados dela, que podem ser antigos. Só o código QR os pode recusar. Uma fatura antiga com um NIF que hoje já não se aceita continua a poder dar-se como recebida, porque o dinheiro entrou.
 
 Anular um recibo segue as mesmas regras de uma fatura, e o que ele liquidou volta a faltar.
+
+### Verificar sem emitir
+
+`Issuer::check_receipt` diz o que está errado num recibo, o que é preciso confirmar, a data que teria e os totais. Não grava nada, não bloqueia ninguém, e quem só lê também pode perguntar.
+
+- **Usa as mesmas regras da emissão** (`examine`), por isso o que passa aqui é emitido, se nada mudar entretanto. Quase todos os testes que emitem um recibo perguntam antes e comparam as duas respostas.
+- **Lê tudo do mesmo instante.** Se alguém emitir outro recibo a meio, metade da resposta de antes e metade de depois parecia uma alteração na base de dados, e parava a empresa sem razão.
+- **Um recibo que já existe** dá sempre `AlreadyIssued`, mesmo com outro conteúdo.
+- **Para emitir é preciso a data que a pessoa viu.** Sem data, a verificação diz a de hoje. A emissão recusa: a meia-noite pode ter passado entretanto, e o recibo sairia com um dia que ninguém viu, até noutro ano.
 
 ### Ver os recibos e o que falta receber
 

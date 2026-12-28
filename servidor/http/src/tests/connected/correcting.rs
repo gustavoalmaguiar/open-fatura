@@ -405,7 +405,7 @@ async fn receive(server: &Connected, document: Uuid, amount: &str) -> Uuid {
     let shown = ana.gets(Request::GetDocument, document).await;
     let content = ReceiptContent {
         series_id: series,
-        date: None,
+        date: Some(shown["date"].as_str().unwrap().into()),
         lines: vec![ReceiptContentLine {
             document_id: document,
             amount: amount.into(),
