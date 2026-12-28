@@ -282,10 +282,14 @@ async fn a_file_that_takes_too_long_is_given_up() {
     let before = log::WRITTEN.with_borrow(Vec::len);
     let got = server.send(&ask).await;
     got.refuses(Request::ExportSaft, Code::InternalError);
-    // Whoever reads the log sees it once, and not that it goes on.
+    // Whoever reads the log sees it once. A busy machine can choose who says it.
     let written = log::WRITTEN.with_borrow(|it| it[before..].to_vec());
     assert_eq!(written.len(), 1, "{written:?}");
-    assert!(written[0].ends_with("was given up"), "{written:?}");
+    let either = ["was given up", "says how it ends"];
+    assert!(
+        either.iter().any(|it| written[0].ends_with(it)),
+        "{written:?}"
+    );
     // What stopped it is still there. By itself, it would only end after waiting for Postgres for 10 seconds.
     is_empty_in(&server, LONG / 4).await;
     admin.execute("rollback").await.unwrap();

@@ -22,7 +22,7 @@ use axum::http::Method as HttpMethod;
 use axum::middleware::map_response;
 use axum::response::Response;
 use axum::routing::{MethodFilter, get, on};
-use open_fatura_servidor_contract::{Code, Method, Request};
+use open_fatura_servidor_contract::{Code, Method, Problem, Request};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
@@ -146,7 +146,8 @@ async fn handle(app: Arc<App>, request: Request, http: HttpRequest) -> Response 
     let ending = entry.clone();
     let services = Arc::clone(&app.services);
     let left = app.limits.answer.saturating_sub(spent);
-    // A little sooner, so that whoever asked hears that it was given up, and the log too.
+    // A little sooner, so that the log says that the file was given up, and not only that nobody waits. If the
+    // machine is too busy for that, whoever gives up first says it, and the other one is silent.
     let until = Instant::now() + left.saturating_sub(SOONER);
     let files = (Arc::clone(&app.exports), until);
     let task = async move {
@@ -155,7 +156,7 @@ async fn handle(app: Arc<App>, request: Request, http: HttpRequest) -> Response 
         let answer = answer(&services, &files, request, asked).await;
         hold(finish(&ending, answer, &limits), places)
     };
-    match app.work.run(task, left).await {
+    match app.work.run(task, left, never_ended(entry.clone())).await {
         Ok(response) => response,
         Err(why) => finish(&entry, Err(why.into()), &limits),
     }
@@ -174,7 +175,7 @@ impl App {
             let _check = check;
             people::who_asks(&services.access, &session, request).await
         };
-        let person = match self.work.run(task, self.limits.answer).await {
+        let person = match self.work.run(task, self.limits.answer, |_| {}).await {
             // Nothing that was asked for started yet.
             Err(NoResult::TooLong) => return Err(busy().because("the session took too long")),
             person => person??,
@@ -214,11 +215,25 @@ impl App {
     }
 }
 
+/// Says it with the same `support_id` as the line before, which promised it. Whoever asked already has an answer.
+pub(crate) fn never_ended(entry: Entry) -> impl FnOnce(NoResult) + Send + 'static {
+    move |why| {
+        let cause = match why {
+            NoResult::Panicked => "it panicked after nobody waited",
+            NoResult::TooLong | NoResult::Busy => "it never ended, and was given up",
+        };
+        let code = Code::InternalError;
+        entry.end(Problem::from(code).status, Some(code), Some(&cause.into()));
+    }
+}
+
 impl From<NoResult> for Failure {
     fn from(why: NoResult) -> Self {
         match why {
             NoResult::Busy => busy(),
-            NoResult::TooLong => Self::internal("nobody waits any longer, but it goes on"),
+            NoResult::TooLong => Self::given_up(
+                "nobody waits any longer. If it goes on, another line says how it ends",
+            ),
             NoResult::Panicked => Self::internal("it panicked"),
         }
     }

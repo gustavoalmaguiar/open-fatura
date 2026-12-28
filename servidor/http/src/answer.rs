@@ -135,12 +135,22 @@ pub(crate) struct Failure {
     pub(crate) problem: Box<Problem>,
     /// What happened, for the log. It's never what an error says about itself.
     cause: Option<Cause>,
+    /// It took too long. It isn't a result, so the log only has the first one of each request.
+    gives_up: bool,
 }
 
 impl Failure {
     /// Nobody knows whether it was done, and asking again may not help.
     pub fn internal(cause: impl Into<Cause>) -> Self {
         Self::from(Code::InternalError).because(cause)
+    }
+
+    /// Whoever did it or whoever waited for it gave up, because it took too long.
+    pub fn given_up(cause: impl Into<Cause>) -> Self {
+        Self {
+            gives_up: true,
+            ..Self::internal(cause)
+        }
     }
 
     pub fn because(self, cause: impl Into<Cause>) -> Self {
@@ -164,6 +174,7 @@ impl From<Problem> for Failure {
         Self {
             problem: problem.into(),
             cause: None,
+            gives_up: false,
         }
     }
 }
@@ -228,9 +239,14 @@ pub(crate) fn not_done(error: &sqlx::Error) -> Failure {
     }
 }
 
-/// Writes it in the log and gives what goes back.
+/// Writes it in the log and gives what goes back. A result always goes there, even if someone gave up before: it can
+/// be the only one to say that a document was issued.
 pub(crate) fn finish(entry: &Entry, result: Result<Answer, Failure>, limits: &Limits) -> Response {
-    let Failure { mut problem, cause } = match result {
+    let Failure {
+        mut problem,
+        cause,
+        gives_up,
+    } = match result {
         Ok(answer) => {
             entry.end(answer.status.as_u16(), None, None);
             return answer.into_response(limits);
@@ -240,7 +256,9 @@ pub(crate) fn finish(entry: &Entry, result: Result<Answer, Failure>, limits: &Li
     if problem.code == Code::InternalError {
         problem.support_id = Some(entry.id.to_string());
     }
-    entry.end(problem.status, Some(problem.code), cause.as_ref());
+    if !gives_up || entry.is_first_to_give_up() {
+        entry.end(problem.status, Some(problem.code), cause.as_ref());
+    }
     refuse(&problem)
 }
 

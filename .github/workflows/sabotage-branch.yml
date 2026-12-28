@@ -1,0 +1,117 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Runs sabotages of a branch when someone asks for them. Each test has a Postgres of its own, and a Mac only
+# has room for 32, so there they wait for each other. AGENTS.md says how to ask.
+#
+# As in a pull request, the code of the branch runs with a token that only reads, and without secrets. It runs
+# in the same jobs that say what happened, so it could make up any result: this helps whoever wrote the branch,
+# and proves nothing about a branch that nobody has read. The summary says which commit it was.
+name: Sabotages of a branch
+run-name: Sabotages of ${{ inputs.branch }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: A branch of this repository
+        required: true
+        type: string
+      names:
+        description: Parts of their names, with ; between them. If empty, the ones about what the branch changes
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+# One at a time, to leave machines for the pull requests. The others wait, and none is cancelled.
+concurrency:
+  group: sabotage-branch
+  queue: max
+
+jobs:
+  plan:
+    name: Choose them
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      commit: ${{ steps.plan.outputs.commit }}
+      jobs: ${{ steps.plan.outputs.jobs }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Every branch, to find the one that was asked for and where it left `main`.
+          fetch-depth: 0
+          persist-credentials: false
+      - id: plan
+        env:
+          BRANCH: ${{ inputs.branch }}
+          NAMES: ${{ inputs.names }}
+        run: scripts/sabotage_branch.py plan
+
+  run:
+    name: Break them (${{ matrix.job.number }})
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        job: ${{ fromJSON(needs.plan.outputs.jobs) }}
+    steps:
+      # The program comes from here and not from the branch, which can be older than it.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: tools
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: code
+          ref: ${{ needs.plan.outputs.commit }}
+          persist-credentials: false
+      - name: Install the Rust version in rust-toolchain.toml
+        working-directory: code
+        run: rustup toolchain install
+      - name: Download the official AT files
+        run: code/scripts/fetch-official-files.sh
+      - name: Get Postgres 18
+        run: |
+          sudo apt-get install --yes --no-install-recommends libnuma1 liburing2
+          code/scripts/fetch-postgres-for-ci.sh "$RUNNER_TEMP/postgres"
+          echo "$RUNNER_TEMP/postgres/usr/lib/postgresql/18/bin" >> "$GITHUB_PATH"
+      - timeout-minutes: 100 # Less than the job, so that what is done is still kept.
+        name: Run the ones of this job
+        env:
+          JOB: ${{ toJSON(matrix.job) }}
+          NUMBER: ${{ matrix.job.number }}
+        run: |
+          mkdir results
+          SABOTAGE_ROOT="$PWD/code" tools/scripts/sabotage_branch.py run "results/$NUMBER.json"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: results-${{ matrix.job.number }}
+          path: results
+          if-no-files-found: ignore
+
+  report:
+    name: Say what happened
+    needs: [plan, run]
+    # Also when one of them isn't caught, or when a job stops half way.
+    if: always() && needs.plan.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: results-*
+          path: results
+      - env:
+          COMMIT: ${{ needs.plan.outputs.commit }}
+          JOBS: ${{ needs.plan.outputs.jobs }}
+        run: scripts/sabotage_branch.py report results

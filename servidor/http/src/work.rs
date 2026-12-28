@@ -33,18 +33,20 @@ impl Work {
         }
     }
 
-    /// `patience` is how long whoever asked waits.
+    /// `patience` is how long whoever asked waits. If it goes on after that and then has no result, `late` hears why:
+    /// nobody else is there to say it.
     pub async fn run<T: Send + 'static>(
         &self,
         task: impl Future<Output = T> + Send + 'static,
         patience: Duration,
+        late: impl FnOnce(NoResult) + Send + 'static,
     ) -> Result<T, NoResult> {
         let Ok(place) = Arc::clone(&self.places).try_acquire_owned() else {
             return Err(NoResult::Busy);
         };
         // The connection can end at any time, and takes with it whatever isn't in a task of its own.
         let longest = self.longest;
-        let task = tokio::spawn(async move {
+        let mut task = tokio::spawn(async move {
             let _place = place;
             let result = timeout(longest, task).await;
             if result.is_err() {
@@ -52,11 +54,20 @@ impl Work {
             }
             result
         });
-        match timeout(patience, task).await {
-            Ok(Ok(Ok(result))) => Ok(result),
-            Ok(Err(_)) => Err(NoResult::Panicked),
-            Ok(Ok(Err(_))) | Err(_) => Err(NoResult::TooLong),
+        let result = |ended| match ended {
+            Ok(Ok(result)) => Ok(result),
+            Ok(Err(_)) => Err(NoResult::TooLong),
+            Err(_) => Err(NoResult::Panicked),
+        };
+        if let Ok(ended) = timeout(patience, &mut task).await {
+            return result(ended);
         }
+        tokio::spawn(async move {
+            if let Err(why) = result(task.await) {
+                late(why);
+            }
+        });
+        Err(NoResult::TooLong)
     }
 
     /// Waits for everything that already started, and lets nothing else start.
@@ -98,13 +109,13 @@ mod tests {
         // Whoever asked goes away.
         let work = Work::new(1, LONG);
         let (task, end, done) = slow();
-        assert!(timeout(SHORT, work.run(task, LONG)).await.is_err());
+        assert!(timeout(SHORT, work.run(task, LONG, |_| {})).await.is_err());
         end.send(()).unwrap();
         timeout(LONG, done).await.unwrap().unwrap();
         // It takes too long.
         let work = Work::new(1, LONG);
         let (task, end, done) = slow();
-        assert_eq!(work.run(task, SHORT).await, Err(NoResult::TooLong));
+        assert_eq!(work.run(task, SHORT, |_| {}).await, Err(NoResult::TooLong));
         end.send(()).unwrap();
         timeout(LONG, done).await.unwrap().unwrap();
     }
@@ -120,13 +131,16 @@ mod tests {
                 start.send(()).unwrap();
                 task.await
             };
-            async move { work.run(task, LONG).await }
+            async move { work.run(task, LONG, |_| {}).await }
         });
         started.await.unwrap();
-        assert_eq!(work.run(async { 1 }, LONG).await, Err(NoResult::Busy));
+        assert_eq!(
+            work.run(async { 1 }, LONG, |_| {}).await,
+            Err(NoResult::Busy)
+        );
         end.send(()).unwrap();
         assert_eq!(first.await.unwrap(), Ok(7));
-        assert_eq!(work.run(async { 1 }, LONG).await, Ok(1));
+        assert_eq!(work.run(async { 1 }, LONG, |_| {}).await, Ok(1));
     }
 
     #[tokio::test]
@@ -134,19 +148,25 @@ mod tests {
         let work = Arc::new(Work::new(2, LONG));
         let (task, end, mut done) = slow();
         // Nobody is waiting for it any more.
-        assert_eq!(work.run(task, SHORT).await, Err(NoResult::TooLong));
+        assert_eq!(work.run(task, SHORT, |_| {}).await, Err(NoResult::TooLong));
         let finish = tokio::spawn({
             let work = Arc::clone(&work);
             async move { work.finish().await }
         });
         sleep(SHORT).await;
         assert!(!finish.is_finished());
-        assert_eq!(work.run(async { 1 }, LONG).await, Err(NoResult::Busy));
+        assert_eq!(
+            work.run(async { 1 }, LONG, |_| {}).await,
+            Err(NoResult::Busy)
+        );
         assert!(done.try_recv().is_err());
         end.send(()).unwrap();
         timeout(LONG, finish).await.unwrap().unwrap();
         assert!(done.try_recv().is_ok());
-        assert_eq!(work.run(async { 1 }, LONG).await, Err(NoResult::Busy));
+        assert_eq!(
+            work.run(async { 1 }, LONG, |_| {}).await,
+            Err(NoResult::Busy)
+        );
     }
 
     /// Such as a query to a machine that is gone. Its place comes back, and the program can stop.
@@ -154,17 +174,50 @@ mod tests {
     async fn what_never_ends_is_given_up() {
         let work = Work::new(1, SHORT);
         let (task, _end, mut done) = slow();
-        assert_eq!(work.run(task, LONG).await, Err(NoResult::TooLong));
+        assert_eq!(work.run(task, LONG, |_| {}).await, Err(NoResult::TooLong));
         assert_eq!(done.try_recv(), Err(oneshot::error::TryRecvError::Closed));
-        assert_eq!(work.run(async { 1 }, LONG).await, Ok(1));
+        assert_eq!(work.run(async { 1 }, LONG, |_| {}).await, Ok(1));
         timeout(LONG, work.finish()).await.unwrap();
+    }
+
+    /// The first line of the log promises that another one says how it ends.
+    #[tokio::test]
+    async fn whoever_gave_up_hears_why_there_is_no_result() {
+        for (longest, panics, expected) in [
+            (4 * SHORT, false, Some(NoResult::TooLong)),
+            (LONG, true, Some(NoResult::Panicked)),
+            // With a result, it's the task that says it.
+            (LONG, false, None),
+        ] {
+            let work = Work::new(1, longest);
+            let (say, heard) = oneshot::channel();
+            let (end, ended) = oneshot::channel::<()>();
+            let task = async move {
+                ended.await.unwrap();
+                assert!(!panics, "on purpose");
+            };
+            let late = move |why| say.send(why).unwrap();
+            assert_eq!(work.run(task, SHORT, late).await, Err(NoResult::TooLong));
+            // Otherwise it never ends, and `end` has to stay.
+            let _end = if expected == Some(NoResult::TooLong) {
+                Some(end)
+            } else {
+                end.send(()).unwrap();
+                None
+            };
+            let heard = timeout(LONG, heard).await.unwrap();
+            assert_eq!(heard.ok(), expected);
+        }
     }
 
     #[tokio::test]
     async fn a_panic_gives_its_place_back() {
         let work = Work::new(1, LONG);
         let task = async { panic!("on purpose") };
-        assert_eq!(work.run::<()>(task, LONG).await, Err(NoResult::Panicked));
-        assert_eq!(work.run(async { 1 }, LONG).await, Ok(1));
+        assert_eq!(
+            work.run::<()>(task, LONG, |_| {}).await,
+            Err(NoResult::Panicked)
+        );
+        assert_eq!(work.run(async { 1 }, LONG, |_| {}).await, Ok(1));
     }
 }
