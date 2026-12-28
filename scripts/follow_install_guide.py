@@ -157,6 +157,8 @@ class Terminal:
         if self.process == 0:
             # Whatever happens, this copy of the program can't go on.
             try:
+                # A program that starts in the background ignores Ctrl-C, and so would everything here.
+                signal.signal(signal.SIGINT, signal.SIG_DFL)
                 os.chdir(folder)
                 prompts = {"PS1": f"[{self.mark} $?] ", "PS2": f"[{self.mark} more] "}
                 os.execvpe("bash", ["bash", "--norc", "--noediting", "-i"], {**environment, **prompts})
@@ -272,6 +274,11 @@ class Walk:
         """Shows what is new in a terminal, without what nobody else can know."""
         text = terminal.text(terminal.printed)
         terminal.printed = len(terminal.seen)
+        prompt = terminal.prompt(text)
+        if prompt:
+            # It goes with the next command.
+            text = text[: prompt.start()]
+            terminal.printed -= len(prompt[0])
         text = re.sub(rf"\[{terminal.mark} \d+\] ", "$ ", text)
         text = re.sub(rf"\[{terminal.mark} more\] ", "> ", text)
         hidden = self.never_shown()
@@ -279,13 +286,16 @@ class Walk:
         codes = re.findall(r"Código de convite: (\S+)", self.screens())
         for each in [*hidden, *codes]:
             text = text.replace(each, "(hidden)")
-        print(text, end="" if text.endswith("\n") else "\n", flush=True)
+        if text:
+            print(text, end="" if text.endswith("\n") else "\n", flush=True)
         if leaked:
             raise Failed("a password, the private key or the session was on the screen")
 
     def say_all(self):
         for number, terminal in enumerate(self.terminals, 1):
-            if len(terminal.seen) > terminal.printed:
+            new = terminal.text(terminal.printed)
+            prompt = terminal.prompt(new)
+            if new and not (prompt and prompt.start() == 0):
                 print(f"--- what is new in terminal {number}")
                 self.say(terminal)
 

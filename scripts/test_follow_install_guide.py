@@ -6,6 +6,7 @@ import contextlib
 import io
 import os
 import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -81,6 +82,15 @@ class TheRealGuide(unittest.TestCase):
         self.assertEqual(done.returncode, 0)
         self.assertEqual(len(done.stdout.splitlines()), len(guide.read_blocks(TEXT)))
 
+    def test_the_list_fails_with_a_block_that_nobody_knows(self):
+        with tempfile.TemporaryDirectory() as folder:
+            file = Path(folder) / "guide.md"
+            file.write_text(small("```json\n{}\n```"))
+            screen = io.StringIO()
+            with mock.patch.object(guide, "GUIDE", file), contextlib.redirect_stdout(screen):
+                self.assertEqual(guide.main(["--list"]), 1)
+            self.assertIn("UNKNOWN", screen.getvalue())
+
     def test_it_runs_when_what_it_uses_changes(self):
         paths = re.findall(r"(?m)^      - (\S+/\S+|\S+\.\w+)$", WORKFLOW.read_text())
         self.assertIn("docs/servidor-http.md", paths)
@@ -130,6 +140,11 @@ class Following(unittest.TestCase):
             ```
             """))
         self.assertEqual((self.home / "out").read_text(), "one open-fatura ")
+
+    def test_the_screen_shows_each_command_and_what_it_said(self):
+        self.follow("```sh\necho one\nprintf two\n```\n```sh\nprintf '%s\\n' \\\n  three\n```")
+        self.assertIn("\n$ echo one\none\n$ printf two\ntwo\n\n===", self.screen)
+        self.assertIn("\n$ printf '%s\\n' \\\n>   three\nthree\n", self.screen)
 
     def test_the_text_says_which_terminal(self):
         self.assertIsNone(self.follow("""
@@ -223,6 +238,10 @@ class Following(unittest.TestCase):
         self.program("open-fatura", "read -r -p 'Cor preferida: ' color")
         self.assertIn("Cor preferida", self.follow("```sh\nopen-fatura create-company\n```"))
 
+    def test_a_command_that_never_ends_fails(self):
+        with mock.patch.object(guide, "QUIET", 1):
+            self.assertIn("nothing happened for 1 seconds", self.follow("```sh\nsleep 60\n```"))
+
     def test_an_answer_that_is_refused_fails(self):
         self.program("open-fatura", "while :; do read -r -p 'Localidade: ' city; done")
         self.assertIn("isn't accepted", self.follow("```sh\nopen-fatura create-company\n```"))
@@ -255,6 +274,10 @@ class Following(unittest.TestCase):
         self.assertEqual(len({line.split(":")[4] for line in written.split()}), 2)
         for password in self.walk.passwords.values():
             self.assertNotIn(password, self.screen)
+
+    def test_the_text_has_to_say_where_the_passwords_go(self):
+        self.assertIn("~/.pgpass", self.follow("```text\nlocalhost:5432:db:open_fatura_app:<palavra-passe>\n```"))
+        self.assertFalse((self.home / ".pgpass").exists())
 
     def test_a_password_is_not_typed_while_the_screen_shows_it(self):
         self.program("psql", """read -r -p 'Enter new password for user "open_fatura_app": ' one""")
@@ -321,6 +344,11 @@ class Following(unittest.TestCase):
         self.assertEqual((self.home / "out").read_text(), "kept\n")
         self.assertIn("stopped", self.screen)
 
+    def test_ctrl_c_works_even_if_this_program_ignores_it(self):
+        before = signal.signal(signal.SIGINT, signal.SIG_IGN)
+        self.addCleanup(signal.signal, signal.SIGINT, before)
+        self.test_a_service_stays_until_ctrl_c()
+
     def test_a_service_that_ends_badly_fails(self):
         self.program("open-fatura", "trap 'exit 4' INT; echo ready at 127.0.0.1:8080; while :; do sleep 0.1; done")
         failure = self.follow("```sh\nopen-fatura serve\n```\nNo terminal do `open-fatura serve`, Ctrl-C:\n```sh\ntrue\n```")
@@ -361,20 +389,38 @@ class TheInvoice(unittest.TestCase):
 
 
 class Running(unittest.TestCase):
+    """Nothing here can follow the real guide, even if what refuses it breaks: `follow_all` isn't there."""
+
+    def run_in(self, home, environment, follow):
+        with mock.patch.object(guide, "follow_all", follow), mock.patch.object(Path, "home", lambda: Path(home)):
+            with mock.patch.dict(os.environ, environment, clear=True), contextlib.redirect_stdout(io.StringIO()):
+                return guide.main([])
+
     def test_only_in_an_empty_machine_of_github(self):
+        hosted = {"RUNNER_ENVIRONMENT": "github-hosted"}
+        cases = [({}, []), ({"RUNNER_ENVIRONMENT": "self-hosted"}, [])]
+        cases += [(hosted, [name]) for name in ["open-fatura", "open-fatura-dados", ".pgpass"]]
+        for environment, already in cases:
+            with self.subTest(environment=environment, already=already), tempfile.TemporaryDirectory() as home:
+                for name in already:
+                    (Path(home) / name).touch()
+                follow = mock.Mock()
+                self.assertIn("only runs in an empty machine", self.run_in(home, environment, follow))
+                follow.assert_not_called()
+
+    def test_a_failure_is_in_the_result(self):
         with tempfile.TemporaryDirectory() as home:
-            (Path(home) / ".pgpass").touch()
-            for environment in [{}, {"RUNNER_ENVIRONMENT": "self-hosted"}, {"RUNNER_ENVIRONMENT": "github-hosted"}]:
-                with self.subTest(environment=environment):
-                    done = subprocess.run(
-                        [HERE / "follow_install_guide.py"],
-                        env={"PATH": os.environ["PATH"], "HOME": home, **environment},
-                        stderr=subprocess.PIPE,
-                        text=True,
-                    )
-                    self.assertEqual(done.returncode, 1)
-                    self.assertIn("empty machine", done.stderr)
-                    self.assertEqual(os.listdir(home), [".pgpass"])
+            summary = Path(home) / "summary"
+            environment = {"RUNNER_ENVIRONMENT": "github-hosted", "GITHUB_STEP_SUMMARY": str(summary)}
+            result = self.run_in(home, environment, lambda walk, blocks: ({}, "line 1: no"))
+            self.assertEqual(result, "ERROR: line 1: no")
+            self.assertIn("**not reached**", summary.read_text())
+            self.assertIn("**ERROR:** line 1: no", summary.read_text())
+
+    def test_another_commit_is_not_accepted(self):
+        with tempfile.TemporaryDirectory() as home, mock.patch.object(guide, "commit", str):
+            result = self.run_in(home, {"RUNNER_ENVIRONMENT": "github-hosted"}, lambda walk, blocks: ({}, None))
+            self.assertIn("didn't clone the commit being tested", result)
 
 
 if __name__ == "__main__":
