@@ -39,6 +39,8 @@ O documento fica com o identificador do rascunho de onde veio. É isso que imped
 | `open_fatura_access` | Ser dona das funções que sabem quem trabalha em que empresa. Ninguém se liga com ela | Ler documentos, clientes, artigos ou rascunhos |
 | `open_fatura_checks` | A verificação diária: listar as empresas e ler os documentos de uma de cada vez | Emitir, anular, ler clientes, rascunhos ou pessoas. Só escreve em `integrity_failures`, para parar uma empresa, e em `signing_keys`, para dizer uma vez que chave é uma versão antiga |
 
+**O programa confia em tudo o que está dentro de uma base da `open_fatura_owner`**, e corre o que lá encontrar com os direitos dela. Não restaures em nome dela uma cópia de origem duvidosa, nem dês a outra conta o direito de passar por ela.
+
 Nenhuma pode ser superutilizador nem ter `BYPASSRLS`. A separação entre empresas não se aplica a essas contas, e as migrações recusam-nas.
 
 A dona das tabelas pode passar a `open_fatura_access` para criar as funções, mas não herda dela (`with inherit false`). Mais nenhuma conta pode pertencer a `open_fatura_access`. No Postgres, quem herda de uma conta fica também com as regras dela, e a dona das tabelas passaria a ver as pessoas de todas as empresas sem dar por isso. A migração recusa uma instalação sem isto, e diz para correr outra vez o `servidor/setup.sql`.

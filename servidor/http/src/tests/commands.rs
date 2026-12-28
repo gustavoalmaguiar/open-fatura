@@ -240,15 +240,15 @@ async fn only_our_accounts_go_into_a_new_database() {
     let mut admin = desk.postgres.connect(ADMIN).await;
     admin.execute("create role stranger login").await.unwrap();
     let connect = "select has_database_privilege($1, $2, 'connect')";
-    for (account, goes_in) in [
+    for (who, goes_in) in [
         (OWNER, true),
         (APP, true),
         (CHECKS, true),
         ("stranger", false),
     ] {
-        let there = sqlx::query_scalar(connect).bind(account).bind(&database);
+        let there = sqlx::query_scalar(connect).bind(who).bind(&database);
         let there: bool = there.fetch_one(&mut admin).await.unwrap();
-        assert_eq!(there, goes_in, "{account}");
+        assert_eq!(there, goes_in, "{who}");
     }
 }
 
