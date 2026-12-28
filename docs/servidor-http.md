@@ -646,9 +646,9 @@ Cada pedido tem o seu lugar em `answer`, em `app.rs`. Um que falte não compila.
 
 | Pedidos | O que falta |
 |---|---|
-| `issueReceipt`, `cancelReceipt` | Chamar `Issuer::issue_receipt` e `Issuer::cancel_receipt`, que já pedem a sessão. Ao anular, falta dizer todos os erros de uma vez |
+| `checkReceipt`, `issueReceipt`, `cancelReceipt` | Chamar `Issuer::check_receipt`, `Issuer::issue_receipt` e `Issuer::cancel_receipt`, que já pedem a sessão. Ao anular, falta dizer todos os erros de uma vez |
 | `getReceipt`, `listReceipts`, `listOutstanding` | Chamar `Issuer::receipt`, `Issuer::list_receipts` e `Issuer::list_outstanding`, que já pedem a sessão |
-| `checkReceipt`, `printReceipt` | Uma função que verifique um recibo sem o emitir, e o PDF |
+| `printReceipt` | O PDF |
 
 E também:
 
