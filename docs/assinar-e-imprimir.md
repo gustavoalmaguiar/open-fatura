@@ -44,6 +44,29 @@ O servidor corre o programa em `OPEN_FATURA_PRINTING` uma vez por documento, sem
 - **As letras** que um documento pode ter estão em [`letters.rs`](../servidor/protocol/src/letters.rs), com o que se faz às outras. O servidor confere-as antes de emitir, porque um documento emitido já não muda. O programa tem de aceitar todas as da lista.
 - **O mesmo documento dá sempre os mesmos bytes.**
 
+## Os programas só para testes
+
+Estão em `testes/`. Servem os testes do servidor e quem desenvolve, e fazem o mesmo que os outros dois, com os mesmos comandos. **Nada do que sai deles é uma fatura.**
+
+```sh
+cargo build --locked -p open-fatura-testes
+target/debug/open-fatura-assinatura-de-teste generate-key <pasta>
+target/debug/open-fatura-assinatura-de-teste serve <pasta>/private-key.pem 1 <socket>
+target/debug/open-fatura-impressao-de-teste < folha.json > folha.pdf
+```
+
+- **As chaves deles não são como as outras.** Têm 257 no expoente público, em vez dos 65537 que o OpenSSL e o programa de assinatura usam. O de testes só aceita as suas, e o de assinatura recusa-as. Como o número também está na chave pública, quem só tiver essa distingue-as na mesma.
+- **O PDF só tem texto.** Cada página começa por "Impressor de testes: isto não é uma fatura". Leva todas as palavras que o servidor mandou e, em vez do código QR, o texto que ele teria. Uma letra que a Courier não tenha vai com o número dela, como `[U+0416]`.
+- **Não há versões para outros.** Com otimizações, nenhum dos dois compila, e o CI confirma-o.
+
+Quem mudar o código contorna isto. O que impede uma fatura verdadeira é o servidor, que hoje só tem séries de formação.
+
+Para correr os testes de impressão do servidor com outro programa, põe o caminho completo dele em `OPEN_FATURA_TEST_PRINTING`:
+
+```sh
+OPEN_FATURA_TEST_PRINTING=<programa> cargo test --locked -p open-fatura-servidor --test printing
+```
+
 ## Escrever outro programa, ou mudar o protocolo
 
 As verificações estão em [`checks`](../servidor/protocol/src/checks.rs). Falam com o programa por fora, como o servidor, e **todos os programas correm as mesmas** nos seus testes, com `signing_program` ou `printing_program`. Assim, nenhum pode afastar-se dos outros sem um teste falhar. Precisam da funcionalidade `checks`, que o servidor não leva.

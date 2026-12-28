@@ -49,6 +49,9 @@ Por agora, assumimos que sim.
 **2.6. As perguntas frequentes de 2010 sobre certificação continuam válidas?** Só as encontrámos num site que não é da AT.
 Por agora, não servem de fonte.
 
+**2.7. O que conta como "fontes" dos modelos das faturas?** Esta é para um especialista em certificação. A AT diz que os relatórios, incluindo as faturas, "são disponibilizados em versão compilada, não sendo distribuídas as 'fontes'". Não diz se isso é só o desenho da página ou também o código que junta o que ela leva.
+Por agora, lemos que é o desenho: onde fica cada coisa, com que letra e com que tamanho. O código que escolhe as palavras e faz as contas fica público, porque é a lei aplicada a cada documento. É uma leitura nossa. Está em `servidor/src/print.rs`, e quem desenha é [outro programa](assinar-e-imprimir.md).
+
 ## Pedido 3: arredondamento e ordem dos documentos
 
 **3.1. Meio cêntimo arredonda-se para cima?** O Despacho só diz "arredondado a duas casas decimais" (2.6.7).

@@ -33,10 +33,11 @@ Se um segredo chegar a um commit, considera-o perdido: revoga-o primeiro, limpa 
 | `servidor/` | API e base de dados | AGPL-3.0-or-later |
 | `assinatura/` | Programa isolado que guarda a chave e assina | AGPL-3.0-or-later |
 | `impressao/` | Programa isolado que faz o PDF. As fontes têm licença própria, em `impressao/fonts/LICENSE.txt` | AGPL-3.0-or-later |
+| `testes/` | Um assinante e um impressor só para testes. Nada do que sai deles é uma fatura | AGPL-3.0-or-later |
 | `web/` | Ecrãs em React | AGPL-3.0-or-later |
 
 - `motor/` e `conformidade/` **não podem depender nem copiar código** das pastas AGPL. O contrário é permitido.
-- Por agora existem `motor/`, `assinatura/`, `servidor/`, `impressao/` e `web/`, que ainda só tem o contrato com o servidor. Cria `conformidade/` só quando tiver código, com a respetiva licença.
+- Por agora existem `motor/`, `assinatura/`, `servidor/`, `impressao/`, `testes/` e `web/`, que ainda só tem o contrato com o servidor. Cria `conformidade/` só quando tiver código, com a respetiva licença.
 - **Nada aqui depende dos serviços pagos.** [O que é aberto e o que é pago](README.md#o-que-é-aberto-e-o-que-é-pago) está no README. O que um deles precisar do programa entra aqui, para todos, ou não entra: ver [docs/servicos-externos.md](docs/servicos-externos.md).
 
 ## Regras fiscais
@@ -171,13 +172,13 @@ cargo run -p open-fatura-assinatura -- serve ~/open-fatura-dados/assinatura/priv
 
 Quem conseguir abrir o socket consegue assinar documentos. Em produção, o socket fica numa pasta onde só entram o dono e o grupo da aplicação.
 
-O que o servidor diz ao programa que assina e ao que faz os PDF está em `servidor/protocol/`, uma só vez. Como se escreve outro, ou se muda o protocolo, está em [docs/assinar-e-imprimir.md](docs/assinar-e-imprimir.md).
+O que o servidor diz ao programa que assina e ao que faz os PDF está em `servidor/protocol/`, uma só vez. Como se escreve outro, ou se muda o protocolo, está em [docs/assinar-e-imprimir.md](docs/assinar-e-imprimir.md). Os testes do servidor usam os dois de `testes/`, que só compilam sem otimizações.
 
-Programa que faz os PDF. Lê o conteúdo em JSON e escreve o ficheiro. Os testes do servidor guardam os que fazem na pasta que lhes disseres, para os veres.
+Programa que faz os PDF. Lê o conteúdo em JSON e escreve o ficheiro. Os testes do servidor guardam os que fazem na pasta que lhes disseres, para os veres. Sem `OPEN_FATURA_TEST_PRINTING`, são os do programa de testes. Os dois caminhos têm de ser completos.
 
 ```sh
 cargo build --release -p open-fatura-impressao
-OPEN_FATURA_KEEP_PDF=<pasta> cargo test --locked -p open-fatura-servidor --test printing
+OPEN_FATURA_TEST_PRINTING=$PWD/target/release/open-fatura-impressao OPEN_FATURA_KEEP_PDF=<pasta> cargo test --locked -p open-fatura-servidor --test printing
 ```
 
 Base de dados. Um administrador corre `servidor/setup.sql`, que cria as contas, e depois cria a base de dados. Se uma versão nova precisar de mais contas, a migração pára e pede para o correr outra vez. As tabelas criam-se com `open-fatura migrate`, que se liga com a conta `open_fatura_owner`. Só depois se cria a primeira empresa, com `open-fatura create-company` e a mesma conta. O comando dá um código ao primeiro administrador, que o usa para escolher o nome e a palavra-passe. Os outros comandos estão em [docs/servidor-http.md](docs/servidor-http.md#os-comandos-de-quem-instala). As séries criam-se com `open-fatura create-series`. A aplicação liga-se com a conta `open_fatura_app`, e a verificação diária com a `open_fatura_checks`. Com a primeira não se vê nada sem a sessão de alguém que trabalhe na empresa. O desenho está em [docs/base-de-dados.md](docs/base-de-dados.md).
