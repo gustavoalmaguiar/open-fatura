@@ -1,0 +1,372 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Receipts, and what is still to be received. The cases are in docs/servidor-http.md.
+
+use super::drafting::told;
+use super::*;
+
+/// The invoices are of 129.17.
+struct Receiving<'a> {
+    it: Issuing<'a>,
+    series: Uuid,
+    today: String,
+}
+
+impl<'a> Receiving<'a> {
+    async fn new(server: &'a Connected) -> Self {
+        let mut it = Issuing::new(server).await;
+        let series = server.company.add_series(&mut it.app, "RG", "R").await;
+        let today = "select (statement_timestamp() at time zone 'Europe/Lisbon')::date::text";
+        let today = server.company.get(&mut it.app, today).await;
+        Self { it, series, today }
+    }
+
+    /// What the screen sends, all by bank transfer today.
+    fn body(&self, lines: &[(Uuid, &str)], received: &str) -> Value {
+        let lines: Vec<_> = lines
+            .iter()
+            .map(|(id, amount)| json!({"document_id": id, "amount": amount}))
+            .collect();
+        json!({
+            "series_id": self.series, "date": null, "lines": lines,
+            "payments": [{"mechanism": "TB", "amount": received, "date": self.today}],
+            "withholdings": [], "waives_withholding": false, "confirmed": [],
+        })
+    }
+}
+
+/// The items of a list, with this search.
+async fn listed(browser: &Browser<'_>, request: Request, search: &str) -> Value {
+    let asking = browser
+        .asking(request, Uuid::nil(), &Value::Null)
+        .query(search);
+    let got = browser.server.send(&asking).await.answers(request);
+    got["items"].clone()
+}
+
+fn errors(problem: &Problem) -> Value {
+    json!(problem.errors)
+}
+
+/// Everything that someone does with a receipt, until it's cancelled.
+#[tokio::test]
+async fn an_invoice_is_received_in_two_receipts() {
+    let server = Connected::usual().await;
+    let mut it = Receiving::new(&server).await;
+    let invoice = it.it.issue().await;
+    let mut ana = Browser::with(&server, &server.company.ana);
+    let mut chefe = Browser::with(&server, &server.company.chefe);
+
+    // The customer kept a part.
+    let first = Uuid::now_v7();
+    let mut body = it.body(&[(invoice.id, "100.00")], "75.00");
+    body["withholdings"] =
+        json!([{"kind": "IRS", "description": "Artigo 101.º do CIRS", "amount": "25"}]);
+    let got = ana
+        .ask_about(Request::CheckReceipt, first, body.clone())
+        .await;
+    let check = got.answers(Request::CheckReceipt);
+    let sums = json!({"total": "100.00", "received": "75.00", "withheld": "25.00"});
+    let expected = json!({
+        "date": it.today, "problems": [], "warnings": [], "to_confirm": [], "totals": sums,
+    });
+    assert_eq!((got.status, check), (200, expected));
+
+    let got = ana
+        .ask_about(Request::IssueReceipt, first, body.clone())
+        .await;
+    let issued = got.answers(Request::IssueReceipt);
+    assert_eq!((got.status, &issued["id"]), (200, &json!(first)));
+    assert_eq!(issued["document_number"], json!("RG R/1"));
+    assert_eq!(issued["totals"], sums);
+    assert_eq!(issued["lines"][0]["kind"], json!("FT"));
+    assert_eq!(issued["customer"]["nif"], json!(invoice.customer_nif));
+    assert_eq!(issued["withholdings"][0]["amount"], json!("25.00"));
+    assert_eq!(issued["cancellation"], Value::Null);
+    // The answer got lost, and asking again gives the same one.
+    let again = ana.ask_about(Request::IssueReceipt, first, body).await;
+    assert_eq!(again.answers(Request::IssueReceipt), issued);
+    let shown = ana.ask_about(Request::GetReceipt, first, Value::Null).await;
+    assert_eq!(shown.answers(Request::GetReceipt), issued);
+
+    let owes = listed(&ana, Request::ListOutstanding, "limit=5").await;
+    assert_eq!(owes[0]["id"], json!(invoice.id));
+    assert_eq!(
+        (&owes[0]["settled"], &owes[0]["outstanding"]),
+        (&json!("100.00"), &json!("29.17"))
+    );
+    assert_eq!(owes[0]["corrects"], Value::Null);
+
+    // The rest, together with another invoice.
+    let other = it.it.issue().await;
+    let second = Uuid::now_v7();
+    let body = it.body(&[(invoice.id, "29.17"), (other.id, "0.83")], "30.00");
+    let got = ana.ask_about(Request::IssueReceipt, second, body).await;
+    assert_eq!(got.status, 200);
+    assert_eq!(owed(&mut ana, invoice.id).await, json!(["0.00", "0.00"]));
+    let of_invoice = format!("document_id={}", invoice.id);
+    let receipts = listed(&ana, Request::ListReceipts, &of_invoice).await;
+    let parts: Vec<_> = receipts
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|it| {
+            (
+                &it["document_number"],
+                &it["totals"]["total"],
+                &it["of_document"],
+            )
+        })
+        .collect();
+    let (r1, r2, all, part, hundred) = (
+        json!("RG R/1"),
+        json!("RG R/2"),
+        json!("30.00"),
+        json!("29.17"),
+        json!("100.00"),
+    );
+    assert_eq!(parts, [(&r2, &all, &part), (&r1, &hundred, &hundred)]);
+    let every = listed(&ana, Request::ListReceipts, "limit=1").await;
+    assert_eq!(
+        (every.as_array().unwrap().len(), &every[0]["of_document"]),
+        (1, &Value::Null)
+    );
+
+    // The invoice can't go before its receipts, and only an administrator cancels them.
+    let cancel = json!({"reason": "Valor errado", "original_recovered": true, "confirmed": []});
+    let got = ana
+        .ask_about(Request::CancelReceipt, first, cancel.clone())
+        .await;
+    got.refuses(Request::CancelReceipt, Code::NotAllowed);
+    let got = chefe
+        .ask_about(Request::CancelReceipt, first, cancel.clone())
+        .await;
+    let cancelled = got.answers(Request::CancelReceipt);
+    assert_eq!(
+        (&cancelled["reason"], &cancelled["user_code"]),
+        (&json!("Valor errado"), &json!("chefe"))
+    );
+    let again = chefe.ask_about(Request::CancelReceipt, first, cancel).await;
+    assert_eq!(again.answers(Request::CancelReceipt), cancelled);
+    let shown = ana.ask_about(Request::GetReceipt, first, Value::Null).await;
+    assert_eq!(
+        shown.answers(Request::GetReceipt)["cancellation"],
+        cancelled
+    );
+    assert_eq!(owed(&mut ana, invoice.id).await, json!(["100.00", "0.00"]));
+}
+
+/// What is to be given back is never in the list of what is owed. Whatever is there says where it comes from.
+#[tokio::test]
+async fn the_two_lists_of_what_is_owed() {
+    let server = Connected::usual().await;
+    let mut it = Receiving::new(&server).await;
+    let company = &server.company;
+    let ana = Browser::with(&server, &company.ana);
+    let (paid, open) = (it.it.issue().await, it.it.issue().await);
+    let body = it.body(&[(paid.id, "129.17")], "129.17");
+    let mut asker = Browser::with(&server, &company.ana);
+    let got = asker
+        .ask_about(Request::IssueReceipt, Uuid::now_v7(), body)
+        .await;
+    assert_eq!(got.status, 200);
+    for (kind, invoice) in [("NC", &paid), ("ND", &open)] {
+        let series = company.add_series(&mut it.it.app, kind, kind).await;
+        let note = company
+            .note(&mut it.it.app, series, invoice.id, &[(1, "1", "1")])
+            .await;
+        it.it.issue_this(note).await;
+    }
+    let back = listed(&ana, Request::ListOutstanding, "filter=to_return").await;
+    assert_eq!(back.as_array().unwrap().len(), 1);
+    assert_eq!(
+        (&back[0]["id"], &back[0]["to_return"]),
+        (&json!(paid.id), &json!("1.23"))
+    );
+    let owes = listed(&ana, Request::ListOutstanding, "").await;
+    let note = owes
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|it| it["kind"] == json!("ND"))
+        .unwrap();
+    let corrects = json!({"id": open.id, "document_number": open.document_number});
+    assert_eq!(
+        (owes.as_array().unwrap().len(), &note["corrects"]),
+        (2, &corrects)
+    );
+}
+
+/// With the place of each thing, for the screen to show it there.
+#[tokio::test]
+async fn a_wrong_receipt_says_all_that_is_wrong() {
+    let server = Connected::usual().await;
+    let mut it = Receiving::new(&server).await;
+    let invoice = it.it.issue().await;
+    let mut ana = Browser::with(&server, &server.company.ana);
+    let mut body = it.body(&[(invoice.id, "200"), (Uuid::now_v7(), "1")], "1");
+    body["payments"][0]["date"] = json!("2999-01-01");
+    body["withholdings"] = json!([{"kind": "IRC", "description": "", "amount": "1"}]);
+    let expected = [
+        ("more_than_outstanding", "/lines/0/amount"),
+        ("not_found", "/lines/1/document_id"),
+        ("payment_in_future", "/payments/0/date"),
+        ("required", "/withholdings/0/description"),
+        ("does_not_add_up", "/payments"),
+    ];
+    let id = Uuid::now_v7();
+    let got = ana.ask_about(Request::CheckReceipt, id, body.clone()).await;
+    let check = got.answers(Request::CheckReceipt);
+    assert_eq!(told(&check["problems"]), expected);
+    assert_eq!(check["problems"][0]["value"], json!("129.17"));
+    let got = ana.ask_about(Request::IssueReceipt, id, body).await;
+    let problem = got.refuses(Request::IssueReceipt, Code::InvalidReceipt);
+    assert_eq!(told(&errors(&problem)), expected);
+
+    // Something else can be received in the meantime, so issuing looks at everything again.
+    let right = it.body(&[(invoice.id, "100")], "100");
+    let got = ana
+        .ask_about(Request::CheckReceipt, id, right.clone())
+        .await;
+    assert_eq!(got.answers(Request::CheckReceipt)["problems"], json!([]));
+    let faster = it.body(&[(invoice.id, "129.17")], "129.17");
+    let got = ana
+        .ask_about(Request::IssueReceipt, Uuid::now_v7(), faster)
+        .await;
+    assert_eq!(got.status, 200);
+    let got = ana.ask_about(Request::IssueReceipt, id, right).await;
+    let problem = got.refuses(Request::IssueReceipt, Code::InvalidReceipt);
+    assert_eq!(
+        told(&errors(&problem)),
+        [("nothing_outstanding", "/lines/0/document_id")]
+    );
+}
+
+#[tokio::test]
+async fn the_same_money_again_needs_confirmation() {
+    let server = Connected::usual().await;
+    let mut it = Receiving::new(&server).await;
+    let invoice = it.it.issue().await;
+    let mut ana = Browser::with(&server, &server.company.ana);
+    let mut body = it.body(&[(invoice.id, "10")], "10");
+    let first = Uuid::now_v7();
+    let got = ana
+        .ask_about(Request::IssueReceipt, first, body.clone())
+        .await;
+    assert_eq!(got.status, 200);
+    // The same identifier, after the page was lost: there is nothing left to ask about.
+    let got = ana
+        .ask_about(Request::CheckReceipt, first, body.clone())
+        .await;
+    got.refuses(Request::CheckReceipt, Code::AlreadyIssued);
+    let other = it.body(&[(invoice.id, "11")], "11");
+    let got = ana.ask_about(Request::IssueReceipt, first, other).await;
+    got.refuses(Request::IssueReceipt, Code::AlreadyIssued);
+
+    let second = Uuid::now_v7();
+    let got = ana
+        .ask_about(Request::CheckReceipt, second, body.clone())
+        .await;
+    let check = got.answers(Request::CheckReceipt);
+    assert_eq!(told(&check["warnings"]), [("repeated_receipt", "/lines/0")]);
+    assert_eq!(check["to_confirm"], json!(["repeated_receipt"]));
+    let got = ana
+        .ask_about(Request::IssueReceipt, second, body.clone())
+        .await;
+    let problem = got.refuses(Request::IssueReceipt, Code::NeedsConfirmation);
+    assert_eq!(told(&errors(&problem)), [("repeated_receipt", "/lines/0")]);
+    assert_eq!(json!(problem.to_confirm), json!(["repeated_receipt"]));
+    body["confirmed"] = json!(["repeated_receipt"]);
+    let got = ana.ask_about(Request::IssueReceipt, second, body).await;
+    assert_eq!(
+        got.answers(Request::IssueReceipt)["document_number"],
+        json!("RG R/2")
+    );
+}
+
+/// Someone presses the button twice, or the browser repeats the request.
+#[tokio::test]
+async fn two_requests_at_once_give_one_receipt() {
+    let server = Connected::usual().await;
+    let mut it = Receiving::new(&server).await;
+    let invoice = it.it.issue().await;
+    let ana = Browser::with(&server, &server.company.ana);
+    let body = it.body(&[(invoice.id, "10")], "10");
+    let asking = ana.asking(Request::IssueReceipt, Uuid::now_v7(), &body);
+    let (one, other) = tokio::join!(server.send(&asking), server.send(&asking));
+    assert_eq!((one.status, other.status), (200, 200));
+    assert_eq!(
+        one.answers(Request::IssueReceipt),
+        other.answers(Request::IssueReceipt)
+    );
+    let receipts = listed(&ana, Request::ListReceipts, "").await;
+    assert_eq!(receipts.as_array().unwrap().len(), 1);
+}
+
+/// Everything at once, or they would correct one thing and be refused for the other.
+#[tokio::test]
+async fn cancelling_a_receipt_says_all_that_is_missing() {
+    let server = Connected::usual().await;
+    let mut it = Receiving::new(&server).await;
+    let invoice = it.it.issue().await;
+    let mut chefe = Browser::with(&server, &server.company.chefe);
+    let id = Uuid::now_v7();
+    let body = it.body(&[(invoice.id, "10")], "10");
+    let got = chefe.ask_about(Request::IssueReceipt, id, body).await;
+    assert_eq!(got.status, 200);
+    let both = [
+        ("required", "/reason"),
+        ("original_not_recovered", "/original_recovered"),
+    ];
+    for (request, id, reason, recovered, expected) in [
+        (Request::CancelReceipt, id, " ", false, &both[..]),
+        (Request::CancelReceipt, id, " ", true, &both[..1]),
+        (Request::CancelReceipt, id, "Engano", false, &both[1..]),
+    ] {
+        let cancel = json!({"reason": reason, "original_recovered": recovered, "confirmed": []});
+        let got = chefe.ask_about(request, id, cancel).await;
+        let problem = got.refuses(request, Code::InvalidFields);
+        assert_eq!(told(&errors(&problem)), expected);
+    }
+}
+
+/// The accountant sees everything and changes nothing.
+#[tokio::test]
+async fn whoever_only_reads_passes_no_receipts() {
+    let server = Connected::usual().await;
+    let mut it = Receiving::new(&server).await;
+    let invoice = it.it.issue().await;
+    let mut ana = Browser::with(&server, &server.company.ana);
+    let reader = server
+        .company
+        .invite(&mut it.it.app, "conta", "reader")
+        .await;
+    let mut conta = Browser::with(&server, &reader);
+    let (id, body) = (Uuid::now_v7(), it.body(&[(invoice.id, "10")], "10"));
+    let got = conta
+        .ask_about(Request::CheckReceipt, id, body.clone())
+        .await;
+    assert_eq!(got.status, 200);
+    let got = conta
+        .ask_about(Request::IssueReceipt, id, body.clone())
+        .await;
+    got.refuses(Request::IssueReceipt, Code::NotAllowed);
+    assert_eq!(
+        ana.ask_about(Request::IssueReceipt, id, body).await.status,
+        200
+    );
+    let got = conta.ask_about(Request::GetReceipt, id, Value::Null).await;
+    assert_eq!(got.status, 200);
+    for request in [Request::ListReceipts, Request::ListOutstanding] {
+        assert_eq!(
+            listed(&conta, request, "").await.as_array().unwrap().len(),
+            1
+        );
+    }
+    let cancel = json!({"reason": "x", "original_recovered": true, "confirmed": []});
+    let got = conta.ask_about(Request::CancelReceipt, id, cancel).await;
+    got.refuses(Request::CancelReceipt, Code::NotAllowed);
+    let got = conta
+        .ask_about(Request::GetReceipt, Uuid::now_v7(), Value::Null)
+        .await;
+    got.refuses(Request::GetReceipt, Code::NotFound);
+}

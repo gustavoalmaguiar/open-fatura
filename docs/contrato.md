@@ -1,6 +1,6 @@
 # O contrato entre o servidor e os ecrãs
 
-O que os ecrãs podem pedir, o que o servidor responde e como diz que não. Está escrito uma só vez, em Rust, em [`servidor/contract`](../servidor/contract/src/requests.rs). Os ficheiros de `web/src/contract/` são gerados a partir daí e ficam no Git, para que uma mudança se leia no pull request. O [programa que responde](servidor-http.md) já liga todos os pedidos, menos os dos recibos, mas [nenhuma versão emite ainda](servidor-http.md#quem-produz-o-programa). Ainda não há ecrãs.
+O que os ecrãs podem pedir, o que o servidor responde e como diz que não. Está escrito uma só vez, em Rust, em [`servidor/contract`](../servidor/contract/src/requests.rs). Os ficheiros de `web/src/contract/` são gerados a partir daí e ficam no Git, para que uma mudança se leia no pull request. O [programa que responde](servidor-http.md) já liga todos os pedidos, menos o PDF dos recibos, mas [nenhuma versão emite ainda](servidor-http.md#quem-produz-o-programa). Ainda não há ecrãs.
 
 | Ficheiro | O que tem |
 |---|---|
@@ -257,7 +257,7 @@ As duas ligações foram abertas a 28 de dezembro de 2026.
 
 ### Recibos
 
-Não há rascunhos de recibos. O ecrã escolhe o identificador quando a pessoa começa a registar o que recebeu, envia o mesmo conteúdo a `checkReceipt` e a `issueReceipt`, e junta em `confirmed` o que a pessoa confirmou. `checkReceipt` devolve as mesmas três listas de um rascunho. Enquanto a data pedida não for válida, `date` vem a `null`.
+Não há rascunhos de recibos. O ecrã escolhe o identificador quando a pessoa começa a registar o que recebeu, envia o mesmo conteúdo a `checkReceipt` e a `issueReceipt`, e junta em `confirmed` o que a pessoa confirmou. `checkReceipt` devolve as mesmas três listas de um rascunho. Enquanto a data pedida não for válida, `date` vem a `null`. Se o recibo já existir, dá `already_issued`, mesmo com o mesmo conteúdo: é o que acontece a quem recarrega a página depois de perder a resposta, e o ecrã mostra-o com `getReceipt`.
 
 - **O mesmo identificador com o mesmo conteúdo dá o mesmo recibo.** Com outro conteúdo é `already_issued`, e o ecrã mostra o recibo que existe. Comparam-se a série, a data, a dispensa de retenção e, pela mesma ordem, as linhas, os pagamentos e as retenções. Os valores comparam-se como números: `"10.5"` é igual a `"10.50"`. Uma data a `null` é igual à que o recibo ficou a ter, mesmo que já seja outro dia. `confirmed` não conta.
 - **Antes de começar um recibo, o ecrã mostra os recibos ativos do documento**, com `listReceipts` e o seu `document_id`. É a primeira defesa contra passar dois recibos do mesmo dinheiro.
@@ -273,7 +273,7 @@ Não há rascunhos de recibos. O ecrã escolhe o identificador quando a pessoa c
 - **Um cliente que esteja no regime de IVA de caixa pode pedir um recibo com o IVA separado**, mesmo que a fatura não seja desse regime. O programa ainda não o faz e não sabe que cliente o vai pedir. O ecrã avisa disso antes de emitir.
 - **`waives_withholding` diz que a pessoa aproveita a dispensa de retenção.** O recibo leva então a frase que a lei fixa: "Sem retenção, nos termos do n.º 1 do artigo 101.º-B do Código do IRS." Vale para o reembolso de despesas e para quem prevê ganhar no ano menos do que o limite do artigo 53.º do Código do IVA. Neste segundo caso, não serve para comissões por intermediação na celebração de contratos, não a pode usar quem chegou a esse limite no ano anterior, e deixa de valer no mês a seguir a chegar lá. O programa não sabe quanto a pessoa ganhou, por isso é ela que o confirma. Pode ir ao lado de retenções sobre o resto.
 - **Quando a retenção seria inferior a 25 euros, não se retém e o recibo não leva frase.** Os 25 euros são o valor da retenção, e não o do recibo. Como o programa não calcula a retenção, o ecrã não sabe quando calar a pergunta: explica as regras ao lado dela, incluindo a das comissões.
-- **`listReceipts` com `document_id`** encontra os recibos de um documento. É o que o ecrã mostra a quem recebe `has_receipts`.
+- **`listReceipts` com `document_id`** encontra os recibos de um documento, e diz em `of_document` quanto dele cada um liquidou. Um recibo de 2000 euros pode ter só 500 desta fatura. É o que o ecrã mostra a quem recebe `has_receipts`.
 - **Anular é só para administradores.** O pedido leva o motivo, a confirmação de que o original não ficou com o cliente e os avisos confirmados. `CancelDocument` e `Cancellation` servem também para [anular faturas e notas](#anular-uma-fatura-ou-uma-nota).
 - **Cabem cerca de 700 documentos num recibo**, porque o programa lê até 64 KB por pedido. Acima disso é `too_large`.
 
@@ -404,12 +404,11 @@ O contrato não apanha isto sozinho. O [programa](servidor-http.md) já o faz, e
 - que `key_reused` e `key_not_proved` só vêm de emitir. São `IssueError::KeyReused` e `IssueError::KeyNotProved`: a chave que assina tem um número que [já é de outra](base-de-dados.md#uma-chave-trocada-ou-um-documento-alterado), ou que ainda não se sabe de qual é. Não se gastou nenhum número, e repetir não muda nada;
 - que emitir um rascunho apagado responde `draft_deleted`, e `not_found` só se ele nunca existiu;
 - que gravar com `saveDraft` um rascunho que seja uma nota é recusado com `other_draft`, porque apagava o que ela corrige, e que `saveNote` recusa o de uma fatura;
-- que os problemas de `saveNote` dizem o lugar no que a pessoa enviou, e não no rascunho que o servidor faz com isso.
-
-Falta ligar, com os recibos:
-
+- que os problemas de `saveNote` dizem o lugar no que a pessoa enviou, e não no rascunho que o servidor faz com isso;
 - que dois pedidos com o mesmo identificador de recibo, ao mesmo tempo, dão um só recibo;
 - que `issueReceipt` volta a conferir tudo o que `checkReceipt` disse, porque o que falta receber pode ter mudado entretanto.
+
+Dos recibos, falta ligar o PDF (`printReceipt`).
 
 Ficam de fora os recibos em IVA de caixa ou pedidos por clientes desse regime, registar devoluções, exportar o SAF-T e as credenciais de serviços. `/health` não está na tabela, porque nenhum ecrã o usa.
 

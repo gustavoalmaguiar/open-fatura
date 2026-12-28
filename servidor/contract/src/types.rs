@@ -1312,6 +1312,8 @@ pub struct ReceiptSummary {
     pub customer_name: String,
     pub customer_nif: String,
     pub totals: ReceiptTotals,
+    /// With `document_id`, how much of the receipt is of that document. It can settle several. `null` without it.
+    pub of_document: Option<Decimal>,
     /// Whoever shows it has to say so.
     pub is_cancelled: bool,
 }
@@ -1357,6 +1359,8 @@ pub struct OutstandingDocument {
     /// `null` for a final consumer.
     pub customer_id: Option<Uuid>,
     pub customer_name: String,
+    /// The invoice, in a debit note. It may not be in this list: it can be paid, or have something to return.
+    pub corrects: Option<DocumentReference>,
     /// It's in the cash accounting scheme, whose receipts aren't supported yet.
     pub cash_vat: bool,
     /// With VAT, as in the others.

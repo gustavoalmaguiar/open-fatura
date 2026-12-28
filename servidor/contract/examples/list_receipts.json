@@ -25,6 +25,7 @@
           "received": "579.74",
           "withheld": "111.74"
         },
+        "of_document": "591.48",
         "is_cancelled": false
       },
       {
@@ -41,6 +42,7 @@
           "received": "591.48",
           "withheld": "0.00"
         },
+        "of_document": "591.48",
         "is_cancelled": true
       }
     ],

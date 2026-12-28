@@ -1,6 +1,6 @@
 # O programa que responde aos ecrãs
 
-Está em [`servidor/http`](../servidor/http/src/app.rs) e chama-se `open-fatura`. Recebe os pedidos do [contrato](contrato.md) e serve os ficheiros dos ecrãs. Deixa entrar as pessoas, deixa os administradores gerir quem está na empresa e os dados dela, grava clientes, artigos e rascunhos, mostra os documentos e faz os PDF. **Nenhuma versão emite ainda**, porque nenhuma diz [quem a produz](#quem-produz-o-programa). Também não há recibos. O que falta está [no fim](#o-que-falta-ligar).
+Está em [`servidor/http`](../servidor/http/src/app.rs) e chama-se `open-fatura`. Recebe os pedidos do [contrato](contrato.md) e serve os ficheiros dos ecrãs. Deixa entrar as pessoas, deixa os administradores gerir quem está na empresa e os dados dela, grava clientes, artigos e rascunhos, mostra os documentos, faz os PDF, e passa, lista e anula recibos. **Nenhuma versão emite ainda**, porque nenhuma diz [quem a produz](#quem-produz-o-programa). Os recibos ainda não têm PDF. O que falta está [no fim](#o-que-falta-ligar).
 
 ## Experimentar
 
@@ -597,6 +597,13 @@ O programa compila-se com um perfil próprio, `servidor`. No `release`, um `pani
 | Encontra | Gravar uma fatura por cima do rascunho de uma nota, ou o contrário | `invalid_fields`, com `other_draft`, e o rascunho fica como estava |
 | Encontra | Outra nota saiu depois de alguém escolher creditar tudo | Emitir dá `draft_changed`, e a verificação diz o que já não cabe |
 | Encontra | Uma nota numa série do sentido contrário | `invalid_fields` ao gravar, porque o rascunho não guarda o sentido |
+| Chega | Recibo com vários erros: valor a mais, documento que não existe, pagamento que ainda não aconteceu | `invalid_receipt`, com todos e o lugar de cada um. `checkReceipt` diz os mesmos |
+| Encontra | O que falta receber mudou depois de `checkReceipt` | `issueReceipt` volta a conferir tudo, e recusa |
+| Encontra | Fatura antiga com um cliente que hoje o código QR não aceita | `refused` em `problems`, e não um erro do servidor |
+| Repete | O mesmo recibo outra vez, ou duas vezes ao mesmo tempo | dá o mesmo recibo, e só há um |
+| Repete | `checkReceipt` de um recibo que já foi emitido, porque a página se perdeu | `already_issued`, mesmo com o mesmo conteúdo. O ecrã lê-o com `getReceipt` |
+| Repete | O mesmo documento, valor e dia noutro recibo | pede confirmação, com cada linha repetida |
+| Acaba | Anular um recibo sem motivo e sem confirmar o original | os dois erros de uma vez, como numa fatura |
 | Encontra | Anular uma fatura com notas ou com recibos, ou uma nota com que outras contam | `has_notes`, `has_receipts` ou `has_later_notes`, e nada se anula |
 | Encontra | Quem não é administrador tenta anular | `not_allowed` |
 | Encontra | Quem só lê tenta gravar ou emitir | `not_allowed`, antes de qualquer outra recusa. Pode ler, listar e validar |
@@ -632,9 +639,7 @@ Cada pedido tem o seu lugar em `answer`, em `app.rs`. Um que falte não compila.
 
 | Pedidos | O que falta |
 |---|---|
-| `checkReceipt`, `issueReceipt`, `cancelReceipt` | Chamar `Issuer::check_receipt`, `Issuer::issue_receipt` e `Issuer::cancel_receipt`, que já pedem a sessão. Ao anular, falta dizer todos os erros de uma vez |
-| `getReceipt`, `listReceipts`, `listOutstanding` | Chamar `Issuer::receipt`, `Issuer::list_receipts` e `Issuer::list_outstanding`, que já pedem a sessão |
-| `printReceipt` | O PDF |
+| `printReceipt` | O PDF de um recibo, que ainda não existe |
 
 E também:
 
