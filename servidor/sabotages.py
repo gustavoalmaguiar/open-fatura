@@ -8,6 +8,9 @@ and part of the permissions.
 If a migration replaces a function, the entries about it have to point to the new one.
 """
 
+# Its number can still change until it is in `main`.
+PEOPLE = "servidor/migrations/0015_people.sql"
+
 SABOTAGES = [
     # Issuing
     ("training check", "servidor/migrations/0001_tables.sql", "constraint series_only_for_training check (training)", "", ["--test", "protections"]),
@@ -694,8 +697,8 @@ SABOTAGES = [
     ("user code taken", "servidor/migrations/0007_access.sql", "        raise exception 'the code of the user is taken'\n            using errcode = 'restrict_violation', constraint = 'memberships_code';", "        null;", ["--test", "access"]),
     ("lost invitation still works", "servidor/migrations/0007_access.sql", "    delete from access_codes\n        where company_id = p_company and lower(member_code) = lower(p_member_code)\n            and used_at is null;\n", "", ["--test", "access"]),
     ("invitation lasts longer", "servidor/migrations/0007_access.sql", "now() + interval '72 hours'", "now() + interval '96 hours'", ["--test", "access"]),
-    ("administrator who leaves keeps the invitations", "servidor/migrations/0007_access.sql", "    perform current_admin();\n    perform end_codes_from(p_user);\n    -- The ones", "    perform current_admin();\n    -- The ones", ["--test", "access"]),
-    ("demoted administrator keeps the invitations", "servidor/migrations/0007_access.sql", "    if p_role <> 'admin' then\n        perform end_codes_from(p_user);\n    end if;\n", "", ["--test", "access"]),
+    ("administrator who leaves keeps the invitations", PEOPLE, "    perform end_codes_from(p_user);\n    -- The ones", "    -- The ones", ["--test", "access"]),
+    ("demoted administrator keeps the invitations", PEOPLE, "    if p_role <> 'admin' then\n        perform end_codes_from(p_user);\n    end if;\n", "", ["--test", "access"]),
     ("lost recovery still works", "servidor/migrations/0007_access.sql", "    delete from access_codes\n        where company_id = current_company() and user_id = p_user and used_at is null;\n    perform log_admin('offered", "    perform log_admin('offered", ["--test", "access"]),
     ("new password not required", "servidor/migrations/0007_access.sql", "    update sign_ins set must_change = true where user_id = p_user;\n", "    select;\n", ["--test", "access"]),
     ("access not logged", "servidor/migrations/0007_access.sql", "    insert into audit_log (company_id, user_code, action, details)\n        values (p_company, p_user_code, p_action, p_details)\n", "    select\n", ["--test", "access"]),
@@ -724,14 +727,14 @@ SABOTAGES = [
     ("taken name not counted", "servidor/src/access.rs", "        tx.commit().await?;\n        match row.try_get(\"outcome\")? {\n            \"ok\" => Ok(login),", "        if row.try_get::<&str, _>(\"outcome\")? == \"taken\" {\n            return Err(AccessError::LoginTaken);\n        }\n        tx.commit().await?;\n        match row.try_get(\"outcome\")? {\n            \"ok\" => Ok(login),", ["--test", "access"]),
     ("name goes to the log as it was written", "servidor/src/access.rs", "        let login = check_login(login)?;\n", "        let login = login.trim().to_owned();\n", ["--test", "access"]),
     ("locks in another order", "servidor/migrations/0007_access.sql", "    -- `accept_invite` waits for this one.\n    perform from sign_ins where user_id = p_user for update;\n    signs_in := found;\n", "    perform active_member(p_user);\n    perform from sign_ins where user_id = p_user for update;\n    signs_in := found;\n", ["--test", "access"]),
-    ("leaves in another order", "servidor/migrations/0007_access.sql", "    perform current_admin();\n    perform end_codes_from(p_user);\n", "    perform current_admin();\n    perform active_member(p_user);\n    perform end_codes_from(p_user);\n", ["--test", "access"]),
+    ("leaves in another order", PEOPLE, "    perform end_codes_from(p_user);\n    -- The ones", "    perform active_member(p_user);\n    perform end_codes_from(p_user);\n    -- The ones", ["--test", "access"]),
     ("someone else belongs to the access account", "servidor/migrations/0007_access.sql", "        where roleid = access and member <> current_user::regrole and (inherit_option or set_option)", "        where false", ["--test", "access"]),
     ("access account connects later", "servidor/src/issue.rs", "a.rolname = 'open_fatura_access' and (a.rolcanlogin or exists (", "a.rolname = 'open_fatura_access' and (exists (", ["--test", "access"]),
     ("someone else joins the access account later", "servidor/src/issue.rs", "(m.inherit_option or m.set_option and m.member not in (", "(m.inherit_option and m.member not in (", ["--test", "access"]),
     ("names of a whole day", "servidor/migrations/0007_access.sql", "    if tried >= 20 then", "    if false then", ["--test", "access"]),
     ("names of last week", "servidor/migrations/0007_access.sql", "        on conflict (company_id) do update set\n            since = case when t.since < now() - interval '1 day' then now() else t.since end,\n            names = case when t.since < now() - interval '1 day' then 0 else t.names end\n", "        on conflict (company_id) do update set names = t.names\n", ["--test", "access"]),
     ("invitations outlive the password", "servidor/migrations/0007_access.sql", "    select drop_codes_from(p_user);\n    delete from access_codes where used_at is null and user_id = p_user;\n", "    delete from access_codes where used_at is null and user_id = p_user;\n", ["--test", "access"]),
-    ("codes outlive the job", "servidor/migrations/0007_access.sql", "    delete from access_codes\n        where company_id = current_company() and user_id = p_user and used_at is null;\n    member", "    member", ["--test", "access"]),
+    ("codes outlive the job", PEOPLE, "    delete from access_codes\n        where company_id = current_company() and user_id = p_user and used_at is null;\n    member", "    member", ["--test", "access"]),
     ("sessions outlive an expired password", "servidor/migrations/0007_access.sql", "    update sign_ins set must_change = true where user_id = p_user;\n    select drop_codes_from(p_user);\n    select end_sessions(p_user);\n", "    update sign_ins set must_change = true where user_id = p_user;\n    select drop_codes_from(p_user);\n", ["--test", "access"]),
     ("password is the name", "servidor/src/access.rs", "    if password.trim().eq_ignore_ascii_case(login.trim()) {", "    if false {", ["--test", "access"]),
     ("parameters of the application in the log", "servidor/setup.sql", "    alter role open_fatura_app set log_parameter_max_length = 0;\n", "", ["--test", "access"]),
@@ -772,7 +775,7 @@ SABOTAGES = [
     ("long passwords", "servidor/src/access.rs", "    if length > *PASSWORD_LENGTH.end() {", "    if false {", ["--lib"]),
     ("old password works after a reset", "servidor/migrations/0007_access.sql", "    update sign_ins set password_hash = null where login = lower(p_login)\n", "    update sign_ins set password_hash = password_hash where login = lower(p_login)\n", ["--test", "access"]),
     ("required password ends the recovery", "servidor/migrations/0007_access.sql", "    select drop_codes_from(p_user);\n    select end_sessions(p_user);\n$$;", "    select end_access(p_user);\n$$;", ["--test", "access"]),
-    ("invites while the access ends", "servidor/migrations/0007_access.sql", "    perform current_admin();\n    perform lock_who_asks(null);\n", "    perform current_admin();\n", ["--test", "access"]),
+    ("invites while the access ends", PEOPLE, "    perform current_admin();\n    perform lock_who_asks(null);\n", "    perform current_admin();\n", ["--test", "access"]),
     ("offers a code while the access ends", "servidor/migrations/0007_access.sql", "    perform lock_who_asks(p_user);\n    member", "    member", ["--test", "access"]),
     # The program that answers the screens
     ("the program loses a request", "servidor/http/src/app.rs", "    for &request in Request::ALL {\n        let spec", "    for &request in Request::ALL.iter().skip(1) {\n        let spec", ["--lib"]),
@@ -863,7 +866,7 @@ SABOTAGES = [
     ("only the first thing to correct", "servidor/http/src/people.rs", "            if !problems.is_empty() {", "            if false && !problems.is_empty() {", ["--lib"]),
     ("a wrong key stops every company", "servidor/http/src/services.rs", "        services.check_keys().await?;\n", "        let _ = services.check_keys();\n", ["--lib"]),
     ("the program starts without the tables", "servidor/http/src/services.rs", "        ready(&outside.database).await?;\n", "        let _ = ready(&outside.database);\n", ["--lib"]),
-    ("older tables look ready", "servidor/src/lib.rs", "const LAST_MADE: &str = \"keep_key()\";", "const LAST_MADE: &str = \"draft_fate(uuid)\";", ["--test", "migrating"]),
+    ("older tables look ready", "servidor/src/lib.rs", "const LAST_MADE: &str = \"company_people()\";", "const LAST_MADE: &str = \"draft_fate(uuid)\";", ["--test", "migrating"]),
     ("a password in the configuration", "servidor/http/src/config.rs", "!rest.contains(['@', '?', '#'])", "!rest.contains(['#'])", ["--lib"]),
     ("what Postgres says goes in the log", "servidor/http/src/log.rs", "            sqlx::Error::Database(error) => {\n", "            sqlx::Error::Database(error) if error.message() != \"\" => error.message().into(),\n            sqlx::Error::Database(error) => {\n", ["--test", "program"]),
     ("any name of a rule goes in the log", "servidor/http/src/log.rs", "text.filter(|it| is_name(it))", "text.filter(|it| is_name(it) || true)", ["--test", "program"]),
@@ -968,4 +971,31 @@ SABOTAGES = [
     ("the check of everything proves no key", "servidor/src/integrity.rs", "        // A key may have signed only in the middle of a series.\n        self.prove().await?;\n", "", ["--test", "issuing"]),
     ("a document that doesn't say its key", "servidor/migrations/0012_keys.sql", "    if p_public_key is null then", "    if false then", ["--test", "issuing"]),
     ("nobody says which keys are unproved", "servidor/http/src/log.rs", "pub(crate) fn unproved_key(version: u32) {\n    write(format!(", "pub(crate) fn unproved_key(version: u32) {\n    drop(format!(", ["--test", "program"]),
+    # The people and the data of a company
+    ("the people are for everybody", PEOPLE, "    if (current_session()).role <> 'admin' then", "    if false then", ["--test", "access"]),
+    ("the people of every company", PEOPLE, "        where m.company_id = current_company()\n        union all", "        union all", ["--test", "access"]),
+    ("the invitations of every company", PEOPLE, "where a.company_id = current_company() and a.user_id is null and a.used_at is null", "where a.user_id is null and a.used_at is null", ["--test", "access"]),
+    ("an invitation stays after someone accepts it", PEOPLE, " and a.user_id is null and a.used_at is null", " and a.user_id is null", ["--test", "access"]),
+    ("whoever can't sign in looks like someone who can", PEOPLE, "m.removed_at is null and i.password_hash is not null", "m.removed_at is null", ["--test", "access"]),
+    ("an invitation takes the place of someone else", PEOPLE, "and (name, role) <> (p_name, p_role)", "and false", ["--test", "access"]),
+    ("an invitation without time left keeps the code", PEOPLE, "and used_at is null and ends_at > now() and (name", "and used_at is null and (name", ["--test", "access"]),
+    ("withdraws an invitation of another company", PEOPLE, "    delete from access_codes\n        where company_id = current_company() and id = p_invitation", "    delete from access_codes\n        where id = p_invitation", ["--test", "access"]),
+    ("withdraws a code that isn't an invitation", PEOPLE, "id = p_invitation and user_id is null\n            and used_at is null", "id = p_invitation\n            and used_at is null", ["--test", "access"]),
+    ("nobody says that the invitation was accepted", PEOPLE, "        raise exception 'someone already came in with the invitation'\n            using errcode = 'restrict_violation', constraint = 'access_of_a_pending_invitation';", "        null;", ["--test", "access"]),
+    ("nobody knows who withdrew an invitation", PEOPLE, "        perform log_admin('withdrew an invitation',\n            jsonb_build_object('user_code', withdrawn.member_code, 'role', withdrawn.role));", "        null;", ["--test", "access"]),
+    ("an old screen wins", PEOPLE, "    if p_read is distinct from p_now then", "    if false then", ["--test", "access"]),
+    ("the same person again is a conflict", PEOPLE, "    if (member.name, member.role) = (p_name, p_role) then", "    if false then", ["--test", "access"]),
+    ("the same company again is a conflict", PEOPLE, "        = (p_name, p_address, p_city, p_postal_code, p_time_zone)\n    then", "        = (p_name, p_address, p_city, p_postal_code, p_time_zone) and false\n    then", ["--test", "access"]),
+    ("a person always has the same revision", PEOPLE, "create trigger counts_revisions before update on memberships\n    for each row execute function count_company_change();", "", ["--test", "access"]),
+    ("a company always has the same revision", PEOPLE, "create trigger counts_revisions before update on companies\n    for each row execute function count_company_change();", "", ["--test", "access"]),
+    ("the last administrator steps down", PEOPLE, "    perform keep_an_admin();\n    return member.revision;", "    return member.revision;", ["--test", "access"]),
+    ("the last administrator leaves", PEOPLE, "    update memberships set removed_at = now()\n        where company_id = current_company() and user_id = p_user;\n    perform keep_an_admin();", "    update memberships set removed_at = now()\n        where company_id = current_company() and user_id = p_user;", ["--test", "access"]),
+    ("removing again is refused", PEOPLE, "and user_id = p_user and removed_at is not null", "and false", ["--test", "access"]),
+    ("a company without a name", "servidor/src/access.rs", "        details.check()?;\n        let revision", "        let revision", ["--test", "access"]),
+    ("a new company without a name", "servidor/src/access.rs", "    details.check()?;\n    check_person(user_code, name)?;", "    check_person(user_code, name)?;", ["--test", "access"]),
+    ("a person without a name", "servidor/src/access.rs", "        all_right(check_name(name).into_iter().collect())?;\n", "", ["--test", "access"]),
+    ("nobody says what is wrong in an invitation", "servidor/src/access.rs", "        check_person(person.user_code, person.name)?;\n", "", ["--test", "access"]),
+    ("a request that creates a person", "servidor/http/src/company.rs", "        Revision::New => Err(invalid(\"\", FieldCode::Invalid)),", "        Revision::New => Ok(1),", ["--lib"]),
+    ("a new code shows in the log", "servidor/http/src/company.rs", "    Answer::json(&contract::NewCode {", "    eprintln!(\"{}\", new.code.expose());\n    Answer::json(&contract::NewCode {", ["--test", "program"]),
+    ("a new code shows when debugging", "servidor/contract/src/values.rs", "f.write_str(\"NewSecret\")", "f.write_str(&self.0)", ["--lib"]),
 ]
