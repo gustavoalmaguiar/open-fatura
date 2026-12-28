@@ -15,6 +15,7 @@ mod list;
 mod print;
 mod problem;
 mod reading;
+mod receipt;
 mod records;
 mod saft;
 mod signer;
@@ -42,6 +43,11 @@ pub use list::{DocumentReference, DocumentSummary, DraftSummary, Page};
 pub use print::{PrintRequest, Printed, PrintingError, PrintingProgram};
 pub use problem::{FieldProblem, ProblemCode};
 pub use reading::{CompanyCard, OpenSeries, ShownDocument};
+pub use receipt::{
+    CancelReceiptRequest, IssuedReceipt, Receipt, ReceiptCancellation, ReceiptContent,
+    ReceiptContentLine, ReceiptError, ReceiptLine, ReceiptPayment, ReceiptProblem,
+    ReceiptProblemCode, ReceiptRequest, ReceiptWarning, ReceiptWithholding,
+};
 pub use records::{CustomerContent, ProductContent, RecordError, SavedCustomer, SavedProduct};
 pub use saft::{Export, ExportRequest, Period};
 pub use signer::{SignerError, SigningProgram};
@@ -54,7 +60,7 @@ use sqlx::migrate::{MigrateError, Migration, MigrationType, Migrator};
 use sqlx::{PgConnection, SqlSafeStr};
 
 /// Never change a migration that is already in `main`. Add another one.
-const MIGRATIONS: [(i64, &str, &str); 12] = [
+const MIGRATIONS: [(i64, &str, &str); 13] = [
     (1, "tables", include_str!("../migrations/0001_tables.sql")),
     (2, "issue", include_str!("../migrations/0002_issue.sql")),
     (3, "cancel", include_str!("../migrations/0003_cancel.sql")),
@@ -71,11 +77,16 @@ const MIGRATIONS: [(i64, &str, &str); 12] = [
     (10, "nif", include_str!("../migrations/0010_nif.sql")),
     (11, "drafts", include_str!("../migrations/0011_drafts.sql")),
     (12, "keys", include_str!("../migrations/0012_keys.sql")),
+    (
+        13,
+        "receipts",
+        include_str!("../migrations/0013_receipts.sql"),
+    ),
 ];
 
 /// Something that only the last migration makes. Whoever adds a migration changes this too, and
 /// `only_the_last_migration_makes_the_tables_ready` in `tests/migrating.rs` fails until then.
-const LAST_MADE: &str = "keep_key()";
+const LAST_MADE: &str = "document_balance(uuid, uuid)";
 
 /// Whether [`migrate`] already ran with this version. Any account can ask, because the ones that the
 /// application uses can't read which migrations ran.

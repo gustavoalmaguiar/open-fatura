@@ -11,8 +11,9 @@ use common::{
 use open_fatura_assinatura::{SignRequest, Signer};
 use open_fatura_motor::{NumberingError, Warning};
 use open_fatura_servidor::{
-    Access, Checker, Document, Draft, ExportRequest, IssueError, IssueRequest, Issuer, Keys,
-    Period, ProblemCode, Producer, Session, SessionLimits, SignerError, WrongKey,
+    Access, CancelReceiptRequest, Checker, Document, Draft, ExportRequest, IssueError,
+    IssueRequest, Issuer, Keys, Period, ProblemCode, Producer, ReceiptContent, ReceiptContentLine,
+    ReceiptPayment, ReceiptRequest, Session, SessionLimits, SignerError, WrongKey,
 };
 use sqlx::postgres::PgConnection;
 use sqlx::{AssertSqlSafe, Connection, Executor};
@@ -1179,6 +1180,7 @@ async fn issuing_reads_the_same_in_a_company_with_thousands_of_rows() {
     let first = it.issue().await;
     let notes = it.company.add_series(&mut it.app, "NC", "N").await;
     let half = [(1, "0.75", "10.01")];
+    let paid = it.issue().await;
     let note = it.company.note(&mut it.app, notes, first.id, &half).await;
     it.try_issue(note).await.unwrap();
     it.company.cancel(&it.issuer, note, "x").await.unwrap();
@@ -1231,6 +1233,59 @@ async fn issuing_reads_the_same_in_a_company_with_thousands_of_rows() {
         from (select * from audit_log where action = 'cancelled a document') as one,
             generate_series(1, 5000) n";
     assert_eq!(it.company.run(&mut admin, log).await.unwrap(), 5000);
+    // And a receipt, whose copies also go to another series.
+    let series = it.company.add_series(&mut it.app, "RG", "R").await;
+    let other = it.company.add_series(&mut it.app, "RG", "S").await;
+    let content = |amount: &str| ReceiptContent {
+        series_id: series,
+        date: None,
+        lines: vec![ReceiptContentLine {
+            document_id: paid.id,
+            amount: amount.into(),
+        }],
+        payments: vec![ReceiptPayment {
+            mechanism: "TB".into(),
+            amount: amount.into(),
+            date: paid.date.clone(),
+        }],
+        withholdings: Vec::new(),
+        waives_withholding: false,
+    };
+    let (one, two) = (content("1"), content("2"));
+    let receipt = |content| ReceiptRequest {
+        company: it.company.id,
+        session: &it.company.ana,
+        receipt: Uuid::now_v7(),
+        content,
+        confirmed: &[],
+    };
+    let cancel = |receipt| CancelReceiptRequest {
+        company: it.company.id,
+        session: &it.company.chefe,
+        receipt,
+        reason: "x",
+        original_recovered: true,
+        confirmed: &[],
+    };
+    let issued = it.issuer.issue_receipt(receipt(&one)).await.unwrap();
+    let request = cancel(issued.receipt.id);
+    it.issuer.cancel_receipt(request).await.unwrap();
+    for (table, id) in [
+        ("receipts", "id"),
+        ("receipt_lines", "receipt_id"),
+        ("receipt_payments", "receipt_id"),
+        ("receipt_cancellations", "receipt_id"),
+    ] {
+        let copies = format!(
+            "insert into {table}
+             select copy.* from (select * from {table} limit 1) as one, generate_series(1, 5000) n,
+                 jsonb_populate_record(null::{table}, to_jsonb(one) || jsonb_build_object(
+                     '{id}', lpad(to_hex(n), 32, '0'), 'number', n, 'series_id', '{other}',
+                     'document_id', lpad(to_hex(n), 32, '0')
+                 )) as copy"
+        );
+        assert_eq!(it.company.run(&mut admin, &copies).await.unwrap(), 5000);
+    }
     admin.execute("vacuum analyze").await.unwrap();
     // The server counts what each connection read when it closes.
     admin.close().await.unwrap();
@@ -1246,6 +1301,13 @@ async fn issuing_reads_the_same_in_a_company_with_thousands_of_rows() {
     it.company.issue(&issuer, draft).await.unwrap();
     it.company.cancel(&issuer, draft, "x").await.unwrap();
     it.company.issue(&issuer, draft).await.unwrap();
+    let request = receipt(&two);
+    issuer.issue_receipt(request).await.unwrap();
+    issuer.issue_receipt(request).await.unwrap();
+    issuer
+        .cancel_receipt(cancel(request.receipt))
+        .await
+        .unwrap();
     // One of the copies, in the middle of a long series. It isn't the original, so the company
     // stops, but only after reading it.
     let copy = Uuid::from_u128(2500);

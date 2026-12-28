@@ -86,6 +86,17 @@ pub(crate) fn is_blank(text: &str) -> bool {
     !text.is_empty() && text.chars().all(is_unseen)
 }
 
+/// The characters of a text that a PDF couldn't show, each one once.
+pub(crate) fn missing_from_font(text: &str) -> String {
+    let mut missing = String::new();
+    for character in text.chars() {
+        if !is_in(&PRINTABLE, character) && !missing.contains(character) {
+            missing.push(character);
+        }
+    }
+    missing
+}
+
 /// Whether nobody would see it. The table of the customers refuses these and more, in
 /// `nif_can_be_printed`.
 fn is_unseen(character: char) -> bool {
