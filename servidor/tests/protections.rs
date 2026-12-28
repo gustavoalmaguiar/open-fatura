@@ -1096,7 +1096,7 @@ async fn customers_with_documents_keep_their_identity() {
     }
     // Nor one that nobody sees or that the PDF can't write. It could never be corrected, and this customer
     // never invoiced again.
-    let unseen = "the NIF has a letter that an invoice could not show";
+    let unseen = "the NIF has a letter that is never in a NIF";
     for blank in [
         " ",
         "\t",
@@ -1105,6 +1105,8 @@ async fn customers_with_documents_keep_their_identity() {
         "599999993\u{200b}",
         "\u{a0}599999993",
         "599999993\u{80}",
+        // A dash that looks like a hyphen, which the PDF could write.
+        "ESX\u{2013}1234567",
         "５９９９９９９９３",
     ] {
         let change = name.replace("set", &format!("set nif = '{blank}',"));
