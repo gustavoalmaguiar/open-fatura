@@ -2357,8 +2357,8 @@ dependencies = [
  "base64ct",
  "getrandom 0.4.4",
  "open-fatura-motor",
+ "open-fatura-servidor-protocol",
  "rsa",
- "serde",
  "serde_json",
  "sha1",
  "zeroize",
@@ -2369,10 +2369,10 @@ name = "open-fatura-impressao"
 version = "0.0.0"
 dependencies = [
  "hayro",
+ "open-fatura-servidor-protocol",
  "pdf-extract",
  "qrcode",
  "rqrr",
- "serde",
  "serde_json",
  "sha2 0.11.3",
  "typst",
@@ -2414,6 +2414,7 @@ dependencies = [
  "open-fatura-assinatura",
  "open-fatura-impressao",
  "open-fatura-motor",
+ "open-fatura-servidor-protocol",
  "pdf-extract",
  "quick-xml 0.43.0",
  "serde",
@@ -2457,6 +2458,18 @@ dependencies = [
  "sqlx",
  "tokio",
  "uuid",
+]
+
+[[package]]
+name = "open-fatura-servidor-protocol"
+version = "0.0.0"
+dependencies = [
+ "hayro",
+ "open-fatura-motor",
+ "pdf-extract",
+ "rqrr",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
