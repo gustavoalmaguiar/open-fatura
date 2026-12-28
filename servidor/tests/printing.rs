@@ -259,7 +259,8 @@ async fn says_when_the_service_was_if_it_was_another_day() {
 async fn a_final_consumer_has_no_made_up_data() {
     let mut it = printer().await;
     let draft = it.it.company.draft(&mut it.it.app).await;
-    it.run("update drafts set customer_id = null").await;
+    it.run("update drafts set customer_id = null, final_consumer = true")
+        .await;
     let document = it.it.try_issue(draft).await.unwrap();
     let page = it.print(&document).await;
     assert_eq!(page.matches("Consumidor final").count(), 1, "{page}");
@@ -528,6 +529,8 @@ async fn only_prints_for_who_is_signed_in() {
     );
     let slow = script(&it.it, "slow", &slow);
     let printed = "audit_log where action = 'printed the original'";
+    let pool = it.it.server.pool(APP).await;
+    let access = Access::new(pool, SessionLimits::default()).await.unwrap();
     // The original, and then a copy.
     for was_printed in [false, true] {
         if was_printed {

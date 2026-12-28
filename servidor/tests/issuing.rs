@@ -11,7 +11,7 @@ use common::{
 use open_fatura_assinatura::{SignRequest, Signer};
 use open_fatura_motor::{NumberingError, Warning};
 use open_fatura_servidor::{
-    Access, Checker, Document, ExportRequest, IssueError, Issuer, Keys, Period, Session,
+    Access, Checker, Document, Draft, ExportRequest, IssueError, Issuer, Keys, Period, Session,
     SessionLimits, SignerError,
 };
 use sqlx::postgres::PgConnection;
@@ -73,12 +73,46 @@ async fn issues_documents_with_everything_they_need() {
 async fn invoices_a_final_consumer() {
     let mut it = setup().await;
     let draft = it.company.draft(&mut it.app).await;
-    let change = "update drafts set customer_id = null";
+    let change = "update drafts set customer_id = null, final_consumer = true";
     it.company.run(&mut it.app, change).await.unwrap();
     let document = it.try_issue(draft).await.unwrap();
     assert_eq!(document.customer_name, "Consumidor final");
     assert!(document.customer_nif == "999999990");
     assert_eq!(document.customer_country, "Desconhecido");
+}
+
+/// A forgotten customer isn't a final consumer, and an issued invoice can't get one.
+#[tokio::test]
+async fn never_issues_without_a_choice_of_customer() {
+    let mut it = setup().await;
+    let first = it.issue().await;
+    let draft = it.company.draft(&mut it.app).await;
+    let forget = "update drafts set customer_id = null";
+    it.company.run(&mut it.app, forget).await.unwrap();
+    let result = it.try_issue(draft).await;
+    assert!(matches!(result, Err(IssueError::CustomerMissing)));
+    let document = Document {
+        id: draft,
+        number: 2,
+        document_number: "FT A/2".into(),
+        atcud: "AAAAAAAA-2".into(),
+        customer_id: None,
+        ..first
+    };
+    let error = it.save(&document, 0).await.unwrap_err();
+    assert_eq!(error, "nobody chose the customer");
+
+    // Whoever saw it without a customer didn't see this one.
+    let shown = it.issuer.draft(it.company.id, &it.company.ana, draft);
+    let shown = shown.await.unwrap();
+    assert!(shown.customer_missing && shown.customer.is_none());
+    let seen = shown.fingerprint();
+    let choose = "update drafts set final_consumer = true";
+    it.company.run(&mut it.app, choose).await.unwrap();
+    let request = it.company.request(draft, &seen);
+    let result = it.issuer.issue(request).await;
+    assert!(matches!(result, Err(IssueError::DraftChanged)));
+    assert_eq!(it.try_issue(draft).await.unwrap().number, 2);
 }
 
 /// Despacho n.º 8632/2014, 2.2.14 and 3.2.6.
@@ -418,6 +452,48 @@ async fn never_issues_something_else_than_what_was_seen() {
     // It's already issued, so whoever asks again gets the document, whatever they had seen.
     let request = it.company.request(draft, "something else");
     assert!(it.issuer.issue(request).await.unwrap().document == document);
+}
+
+/// Someone reviews an invoice without a date at 23:59, and issues it at 00:01.
+#[tokio::test]
+async fn never_issues_with_another_day_than_the_one_that_was_seen() {
+    let mut it = setup().await;
+    let (id, ana) = (it.company.id, it.company.ana.clone());
+    let draft = it.company.draft(&mut it.app).await;
+    let today = it.issuer.draft(id, &ana, draft).await.unwrap();
+    let date = "select to_char(now() at time zone 'Europe/Lisbon', 'YYYY-MM-DD')";
+    let date = it.company.get::<String>(&mut it.app, date).await;
+    assert_eq!(today.today, Some(date.clone()));
+    let yesterday = Draft {
+        today: Some("2000-01-01".into()),
+        ..today
+    };
+    let seen = yesterday.fingerprint();
+    let result = it.issuer.issue(it.company.request(draft, &seen)).await;
+    assert!(matches!(result, Err(IssueError::DraftChanged)));
+
+    // The day changes while it waits for the series.
+    let mut owner = it.server.connect(OWNER).await;
+    let tomorrow = "do $$ begin execute replace(
+            pg_get_functiondef('lock_series'::regproc),
+            'clock_timestamp()', 'clock_timestamp() + interval ''1 day'''
+        ); end $$";
+    let back = "select pg_get_functiondef('lock_series'::regproc)";
+    let back = it.company.get::<String>(&mut owner, back).await;
+    owner.execute(tomorrow).await.unwrap();
+    let result = it.try_issue(draft).await;
+    assert!(
+        matches!(result, Err(IssueError::DraftChanged)),
+        "{result:?}"
+    );
+    owner.execute(AssertSqlSafe(back)).await.unwrap();
+
+    // With a date, the day in which it was seen doesn't matter.
+    let choose = format!("update drafts set date = '{date}'");
+    it.company.run(&mut it.app, &choose).await.unwrap();
+    let dated = it.issuer.draft(id, &ana, draft).await.unwrap();
+    assert_eq!(dated.today, None);
+    assert_eq!(it.try_issue(draft).await.unwrap().date, date);
 }
 
 /// The tables only ask for a session when there is something to show, and here there is nothing. It can't
@@ -829,10 +905,7 @@ async fn an_unknown_key_does_not_hide_other_changes() {
     it.replace(&mut unknown).await;
     let result = it.checker.verify(it.company.id).await;
     let error = result.unwrap_err();
-    assert!(matches!(
-        error,
-        IssueError::Signer(SignerError::UnknownKey(2))
-    ));
+    assert!(matches!(error, IssueError::UnknownKey(2)));
     let problem = "select problem from integrity_failures";
     let problem = it.company.get::<String>(&mut it.app, problem).await;
     assert_eq!(problem, "FT B/1: the content isn't the one that was issued");
@@ -1352,10 +1425,15 @@ async fn a_series_goes_on_with_a_new_key() {
     let only_new = Keys::from([(2, new.key())]);
     let forgot = Checker::new(pool, only_new).await.unwrap();
     let result = forgot.verify(company).await;
-    assert!(matches!(
-        result,
-        Err(IssueError::Signer(SignerError::UnknownKey(1)))
-    ));
+    assert!(matches!(result, Err(IssueError::UnknownKey(1))));
+    // Neither does asking again for a document that was already issued.
+    let first = "select id from documents where number = 1";
+    let first = it.company.get::<Uuid>(&mut it.app, first).await;
+    let pool = it.server.pool(APP).await;
+    let only_new = Keys::from([(2, new.key())]);
+    let forgot = Issuer::new(pool, only_new, new.program(), producer());
+    let result = it.company.issue(&forgot.await.unwrap(), first).await;
+    assert!(matches!(result, Err(IssueError::UnknownKey(1))));
     assert!(!it.is_stopped().await);
 }
 
@@ -1384,10 +1462,7 @@ async fn the_daily_check_goes_through_every_company() {
     let checked = it.checker.verify_all().await.unwrap();
     let companies: Vec<_> = checked.iter().map(|it| it.company).collect();
     assert_eq!(companies, [first.id, intact.id, it.company.id]);
-    assert!(matches!(
-        checked[0].result,
-        Err(IssueError::Signer(SignerError::UnknownKey(2)))
-    ));
+    assert!(matches!(checked[0].result, Err(IssueError::UnknownKey(2))));
     assert!(checked[1].result.as_ref().unwrap().is_empty());
     assert_eq!(checked[2].result.as_ref().unwrap().len(), 1);
     assert!(it.is_stopped().await);
