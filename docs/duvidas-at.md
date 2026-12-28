@@ -229,7 +229,7 @@ Por agora, usamos a conta conhecida, de módulo 11, para todos, e só para avisa
 **Por fazer:** hoje, as séries continuam, e os registos avisam. Todos os documentos são ainda de formação. O SAF-T leva no cabeçalho só o produtor da versão que o exporta. Está em `servidor/http/src/producer.rs`.
 
 **6.15. O portal da AT recusa um ficheiro SAF-T de formação, se alguém o entregar por engano?** O ficheiro leva no cabeçalho o NIF de quem produz o programa, e não o da empresa, e `0` no número do certificado (6.2 e 6.6). Antes do certificado, não se comunica nenhuma série (6.2), por isso não há nada na AT com que o comparar. Não encontrámos nenhum texto que diga o que o e-Fatura faz a um ficheiro assim, nem um campo do SAF-T feito para o dizer.
-Por agora, não contamos com isso. O ecrã avisa antes de descarregar, e o nome do ficheiro começa por `TESTE`. O mesmo aviso vai dentro do ficheiro, nos comentários do cabeçalho (`HeaderComment`; Portaria n.º 302/2016, anexo I, 1.18), que é um campo livre com 255 caracteres. Está em `servidor/http/src/exports.rs` e em `servidor/src/saft.rs`.
+Por agora, não contamos com isso. O ecrã avisa antes de descarregar, e o nome do ficheiro começa por `TESTE`. O mesmo aviso vai dentro do ficheiro, nos comentários do cabeçalho (`HeaderComment`; Portaria n.º 302/2016, anexo I, 1.18), que é um campo livre com 255 caracteres. Este último perde-se se o programa do contabilista importar só os documentos: cada fatura tem lá um número igual aos outros e o estado `N`, de normal. Está em `servidor/http/src/exports.rs` e em `servidor/src/saft.rs`.
 
 ## Pedido 7: notas de crédito e de débito
 
