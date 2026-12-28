@@ -34,11 +34,18 @@ code=$(cat code.txt)
 if [ "$code" = "does not compile" ]; then echo 'error: could not compile `example`'; exit 101; fi
 case "$*" in *--no-run*) exit 0;; esac
 case "$code" in
-    good) echo "test it_works ... ok";;
-    noticed) echo "test it_works ... FAILED"; exit 101;;
+    good|"hangs before")
+        [ "$code" = good ] || sleep 60
+        # As when a filter finds no test with that name.
+        case "$*" in *no_such_test*) echo "test result: ok. 0 passed; 0 failed"; exit 0;; esac
+        echo "test it_works ... ok"; echo "test result: ok. 1 passed; 0 failed";;
+    noticed)
+        case "$*" in *no_such_test*|*another_test*) echo "test result: ok. 0 passed; 0 failed"; exit 0;; esac
+        echo "test it_works ... FAILED"; exit 101;;
     "not noticed") echo "test it_works ... ok";;
     hangs) sleep 60;;
     "bad template") echo "the template is wrong"; echo "test it_works ... FAILED"; exit 101;;
+    "Postgres dies") echo "Io(Os { code: 111, kind: ConnectionRefused })"; echo "test it_works ... FAILED"; exit 101;;
     "no Postgres") echo "Postgres doesn't answer"; echo "test it_works ... FAILED"; exit 101;;
     "says nothing") exit 101;;
 esac
@@ -59,7 +66,8 @@ def install(folder):
         (folder / name).mkdir(parents=True)
     shutil.copy(SCRIPTS / "sabotage_branch.py", folder / "scripts")
     text = (SCRIPTS / "sabotage.py").read_text()
-    (folder / "scripts" / "sabotage.py").write_text(re.sub(r"(?m)^SHORTEST_WAIT = 300$", "SHORTEST_WAIT = 3", text))
+    text = re.sub(r"(?m)^(SHORTEST|FIRST)_WAIT = \d+$", r"\1_WAIT = 3", text)
+    (folder / "scripts" / "sabotage.py").write_text(text)
     (folder / "bin" / "cargo").write_text(CARGO)
     for file in [folder / "bin" / "cargo", folder / "scripts" / "sabotage.py"]:
         file.chmod(0o755)
@@ -114,6 +122,7 @@ class Night(unittest.TestCase):
             "does not compile": "DOES NOT COMPILE",
             "hangs": "HUNG",
             "no Postgres": "POSTGRES DID NOT START",
+            "Postgres dies": "POSTGRES STOPPED HALF WAY",
             "says nothing": "ERROR",
             "bad template": "IT DOES NOT DRAW",
         }
@@ -133,6 +142,10 @@ class Night(unittest.TestCase):
         process = self.start(PARTS, "good", before="noticed")
         said, _ = process.communicate(timeout=60)
         self.assertIn("THE TESTS ALREADY FAIL WITHOUT IT: it_works", said)
+        self.assertNotEqual(process.returncode, 0)
+        process = self.start(PARTS, "good", before="hangs before")
+        said, _ = process.communicate(timeout=60)
+        self.assertIn("THE TESTS ALREADY FAIL WITHOUT IT: HUNG for 3 s", said)
         self.assertNotEqual(process.returncode, 0)
 
     def test_a_part_with_nothing_fails(self):
@@ -173,12 +186,14 @@ class OnRequest(unittest.TestCase):
         done = subprocess.run(command, cwd=self.repository, check=True, stdout=subprocess.PIPE, text=True)
         return done.stdout.strip()
 
-    def commit(self, branch, entries):
+    def commit(self, branch, entries, files=None):
         if branch != "main":
             self.git("checkout", "-q", "-b", branch)
         shutil.rmtree(self.repository / "servidor", ignore_errors=True)
         make(self.repository, entries)
-        self.git("add", "servidor", "code.txt")
+        for name, text in (files or {}).items():
+            (self.repository / name).write_text(text)
+        self.git("add", "servidor", "code.txt", *(files or {}))
         self.git("commit", "-q", "-m", "test: change")
         self.git("update-ref", f"refs/remotes/origin/{branch}", "HEAD")
         return self.git("rev-parse", "HEAD")
@@ -214,6 +229,19 @@ class OnRequest(unittest.TestCase):
         self.assertEqual((code, commit), (0, self.wanted), said)
         self.assertEqual(sorted(name for job in jobs for name in job["names"]), sorted([self.new[0], "old 1"]))
 
+    def test_chooses_what_is_about_the_files_that_the_branch_changes(self):
+        files = ["code.txt", "more.txt"]
+        entries = [(f"{file} {number}", file, "good", "noticed", []) for file in files for number in range(150)]
+        self.commit("main", entries, {"more.txt": "good"})
+        wanted = self.commit("many", [*entries, self.new], {"code.txt": "other"})
+        code, said, commit, jobs = self.plan("many")
+        chosen = [name for job in jobs for name in job["names"]]
+        self.assertEqual((code, commit), (0, wanted), said)
+        # First its own, and then as many as fit of the ones about what it changes.
+        self.assertIn(self.new[0], chosen)
+        self.assertEqual(len(chosen), 151)
+        self.assertTrue(all(name.startswith("code.txt") for name in chosen if name != self.new[0]))
+
     def test_chooses_by_parts_of_the_names(self):
         code, said, _, jobs = self.plan("one", " old 1 ;\nnew ")
         chosen = [name for job in jobs for name in job["names"]]
@@ -239,12 +267,15 @@ class OnRequest(unittest.TestCase):
                 self.assertIn("no branch called", said)
                 self.assertEqual((code != 0, jobs), (True, []))
 
-    def test_refuses_too_many_and_none(self):
-        self.assertIn("adds and changes no sabotage", self.plan("main")[1])
-        self.commit("many", [(f"it {number}", "code.txt", "good", "noticed", []) for number in range(201)])
-        code, said, _, _ = self.plan("many")
-        self.assertIn("201 sabotages, and the most is 200", said)
+    def test_says_when_there_are_too_many_or_none(self):
+        code, said, _, _ = self.plan("main")
+        self.assertIn("changes no sabotage", said)
         self.assertNotEqual(code, 0)
+        self.commit("many", [(f"it {number}", "code.txt", "good", "noticed", []) for number in range(203)])
+        code, said, _, jobs = self.plan("many")
+        self.assertEqual((code, sum(len(job["names"]) for job in jobs)), (0, 200), said)
+        for text in [said, (self.folder / "GITHUB_STEP_SUMMARY").read_text()]:
+            self.assertIn("3 were left out", text)
 
     def test_runs_a_job_and_says_what_happened_in_one_table(self):
         _, _, _, jobs = self.plan("one")
@@ -262,16 +293,42 @@ class OnRequest(unittest.TestCase):
         shutil.copytree(work / "results", self.repository / "results" / "results-1")
         # A job that stopped before its first result.
         jobs.append({"number": 2, "names": ["the last"]})
-        code, said = self.step("sabotage_branch.py report", self.repository, JOBS=json.dumps(jobs))
+        code, said = self.report(jobs)
         self.assertNotEqual(code, 0)
-        self.assertIn("1 of 3 caught", said)
+        self.assertIn(f"1 of 3 caught, in {self.wanted}", said)
         table = (self.folder / "GITHUB_STEP_SUMMARY").read_text()
         self.assertRegex(table, r"\| old 1 \| \*\*\*\*\* NOT CAUGHT")
         self.assertRegex(table, r"\| the last \| \*\*NO RESULT")
         self.assertRegex(table, r"\| new; touch hacked \\\| &lt;b&gt; \| caught \| it_works \| \d+ \|")
-        only_one = json.dumps([{"names": [self.new[0]]}])
-        code, said = self.step("sabotage_branch.py report", self.repository, JOBS=only_one)
+        only_one = [{"names": [self.new[0]]}]
+        code, said = self.report(only_one)
         self.assertEqual(code, 0, said)
+        # Twice, in any order, and in a file that ends too soon.
+        for name in ["0.json", "2.json"]:
+            other = self.repository / "results" / name
+            other.write_text(json.dumps({self.new[0]: {"result": "*** NOT CAUGHT ***", "seconds": 1}}))
+            self.assertIn("0 of 1 caught", self.report(only_one)[1])
+            other.write_text('{"new')
+            code, said = self.report(only_one)
+            self.assertNotEqual(code, 0)
+            self.assertIn(f"1 of 1 caught, in {self.wanted}. Could not read {name}", said)
+            other.unlink()
+
+    def report(self, jobs):
+        return self.step("sabotage_branch.py report", self.repository, JOBS=json.dumps(jobs), COMMIT=self.wanted)
+
+    def test_says_when_the_tests_of_an_entry_are_not_the_ones_that_notice(self):
+        entries = [(name, "code.txt", "good", "noticed", [name]) for name in ["no_such_test", "another_test"]]
+        make(self.folder / "work" / "code", entries)
+        # A list without packages, as in an old branch.
+        file = self.folder / "work" / "code" / "servidor" / "sabotages.py"
+        file.write_text(file.read_text().replace("PACKAGES = []\n", ""))
+        shutil.copytree(self.repository, self.folder / "work" / "tools")
+        job = json.dumps({"names": [entry[0] for entry in entries]})
+        code, said = self.step("sabotage_branch.py run", self.folder / "work", JOB=job, NUMBER="1")
+        self.assertEqual(code, 0, said)
+        self.assertIn("no_such_test: caught by it_works. But there is no such test as what the entry says", said)
+        self.assertIn("another_test: caught by it_works. But it isn't noticed by what the entry says", said)
 
     def test_what_is_asked_never_goes_in_a_command(self):
         for workflow in WORKFLOWS.glob("sabotage*.yml"):

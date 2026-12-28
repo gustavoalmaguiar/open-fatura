@@ -3,7 +3,9 @@
 # Runs sabotages of a branch when someone asks for them. Each test has a Postgres of its own, and a Mac only
 # has room for 32, so there they wait for each other. AGENTS.md says how to ask.
 #
-# As in a pull request, the code of the branch runs with a token that only reads, and without secrets.
+# As in a pull request, the code of the branch runs with a token that only reads, and without secrets. It runs
+# in the same jobs that say what happened, so it could make up any result: this helps whoever wrote the branch,
+# and proves nothing about a branch that nobody has read. The summary says which commit it was.
 name: Sabotages of a branch
 run-name: Sabotages of ${{ inputs.branch }}
 
@@ -15,7 +17,7 @@ on:
         required: true
         type: string
       names:
-        description: Parts of their names, with ; between them. If empty, what the branch adds or changes
+        description: Parts of their names, with ; between them. If empty, the ones about what the branch changes
         type: string
 
 permissions:
@@ -110,5 +112,6 @@ jobs:
           pattern: results-*
           path: results
       - env:
+          COMMIT: ${{ needs.plan.outputs.commit }}
           JOBS: ${{ needs.plan.outputs.jobs }}
         run: scripts/sabotage_branch.py report results

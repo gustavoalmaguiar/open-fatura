@@ -6,7 +6,7 @@ For .github/workflows/sabotage-branch.yml, which runs each of these in a job:
 
     BRANCH=... NAMES=... scripts/sabotage_branch.py plan      which ones, and in which job
     JOB=... scripts/sabotage_branch.py run FILE               the ones of a job, with sabotage.py
-    JOBS=... scripts/sabotage_branch.py report FOLDER         one table with all of them
+    COMMIT=... JOBS=... scripts/sabotage_branch.py report FOLDER     one table with all of them
 
 What whoever asks writes only comes in variables, never in a command.
 """
@@ -40,7 +40,11 @@ def entries_of(commit):
 
 
 def choose(commit, names):
-    """The entries of a commit with any of these in the name, or the ones that `main` doesn't have like that."""
+    """The entries of a commit with any of these in the name.
+
+    Without names, the ones that the branch adds or changes, and then the ones about the files that it changes:
+    those still apply, but may no longer build, or no longer break anything.
+    """
     entries = entries_of(commit)
     parts = [part.strip() for line in names.splitlines() for part in line.split(";") if part.strip()]
     for part in parts:
@@ -48,8 +52,11 @@ def choose(commit, names):
             sys.exit(f"ERROR: no sabotage of the branch has this in its name: {part}")
     if parts:
         return [entry for entry in entries if any(part in entry[0] for part in parts)]
-    before = {entry[0]: entry for entry in entries_of(git("merge-base", "origin/main", commit))}
-    return [entry for entry in entries if before.get(entry[0]) != entry]
+    base = git("merge-base", "origin/main", commit)
+    before = {entry[0]: entry for entry in entries_of(base)}
+    files = git("diff", "--name-only", "--no-renames", base, commit).splitlines()
+    own = [entry for entry in entries if before.get(entry[0]) != entry]
+    return own + [entry for entry in entries if before.get(entry[0]) == entry and entry[1] in files]
 
 
 def divide(entries):
@@ -62,6 +69,12 @@ def divide(entries):
     ]
 
 
+def write(variable, text):
+    """Adds to one of the files that GitHub reads."""
+    with open(os.environ[variable], "a") as file:
+        file.write(text)
+
+
 def plan(branch, names):
     # Only one of the branches of this repository, with its whole name. A commit could be of anyone's copy.
     if branch not in git("for-each-ref", "--format=%(refname:lstrip=3)", "refs/remotes/origin").splitlines():
@@ -69,13 +82,14 @@ def plan(branch, names):
     commit = git("rev-parse", f"refs/remotes/origin/{branch}")
     entries = choose(commit, names)
     if not entries:
-        sys.exit("ERROR: this branch adds and changes no sabotage. Say the names of the ones to run")
+        sys.exit("ERROR: this branch changes no sabotage, and nothing that one breaks. Say which ones to run")
+    jobs = divide(entries[:MOST])
+    says = f"{min(len(entries), MOST)} sabotages of {commit}, in {len(jobs)} jobs"
     if len(entries) > MOST:
-        sys.exit(f"ERROR: that is {len(entries)} sabotages, and the most is {MOST}. Say the names of fewer")
-    jobs = divide(entries)
-    print(f"{len(entries)} sabotages of {commit}, in {len(jobs)} jobs")
-    with open(os.environ["GITHUB_OUTPUT"], "a") as output:
-        output.write(f"commit={commit}\njobs={json.dumps(jobs)}\n")
+        says += f". {len(entries) - MOST} were left out, because the most is {MOST}. Ask for them by their names"
+    print(says)
+    write("GITHUB_STEP_SUMMARY", f"{says}\n\n")
+    write("GITHUB_OUTPUT", f"commit={commit}\njobs={json.dumps(jobs)}\n")
 
 
 def run(file):
@@ -88,29 +102,39 @@ def cell(text):
     return html.escape(" ".join(text.split()), quote=False).replace("|", "\\|")
 
 
+def is_caught(found):
+    return found["result"].startswith("caught by ")
+
+
 def report(folder):
-    results = {}
-    for file in Path(folder).glob("**/*.json"):
-        results.update(json.loads(file.read_text()))
+    results, unread = {}, []
+    for file in sorted(Path(folder).glob("**/*.json")):
+        try:
+            for name, found in json.loads(file.read_text()).items():
+                # If there are two, the one that says that something is wrong counts.
+                if name not in results or not is_caught(found):
+                    results[name] = found
+        except (ValueError, AttributeError, KeyError, TypeError) as error:
+            unread.append(f"{file.name}: {type(error).__name__}")
     names = [name for job in json.loads(os.environ["JOBS"]) for name in job["names"]]
     rows, missed = [], 0
     for name in names:
         found = results.get(name, {"result": "NO RESULT, its job stopped before", "seconds": 0})
         first, *others = found["result"].splitlines()
-        caught, _, tests = first.partition("caught by ")
-        is_caught = not caught and bool(tests)
-        missed += not is_caught
-        what, by = ("caught", tests) if is_caught else (f"**{cell(first)}**", "")
-        rows.append((is_caught, f"| {cell(name)} | {what} | {cell(by)} | {found['seconds']} |"))
+        caught = is_caught(found)
+        missed += not caught
+        what, by = ("caught", first[len("caught by ") :]) if caught else (f"**{cell(first)}**", "")
+        rows.append((caught, f"| {cell(name)} | {what} | {cell(by)} | {found['seconds']} |"))
         print("\n    ".join([f"{name}: {first}", *others]))
-    total = f"{len(names) - missed} of {len(names)} caught"
+    total = f"{len(names) - missed} of {len(names)} caught, in {os.environ['COMMIT']}"
+    for file in unread:
+        total += f". Could not read {file}"
     print(total)
     # The ones to look at come first.
     lines = [row for _, row in sorted(rows, key=lambda row: row[0])]
-    table = [f"**{total}**", "", "| Sabotage | Result | Test | Seconds |", "|---|---|---|---|", *lines, ""]
-    with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
-        summary.write("\n".join(table))
-    return 1 if missed else 0
+    table = [f"**{cell(total)}**", "", "| Sabotage | Result | Test | Seconds |", "|---|---|---|---|", *lines, ""]
+    write("GITHUB_STEP_SUMMARY", "\n".join(table))
+    return 1 if missed or unread else 0
 
 
 def main(arguments):

@@ -14,6 +14,10 @@ anything.
 An entry that breaks much more than its protection is always noticed, and proves nothing. If many
 tests fail with one, look at what it changes.
 
+The tests that an entry uses have to pass before anything is broken. That happens in one copy, and says
+nothing about whether they also pass with all the copies busy at the same time. So whatever fails with an
+entry has to fail again by itself, but if many can't be trusted, try fewer workers.
+
 --check only says which entries don't apply any more. It takes less than a second.
 
 --part runs only some of them: 0/20 is the first of 20 parts, 1/20 the next one, and 20/20 is the first one
@@ -53,7 +57,8 @@ HERE = Path(__file__).resolve().parent.parent
 ROOT = Path(os.environ.get("SABOTAGE_ROOT", HERE)).resolve()
 LIST = runpy.run_path(str(next(ROOT.glob("servidor/sabotages.py"), ROOT / "sabotages.py")))
 COPIES = ROOT / ".cache" / "sabotages"
-PACKAGES = [part for name in LIST["PACKAGES"] for part in ("-p", name)]
+# An old branch can have a list without them, and then every package counts.
+PACKAGES = [part for name in LIST.get("PACKAGES", []) for part in ("-p", name)]
 # Each test has its own Postgres. macOS only has room for 32, and the ones that were killed keep their
 # place until the computer restarts.
 THREADS = 3
@@ -61,6 +66,8 @@ THREADS = 3
 # take when nothing is broken, and the least in seconds, because some protections are about how long to wait.
 PATIENCE = 3
 SHORTEST_WAIT = 300
+# The same for the tests that hang without anything broken, when nobody knows yet how long they take.
+FIRST_WAIT = 1800
 # What the output has when the tests didn't get to say anything about the protection. A list can have more of
 # its own, in PROBLEMS, for what only breaks when the program runs, such as a template.
 PROBLEMS = {
@@ -69,6 +76,7 @@ PROBLEMS = {
     "must be in PATH": "THE POSTGRES 18 PROGRAMS ARE NOT IN THE PATH",
     "made.success()": "POSTGRES DID NOT START, try fewer workers",
     "Postgres doesn't answer": "POSTGRES DID NOT START, try fewer workers",
+    "kind: ConnectionRefused": "POSTGRES STOPPED HALF WAY, try fewer workers",
     **LIST.get("PROBLEMS", {}),
 }
 
@@ -81,6 +89,8 @@ starting = threading.RLock()
 # How long each group of tests takes when nothing is broken, by its arguments. Only one copy finds out.
 times = {}
 timing = defaultdict(threading.Lock)
+# The ones that have no tests, such as when someone gives another name to one.
+empty = set()
 
 
 def update(copy, source=ROOT):
@@ -190,12 +200,15 @@ def patience(copy, arguments):
     with timing[tuple(arguments)]:
         if tuple(arguments) not in times:
             start = time.monotonic()
-            failed, problem = failures(copy, arguments)
+            failed, problem = failures(copy, arguments, FIRST_WAIT)
             if failed or problem:
                 # Any failure would look like a catch.
                 said = (copy / "target" / "tests.log").read_text().partition("\nfailures:\n")[2][:1500]
                 return None, f"THE TESTS ALREADY FAIL WITHOUT IT: {problem or ', '.join(failed)}\n{said}"
             times[tuple(arguments)] = time.monotonic() - start
+            ran = re.findall(r"^test result: ok\. (\d+) passed", (copy / "target" / "tests.log").read_text(), re.M)
+            if not any(map(int, ran)):
+                empty.add(tuple(arguments))
         return max(SHORTEST_WAIT, PATIENCE * times[tuple(arguments)]), None
 
 
@@ -208,6 +221,7 @@ def sabotage(entry, copies):
         original = path.read_text()
         if original.count(old) != 1:
             return "DOES NOT APPLY, the code changed after the run started"
+        note = ""
         # First the tests in the list, which are faster, and then all of them.
         for attempt in [arguments, []] if arguments else [[]]:
             path.write_text(original)
@@ -222,7 +236,9 @@ def sabotage(entry, copies):
             if problem:
                 return problem
             if failed:
-                return "caught by " + ", ".join(failed)
+                return "caught by " + ", ".join(failed) + note
+            missing = "there is no such test as" if tuple(attempt) in empty else "it isn't noticed by"
+            note = f". But {missing} what the entry says: {' '.join(attempt)}"
         return NOT_CAUGHT
     finally:
         if original is not None:
@@ -343,7 +359,10 @@ def main():
             else:
                 print(f"{len(results)} of {len(entries)}: {jobs[job]}: {result}", flush=True)
             if options.results:
-                options.results.write_text(json.dumps(results))
+                # In one go, because whoever stops this can do it half way through a file.
+                partial = options.results.with_suffix(".partial")
+                partial.write_text(json.dumps(results))
+                partial.replace(options.results)
     print(f"{caught} of {len(entries)} caught, in {time.monotonic() - start:.0f} s")
     missed = sum(found["result"] == NOT_CAUGHT for found in results.values())
     if options.discreet and missed:

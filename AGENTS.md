@@ -140,7 +140,7 @@ scripts/sabotage.py
 scripts/test_sabotage.py
 ```
 
-Num Mac só cabem 32 Postgres ao mesmo tempo, e com várias pessoas ou agentes a trabalhar esperam uns pelos outros. **No GitHub não esperam:** corre lá as sabotagens de um ramo que já tenhas enviado. Sem `names`, são as que ele acrescentou ou mudou em relação à `main`. No fim, o resumo da corrida tem uma tabela com cada uma, e o registo do último job diz o mesmo. São até 200 de cada vez, e um pedido espera pelo anterior. Só quem mantém o projeto as pode pedir. Quem contribui corre as suas no computador.
+Num Mac só cabem 32 Postgres ao mesmo tempo, e com várias pessoas ou agentes a trabalhar esperam uns pelos outros. **No GitHub não esperam:** corre lá as sabotagens de um ramo que já tenhas enviado. Sem `names`, são as que ele acrescentou ou mudou em relação à `main`, e depois as dos ficheiros em que ele mexeu. No fim, o resumo da corrida tem uma tabela com cada uma, e o registo do último job diz o mesmo. São até 200 de cada vez, e um pedido espera pelo anterior. Se houver mais, o resumo diz quantas ficaram de fora. Só quem mantém o projeto as pode pedir. Quem contribui corre as suas no computador.
 
 **Um ramo que corrige uma falha de segurança não se corre lá.** Os resultados são públicos, e uma que não seja apanhada aponta a proteção que falta. Corre-as no computador e segue o [SECURITY.md](SECURITY.md).
 
