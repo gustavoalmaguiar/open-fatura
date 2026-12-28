@@ -212,6 +212,8 @@ pub struct Receipt<'a> {
 /// What was received for an invoice or a debit note, with the VAT and with what was withheld.
 #[derive(Debug, Clone, Copy)]
 pub struct ReceiptLine<'a> {
+    /// Its number, as it is in the file if it's there. The AT suggests `Omisso` for one that nobody knows,
+    /// with 1900-01-01 or the date of the receipt (frequently asked question 2790).
     pub document: &'a str,
     pub document_date: &'a str,
     pub amount: Decimal,

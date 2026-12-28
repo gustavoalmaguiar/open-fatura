@@ -601,8 +601,8 @@ fn write_receipt<W: Write>(xml: &mut Xml<W>, receipt: &Receipt<'_>) -> Result<()
         xml.tag("<Line>\n")?;
         xml.text("LineNumber", &number.to_string(), 10)?;
         xml.tag("<SourceDocumentID>\n")?;
-        let is_number = DocumentNumber::parse(line.document).is_ok() && fits(line.document, 60);
-        xml.checked("OriginatingON", line.document, is_number)?;
+        // Any text: it may be from another program (4.4.4.14.2.1), or unknown (2790).
+        xml.text("OriginatingON", line.document, 60)?;
         write_date(xml, "InvoiceDate", line.document_date)?;
         xml.tag("</SourceDocumentID>\n")?;
         // Without `Tax`: the AT says it can be `NS` and `NA` at 0% (frequently asked question 2794), but

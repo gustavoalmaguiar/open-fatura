@@ -1438,6 +1438,28 @@ fn a_receipt_says_what_was_received() {
     }
 }
 
+/// It may be an invoice of another program, or one that nobody knows any more. Then the AT says to write
+/// something like `Omisso`, with 1900-01-01 or the date of the receipt (frequently asked question 2790).
+#[test]
+fn a_receipt_can_be_of_a_document_from_somewhere_else() {
+    for (document, document_date) in [
+        ("2025/123", "2025-11-30"),
+        ("Omisso", "1900-01-01"),
+        ("Fatura n.º 7 & anexos", "2026-04-02"),
+    ] {
+        let lines = [ReceiptLine {
+            document,
+            document_date,
+            ..RECEIVED[0]
+        }];
+        let file = write_receipts(&[receipt("RG A/1", "RGDF7T5H-1", &lines)]).unwrap();
+        assert_eq!(problems(&file), Vec::<String>::new());
+        let xml = windows_1252(&file).replace("&amp;", "&");
+        assert_eq!(values(&xml, "OriginatingON"), [document]);
+        assert_eq!(values(&xml, "InvoiceDate"), [document_date]);
+    }
+}
+
 /// The AT says that a receipt can have this tax (frequently asked questions 2794 and 2795), but its own
 /// schema wants a reason of exemption next to it.
 #[test]
@@ -1516,7 +1538,7 @@ fn refuses_receipts_that_the_file_can_not_have() {
         (
             "OriginatingON",
             ReceiptLine {
-                document: "Omisso",
+                document: &"9".repeat(61),
                 ..line
             },
         ),
