@@ -230,7 +230,15 @@ O recibo copia os dados do cliente da fatura mais recente que liquida, e dá sem
 
 Anular um recibo segue as mesmas regras de uma fatura, e o que ele liquidou volta a faltar.
 
-**Por agora**, um período com recibos não se exporta, porque o ficheiro sairia sem eles. Também ainda não há PDF de um recibo, nem como o ler ou listar, nem recibos no regime de IVA de caixa. Um desconto dado no pagamento, ou uns cêntimos que faltem, só se resolvem com uma nota de crédito.
+### Ver os recibos e o que falta receber
+
+- **`Issuer::receipt`** lê um recibo e confere-o. Se foi alterado, não o mostra, e a empresa pára. Os outros continuam a ver-se.
+- **`Issuer::list_receipts`** lista-os do mais recente para o mais antigo, incluindo os anulados, que dizem que o são. Pode ser só os de um cliente ou os que liquidam um documento.
+- **`Issuer::list_outstanding`** lista o que falta receber ou, em separado, o que há a devolver, do mais antigo para o mais recente. A página seguinte continua no mesmo sítio, mesmo que a última fatura tenha sido paga entretanto. Uma fatura em IVA de caixa também aparece, embora ainda não se possa receber.
+
+Calcular `document_balance` para cada fatura demorava segundos numa empresa grande. Por isso, a lista escolhe primeiro com uma só conta para a empresa toda, e só calcula ao pormenor as que mostra e as que têm o IVA corrigido por uma nota de débito. O teste `the_list_says_the_same_as_each_document` compara as duas contas.
+
+**Por agora**, um período com recibos não se exporta, porque o ficheiro sairia sem eles. Também ainda não há PDF de um recibo, nem recibos no regime de IVA de caixa. Um desconto dado no pagamento, ou uns cêntimos que faltem, só se resolvem com uma nota de crédito.
 
 ## Encontrar alterações
 
@@ -506,6 +514,23 @@ Mede-se com `scripts/measure-export.py`. Uma empresa com 100 mil documentos num 
 | **O ano, com 100 mil documentos** | **18,3 s ± 4%** | **33 MB** | **177 MB** |
 
 O Postgres é o dos testes, com só 16 MB para guardar dados em memória, e a máquina tinha outros programas a gastar três núcleos. Com 128 MB, o ano demorou 16,8 s ± 1%. À mesma proporção, mil documentos demoram cerca de 0,2 s. Isso já não foi medido.
+
+### Listar recibos e o que falta receber
+
+Uma empresa com 100 mil faturas, das quais 90 mil têm um recibo, metidas diretamente na base de dados. Páginas de 50, três vezes cada, com a máquina ocupada por outros testes.
+
+| Lista | Tempo |
+|---|---|
+| O que falta receber | 0,14 a 0,26 s |
+| O que há a devolver | 0,11 a 0,15 s |
+| Todos os recibos, ou os de um cliente | 0,04 a 0,10 s |
+| Os recibos de uma fatura | cerca de 1 ms |
+
+Estas listas leem a empresa inteira, menos a dos recibos de uma fatura, e por isso crescem com ela.
+
+### Passar e conferir recibos
+
+Uma empresa com 4000 faturas e um recibo em cada duas, com a máquina ocupada. Um recibo de um documento levou quase sempre entre 6 e 36 ms, um de 100 levou 0,15 a 0,27 s, e um de 700 levou 1,1 s. Conferir a empresa inteira levou cerca de 0,5 s.
 
 ### Imprimir um documento
 

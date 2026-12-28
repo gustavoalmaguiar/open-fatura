@@ -13,6 +13,7 @@ use crate::issue::{
     FINAL_CONSUMER_NIF, IssueError, Issuer, Series, confirm, log_confirmed, refuse,
 };
 use crate::letters::{is_blank, missing_from_font};
+use crate::received::ReceiptTotals;
 use crate::writing::begin_to_write;
 use open_fatura_motor::saft::{self, InvoiceStatus, InvoiceType, SaftError, StatusChange};
 use open_fatura_motor::{
@@ -292,6 +293,20 @@ pub struct CancelReceiptRequest<'a> {
 }
 
 impl Receipt {
+    pub(crate) fn totals(&self) -> ReceiptTotals {
+        // It was checked when it was issued, and after reading it.
+        let text = |sum: Option<Decimal>| {
+            let mut sum = sum.unwrap_or_default();
+            sum.rescale(2);
+            sum.to_string()
+        };
+        ReceiptTotals {
+            total: self.total.clone(),
+            received: text(sum(self.payments.iter().map(|it| &it.amount))),
+            withheld: text(sum(self.withholdings.iter().map(|it| &it.amount))),
+        }
+    }
+
     pub(crate) fn hash(&self) -> String {
         let content = Self {
             content_hash: String::new(),
@@ -323,7 +338,7 @@ pub(crate) struct StoredReceipt {
 impl StoredReceipt {
     /// Whether the receipt and its cancellation are as they were saved. One that was changed may not even
     /// have the shape of a receipt.
-    fn check(self) -> Result<IssuedReceipt, Problem> {
+    pub(crate) fn check(self) -> Result<IssuedReceipt, Problem> {
         let name = self.receipt["document_number"].as_str().unwrap_or_default();
         let changed = |why: &str| Problem::Changed(format!("{name}: {why}"));
         let receipt = Receipt::deserialize(&self.receipt)

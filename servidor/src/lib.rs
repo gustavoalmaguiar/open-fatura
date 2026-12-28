@@ -16,6 +16,7 @@ mod print;
 mod problem;
 mod reading;
 mod receipt;
+mod received;
 mod records;
 mod saft;
 mod signer;
@@ -47,6 +48,9 @@ pub use receipt::{
     CancelReceiptRequest, IssuedReceipt, Receipt, ReceiptCancellation, ReceiptContent,
     ReceiptContentLine, ReceiptError, ReceiptLine, ReceiptPayment, ReceiptProblem,
     ReceiptProblemCode, ReceiptRequest, ReceiptWarning, ReceiptWithholding,
+};
+pub use received::{
+    OutstandingDocument, Owed, ReceiptFilter, ReceiptSummary, ReceiptTotals, ShownReceipt,
 };
 pub use records::{CustomerContent, ProductContent, RecordError, SavedCustomer, SavedProduct};
 pub use saft::{Export, ExportRequest, Period};

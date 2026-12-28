@@ -578,6 +578,10 @@ async fn a_series_for_training_is_created() {
         let (result, _) = desk.run(Name::CreateSeries, &[], &again).await;
         assert!(already(result).contains("já tem, ou já teve, uma série FT"));
     }
+    // Receipts, without asking about a scheme that they can't be in yet.
+    let receipts = "599999993\nRG\nR\n\nsim\n";
+    let (result, _) = desk.run(Name::CreateSeries, &[], receipts).await;
+    result.unwrap();
     // The same code is for another type of document.
     let file = r#"{"company": "599999993", "kind": "NC", "code": "2026A", "validation_code": "ABCD1234",
         "cash_vat": true}"#;
@@ -587,6 +591,10 @@ async fn a_series_for_training_is_created() {
         (
             "bad.json",
             r#"{"company": "1", "kind": "XX", "validation_code": "?"}"#,
+        ),
+        (
+            "cash.json",
+            r#"{"company": "599999993", "kind": "RG", "code": "C", "cash_vat": true}"#,
         ),
     ]);
     let run = async |desk: &mut Desk, name: &str| {
@@ -600,6 +608,8 @@ async fn a_series_for_training_is_created() {
     assert!(again.contains("já tem, ou já teve, uma série NC 2026A"));
     let reason = run(&mut desk, "same.json").await.unwrap_err();
     assert!(reason.contains("já tem esse código de validação"));
+    let reason = run(&mut desk, "cash.json").await.unwrap_err();
+    assert!(reason.contains("ainda não há recibos nesse regime"));
     let reason = run(&mut desk, "bad.json").await.unwrap_err();
     for wrong in [
         "a empresa: ",
@@ -617,11 +627,14 @@ async fn a_series_for_training_is_created() {
         .fetch_one(&mut admin)
         .await
         .unwrap();
-    assert_eq!(series, "FT 2026A FORMACAOFT1 f t, NC 2026A ABCD1234 t t");
+    assert_eq!(
+        series,
+        "FT 2026A FORMACAOFT1 f t, RG R FORMACAORG2 f t, NC 2026A ABCD1234 t t"
+    );
     let logged = "select count(*) from audit_log where action = 'created a series'";
     let logged: i64 = sqlx::query_scalar(logged)
         .fetch_one(&mut admin)
         .await
         .unwrap();
-    assert_eq!(logged, 2);
+    assert_eq!(logged, 3);
 }
