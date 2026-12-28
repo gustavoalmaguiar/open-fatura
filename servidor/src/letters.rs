@@ -78,8 +78,12 @@ fn is_note(document: &Document) -> bool {
 
 /// Whether the paper would show nothing.
 fn is_blank(text: &str) -> bool {
-    let is_unseen = |it: char| it.is_whitespace() || is_in(&INVISIBLE, it);
     !text.is_empty() && text.chars().all(is_unseen)
+}
+
+/// Whether nobody would see it. The table of the customers has the same list, in `has_unseen_letter`.
+fn is_unseen(character: char) -> bool {
+    character.is_whitespace() || is_in(&INVISIBLE, character)
 }
 
 /// The characters of a document that its PDF couldn't show, each one once. An issued document can't be
@@ -141,8 +145,7 @@ pub(crate) fn unprintable(document: &Document, copied: &[String]) -> String {
 /// that nobody sees is enough: it would be another NIF, and nobody could tell.
 pub(crate) fn blank_field(document: &Document, copied: &[String]) -> Option<&'static str> {
     let is_sale = !is_note(document);
-    let mut nif = document.customer_nif.chars();
-    if is_sale && nif.any(|it| is_in(&INVISIBLE, it)) {
+    if is_sale && document.customer_nif.chars().any(is_unseen) {
         return Some("CustomerTaxID");
     }
     let customer = [

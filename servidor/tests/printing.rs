@@ -2,7 +2,7 @@
 #![allow(clippy::unwrap_used)]
 mod common;
 
-use common::{APP, Setup, setup};
+use common::{ADMIN, APP, Setup, setup};
 use open_fatura_impressao::Sheet;
 use open_fatura_motor::saft::SaftError;
 use open_fatura_servidor::{
@@ -13,7 +13,7 @@ use sqlx::{AssertSqlSafe, Connection, Executor, Row};
 use std::fs::{self, File};
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::task::{JoinHandle, JoinSet};
@@ -46,6 +46,17 @@ fn script(it: &Setup, name: &str, commands: &str) -> PathBuf {
     fs::write(&path, format!("#!/bin/sh\n{commands}\n")).unwrap();
     fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
     path
+}
+
+/// For a program that creates this file when it starts. If it never does, the test fails here, and doesn't
+/// wait for ever.
+async fn wait_until_it_starts<T>(started: &Path, printing: &JoinHandle<T>) {
+    let limit = Instant::now() + Duration::from_secs(30);
+    while !started.exists() {
+        assert!(!printing.is_finished(), "the printing ended before");
+        assert!(Instant::now() < limit, "the printing never started");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
 }
 
 async fn printer() -> Printer {
@@ -537,9 +548,7 @@ async fn only_prints_for_who_is_signed_in() {
         let bia = if was_printed { "bia2" } else { "bia" };
         let session = it.it.company.invite(&mut it.it.app, bia, "member").await;
         let printing = it.start(PrintingProgram::new(&slow), &session, document.id);
-        while !started.exists() {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+        wait_until_it_starts(&started, &printing).await;
         access.sign_out(&session).await.unwrap();
         let result = printing.await.unwrap();
         assert!(matches!(result, Err(IssueError::SignedOut)), "{result:?}");
@@ -723,17 +732,6 @@ async fn letters_that_cannot_be_printed_are_not_issued() {
              update products set unit = E'\\u200b' where '{}' <> ''",
             "UnitOfMeasure",
         ),
-        // All of it, in a foreign one, and one letter after the right number, as when it's copied from a
-        // page.
-        (
-            "update products set unit = 'h';
-             update customers set country = 'ES', nif = E'\\u200b\\u00ad' where '{}' <> ''",
-            "CustomerTaxID",
-        ),
-        (
-            "update customers set country = 'PT', nif = E'599999993\\u200b' where '{}' <> ''",
-            "CustomerTaxID",
-        ),
     ] {
         let draft = it.it.company.draft(&mut it.it.app).await;
         it.run(&sql.replace("{}", &draft.to_string())).await;
@@ -743,7 +741,33 @@ async fn letters_that_cannot_be_printed_are_not_issued() {
             "{sql}: {result:?}"
         );
     }
-    it.run("update customers set name = 'Cliente de Exemplo', nif = '599999993'")
+    it.run("update products set unit = 'h'").await;
+    // The table refuses these now, but may have them from before. All of it, in a foreign one, and one
+    // letter after the right number, as when it's copied from a page.
+    let mut admin = it.it.server.connect(ADMIN).await;
+    admin
+        .execute("set session_replication_role = replica")
+        .await
+        .unwrap();
+    for nif in ["\\u200b\\u00ad", "599999993\\u200b", "599999993\\u00a0"] {
+        let sql = format!("update customers set country = 'ES', nif = E'{nif}'");
+        admin
+            .execute(sqlx::raw_sql(AssertSqlSafe(sql)))
+            .await
+            .unwrap();
+        let draft = it.it.company.draft(&mut it.it.app).await;
+        let result = it.it.try_issue(draft).await;
+        assert!(
+            matches!(
+                result,
+                Err(IssueError::Invalid(SaftError::InvalidField(
+                    "CustomerTaxID"
+                )))
+            ),
+            "{nif}: {result:?}"
+        );
+    }
+    it.run("update customers set name = 'Cliente de Exemplo', nif = '599999993', country = 'PT'")
         .await;
     // Refused before it's signed: without the signing program, the answer is the same.
     let draft = it.it.company.draft(&mut it.it.app).await;
@@ -796,9 +820,7 @@ async fn cancelling_does_not_wait_for_the_printer() {
         }
         let program = PrintingProgram::new(&slow);
         let printing = it.start(program, &it.it.company.ana, document.id);
-        while !started.exists() {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
+        wait_until_it_starts(&started, &printing).await;
         let company = it.it.company.clone();
         company
             .cancel(&it.it.issuer, document.id, "Engano")
