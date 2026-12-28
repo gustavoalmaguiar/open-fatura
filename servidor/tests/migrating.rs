@@ -18,11 +18,14 @@ use uuid::Uuid;
 
 /// A document as the first version of the application wrote it. The content hash is the SHA-256 of
 /// this text, so not even a space can change.
-const DOCUMENT: &str = r#"{"company_id":"{company}","id":"{id}","series_id":"{series}","number":{number},"document_number":"FT A/{number}","atcud":"AAAAAAAA-{number}","date":"{date}","system_entry_date":"{time}","saved_at":{saved_at},"user_code":"ana","cash_vat":false,"issuer_nif":"599999993","issuer_name":"Produtor de Exemplo","issuer_address":"Rua do Exemplo","issuer_city":"Lisboa","issuer_postal_code":"1000-001","customer_id":"{customer}","customer_code":"C1","customer_nif":"599999993","customer_name":"{name}","customer_address":"Rua Um","customer_city":"Porto","customer_postal_code":"4000-001","customer_country":"PT","taxes":[{"tax_region":"PT","vat_category":"NOR","vat_percent":"23","base":"15.02","vat":"3.45"},{"tax_region":"PT","vat_category":"ISE","vat_percent":"0","base":"90.00","vat":"0.00"}],"net":"105.02","vat":"3.45","gross":"108.47","signature":"{signature}","key_version":1,"lines":[{"line_number":1,"product_id":"{product}","product_code":"P1","product_kind":"S","product_description":"Consultoria","description":"Consultoria","unit":"hora 😀","quantity":"1.50","unit_price":"10.01","discount_percent":"0","tax_region":"PT","vat_category":"NOR","vat_percent":"23","exemption_code":null,"exemption_mention":null,"tax_point_date":"{date}"},{"line_number":2,"product_id":"{product}","product_code":"P1","product_kind":"S","product_description":"Consultoria","description":"Reuniões 🎂","unit":"hora 😀","quantity":"2","unit_price":"50","discount_percent":"10","tax_region":"PT","vat_category":"ISE","vat_percent":"0","exemption_code":"M07","exemption_mention":"Isento artigo 9.º do CIVA","tax_point_date":"{date}"}]}"#;
+const DOCUMENT: &str = r#"{"company_id":"{company}","id":"{id}","series_id":"{series}","number":{number},"document_number":"FT A/{number}","atcud":"AAAAAAAA-{number}","date":"{date}","system_entry_date":"{time}","saved_at":{saved_at},"user_code":"ana","cash_vat":false,"issuer_nif":"599999993","issuer_name":"Produtor de Exemplo","issuer_address":"Rua do Exemplo","issuer_city":"Lisboa","issuer_postal_code":"1000-001","customer_id":"{customer}","customer_code":"C1","customer_nif":"{nif}","customer_name":"{name}","customer_address":"Rua Um","customer_city":"Porto","customer_postal_code":"4000-001","customer_country":"PT","taxes":[{"tax_region":"PT","vat_category":"NOR","vat_percent":"23","base":"15.02","vat":"3.45"},{"tax_region":"PT","vat_category":"ISE","vat_percent":"0","base":"90.00","vat":"0.00"}],"net":"105.02","vat":"3.45","gross":"108.47","signature":"{signature}","key_version":1,"lines":[{"line_number":1,"product_id":"{product}","product_code":"P1","product_kind":"S","product_description":"Consultoria","description":"Consultoria","unit":"hora 😀","quantity":"1.50","unit_price":"10.01","discount_percent":"0","tax_region":"PT","vat_category":"NOR","vat_percent":"23","exemption_code":null,"exemption_mention":null,"tax_point_date":"{date}"},{"line_number":2,"product_id":"{product}","product_code":"P1","product_kind":"S","product_description":"Consultoria","description":"Reuniões 🎂","unit":"hora 😀","quantity":"2","unit_price":"50","discount_percent":"10","tax_region":"PT","vat_category":"ISE","vat_percent":"0","exemption_code":"M07","exemption_mention":"Isento artigo 9.º do CIVA","tax_point_date":"{date}"}]}"#;
 
 /// The local time and the seconds since 1970 of the current transaction.
 const NOW: &str = "select to_char(now() at time zone 'Europe/Lisbon', 'YYYY-MM-DD\"T\"HH24:MI:SS')
     || ' ' || floor(extract(epoch from now()))";
+
+/// Copied from a page, with a letter that nobody sees.
+const NIF: &str = "599999993\u{200b}";
 
 /// A cancellation as the first version that had them wrote it.
 const CANCELLATION: &str = r#"{"company_id":"{company}","document_id":"{id}","user_code":"chefe","system_entry_date":"{time}","saved_at":{saved_at},"reason":"Não é este"}"#;
@@ -128,7 +131,7 @@ async fn an_old_company_gets_people_who_can_sign_in() {
 }
 
 /// A credit note as the first version that had them wrote it: one unit of the first line of `FT A/2`.
-const NOTE: &str = r#"{"company_id":"{company}","id":"{id}","series_id":"{series}","number":1,"document_number":"NC V/1","atcud":"NCV000000-1","date":"{date}","system_entry_date":"{time}","saved_at":{saved_at},"user_code":"ana","cash_vat":false,"issuer_nif":"599999993","issuer_name":"Produtor de Exemplo","issuer_address":"Rua do Exemplo","issuer_city":"Lisboa","issuer_postal_code":"1000-001","customer_id":"{customer}","customer_code":"C1","customer_nif":"599999993","customer_name":"{name}","customer_address":"Rua Um","customer_city":"Porto","customer_postal_code":"4000-001","customer_country":"PT","taxes":[{"tax_region":"PT","vat_category":"NOR","vat_percent":"23","base":"10.01","vat":"2.30"}],"net":"10.01","vat":"2.30","gross":"12.31","signature":"{signature}","key_version":1,"lines":[{"line_number":1,"product_id":"{product}","product_code":"P1","product_kind":"S","product_description":"Consultoria","description":"Consultoria","unit":"hora 😀","quantity":"1","unit_price":"10.01","discount_percent":"0","tax_region":"PT","vat_category":"NOR","vat_percent":"23","exemption_code":null,"exemption_mention":null,"tax_point_date":"{date}","corrects_document_id":"{invoice}","corrects_document_number":"FT A/2","corrects_line":1,"correction_reason":"Devolução","units_returned":true}]}"#;
+const NOTE: &str = r#"{"company_id":"{company}","id":"{id}","series_id":"{series}","number":1,"document_number":"NC V/1","atcud":"NCV000000-1","date":"{date}","system_entry_date":"{time}","saved_at":{saved_at},"user_code":"ana","cash_vat":false,"issuer_nif":"599999993","issuer_name":"Produtor de Exemplo","issuer_address":"Rua do Exemplo","issuer_city":"Lisboa","issuer_postal_code":"1000-001","customer_id":"{customer}","customer_code":"C1","customer_nif":"{nif}","customer_name":"{name}","customer_address":"Rua Um","customer_city":"Porto","customer_postal_code":"4000-001","customer_country":"PT","taxes":[{"tax_region":"PT","vat_category":"NOR","vat_percent":"23","base":"10.01","vat":"2.30"}],"net":"10.01","vat":"2.30","gross":"12.31","signature":"{signature}","key_version":1,"lines":[{"line_number":1,"product_id":"{product}","product_code":"P1","product_kind":"S","product_description":"Consultoria","description":"Consultoria","unit":"hora 😀","quantity":"1","unit_price":"10.01","discount_percent":"0","tax_region":"PT","vat_category":"NOR","vat_percent":"23","exemption_code":null,"exemption_mention":null,"tax_point_date":"{date}","corrects_document_id":"{invoice}","corrects_document_number":"FT A/2","corrects_line":1,"correction_reason":"Devolução","units_returned":true}]}"#;
 
 /// The application still writes the same text, byte by byte, and signs the same.
 #[tokio::test]
@@ -148,6 +151,7 @@ async fn new_documents_have_the_same_bytes() {
     assert!(DOCUMENT.contains(&taxes[0]));
     let without_odd_letters = |text: &str| {
         text.replace("{name}", "Cliente de Exemplo")
+            .replace("{nif}", "599999993")
             .replace("hora 😀", "h")
             .replace("Reuniões 🎂", "Reuniões")
     };
@@ -218,7 +222,7 @@ fn sha256(text: &str) -> String {
     hash.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-/// The name of the customer, the unit and a description are ones that can't be issued any more, because their PDF would
+/// The name and the NIF of the customer, the unit and a description are ones that can't be issued any more, because their PDF would
 /// have an empty box or nothing at all. A note has to copy them from its invoice.
 async fn documents_are_still_intact(migrations: usize, name: &str) {
     let server = Server::empty().await;
@@ -234,6 +238,8 @@ async fn documents_are_still_intact(migrations: usize, name: &str) {
         .run(&mut app, &renamed(name, "hora 😀"))
         .await
         .unwrap();
+    let copied = format!("update customers set nif = '{NIF}'");
+    company.run(&mut app, &copied).await.unwrap();
     let mut previous_signature = None;
     let mut drafts: Vec<Uuid> = Vec::new();
     let mut hashes = Vec::new();
@@ -256,6 +262,7 @@ async fn documents_are_still_intact(migrations: usize, name: &str) {
         let document = DOCUMENT
             .replace("{company}", &company.id.to_string())
             .replace("{name}", name)
+            .replace("{nif}", NIF)
             .replace("{id}", &draft.to_string())
             .replace("{series}", &company.series[0].to_string())
             .replace("{customer}", &company.customer.to_string())
@@ -316,6 +323,7 @@ async fn documents_are_still_intact(migrations: usize, name: &str) {
         let note = NOTE
             .replace("{company}", &company.id.to_string())
             .replace("{name}", name)
+            .replace("{nif}", NIF)
             .replace("{id}", &draft.to_string())
             .replace("{series}", &series.to_string())
             .replace("{customer}", &company.customer.to_string())
@@ -383,7 +391,18 @@ async fn documents_are_still_intact(migrations: usize, name: &str) {
         .run(&mut app, &renamed("Cliente de Exemplo", "h"))
         .await
         .unwrap();
+    // Neither can change any more, so new sales go to another record of the same customer (Despacho n.º
+    // 8632/2014, 3.3.3 and 3.3.4).
     let draft = company.draft(&mut app).await;
+    let other = Uuid::now_v7();
+    let again = format!(
+        "insert into customers (company_id, id, code, nif, name, address, city, postal_code, country)
+             select company_id, '{other}', 'C2', '599999993', name, address, city, postal_code, country
+             from customers where id = '{}';
+         update drafts set customer_id = '{other}' where id = '{draft}'",
+        company.customer
+    );
+    company.run(&mut app, &again).await.unwrap();
     let next = company.issue(&issuer, draft).await.unwrap();
     assert_eq!(next.document_number, "FT A/4");
     let cancelled = company.cancel(&issuer, drafts[1], "Engano").await;

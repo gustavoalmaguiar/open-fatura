@@ -33,7 +33,7 @@ use sqlx::migrate::{MigrateError, Migration, MigrationType, Migrator};
 use sqlx::{PgConnection, SqlSafeStr};
 
 /// Never change a migration that is already in `main`. Add another one.
-const MIGRATIONS: [(i64, &str, &str); 9] = [
+const MIGRATIONS: [(i64, &str, &str); 10] = [
     (1, "tables", include_str!("../migrations/0001_tables.sql")),
     (2, "issue", include_str!("../migrations/0002_issue.sql")),
     (3, "cancel", include_str!("../migrations/0003_cancel.sql")),
@@ -47,6 +47,7 @@ const MIGRATIONS: [(i64, &str, &str); 9] = [
         include_str!("../migrations/0008_people_issue.sql"),
     ),
     (9, "choices", include_str!("../migrations/0009_choices.sql")),
+    (10, "nif", include_str!("../migrations/0010_nif.sql")),
 ];
 
 /// Creates or updates the tables. Connect with the account `open_fatura_owner`. The accounts come
