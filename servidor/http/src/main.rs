@@ -14,18 +14,20 @@ compile_error!("build it with `cargo build --profile servidor -p open-fatura-ser
 const USAGE: &str = "\
 Uso:
   open-fatura serve                 Responde aos ecrãs
-  open-fatura migrate               Cria ou atualiza as tabelas
+  open-fatura migrate               Atualiza as tabelas de todas as empresas
   open-fatura recover-keys          Tira da base de dados as chaves públicas que faltam em OPEN_FATURA_KEYS,
                                     para alguém as confirmar
 
-  open-fatura create-company        Cria uma empresa e dá o código do primeiro administrador
+  open-fatura create-company        Cria uma empresa, com uma base de dados só para ela, e dá o código do
+                                    primeiro administrador
   open-fatura invite-administrator  Dá o código de outro administrador, ou outro se o primeiro se perdeu
   open-fatura create-series         Cria uma série de formação, sem a qual não se emite nada
   open-fatura reset-access          Repõe o acesso de quem perdeu a palavra-passe, ou se outra pessoa a sabe
   open-fatura expire-password       Obriga alguém a mudar a palavra-passe quando entrar
   open-fatura list-companies        Mostra as empresas, quem lá trabalha e as que estão paradas
 
-O serve usa as contas open_fatura_app e open_fatura_checks, e o recover-keys só a segunda. Todos os outros usam open_fatura_owner.
+O serve usa as contas open_fatura_app e open_fatura_checks, e o recover-keys só a segunda. Todos os outros
+usam open_fatura_owner.
 
 Os que mudam alguma coisa fazem perguntas e pedem confirmação. Para os usar sem ninguém:
   --from <ficheiro>       As respostas, em JSON
@@ -57,7 +59,10 @@ fn main() -> ExitCode {
         ["serve"] => Config::read(std::env::vars_os()).and_then(start).map(done),
         ["migrate"] => Database::read(std::env::vars_os())
             .and_then(update)
-            .map(done),
+            .map(|said| {
+                println!("{said}");
+                Ending::Done
+            }),
         ["recover-keys"] => KeyPlace::read(std::env::vars_os())
             .and_then(recover_keys)
             .map(done),

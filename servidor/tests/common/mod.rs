@@ -128,6 +128,13 @@ impl Server {
         pool.connect_with(options).await.unwrap()
     }
 
+    pub async fn pool_in(&self, database: &str, role: &str) -> PgPool {
+        let pool = PgPoolOptions::new().max_connections(4);
+        pool.connect_with(self.options(database, role))
+            .await
+            .unwrap()
+    }
+
     pub fn folder(&self) -> &Path {
         &self.folder
     }

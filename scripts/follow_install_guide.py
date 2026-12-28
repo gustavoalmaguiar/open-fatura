@@ -83,7 +83,7 @@ PLACES = {
     "<fingerprint>": "fingerprint",
 }
 PLACE = re.compile(r"<[^\s<>][^<>\n]*>")
-PGPASS = re.compile(r"[^:\s]+:\d+:\w+:(\w+):<palavra-passe>")
+PGPASS = re.compile(r"[^:\s]+:\d+:(?:\w+|\*):(\w+):<palavra-passe>")
 TERMINAL = re.compile(r"\b(noutro|no primeiro|no outro|no) terminal\b(?: do `([^`]+)`)?", re.IGNORECASE)
 
 # Seconds without anything new on the screen. Building can be quiet for long, but not in the middle of a line.

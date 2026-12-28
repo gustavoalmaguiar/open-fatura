@@ -2,10 +2,15 @@
 //! The commands of whoever installs the program, as someone who types the answers.
 
 use super::common::made_up::made_up;
-use super::common::{ADMIN, APP, OWNER};
+use super::common::{ADMIN, APP, CHECKS, OWNER};
 use super::*;
 use crate::commands::{Command as Name, Ending, Options, Terminal};
-use open_fatura_servidor::{Access, AccessError, Code as OneTime, SessionLimits, list_companies};
+use crate::config::Database;
+use crate::databases::{can_create, to_serve, update_all};
+use crate::services::Patience;
+use open_fatura_servidor::{
+    Access, AccessError, Code as OneTime, SessionLimits, is_migrated, list_companies,
+};
 use sqlx::postgres::PgConnection;
 use sqlx::{AssertSqlSafe, Executor};
 use std::io::{self, Cursor, Write};
@@ -55,7 +60,46 @@ impl Desk {
             answers: true,
             is_screen: true,
         };
-        terminal.run(command, &options, &mut self.owner).await
+        terminal.run(command, &options, &self.database()).await
+    }
+
+    fn database(&self) -> Database {
+        let variables = [(
+            "OPEN_FATURA_DATABASE".into(),
+            self.postgres.address().into(),
+        )];
+        Database::read(variables).unwrap()
+    }
+
+    async fn databases(&self) -> Vec<String> {
+        let mut admin = self.postgres.connect(ADMIN).await;
+        let names = "select datname::text from pg_database where datname like 'open%' order by 1";
+        sqlx::query_scalar(names)
+            .fetch_all(&mut admin)
+            .await
+            .unwrap()
+    }
+
+    /// The database and the NIF of the usual company, and of the other one.
+    async fn both(&mut self) -> ((String, String), (String, String)) {
+        let (result, said) = self.run(Name::ListCompanies, &["--json"], "").await;
+        result.unwrap();
+        let listed: serde_json::Value = serde_json::from_str(&said).unwrap();
+        let of = |nif: &str| {
+            let mut listed = listed.as_array().unwrap().iter();
+            let one = listed.find(|it| it["nif"] == nif).unwrap();
+            (
+                one["database"].as_str().unwrap().to_string(),
+                nif.to_string(),
+            )
+        };
+        (of("599999993"), of(OTHER_NIF))
+    }
+
+    /// Nobody can rename a database that someone is using.
+    async fn let_go(&mut self) {
+        self.access.close().await;
+        self.owner = self.postgres.connect_to("postgres", OWNER).await;
     }
 
     async fn companies(&mut self) -> usize {
@@ -82,6 +126,13 @@ const FILE: &str = r#"{
     "postal_code": "1000-001", "time_zone": "Europe/Lisbon",
     "administrator": {"user_code": "rita", "name": "Rita"}
 }"#;
+
+const OTHER_NIF: &str = "599999985";
+
+/// The usual answers, for another company.
+fn other(nif: &str) -> String {
+    ANSWERS.replace("599999993", nif)
+}
 
 /// What it says when there was nothing to do.
 fn already(result: Result<Ending, String>) -> String {
@@ -152,29 +203,337 @@ async fn a_company_is_created_by_answering() {
     assert!(card.training);
 }
 
-/// Whoever writes a script can tell this from a company that was already created.
+/// The AT doesn't accept shared databases (docs/duvidas-at.md, 4.4).
 #[tokio::test]
-async fn another_company_needs_another_database() {
+async fn each_company_gets_a_database() {
     let mut desk = Desk::new().await;
     desk.create().await;
-    let file = desk.postgres.folder().join("other.json");
-    let other = |nif: &str| {
-        format!(
-            r#"{{"nif": "{nif}", "name": "Outra", "address": "Rua", "city": "Lisboa", "postal_code": "1000-001",
-                "time_zone": "Europe/Lisbon", "administrator": {{"user_code": "rui", "name": "Rui"}}}}"#
-        )
+    let (result, _) = desk.run(Name::CreateCompany, &[], &other(OTHER_NIF)).await;
+    result.unwrap();
+    let (first, second) = desk.both().await;
+    assert_ne!(first.0, second.0);
+    assert!(second.0.starts_with("open_fatura_"), "{second:?}");
+    // Nothing of a person or a company is in the name, which everyone in the server can see.
+    assert!(!second.0.contains(OTHER_NIF), "{second:?}");
+    for (database, nif) in [&first, &second] {
+        let mut owner = desk.postgres.connect_to(database, OWNER).await;
+        let companies = list_companies(&mut owner).await.unwrap();
+        assert_eq!(companies.len(), 1);
+        assert_eq!(companies[0].nif, *nif);
+    }
+    // The same NIF is never in two, whichever has it.
+    for answers in [ANSWERS.to_string(), other(OTHER_NIF)] {
+        let (result, _) = desk.run(Name::CreateCompany, &[], &answers).await;
+        assert!(already(result).contains("Já existe uma empresa com este NIF"));
+    }
+    assert_eq!(desk.databases().await.len(), 2);
+}
+
+/// By default, any account of the server could.
+#[tokio::test]
+async fn only_our_accounts_go_into_a_new_database() {
+    let mut desk = Desk::new().await;
+    desk.create().await;
+    let (result, _) = desk.run(Name::CreateCompany, &[], &other(OTHER_NIF)).await;
+    result.unwrap();
+    let (_, (database, _)) = desk.both().await;
+    let mut admin = desk.postgres.connect(ADMIN).await;
+    admin.execute("create role stranger login").await.unwrap();
+    let connect = "select has_database_privilege($1, $2, 'connect')";
+    for (who, goes_in) in [
+        (OWNER, true),
+        (APP, true),
+        (CHECKS, true),
+        ("stranger", false),
+    ] {
+        let there = sqlx::query_scalar(connect).bind(who).bind(&database);
+        let there: bool = there.fetch_one(&mut admin).await.unwrap();
+        assert_eq!(there, goes_in, "{who}");
+    }
+}
+
+/// Creating one stopped after the database, with or without tables, and before the company.
+#[tokio::test]
+async fn a_database_left_halfway_is_used() {
+    let mut desk = Desk::new().await;
+    desk.create().await;
+    let half = "open_fatura_00000000000000000000000000000001";
+    desk.postgres.another_database(half).await;
+    let (result, _) = desk.run(Name::CreateCompany, &[], &other(OTHER_NIF)).await;
+    result.unwrap();
+    assert_eq!(desk.databases().await, ["open_fatura", half]);
+    assert_eq!(desk.both().await.1.0, half);
+    // Without even the tables, and open to everyone.
+    let mut owner = desk.postgres.connect_to("postgres", OWNER).await;
+    let create = "create database open_fatura_00000000000000000000000000000002 template template0";
+    owner.execute(create).await.unwrap();
+    let (result, _) = desk
+        .run(Name::CreateCompany, &[], &other("599999977"))
+        .await;
+    result.unwrap();
+    assert_eq!(desk.databases().await.len(), 3);
+    let mut last = desk
+        .postgres
+        .connect_to("open_fatura_00000000000000000000000000000002", OWNER)
+        .await;
+    assert_eq!(list_companies(&mut last).await.unwrap()[0].nif, "599999977");
+}
+
+/// With the whole name of one, the program doesn't see the others, and the NIF could be used again.
+#[tokio::test]
+async fn a_company_is_not_created_with_the_name_of_another() {
+    let mut desk = Desk::new().await;
+    desk.create().await;
+    let (result, said) = desk.run(Name::CreateCompany, &[], &other(OTHER_NIF)).await;
+    result.unwrap();
+    // The program could refuse to start.
+    assert!(said.contains("o serve ainda só serve uma"));
+    let (_, (database, _)) = desk.both().await;
+    let reason = can_create(&desk.database().named(&database))
+        .await
+        .unwrap_err();
+    assert!(reason.contains("só o começo do nome"), "{reason}");
+}
+
+/// Whoever updates an installation runs `setup.sql` again.
+#[tokio::test]
+async fn without_the_new_right_nobody_answers_for_nothing() {
+    let mut desk = Desk::new().await;
+    let mut admin = desk.postgres.connect(ADMIN).await;
+    admin
+        .execute("alter role open_fatura_owner nocreatedb")
+        .await
+        .unwrap();
+    let (result, said) = desk.run(Name::CreateCompany, &[], ANSWERS).await;
+    assert!(result.unwrap_err().contains("servidor/setup.sql"));
+    assert_eq!(said, "");
+}
+
+/// Two people, or the same one who thinks that the first command stopped.
+#[tokio::test]
+async fn two_commands_at_once_create_a_company_once() {
+    let mut desk = Desk::new().await;
+    desk.create().await;
+    let answers = other(OTHER_NIF);
+    let database = desk.database();
+    let create = async || {
+        let mut output = Vec::new();
+        let mut terminal = Terminal {
+            input: &mut Cursor::new(&answers),
+            output: &mut output,
+            answers: true,
+            is_screen: true,
+        };
+        let options = Options::parse(Name::CreateCompany, &[]).unwrap();
+        let result = terminal.run(Name::CreateCompany, &options, &database).await;
+        result.unwrap() == Ending::Done
     };
-    let options = ["--from", file.to_str().unwrap(), "--yes"];
-    std::fs::write(&file, other("599999985")).unwrap();
-    let (result, _) = desk.run(Name::CreateCompany, &options, "").await;
+    let (one, two) = tokio::join!(create(), create());
+    assert!(one != two);
+    assert_eq!(desk.databases().await.len(), 2);
+}
+
+/// It could have the NIF that is about to be used again. The others go on.
+#[tokio::test]
+async fn a_database_that_cannot_be_read_only_stops_new_companies() {
+    let mut desk = Desk::new().await;
+    desk.create().await;
+    let mut admin = desk.postgres.connect(ADMIN).await;
+    let broken =
+        "create database open_fatura_00000000000000000000000000000003 owner open_fatura_owner";
+    admin.execute(broken).await.unwrap();
+    let mut inside = desk
+        .postgres
+        .connect_to("open_fatura_00000000000000000000000000000003", ADMIN)
+        .await;
+    inside.execute("create table companies ()").await.unwrap();
+    let (result, _) = desk.run(Name::CreateCompany, &[], &other(OTHER_NIF)).await;
     let reason = result.unwrap_err();
-    assert!(reason.contains("OPEN_FATURA_DATABASE"), "{reason}");
-    assert!(reason.contains("599999993"), "{reason}");
-    assert!(reason.contains("Nada foi feito"), "{reason}");
-    std::fs::write(&file, other("599999993")).unwrap();
-    let (result, _) = desk.run(Name::CreateCompany, &options, "").await;
-    assert!(already(result).contains("invite-administrator"));
-    assert_eq!(desk.companies().await, 1);
+    assert!(
+        reason.contains("open_fatura_00000000000000000000000000000003"),
+        "{reason}"
+    );
+    assert!(reason.ends_with("Nada foi feito."), "{reason}");
+    assert_eq!(desk.databases().await.len(), 2);
+    let (result, said) = desk.run(Name::ListCompanies, &[], "").await;
+    result.unwrap();
+    assert!(
+        said.contains("Empresa de Exemplo")
+            && said.contains("open_fatura_00000000000000000000000000000003")
+    );
+    // A program would take it for the whole list.
+    let (result, _) = desk.run(Name::ListCompanies, &["--json"], "").await;
+    assert!(
+        result
+            .unwrap_err()
+            .contains("open_fatura_00000000000000000000000000000003")
+    );
+    let answers = "599999993\nFT\nA\n\nsim\n";
+    let (result, _) = desk.run(Name::CreateSeries, &[], answers).await;
+    result.unwrap();
+}
+
+/// Anyone who can create a database can give it any name, and put anything in it.
+#[tokio::test]
+async fn a_database_of_someone_else_is_never_used() {
+    let mut desk = Desk::new().await;
+    desk.create().await;
+    let mut admin = desk.postgres.connect(ADMIN).await;
+    admin
+        .execute("create role stranger login createdb")
+        .await
+        .unwrap();
+    let mut stranger = desk.postgres.connect_to("postgres", "stranger").await;
+    let theirs = format!("open_fatura_{:032x}", 7);
+    for name in [&*theirs, "open_fatura_metrics", "\"open_fatura_x?y=z\""] {
+        let create = format!("create database {name}");
+        stranger.execute(AssertSqlSafe(create)).await.unwrap();
+    }
+    let (result, said) = desk.run(Name::ListCompanies, &[], "").await;
+    result.unwrap();
+    assert!(said.contains("Empresa de Exemplo"));
+    assert!(!said.contains("open_fatura_"), "{said}");
+    assert!(
+        update_all(&desk.database())
+            .await
+            .unwrap()
+            .ends_with(": 1.")
+    );
+    // Nor can they give it to us.
+    let give = format!("alter database {theirs} owner to open_fatura_owner");
+    assert!(stranger.execute(AssertSqlSafe(give)).await.is_err());
+    let theirs = desk.database().named(&theirs);
+    assert!(to_serve(&theirs, Patience::Little).await.is_err());
+}
+
+/// Someone else with the same name may be there.
+#[tokio::test]
+async fn a_person_is_not_chosen_while_a_company_cannot_be_read() {
+    let mut desk = Desk::new().await;
+    let code = desk.create().await;
+    desk.join(&code, "rita").await.unwrap();
+    desk.postgres
+        .another_database(&format!("open_fatura_{:032x}", 9))
+        .await;
+    let mut admin = desk.postgres.connect(ADMIN).await;
+    let close = format!("alter database open_fatura_{:032x} connection limit 0", 9);
+    admin.execute(AssertSqlSafe(close)).await.unwrap();
+    let file = desk.postgres.folder().join("login.json");
+    let options = ["--from", file.to_str().unwrap(), "--yes"];
+    std::fs::write(&file, r#"{"login": "rita"}"#).unwrap();
+    let (result, _) = desk.run(Name::ExpirePassword, &options, "").await;
+    assert!(result.unwrap_err().contains("diga em qual entra"));
+    std::fs::write(&file, r#"{"login": "rita", "company": "599999993"}"#).unwrap();
+    let (result, _) = desk.run(Name::ExpirePassword, &options, "").await;
+    result.unwrap();
+}
+
+/// They are two accounts, with a password each.
+#[tokio::test]
+async fn the_same_name_in_two_companies_is_two_accounts() {
+    let mut desk = Desk::new().await;
+    let code = desk.create().await;
+    desk.join(&code, "rita").await.unwrap();
+    let (result, said) = desk.run(Name::CreateCompany, &[], &other(OTHER_NIF)).await;
+    result.unwrap();
+    let (_, (database, _)) = desk.both().await;
+    let pool = desk.postgres.pool_in(&database, APP).await;
+    let there = Access::new(pool, SessionLimits::default()).await.unwrap();
+    there
+        .join(&code_in(&said), "rita", made_up("other"))
+        .await
+        .unwrap();
+    // Without the company, nobody knows which one.
+    let file = desk.postgres.folder().join("login.json");
+    std::fs::write(&file, r#"{"login": "rita"}"#).unwrap();
+    let options = ["--from", file.to_str().unwrap(), "--yes"];
+    let (result, _) = desk.run(Name::ResetAccess, &options, "").await;
+    assert!(result.unwrap_err().contains("em mais do que uma"));
+    let answers = format!("rita\n{OTHER_NIF}\nsim\n");
+    let (result, said) = desk.run(Name::ResetAccess, &[], &answers).await;
+    result.unwrap();
+    assert!(said.contains("Só nesta empresa"));
+    assert!(there.sign_in("rita", made_up("other")).await.is_err());
+    desk.access.sign_in("rita", made_up("right")).await.unwrap();
+}
+
+/// One that fails says so, and the next ones are updated.
+#[tokio::test]
+async fn every_company_is_updated() {
+    let mut desk = Desk::new().await;
+    assert!(
+        update_all(&desk.database())
+            .await
+            .unwrap()
+            .ends_with(": 1.")
+    );
+    desk.create().await;
+    let mut admin = desk.postgres.connect(ADMIN).await;
+    for name in [
+        "open_fatura_00000000000000000000000000000004",
+        "open_fatura_00000000000000000000000000000005",
+    ] {
+        let create = format!("create database {name} owner open_fatura_owner");
+        admin.execute(AssertSqlSafe(create)).await.unwrap();
+    }
+    let mut broken = desk
+        .postgres
+        .connect_to("open_fatura_00000000000000000000000000000004", ADMIN)
+        .await;
+    broken.execute("create table companies ()").await.unwrap();
+    let reason = update_all(&desk.database()).await.unwrap_err();
+    assert!(reason.contains("atualizadas: 2."), "{reason}");
+    assert!(
+        reason.contains("open_fatura_00000000000000000000000000000004:"),
+        "{reason}"
+    );
+    assert!(
+        !reason.contains("open_fatura_00000000000000000000000000000005"),
+        "{reason}"
+    );
+    let mut last = desk
+        .postgres
+        .connect_to("open_fatura_00000000000000000000000000000005", APP)
+        .await;
+    assert!(is_migrated(&mut last).await.unwrap());
+}
+
+/// It would have to guess.
+#[tokio::test]
+async fn serve_works_for_one_company() {
+    let mut desk = Desk::new().await;
+    desk.create().await;
+    assert_eq!(
+        to_serve(&desk.database(), Patience::Little).await.unwrap(),
+        desk.database()
+    );
+    let (result, _) = desk.run(Name::CreateCompany, &[], &other(OTHER_NIF)).await;
+    result.unwrap();
+    // The first one has exactly this name.
+    assert_eq!(
+        to_serve(&desk.database(), Patience::Little).await.unwrap(),
+        desk.database()
+    );
+    let (_, (database, _)) = desk.both().await;
+    let chosen = desk.database().named(&database);
+    assert_eq!(to_serve(&chosen, Patience::Little).await.unwrap(), chosen);
+    // Without that name, nobody can tell. Nor if one of them can't be read.
+    let mut admin = desk.postgres.connect_to("postgres", ADMIN).await;
+    let id = "9".repeat(32);
+    let rename = format!("alter database open_fatura rename to open_fatura_{id}");
+    desk.let_go().await;
+    admin.execute(AssertSqlSafe(rename)).await.unwrap();
+    let reason = to_serve(&desk.database(), Patience::Little)
+        .await
+        .unwrap_err();
+    assert!(reason.contains("mais do que uma empresa"), "{reason}");
+    let close =
+        format!("revoke connect on database open_fatura_{id} from public, open_fatura_checks");
+    admin.execute(AssertSqlSafe(close)).await.unwrap();
+    let reason = to_serve(&desk.database(), Patience::Little)
+        .await
+        .unwrap_err();
+    assert!(reason.contains(&id), "{reason}");
 }
 
 /// The answer to the first one got lost.
@@ -184,9 +543,9 @@ async fn asking_again_creates_no_other_company() {
     let lost = desk.create().await;
     let (result, said) = desk.run(Name::CreateCompany, &[], ANSWERS).await;
     let reason = already(result);
-    assert!(reason.contains("já tem uma empresa"));
-    // Nobody answers the questions for nothing.
-    assert_eq!(said, "");
+    assert!(reason.contains("Já existe uma empresa com este NIF"));
+    // Nobody confirms it for nothing.
+    assert!(!said.contains("Escreva sim"));
     assert!(reason.contains("open-fatura invite-administrator"));
     assert!(!said.contains("Código de convite"));
     assert_eq!(desk.companies().await, 1);
@@ -333,7 +692,7 @@ async fn a_code_can_go_to_a_file() {
     // Without a code, there is no file.
     fs::remove_file(file("code")).unwrap();
     let (result, _) = desk.run(Name::CreateCompany, &right, "").await;
-    assert!(already(result).contains("já tem uma empresa"));
+    assert!(already(result).contains("Já existe uma empresa com este NIF"));
     assert!(!Path::new(&file("code")).exists());
     let answers = "599999993\nRita\nrita\nsim\n";
     let options = ["--code-file", &file("code")];
@@ -573,6 +932,7 @@ async fn the_companies_and_what_stopped_them_can_be_seen() {
         listed,
         json!([{
             "id": company, "nif": "599999993", "name": "Empresa\u{1b}[2J",
+            "database": "open_fatura",
             "stopped": [{"since": null, "documents": ["FT A/1"]}],
             "people": [{"user_code": "rita", "name": "Rita", "role": "admin", "login": "rita"}],
         }])
@@ -584,7 +944,7 @@ async fn the_companies_and_what_stopped_them_can_be_seen() {
 async fn a_lost_connection_says_to_ask_again() {
     let mut desk = Desk::new().await;
     let mut admin = desk.postgres.connect(ADMIN).await;
-    let lock = "begin; lock table companies in access exclusive mode";
+    let lock = "begin; lock table audit_log in access exclusive mode";
     admin.execute(lock).await.unwrap();
     let cut = async {
         sleep(5 * SHORT).await;

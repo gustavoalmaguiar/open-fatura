@@ -53,7 +53,31 @@ impl Database {
                 .is_some_and(|(_, name)| !name.is_empty())
         };
         let rest = rest.filter(has_name).ok_or(Self::WRONG)?;
-        Ok(Self(rest.into()))
+        // Each company has a database, and its name starts with this one. It goes in the text of the commands
+        // that create one.
+        let is_name = |name: &str| {
+            name.len() <= 63
+                && name.starts_with(|it: char| it.is_ascii_lowercase())
+                && name
+                    .bytes()
+                    .all(|it| it.is_ascii_lowercase() || it.is_ascii_digit() || it == b'_')
+        };
+        match rest.rsplit_once('/') {
+            Some((_, name)) if is_name(name) => Ok(Self(rest.into())),
+            _ => Err("O nome da base de dados em OPEN_FATURA_DATABASE só pode ter letras minúsculas sem \
+                      acentos, algarismos e _, e começa por uma letra, como open_fatura."
+                .into()),
+        }
+    }
+
+    pub(crate) fn name(&self) -> &str {
+        self.0.rsplit_once('/').map_or("", |(_, name)| name)
+    }
+
+    /// Another database of the same server.
+    pub(crate) fn named(&self, name: &str) -> Self {
+        let server = self.0.rsplit_once('/').map_or("", |(server, _)| server);
+        Self(format!("{server}/{name}"))
     }
 
     pub(crate) fn address_for(&self, account: &str) -> String {
