@@ -600,7 +600,8 @@ O programa compila-se com um perfil próprio, `servidor`. No `release`, um `pani
 | Chega | Recibo com vários erros: valor a mais, documento que não existe, pagamento que ainda não aconteceu | `invalid_receipt`, com todos e o lugar de cada um. `checkReceipt` diz os mesmos |
 | Encontra | O que falta receber mudou depois de `checkReceipt` | `issueReceipt` volta a conferir tudo, e recusa |
 | Encontra | A meia-noite passou entre `checkReceipt` e `issueReceipt` | sai com a data que a pessoa viu. Sem data, `required` em `date`, e nada se emite |
-| Encontra | Fatura antiga com um cliente que hoje o código QR não aceita | `refused` em `problems`, e não um erro do servidor |
+| Encontra | Fatura antiga com um cliente que hoje o código QR não aceita | `refused` em `problems`, na linha dessa fatura, e não um erro do servidor |
+| Encontra | Quem ainda não escolheu a série | `not_found` ou `wrong_series`, com os problemas das datas e os avisos do dia de hoje |
 | Repete | O mesmo recibo outra vez, ou duas vezes ao mesmo tempo | dá o mesmo recibo, e só há um |
 | Repete | `checkReceipt` de um recibo que já foi emitido, porque a página se perdeu | `already_issued`, mesmo com o mesmo conteúdo. O ecrã lê-o com `getReceipt` |
 | Repete | O mesmo documento, valor e dia noutro recibo | pede confirmação, com cada linha repetida |

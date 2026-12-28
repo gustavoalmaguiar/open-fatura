@@ -158,6 +158,7 @@ async fn a_payment_without_a_day_only_needs_a_day() {
 async fn asking_without_a_series_still_says_the_day() {
     let mut it = receipts().await;
     let invoice = it.it.issue().await;
+    it.issue(&it.content(&[(&invoice, "50")])).await.unwrap();
     for series_id in [Uuid::now_v7(), it.it.company.series[0]] {
         let content = ReceiptContent {
             series_id,
@@ -169,6 +170,13 @@ async fn asking_without_a_series_still_says_the_day() {
             (check.problems.len(), check.date.as_ref()),
             (1, Some(&it.today))
         );
+        // And what is wrong with the other days, or that the same was already received.
+        assert_eq!(check.to_confirm, [ReceiptWarning::RepeatedReceipt]);
+        let mut tomorrow = content;
+        tomorrow.payments[0].date = "2999-01-01".into();
+        let check = it.check(Uuid::now_v7(), &tomorrow).await.unwrap();
+        assert_eq!(check.problems.len(), 2, "{:?}", check.problems);
+        assert_eq!(check.problems[1].code, Code::PaymentInFuture);
     }
 }
 
@@ -177,14 +185,18 @@ async fn asking_without_a_series_still_says_the_day() {
 #[tokio::test]
 async fn a_customer_that_is_refused_today_is_a_problem() {
     let mut it = receipts().await;
-    let mut old = it.it.issue().await;
+    let (first, mut old) = (it.it.issue().await, it.it.issue().await);
     // The QR code uses it to separate its fields.
     old.customer_nif = "12*34".into();
-    it.tamper("update documents set customer_nif = '12*34'")
-        .await;
+    it.tamper(&format!(
+        "update documents set customer_nif = '12*34' where id = '{}'",
+        old.id
+    ))
+    .await;
     it.it.replace(&mut old).await;
-    let result = codes(it.issue(&it.content(&[(&old, "1")])).await);
-    assert_eq!(result, [(Code::Refused, "", None)]);
+    // The customer comes from the last one, so that is the one to look at.
+    let result = codes(it.issue(&it.content(&[(&first, "1"), (&old, "1")])).await);
+    assert_eq!(result, [(Code::Refused, "lines.document_id", Some(2))]);
 }
 
 /// The screen shows it before anyone writes anything.

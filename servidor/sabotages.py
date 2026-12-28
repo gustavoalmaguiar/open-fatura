@@ -1173,7 +1173,7 @@ SABOTAGES = [
     ("debit notes credit the invoice", "servidor/migrations/0013_receipts.sql", "        where is_credit_note(n.document_number)\n    loop\n", "    loop\n", ["--test", "receipts"]),
     ("credit note for a correction that came later", "servidor/migrations/0013_receipts.sql", "            if note.can_be_for[p] then", "            if true then", ["--test", "receipts"]),
     ("credit note only for the invoice", "servidor/migrations/0013_receipts.sql", "for p in reverse cardinality(parts)..1 loop", "for p in reverse 1..1 loop", ["--test", "receipts"]),
-    ("payment that hasn't happened yet", "servidor/src/receipt.rs", "today.is_some_and(|today| &*payment.date > today)", "today.is_some_and(|today| false && &*payment.date > today)", ["--test", "receipts"]),
+    ("payment that hasn't happened yet", "servidor/src/receipt.rs", "} else if &*payment.date > today {", "} else if false && &*payment.date > today {", ["--test", "receipts"]),
     ("payment in the database that hasn't happened yet", "servidor/migrations/0013_receipts.sql", "least(receipt.date, receipt.system_entry_date::date)", "receipt.date", ["--test", "protections"]),
     ("receipt that reads every document for its customer", "servidor/src/receipt.rs", "i.id = (select invoice_of(d.id))", "i.id = invoice_of(d.id)", ["--test", "issuing"]),
     # The people and the data of a company
@@ -1240,7 +1240,7 @@ SABOTAGES = [
     ("plans of another company", "servidor/src/issue.rs", ";\n         discard plans\"", "\"", ["--test", "receipts", "small_companies"]),
     # Asking about a receipt before issuing it
     ("receipt looks for others with a day that does not exist", "servidor/src/receipt.rs", "is_complete && content.has_days()", "is_complete", ["--test", "receipts", "asking::"]),
-    ("no day until there is a series", "servidor/src/receipt.rs", "            (None, None) => {\n", "            (None, None) if false => {\n", ["--test", "receipts", "asking::"]),
+    ("no day until there is a series", "servidor/src/receipt.rs", "(None, None) => Some(today.as_str()),", "(None, None) => series.as_ref().map(Series::today),", ["--test", "receipts"]),
     ("asking about a receipt reads two moments", "servidor/src/receipt.rs", "        let mut tx = snapshot(&self.pool, company).await?;\n        set_session(&mut tx, session).await?;", "        let mut tx = begin_for(&self.pool, company, session).await?;\n        let _ = (snapshot, set_session);", ["--test", "receipts", "asking::"]),
     ("asking hides that the receipt exists", "servidor/src/receipt.rs", "            return Err(ReceiptError::AlreadyIssued);\n        }\n        let kind", "        }\n        let kind", ["--test", "receipts", "asking::"]),
     ("asking says nothing about who makes the program", "servidor/src/receipt.rs", "            found.add(Code::NoProducer, \"\", None);\n", "", ["--test", "receipts", "asking::"]),
@@ -1249,6 +1249,8 @@ SABOTAGES = [
     ("asking about a receipt with a session of nobody", "servidor/src/receipt.rs", "        set_session(&mut tx, session).await?;\n        if let Some(problem) = content.too_long()", "        let _ = (session, set_session);\n        if let Some(problem) = content.too_long()", ["--test", "receipts", "asking::"]),
     ("clock confirmed before the reason of a cancelled receipt", "servidor/src/receipt.rs", "        // First what someone has to correct, as in a document.\n", "        confirm(warnings, request.confirmed)?;\n", ["--test", "receipts", "nothing_comes_before"]),
     ("receipt with a day that nobody saw", "servidor/src/receipt.rs", "        if content.date.is_none() {", "        if false && content.date.is_none() {", ["--test", "receipts", "asking::"]),
+    ("failure of the program shown as a problem of the invoice", "servidor/src/receipt.rs", "Some(customer_line)", "Some(1)", ["--test", "receipts", "asking::"]),
+    ("receipt that the QR code refuses is a failure", "servidor/src/receipt.rs", "InvalidField(\"B\" | \"C\")", "InvalidField(\"C\")", ["--test", "receipts", "asking::"]),
     # Receipts for the screens
     ("nobody can confirm a repeated receipt", "servidor/http/src/receipts.rs", "Warning::RepeatedReceipt => ReceiptWarning::RepeatedReceipt,", "Warning::RepeatedReceipt => ReceiptWarning::FutureDate,", ["--lib", "receiving"]),
     ("payments are wrong in the lines", "servidor/http/src/receipts.rs", "FieldProblem::in_item(list, line.into(), name, code)", "FieldProblem::in_item(\"lines\", line.into(), name, code)", ["--lib", "receiving"]),
@@ -1256,5 +1258,4 @@ SABOTAGES = [
     ("what is to be given back is asked for", "servidor/http/src/receipts.rs", "Some(contract::OutstandingFilter::ToReturn) => Owed::ToReturn", "Some(contract::OutstandingFilter::ToReturn) => Owed::Outstanding", ["--lib", "receiving"]),
     ("list of receipts forgets the document", "servidor/http/src/receipts.rs", "document: document_id,", "document: document_id.filter(|_| false),", ["--lib", "receiving"]),
     ("cancelling a receipt says one thing at a time", "servidor/http/src/refusals.rs", "    errors.extend((!original_recovered).then_some(original));", "    if errors.is_empty() {\n        errors.extend((!original_recovered).then_some(original));\n    }", ["--lib", "receiving"]),
-    ("receipt that the QR code refuses is a failure", "servidor/src/receipt.rs", "Err(IssueError::Invalid(_) | IssueError::Qr(_)) =>", "Err(IssueError::Invalid(_)) =>", ["--test", "receipts", "asking::"]),
 ]
