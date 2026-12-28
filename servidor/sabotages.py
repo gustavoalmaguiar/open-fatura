@@ -855,5 +855,5 @@ SABOTAGES = [
     ("a private key inside a repository", "assinatura/src/key.rs", "            Ok(_) => return Ok(Some(place.into())),", "            Ok(_) => {}", ["--test", "signing"]),
     ("only the folder itself is looked at", "assinatura/src/key.rs", "folder.ancestors()", "folder.ancestors().take(1)", ["--test", "signing"]),
     ("a worktree is no repository", "assinatura/src/key.rs", "            Ok(_) => return Ok(Some(place.into())),", "            Ok(it) if it.is_dir() => return Ok(Some(place.into())),\n            Ok(_) => {}", ["--test", "signing"]),
-    ("a link hides the repository", "assinatura/src/key.rs", "let folder = folder.canonicalize()?;", "let folder = std::path::absolute(folder)?;", ["--test", "signing"]),
+    ("a link hides the repository", "assinatura/src/key.rs", "let folder = &folder.canonicalize()?;", "let folder = &std::path::absolute(folder)?;", ["--test", "signing"]),
 ]

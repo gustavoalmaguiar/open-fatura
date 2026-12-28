@@ -141,6 +141,9 @@ impl Signer {
 /// Makes a key pair in a folder: `private-key.pem`, which never leaves the machine, and
 /// `public-key.txt`, for the AT. It never replaces files that exist, nor makes a key inside a Git repository.
 pub fn generate_key(folder: &Path) -> Result<(), KeyError> {
+    // The real place, which a link or a `..` can hide. The files go there, so changing the link in the
+    // meantime changes nothing.
+    let folder = &folder.canonicalize()?;
     if let Some(repository) = repository_of(folder)? {
         return Err(KeyError::InRepository(repository));
     }
@@ -162,10 +165,10 @@ pub fn generate_key(folder: &Path) -> Result<(), KeyError> {
     Ok(fs::write(public_path, public_pem(&private)?)?)
 }
 
-/// Even if Git ignores the folder, because that can change later.
+/// Even if Git ignores the folder, because that can change later. It doesn't see a repository that is only in
+/// `GIT_DIR` and `GIT_WORK_TREE`, as some people do with the files of their home, because nothing in the folder
+/// says so.
 fn repository_of(folder: &Path) -> io::Result<Option<PathBuf>> {
-    // The real place, which a link or a `..` can hide.
-    let folder = folder.canonicalize()?;
     for place in folder.ancestors() {
         // A folder, or a file in worktrees and submodules.
         match fs::symlink_metadata(place.join(".git")) {
