@@ -6,6 +6,7 @@ use open_fatura_servidor_protocol::signing::{
     CONNECTIONS, LONGEST_ANSWER, PATIENCE, SignRequest, SignResponse,
 };
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 use std::{error, fmt, io};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -41,11 +42,12 @@ impl fmt::Display for SignerError {
 impl error::Error for SignerError {}
 
 /// Where the signing program is.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct SigningProgram {
     socket: PathBuf,
     patience: Duration,
-    connections: Semaphore,
+    /// The copies share it: it's how many the program takes, whoever asks.
+    connections: Arc<Semaphore>,
 }
 
 impl SigningProgram {
@@ -53,7 +55,7 @@ impl SigningProgram {
         Self {
             socket: socket.into(),
             patience: PATIENCE,
-            connections: Semaphore::new(CONNECTIONS),
+            connections: Arc::new(Semaphore::new(CONNECTIONS)),
         }
     }
 

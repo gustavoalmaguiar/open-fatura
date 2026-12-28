@@ -12,6 +12,7 @@ mod starting;
 use crate::answer::{Answer, Failure};
 use crate::app::router;
 use crate::asked::{Asked, Memory, Pace, Revision, read_body};
+use crate::companies::Companies;
 use crate::config::{Config, Origin, Outside};
 use crate::log;
 use crate::screens::Screens;
@@ -131,6 +132,8 @@ struct Server {
 /// The same, with a company that nobody else uses.
 struct Connected {
     server: Server,
+    companies: Arc<Companies>,
+    /// The ones of `company`.
     services: Arc<Services>,
     company: Company,
     // After everything that uses it.
@@ -161,15 +164,17 @@ impl Connected {
         limits: Limits,
         screens: Screens,
     ) -> Self {
-        let services = Services::open(&place.outside, producer).await;
-        let services = Arc::new(services.unwrap());
         let company = Company::new(&place.postgres, 2).await;
+        let companies = Companies::open(&place.outside, producer).await;
+        let companies = Arc::new(companies.unwrap());
+        let services = companies.of(company.id).await.unwrap();
         let origin = Origin::parse(HERE).unwrap();
         let server = Server::with(limits, |work| {
-            router(origin, screens, limits, work, Arc::clone(&services))
+            router(origin, screens, limits, work, Arc::clone(&companies))
         });
         Self {
             server: server.await,
+            companies,
             services,
             company,
             place,
@@ -187,14 +192,16 @@ impl Connected {
             Request::CancelDocument => &self.company.chefe,
             _ => &self.company.ana,
         };
-        let mut asking = Asking::example(request).signed_in(session);
+        let mut asking = Asking::example(request);
         let company = format!("/companies/{}", self.company.id);
         asking.path = asking.path.replace(EXAMPLE, &company);
-        if request == Request::SignOut {
+        match request {
             // It would end the session that the other requests use.
-            asking = asking.cookie(&made_up_cookie());
+            Request::SignOut | Request::SignOutOfAll => {
+                asking.cookie(&made_up_cookie(self.company.id))
+            }
+            _ => asking.signed_in(session),
         }
-        asking
     }
 }
 
@@ -203,8 +210,27 @@ const EXAMPLE: &str = "/companies/01980000-0000-7000-8000-000000000001";
 const ENTRY: &str = "Open-Fatura-Entry";
 
 /// Like the ones of the program, but nobody has this session.
-fn made_up_cookie() -> String {
-    format!("__Host-session={}", "a".repeat(64))
+fn made_up_cookie(company: Uuid) -> String {
+    format!("__Host-session-{}=1.{}", company.simple(), "a".repeat(64))
+}
+
+/// As the program writes it, with a time that is only for a browser with too many.
+fn cookie_of(company: Uuid, session: &Session) -> String {
+    format!("__Host-session-{}=1.{}", company.simple(), session.expose())
+}
+
+/// The session inside one of those.
+fn session_in(cookie: &str) -> Option<Session> {
+    let (_, value) = cookie.strip_prefix("__Host-session-")?.split_once('=')?;
+    Session::parse(value.split_once('.')?.1)
+}
+
+/// The company in an address, or one that nobody has.
+fn company_in(path: &str) -> Uuid {
+    let company = path
+        .split_once("/companies/")
+        .and_then(|(_, rest)| rest.get(..36));
+    company.and_then(|it| it.parse().ok()).unwrap_or_default()
 }
 
 impl Server {
@@ -277,11 +303,16 @@ async fn read_all(connection: &mut TcpStream) -> Vec<Got> {
             .map(|line| line.split_once(": ").unwrap())
             .map(|(name, value)| (name.to_lowercase(), value.to_string()))
             .collect();
+        let cookies = head
+            .split("\r\n")
+            .filter_map(|line| line.strip_prefix("set-cookie: "));
+        let cookies = cookies.map(String::from).collect();
         let length = headers.get("content-length");
         let length = length.map_or(0, |length| length.parse().unwrap());
         let start = end + 4;
         got.push(Got {
             status: status.parse().unwrap(),
+            cookies,
             headers,
             body: left[start..start + length].to_vec(),
         });
@@ -292,6 +323,8 @@ async fn read_all(connection: &mut TcpStream) -> Vec<Got> {
 
 struct Got {
     status: u16,
+    /// Every one that the browser gets. `headers` only has the last.
+    cookies: Vec<String>,
     headers: HashMap<String, String>,
     body: Vec<u8>,
 }
@@ -404,14 +437,12 @@ impl Asking {
             headers,
             body: vec![],
         }
-        .cookie(&made_up_cookie())
+        .cookie(&made_up_cookie(company_in(path)))
     }
 
     /// From a browser with this cookie, on a page that knows which session it is.
     fn cookie(self, cookie: &str) -> Self {
-        let session = cookie
-            .strip_prefix("__Host-session=")
-            .and_then(Session::parse);
+        let session = session_in(cookie);
         let asking = self.without("Cookie").without(ENTRY).with("Cookie", cookie);
         match session {
             Some(session) => asking.with(ENTRY, &session.entry()),
@@ -457,7 +488,7 @@ impl Asking {
     }
 
     fn signed_in(self, session: &Session) -> Self {
-        let cookie = format!("__Host-session={}", session.expose());
+        let cookie = cookie_of(company_in(&self.path), session);
         self.cookie(&cookie)
     }
 
@@ -516,7 +547,7 @@ async fn every_request_of_the_contract_has_an_answer() {
         let content = got.answers(request);
         // The names, the codes and the identifiers of the examples don't exist here.
         let expected = match request {
-            Request::SignIn => "wrong_credentials",
+            Request::SignIn | Request::SignInByNif => "wrong_credentials",
             Request::AboutCode | Request::RedeemCode => "invalid_code",
             Request::ChangePassword => "wrong_password",
             // Whoever asks isn't an administrator.
@@ -548,6 +579,8 @@ async fn every_request_of_the_contract_has_an_answer() {
             | Request::GetReceipt => "not_found",
             Request::IssueReceipt => "invalid_receipt",
             Request::GetSession
+            | Request::ListSessions
+            | Request::SignOutOfAll
             | Request::GetCompany
             | Request::ListSeries
             | Request::ListCustomers
@@ -721,30 +754,22 @@ async fn without_a_session_only_some_requests_get_through() {
         Request::SignOut,
         Request::AboutCode,
         Request::RedeemCode,
+        Request::SignInByNif,
+        Request::ListSessions,
+        Request::SignOutOfAll,
     ];
     for &request in Request::ALL {
         let mut asking = server.example(request).without("Cookie");
         if request == Request::RedeemCode {
             asking = asking.body(r#"{"action": "recover", "code": "a", "password": "b"}"#);
         }
-        for cookie in ["a=1", "__Host-session=", "session=1"] {
+        for cookie in ["a=1", "__Host-session-=", "session=1"] {
             let got = server.send(&asking.clone().with("Cookie", cookie)).await;
             match open.contains(&request) {
                 true => got.got_through(request),
                 false => drop(got.refuses(request, Code::SignedOut)),
             }
         }
-    }
-    // Only whoever is signed in accepts an invitation.
-    let accept = server
-        .example(Request::RedeemCode)
-        .body(r#"{"action": "accept", "code": "a"}"#);
-    let got = server.send(&accept).await;
-    got.got_through(Request::RedeemCode);
-    // Without a cookie, or if the screen says that nobody is signed in.
-    for asking in [accept.clone().without("Cookie"), accept.without(ENTRY)] {
-        let got = server.send(&asking).await;
-        got.refuses(Request::RedeemCode, Code::SignedOut);
     }
 }
 
@@ -756,7 +781,7 @@ async fn only_the_session_that_the_screen_says_gets_through() {
     let Company { ana, chefe, .. } = &server.company;
     let mut checked = 0;
     for &request in Request::ALL {
-        if !request.spec().errors.contains(&Code::OtherEntry) || request == Request::RedeemCode {
+        if !request.spec().errors.contains(&Code::OtherEntry) {
             continue;
         }
         checked += 1;
@@ -787,7 +812,7 @@ async fn only_the_session_that_the_screen_says_gets_through() {
         server.send(&other).await.refuses(request, Code::OtherEntry);
     }
     // All but the ones about the session itself, the codes and signing in.
-    assert_eq!(checked, Request::ALL.len() - 4);
+    assert_eq!(checked, Request::ALL.len() - 7);
     // Nobody signed out.
     for session in [ana, chefe] {
         let get = server.example(Request::GetSession).signed_in(session);
@@ -857,7 +882,7 @@ fn what_is_in_the_request_is_what_arrives() {
         let (parts, ()) = HttpRequest::put(format!("/app/companies/{company}/drafts/{id}"))
             .header("Origin", HERE)
             .header("Content-Type", "application/json")
-            .header("Cookie", format!("__Host-session={}", session.expose()))
+            .header("Cookie", cookie_of(company, &session))
             .header(ENTRY, session.entry())
             .header(revision.0, revision.1)
             .body(())
@@ -1446,6 +1471,7 @@ async fn a_success_is_what_the_contract_says() {
         };
         Got {
             status: parts.status.as_u16(),
+            cookies: vec![],
             headers: headers.collect(),
             body: body.into(),
         }
@@ -1453,14 +1479,14 @@ async fn a_success_is_what_the_contract_says() {
     let got = respond(Answer::json_with(StatusCode::CREATED, &saved)).await;
     assert_eq!(got.answers(Request::SaveDraft)["revision"], json!(1));
     let session = Session::parse(&"a".repeat(64)).unwrap();
-    let cookie = session::start(&session).unwrap();
+    let cookies = session::start(Uuid::nil(), &session, &[]).unwrap();
     let entry_now = json!({"entry": session.entry()});
-    let got = respond(Answer::json(&entry_now).map(|it| it.with_cookie(cookie))).await;
+    let got = respond(Answer::json(&entry_now).map(|it| it.with_cookies(cookies))).await;
     assert_eq!(got.answers(Request::ChangePassword), entry_now);
     assert!(
         got.header("set-cookie")
             .unwrap()
-            .starts_with("__Host-session=a")
+            .starts_with("__Host-session-00000000000000000000000000000000=")
     );
     // However someone gets to it, an internal error can always be found in the log.
     for failure in [Failure::internal("on purpose"), Code::InternalError.into()] {

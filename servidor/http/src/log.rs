@@ -209,6 +209,19 @@ pub(crate) fn stopped(company: Uuid, problems: usize) {
     ));
 }
 
+/// Its database can't be used, and the others go on. The name says nothing about whose it is, and the reason is one of
+/// ours, in Portuguese.
+pub(crate) fn company_wrong(database: &str, reason: &str) {
+    write(format!(
+        "A base de dados {database} não se pode usar. {reason}"
+    ));
+}
+
+/// Nobody deletes the database of a company by accident without this.
+pub(crate) fn company_gone(company: Uuid) {
+    write(format!("company {company} has no database any more"));
+}
+
 pub(crate) fn not_checked(company: Uuid, cause: &Cause) {
     write(format!("company {company} wasn't checked: {}", cause.0));
 }

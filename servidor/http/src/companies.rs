@@ -1,0 +1,741 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Which company each request is for. Each one has a database of its own (docs/duvidas-at.md, 4.4), and what is
+//! wrong with one never keeps the others from working: not to open its connections, not to look at it, and not to
+//! wait for it.
+//!
+//! What is known about whose each database is only lives here, in memory. Nothing that the companies share has it.
+
+use crate::config::{Database, Outside};
+use crate::databases::{self, NONE};
+use crate::exports;
+use crate::log;
+use crate::services::{
+    Check, Common, Patience, Rhythm, Services, TOO_SLOW, connect_to_all, glance,
+};
+use open_fatura_servidor::{Access, AccessError, Passwords, Producer};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+use tokio::select;
+use tokio::sync::{Mutex as Turn, Notify, OwnedSemaphorePermit, Semaphore, watch};
+use tokio::task::JoinSet;
+use tokio::time::{sleep, timeout, timeout_at};
+use uuid::Uuid;
+
+/// How many companies have connections at the same time, with up to `services::CONNECTIONS` each. Postgres takes 100
+/// in all, and for a moment a new version runs at the same time as the old one.
+const MOST_OPEN: usize = 9;
+/// How long a request waits for the connections of its company, and for another one to let go of its own.
+const WAIT_FOR_ROOM: Duration = Duration::from_secs(5);
+/// How long opening one can take. Whoever asked gave up before.
+const OPENING_TAKES: Duration = Duration::from_secs(15);
+const STILL_ANSWERS: Duration = Duration::from_secs(1);
+/// Connections for looking at many companies, besides the ones of `MOST_OPEN`.
+const GLANCES: usize = 8;
+/// Requests that wait for a look, because nobody knows their company.
+const STRANGERS: usize = 8;
+const PINGS: usize = 4;
+const BETWEEN_ATTEMPTS: Duration = Duration::from_millis(20);
+/// With one at a time, a program with a thousand companies would take a minute to start. Each one has up to three
+/// connections meanwhile.
+const CHECKED_AT_ONCE: usize = 8;
+/// Anyone can ask for companies that don't exist, and each time could be one that was just created.
+const BETWEEN_LOOKS: Duration = Duration::from_secs(5);
+/// How long a request waits for that. After it, the next one finds the company.
+const WAIT_FOR_LOOK: Duration = Duration::from_secs(2);
+
+/// What a database said the last time that it could be read, even if it can't be used.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Said {
+    /// The identifier and the NIF. An old database only says the first.
+    pub companies: Vec<(Uuid, Option<String>)>,
+    /// Which key each version is, for the versions that it already knows.
+    pub keys: BTreeMap<u32, Vec<u8>>,
+    /// The ones that aren't ours, and that signed something there. Anyone who can write in a database can add a key.
+    pub denies: BTreeSet<u32>,
+}
+
+/// Why a database can't be used.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Wrong {
+    pub reason: String,
+    /// It can work again by itself, such as when Postgres has too many connections.
+    pub passes: bool,
+}
+
+/// One database of the installation.
+#[derive(Debug, Clone)]
+struct Place {
+    database: Database,
+    /// By itself, without looking at the others.
+    wrong: Option<Wrong>,
+    /// It isn't forgotten when it stops answering, or a copy of it would open in its place.
+    said: Option<Said>,
+    /// Something failed since the last look.
+    look_again: bool,
+    /// When its documents have to be checked.
+    due: Instant,
+}
+
+impl Place {
+    /// Someone can still create a company in one that has none.
+    fn has_company(&self) -> bool {
+        let said = self.said.as_ref();
+        said.is_some_and(|it| !it.companies.is_empty())
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum NoCompany {
+    Unknown,
+    /// Its database can't be used, and someone has to look at it. The log says why.
+    Broken,
+    /// Nobody could connect now.
+    Unavailable,
+    /// The other companies have all the connections.
+    Busy,
+}
+
+#[derive(Debug)]
+pub(crate) enum Glance<T> {
+    Said(Result<T, AccessError>),
+    /// There is no such company.
+    Unknown,
+    /// Nobody knows.
+    Silent,
+}
+
+#[derive(Default)]
+struct Found {
+    places: Vec<Place>,
+    /// What is wrong with each one, also when compared with the others. It's what the log already has.
+    wrong: BTreeMap<String, Wrong>,
+    /// If the last look failed, nobody knows which ones there are.
+    looked: Option<(Instant, bool)>,
+}
+
+/// The connections of a company. A task of its own opens them, whoever gives up waiting, and only that task takes
+/// this away if it can't. So a company never has two.
+struct Slot {
+    /// `None` until there is an answer. `Some(None)` if they can't be opened.
+    services: watch::Sender<Option<Option<Arc<Services>>>>,
+    used: Mutex<Instant>,
+    /// Until the connections ended.
+    _room: OwnedSemaphorePermit,
+}
+
+impl Slot {
+    /// Nobody has it, nobody waits for it and nobody is opening it.
+    fn is_free(slot: &Arc<Self>) -> bool {
+        let services = slot.services.borrow();
+        let open = services.as_ref().and_then(Option::as_ref);
+        Arc::strong_count(slot) == 1 && open.is_some_and(|it| Arc::strong_count(it) == 1)
+    }
+}
+
+type Open = Mutex<HashMap<String, Arc<Slot>>>;
+
+pub(crate) struct Companies {
+    /// How the names of the databases start.
+    prefix: Database,
+    common: Arc<Common>,
+    found: Arc<Mutex<Found>>,
+    /// By the name of the database. Nobody waits for anything with this locked.
+    open: Arc<Open>,
+    rooms: Arc<Semaphore>,
+    /// For whoever asks many companies at once, which never takes the connections of anyone.
+    glances: Semaphore,
+    /// Whoever asks for a company that nobody knows.
+    strangers: Semaphore,
+    /// To see if Postgres is there, which has nothing to do with how the companies are.
+    pings: Semaphore,
+    /// Only one looks at a time.
+    looking: Turn<()>,
+    /// Someone asked for a company that isn't known.
+    wanted: Arc<Notify>,
+    looks: watch::Sender<u64>,
+}
+
+fn locked<T>(what: &Mutex<T>) -> MutexGuard<'_, T> {
+    what.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Companies {
+    /// Waits for Postgres, if it isn't there yet. It refuses to start if something is wrong for every company.
+    pub async fn open(outside: &Outside, producer: Producer) -> Result<Self, String> {
+        let companies = Self {
+            prefix: outside.database.clone(),
+            common: Arc::new(Common::new(outside, producer)?),
+            found: Arc::default(),
+            open: Arc::default(),
+            rooms: Arc::new(Semaphore::new(MOST_OPEN)),
+            glances: Semaphore::new(GLANCES),
+            strangers: Semaphore::new(STRANGERS),
+            pings: Semaphore::new(PINGS),
+            looking: Turn::default(),
+            wanted: Arc::default(),
+            looks: watch::Sender::new(0),
+        };
+        companies.look(Patience::Forever).await?;
+        if companies.places().is_empty() {
+            let found = locked(&companies.found);
+            let reasons: BTreeSet<_> = found.wrong.values().map(|it| it.reason.clone()).collect();
+            return Err(match reasons.is_empty() {
+                true => NONE.into(),
+                false => Vec::from_iter(reasons).join("\n\n"),
+            });
+        }
+        Ok(companies)
+    }
+
+    pub fn passwords(&self) -> &Passwords {
+        &self.common.passwords
+    }
+
+    /// Finds the databases that weren't there before, and tries the ones that were wrong again. The ones that work
+    /// aren't read again.
+    pub async fn look(&self, patience: Patience) -> Result<(), String> {
+        let _turn = self.looking.lock().await;
+        let result = self.look_now(patience, false).await;
+        locked(&self.found).looked = Some((Instant::now(), result.is_ok()));
+        self.looks.send_modify(|it| *it += 1);
+        result
+    }
+
+    /// How many times someone looked.
+    #[cfg(test)]
+    pub fn looks(&self) -> u64 {
+        *self.looks.borrow()
+    }
+
+    #[cfg(test)]
+    pub fn free_rooms(&self) -> usize {
+        self.rooms.available_permits()
+    }
+
+    /// How many wait to have their documents checked.
+    #[cfg(test)]
+    pub fn due(&self) -> usize {
+        let now = Instant::now();
+        let found = locked(&self.found);
+        found.places.iter().filter(|it| it.due <= now).count()
+    }
+
+    /// The tests have many companies in a database, and create them at any time.
+    #[cfg(test)]
+    pub async fn look_everywhere(&self) {
+        let _turn = self.looking.lock().await;
+        assert!(self.look_now(Patience::Little, true).await.is_ok());
+    }
+
+    /// Each one is written down as soon as it's read, so one that takes long doesn't hide the others.
+    async fn look_now(&self, patience: Patience, everywhere: bool) -> Result<(), String> {
+        let databases = databases::names(&self.prefix, patience).await?;
+        let mut new = {
+            let mut found = locked(&self.found);
+            let (stay, gone) = std::mem::take(&mut found.places)
+                .into_iter()
+                .partition::<Vec<_>, _>(|it| databases.contains(&it.database));
+            found.places = stay;
+            for (company, _) in gone
+                .iter()
+                .flat_map(|it| &it.said)
+                .flat_map(|it| &it.companies)
+            {
+                log::company_gone(*company);
+            }
+            let mut to_check = Vec::new();
+            for database in databases {
+                let place = found.places.iter_mut().find(|it| it.database == database);
+                let is_good = place.is_some_and(|it| {
+                    // Whatever fails from here on is for the next look.
+                    let look_again = std::mem::take(&mut it.look_again);
+                    it.wrong.is_none() && it.has_company() && !look_again
+                });
+                if !is_good || everywhere {
+                    to_check.push(database);
+                }
+            }
+            self.compare(&mut found);
+            to_check.into_iter()
+        };
+        let mut fresh = Vec::new();
+        let mut checking = JoinSet::new();
+        loop {
+            while checking.len() < CHECKED_AT_ONCE
+                && let Some(database) = new.next()
+            {
+                let common = Arc::clone(&self.common);
+                checking.spawn(async move { (common.check(&database, patience).await, database) });
+            }
+            let Some(checked) = checking.join_next().await else {
+                break;
+            };
+            let ((works, said), database) =
+                checked.map_err(|_| "Não foi possível ver as empresas.")?;
+            // It works with the connections that it has, so something that passes by itself doesn't close it. But only if
+            // they still answer: otherwise its people would wait each time, in the places of everyone.
+            let goes_on = match &works {
+                Err(it) if it.passes => self.still_answers(&database).await,
+                _ => false,
+            };
+            let mut found = locked(&self.found);
+            let place = found.places.iter_mut().find(|it| it.database == database);
+            if let Some(place) = place {
+                // One that worked before keeps its day.
+                if place.wrong.is_some() && works.is_ok() {
+                    place.due = Instant::now();
+                }
+                let wrong = works.err();
+                if place.wrong.is_none() && goes_on {
+                    place.look_again = true;
+                } else {
+                    place.wrong = wrong;
+                }
+                place.said = said.or(place.said.take());
+            } else {
+                // All together at the end: one can be a copy of another.
+                fresh.push(Place {
+                    database,
+                    wrong: works.err(),
+                    said,
+                    look_again: false,
+                    due: Instant::now(),
+                });
+            }
+            if found.looked.is_some() {
+                self.compare(&mut found);
+            }
+        }
+        {
+            let mut found = locked(&self.found);
+            found.places.append(&mut fresh);
+            self.compare(&mut found);
+        }
+        // What a company knows about the keys changes when it issues, and nobody told us.
+        let doubted = {
+            let found = locked(&self.found);
+            let doubted = self.doubted(&found.places);
+            let is_in_doubt = |it: &&Place| {
+                let unproved = self.common.unproved_by(it.said.as_ref());
+                it.wrong.is_none() && !unproved.is_disjoint(&doubted)
+            };
+            let places = found.places.iter().filter(is_in_doubt);
+            Vec::from_iter(places.map(|it| it.database.clone()))
+        };
+        for database in &doubted {
+            let said = self.common.said(database).await;
+            let mut found = locked(&self.found);
+            let place = found.places.iter_mut().find(|it| it.database == *database);
+            if let (Some(place), Some(said)) = (place, said) {
+                place.said = Some(said);
+            }
+        }
+        self.compare(&mut locked(&self.found));
+        Ok(())
+    }
+
+    /// With the connections that are already open.
+    async fn still_answers(&self, database: &Database) -> bool {
+        let slot = locked(&self.open).get(database.name()).cloned();
+        let services = slot.and_then(|it| it.services.borrow().clone().flatten());
+        let Some(services) = services else {
+            return false;
+        };
+        timeout(STILL_ANSWERS, services.access.answers()).await == Ok(true)
+    }
+
+    /// The versions where some company signed with another key than ours, and none has ours. If one already has it,
+    /// whoever has another is the one that is wrong.
+    fn doubted(&self, places: &[Place]) -> BTreeSet<u32> {
+        let said = || places.iter().map(|it| it.said.as_ref());
+        let denied: BTreeSet<u32> = said().flatten().flat_map(|it| it.denies.clone()).collect();
+        let proved: BTreeSet<u32> = said().flat_map(|it| self.common.proved_by(it)).collect();
+        &denied - &proved
+    }
+
+    /// Works out why each one can't be used, and says what is new in the log.
+    fn compare(&self, found: &mut Found) {
+        let doubted = self.doubted(&found.places);
+        // Where each company and each NIF is.
+        let mut companies: HashMap<Uuid, BTreeSet<&str>> = HashMap::new();
+        let mut nifs: HashMap<&str, BTreeSet<&str>> = HashMap::new();
+        for place in &found.places {
+            for (company, nif) in place.said.iter().flat_map(|it| &it.companies) {
+                let name = place.database.name();
+                companies.entry(*company).or_default().insert(name);
+                if let Some(nif) = nif {
+                    nifs.entry(nif).or_default().insert(name);
+                }
+            }
+        }
+        let mut wrong = BTreeMap::new();
+        for place in &found.places {
+            let name = place.database.name();
+            let said = place.said.iter().flat_map(|it| &it.companies);
+            let copy = said
+                .flat_map(|(company, nif)| {
+                    let same_nif = nif.as_deref().and_then(|it| nifs.get(it));
+                    companies.get(company).into_iter().chain(same_nif)
+                })
+                .flatten()
+                .find(|it| **it != name);
+            let unproved = self.common.unproved_by(place.said.as_ref());
+            let reason = if let Some(it) = &place.wrong {
+                wrong.insert(name.to_string(), it.clone());
+                continue;
+            } else if let Some(copy) = copy {
+                format!(
+                    "A empresa dela também está em {copy}, com o mesmo identificador ou o mesmo NIF, e não abre em \
+                     nenhuma das duas, porque os números dos documentos repetiam-se. Se uma for uma cópia, \
+                     mude-lhe o nome para um que não comece igual aos outros."
+                )
+            } else if let Some(version) = unproved.intersection(&doubted).next() {
+                let denies = |it: &&Place| {
+                    it.said
+                        .as_ref()
+                        .is_some_and(|it| it.denies.contains(version))
+                };
+                let other = found.places.iter().find(denies);
+                format!(
+                    "A base de dados {} conhece a versão {version} com outra chave, nenhuma empresa confirma a \
+                     nossa, e esta ainda não assinou nada com ela. Cada chave tem um número só seu. Se \
+                     {version}.txt, em OPEN_FATURA_KEYS, for uma chave nova, dê-lhe um número novo e reponha a \
+                     antiga. Se for a certa, é essa base de dados que está errada: guarde-a como está e mude-lhe o \
+                     nome, para um que não comece igual aos outros. Depois, reinicie o programa.",
+                    other.map_or("de outra empresa", |it| it.database.name())
+                )
+            } else {
+                continue;
+            };
+            let passes = false;
+            wrong.insert(name.to_string(), Wrong { reason, passes });
+        }
+        for (name, it) in &wrong {
+            if found.wrong.get(name) != Some(it) {
+                log::company_wrong(name, &it.reason);
+            }
+        }
+        found.wrong = wrong;
+    }
+
+    /// The databases that can be used.
+    pub fn places(&self) -> Vec<Database> {
+        let found = locked(&self.found);
+        let good = found
+            .places
+            .iter()
+            .filter(|it| !found.wrong.contains_key(it.database.name()))
+            .filter(|it| it.has_company());
+        good.map(|it| it.database.clone()).collect()
+    }
+
+    /// Where the company is, from what is already known.
+    fn known(&self, company: Uuid) -> Result<Database, NoCompany> {
+        let found = locked(&self.found);
+        let has_it = |it: &&Place| {
+            let said = it.said.as_ref();
+            said.is_some_and(|it| it.companies.iter().any(|(id, _)| *id == company))
+        };
+        let place = found.places.iter().find(has_it).ok_or(NoCompany::Unknown)?;
+        match found.wrong.get(place.database.name()) {
+            Some(Wrong { passes: true, .. }) => Err(NoCompany::Unavailable),
+            Some(_) => Err(NoCompany::Broken),
+            None => Ok(place.database.clone()),
+        }
+    }
+
+    /// The company could have been created just now. Whoever asks for one that nobody knows waits here, and only some
+    /// at a time, before taking any place that the others need.
+    pub async fn meet(&self, company: Uuid) -> Result<(), NoCompany> {
+        if self.known(company) != Err(NoCompany::Unknown) {
+            return Ok(());
+        }
+        let _place = self.strangers.try_acquire().map_err(|_| NoCompany::Busy)?;
+        let looked = locked(&self.found).looked;
+        if looked.is_none_or(|(at, _)| at.elapsed() > BETWEEN_LOOKS) {
+            let mut looks = self.looks.subscribe();
+            looks.mark_unchanged();
+            self.wanted.notify_one();
+            let _ = timeout(WAIT_FOR_LOOK, looks.changed()).await;
+        }
+        Ok(())
+    }
+
+    /// Where the company is, or what to say about it.
+    fn find(&self, company: Uuid) -> Result<Database, NoCompany> {
+        match self.known(company) {
+            Err(NoCompany::Unknown) => {}
+            Err(NoCompany::Unavailable) => {
+                // It may already be back.
+                self.wanted.notify_one();
+                return Err(NoCompany::Unavailable);
+            }
+            known => return known,
+        }
+        let found = locked(&self.found);
+        // It can be one of the databases that nobody could ever read, and then its people shouldn't hear that their
+        // password is wrong. Nobody guesses the identifier of a company. With a NIF this isn't said.
+        let mut mysteries = found
+            .places
+            .iter()
+            .filter(|it| it.said.is_none())
+            .peekable();
+        let passes = |it: &Place| it.wrong.as_ref().is_some_and(|it| it.passes);
+        match found.looked {
+            Some((_, false)) => Err(NoCompany::Unavailable),
+            _ if mysteries.peek().is_none() => Err(NoCompany::Unknown),
+            // Such as one with too many connections, while the program before this one still has them.
+            _ if mysteries.all(passes) => {
+                self.wanted.notify_one();
+                Err(NoCompany::Unavailable)
+            }
+            _ => Err(NoCompany::Broken),
+        }
+    }
+
+    /// Only from what is already known, or it would take longer when there is no such company. `None` also if there
+    /// are two, because nobody can tell which one is meant.
+    pub fn with_nif(&self, nif: &str) -> Option<Uuid> {
+        let found = locked(&self.found);
+        let mut companies = found
+            .places
+            .iter()
+            .flat_map(|it| it.said.iter().flat_map(|it| &it.companies))
+            .filter(|(_, it)| it.as_deref() == Some(nif))
+            .map(|(company, _)| *company);
+        let company = companies.next()?;
+        companies.next().is_none().then_some(company)
+    }
+
+    /// Whether Postgres answers, without saying anything about a company.
+    pub async fn is_there(&self) -> bool {
+        let asking = async {
+            let _place = self.pings.acquire().await;
+            connect_to_all(&self.prefix).await
+        };
+        timeout(WAIT_FOR_LOOK, asking).await == Ok(true)
+    }
+
+    /// Asks one thing of a company, with a connection that ends right after.
+    pub async fn glance<T, F: Future<Output = Result<T, AccessError>>>(
+        &self,
+        company: Uuid,
+        ask: impl FnOnce(Access) -> F,
+    ) -> Glance<T> {
+        let place = match self.known(company) {
+            Ok(place) => place,
+            Err(NoCompany::Unknown) if !self.has_mysteries() => return Glance::Unknown,
+            Err(_) => return Glance::Silent,
+        };
+        let glancing = async {
+            let _place = self.glances.acquire().await.ok()?;
+            let access = glance(&place).await.ok()?;
+            Some(ask(access).await)
+        };
+        match timeout(WAIT_FOR_ROOM, glancing).await {
+            Ok(Some(said)) => Glance::Said(said),
+            _ => {
+                self.doubt(company);
+                Glance::Silent
+            }
+        }
+    }
+
+    fn has_mysteries(&self) -> bool {
+        let found = locked(&self.found);
+        let is_right = found.looked.is_some_and(|(_, is_right)| is_right);
+        !is_right || found.places.iter().any(|it| it.said.is_none())
+    }
+
+    /// The connections of the company, which stay open while someone has them. Don't keep them while waiting for
+    /// whoever asked: there are few, and the other companies need them.
+    pub async fn of(&self, company: Uuid) -> Result<Arc<Services>, NoCompany> {
+        let place = self.find(company)?;
+        let until = tokio::time::Instant::now() + WAIT_FOR_ROOM;
+        let slot = timeout_at(until, self.slot(&place)).await;
+        let slot = slot.map_err(|_| NoCompany::Busy)?;
+        let mut services = slot.services.subscribe();
+        let ready = timeout_at(until, services.wait_for(Option::is_some)).await;
+        match ready {
+            Ok(Ok(services)) => services.clone().flatten().ok_or(NoCompany::Unavailable),
+            _ => Err(NoCompany::Unavailable),
+        }
+    }
+
+    /// A request of this company failed because of its database. With the connections already open, only the requests
+    /// find out that it stopped answering.
+    pub fn doubt(&self, company: Uuid) {
+        if let Ok(place) = self.known(company) {
+            look_again(&self.found, &place);
+            self.wanted.notify_one();
+        }
+    }
+
+    async fn slot(&self, place: &Database) -> Arc<Slot> {
+        loop {
+            if let Some(slot) = locked(&self.open).get(place.name()) {
+                *locked(&slot.used) = Instant::now();
+                return Arc::clone(slot);
+            }
+            if let Ok(room) = Arc::clone(&self.rooms).try_acquire_owned() {
+                let mut open = locked(&self.open);
+                // Someone else may have come first, and then this place goes back.
+                if let Some(slot) = open.get(place.name()) {
+                    return Arc::clone(slot);
+                }
+                let slot = Arc::new(Slot {
+                    services: watch::Sender::new(None),
+                    used: Mutex::new(Instant::now()),
+                    _room: room,
+                });
+                open.insert(place.name().into(), Arc::clone(&slot));
+                drop(open);
+                self.start(place.clone(), Arc::clone(&slot));
+                return slot;
+            }
+            // One at a time, or whoever waits here would close more than they need.
+            if !self.close_oldest().await {
+                sleep(BETWEEN_ATTEMPTS).await;
+            }
+        }
+    }
+
+    fn start(&self, place: Database, slot: Arc<Slot>) {
+        let (common, open) = (Arc::clone(&self.common), Arc::clone(&self.open));
+        let (found, wanted) = (Arc::clone(&self.found), Arc::clone(&self.wanted));
+        tokio::spawn(async move {
+            // If the machine of Postgres disappears, nothing else ends this, and the place would be lost.
+            let services = timeout(OPENING_TAKES, Services::open(&common, &place)).await;
+            let services = services.unwrap_or_else(|_| Err(TOO_SLOW.into()));
+            if let Err(reason) = &services {
+                log::company_wrong(place.name(), reason);
+                locked(&open).remove(place.name());
+                look_again(&found, &place);
+                wanted.notify_one();
+            }
+            slot.services
+                .send_replace(Some(services.ok().map(Arc::new)));
+        });
+    }
+
+    /// Only one that nobody is using. Its connections end before others start.
+    async fn close_oldest(&self) -> bool {
+        let slot = {
+            let mut open = locked(&self.open);
+            let free = open.iter().filter(|(_, it)| Slot::is_free(it));
+            let oldest = free.min_by_key(|(_, it)| *locked(&it.used));
+            let name = oldest.map(|(name, _)| name.clone());
+            name.and_then(|name| open.remove(&name))
+        };
+        let Some(slot) = slot else {
+            return false;
+        };
+        // Whoever was waiting can give up, and the connections still have to end.
+        let _ = tokio::spawn(async move {
+            let services = slot.services.borrow().clone().flatten();
+            if let Some(services) = services {
+                let _ = timeout(WAIT_FOR_ROOM, services.close()).await;
+            }
+        })
+        .await;
+        true
+    }
+
+    /// Looks for new companies, and checks every document when the program starts and once a day
+    /// (docs/base-de-dados.md). Also forgets what is too old or was left behind. Never ends. A company with a document
+    /// that was changed stops, and that is in its database: the log only helps to find it sooner.
+    pub async fn watch(&self, rhythm: Rhythm) {
+        tokio::join!(self.keep_looking(rhythm.look), self.keep_checking(rhythm));
+    }
+
+    async fn keep_looking(&self, every: Duration) {
+        loop {
+            select! {
+                () = sleep(every) => {}
+                () = self.wanted.notified() => {}
+            }
+            if self.look(Patience::None).await.is_err() {
+                log::note("nobody could look for new companies");
+            }
+            // However many times someone asks.
+            sleep(BETWEEN_LOOKS.min(every)).await;
+        }
+    }
+
+    async fn keep_checking(&self, rhythm: Rhythm) {
+        loop {
+            let now = Instant::now();
+            let due: Vec<Database> = {
+                let found = locked(&self.found);
+                let due = found.places.iter().filter(|it| it.due <= now);
+                due.map(|it| it.database.clone()).collect()
+            };
+            let mut good = self.places();
+            good.retain(|it| due.contains(it));
+            if !good.is_empty() {
+                self.check(&good, rhythm).await;
+                // The program before this one could still be running when this one started.
+                exports::delete_left_over(self.common.temporary());
+            }
+            sleep(rhythm.look.min(rhythm.day)).await;
+        }
+    }
+
+    /// Every company, one at a time. Whether all of them got to the end.
+    #[cfg(test)]
+    pub async fn check_all(&self, pulse: Duration) -> bool {
+        let rhythm = Rhythm {
+            pulse,
+            ..Rhythm::default()
+        };
+        self.check(&self.places(), rhythm).await
+    }
+
+    async fn check(&self, places: &[Database], rhythm: Rhythm) -> bool {
+        let (mut all_whole, mut checked) = (true, 0);
+        for place in places {
+            let opened = timeout(OPENING_TAKES, Check::open(&self.common, place, rhythm.lock));
+            let opened = opened.await.unwrap_or_else(|_| Err(TOO_SLOW.into()));
+            let is_whole = match opened {
+                Ok(check) => {
+                    let (is_whole, companies) = check.check_all(rhythm.pulse).await;
+                    check.close().await;
+                    checked += companies;
+                    is_whole
+                }
+                Err(reason) => {
+                    log::company_wrong(place.name(), &reason);
+                    look_again(&self.found, place);
+                    false
+                }
+            };
+            all_whole &= is_whole;
+            let wait = if is_whole { rhythm.day } else { rhythm.soon };
+            let mut found = locked(&self.found);
+            if let Some(it) = found.places.iter_mut().find(|it| it.database == *place) {
+                it.due = Instant::now() + wait;
+            }
+        }
+        log::checked(checked);
+        all_whole
+    }
+
+    pub async fn close(&self) {
+        let open: Vec<_> = locked(&self.open).drain().collect();
+        for (_, slot) in open {
+            let services = slot.services.borrow().clone().flatten();
+            if let Some(services) = services {
+                services.close().await;
+            }
+        }
+    }
+}
+
+/// The next look sees what is wrong with it.
+fn look_again(found: &Mutex<Found>, place: &Database) {
+    let mut found = locked(found);
+    if let Some(it) = found.places.iter_mut().find(|it| it.database == *place) {
+        it.look_again = true;
+    }
+}

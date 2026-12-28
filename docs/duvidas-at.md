@@ -12,7 +12,7 @@ Os textos oficiais não respondem a estas perguntas ou deixam mais do que uma le
 | 6 | Modo de formação e ficheiros da AT | Respondido a 28 de dezembro de 2026, em parte. Da 6.7 à 6.13 e a 6.15, por enviar |
 | 7 | Notas de crédito e de débito | Por enviar |
 
-**O que as respostas mudam, e ainda não está feito:** servir várias empresas, cada uma com a sua base de dados e a sua entrada (4.4), a assinatura dos recibos no papel (5.6), mais casas decimais e o arredondamento por taxa revisto (3.3 e 3.4), e séries novas se mudar quem produz o programa (6.14). E nada se abre ao público antes da certificação (6.1).
+**O que as respostas mudam, e ainda não está feito:** a assinatura dos recibos no papel (5.6), mais casas decimais e o arredondamento por taxa revisto (3.3 e 3.4), e séries novas se mudar quem produz o programa (6.14). E nada se abre ao público antes da certificação (6.1).
 
 **Por enviar não quer dizer que se vá enviar.** A AT respondeu que cabe ao produtor interpretar as normas, com competências próprias ou apoio especializado. As dúvidas que restam vão primeiro a um especialista.
 
@@ -121,10 +121,13 @@ Por agora, fecham-se sempre, porque o programa ainda não faz essa prova. Depois
 **Resposta: sim**, só a empresa afetada. E junta uma regra: "os programas multiempresa têm de utilizar bases de dados distintas por sujeito passivo utilizador, não sendo admissíveis bases de dados e/ou tabelas partilhadas. Também tem de existir controlo de acessos sempre que pretenda aceder a cada uma dessas empresas, autenticando-se para o efeito."
 Cada base de dados só aceita uma empresa (`servidor/migrations/0016_one_company.sql`), e as pessoas e as palavras-passe estão nessa base. Lemos "bases de dados distintas" como bases do Postgres diferentes, que podem estar no mesmo servidor.
 A AT não o diz nem o proíbe.
-Se o mesmo NIF ficasse em duas bases, podia haver dois documentos com o mesmo número. Por isso, o comando que cria uma empresa confere primeiro todas as bases da instalação, que são as do mesmo servidor Postgres com o mesmo começo de nome (`servidor/http/src/databases.rs`). Não vê as de outra instalação.
-**Por fazer:** o programa ainda só se liga a uma base de dados de cada vez, por isso só serve uma empresa. Vai servir várias, cada uma com a sua base, as suas contas e a sua entrada. Muda também a 5.9 e o [contrato](contrato.md), que contam com pessoas em várias empresas.
+Se o mesmo NIF ficasse em duas bases, podia haver dois documentos com o mesmo número. Por isso, o programa não abre nenhuma das duas, e o comando que cria uma empresa confere primeiro todas as bases da instalação, que são as do mesmo servidor Postgres com o mesmo começo de nome (`servidor/http/src/databases.rs`). Não vê as de outra instalação.
+O programa serve várias empresas, cada uma com a sua base, as suas contas e a sua entrada (`servidor/http/src/companies.rs`).
+**Duas leituras nossas, que a AT não diz nem nega:**
+Lemos "autenticando-se para o efeito" assim: a pessoa entra em cada empresa, com um nome e uma palavra-passe que só servem nela. A AT não diz que as palavras-passe têm de ser diferentes.
+Depois de entrar em várias, pode passar de uma para outra sem voltar a escrever a palavra-passe, enquanto a sessão de cada uma durar: até 12 horas, ou 60 minutos sem a usar. Cada pedido confere a sessão da sua empresa. Há uma leitura mais estrita, em que se escreve a palavra-passe de cada vez que se muda de empresa. Fica por confirmar.
 Hoje, a empresa pára por inteiro. Não emite nem anula documentos.
-Há uma exceção, só em instalações com documentos de antes de a base de dados guardar que chave é cada versão. Se a assinatura de um documento não for de nenhuma das chaves configuradas, e nenhum outro documento provar que a chave dessa versão é a certa, não se sabe se foi o documento que mudou ou se a chave está trocada. Nesse caso, como cada base só tem uma empresa, o programa não arranca com ela, e diz a quem gere a instalação que tem de confirmar a chave. Se ela for a certa, a empresa deve ser tratada como parada. Está em [base-de-dados.md](base-de-dados.md#uma-chave-trocada-ou-um-documento-alterado).
+Há uma exceção, só em instalações com documentos de antes de a base de dados guardar que chave é cada versão. Se a assinatura de um documento não for de nenhuma das chaves configuradas, e nenhum outro documento provar que a chave dessa versão é a certa, não se sabe se foi o documento que mudou ou se a chave está trocada. Nesse caso, como cada base só tem uma empresa, essa empresa não abre, e as outras trabalham. O programa di-lo nos registos, e diz a quem gere a instalação que tem de confirmar a chave. Se ela for a certa, a empresa deve ser tratada como parada. Está em [base-de-dados.md](base-de-dados.md#uma-chave-trocada-ou-um-documento-alterado).
 
 **4.5. O relato técnico do produtor envia-se à AT ou guarda-se?**
 **Resposta:** envia-se, pelo e-Balcão.
@@ -187,7 +190,7 @@ Por agora, o valor é o que se recebeu, com o IVA lá dentro, e o imposto é zer
 Por agora, sim, nos dois casos. O código tem prazo e só permite escolher a palavra-passe. Quem o gera podia usá-lo antes da pessoa, tal como podia usar uma palavra-passe provisória. Fica registado quem o gerou e quando foi usado, e a pessoa dá por isso, porque o código dela deixa de funcionar. Está em `servidor/migrations/0007_access.sql`.
 
 **5.9. Se a mesma instalação servir várias empresas, quem conta como administrador para repor a palavra-passe de alguém?** (Despacho, 3.1.1) Se for o de cada empresa, o de uma pode ficar com a conta de quem também trabalha noutra.
-Por agora, é o da empresa, mas apenas para quem não trabalha em mais nenhuma. Para as outras pessoas, é quem gere a instalação. A mensagem não diz porquê, mas só aparece neste caso. Por isso, um administrador que a receba fica a saber que a pessoa trabalha noutra empresa, embora não saiba qual. Está em `servidor/migrations/0007_access.sql`.
+A pergunta deixou de se pôr: cada empresa tem as suas contas (4.4), e o administrador de uma não chega às das outras, mesmo que a pessoa seja a mesma.
 
 **5.10. Se um programa entrar com as credenciais de um utilizador e emitir por ele, estamos no caso da API?** É parecida com a 1.3.
 Por agora, uma credencial de API nunca poderá emitir, mas o programa não consegue distinguir uma pessoa de um programa que tenha a palavra-passe dela. A base de dados só aceita documentos e anulações com a sessão de uma pessoa. Está em `servidor/migrations/0008_people_issue.sql`.

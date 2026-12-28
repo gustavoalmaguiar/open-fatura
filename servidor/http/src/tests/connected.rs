@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! What the requests do, with a database and through a real connection.
 
+mod companies;
 mod correcting;
 mod drafting;
 mod exporting;
@@ -54,7 +55,7 @@ impl<'a> Browser<'a> {
     fn with(server: &'a Connected, session: &Session) -> Self {
         Self {
             server,
-            cookie: Some(format!("__Host-session={}", session.expose())),
+            cookie: Some(cookie_of(server.company.id, session)),
         }
     }
 
@@ -111,9 +112,8 @@ fn pointers(problem: &Problem) -> Vec<&str> {
 
 /// What the screen reads, which is never the session itself.
 fn entry_in(cookie: &str) -> String {
-    let session = cookie.strip_prefix("__Host-session=").unwrap();
-    let entry = Session::parse(session).unwrap().entry();
-    assert!(!session.contains(&entry));
+    let entry = session_in(cookie).unwrap().entry();
+    assert!(!cookie.contains(&entry));
     entry
 }
 
@@ -130,6 +130,7 @@ async fn someone_new_comes_in_and_leaves() {
     let created = create_company(&mut owner, "599999993", DETAILS, "rita", "Rita").await;
     let (company, code) = created.unwrap();
     server.company.id = company;
+    server.companies.look_everywhere().await;
     let server = server;
     let (code, login) = (code.expose(), name("rita"));
     let (right, other) = (made_up("right"), made_up("other"));
@@ -164,12 +165,12 @@ async fn someone_new_comes_in_and_leaves() {
     let got = rita.sign_in(&login, right).await;
     let session = json!({
         "entry": entry_in(rita.cookie.as_ref().unwrap()),
+        "company_id": company,
+        "company_name": "Empresa de Exemplo",
+        "company_nif": "599999993",
         "login": login,
         "must_change_password": false,
-        "companies": [{
-            "company_id": company, "company_name": "Empresa de Exemplo", "user_code": "rita",
-            "role": "admin",
-        }],
+        "membership": {"user_code": "rita", "role": "admin"},
     });
     assert_eq!(got.answers(Request::SignIn), session);
     let got = rita.get_session().await;
@@ -276,36 +277,20 @@ async fn person(server: &Connected, user_code: &str) -> String {
     login
 }
 
+/// In the same company.
 #[tokio::test]
-async fn an_invitation_is_accepted_once() {
+async fn someone_new_does_not_take_a_name() {
     let server = Connected::usual().await;
-    let elsewhere = Connected::usual().await;
     let login = person(&server, "rita").await;
-    let code = invite(&elsewhere, "rita").await;
-    let accept = |code: &str| json!({"action": "accept", "code": code});
-    let mut rita = Browser::new(&server);
-    let got = rita.redeem(accept(&code)).await;
-    got.refuses(Request::RedeemCode, Code::SignedOut);
-    rita.sign_in(&login, made_up("right")).await;
-    let got = rita.redeem(accept(&code)).await;
-    assert_eq!(got.answers(Request::RedeemCode), json!({"login": login}));
-    let session = rita.get_session().await.answers(Request::GetSession);
-    assert_eq!(session["companies"].as_array().unwrap().len(), 2);
-    let got = rita.redeem(accept(&code)).await;
-    got.refuses(Request::RedeemCode, Code::InvalidCode);
-    let got = rita
-        .redeem(accept(&invite(&elsewhere, "rita2").await))
-        .await;
-    got.refuses(Request::RedeemCode, Code::AlreadyMember);
-    // Someone new can't take the name.
-    let got = Browser::new(&server)
-        .redeem(join(
-            &invite(&server, "rui").await,
-            &login,
-            made_up("right"),
-        ))
-        .await;
+    let code = invite(&server, "rui").await;
+    let mut rui = Browser::new(&server);
+    let got = rui.redeem(join(&code, &login, made_up("right"))).await;
     got.refuses(Request::RedeemCode, Code::LoginTaken);
+    // The code still works.
+    let got = rui
+        .redeem(join(&code, &name("rui"), made_up("right")))
+        .await;
+    assert_eq!(got.status, 200);
 }
 
 async fn user(server: &Connected, user_code: &str) -> Uuid {
@@ -369,7 +354,9 @@ async fn whoever_has_to_change_the_password_only_does_that() {
     let got = browser.sign_in(&login, made_up("right")).await;
     let session = got.answers(Request::SignIn);
     assert_eq!(session["must_change_password"], json!(true));
-    assert_eq!(session["companies"], json!([]));
+    assert_eq!(session["membership"], Value::Null);
+    // Nobody changes it without knowing of which company it is.
+    assert_eq!(session["company_name"], json!("Empresa de Exemplo"));
     assert_eq!(browser.get_session().await.status, 200);
     // Everything else, from the table.
     for &request in Request::ALL {
@@ -381,9 +368,6 @@ async fn whoever_has_to_change_the_password_only_does_that() {
             got.refuses(request, Code::MustChangePassword);
         }
     }
-    let accept = json!({"action": "accept", "code": invite(&server, "rui").await});
-    let got = browser.redeem(accept).await;
-    got.refuses(Request::RedeemCode, Code::MustChangePassword);
     let (right, other) = (made_up("right"), made_up("other"));
     assert_eq!(browser.change_password(right, other).await.status, 200);
     let got = browser.ask(Request::GetCompany, Value::Null).await;
@@ -403,10 +387,6 @@ async fn the_entry_only_changes_with_the_cookie() {
         session["entry"].clone()
     };
     let before = entry(&mut rita).await;
-    let used = json!({"action": "accept", "code": invite(&server, "rita2").await});
-    rita.redeem(used)
-        .await
-        .refuses(Request::RedeemCode, Code::AlreadyMember);
     let used = join(
         &invite(&server, "rui").await,
         &name("rui"),
@@ -450,11 +430,9 @@ async fn only_the_entry_of_the_cookie_does_anything() {
 
     // With the right entry it goes on, and the first PDF is still the original.
     assert_eq!(browser.issue(draft, &seen).await.status, 200);
-    let invitation = json!({"action": "accept", "code": invite(&server, "rita2").await});
     for (request, body) in [
         (Request::PrintDocument, &Value::Null),
         (Request::ListDocuments, &Value::Null),
-        (Request::RedeemCode, &invitation),
         (Request::SignOut, &Value::Null),
     ] {
         let got = server.send(&wrong(&browser, request, body)).await;
@@ -501,6 +479,8 @@ async fn a_company_is_only_for_its_people() {
     let server = Connected::usual().await;
     let elsewhere = Connected::usual().await;
     let theirs = Issuing::new(&elsewhere).await.issue().await;
+    // It knows both, so what refuses is in the database.
+    server.companies.look_everywhere().await;
     for request in [
         Request::GetCompany,
         Request::ListSeries,
@@ -732,12 +712,13 @@ async fn the_daily_check_stops_the_company() {
         let got = ana.ask(Request::GetCompany, Value::Null).await;
         got.answers(Request::GetCompany)["stopped"] == json!(true)
     };
-    server.services.check_all(LONG).await;
+    server.companies.check_all(LONG).await;
     assert!(!is_stopped(&mut ana).await);
     it.change(first.id).await;
     // It runs by itself as soon as the program starts.
-    let services = Arc::clone(&server.services);
-    let watching = tokio::spawn(async move { services.watch(Rhythm::default()).await });
+    let companies = Companies::open(&server.place.outside, common::producer());
+    let companies = companies.await.unwrap();
+    let watching = tokio::spawn(async move { companies.watch(Rhythm::default()).await });
     let start = Instant::now();
     while !is_stopped(&mut ana).await {
         assert!(start.elapsed() < LONG);
@@ -761,13 +742,13 @@ async fn the_check_comes_back() {
     let mut it = Issuing::new(&server).await;
     let (first, _) = (it.issue().await, it.issue().await);
     let mut admin = server.place.postgres.connect(ADMIN).await;
-    let services = Arc::clone(&server.services);
+    let companies = Arc::clone(&server.companies);
     let rhythm = Rhythm {
         day: SHORT,
         soon: LONG,
         ..day
     };
-    let watching = tokio::spawn(async move { services.watch(rhythm).await });
+    let watching = tokio::spawn(async move { companies.watch(rhythm).await });
     sleep(5 * SHORT).await;
     // After the first time.
     it.change(first.id).await;
@@ -797,8 +778,8 @@ async fn a_company_that_was_not_checked_is_checked_again_soon() {
     let mut admin = server.place.postgres.connect(ADMIN).await;
     let lock = "begin; lock table cancellations in access exclusive mode";
     admin.execute(lock).await.unwrap();
-    let services = Arc::clone(&server.services);
-    let checking = tokio::spawn(async move { services.check_all(LONG).await });
+    let companies = Arc::clone(&server.companies);
+    let checking = tokio::spawn(async move { companies.check_all(LONG).await });
     sleep(5 * SHORT).await;
     let cut = "select pg_terminate_backend(pid) from pg_stat_activity
         where usename = 'open_fatura_checks'";
@@ -808,11 +789,11 @@ async fn a_company_that_was_not_checked_is_checked_again_soon() {
     let mut app = server.place.postgres.connect(APP).await;
     let stopped = "select count(*) from integrity_failures";
     assert_eq!(server.company.get::<i64>(&mut app, stopped).await, 0);
-    assert!(server.services.check_all(LONG).await);
+    assert!(server.companies.check_all(LONG).await);
     // The same if nobody can say which companies there are.
     let revoke = "revoke execute on function companies_to_check from open_fatura_checks";
     admin.execute(revoke).await.unwrap();
-    assert!(!server.services.check_all(LONG).await);
+    assert!(!server.companies.check_all(LONG).await);
 }
 
 /// Between the program and Postgres, as another machine. After `cut`, it disappears: the connections stay
@@ -850,15 +831,16 @@ async fn the_check_only_gives_up_if_postgres_is_gone() {
         database: crate::config::Database::read(variables).unwrap(),
         ..place.outside.clone()
     };
-    let services = Arc::new(Services::open(&outside, common::producer()).await.unwrap());
     Company::new(&place.postgres, 1).await;
+    let companies = Companies::open(&outside, common::producer()).await;
+    let companies = Arc::new(companies.unwrap());
     let mut admin = place.postgres.connect(ADMIN).await;
     let lock = "begin; lock table cancellations in access exclusive mode";
     admin.execute(lock).await.unwrap();
     let pulse = 10 * SHORT;
     let check = || {
-        let services = Arc::clone(&services);
-        tokio::spawn(async move { services.check_all(pulse).await })
+        let companies = Arc::clone(&companies);
+        tokio::spawn(async move { companies.check_all(pulse).await })
     };
     // Something takes long, and it's still there.
     let checking = check();
@@ -875,7 +857,7 @@ async fn the_check_only_gives_up_if_postgres_is_gone() {
     admin.execute("rollback").await.unwrap();
     cut.send(false).unwrap();
     let start = Instant::now();
-    while !services.check_all(LONG).await {
+    while !companies.check_all(LONG).await {
         assert!(start.elapsed() < LONG);
     }
 }
@@ -918,10 +900,10 @@ async fn a_database_that_goes_away_comes_back() {
         got.refuses(Request::SignOut, Code::TryAgain);
         assert_eq!(got.header("set-cookie"), None);
         // The next check doesn't wait for a whole day.
-        assert!(!server.services.check_all(LONG).await);
+        assert!(!server.companies.check_all(LONG).await);
         Arc::get_mut(&mut server.place).unwrap().postgres.restart();
         server.send_until(&get, 200).await;
-        assert!(server.services.check_all(LONG).await);
+        assert!(server.companies.check_all(LONG).await);
     }
 }
 
@@ -1057,7 +1039,7 @@ async fn requests_without_a_session_have_places_of_their_own() {
     // The sessions that are being looked at also have theirs.
     lock(&mut admin, "sessions").await;
     let mut first = server.connect().await;
-    let ask = get.clone().cookie(&made_up_cookie());
+    let ask = get.clone().cookie(&made_up_cookie(server.company.id));
     first.write_all(&ask.bytes()).await.unwrap();
     sleep(SHORT).await;
     let got = server.send(&get).await;
@@ -1137,7 +1119,7 @@ async fn nobody_takes_all_the_places() {
 async fn only_who_is_signed_in_sends_a_draft() {
     let server = Connected::usual().await;
     let draft = server.example(Request::SaveDraft);
-    let made_up = draft.cookie(&made_up_cookie());
+    let made_up = draft.cookie(&made_up_cookie(server.company.id));
     let got = server.send(&made_up.body(longest_draft())).await;
     got.refuses(Request::SaveDraft, Code::SignedOut);
 }

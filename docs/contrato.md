@@ -37,12 +37,18 @@ Sem o passo 3, o teste `the_files_of_the_screens_are_up_to_date` falha.
 - **Dinheiro, quantidades e percentagens são texto**, como `"12.50"`. Um número é recusado.
 - **O que se envia tem os campos todos, e só esses.** Um campo a mais ou em falta é recusado. Só `null` quer dizer vazio. Quem lê uma resposta ignora os campos que não conhece.
 - **A forma confere-se aqui, os valores no servidor.** Um rascunho pode ter uma quantidade que não se consegue emitir. O servidor diz tudo o que está errado, com a linha e o campo, em vez de o pedido parar no primeiro erro.
-- **A empresa vai no endereço**, para dois separadores com empresas diferentes nunca se confundirem.
+- **A empresa vai no endereço**, para dois separadores com empresas diferentes nunca se confundirem. Também ao entrar, ao sair e ao mudar a palavra-passe, porque [cada empresa tem a sua entrada](duvidas-at.md):
+  - **O mesmo nome em duas empresas são duas contas.** Mudar a palavra-passe numa não a muda na outra, e o ecrã di-lo.
+  - **Quem não sabe o endereço da empresa** entra com o NIF dela (`signInByNif`), com ou sem espaços e `PT`. A resposta diz qual é. O que não tiver a forma de um NIF dá `invalid_fields`. Tudo o resto que não estiver certo dá `wrong_credentials`, ao fim de 2 segundos. Pode ser o NIF, o nome, a palavra-passe, ter de esperar depois de muitas tentativas, ou a empresa estar indisponível. O ecrã diz as cinco coisas, porque a resposta não pode dizer qual: era dizer quem usa o programa.
+  - **`company_unavailable`** quer dizer que essa empresa não abre e que repetir não resolve. O ecrã manda avisar quem gere o programa, e não repete sozinho.
+  - **A sessão diz sempre o nome e o NIF da empresa**, também a quem tem de mudar a palavra-passe. No campo com `autocomplete="username"`, o ecrã junta o NIF ao nome de entrada, para o gestor de palavras-passe não confundir as empresas de quem usa em todas o mesmo nome. Que ele as confunda é uma suposição, por experimentar. O ecrã mostra os dois antes de a pessoa escrever uma palavra-passe nova, e na lista de empresas, porque duas podem ter o mesmo nome.
+  - **`listSessions`** diz em que empresas este browser entrou, pelo nome, com as que esperam por outra palavra-passe no fim. `unanswered` são as que não responderam: não se sabe se a sessão continua. Ver a lista não renova nenhuma sessão. **`signOutOfAll`** sai de todas, e em `unanswered` ficam aquelas de onde não conseguiu sair. O ecrã di-lo pelo nome que tinha na lista, com o que fazer: fechar o browser num computador que não é seu, e tentar outra vez mais tarde.
+  - **Se a empresa não existir,** a resposta é a de uma palavra-passe ou de um código errados.
 - **Cada pedido diz que entrada o ecrã está a usar**, no cabeçalho `Open-Fatura-Entry`. É o `entry` que `getSession` e `signIn` respondem. Os separadores de um browser partilham o cookie, por isso a página pode ser de outra entrada. Cada pedido é recusado, com `other_entry` e sem fazer nada, se a entrada não for a do cookie.
   - **Vale também para ler** e para pedir o PDF, que só na primeira vez é o original.
   - **É uma entrada, e não uma pessoa.** Quem sai e volta a entrar tem outra. Mudar a palavra-passe também dá outra. **Toda a resposta que muda o cookie traz o `entry` novo**, e o ecrã passa logo a usá-lo. Nem usar um código nem o passar do tempo o mudam.
   - **Não é segredo.** Não serve para entrar, e dele não se chega ao cookie. Mesmo assim, não aparece nos registos.
-  - **Só não o levam** `signIn`, `getSession` e `aboutCode`. Em `redeemCode`, vai a `null` se ninguém entrou, e só conta ao aceitar um convite, que sem ele responde `signed_out`.
+  - **Só não o levam** `signIn`, `signInByNif`, `getSession`, `listSessions`, `aboutCode` e `redeemCode`, que não precisam de sessão ou servem para a ver, e `signOutOfAll`, que só pode fazer sair.
   - **Nada se abre por ligação direta**, porque um endereço aberto pelo browser não leva cabeçalhos. Um ficheiro, como o PDF, pede-se com `fetch`.
   - **Só vale em `/app`.** Quando houver `/api`, não usa o cookie nem este cabeçalho: cada pedido traz a sua credencial, e nenhum separador a partilha.
   - **Depois de `other_entry`, o ecrã nunca repete sozinho com a entrada nova.** Guarda o que a pessoa escreveu, lê a sessão e mostra o nome com que está agora. Se for o mesmo, continua com a entrada nova. Se for outro, é a pessoa que decide se continua com ele ou se entra com o seu.
@@ -54,7 +60,7 @@ Sem o passo 3, o teste `the_files_of_the_screens_are_up_to_date` falha.
   3. Se não, compara campo a campo três versões: a que a pessoa leu, a que ela escreveu e a atual. Se só uma das duas últimas for diferente da que se leu, fica essa. Se forem ambas, e não disserem o mesmo, escolhe a pessoa. A morada, a localidade, o código postal e o país contam como um só campo, para não sair uma morada que ninguém escreveu. As linhas de um rascunho também.
   4. Grava com a revisão que acabou de ler. Se vier outro 412, recomeça.
 - **Repetir um pedido que já resultou volta a resultar.** Gravar outra vez o mesmo conteúdo, apagar um rascunho já apagado, emitir o mesmo rascunho ou o mesmo recibo, ou anular outra vez é um sucesso. Pedir outra vez um código para a mesma pessoa também resulta, mas o código é outro e o anterior deixa de servir. Há três exceções:
-  - **Usar um código** (`redeemCode`): só serve uma vez. Se a resposta se perder, o ecrã tenta entrar com o nome e a palavra-passe escolhidos. Se era para aceitar um convite, volta a ler a sessão e vê se a empresa já lá está.
+  - **Usar um código** (`redeemCode`): só serve uma vez. Se a resposta se perder, o ecrã tenta entrar com o nome e a palavra-passe escolhidos.
   - **Mudar a palavra-passe:** se a resposta se perder, o ecrã tenta entrar com a nova e, se não der, com a antiga.
   - **Pedir o PDF:** o segundo já não é o original, mesmo que o primeiro nunca tenha chegado.
 - **Nada pode falhar depois de o que se pediu estar feito.** Por isso, gravar um rascunho devolve só o identificador, a revisão e a hora, que saem da mesma transação. Usar um código devolve só o nome de entrada, e mudar a palavra-passe só a entrada nova: o ecrã pede a seguir o que lhe faltar. Mudar uma pessoa ou a empresa devolve só a revisão nova.
@@ -218,7 +224,7 @@ O ecrã parte de uma fatura e nunca copia valores. `getCorrectable` diz o que re
 
 - **Quem saiu continua na lista**, com `has_left`, e o ecrã mostra-a à parte. O código de utilizador tem de ficar, porque nunca mais pode ser de outra pessoa. **A lei não diz o mesmo do nome**, e por quanto tempo se pode mostrar ainda está por decidir, sobretudo se a pessoa nunca emitiu nada ([dúvida 5.15](duvidas-at.md)).
 - **`can_sign_in` diz quem consegue entrar.** É `false` para quem saiu, para quem espera por um código de quem gere a instalação e para quem vem de antes de haver nomes de entrada. O ecrã mostra-o, porque explica `last_administrator`: um administrador que não consegue entrar não conta.
-- **A lista não traz o nome de entrada**, porque também serve noutras empresas. Mas não é um segredo para um administrador: `aboutCode` di-lo a quem tiver um código de recuperação, porque quem se esqueceu da palavra-passe também pode não saber o nome. Quem pede esse código para alguém consegue por isso vê-lo. Só o pode pedir para quem trabalha apenas na sua empresa.
+- **A lista não traz o nome de entrada**, porque só a pessoa precisa dele. Mas não é um segredo para um administrador: `aboutCode` di-lo a quem tiver um código de recuperação, porque quem se esqueceu da palavra-passe também pode não saber o nome. Quem pede esse código para alguém consegue por isso vê-lo.
 - **Um convite fora do prazo continua na lista**, com `ends_at` no passado, para se ver que a pessoa não entrou. Convidá-la outra vez dá um código novo ao mesmo convite.
 
 **Que papel escolher**
@@ -233,9 +239,9 @@ O ecrã parte de uma fatura e nunca copia valores. `getCorrectable` diz o que re
 
 O ecrã diz as duas frases a negrito da tabela a quem está a escolher o papel, antes de enviar o convite.
 
-**O código de utilizador** vai em cada documento que a pessoa emitir (`SourceID`) e não muda, nem quando se corrige o nome dela. O ecrã sugere um a partir do nome e diz isto antes de enviar. Quem volta à empresa também tem de ser convidado com um código que ninguém tenha usado. Se aceitar com a conta que já tinha, fica com o código antigo, e o novo não se gasta.
+**O código de utilizador** vai em cada documento que a pessoa emitir (`SourceID`) e não muda, nem quando se corrige o nome dela. O ecrã sugere um a partir do nome e diz isto antes de enviar. Quem volta à empresa também tem de ser convidado com um código que ninguém tenha usado. Se o usar com o nome e a palavra-passe com que entrava, volta como quem era: fica com o código antigo, e o novo não se gasta. Na lista, quem convidou vê a pessoa antiga outra vez na empresa, e o convite desaparece. Com outra palavra-passe, a resposta é `login_taken`, conta como uma tentativa de entrar e não gasta o convite, a não ser à quinta vez.
 
-**Mostrar um código.** Só aparece na resposta a `invitePerson` e a `offerRecovery`. O ecrã:
+**Mostrar um código.** Só aparece na resposta a `invitePerson` e a `offerRecovery`, e só serve no endereço da empresa. O ecrã mostra sempre os dois juntos. Além disso:
 
 1. mostra-o com o prazo (`ends_at`) e um botão para copiar, e diz: "Este código só aparece agora. Entregue-o só a esta pessoa: quem o tiver entra no lugar dela.";
 2. só fecha quando alguém carregar em "Já o copiei". Não o guarda no browser nem o põe no endereço da página, nem numa ligação para enviar;
@@ -256,15 +262,16 @@ Se já o usaram, é preciso também falar com quem gere a instalação, que pode
 
 > **{nome de quem convida}**, de **{empresa}**, convidou-o para o programa onde a empresa passa as faturas. Na dúvida, telefone-lhe antes de abrir, para um número que já conheça.
 >
-> 1. Abra {endereço} no computador ou no telemóvel. Não é preciso instalar nada.
-> 2. Escolha "Tenho um código" e escreva: **{código}**
-> 3. Invente um nome para entrar e uma palavra-passe com 15 caracteres ou mais. Quatro palavras ao acaso são uma boa escolha. Mais ninguém fica a saber a palavra-passe, nem quem o convidou.
->
-> Se já entra neste endereço por causa de outra empresa, entre como costuma e escreva lá o código.
+> 1. Abra {endereço da empresa} no computador ou no telemóvel. Não é preciso instalar nada.
+> 2. Escreva o código: **{código}**
+> 3. Invente um nome para entrar e uma palavra-passe com 15 caracteres ou mais. Quatro palavras ao acaso são uma boa escolha. Mais ninguém fica a saber a palavra-passe, nem quem o convidou. **Se já trabalhou nesta empresa,** use o nome e a palavra-passe que tinha.
+> 4. Guarde o endereço: é por ele que volta a entrar. Se já usa este programa noutra empresa, esta é uma entrada à parte, com a sua própria palavra-passe.
 >
 > O código serve uma só vez, até {dia e hora}. Se já não funcionar, peça outro a quem lho deu. Não o mostre a mais ninguém.
 >
 > *Só para desenvolver, com dados inventados. Os documentos não são faturas.*
+
+**O endereço da empresa é `/empresas/{id}/codigo`**. A mesma página deixa entrar quem já tem conta. Escreve-se a seguir ao do programa, porque um código só serve na empresa que o deu. O código nunca vai no endereço. Os comandos de quem instala mostram o mesmo endereço. Quem abrir só o do programa com um código na mão lê que tem de abrir o que veio com ele.
 
 O nome de quem convida vem de `listPeople`, com o código de utilizador que está na sessão. A última frase só aparece enquanto `training`, em `getCompany`, for `true`.
 
@@ -277,13 +284,13 @@ O aviso é preciso porque, se for o contabilista a ficar com o original, o clien
 | O que o administrador fez | O pedido seguinte dessa pessoa |
 |---|---|
 | Mudou o papel | Já conta o papel novo. O que deixou de poder dá `not_allowed` |
-| Retirou-a da empresa | `not_found` em tudo o que é desta empresa. A sessão continua, porque pode servir noutras, e `getSession` já não traz esta |
+| Retirou-a da empresa | `not_found` em tudo, enquanto a sessão durar. O ecrã diz-lhe que já não trabalha nesta empresa. Só `getSession` dá `signed_out`, e entrar outra vez dá `wrong_credentials`. Ainda pode mudar a palavra-passe da conta que tinha, que não lhe serve para mais nada |
 | Deu-lhe um código para recuperar o acesso | Nada muda até ela o usar. Aí acabam todas as sessões |
 | Pediu outra palavra-passe | `signed_out`. Entra com a antiga e só pode escolher outra |
 
 Um pedido que já tinha começado pode acabar. Quem deixa de ser administrador, ou sai, leva consigo os convites que fez e que ninguém usou: o ecrã avisa antes, e lê a lista outra vez depois.
 
-**Recuperar o acesso ou pedir outra palavra-passe?** `offerRecovery` é para quem se esqueceu. `requireNewPassword` é para quando chegou a altura de a mudar, e a pessoa tem de saber a antiga. Nenhum dos dois serve se outra pessoa puder conhecer a palavra-passe. Nesse caso, um administrador retira logo a pessoa da empresa e pede a [quem gere a instalação](base-de-dados.md#entrar) que lhe reponha o acesso. O ecrã pergunta o que aconteceu, e não qual dos pedidos fazer.
+**Recuperar o acesso ou pedir outra palavra-passe?** `offerRecovery` é para quem se esqueceu. `requireNewPassword` é para quando chegou a altura de a mudar, e a pessoa tem de saber a antiga. Nenhum dos dois serve se outra pessoa puder conhecer a palavra-passe. Nesse caso, um administrador retira logo a pessoa da empresa e pede a [quem gere a instalação](base-de-dados.md#entrar) que lhe reponha o acesso. Com o código, ela escolhe outra palavra-passe, e só volta a entrar com um convite novo, usado com o mesmo nome e a palavra-passe nova. O ecrã pergunta o que aconteceu, e não qual dos pedidos fazer.
 
 **Quem se esqueceu da palavra-passe não consegue entrar para pedir ajuda**, e pode ser a única pessoa que administra a empresa. Por isso, o ecrã de entrada diz sempre a quem a pedir: "Esqueceu-se da palavra-passe? Peça um código a um administrador da sua empresa. Se não houver outro, fale com quem gere este programa." É igual para toda a gente e não depende do nome que se escreveu, ou dizia quem existe. Falta um [contacto que quem aloja o programa possa configurar](servidor-http.md#o-que-falta-ligar): até lá, o ecrã não sabe dizer quem é essa pessoa.
 
@@ -295,7 +302,7 @@ Um pedido que já tinha começado pode acabar. Quem deixa de ser administrador, 
 | `already_invited` | Há um convite dentro do prazo com esse código, para outro nome ou outro papel | Escolha nossa: o primeiro convidado ficava com um código que não funciona, sem ninguém saber |
 | `invitation_used` | Quis-se retirar um convite que já foi aceite | Escolha nossa |
 | `last_administrator` | Mais ninguém que consiga entrar é administrador. Vale também para dois que saiam ao mesmo tempo: só um consegue | Escolha nossa |
-| `only_installation` | A pessoa também trabalha noutra empresa | Escolha nossa ([dúvida 5.9](duvidas-at.md)) |
+| `only_installation` | Já não acontece, porque cada empresa tem as suas contas. Vai sair | |
 | `code_for_oneself` | Um administrador pediu um código para si próprio | Escolha nossa: quem apanhasse a sessão aberta ficava com a conta |
 | `needs_invitation` | A pessoa vem de antes de haver nomes de entrada | Escolha nossa |
 

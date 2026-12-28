@@ -1,7 +1,7 @@
 {
   "status": 422,
   "code": "invalid_code",
-  "detail": "O código não existe, já foi usado ou passou do prazo. Peça outro a quem lho deu.",
+  "detail": "O código não existe, já foi usado, passou do prazo ou é de outra empresa. Abra o endereço que veio com ele. Se não der, peça outro a quem lho deu.",
   "errors": [],
   "to_confirm": [],
   "retry_after": null,
