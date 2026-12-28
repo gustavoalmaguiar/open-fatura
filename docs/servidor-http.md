@@ -4,7 +4,7 @@ Está em [`servidor/http`](../servidor/http/src/app.rs) e chama-se `open-fatura`
 
 ## Experimentar
 
-Ainda não serve para faturar: o programa não está certificado pela AT e não emite nada. **Com estes passos chegas a um programa a correr e pronto a receber pedidos, e não mais longe:** não há ecrãs, nem um comando para criar a primeira empresa. Para a criar é preciso escrever código em Rust, com `open_fatura_servidor::create_company`, como diz o [AGENTS.md](../AGENTS.md#comandos). Sem ela, ninguém consegue entrar.
+Ainda não serve para faturar: o programa não está certificado pela AT e não emite nada. **Com estes passos chegas a um programa a correr e pronto a receber pedidos, e não mais longe:** não há ecrãs, nem um comando para criar a primeira empresa. Para a criar é preciso escrever código em Rust, com `open_fatura_servidor::create_company`, como diz o [AGENTS.md](../AGENTS.md#comandos). Sem ela, ninguém consegue entrar. **As séries ainda só se criam por SQL**, e sem uma série não há rascunhos.
 
 **Antes de começar**, precisas de Linux ou macOS e disto:
 
@@ -138,9 +138,9 @@ A verificação não tem um prazo, porque uma empresa grande pode demorar muito 
 
 ### Quem produz o programa
 
-Antes da certificação, todos os documentos são de formação e levam no cabeçalho os dados de quem produz o programa ([Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf), 1.5). Vão ser metidos em cada versão ao publicá-la. Não ficam na configuração, porque quem instala não os pode trocar pelos da sua empresa, nem no código, porque uma versão modificada saía com a nossa identidade. Ainda não existem ([dúvida 6.3](duvidas-at.md)). Até lá, emitir responde `no_producer`, e validar um rascunho também o diz.
+Antes da certificação, todos os documentos são de formação e levam no cabeçalho os dados de quem produz o programa ([Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf), 1.5). Vão ser metidos em cada versão ao publicá-la. Não ficam na configuração, porque quem instala não os pode trocar pelos da sua empresa, nem no código, porque uma versão modificada saía com a nossa identidade. Ainda não existem ([dúvida 6.3](duvidas-at.md)). Até lá, emitir responde `no_producer`, validar um rascunho também o diz, e os registos avisam ao arrancar.
 
-**Para experimentar a emissão**, há uma compilação com um produtor fictício:
+**Para experimentar a emissão**, há uma compilação com um produtor fictício. Também precisa de uma empresa e de uma série, que ainda se criam à mão, como se diz [em cima](#experimentar):
 
 ```sh
 cargo build --locked -p open-fatura-servidor-http --features example-producer
@@ -149,9 +149,9 @@ target/debug/open-fatura serve
 
 - **Os documentos não servem para nada**, e o programa di-lo ao arrancar.
 - **Nunca se publica.** Com otimizações, como em `--profile servidor` ou `--release`, nem compila, e o CI confirma-o.
-- **Usa uma base de dados só para isto.** Um documento não se apaga, por isso uma compilação destas não arranca com documentos de uma versão verdadeira, nem o contrário.
+- **Usa uma base de dados só para isto.** Um documento não se apaga, por isso uma compilação destas não arranca com documentos de uma versão verdadeira. Uma versão normal também recusa os documentos fictícios, mesmo que ainda não emita: de outra forma, só se descobria quando saísse a primeira que emite, já com os dados de toda a gente lá dentro.
 
-Se dois produtores verdadeiros usarem a mesma base de dados, o programa arranca e avisa nos registos. Um projeto pode mudar de mãos, e quem o usa não podia ficar sem faturas por isso. Mas o SAF-T só leva um produtor no cabeçalho, que é o da versão que o exporta.
+Se dois produtores verdadeiros usarem a mesma base de dados, o programa arranca, continua as séries e avisa nos registos. Um projeto pode mudar de mãos, e quem o usa não podia ficar sem faturas por isso. Não é certo que as séries possam continuar ([dúvida 6.14](duvidas-at.md)). E o SAF-T só leva um produtor no cabeçalho, que é o da versão que o exporta.
 
 ## O servidor web à frente
 
@@ -226,11 +226,11 @@ faturas.exemplo.pt {
 
 ### As pesquisas nos registos dele
 
-Uma pesquisa leva no endereço o nome ou o NIF que a pessoa escreveu. O nginx [grava os endereços completos](https://nginx.org/en/docs/http/ngx_http_log_module.html) por omissão, e o Caddy também, [se lhe pedirem registos](https://caddyserver.com/docs/caddyfile/directives/log). As configurações acima tiram a parte da pesquisa.
+Uma pesquisa leva no endereço o nome ou o NIF que a pessoa escreveu. Passar à página seguinte não junta mais nada: leva só o identificador da última ficha. O nginx [grava os endereços completos](https://nginx.org/en/docs/http/ngx_http_log_module.html) por omissão, e o Caddy também, [se lhe pedirem registos](https://caddyserver.com/docs/caddyfile/directives/log). As configurações acima tiram a parte da pesquisa.
 
 No Caddy, é preciso o filtro nos dois sítios. O do endereço trata dos registos de acesso, e o [`log default`](https://caddyserver.com/docs/caddyfile/options#log) trata dos erros, que também levam o endereço: por exemplo, quando o programa está parado.
 
-**No nginx, isso não chega ao `error_log`**, que escreve o pedido completo quando o programa não responde, e não tem um formato que se escolha. Não se consegue tirar. Trata esse ficheiro como dados de clientes: pouca gente a lê-lo, e apagado cedo.
+**No nginx, isso não chega ao `error_log`**, que escreve o pedido completo quando o programa não responde, com o texto da pesquisa, e não tem um formato que se escolha. Não se consegue tirar. Trata esse ficheiro como dados de clientes: pouca gente a lê-lo, e apagado cedo.
 
 ### Obrigar ao HTTPS
 
@@ -382,6 +382,10 @@ O programa compila-se com um perfil próprio, `servidor`. No `release`, um `pani
 - **Uma base de dados de uma versão mais nova** não é recusada. Não voltes a uma versão antiga depois do `migrate`: repõe a cópia de segurança.
 - **Quem repõe uma cópia tem de encerrar as séries em uso e criar outras** antes de voltar a emitir ([Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf), 2.5.1). Os documentos emitidos depois da cópia já não estão nela, e a série repetia os números deles. O programa não sabe que a base de dados foi reposta, por isso não o faz sozinho nem avisa.
 - **Atualizar tem alguns segundos sem programa.** O que já começou acaba, mas os pedidos novos não têm quem os receba. Com `lb_try_duration`, o Caddy fica com eles e volta a tentar. O nginx responde `502`. Para o evitar, arranca a versão nova noutra porta, muda o `proxy_pass`, [recarrega a configuração](https://nginx.org/en/docs/control.html) e só depois pára a antiga.
+- **Uma ficha antiga pode apagar uma correção.** Os rascunhos têm uma revisão, e as fichas não. Se alguém abrir um cliente, um colega lhe corrigir a morada e a primeira pessoa gravar depois outro campo, a morada antiga volta sem ninguém dar por isso, porque o ecrã envia tudo o que leu. Para o resolver como nos rascunhos, é preciso:
+  - uma migração, com uma revisão em `customers` e em `products`, que suba sozinha quando o conteúdo muda e não quando um documento bloqueia a ficha;
+  - `If-Match` ou `If-None-Match` em `saveCustomer` e `saveProduct`, e a revisão no que se lê. Muda o contrato;
+  - bloquear a ficha e comparar a revisão antes de gravar. Repetir o mesmo conteúdo com a revisão antiga continua a resultar, para uma resposta perdida não parecer um conflito.
 - **`/health` não vê a base de dados.** Quem o vigia não sabe por ele se é possível emitir.
 
 ## O que falta ligar
@@ -395,5 +399,6 @@ Cada pedido tem o seu lugar em `answer`, em `app.rs`. Um que falte não compila.
 E também:
 
 - [os dados do produtor](#quem-produz-o-programa), sem os quais nada se emite;
+- criar séries. Só se faz por SQL, numa transação com a empresa e a sessão definidas, como em `servidor/tests/common/mod.rs`;
 - os comandos de quem instala. O código já existe em `servidor/src/access.rs`, mas só se chama a partir de Rust: criar a primeira empresa (`create_company`), convidar um administrador (`invite_administrator`), repor o acesso de quem o perdeu (`reset_access`), obrigar alguém a mudar a palavra-passe (`expire_password`) e ver as empresas e as pessoas (`list_companies`);
 - voltar a abrir uma empresa que parou, com o relato técnico. Para isto ainda não há código.
