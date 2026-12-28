@@ -39,7 +39,12 @@ Sem o passo 3, o teste `the_files_of_the_screens_are_up_to_date` falha.
 - **A forma confere-se aqui, os valores no servidor.** Um rascunho pode ter uma quantidade que não se consegue emitir. O servidor diz tudo o que está errado, com a linha e o campo, em vez de o pedido parar no primeiro erro.
 - **A empresa vai no endereço**, para dois separadores com empresas diferentes nunca se confundirem.
 - **Quem cria escolhe o identificador** (UUID). Repetir o pedido não cria dois.
-- **Gravar ou apagar um rascunho, e gravar um cliente ou um artigo, leva a revisão que se leu**, em `If-Match: "3"`. Para criar, leva `If-None-Match: *`. Se outra pessoa gravou entretanto, a resposta é 412: o ecrã lê a versão atual e mostra as duas. A impressão digital serve só para emitir, porque também muda quando se corrige a morada do cliente.
+- **Gravar ou apagar um rascunho, e gravar um cliente ou um artigo, leva a revisão que se leu**, em `If-Match: "3"`. Para criar, leva `If-None-Match: *`. Se outra pessoa gravou entretanto, a resposta é 412 e nada se grava. A impressão digital serve só para emitir, porque também muda quando se corrige a morada do cliente.
+- **Depois de um 412, o ecrã só pergunta o que for preciso.** O servidor recusa sempre, e quem junta as duas versões é o ecrã:
+  1. Lê a versão atual.
+  2. Se faltou a resposta a um pedido anterior e o que lá está é o que esse pedido enviou, ninguém mais mexeu: segue com a revisão nova, sem perguntar nada. Sem isto, quem corrigisse mais alguma coisa depois de perder uma resposta era recusado pela sua própria alteração. Um código que foi a `null` conta como igual, porque foi o servidor que o escolheu.
+  3. Se não, compara campo a campo três versões: a que a pessoa leu, a que ela escreveu e a atual. Se só uma das duas últimas for diferente da que se leu, fica essa. Se forem ambas, e não disserem o mesmo, escolhe a pessoa. A morada, a localidade, o código postal e o país contam como um só campo, para não sair uma morada que ninguém escreveu. As linhas de um rascunho também.
+  4. Grava com a revisão que acabou de ler. Se vier outro 412, recomeça.
 - **Repetir um pedido que já resultou volta a resultar.** Gravar outra vez o mesmo conteúdo, apagar um rascunho já apagado, emitir o mesmo rascunho ou o mesmo recibo, ou anular outra vez é um sucesso. Há três exceções:
   - **Usar um código** (`redeemCode`): só serve uma vez. Se a resposta se perder, o ecrã tenta entrar com o nome e a palavra-passe escolhidos. Se era para aceitar um convite, volta a ler a sessão e vê se a empresa já lá está.
   - **Mudar a palavra-passe:** se a resposta se perder, o ecrã tenta entrar com a nova e, se não der, com a antiga.

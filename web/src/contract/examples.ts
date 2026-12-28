@@ -1328,7 +1328,7 @@ export const problems: Record<T.Code, T.Problem> = {
   },
   changed_meanwhile: {
     "code": "changed_meanwhile",
-    "detail": "Foi alterado entretanto noutro sítio. Compare as duas versões antes de gravar.",
+    "detail": "Nada se gravou: isto mudou entretanto, noutro separador ou por outra pessoa. Compare as duas versões e tente outra vez.",
     "errors": [],
     "retry_after": null,
     "status": 412,
