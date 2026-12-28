@@ -129,13 +129,16 @@ async fn a_company_is_created_by_answering() {
     }
     for told in [
         "não se corrige",
-        "modo de formação",
+        "dados inventados",
         "72 horas",
         "open-fatura create-series",
         "Atlantic/Azores",
     ] {
         assert!(said.contains(told), "{told}");
     }
+    // Before anything is saved.
+    let warned = said.find("nenhuma empresa verdadeira pode usar este programa");
+    assert!(warned.unwrap() < said.find("Escreva sim para continuar").unwrap());
     let code = code_in(&said);
     desk.join(&code, "rita").await.unwrap();
     let session = desk.access.sign_in("rita", made_up("right")).await.unwrap();
@@ -576,39 +579,40 @@ async fn a_lost_connection_says_to_ask_again() {
 async fn a_series_for_training_is_created() {
     let mut desk = Desk::new().await;
     desk.create().await;
-    let answers = "000000000\n599999993\nFS\nft\nAT2026\n2026 A\n2026A\ncurto\n\ntalvez\n\nsim\n";
+    let answers = "000000000\n599999993\nFS\nft\nAT2026\n2026 A\n2026A\ntalvez\n\nsim\n";
     let (result, said) = desk.run(Name::CreateSeries, &[], answers).await;
     result.unwrap();
     for (why, times) in [
         ("Corrija a empresa: ", 1),
         ("Corrija o tipo: ", 1),
         ("Corrija o código da série: ", 2),
-        ("Corrija o código de validação: ", 1),
         ("Corrija a resposta: ", 1),
     ] {
         assert_eq!(said.matches(why).count(), times, "{why}");
     }
     assert!(said.contains("É uma série de FORMAÇÃO"));
+    assert!(said.contains("Diferente dos que a empresa já tem"));
+    assert!(said.contains("não se comunica à AT"));
     // Again, because the answer got lost, and with other letters.
     for code in ["2026A", "2026a"] {
-        let again = format!("599999993\nFT\n{code}\n\n\nsim\n");
+        let again = format!("599999993\nFT\n{code}\n\nsim\n");
         let (result, _) = desk.run(Name::CreateSeries, &[], &again).await;
         assert!(already(result).contains("já tem, ou já teve, uma série FT"));
     }
     // Receipts, without asking about a scheme that they can't be in yet.
-    let receipts = "599999993\nRG\nR\n\nsim\n";
+    let receipts = "599999993\nRG\nR\nsim\n";
     let (result, _) = desk.run(Name::CreateSeries, &[], receipts).await;
     result.unwrap();
     // The same code is for another type of document.
-    let file = r#"{"company": "599999993", "kind": "NC", "code": "2026A", "validation_code": "ABCD1234",
-        "cash_vat": true}"#;
+    let file = r#"{"company": "599999993", "kind": "NC", "code": "2026A", "cash_vat": true}"#;
     let folder = Folder::new(&[
         ("series.json", file),
-        ("same.json", &file.replace("2026A", "2026B")),
+        // Nobody has one from the AT before the certificate.
         (
-            "bad.json",
-            r#"{"company": "1", "kind": "XX", "validation_code": "?"}"#,
+            "given.json",
+            r#"{"company": "599999993", "kind": "NC", "code": "B", "validation_code": "ABCD1234"}"#,
         ),
+        ("bad.json", r#"{"company": "1", "kind": "XX"}"#),
         (
             "cash.json",
             r#"{"company": "599999993", "kind": "RG", "code": "C", "cash_vat": true}"#,
@@ -620,20 +624,14 @@ async fn a_series_for_training_is_created() {
         desk.run(Name::CreateSeries, &options, "").await.0
     };
     run(&mut desk, "series.json").await.unwrap();
-    // Asking again sends the same validation code too, and what is there is the series.
     let again = already(run(&mut desk, "series.json").await);
     assert!(again.contains("já tem, ou já teve, uma série NC 2026A"));
-    let reason = run(&mut desk, "same.json").await.unwrap_err();
-    assert!(reason.contains("já tem esse código de validação"));
+    let reason = run(&mut desk, "given.json").await.unwrap_err();
+    assert!(reason.contains("não tem o que é preciso"), "{reason}");
     let reason = run(&mut desk, "cash.json").await.unwrap_err();
     assert!(reason.contains("ainda não há recibos nesse regime"));
     let reason = run(&mut desk, "bad.json").await.unwrap_err();
-    for wrong in [
-        "a empresa: ",
-        "o tipo: ",
-        "o código da série: ",
-        "o código de validação: ",
-    ] {
+    for wrong in ["a empresa: ", "o tipo: ", "o código da série: "] {
         assert!(reason.contains(wrong), "{wrong}");
     }
     let mut admin = desk.postgres.connect(ADMIN).await;
@@ -646,7 +644,7 @@ async fn a_series_for_training_is_created() {
         .unwrap();
     assert_eq!(
         series,
-        "FT 2026A FORMACAOFT1 f t, RG R FORMACAORG2 f t, NC 2026A ABCD1234 t t"
+        "FT 2026A FORMACAOFT1 f t, RG R FORMACAORG2 f t, NC 2026A FORMACAONC3 t t"
     );
     let logged = "select count(*) from audit_log where action = 'created a series'";
     let logged: i64 = sqlx::query_scalar(logged)

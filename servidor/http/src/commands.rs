@@ -171,8 +171,6 @@ struct SeriesAnswers {
     company: String,
     kind: String,
     code: String,
-    /// Empty if the AT gave none.
-    validation_code: String,
     cash_vat: bool,
 }
 
@@ -181,7 +179,9 @@ impl SeriesAnswers {
         NewSeries {
             kind: &self.kind,
             code: &self.code,
-            validation_code: Some(&*self.validation_code).filter(|it| !it.is_empty()),
+            // No series is communicated to the AT before the certificate, not even for training
+            // (docs/duvidas-at.md, 6.2). Until then, nobody can have a code from it.
+            validation_code: None,
             cash_vat: self.cash_vat,
         }
     }
@@ -194,12 +194,8 @@ impl SeriesAnswers {
                 "o código da série: tem até 35 letras sem acentos ou algarismos, que se podem separar com \
                  . _ ou -, e não começa por AT"
             }
-            Some("cash_vat") => {
-                "o IVA de caixa: ainda não há recibos nesse regime, por isso uma série RG não pode ser dele"
-            }
             _ => {
-                "o código de validação: tem entre 8 e 50 letras ou algarismos, como a AT o dá, e não começa por \
-                 FORMACAO, que é como começam os que o programa põe"
+                "o IVA de caixa: ainda não há recibos nesse regime, por isso uma série RG não pode ser dele"
             }
         };
         problems.iter().map(|it| explain(it).to_string()).collect()
@@ -567,8 +563,8 @@ impl Terminal<'_> {
             "\nEmpresa a criar:\n  NIF              {}\n  Nome             {}\n  Morada           {}\n  \
              Localidade       {} {}\n  Fuso horário     {}\n  Administrador    {} (código de utilizador {})\n\n\
              O NIF não se corrige depois, nem o código de utilizador. O resto, um administrador pode mudar.\n\
-             A empresa fica só em modo de formação: os documentos são para experimentar e não servem de \
-             fatura. Falta a certificação da AT.",
+             Esta empresa é só para desenvolver, com dados inventados. Os documentos não são faturas, e \
+             nenhuma empresa verdadeira pode usar este programa, nem em formação: não está certificado.",
             company.nif,
             clean(details.name),
             clean(details.address),
@@ -625,7 +621,7 @@ impl Terminal<'_> {
 
     fn ask_company(&mut self) -> Result<NewCompany, String> {
         self.say(
-            "Dados da empresa, como vão aparecer nas faturas. Para desistir, Ctrl-C: nada fica gravado \
+            "Dados da empresa, que têm de ser inventados. Para desistir, Ctrl-C: nada fica gravado \
              antes de confirmar.",
         )?;
         let empty = CompanyDetails {
@@ -765,16 +761,14 @@ impl Terminal<'_> {
         let (company, series) = (found?, asked.series());
         self.say(&format!(
             "\nSérie a criar:\n  Empresa          {} (NIF {})\n  Tipo             {}\n  Código           {}\n  \
-             Validação da AT  {}\n  IVA de caixa     {}\n\n\
+             Validação da AT  nenhuma: não se comunica à AT, e leva um código que começa por FORMACAO\n  \
+             IVA de caixa     {}\n\n\
              É uma série de FORMAÇÃO: os documentos levam essa indicação e não servem de fatura. Uma série não \
              se apaga nem muda, e o código nunca se repete na mesma empresa para o mesmo tipo.",
             clean(&company.name),
             company.nif,
             series.kind,
             series.code,
-            series
-                .validation_code
-                .unwrap_or("nenhuma: leva um código que diz que é de formação"),
             if series.cash_vat { "sim" } else { "não" },
         ))?;
         self.confirm(options)?;
@@ -790,7 +784,7 @@ impl Terminal<'_> {
             }
             Err(SeriesError::ValidationCodeTaken) => {
                 return Err(format!(
-                    "Outra série desta empresa já tem esse código de validação. {NOTHING_DONE}"
+                    "O código que o programa ia pôr na série já é de outra. {NOTHING_DONE}"
                 ));
             }
             Err(SeriesError::Database(error)) => {
@@ -825,17 +819,12 @@ impl Terminal<'_> {
             code: answer.into(),
             ..with_kind(SERIES_KINDS[0])
         };
+        // The code can't be one that the company uses in another program either (Despacho n.º 8632/2014, 1.8).
+        // A made-up company has no other program. The question has to say it when there are real series.
         asked.code = self.ask(
-            "Código da série, como FORM2026. Diferente das séries que já usa, também noutros programas:",
-            |it| {
-            with_code(it).problems()
-        })?;
-        let with_validation = |answer: &str| SeriesAnswers {
-            validation_code: answer.into(),
-            ..with_kind(SERIES_KINDS[0])
-        };
-        let question = "Código de validação da AT, se comunicou a série como de formação [nenhum]:";
-        asked.validation_code = self.ask(question, |it| with_validation(it).problems())?;
+            "Código da série, como FORM2026. Diferente dos que a empresa já tem:",
+            |it| with_code(it).problems(),
+        )?;
         // There are no receipts in that scheme yet.
         if asked.kind == "RG" {
             return Ok(asked);
