@@ -188,9 +188,9 @@ Uma variável começada por `OPEN_FATURA_` que o programa não conheça é recus
 
 - **Ninguém pede nem mostra uma palavra-passe.** Um código aparece uma só vez, e só num terminal. Nada disto se escreve nos argumentos, que qualquer pessoa na mesma máquina consegue ver.
 - **O NIF não se corrige depois**, nem o código de utilizador. Se o último algarismo do NIF não for o esperado, o comando avisa antes de continuar.
-- **Uma empresa nova fica só em modo de formação.** Os documentos servem para experimentar, e não são faturas.
-- **Todas as séries são de formação**, até o programa estar certificado. Uma série não se apaga nem muda, e o código nunca se repete na mesma empresa para o mesmo tipo de documento, nem noutro programa ([Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf), 1.8). O comando só conhece as séries deste programa, e não as que uma empresa tenha noutros. Por agora, só há faturas (`FT`), notas de crédito (`NC`), notas de débito (`ND`) e recibos (`RG`). A série de recibos já se pode criar, mas os ecrãs ainda não passam recibos.
-- **O código de validação** é o que a AT dá ao comunicar a série, e vai no ATCUD. Sem ele, a série fica com um que começa por `FORMACAO`, para ninguém o tomar por um da AT. Por isso, o comando recusa um assim escrito à mão. Se é obrigatório comunicar estas séries ainda está em dúvida ([6.2](duvidas-at.md)).
+- **Uma empresa é sempre inventada, e só serve para desenvolver.** Os documentos não são faturas, e nenhuma empresa verdadeira pode usar o programa, nem em formação ([dúvida 6.1](duvidas-at.md)).
+- **Todas as séries são de formação**, até o programa estar certificado. Uma série não se apaga nem muda, e o código nunca se repete na mesma empresa para o mesmo tipo de documento, nem noutro programa ([Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf), 1.8). Uma empresa inventada não tem outros programas, por isso o comando só confere as séries deste. Por agora, só há faturas (`FT`), notas de crédito (`NC`), notas de débito (`ND`) e recibos (`RG`). A série de recibos já se pode criar, mas os ecrãs ainda não passam recibos.
+- **Não comuniques nenhuma série à AT.** Antes do certificado não se comunica nenhuma, nem de formação ([dúvida 6.2](duvidas-at.md)). O ATCUD leva o código que a AT dá ao comunicar. Em vez dele, o programa põe um que começa por `FORMACAO`, para ninguém o tomar por um da AT, e não aceita outro.
 - **Antes de `reset-access`, confirma por um meio em que confies que é mesmo a pessoa que o pede.** O que ele não resolve está em [base-de-dados.md](base-de-dados.md#entrar).
 
 **Se a resposta se perder, corre o comando outra vez.** `create-company` não cria uma segunda empresa com o mesmo NIF: diz qual já existe, e `invite-administrator`, com o mesmo código de utilizador, dá outro código, e o anterior deixa de servir. `reset-access` também dá um código novo no lugar do anterior. `create-series` diz que a série já existe, e `expire-password` pode repetir-se sem mudar nada.
@@ -215,7 +215,7 @@ open-fatura create-company --from empresa.json --yes --code-file codigo
 }
 ```
 
-`time_zone` é `Europe/Lisbon`, `Atlantic/Madeira` ou `Atlantic/Azores`. Para `invite-administrator`, o ficheiro tem `company`, com o NIF ou o identificador, e `administrator`. Para `reset-access` e `expire-password`, tem só `login`. Para `create-series`, tem `company`, `kind`, `code` e, se for preciso, `validation_code` e `cash_vat`, que é `true` numa série do regime de IVA de caixa. Uma série de recibos (`RG`) não pode ser desse regime, porque ainda não há recibos com o IVA separado.
+`time_zone` é `Europe/Lisbon`, `Atlantic/Madeira` ou `Atlantic/Azores`. Para `invite-administrator`, o ficheiro tem `company`, com o NIF ou o identificador, e `administrator`. Para `reset-access` e `expire-password`, tem só `login`. Para `create-series`, tem `company`, `kind`, `code` e, se for preciso, `cash_vat`, que é `true` numa série do regime de IVA de caixa. Uma série de recibos (`RG`) não pode ser desse regime, porque ainda não há recibos com o IVA separado.
 
 | Momento | Caso | O que acontece |
 |---|---|---|
@@ -308,19 +308,19 @@ Ao arrancar e uma vez por dia, confere os documentos de todas as empresas e apag
 
 A verificação não tem um prazo, porque uma empresa grande pode demorar muito e tem de ser conferida até ao fim. Em vez disso, uma segunda ligação pergunta ao Postgres, a cada minuto, se a primeira ainda está a trabalhar. Se ele não responder ou já não a conhecer três vezes seguidas, a verificação desiste e volta a tentar.
 
-**Se uma empresa parar**, não emite nem anula, mas os outros documentos continuam a ver-se. Não apagues nada, guarda uma cópia da base de dados como está e avisa quem produz o programa. A lei só deixa voltar a usá-lo depois de o **produtor** fazer um relato técnico a identificar o que aconteceu ([Decreto-Lei n.º 28/2019](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Decreto_Lei_28_2019.pdf), artigo 11.º, n.º 2, alínea c)): quem instala não o pode fazer por ele. O que é preciso repor está em [Encontrar alterações](base-de-dados.md#encontrar-alterações). Ainda não há um comando para voltar a abrir a empresa, e [a razão está no fim](#o-que-falta-ligar). Enquanto só houver documentos de formação, continua noutra base de dados e guarda esta como está.
+**Se uma empresa parar**, não emite nem anula, mas os outros documentos continuam a ver-se. Não apagues nada, guarda uma cópia da base de dados como está e avisa quem produz o programa. A lei só deixa voltar a usá-lo depois de o **produtor** fazer um relato técnico a identificar o que aconteceu ([Decreto-Lei n.º 28/2019](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Decreto_Lei_28_2019.pdf), artigo 11.º, n.º 2, alínea c)): quem instala não o pode fazer por ele. O relato envia-se à AT, pelo e-Balcão ([dúvida 4.5](duvidas-at.md)). O que é preciso repor está em [Encontrar alterações](base-de-dados.md#encontrar-alterações). Ainda não há um comando para voltar a abrir a empresa, e [a razão está no fim](#o-que-falta-ligar). Enquanto só houver documentos de formação, continua noutra base de dados e guarda esta como está.
 
 ### Quem produz o programa
 
-Antes da certificação, todos os documentos são de formação e levam no cabeçalho os dados de quem produz o programa ([Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf), 1.5). Vão ser metidos em cada versão ao publicá-la. Não ficam na configuração, porque quem instala não os pode trocar, nem no código, porque uma versão modificada saía com a nossa identidade. Ainda não existem ([dúvida 6.3](duvidas-at.md)). Até lá, emitir responde `no_producer`, validar um rascunho também o diz, e os registos avisam ao arrancar.
+Antes da certificação, todos os documentos são de formação e levam no cabeçalho os dados de quem produz o programa ([Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf), 1.5). O produtor mete-os na versão que aloja, e essa não se publica. Não ficam na configuração, porque quem instala não os pode trocar, nem no código, porque uma versão modificada saía com a nossa identidade. Ainda não existem ([dúvida 6.3](duvidas-at.md)). Até lá, emitir responde `no_producer`, validar um rascunho também o diz, e os registos avisam ao arrancar.
 
 **Para experimentar a emissão**, há uma compilação com um produtor fictício. [Usa-se assim](#emitir-uma-fatura-de-formação).
 
 - **Os documentos não servem para nada**, e o programa di-lo ao arrancar.
 - **Nunca se publica.** Com otimizações, como em `--profile servidor` ou `--release`, nem compila, e o CI confirma-o.
-- **Usa uma base de dados só para isto.** Um documento não se apaga, por isso uma compilação destas não arranca com documentos de uma versão verdadeira. Uma versão normal também recusa os documentos fictícios, mesmo que ainda não emita: de outra forma, só se descobria quando saísse a primeira que emite, já com outros dados lá dentro.
+- **Usa uma base de dados só para isto.** Um documento não se apaga, por isso uma compilação destas não arranca com documentos de uma versão verdadeira. Uma versão normal também recusa os documentos fictícios, mesmo que ainda não emita: de outra forma, só se descobria quando houvesse uma que emitisse, já com outros dados lá dentro.
 
-Se dois produtores verdadeiros usarem a mesma base de dados, o programa arranca, continua as séries e avisa nos registos. Um projeto pode mudar de mãos, e quem o usa não podia ficar sem faturas por isso. Não é certo que as séries possam continuar ([dúvida 6.14](duvidas-at.md)). E o SAF-T só leva um produtor no cabeçalho, que é o da versão que o exporta.
+**Se mudar quem produz o programa, abrem-se séries novas**, e os documentos antigos ficam nas deles. É como lemos a resposta da AT ([dúvida 6.14](duvidas-at.md)). **O programa ainda não o faz:** com a mesma base de dados, arranca, continua as séries antigas e só avisa nos registos. E o SAF-T só leva um produtor no cabeçalho, que é o da versão que o exporta.
 
 ### Emitir uma fatura de formação
 
@@ -653,7 +653,7 @@ E também:
 
 - [os dados do produtor](#quem-produz-o-programa), sem os quais nada se emite;
 - um contacto de quem gere a instalação, configurado por quem a aloja, para o ecrã de entrada e as recusas que mandam falar com essa pessoa (`only_installation`, `code_for_oneself`). Por agora, os textos só dizem "quem gere esta instalação";
-- voltar a abrir uma empresa que parou. A lei só o permite depois de o produtor fazer o relato técnico, e hoje o programa não consegue saber se foi ele que o fez: um comando que aceitasse qualquer texto servia para esconder uma alteração. Falta:
+- voltar a abrir uma empresa que parou. A lei só o permite depois de o produtor fazer o relato técnico, que se envia à AT pelo e-Balcão ([dúvida 4.5](duvidas-at.md)), e hoje o programa não consegue saber se foi ele que o fez: um comando que aceitasse qualquer texto servia para esconder uma alteração. Falta:
   - o produtor assinar cada relato, com uma chave que não seja a das faturas, a dizer a empresa e as falhas a que responde;
   - guardar com a falha fechada quem a fechou e o relato, sem nunca mais se poderem mudar;
   - conferir a empresa inteira e fechar as falhas na mesma transação, para nada mudar entre uma coisa e a outra.

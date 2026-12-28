@@ -66,7 +66,6 @@ QUESTIONS = [
     (r"NIF ou identificador da empresa: ", "599999993"),
     (r"Tipo: .*: ", "FT"),
     (r"Código da série, .*: ", "FORM2026"),
-    (r"Código de validação da AT, .*: ", ""),
     (r"IVA de caixa\? .*: ", ""),
     # Both of them.
     (r"Escreva sim para continuar: ", "sim"),

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Who makes the program, for the header of training documents (Despacho n.º 8632/2014, 1.5). It isn't in the
-//! configuration, because whoever installs the program can't put their own company there: it's put in each
-//! version when it's published. It isn't here either, or a changed version would have our name.
+//! configuration, because whoever installs the program can't put their own company there: the producer puts it
+//! in the version that it hosts, which is never published. It isn't here either, or a changed version would
+//! have our name.
 
 use crate::log;
 use open_fatura_servidor::Producer;
@@ -48,8 +49,10 @@ pub(crate) fn producer() -> Producer {
 
 /// Made-up documents never mix with others, because nobody can take them away afterwards. A version without a
 /// producer refuses them too: it would only be found out much later, when the first one with a producer
-/// started, with the records of everybody already there. Two real producers can follow each other
-/// (docs/duvidas-at.md, 6.14).
+/// started, with other records already there.
+///
+/// Another real producer has to open new series (docs/duvidas-at.md, 6.14). That is still to be done: for now
+/// the old ones go on, and the log says it.
 pub(crate) fn check(before: &BTreeSet<String>, producer: &Producer) -> Result<(), String> {
     let others = before.iter().any(|nif| *nif != producer.nif);
     if producer.nif == EXAMPLE_NIF {
