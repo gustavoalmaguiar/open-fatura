@@ -19,7 +19,9 @@ The tests that an entry uses have to pass before anything is broken. That happen
 nothing about whether they also pass with all the copies busy at the same time. So whatever fails with an
 entry has to fail again by itself, but if many can't be trusted, try fewer workers.
 
---check only says which entries don't apply any more. It takes less than a second.
+--check only says which entries don't apply any more. It takes less than a second. When a test of
+sabotages-caught.json is gone it only warns: one pull request can take a test out while another one writes it
+there, and that costs nothing but time.
 
 --part runs only some of them: 0/20 is the first of 20 parts, 1/20 the next one, and 20/20 is the first one
 again. Whoever adds one to the turn every night goes around the whole list, without having to remember where
@@ -324,9 +326,19 @@ def stale():
     entries = {entry[0]: entry for entry in LIST["SABOTAGES"]}
     for name, test in CAUGHT.items() if KNOWN_FILE == CAUGHT_FILE else []:
         if name not in entries:
-            yield f"{name}: it's in {CAUGHT_FILE.name}, but not in the list. Take it out"
+            yield f"{name}: it's in {CAUGHT_FILE.name}, but not in the list"
         elif not has_test(entries[name][4], test):
-            yield f"{name}: its tests don't have the one in {CAUGHT_FILE.name}, {test}. Take it out, or --learn"
+            yield f"{name}: its tests don't have the one in {CAUGHT_FILE.name}, {test}"
+
+
+def warn(problems):
+    """Says it without failing. On GitHub also in the page of the run: nobody reads the log of one that passed."""
+    text = "\n".join([*problems, "This only makes them slower. Take the lines out, or use --learn"])
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        # One for all of them, because GitHub only shows the first ten.
+        text = text.replace("%", "%25").replace("\n", "%0A")
+        text = f"::warning file={CAUGHT_FILE.relative_to(ROOT)},title=Tests that are gone::{text}"
+    print(text)
 
 
 def learn(files):
@@ -343,7 +355,7 @@ def learn(files):
                 tests = tests.partition(". But ")[0].split(", ")
                 noticed[name] = [test for test in tests if has_test(entries[name][4], test)]
     others = Counter(test for tests in noticed.values() for test in tests)
-    known = {name: test for name, test in CAUGHT.items() if name in entries}
+    known = {name: test for name, test in CAUGHT.items() if name in entries and has_test(entries[name][4], test)}
     for name, tests in noticed.items():
         if tests and known.get(name) not in tests:
             # The one that notices the fewest others says more about this one.
@@ -420,9 +432,9 @@ def main():
             wrong.append(f"{name}: {file} doesn't exist. {MOVED}")
         elif times != 1:
             wrong.append(f"{name}: its text is {times} times in {file}. {MOVED}")
-    if options.check:
-        # In a run it's only slower, because the tests of the entry come next.
-        wrong += stale()
+    gone = list(stale()) if options.check else []
+    if gone:
+        warn(gone)
     if wrong:
         sys.exit("\n".join(wrong))
     if options.learn:

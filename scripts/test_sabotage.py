@@ -298,17 +298,45 @@ echo "test result: ok. 2 passed; 0 failed"
         self.assertEqual(code, 0, said)
         self.assertIn("one: caught by slow. But the one in sabotages-caught.json already fails without it", said)
 
-    def test_the_check_notices_what_can_no_longer_be_true(self):
+    def test_the_check_only_warns_about_a_test_that_is_gone(self):
         for text, reason in (
             ('{"one": "slow"}', None),
             ('{"gone": "slow"}', "gone: it's in sabotages-caught.json, but not in the list"),
             ('{"one": "a::renamed"}', "one: its tests don't have the one in sabotages-caught.json, a::renamed"),
         ):
-            with self.subTest(text):
-                self.file.write_text(text)
-                code, said, _ = self.run_it("--check")
-                self.assertEqual(code == 0, reason is None, said)
-                self.assertIn(reason or "all of them apply", said)
+            for github in ("", "true"):
+                with self.subTest(text, github=github):
+                    self.file.write_text(text)
+                    self.environment["GITHUB_ACTIONS"] = github
+                    code, said, _ = self.run_it("--check")
+                    self.assertEqual(code, 0, said)
+                    self.assertIn("all of them apply", said)
+                    self.assertEqual("This only makes them slower" in said, reason is not None)
+                    self.assertIn(reason or "", said)
+                    # In one line, or GitHub only shows the first.
+                    shown = [line for line in said.splitlines() if line.startswith("::warning file=servidor/")]
+                    self.assertEqual(len(shown), int(bool(reason and github)))
+                    self.assertTrue(all(reason in line and "--learn" in line for line in shown))
+
+    def test_the_check_fails_when_one_does_not_apply_even_with_a_warning(self):
+        self.file.write_text('{"one": "a::renamed"}')
+        (self.folder / "servidor" / "src" / "code.rs").write_text("changed")
+        code, said, _ = self.run_it("--check")
+        self.assertEqual(code, 1)
+        self.assertIn("one: its text is 0 times in servidor/src/code.rs", said)
+        self.assertIn("a::renamed", said)
+
+    def test_one_whose_test_is_gone_is_still_caught(self):
+        self.file.write_text('{"one": "a::renamed"}')
+        code, said, _ = self.run_it()
+        self.assertEqual(code, 0, said)
+        self.assertRegex(said, r"one: caught by slow\b")
+
+    def test_learning_forgets_the_tests_that_are_gone(self):
+        self.file.write_text('{"one": "a::renamed", "gone": "slow"}')
+        (self.folder / "results.json").write_text("{}")
+        self.assertEqual(self.run_it("--learn", str(self.folder / "results.json"))[0], 0)
+        self.assertEqual(json.loads(self.file.read_text()), {})
 
 
     def test_the_check_says_what_to_do(self):
