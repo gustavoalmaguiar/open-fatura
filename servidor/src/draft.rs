@@ -83,6 +83,9 @@ pub struct DraftCustomer {
     /// warnings.
     #[serde(default, skip_serializing)]
     pub is_taxable_person: Option<bool>,
+    /// Whether part of the record is already locked. It isn't part of the fingerprint either.
+    #[serde(default, skip_serializing)]
+    pub has_documents: bool,
 }
 
 /// Someone may still be writing it, so most of it can be missing.
@@ -168,7 +171,7 @@ impl Draft {
 
     /// What the engine would refuse without saying why. The database checks the same, but only once
     /// there is a document.
-    fn check_vat_corrections(&self) -> Result<(), IssueError> {
+    pub(crate) fn check_vat_corrections(&self) -> Result<(), IssueError> {
         let refuse = |why| Err(IssueError::CannotCorrect(why));
         if !self.corrects_vat() {
             return Ok(());
@@ -230,41 +233,40 @@ impl Draft {
 
     /// The lines for the engine, or the SAF-T name of what is missing or isn't valid.
     pub(crate) fn motor_lines(&self) -> Result<Vec<MotorLine>, SaftError> {
+        self.lines.iter().map(Self::motor_line).collect()
+    }
+
+    pub(crate) fn motor_line(line: &DraftLine) -> Result<MotorLine, SaftError> {
         let decimal = |value: Option<&str>, field| {
             value
                 .and_then(parse_decimal)
                 .ok_or(SaftError::InvalidField(field))
         };
-        self.lines
-            .iter()
-            .map(|line| {
-                let tax_region = TaxRegion::from_code(&line.tax_region)
-                    .ok_or(SaftError::InvalidField("TaxCountryRegion"))?;
-                let vat_category = line
-                    .vat_category
-                    .as_deref()
-                    .and_then(VatCategory::from_code)
-                    .ok_or(SaftError::InvalidField("TaxCode"))?;
-                let vat_percent = decimal(line.vat_percent.as_deref(), "TaxPercentage")?;
-                if let Some(correction) = &line.vat_correction {
-                    let due = LineTax {
-                        tax_region,
-                        vat_category,
-                        vat_percent,
-                    };
-                    let quantity = line.quantity.as_deref().unwrap_or_default();
-                    return vat_only_line(quantity, due, correction);
-                }
-                Ok(MotorLine::Sale(Line {
-                    quantity: decimal(line.quantity.as_deref(), "Quantity")?,
-                    unit_price: decimal(line.unit_price.as_deref(), "UnitPrice")?,
-                    discount_percent: decimal(Some(&line.discount_percent), "SettlementAmount")?,
-                    tax_region,
-                    vat_category,
-                    vat_percent,
-                }))
-            })
-            .collect()
+        let tax_region = TaxRegion::from_code(&line.tax_region)
+            .ok_or(SaftError::InvalidField("TaxCountryRegion"))?;
+        let vat_category = line
+            .vat_category
+            .as_deref()
+            .and_then(VatCategory::from_code)
+            .ok_or(SaftError::InvalidField("TaxCode"))?;
+        let vat_percent = decimal(line.vat_percent.as_deref(), "TaxPercentage")?;
+        if let Some(correction) = &line.vat_correction {
+            let due = LineTax {
+                tax_region,
+                vat_category,
+                vat_percent,
+            };
+            let quantity = line.quantity.as_deref().unwrap_or_default();
+            return vat_only_line(quantity, due, correction);
+        }
+        Ok(MotorLine::Sale(Line {
+            quantity: decimal(line.quantity.as_deref(), "Quantity")?,
+            unit_price: decimal(line.unit_price.as_deref(), "UnitPrice")?,
+            discount_percent: decimal(Some(&line.discount_percent), "SettlementAmount")?,
+            tax_region,
+            vat_category,
+            vat_percent,
+        }))
     }
 
     /// The lines of a document with this date.
@@ -382,6 +384,7 @@ mod tests {
             country: text("PT"),
             // It doesn't change the fingerprint.
             is_taxable_person: Some(true),
+            has_documents: true,
         };
         let draft = Draft {
             customer: Some(customer),

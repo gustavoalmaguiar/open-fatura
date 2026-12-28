@@ -46,7 +46,7 @@ Sem o passo 3, o teste `the_files_of_the_screens_are_up_to_date` falha.
   - **Pedir o PDF:** o segundo já não é o original, mesmo que o primeiro nunca tenha chegado.
 - **Nada pode falhar depois de o que se pediu estar feito.** Por isso, gravar um rascunho devolve só o identificador, a revisão e a hora, que saem da mesma transação. Usar um código devolve só o nome de entrada, e mudar a palavra-passe não devolve nada: o ecrã pede a seguir o que lhe faltar.
 - **Clientes e artigos não têm revisão.** Se duas pessoas gravarem ao mesmo tempo, fica o último. O mesmo pedido cria e muda: o servidor tenta mudar a ficha e, se não existir, cria-a. Se outra pessoa a criou entretanto, volta a mudar. Por isso, repetir o pedido dá o mesmo resultado. Um identificador que só exista noutra empresa conta como se não existisse. O código pode ir a `null`, e o servidor escolhe um. A morada que não se conhece também vai a `null`. O mesmo com `is_taxable_person`, que diz se o cliente é sujeito passivo de IVA: `null` é "não se sabe". Como o pedido leva os campos todos, o ecrã envia o que leu, para não apagar o que outra pessoa escreveu.
-- **Quem só lê** (`reader`) recebe `not_allowed` em tudo o que grava ou emite. Pode pedir o PDF.
+- **Quem só lê** (`reader`) recebe `not_allowed` em tudo o que grava ou emite. Pode pedir o PDF e validar um rascunho.
 - **Quem escreveu um rascunho vem da sessão**, e nenhum pedido o pode dizer. Nos rascunhos antigos, `created_by`, `changed_by` e `changed_at` são `null`, e o ecrã diz "não se sabe quando". Nunca mostra outra data no lugar dessa.
 - **Quem tem de mudar a palavra-passe** recebe `must_change_password` em tudo, menos ao ler a sessão, ao mudá-la e ao sair.
 - **Códigos de acesso e palavras-passe vão no corpo**, nunca no endereço, e não aparecem nos registos. A sessão só existe no cookie.
@@ -135,7 +135,7 @@ Seguem a [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457.html), com `applicati
 ```
 
 - Os programas usam o `code`. O `detail` é para pessoas, diz o que fazer e pode mudar.
-- `value` tem o que o texto menciona, para o escrever noutra língua: o mínimo de caracteres em `too_short`, o primeiro dia possível em `date_before_last` e os caracteres que o PDF não sabe escrever em `cannot_print`, a soma das linhas em `does_not_add_up`, o que falta receber em `more_than_outstanding` e a data do documento em `before_document`. Os valores vão com ponto em `value` e com vírgula no texto.
+- `value` tem o que o texto menciona, para o escrever noutra língua: o mínimo de caracteres em `too_short`, o primeiro dia possível em `date_before_last` e os caracteres que o PDF não sabe escrever em `cannot_print`, a soma das linhas em `does_not_add_up`, o que falta receber em `more_than_outstanding` e a data do documento em `before_document`. Os valores vão com ponto em `value` e com vírgula no texto. Em `locked_nif` e `locked_name`, `value` tem os caracteres que o PDF não sabe escrever, se os houver, e o texto não os diz.
 - `line` conta a partir de 1. Num recibo também pode ser um pagamento ou uma retenção, e `field` diz qual: `payments.amount`.
 - Não há `type` nem `title`. Sem um `type` próprio, a RFC quer em `title` o nome do código HTTP, que não diz nada a quem lê.
 - O `pointer` vai sem o `#` que a RFC usa nos exemplos. É uma extensão nossa.

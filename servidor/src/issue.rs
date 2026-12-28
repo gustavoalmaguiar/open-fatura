@@ -285,7 +285,10 @@ impl From<io::Error> for IssueError {
 }
 
 /// The descriptions of the lines of an invoice, which its notes start with.
-async fn descriptions(tx: &mut PgConnection, invoice: Uuid) -> Result<Vec<String>, sqlx::Error> {
+pub(crate) async fn descriptions(
+    tx: &mut PgConnection,
+    invoice: Uuid,
+) -> Result<Vec<String>, sqlx::Error> {
     sqlx::query_scalar(
         "select distinct description from document_lines
          where company_id = current_company() and document_id = $1",
@@ -400,6 +403,21 @@ impl Issuer {
             return Err(IssueError::DraftChanged);
         }
         // Whatever doesn't depend on the series comes before locking it.
+        //
+        // Our rule. An issued document can't be made shorter, and one that is too long to print would
+        // never have a PDF.
+        if content.lines.len() > LONGEST_DOCUMENT {
+            // The type of a series never changes.
+            let kind: String = sqlx::query_scalar(
+                "select kind from series where company_id = current_company() and id = $1",
+            )
+            .bind(content.series_id)
+            .fetch_one(&mut *tx)
+            .await?;
+            if content.is_too_long(&kind) {
+                return Err(SaftError::InvalidField("LineNumber").into());
+            }
+        }
         content.check_corrections()?;
         let lines = content.motor_lines()?;
         let totals = totals(&lines).map_err(SaftError::from)?;
@@ -455,9 +473,10 @@ impl Issuer {
         })
     }
 
-    /// The next document of a series, still without a signature, if it can be issued.
+    /// The next document of a series, still without a signature, if it can be issued. Saying what is
+    /// wrong with a draft without issuing it goes through here too.
     #[allow(clippy::too_many_arguments)]
-    async fn compose(
+    pub(crate) async fn compose(
         &self,
         tx: &mut PgConnection,
         series: &Series,
@@ -785,8 +804,8 @@ pub(crate) struct Series {
     pub code: String,
     validation_code: String,
     pub last_number: i64,
-    closed: bool,
-    stopped: bool,
+    pub closed: bool,
+    pub stopped: bool,
     now: i64,
     local_time: String,
     company_saved_at: Option<i64>,
@@ -801,6 +820,43 @@ impl Series {
             .bind(series)
             .fetch_one(tx)
             .await?;
+        Self::from_row(&row)
+    }
+
+    /// The same as [`Self::lock`], but nobody waits for it, and whoever asked won't issue anything.
+    /// It's all from the same moment.
+    pub async fn read(tx: &mut PgConnection, series: Uuid) -> Result<Self, sqlx::Error> {
+        let row = sqlx::query(
+            "select session_code() as user_code, s.kind, s.code, s.validation_code, s.last_number,
+                 s.closed_at is not null as closed,
+                 exists (
+                     select from integrity_failures f
+                     where f.company_id = current_company() and f.closed_at is null
+                 ) as stopped,
+                 extract(epoch from date_trunc('second', statement_timestamp()))::bigint as now,
+                 to_char(
+                     statement_timestamp() at time zone c.time_zone, 'YYYY-MM-DD\"T\"HH24:MI:SS'
+                 ) as local_time,
+                 (
+                     select epoch(max(o.last_saved_at)) from series o
+                     where o.company_id = current_company()
+                 ) as company_saved_at,
+                 (
+                     select document_json(d) from documents d
+                     where d.company_id = current_company() and d.series_id = $1
+                     order by d.number desc limit 1
+                 ) as last_document,
+                 (
+                     select d.signature from documents d
+                     where d.company_id = current_company() and d.series_id = $1
+                     order by d.number desc offset 1 limit 1
+                 ) as signature_before_last
+             from series s join companies c on c.id = current_company()
+             where s.company_id = current_company() and s.id = $1",
+        )
+        .bind(series)
+        .fetch_one(tx)
+        .await?;
         Self::from_row(&row)
     }
 
@@ -878,11 +934,6 @@ impl Series {
         if draft.customer_missing {
             return Err(IssueError::CustomerMissing);
         }
-        // Our rule. An issued document can't be made shorter, and one that is too long to print would
-        // never have a PDF.
-        if draft.is_too_long(&self.kind) {
-            return Err(SaftError::InvalidField("LineNumber").into());
-        }
         draft.check_vat_note(&self.kind)?;
         let unknown = draft
             .lines
@@ -954,6 +1005,11 @@ impl Series {
     }
 }
 
+/// The header of a SAF-T file doesn't take periods before this, so none could have an older document.
+pub(crate) fn is_recent(date: &str) -> bool {
+    date >= "2000-01-01"
+}
+
 /// Whether SAF-T can have the document. Afterwards it can't be corrected, and it would block the
 /// file of its whole period.
 ///
@@ -966,8 +1022,6 @@ fn check(
     lines: &[MotorLine],
     totals: &Totals,
 ) -> Result<(), SaftError> {
-    // Its header doesn't take periods before this, so no file could have the document.
-    let is_recent = |date: &str| date >= "2000-01-01";
     if !is_recent(&document.date) {
         return Err(SaftError::InvalidField("InvoiceDate"));
     }
@@ -1004,7 +1058,7 @@ fn check(
 
 /// Whether the QR code can have the document. It refuses some things that SAF-T takes, and a
 /// document can't be printed without it.
-fn check_qr(document: &Document, totals: &Totals) -> Result<(), IssueError> {
+pub(crate) fn check_qr(document: &Document, totals: &Totals) -> Result<(), IssueError> {
     qr_message(document, totals).map(drop)
 }
 

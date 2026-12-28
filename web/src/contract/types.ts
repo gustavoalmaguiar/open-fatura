@@ -571,6 +571,8 @@ export type FieldCode = "required"
   | "reserved"
   | "taken"
   | "has_documents"
+  | "locked_nif"
+  | "locked_name"
   | "nif_check_digit"
   | "customer_without_nif"
   | "customer_without_address"
@@ -654,7 +656,8 @@ export type FieldProblem = {
    * What `detail` mentions, to write it in another language: the least number of characters in
    * `too_short`, the first day in `date_before_last`, the characters in `cannot_print`, the sum of the
    * lines in `does_not_add_up`, what is outstanding in `more_than_outstanding` and the date of the
-   * document in `before_document`.
+   * document in `before_document`. In `locked_nif` and `locked_name`, the characters that the PDF can't
+   * write, if any: the text doesn't say them.
    */
   value: string | null,
   /**
