@@ -71,6 +71,11 @@ pub enum ProblemCode {
     Taken,
     /// It was in a document, so it can't change any more (Despacho n.º 8632/2014, 3.3.3 to 3.3.5).
     HasDocuments,
+    /// No invoice can have the NIF of this customer, and documents already locked it (Despacho n.º
+    /// 8632/2014, 3.3.3). Only when checking, because nobody tried to change it.
+    LockedNif,
+    /// The same for the name of a customer without a NIF (3.3.4). It can change once there is one.
+    LockedName,
     /// Only a warning: the check digit isn't the one that the NIF should have.
     NifCheckDigit,
     /// Only a warning: whoever does business needs the NIF in the invoice (Código do IVA, article 36(5)(a)).
@@ -125,6 +130,8 @@ impl ProblemCode {
             Self::Reserved => "reserved",
             Self::Taken => "taken",
             Self::HasDocuments => "has_documents",
+            Self::LockedNif => "locked_nif",
+            Self::LockedName => "locked_name",
             Self::NifCheckDigit => "nif_check_digit",
             Self::CustomerWithoutNif => "customer_without_nif",
             Self::CustomerWithoutAddress => "customer_without_address",
@@ -168,6 +175,10 @@ impl fmt::Display for ProblemCode {
             Self::Reserved => "no customer can have this code",
             Self::Taken => "another record has this code",
             Self::HasDocuments => "it was in a document, so it can't change any more",
+            Self::LockedNif => "no invoice can have this NIF, and it can't change any more",
+            Self::LockedName => {
+                "no invoice can have this name, and it can't change until there is a NIF"
+            }
             Self::NifCheckDigit => "the NIF may have a typing mistake",
             Self::CustomerWithoutNif => "whoever does business needs the NIF in the invoice",
             Self::CustomerWithoutAddress => {

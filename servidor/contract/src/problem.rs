@@ -138,6 +138,11 @@ field_codes! {
     /// says what can still change. The name of a customer only gets this without a NIF, and one that is
     /// added lets it change. If the name has something that is refused, both have to go together.
     HasDocuments "Já há documentos com este dado, que por isso não pode mudar. Crie outra ficha ou, se for o nome de um cliente, acrescente o NIF e corrija o nome ao mesmo tempo.",
+    /// Only when checking a draft. `value` has the characters that the PDF can't write, if that's what is
+    /// wrong, and the text doesn't say them (Despacho n.º 8632/2014, 3.3.3).
+    LockedNif "O NIF desta ficha tem caracteres que a fatura não pode levar, e já há documentos com ele. Crie outra ficha e escreva o NIF à mão.",
+    /// The same for the name of a customer without a NIF (3.3.4).
+    LockedName "A fatura não pode levar este nome, e já há documentos com ele. Acrescente o NIF do cliente e corrija o nome ao mesmo tempo. Se não tiver o NIF, crie outra ficha.",
     /// Only a warning.
     NifCheckDigit "Este NIF pode ter um engano. Confirme-o com o cliente.",
     /// Only a warning.
@@ -269,7 +274,8 @@ pub struct FieldProblem {
     /// What `detail` mentions, to write it in another language: the least number of characters in
     /// `too_short`, the first day in `date_before_last`, the characters in `cannot_print`, the sum of the
     /// lines in `does_not_add_up`, what is outstanding in `more_than_outstanding` and the date of the
-    /// document in `before_document`.
+    /// document in `before_document`. In `locked_nif` and `locked_name`, the characters that the PDF can't
+    /// write, if any: the text doesn't say them.
     pub value: Option<String>,
     /// In Portuguese.
     pub detail: String,

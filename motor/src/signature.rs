@@ -140,9 +140,11 @@ impl PublicKey {
             .map_err(|_| SignatureError::Mismatch)
     }
 
-    /// Whether this key made the signature, even if it was for another document. After a mismatch, this
-    /// tells a document that was changed from a key that isn't the right one. It says nothing about the
-    /// document, so it never takes the place of [`Self::verify`].
+    /// Whether this key made the signature, whatever the text was. After [`SignatureError::Mismatch`], it
+    /// tells the two reasons apart: if this key made it, the document isn't the one that was signed. If not,
+    /// it was another key, or it was never a signature.
+    ///
+    /// It says nothing about any document, so it never takes the place of [`Self::verify`].
     pub fn made(&self, signature: &str) -> bool {
         let Some(signature) = decode(signature) else {
             return false;

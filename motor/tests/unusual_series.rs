@@ -12,6 +12,7 @@ use open_fatura_motor::{
 use rsa::pkcs1v15::SigningKey;
 use rsa::pkcs8::{EncodePublicKey, LineEnding};
 use rsa::signature::{SignatureEncoding, Signer};
+use rsa::traits::PublicKeyParts;
 use sha1::Sha1;
 
 struct TestKey {
@@ -159,7 +160,7 @@ fn a_signature_chained_to_another_document_is_a_problem() {
     );
 }
 
-/// After a mismatch, this is what tells a document that was changed from the wrong key.
+/// It says who made a signature, and never what it was for.
 #[test]
 fn a_key_knows_its_signatures() {
     let (key, other) = (TestKey::new(), TestKey::new());
@@ -174,17 +175,34 @@ fn a_key_knows_its_signatures() {
         Some(rest) => format!("c{rest}"),
         None => format!("b{}", &signature[1..]),
     };
-    // Zero and one stay the same with any key, and a number above the key isn't a signature.
+    // Zero and one stay the same with any key.
     let number = |last: u8| Base64::encode_string(&[[0; 127].as_slice(), &[last]].concat());
-    let above = Base64::encode_string(&[0xff; 128]);
-    for wrong in [
-        &changed,
-        &number(0),
-        &number(1),
-        &above,
-        "",
-        &signature[1..],
-    ] {
+    for wrong in [&changed, &number(0), &number(1), "", &signature[1..]] {
         assert!(!key.public.made(wrong), "{wrong}");
     }
+}
+
+/// The same signature plus the number of the key would also give back the right text. RFC 8017, 5.2.2, only
+/// takes numbers below the one of the key, so that each signature is written in one way.
+#[test]
+fn a_signature_is_only_written_in_one_way() {
+    // The sum has to fit in 128 bytes, which depends on the key.
+    let (public, signature, sum) = loop {
+        let private = rsa::PrivateKey::new(&mut SysRng, 1024).unwrap();
+        let pem = private.to_public_key().to_public_key_pem(LineEnding::LF);
+        let number = private.n().to_be_bytes();
+        let signature = SigningKey::<Sha1>::new(private).sign(b"a text").to_vec();
+        let mut carry = 0;
+        let mut sum: Vec<u8> = Vec::new();
+        for (one, two) in signature.iter().zip(&*number).rev() {
+            let digit = u16::from(*one) + u16::from(*two) + carry;
+            sum.insert(0, digit.to_le_bytes()[0]);
+            carry = digit >> 8;
+        }
+        if carry == 0 {
+            break (PublicKey::from_pem(&pem.unwrap()).unwrap(), signature, sum);
+        }
+    };
+    assert!(public.made(&Base64::encode_string(&signature)));
+    assert!(!public.made(&Base64::encode_string(&sum)));
 }

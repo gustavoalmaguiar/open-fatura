@@ -356,7 +356,7 @@ Cada pedido tem o seu lugar em `answer`, em `app.rs`. Um que falte não compila.
 | `listCustomers`, `getCustomer`, `listProducts`, `getProduct` | Funções que procurem e leiam as fichas |
 | `saveCustomer`, `saveProduct` | Chamar `Issuer::change_customer` e, se a ficha não existir, `create_customer`, como diz o [contrato](contrato.md#regras). Nos artigos é igual. Já pedem a sessão |
 | `listDrafts`, `getDraft`, `saveDraft`, `deleteDraft` | Chamar `list_drafts`, `open_draft`, `save_draft` e `delete_draft`, do `Issuer`. Já pedem a sessão |
-| `checkDraft` | Uma função que diga o que falta a um rascunho sem o emitir |
+| `checkDraft` | Chamar `Issuer::check_draft`, que já pede a sessão |
 | `listDocuments` | Chamar `Issuer::list_documents`, que já pede a sessão. Falta calcular `outstanding` e `to_return` de cada um |
 | `issueDraft` | Chamar `Issuer::issue`, que já pede a sessão e já diz se o rascunho foi apagado. A resposta também leva `outstanding` e `to_return`: ao repetir o pedido, a fatura já pode ter recibos ou notas |
 | Tudo dos recibos, e `listOutstanding` | Os recibos, que o servidor ainda não tem. Quando existirem, `outstanding` e `to_return` de `getDocument` têm de os contar (`servidor/src/reading.rs`): por agora, só contam as notas de crédito |
