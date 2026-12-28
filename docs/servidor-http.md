@@ -604,7 +604,8 @@ Cada pedido tem o seu lugar em `answer`, em `app.rs`. Um que falte não compila.
 
 | Pedidos | O que falta |
 |---|---|
-| Tudo dos recibos, e `listOutstanding` | Os recibos, que o servidor ainda não tem. Quando existirem, têm de contar em `OWED` (`servidor/src/reading.rs`), que é de onde vêm `outstanding` e `to_return`: por agora, só contam as notas de crédito |
+| `issueReceipt`, `cancelReceipt` | Chamar `Issuer::issue_receipt` e `Issuer::cancel_receipt`, que já pedem a sessão. Ao anular, falta dizer todos os erros de uma vez |
+| `checkReceipt`, `getReceipt`, `listReceipts`, `printReceipt`, `listOutstanding` | Funções que verifiquem um recibo sem o emitir, que os leiam e listem, e o PDF |
 
 E também:
 
