@@ -1,0 +1,9 @@
+{
+  "status": 409,
+  "code": "already_invited",
+  "detail": "Já há um convite por aceitar com este código de utilizador, com outro nome ou outro papel. Escolha outro código. Se quer corrigir esse convite, retire-o primeiro.",
+  "errors": [],
+  "to_confirm": [],
+  "retry_after": null,
+  "support_id": null
+}

@@ -16,7 +16,8 @@ pub struct Decimal(pub String);
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Day(pub String);
 
-/// A password or a code that is used once. It never shows in a log, and no answer can have one.
+/// A password or a code that is used once, in what someone sends. It never shows in a log, and no answer can
+/// have one: the only thing that an answer gives like this is a [`NewSecret`].
 #[derive(Clone, PartialEq, Eq, Deserialize)]
 #[cfg_attr(test, derive(Serialize, ts_rs::TS))]
 pub struct Secret(String);
@@ -31,6 +32,24 @@ impl Secret {
 impl fmt::Debug for Secret {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("Secret")
+    }
+}
+
+/// A code that was just made. Only the answer to whoever asked for it has it, and nobody can read it again. As
+/// with a [`Secret`], it never shows in a log.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct NewSecret(String);
+
+impl NewSecret {
+    pub fn new(text: String) -> Self {
+        Self(text)
+    }
+}
+
+impl fmt::Debug for NewSecret {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("NewSecret")
     }
 }
 

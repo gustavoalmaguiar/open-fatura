@@ -1,7 +1,7 @@
 {
   "status": 412,
   "code": "changed_meanwhile",
-  "detail": "Foi alterado entretanto noutro sítio. Compare as duas versões antes de gravar.",
+  "detail": "Nada se gravou: isto mudou entretanto, noutro separador ou por outra pessoa. Compare as duas versões e tente outra vez.",
   "errors": [],
   "to_confirm": [],
   "retry_after": null,

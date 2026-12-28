@@ -1,0 +1,9 @@
+{
+  "status": 409,
+  "code": "code_for_oneself",
+  "detail": "Para mudar a sua palavra-passe, escreva também a atual. Se a esqueceu, peça um código a outro administrador ou a quem gere esta instalação do programa.",
+  "errors": [],
+  "to_confirm": [],
+  "retry_after": null,
+  "support_id": null
+}

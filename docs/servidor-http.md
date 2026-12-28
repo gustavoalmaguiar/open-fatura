@@ -1,6 +1,6 @@
 # O programa que responde aos ecrãs
 
-Está em [`servidor/http`](../servidor/http/src/app.rs) e chama-se `open-fatura`. Recebe os pedidos do [contrato](contrato.md) e serve os ficheiros dos ecrãs. Deixa entrar as pessoas, grava clientes, artigos e rascunhos, mostra os documentos e faz os PDF. **Nenhuma versão emite ainda**, porque nenhuma diz [quem a produz](#quem-produz-o-programa). Também não há recibos. O que falta está [no fim](#o-que-falta-ligar).
+Está em [`servidor/http`](../servidor/http/src/app.rs) e chama-se `open-fatura`. Recebe os pedidos do [contrato](contrato.md) e serve os ficheiros dos ecrãs. Deixa entrar as pessoas, deixa os administradores gerir quem está na empresa e os dados dela, grava clientes, artigos e rascunhos, mostra os documentos e faz os PDF. **Nenhuma versão emite ainda**, porque nenhuma diz [quem a produz](#quem-produz-o-programa). Também não há recibos. O que falta está [no fim](#o-que-falta-ligar).
 
 ## Experimentar
 
@@ -539,6 +539,14 @@ O programa compila-se com um perfil próprio, `servidor`. No `release`, um `pani
 | Chega | Uma sessão inventada, com a forma certa | `signed_out`, antes de receber o corpo |
 | Chega | Um nome de entrada que não existe | A mesma resposta, o mesmo tempo de cálculo e a mesma contagem de um que existe |
 | Chega | Dois campos errados ao usar um convite | Os dois na mesma resposta |
+| Chega | Um convite com um código de utilizador errado e sem nome | Os dois na mesma resposta |
+| Chega | Um nome de empresa vazio, ou com letras que o PDF não sabe escrever | `invalid_fields`, também para quem cria a empresa |
+| Encontra | O código de utilizador de quem já saiu | `user_code_taken` |
+| Encontra | Um convite para outra pessoa com o mesmo código, ainda dentro do prazo | `already_invited`, e o primeiro continua a servir |
+| Encontra | Dois administradores com a mesma lista aberta. Um tira o papel a uma pessoa, e o outro corrige-lhe o nome | O segundo recebe `changed_meanwhile`, e o papel não volta |
+| Encontra | Dois administradores saem, ou deixam de o ser, ao mesmo tempo | Só um consegue. O outro recebe `last_administrator` |
+| Encontra | Uma pessoa que também trabalha noutra empresa | `only_installation`, ao recuperar o acesso ou ao pedir outra palavra-passe |
+| Encontra | Quem não é administrador pede a lista das pessoas | `not_allowed`. De outra empresa, `not_found` |
 | Encontra | O Postgres ainda não arrancou | Espera por ele, e só depois aceita pedidos |
 | Encontra | Tabelas de outra versão, conta em falta ou com privilégios a mais, chave trocada | Não arranca, e diz o que fazer |
 | Encontra | Falta uma chave que já assinou documentos | Não arranca, e diz qual e como a [recuperar](#recuperar-as-chaves-públicas) |
@@ -552,13 +560,21 @@ O programa compila-se com um perfil próprio, `servidor`. No `release`, um `pani
 | Encontra | Dois separadores, e um sai ou muda de pessoa | É o mesmo cookie: o outro recebe `signed_out`, ou `not_found` nas empresas que não são da pessoa nova |
 | Repete | Usar um código, e a resposta perde-se | Repetir dá `invalid_code`. Entrar com o que se escolheu funciona |
 | Repete | Mudar a palavra-passe, e a resposta perde-se | A sessão antiga acabou. Entra-se com a nova |
+| Repete | Pedir um código para alguém, e a resposta perde-se | Pedir outra vez dá um código novo, e só esse serve |
+| Repete | Mudar ou retirar uma pessoa, ou mudar a empresa, e a resposta perde-se | Repetir é um sucesso, e nada muda segunda vez |
+| Repete | Retirar uma pessoa, e o mesmo pedido chega outra vez depois de ela voltar | `changed_meanwhile`, e fica na empresa |
+| Repete | Pedir outro código para um convite, e retirar esse convite num ecrã antigo | Retira-se o convite com o código novo, que deixa de servir |
+| Encontra | Convidar outra vez uma pessoa que está a entrar nesse momento | Espera por ela, e responde `user_code_taken` |
+| Segue | A empresa muda de Lisboa para os Açores | A hora dos documentos seguintes anda para trás, sem aviso, porque a ordem é a de UTC |
 | Repete | Cinco palavras-passe erradas seguidas | `too_many_attempts`, com o tempo de espera |
 | Repete | Pedir o PDF outra vez | Já não é o original |
-| Repete | Gravar uma ficha, e a resposta perde-se | Repetir devolve a mesma ficha. Não cria outra |
+| Repete | Gravar uma ficha, e a resposta perde-se | Repetir, com a revisão que se tinha, devolve a mesma ficha. Não cria outra |
 | Repete | Gravar um rascunho, e a resposta perde-se | Repetir com a revisão que se tinha devolve o que ficou gravado, com a revisão nova |
 | Repete | Apagar um rascunho, e a resposta perde-se | Repetir é um sucesso |
 | Repete | Emitir, e a resposta perde-se | Repetir dá o mesmo documento, mesmo com o programa de assinatura parado |
 | Segue | A sessão acaba entre a chegada do pedido e a resposta | A base de dados confere-a outra vez, e responde `signed_out` |
+| Segue | Muda o papel de quem tem a sessão aberta, ou a pessoa sai | Conta logo no pedido seguinte |
+| Segue | Mudam os dados da empresa com um rascunho aberto | O que se reviu continua a valer, e emite-se. O documento que já existe não muda |
 | Segue | Passa a meia-noite entre rever e emitir um rascunho sem data | `draft_changed`. A pessoa vê a data nova antes de emitir |
 | Segue | O relógio está atrasado em relação ao último documento | `needs_confirmation`, com o texto de cada aviso |
 | Segue | O Postgres cai com a emissão a meio | `internal_error`, porque ninguém sabe. Quando voltar, repetir emite ou dá o documento que já existe |
@@ -568,7 +584,8 @@ O programa compila-se com um perfil próprio, `servidor`. No `release`, um `pani
 | Acaba | Um documento foi alterado | Quem o pede recebe `company_stopped`, e a empresa pára. Os outros documentos continuam a ver-se |
 | Encontra | Dois separadores a gravar o mesmo rascunho | A revisão diz qual está atrasado, e esse recebe `changed_meanwhile` |
 | Encontra | Dois separadores a emitir o mesmo rascunho ao mesmo tempo | Sai um só documento, e os dois o recebem |
-| Encontra | Dois separadores a criar a mesma ficha, com dados diferentes | Há uma só ficha, com os dados do último |
+| Encontra | Dois separadores a criar a mesma ficha, com dados diferentes | Há uma só ficha, com os dados do primeiro. O outro recebe `changed_meanwhile` |
+| Encontra | Dois separadores a mudar a mesma ficha | A revisão diz qual está atrasado, e esse recebe `changed_meanwhile`. O que o outro corrigiu fica |
 | Encontra | Um rascunho que outra pessoa apagou | `draft_deleted`. Apagá-lo outra vez é um sucesso |
 | Encontra | Um rascunho que outra pessoa emitiu | Abrir, gravar, validar ou apagar dá `draft_issued`. Emitir dá o documento dela |
 | Encontra | Um rascunho, uma ficha ou uma lista de outra empresa | `not_found`, sem dizer se existe |
@@ -581,6 +598,7 @@ O programa compila-se com um perfil próprio, `servidor`. No `release`, um `pani
 | Segue | A ligação cai com a emissão a meio | A emissão acaba, e repetir o pedido dá o mesmo documento |
 | Segue | Ninguém lê os registos | Os pedidos continuam, e contam-se as linhas perdidas |
 | Segue | Um pedido faz `panic` | `internal_error` nesse, e os outros continuam |
+| Acaba | Retira-se um convite no momento em que alguém o usa | Espera, e responde `invitation_used` se a pessoa entrou |
 | Acaba | O programa pára com a emissão a meio | Espera por ela e entrega a resposta |
 | Acaba | O programa pára com um corpo que nunca mais chega | Não espera, porque nada começou |
 
@@ -592,10 +610,9 @@ O programa compila-se com um perfil próprio, `servidor`. No `release`, um `pani
 - **Uma base de dados de uma versão mais nova** não é recusada. Não voltes a uma versão antiga depois do `migrate`: repõe a cópia de segurança.
 - **Quem repõe uma cópia tem de encerrar as séries em uso e criar outras** antes de voltar a emitir ([Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf), 2.5.1). Os documentos emitidos depois da cópia já não estão nela, e a série repetia os números deles. O programa não sabe que a base de dados foi reposta, por isso não o faz sozinho nem avisa.
 - **Atualizar tem alguns segundos sem programa.** O que já começou acaba, mas os pedidos novos não têm quem os receba. Com `lb_try_duration`, o Caddy fica com eles e volta a tentar. O nginx responde `502`. Para o evitar, se a versão nova não mudar as tabelas, arranca-a noutra porta, muda o `proxy_pass`, [recarrega a configuração](https://nginx.org/en/docs/control.html) e só depois pára a antiga. Se for preciso correr o `migrate`, pára a antiga primeiro: as funções da base de dados mudam com ele, e ela pode deixar de conseguir emitir.
-- **Uma ficha antiga pode apagar uma correção.** Os rascunhos têm uma revisão, e as fichas não. Se alguém abrir um cliente, um colega lhe corrigir a morada e a primeira pessoa gravar depois outro campo, a morada antiga volta sem ninguém dar por isso, porque o ecrã envia tudo o que leu. Para o resolver como nos rascunhos, é preciso:
-  - uma migração, com uma revisão em `customers` e em `products`, que suba sozinha quando o conteúdo muda e não quando um documento bloqueia a ficha;
-  - `If-Match` ou `If-None-Match` em `saveCustomer` e `saveProduct`, e a revisão no que se lê. Muda o contrato;
-  - bloquear a ficha e comparar a revisão antes de gravar. Repetir o mesmo conteúdo com a revisão antiga continua a resultar, para uma resposta perdida não parecer um conflito.
+- **Ninguém sai de uma empresa por sua vontade.** Só um administrador retira alguém. Um contabilista que deixou um cliente tem de lho pedir, e continua a ver a faturação até lá. O único administrador nem isso pode fazer.
+- **Um gabinete com vários colegas e muitos clientes convida-os um a um.** Não há grupos: cinco colegas e quarenta clientes são duzentos convites, e outros tantos passos quando um colega sai. Partilhar uma conta não é solução, porque deixa de se saber quem fez o quê, e retirar uma pessoa retirava todas.
+- **A lista de empresas de uma pessoa só tem o nome, o código e o papel.** Não diz o NIF, e duas empresas com nomes parecidos confundem-se. Também não diz quais estão paradas: só se vê ao abrir cada uma.
 - **`/health` não vê a base de dados.** Quem o vigia não sabe por ele se é possível emitir.
 
 ## O que falta ligar
@@ -610,8 +627,7 @@ Cada pedido tem o seu lugar em `answer`, em `app.rs`. Um que falte não compila.
 E também:
 
 - [os dados do produtor](#quem-produz-o-programa), sem os quais nada se emite;
-- convidar quem não administra a empresa, e mudar os papéis;
-- mudar o nome, a morada e o resto dos dados de uma empresa, menos o NIF;
+- um contacto de quem gere a instalação, configurado por quem a aloja, para o ecrã de entrada e as recusas que mandam falar com essa pessoa (`only_installation`, `code_for_oneself`). Por agora, os textos só dizem "quem gere esta instalação";
 - voltar a abrir uma empresa que parou. A lei só o permite depois de o produtor fazer o relato técnico, e hoje o programa não consegue saber se foi ele que o fez: um comando que aceitasse qualquer texto servia para esconder uma alteração. Falta:
   - o produtor assinar cada relato, com uma chave que não seja a das faturas, a dizer a empresa e as falhas a que responde;
   - guardar com a falha fechada quem a fechou e o relato, sem nunca mais se poderem mudar;

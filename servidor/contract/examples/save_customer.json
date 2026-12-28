@@ -1,6 +1,6 @@
 {
   "path": "/app/companies/01980000-0000-7000-8000-000000000001/customers/01980000-0000-7000-b000-000000000002",
-  "revision": null,
+  "revision": 1,
   "query": null,
   "body": {
     "code": null,
@@ -12,7 +12,7 @@
     "country": "PT",
     "is_taxable_person": null
   },
-  "status": 201,
+  "status": 200,
   "answer": {
     "customer": {
       "id": "01980000-0000-7000-b000-000000000002",
@@ -25,6 +25,7 @@
       "country": "PT",
       "is_taxable_person": null
     },
+    "revision": 2,
     "has_documents": false,
     "warnings": [
       {

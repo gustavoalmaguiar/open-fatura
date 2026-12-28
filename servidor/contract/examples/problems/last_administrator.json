@@ -1,0 +1,9 @@
+{
+  "status": 409,
+  "code": "last_administrator",
+  "detail": "A empresa tem de ficar com um administrador que consiga entrar. Escolha outro primeiro.",
+  "errors": [],
+  "to_confirm": [],
+  "retry_after": null,
+  "support_id": null
+}

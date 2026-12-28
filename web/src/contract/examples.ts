@@ -112,6 +112,7 @@ export const examples = {
       "name": "Empresa de Exemplo, Lda.",
       "nif": "599999993",
       "postal_code": "4000-001",
+      "revision": 2,
       "role": "admin",
       "stopped": false,
       "time_zone": "Europe/Lisbon",
@@ -123,6 +124,132 @@ export const examples = {
     "revision": null,
     "status": 200
   } satisfies Example<null, null, T.Company>,
+  changeCompany: {
+    "answer": {
+      "revision": 3
+    },
+    "body": {
+      "address": "Rua Inventada, 10",
+      "city": "Porto",
+      "name": "Empresa de Exemplo, Lda.",
+      "postal_code": "4000-002",
+      "time_zone": "Europe/Lisbon"
+    },
+    "path": "/app/companies/01980000-0000-7000-8000-000000000001",
+    "query": null,
+    "revision": 2,
+    "status": 200
+  } satisfies Example<null, T.ChangeCompany, T.NewRevision>,
+  listPeople: {
+    "answer": {
+      "invitations": [
+        {
+          "ends_at": 1798712100,
+          "id": "01980000-0000-7000-d100-000000000001",
+          "name": "Carla Exemplo",
+          "role": "reader",
+          "user_code": "contabilidade"
+        }
+      ],
+      "items": [
+        {
+          "can_sign_in": true,
+          "has_left": false,
+          "id": "01980000-0000-7000-d000-000000000001",
+          "name": "Ana Exemplo",
+          "revision": 1,
+          "role": "admin",
+          "user_code": "ana"
+        },
+        {
+          "can_sign_in": true,
+          "has_left": false,
+          "id": "01980000-0000-7000-d000-000000000002",
+          "name": "Bia Exemplo",
+          "revision": 1,
+          "role": "member",
+          "user_code": "bia"
+        },
+        {
+          "can_sign_in": false,
+          "has_left": true,
+          "id": "01980000-0000-7000-d000-000000000003",
+          "name": "Rui Exemplo",
+          "revision": 2,
+          "role": "member",
+          "user_code": "rui"
+        }
+      ]
+    },
+    "body": null,
+    "path": "/app/companies/01980000-0000-7000-8000-000000000001/people",
+    "query": null,
+    "revision": null,
+    "status": 200
+  } satisfies Example<null, null, T.People>,
+  invitePerson: {
+    "answer": {
+      "code": "0123-4567-89ab-cdef-0123-4567-89ab-cdef",
+      "ends_at": 1798712100
+    },
+    "body": {
+      "name": "Carla Exemplo",
+      "role": "reader",
+      "user_code": "contabilidade"
+    },
+    "path": "/app/companies/01980000-0000-7000-8000-000000000001/invitations",
+    "query": null,
+    "revision": null,
+    "status": 200
+  } satisfies Example<null, T.InvitePerson, T.NewCode>,
+  withdrawInvitation: {
+    "answer": null,
+    "body": null,
+    "path": "/app/companies/01980000-0000-7000-8000-000000000001/invitations/01980000-0000-7000-d100-000000000001",
+    "query": null,
+    "revision": null,
+    "status": 204
+  } satisfies Example<null, null, null>,
+  changePerson: {
+    "answer": {
+      "revision": 2
+    },
+    "body": {
+      "name": "Bia Exemplo",
+      "role": "admin"
+    },
+    "path": "/app/companies/01980000-0000-7000-8000-000000000001/people/01980000-0000-7000-d000-000000000002",
+    "query": null,
+    "revision": 1,
+    "status": 200
+  } satisfies Example<null, T.ChangePerson, T.NewRevision>,
+  removePerson: {
+    "answer": null,
+    "body": null,
+    "path": "/app/companies/01980000-0000-7000-8000-000000000001/people/01980000-0000-7000-d000-000000000002",
+    "query": null,
+    "revision": 1,
+    "status": 204
+  } satisfies Example<null, null, null>,
+  offerRecovery: {
+    "answer": {
+      "code": "0123-4567-89ab-cdef-0123-4567-89ab-cdef",
+      "ends_at": 1798539300
+    },
+    "body": null,
+    "path": "/app/companies/01980000-0000-7000-8000-000000000001/people/01980000-0000-7000-d000-000000000002/recovery",
+    "query": null,
+    "revision": null,
+    "status": 200
+  } satisfies Example<null, null, T.NewCode>,
+  requireNewPassword: {
+    "answer": null,
+    "body": null,
+    "path": "/app/companies/01980000-0000-7000-8000-000000000001/people/01980000-0000-7000-d000-000000000002/new-password",
+    "query": null,
+    "revision": null,
+    "status": 204
+  } satisfies Example<null, null, null>,
   listSeries: {
     "answer": {
       "items": [
@@ -189,6 +316,7 @@ export const examples = {
         "postal_code": "1000-001"
       },
       "has_documents": false,
+      "revision": 3,
       "warnings": []
     },
     "body": null,
@@ -211,6 +339,7 @@ export const examples = {
         "postal_code": null
       },
       "has_documents": false,
+      "revision": 2,
       "warnings": [
         {
           "code": "customer_without_nif",
@@ -242,8 +371,8 @@ export const examples = {
     },
     "path": "/app/companies/01980000-0000-7000-8000-000000000001/customers/01980000-0000-7000-b000-000000000002",
     "query": null,
-    "revision": null,
-    "status": 201
+    "revision": 1,
+    "status": 200
   } satisfies Example<null, T.SaveCustomer, T.SavedCustomer>,
   listProducts: {
     "answer": {
@@ -277,7 +406,8 @@ export const examples = {
         "id": "01980000-0000-7000-c000-000000000001",
         "kind": "S",
         "unit": "h"
-      }
+      },
+      "revision": 2
     },
     "body": null,
     "path": "/app/companies/01980000-0000-7000-8000-000000000001/products/01980000-0000-7000-c000-000000000001",
@@ -287,25 +417,26 @@ export const examples = {
   } satisfies Example<null, null, T.SavedProduct>,
   saveProduct: {
     "answer": {
-      "has_documents": false,
+      "has_documents": true,
       "product": {
         "code": "HORA",
         "description": "Hora de consultoria",
         "id": "01980000-0000-7000-c000-000000000001",
         "kind": "S",
-        "unit": "h"
-      }
+        "unit": "hora"
+      },
+      "revision": 3
     },
     "body": {
       "code": null,
       "description": "Hora de consultoria",
       "kind": "S",
-      "unit": "h"
+      "unit": "hora"
     },
     "path": "/app/companies/01980000-0000-7000-8000-000000000001/products/01980000-0000-7000-c000-000000000001",
     "query": null,
-    "revision": null,
-    "status": 201
+    "revision": 2,
+    "status": 200
   } satisfies Example<null, T.SaveProduct, T.SavedProduct>,
   listDrafts: {
     "answer": {
@@ -1203,6 +1334,15 @@ export const problems: Record<T.Code, T.Problem> = {
     "support_id": null,
     "to_confirm": []
   },
+  only_installation: {
+    "code": "only_installation",
+    "detail": "Não é possível mudar daqui o acesso desta pessoa. Peça-o a quem gere esta instalação do programa.",
+    "errors": [],
+    "retry_after": null,
+    "status": 403,
+    "support_id": null,
+    "to_confirm": []
+  },
   other_site: {
     "code": "other_site",
     "detail": "O pedido veio de outro endereço. Abra o programa no endereço habitual e tente outra vez.",
@@ -1322,6 +1462,60 @@ export const problems: Record<T.Code, T.Problem> = {
     "support_id": null,
     "to_confirm": []
   },
+  user_code_taken: {
+    "code": "user_code_taken",
+    "detail": "Esse código de utilizador já foi usado nesta empresa. Escolha outro. Se for para alguém que volta, ao aceitar fica com o código que tinha.",
+    "errors": [],
+    "retry_after": null,
+    "status": 409,
+    "support_id": null,
+    "to_confirm": []
+  },
+  already_invited: {
+    "code": "already_invited",
+    "detail": "Já há um convite por aceitar com este código de utilizador, com outro nome ou outro papel. Escolha outro código. Se quer corrigir esse convite, retire-o primeiro.",
+    "errors": [],
+    "retry_after": null,
+    "status": 409,
+    "support_id": null,
+    "to_confirm": []
+  },
+  invitation_used: {
+    "code": "invitation_used",
+    "detail": "Este convite já foi aceite. Procure a pessoa na lista e, se não devia ter entrado, retire-a da empresa.",
+    "errors": [],
+    "retry_after": null,
+    "status": 409,
+    "support_id": null,
+    "to_confirm": []
+  },
+  last_administrator: {
+    "code": "last_administrator",
+    "detail": "A empresa tem de ficar com um administrador que consiga entrar. Escolha outro primeiro.",
+    "errors": [],
+    "retry_after": null,
+    "status": 409,
+    "support_id": null,
+    "to_confirm": []
+  },
+  code_for_oneself: {
+    "code": "code_for_oneself",
+    "detail": "Para mudar a sua palavra-passe, escreva também a atual. Se a esqueceu, peça um código a outro administrador ou a quem gere esta instalação do programa.",
+    "errors": [],
+    "retry_after": null,
+    "status": 409,
+    "support_id": null,
+    "to_confirm": []
+  },
+  needs_invitation: {
+    "code": "needs_invitation",
+    "detail": "Esta pessoa nunca escolheu um nome de entrada. Convide-a, com outro código de utilizador.",
+    "errors": [],
+    "retry_after": null,
+    "status": 409,
+    "support_id": null,
+    "to_confirm": []
+  },
   already_issued: {
     "code": "already_issued",
     "detail": "Este recibo já foi emitido. Se estiver errado, anule-o antes de passar outro.",
@@ -1351,7 +1545,7 @@ export const problems: Record<T.Code, T.Problem> = {
   },
   changed_meanwhile: {
     "code": "changed_meanwhile",
-    "detail": "Foi alterado entretanto noutro sítio. Compare as duas versões antes de gravar.",
+    "detail": "Nada se gravou: isto mudou entretanto, noutro separador ou por outra pessoa. Compare as duas versões e tente outra vez.",
     "errors": [],
     "retry_after": null,
     "status": 412,

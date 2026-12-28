@@ -1,0 +1,9 @@
+{
+  "status": 409,
+  "code": "needs_invitation",
+  "detail": "Esta pessoa nunca escolheu um nome de entrada. Convide-a, com outro código de utilizador.",
+  "errors": [],
+  "to_confirm": [],
+  "retry_after": null,
+  "support_id": null
+}
