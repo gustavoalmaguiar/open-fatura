@@ -1314,6 +1314,22 @@ fn what_nobody_in_the_company_can_do_says_who_can() {
     }
 }
 
+/// The company still has to invoice while it's stopped (Decreto-Lei n.º 28/2019, article 4(4)).
+#[test]
+fn a_stopped_company_knows_who_to_call_and_how_to_invoice() {
+    for text in [
+        Code::CompanyStopped.detail(),
+        &FieldCode::CompanyStopped.detail(None),
+    ] {
+        for part in [
+            "quem gere o programa",
+            "impressos de uma tipografia autorizada",
+        ] {
+            assert!(text.contains(part), "{text}");
+        }
+    }
+}
+
 /// The amounts of a list, added up. The examples are what whoever makes the screens looks at.
 fn sum(list: &Value) -> motor::Decimal {
     let amounts = list.as_array().unwrap().iter();

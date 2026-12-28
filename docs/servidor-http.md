@@ -304,6 +304,11 @@ A verificação não tem um prazo, porque uma empresa grande pode demorar muito 
 
 **Se uma empresa parar**, não emite nem anula, mas os outros documentos continuam a ver-se. Não apagues nada, guarda uma cópia da base de dados como está e avisa quem produz o programa. A lei só deixa voltar a usá-lo depois de o **produtor** fazer um relato técnico a identificar o que aconteceu ([Decreto-Lei n.º 28/2019](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Decreto_Lei_28_2019.pdf), artigo 11.º, n.º 2, alínea c)): quem instala não o pode fazer por ele. O relato envia-se à AT, pelo e-Balcão ([dúvida 4.5](duvidas-at.md)). O que é preciso repor está em [Encontrar alterações](base-de-dados.md#encontrar-alterações). Ainda não há um comando para voltar a abrir a empresa, e [a razão está no fim](#o-que-falta-ligar). Enquanto só houver documentos de formação, continua noutra base de dados e guarda esta como está.
 
+**Depois da certificação, uma empresa parada continua a ter de passar faturas.** Passa-as em impressos de uma tipografia autorizada, que depois se recuperam para o programa ([Decreto-Lei n.º 28/2019](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Decreto_Lei_28_2019.pdf), artigo 4.º, n.º 4; [Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf), 2.4). A lei fala em "inoperacionalidade do programa", e lemos que esta paragem conta ([dúvida 4.10](duvidas-at.md)). O programa diz isto a quem tenta emitir, mas nessa altura é tarde para encomendar os impressos. Por isso, garante antes que cada empresa:
+
+- tem um livro de faturas de uma tipografia autorizada, de reserva;
+- sabe a quem ligar.
+
 ### Quem produz o programa
 
 Antes da certificação, todos os documentos são de formação e levam no cabeçalho os dados de quem produz o programa ([Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf), 1.5). O produtor mete-os na versão que aloja, e essa não se publica. Não ficam na configuração, porque quem instala não os pode trocar, nem no código, porque uma versão modificada saía com a nossa identidade. Ainda não existem ([dúvida 6.3](duvidas-at.md)). Até lá, emitir e exportar o SAF-T respondem `no_producer`, validar um rascunho também o diz, e os registos avisam ao arrancar.
@@ -707,7 +712,8 @@ Cada pedido tem o seu lugar em `answer`, em `app.rs`. Um que falte não compila.
 E também:
 
 - [os dados do produtor](#quem-produz-o-programa), sem os quais nada se emite;
-- um contacto de quem gere a instalação, configurado por quem a aloja, para o ecrã de entrada e as recusas que mandam falar com essa pessoa (`only_installation`, `code_for_oneself`). Por agora, os textos só dizem "quem gere esta instalação";
+- um contacto de quem gere a instalação, configurado por quem a aloja, para o ecrã de entrada e as recusas que mandam falar com essa pessoa (`only_installation`, `code_for_oneself`, `company_stopped`). Por agora, os textos só dizem "quem gere esta instalação" ou "quem gere o programa";
+- recuperar para o programa as faturas passadas em impressos enquanto ele não podia emitir (Despacho, 2.4);
 - voltar a abrir uma empresa que parou. A lei só o permite depois de o produtor fazer o relato técnico, que se envia à AT pelo e-Balcão ([dúvida 4.5](duvidas-at.md)), e hoje o programa não consegue saber se foi ele que o fez: um comando que aceitasse qualquer texto servia para esconder uma alteração. Falta:
   - o produtor assinar cada relato, com uma chave que não seja a das faturas, a dizer a empresa e as falhas a que responde;
   - guardar com a falha fechada quem a fechou e o relato, sem nunca mais se poderem mudar;
