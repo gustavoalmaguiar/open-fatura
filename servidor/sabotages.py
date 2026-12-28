@@ -372,6 +372,8 @@ SABOTAGES = [
     ("long note of VAT that never prints", "servidor/src/issue.rs", " && !draft.corrects_vat();", ";", ["--lib"]),
     ("long debit note that never prints", "servidor/src/issue.rs", "kind == InvoiceType::CreditNote.code() && !draft", "kind != \"FT\" && !draft", ["--lib"]),
     ("small letters of the ATCUD cut by the white", "impressao/src/sheet.typ", "above: 3.4mm", "above: 2.6mm", ["-p", "open-fatura-impressao", "--test", "printing"]),
+    ("NIF with a letter that nobody sees", "servidor/src/letters.rs", "if is_sale && nif.any(|it| is_in(&INVISIBLE, it)) {", "if is_sale && nif.all(|it| is_in(&INVISIBLE, it)) {", ["--test", "printing"]),
+    ("old invoice whose NIF cannot be corrected", "servidor/src/letters.rs", "if is_sale && nif.any(", "if nif.any(", ["--test", "migrating"]),
     ("reason that shows nothing", "servidor/src/letters.rs", "line.correction_reason.as_ref()),", "None),", ["--test", "printing"]),
     ("unit that shows nothing", "servidor/src/letters.rs", "is_sale.then_some(&line.unit)", "None", ["--test", "printing"]),
     ("address that shows nothing", "servidor/src/letters.rs", "        (\"AddressDetail\", &document.customer_address),\n        (\"City\", &document.customer_city),\n", "        (\"AddressDetail\", &document.customer_name),\n        (\"City\", &document.customer_name),\n", ["--test", "printing"]),

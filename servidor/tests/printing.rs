@@ -723,6 +723,17 @@ async fn letters_that_cannot_be_printed_are_not_issued() {
              update products set unit = E'\\u200b' where '{}' <> ''",
             "UnitOfMeasure",
         ),
+        // All of it, in a foreign one, and one letter after the right number, as when it's copied from a
+        // page.
+        (
+            "update products set unit = 'h';
+             update customers set country = 'ES', nif = E'\\u200b\\u00ad' where '{}' <> ''",
+            "CustomerTaxID",
+        ),
+        (
+            "update customers set country = 'PT', nif = E'599999993\\u200b' where '{}' <> ''",
+            "CustomerTaxID",
+        ),
     ] {
         let draft = it.it.company.draft(&mut it.it.app).await;
         it.run(&sql.replace("{}", &draft.to_string())).await;
@@ -732,7 +743,7 @@ async fn letters_that_cannot_be_printed_are_not_issued() {
             "{sql}: {result:?}"
         );
     }
-    it.run("update customers set name = 'Cliente de Exemplo'; update products set unit = 'h'")
+    it.run("update customers set name = 'Cliente de Exemplo', nif = '599999993'")
         .await;
     // Refused before it's signed: without the signing program, the answer is the same.
     let draft = it.it.company.draft(&mut it.it.app).await;
@@ -767,9 +778,15 @@ async fn letters_that_cannot_be_printed_are_not_issued() {
 #[tokio::test(flavor = "multi_thread")]
 async fn cancelling_does_not_wait_for_the_printer() {
     let mut it = printer().await;
+    // It says when it starts, and only ends when it's told to. So the test doesn't depend on how busy the
+    // computer is.
+    let folder = it.it.server.folder().to_path_buf();
+    let [started, go] = ["started", "go"].map(|it| folder.join(it));
     let slow = format!(
-        "sleep 2; exec '{}'",
-        it.it.server.folder().join("print").display()
+        "touch '{}'; while [ ! -e '{}' ]; do sleep 0.05; done; exec '{}'",
+        started.display(),
+        go.display(),
+        folder.join("print").display()
     );
     let slow = script(&it.it, "slow", &slow);
     for was_printed in [false, true] {
@@ -779,21 +796,24 @@ async fn cancelling_does_not_wait_for_the_printer() {
         }
         let program = PrintingProgram::new(&slow);
         let printing = it.start(program, &it.it.company.ana, document.id);
-        tokio::time::sleep(Duration::from_millis(500)).await;
-        let start = Instant::now();
+        while !started.exists() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
         let company = it.it.company.clone();
         company
             .cancel(&it.it.issuer, document.id, "Engano")
             .await
             .unwrap();
-        let waited = start.elapsed();
-        assert!(waited < Duration::from_secs(1), "{waited:?}");
+        assert!(!printing.is_finished());
+        File::create(&go).unwrap();
         let printed = printing.await.unwrap().unwrap();
         assert!(!printed.is_original);
         assert_has(
             &text(&printed.pdf),
             &["DOCUMENTO ANULADO", "2.ª via, não é o original"],
         );
+        fs::remove_file(&started).unwrap();
+        fs::remove_file(&go).unwrap();
     }
 }
 
@@ -824,7 +844,9 @@ async fn the_program_can_have_a_relative_path() {
     let document = it.it.issue().await;
     // `cargo` runs the tests in the folder of the package, and this one is beside it.
     let refuses = script(&it.it, "relative", "cat >/dev/null; echo found >&2; exit 1");
-    let folder = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"));
+    // Where this test is now, and not where it was compiled: someone may have copied the folder since.
+    let this = std::env::current_exe().unwrap();
+    let folder = this.parent().unwrap();
     let name = format!("print-{}", std::process::id());
     fs::copy(&refuses, folder.join(&name)).unwrap();
     let here = std::env::current_dir().unwrap();

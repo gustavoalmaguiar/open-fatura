@@ -137,9 +137,14 @@ pub(crate) fn unprintable(document: &Document, copied: &[String]) -> String {
     missing
 }
 
-/// The field that would show nothing on paper, with the name that it has in SAF-T.
+/// The field that would show nothing on paper, with the name that it has in SAF-T. In a NIF, one letter
+/// that nobody sees is enough: it would be another NIF, and nobody could tell.
 pub(crate) fn blank_field(document: &Document, copied: &[String]) -> Option<&'static str> {
     let is_sale = !is_note(document);
+    let mut nif = document.customer_nif.chars();
+    if is_sale && nif.any(|it| is_in(&INVISIBLE, it)) {
+        return Some("CustomerTaxID");
+    }
     let customer = [
         ("CompanyName", &document.customer_name),
         ("AddressDetail", &document.customer_address),
