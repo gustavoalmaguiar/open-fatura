@@ -1567,7 +1567,7 @@ export const problems: Record<T.Code, T.Problem> = {
   },
   no_producer: {
     "code": "no_producer",
-    "detail": "Esta versão do programa ainda não emite documentos, porque não diz quem a produz. Avise quem a instalou.",
+    "detail": "Esta versão do programa é só para desenvolver e não emite documentos, porque não diz quem a produz.",
     "errors": [],
     "retry_after": null,
     "status": 409,

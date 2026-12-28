@@ -75,8 +75,8 @@ pub(crate) fn check(before: &BTreeSet<String>, producer: &Producer) -> Result<()
     }
     if !producer.is_known() {
         log::note(
-            "Esta versão não emite documentos, porque não diz quem a produz. O resto funciona: \
-             veja docs/servidor-http.md, em Quem produz o programa.",
+            "Esta versão do programa é só para desenvolver e não emite documentos, porque não diz quem a \
+             produz. Veja docs/servidor-http.md, em Quem produz o programa.",
         );
     } else if others {
         log::note("the database has documents of a version made by someone else");
