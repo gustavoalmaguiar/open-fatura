@@ -311,6 +311,22 @@ async fn a_year_has_every_document() {
     assert_eq!(all(&text, "DateCreated"), [today]);
 }
 
+/// The name of a file can change, and who gets it may have never seen the screen.
+#[tokio::test]
+async fn a_file_without_a_certificate_says_so_inside() {
+    let mut it = setup().await;
+    issue(&mut it, "2026-01-31", "").await;
+    let (_, text) = export(&it, YEAR).await.unwrap();
+    assert_eq!(all(&text, "SoftwareCertificateNumber"), ["0"]);
+    let expected = "Só para desenvolver, com dados inventados. Não o entregue à AT nem ao contabilista. \
+        Os documentos não são faturas.";
+    assert_eq!(all(&text, "HeaderComment"), [expected]);
+    // It's what the screen says, and it leaves room for something else, such as the time zone.
+    let screen = include_str!("../../docs/contrato.md").replace("**", "");
+    assert!(screen.contains(&format!("> {expected}")));
+    assert!(expected.chars().count() <= 255 - 100);
+}
+
 /// Annex I, 1(i): whole months.
 #[tokio::test]
 async fn a_month_only_has_its_documents() {

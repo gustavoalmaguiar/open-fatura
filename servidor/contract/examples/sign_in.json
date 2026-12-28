@@ -8,6 +8,7 @@
   },
   "status": 200,
   "answer": {
+    "entry": "5c1f0a9be27d4f3886d1b04c7ae95f12",
     "login": "ana",
     "must_change_password": false,
     "companies": [

@@ -184,14 +184,14 @@ requests! {
         answer: [200] Session,
         errors: [SignedOut],
     }
-    /// It works even if the session already ended.
+    /// It works even if the session already ended. It only ends the one that the screen says.
     SignOut: Delete "/app/session" {
         effect: Writes,
         needs_revision: false,
         query: (),
         body: (),
         answer: [204] (),
-        errors: [],
+        errors: [OtherEntry],
     }
     /// What a code is for, without using it.
     AboutCode: Post "/app/codes/about" {
@@ -202,7 +202,8 @@ requests! {
         answer: [200] CodeUse,
         errors: [InvalidCode, InvalidFields],
     }
-    /// Uses a code. It opens no session: whoever joined or recovered the access signs in next. A code
+    /// Uses a code. Only accepting an invitation needs a session, and then the entry too: `null` in the others.
+    /// It opens no session: whoever joined or recovered the access signs in next. A code
     /// works once, so asking again after a lost answer is always refused. Sign in with the name and the
     /// password that were chosen, to know if it was used.
     RedeemCode: Post "/app/codes/redeem" {
@@ -212,20 +213,21 @@ requests! {
         body: RedeemCode,
         answer: [200] RedeemedCode,
         errors: [
-            SignedOut, MustChangePassword, InvalidCode, InvalidFields, LoginTaken, AlreadyMember,
+            SignedOut, OtherEntry, MustChangePassword, InvalidCode, InvalidFields, LoginTaken, AlreadyMember,
             TooManyAttempts
         ],
     }
     /// Ends all the sessions of the person, and starts another one here. The cookie comes with the
-    /// answer. It has nothing else, for the same reason as with a code: ask for the session next.
+    /// answer, which only says which session it is, for the next requests. It has nothing else, for the same
+    /// reason as with a code.
     /// After a lost answer, sign in with the new password, and then with the old one.
     ChangePassword: Put "/app/password" {
         effect: Writes,
         needs_revision: false,
         query: (),
         body: ChangePassword,
-        answer: [204] (),
-        errors: [SignedOut, WrongPassword, TooManyAttempts, InvalidFields],
+        answer: [200] NewEntry,
+        errors: [SignedOut, OtherEntry, WrongPassword, TooManyAttempts, InvalidFields],
     }
     GetCompany: Get "/app/companies/{company}" {
         effect: Reads,
@@ -233,7 +235,7 @@ requests! {
         query: (),
         body: (),
         answer: [200] Company,
-        errors: [SignedOut, MustChangePassword, NotFound],
+        errors: [SignedOut, OtherEntry, MustChangePassword, NotFound],
     }
     /// Only for administrators, as everything about people. No document that was issued changes. Saving the same
     /// content twice gives the same answer.
@@ -244,7 +246,7 @@ requests! {
         body: ChangeCompany,
         answer: [200] NewRevision,
         errors: [
-            SignedOut, MustChangePassword, NotAllowed, NotFound, InvalidFields,
+            SignedOut, OtherEntry, MustChangePassword, NotAllowed, NotFound, InvalidFields,
             PreconditionRequired, ChangedMeanwhile
         ],
     }
@@ -255,7 +257,7 @@ requests! {
         query: (),
         body: (),
         answer: [200] People,
-        errors: [SignedOut, MustChangePassword, NotAllowed, NotFound],
+        errors: [SignedOut, OtherEntry, MustChangePassword, NotAllowed, NotFound],
     }
     /// Gives a code that works for 72 hours, and shows it only this once. If the answer gets lost, ask again: the
     /// same person gets another code, and the one before stops working.
@@ -266,7 +268,7 @@ requests! {
         body: InvitePerson,
         answer: [200] NewCode,
         errors: [
-            SignedOut, MustChangePassword, NotAllowed, NotFound, InvalidFields, UserCodeTaken,
+            SignedOut, OtherEntry, MustChangePassword, NotAllowed, NotFound, InvalidFields, UserCodeTaken,
             AlreadyInvited
         ],
     }
@@ -277,7 +279,7 @@ requests! {
         query: (),
         body: (),
         answer: [204] (),
-        errors: [SignedOut, MustChangePassword, NotAllowed, NotFound, InvitationUsed],
+        errors: [SignedOut, OtherEntry, MustChangePassword, NotAllowed, NotFound, InvitationUsed],
     }
     /// The name and the role. It counts from the next request of that person, also with a session open.
     ChangePerson: Put "/app/companies/{company}/people/{id}" {
@@ -287,7 +289,7 @@ requests! {
         body: ChangePerson,
         answer: [200] NewRevision,
         errors: [
-            SignedOut, MustChangePassword, NotAllowed, NotFound, InvalidFields,
+            SignedOut, OtherEntry, MustChangePassword, NotAllowed, NotFound, InvalidFields,
             PreconditionRequired, ChangedMeanwhile, LastAdministrator
         ],
     }
@@ -300,7 +302,7 @@ requests! {
         body: (),
         answer: [204] (),
         errors: [
-            SignedOut, MustChangePassword, NotAllowed, NotFound, PreconditionRequired,
+            SignedOut, OtherEntry, MustChangePassword, NotAllowed, NotFound, PreconditionRequired,
             ChangedMeanwhile, LastAdministrator
         ],
     }
@@ -313,7 +315,7 @@ requests! {
         body: (),
         answer: [200] NewCode,
         errors: [
-            SignedOut, MustChangePassword, NotAllowed, NotFound, OnlyInstallation, CodeForOneself,
+            SignedOut, OtherEntry, MustChangePassword, NotAllowed, NotFound, OnlyInstallation, CodeForOneself,
             NeedsInvitation
         ],
     }
@@ -326,7 +328,7 @@ requests! {
         body: (),
         answer: [204] (),
         errors: [
-            SignedOut, MustChangePassword, NotAllowed, NotFound, OnlyInstallation, NeedsInvitation
+            SignedOut, OtherEntry, MustChangePassword, NotAllowed, NotFound, OnlyInstallation, NeedsInvitation
         ],
     }
     ListSeries: Get "/app/companies/{company}/series" {
@@ -335,7 +337,7 @@ requests! {
         query: (),
         body: (),
         answer: [200] SeriesList,
-        errors: [SignedOut, MustChangePassword, NotFound],
+        errors: [SignedOut, OtherEntry, MustChangePassword, NotFound],
     }
     /// By name.
     ListCustomers: Get "/app/companies/{company}/customers" {
@@ -344,7 +346,7 @@ requests! {
         query: Search,
         body: (),
         answer: [200] Page<Customer>,
-        errors: [SignedOut, MustChangePassword, NotFound],
+        errors: [SignedOut, OtherEntry, MustChangePassword, NotFound],
     }
     GetCustomer: Get "/app/companies/{company}/customers/{id}" {
         effect: Reads,
@@ -352,7 +354,7 @@ requests! {
         query: (),
         body: (),
         answer: [200] SavedCustomer,
-        errors: [SignedOut, MustChangePassword, NotFound],
+        errors: [SignedOut, OtherEntry, MustChangePassword, NotFound],
     }
     /// Creates or changes, with the revision that was read, so that nobody puts back what someone else
     /// already corrected. Whoever creates chooses the identifier. If the answer gets lost, ask again: saving
@@ -364,7 +366,7 @@ requests! {
         body: SaveCustomer,
         answer: [200, 201] SavedCustomer,
         errors: [
-            SignedOut, MustChangePassword, NotAllowed, NotFound, InvalidFields,
+            SignedOut, OtherEntry, MustChangePassword, NotAllowed, NotFound, InvalidFields,
             PreconditionRequired, ChangedMeanwhile
         ],
     }
@@ -375,7 +377,7 @@ requests! {
         query: Search,
         body: (),
         answer: [200] Page<Product>,
-        errors: [SignedOut, MustChangePassword, NotFound],
+        errors: [SignedOut, OtherEntry, MustChangePassword, NotFound],
     }
     GetProduct: Get "/app/companies/{company}/products/{id}" {
         effect: Reads,
@@ -383,7 +385,7 @@ requests! {
         query: (),
         body: (),
         answer: [200] SavedProduct,
-        errors: [SignedOut, MustChangePassword, NotFound],
+        errors: [SignedOut, OtherEntry, MustChangePassword, NotFound],
     }
     /// The same as with customers.
     SaveProduct: Put "/app/companies/{company}/products/{id}" {
@@ -393,7 +395,7 @@ requests! {
         body: SaveProduct,
         answer: [200, 201] SavedProduct,
         errors: [
-            SignedOut, MustChangePassword, NotAllowed, NotFound, InvalidFields,
+            SignedOut, OtherEntry, MustChangePassword, NotAllowed, NotFound, InvalidFields,
             PreconditionRequired, ChangedMeanwhile
         ],
     }
@@ -404,7 +406,7 @@ requests! {
         query: List,
         body: (),
         answer: [200] Page<DraftSummary>,
-        errors: [SignedOut, MustChangePassword, NotFound],
+        errors: [SignedOut, OtherEntry, MustChangePassword, NotFound],
     }
     GetDraft: Get "/app/companies/{company}/drafts/{id}" {
         effect: Reads,
@@ -413,7 +415,7 @@ requests! {
         body: (),
         answer: [200] Draft,
         errors: [
-            SignedOut, MustChangePassword, NotFound, DraftDeleted, DraftIssued, CompanyStopped
+            SignedOut, OtherEntry, MustChangePassword, NotFound, DraftDeleted, DraftIssued, CompanyStopped
         ],
     }
     /// Creates or changes. It takes a draft that isn't finished. If the answer gets lost, ask again:
@@ -426,7 +428,7 @@ requests! {
         body: SaveDraft,
         answer: [200, 201] SavedDraft,
         errors: [
-            SignedOut, MustChangePassword, NotAllowed, NotFound, InvalidFields,
+            SignedOut, OtherEntry, MustChangePassword, NotAllowed, NotFound, InvalidFields,
             PreconditionRequired, ChangedMeanwhile, DraftDeleted, DraftIssued
         ],
     }
@@ -443,7 +445,7 @@ requests! {
         body: SaveNote,
         answer: [200, 201] SavedDraft,
         errors: [
-            SignedOut, MustChangePassword, NotAllowed, NotFound, InvalidFields,
+            SignedOut, OtherEntry, MustChangePassword, NotAllowed, NotFound, InvalidFields,
             PreconditionRequired, ChangedMeanwhile, DraftDeleted, DraftIssued,
             CompanyStopped
         ],
@@ -456,7 +458,7 @@ requests! {
         body: (),
         answer: [204] (),
         errors: [
-            SignedOut, MustChangePassword, NotAllowed, NotFound, PreconditionRequired,
+            SignedOut, OtherEntry, MustChangePassword, NotAllowed, NotFound, PreconditionRequired,
             ChangedMeanwhile, DraftIssued
         ],
     }
@@ -468,7 +470,7 @@ requests! {
         body: (),
         answer: [200] DraftCheck,
         errors: [
-            SignedOut, MustChangePassword, NotFound, DraftDeleted, DraftIssued, CompanyStopped
+            SignedOut, OtherEntry, MustChangePassword, NotFound, DraftDeleted, DraftIssued, CompanyStopped
         ],
     }
     /// Asking again to issue the same draft is always safe: it gives the same document, and never makes
@@ -484,7 +486,7 @@ requests! {
         body: IssueDraft,
         answer: [200] Document,
         errors: [
-            SignedOut, MustChangePassword, NotAllowed, NotFound, DraftDeleted, DraftChanged,
+            SignedOut, OtherEntry, MustChangePassword, NotAllowed, NotFound, DraftDeleted, DraftChanged,
             NeedsConfirmation, SeriesClosed, CompanyStopped, KeyReused, KeyNotProved, NoProducer,
             InvalidDraft, SigningUnavailable
         ],
@@ -497,7 +499,7 @@ requests! {
         query: ListDocuments,
         body: (),
         answer: [200] Page<DocumentSummary>,
-        errors: [SignedOut, MustChangePassword, NotFound],
+        errors: [SignedOut, OtherEntry, MustChangePassword, NotFound],
     }
     GetDocument: Get "/app/companies/{company}/documents/{id}" {
         effect: Reads,
@@ -505,7 +507,7 @@ requests! {
         query: (),
         body: (),
         answer: [200] Document,
-        errors: [SignedOut, MustChangePassword, NotFound, CompanyStopped],
+        errors: [SignedOut, OtherEntry, MustChangePassword, NotFound, CompanyStopped],
     }
     /// What is left to correct in an invoice. Of any other document, it's `not_found`: a note that is wrong is
     /// cancelled, and never corrected.
@@ -515,7 +517,7 @@ requests! {
         query: (),
         body: (),
         answer: [200] Correctable,
-        errors: [SignedOut, MustChangePassword, NotFound, CompanyStopped],
+        errors: [SignedOut, OtherEntry, MustChangePassword, NotFound, CompanyStopped],
     }
     /// Only for administrators. The document stays as it was, and its number isn't used again.
     ///
@@ -530,7 +532,7 @@ requests! {
         body: CancelDocument,
         answer: [200] Cancellation,
         errors: [
-            SignedOut, MustChangePassword, NotAllowed, NotFound, InvalidFields, NeedsConfirmation,
+            SignedOut, OtherEntry, MustChangePassword, NotAllowed, NotFound, InvalidFields, NeedsConfirmation,
             CompanyStopped
         ],
     }
@@ -543,7 +545,7 @@ requests! {
         query: (),
         body: (),
         answer: [200] PrintedDocument,
-        errors: [SignedOut, MustChangePassword, NotFound, CompanyStopped],
+        errors: [SignedOut, OtherEntry, MustChangePassword, NotFound, CompanyStopped],
     }
     /// Makes the SAF-T file of a year or of a month. For administrators, and for whoever only reads, such as an
     /// accountant. Asking again is always safe, and makes another file with what there is by then. While
@@ -556,8 +558,8 @@ requests! {
         body: ExportSaft,
         answer: [200] ExportedFile,
         errors: [
-            SignedOut, MustChangePassword, NotAllowed, NotFound, InvalidPeriod, ReceiptsNotExported,
-            NothingToExport, CompanyStopped, NoProducer
+            SignedOut, OtherEntry, MustChangePassword, NotAllowed, NotFound, InvalidPeriod,
+            ReceiptsNotExported, NothingToExport, CompanyStopped, NoProducer
         ],
     }
     /// What is wrong with a receipt, what has to be confirmed, and its totals. It takes what `IssueReceipt`
@@ -568,7 +570,7 @@ requests! {
         query: (),
         body: ReceiptContent,
         answer: [200] ReceiptCheck,
-        errors: [SignedOut, MustChangePassword, NotFound, AlreadyIssued, CompanyStopped],
+        errors: [SignedOut, OtherEntry, MustChangePassword, NotFound, AlreadyIssued, CompanyStopped],
     }
     /// The screen chooses the identifier when someone starts to write down what was received, and it's
     /// always the same one until there is a receipt. Asking again with the same content gives the same
@@ -581,7 +583,7 @@ requests! {
         body: ReceiptContent,
         answer: [200] Receipt,
         errors: [
-            SignedOut, MustChangePassword, NotAllowed, NotFound, AlreadyIssued, NeedsConfirmation,
+            SignedOut, OtherEntry, MustChangePassword, NotAllowed, NotFound, AlreadyIssued, NeedsConfirmation,
             CompanyStopped, NoProducer, InvalidReceipt
         ],
     }
@@ -592,7 +594,7 @@ requests! {
         query: ListReceipts,
         body: (),
         answer: [200] Page<ReceiptSummary>,
-        errors: [SignedOut, MustChangePassword, NotFound],
+        errors: [SignedOut, OtherEntry, MustChangePassword, NotFound],
     }
     GetReceipt: Get "/app/companies/{company}/receipts/{id}" {
         effect: Reads,
@@ -600,7 +602,7 @@ requests! {
         query: (),
         body: (),
         answer: [200] Receipt,
-        errors: [SignedOut, MustChangePassword, NotFound, CompanyStopped],
+        errors: [SignedOut, OtherEntry, MustChangePassword, NotFound, CompanyStopped],
     }
     /// The same as with documents: only the first one is the original, even if the answer gets lost.
     PrintReceipt: Post "/app/companies/{company}/receipts/{id}/pdf" {
@@ -609,7 +611,7 @@ requests! {
         query: (),
         body: (),
         answer: [200] PrintedDocument,
-        errors: [SignedOut, MustChangePassword, NotFound, CompanyStopped],
+        errors: [SignedOut, OtherEntry, MustChangePassword, NotFound, CompanyStopped],
     }
     /// Only for administrators. What it settled is outstanding again. Asking twice gives the cancellation
     /// that exists, whatever the reason.
@@ -620,7 +622,7 @@ requests! {
         body: CancelDocument,
         answer: [200] Cancellation,
         errors: [
-            SignedOut, MustChangePassword, NotAllowed, NotFound, InvalidFields, NeedsConfirmation,
+            SignedOut, OtherEntry, MustChangePassword, NotAllowed, NotFound, InvalidFields, NeedsConfirmation,
             CompanyStopped
         ],
     }
@@ -632,6 +634,6 @@ requests! {
         query: ListOutstanding,
         body: (),
         answer: [200] Page<OutstandingDocument>,
-        errors: [SignedOut, MustChangePassword, NotFound],
+        errors: [SignedOut, OtherEntry, MustChangePassword, NotFound],
     }
 }

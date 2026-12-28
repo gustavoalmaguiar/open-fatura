@@ -120,10 +120,9 @@ class TheRealGuide(unittest.TestCase):
                 others = re.findall(r'\bpath *= *"([^"]+)"', (folder / "Cargo.toml").read_text())
                 waiting += [folder / other for other in others if (folder / other / "Cargo.toml").is_file()]
         self.assertGreater(len(found), 3)
-        # What someone built here is in the folder too, but the guide makes it. Only the files of Git count.
-        listed = subprocess.run(["git", "-C", root, "ls-files", "-z"], check=True, capture_output=True, text=True)
-        ours = set(listed.stdout.split("\0"))
-        files = {word for word in text.split() if "/" in word and word in ours}
+        # Some machines also have the ones that start with `/`, or the programs that were already built.
+        ours = [word for word in text.split() if "/" in word and not word.startswith(("/", "target/"))]
+        files = {word for word in ours if (root / word).is_file()}
         self.assertIn("servidor/setup.sql", files)
         always = {"Cargo.lock", "Cargo.toml", "rust-toolchain.toml", "docs/servidor-http.md", str(WORKFLOW.relative_to(root))}
         always |= {f"scripts/{name}" for name in ["follow_install_guide.py", "test_follow_install_guide.py"]}

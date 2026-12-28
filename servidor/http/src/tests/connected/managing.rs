@@ -147,8 +147,8 @@ async fn a_person_from_the_invitation_until_they_leave() {
     assert_eq!(got.status, 200);
     let session = rita.get_session().await.answers(Request::GetSession);
     assert_eq!(session["companies"][0]["role"], json!("reader"));
-    let customer = server.example(Request::SaveCustomer).without("Cookie");
-    let customer = customer.with("Cookie", rita.cookie.as_ref().unwrap());
+    let customer = server.example(Request::SaveCustomer);
+    let customer = customer.cookie(rita.cookie.as_ref().unwrap());
     let got = server.send(&customer).await;
     got.refuses(Request::SaveCustomer, Code::NotAllowed);
 
@@ -176,7 +176,7 @@ async fn a_person_from_the_invitation_until_they_leave() {
     assert_eq!(session["must_change_password"], json!(true));
     let got = rita.about(Request::GetCompany, Uuid::nil()).await;
     got.refuses(Request::GetCompany, Code::MustChangePassword);
-    assert_eq!(rita.change_password(other, right).await.status, 204);
+    assert_eq!(rita.change_password(other, right).await.status, 200);
     let got = rita.about(Request::GetCompany, Uuid::nil()).await;
     assert_eq!(got.status, 200);
 
@@ -361,7 +361,7 @@ async fn an_answer_about_people_that_was_lost_is_asked_again() {
     let mut browser = Browser::new(&server);
     browser.sign_in(&login, made_up("right")).await;
     let (right, other) = (made_up("right"), made_up("other"));
-    assert_eq!(browser.change_password(right, other).await.status, 204);
+    assert_eq!(browser.change_password(right, other).await.status, 200);
     assert_eq!(browser.redeem(accept).await.status, 200);
     let got = server.send(&remove).await;
     got.refuses(Request::RemovePerson, Code::ChangedMeanwhile);
@@ -389,7 +389,7 @@ async fn only_administrators_manage_a_company() {
         };
         let path = asking(server.company.id, request, id, &Value::Null).path;
         let example = server.example(request);
-        let asking = Asking { path, ..example }.without("Cookie");
+        let asking = Asking { path, ..example };
         for (cookie, code) in [
             (&reader.cookie, Code::NotAllowed),
             (
@@ -398,7 +398,7 @@ async fn only_administrators_manage_a_company() {
             ),
             (&there.cookie, Code::NotFound),
         ] {
-            let asking = asking.clone().with("Cookie", cookie.as_ref().unwrap());
+            let asking = asking.clone().cookie(cookie.as_ref().unwrap());
             server.send(&asking).await.refuses(request, code);
         }
     }

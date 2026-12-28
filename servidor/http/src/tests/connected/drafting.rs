@@ -67,7 +67,7 @@ pub(super) async fn lose(server: &Connected, asking: &Asking) {
 impl Browser<'_> {
     pub(super) fn asking(&self, request: Request, id: Uuid, body: &Value) -> Asking {
         let asking = asking(self.server.company.id, request, id, body);
-        asking.with("Cookie", self.cookie.as_ref().unwrap())
+        asking.cookie(self.cookie.as_ref().unwrap())
     }
 
     pub(super) async fn gets(&mut self, request: Request, id: Uuid) -> Value {
@@ -608,7 +608,7 @@ async fn nothing_of_another_company_shows() {
                 Request::CancelDocument => &chefe,
                 _ => &ana,
             };
-            ask = ask.with("Cookie", asks.cookie.as_ref().unwrap());
+            ask = ask.cookie(asks.cookie.as_ref().unwrap());
             if request.spec().needs_revision {
                 ask = since(ask, Some(1));
             }

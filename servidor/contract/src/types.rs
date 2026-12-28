@@ -74,10 +74,21 @@ pub struct RedeemedCode {
     pub login: String,
 }
 
+/// The cookie changed, so the entry from before doesn't work any more.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct NewEntry {
+    /// As in `Session`.
+    pub entry: String,
+}
+
 /// Who is signed in. The session itself only goes in the cookie, and never here.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Session {
+    /// Which session this is. The screen says it in every request that needs one, and the server refuses it if
+    /// it isn't the one of the cookie (docs/contrato.md). It isn't a secret: nobody can sign in with it.
+    pub entry: String,
     pub login: String,
     /// Someone asked for another password. Until it changes, there are no companies and every other
     /// request answers `must_change_password`.

@@ -78,6 +78,7 @@ export type ChangePerson = {
  */
 export type Code = "invalid_request"
   | "signed_out"
+  | "other_entry"
   | "wrong_credentials"
   | "wrong_password"
   | "must_change_password"
@@ -999,6 +1000,16 @@ export type NewCode = {
 };
 
 /**
+ * The cookie changed, so the entry from before doesn't work any more.
+ */
+export type NewEntry = {
+  /**
+   * As in `Session`.
+   */
+  entry: string,
+};
+
+/**
  * Something that was saved. Only this, so that nothing can fail after saving it.
  */
 export type NewRevision = {
@@ -1757,6 +1768,11 @@ export type SeriesList = {
  * Who is signed in. The session itself only goes in the cookie, and never here.
  */
 export type Session = {
+  /**
+   * Which session this is. The screen says it in every request that needs one, and the server refuses it if
+   * it isn't the one of the cookie (docs/contrato.md). It isn't a secret: nobody can sign in with it.
+   */
+  entry: string,
   login: string,
   /**
    * Someone asked for another password. Until it changes, there are no companies and every other

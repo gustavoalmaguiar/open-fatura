@@ -154,10 +154,12 @@ async fn nothing_of_a_request_gets_to_the_log() {
     let running = Running::start(&place);
     let ours = Company::new(&place.postgres, 1).await;
     let (company, cookie) = (&*ours.id.to_string(), ours.ana.expose());
+    let entry = ours.ana.entry();
     let common = format!(
         "Host: segredo-host\r\nOrigin: {ORIGIN}\r\nSec-Fetch-Site: same-origin\r\n\
          User-Agent: segredo-agent\r\nX-Segredo-Header: segredo\r\nAuthorization: Bearer segredo\r\n\
-         Cookie: __Host-session={cookie}; segredo=segredo\r\nConnection: close\r\n"
+         Cookie: __Host-session={cookie}; segredo=segredo\r\nOpen-Fatura-Entry: {entry}\r\n\
+         Connection: close\r\n"
     );
     let customer = format!(
         r#"{{"code": null, "nif": "599999993", "name": "segredo", "address": "segredo",
@@ -252,6 +254,7 @@ async fn nothing_of_a_request_gets_to_the_log() {
         "segredo",
         "599999993",
         &cookie,
+        &entry,
         company,
         "empresa de exemplo",
     ] {
@@ -283,12 +286,12 @@ async fn a_code_to_come_in_is_only_in_the_answer_that_gives_it() {
     let running = Running::start(&place);
     let ours = Company::new(&place.postgres, 1).await;
     let (company, person) = (ours.id, ours.user);
-    let cookie = ours.chefe.expose();
+    let (cookie, entry) = (ours.chefe.expose(), ours.chefe.entry());
     let ask = |line: &str, body: &str| {
         let length = body.len();
         running.send(&format!(
             "{line} HTTP/1.1\r\nHost: a\r\nOrigin: {ORIGIN}\r\nSec-Fetch-Site: same-origin\r\n\
-             Cookie: __Host-session={cookie}\r\nConnection: close\r\n\
+             Cookie: __Host-session={cookie}\r\nOpen-Fatura-Entry: {entry}\r\nConnection: close\r\n\
              Content-Type: application/json\r\nContent-Length: {length}\r\n\r\n{body}"
         ))
     };
@@ -494,8 +497,9 @@ async fn the_log_says_which_company_stopped() {
     admin.execute(change).await.unwrap();
     let common = format!(
         "Host: here\r\nOrigin: {ORIGIN}\r\nContent-Type: application/json\r\n\
-         Cookie: __Host-session={}\r\nConnection: close\r\n",
-        company.ana.expose()
+         Cookie: __Host-session={}\r\nOpen-Fatura-Entry: {}\r\nConnection: close\r\n",
+        company.ana.expose(),
+        company.ana.entry()
     );
     let path = format!("/app/companies/{}/documents", company.id);
     let [first, second] = documents[..] else {
