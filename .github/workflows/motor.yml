@@ -12,9 +12,10 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
 
+# The tests are divided by scripts/ci_jobs.py. A new job goes there too, and in `needs` of `Tests`.
 jobs:
-  tests:
-    name: Tests
+  style:
+    name: Style
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -24,7 +25,34 @@ jobs:
       - name: Install the Rust version in rust-toolchain.toml
         run: rustup toolchain install
       - run: cargo fmt --all --check
+      - name: Test how the other jobs are divided
+        run: scripts/test_ci_jobs.py
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+  engine:
+    name: Engine
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the Rust version in rust-toolchain.toml
+        run: rustup toolchain install
+      - name: Download the official AT files
+        run: scripts/fetch-official-files.sh
+      - run: scripts/ci_jobs.py test engine
+
+  server:
+    name: Server
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the Rust version in rust-toolchain.toml
+        run: rustup toolchain install
       - name: Download the official AT files
         run: scripts/fetch-official-files.sh
       - name: Get Postgres 18
@@ -32,7 +60,42 @@ jobs:
           sudo apt-get install --yes --no-install-recommends libnuma1 liburing2
           scripts/fetch-postgres-for-ci.sh "$RUNNER_TEMP/postgres"
           echo "$RUNNER_TEMP/postgres/usr/lib/postgresql/18/bin" >> "$GITHUB_PATH"
-      - run: cargo test --locked --workspace
+      - run: scripts/ci_jobs.py test server
+
+  # Half of the time of the server, in three files of tests.
+  server-long:
+    name: Server (long tests)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the Rust version in rust-toolchain.toml
+        run: rustup toolchain install
+      - name: Get Postgres 18
+        run: |
+          sudo apt-get install --yes --no-install-recommends libnuma1 liburing2
+          scripts/fetch-postgres-for-ci.sh "$RUNNER_TEMP/postgres"
+          echo "$RUNNER_TEMP/postgres/usr/lib/postgresql/18/bin" >> "$GITHUB_PATH"
+      - run: scripts/ci_jobs.py test server-long
+
+  # The one that GitHub requires, so its name can't change. Without `always()`, it would be skipped when
+  # another one fails, and GitHub takes a skipped job for a success.
+  tests:
+    name: Tests
+    if: always()
+    needs: [style, engine, server, server-long]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check that every job passed
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: scripts/ci_jobs.py verdict
 
   browser:
     name: Browser

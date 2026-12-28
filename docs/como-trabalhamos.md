@@ -58,7 +58,10 @@ As ligações estão em [fontes-da-lei.md](fontes-da-lei.md).
 
 ### CI
 
-- **`Tests` é a verificação obrigatória.** Não lhe mudes o nome.
+- **`Tests` é a verificação obrigatória.** Não lhe mudes o nome. Não corre testes: só passa se todos os jobs de que depende tiverem passado. Para o GitHub, [um job saltado conta como um sucesso](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/collaborating-on-repositories-with-code-quality-features/troubleshooting-required-status-checks). Por isso corre sempre (`if: always()`) e lê o resultado de cada um.
+- **Os testes estão divididos por jobs em `scripts/ci_jobs.py`.** Um pacote novo que lá não esteja faz falhar todos. Um ficheiro de testes novo fica no job do seu pacote sem se fazer nada.
+- **Se os testes ficarem lentos**, o limite de 15 minutos não sobe. Vê primeiro no registo que ficheiro demora. Se o tempo for de uma biblioteca, otimiza-a em `[profile.dev.package]`, no `Cargo.toml`. Se for do Postgres, passa o ficheiro para outro job.
+- **Um teste mais rápido pode provar menos.** Com o RSA otimizado, a assinatura acabava antes de o programa ser morto a meio, e o teste deu por isso. Ficou de fora.
 - **O CodeQL bloqueia** um teste que escreva um NIF ou uma assinatura na mensagem do `assert!`. Também se engana com nomes como `credit_note` e `account`. Muda o nome, não dispenses o alerta. Uma palavra-passe inventada para um teste vai para `servidor/tests/made-up.txt`, e lê-se com `made_up`.
 
 ### Medir

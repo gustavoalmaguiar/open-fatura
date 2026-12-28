@@ -117,6 +117,12 @@ cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
 ```
 
+No CI, os testes correm divididos por jobs. Quem cria um pacote no workspace junta-o a `scripts/ci_jobs.py`, e confirma com:
+
+```sh
+scripts/test_ci_jobs.py
+```
+
 Contrato entre o servidor e os ecrãs. Os ficheiros de `web/src/contract/` são gerados pelos testes: não os alteres à mão. Se mudares `servidor/contract/`, gera-os outra vez com o primeiro comando. O resto está em [docs/contrato.md](docs/contrato.md).
 
 ```sh
