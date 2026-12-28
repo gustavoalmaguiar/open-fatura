@@ -22,7 +22,7 @@ use axum::http::Method as HttpMethod;
 use axum::middleware::map_response;
 use axum::response::Response;
 use axum::routing::{MethodFilter, get, on};
-use open_fatura_servidor_contract::{Code, Method, Request};
+use open_fatura_servidor_contract::{Code, Method, Problem, Request};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
@@ -156,7 +156,7 @@ async fn handle(app: Arc<App>, request: Request, http: HttpRequest) -> Response 
         let answer = answer(&services, &files, request, asked).await;
         hold(finish(&ending, answer, &limits), places)
     };
-    match app.work.run(task, left).await {
+    match app.work.run(task, left, never_ended(entry.clone())).await {
         Ok(response) => response,
         Err(why) => finish(&entry, Err(why.into()), &limits),
     }
@@ -175,7 +175,7 @@ impl App {
             let _check = check;
             people::who_asks(&services.access, &session, request).await
         };
-        let person = match self.work.run(task, self.limits.answer).await {
+        let person = match self.work.run(task, self.limits.answer, |_| {}).await {
             // Nothing that was asked for started yet.
             Err(NoResult::TooLong) => return Err(busy().because("the session took too long")),
             person => person??,
@@ -212,6 +212,18 @@ impl App {
         place
             .map(Some)
             .map_err(|_| busy().because("too many requests without a session"))
+    }
+}
+
+/// Says it with the same `support_id` as the line before, which promised it. Whoever asked already has an answer.
+pub(crate) fn never_ended(entry: Entry) -> impl FnOnce(NoResult) + Send + 'static {
+    move |why| {
+        let cause = match why {
+            NoResult::Panicked => "it panicked after nobody waited",
+            NoResult::TooLong | NoResult::Busy => "it never ended, and was given up",
+        };
+        let code = Code::InternalError;
+        entry.end(Problem::from(code).status, Some(code), Some(&cause.into()));
     }
 }
 

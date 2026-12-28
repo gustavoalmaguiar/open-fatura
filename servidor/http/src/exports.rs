@@ -205,6 +205,7 @@ fn file_name(training: bool, nif: &str, year: u16, month: Option<u8>) -> String 
 mod tests {
     use super::*;
     use crate::answer::finish;
+    use crate::app::never_ended;
     use crate::config::Origin;
     use crate::log::Entry;
     use crate::work::NoResult;
@@ -245,6 +246,26 @@ mod tests {
             for (line, expected) in written.iter().zip(expected) {
                 assert!(line.contains(expected), "{expected}: {written:?}");
             }
+        }
+    }
+
+    /// Without the `support_id`, nobody would know of which request it is.
+    #[test]
+    fn what_had_no_result_is_in_the_log_with_its_request() {
+        let origin = Origin::parse("https://faturas.exemplo.pt").unwrap();
+        for (why, expected) in [
+            (NoResult::TooLong, "it never ended, and was given up"),
+            (NoResult::Panicked, "it panicked after nobody waited"),
+        ] {
+            let entry = Entry::new(Request::IssueDraft.spec(), &origin);
+            let before = log::WRITTEN.with_borrow(Vec::len);
+            finish(&entry, Err(NoResult::TooLong.into()), &Limits::default());
+            never_ended(entry.clone())(why);
+            let written = log::WRITTEN.with_borrow(|it| it[before..].to_vec());
+            assert_eq!(written.len(), 2, "{written:?}");
+            let id = entry.id.to_string();
+            assert!(written.iter().all(|it| it.starts_with(&id)), "{written:?}");
+            assert!(written[1].ends_with(expected), "{written:?}");
         }
     }
 
