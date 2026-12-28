@@ -4,6 +4,7 @@
 
 mod common;
 
+use common::made_up::made_up;
 use common::{ADMIN, APP, CHECKS, Company, DETAILS, OWNER, Server, hash_of, message, new_code};
 use open_fatura_servidor::{
     Access, AccessError, Code, CodeUse, CompanyDetails, Invitation, Membership, Role, Session,
@@ -13,13 +14,13 @@ use open_fatura_servidor::{
 use sqlx::postgres::{PgConnection, PgRow};
 use sqlx::{AssertSqlSafe, Connection, Executor, Row};
 use std::fs;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 use tokio::time::sleep;
 use uuid::Uuid;
 
-const PASSWORD: &str = "uma palavra-passe comprida";
-const OTHER_PASSWORD: &str = "outra palavra-passe comprida";
+static PASSWORD: LazyLock<&str> = LazyLock::new(|| made_up("right"));
+static OTHER_PASSWORD: LazyLock<&str> = LazyLock::new(|| made_up("other"));
 const BIA: Invitation = Invitation {
     user_code: "bia",
     name: "Bia",
@@ -50,8 +51,8 @@ impl World {
     async fn company(&mut self, login: &str) -> (Uuid, Session) {
         let created = create_company(&mut self.owner, "599999993", DETAILS, "chefe", "Chefe").await;
         let (company, code) = created.unwrap();
-        self.access.join(&code, login, PASSWORD).await.unwrap();
-        (company, self.sign_in(login, PASSWORD).await.unwrap())
+        self.access.join(&code, login, *PASSWORD).await.unwrap();
+        (company, self.sign_in(login, *PASSWORD).await.unwrap())
     }
 
     /// Someone new in a company, who already signed in.
@@ -63,8 +64,8 @@ impl World {
         person: Invitation<'_>,
     ) -> (Uuid, Session) {
         let code = self.access.invite(company, chefe, person).await.unwrap();
-        self.access.join(&code, login, PASSWORD).await.unwrap();
-        let session = self.sign_in(login, PASSWORD).await.unwrap();
+        self.access.join(&code, login, *PASSWORD).await.unwrap();
+        let session = self.sign_in(login, *PASSWORD).await.unwrap();
         (self.user(login).await, session)
     }
 
@@ -136,9 +137,9 @@ async fn a_company_starts_with_a_code_for_its_administrator() {
             name: "Chefe".into()
         }
     );
-    let login = it.access.join(&code, " Rita@Exemplo.pt ", PASSWORD).await;
+    let login = it.access.join(&code, " Rita@Exemplo.pt ", *PASSWORD).await;
     assert_eq!(login.unwrap(), "rita@exemplo.pt");
-    let session = it.sign_in("rita@exemplo.PT", PASSWORD).await.unwrap();
+    let session = it.sign_in("rita@exemplo.PT", *PASSWORD).await.unwrap();
     let signed_in = it.access.session(&session).await.unwrap();
     assert_eq!(signed_in.login, "rita@exemplo.pt");
     assert!(!signed_in.must_change_password);
@@ -153,7 +154,7 @@ async fn a_company_starts_with_a_code_for_its_administrator() {
         }]
     );
     // It only works once.
-    let again = it.access.join(&code, "outra", PASSWORD).await;
+    let again = it.access.join(&code, "outra", *PASSWORD).await;
     assert!(matches!(again, Err(AccessError::InvalidCode)));
     assert!(matches!(
         it.access.accept(&session, &code).await,
@@ -249,14 +250,14 @@ async fn a_name_that_does_not_exist_looks_like_a_wrong_password() {
     it.company("rita").await;
     for login in ["rita", "ninguem", "alguém com espaços"] {
         for attempt in 0..5 {
-            let result = it.sign_in(login, OTHER_PASSWORD).await;
+            let result = it.sign_in(login, *OTHER_PASSWORD).await;
             assert!(
                 matches!(result, Err(AccessError::WrongCredentials)),
                 "{login} {attempt}: {result:?}"
             );
         }
         // Not even with the right one.
-        let result = it.sign_in(login, PASSWORD).await;
+        let result = it.sign_in(login, *PASSWORD).await;
         assert!(
             matches!(
                 result,
@@ -294,18 +295,18 @@ async fn waiting_grows_but_never_lasts() {
     let mut it = world().await;
     it.company("rita").await;
     for _ in 0..4 {
-        it.sign_in("rita", OTHER_PASSWORD).await.unwrap_err();
+        it.sign_in("rita", *OTHER_PASSWORD).await.unwrap_err();
     }
     // Four in a row are nothing, and the right one starts again.
-    it.sign_in("rita", PASSWORD).await.unwrap();
+    it.sign_in("rita", *PASSWORD).await.unwrap();
     assert_eq!(it.count("failed_sign_ins").await, 0);
     for _ in 0..4 {
-        it.sign_in("rita", OTHER_PASSWORD).await.unwrap_err();
+        it.sign_in("rita", *OTHER_PASSWORD).await.unwrap_err();
     }
     for minutes in [1, 2, 4, 8, 15, 15] {
-        let result = it.sign_in("rita", OTHER_PASSWORD).await;
+        let result = it.sign_in("rita", *OTHER_PASSWORD).await;
         assert!(matches!(result, Err(AccessError::WrongCredentials)));
-        let result = it.sign_in("rita", PASSWORD).await;
+        let result = it.sign_in("rita", *PASSWORD).await;
         let Err(AccessError::TooManyAttempts { seconds }) = result else {
             panic!("{result:?}");
         };
@@ -313,15 +314,15 @@ async fn waiting_grows_but_never_lasts() {
         it.change("update failed_sign_ins set blocked_until = now()")
             .await;
     }
-    it.sign_in("rita", PASSWORD).await.unwrap();
+    it.sign_in("rita", *PASSWORD).await.unwrap();
     // The ones of the day before don't count any more.
     for _ in 0..4 {
-        it.sign_in("rita", OTHER_PASSWORD).await.unwrap_err();
+        it.sign_in("rita", *OTHER_PASSWORD).await.unwrap_err();
     }
     it.change("update failed_sign_ins set last_at = now() - interval '25 hours'")
         .await;
-    it.sign_in("rita", OTHER_PASSWORD).await.unwrap_err();
-    it.sign_in("rita", PASSWORD).await.unwrap();
+    it.sign_in("rita", *OTHER_PASSWORD).await.unwrap_err();
+    it.sign_in("rita", *PASSWORD).await.unwrap();
 }
 
 #[tokio::test]
@@ -353,11 +354,15 @@ async fn a_name_is_only_of_one_person() {
     let (company, chefe) = it.company("rita").await;
     let code = it.access.invite(company, &chefe, BIA).await.unwrap();
     for (login, password, expected) in [
-        ("RITA", PASSWORD, "esse nome"),
-        ("é a bia", PASSWORD, "o nome de entrada"),
-        ("bi", PASSWORD, "o nome de entrada"),
-        ("bia", "", "a palavra-passe tem de ter pelo menos 15"),
-        ("bia", "catorze letras", "a palavra-passe"),
+        ("RITA", *PASSWORD, "esse nome"),
+        ("é a bia", *PASSWORD, "o nome de entrada"),
+        ("bi", *PASSWORD, "o nome de entrada"),
+        (
+            "bia",
+            &PASSWORD[..0],
+            "a palavra-passe tem de ter pelo menos 15",
+        ),
+        ("bia", &PASSWORD[..14], "a palavra-passe"),
     ] {
         let error = it.access.join(&code, login, password).await.unwrap_err();
         assert!(error.to_string().starts_with(expected), "{login}: {error}");
@@ -385,7 +390,7 @@ async fn a_name_is_only_of_one_person() {
         assert!(message(error).contains("sign_ins_login_check"), "{login}");
     }
     // The code is still good.
-    it.access.join(&code, "bia", PASSWORD).await.unwrap();
+    it.access.join(&code, "bia", *PASSWORD).await.unwrap();
     assert_eq!(it.count("users").await, 2);
 }
 
@@ -393,7 +398,7 @@ async fn a_name_is_only_of_one_person() {
 async fn a_session_ends() {
     let mut it = world().await;
     let (company, first) = it.company("rita").await;
-    let second = it.sign_in("rita", PASSWORD).await.unwrap();
+    let second = it.sign_in("rita", *PASSWORD).await.unwrap();
     assert!(first != second);
     it.access.sign_out(&first).await.unwrap();
     // The answer may have been lost.
@@ -461,36 +466,39 @@ async fn sessions_can_only_be_made_shorter() {
 async fn a_new_password_ends_what_the_old_one_opened() {
     let mut it = world().await;
     let (_, first) = it.company("rita").await;
-    let second = it.sign_in("rita", PASSWORD).await.unwrap();
+    let second = it.sign_in("rita", *PASSWORD).await.unwrap();
     let change = async |old: &str, new: &str| it.access.change_password(&first, old, new).await;
     assert!(matches!(
-        change(OTHER_PASSWORD, "mais uma palavra-passe").await,
+        change(*OTHER_PASSWORD, made_up("third")).await,
         Err(AccessError::WrongPassword)
     ));
     assert!(matches!(
-        change(PASSWORD, "curta").await,
+        change(*PASSWORD, &PASSWORD[..14]).await,
         Err(AccessError::PasswordTooShort)
     ));
     assert!(matches!(
-        change(PASSWORD, PASSWORD).await,
+        change(*PASSWORD, *PASSWORD).await,
         Err(AccessError::SamePassword)
     ));
     assert!(it.is_signed_in(&second).await);
-    let next = change(PASSWORD, OTHER_PASSWORD).await.unwrap();
+    let next = change(*PASSWORD, *OTHER_PASSWORD).await.unwrap();
     for old in [&first, &second] {
         assert!(!it.is_signed_in(old).await);
     }
     assert!(it.is_signed_in(&next).await);
-    assert!(it.sign_in("rita", PASSWORD).await.is_err());
-    it.sign_in("rita", OTHER_PASSWORD).await.unwrap();
+    assert!(it.sign_in("rita", *PASSWORD).await.is_err());
+    it.sign_in("rita", *OTHER_PASSWORD).await.unwrap();
     // Whoever takes a session can't try passwords without a limit.
     for _ in 0..5 {
-        let result = it.access.change_password(&next, "errada", PASSWORD).await;
+        let result = it
+            .access
+            .change_password(&next, made_up("wrong"), *PASSWORD)
+            .await;
         assert!(matches!(result, Err(AccessError::WrongPassword)));
     }
     let result = it
         .access
-        .change_password(&next, OTHER_PASSWORD, PASSWORD)
+        .change_password(&next, *OTHER_PASSWORD, *PASSWORD)
         .await;
     assert!(matches!(result, Err(AccessError::TooManyAttempts { .. })));
 }
@@ -514,7 +522,7 @@ async fn the_old_password_does_not_slip_in() {
     app.execute(AssertSqlSafe(recover)).await.unwrap();
     let late = tokio::spawn({
         let access = Arc::clone(&it.access);
-        async move { access.sign_in("bia", PASSWORD).await }
+        async move { access.sign_in("bia", *PASSWORD).await }
     });
     it.someone_waits().await;
     app.execute("commit").await.unwrap();
@@ -543,22 +551,22 @@ async fn whoever_forgot_the_password_gets_a_code() {
         }
     );
     // It isn't an invitation.
-    let result = access.join(&code, "outra", PASSWORD).await;
+    let result = access.join(&code, "outra", *PASSWORD).await;
     assert!(matches!(result, Err(AccessError::InvalidCode)));
     for _ in 0..5 {
-        it.sign_in("bia", "errada").await.unwrap_err();
+        it.sign_in("bia", made_up("wrong")).await.unwrap_err();
     }
     assert!(it.is_signed_in(&session).await);
     assert!(matches!(
-        access.recover(&code, "curta").await,
+        access.recover(&code, &PASSWORD[..14]).await,
         Err(AccessError::PasswordTooShort)
     ));
-    assert_eq!(access.recover(&code, OTHER_PASSWORD).await.unwrap(), "bia");
+    assert_eq!(access.recover(&code, *OTHER_PASSWORD).await.unwrap(), "bia");
     assert!(!it.is_signed_in(&session).await);
     // Without waiting for the failed attempts.
-    it.sign_in("bia", OTHER_PASSWORD).await.unwrap();
+    it.sign_in("bia", *OTHER_PASSWORD).await.unwrap();
     assert!(matches!(
-        access.recover(&code, PASSWORD).await,
+        access.recover(&code, *PASSWORD).await,
         Err(AccessError::InvalidCode)
     ));
     // An invitation isn't one of these either.
@@ -568,7 +576,7 @@ async fn whoever_forgot_the_password_gets_a_code() {
     };
     let invitation = access.invite(company, &chefe, carla).await.unwrap();
     assert!(matches!(
-        access.recover(&invitation, PASSWORD).await,
+        access.recover(&invitation, *PASSWORD).await,
         Err(AccessError::InvalidCode)
     ));
     let log = format!(
@@ -593,7 +601,7 @@ async fn an_administrator_never_gets_into_another_company() {
     assert_eq!(access.companies(&session).await.unwrap().len(), 2);
     // Neither the code from before nor a new one.
     assert!(matches!(
-        access.recover(&pending, OTHER_PASSWORD).await,
+        access.recover(&pending, *OTHER_PASSWORD).await,
         Err(AccessError::InvalidCode)
     ));
     for company_and_chefe in [(first, &chefe), (second, &other_chefe)] {
@@ -619,17 +627,17 @@ async fn an_administrator_never_gets_into_another_company() {
     ));
     // Whoever runs the installation can, and both companies know.
     let code = reset_access(&mut it.owner, " BIA ").await.unwrap();
-    access.recover(&code, OTHER_PASSWORD).await.unwrap();
+    access.recover(&code, *OTHER_PASSWORD).await.unwrap();
     let log = "audit_log where action = 'recovered the access'";
     assert_eq!(it.count(log).await, 2);
     assert!(matches!(
         reset_access(&mut it.owner, "ninguem").await,
         Err(AccessError::UnknownLogin)
     ));
-    let session = it.sign_in("bia", OTHER_PASSWORD).await.unwrap();
+    let session = it.sign_in("bia", *OTHER_PASSWORD).await.unwrap();
     expire_password(&mut it.owner, "Bia ").await.unwrap();
     assert!(!it.is_signed_in(&session).await);
-    let session = it.sign_in("bia", OTHER_PASSWORD).await.unwrap();
+    let session = it.sign_in("bia", *OTHER_PASSWORD).await.unwrap();
     assert!(access.session(&session).await.unwrap().must_change_password);
     let log = "audit_log where action = 'required a new password'";
     assert_eq!(it.count(log).await, 2);
@@ -680,7 +688,7 @@ async fn a_code_works_once_even_at_the_same_time() {
             let (access, code) = (Arc::clone(&it.access), code.clone());
             tokio::spawn(async move {
                 let login = format!("pessoa{number}");
-                access.join(&code, &login, PASSWORD).await
+                access.join(&code, &login, *PASSWORD).await
             })
         })
         .collect();
@@ -789,7 +797,7 @@ async fn the_code_of_a_user_is_never_of_someone_else() {
         access.accept(&session, &code).await,
         Err(AccessError::AlreadyMember)
     ));
-    access.join(&code, "carla", PASSWORD).await.unwrap();
+    access.join(&code, "carla", *PASSWORD).await.unwrap();
 }
 
 #[tokio::test]
@@ -878,7 +886,7 @@ async fn an_administrator_without_a_password_does_not_count() {
             "{result:?}"
         );
     }
-    access.recover(&code, OTHER_PASSWORD).await.unwrap();
+    access.recover(&code, *OTHER_PASSWORD).await.unwrap();
     change().await.unwrap();
 }
 
@@ -940,7 +948,7 @@ async fn a_new_password_can_be_required() {
         .await
         .unwrap();
     assert!(!it.is_signed_in(&session).await);
-    let session = it.sign_in("bia", PASSWORD).await.unwrap();
+    let session = it.sign_in("bia", *PASSWORD).await.unwrap();
     assert!(access.session(&session).await.unwrap().must_change_password);
     assert!(access.companies(&session).await.unwrap().is_empty());
     let result = access.invite(company, &session, BIA).await;
@@ -949,7 +957,7 @@ async fn a_new_password_can_be_required() {
     let result = access.accept(&session, &invitation).await;
     assert!(matches!(result, Err(AccessError::MustChangePassword)));
     let changed = access
-        .change_password(&session, PASSWORD, OTHER_PASSWORD)
+        .change_password(&session, *PASSWORD, *OTHER_PASSWORD)
         .await
         .unwrap();
     assert!(!access.session(&changed).await.unwrap().must_change_password);
@@ -964,7 +972,7 @@ async fn a_company_can_get_another_first_administrator() {
     let code = invite_administrator(&mut it.owner, company, "chefe", "Chefe").await;
     assert!(it.access.about(&lost).await.is_err());
     it.access
-        .join(&code.unwrap(), "rita", PASSWORD)
+        .join(&code.unwrap(), "rita", *PASSWORD)
         .await
         .unwrap();
     let nowhere = invite_administrator(&mut it.owner, Uuid::now_v7(), "chefe", "Chefe").await;
@@ -1050,7 +1058,7 @@ async fn whoever_signs_out_while_waiting_changes_nothing() {
         ("accept", codes),
         ("password", own),
     ] {
-        let session = it.sign_in("rita", PASSWORD).await.unwrap();
+        let session = it.sign_in("rita", *PASSWORD).await.unwrap();
         let mut busy = it.server.connect(ADMIN).await;
         busy.execute(AssertSqlSafe(format!("begin; {lock}")))
             .await
@@ -1075,7 +1083,7 @@ async fn whoever_signs_out_while_waiting_changes_nothing() {
                     "invite" => access.invite(company, &session, carla).await.map(drop),
                     "accept" => access.accept(&session, &invitation).await.map(drop),
                     _ => access
-                        .change_password(&session, PASSWORD, OTHER_PASSWORD)
+                        .change_password(&session, *PASSWORD, *OTHER_PASSWORD)
                         .await
                         .map(drop),
                 }
@@ -1094,7 +1102,7 @@ async fn whoever_signs_out_while_waiting_changes_nothing() {
     let member = "memberships where code = 'bia' and name = 'Bia' and removed_at is null";
     assert_eq!(it.count(member).await, 1);
     assert_eq!(it.count("access_codes where used_at is null").await, 2);
-    it.sign_in("rita", PASSWORD).await.unwrap();
+    it.sign_in("rita", *PASSWORD).await.unwrap();
 }
 
 /// Everyone locks the person first, and then the place in the company. If not, two of them could wait for
@@ -1111,7 +1119,7 @@ async fn nobody_waits_for_each_other() {
     };
     let invitation = access.invite(company, &chefe, again).await.unwrap();
     for operation in ["offer", "require", "remove"] {
-        let session = it.sign_in("bia", PASSWORD).await.unwrap();
+        let session = it.sign_in("bia", *PASSWORD).await.unwrap();
         let mut busy = it.server.connect(ADMIN).await;
         busy.execute("begin; select from sign_ins where login = 'bia' for update")
             .await
@@ -1201,8 +1209,10 @@ async fn nobody_makes_a_recovery_code_for_themselves() {
         .require_new_password(company, &chefe, rita)
         .await
         .unwrap();
-    let chefe = it.sign_in("rita", PASSWORD).await.unwrap();
-    let changed = it.access.change_password(&chefe, "errada", OTHER_PASSWORD);
+    let chefe = it.sign_in("rita", *PASSWORD).await.unwrap();
+    let changed = it
+        .access
+        .change_password(&chefe, made_up("wrong"), *OTHER_PASSWORD);
     assert!(matches!(changed.await, Err(AccessError::WrongPassword)));
 }
 
@@ -1230,21 +1240,21 @@ async fn an_invitation_only_tries_a_few_names() {
     let access = Arc::clone(&it.access);
     let code = access.invite(company, &chefe, BIA).await.unwrap();
     for _ in 0..4 {
-        let result = access.join(&code, "rita", PASSWORD).await;
+        let result = access.join(&code, "rita", *PASSWORD).await;
         assert!(matches!(result, Err(AccessError::LoginTaken)));
     }
     // Four are fine.
-    access.join(&code, "bia", PASSWORD).await.unwrap();
+    access.join(&code, "bia", *PASSWORD).await.unwrap();
     let carla = Invitation {
         user_code: "carla",
         ..BIA
     };
     let code = access.invite(company, &chefe, carla).await.unwrap();
     for _ in 0..5 {
-        let result = access.join(&code, "rita", PASSWORD).await;
+        let result = access.join(&code, "rita", *PASSWORD).await;
         assert!(matches!(result, Err(AccessError::LoginTaken)));
     }
-    let result = access.join(&code, "carla", PASSWORD).await;
+    let result = access.join(&code, "carla", *PASSWORD).await;
     assert!(matches!(result, Err(AccessError::InvalidCode)));
 }
 
@@ -1258,7 +1268,7 @@ async fn a_company_only_tries_some_names_in_a_day() {
     let mut taken = 0;
     let mut last = access.invite(company, &chefe, BIA).await.unwrap();
     loop {
-        match access.join(&last, "rita", PASSWORD).await {
+        match access.join(&last, "rita", *PASSWORD).await {
             Err(AccessError::LoginTaken) => taken += 1,
             Err(AccessError::InvalidCode) => {
                 last = access.invite(company, &chefe, BIA).await.unwrap();
@@ -1281,14 +1291,14 @@ async fn a_company_only_tries_some_names_in_a_day() {
     }
     assert_eq!(taken, 20);
     // It says the same for a name that doesn't exist, and the invitation isn't used.
-    let error = access.join(&last, "bia", PASSWORD).await.unwrap_err();
+    let error = access.join(&last, "bia", *PASSWORD).await.unwrap_err();
     assert!(error.to_string().ends_with("aguarde 24 horas"), "{error}");
     // Another company goes on.
     let code = access.invite(second, &other_chefe, BIA).await.unwrap();
-    access.join(&code, "carla", PASSWORD).await.unwrap();
+    access.join(&code, "carla", *PASSWORD).await.unwrap();
     it.change("update taken_names set since = since - interval '25 hours'")
         .await;
-    access.join(&last, "bia", PASSWORD).await.unwrap();
+    access.join(&last, "bia", *PASSWORD).await.unwrap();
 }
 
 /// Someone else may have made them, with the old password.
@@ -1312,7 +1322,7 @@ async fn a_new_password_ends_the_invitations_of_that_person() {
         .await
         .unwrap();
     let session = access
-        .change_password(&session, PASSWORD, OTHER_PASSWORD)
+        .change_password(&session, *PASSWORD, *OTHER_PASSWORD)
         .await
         .unwrap();
     assert!(access.about(&ended).await.is_err());
@@ -1321,7 +1331,7 @@ async fn a_new_password_ends_the_invitations_of_that_person() {
         .await
         .unwrap();
     let code = access.offer_recovery(company, &chefe, bia).await.unwrap();
-    access.recover(&code, PASSWORD).await.unwrap();
+    access.recover(&code, *PASSWORD).await.unwrap();
     assert!(access.about(&ended).await.is_err());
     assert!(access.about(&kept).await.is_ok());
 }
@@ -1358,7 +1368,7 @@ async fn each_command_does_the_same_in_any_order() {
         ["offer", "offer"],
         ["reset", "reset"],
     ] {
-        let session = it.sign_in("bia", PASSWORD).await.unwrap();
+        let session = it.sign_in("bia", *PASSWORD).await.unwrap();
         let invitation = access.invite(company, &session, carla).await.unwrap();
         let mut codes = Vec::new();
         for operation in operations {
@@ -1383,7 +1393,7 @@ async fn each_command_does_the_same_in_any_order() {
             "{what}"
         );
         // The old one opens nothing after a reset, and only the change after the other two.
-        match it.sign_in("bia", PASSWORD).await {
+        match it.sign_in("bia", *PASSWORD).await {
             Ok(session) => {
                 assert!(!operations.contains(&"reset"), "{what}");
                 let signed_in = access.session(&session).await.unwrap();
@@ -1401,15 +1411,15 @@ async fn each_command_does_the_same_in_any_order() {
             assert_eq!(first.is_ok(), first_works, "{what}");
         }
         let code = codes.last().unwrap();
-        access.recover(code, OTHER_PASSWORD).await.unwrap();
-        let session = it.sign_in("bia", OTHER_PASSWORD).await.unwrap();
+        access.recover(code, *OTHER_PASSWORD).await.unwrap();
+        let session = it.sign_in("bia", *OTHER_PASSWORD).await.unwrap();
         let signed_in = access.session(&session).await.unwrap();
         assert!(!signed_in.must_change_password, "{what}");
         for code in &codes {
             assert!(access.about(code).await.is_err(), "{what}");
         }
         access
-            .change_password(&session, OTHER_PASSWORD, PASSWORD)
+            .change_password(&session, *OTHER_PASSWORD, *PASSWORD)
             .await
             .unwrap();
     }
@@ -1426,12 +1436,18 @@ async fn a_password_that_was_taken_away_looks_wrong() {
     let before: String = it.row(parameters).await.get(0);
     reset_access(&mut it.owner, "rita").await.unwrap();
     assert_eq!(before, it.row(parameters).await.get::<String, _>(0));
-    for password in [PASSWORD, OTHER_PASSWORD, PASSWORD, OTHER_PASSWORD, PASSWORD] {
+    for password in [
+        *PASSWORD,
+        *OTHER_PASSWORD,
+        *PASSWORD,
+        *OTHER_PASSWORD,
+        *PASSWORD,
+    ] {
         let result = it.sign_in("rita", password).await;
         assert!(matches!(result, Err(AccessError::WrongCredentials)));
     }
     // And they count the same.
-    let result = it.sign_in("rita", PASSWORD).await;
+    let result = it.sign_in("rita", *PASSWORD).await;
     assert!(matches!(result, Err(AccessError::TooManyAttempts { .. })));
 }
 
@@ -1454,7 +1470,7 @@ async fn no_code_outlives_the_access_of_who_is_making_it() {
     for making in ["invite", "offer"] {
         for ending in ["expire", "reset", "recover", "change"] {
             let what = format!("{making} while {ending}");
-            let session = it.sign_in("bia", PASSWORD).await.unwrap();
+            let session = it.sign_in("bia", *PASSWORD).await.unwrap();
             let recovery = access.offer_recovery(company, &chefe, bia).await.unwrap();
             let code = new_code();
             let hash = hash_of(&code.expose());
@@ -1477,9 +1493,9 @@ async fn no_code_outlives_the_access_of_who_is_making_it() {
                     match ending {
                         "expire" => expire_password(&mut owner, "bia").await,
                         "reset" => reset_access(&mut owner, "bia").await.map(drop),
-                        "recover" => access.recover(&recovery, PASSWORD).await.map(drop),
+                        "recover" => access.recover(&recovery, *PASSWORD).await.map(drop),
                         _ => access
-                            .change_password(&session, PASSWORD, OTHER_PASSWORD)
+                            .change_password(&session, *PASSWORD, *OTHER_PASSWORD)
                             .await
                             .map(drop),
                     }
@@ -1494,7 +1510,7 @@ async fn no_code_outlives_the_access_of_who_is_making_it() {
             assert!(access.about(&code).await.is_err(), "{what}");
             // As it was, for the next one.
             let code = reset_access(&mut it.owner, "bia").await.unwrap();
-            access.recover(&code, PASSWORD).await.unwrap();
+            access.recover(&code, *PASSWORD).await.unwrap();
         }
     }
 }
@@ -1511,7 +1527,7 @@ async fn nobody_makes_a_code_after_waiting_for_their_own_end() {
         ..BIA
     };
     for making in ["invite", "offer"] {
-        let session = it.sign_in("rita", PASSWORD).await.unwrap();
+        let session = it.sign_in("rita", *PASSWORD).await.unwrap();
         let mut owner = it.server.connect(OWNER).await;
         owner
             .execute("begin; select expire_password('rita')")
@@ -1573,15 +1589,15 @@ async fn the_name_and_the_password_are_not_the_same() {
     let mut it = world().await;
     let (company, chefe) = it.company("rita").await;
     let access = Arc::clone(&it.access);
-    let same = "o-mesmo.que-o-nome";
+    let same = made_up("same as the name");
     let code = access.invite(company, &chefe, BIA).await.unwrap();
     let error = access.join(&code, "O-mesmo.que-o-nome ", same).await;
     let expected = "a palavra-passe não pode ser igual ao nome";
     let starts = |error: AccessError| error.to_string().starts_with(expected);
     assert!(starts(error.unwrap_err()));
-    access.join(&code, same, PASSWORD).await.unwrap();
-    let session = it.sign_in(same, PASSWORD).await.unwrap();
-    let error = access.change_password(&session, PASSWORD, same).await;
+    access.join(&code, same, *PASSWORD).await.unwrap();
+    let session = it.sign_in(same, *PASSWORD).await.unwrap();
+    let error = access.change_password(&session, *PASSWORD, same).await;
     assert!(starts(error.unwrap_err()));
     let code = reset_access(&mut it.owner, same).await.unwrap();
     assert!(starts(access.recover(&code, same).await.unwrap_err()));
@@ -1747,35 +1763,36 @@ async fn secrets_stay_out_of_the_log(without_parameters: bool) {
     let (company, chefe) = it.company("rita").await;
     let access = Arc::clone(&it.access);
     // People sometimes write the password in the place of the name.
-    for wrong in [PASSWORD, "Segredo-Sem-Espacos"] {
-        access.sign_in(wrong, "").await.unwrap_err();
+    let without_spaces = made_up("without spaces");
+    for wrong in [*PASSWORD, without_spaces] {
+        access.sign_in(wrong, &PASSWORD[..0]).await.unwrap_err();
     }
     let invitation = access.invite(company, &chefe, BIA).await.unwrap();
     access
-        .join(&invitation, PASSWORD, OTHER_PASSWORD)
+        .join(&invitation, *PASSWORD, *OTHER_PASSWORD)
         .await
         .unwrap_err();
     access.about(&invitation).await.unwrap();
     // This password could be a name, so it gets to the database when joining.
-    let could_be = "outra-palavra.passe";
-    access.sign_in(could_be, "").await.unwrap_err();
+    let could_be = made_up("could be a name");
+    access.sign_in(could_be, &PASSWORD[..0]).await.unwrap_err();
     if without_parameters {
         let other = Invitation {
             user_code: "outra",
             ..BIA
         };
         let code = access.invite(company, &chefe, other).await.unwrap();
-        access.join(&code, could_be, PASSWORD).await.unwrap();
+        access.join(&code, could_be, *PASSWORD).await.unwrap();
     }
-    access.join(&invitation, "bia", PASSWORD).await.unwrap();
+    access.join(&invitation, "bia", *PASSWORD).await.unwrap();
     let bia = it.user("bia").await;
     let recovery = access.offer_recovery(company, &chefe, bia).await.unwrap();
-    access.recover(&recovery, OTHER_PASSWORD).await.unwrap();
-    let session = access.sign_in("bia", OTHER_PASSWORD).await.unwrap();
+    access.recover(&recovery, *OTHER_PASSWORD).await.unwrap();
+    let session = access.sign_in("bia", *OTHER_PASSWORD).await.unwrap();
     access.session(&session).await.unwrap();
     access.companies(&session).await.unwrap();
     let next = access
-        .change_password(&session, OTHER_PASSWORD, PASSWORD)
+        .change_password(&session, *OTHER_PASSWORD, *PASSWORD)
         .await
         .unwrap();
     access.sign_out(&next).await.unwrap();
@@ -1797,8 +1814,8 @@ async fn secrets_stay_out_of_the_log(without_parameters: bool) {
         assert!(!log.contains(&code.expose().replace('-', "")));
     }
     let log = log.to_lowercase();
-    for password in [PASSWORD, OTHER_PASSWORD, "segredo-sem-espacos", could_be] {
-        assert!(!log.contains(password));
+    for password in [*PASSWORD, *OTHER_PASSWORD, without_spaces, could_be] {
+        assert!(!log.contains(&password.to_lowercase()));
     }
 }
 
@@ -1809,8 +1826,8 @@ async fn old_records_go_away_but_the_log_stays() {
     let (company, chefe) = it.company("rita").await;
     let (_, session) = it.person(company, &chefe, "bia", BIA).await;
     it.access.sign_out(&session).await.unwrap();
-    it.sign_in("ninguem", PASSWORD).await.unwrap_err();
-    it.sign_in("rita", OTHER_PASSWORD).await.unwrap_err();
+    it.sign_in("ninguem", *PASSWORD).await.unwrap_err();
+    it.sign_in("rita", *OTHER_PASSWORD).await.unwrap_err();
     let logged = it.count("audit_log").await;
     it.access.forget_old().await.unwrap();
     let counts = async |it: &mut World| {

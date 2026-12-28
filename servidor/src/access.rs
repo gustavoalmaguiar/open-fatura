@@ -227,25 +227,33 @@ fn from_hex<const N: usize>(text: &str) -> Option<[u8; N]> {
 /// Someone who signed in. Whoever has the value takes their place, so it only goes in their cookie:
 /// never in a log, in an address or in the database, which only knows its SHA-256.
 #[derive(Clone, PartialEq, Eq)]
-pub struct Session([u8; 32]);
+pub struct Session {
+    value: [u8; 32],
+    hash: [u8; 32],
+}
 
 impl Session {
     fn new() -> Result<Self, AccessError> {
-        random().map(Self)
+        random().map(Self::with)
+    }
+
+    fn with(value: [u8; 32]) -> Self {
+        let hash = Sha256::digest(value).into();
+        Self { value, hash }
     }
 
     /// Reads the value of a cookie. One that looks right may still have ended.
     pub fn parse(cookie: &str) -> Option<Self> {
-        from_hex(cookie).map(Self)
+        from_hex(cookie).map(Self::with)
     }
 
     /// The value of the cookie.
     pub fn expose(&self) -> String {
-        to_hex(&self.0)
+        to_hex(&self.value)
     }
 
     fn hash(&self) -> [u8; 32] {
-        Sha256::digest(self.0).into()
+        self.hash
     }
 }
 
@@ -1047,7 +1055,13 @@ pub async fn expire_password(owner: &mut PgConnection, login: &str) -> Result<()
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
+#[path = "../tests/common/made_up.rs"]
+mod made_up;
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
+    use super::made_up::made_up;
     use super::*;
 
     /// If this fails, nobody can sign in any more. Fix the code, not the test.
@@ -1056,8 +1070,8 @@ mod tests {
     /// salt:0123456789abcdef -kdfopt iter:2 -kdfopt memcost:19456 -kdfopt lanes:1 ARGON2ID`.
     #[test]
     fn a_password_always_gives_the_same_result() {
-        let password = "uma palavra-passe comprida";
-        let result = Cost::CURRENT.result(password, b"0123456789abcdef").unwrap();
+        let salt = made_up("salt").as_bytes();
+        let result = Cost::CURRENT.result(made_up("right"), salt).unwrap();
         assert_eq!(
             to_hex(&result),
             "582ab87fe29f0845f1d91d74c444232f64945472fbb953373a3df6d6e4bfe426"
@@ -1113,7 +1127,8 @@ mod tests {
             passes: 20,
             ..Cost::CURRENT
         };
-        let work = |cost| access.work_out("a".into(), cost, vec![0; 16]);
+        let salt = || made_up("salt").into();
+        let work = |cost| access.work_out(made_up("right").into(), cost, salt());
         // Whoever asked gives up, but the work goes on and still takes the place.
         let gave_up = timeout(Duration::from_millis(20), work(slow)).await;
         assert!(gave_up.is_err());
@@ -1126,8 +1141,12 @@ mod tests {
 
     #[test]
     fn accents_can_be_written_in_two_ways() {
-        assert_eq!(normalize("corac\u{327}a\u{303}o"), normalize("coração"));
-        assert_ne!(normalize("coracao"), normalize("coração"));
+        let whole = made_up("with accents");
+        // As some devices write it, with the accents after the letters.
+        let apart: String = whole.nfd().collect();
+        assert_eq!(apart, "corac\u{327}a\u{303}o");
+        assert_eq!(normalize(&apart), normalize(whole));
+        assert_ne!(normalize(made_up("without accents")), normalize(whole));
     }
 
     #[test]

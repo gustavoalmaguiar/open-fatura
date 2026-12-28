@@ -5,6 +5,7 @@
 
 mod common;
 
+use common::made_up::made_up;
 use common::{APP, Company, OWNER, Server, Signing, checker, issuer};
 use open_fatura_assinatura::{SignRequest, Signer};
 use open_fatura_servidor::{
@@ -108,7 +109,7 @@ async fn an_old_company_gets_people_who_can_sign_in() {
     let code = invite_administrator(&mut owner, old.id, "chefe2", "Chefe").await;
     let pool = server.pool(APP).await;
     let access = Access::new(pool, SessionLimits::default()).await.unwrap();
-    let password = "uma palavra-passe comprida";
+    let password = made_up("right");
     let login = access.join(&code.unwrap(), "chefe", password).await;
     let session = access.sign_in(&login.unwrap(), password).await.unwrap();
     for user in [old.user, old.admin] {

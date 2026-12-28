@@ -3,6 +3,8 @@
 // Each file of tests uses a different part of this.
 #![allow(dead_code)]
 
+pub mod made_up;
+
 use open_fatura_assinatura::{Limits, Signer, generate_key, listen, serve};
 use open_fatura_motor::{IssuedDocument, PublicKey, SeriesVerifier, Warning, parse_decimal};
 use open_fatura_servidor::{

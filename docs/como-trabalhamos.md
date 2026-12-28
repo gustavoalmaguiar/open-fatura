@@ -58,7 +58,7 @@ As ligações estão em [fontes-da-lei.md](fontes-da-lei.md).
 ### CI
 
 - **`Tests` é a verificação obrigatória.** Não lhe mudes o nome.
-- **O CodeQL bloqueia** um teste que escreva um NIF ou uma assinatura na mensagem do `assert!`. Também se engana com nomes como `credit_note` e `account`. Muda o nome, não dispenses o alerta.
+- **O CodeQL bloqueia** um teste que escreva um NIF ou uma assinatura na mensagem do `assert!`. Também se engana com nomes como `credit_note` e `account`. Muda o nome, não dispenses o alerta. Uma palavra-passe inventada para um teste vai para `servidor/tests/made-up.txt`, e lê-se com `made_up`.
 
 ### Medir
 
