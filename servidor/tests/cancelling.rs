@@ -7,7 +7,7 @@ mod common;
 use common::{APP, Company, OWNER, Setup, assert_intact, cancellation_hash, message, setup};
 use open_fatura_motor::Warning;
 use open_fatura_motor::saft::SaftError;
-use open_fatura_servidor::{CancelRequest, Cancellation, Document, IssueError};
+use open_fatura_servidor::{CancelRequest, Cancellation, Document, IssueError, Session};
 use sqlx::{AssertSqlSafe, Executor};
 use std::sync::Arc;
 use std::time::Duration;
@@ -32,7 +32,7 @@ impl Setup {
         let close = "update integrity_failures set closed_at = now(), report = 'Relatório'";
         self.company.run(&mut owner, close).await.unwrap();
         assert!(!self.is_stopped().await);
-        let problems = self.issuer.verify(self.company.id).await.unwrap();
+        let problems = self.checker.verify(self.company.id).await.unwrap();
         assert!(self.is_stopped().await);
         problems
     }
@@ -63,7 +63,8 @@ async fn cancels_a_document_without_changing_it() {
     assert!(again.document == document);
     assert_eq!(again.cancellation, Some(cancellation));
 
-    let log = "select user_code || ': ' || (details ->> 'confirmed') from audit_log";
+    let log = "select user_code || ': ' || (details ->> 'confirmed') from audit_log
+        where action = 'cancelled a document'";
     assert_eq!(
         it.company.get::<String>(&mut it.app, log).await,
         "chefe: the customer doesn't have the original"
@@ -71,7 +72,7 @@ async fn cancels_a_document_without_changing_it() {
     // The number isn't used again.
     assert_eq!(it.issue().await.document_number, "FT A/2");
     assert_intact(&it.server, &it.signing, 2).await;
-    let problems = it.issuer.verify(it.company.id).await.unwrap();
+    let problems = it.checker.verify(it.company.id).await.unwrap();
     assert_eq!(problems, Vec::<String>::new());
 }
 
@@ -137,32 +138,36 @@ async fn cancels_a_document_that_could_not_be_issued_today() {
 async fn only_administrators_cancel() {
     let mut it = setup().await;
     let document = it.issue().await;
-    let other = Company::new(&mut it.app, 1).await;
-    let Company { user, admin, .. } = it.company;
-    let as_user = |user| Company {
-        admin: user,
+    let other = Company::new(&it.server, 1).await;
+    let admin = it.company.admin;
+    let as_user = |session: &Session| Company {
+        chefe: session.clone(),
         ..it.company.clone()
     };
-    let member = as_user(user);
+    let member = as_user(&it.company.ana);
     let result = member.cancel(&it.issuer, document.id, REASON).await;
     assert!(matches!(result, Err(IssueError::NotAllowed)));
-    for stranger in [other.admin, Uuid::now_v7()] {
-        let stranger = as_user(stranger);
-        let result = stranger.cancel(&it.issuer, document.id, REASON).await;
-        assert!(matches!(result, Err(IssueError::UnknownUser)));
-    }
+    let nobody = Session::parse(&"0".repeat(64)).unwrap();
+    let result = as_user(&other.chefe)
+        .cancel(&it.issuer, document.id, REASON)
+        .await;
+    assert!(matches!(result, Err(IssueError::UnknownUser)));
+    let result = as_user(&nobody)
+        .cancel(&it.issuer, document.id, REASON)
+        .await;
+    assert!(matches!(result, Err(IssueError::SignedOut)));
     for (change, undo, expected) in [
         ("removed_at = now()", "removed_at = null", "unknown"),
         ("role = 'member'", "role = 'admin'", "not allowed"),
     ] {
         let update = |change| format!("update memberships set {change} where user_id = '{admin}'");
-        it.company.run(&mut it.app, &update(change)).await.unwrap();
+        it.as_owner(&update(change)).await;
         let result = it.cancel(&document).await;
         match expected {
             "unknown" => assert!(matches!(result, Err(IssueError::UnknownUser))),
             _ => assert!(matches!(result, Err(IssueError::NotAllowed))),
         }
-        it.company.run(&mut it.app, &update(undo)).await.unwrap();
+        it.as_owner(&update(undo)).await;
     }
     assert!(it.cancel(&document).await.is_ok());
 }
@@ -187,7 +192,7 @@ async fn someone_has_to_say_that_the_customer_has_no_original() {
 #[tokio::test]
 async fn only_documents_of_the_company_can_be_cancelled() {
     let mut it = setup().await;
-    let other = Company::new(&mut it.app, 1).await;
+    let other = Company::new(&it.server, 1).await;
     let theirs = other.draft(&mut it.app).await;
     other.issue(&it.issuer, theirs).await.unwrap();
     let draft = it.company.draft(&mut it.app).await;
@@ -243,7 +248,7 @@ async fn cancelling_and_issuing_do_not_get_in_each_others_way() {
     }
     assert_intact(&it.server, &it.signing, 80).await;
     assert_eq!(it.count("select count(*) from cancellations").await, 40);
-    let problems = it.issuer.verify(it.company.id).await.unwrap();
+    let problems = it.checker.verify(it.company.id).await.unwrap();
     assert_eq!(problems, Vec::<String>::new());
 }
 
@@ -257,7 +262,7 @@ async fn a_changed_document_is_not_cancelled() {
         "update document_lines set quantity = 9 where line_number = 1 and document_id =
             (select id from documents where number = 1)",
     ] {
-        it.company = Company::new(&mut it.app, 2).await;
+        it.company = Company::new(&it.server, 2).await;
         let document = it.issue().await;
         it.issue().await;
         it.tamper(change).await;
@@ -365,7 +370,7 @@ async fn a_cancellation_outlives_who_made_it_and_the_series() {
     it.company.run(&mut it.app, close).await.unwrap();
     let cancellation = it.cancel(&first).await.unwrap();
     let leave = "update memberships set removed_at = now() where role = 'admin'";
-    it.company.run(&mut it.app, leave).await.unwrap();
+    it.as_owner(leave).await;
     let request = it.company.request(first.id, "");
     let again = it.issuer.issue(request).await.unwrap();
     assert_eq!(again.cancellation, Some(cancellation));
@@ -373,7 +378,7 @@ async fn a_cancellation_outlives_who_made_it_and_the_series() {
         it.cancel(&second).await,
         Err(IssueError::UnknownUser)
     ));
-    let problems = it.issuer.verify(it.company.id).await.unwrap();
+    let problems = it.checker.verify(it.company.id).await.unwrap();
     assert_eq!(problems, Vec::<String>::new());
 }
 
@@ -419,7 +424,7 @@ async fn changed_cancellations_stop_the_company() {
             gone,
         ),
     ] {
-        it.company = Company::new(&mut it.app, 2).await;
+        it.company = Company::new(&it.server, 2).await;
         let document = it.issue().await;
         it.cancel(&document).await.unwrap();
         it.tamper(change).await;
@@ -439,7 +444,7 @@ async fn an_empty_record_in_the_log_does_not_hide_other_changes() {
     let empty = "insert into audit_log (company_id, action)
         select id, 'cancelled a document' from companies";
     it.tamper(empty).await;
-    let problems = it.issuer.verify(it.company.id).await.unwrap();
+    let problems = it.checker.verify(it.company.id).await.unwrap();
     let changed = "FT A/1: the content isn't the one that was issued";
     assert!(problems.contains(&changed.to_string()), "{problems:?}");
     assert_eq!(problems.len(), 2);
@@ -455,11 +460,11 @@ async fn an_error_does_not_hide_other_changes() {
     it.tamper("update documents set customer_name = 'Outro' where number = 1")
         .await;
     let mut owner = it.server.connect(OWNER).await;
-    let revoke = "revoke select on cancellations from open_fatura_app";
+    let revoke = "revoke select on cancellations from open_fatura_checks";
     owner.execute(revoke).await.unwrap();
-    let result = it.issuer.verify(it.company.id).await;
+    let result = it.checker.verify(it.company.id).await;
     assert!(matches!(result, Err(IssueError::Database(_))));
-    let grant = "grant select on cancellations to open_fatura_app";
+    let grant = "grant select on cancellations to open_fatura_checks";
     owner.execute(grant).await.unwrap();
     assert!(it.is_stopped().await);
 }
@@ -477,12 +482,12 @@ async fn a_lost_connection_does_not_hide_other_changes() {
     let lock = "begin; lock table cancellations in access exclusive mode";
     admin.execute(lock).await.unwrap();
     let check = tokio::spawn({
-        let (issuer, company) = (Arc::clone(&it.issuer), it.company.id);
-        async move { issuer.verify(company).await }
+        let (checker, company) = (Arc::clone(&it.checker), it.company.id);
+        async move { checker.verify(company).await }
     });
     let mut other = it.server.connect(common::ADMIN).await;
     let kill = "select count(pg_terminate_backend(pid)) from pg_stat_activity
-        where wait_event_type = 'Lock' and usename = 'open_fatura_app'";
+        where wait_event_type = 'Lock' and usename = 'open_fatura_checks'";
     while !check.is_finished() && it.company.get::<i64>(&mut other, kill).await == 0 {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
@@ -553,12 +558,42 @@ async fn a_cancellation_shows_that_its_document_is_gone() {
         first.saved_at
     ))
     .await;
-    let problems = it.issuer.verify(it.company.id).await.unwrap();
+    let problems = it.checker.verify(it.company.id).await.unwrap();
     assert_eq!(
         problems,
         [format!("the cancelled document {} is gone", last.id)]
     );
     assert!(it.is_stopped().await);
+}
+
+/// Which session it was, and not only which person. The application doesn't choose it.
+#[tokio::test]
+async fn the_log_has_the_session_of_whoever_did_it() {
+    let mut it = setup().await;
+    let document = it.issue().await;
+    it.cancel(&document).await.unwrap();
+    let mut admin = it.server.connect(common::ADMIN).await;
+    for (action, session) in [
+        ("issued a document", &it.company.ana),
+        ("cancelled a document", &it.company.chefe),
+    ] {
+        let right = format!(
+            "select count(*) from audit_log l join sessions s on s.id = l.session_id
+             where l.action = '{action}' and l.document_id = '{}'
+                 and s.token_hash = '\\x{}'",
+            document.id,
+            common::hash_of(&session.expose())
+        );
+        assert_eq!(it.company.get::<i64>(&mut admin, &right).await, 1);
+    }
+    let forged =
+        "insert into audit_log (company_id, action) select id, 'issued a document' from companies";
+    let error = it.company.run(&mut it.app, forged).await.unwrap_err();
+    assert!(message(error).contains("row-level security"));
+    let forged = "insert into audit_log (company_id, action, session_id)
+        select id, 'x', id from companies";
+    let error = it.company.run(&mut it.app, forged).await.unwrap_err();
+    assert!(message(error).contains("permission denied"));
 }
 
 /// What the application would get if it called the function by itself.
@@ -605,26 +640,34 @@ async fn the_database_refuses_cancellations_out_of_place() {
         (nowhere, 0, "cancellations_company_id_document_id_fkey"),
     ] {
         let sql = save(&cancellation, seconds);
-        let error = it.company.run(&mut it.app, &sql).await.unwrap_err();
+        let error = it
+            .company
+            .run_as(&it.company.chefe, &mut it.app, &sql)
+            .await
+            .unwrap_err();
         let error = message(error);
         assert!(error.contains(reason), "expected {reason}, got {error}");
     }
     let leave = "update memberships set removed_at = {when} where role = 'admin'";
     let left = leave.replace("{when}", "now()");
-    it.company.run(&mut it.app, &left).await.unwrap();
+    it.as_owner(&left).await;
+    // With the session of someone who is still there. The one of who left isn't enough to ask.
     let error = it.company.run(&mut it.app, &save(&new, 0)).await;
     assert_eq!(message(error.unwrap_err()), not_admin);
     let back = leave.replace("{when}", "null");
-    it.company.run(&mut it.app, &back).await.unwrap();
+    it.as_owner(&back).await;
     let stop = "insert into integrity_failures (company_id, problem) select id, 'x' from companies";
     it.company.run(&mut it.app, stop).await.unwrap();
-    let error = it.company.run(&mut it.app, &save(&new, 0)).await;
+    let error = it
+        .company
+        .run_as(&it.company.chefe, &mut it.app, &save(&new, 0))
+        .await;
     assert_eq!(message(error.unwrap_err()), "the company is stopped");
     let mut owner = it.server.connect(OWNER).await;
     let close = "update integrity_failures set closed_at = now(), report = 'Relatório'";
     it.company.run(&mut owner, close).await.unwrap();
     it.company
-        .run(&mut it.app, &save(&new, 0))
+        .run_as(&it.company.chefe, &mut it.app, &save(&new, 0))
         .await
         .map(drop)
         .unwrap();
@@ -639,7 +682,7 @@ async fn other_accounts_cannot_cancel() {
     let mut other = it.server.connect("other").await;
     for (function, call) in [
         ("cancel_document", "select cancel_document('{}')"),
-        ("lock_document", "select lock_document(null, null)"),
+        ("lock_document", "select lock_document(null)"),
         ("hold_document", "select hold_document(null)"),
     ] {
         let error = other.execute(call).await.unwrap_err();
@@ -655,7 +698,7 @@ async fn a_company_never_cancels_for_another() {
     let document = it.issue().await;
     let cancellation = it.cancel(&document).await.unwrap();
     let theirs = it.issue().await;
-    let other = Company::new(&mut it.app, 1).await;
+    let other = Company::new(&it.server, 1).await;
     let forged = Cancellation {
         document_id: theirs.id,
         ..cancellation
@@ -666,11 +709,11 @@ async fn a_company_never_cancels_for_another() {
              to_jsonb(floor(extract(epoch from now()))::bigint)))"
     );
     let mut app = it.server.connect(APP).await;
-    let error = other.run(&mut app, &sql).await.unwrap_err();
+    let error = other
+        .run_as(&other.chefe, &mut app, &sql)
+        .await
+        .unwrap_err();
     assert!(message(error).contains("cancellations_company_id_document_id_fkey"));
-    let locked = format!(
-        "select issued is null from lock_document('{}', '{}')",
-        theirs.id, other.admin
-    );
+    let locked = format!("select issued is null from lock_document('{}')", theirs.id);
     assert!(other.get::<bool>(&mut app, &locked).await);
 }

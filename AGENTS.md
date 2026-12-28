@@ -169,7 +169,7 @@ cargo build --release -p open-fatura-impressao
 OPEN_FATURA_KEEP_PDF=<pasta> cargo test --locked -p open-fatura-servidor --test printing
 ```
 
-Base de dados. Um administrador corre `servidor/setup.sql` uma vez, que cria as duas contas, e depois cria a base de dados. As tabelas criam-se com `open_fatura_servidor::migrate`, ligado com a conta `open_fatura_owner`. A aplicação liga-se sempre com a conta `open_fatura_app`. O desenho está em [docs/base-de-dados.md](docs/base-de-dados.md).
+Base de dados. Um administrador corre `servidor/setup.sql`, que cria as contas, e depois cria a base de dados. Se uma versão nova precisar de mais contas, a migração pára e pede para o correr outra vez. As tabelas criam-se com `open_fatura_servidor::migrate`, ligado com a conta `open_fatura_owner`. Só depois se cria a primeira empresa, com `open_fatura_servidor::create_company` e a mesma conta. Essa função devolve um código para o primeiro administrador, que o usa com `Access::join`, onde escolhe o nome e a palavra-passe, e entra com `Access::sign_in`. As séries ainda se criam por SQL, numa transação com a empresa e a sessão definidas, como em `servidor/tests/common/mod.rs`. A aplicação liga-se com a conta `open_fatura_app`, e a verificação diária com a `open_fatura_checks`. Com a primeira não se vê nada sem a sessão de alguém que trabalhe na empresa. O desenho está em [docs/base-de-dados.md](docs/base-de-dados.md).
 
 Uma migração que já está na `main` nunca se altera: junta-se outra.
 

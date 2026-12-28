@@ -5,8 +5,12 @@
 
 mod common;
 
-use common::{APP, Company, OWNER, Server, Signing, issuer};
+use common::made_up::made_up;
+use common::{APP, Company, OWNER, Server, Signing, checker, issuer};
 use open_fatura_assinatura::{SignRequest, Signer};
+use open_fatura_servidor::{
+    Access, AccessError, SessionLimits, invite_administrator, list_companies,
+};
 use sha2::{Digest, Sha256};
 use sqlx::migrate::{Migration, MigrationType, Migrator};
 use sqlx::{AssertSqlSafe, Executor, Row, SqlSafeStr};
@@ -46,6 +50,16 @@ async fn first_tables(server: &Server, count: usize) {
             "correct",
             include_str!("../migrations/0004_correct.sql").into_sql_str(),
         ),
+        (
+            5,
+            "vat",
+            include_str!("../migrations/0005_vat.sql").into_sql_str(),
+        ),
+        (
+            6,
+            "print",
+            include_str!("../migrations/0006_print.sql").into_sql_str(),
+        ),
     ]
     .map(|(version, name, sql)| {
         Migration::new(version, name.into(), MigrationType::Simple, sql, false)
@@ -70,6 +84,49 @@ async fn documents_from_before_corrections_of_vat_are_still_intact() {
     documents_are_still_intact(4, "北京公司").await;
 }
 
+#[tokio::test]
+async fn documents_from_before_people_signed_in_are_still_intact() {
+    documents_are_still_intact(6, "Loja 😀").await;
+}
+
+/// The steps in docs/base-de-dados.md for an installation that already had people.
+#[tokio::test]
+async fn an_old_company_gets_people_who_can_sign_in() {
+    let server = Server::empty().await;
+    first_tables(&server, 6).await;
+    let mut app = server.connect(APP).await;
+    let old = Company::before_access(&mut app, 1).await;
+    let mut owner = server.connect(OWNER).await;
+    open_fatura_servidor::migrate(&mut owner).await.unwrap();
+
+    let companies = list_companies(&mut owner).await.unwrap();
+    assert_eq!(companies[0].company, old.id);
+    assert_eq!(companies[0].people.len(), 2);
+    assert!(companies[0].people.iter().all(|it| it.login.is_none()));
+    // The same person, but the codes are never used again.
+    let again = invite_administrator(&mut owner, old.id, "chefe", "Chefe").await;
+    assert!(matches!(again, Err(AccessError::UserCodeTaken)));
+    let code = invite_administrator(&mut owner, old.id, "chefe2", "Chefe").await;
+    let pool = server.pool(APP).await;
+    let access = Access::new(pool, SessionLimits::default()).await.unwrap();
+    let password = made_up("right");
+    let login = access.join(&code.unwrap(), "chefe", password).await;
+    let session = access.sign_in(&login.unwrap(), password).await.unwrap();
+    for user in [old.user, old.admin] {
+        access.remove_member(old.id, &session, user).await.unwrap();
+    }
+    let company = Company {
+        ana: session.clone(),
+        chefe: session,
+        ..old
+    };
+    let signing = Signing::start(&server);
+    let issuer = issuer(&server, signing.key(), signing.program()).await;
+    let draft = company.draft(&mut app).await;
+    let document = company.issue(&issuer, draft).await.unwrap();
+    assert_eq!(document.user_code, "chefe2");
+}
+
 /// A credit note as the first version that had them wrote it: one unit of the first line of `FT A/2`.
 const NOTE: &str = r#"{"company_id":"{company}","id":"{id}","series_id":"{series}","number":1,"document_number":"NC V/1","atcud":"NCV000000-1","date":"{date}","system_entry_date":"{time}","saved_at":{saved_at},"user_code":"ana","cash_vat":false,"issuer_nif":"599999993","issuer_name":"Produtor de Exemplo","issuer_address":"Rua do Exemplo","issuer_city":"Lisboa","issuer_postal_code":"1000-001","customer_id":"{customer}","customer_code":"C1","customer_nif":"599999993","customer_name":"{name}","customer_address":"Rua Um","customer_city":"Porto","customer_postal_code":"4000-001","customer_country":"PT","taxes":[{"tax_region":"PT","vat_category":"NOR","vat_percent":"23","base":"10.01","vat":"2.30"}],"net":"10.01","vat":"2.30","gross":"12.31","signature":"{signature}","key_version":1,"lines":[{"line_number":1,"product_id":"{product}","product_code":"P1","product_kind":"S","product_description":"Consultoria","description":"Consultoria","unit":"hora 😀","quantity":"1","unit_price":"10.01","discount_percent":"0","tax_region":"PT","vat_category":"NOR","vat_percent":"23","exemption_code":null,"exemption_mention":null,"tax_point_date":"{date}","corrects_document_id":"{invoice}","corrects_document_number":"FT A/2","corrects_line":1,"correction_reason":"Devolução","units_returned":true}]}"#;
 
@@ -86,7 +143,7 @@ async fn documents_are_still_intact(migrations: usize, name: &str) {
     let signing = Signing::start(&server);
     let signer = Signer::load(&signing.private_key(), 1).unwrap();
     let mut app = server.connect(APP).await;
-    let company = Company::new(&mut app, 1).await;
+    let company = Company::before_access(&mut app, 1).await;
     let renamed = |name: &str, unit: &str| {
         format!("update customers set name = '{name}'; update products set unit = '{unit}'")
     };
@@ -96,6 +153,7 @@ async fn documents_are_still_intact(migrations: usize, name: &str) {
         .unwrap();
     let mut previous_signature = None;
     let mut drafts: Vec<Uuid> = Vec::new();
+    let mut hashes = Vec::new();
     for number in 1..=3 {
         let draft = company.draft(&mut app).await;
         // The time has to be the one of the transaction that saves it.
@@ -133,6 +191,7 @@ async fn documents_are_still_intact(migrations: usize, name: &str) {
             .unwrap();
         previous_signature = Some(signature);
         drafts.push(draft);
+        hashes.push(hash);
         if migrations > 2 && number == 1 {
             let begin = format!("begin; set local open_fatura.company_id = '{}'", company.id);
             app.execute(AssertSqlSafe(begin)).await.unwrap();
@@ -196,12 +255,18 @@ async fn documents_are_still_intact(migrations: usize, name: &str) {
     let mut owner = server.connect(OWNER).await;
     open_fatura_servidor::migrate(&mut owner).await.unwrap();
     owner.execute("analyze").await.unwrap();
+    company.let_in(&server).await;
+    let checker = checker(&server, signing.key()).await;
     let issuer = issuer(&server, signing.key(), signing.program()).await;
-    let problems = issuer.verify(company.id).await.unwrap();
+    let problems = checker.verify(company.id).await.unwrap();
     assert_eq!(problems, Vec::<String>::new());
     for (number, draft) in (1..).zip(&drafts) {
         let document = company.issue(&issuer, *draft).await.unwrap();
         assert_eq!(document.number, number);
+        assert_eq!(
+            document.content_hash,
+            hashes[usize::try_from(number).unwrap() - 1]
+        );
     }
     let request = company.request(drafts[0], "");
     let first = issuer.issue(request).await.unwrap();
@@ -245,6 +310,6 @@ async fn documents_are_still_intact(migrations: usize, name: &str) {
     let note = company.note(&mut app, notes, drafts[2], &lines).await;
     let note = company.issue(&issuer, note).await.unwrap();
     assert_eq!(note.gross, "108.47");
-    let problems = issuer.verify(company.id).await.unwrap();
+    let problems = checker.verify(company.id).await.unwrap();
     assert_eq!(problems, Vec::<String>::new());
 }

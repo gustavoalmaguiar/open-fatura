@@ -4,7 +4,7 @@
 
 mod common;
 
-use common::{APP, Company, Server, Signing, assert_intact, issuer, may_pass};
+use common::{APP, Company, Server, Signing, assert_intact, checker, issuer, may_pass};
 use open_fatura_assinatura::{SignRequest, SignResponse, Signer};
 use open_fatura_servidor::{
     Cancellation, CorrectionError, Document, IssueError, Issuer, SignerError, SigningProgram,
@@ -48,7 +48,7 @@ async fn a_bad_signing_program_never_uses_a_number() {
     let server = Server::new().await;
     let signing = Signing::start(&server);
     let mut app = server.connect(APP).await;
-    let company = Company::new(&mut app, 1).await;
+    let company = Company::new(&server, 1).await;
     let draft = company.draft(&mut app).await;
 
     let private_key = signing.private_key();
@@ -147,7 +147,7 @@ async fn what_changes_half_way_is_read_again() {
         "update customers set nif = null, name = 'Outro'",
         "update products set description = 'Outra'",
     ] {
-        let company = Company::new(&mut app, 1).await;
+        let company = Company::new(&server, 1).await;
         let draft = company.draft(&mut app).await;
         sender.send((company.clone(), change)).unwrap();
         let result = company.issue(&issuer, draft).await;
@@ -182,7 +182,7 @@ async fn whoever_changes_a_draft_waits_while_it_is_issued() {
         "update draft_lines set quantity = 100",
         "update drafts set date = '2999-01-01'",
     ] {
-        let company = Company::new(&mut app, 1).await;
+        let company = Company::new(&server, 1).await;
         let draft = company.draft(&mut app).await;
         let mut other = server.connect(APP).await;
         let (done, saved) = tokio::sync::oneshot::channel();
@@ -205,7 +205,7 @@ async fn others_go_on_writing_drafts_while_one_is_issued() {
     let signing = Signing::start(&server);
     let mut app = server.connect(APP).await;
     let mut other = server.connect(APP).await;
-    let company = Company::new(&mut app, 1).await;
+    let company = Company::new(&server, 1).await;
     let draft = company.draft(&mut app).await;
     let signer = Signer::load(&signing.private_key(), 1).unwrap();
     let runtime = tokio::runtime::Handle::current();
@@ -258,10 +258,7 @@ fn issue_all(issuer: &Arc<Issuer>, work: Vec<(Company, Uuid)>) -> JoinSet<HashMa
 /// Drafts of two companies, most of them in the same series.
 async fn work(server: &Server, drafts: usize) -> Vec<(Company, Uuid)> {
     let mut app = server.connect(APP).await;
-    let companies = [
-        Company::new(&mut app, 1).await,
-        Company::new(&mut app, 2).await,
-    ];
+    let companies = [Company::new(server, 1).await, Company::new(server, 2).await];
     let mut work = Vec::new();
     for number in 0..drafts {
         let (company, series) = match number % 6 {
@@ -360,7 +357,11 @@ async fn cancellations_are_whole_when_postgres_dies() {
         assert!(again.unwrap() == *cancellation);
     }
     for company in [&work[0].0, &work[1].0] {
-        let problems = issuer.verify(company.id).await.unwrap();
+        let problems = checker(&server, signing.key())
+            .await
+            .verify(company.id)
+            .await
+            .unwrap();
         assert_eq!(problems, Vec::<String>::new());
     }
     assert_intact(&server, &signing, 150).await;
@@ -372,7 +373,7 @@ async fn a_note_without_a_signature_leaves_its_invoice_alone() {
     let server = Server::new().await;
     let signing = Signing::start(&server);
     let mut app = server.connect(APP).await;
-    let company = Company::new(&mut app, 1).await;
+    let company = Company::new(&server, 1).await;
     let series = company.add_series(&mut app, "NC", "N").await;
     let good = issuer(&server, signing.key(), signing.program()).await;
     let invoice = company.draft(&mut app).await;
@@ -409,7 +410,7 @@ async fn a_refused_note_is_never_signed() {
     let server = Server::new().await;
     let signing = Signing::start(&server);
     let mut app = server.connect(APP).await;
-    let company = Company::new(&mut app, 1).await;
+    let company = Company::new(&server, 1).await;
     let series = company.add_series(&mut app, "NC", "N").await;
     let good = issuer(&server, signing.key(), signing.program()).await;
     let invoice = company.draft(&mut app).await;
@@ -437,7 +438,7 @@ async fn whoever_changes_what_a_note_corrects_waits_while_it_is_issued() {
     let server = Server::new().await;
     let signing = Signing::start(&server);
     let mut app = server.connect(APP).await;
-    let company = Company::new(&mut app, 1).await;
+    let company = Company::new(&server, 1).await;
     let series = company.add_series(&mut app, "NC", "N").await;
     let good = Arc::new(issuer(&server, signing.key(), signing.program()).await);
     let invoice = company.draft(&mut app).await;
@@ -479,7 +480,7 @@ async fn corrections_of_vat_are_whole_when_postgres_or_the_signing_program_die()
     let mut server = Server::new().await;
     let mut signing = Signing::start(&server);
     let mut app = server.connect(APP).await;
-    let company = Company::new(&mut app, 1).await;
+    let company = Company::new(&server, 1).await;
     let series = [
         company.add_series(&mut app, "NC", "N").await,
         company.add_series(&mut app, "NC", "O").await,
@@ -553,7 +554,11 @@ async fn corrections_of_vat_are_whole_when_postgres_or_the_signing_program_die()
     for note in &told {
         assert!(company.issue(&issuer, note.id).await.unwrap() == *note);
     }
-    let problems = issuer.verify(company.id).await.unwrap();
+    let problems = checker(&server, signing.key())
+        .await
+        .verify(company.id)
+        .await
+        .unwrap();
     assert_eq!(problems, Vec::<String>::new());
     assert_intact(&server, &signing, 90).await;
 }
@@ -564,7 +569,7 @@ async fn notes_are_whole_when_postgres_or_the_signing_program_die() {
     let mut server = Server::new().await;
     let mut signing = Signing::start(&server);
     let mut app = server.connect(APP).await;
-    let company = Company::new(&mut app, 1).await;
+    let company = Company::new(&server, 1).await;
     let series = [
         company.add_series(&mut app, "NC", "N").await,
         company.add_series(&mut app, "NC", "O").await,
@@ -628,7 +633,11 @@ async fn notes_are_whole_when_postgres_or_the_signing_program_die() {
     for note in &told {
         assert!(company.issue(&issuer, note.id).await.unwrap() == *note);
     }
-    let problems = issuer.verify(company.id).await.unwrap();
+    let problems = checker(&server, signing.key())
+        .await
+        .verify(company.id)
+        .await
+        .unwrap();
     assert_eq!(problems, Vec::<String>::new());
     assert_intact(&server, &signing, 120).await;
 }

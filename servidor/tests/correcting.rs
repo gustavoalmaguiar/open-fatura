@@ -143,7 +143,7 @@ impl Notes {
     }
 
     async fn verify(&self) -> Vec<String> {
-        self.it.issuer.verify(self.it.company.id).await.unwrap()
+        self.it.checker.verify(self.it.company.id).await.unwrap()
     }
 
     async fn cancel(&self, document: Uuid) -> Result<(), IssueError> {
@@ -547,7 +547,7 @@ async fn only_corrects_invoices_that_count() {
         assert!(refused(&result, CorrectionError::Cancelled));
     }
     // One of another company, or none at all.
-    let other = Company::new(&mut it.it.app, 1).await;
+    let other = Company::new(&it.it.server, 1).await;
     let theirs = other.draft(&mut it.it.app).await;
     other.issue(&it.it.issuer, theirs).await.unwrap();
     for target in [theirs, Uuid::now_v7()] {
@@ -741,10 +741,10 @@ async fn a_note_is_not_older_than_its_invoice() {
 #[tokio::test]
 async fn never_issues_a_note_over_something_that_was_not_seen() {
     let mut it = notes().await;
-    let Company { id, user, .. } = it.it.company;
+    let Company { id, ana, .. } = it.it.company.clone();
     let draft = it.draft(it.credit, &[(1, "1", "10.01")]).await;
     let issuer = Arc::clone(&it.it.issuer);
-    let seen = async || issuer.draft(id, user, draft).await.unwrap().fingerprint();
+    let seen = async || issuer.draft(id, &ana, draft).await.unwrap().fingerprint();
     let company = it.it.company.clone();
     let issue = async |seen: &str| issuer.issue(company.request(draft, seen)).await;
 
@@ -786,8 +786,8 @@ async fn a_draft_shows_what_was_already_credited() {
     it.discount(&[(1, "0.5", "1")]).await.unwrap();
     it.debit(&[(1, "0.5", "5")]).await.unwrap();
     let draft = it.draft(it.credit, &EVERYTHING).await;
-    let Company { id, user, .. } = it.it.company;
-    let draft = it.it.issuer.draft(id, user, draft).await.unwrap();
+    let Company { id, ana, .. } = it.it.company.clone();
+    let draft = it.it.issuer.draft(id, &ana, draft).await.unwrap();
     let corrects = draft.corrects.as_ref().unwrap();
     assert_eq!(corrects.document_number, "FT A/1");
     assert!(corrects.taxes == it.invoice.taxes);
@@ -837,7 +837,7 @@ async fn changed_documents_are_not_corrected() {
         "update documents set taxes = '[{}]' where document_number = 'FT A/1'",
         "update documents set taxes = '[{\"base\": \"x\"}]' where document_number = 'NC N/1'",
     ] {
-        it.it.company = Company::new(&mut it.it.app, 2).await;
+        it.it.company = Company::new(&it.it.server, 2).await;
         it.credit = it.it.company.add_series(&mut it.it.app, "NC", "N").await;
         it.invoice = it.it.issue().await;
         it.credit(&[(1, "0.5", "10.01")]).await.unwrap();
@@ -856,7 +856,7 @@ async fn changed_documents_are_not_corrected() {
 async fn a_missing_document_stops_the_company() {
     let mut it = notes().await;
     for gone in ["FT A/1", "NC N/1"] {
-        it.it.company = Company::new(&mut it.it.app, 2).await;
+        it.it.company = Company::new(&it.it.server, 2).await;
         it.credit = it.it.company.add_series(&mut it.it.app, "NC", "N").await;
         it.invoice = it.it.issue().await;
         it.credit(&[(1, "0.5", "10.01")]).await.unwrap();
@@ -912,7 +912,7 @@ async fn a_note_shows_that_its_invoice_is_gone() {
 async fn an_unknown_key_does_not_hide_a_changed_note() {
     let mut it = notes().await;
     for changed in [0, 1] {
-        it.it.company = Company::new(&mut it.it.app, 2).await;
+        it.it.company = Company::new(&it.it.server, 2).await;
         it.credit = it.it.company.add_series(&mut it.it.app, "NC", "N").await;
         it.invoice = it.it.issue().await;
         let mut notes = Vec::new();
@@ -1002,7 +1002,7 @@ async fn an_invoice_with_changed_notes_is_not_cancelled() {
         forged,
         "update document_lines set quantity = 0.01 where corrects_line is not null",
     ] {
-        it.it.company = Company::new(&mut it.it.app, 2).await;
+        it.it.company = Company::new(&it.it.server, 2).await;
         it.credit = it.it.company.add_series(&mut it.it.app, "NC", "N").await;
         it.invoice = it.it.issue().await;
         it.credit(&[(1, "0.5", "10.01")]).await.unwrap();
@@ -1216,7 +1216,12 @@ async fn the_database_refuses_notes_out_of_place() {
              reason, content_hash from cancellations limit 1",
         other_invoice.id
     );
-    let error = it.it.company.run(&mut owner, &cancel).await.unwrap_err();
+    let error = it
+        .it
+        .company
+        .run_as(&it.it.company.chefe, &mut owner, &cancel)
+        .await
+        .unwrap_err();
     assert_eq!(message(error), "the document has notes that still count");
 }
 
@@ -1342,7 +1347,7 @@ async fn a_company_never_corrects_the_invoice_of_another() {
     let mut it = notes().await;
     let note = it.credit(&[(1, "0.5", "10.01")]).await.unwrap();
     let mut app = it.it.server.connect(APP).await;
-    let other = Company::new(&mut app, 1).await;
+    let other = Company::new(&it.it.server, 1).await;
     let series = other.add_series(&mut app, "NC", "N").await;
     let mine = other.draft(&mut app).await;
     let forged = Document {
@@ -1835,9 +1840,9 @@ async fn notes_around_a_correction_have_their_dates_in_order() {
 #[tokio::test]
 async fn a_correction_of_a_line_that_does_not_exist_can_be_fixed() {
     let mut it = notes().await;
-    let Company { id, user, .. } = it.it.company;
+    let Company { id, ana, .. } = it.it.company.clone();
     let draft = it.vat_draft(it.credit, &[(9, "RED", "6", "")]).await;
-    let seen = it.it.issuer.draft(id, user, draft).await.unwrap();
+    let seen = it.it.issuer.draft(id, &ana, draft).await.unwrap();
     assert!(seen.lines[0].vat_correction.is_none());
     assert!(invalid(&it.it.try_issue(draft).await, "References"));
     it.run("update draft_lines set corrects_line = 1").await;
@@ -1846,7 +1851,7 @@ async fn a_correction_of_a_line_that_does_not_exist_can_be_fixed() {
     let draft = it.vat_draft(it.credit, &[TO_REDUCED]).await;
     it.run("update drafts set corrects_document_id = null")
         .await;
-    assert!(it.it.issuer.draft(id, user, draft).await.is_ok());
+    assert!(it.it.issuer.draft(id, &ana, draft).await.is_ok());
     let result = it.it.try_issue(draft).await;
     assert!(matches!(result, Err(IssueError::Invalid(_))));
 }
@@ -2057,24 +2062,24 @@ async fn nothing_comes_before_the_cancellation_of_a_later_note() {
 #[tokio::test]
 async fn a_draft_shows_the_vat_it_would_correct() {
     let mut it = notes().await;
-    let Company { id, user, .. } = it.it.company;
+    let Company { id, ana, .. } = it.it.company.clone();
     it.invoice_of(&[("10", "100", "NOR", "23")]).await;
     let draft = it.vat_draft(it.credit, &[TO_REDUCED]).await;
     let issuer = Arc::clone(&it.it.issuer);
-    let seen = issuer.draft(id, user, draft).await.unwrap();
+    let seen = issuer.draft(id, &ana, draft).await.unwrap();
     let vat = seen.lines[0].vat_correction.as_ref().unwrap();
     assert_eq!([&vat.charged_vat, &vat.due_vat], ["230.00", "60.00"]);
     it.credit(&[(1, "5", "100")]).await.unwrap();
     let old = seen.fingerprint();
     let result = issuer.issue(it.it.company.request(draft, &old)).await;
     assert!(matches!(result, Err(IssueError::DraftChanged)));
-    let seen = issuer.draft(id, user, draft).await.unwrap();
+    let seen = issuer.draft(id, &ana, draft).await.unwrap();
     let vat = seen.lines[0].vat_correction.as_ref().unwrap();
     assert_eq!([&vat.charged_vat, &vat.due_vat], ["115.00", "30.00"]);
     it.it.try_issue(draft).await.unwrap();
     // The next one sees what is left, and the rate it has now.
     let next = it.draft(it.credit, &[(1, "1", "100")]).await;
-    let seen = issuer.draft(id, user, next).await.unwrap();
+    let seen = issuer.draft(id, &ana, next).await.unwrap();
     let left = &seen.corrects.as_ref().unwrap().left;
     assert_eq!(left.len(), 1);
     let left = [&left[0].vat_percent, &left[0].base, &left[0].vat];
@@ -2251,7 +2256,12 @@ async fn the_database_refuses_corrections_of_vat_out_of_place() {
         "insert into cancellations select company_id, '{earlier}', user_code, system_entry_date,
              saved_at, reason, content_hash from cancellations limit 1"
     );
-    let error = it.it.company.run(&mut owner, &cancel).await.unwrap_err();
+    let error = it
+        .it
+        .company
+        .run_as(&it.it.company.chefe, &mut owner, &cancel)
+        .await
+        .unwrap_err();
     let expected = "there are later notes that depend on this one";
     assert_eq!(message(error), expected);
 }
@@ -2271,7 +2281,7 @@ async fn a_changed_correction_of_vat_stops_the_company() {
         "charged_vat_category = null, charged_vat_percent = null, vat_base = null,
              charged_vat = null, due_vat = null, corrects_after = null",
     ] {
-        it.it.company = Company::new(&mut it.it.app, 2).await;
+        it.it.company = Company::new(&it.it.server, 2).await;
         it.credit = it.it.company.add_series(&mut it.it.app, "NC", "N").await;
         it.invoice_of(&[("10", "100", "NOR", "23")]).await;
         let earlier = it.credit(&[(1, "1", "100")]).await.unwrap();

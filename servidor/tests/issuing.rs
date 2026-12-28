@@ -5,12 +5,14 @@
 mod common;
 
 use common::{
-    ADMIN, APP, Company, OWNER, Server, Signing, assert_intact, message, producer, saving, setup,
+    ADMIN, APP, CHECKS, Company, OWNER, Server, Signing, assert_intact, hash_of, message, producer,
+    saving, setup,
 };
 use open_fatura_assinatura::{SignRequest, Signer};
 use open_fatura_motor::{NumberingError, Warning};
 use open_fatura_servidor::{
-    Document, ExportRequest, IssueError, Issuer, Keys, Period, SignerError,
+    Access, Checker, Document, ExportRequest, IssueError, Issuer, Keys, Period, Session,
+    SessionLimits, SignerError,
 };
 use sqlx::postgres::PgConnection;
 use sqlx::{AssertSqlSafe, Connection, Executor};
@@ -123,7 +125,7 @@ async fn the_same_draft_gives_the_same_document() {
 #[tokio::test]
 async fn numbers_have_no_gaps_when_many_issue_at_once() {
     let mut it = setup().await;
-    let other = Company::new(&mut it.app, 1).await;
+    let other = Company::new(&it.server, 1).await;
     let mut work = Vec::new();
     for number in 0..120 {
         let (company, series) = match number % 6 {
@@ -196,7 +198,7 @@ async fn a_date_in_the_future_needs_confirmation() {
     let document = it.try_issue_confirming(draft, &warnings).await.unwrap();
     assert_eq!(document.document_number, "FT A/1");
     assert_eq!(document.date, "2999-01-01");
-    let log = "select user_code || ' ' || action from audit_log";
+    let log = "select user_code || ' ' || action from audit_log where action like 'confirmed%'";
     assert_eq!(
         it.company.get::<String>(&mut it.app, log).await,
         "ana confirmed a date in the future"
@@ -238,7 +240,7 @@ async fn the_order_is_checked_in_utc() {
     let mut it = setup().await;
     let lisbon = it.issue().await;
     let change = "update companies set time_zone = 'Atlantic/Azores'";
-    it.company.run(&mut it.app, change).await.unwrap();
+    it.as_owner(change).await;
     let draft = it.company.draft(&mut it.app).await;
     // In the first hour of the day in Lisbon, the Azores are still in the day before.
     let azores = match it.try_issue(draft).await {
@@ -252,7 +254,7 @@ async fn the_order_is_checked_in_utc() {
 #[tokio::test]
 async fn refuses_what_cannot_be_issued() {
     let mut it = setup().await;
-    let other = Company::new(&mut it.app, 1).await;
+    let other = Company::new(&it.server, 1).await;
     let theirs = other.draft(&mut it.app).await;
     assert!(matches!(
         it.try_issue(theirs).await,
@@ -263,7 +265,7 @@ async fn refuses_what_cannot_be_issued() {
 
     let draft = it.company.draft(&mut it.app).await;
     let stranger = Company {
-        user: other.user,
+        ana: other.ana.clone(),
         ..it.company.clone()
     };
     let result = stranger.issue(&it.issuer, draft).await;
@@ -356,13 +358,13 @@ async fn refuses_what_cannot_be_issued() {
 
     let draft = it.company.draft(&mut it.app).await;
     let leave = "update memberships set removed_at = now()";
-    it.company.run(&mut it.app, leave).await.unwrap();
+    it.as_owner(leave).await;
     assert!(matches!(
         it.try_issue(draft).await,
         Err(IssueError::UnknownUser)
     ));
     let back = "update memberships set removed_at = null";
-    it.company.run(&mut it.app, back).await.unwrap();
+    it.as_owner(back).await;
     let close = "update series set closed_at = now() where code = 'A'";
     it.company.run(&mut it.app, close).await.unwrap();
     assert!(matches!(
@@ -382,7 +384,7 @@ async fn never_issues_something_else_than_what_was_seen() {
     let move_line = format!(
         "update draft_lines set draft_id = '{other}', line_number = 9 where line_number = 3 and draft_id = '{draft}'"
     );
-    let Company { id, user, .. } = it.company;
+    let Company { id, ana, .. } = it.company.clone();
     for change in [
         "update draft_lines set unit_price = 200 where line_number = 1",
         "update drafts set date = '2999-01-01'",
@@ -395,7 +397,7 @@ async fn never_issues_something_else_than_what_was_seen() {
     ] {
         let seen = it
             .issuer
-            .draft(id, user, draft)
+            .draft(id, &ana, draft)
             .await
             .unwrap()
             .fingerprint();
@@ -405,7 +407,7 @@ async fn never_issues_something_else_than_what_was_seen() {
     }
     let seen = it
         .issuer
-        .draft(id, user, draft)
+        .draft(id, &ana, draft)
         .await
         .unwrap()
         .fingerprint();
@@ -418,21 +420,72 @@ async fn never_issues_something_else_than_what_was_seen() {
     assert!(it.issuer.issue(request).await.unwrap().document == document);
 }
 
+/// The tables only ask for a session when there is something to show, and here there is nothing. It can't
+/// look like the draft had gone away.
+#[tokio::test]
+async fn an_empty_company_also_needs_a_session() {
+    let it = setup().await;
+    let empty = Company::new(&it.server, 0).await;
+    let nobody = Session::parse(&"0".repeat(64)).unwrap();
+    for (session, signed_out) in [(&nobody, true), (&it.company.chefe, false)] {
+        let company = Company {
+            ana: session.clone(),
+            chefe: session.clone(),
+            ..empty.clone()
+        };
+        let nothing = Uuid::now_v7();
+        let export = ExportRequest {
+            company: empty.id,
+            session,
+            period: Period::Year(2026),
+            path: &it.server.folder().join("saft.xml"),
+        };
+        for (what, result) in [
+            (
+                "issue",
+                it.issuer
+                    .issue(company.request(nothing, ""))
+                    .await
+                    .map(drop),
+            ),
+            (
+                "draft",
+                it.issuer.draft(empty.id, session, nothing).await.map(drop),
+            ),
+            (
+                "cancel",
+                company.cancel(&it.issuer, nothing, "x").await.map(drop),
+            ),
+            ("export", it.issuer.export_saft(export).await.map(drop)),
+        ] {
+            let right = match result {
+                Err(IssueError::SignedOut) => signed_out,
+                Err(IssueError::UnknownUser) => !signed_out,
+                _ => false,
+            };
+            assert!(right, "{what}: {result:?}");
+        }
+    }
+    // Whoever works there only finds nothing.
+    let result = empty.issue(&it.issuer, Uuid::now_v7()).await;
+    assert!(matches!(result, Err(IssueError::NotFound)));
+}
+
 /// An issued document has the customer's data, so it isn't for everyone who knows its identifier.
 #[tokio::test]
 async fn only_users_of_the_company_get_its_documents() {
     let mut it = setup().await;
     let draft = it.company.draft(&mut it.app).await;
-    let other = Company::new(&mut it.app, 1).await;
+    let other = Company::new(&it.server, 1).await;
     it.try_issue(draft).await.unwrap();
     let stranger = Company {
-        user: other.user,
+        ana: other.ana.clone(),
         ..it.company.clone()
     };
     let result = it.issuer.issue(stranger.request(draft, "")).await;
     assert!(matches!(result, Err(IssueError::UnknownUser)));
     let leave = "update memberships set removed_at = now()";
-    it.company.run(&mut it.app, leave).await.unwrap();
+    it.as_owner(leave).await;
     let result = it.issuer.issue(it.company.request(draft, "")).await;
     assert!(matches!(result, Err(IssueError::UnknownUser)));
 }
@@ -515,7 +568,7 @@ async fn a_changed_document_stops_the_company() {
         "update series set last_number = 2 where code = 'A'",
         "update series set last_number = 0, last_saved_at = null where code = 'A'",
     ] {
-        it.company = Company::new(&mut it.app, 2).await;
+        it.company = Company::new(&it.server, 2).await;
         it.issue().await;
         it.tamper(change).await;
         let draft = it.company.draft(&mut it.app).await;
@@ -538,13 +591,13 @@ async fn checking_the_company_finds_older_changes() {
     }
     it.issue_in(1).await;
     assert_eq!(
-        it.issuer.verify(it.company.id).await.unwrap(),
+        it.checker.verify(it.company.id).await.unwrap(),
         Vec::<String>::new()
     );
     it.tamper("update documents set customer_name = 'Outro' where document_number = 'FT A/2'")
         .await;
     assert!(!it.is_stopped().await);
-    let problems = it.issuer.verify(it.company.id).await.unwrap();
+    let problems = it.checker.verify(it.company.id).await.unwrap();
     assert_eq!(
         problems,
         ["FT A/2: the content isn't the one that was issued"]
@@ -552,7 +605,7 @@ async fn checking_the_company_finds_older_changes() {
     assert!(it.is_stopped().await);
 
     // Checking again finds the same problem, and doesn't repeat it.
-    it.issuer.verify(it.company.id).await.unwrap();
+    it.checker.verify(it.company.id).await.unwrap();
     let count = "select count(*) from integrity_failures";
     assert_eq!(it.company.get::<i64>(&mut it.app, count).await, 1);
 
@@ -565,7 +618,7 @@ async fn checking_the_company_finds_older_changes() {
 
     // The document is still changed, so the next check stops the company again. The report isn't
     // enough: the original has to come back from a copy.
-    it.issuer.verify(it.company.id).await.unwrap();
+    it.checker.verify(it.company.id).await.unwrap();
     assert!(it.is_stopped().await);
 }
 
@@ -578,7 +631,7 @@ async fn checking_the_company_finds_missing_documents() {
     let last = "with l as (delete from document_lines where document_id in
         (select id from documents where number = 3)) delete from documents where number = 3";
     it.tamper(last).await;
-    let problems = it.issuer.verify(it.company.id).await.unwrap();
+    let problems = it.checker.verify(it.company.id).await.unwrap();
     assert_eq!(
         problems,
         ["the series FT A is at 3, but its last document is 2"]
@@ -597,7 +650,7 @@ async fn checking_the_company_finds_another_time_in_the_series() {
             "update series set last_saved_at = {change} where code = 'A'"
         ))
         .await;
-        let problems = it.issuer.verify(it.company.id).await.unwrap();
+        let problems = it.checker.verify(it.company.id).await.unwrap();
         let expected = "the series FT A doesn't have the time of its last document";
         assert_eq!(problems, [expected], "{change}");
     }
@@ -617,14 +670,14 @@ async fn checking_the_company_ends_even_with_a_huge_number() {
     let patience = Duration::from_secs(5);
     it.tamper("update documents set number = 1000000000000")
         .await;
-    let check = tokio::time::timeout(patience, it.issuer.verify(it.company.id));
+    let check = tokio::time::timeout(patience, it.checker.verify(it.company.id));
     let problems = check.await.unwrap().unwrap();
     let expected = "the series FT A is at 1, but its last document is 1000000000000";
     assert_eq!(problems, [expected]);
     // The series agrees now, but there's nothing in between.
     it.tamper("update series set last_number = 1000000000000 where code = 'A'")
         .await;
-    let check = tokio::time::timeout(patience, it.issuer.verify(it.company.id));
+    let check = tokio::time::timeout(patience, it.checker.verify(it.company.id));
     let problems = check.await.unwrap().unwrap();
     assert_eq!(problems, ["the series FT A has documents missing after 0"]);
 }
@@ -649,7 +702,7 @@ async fn the_two_numbers_of_a_document_have_to_agree() {
         it.try_issue(draft).await,
         Err(IssueError::Stopped)
     ));
-    let problems = it.issuer.verify(it.company.id).await.unwrap();
+    let problems = it.checker.verify(it.company.id).await.unwrap();
     assert_eq!(
         problems,
         ["FT A/2: the number isn't the one that was signed"]
@@ -683,7 +736,7 @@ async fn documents_stay_in_their_company_and_series() {
 
     // To another company, with everything that goes with it.
     let mut it = setup().await;
-    let other = Company::new(&mut it.app, 0).await.id;
+    let other = Company::new(&it.server, 0).await.id;
     it.issue().await;
     let mut admin = it.server.connect(ADMIN).await;
     let without_triggers = "set session_replication_role = replica";
@@ -692,7 +745,7 @@ async fn documents_stay_in_their_company_and_series() {
         let change = format!("update {table} set company_id = '{other}'");
         admin.execute(AssertSqlSafe(change)).await.unwrap();
     }
-    let problems = it.issuer.verify(other).await.unwrap();
+    let problems = it.checker.verify(other).await.unwrap();
     assert_eq!(
         problems,
         ["FT A/1: the content isn't the one that was issued"]
@@ -705,7 +758,7 @@ async fn checking_the_company_finds_documents_without_a_series() {
     it.issue().await;
     it.issue().await;
     it.tamper("delete from series where code = 'A'").await;
-    let problems = it.issuer.verify(it.company.id).await.unwrap();
+    let problems = it.checker.verify(it.company.id).await.unwrap();
     assert_eq!(problems, ["documents without a series: 2"]);
     assert!(it.is_stopped().await);
 }
@@ -750,7 +803,7 @@ async fn never_gives_a_changed_document_as_the_original() {
         "update documents set customer_name = 'Outro'",
         "update documents set taxes = '[{}]'",
     ] {
-        it.company = Company::new(&mut it.app, 2).await;
+        it.company = Company::new(&it.server, 2).await;
         let draft = it.company.draft(&mut it.app).await;
         it.try_issue(draft).await.unwrap();
         it.tamper(change).await;
@@ -774,7 +827,7 @@ async fn an_unknown_key_does_not_hide_other_changes() {
         ..first
     };
     it.replace(&mut unknown).await;
-    let result = it.issuer.verify(it.company.id).await;
+    let result = it.checker.verify(it.company.id).await;
     let error = result.unwrap_err();
     assert!(matches!(
         error,
@@ -807,7 +860,7 @@ async fn a_new_hash_does_not_hide_a_change() {
         it.try_issue(second.id).await,
         Err(IssueError::Stopped)
     ));
-    let problems = it.issuer.verify(company).await.unwrap();
+    let problems = it.checker.verify(company).await.unwrap();
     let mismatch = "FT A/2: the signature doesn't match the document";
     assert_eq!(problems, [mismatch]);
 
@@ -825,7 +878,7 @@ async fn a_new_hash_does_not_hide_a_change() {
         ..second.clone()
     };
     it.replace(&mut changed).await;
-    let problems = it.issuer.verify(company).await.unwrap();
+    let problems = it.checker.verify(company).await.unwrap();
     assert_eq!(problems, ["FT A/2: the chain of signatures is broken"]);
 
     // The last one, which is checked before issuing the next.
@@ -834,7 +887,7 @@ async fn a_new_hash_does_not_hide_a_change() {
     let close = "update integrity_failures set closed_at = now(), report = 'Relatório'";
     it.company.run(&mut owner, close).await.unwrap();
     assert_eq!(
-        it.issuer.verify(company).await.unwrap(),
+        it.checker.verify(company).await.unwrap(),
         Vec::<String>::new()
     );
     let mut changed = Document {
@@ -886,7 +939,7 @@ async fn whoever_left_while_waiting_issues_nothing() {
         sleep(Duration::from_millis(10)).await;
     }
     let leave = "update memberships set removed_at = now() where code = 'ana'";
-    it.company.run(&mut it.app, leave).await.unwrap();
+    it.as_owner(leave).await;
     busy.execute("rollback").await.unwrap();
     let result = issuing.await.unwrap();
     assert!(matches!(result, Err(IssueError::UnknownUser)));
@@ -929,14 +982,16 @@ async fn the_company_goes_as_a_parameter() {
     let path = it.server.folder().join("saft.xml");
     let request = ExportRequest {
         company: company.id,
-        user: company.admin,
+        session: &company.chefe,
         period: Period::Year(2026),
         path: &path,
     };
     let mut seen = Vec::new();
     let document = watch(&mut it.app, &mut seen, company.issue(&issuer, draft)).await;
     let document = document.unwrap();
-    let problems = watch(&mut it.app, &mut seen, issuer.verify(company.id)).await;
+    let mut checks = it.server.connect(CHECKS).await;
+    let checking = it.checker.verify(company.id);
+    let problems = watch(&mut checks, &mut seen, checking).await;
     assert_eq!(problems.unwrap(), Vec::<String>::new());
     let export = watch(&mut it.app, &mut seen, issuer.export_saft(request)).await;
     export.unwrap();
@@ -948,25 +1003,103 @@ async fn the_company_goes_as_a_parameter() {
         "begin isolation level read committed",
         "begin isolation level repeatable read read only",
         "select set_config('open_fatura.company_id', $1, true)",
+        // Of the session.
+        "with chosen as materialized",
     ] {
         assert!(
             seen.iter().any(|it| it.starts_with(start)),
             "{start}: {seen:#?}"
         );
     }
-    let series = company.series[0];
-    for value in [
+    let sessions = [&company.ana, &company.chefe].map(|it| it.expose());
+    let hashes = sessions.each_ref().map(|it| hash_of(it));
+    let ids = [
         company.id,
         company.user,
         company.admin,
         company.customer,
-        series,
+        company.series[0],
         draft,
-    ] {
-        let value = value.to_string();
+    ];
+    let ids = ids.map(|it| it.to_string());
+    for value in ids.into_iter().chain(sessions).chain(hashes) {
         let with_value = seen.iter().find(|it| it.contains(&value));
         assert_eq!(with_value, None);
     }
+}
+
+/// The rule of the session also refuses this, but not to the owner of the tables. So these two functions
+/// have to know it by themselves.
+#[tokio::test]
+async fn the_code_of_whoever_left_is_not_given() {
+    let it = setup().await;
+    let (user, series) = (it.company.user, it.company.series[0]);
+    let mut owner = it.server.connect(OWNER).await;
+    let code = format!("select coalesce(active_code('{user}'), 'nobody')");
+    assert_eq!(it.company.get::<String>(&mut owner, &code).await, "ana");
+    let locking = |user_code: &str| {
+        format!(
+            "select coalesce(user_code, 'nobody') = '{user_code}'
+             from lock_series('{series}', '{user}')"
+        )
+    };
+    let locked = it.company.get::<bool>(&mut owner, &locking("ana")).await;
+    assert!(locked);
+
+    let mut busy = it.server.connect(ADMIN).await;
+    busy.execute("begin; select from series for update")
+        .await
+        .unwrap();
+    let waiting = tokio::spawn({
+        let (company, sql) = (it.company.clone(), locking("nobody"));
+        async move { company.get::<bool>(&mut owner, &sql).await }
+    });
+    let locks = "select count(*) from pg_stat_activity
+        where wait_event_type = 'Lock' and usename = 'open_fatura_owner'";
+    let mut other = it.server.connect(ADMIN).await;
+    while !waiting.is_finished() && it.company.get::<i64>(&mut other, locks).await == 0 {
+        sleep(Duration::from_millis(10)).await;
+    }
+    it.as_owner("update memberships set removed_at = now() where code = 'ana'")
+        .await;
+    busy.execute("rollback").await.unwrap();
+    assert!(waiting.await.unwrap(), "the code of who left");
+    let mut owner = it.server.connect(OWNER).await;
+    assert_eq!(it.company.get::<String>(&mut owner, &code).await, "nobody");
+}
+
+/// The same with someone who signs out in another tab. The number isn't used.
+#[tokio::test]
+async fn a_session_that_ends_while_waiting_issues_nothing() {
+    let mut it = setup().await;
+    let draft = it.company.draft(&mut it.app).await;
+    let mut busy = it.server.connect(ADMIN).await;
+    busy.execute("begin; select from series for update")
+        .await
+        .unwrap();
+    let issuing = tokio::spawn({
+        let (issuer, company) = (Arc::clone(&it.issuer), it.company.clone());
+        async move { company.issue(&issuer, draft).await }
+    });
+    let waiting = "select count(*) from pg_stat_activity
+        where wait_event_type = 'Lock' and usename = 'open_fatura_app'";
+    let mut other = it.server.connect(ADMIN).await;
+    while !issuing.is_finished() && it.company.get::<i64>(&mut other, waiting).await == 0 {
+        sleep(Duration::from_millis(10)).await;
+    }
+    let pool = it.server.pool(APP).await;
+    let access = Access::new(pool, SessionLimits::default()).await.unwrap();
+    access.sign_out(&it.company.ana).await.unwrap();
+    busy.execute("rollback").await.unwrap();
+    let result = issuing.await.unwrap();
+    assert!(matches!(result, Err(IssueError::SignedOut)));
+    // It isn't a changed document, so the company goes on with someone else.
+    let company = Company {
+        ana: it.company.chefe.clone(),
+        ..it.company.clone()
+    };
+    let document = company.issue(&it.issuer, draft).await.unwrap();
+    assert_eq!((document.number, document.user_code.as_str()), (1, "chefe"));
 }
 
 /// Issuing takes the same time in a large company, because it never goes through all of its rows.
@@ -1025,7 +1158,8 @@ async fn issuing_reads_the_same_in_a_company_with_thousands_of_rows() {
     let log = "insert into audit_log (company_id, action, details)
         select company_id, action,
             details || jsonb_build_object('document_id', lpad(to_hex(n), 32, '0'))
-        from (select * from audit_log limit 1) as one, generate_series(1, 5000) n";
+        from (select * from audit_log where action = 'cancelled a document') as one,
+            generate_series(1, 5000) n";
     assert_eq!(it.company.run(&mut admin, log).await.unwrap(), 5000);
     admin.execute("vacuum analyze").await.unwrap();
     // The server counts what each connection read when it closes.
@@ -1053,7 +1187,7 @@ async fn issuing_reads_the_same_in_a_company_with_thousands_of_rows() {
     assert!((1..1000).contains(&rows), "{rows} rows");
 }
 
-/// A connection goes from one company to another, and can't take the first one with it.
+/// A connection goes from one company to another, and can't take the first one with it, or its person.
 #[tokio::test]
 async fn the_company_does_not_stay_in_the_connection() {
     let mut it = setup().await;
@@ -1065,11 +1199,10 @@ async fn the_company_does_not_stay_in_the_connection() {
         .unwrap();
     let draft = it.company.draft(&mut it.app).await;
     it.company.issue(&issuer, draft).await.unwrap();
-    let seen: i64 = sqlx::query_scalar("select count(*) from companies")
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-    assert_eq!(seen, 0);
+    let left = "select concat(current_setting('open_fatura.company_id', true),
+        current_setting('open_fatura.session', true))";
+    let left: String = sqlx::query_scalar(left).fetch_one(&pool).await.unwrap();
+    assert_eq!(left, "");
 }
 
 #[tokio::test]
@@ -1100,8 +1233,10 @@ async fn an_old_page_does_not_bring_back_an_issued_draft() {
         ..first
     };
     let company = it.company.id;
-    let set = format!("begin; set local open_fatura.company_id = '{company}'");
-    it.app.execute(AssertSqlSafe(set)).await.unwrap();
+    it.app
+        .execute(AssertSqlSafe(it.company.begin()))
+        .await
+        .unwrap();
     it.app
         .execute(AssertSqlSafe(saving(&document, 0)))
         .await
@@ -1207,20 +1342,79 @@ async fn a_series_goes_on_with_a_new_key() {
         assert_eq!((document.number, document.key_version), (number, 2));
     }
     let company = it.company.id;
-    assert_eq!(issuer.verify(company).await.unwrap(), Vec::<String>::new());
+    let keys = Keys::from([(1, it.signing.key()), (2, new.key())]);
+    let pool = it.server.pool(CHECKS).await;
+    let checker = Checker::new(pool.clone(), keys).await.unwrap();
+    assert_eq!(checker.verify(company).await.unwrap(), Vec::<String>::new());
 
     // Without the old key, nothing says whether the first document is intact. That's a mistake in
     // the settings, and not a changed document, so the company doesn't stop.
     let only_new = Keys::from([(2, new.key())]);
-    let forgot = Issuer::new(pool, only_new, new.program(), producer())
-        .await
-        .unwrap();
+    let forgot = Checker::new(pool, only_new).await.unwrap();
     let result = forgot.verify(company).await;
     assert!(matches!(
         result,
         Err(IssueError::Signer(SignerError::UnknownKey(1)))
     ));
     assert!(!it.is_stopped().await);
+}
+
+/// Despacho n.º 8632/2014, 3.1.3. An error in a company can't hide what happened in the next ones.
+#[tokio::test]
+async fn the_daily_check_goes_through_every_company() {
+    let mut it = setup().await;
+    // The checks go in the order in which the companies were created.
+    let first = it.company.clone();
+    let new = Signing::with_version(&it.server, 2);
+    let pool = it.server.pool(APP).await;
+    let keys = Keys::from([(1, it.signing.key()), (2, new.key())]);
+    let issuer = Issuer::new(pool, keys, new.program(), producer())
+        .await
+        .unwrap();
+    let draft = first.draft(&mut it.app).await;
+    first.issue(&issuer, draft).await.unwrap();
+    let intact = Company::new(&it.server, 1).await;
+    let draft = intact.draft(&mut it.app).await;
+    intact.issue(&it.issuer, draft).await.unwrap();
+    it.company = Company::new(&it.server, 2).await;
+    it.issue().await;
+    it.issue().await;
+    it.tamper("update documents set customer_name = 'Outro' where number = 1")
+        .await;
+    let checked = it.checker.verify_all().await.unwrap();
+    let companies: Vec<_> = checked.iter().map(|it| it.company).collect();
+    assert_eq!(companies, [first.id, intact.id, it.company.id]);
+    assert!(matches!(
+        checked[0].result,
+        Err(IssueError::Signer(SignerError::UnknownKey(2)))
+    ));
+    assert!(checked[1].result.as_ref().unwrap().is_empty());
+    assert_eq!(checked[2].result.as_ref().unwrap().len(), 1);
+    assert!(it.is_stopped().await);
+}
+
+/// With the wrong account there is an error, and no company looks changed.
+#[tokio::test]
+async fn issuing_and_checking_have_accounts_of_their_own() {
+    let mut it = setup().await;
+    let draft = it.company.draft(&mut it.app).await;
+    let keys = Keys::from([(1, it.signing.key())]);
+    let wrong = Checker::new(it.server.pool(APP).await, keys.clone())
+        .await
+        .unwrap();
+    let result = wrong.verify(it.company.id).await;
+    assert!(matches!(result, Err(IssueError::SignedOut)));
+    let pool = it.server.pool(CHECKS).await;
+    let wrong = Issuer::new(pool, keys.clone(), it.signing.program(), producer())
+        .await
+        .unwrap();
+    let result = it.company.issue(&wrong, draft).await;
+    assert!(matches!(result, Err(IssueError::Database(_))));
+    assert_eq!(it.try_issue(draft).await.unwrap().number, 1);
+    for role in [ADMIN, OWNER] {
+        let pool = it.server.pool(role).await;
+        assert!(Checker::new(pool, keys.clone()).await.is_err(), "{role}");
+    }
 }
 
 /// The QR code takes 70 characters of ATCUD. The code of a series never changes, so a series with

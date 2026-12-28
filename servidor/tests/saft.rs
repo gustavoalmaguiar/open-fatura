@@ -9,12 +9,14 @@ use common::{ADMIN, APP, Company, OWNER, Setup, producer, setup};
 use open_fatura_motor::Warning;
 use open_fatura_motor::saft::SaftError;
 use open_fatura_servidor::{
-    Document, Export, ExportRequest, IssueError, Issuer, Keys, Period, Producer,
+    Access, AccessError, Document, Export, ExportRequest, Invitation, IssueError, Issuer, Keys,
+    Period, Producer, Role, Session, SessionLimits,
 };
-use sqlx::{Executor, PgConnection};
+use sqlx::{Executor, PgConnection, Row};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
+use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::task::JoinHandle;
@@ -51,7 +53,7 @@ async fn export(it: &Setup, period: Period) -> Result<(Export, String), IssueErr
     let path = folder(it).join("saft.xml");
     let request = ExportRequest {
         company: it.company.id,
-        user: it.company.admin,
+        session: &it.company.chefe,
         period,
         path: &path,
     };
@@ -87,7 +89,7 @@ async fn export_half_way(it: &Setup) -> (PgConnection, JoinHandle<Result<Export,
     let exporting = tokio::spawn(async move {
         let request = ExportRequest {
             company: company.id,
-            user: company.admin,
+            session: &company.chefe,
             period: YEAR,
             path: &path,
         };
@@ -537,8 +539,19 @@ async fn the_file_is_of_a_single_moment() {
     let mut it = setup().await;
     issue(&mut it, "2026-01-01", "").await;
     let (mut admin, exporting) = export_half_way(&it).await;
-    issue(&mut it, "2026-01-01", "").await;
+    // Issuing also writes in the log, so the export has to stay there without the lock.
+    let waiting = "select pid from pg_stat_activity
+        where wait_event_type = 'Lock' and usename = 'open_fatura_app'";
+    let process: i32 = admin.fetch_one(waiting).await.unwrap().get(0);
+    let signal = |name: &str| {
+        let mut kill = Command::new("kill");
+        let done = kill.args([name, &process.to_string()]).status().unwrap();
+        assert!(done.success());
+    };
+    signal("-STOP");
     admin.execute("rollback").await.unwrap();
+    issue(&mut it, "2026-01-01", "").await;
+    signal("-CONT");
     assert_eq!(exporting.await.unwrap().unwrap().documents, 1);
     let text = windows_1252(&fs::read(folder(&it).join("saft.xml")).unwrap());
     assert_eq!(all(&text, "InvoiceNo"), ["FT A/1"]);
@@ -581,29 +594,77 @@ async fn a_file_with_many_documents_and_customers() {
     assert_eq!(all(&text, "TotalCredit"), ["105120.015"]);
 }
 
+/// It reads everything as it was when it started, but the log has to say who exported.
+#[tokio::test]
+async fn a_session_that_ends_half_way_leaves_no_file() {
+    let mut it = setup().await;
+    issue(&mut it, "2026-01-01", "").await;
+    let (mut admin, exporting) = export_half_way(&it).await;
+    let pool = it.server.pool(APP).await;
+    let access = Access::new(pool, SessionLimits::default()).await.unwrap();
+    access.sign_out(&it.company.chefe).await.unwrap();
+    admin.execute("rollback").await.unwrap();
+    let result = exporting.await.unwrap();
+    assert!(matches!(result, Err(IssueError::SignedOut)));
+    assert_eq!(files(&it), Vec::<String>::new());
+    assert!(!it.is_stopped().await);
+}
+
+/// The role is confirmed again before the file has its name.
+#[tokio::test]
+async fn whoever_loses_the_role_half_way_leaves_no_file() {
+    let mut it = setup().await;
+    issue(&mut it, "2026-01-01", "").await;
+    let (mut admin, exporting) = export_half_way(&it).await;
+    it.as_owner("update memberships set role = 'member' where code = 'chefe'")
+        .await;
+    admin.execute("rollback").await.unwrap();
+    let result = exporting.await.unwrap();
+    assert!(matches!(result, Err(IssueError::NotAllowed)), "{result:?}");
+    assert_eq!(files(&it), Vec::<String>::new());
+}
+
 #[tokio::test]
 async fn only_an_administrator_of_the_company_exports() {
     let mut it = setup().await;
     issue(&mut it, "2026-01-01", "").await;
-    let other = Company::new(&mut it.app, 1).await;
+    let other = Company::new(&it.server, 1).await;
     let path = folder(&it).join("saft.xml");
     let request = ExportRequest {
         company: it.company.id,
-        user: it.company.user,
+        session: &it.company.ana,
         period: YEAR,
         path: &path,
     };
     let result = it.issuer.export_saft(request).await;
     assert!(matches!(result, Err(IssueError::NotAllowed)));
-    for (company, user) in [
-        (it.company.id, other.admin),
-        (other.id, it.company.admin),
-        (it.company.id, Uuid::nil()),
-        (Uuid::nil(), it.company.admin),
+    // The role comes first: they aren't even told what is wrong with the period.
+    let result = it
+        .issuer
+        .export_saft(ExportRequest {
+            period: Period::Month {
+                year: 2026,
+                month: 13,
+            },
+            ..request
+        })
+        .await;
+    assert!(matches!(result, Err(IssueError::NotAllowed)), "{result:?}");
+    let nobody = Session::parse(&"0".repeat(64)).unwrap();
+    let request = ExportRequest {
+        session: &nobody,
+        ..request
+    };
+    let result = it.issuer.export_saft(request).await;
+    assert!(matches!(result, Err(IssueError::SignedOut)));
+    for (company, session) in [
+        (it.company.id, &other.chefe),
+        (other.id, &it.company.chefe),
+        (Uuid::nil(), &it.company.chefe),
     ] {
         let request = ExportRequest {
             company,
-            user,
+            session,
             ..request
         };
         let result = it.issuer.export_saft(request).await;
@@ -618,12 +679,106 @@ async fn only_an_administrator_of_the_company_exports() {
     let theirs = other.issue(&it.issuer, draft).await.unwrap();
     let request = ExportRequest {
         company: other.id,
-        user: other.admin,
+        session: &other.chefe,
         ..request
     };
     assert_eq!(it.issuer.export_saft(request).await.unwrap().documents, 1);
     let text = windows_1252(&fs::read(&path).unwrap());
     assert_eq!(all(&text, "ATCUD"), [theirs.atcud]);
+}
+
+/// An accountant exports without being an administrator, who could also take the place of the others.
+#[tokio::test]
+async fn whoever_only_reads_can_export_and_nothing_else() {
+    let mut it = setup().await;
+    let document = issue(&mut it, "2026-01-01", "").await;
+    let draft = it.company.draft(&mut it.app).await;
+    let reader = it.company.invite(&mut it.app, "contas", "reader").await;
+    let (export, _) = {
+        let chefe = std::mem::replace(&mut it.company.chefe, reader.clone());
+        let export = export(&it, YEAR).await.unwrap();
+        it.company.chefe = chefe;
+        export
+    };
+    assert_eq!(export.documents, 1);
+    let company = Company {
+        ana: reader.clone(),
+        chefe: reader.clone(),
+        ..it.company.clone()
+    };
+    let who = "select user_code from audit_log where action = 'exported SAF-T'";
+    assert_eq!(company.get::<String>(&mut it.app, who).await, "contas");
+
+    // They see everything, even a draft before it's issued.
+    let seen = it.issuer.draft(company.id, &reader, draft).await.unwrap();
+    let result = company.issue(&it.issuer, draft).await;
+    assert!(matches!(result, Err(IssueError::NotAllowed)), "{result:?}");
+    let result = company.cancel(&it.issuer, document.id, "Engano").await;
+    assert!(matches!(result, Err(IssueError::NotAllowed)), "{result:?}");
+    let only_reads = "this person only reads";
+    for change in [
+        "insert into customers (company_id, code, name, address, city, postal_code, country)
+            select id, 'C9', '', '', '', '', 'PT' from companies",
+        "update customers set name = 'Outro'",
+        "delete from customers",
+        "insert into products (company_id, code, kind, description, unit)
+            select id, 'P9', 'S', '', '' from companies",
+        "update products set unit = 'dia'",
+        "delete from products",
+        "insert into series (company_id, kind, code, validation_code)
+            select id, 'FT', 'Z', 'ZZZZZZZZ' from companies",
+        "update series set closed_at = now()",
+        "insert into drafts (company_id, series_id) select company_id, id from series",
+        "update drafts set date = null",
+        "delete from drafts",
+        "insert into draft_lines (company_id, draft_id, line_number)
+            select company_id, id, 9 from drafts",
+        "update draft_lines set quantity = 9",
+        "delete from draft_lines",
+    ] {
+        let error = company.run(&mut it.app, change).await.unwrap_err();
+        assert_eq!(common::message(error), only_reads, "{change}");
+    }
+    // Without the rest of the application.
+    let forged = Document {
+        id: draft,
+        user_code: "contas".into(),
+        number: 2,
+        document_number: "FT A/2".into(),
+        atcud: "AAAAAAAA-2".into(),
+        ..document
+    };
+    let error = company.run(&mut it.app, &common::saving(&forged, 0)).await;
+    assert_eq!(common::message(error.unwrap_err()), only_reads);
+
+    // Nor who is in the company.
+    let pool = it.server.pool(APP).await;
+    let access = Access::new(pool, SessionLimits::default()).await.unwrap();
+    let ana = it.company.user;
+    let person = Invitation {
+        user_code: "outro",
+        name: "Outro",
+        role: Role::Admin,
+    };
+    for result in [
+        access.invite(company.id, &reader, person).await.map(drop),
+        access
+            .offer_recovery(company.id, &reader, ana)
+            .await
+            .map(drop),
+        access.remove_member(company.id, &reader, ana).await,
+        access
+            .change_member(company.id, &reader, ana, "Ana", Role::Reader)
+            .await,
+    ] {
+        assert!(matches!(result, Err(AccessError::NotAllowed)), "{result:?}");
+    }
+    let companies = access.companies(&reader).await.unwrap();
+    assert_eq!(companies[0].role, Role::Reader);
+    // Nothing changed for the others.
+    let seen = seen.fingerprint();
+    let request = it.company.request(draft, &seen);
+    assert_eq!(it.issuer.issue(request).await.unwrap().document.number, 2);
 }
 
 /// If the chain is broken, there is no file at all (Decreto-Lei n.º 28/2019, article 11(2)(c)).
@@ -648,7 +803,7 @@ async fn a_changed_document_stops_the_export() {
     // It isn't even tried.
     let request = ExportRequest {
         company: it.company.id,
-        user: it.company.admin,
+        session: &it.company.chefe,
         period: YEAR,
         path: &folder(&it).join("nowhere/saft.xml"),
     };
@@ -728,7 +883,7 @@ async fn a_file_that_cannot_be_written_is_an_error() {
     issue(&mut it, "2026-01-01", "").await;
     let request = |path| ExportRequest {
         company: it.company.id,
-        user: it.company.admin,
+        session: &it.company.chefe,
         period: YEAR,
         path,
     };
