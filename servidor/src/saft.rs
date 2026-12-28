@@ -498,7 +498,7 @@ async fn for_each_document(
                          on c.company_id = current_company() and c.document_id = d.id
                  where d.company_id = current_company() and d.series_id = $1
                      and d.number >= $2 and d.number < $2 + $3 and d.number <= $4
-                 order by d.number limit $3",
+                 order by d.number limit all",
             )
             .bind(series)
             .bind(next)

@@ -532,12 +532,13 @@ async fn check_everything(
         };
         let (mut after, mut unknown, mut previous) = (0, None, None);
         while after < last_number && result.is_ok() {
-            // By number instead of `limit`, which would sort the rest of the series each time.
+            // By number and not by how many, which would sort the rest of the series each time and leave out what
+            // is there twice. For `limit all`, see `Rows`.
             let page = sqlx::query_scalar(
                 "select document_json(d) from documents d
                  where d.company_id = current_company() and d.series_id = $1
                      and d.number > $2 and d.number <= $2 + $3
-                 order by d.number limit $3",
+                 order by d.number limit all",
             )
             .bind(id)
             .bind(after)

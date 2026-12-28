@@ -13,7 +13,8 @@ const TURN: Duration = Duration::from_millis(1);
 /// the same time, and how much that is depends on how many lines each one has.
 ///
 /// Postgres only makes the next ones while there is room for them on the way here. With an `order by`, that
-/// takes a `limit`: without one, it makes them all before it puts them in order.
+/// takes a `limit all`: it leaves nothing out, but without it Postgres makes them all before it puts them in
+/// order. Never a number there: with two documents in the same place, the last one would be missing.
 pub(crate) struct Rows<S> {
     rows: S,
     /// When the others had their last turn.

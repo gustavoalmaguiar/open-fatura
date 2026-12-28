@@ -505,7 +505,7 @@ async fn changed_receipt(
             "select issued_receipt_json(id) from receipts
              where company_id = current_company() and series_id = $1
                  and number > $2 and number <= $2 + $3
-             order by number limit $3",
+             order by number limit all",
         )
         .bind(series)
         .bind(after)

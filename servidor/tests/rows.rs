@@ -9,9 +9,10 @@ mod common;
 
 use common::{ADMIN, Setup, checker, issuer, setup};
 use open_fatura_servidor::{
-    Document, ExportRequest, IssueError, Period, ReceiptContent, ReceiptContentLine, ReceiptError,
-    ReceiptPayment, ReceiptRequest, ReceiptWarning,
+    Document, ExportRequest, IssueError, Period, Receipt, ReceiptContent, ReceiptContentLine,
+    ReceiptError, ReceiptPayment, ReceiptRequest, ReceiptWarning,
 };
+use sha2::{Digest, Sha256};
 use sqlx::{AssertSqlSafe, Error, Executor};
 use uuid::Uuid;
 
@@ -160,20 +161,23 @@ fn request<'a>(it: &'a Setup, content: &'a ReceiptContent) -> ReceiptRequest<'a>
     }
 }
 
-#[tokio::test]
-async fn receipts_are_looked_at_one_by_one() {
+/// A company with an invoice, a series of receipts and two receipts for that invoice.
+async fn receipts() -> (Setup, Uuid, Document) {
     let mut it = setup().await;
     let series = it.company.add_series(&mut it.app, "RG", "R").await;
     let invoice = it.issue().await;
     for amount in ["1", "2"] {
         let content = part(series, &invoice, amount);
-        it.issuer
-            .issue_receipt(request(&it, &content))
-            .await
-            .unwrap();
+        let request = request(&it, &content);
+        it.issuer.issue_receipt(request).await.unwrap();
     }
-    // The ones of the same invoice, before another one.
-    only_one(&it, "issued_receipt_json", "uuid", NOTHING, "rec").await;
+    (it, series, invoice)
+}
+
+#[tokio::test]
+async fn a_receipt_looks_at_each_receipt_of_the_invoice_before_the_next() {
+    let (it, series, invoice) = receipts().await;
+    only_one(&it, "issued_receipt_json", "uuid", NOTHING, "as related").await;
     let issuer = issuer(&it.server, it.signing.key(), it.signing.program()).await;
     let content = part(series, &invoice, "3");
     let result = issuer.issue_receipt(request(&it, &content)).await;
@@ -181,8 +185,104 @@ async fn receipts_are_looked_at_one_by_one() {
         matches!(&result, Err(ReceiptError::Other(error)) if is_nothing(error)),
         "{result:?}"
     );
-    // The ones of a series, in the check.
+}
+
+#[tokio::test]
+async fn the_check_looks_at_each_receipt_before_the_next() {
+    let (it, ..) = receipts().await;
+    only_one(
+        &it,
+        "issued_receipt_json",
+        "uuid",
+        NOTHING,
+        "order by number",
+    )
+    .await;
     let checker = checker(&it.server, it.signing.key()).await;
     let error = checker.verify(it.company.id).await.unwrap_err();
     assert!(is_nothing(&error), "{error:?}");
+}
+
+/// Saves a receipt as a copy of another one, with its own hash, also in the log.
+fn copy_of(original: Uuid, copy: &mut Receipt) -> String {
+    copy.content_hash = String::new();
+    let hash = Sha256::digest(serde_json::to_vec(copy).unwrap());
+    copy.content_hash = hash.iter().map(|byte| format!("{byte:02x}")).collect();
+    let Receipt {
+        id,
+        number,
+        document_number,
+        atcud,
+        content_hash,
+        ..
+    } = copy;
+    format!(
+        "insert into receipts select (jsonb_populate_record(r, jsonb_build_object(
+                 'id', '{id}', 'number', {number}, 'document_number', '{document_number}',
+                 'atcud', '{atcud}', 'content_hash', '\\x{content_hash}'
+             ))).* from receipts r where id = '{original}';
+         insert into receipt_lines select (jsonb_populate_record(l, jsonb_build_object(
+                 'receipt_id', '{id}'
+             ))).* from receipt_lines l where receipt_id = '{original}';
+         insert into receipt_payments select (jsonb_populate_record(p, jsonb_build_object(
+                 'receipt_id', '{id}'
+             ))).* from receipt_payments p where receipt_id = '{original}';
+         insert into audit_log (company_id, at, user_code, action, details)
+             select company_id, at, user_code, action, details || jsonb_build_object(
+                 'document_id', '{id}', 'content_hash', '{content_hash}'
+             ) from audit_log where document_id = '{original}' and action = 'issued a receipt';"
+    )
+}
+
+/// At the start, in the middle and at the end of what a query reads, which is a thousand numbers. Both have
+/// the right hash, so only the order of the numbers shows it.
+#[tokio::test]
+async fn a_receipt_with_the_number_of_another_is_noticed() {
+    let mut it = setup().await;
+    let series = it.company.add_series(&mut it.app, "RG", "R").await;
+    let invoice = it.issue().await;
+    let content = part(series, &invoice, "0.01");
+    let first = it.issuer.issue_receipt(request(&it, &content)).await;
+    let first = first.unwrap().receipt;
+    let with = |number: u64| Receipt {
+        id: Uuid::now_v7(),
+        number,
+        document_number: format!("RG R/{number}"),
+        atcud: first.atcud.replace("-1", &format!("-{number}")),
+        ..first.clone()
+    };
+    let mut others = String::from("set session_replication_role = replica;");
+    for number in 2..=1002 {
+        others += &copy_of(first.id, &mut with(number));
+    }
+    others += "update series set last_number = 1002 where kind = 'RG';
+        alter table receipts drop constraint receipts_company_id_series_id_number_key";
+    let mut admin = it.server.connect(ADMIN).await;
+    admin.execute(AssertSqlSafe(others)).await.unwrap();
+    let checker = &it.checker;
+    let company = it.company.id;
+    assert!(checker.verify(company).await.unwrap().is_empty());
+    for number in [1, 500, 1000, 1001, 1002] {
+        let mut copy = with(number);
+        let add = copy_of(first.id, &mut copy);
+        admin.execute(AssertSqlSafe(add)).await.unwrap();
+        let found = checker.verify(company).await;
+        if number == 1002 {
+            // Nobody can say which one is the last of the series, so there is an error instead.
+            assert!(matches!(found, Err(IssueError::Database(_))), "{found:?}");
+        } else {
+            let next = number + 1;
+            let twice = format!("RG R/{next} should be there, but it's RG R/{number}");
+            assert_eq!(found.unwrap(), [twice]);
+        }
+        let id = copy.id;
+        let take_away = format!(
+            "delete from receipt_lines where receipt_id = '{id}';
+             delete from receipt_payments where receipt_id = '{id}';
+             delete from receipts where id = '{id}';
+             delete from audit_log where document_id = '{id}'"
+        );
+        admin.execute(AssertSqlSafe(take_away)).await.unwrap();
+    }
+    assert!(checker.verify(company).await.unwrap().is_empty());
 }
