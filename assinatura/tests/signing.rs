@@ -8,7 +8,7 @@ use open_fatura_assinatura::{
 use open_fatura_motor::{Decimal, PublicKey, SignedFields};
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -141,6 +141,37 @@ fn never_replaces_a_key() {
     let before = fs::read(folder.0.join("private-key.pem")).unwrap();
     assert!(generate_key(&folder.0).is_err());
     assert_eq!(fs::read(folder.0.join("private-key.pem")).unwrap(), before);
+}
+
+/// There, one `git add` would send it to everyone, and it stays in the history for ever.
+#[test]
+fn never_makes_a_key_inside_a_git_repository() {
+    let place = Folder::new();
+    let folder = |name: &str| {
+        let folder = place.0.join(name);
+        fs::create_dir_all(&folder).unwrap();
+        folder
+    };
+    folder("cloned/.git");
+    // Of a worktree or a submodule.
+    fs::write(folder("worktree").join(".git"), "gitdir: ../cloned/.git").unwrap();
+    symlink(folder("cloned/keys"), place.0.join("link")).unwrap();
+    for name in [
+        "cloned",
+        "cloned/keys",
+        "cloned/.git",
+        "worktree",
+        "worktree/a/b",
+        "link",
+    ] {
+        let inside = folder(name);
+        let result = generate_key(&inside);
+        assert!(matches!(result, Err(KeyError::InRepository(_))), "{name}");
+        assert!(!inside.join("private-key.pem").exists());
+        assert!(!inside.join("public-key.txt").exists());
+    }
+    // A repository next to it changes nothing.
+    generate_key(&folder("keys")).unwrap();
 }
 
 #[test]

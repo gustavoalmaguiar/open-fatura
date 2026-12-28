@@ -849,6 +849,11 @@ SABOTAGES = [
     # Who made a signature
     ("any key made any signature", "motor/src/signature.rs", ".eq(start.chain(SHA1_START))", ".eq(start.chain(SHA1_START)) || true", ["--test", "unusual_series"]),
     ("a number above the key is a signature", "motor/src/signature.rs", ".filter(|it| it < key.n().as_ref())", ".filter(|_| true)", ["--test", "unusual_series"]),
+    # The private key
+    ("a private key inside a repository", "assinatura/src/key.rs", "            Ok(_) => return Ok(Some(place.into())),", "            Ok(_) => {}", ["--test", "signing"]),
+    ("only the folder itself is looked at", "assinatura/src/key.rs", "folder.ancestors()", "folder.ancestors().take(1)", ["--test", "signing"]),
+    ("a worktree is no repository", "assinatura/src/key.rs", "            Ok(_) => return Ok(Some(place.into())),", "            Ok(it) if it.is_dir() => return Ok(Some(place.into())),\n            Ok(_) => {}", ["--test", "signing"]),
+    ("a link hides the repository", "assinatura/src/key.rs", "let folder = &folder.canonicalize()?;", "let folder = &std::path::absolute(folder)?;", ["--test", "signing"]),
     # Connecting it to the database
     ("one person takes every place", "servidor/http/src/app.rs", "Places::new(limits.person, limits.room)", "Places::new(limits.person + 1000, limits.room)", ["--lib"]),
     ("each request has places of its own", "servidor/http/src/app.rs", "self.places.one_for(&person.login)", "self.places.one_for(&uuid::Uuid::new_v4().to_string())", ["--lib"]),

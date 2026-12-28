@@ -12,7 +12,7 @@ use sha1::Sha1;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::{error, fmt};
 use zeroize::Zeroizing;
 
@@ -30,6 +30,8 @@ pub enum KeyError {
     Invalid,
     /// Versions start at 1.
     InvalidVersion,
+    /// The folder is inside this Git repository, from where the key could go to everyone.
+    InRepository(PathBuf),
     /// A key can't be made or used, for reasons of the machine.
     Failed,
     Io(io::Error),
@@ -41,6 +43,11 @@ impl fmt::Display for KeyError {
             Self::OpenToOthers => f.write_str("only the owner can have access to the private key"),
             Self::Invalid => f.write_str("the private key must be a 1024-bit RSA key in PEM"),
             Self::InvalidVersion => f.write_str("the version of the key starts at 1"),
+            Self::InRepository(place) => write!(
+                f,
+                "{} is a Git repository, and a private key never goes in one: choose a folder outside of it",
+                place.display()
+            ),
             Self::Failed => f.write_str("the key couldn't be made or used"),
             Self::Io(error) => error.fmt(f),
         }
@@ -132,8 +139,14 @@ impl Signer {
 }
 
 /// Makes a key pair in a folder: `private-key.pem`, which never leaves the machine, and
-/// `public-key.txt`, for the AT. It never replaces files that exist.
+/// `public-key.txt`, for the AT. It never replaces files that exist, nor makes a key inside a Git repository.
 pub fn generate_key(folder: &Path) -> Result<(), KeyError> {
+    // The real place, which a link or a `..` can hide. The files go there, so changing the link in the
+    // meantime changes nothing.
+    let folder = &folder.canonicalize()?;
+    if let Some(repository) = repository_of(folder)? {
+        return Err(KeyError::InRepository(repository));
+    }
     let public_path = folder.join(PUBLIC_KEY_FILE);
     if public_path.try_exists()? {
         return Err(io::Error::from(io::ErrorKind::AlreadyExists).into());
@@ -150,6 +163,21 @@ pub fn generate_key(folder: &Path) -> Result<(), KeyError> {
     private_file.write_all(pem.as_bytes())?;
     private_file.sync_all()?;
     Ok(fs::write(public_path, public_pem(&private)?)?)
+}
+
+/// Even if Git ignores the folder, because that can change later. It doesn't see a repository that is only in
+/// `GIT_DIR` and `GIT_WORK_TREE`, as some people do with the files of their home, because nothing in the folder
+/// says so.
+fn repository_of(folder: &Path) -> io::Result<Option<PathBuf>> {
+    for place in folder.ancestors() {
+        // A folder, or a file in worktrees and submodules.
+        match fs::symlink_metadata(place.join(".git")) {
+            Ok(_) => return Ok(Some(place.into())),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(None)
 }
 
 fn public_pem(private: &PrivateKey) -> Result<String, KeyError> {
