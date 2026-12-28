@@ -1119,4 +1119,5 @@ SABOTAGES = [
     ("payment that hasn't happened yet", "servidor/src/receipt.rs", "today.is_some_and(|today| &*payment.date > today)", "today.is_some_and(|today| false && &*payment.date > today)", ["--test", "receipts"]),
     ("payment in the database that hasn't happened yet", "servidor/migrations/0013_receipts.sql", "least(receipt.date, receipt.system_entry_date::date)", "receipt.date", ["--test", "protections"]),
     ("receipt that reads every document for its customer", "servidor/src/receipt.rs", "i.id = (select invoice_of(d.id))", "i.id = invoice_of(d.id)", ["--test", "issuing"]),
+    ("plans of another company", "servidor/src/issue.rs", ";\n         discard plans\"", "\"", ["--test", "receipts", "small_companies"]),
 ]

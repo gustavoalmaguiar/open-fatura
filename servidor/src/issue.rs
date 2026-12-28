@@ -748,6 +748,12 @@ pub(crate) async fn begin(
 /// so the next one to use the connection has to say which company it wants.
 ///
 /// The kind can't change afterwards, because setting the company is already a query.
+///
+/// Postgres keeps the plan of each query in the connection. One made for a company with a few documents reads
+/// the ones of a large company over and over, so no transaction uses the plans of another one. They are still
+/// kept until the end of it, for what it asks many times. `plan_cache_mode = force_custom_plan` isn't enough:
+/// a query without parameters still uses the plan that was kept, and the company comes from a function. It
+/// would also plan again for each document.
 pub(crate) async fn begin_as(
     pool: &PgPool,
     kind: &'static str,
@@ -757,7 +763,8 @@ pub(crate) async fn begin_as(
     let begin = AssertSqlSafe(format!(
         "begin isolation level {kind};
          set local lock_timeout = '10s';
-         set local idle_in_transaction_session_timeout = '30s'"
+         set local idle_in_transaction_session_timeout = '30s';
+         discard plans"
     ));
     let mut tx = pool.begin_with(begin).await?;
     // What changes from one transaction to another goes here, always as a parameter.
