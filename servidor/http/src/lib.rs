@@ -33,8 +33,11 @@ use serve::{Limits, serve};
 use services::{Rhythm, Services};
 use std::io::Write;
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::select;
 use tokio::signal::unix::{Signal, SignalKind, signal};
+use tokio::task::JoinHandle;
+use tokio::time::timeout;
 use work::Work;
 
 /// Runs until someone asks it to stop, with Ctrl-C or SIGTERM. The reason why it can't is in Portuguese.
@@ -117,10 +120,23 @@ async fn run(config: Config) -> Result<(), String> {
         Arc::clone(&services),
     );
     serve(listener, router, work, limits, stop.asked()).await;
-    // The next start checks everything again.
-    watching.abort();
-    let _ = tokio::time::timeout(limits.goodbye, services.close()).await;
+    wind_down(watching, services.close(), limits.goodbye).await;
     Ok(())
+}
+
+/// Ends the check, which the next start does again, and lets go of Postgres. Only then says that it stopped,
+/// because whoever reads the log takes that as the end.
+///
+/// A task that was aborted goes on until the next time it waits, and can still write. For the check, that is
+/// at most one page of documents.
+async fn wind_down(watching: JoinHandle<()>, close: impl Future<Output = ()>, limit: Duration) {
+    watching.abort();
+    let ending = async {
+        let _ = watching.await;
+        close.await;
+    };
+    let _ = timeout(limit, ending).await;
+    log::note("stopped");
 }
 
 /// Ctrl-C and SIGTERM.

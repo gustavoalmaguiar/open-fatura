@@ -13,11 +13,13 @@ use crate::answer::{Answer, Failure};
 use crate::app::router;
 use crate::asked::{Asked, Memory, Pace, Revision, read_body};
 use crate::config::{Config, Origin, Outside};
+use crate::log;
 use crate::screens::Screens;
 use crate::serve::{Limits, serve};
 use crate::services::{Rhythm, Services};
 use crate::session;
 use crate::stream::listen;
+use crate::wind_down;
 use crate::work::Work;
 use axum::Router;
 use axum::body::{Body, Bytes, HttpBody, to_bytes};
@@ -31,19 +33,20 @@ use serde_json::{Value, json};
 use std::collections::{HashMap, VecDeque};
 use std::fmt::Write;
 use std::fs;
+use std::future::pending;
 use std::net::SocketAddr;
 use std::ops::Deref;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::pin::Pin;
+use std::pin::{Pin, pin};
 use std::process::Command;
 use std::sync::{Arc, Weak};
-use std::task::{Context, Poll};
+use std::task::{Context, Poll, Waker};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpSocket, TcpStream};
 use tokio::sync::{Mutex, Notify, oneshot};
-use tokio::task::JoinHandle;
+use tokio::task::{JoinHandle, yield_now};
 use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
@@ -1288,6 +1291,45 @@ async fn stopping_does_not_wait_for_a_body_that_never_comes() {
     // Less than what a body can take.
     let most = limits.body / 3;
     timeout(most, server.running).await.unwrap().unwrap();
+}
+
+/// Writes in the log when it's dropped, which for a task that was aborted is when it really ends.
+struct Says(&'static str);
+
+impl Drop for Says {
+    fn drop(&mut self) {
+        log::note(self.0);
+    }
+}
+
+/// Nothing here depends on the time: the check only ends when the test lets go of the only thread there is.
+#[tokio::test]
+async fn it_only_says_that_it_stopped_after_everything_ended() {
+    let watching = tokio::spawn(async {
+        let _says = Says("the check ended");
+        pending::<()>().await;
+    });
+    yield_now().await;
+    let close = async { log::note("Postgres is closed") };
+    let mut ending = pin!(wind_down(watching, close, LONG));
+    let first = ending
+        .as_mut()
+        .poll(&mut Context::from_waker(Waker::noop()));
+    assert!(first.is_pending());
+    let written = || log::WRITTEN.with_borrow(Vec::clone);
+    assert_eq!(written(), [""; 0]);
+    ending.await;
+    let expected = ["the check ended", "Postgres is closed", "stopped"];
+    assert_eq!(written(), expected);
+}
+
+/// Such as a query to a machine that is gone.
+#[tokio::test]
+async fn stopping_does_not_wait_for_postgres_forever() {
+    let watching = tokio::spawn(async {});
+    let ending = wind_down(watching, pending(), SHORT);
+    timeout(LONG, ending).await.unwrap();
+    assert_eq!(log::WRITTEN.with_borrow(Vec::clone), ["stopped"]);
 }
 
 /// The success of a request that isn't connected yet, and what a failure always has.
