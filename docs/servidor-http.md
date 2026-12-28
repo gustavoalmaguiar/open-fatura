@@ -190,7 +190,7 @@ Uma variável começada por `OPEN_FATURA_` que o programa não conheça é recus
 - **O NIF não se corrige depois**, nem o código de utilizador. Se o último algarismo do NIF não for o esperado, o comando avisa antes de continuar.
 - **Uma empresa é sempre inventada, e só serve para desenvolver.** Os documentos não são faturas, e nenhuma empresa verdadeira pode usar o programa, nem em formação ([dúvida 6.1](duvidas-at.md)).
 - **Todas as séries são de formação**, até o programa estar certificado. Uma série não se apaga nem muda, e o código nunca se repete na mesma empresa para o mesmo tipo de documento, nem noutro programa ([Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf), 1.8). Uma empresa inventada não tem outros programas, por isso o comando só confere as séries deste. Por agora, só há faturas (`FT`), notas de crédito (`NC`), notas de débito (`ND`) e recibos (`RG`). A série de recibos já se pode criar, mas os ecrãs ainda não passam recibos.
-- **Não comuniques nenhuma série à AT.** Antes do certificado não se comunica nenhuma, nem de formação ([dúvida 6.2](duvidas-at.md)). O ATCUD leva o código que a AT dá ao comunicar. Em vez dele, o programa põe um que começa por `FORMACAO`, para ninguém o tomar por um da AT, e não aceita outro.
+- **Não comuniques nenhuma série à AT.** Antes do certificado não comunicamos nenhuma, nem de formação. É escolha nossa: a AT não respondeu a essa parte ([dúvida 6.2](duvidas-at.md)). O ATCUD leva o código que a AT dá ao comunicar. Em vez dele, o programa põe um que começa por `FORMACAO`, para ninguém o tomar por um da AT, e não aceita outro.
 - **Antes de `reset-access`, confirma por um meio em que confies que é mesmo a pessoa que o pede.** O que ele não resolve está em [base-de-dados.md](base-de-dados.md#entrar).
 
 **Se a resposta se perder, corre o comando outra vez.** `create-company` não cria uma segunda empresa com o mesmo NIF: diz qual já existe, e `invite-administrator`, com o mesmo código de utilizador, dá outro código, e o anterior deixa de servir. `reset-access` também dá um código novo no lugar do anterior. `create-series` diz que a série já existe, e `expire-password` pode repetir-se sem mudar nada.
@@ -628,6 +628,7 @@ O programa compila-se com um perfil próprio, `servidor`. No `release`, um `pani
 
 ## O que isto não resolve
 
+- **As empresas ainda partilham a mesma base de dados.** A AT exige uma para cada uma ([dúvida 4.4](duvidas-at.md)), e está por fazer.
 - **No Docker, `127.0.0.1` é só o próprio contentor.** Lá dentro é preciso `OPEN_FATURA_LISTEN=0.0.0.0:8080`. Cá fora, publica a porta só para a máquina, com `-p 127.0.0.1:8080:8080`: sem isso, [fica aberta a toda a gente](https://docs.docker.com/engine/network/port-publishing/), e sem HTTPS.
 - **Os 64 lugares são de todas as empresas.** Cada pessoa só ocupa 8, mas uma empresa com muita gente a fazer pedidos lentos ainda pode ocupar os das outras, que recebem `try_again`.
 - **Um só endereço pode ocupar os 16 lugares sem sessão.** Enquanto isso durar, ninguém consegue entrar nem usar um código, e recebe `try_again`. Quem já entrou não é afetado. O limite por endereço do servidor web à frente ajuda, mas não o impede.
