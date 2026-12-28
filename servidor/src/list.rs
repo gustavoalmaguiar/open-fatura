@@ -51,7 +51,8 @@ pub struct DraftSummary {
 pub struct DocumentSummary {
     pub id: Uuid,
     pub series_id: Uuid,
-    /// `InvoiceType` in SAF-T, such as `FT`. Notes are here too, and are never shown as invoices.
+    /// `InvoiceType` in SAF-T, such as `FT`. Notes are here too, and are never shown as invoices. It's the one of
+    /// the series, so a document whose number was changed doesn't hide the others.
     pub kind: String,
     /// Such as `FT A/1`.
     pub document_number: String,
@@ -202,6 +203,8 @@ impl Issuer {
             .await?
             .ok_or(IssueError::InvalidCursor)?,
         };
+        // The types of the series are read once for the whole page.
+        //
         // Safe, because both are written here. The query has no `exists` over other tables: Postgres can
         // answer one by reading all of their rows.
         let of_customer = match customer {
@@ -212,7 +215,13 @@ impl Issuer {
             "select jsonb_build_object(
                  'id', d.id,
                  'series_id', d.series_id,
-                 'kind', split_part(d.document_number, ' ', 1),
+                 'kind', coalesce(
+                     (
+                         select jsonb_object_agg(s.id, s.kind) from series s
+                         where s.company_id = current_company()
+                     ) ->> d.series_id::text,
+                     split_part(d.document_number, ' ', 1)
+                 ),
                  'document_number', d.document_number,
                  'date', d.date,
                  'saved_at', epoch(d.saved_at),
@@ -263,7 +272,7 @@ impl Issuer {
         .await?;
         let mut items: Vec<_> = rows.into_iter().map(|Json(row)| row).collect();
         for item in &mut items {
-            if !is_paid(&item.document_number, item.is_cancelled) {
+            if !is_paid(&item.kind, item.is_cancelled) {
                 (item.outstanding, item.to_return) = (None, None);
             }
         }

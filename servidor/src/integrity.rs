@@ -267,18 +267,7 @@ impl Checker {
         let companies = self.companies().await?;
         let mut doubts = Vec::new();
         for company in &companies {
-            let mut tx = snapshot(&self.pool, *company).await?;
-            let documents: Vec<(Json<Value>, Option<String>)> = sqlx::query_as(
-                "select document_json(d), p.signature
-                 from series s
-                     join documents d on d.company_id = current_company() and d.series_id = s.id
-                         and d.number in (1, s.last_number)
-                     left join documents p on p.company_id = current_company()
-                         and p.series_id = s.id and p.number = d.number - 1
-                 where s.company_id = current_company()",
-            )
-            .fetch_all(&mut *tx)
-            .await?;
+            let documents = self.ends_of_series(*company).await?;
             for (Json(document), previous) in documents {
                 if let Err(Problem::UnknownKey(version)) =
                     check(&document, previous.as_deref(), &self.keys)
@@ -299,21 +288,36 @@ impl Checker {
         Ok(wrong.into_keys().collect())
     }
 
+    /// The first and the last document of each series of a company, each with the signature of the one before.
+    async fn ends_of_series(
+        &self,
+        company: Uuid,
+    ) -> Result<Vec<(Json<Value>, Option<String>)>, sqlx::Error> {
+        let mut tx = snapshot(&self.pool, company).await?;
+        sqlx::query_as(
+            "select document_json(d), p.signature
+             from series s
+                 join documents d on d.company_id = current_company() and d.series_id = s.id
+                     and d.number in (1, s.last_number)
+                 left join documents p on p.company_id = current_company()
+                     and p.series_id = s.id and p.number = d.number - 1
+             where s.company_id = current_company()",
+        )
+        .fetch_all(&mut *tx)
+        .await
+    }
+
     /// The NIFs of whoever made the program that issued the first and the last document of each series. With
-    /// another producer in the same database, a SAF-T file would have the wrong one for some documents.
+    /// another producer in the same database, a SAF-T file would have the wrong one for some documents. The
+    /// ones that aren't as they were issued don't count: they say nothing about who issued them.
     pub async fn producers(&self) -> Result<BTreeSet<String>, sqlx::Error> {
         let mut producers = BTreeSet::new();
         for company in self.companies().await? {
-            let mut tx = snapshot(&self.pool, company).await?;
-            let theirs: Vec<String> = sqlx::query_scalar(
-                "select distinct d.issuer_nif
-                 from series s join documents d on d.company_id = current_company()
-                     and d.series_id = s.id and d.number in (1, s.last_number)
-                 where s.company_id = current_company()",
-            )
-            .fetch_all(&mut *tx)
-            .await?;
-            producers.extend(theirs);
+            for (Json(document), previous) in self.ends_of_series(company).await? {
+                if let Ok(document) = check(&document, previous.as_deref(), &self.keys) {
+                    producers.insert(document.issuer_nif);
+                }
+            }
         }
         Ok(producers)
     }

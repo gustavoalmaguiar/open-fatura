@@ -866,36 +866,219 @@ async fn a_version_without_a_producer_only_shows() {
 /// Made-up documents and real ones never go in the same database.
 #[tokio::test]
 async fn a_made_up_producer_never_mixes_with_another() {
-    let server = alone().await;
-    let outside = &server.place.outside;
+    let limits = Limits::default();
     let (real, nobody) = (real_producer(), crate::producer::producer());
+    let refused = async |server: &Connected, producer: Producer| {
+        let opened = Services::open(&server.place.outside, producer).await;
+        opened.err().unwrap_or_default()
+    };
+    let server = alone().await;
     // Nothing was issued yet.
-    assert!(Services::open(outside, real.clone()).await.is_ok());
-    let mut ana = Browser::with(&server, &server.company.ana);
-    let draft = ana.draft().await;
-    let seen = ana.seen(draft).await;
-    ana.issue(draft, &seen).await;
+    assert_eq!(refused(&server, real.clone()).await, "");
+    issue_one(&server).await;
     // Also by a version that issues nothing, or the first one that does would find it too late.
     for normal in [real.clone(), nobody.clone()] {
-        let Err(reason) = Services::open(outside, normal).await else {
-            panic!("it should have been refused");
-        };
+        let reason = refused(&server, normal).await;
         assert!(reason.contains("produtor fictício"), "{reason}");
     }
-    assert!(Services::open(outside, common::producer()).await.is_ok());
+    assert_eq!(refused(&server, common::producer()).await, "");
 
-    let real_ones = format!("update documents set issuer_nif = '{REAL}'");
-    change(&server, &real_ones).await;
-    let Err(reason) = Services::open(outside, common::producer()).await else {
-        panic!("it should have been refused");
-    };
+    let place = Arc::new(Place::new().await);
+    let server = Connected::start_by(real.clone(), place, limits, Screens::default()).await;
+    let document = issue_one(&server).await;
+    let reason = refused(&server, common::producer()).await;
     assert!(reason.contains("versão verdadeira"), "{reason}");
     // A project can change hands.
     let other = Producer {
         // Also with a wrong check digit.
         nif: "510000000".into(),
-        ..real
+        ..real.clone()
     };
-    assert!(Services::open(outside, other).await.is_ok());
-    assert!(Services::open(outside, nobody).await.is_ok());
+    for normal in [real.clone(), other, nobody] {
+        assert_eq!(refused(&server, normal).await, "");
+    }
+    // A document that was changed only stops its company.
+    let sql = format!("update documents set issuer_nif = '599999993' where id = '{document}'");
+    change(&server, &sql).await;
+    assert_eq!(refused(&server, real).await, "");
+    let mut ana = Browser::with(&server, &server.company.ana);
+    let got = ana
+        .ask_about(Request::GetDocument, document, Value::Null)
+        .await;
+    got.refuses(Request::GetDocument, Code::CompanyStopped);
+}
+
+async fn issue_one(server: &Connected) -> Uuid {
+    let mut ana = Browser::with(server, &server.company.ana);
+    let draft = ana.draft().await;
+    let seen = ana.seen(draft).await;
+    assert_eq!(ana.issue(draft, &seen).await.status, 200);
+    draft
+}
+
+/// Each reason that only the draft can have, and all of them come with their place.
+#[tokio::test]
+async fn a_draft_that_can_not_be_issued_says_why() {
+    let server = Connected::usual().await;
+    let mut ana = Browser::with(&server, &server.company.ana);
+    let invoice = issue_one(&server).await;
+    let app = &mut server.place.postgres.connect(APP).await;
+    let kind = server.company.add_series(app, "FR", "R").await;
+    let notes = server.company.add_series(app, "NC", "N").await;
+    let lines = [(1, "99", "10.00")];
+    let note = server.company.note(app, notes, invoice, &lines).await;
+    let mut drafts = Vec::new();
+    for change in [
+        |body: &mut Value, _: Uuid| body["date"] = json!("2020-01-01"),
+        |body: &mut Value, _: Uuid| body["lines"][0]["description"] = json!("Hora 🎉"),
+        |body: &mut Value, series: Uuid| body["series_id"] = json!(series),
+    ] {
+        let (id, mut body) = (Uuid::now_v7(), sale(&server.company));
+        change(&mut body, kind);
+        assert_eq!(ana.save(id, None, &body).await.status, 201);
+        drafts.push(id);
+    }
+    drafts.push(note);
+    let expected = [
+        ("date_before_last", "/date"),
+        ("cannot_print", "/lines/0/description"),
+        ("unsupported_type", "/series_id"),
+        ("too_much_quantity", "/lines/0/quantity"),
+    ];
+    for (draft, expected) in drafts.into_iter().zip(expected) {
+        let seen = ana.seen(draft).await;
+        let got = ana.issue(draft, &seen).await;
+        let problem = got.refuses(Request::IssueDraft, Code::InvalidDraft);
+        assert_eq!(told(&json!(problem.errors)), [expected]);
+    }
+    // The series closes after someone saw the draft.
+    let draft = ana.draft().await;
+    let seen = ana.seen(draft).await;
+    let series = server.company.series[0];
+    let close = format!("update series set closed_at = now() where id = '{series}'");
+    server.company.run(app, &close).await.unwrap();
+    let got = ana.issue(draft, &seen).await;
+    got.refuses(Request::IssueDraft, Code::SeriesClosed);
+}
+
+/// Gives this the first time that someone reads the draft, and `then` the next ones.
+async fn read_first(server: &Connected, first: &str, then: &str) {
+    let mut owner = server.place.postgres.connect(OWNER).await;
+    let change = format!(
+        "create sequence times_read;
+         grant usage on times_read to open_fatura_app;
+         alter function shown_draft_json rename to draft_now;
+         create function shown_draft_json(p_draft uuid) returns jsonb language sql volatile
+             return case nextval('times_read') when 1 then {first} else {then} end"
+    );
+    owner.execute(AssertSqlSafe(change)).await.unwrap();
+}
+
+/// What is wrong with the new one isn't what the person saw.
+#[tokio::test]
+async fn a_draft_that_changes_while_it_is_refused() {
+    let server = alone().await;
+    let mut ana = Browser::with(&server, &server.company.ana);
+    let (draft, mut body) = (Uuid::now_v7(), sale(&server.company));
+    body["lines"][0]["unit_price"] = Value::Null;
+    ana.save(draft, None, &body).await;
+    let seen = ana.seen(draft).await;
+    let changed = "draft_now(p_draft) || '{\"today\": \"2000-01-01\"}'::jsonb";
+    read_first(&server, "draft_now(p_draft)", changed).await;
+    let got = ana.issue(draft, &seen).await;
+    got.refuses(Request::IssueDraft, Code::DraftChanged);
+}
+
+/// Someone else corrects it and issues it at the same moment. The person gets that document, and not what
+/// was wrong before.
+#[tokio::test]
+async fn a_draft_that_is_issued_while_it_is_refused() {
+    let server = alone().await;
+    let mut ana = Browser::with(&server, &server.company.ana);
+    let (draft, mut body) = (Uuid::now_v7(), sale(&server.company));
+    body["lines"][0]["unit_price"] = Value::Null;
+    ana.save(draft, None, &body).await;
+    let old = ana.seen(draft).await;
+    let mut admin = server.place.postgres.connect(ADMIN).await;
+    let company = format!("set open_fatura.company_id = '{}'", server.company.id);
+    admin.execute(AssertSqlSafe(company)).await.unwrap();
+    let as_it_was: String = sqlx::query_scalar("select shown_draft_json($1)::text")
+        .bind(draft)
+        .fetch_one(&mut admin)
+        .await
+        .unwrap();
+    let got = ana.save(draft, Some(1), &sale(&server.company)).await;
+    assert_eq!(got.status, 200);
+    let seen = ana.seen(draft).await;
+    let issued = ana.issue(draft, &seen).await.answers(Request::IssueDraft);
+    let first = format!("'{}'::jsonb", as_it_was.replace('\'', "''"));
+    read_first(&server, &first, "draft_now(p_draft)").await;
+    let got = ana.issue(draft, &old).await;
+    assert_eq!(got.answers(Request::IssueDraft), issued);
+}
+
+/// The other one is still being saved when this one finds out that there is none.
+#[tokio::test]
+async fn two_people_create_the_same_record() {
+    let server = Connected::usual().await;
+    let ana = Browser::with(&server, &server.company.ana);
+    let company = server.company.id;
+    let (one, other) = (Uuid::now_v7(), Uuid::now_v7());
+    let product = json!({"code": "X", "kind": "S", "description": "Deste", "unit": "h"});
+    let mut client = customer("Deste");
+    client["code"] = json!("X");
+    for (request, id, body, insert, place) in [
+        (
+            Request::SaveCustomer,
+            one,
+            client,
+            format!(
+                "insert into customers (company_id, id, code, name, address, city, postal_code, country)
+                 values ('{company}', '{one}', 'Y', 'Do outro', 'Rua', 'Porto', '4000-001', 'PT')"
+            ),
+            "/customer/name",
+        ),
+        (
+            Request::SaveProduct,
+            other,
+            product,
+            format!(
+                "insert into products (company_id, id, code, kind, description, unit)
+                 values ('{company}', '{other}', 'Y', 'S', 'Do outro', 'h')"
+            ),
+            "/product/description",
+        ),
+    ] {
+        let mut admin = server.place.postgres.connect(ADMIN).await;
+        let begin = format!("set session_replication_role = replica; begin; {insert}");
+        admin.execute(AssertSqlSafe(begin)).await.unwrap();
+        let asking = ana.asking(request, id, &body);
+        let (got, ()) = tokio::join!(server.send(&asking), async {
+            sleep(5 * SHORT).await;
+            admin.execute("commit").await.unwrap();
+        });
+        assert_eq!(got.status, 200, "{request:?}");
+        assert_eq!(got.answers(request).pointer(place), Some(&json!("Deste")));
+    }
+}
+
+/// The others still show, and so does this one. Only reading it says whether it's as it was issued.
+#[tokio::test]
+async fn a_changed_number_does_not_hide_the_list() {
+    let server = Connected::usual().await;
+    let (first, second) = (issue_one(&server).await, issue_one(&server).await);
+    let sql = format!("update documents set document_number = 'x' where id = '{first}'");
+    change(&server, &sql).await;
+    let mut ana = Browser::with(&server, &server.company.ana);
+    let listed = ana.gets(Request::ListDocuments, Uuid::nil()).await;
+    let shown = |index: usize| {
+        let it = &listed["items"][index];
+        (
+            it["id"].clone(),
+            it["kind"].clone(),
+            it["document_number"].clone(),
+        )
+    };
+    assert_eq!(shown(0), (json!(second), json!("FT"), json!("FT A/2")));
+    assert_eq!(shown(1), (json!(first), json!("FT"), json!("x")));
 }

@@ -331,7 +331,7 @@ A ficha de um cliente pode dizer se ele é sujeito passivo de IVA: sim, não, ou
 
 Se dois separadores mudarem a mesma ficha, o último ganha. Só os bloqueios do Despacho são recusados, com o campo.
 
-**Procurar.** `list_customers` procura no nome, no código e no NIF, e `list_products` na descrição e no código. Cada palavra pode estar em qualquer um deles e por qualquer ordem: `joao silva` encontra `João Manuel Silva`, e `599 999 993` encontra o NIF. A partir da oitava palavra, o resto procura-se junto, tal como foi escrito. Os acentos e as maiúsculas não contam: `joao` encontra `João`, e `Álvaro` aparece no `A`. Não depende da língua com que a base de dados foi criada. Cada pesquisa lê todas as fichas da empresa. São milhares, e não milhões, por isso não há um índice: com 20 mil clientes, uma pesquisa levou entre 60 e 145 milissegundos num MacBook com M5 Pro, só na base de dados.
+**Procurar.** `list_customers` procura no nome, no código e no NIF, e `list_products` na descrição e no código. Cada palavra pode estar em qualquer um deles e por qualquer ordem: `joao silva` encontra `João Manuel Silva`, e `599 999 993` encontra o NIF. A partir da oitava palavra, o resto procura-se junto, tal como foi escrito. Um texto com mais de 300 letras não encontra nada, porque nenhuma ficha tem tantas. Os acentos e as maiúsculas não contam: `joao` encontra `João`, e `Álvaro` aparece no `A`. Não depende da língua com que a base de dados foi criada. Cada pesquisa lê todas as fichas da empresa. São milhares, e não milhões, por isso não há um índice: com 20 mil clientes, uma pesquisa levou entre 60 e 145 milissegundos num MacBook com M5 Pro, só na base de dados.
 
 ## Listas
 

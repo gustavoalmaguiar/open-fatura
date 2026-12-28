@@ -82,6 +82,31 @@ async fn an_account_that_is_wrong_is_explained() {
     assert!(reason.contains("createdb"), "{reason}");
 }
 
+/// `createdb` can choose another encoding by itself, from the language of the machine.
+#[tokio::test]
+async fn the_database_has_to_be_in_utf_8() {
+    let postgres = common::Server::empty().await;
+    let mut admin = postgres.connect(ADMIN).await;
+    let create = format!(
+        "create database other owner {OWNER} encoding 'SQL_ASCII' locale 'C' template template0"
+    );
+    admin.execute(AssertSqlSafe(create)).await.unwrap();
+    let address = postgres.address().replace("/open_fatura", "/other");
+    let variables = [("OPEN_FATURA_DATABASE".into(), address.into())];
+    let database = Database::read(variables).unwrap();
+    let place = Place::shared().await;
+    let outside = Outside {
+        database,
+        ..place.outside.clone()
+    };
+    for reason in [
+        update(&outside.database).await.unwrap_err(),
+        refused(outside.clone()).await,
+    ] {
+        assert!(reason.contains("createdb -E UTF8 -T template0"), "{reason}");
+    }
+}
+
 /// With a wrong key every document looks changed. The program doesn't start, and stops nobody.
 #[tokio::test]
 async fn wrong_keys_stop_no_company() {

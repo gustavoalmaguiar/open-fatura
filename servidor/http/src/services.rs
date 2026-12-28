@@ -221,6 +221,7 @@ impl Services {
 /// Creates or updates the tables, with the account that owns them.
 pub(crate) async fn update(database: &Database) -> Result<(), String> {
     let mut owner = connect(database, OWNER, Patience::Little).await?;
+    check_encoding(&mut owner, OWNER).await?;
     migrate(&mut owner).await.map_err(|error| {
         // What a migration says is written in it, and nobody is using the program yet.
         format!("Não foi possível atualizar a base de dados: {error}")
@@ -301,9 +302,24 @@ fn may_come_back(error: &Error) -> bool {
     }
 }
 
+/// Only in UTF-8 can Postgres look for a name without its accents.
+async fn check_encoding(connection: &mut PgConnection, account: &str) -> Result<(), String> {
+    let encoding: Result<String, _> = sqlx::query_scalar("show server_encoding")
+        .fetch_one(connection)
+        .await;
+    match encoding.map_err(|error| refused(&error, account))?.as_str() {
+        "UTF8" => Ok(()),
+        _ => Err(format!(
+            "A base de dados tem de estar em UTF-8, e esta não está. Crie outra, com: \
+             createdb -E UTF8 -T template0 -O {OWNER} open_fatura"
+        )),
+    }
+}
+
 /// Whether the tables are the ones of this version.
 async fn ready(database: &Database) -> Result<(), String> {
     let mut app = connect(database, APP, Patience::Forever).await?;
+    check_encoding(&mut app, APP).await?;
     let is_ready = is_migrated(&mut app).await;
     if is_ready.map_err(|error| refused(&error, APP))? {
         return Ok(());
@@ -364,7 +380,7 @@ fn refused(error: &Error, account: &str) -> String {
         ),
         (_, Some("3D000")) => format!(
             "Essa base de dados não existe. Corra como administrador {SETUP} e depois: \
-             createdb -O {OWNER} open_fatura"
+             createdb -E UTF8 -T template0 -O {OWNER} open_fatura"
         ),
         (_, Some("42501")) => format!(
             "A conta {account} não tem os direitos de que precisa. Corra: open-fatura migrate"

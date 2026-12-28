@@ -77,8 +77,8 @@ pub(crate) const OWED: &str = "
     ) as credits";
 
 /// Whether someone pays a document. Nobody pays a credit note, or what was cancelled.
-pub(crate) fn is_paid(document_number: &str, is_cancelled: bool) -> bool {
-    !document_number.starts_with("NC ") && !is_cancelled
+pub(crate) fn is_paid(kind: &str, is_cancelled: bool) -> bool {
+    kind != "NC" && !is_cancelled
 }
 
 impl Access {
@@ -179,7 +179,9 @@ impl Issuer {
         match stored.check(&self.keys) {
             Ok(issued) => {
                 let is_cancelled = issued.cancellation.is_some();
-                let is_paid = is_paid(&issued.document.document_number, is_cancelled);
+                let number = &issued.document.document_number;
+                let kind = number.split(' ').next().unwrap_or_default();
+                let is_paid = is_paid(kind, is_cancelled);
                 let amount = |name| Ok::<_, sqlx::Error>(is_paid.then_some(row.try_get(name)?));
                 Ok(ShownDocument {
                     training: training.unwrap_or(true),

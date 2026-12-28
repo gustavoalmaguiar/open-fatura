@@ -854,6 +854,15 @@ async fn finds_customers_by_part_of_the_name_the_code_or_the_nif() {
         );
     }
     assert_eq!(customers_by_name(&it, Some("  ")).await.len(), 7);
+    // Nothing has more letters than this.
+    let longest = format!("cliente{}", " ".repeat(293));
+    let long = format!("{longest} ");
+    for (search, found) in [(&longest, 1), (&long, 0)] {
+        let page = it
+            .issuer
+            .list_customers(it.company.id, &it.company.ana, Some(search), None, 2);
+        assert_eq!(page.await.unwrap().items.len(), found, "{}", search.len());
+    }
 }
 
 /// The page only says which one was the last, because the name of a customer would stay in other logs.

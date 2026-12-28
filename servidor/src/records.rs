@@ -425,6 +425,9 @@ fn simple(text: &str) -> String {
     )
 }
 
+/// The longest search, in characters. A name, a code and a NIF together have fewer.
+const LONGEST_SEARCH: usize = 300;
+
 /// The most pieces of a search, because each one is looked for in every record. Each piece is a word, and the last
 /// one has all the words that are left, in the order they were written.
 const MOST_WORDS: usize = 8;
@@ -602,6 +605,12 @@ impl Issuer {
     ) -> Result<Page<T>, IssueError> {
         let limit = limit.clamp(1, LONGEST_PAGE);
         let mut tx = begin_for(&self.pool, company, session).await?;
+        if search.is_some_and(|it| it.chars().count() > LONGEST_SEARCH) {
+            return Ok(Page {
+                items: Vec::new(),
+                next: None,
+            });
+        }
         // Records never go away, so the identifier of the last one is enough to go on from it. Its name would
         // stay in the logs of whoever is in front of the server.
         let after: Option<(Uuid, String)> = match after {

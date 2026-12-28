@@ -34,7 +34,7 @@ Ainda não serve para faturar: o programa não está certificado pela AT e não 
 
    ```sh
    psql -d postgres < servidor/setup.sql
-   createdb -O open_fatura_owner open_fatura
+   createdb -E UTF8 -T template0 -O open_fatura_owner open_fatura
    psql -d postgres
    ```
 
@@ -118,7 +118,7 @@ local   open_fatura   open_fatura_owner,open_fatura_app,open_fatura_checks   scr
 
 ### Arrancar e parar
 
-**Ao arrancar**, o `serve` espera pelo Postgres enquanto ele não responder, e escreve-o nos registos logo ao início e depois a cada minuto. O `migrate` desiste ao fim de 10 segundos. Recusa-se a arrancar, e diz o que fazer, se faltar uma conta, se as tabelas forem de outra versão, se uma conta contornar as proteções ou se as chaves não forem as que assinaram os documentos.
+**Ao arrancar**, o `serve` espera pelo Postgres enquanto ele não responder, e escreve-o nos registos logo ao início e depois a cada minuto. O `migrate` desiste ao fim de 10 segundos. Recusa-se a arrancar, e diz o que fazer, se faltar uma conta, se as tabelas forem de outra versão, se a base de dados não estiver em UTF-8, se uma conta contornar as proteções ou se as chaves não forem as que assinaram os documentos.
 
 **Uma chave trocada não pára nenhuma empresa**, e um documento alterado numa empresa não impede as outras de trabalhar. [As duas coisas distinguem-se](base-de-dados.md#uma-chave-trocada-ou-um-documento-alterado) pela própria assinatura. Se a dúvida for só de uma empresa e houver outras, o programa arranca, e os registos dizem `company ... wasn't checked`. Essa empresa não pára por inteiro: não mostra o documento em causa nem emite na série dele, se for o último, mas as outras séries continuam. Confirma então que a chave dessa versão, em `OPEN_FATURA_KEYS`, é a certa. **Se for, alguém alterou o documento: trata a empresa como parada**, como se diz [mais à frente](#sem-ninguém-pedir), e não emitas mais nada nela.
 
@@ -287,7 +287,7 @@ Entrar e mudar a palavra-passe dão um cookie novo, e sair apaga-o. Se o browser
 Vão para a saída de erros, uma linha por pedido, sem a hora, que quem os guarda acrescenta:
 
 ```text
-292aa19f-fa77-4cf2-8748-33c394cbf9e0 GET /app/companies/{company}/drafts 500 InternalError 1 ms: not connected yet: drafts, records and lists
+292aa19f-fa77-4cf2-8748-33c394cbf9e0 GET /app/companies/{company}/receipts 500 InternalError 1 ms: not connected yet: receipts
 ```
 
 O primeiro valor é o `support_id` de um erro interno. O endereço é o da tabela, com `{company}` e `{id}` em vez dos valores. **Nada do que veio num pedido vai para os registos.** As funções de `log.rs` só aceitam textos do próprio programa ou da configuração, por isso uma mensagem do Postgres, que pode trazer a linha recusada com os dados de um cliente, não passa. De um `panic` fica só o ficheiro e a linha.
