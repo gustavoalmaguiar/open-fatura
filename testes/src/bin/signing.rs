@@ -12,7 +12,7 @@ use std::process::ExitCode;
 only_to_develop!();
 
 const USAGE: &str = "\
-Assina com uma chave que faz ao arrancar e que só existe enquanto corre. Nada do que assina é uma fatura.
+Assina com uma chave que faz ao arrancar e que só existe enquanto corre. Nada do que assina tem valor.
 
 Utilização:
   open-fatura-assinatura-de-teste <pasta-das-chaves-públicas> <socket>";
@@ -42,7 +42,7 @@ fn start(keys: &Path, socket: &Path) -> Result<(), Box<dyn Error>> {
     // Whoever starts it may not be reading.
     let _ = writeln!(
         io::stdout(),
-        "Assinante de testes: nada do que assina é uma fatura. A chave {version} acaba com ele. \
+        "Assinante de testes: nada do que assina tem valor. A chave {version} acaba com ele. \
          À espera em {}",
         socket.display()
     );

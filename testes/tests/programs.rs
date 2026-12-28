@@ -50,7 +50,7 @@ fn sign(folder: &Folder) -> Running {
     let output = running.0.stdout.take().unwrap();
     BufReader::new(output).read_line(&mut started).unwrap();
     assert!(
-        started.contains("nada do que assina é uma fatura"),
+        started.contains("nada do que assina tem valor"),
         "{started}"
     );
     running
@@ -139,7 +139,7 @@ fn pages(sheet: &Sheet) -> Vec<String> {
 }
 
 #[test]
-fn every_page_says_that_it_is_not_an_invoice() {
+fn every_page_says_that_it_has_no_value() {
     let pages = pages(&sheet(100));
     assert!(pages.len() > 2);
     for page in &pages {
@@ -147,10 +147,7 @@ fn every_page_says_that_it_is_not_an_invoice() {
     }
     // Whoever cuts the first line would have to cut the total too.
     let last = pages.last().unwrap();
-    assert!(
-        last.contains("Total 10,00 € (isto não é uma fatura)"),
-        "{last}"
-    );
+    assert!(last.contains("Total 10,00 € (sem valor)"), "{last}");
 }
 
 /// Courier has fewer letters than the font of the invoices. Nothing goes missing without a sign.

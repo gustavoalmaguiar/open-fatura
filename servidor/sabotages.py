@@ -1269,7 +1269,7 @@ SABOTAGES = [
     ("signature that says another key", "testes/src/signing.rs", "key_version: signer.key_version,", "key_version: 1,", ["--test", "programs"]),
     ("page for tests that looks like an invoice", "testes/src/printing.rs", "/B 16 Tf 40 800 Td <{warning}> Tj ET\"", "/B 16 Tf 40 800 Td <> Tj ET\" /* {warning} */", ["--test", "programs"]),
     ("letter without a shape in the page for tests", "testes/src/printing.rs", "            let _ = write!(shown, \"[U+{:04X}]\", u32::from(character));\n", "", ["--test", "programs"]),
-    ("total that looks like one to pay", "testes/src/printing.rs", "        *total = format!(\"{total} {NOT_OWED}\");\n", "        let _ = (total, NOT_OWED);\n", ["--test", "programs"]),
+    ("total that looks like one to pay", "testes/src/printing.rs", "        *total = format!(\"{total} {WITHOUT_VALUE}\");\n", "        let _ = (total, WITHOUT_VALUE);\n", ["--test", "programs"]),
     ("QR code of something else in the page for tests", "testes/src/printing.rs", "format!(\"QR: {}\", sheet.qr)", "format!(\"QR: {}\", sheet.atcud)", ["--test", "programs"]),
     ("number of a key used again", "testes/src/bin/signing.rs", "    Ok(last + 1)\n", "    Ok(last.max(1))\n", ["--test", "programs"]),
     ("every key has the common exponent", "motor/src/signature.rs", "        *key.e() == BoxedUint::from(65537_u32)", "        *key.e() != BoxedUint::from(0_u32)", ["--test", "signature"]),

@@ -7,9 +7,9 @@ use open_fatura_servidor_protocol::printing::Sheet;
 use std::fmt::Write;
 
 /// The first line of every page.
-pub const WARNING: &str = "Impressor de testes: isto não é uma fatura";
+pub const WARNING: &str = "Impressor de testes: este documento não tem valor";
 /// Next to the total, because the first line of a page is easy to cut.
-const NOT_OWED: &str = "(isto não é uma fatura)";
+const WITHOUT_VALUE: &str = "(sem valor)";
 
 /// How many letters fit in a line. Courier has them all with the same width.
 const WIDTH: usize = 95;
@@ -95,7 +95,7 @@ fn pages(sheet: &Sheet) -> Vec<Vec<String>> {
     end.extend(sheet.reasons.iter().cloned());
     end.extend(sheet.totals.iter().map(named));
     if let Some(total) = end.last_mut() {
-        *total = format!("{total} {NOT_OWED}");
+        *total = format!("{total} {WITHOUT_VALUE}");
     }
     end.push(format!("Assinatura {}", sheet.signature));
     end.push(format!("QR: {}", sheet.qr));

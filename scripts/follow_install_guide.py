@@ -506,7 +506,7 @@ def wrong_in_pdf(text, number):
     words = text.split()
     text = " ".join(words)
     expected = [
-        "Impressor de testes: isto não é uma fatura",
+        "Impressor de testes: este documento não tem valor",
         number,
         "Produtor Fictício",
         "Documento emitido para fins de Formação",
@@ -514,7 +514,7 @@ def wrong_in_pdf(text, number):
         "Hora de trabalho 2 h 10,00 € 23% 20,00 €",
         "Total sem IVA 20,00 €",
         "IVA 4,60 €",
-        "Total 24,60 € (isto não é uma fatura)",
+        "Total 24,60 € (sem valor)",
     ]
     # The company isn't there, and no document can say that the program is certified.
     refused = ["Empresa de Exemplo", "Processado por programa certificado"]

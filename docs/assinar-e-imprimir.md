@@ -48,7 +48,7 @@ O servidor corre o programa em `OPEN_FATURA_PRINTING` uma vez por documento, sem
 
 ## Os programas só para testes
 
-Estão em `testes/`. Servem os testes do servidor e quem desenvolve, e falam com ele da mesma maneira. **Nada do que sai deles é uma fatura.**
+Estão em `testes/`. Servem os testes do servidor e quem desenvolve, e falam com ele da mesma maneira. **Nada do que sai deles tem valor.**
 
 ```sh
 cargo build --locked -p open-fatura-testes
@@ -58,7 +58,7 @@ target/debug/open-fatura-impressao-de-teste < folha.json > folha.pdf
 
 - **A chave nasce quando o programa arranca e acaba com ele.** Nunca é escrita, e não há maneira de lhe dar outra. Só a metade pública fica na pasta, com o número a seguir ao último: `1.txt`, depois `2.txt`.
 - **O servidor só aceita estas chaves com o produtor fictício.** Têm 257 no expoente público, em vez do 65537 habitual, e isso vê-se na chave pública. Uma versão com um produtor verdadeiro não arranca com uma delas, nem emite.
-- **O PDF só tem texto.** Cada página começa por "Impressor de testes: isto não é uma fatura", e o total repete-o. Leva todas as palavras que o servidor mandou e, em vez do código QR, o texto que ele teria. Uma letra que a Courier não tenha vai com o número dela, como `[U+0416]`.
+- **O PDF só tem texto.** Cada página começa por "Impressor de testes: este documento não tem valor", e o total leva "(sem valor)" ao lado. A frase serve também para notas e recibos. Leva todas as palavras que o servidor mandou e, em vez do código QR, o texto que ele teria. Uma letra que a Courier não tenha vai com o número dela, como `[U+0416]`.
 - **Não há versões para outros.** Com otimizações, nenhum dos dois compila, e o CI confirma-o.
 
 Porque não os tomamos pelo "módulo da assinatura" está na [dúvida 2.8](duvidas-at.md).

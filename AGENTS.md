@@ -33,7 +33,7 @@ Se um segredo chegar a um commit, considera-o perdido: revoga-o primeiro, limpa 
 | `servidor/` | API e base de dados | AGPL-3.0-or-later |
 | `assinatura/` | Programa isolado que guarda a chave e assina. **Vai sair daqui** | AGPL-3.0-or-later |
 | `impressao/` | Programa isolado que faz o PDF. **Vai sair daqui: não juntes modelos novos.** As fontes têm licença própria, em `impressao/fonts/LICENSE.txt` | AGPL-3.0-or-later |
-| `testes/` | Um assinante e um impressor só para testes. Nada do que sai deles é uma fatura | AGPL-3.0-or-later |
+| `testes/` | Um assinante e um impressor só para testes. Nada do que sai deles tem valor | AGPL-3.0-or-later |
 | `web/` | Ecrãs em React | AGPL-3.0-or-later |
 
 - `motor/` e `conformidade/` **não podem depender nem copiar código** das pastas AGPL. O contrário é permitido.

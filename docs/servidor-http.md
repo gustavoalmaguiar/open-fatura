@@ -354,7 +354,7 @@ Depois dos passos de [Experimentar](#experimentar), com a empresa, a sessão e a
    pede -X POST $EMPRESA/documents/$FATURA/pdf | sed 's/.*"pdf":"\([^"]*\)".*/\1/' | base64 -d > ~/open-fatura-dados/fatura.pdf
    ```
 
-Está certo se `~/open-fatura-dados/fatura.pdf` abrir com "Impressor de testes: isto não é uma fatura" e "Documento emitido para fins de Formação", com os dados do produtor fictício no cabeçalho em vez dos da empresa. Só tem texto: o desenho das faturas verdadeiras é de [outro programa](assinar-e-imprimir.md).
+Está certo se `~/open-fatura-dados/fatura.pdf` abrir com "Impressor de testes: este documento não tem valor" e "Documento emitido para fins de Formação", com os dados do produtor fictício no cabeçalho em vez dos da empresa. Só tem texto: o desenho das faturas verdadeiras é de [outro programa](assinar-e-imprimir.md).
 
 ## O servidor web à frente
 
