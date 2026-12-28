@@ -4,7 +4,9 @@
 
 mod common;
 
-use common::{APP, Company, Server, Signing, assert_intact, checker, issuer, may_pass};
+use common::{
+    APP, Company, Server, Signing, assert_intact, checker, children_of, issuer, may_pass, signal,
+};
 use open_fatura_servidor::{
     Cancellation, CorrectionError, Document, IssueError, Issuer, SignerError, SigningProgram,
 };
@@ -279,6 +281,65 @@ async fn assert_kept(issuer: &Issuer, work: &[(Company, Uuid)], told: &HashMap<U
         let saved = company.issue(issuer, *draft).await.unwrap();
         assert!(told[draft] == saved);
     }
+}
+
+/// Someone connects while the server is being killed. If it made a process for them, that one could wait forever for
+/// a lock of a dead one, and the next server wouldn't start.
+#[tokio::test]
+async fn no_process_is_left_when_postgres_is_killed() {
+    let mut server = Server::new().await;
+    let socket = server.folder().join(".s.PGSQL.5432");
+    let before = server.children();
+    let watched = server.id();
+    let mut someone = None;
+    server.crash_while(|| {
+        // The system takes the connection, even if the server is stopped.
+        someone = Some(UnixStream::connect(socket).unwrap());
+        let start = Instant::now();
+        while start.elapsed().as_secs() < 1 {
+            let new = children_of(watched)
+                .into_iter()
+                .find(|it| !before.contains(it));
+            if let Some(new) = new {
+                // As one that waits for a lock: it doesn't even see that the server is gone.
+                return signal("-STOP", [new]);
+            }
+        }
+    });
+    assert_eq!(server.processes(), Vec::<String>::new());
+    server.restart();
+}
+
+/// Otherwise the test would wait forever for a stopped server, and never say why it failed.
+#[tokio::test]
+async fn a_failure_while_postgres_is_stopped_ends_the_test() {
+    let mut server = Server::new().await;
+    let id = server.id().to_string();
+    let failing = std::thread::spawn(move || server.crash_while(|| panic!("on purpose")));
+    let start = Instant::now();
+    while !failing.is_finished() && start.elapsed().as_secs() < 10 {
+        sleep(Duration::from_millis(10)).await;
+    }
+    let ended = failing.is_finished();
+    // Or it would stay after this test.
+    signal("-CONT", [id]);
+    assert!(failing.join().is_err());
+    assert!(ended, "it waited for a stopped server");
+}
+
+/// Otherwise nobody would know why a test failed in another computer.
+#[tokio::test]
+async fn a_server_that_does_not_start_says_why() {
+    let mut server = Server::new().await;
+    let survivor = server.children().remove(0);
+    signal("-STOP", [&survivor]);
+    server.kill_alone();
+    let why = server.restart_in(Duration::from_secs(1)).unwrap_err();
+    signal("-KILL", [&survivor]);
+    server.restart();
+    assert!(why.contains("pre-existing shared memory block"), "{why}");
+    let left = why.split_once("still there").unwrap().1;
+    assert!(left.contains(&survivor), "{why}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
