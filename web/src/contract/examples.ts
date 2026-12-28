@@ -666,6 +666,16 @@ export const examples = {
     "answer": {
       "date": "2026-12-28",
       "fingerprint": "5f1d7a84db00d2fce00b31a7fc73224f1d5f0a0d4c1b8e6f3a9c2b7d8e4f6a10",
+      "lines": [
+        {
+          "corrected_vat": null,
+          "net": "450.00"
+        },
+        {
+          "corrected_vat": null,
+          "net": "35.83"
+        }
+      ],
       "problems": [],
       "revision": 4,
       "to_confirm": [
@@ -673,6 +683,7 @@ export const examples = {
       ],
       "totals": {
         "gross": "591.48",
+        "lines_add_up": true,
         "net": "485.83",
         "taxes": [
           {
@@ -730,6 +741,10 @@ export const examples = {
       "kind": "FT",
       "lines": [
         {
+          "amounts": {
+            "corrected_vat": null,
+            "net": "450.00"
+          },
           "corrects_line": null,
           "description": "Hora de consultoria",
           "discount_percent": "0",
@@ -748,6 +763,10 @@ export const examples = {
           "vat_percent": "23"
         },
         {
+          "amounts": {
+            "corrected_vat": null,
+            "net": "35.83"
+          },
           "corrects_line": null,
           "description": "Livro técnico, 2.ª edição",
           "discount_percent": "10",
@@ -773,6 +792,7 @@ export const examples = {
       "to_return": "0.00",
       "totals": {
         "gross": "591.48",
+        "lines_add_up": true,
         "net": "485.83",
         "taxes": [
           {
@@ -907,6 +927,10 @@ export const examples = {
       "kind": "NC",
       "lines": [
         {
+          "amounts": {
+            "corrected_vat": null,
+            "net": "45.00"
+          },
           "corrects_line": 1,
           "description": "Hora de consultoria",
           "discount_percent": "0",
@@ -932,6 +956,7 @@ export const examples = {
       "to_return": null,
       "totals": {
         "gross": "55.35",
+        "lines_add_up": true,
         "net": "45.00",
         "taxes": [
           {

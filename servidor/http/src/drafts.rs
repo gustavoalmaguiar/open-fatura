@@ -4,7 +4,7 @@
 
 use crate::answer::{Answer, Failure, invalid};
 use crate::asked::{Asked, Revision};
-use crate::documents::{document, known, named, tax};
+use crate::documents::{amounts, document, known, named, tax};
 use crate::records::{USUAL_PAGE, name_of};
 use crate::refusals::{
     confirmed, fields, is_about_the_draft, refused, refused_draft, refused_note, to_confirm,
@@ -388,6 +388,7 @@ pub(crate) async fn check_draft(issuer: &Issuer, asked: &Asked) -> Result<Answer
             net: Decimal(it.net),
             vat: Decimal(it.vat),
             gross: Decimal(it.gross),
+            lines_add_up: it.lines_add_up,
         })
     });
     Answer::json(&contract::DraftCheck {
@@ -398,6 +399,7 @@ pub(crate) async fn check_draft(issuer: &Issuer, asked: &Asked) -> Result<Answer
         problems: fields(check.problems),
         warnings: fields(check.warnings),
         to_confirm: to_confirm(&check.to_confirm),
+        lines: check.lines.into_iter().map(amounts).collect(),
         totals: totals.transpose()?,
     })
 }
