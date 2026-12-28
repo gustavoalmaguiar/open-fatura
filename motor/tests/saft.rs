@@ -79,6 +79,7 @@ const HEADER: Header<'static> = Header {
     certificate: 0,
     product_id: "open-fatura/Produtor de Exemplo",
     product_version: "0.0.0",
+    comment: None,
 };
 
 const CERTIFIED: Header<'static> = Header {
@@ -609,6 +610,26 @@ fn refuses_a_header_the_schema_would_refuse() {
         }),
         "ProductID"
     );
+    // Portaria n.º 302/2016, annex I, 1.18.
+    let longest = "ç".repeat(255);
+    for comment in ["", "one\nother", "one\r", &format!("{longest}a")] {
+        let header = Header {
+            comment: Some(comment),
+            ..HEADER
+        };
+        assert_eq!(field(header), "HeaderComment", "{comment:?}");
+    }
+    for comment in ["Só <para> \"desenvolver\" & mais nada", &longest] {
+        let header = Header {
+            comment: Some(comment),
+            ..HEADER
+        };
+        let file = write_with(&header, &[]).unwrap();
+        assert_eq!(problems(&file), Vec::<String>::new());
+        assert!(windows_1252(&file).contains("<HeaderComment>"));
+    }
+    let without = write_with(&HEADER, &[]).unwrap();
+    assert!(!windows_1252(&without).contains("HeaderComment"));
 }
 
 #[test]

@@ -34,6 +34,8 @@ type Request<Body, Errors extends Code> = {
   fields: (keyof Body & string)[]
   /** The ones that this request can have, besides `commonCodes`. */
   errors: readonly Errors[]
+  /** Which session the screen is using, from `getSession`. */
+  entry?: string | null
   /** The one that the answer has to have too. */
   id?: string
   query?: Record<string, string | number | null>
@@ -120,7 +122,7 @@ async function ask<Body, Got, Errors extends Code>(
   request: Request<Body, Errors>,
   read: Read<Got>,
 ): Promise<Answer<Got, Errors>> {
-  const { method, statuses, errors, query, revision, body, signal } = request
+  const { method, statuses, errors, entry, query, revision, body, signal } = request
   // Whoever chose a password would get another one, and never know which.
   const broken = Object.entries(body ?? {}).find(
     ([name, value]) => request.secrets?.includes(name) && !String(value).isWellFormed(),
@@ -128,6 +130,8 @@ async function ask<Body, Got, Errors extends Code>(
   if (broken) return { ok: false, problem: refuse(broken[0]) as AnyProblem<Errors> }
 
   const headers = new Headers()
+  // The server checks that it's the one of the cookie.
+  if (entry != null) headers.set('Open-Fatura-Entry', entry)
   if (revision === null) headers.set('If-None-Match', '*')
   else if (revision !== undefined) headers.set('If-Match', `"${revision}"`)
   // Without a body too, because the server only changes something if it's asked in JSON, which

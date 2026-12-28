@@ -6,6 +6,7 @@ import { examples, problems } from './contract/examples.ts'
 import * as requests from './contract/requests.ts'
 
 const [company, id] = examples.saveDraft.path.split('/').filter((it) => it.includes('-')) as [string, string]
+const { entry } = examples.getSession.answer
 const PROBLEM = 'application/problem+json'
 const NO_ANSWER = { ok: false, problem: null, outdated: false }
 const OUTDATED = { ok: false, problem: null, outdated: true }
@@ -25,7 +26,7 @@ function server(t: TestContext, status: number, content: unknown, type = 'applic
 test('saves a draft with the revision that was read', async (t) => {
   const { path, body, answer } = examples.saveDraft
   const asked = server(t, 200, answer)
-  assert.deepEqual(await requests.saveDraft(company, id, 3, body), { ok: true, body: answer })
+  assert.deepEqual(await requests.saveDraft(entry, company, id, 3, body), { ok: true, body: answer })
   assert.equal(asked[0]!.url, path)
   assert.equal(asked[0]!.method, 'PUT')
   assert.equal(asked[0]!.headers.get('If-Match'), '"3"')
@@ -34,38 +35,47 @@ test('saves a draft with the revision that was read', async (t) => {
   assert.deepEqual(asked[0]!.body, body)
 })
 
+test('says which session the screen is using', async (t) => {
+  const asked = server(t, 200, examples.issueDraft.answer)
+  await requests.issueDraft(entry, company, id, examples.issueDraft.body)
+  // Whoever isn't signed in has none.
+  await requests.redeemCode(null, examples.redeemCode.body)
+  await requests.getSession()
+  assert.deepEqual(asked.map((it) => it.headers.get('Open-Fatura-Entry')), [entry, null, null])
+})
+
 test('creates a draft only if there is none', async (t) => {
   const { body, answer } = examples.saveDraft
   const asked = server(t, 201, answer)
-  assert.equal((await requests.saveDraft(company, id, null, body)).ok, true)
+  assert.equal((await requests.saveDraft(entry, company, id, null, body)).ok, true)
   assert.equal(asked[0]!.headers.get('If-None-Match'), '*')
   assert.equal(asked[0]!.headers.get('If-Match'), null)
 })
 
 test('leaves out of the address what is not being looked for', async (t) => {
   const asked = server(t, 200, examples.listCustomers.answer)
-  await requests.listCustomers(company, { q: 'a&b=c', after: null, limit: 20 })
-  await requests.listCustomers(company, { q: null, after: null, limit: null })
+  await requests.listCustomers(entry, company, { q: 'a&b=c', after: null, limit: 20 })
+  await requests.listCustomers(entry, company, { q: null, after: null, limit: null })
   const address = `/app/companies/${company}/customers`
   assert.deepEqual(asked.map((it) => it.url), [`${address}?q=a%26b%3Dc&limit=20`, address])
 })
 
 test('a parameter never changes the rest of the address', async (t) => {
   const asked = server(t, 200, examples.getDraft.answer)
-  await requests.getDraft(company, '1/issue?x#y')
+  await requests.getDraft(entry, company, '1/issue?x#y')
   assert.equal(asked[0]!.url, `/app/companies/${company}/drafts/1%2Fissue%3Fx%23y`)
-  for (const id of ['', '.', '..']) assert.throws(() => requests.getDraft(company, id))
+  for (const id of ['', '.', '..']) assert.throws(() => requests.getDraft(entry, company, id))
   assert.equal(asked.length, 1)
 })
 
 test('only a 204 is a success without a body', async (t) => {
   server(t, 204, null)
-  assert.deepEqual(await requests.signOut(), { ok: true, body: null })
+  assert.deepEqual(await requests.signOut(entry), { ok: true, body: null })
   assert.deepEqual(await requests.getSession(), NO_ANSWER)
   t.mock.restoreAll()
   for (const content of ['', 'null', '[]', '"ok"', '1', 'true', '<html>Sign in to the network</html>']) {
     server(t, 200, content)
-    const issued = await requests.issueDraft(company, id, examples.issueDraft.body)
+    const issued = await requests.issueDraft(entry, company, id, examples.issueDraft.body)
     assert.deepEqual(issued, NO_ANSWER, content)
     t.mock.restoreAll()
   }
@@ -77,14 +87,14 @@ test('an answer without a field is for another version of this page', async (t) 
   // The last two are also what a network that wants a password could answer.
   for (const content of [without, {}, { status: 'ok' }]) {
     server(t, 200, content)
-    assert.deepEqual(await requests.issueDraft(company, id, body), OUTDATED)
+    assert.deepEqual(await requests.issueDraft(entry, company, id, body), OUTDATED)
     t.mock.restoreAll()
   }
   server(t, 200, answer, 'text/html')
-  assert.deepEqual(await requests.issueDraft(company, id, body), NO_ANSWER)
+  assert.deepEqual(await requests.issueDraft(entry, company, id, body), NO_ANSWER)
   t.mock.restoreAll()
   server(t, 200, answer, 'Application/JSON; charset=utf-8')
-  assert.equal((await requests.issueDraft(company, id, body)).ok, true)
+  assert.equal((await requests.issueDraft(entry, company, id, body)).ok, true)
 })
 
 test('a password or a code never changes in silence', async (t) => {
@@ -92,11 +102,11 @@ test('a password or a code never changes in silence', async (t) => {
   const asked = server(t, 200, examples.signIn.answer)
   for (const [field, asking] of [
     ['password', () => requests.signIn({ login: 'ana', password: half })],
-    ['current', () => requests.changePassword({ current: half, new: 'outra frase' })],
-    ['new', () => requests.changePassword({ current: 'uma frase', new: half })],
+    ['current', () => requests.changePassword(entry, { current: half, new: 'outra frase' })],
+    ['new', () => requests.changePassword(entry, { current: 'uma frase', new: half })],
     ['code', () => requests.aboutCode({ code: half })],
-    ['code', () => requests.redeemCode({ action: 'accept', code: half })],
-    ['password', () => requests.redeemCode({ action: 'recover', code: 'abcd', password: half })],
+    ['code', () => requests.redeemCode(entry, { action: 'accept', code: half })],
+    ['password', () => requests.redeemCode(entry, { action: 'recover', code: 'abcd', password: half })],
   ] as const) {
     const answer = await asking()
     assert.ok(!answer.ok && answer.problem)
@@ -121,11 +131,11 @@ test('takes both uses of a code', async (t) => {
 test('the document is the one of the draft that was sent', async (t) => {
   const { body, answer } = examples.issueDraft
   server(t, 200, { ...answer, id: company })
-  assert.deepEqual(await requests.issueDraft(company, id, body), NO_ANSWER)
+  assert.deepEqual(await requests.issueDraft(entry, company, id, body), NO_ANSWER)
   t.mock.restoreAll()
   // The same identifier can be written in two ways.
   server(t, 200, answer)
-  assert.equal((await requests.issueDraft(company, id.toUpperCase(), body)).ok, true)
+  assert.equal((await requests.issueDraft(entry, company, id.toUpperCase(), body)).ok, true)
 })
 
 test('gives a problem as the server says it', async (t) => {
@@ -133,7 +143,7 @@ test('gives a problem as the server says it', async (t) => {
   for (const type of [PROBLEM, `${PROBLEM}; charset=utf-8`]) {
     for (const problem of [invalid_draft, needs_confirmation, too_large, internal_error, try_again]) {
       server(t, problem.status, problem, type)
-      const issued = await requests.issueDraft(company, id, examples.issueDraft.body)
+      const issued = await requests.issueDraft(entry, company, id, examples.issueDraft.body)
       assert.deepEqual(issued, { ok: false, problem })
       t.mock.restoreAll()
     }
@@ -156,7 +166,7 @@ test('a problem is whole, and one that the request can have', async (t) => {
     { ...problem, support_id: 7 },
   ]) {
     server(t, content.status, content, PROBLEM)
-    const issued = await requests.issueDraft(company, id, examples.issueDraft.body)
+    const issued = await requests.issueDraft(entry, company, id, examples.issueDraft.body)
     assert.deepEqual(issued, NO_ANSWER, JSON.stringify(content))
     t.mock.restoreAll()
   }
@@ -168,12 +178,12 @@ test('half an emoji never spoils the rest', async (t) => {
   const { body } = examples.saveDraft
   const [line] = body.lines
   const lines = [{ ...line!, description: `Livro ${half}` }, { ...line!, description: 'Livro \u{1f600}' }]
-  await requests.saveDraft(company, id, 3, { ...body, lines })
+  await requests.saveDraft(entry, company, id, 3, { ...body, lines })
   const sent = asked[0]!.body as typeof body
   assert.deepEqual(sent.lines.map((it) => it.description), ['Livro \ufffd', 'Livro \u{1f600}'])
-  await requests.listCustomers(company, { q: half, after: null, limit: null })
+  await requests.listCustomers(entry, company, { q: half, after: null, limit: null })
   assert.match(asked[1]!.url, /\?q=%EF%BF%BD$/)
-  await requests.getCustomer(company, half)
+  await requests.getCustomer(entry, company, half)
   assert.match(asked[2]!.url, /%EF%BF%BD$/)
 })
 
@@ -218,7 +228,7 @@ test('a file comes with its name and not one byte changes', async (t) => {
   // In Windows-1252, which isn't valid as text in UTF-8.
   const bytes = new Uint8Array([0xe7, 0x80, ...new TextEncoder().encode('</AuditFile>\n')])
   file(t, bytes)
-  const exported = await requests.exportSaft(company, body)
+  const exported = await requests.exportSaft(entry, company, body)
   assert.ok(exported.ok)
   assert.equal(exported.body.file_name, answer.file_name)
   assert.deepEqual(new Uint8Array(await exported.body.content.arrayBuffer()), bytes)
@@ -233,15 +243,15 @@ test('what is not the file of the server is never saved', async (t) => {
   ]
   for (const headers of others) {
     file(t, '<html>Sign in to the network</html>', headers)
-    assert.deepEqual(await requests.exportSaft(company, body), NO_ANSWER)
+    assert.deepEqual(await requests.exportSaft(entry, company, body), NO_ANSWER)
     t.mock.restoreAll()
   }
   // The connection ended before the file did, and this browser didn't mind.
   file(t, '<AuditFile><Invoice>')
-  assert.deepEqual(await requests.exportSaft(company, body), NO_ANSWER)
+  assert.deepEqual(await requests.exportSaft(entry, company, body), NO_ANSWER)
   t.mock.restoreAll()
   server(t, 409, problems.nothing_to_export, PROBLEM)
-  assert.deepEqual(await requests.exportSaft(company, body), { ok: false, problem: problems.nothing_to_export })
+  assert.deepEqual(await requests.exportSaft(entry, company, body), { ok: false, problem: problems.nothing_to_export })
 })
 
 test('a file has much longer than an answer, but not forever', async (t) => {
@@ -266,7 +276,7 @@ test('a file has much longer than an answer, but not forever', async (t) => {
       const headers = { 'Content-Type': 'application/xml', 'Content-Disposition': `attachment; filename="${file_name}"` }
       return new Response(slow, { headers })
     })
-    const exporting = requests.exportSaft(company, body)
+    const exporting = requests.exportSaft(entry, company, body)
     await settle()
     t.mock.timers.tick(minutes * 60_000)
     if (isWhole) end()
@@ -289,7 +299,7 @@ test('waits for a minute and a half', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   silence(t)
   let issued: unknown
-  requests.issueDraft(company, id, examples.issueDraft.body).then((answer) => (issued = answer))
+  requests.issueDraft(entry, company, id, examples.issueDraft.body).then((answer) => (issued = answer))
   t.mock.timers.tick(89_000)
   await new Promise(setImmediate)
   assert.equal(issued, undefined)
@@ -302,10 +312,10 @@ test('whoever asks can give up, before or after', async (t) => {
   silence(t)
   const query = { q: 'a', after: null, limit: null }
   const asking = new AbortController()
-  const list = requests.listCustomers(company, query, asking.signal)
+  const list = requests.listCustomers(entry, company, query, asking.signal)
   asking.abort()
   assert.deepEqual(await list, NO_ANSWER)
-  assert.deepEqual(await requests.listCustomers(company, query, asking.signal), NO_ANSWER)
+  assert.deepEqual(await requests.listCustomers(entry, company, query, asking.signal), NO_ANSWER)
 })
 
 // docs/contrato.md says which browsers this has to work in. They don't have these two.
@@ -314,13 +324,13 @@ test('works in the oldest browser that we support', async (t) => {
   t.mock.method(AbortSignal, 'any', () => assert.fail('AbortSignal.any'))
   const asked = server(t, 200, examples.listCustomers.answer)
   const query = { q: 'a', after: null, limit: null }
-  const listed = await requests.listCustomers(company, query, new AbortController().signal)
+  const listed = await requests.listCustomers(entry, company, query, new AbortController().signal)
   assert.equal(listed.ok, true)
   assert.match(asked[0]!.url, /\?q=a$/)
 })
 
 test('finds the receipts of a document', async (t) => {
   const asked = server(t, 200, examples.listReceipts.answer)
-  await requests.listReceipts(company, { customer_id: null, document_id: id, after: null, limit: null })
+  await requests.listReceipts(entry, company, { customer_id: null, document_id: id, after: null, limit: null })
   assert.equal(asked[0]!.url, `/app/companies/${company}/receipts?document_id=${id}`)
 })
