@@ -177,7 +177,7 @@ Cada linha da nota guarda as duas taxas, a base, o IVA a cada uma delas e as not
 
 Nos cêntimos, cada linha leva a diferença que faz no total da sua taxa, e não o seu IVA arredondado. Se não restar mais nada à taxa antiga, sai todo o IVA que lá estava. Assim, com preços ao cêntimo, o que resta de uma fatura corrigida pode sempre ser devolvido numa só nota. Com frações de cêntimo, linhas que passam a ter taxas diferentes podem ficar com um cêntimo por creditar ([dúvida 7.1](duvidas-at.md)). Numa linha barata, a taxa pode mudar sem mudar o IVA, desde que a nota, no total, corrija pelo menos um cêntimo.
 
-**O que o ecrã terá de perguntar ou avisar**, porque o programa não o consegue saber:
+**O que o ecrã terá de perguntar ou avisar** numa nota só de IVA, porque o programa não o consegue saber. Os prazos das outras notas estão no [contrato](contrato.md#anular-ou-corrigir):
 - **Se o cliente soube da correção.** Sem prova disso, ou de que o imposto lhe foi devolvido, quem emite não pode recuperar o IVA (Código do IVA, artigo 78.º, n.º 5; ofício, pontos 11 a 15 e 23).
 - **Se ainda está no prazo.** O IVA cobrado a mais recupera-se em quatro anos, se a taxa estava errada, ou em dois, se foi um engano a escrever a fatura (ofício, quadro do ponto 21 e ponto 27). O programa não recusa a nota depois disso ([dúvida 7.13](duvidas-at.md)).
 - **Se um cliente com NIF é um consumidor final.** O programa só o reconhece quando não há NIF.
@@ -525,7 +525,7 @@ A primeira vez que o programa correu demorou 358 ms, porque ainda não estava em
 - **Mudar a região do imposto.** Uma nota só de IVA fica na região da fatura, mesmo quando o motor aceitaria outra ([dúvida 7.9](duvidas-at.md)). Resta creditar tudo e faturar de novo.
 - **Corrigir a taxa do que uma nota de débito acrescentou.** Anula-se a nota de débito, corrige-se a fatura e emite-se outra.
 - **Creditar tudo e faturar de novo.** É a alternativa que a AT aceita para uma taxa errada, por agora sem data para acabar ([Ofício-Circulado n.º 25131/2026](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/instrucoes_administrativas/Documents/Oficio-circulado-25131-2026.pdf), pontos 65 e 66). A nota de crédito já se consegue emitir. Falta a nova fatura dizer qual é a que corrige, porque só as notas têm essa referência ([dúvida 7.16](duvidas-at.md)).
-- **Anular ou creditar.** Um NIF errado ou uma venda que nunca existiu resolvem-se com a anulação da fatura (pontos 4 e 5), embora a AT também aceite por agora creditar tudo e faturar de novo (ponto 65). O programa não consegue saber o que aconteceu. Terá de ser o ecrã a perguntar.
+- **Anular ou creditar.** Um NIF errado ou uma venda que nunca existiu resolvem-se com a anulação da fatura (pontos 4 e 5), embora a AT também aceite por agora creditar tudo e faturar de novo (ponto 65). O programa não consegue saber o que aconteceu. É o ecrã que o pergunta, como diz o [contrato](contrato.md#anular-ou-corrigir).
 - **Devolver uma oferta depois de tudo creditado.** Se a fatura já não tem valor, não leva mais notas de crédito, mesmo que o cliente ainda devolva uma unidade gratuita. As duas devoluções têm de ir na mesma nota ([dúvida 7.7](duvidas-at.md)).
 - **Devolver pelo preço antigo.** Depois de um desconto, ainda se aceita a devolução de uma unidade pelo preço da fatura. O programa não segue o desconto de cada unidade, só garante que a soma nunca passa o valor da linha.
 - **Uma nota de crédito não alcança o que uma nota de débito acrescentou.** Para o corrigir, anula-se a nota de débito (7.3).

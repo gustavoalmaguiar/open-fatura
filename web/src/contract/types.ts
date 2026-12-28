@@ -710,6 +710,7 @@ export type FieldCode = "required"
   | "has_notes"
   | "has_later_notes"
   | "leaves_cents"
+  | "debit_notes_stay"
   | "not_an_invoice"
   | "invoice_cancelled"
   | "already_credited"
@@ -754,7 +755,7 @@ export type FieldProblem = {
    * What `detail` mentions, to write it in another language: the least number of characters in
    * `too_short`, the first day in `date_before_last`, the characters in `cannot_print`, the sum of the
    * lines in `does_not_add_up`, what is outstanding in `more_than_outstanding`, what stays in
-   * `leaves_cents` and the date of the document in `before_document`. In `locked_nif` and `locked_name`, the
+   * `leaves_cents`, the numbers of the notes in `debit_notes_stay` and the date of the document in `before_document`. In `locked_nif` and `locked_name`, the
    * characters that the PDF can't write, if any: the text doesn't say them.
    */
   value: string | null,
@@ -1432,8 +1433,8 @@ export type SaveNote = {
   invoice_id: string,
   /**
    * Up to 50 characters. The Código do IVA doesn't ask for it: article 36(6) wants the reference to the
-   * invoice and what changes in it. SAF-T does (Portaria n.º 302/2016, annex I, 4.1.4.19.10.2), so nothing
-   * is issued without one. `null` while nobody wrote it.
+   * invoice and what changes in it. SAF-T does (Portaria n.º 302/2016, annex I, 4.1.4.19.10.2), but
+   * not as one of the mandatory fields: issuing nothing without one is our choice. `null` while nobody wrote it.
    */
   reason: string | null,
   correction: NoteCorrection,

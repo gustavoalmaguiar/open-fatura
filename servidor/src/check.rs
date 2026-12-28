@@ -13,7 +13,7 @@ use crate::issue::{
     CorrectionError, FINAL_CONSUMER_NIF, IssueError, Issuer, Series, check_qr, descriptions,
     is_recent, refuse,
 };
-use crate::note::{NoteCorrection, left_behind};
+use crate::note::{NoteCorrection, debit_notes, left_behind};
 use crate::problem::{FieldProblem, ProblemCode, check_letters, decimal, text_in};
 use crate::records::{customer_problems, customer_warnings, product_problems};
 use crate::writing::{DraftContent, DraftError, LineContent, OpenDraft};
@@ -185,15 +185,24 @@ impl Issuer {
         if let (None, Some(customer)) = (&shown.corrects, &shown.customer) {
             warnings.extend(customer_warnings(customer));
         }
-        // Whoever asked for everything has to know that some cents stay.
-        if let (Some(NoteCorrection::Everything { .. }), Some(sums), Some(invoice)) =
-            (&open.correction, &sums, &shown.corrects)
-            && let Some(cents) = left_behind(&invoice.left, sums.gross)
+        // Whoever asked for everything has to know what stays.
+        if let (Some(NoteCorrection::Everything { .. }), Some(invoice)) =
+            (&open.correction, &shown.corrects)
         {
-            warnings.push(FieldProblem {
-                value: Some(cents.to_string()),
-                ..FieldProblem::anywhere(ProblemCode::LeavesCents)
-            });
+            let cents = sums.as_ref();
+            let cents = cents.and_then(|sums| left_behind(&invoice.left, sums.gross));
+            let cents = cents.map(|cents| (ProblemCode::LeavesCents, cents.to_string()));
+            let debited = debit_notes(&mut tx, invoice.id).await?;
+            let debited = debited.map(|numbers| (ProblemCode::DebitNotesStay, numbers));
+            warnings.extend(
+                cents
+                    .into_iter()
+                    .chain(debited)
+                    .map(|(code, value)| FieldProblem {
+                        value: Some(value),
+                        ..FieldProblem::anywhere(code)
+                    }),
+            );
         }
         Ok(DraftCheck {
             problems: found.problems,

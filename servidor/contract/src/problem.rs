@@ -225,15 +225,18 @@ field_codes! {
     HasReceipts "Este documento tem recibos. Anule primeiro os recibos.",
     /// Someone has to say that the customer doesn't have it (AT, frequently asked question 2764). What to
     /// do with a file is our choice (docs/duvidas-at.md, 5.13).
-    OriginalNotRecovered "Confirme que o cliente não ficou com o original. Se o tem em papel, peça-lho. Se o recebeu por email, peça-lhe que o apague.",
+    OriginalNotRecovered "Confirme que o cliente não ficou com o original. Se o tem em papel, peça-lho. Se o recebeu por email, peça-lhe que o apague. Se for uma fatura e não o conseguir, a alternativa é uma nota de crédito com tudo.",
     /// Of an invoice, before its credit and debit notes (Despacho n.º 8632/2014, 3.3.8).
-    HasNotes "Este documento tem notas de crédito ou de débito. Anule primeiro as notas.",
+    HasNotes "Este documento tem notas de crédito ou de débito. Só se anula depois delas, e só se também foram um engano. Se a venda existiu, corrija o resto com outra nota.",
     /// Of a note, before the ones after it that count with it. Our choice (docs/duvidas-at.md, 7.15).
     HasLaterNotes "Há notas mais recentes sobre a mesma fatura que contam com esta. Anule-as primeiro, da última para a primeira.",
     // Only in credit and debit notes.
-    /// Only a warning, in a note for everything that is left. `value` is how much stays, with VAT. A note that is
-    /// already with the customer can only be cancelled if the original comes back (docs/duvidas-at.md, 7.1).
-    LeavesCents "Por causa dos arredondamentos das notas anteriores, ficam {} euros por creditar. Para a fatura ficar a zero, anule essas notas e faça uma só com tudo. Só o pode fazer se os originais ainda não estiverem com o cliente, ou se ele os devolver.",
+    /// Only a warning, in a note for everything that is left. `value` is how much stays, with VAT
+    /// (docs/duvidas-at.md, 7.1).
+    LeavesCents "Pode emitir assim. Pelos arredondamentos, ficam {} euros por creditar.",
+    /// Only a warning, in the same note. `value` has the numbers of the debit notes, which it doesn't take
+    /// (docs/duvidas-at.md, 7.3).
+    DebitNotesStay "Esta nota não tira o que as notas de débito acrescentaram. Se o cliente ainda não as pagou, continua a devê-las: {}.",
     NotAnInvoice "Só se podem corrigir faturas. Uma nota errada anula-se.",
     InvoiceCancelled "A fatura foi anulada, e já não se corrige.",
     AlreadyCredited "A fatura já foi creditada por inteiro.",
@@ -266,6 +269,7 @@ impl FieldCode {
                 | Self::MoreThanOutstanding
                 | Self::BeforeDocument
                 | Self::LeavesCents
+                | Self::DebitNotesStay
         )
     }
 
@@ -304,7 +308,7 @@ pub struct FieldProblem {
     /// What `detail` mentions, to write it in another language: the least number of characters in
     /// `too_short`, the first day in `date_before_last`, the characters in `cannot_print`, the sum of the
     /// lines in `does_not_add_up`, what is outstanding in `more_than_outstanding`, what stays in
-    /// `leaves_cents` and the date of the document in `before_document`. In `locked_nif` and `locked_name`, the
+    /// `leaves_cents`, the numbers of the notes in `debit_notes_stay` and the date of the document in `before_document`. In `locked_nif` and `locked_name`, the
     /// characters that the PDF can't write, if any: the text doesn't say them.
     pub value: Option<String>,
     /// In Portuguese.

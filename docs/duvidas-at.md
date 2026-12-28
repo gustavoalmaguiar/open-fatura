@@ -198,7 +198,7 @@ Medimo-lo a 28 de dezembro de 2026, com 20 000 faturas inventadas por taxa e uma
 
 No pior caso ficaram 0,21 euros. Sem IVA, a fatura fica sempre a zero. Uma só nota com tudo deixa sempre a fatura a zero.
 A leitura contrária, por analogia com a pergunta 2797, é a nota que fecha a fatura levar exatamente a base e o IVA que restam, mesmo que o IVA fique ao lado da conta. Não a seguimos, porque nenhuma fonte o diz para as notas de crédito.
-Por agora, quem escolhe creditar tudo leva o máximo que estas regras deixam, e a verificação diz quanto fica. A saída é anular as notas anteriores, enquanto o original delas puder voltar, e fazer uma só. Está em `servidor/src/note.rs`.
+Por agora, quem escolhe creditar tudo leva o máximo que estas regras deixam, e a verificação diz quanto fica. A nota pode sair assim. Anular as notas anteriores e fazer uma só não é saída: só se anula o que foi "invalidamente emitido" (pergunta frequente 2764), e uma devolução que aconteceu não o foi. Está em `servidor/src/note.rs`.
 Numa nota só de IVA, cada linha leva a diferença que faz no total da sua taxa. Se não restar mais nada à taxa antiga, sai todo o IVA que lá estava.
 
 **7.2. Um abatimento no preço conta para a quantidade creditada?** O Código do IVA separa a devolução de mercadorias dos abatimentos e descontos (artigo 78.º, n.º 2). O Despacho manda controlar as quantidades e os valores (3.2.7), mas não diz como em cada caso, e o SAF-T não tem um campo que os distinga.
@@ -241,10 +241,16 @@ Por agora, sai. Terá de ser o ecrã a avisar.
 Por agora, só sai se alguém disser que é essa exceção, e isso fica registado. Só reconhecemos um consumidor final quando não há NIF. Está em `servidor/src/draft.rs`.
 
 **7.15. Pode anular-se uma nota que uma correção de IVA posterior já teve em conta?** O Despacho só fala de anular um documento que já foi retificado (3.3.8). Uma correção calcula-se sobre o que resta depois das notas anteriores, e as seguintes usam a taxa dela.
-Por agora, não: anulam-se da última para a primeira. Uma nota de débito sobre o preço de outra linha não conta, porque a correção não depende dela. Está em `servidor/migrations/0005_vat.sql`.
+Por agora, não: anulam-se da última para a primeira. Uma nota de débito sobre o preço de outra linha não conta, porque a correção não depende dela. Isto obriga a anular também notas mais recentes que podem estar certas, e a pergunta frequente 2764 só fala de anular o que foi "invalidamente emitido". Está em `servidor/migrations/0005_vat.sql`.
 
 **7.16. Em que campo do SAF-T é que uma fatura nova diz qual é a que corrige?** O ofício manda referi-la "expressamente", quando se credita tudo e se fatura de novo (ponto 66), mas não diz como. O campo `References` é para documentos retificativos (Despacho, 1.4), e o `OrderReferences` é para documentos de origem (1.3).
 Por agora, o programa ainda não emite essas faturas com a referência.
 
 **7.17. Uma nota só de IVA pode ter uma linha em que o imposto não muda?** Em dez linhas de 1,10 euros a 22%, que deviam ser a 23%, faltam 0,11 euros, e com o arredondamento há uma que fica com zero. O Ofício-Circulado n.º 25131/2026 manda corrigir a taxa (pontos 23 e 25), mas não fala do arredondamento.
 Por agora, sim, se a nota, no total, corrigir pelo menos um cêntimo. No SAF-T, essa linha sai com `TaxBase` zero, que o esquema aceita. Está em `motor/src/totals.rs`. Nenhuma linha vai no sentido contrário ao da nota. Por isso, numa fatura com várias taxas e linhas de poucos cêntimos, o IVA que fica pode estar a um ou dois cêntimos do certo: 0,04 euros a 6%, ao lado de 0,12 euros a 4%, passam para 4% e o imposto teria de subir um cêntimo numa nota de crédito.
+
+**7.18. Que diz uma nota de crédito sobre unidades faturadas a mais, que nunca foram entregues?** Faturaram-se 10 e entregaram-se 8. Não é uma devolução nem um abatimento no preço, que são as causas do artigo 78.º, n.º 2, do Código do IVA. É uma fatura inexata, do n.º 3, com outro prazo. A nota deve mencionar o que altera na fatura (artigo 36.º, n.º 6), e aqui é a quantidade. Nenhum texto que lemos diz com que palavras, e o SAF-T não tem um campo para isso.
+Por agora, a nota sai como devolução, porque as unidades deixam de se poder devolver outra vez, e quem a escreve diz no motivo que foram faturadas a mais. O PDF mostra as duas coisas, e a palavra "devolução" não é verdade. Está em `servidor/src/print.rs`.
+
+**7.19. O prazo de cinco dias úteis para as devoluções abrange as notas de crédito?** O artigo 36.º, n.º 3, do Código do IVA manda emitir "guias ou notas de devolução" até ao 5.º dia útil seguinte à devolução. O n.º 6 separa-as dos "outros documentos retificativos de faturas". Nós fazemos as devoluções com notas de crédito, como na pergunta frequente 2785.
+Por agora, o programa não recusa nem confere nada, porque não sabe em que dia foi a devolução. O contrato manda o ecrã avisar deste prazo.

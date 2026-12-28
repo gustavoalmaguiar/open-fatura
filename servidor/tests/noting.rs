@@ -208,13 +208,50 @@ async fn whoever_takes_everything_knows_which_cents_stay() {
     let left = it.left().await;
     assert_eq!(left.left.len(), 1);
     assert_eq!((&*left.left[0].base, &*left.left[0].vat), ("0.01", "0.00"));
-    // The way out that the text gives.
+    // One note for everything, without the others, leaves nothing.
     for note in before.iter().rev() {
-        let cancelled = it.it.company.cancel(&it.it.issuer, note.id, "Fazer uma só");
+        let cancelled = it.it.company.cancel(&it.it.issuer, note.id, "Engano");
         cancelled.await.unwrap();
     }
     assert_eq!(it.everything().await.1, None);
     it.is_over().await;
+}
+
+/// A note never corrects another one, so whoever takes everything still has these to settle
+/// (docs/duvidas-at.md, 7.3).
+#[tokio::test]
+async fn whoever_takes_everything_knows_which_debit_notes_stay() {
+    let it = notes(&[("4", "10", "0", "RED", "6")]).await;
+    let more = |by: &str| {
+        let by = Some(by.into());
+        change(1, "4", NoteChange::More { by })
+    };
+    let vat = NoteVatLine {
+        line_number: 1,
+        vat_category: Some("NOR".into()),
+        vat_percent: Some("23".into()),
+        exemption_code: None,
+        description: None,
+        tax_point_date: None,
+    };
+    let vat = NoteCorrection::Vat {
+        lines: vec![vat],
+        price_without_vat: false,
+    };
+    // This one changes what is left, and the note takes it.
+    it.correct(it.debit, vat).await;
+    let warned = async || {
+        let draft = Uuid::now_v7();
+        it.save(it.credit, draft, ALL).await.unwrap();
+        let warnings = it.check(draft).await.warnings.into_iter();
+        let told = warnings.map(|it| (it.code.code(), it.value.unwrap()));
+        told.collect::<Vec<_>>()
+    };
+    assert_eq!(warned().await, []);
+    it.correct(it.debit, more("1")).await;
+    it.correct(it.debit, more("0.5")).await;
+    let expected = ("debit_notes_stay", "ND D/2, ND D/3".to_string());
+    assert_eq!(warned().await, [expected]);
 }
 
 /// What the screen shows before someone chooses.

@@ -421,8 +421,8 @@ pub struct SaveNote {
     pub date: Option<Day>,
     pub invoice_id: Uuid,
     /// Up to 50 characters. The Código do IVA doesn't ask for it: article 36(6) wants the reference to the
-    /// invoice and what changes in it. SAF-T does (Portaria n.º 302/2016, annex I, 4.1.4.19.10.2), so nothing
-    /// is issued without one. `null` while nobody wrote it.
+    /// invoice and what changes in it. SAF-T does (Portaria n.º 302/2016, annex I, 4.1.4.19.10.2), but
+    /// not as one of the mandatory fields: issuing nothing without one is our choice. `null` while nobody wrote it.
     #[serde(deserialize_with = "nullable")]
     pub reason: Option<String>,
     pub correction: NoteCorrection,
@@ -434,7 +434,7 @@ pub struct SaveNote {
 #[serde(rename_all = "snake_case")]
 pub enum NoteCorrection {
     /// Everything that is left of the invoice at the moment of saving. What a debit note added isn't part of
-    /// it.
+    /// it, and the check says so, with `debit_notes_stay`.
     Everything(NoteEverything),
     /// Some lines, or some units of a line.
     Lines(Vec<NoteLine>),
@@ -486,7 +486,8 @@ pub struct NoteLine {
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum NoteChange {
-    /// The customer gave the units back.
+    /// The customer gave the units back. For now, also units that were invoiced by mistake and never delivered
+    /// (docs/duvidas-at.md, 7.18).
     Returned(NoteReturn),
     /// Each unit costs less.
     Less(NoteDifference),

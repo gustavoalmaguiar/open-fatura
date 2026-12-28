@@ -17,7 +17,8 @@ pub struct FieldProblem {
     pub field: Option<&'static str>,
     /// What whoever explains it has to mention: the least number of characters in
     /// [`ProblemCode::TooShort`], the first day in [`ProblemCode::DateBeforeLast`], and the characters
-    /// in [`ProblemCode::CannotPrint`] and what is left in [`ProblemCode::LeavesCents`].
+    /// in [`ProblemCode::CannotPrint`] what is left in
+    /// [`ProblemCode::LeavesCents`] and the notes in [`ProblemCode::DebitNotesStay`].
     pub value: Option<String>,
 }
 
@@ -130,6 +131,8 @@ pub enum ProblemCode {
     /// Only a warning, in a note for everything that is left of an invoice: the rounding of the notes before it
     /// doesn't let it take the last cents (docs/duvidas-at.md, 7.1).
     LeavesCents,
+    /// Only a warning, in the same note: it doesn't take what these debit notes added.
+    DebitNotesStay,
     /// The note doesn't fit in its invoice.
     Correction(CorrectionError),
 }
@@ -179,6 +182,7 @@ impl ProblemCode {
             Self::FutureDate => "future_date",
             Self::ClockBehind => "clock_behind",
             Self::LeavesCents => "leaves_cents",
+            Self::DebitNotesStay => "debit_notes_stay",
             Self::Correction(why) => why.code(),
         }
     }
@@ -237,6 +241,7 @@ impl fmt::Display for ProblemCode {
             }
             Self::ClockBehind => "the clock is behind the last document of the company",
             Self::LeavesCents => "after the notes before it, this one can't take the last cents",
+            Self::DebitNotesStay => "it doesn't take what the debit notes added",
             Self::Correction(why) => return why.fmt(f),
         })
     }

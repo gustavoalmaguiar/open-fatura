@@ -61,6 +61,39 @@ Sem o passo 3, o teste `the_files_of_the_screens_are_up_to_date` falha.
 | `warnings` | O que é permitido, mas pode ser engano. Não impede nada |
 | `to_confirm` | Os avisos que alguém tem de confirmar. Vão em `confirmed`, ao emitir. Também estão em `warnings`, com o campo e o texto. Se só se descobrirem ao emitir ou ao anular, a recusa é `needs_confirmation`, e o texto vem em `errors` |
 
+### Anular ou corrigir
+
+O programa não sabe o que aconteceu. **O ecrã pergunta-o primeiro**, com as palavras da coluna do meio, e leva a pessoa ao pedido certo.
+
+| O que aconteceu | O que a pessoa vê | O que o ecrã usa |
+|---|---|---|
+| O NIF, o nome ou outro dado do cliente está errado, e os valores estão certos | "Os dados estão errados": anular esta fatura e fazer outra | `cancelDocument`, e depois uma fatura nova com a data verdadeira da entrega em `tax_point_date` ([ofício](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/instrucoes_administrativas/Documents/Oficio-circulado-25131-2026.pdf), 4) |
+| A venda nunca existiu, ou a fatura saiu em duplicado | "Esta venda não existiu": anular | `cancelDocument` (ofício, 5 e 6). O ofício não fala de duplicados: a segunda fatura de uma venda não tem venda nenhuma, por isso lemo-la assim |
+| O cliente devolveu tudo, ou o contrato acabou depois da venda | "Creditar tudo" | `saveNote`, com `everything` (ofício, 6 e 17) |
+| O cliente devolveu uma parte | "Devolver unidades" | `saveNote`, com `returned` |
+| Houve um desconto depois da venda, ou o preço saiu alto demais | "Baixar o preço" | `saveNote`, com `less` |
+| O preço saiu baixo demais | "Subir o preço" | `saveNote`, com `more` (ofício, exemplo 7) |
+| Faturaram-se unidades a mais, que nunca foram entregues | "Faturei unidades a mais" | `saveNote`, com `returned`, por agora ([dúvida 7.18](duvidas-at.md)). A pessoa escreve no motivo que foram faturadas a mais |
+| Ficaram unidades por faturar | "Faltaram unidades": fazer outra fatura | `saveDraft` ([dúvida 7.6](duvidas-at.md)) |
+| A taxa de IVA está errada, e o preço certo | "Corrigir o IVA" | `saveNote`, com `vat` (ofício, 23 e 25) |
+| Era para anular, mas o original ficou com o cliente | "Creditar tudo e faturar de novo" | `saveNote`, com `everything`, e uma fatura nova. A AT aceita-o por agora (ofício, 65 e 66), mas a fatura nova tem de dizer qual corrige, e o programa ainda não o sabe pôr ([dúvida 7.16](duvidas-at.md)) |
+
+**Uma nota verdadeira também não se anula.** Só se anula o que foi "invalidamente emitido" ([pergunta frequente 2764](https://info.portaldasfinancas.gov.pt/pt/apoio_contribuinte/questoes_frequentes/Pages/faqs-00082.aspx) da AT), e a nota de uma devolução que aconteceu não o foi. O ecrã nunca propõe anular notas para arrumar contas.
+
+**O que o ecrã avisa, e quando.** O programa não sabe se a declaração do IVA já seguiu nem se o cliente recebeu a nota, por isso não recusa nada disto. Não é aconselhamento, e o ecrã diz para confirmar com o contabilista.
+
+| Quando | O que avisa | Fonte |
+|---|---|---|
+| Antes de emitir uma nota de crédito | Guarde a prova: o cliente confirmou que recebeu a nota, ou já tem o imposto de volta. Sem isso, o IVA não se deduz | [Código do IVA](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/codigos_tributarios/civa_rep/Pages/iva78.aspx), artigo 78.º, n.º 5; ofício, 11 a 16 |
+| Numa devolução ou num desconto | O IVA recupera-se até ao fim do período de imposto seguinte àquele em que aconteceu | Artigo 78.º, n.º 2 |
+| Numa devolução de bens | O documento da devolução sai até ao 5.º dia útil seguinte. Não sabemos se isso abrange as notas de crédito ([dúvida 7.19](duvidas-at.md)) | [Artigo 36.º](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/codigos_tributarios/civa_rep/Pages/iva36.aspx), n.º 3 |
+| Se a fatura saiu com valor a mais, por engano | Corrigir é facultativo, e o IVA recupera-se em dois anos | Artigo 78.º, n.º 3; ofício, 21 |
+| Se saiu com valor a menos, por engano | Corrigir é obrigatório. Não tem penalidade até ao fim do período seguinte ao da fatura | Artigo 78.º, n.º 3; ofício, 21 |
+| Se a taxa estava errada e se cobrou a mais | O IVA recupera-se em quatro anos | Ofício, 27 |
+| Se a taxa estava errada e se cobrou a menos | O imposto que falta entrega-se com uma declaração de substituição do período da fatura | Ofício, exemplo 11 |
+| Depois de anular uma venda que não existiu | Se a declaração do IVA desse período já seguiu, é preciso substituí-la. Num erro só de dados do cliente, não é | Ofício, 4 e 5 |
+| Depois de anular um documento já comunicado à AT | A comunicação também tem de ser corrigida | Ofício, 7 |
+
 ### Notas de crédito e de débito
 
 O ecrã parte de uma fatura e nunca copia valores. `getCorrectable` diz o que resta dela, a pessoa escolhe o que muda, e `saveNote` grava um rascunho. A partir daí é um rascunho como os outros: valida-se com `checkDraft` e emite-se com `issueDraft`.
@@ -78,15 +111,14 @@ O ecrã parte de uma fatura e nunca copia valores. `getCorrectable` diz o que re
 - **O ecrã pergunta o preço certo e envia a diferença.** É no preço certo que as pessoas pensam. Mas se outra pessoa corrigir a fatura entretanto, o mesmo preço certo já é outra diferença, e o servidor não sabia de qual a pessoa partiu. Por isso, o ecrã calcula-a a partir de `unit_price_now`, para todas as unidades que restam, e mostra-a antes de gravar. Faz a conta com números inteiros ou com uma biblioteca de decimais, e nunca com um `number` com casas decimais.
 - **`unit_price_now` é uma média** se uma nota mudou só algumas unidades. Já conta com os descontos e com as notas de débito. Se não acabar, como um terço, é cortado na décima casa.
 - **A série tem de ir no mesmo sentido.** O rascunho não guarda se o preço subia ou descia: só o diz a série. Uma troca saía ao contrário, por isso é recusada ao gravar, com `only_in_credit_notes` ou `only_in_debit_notes`.
-- **`everything` não conta com as notas de débito.** Uma nota não corrige outra ([dúvida 7.3](duvidas-at.md)).
-- **`everything` como primeira nota deixa sempre a fatura a zero.** Depois de outras, podem sobrar cêntimos, porque cada nota arredonda o seu total ([dúvida 7.1](duvidas-at.md)). Leva então o máximo que as regras deixam, e `checkDraft` avisa com `leaves_cents` e o valor que fica.
+- **`everything` não tira o que as notas de débito acrescentaram.** Uma nota não corrige outra ([dúvida 7.3](duvidas-at.md)), e o cliente continua a devê-las. `checkDraft` avisa com `debit_notes_stay` e os números delas.
+- **`everything` como primeira nota deixa sempre a fatura a zero.** Depois de outras, podem sobrar cêntimos, porque cada nota arredonda o seu total ([dúvida 7.1](duvidas-at.md)). Leva então o máximo que as regras deixam, e `checkDraft` avisa com `leaves_cents` e o valor que fica. A nota pode sair assim.
 - **Se a pessoa devolver o que falta, o ecrã sugere `everything`.** Menos notas deixam menos cêntimos. Também o sugere quando ela escolhe uma parte: se o resto também for para devolver, mais vale ir já tudo.
-- **Para acabar com os cêntimos, anulam-se as notas anteriores e faz-se uma só com tudo.** Só serve enquanto o original de cada uma puder voltar: se já estiver com o cliente, ele tem de o devolver.
 - **O rascunho guarda linhas, e não a escolha.** `getDraft` volta a dizê-la em `corrects.correction`, na forma em que `saveNote` a recebe. `everything` é o que é tudo agora. Se outra nota for emitida ou anulada entretanto, o rascunho antigo volta como `lines`, `checkDraft` diz o que já não cabe, e emitir responde `draft_changed`. Para levar tudo outra vez, a pessoa escolhe-o de novo.
 - **Escolher à mão todas as linhas também volta como `everything`**, porque é a mesma nota.
 - **`correction` a `null` num rascunho de nota** quer dizer que outro programa o escreveu de uma maneira que estes tipos não dizem. O ecrã mostra as linhas, e só deixa emitir ou apagar.
 - **O rascunho de uma fatura nunca passa a nota, nem o contrário.** `saveDraft` e `saveNote` recusam-no com `other_draft`.
-- **O motivo tem até 50 caracteres e é preciso para emitir.** Não é o Código do IVA que o pede: o artigo 36.º, n.º 6, quer a referência à fatura e o que nela se altera. Quem o pede é a [Portaria n.º 302/2016](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Portaria_302_2016.pdf), anexo I, 4.1.4.19.10.2, para o SAF-T.
+- **O motivo tem até 50 caracteres e é preciso para emitir.** Não é o Código do IVA que o pede: o artigo 36.º, n.º 6, quer a referência à fatura e o que nela se altera. Quem o pede é a [Portaria n.º 302/2016](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Portaria_302_2016.pdf), anexo I, 4.1.4.19.10.2, para o SAF-T: diz que "deve ser preenchido", mas não o marca como obrigatório. Recusar uma nota sem motivo é escolha nossa, porque é ele que explica a correção a quem a recebe.
 
 ### Anular uma fatura ou uma nota
 
@@ -94,10 +126,10 @@ O ecrã parte de uma fatura e nunca copia valores. `getCorrectable` diz o que re
 
 | Recusa | O que a pessoa faz |
 |---|---|
-| `has_notes` | Anula primeiro as notas do documento (Despacho n.º 8632/2014, 3.3.8) |
+| `has_notes` | Se as notas também foram um engano, anula-as primeiro (Despacho n.º 8632/2014, 3.3.8). Se a venda existiu, corrige o resto com outra nota |
 | `has_later_notes` | Anula primeiro as notas mais recentes da mesma fatura que contam com esta, da última para a primeira ([dúvida 7.15](duvidas-at.md)) |
 | `has_receipts` | Anula primeiro os recibos ([dúvida 5.12](duvidas-at.md)) |
-| `original_not_recovered`, em `original_recovered` | Recupera o original. Se não conseguir, faz uma nota de crédito |
+| `original_not_recovered`, em `original_recovered` | Recupera o original. Se não conseguir, e for uma fatura, faz uma nota de crédito com tudo (ofício, 65) |
 | `required`, `too_long` ou `invalid_characters`, em `reason` | Corrige o motivo, que tem até 50 caracteres |
 | `needs_confirmation`, com `clock_behind` | Confirma que a hora do servidor está certa |
 

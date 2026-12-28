@@ -766,6 +766,26 @@ pub(crate) fn left_behind(left: &[DocumentTax], gross: Decimal) -> Option<Decima
     total.checked_sub(gross).filter(|it| *it > Decimal::ZERO)
 }
 
+/// The numbers of the debit notes that count and raised a price. A credit note never takes what they added
+/// (docs/duvidas-at.md, 7.3). One that only corrects the VAT isn't here, because it changes what is left.
+pub(crate) async fn debit_notes(
+    tx: &mut PgConnection,
+    invoice: Uuid,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar(
+        "select string_agg(n.document_number, ', ' order by n.document_number)
+         from active_notes($1) n
+         where not is_credit_note(n.document_number) and exists (
+             select from document_lines l
+             where l.company_id = current_company() and l.document_id = n.id
+                 and l.charged_vat_percent is null
+         )",
+    )
+    .bind(invoice)
+    .fetch_one(tx)
+    .await
+}
+
 impl Issuer {
     /// What is left to correct in an invoice, for anyone in the company. If it or one of its notes was
     /// changed, the company stops. [`IssueError::NotFound`] if it isn't an invoice: a note is cancelled, and
