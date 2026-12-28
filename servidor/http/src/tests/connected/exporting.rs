@@ -223,11 +223,12 @@ async fn what_can_not_be_exported_says_why() {
         confirmed: &[],
     };
     it.issuer.issue_receipt(receipt).await.unwrap();
-    refuses(2026, Some(2), Code::ReceiptsNotExported).await;
-    refuses(2026, None, Code::ReceiptsNotExported).await;
     assert_eq!(exports_in_log(&server).await, 0);
-    let got = server.send(&export(&server, chefe, 2026, Some(1))).await;
-    assert_eq!(got.status, 200);
+    // The second one only has the receipt.
+    for month in [Some(1), Some(2), None] {
+        let got = server.send(&export(&server, chefe, 2026, month)).await;
+        assert_eq!(got.status, 200);
+    }
 
     it.change(first.id).await;
     // The first time it's found here, and then it's already known.

@@ -1723,15 +1723,6 @@ export const problems: Record<T.Code, T.Problem> = {
     "support_id": null,
     "to_confirm": []
   },
-  receipts_not_exported: {
-    "code": "receipts_not_exported",
-    "detail": "Este período tem recibos, e o programa ainda não os sabe pôr no SAF-T. Não se fez o ficheiro, porque ficava incompleto. Se pediu um ano, pode exportar os meses que não têm recibos. Ainda não há outra forma de o tirar neste programa.",
-    "errors": [],
-    "retry_after": null,
-    "status": 409,
-    "support_id": null,
-    "to_confirm": []
-  },
   nothing_to_export: {
     "code": "nothing_to_export",
     "detail": "Não há documentos neste período, por isso não há ficheiro. Se a empresa não passou mesmo nenhuma fatura durante um mês, nem noutro programa, tem de o dizer à AT no Portal das Finanças, no prazo da comunicação mensal.",

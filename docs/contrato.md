@@ -318,8 +318,7 @@ O nome também o diz, porque o ficheiro sai do ecrã e pode chegar a quem nunca 
 
 | Código | O que aconteceu |
 |---|---|
-| `nothing_to_export` | O período não tem documentos. O texto lembra que uma empresa que não passou nenhuma fatura durante um mês tem de o dizer à AT no Portal das Finanças, no prazo da tabela de cima (Decreto-Lei n.º 198/2012, artigo 3.º, n.º 9). Diz "nem noutro programa", porque quem muda de programa a meio do mês tem faturas no outro |
-| `receipts_not_exported` | O período tem recibos, que o programa ainda não sabe pôr no ficheiro. Aparece também se só houver recibos. **Os recibos nos ecrãs e no SAF-T têm de chegar juntos antes de haver uma versão certificada**: sem isso, quem passasse um recibo deixava de conseguir entregar o mês |
+| `nothing_to_export` | O período não tem documentos nem recibos. O texto lembra que uma empresa que não passou nenhuma fatura durante um mês tem de o dizer à AT no Portal das Finanças, no prazo da tabela de cima (Decreto-Lei n.º 198/2012, artigo 3.º, n.º 9). Diz "nem noutro programa", porque quem muda de programa a meio do mês tem faturas no outro. **Um mês só com recibos dá um ficheiro, e não este erro.** O ecrã tem de lembrar o mesmo nesse caso: não houve faturas, e lemos que os recibos fora do IVA de caixa não dispensam de o dizer. Falta um sinal na resposta, que vem com os ecrãs |
 | `invalid_period` | O período não existe ou ainda não começou |
 | `company_stopped` | Um documento foi alterado depois de emitido |
 | `no_producer` | Esta versão não diz quem a produz, e o cabeçalho ficava em branco |

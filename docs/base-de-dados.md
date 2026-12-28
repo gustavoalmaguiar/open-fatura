@@ -256,7 +256,7 @@ Anular um recibo segue as mesmas regras de uma fatura, e o que ele liquidou volt
 
 Calcular `document_balance` para cada fatura demorava segundos numa empresa grande. Por isso, a lista escolhe primeiro com uma só conta para a empresa toda, e só calcula ao pormenor as que mostra e as que têm o IVA corrigido por uma nota de débito. O teste `the_list_says_the_same_as_each_document` compara as duas contas.
 
-**Por agora**, um período com recibos não se exporta, porque o ficheiro sairia sem eles. Também ainda não há PDF de um recibo, nem recibos no regime de IVA de caixa. Um desconto dado no pagamento, ou uns cêntimos que faltem, só se resolvem com uma nota de crédito.
+**Por agora**, um recibo só diz a retenção no total. Se liquidar duas faturas, não fica escrito quanto foi retido em cada uma, e isso já não se pode acrescentar depois de emitido. Também ainda não há PDF de um recibo, nem recibos no regime de IVA de caixa. Um desconto dado no pagamento, ou uns cêntimos que faltem, só se resolvem com uma nota de crédito.
 
 ## Encontrar alterações
 
@@ -310,22 +310,24 @@ Para as que não têm, procura a prova no primeiro e no último documento de cad
 `Issuer::export_saft` escreve o ficheiro de um ano ou de um mês completo ([Portaria n.º 302/2016](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Portaria_302_2016.pdf), anexo I, 1, alíneas c) e i)). Só exporta um administrador da empresa ou quem tem o papel de só ler, e só escolhe o período: não pode deixar de fora séries nem tipos de documento (Despacho, 2.6.4 e 3.3.1).
 
 1. **Tira uma fotografia.** Tudo o que se segue lê a base de dados tal como estava nesse instante, mesmo que alguém emita ou anule entretanto.
-2. **Confere a empresa inteira**, como `Checker::verify`, e não só o período. Se alguma coisa foi alterada, a empresa pára e não há ficheiro. Também não há se uma chave não estiver na configuração, se o período tiver recibos, que ainda não sabe escrever, ou se não tiver nada: um ficheiro vazio podia passar pelo que a AT pede a quem não faturou, que se diz de outra maneira ([Decreto-Lei n.º 198/2012](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Decreto-Lei%20n%20_198_2012_24_08.pdf), artigo 3.º, n.º 9).
-3. **Escreve ao lado**, num ficheiro que acaba em `.partial` e que só o dono consegue ler. Passa duas vezes pelos documentos, porque os totais vêm antes deles, e nunca tem mais de um em memória.
-4. **Regista a exportação** em `audit_log`: quem, que período e quantos documentos.
+2. **Confere a empresa inteira**, como `Checker::verify`, e não só o período. Se alguma coisa foi alterada, a empresa pára e não há ficheiro. Também não há se uma chave não estiver na configuração, ou se o período não tiver documentos nem recibos: um ficheiro vazio podia passar pelo que a AT pede a quem não faturou, que se diz de outra maneira ([Decreto-Lei n.º 198/2012](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Decreto-Lei%20n%20_198_2012_24_08.pdf), artigo 3.º, n.º 9).
+3. **Escreve ao lado**, num ficheiro que acaba em `.partial` e que só o dono consegue ler. Passa duas vezes pelos documentos e pelos recibos, porque os totais vêm antes deles, e nunca tem mais de um em memória.
+4. **Regista a exportação** em `audit_log`: quem, que período, quantos documentos e quantos recibos.
 5. **Dá o nome final ao ficheiro.** Se alguma coisa falhar antes, o `.partial` é apagado. Se o programa morrer, fica, mas nunca com o nome de um ficheiro completo.
 
 **O que lá vai**
 - Todos os documentos com data no período. Os anulados também, com o estado `A`: contam no número de documentos, mas não nos totais (4.1.1 a 4.1.3). Um documento anulado depois de exportado aparece como anulado na exportação seguinte ([perguntas frequentes da AT](https://info.portaldasfinancas.gov.pt/pt/apoio_contribuinte/questoes_frequentes/Pages/faqs-00082.aspx), 2763).
-- Só os clientes, artigos e taxas que aparecem nesses documentos (2747), com os dados que lá estão, e não os das fichas de hoje.
-- **Um registo por cliente com NIF** (2.2.1), com os dados da última venda do período. As notas e as faturas anuladas só contam se não houver outra: uma nota repete os dados da fatura que corrige, e uma fatura pode ter sido anulada por causa deles.
+- Os recibos com data no período, na tabela `Payments` (4.4), anulados também. O valor é o que ficou pago, com o que o cliente reteve: 1000 € recebidos e 230 € retidos dão 1230 € (4.4.4.15.3). O imposto vai a zero, porque o recibo não o separa (2794 e [dúvida 5.7](duvidas-at.md)). Um mês pode só ter recibos, de faturas de meses anteriores.
+- **Em cada fatura, como foi paga** (`Payment`), pelos recibos que contam, mesmo os de depois do período: a AT pede o pagamento sempre que o programa o saiba, e só então (2783). O que o cliente reteve fica só no recibo ([dúvida 5.17](duvidas-at.md)). Por isso, o mesmo mês exportado mais tarde pode dizer mais. Se um recibo tiver várias faturas e o dinheiro tiver chegado de mais do que uma maneira, ou com retenção, ninguém sabe que parte foi de cada uma, e a fatura não diz nada ([dúvida 5.16](duvidas-at.md)). O recibo diz sempre tudo. Por isso, o que falta receber não se lê nas faturas, e quem somar as duas tabelas conta o mesmo dinheiro duas vezes.
+- Só os clientes, artigos e taxas que aparecem nesses documentos e recibos (2747), com os dados que lá estão, e não os das fichas de hoje.
+- **Um registo por cliente com NIF** (2.2.1), com os dados da fatura mais recente, entre as do período e as que as notas e os recibos dele repetem. Uma fatura anulada só conta se não houver outra, porque pode ter sido anulada por causa desses dados. Anular um recibo não muda nada aqui.
 - **Um registo por cada identificação sem NIF** (2753): se o nome ou a morada mudaram, são dois. O código junta o do cliente a um resumo desses dados, como `C2-9f3a12bc45de6789`. Assim, uma fatura de antes de o cliente ter NIF não parece ter sido emitida com ele, e leva sempre o mesmo código, seja qual for o período. Não se emite nada a um cliente que tenha um código com esta forma, porque os dois não caberiam no mesmo ficheiro.
 - **O tipo de um artigo** pode mudar entre documentos. Fica o da última venda.
 - **O cabeçalho leva os dados de quem produz o programa**, como os documentos de formação. Assim, o ficheiro nunca parece a faturação verdadeira da empresa ([dúvida 6.2](duvidas-at.md)). Quando houver faturas reais, tem de passar a levar os da empresa.
 - **Sem certificado, o cabeçalho diz que o ficheiro é só para desenvolver** (`HeaderComment`, 1.18), com a mesma frase do ecrã: o nome pode mudar-se, e quem o recebe pode nunca ter visto o aviso. O campo tem 255 caracteres para tudo o que haja a dizer, e a frase deixa mais de metade livre. Há um uso obrigatório que o programa ainda não faz: se as faturas forem emitidas por terceiros, em nome da empresa, o campo diz o NIF e o nome de quem as emite, e onde estão as bases de dados (Portaria n.º 302/2016, anexo I, 1, alínea h)). Vai ter de caber nos mesmos 255 caracteres, com o fuso horário do servidor, se um dia for preciso dizê-lo ([dúvida 4.2](duvidas-at.md)).
 - **O fim** é o último dia do período ou, se ele ainda não acabou, o dia de hoje. Se houver um documento com data futura, que alguém confirmou, é essa data.
 
-O ficheiro não leva assinaturas, porque o programa não tem certificado (dúvida 6.6).
+O ficheiro não leva assinaturas, porque o programa não tem certificado (dúvida 6.6). A dos recibos fica na base de dados mesmo depois, até o SAF-T ter um campo para ela (dúvida 5.6).
 
 ## Rascunhos
 

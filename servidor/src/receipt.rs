@@ -7,7 +7,7 @@
 
 use crate::access::{Session, begin_for, set_session};
 use crate::cancel::check_in_saft;
-use crate::document::sha256;
+use crate::document::{kind_of, sha256};
 use crate::integrity::{self, Keys, Problem, snapshot, unless_changed};
 use crate::issue::{
     FINAL_CONSUMER_NIF, IssueError, Issuer, Series, confirm, log_confirmed, refuse, refuse_to_save,
@@ -16,6 +16,7 @@ use crate::letters::{is_blank, missing_from_font};
 use crate::problem::FieldProblem;
 use crate::received::ReceiptTotals;
 use crate::rows::Rows;
+use crate::saft::decimal;
 use crate::warning::DocumentWarning;
 use crate::writing::begin_to_write;
 use open_fatura_motor::saft::{self, InvoiceStatus, InvoiceType, SaftError, StatusChange};
@@ -642,44 +643,56 @@ impl Receipt {
                 })
     }
 
-    /// Whether SAF-T and the QR code can have it. Afterwards it can't be corrected.
-    fn check(&self, kinds: &[InvoiceType]) -> Result<(), IssueError> {
-        let amount = |text: &String| {
-            parse_decimal(text).ok_or(IssueError::Invalid(SaftError::InvalidField("CreditAmount")))
-        };
-        let mut lines = Vec::new();
-        for (line, kind) in self.lines.iter().zip(kinds) {
+    /// The customer, as SAF-T takes it.
+    pub(crate) fn customer(&self) -> saft::Customer<'_> {
+        saft::Customer {
+            id: &self.customer_code,
+            tax_id: &self.customer_nif,
+            name: &self.customer_name,
+            address: saft::Address {
+                detail: &self.customer_address,
+                city: &self.customer_city,
+                postal_code: &self.customer_postal_code,
+                country: &self.customer_country,
+            },
+            self_billing: false,
+        }
+    }
+
+    /// Gives `then` the receipt as SAF-T has it. It borrows from too many places to be returned.
+    pub(crate) fn with_saft<T>(
+        &self,
+        cancellation: Option<&ReceiptCancellation>,
+        then: impl FnOnce(&saft::Receipt<'_>) -> Result<T, SaftError>,
+    ) -> Result<T, SaftError> {
+        let mut lines = Vec::with_capacity(self.lines.len());
+        for line in &self.lines {
+            let kind = kind_of(&line.document_number);
             lines.push(saft::ReceiptLine {
                 document: &line.document_number,
-                document_kind: Some(*kind),
+                document_kind: Some(kind.ok_or(SaftError::InvalidField("OriginatingON"))?),
                 document_date: &line.document_date,
-                amount: amount(&line.amount)?,
+                amount: decimal(&line.amount, "CreditAmount")?,
             });
         }
-        let mut payments = Vec::new();
-        for payment in &self.payments {
-            payments.push(saft::Payment {
-                mechanism: &payment.mechanism,
-                amount: amount(&payment.amount)?,
-                date: &payment.date,
-            });
-        }
-        let mut withholdings = Vec::new();
-        for withheld in &self.withholdings {
-            withholdings.push(saft::Withholding {
-                kind: &withheld.kind,
-                description: &withheld.description,
-                amount: amount(&withheld.amount)?,
-            });
-        }
-        saft::Receipt {
+        let (payments, withholdings) = received(&self.payments, &self.withholdings)?;
+        then(&saft::Receipt {
             number: &self.document_number,
             atcud: &self.atcud,
-            status: StatusChange {
-                status: InvoiceStatus::Normal,
-                date: &self.system_entry_date,
-                reason: None,
-                user: &self.user_code,
+            // As in the invoices (AT, frequently asked question 2763).
+            status: match cancellation {
+                None => StatusChange {
+                    status: InvoiceStatus::Normal,
+                    date: &self.system_entry_date,
+                    reason: None,
+                    user: &self.user_code,
+                },
+                Some(cancellation) => StatusChange {
+                    status: InvoiceStatus::Cancelled,
+                    date: &cancellation.system_entry_date,
+                    reason: Some(&cancellation.reason),
+                    user: &cancellation.user_code,
+                },
             },
             date: &self.date,
             user: &self.user_code,
@@ -689,8 +702,13 @@ impl Receipt {
             lines: &lines,
             payments: &payments,
             withholdings: &withholdings,
-        }
-        .check()?;
+        })
+    }
+
+    /// Whether SAF-T and the QR code can have it. Afterwards it can't be corrected.
+    fn check(&self) -> Result<(), IssueError> {
+        self.with_saft(None, |receipt| receipt.check())?;
+        let withheld = self.withholdings.iter().map(|it| &it.amount);
         QrFields {
             issuer_nif: &self.issuer_nif,
             customer_tax_id: &self.customer_nif,
@@ -701,9 +719,9 @@ impl Receipt {
             date: &self.date,
             number: &self.document_number,
             atcud: &self.atcud,
-            amounts: Amounts::WithoutVat(amount(&self.total)?),
+            amounts: Amounts::WithoutVat(decimal(&self.total, "GrossTotal")?),
             stamp_duty: Decimal::ZERO,
-            withheld: withholdings.iter().map(|it| it.amount).sum(),
+            withheld: sum(withheld).ok_or(SaftError::InvalidField("WithholdingTaxAmount"))?,
             signature: None,
             certificate: 0,
             other: None,
@@ -712,6 +730,30 @@ impl Receipt {
         .map(drop)
         .map_err(IssueError::Qr)
     }
+}
+
+/// The payments and the withholdings, as SAF-T takes them.
+pub(crate) fn received<'a>(
+    payments: &'a [ReceiptPayment],
+    withholdings: &'a [ReceiptWithholding],
+) -> Result<(Vec<saft::Payment<'a>>, Vec<saft::Withholding<'a>>), SaftError> {
+    let payment = |it: &'a ReceiptPayment| {
+        Ok(saft::Payment {
+            mechanism: &it.mechanism,
+            amount: decimal(&it.amount, "PaymentAmount")?,
+            date: &it.date,
+        })
+    };
+    let withholding = |it: &'a ReceiptWithholding| {
+        Ok(saft::Withholding {
+            kind: &it.kind,
+            description: &it.description,
+            amount: decimal(&it.amount, "WithholdingTaxAmount")?,
+        })
+    };
+    let payments: Result<_, SaftError> = payments.iter().map(payment).collect();
+    let withholdings: Result<_, SaftError> = withholdings.iter().map(withholding).collect();
+    Ok((payments?, withholdings?))
 }
 
 /// `None` if one of them isn't a number, or if it's too much for one.
@@ -1330,8 +1372,7 @@ impl Issuer {
             key_version: 0,
             content_hash: String::new(),
         };
-        let kinds: Vec<_> = documents.iter().filter_map(|it| it.kind()).collect();
-        match receipt.check(&kinds) {
+        match receipt.check() {
             Ok(()) => review.receipt = Some(receipt),
             // The NIF and the country of the customer. Nobody can write the rest, so there it's a failure of the
             // program, and it goes to the log.

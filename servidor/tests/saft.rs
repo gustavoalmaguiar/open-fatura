@@ -8,9 +8,10 @@ mod common;
 use common::{ADMIN, APP, Company, OWNER, Setup, producer, setup};
 use open_fatura_motor::saft::SaftError;
 use open_fatura_servidor::{
-    Access, AccessError, CustomerContent, Document, DocumentWarning as Warning, Export,
-    ExportRequest, Invitation, IssueError, Issuer, Keys, Period, Producer, Role, Session,
-    SessionLimits,
+    Access, AccessError, CancelReceiptRequest, CustomerContent, Document,
+    DocumentWarning as Warning, Export, ExportRequest, Invitation, IssueError, Issuer, Keys,
+    Period, Producer, Receipt, ReceiptContent, ReceiptContentLine, ReceiptPayment, ReceiptRequest,
+    ReceiptWarning, ReceiptWithholding, Role, Session, SessionLimits,
 };
 use sqlx::{AssertSqlSafe, Executor, PgConnection, Row};
 use std::fs;
@@ -281,6 +282,7 @@ async fn a_year_has_every_document() {
         Export {
             start_date: "2026-01-01".into(),
             end_date: today.clone().min("2026-12-31".into()),
+            receipts: 0,
             documents: 4,
         }
     );
@@ -668,6 +670,55 @@ async fn a_file_with_many_documents_and_customers() {
     assert_eq!(all(&text, "Customer").len(), 1001);
     assert_eq!(all(&text, "Invoice").len(), 1001);
     assert_eq!(all(&text, "TotalCredit"), ["105120.015"]);
+
+    // With many more documents, a list of all of them doesn't fit in memory, and Postgres makes it again each time
+    // that it needs one. Here it can't have any, so each document that it looks for without the index reads them all.
+    let mut admin = it.server.connect(ADMIN).await;
+    for sql in [
+        "alter system set enable_hashjoin = off",
+        "alter system set enable_mergejoin = off",
+        "alter system set enable_material = off",
+        "select pg_reload_conf()",
+    ] {
+        admin.execute(sql).await.unwrap();
+    }
+    let series = it.company.add_series(&mut it.app, "RG", "R").await;
+    let mut reads = Vec::new();
+    for receipts in [0, 40] {
+        // The last ones, because Postgres stops reading at the one that it was looking for.
+        for invoice in documents.iter().rev().take(receipts) {
+            receive(
+                &it,
+                series,
+                "2026-02-01",
+                &[(invoice, "1.00")],
+                &["NU 1.00"],
+            )
+            .await;
+        }
+        admin.execute("vacuum analyze").await.unwrap();
+        // Only the documents: there are so few receipts that Postgres reads them all each time.
+        let read = "select coalesce(seq_tup_read, 0) + coalesce(idx_tup_fetch, 0)
+            from pg_stat_user_tables where relname = 'documents'";
+        it.rows_read().await;
+        let before: i64 = it.company.get(&mut admin, read).await;
+        // What a connection read is only sure to be counted once it ends.
+        let pool = it.server.pool_of(APP, 1).await;
+        let keys = Keys::from([(1, it.signing.key())]);
+        let issuer = Issuer::new(pool.clone(), keys, it.signing.program(), producer());
+        let request = ExportRequest {
+            company: it.company.id,
+            session: &it.company.chefe,
+            period: month(2),
+            path: &folder(&it).join("saft.xml"),
+        };
+        let export = issuer.await.unwrap().export_saft(request).await;
+        assert_eq!(export.is_ok(), receipts > 0);
+        pool.close().await;
+        it.rows_read().await;
+        reads.push(it.company.get::<i64>(&mut admin, read).await - before);
+    }
+    assert!(reads[1] < reads[0] + 20 * 1001, "{reads:?}");
 
     // The last document of a query and the first one of the next. Each one goes to the other series and back.
     documents.push(issue(&mut it, "2026-01-01", "").await);
@@ -1087,7 +1138,7 @@ async fn every_export_is_in_the_log() {
     assert!(without_day(&before) == without_day(&after));
     let log = "select count(*) from audit_log
         where action = 'exported SAF-T' and user_code = 'chefe' and details =
-            '{\"start_date\": \"2026-01-01\", \"end_date\": \"2026-01-31\", \"documents\": 1}'";
+            '{\"start_date\": \"2026-01-01\", \"end_date\": \"2026-01-31\", \"documents\": 1, \"receipts\": 0}'";
     assert_eq!(it.company.get::<i64>(&mut it.app, log).await, 2);
     // It has everything about the customers.
     let file = fs::metadata(folder(&it).join("saft.xml")).unwrap();
@@ -1112,6 +1163,323 @@ async fn a_document_cancelled_after_it_was_exported() {
     );
     assert_eq!(all(&text, "TotalCredit"), ["0.00"]);
     assert_eq!(all(&text, "NumberOfEntries"), ["1"]);
+}
+
+/// Issues a receipt on this date, for these amounts of these documents. What was paid and what was withheld are
+/// `TB 10.00` or `IRS 25.00`.
+async fn receive(
+    it: &Setup,
+    series: Uuid,
+    date: &str,
+    lines: &[(&Document, &str)],
+    money: &[&str],
+) -> Receipt {
+    let money = money.iter().map(|it| it.split_once(' ').unwrap());
+    let (withheld, paid): (Vec<_>, Vec<_>) = money.partition(|(kind, _)| *kind == "IRS");
+    let line = |(document, amount): &(&Document, &str)| ReceiptContentLine {
+        document_id: document.id,
+        amount: (*amount).into(),
+    };
+    let payment = |(mechanism, amount): (&str, &str)| ReceiptPayment {
+        mechanism: mechanism.into(),
+        amount: amount.into(),
+        // Nobody received it yet on a date ahead.
+        date: lines[0].0.date.clone(),
+    };
+    let withholding = |(kind, amount): (&str, &str)| ReceiptWithholding {
+        kind: kind.into(),
+        description: "Artigo 101.º do CIRS".into(),
+        amount: amount.into(),
+    };
+    let content = ReceiptContent {
+        series_id: series,
+        date: Some(date.into()),
+        lines: lines.iter().map(line).collect(),
+        payments: paid.into_iter().map(payment).collect(),
+        withholdings: withheld.into_iter().map(withholding).collect(),
+        waives_withholding: false,
+    };
+    let request = ReceiptRequest {
+        company: it.company.id,
+        session: &it.company.ana,
+        receipt: Uuid::now_v7(),
+        content: &content,
+        confirmed: &[
+            ReceiptWarning::RepeatedReceipt,
+            ReceiptWarning::ClockBehind,
+            ReceiptWarning::FutureDate,
+        ],
+    };
+    it.issuer.issue_receipt(request).await.unwrap().receipt
+}
+
+async fn cancel_receipt(it: &Setup, receipt: &Receipt) {
+    let request = CancelReceiptRequest {
+        company: it.company.id,
+        session: &it.company.chefe,
+        receipt: receipt.id,
+        reason: "Valor errado",
+        original_recovered: true,
+        confirmed: &[],
+    };
+    it.issuer.cancel_receipt(request).await.unwrap();
+}
+
+/// What this element has inside each of the ones around it.
+fn inside<'a>(text: &'a str, around: &str, name: &str) -> Vec<Vec<&'a str>> {
+    let around = all(text, around).into_iter();
+    around.map(|it| all(it, name)).collect()
+}
+
+/// Portaria n.º 302/2016, annex I, 4.4, and AT, frequently asked questions 2791, 2794 and 2795.
+#[tokio::test]
+async fn the_file_has_the_receipts() {
+    let mut it = setup().await;
+    let series = it.company.add_series(&mut it.app, "RG", "R").await;
+    let first = issue(&mut it, "2026-01-10", "").await;
+    let second = issue(&mut it, "2026-01-11", "").await;
+    let lines = [(&first, "10.00"), (&second, "20.50")];
+    receive(&it, series, "2026-01-12", &lines, &["TB 30.50"]).await;
+    let lines = [(&first, "5.00")];
+    let cancelled = receive(&it, series, "2026-01-13", &lines, &["NU 5.00"]).await;
+    cancel_receipt(&it, &cancelled).await;
+    let lines = [(&second, "7.00")];
+    let money = ["MB 1.00", "NU 4.00", "IRS 2.00"];
+    receive(&it, series, "2026-01-14", &lines, &money).await;
+
+    let (export, text) = export(&it, month(1)).await.unwrap();
+    assert_eq!((export.documents, export.receipts), (2, 3));
+    let [table] = all(&text, "Payments")[..] else {
+        panic!("{text}");
+    };
+    assert_eq!(all(table, "NumberOfEntries"), ["3"]);
+    assert_eq!(all(table, "TotalDebit"), ["0.00"]);
+    // Without the cancelled one.
+    assert_eq!(all(table, "TotalCredit"), ["37.50"]);
+    assert_eq!(all(table, "PaymentRefNo"), ["RG R/1", "RG R/2", "RG R/3"]);
+    assert_eq!(all(table, "PaymentType"), ["RG"; 3]);
+    assert_eq!(all(table, "PaymentStatus"), ["N", "A", "N"]);
+    assert_eq!(all(table, "Reason"), ["Valor errado"]);
+    assert_eq!(
+        all(table, "OriginatingON"),
+        ["FT A/1", "FT A/2", "FT A/1", "FT A/2"]
+    );
+    assert_eq!(
+        all(table, "CreditAmount"),
+        ["10.00", "20.50", "5.00", "7.00"]
+    );
+    assert_eq!(all(table, "TaxPayable"), ["0.00"; 3]);
+    assert_eq!(all(table, "GrossTotal"), ["30.50", "5.00", "7.00"]);
+    assert_eq!(
+        inside(table, "Payment", "PaymentAmount"),
+        [vec!["30.50"], vec!["5.00"], vec!["1.00", "4.00"]]
+    );
+    assert_eq!(all(table, "WithholdingTaxAmount"), ["2.00"]);
+    // One customer, who is also the one of the invoices.
+    assert_eq!(all(&text, "Customer").len(), 1);
+}
+
+/// What was received goes in the invoice too, whenever the database knows it and only then, even if it was later
+/// (AT, frequently asked question 2783).
+#[tokio::test]
+async fn an_invoice_says_how_it_was_paid() {
+    let mut it = setup().await;
+    let series = it.company.add_series(&mut it.app, "RG", "R").await;
+    let first = issue(&mut it, "2026-01-10", "").await;
+    let second = issue(&mut it, "2026-01-11", "").await;
+    let paid = |text: &str| {
+        let invoices = all(all(text, "SalesInvoices")[0], "Invoice");
+        ["PaymentMechanism", "PaymentAmount", "WithholdingTax"]
+            .map(|name| [0, 1].map(|place| all(invoices[place], name).join(" ")))
+    };
+    let (_, text) = export(&it, month(1)).await.unwrap();
+    assert_eq!(paid(&text), [["", ""]; 3]);
+
+    // All of it is for the only document that the receipt has.
+    let lines = [(&first, "10.00")];
+    receive(
+        &it,
+        series,
+        "2026-02-01",
+        &lines,
+        &["MB 3.00", "NU 5.00", "IRS 2.00"],
+    )
+    .await;
+    // It was all paid in the same way, also when it came twice.
+    let lines = [(&first, "1.00"), (&second, "2.00")];
+    receive(&it, series, "2026-02-02", &lines, &["TB 3.00"]).await;
+    receive(&it, series, "2026-02-02", &lines, &["NU 2.50", "NU 0.50"]).await;
+    // Nobody knows which money was for each one.
+    receive(&it, series, "2026-02-03", &lines, &["TB 1.50", "NU 1.50"]).await;
+    receive(&it, series, "2026-02-04", &lines, &["TB 2.50", "IRS 0.50"]).await;
+    // This one doesn't count.
+    let lines = [(&second, "9.00")];
+    let cancelled = receive(&it, series, "2026-02-05", &lines, &["CH 9.00"]).await;
+    cancel_receipt(&it, &cancelled).await;
+
+    let (export, text) = export(&it, month(1)).await.unwrap();
+    assert_eq!(export.receipts, 0);
+    assert_eq!(all(&text, "Payments").len(), 0);
+    let expected = [
+        ["MB NU TB NU", "TB NU"],
+        ["3.00 5.00 1.00 1.00", "2.00 2.00"],
+        // It isn't in its QR code either.
+        ["", ""],
+    ];
+    assert_eq!(paid(&text), expected);
+}
+
+/// The invoice is of the month before (4.4.4.14.2.1). The customer still has to be in the file (2747).
+#[tokio::test]
+async fn a_month_can_have_only_receipts() {
+    let mut it = setup().await;
+    let series = it.company.add_series(&mut it.app, "RG", "R").await;
+    let invoice = issue(&mut it, "2026-01-10", "").await;
+    let lines = [(&invoice, "10.00")];
+    receive(&it, series, "2026-02-01", &lines, &["TB 10.00"]).await;
+    let (export, text) = export(&it, month(2)).await.unwrap();
+    assert_eq!((export.documents, export.receipts), (0, 1));
+    assert_eq!(all(&text, "NumberOfEntries"), ["0", "1"]);
+    let customer = all(&text, "Customer")[0];
+    let id = all(customer, "CustomerID")[0];
+    assert_eq!(all(all(&text, "Payments")[0], "CustomerID"), [id]);
+    assert_eq!(all(&text, "Product").len(), 0);
+}
+
+/// Each identification without a NIF is another customer (2753), also in the receipts.
+#[tokio::test]
+async fn a_receipt_has_the_customer_of_its_invoice() {
+    let mut it = setup().await;
+    let series = it.company.add_series(&mut it.app, "RG", "R").await;
+    let without_nif = "update customers set nif = null, name = 'Ana'";
+    let first = issue(&mut it, "2026-01-10", without_nif).await;
+    let moved = "update customers set address = 'Outra rua'";
+    let second = issue(&mut it, "2026-01-11", moved).await;
+    for invoice in [&first, &second] {
+        let lines = [(invoice, "1.00")];
+        receive(&it, series, "2026-02-01", &lines, &["NU 1.00"]).await;
+    }
+    let (_, text) = export(&it, YEAR).await.unwrap();
+    let invoices = all(all(&text, "SalesInvoices")[0], "CustomerID");
+    assert_eq!(all(all(&text, "Payments")[0], "CustomerID"), invoices);
+    assert_ne!(invoices[0], invoices[1]);
+    assert_eq!(all(all(&text, "MasterFiles")[0], "CustomerID").len(), 2);
+}
+
+/// What is saved last can be of an older invoice, which has the old address.
+#[tokio::test]
+async fn a_receipt_or_a_note_does_not_bring_back_the_old_address() {
+    let mut it = setup().await;
+    let company = it.company.clone();
+    let series = company.add_series(&mut it.app, "RG", "R").await;
+    let first = issue(
+        &mut it,
+        "2026-01-10",
+        "update customers set address = 'Rua Velha'",
+    )
+    .await;
+    let second = issue(
+        &mut it,
+        "2026-01-11",
+        "update customers set address = 'Rua Nova'",
+    )
+    .await;
+    let lines = [(1, "1", "1.00")];
+    for (kind, date) in [("ND", "2026-01-12"), ("NC", "2026-03-02")] {
+        let notes = company.add_series(&mut it.app, kind, "C").await;
+        if kind == "NC" {
+            let note = company.note(&mut it.app, notes, second.id, &lines).await;
+            issue_draft(&mut it, note, date, "").await;
+        }
+        let note = company.note(&mut it.app, notes, first.id, &lines).await;
+        let note = issue_draft(&mut it, note, date, "").await;
+        if kind == "ND" {
+            // Its invoice is still the old one. The receipt of the other was only for a wrong amount.
+            let lines = [(&second, "1.00")];
+            let receipt = receive(&it, series, "2026-02-02", &lines, &["NU 1.00"]).await;
+            cancel_receipt(&it, &receipt).await;
+            for old in [&first, &note] {
+                receive(&it, series, "2026-02-03", &[(old, "1.00")], &["NU 1.00"]).await;
+            }
+        }
+    }
+    let address = async |it: &Setup, period| {
+        let (_, text) = export(it, period).await.unwrap();
+        let [customer] = all(&text, "Customer")[..] else {
+            panic!("{text}");
+        };
+        all(customer, "AddressDetail")[0].to_string()
+    };
+    for only in [month(2), month(3)] {
+        assert_eq!(address(&it, only).await, "Rua Nova", "{only:?}");
+    }
+    // Cancelled because the address was wrong, so the other one is right. That month still has its receipt.
+    let note = "select id::text from documents where document_number = 'NC C/1'";
+    let note: String = it.company.get(&mut it.app, note).await;
+    for id in [note.parse().unwrap(), second.id] {
+        let cancelled = company.cancel(&it.issuer, id, "Morada errada").await;
+        cancelled.unwrap();
+    }
+    for only in [month(2), month(3)] {
+        assert_eq!(address(&it, only).await, "Rua Velha", "{only:?}");
+    }
+}
+
+/// With the clock ahead, the invoice from before the NIF looks later than the one that the receipt has the customer of.
+#[tokio::test]
+async fn a_clock_that_was_ahead_does_not_bring_back_the_old_address() {
+    let mut it = setup().await;
+    let company = it.company.clone();
+    let series = company.add_series(&mut it.app, "RG", "R").await;
+    let customer = |nif: &str, address: &str| {
+        format!("update customers set nif = {nif}, address = '{address}'")
+    };
+    company
+        .run(&mut it.app, &customer("null", "Rua Velha"))
+        .await
+        .unwrap();
+    let draft = company.draft_in(&mut it.app, 1).await;
+    let mut ahead = issue_draft(&mut it, draft, "2026-01-10", "").await;
+    let mut invoices = Vec::new();
+    for address in ["Rua Velha", "Rua Nova"] {
+        let change = customer("'599999993'", address);
+        invoices.push(issue(&mut it, "2026-01-11", &change).await);
+    }
+    ahead.saved_at += 3600;
+    for (table, column, id) in [
+        ("documents", "saved_at", ahead.id),
+        ("series", "last_saved_at", ahead.series_id),
+    ] {
+        let later =
+            format!("update {table} set {column} = {column} + interval '1 hour' where id = '{id}'");
+        it.tamper(&later).await;
+    }
+    it.replace(&mut ahead).await;
+    let lines = [(&ahead, "1.00"), (&invoices[0], "1.00")];
+    receive(&it, series, "2026-02-01", &lines, &["NU 2.00"]).await;
+    let lines = [(&invoices[1], "1.00")];
+    receive(&it, series, "2026-02-01", &lines, &["NU 1.00"]).await;
+    let (_, text) = export(&it, month(2)).await.unwrap();
+    let customer = all(&text, "Customer")[0];
+    assert_eq!(all(customer, "AddressDetail"), ["Rua Nova"]);
+}
+
+/// Someone confirmed the date, and there is nothing else that late.
+#[tokio::test]
+async fn a_receipt_with_a_date_ahead_is_in_the_file() {
+    let mut it = setup().await;
+    let series = it.company.add_series(&mut it.app, "RG", "R").await;
+    let year = "select extract(year from now() at time zone 'Europe/Lisbon')::int";
+    let year: i32 = it.company.get(&mut it.app, year).await;
+    let invoice = it.issue().await;
+    let last = format!("{year}-12-31");
+    for date in [&invoice.date, &last] {
+        receive(&it, series, date, &[(&invoice, "1.00")], &["TB 1.00"]).await;
+    }
+    let period = Period::Year(year.try_into().unwrap());
+    let (export, text) = export(&it, period).await.unwrap();
+    assert_eq!((export.receipts, export.end_date), (2, last));
+    assert_eq!(all(&text, "PaymentRefNo"), ["RG R/1", "RG R/2"]);
 }
 
 /// The problems the official schema finds in a file, XSD 1.1 assertions included.
