@@ -169,12 +169,11 @@ scripts/follow_install_guide.py --list
 scripts/test_follow_install_guide.py
 ```
 
-Programa de assinatura, para experimentar. Usa sempre uma chave feita na hora, fora do repositório: dentro de um, o programa não a cria.
+Programa que assina, para experimentar. Faz uma chave ao arrancar, só em memória, e deixa a pública na pasta. O servidor só a aceita com o produtor fictício.
 
 ```sh
-mkdir -m 700 ~/open-fatura-dados ~/open-fatura-dados/assinatura
-cargo run -p open-fatura-assinatura -- generate-key ~/open-fatura-dados/assinatura
-cargo run -p open-fatura-assinatura -- serve ~/open-fatura-dados/assinatura/private-key.pem 1 ~/open-fatura-dados/socket
+mkdir -m 700 ~/open-fatura-dados ~/open-fatura-dados/chaves
+cargo run -p open-fatura-testes --bin open-fatura-assinatura-de-teste -- ~/open-fatura-dados/chaves ~/open-fatura-dados/socket
 ```
 
 Quem conseguir abrir o socket consegue assinar documentos. Em produção, o socket fica numa pasta onde só entram o dono e o grupo da aplicação.

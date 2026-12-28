@@ -73,19 +73,19 @@ Está em [`servidor/http`](../servidor/http/src/app.rs) e chama-se `open-fatura`
    chmod 600 ~/.pgpass
    ```
 
-4. Faz uma chave e copia a parte pública para uma pasta à parte. **É uma chave de testes:** o programa que assina documentos verdadeiros recusa-a, e este recusa qualquer outra. Só tu entras nestas pastas:
+4. Cria a pasta para o que é teu, onde só tu entras:
 
    ```sh
-   mkdir -m 700 ~/open-fatura-dados ~/open-fatura-dados/assinatura ~/open-fatura-dados/chaves
-   target/debug/open-fatura-assinatura-de-teste generate-key ~/open-fatura-dados/assinatura
-   cp ~/open-fatura-dados/assinatura/public-key.txt ~/open-fatura-dados/chaves/1.txt
+   mkdir -m 700 ~/open-fatura-dados ~/open-fatura-dados/chaves
    ```
 
-   Noutro terminal, também na pasta do código, deixa o programa de assinatura a correr. O último valor é o **socket**: um ficheiro por onde dois programas da mesma máquina falam um com o outro.
+   Noutro terminal, também na pasta do código, deixa a correr o programa que assina. O último valor é o **socket**: um ficheiro por onde dois programas da mesma máquina falam um com o outro.
 
    ```sh
-   target/debug/open-fatura-assinatura-de-teste serve ~/open-fatura-dados/assinatura/private-key.pem 1 ~/open-fatura-dados/socket
+   target/debug/open-fatura-assinatura-de-teste ~/open-fatura-dados/chaves ~/open-fatura-dados/socket
    ```
+
+   Ao arrancar, faz uma chave que só existe enquanto corre, e deixa a parte pública em `chaves/1.txt`. **Se o parares e o arrancares outra vez, faz outra, com o número a seguir**, e tens de reiniciar também o `open-fatura`, que só lê as chaves ao arrancar.
 
    Para desenvolver, os dois programas correm com a tua conta. Com faturas reais, que [só prevemos no alojamento de quem produz o programa](duvidas-at.md), o de assinatura tem uma conta do sistema só dele. A pasta da chave é dessa conta, com permissões `700`, e o socket fica noutra pasta, onde também entra o grupo do `open-fatura`. Quem conseguir abrir o socket consegue assinar documentos.
 
@@ -248,10 +248,10 @@ Só uma instalação com documentos de antes disso pode ficar em dúvida. Se a d
 Se perderes a pasta em `OPEN_FATURA_KEYS`, por exemplo ao mudar de máquina, o programa não arranca e diz que versões faltam. Há três maneiras de as repor, da melhor para a pior:
 
 1. **De uma cópia da pasta.**
-2. **A partir da chave privada**, se a tiveres. A pública refaz-se sempre igual:
+2. **A partir da chave privada**, se a tiveres. A pública refaz-se sempre igual. A de testes nunca fica guardada, por isso não dá para isto:
 
    ```sh
-   openssl pkey -in ~/open-fatura-dados/assinatura/private-key.pem -pubout -out ~/open-fatura-dados/chaves/1.txt
+   openssl pkey -in <chave privada> -pubout -out ~/open-fatura-dados/chaves/1.txt
    ```
 
 3. **Da base de dados**, que guarda uma cópia de cada chave que já assinou documentos:
@@ -260,28 +260,17 @@ Se perderes a pasta em `OPEN_FATURA_KEYS`, por exemplo ao mudar de máquina, o p
    target/servidor/open-fatura recover-keys
    ```
 
-   Usa `OPEN_FATURA_DATABASE`, `OPEN_FATURA_KEYS` e a conta `open_fatura_checks`. Não substitui nenhum ficheiro. As que faltam ficam com o nome `1.por-confirmar`, e o programa não arranca enquanto alguém não as confirmar e lhes mudar o nome para `1.txt`. Quem altere documentos na base de dados também pode trocar lá a chave, por isso compara cada uma com a privada ou com uma cópia que não tenha estado nesse servidor. O comando diz como. **Se não tiveres nem uma nem outra, não a confirmes:** fala com quem produz o programa.
+   Usa `OPEN_FATURA_DATABASE`, `OPEN_FATURA_KEYS` e a conta `open_fatura_checks`. Não substitui nenhum ficheiro. As que faltam ficam com o nome `1.por-confirmar`, e o programa não arranca enquanto alguém não as confirmar e lhes mudar o nome para `1.txt`. Quem altere documentos na base de dados também pode trocar lá a chave, por isso compara cada uma com a privada ou com uma cópia que não tenha estado nesse servidor. O comando diz como. **Se não tiveres nem uma nem outra, não a confirmes:** fala com quem produz o programa. Se só tiveres dados inventados, começa outra base de dados.
 
 **Se o programa disser que `1.txt` não é a chave que a base de dados conhece** e não tiveres mexido nas chaves, não a troques. Refaz a pública a partir da privada, noutro ficheiro, e compara. Se for igual a `1.txt`, foi a base de dados que alguém alterou: guarda uma cópia dela como está e trata as empresas como paradas, como se diz [mais à frente](#sem-ninguém-pedir).
 
 ### Mudar de chave
 
-Depois da certificação, só o produtor pode mudar de chave, e tem de o comunicar primeiro à AT ([Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf), 2.1.4). As versões são números seguidos (2.1.3), e **o número de uma chave nunca se volta a usar**, nem que ela se tenha perdido. Esta última regra é [nossa](base-de-dados.md#uma-chave-trocada-ou-um-documento-alterado). Também vale para as experiências: se já emitiste nesta base de dados com uma chave tua como 1, outra chave tem de ser a 2. Se alguém se enganar, o programa recusa-se a emitir e a arrancar com ela, e nenhuma empresa pára.
+Depois da certificação, só o produtor pode mudar de chave, e tem de o comunicar primeiro à AT ([Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf), 2.1.4). As versões são números seguidos (2.1.3), e **o número de uma chave nunca se volta a usar**, nem que ela se tenha perdido. Esta última regra é [nossa](base-de-dados.md#uma-chave-trocada-ou-um-documento-alterado). Se alguém se enganar, o programa recusa-se a emitir e a arrancar com ela, e nenhuma empresa pára.
 
-1. Faz a chave nova noutra pasta, e junta a pública às que já lá estão, com o número a seguir:
+Quem muda de chave junta primeiro a pública nova às que já lá estão, com o número a seguir, e reinicia o `open-fatura serve`, que continua a assinar com a antiga. Só depois arranca o programa de assinatura com a chave nova e o mesmo socket.
 
-   ```sh
-   mkdir -m 700 ~/open-fatura-dados/assinatura-2
-   target/debug/open-fatura-assinatura-de-teste generate-key ~/open-fatura-dados/assinatura-2
-   cp ~/open-fatura-dados/assinatura-2/public-key.txt ~/open-fatura-dados/chaves/2.txt
-   ```
-
-2. Reinicia o `open-fatura serve`, que só lê as chaves ao arrancar. Continua a assinar com a antiga.
-3. Pára o programa de assinatura e arranca-o com a chave nova, o número novo e o mesmo socket:
-
-   ```sh
-   target/debug/open-fatura-assinatura-de-teste serve ~/open-fatura-dados/assinatura-2/private-key.pem 2 ~/open-fatura-dados/socket
-   ```
+Para o experimentar, pára o assinante de testes e arranca-o outra vez. Ele faz a chave e dá-lhe o número. Até reiniciares o `open-fatura serve`, emitir responde `signing_unavailable`.
 
 O documento seguinte já sai com a chave nova, na mesma série. A chave pública antiga fica na pasta para sempre, porque é com ela que se conferem os documentos que assinou.
 

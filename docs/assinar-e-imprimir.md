@@ -1,5 +1,7 @@
 # Os programas que assinam e imprimem
 
+**Não procures aqui os programas que assinam e desenham faturas verdadeiras.** A AT respondeu que o módulo da assinatura não se disponibiliza e que as fontes dos modelos das faturas não se distribuem ([pedido 2](duvidas-at.md#pedido-2-código-aberto)). As versões de `assinatura/` e `impressao/` que ainda cá estão vão sair, e as próximas já não aparecem aqui. Fica o que o servidor lhes diz, e [dois programas só para testes](#os-programas-só-para-testes), que chegam para desenvolver tudo o resto.
+
 O servidor não assina nem desenha documentos. Pede-o a dois programas à parte: o que assina é o único que lê a chave privada, e uma falha no que faz os PDF nunca pára quem emite. O servidor não sabe quem os escreveu, nem depende do código deles.
 
 **O que dizem uns aos outros está em [`servidor/protocol`](../servidor/protocol/src/lib.rs)**, uma só vez: os tipos, os limites e as verificações. O servidor e os programas usam o mesmo pacote.
@@ -46,20 +48,20 @@ O servidor corre o programa em `OPEN_FATURA_PRINTING` uma vez por documento, sem
 
 ## Os programas só para testes
 
-Estão em `testes/`. Servem os testes do servidor e quem desenvolve, e fazem o mesmo que os outros dois, com os mesmos comandos. **Nada do que sai deles é uma fatura.**
+Estão em `testes/`. Servem os testes do servidor e quem desenvolve, e falam com ele da mesma maneira. **Nada do que sai deles é uma fatura.**
 
 ```sh
 cargo build --locked -p open-fatura-testes
-target/debug/open-fatura-assinatura-de-teste generate-key <pasta>
-target/debug/open-fatura-assinatura-de-teste serve <pasta>/private-key.pem 1 <socket>
+target/debug/open-fatura-assinatura-de-teste <pasta das chaves públicas> <socket>
 target/debug/open-fatura-impressao-de-teste < folha.json > folha.pdf
 ```
 
-- **As chaves deles não são como as outras.** Têm 257 no expoente público, em vez dos 65537 que o OpenSSL e o programa de assinatura usam. O de testes só aceita as suas, e o de assinatura recusa-as. Como o número também está na chave pública, quem só tiver essa distingue-as na mesma.
-- **O PDF só tem texto.** Cada página começa por "Impressor de testes: isto não é uma fatura". Leva todas as palavras que o servidor mandou e, em vez do código QR, o texto que ele teria. Uma letra que a Courier não tenha vai com o número dela, como `[U+0416]`.
+- **A chave nasce quando o programa arranca e acaba com ele.** Nunca é escrita, e não há maneira de lhe dar outra. Só a metade pública fica na pasta, com o número a seguir ao último: `1.txt`, depois `2.txt`.
+- **O servidor só aceita estas chaves com o produtor fictício.** Têm 257 no expoente público, em vez do 65537 habitual, e isso vê-se na chave pública. Uma versão com um produtor verdadeiro não arranca com uma delas, nem emite.
+- **O PDF só tem texto.** Cada página começa por "Impressor de testes: isto não é uma fatura", e o total repete-o. Leva todas as palavras que o servidor mandou e, em vez do código QR, o texto que ele teria. Uma letra que a Courier não tenha vai com o número dela, como `[U+0416]`.
 - **Não há versões para outros.** Com otimizações, nenhum dos dois compila, e o CI confirma-o.
 
-Quem mudar o código contorna isto. O que impede uma fatura verdadeira é o servidor, que hoje só tem séries de formação.
+Porque não os tomamos pelo "módulo da assinatura" está na [dúvida 2.8](duvidas-at.md).
 
 Para correr os testes de impressão do servidor com outro programa, põe o caminho completo dele em `OPEN_FATURA_TEST_PRINTING`:
 

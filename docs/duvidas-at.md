@@ -72,7 +72,10 @@ Por agora, assumimos que sim.
 Não servem de fonte.
 
 **2.7. O que conta como "fontes" dos modelos das faturas?** Esta é para um especialista em certificação. A AT diz que os relatórios, incluindo as faturas, "são disponibilizados em versão compilada, não sendo distribuídas as 'fontes'". Não diz se isso é só o desenho da página ou também o código que junta o que ela leva.
-Por agora, lemos que é o desenho: onde fica cada coisa, com que letra e com que tamanho. O código que escolhe as palavras e faz as contas fica público, porque é a lei aplicada a cada documento. É uma leitura nossa. Está em `servidor/src/print.rs`, e quem desenha é [outro programa](assinar-e-imprimir.md).
+Por agora, seguimos a leitura estrita no que se publica e uma mais larga no que conta como "fonte". A estrita: a AT podia querer dizer só que as fontes não vão com o programa certificado, e nós também não as publicamos. A larga: tomamos por "fonte" só o desenho, que diz onde fica cada coisa, com que letra e com que tamanho. O código que escolhe as palavras e faz as contas fica público, porque é a lei aplicada a cada documento, e sem ele ninguém podia conferir se o programa a cumpre. É uma leitura nossa. Está em `servidor/src/print.rs`, e quem desenha é [outro programa](assinar-e-imprimir.md).
+
+**2.8. Um assinante só para testes é "o módulo da assinatura"?** Também é para um especialista em certificação. A AT diz que "o módulo da assinatura não será disponibilizado". O servidor não se consegue testar sem alguma coisa que assine, por isso fica aqui um programa que o faz.
+Por agora, lemos que não é: esse módulo é o que assina documentos com a chave do produtor, e este não tem maneira de a receber. A chave dele nasce quando arranca, nunca é escrita e acaba com ele. É de um tipo que o servidor só aceita com o produtor fictício. E o programa só compila sem otimizações, por isso não há versões dele para outros. É uma leitura nossa. Está em `testes/src/signing.rs`.
 
 ## Pedido 3: arredondamento e ordem dos documentos
 

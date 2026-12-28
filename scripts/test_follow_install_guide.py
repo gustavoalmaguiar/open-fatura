@@ -482,7 +482,7 @@ class TheInvoice(unittest.TestCase):
     # As `pdftotext -raw` gave it.
     TEXT = """FORM\nAÇÃO\nImpressor de testes: isto não é uma fatura\nProdutor Fictício\nDocumento emitido para fins de Formação\nFatura FT FORM2026/1
         Cliente de Exemplo\nHora de trabalho 2 h 10,00 € 23% 20,00\u00a0€\nTaxa Base IVA\n23% 20,00 € 4,60 €
-        Total sem IVA 20,00\u00a0€\nIVA 4,60 €\nTotal        24,60\u00a0€\n"""
+        Total sem IVA 20,00\u00a0€\nIVA 4,60 €\nTotal        24,60\u00a0€ (isto não é uma fatura)\n"""
 
     def wrong(self, text):
         return guide.wrong_in_pdf(text, "FT FORM2026/1")
@@ -495,6 +495,7 @@ class TheInvoice(unittest.TestCase):
             "Impressor de testes: isto não é uma fatura",
             "FT FORM2026/1",
             "24,60",
+            "€ (isto não é uma fatura)",
             "Documento emitido para fins de Formação",
             "Produtor Fictício",
             "Cliente de Exemplo",
