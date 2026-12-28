@@ -6,9 +6,27 @@ Está em [`servidor/http`](../servidor/http/src/app.rs) e chama-se `open-fatura`
 
 Ainda não serve para faturar: o programa não está certificado pela AT e não emite nada. **Com estes passos chegas a um programa a correr e pronto a receber pedidos, e não mais longe:** não há ecrãs, nem um comando para criar a primeira empresa. Para a criar é preciso escrever código em Rust, com `open_fatura_servidor::create_company`, como diz o [AGENTS.md](../AGENTS.md#comandos). Sem ela, ninguém consegue entrar.
 
-1. Compila os três programas:
+**Antes de começar**, precisas de Linux ou macOS e disto:
+
+- **Git e um compilador de C.** Em Debian e Ubuntu, `sudo apt install git curl build-essential`. Em macOS, `xcode-select --install` traz os dois.
+- **[Rust](https://rustup.rs)**, pelo `rustup`, que descarrega sozinho a versão certa.
+- **Postgres 18.** O Debian e o Ubuntu podem trazer outra versão. O [repositório oficial](https://www.postgresql.org/download/linux/debian/) tem a 18:
+
+  ```text
+  sudo apt install postgresql-common
+  sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh
+  sudo apt install postgresql-18
+  ```
+
+  Em macOS, `brew install postgresql@18` e `brew services start postgresql@18`. Os programas dele ficam em `$(brew --prefix postgresql@18)/bin`, que tens de juntar ao `PATH`.
+
+**Todos os comandos correm na pasta do código.** O que é teu, como a chave privada, fica fora dela, em `~/open-fatura-dados`. Uma chave privada nunca pode ir parar a um repositório.
+
+1. Obtém o código e compila os três programas. Da primeira vez, demora alguns minutos:
 
    ```sh
+   git clone https://github.com/gustavoalmaguiar/open-fatura
+   cd open-fatura
    cargo build --locked --profile servidor -p open-fatura-servidor-http -p open-fatura-assinatura -p open-fatura-impressao
    ```
 
@@ -29,7 +47,7 @@ Ainda não serve para faturar: o programa não está certificado pela AT e não 
    \q
    ```
 
-3. Escreve as mesmas num [ficheiro de palavras-passe do Postgres](https://www.postgresql.org/docs/18/libpq-pgpass.html), por exemplo `~/.pgpass`. Cada linha tem a máquina, a porta, a base de dados, a conta e a palavra-passe. A máquina escreve-se como em `OPEN_FATURA_DATABASE`: `localhost` e `127.0.0.1` não são iguais. Se usares um socket, escreve `*` no lugar da máquina. Se a palavra-passe tiver `:` ou `\`, põe `\` antes:
+3. Escreve as mesmas num [ficheiro de palavras-passe do Postgres](https://www.postgresql.org/docs/18/libpq-pgpass.html), por exemplo `~/.pgpass`. Cada linha tem a máquina, a porta, a base de dados, a conta e a palavra-passe. A máquina escreve-se como em `OPEN_FATURA_DATABASE`: `localhost` e `127.0.0.1` não são iguais. Se a palavra-passe tiver `:` ou `\`, põe `\` antes:
 
    ```text
    localhost:5432:open_fatura:open_fatura_owner:<palavra-passe>
@@ -43,24 +61,31 @@ Ainda não serve para faturar: o programa não está certificado pela AT e não 
    chmod 600 ~/.pgpass
    ```
 
-4. Faz uma chave, copia a parte pública e deixa o programa de assinatura a correr noutro terminal:
+4. Faz uma chave e copia a parte pública para uma pasta à parte. Só tu entras nestas pastas, e o programa cria a chave privada sem deixar mais ninguém lê-la:
 
    ```sh
-   mkdir assinatura chaves
-   target/servidor/open-fatura-assinatura generate-key assinatura
-   cp assinatura/public-key.txt chaves/1.txt
-   target/servidor/open-fatura-assinatura serve assinatura/private-key.pem 1 assinatura/socket
+   mkdir -m 700 ~/open-fatura-dados ~/open-fatura-dados/assinatura ~/open-fatura-dados/chaves
+   target/servidor/open-fatura-assinatura generate-key ~/open-fatura-dados/assinatura
+   cp ~/open-fatura-dados/assinatura/public-key.txt ~/open-fatura-dados/chaves/1.txt
    ```
 
-5. Define as variáveis, cria as tabelas e arranca:
+   Noutro terminal, também na pasta do código, deixa o programa de assinatura a correr. O último valor é o **socket**: um ficheiro por onde dois programas da mesma máquina falam um com o outro.
+
+   ```sh
+   target/servidor/open-fatura-assinatura serve ~/open-fatura-dados/assinatura/private-key.pem 1 ~/open-fatura-dados/socket
+   ```
+
+   Para experimentar, os dois programas correm com a tua conta. Numa instalação a sério, o de assinatura tem uma conta do sistema só dele. A pasta da chave é dessa conta, com permissões `700`, e o socket fica noutra pasta, onde também entra o grupo do `open-fatura`. Quem conseguir abrir o socket consegue assinar documentos.
+
+5. No primeiro terminal, define as variáveis, cria as tabelas e arranca:
 
    ```sh
    export PGPASSFILE=~/.pgpass
    export OPEN_FATURA_ORIGIN=http://localhost:8080
    export OPEN_FATURA_DATABASE=postgres://localhost/open_fatura
-   export OPEN_FATURA_SIGNING=assinatura/socket
+   export OPEN_FATURA_SIGNING=~/open-fatura-dados/socket
    export OPEN_FATURA_PRINTING=target/servidor/open-fatura-impressao
-   export OPEN_FATURA_KEYS=chaves
+   export OPEN_FATURA_KEYS=~/open-fatura-dados/chaves
    target/servidor/open-fatura migrate
    target/servidor/open-fatura serve
    ```
@@ -72,7 +97,7 @@ Ainda não serve para faturar: o programa não está certificado pela AT e não 
 | `OPEN_FATURA_ORIGIN` | O endereço que as pessoas abrem, como `https://faturas.exemplo.pt`. Obrigatório. Sem HTTPS, só aceita `http://localhost` |
 | `OPEN_FATURA_LISTEN` | Onde espera pelos pedidos. Se faltar, `127.0.0.1:8080` |
 | `OPEN_FATURA_SCREENS` | A pasta com os ecrãs. Se faltar, não os serve |
-| `OPEN_FATURA_DATABASE` | A base de dados, como `postgres://localhost/open_fatura`. Obrigatória. Com um socket, `postgres://%2Fvar%2Frun%2Fpostgresql/open_fatura`. É a única de que o `migrate` precisa |
+| `OPEN_FATURA_DATABASE` | A base de dados, como `postgres://localhost/open_fatura`. Obrigatória. É a única de que o `migrate` precisa. Usa `localhost`, mesmo que o Postgres esteja na mesma máquina: [a razão](#ligar-ao-postgres-por-um-socket) |
 | `OPEN_FATURA_SIGNING` | O socket do programa de assinatura. Obrigatória |
 | `OPEN_FATURA_PRINTING` | O programa que faz os PDF, `open-fatura-impressao`. Obrigatória |
 | `OPEN_FATURA_KEYS` | A pasta com as chaves públicas, cada uma com o número da versão, como `1.txt`. Obrigatória. Guarda também as antigas, que ainda conferem os documentos que assinaram |
@@ -81,9 +106,21 @@ Uma variável começada por `OPEN_FATURA_` que o programa não conheça é recus
 
 **As palavras-passe da base de dados** não entram na configuração. Ficam no ficheiro do passo 3, e `PGPASSFILE` diz onde está. A de `open_fatura_owner` só serve para o `migrate`: no dia a dia, tira essa linha do ficheiro que o `serve` lê. **A ligação não é cifrada:** se o Postgres estiver noutra máquina, usa uma rede privada ou um túnel.
 
+### Ligar ao Postgres por um socket
+
+O Postgres também aceita ligações por um socket, com `postgres://%2Fvar%2Frun%2Fpostgresql/open_fatura`. Mas em Debian e Ubuntu, de origem, ele não olha aí para a palavra-passe: só deixa entrar quem tiver no sistema o mesmo nome da conta (`peer`), e recusa sempre as nossas. Por isso, `localhost` é o caminho mais simples.
+
+Se quiseres mesmo o socket, junta estas linhas ao [`pg_hba.conf`](https://www.postgresql.org/docs/18/auth-pg-hba-conf.html), antes das que começam por `local`, e corre `select pg_reload_conf()` como administrador. No ficheiro de palavras-passe, escreve `*` no lugar da máquina.
+
+```text
+local   open_fatura   open_fatura_owner,open_fatura_app,open_fatura_checks   scram-sha-256
+```
+
+### Arrancar e parar
+
 **Ao arrancar**, o `serve` espera pelo Postgres enquanto ele não responder, e escreve-o nos registos logo ao início e depois a cada minuto. O `migrate` desiste ao fim de 10 segundos. Recusa-se a arrancar, e diz o que fazer, se faltar uma conta, se as tabelas forem de outra versão, se uma conta contornar as proteções ou se as chaves não forem as que assinaram os documentos.
 
-**Uma chave trocada não pára nenhuma empresa**, e um documento alterado numa empresa não impede as outras de trabalhar. [As duas coisas distinguem-se](base-de-dados.md#uma-chave-trocada-ou-um-documento-alterado) pela própria assinatura. Se a dúvida for só de uma empresa e houver outras, o programa arranca. Essa empresa não emite nem mostra os documentos em causa, e os registos dizem `company ... wasn't checked`.
+**Uma chave trocada não pára nenhuma empresa**, e um documento alterado numa empresa não impede as outras de trabalhar. [As duas coisas distinguem-se](base-de-dados.md#uma-chave-trocada-ou-um-documento-alterado) pela própria assinatura. Se a dúvida for só de uma empresa e houver outras, o programa arranca, e os registos dizem `company ... wasn't checked`. Essa empresa não pára por inteiro: não mostra o documento em causa nem emite na série dele, se for o último, mas as outras séries continuam. Confirma então que a chave dessa versão, em `OPEN_FATURA_KEYS`, é a certa. **Se for, alguém alterou o documento: trata a empresa como parada**, como se diz [mais à frente](#sem-ninguém-pedir), e não emitas mais nada nela.
 
 **Em `http://localhost`, usa o Chrome, o Edge ou o Firefox.** O Safari [não guarda aí um cookie `Secure`](https://bugs.webkit.org/show_bug.cgi?id=232088), e ninguém consegue entrar. Com HTTPS não há este problema.
 
@@ -341,6 +378,7 @@ O programa compila-se com um perfil próprio, `servidor`. No `release`, um `pani
 
 - **No Docker, `127.0.0.1` é só o próprio contentor.** Lá dentro é preciso `OPEN_FATURA_LISTEN=0.0.0.0:8080`. Cá fora, publica a porta só para a máquina, com `-p 127.0.0.1:8080:8080`: sem isso, [fica aberta a toda a gente](https://docs.docker.com/engine/network/port-publishing/), e sem HTTPS.
 - **Os 64 lugares são de todas as empresas.** Cada pessoa só ocupa 8, mas uma empresa com muita gente a fazer pedidos lentos ainda pode ocupar os das outras, que recebem `try_again`.
+- **Um só endereço pode ocupar os 16 lugares sem sessão.** Enquanto isso durar, ninguém consegue entrar nem usar um código, e recebe `try_again`. Quem já entrou não é afetado. O limite por endereço do servidor web à frente ajuda, mas não o impede.
 - **Uma base de dados de uma versão mais nova** não é recusada. Não voltes a uma versão antiga depois do `migrate`: repõe a cópia de segurança.
 - **Quem repõe uma cópia tem de encerrar as séries em uso e criar outras** antes de voltar a emitir ([Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf), 2.5.1). Os documentos emitidos depois da cópia já não estão nela, e a série repetia os números deles. O programa não sabe que a base de dados foi reposta, por isso não o faz sozinho nem avisa.
 - **Atualizar tem alguns segundos sem programa.** O que já começou acaba, mas os pedidos novos não têm quem os receba. Com `lb_try_duration`, o Caddy fica com eles e volta a tentar. O nginx responde `502`. Para o evitar, arranca a versão nova noutra porta, muda o `proxy_pass`, [recarrega a configuração](https://nginx.org/en/docs/control.html) e só depois pára a antiga.

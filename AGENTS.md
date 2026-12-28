@@ -157,8 +157,9 @@ target/servidor/open-fatura serve
 Programa de assinatura, para experimentar. Usa sempre uma chave feita na hora, fora do repositório.
 
 ```sh
-cargo run -p open-fatura-assinatura -- generate-key <pasta>
-cargo run -p open-fatura-assinatura -- serve <pasta>/private-key.pem 1 <pasta>/socket
+mkdir -m 700 ~/open-fatura-dados ~/open-fatura-dados/assinatura
+cargo run -p open-fatura-assinatura -- generate-key ~/open-fatura-dados/assinatura
+cargo run -p open-fatura-assinatura -- serve ~/open-fatura-dados/assinatura/private-key.pem 1 ~/open-fatura-dados/socket
 ```
 
 Quem conseguir abrir o socket consegue assinar documentos. Em produção, o socket fica numa pasta onde só entram o dono e o grupo da aplicação.

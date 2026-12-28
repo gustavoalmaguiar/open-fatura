@@ -341,10 +341,15 @@ fn refused(error: &Error, account: &str) -> String {
              os que não vêm do servidor/setup.sql."
         ),
         (_, Some("28000" | "28P01")) => format!(
-            "O Postgres não deixou entrar a conta {account}. Corra como administrador: {SETUP}. Ele cria a \
-             conta sem palavra-passe. Para lhe dar uma, abra o psql e escreva: \\password {account}. \
-             Depois escreva a mesma no ficheiro de palavras-passe do Postgres (PGPASSFILE), que só o dono \
-             pode ler: chmod 600."
+            "O Postgres não deixou entrar a conta {account}. Veja por esta ordem:\n  \
+             - A conta existe? Cria-se como administrador, com: {SETUP}\n  \
+             - Já lhe escolheu uma palavra-passe? Se não, abra o psql como administrador e escreva: \
+             \\password {account}\n  \
+             - A mesma palavra-passe está no ficheiro de palavras-passe do Postgres (PGPASSFILE), numa linha \
+             com esta conta e com a máquina, a porta e a base de dados de OPEN_FATURA_DATABASE? Só o dono o \
+             pode ler: chmod 600.\n  \
+             - Está a ligar por um socket? O Postgres pode não aceitar aí palavras-passe. Use \
+             postgres://localhost/open_fatura"
         ),
         (_, Some("3D000")) => format!(
             "Essa base de dados não existe. Corra como administrador {SETUP} e depois: \
