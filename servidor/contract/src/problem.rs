@@ -63,8 +63,9 @@ codes! {
     NeedsConfirmation 409 "É preciso confirmar os avisos antes de continuar.",
     SeriesClosed 409 "A série está fechada. Escolha outra.",
     /// A document was changed after it was issued. Nothing can be issued until there is a technical
-    /// report (Decreto-Lei n.º 28/2019, article 11(2)(c)).
-    CompanyStopped 409 "Não se pode emitir nem exportar o SAF-T, porque um documento já emitido foi alterado. Avise quem gere o programa: é preciso um relatório técnico para continuar.",
+    /// report (Decreto-Lei n.º 28/2019, article 11(2)(c)). The company still has to invoice, and the text says
+    /// how (articles 4-A(1) and 4(4), as we read them: docs/duvidas-at.md, 4.10).
+    CompanyStopped 409 "Não se pode emitir nem exportar o SAF-T, porque um documento já emitido foi alterado. Avise quem gere o programa: é preciso um relatório técnico para continuar. Se tiver de faturar entretanto, use o Portal das Finanças ou impressos de uma tipografia autorizada.",
     /// Whoever installed the program gave a new key the number of an old one. Asking again changes nothing.
     KeyReused 409 "Não se pode emitir, porque a chave que assina os documentos tem o número de uma antiga. Avise quem gere o programa: uma chave nova precisa de um número novo.",
     /// The key is from before the program kept which one each version is, and no document proves that it's the
@@ -93,8 +94,6 @@ codes! {
     /// There is already a receipt with this identifier. Asking to issue it, that's only a refusal if what
     /// was sent isn't the same. Read the receipt and show it.
     AlreadyIssued 409 "Este recibo já foi emitido. Se estiver errado, anule-o antes de passar outro.",
-    /// The file would be missing the receipts, and nobody would notice. It's only until the program can write them.
-    ReceiptsNotExported 409 "Este período tem recibos, e o programa ainda não os sabe pôr no SAF-T. Não se fez o ficheiro, porque ficava incompleto. Se pediu um ano, pode exportar os meses que não têm recibos. Ainda não há outra forma de o tirar neste programa.",
     /// There is no empty file, or someone could send it to the AT. A company that issued nothing says so in another
     /// way (Decreto-Lei n.º 198/2012, article 3(9)).
     NothingToExport 409 "Não há documentos neste período, por isso não há ficheiro. Se a empresa não passou mesmo nenhuma fatura durante um mês, nem noutro programa, tem de o dizer à AT no Portal das Finanças, no prazo da comunicação mensal.",
@@ -185,7 +184,8 @@ field_codes! {
     CustomerWithoutNif "A fatura precisa do NIF se o cliente for empresa ou tiver atividade aberta.",
     /// Only a warning.
     CustomerWithoutAddress "A fatura precisa da morada se o cliente for empresa ou tiver atividade aberta.",
-    CompanyStopped "Não se pode emitir, porque um documento já emitido foi alterado. Avise quem gere o programa.",
+    /// See the one with the same name in `Code`.
+    CompanyStopped "Não se pode emitir, porque um documento já emitido foi alterado. Avise quem gere o programa. Se tiver de faturar entretanto, use o Portal das Finanças ou impressos de uma tipografia autorizada.",
     /// See the one with the same name in `Code`.
     NoProducer "Esta versão do programa é só para desenvolver e não emite documentos, porque não diz quem a produz.",
     SeriesClosed "A série está fechada. Escolha outra.",

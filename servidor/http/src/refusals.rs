@@ -84,7 +84,6 @@ pub(crate) fn refused(error: IssueError, company: Uuid) -> Failure {
         IssueError::HasLaterNotes => invalid_field("", FieldCode::HasLaterNotes),
         // Only exporting gives these.
         IssueError::InvalidPeriod => Code::InvalidPeriod.into(),
-        IssueError::HasReceiptsToExport => Code::ReceiptsNotExported.into(),
         IssueError::NothingToExport => Code::NothingToExport.into(),
         IssueError::File(error) => no_file(&error),
     }

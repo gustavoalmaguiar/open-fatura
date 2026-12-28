@@ -559,7 +559,7 @@ requests! {
         answer: [200] ExportedFile,
         errors: [
             SignedOut, OtherEntry, MustChangePassword, NotAllowed, NotFound, InvalidPeriod,
-            ReceiptsNotExported, NothingToExport, CompanyStopped, NoProducer
+            NothingToExport, CompanyStopped, NoProducer
         ],
     }
     /// What is wrong with a receipt, what has to be confirmed, and its totals. It takes what `IssueReceipt`

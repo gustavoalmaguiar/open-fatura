@@ -1608,7 +1608,7 @@ export const problems: Record<T.Code, T.Problem> = {
   },
   company_stopped: {
     "code": "company_stopped",
-    "detail": "Não se pode emitir nem exportar o SAF-T, porque um documento já emitido foi alterado. Avise quem gere o programa: é preciso um relatório técnico para continuar.",
+    "detail": "Não se pode emitir nem exportar o SAF-T, porque um documento já emitido foi alterado. Avise quem gere o programa: é preciso um relatório técnico para continuar. Se tiver de faturar entretanto, use o Portal das Finanças ou impressos de uma tipografia autorizada.",
     "errors": [],
     "retry_after": null,
     "status": 409,
@@ -1717,15 +1717,6 @@ export const problems: Record<T.Code, T.Problem> = {
   already_issued: {
     "code": "already_issued",
     "detail": "Este recibo já foi emitido. Se estiver errado, anule-o antes de passar outro.",
-    "errors": [],
-    "retry_after": null,
-    "status": 409,
-    "support_id": null,
-    "to_confirm": []
-  },
-  receipts_not_exported: {
-    "code": "receipts_not_exported",
-    "detail": "Este período tem recibos, e o programa ainda não os sabe pôr no SAF-T. Não se fez o ficheiro, porque ficava incompleto. Se pediu um ano, pode exportar os meses que não têm recibos. Ainda não há outra forma de o tirar neste programa.",
     "errors": [],
     "retry_after": null,
     "status": 409,

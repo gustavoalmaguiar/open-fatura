@@ -7,7 +7,7 @@ Os textos oficiais não respondem a estas perguntas ou deixam mais do que uma le
 | 1 | Chave privada e API | Respondido a 28 de dezembro de 2026: não |
 | 2 | Código aberto | Respondido a 28 de dezembro de 2026, em parte |
 | 3 | Arredondamento e ordem dos documentos | Respondido a 28 de dezembro de 2026. A 3.7 está por enviar |
-| 4 | Horas, falhas e cópias de segurança | Respondido a 28 de dezembro de 2026, menos a 4.6. A 4.7 e a 4.8 estão por enviar |
+| 4 | Horas, falhas e cópias de segurança | Respondido a 28 de dezembro de 2026, menos a 4.6. Da 4.7 à 4.10, por enviar |
 | 5 | Credenciais, acessos, modelos de impressão e recibos | Respondido a 28 de dezembro de 2026, em parte. Da 5.7 em diante, por enviar |
 | 6 | Modo de formação e ficheiros da AT | Respondido a 28 de dezembro de 2026, em parte. Da 6.7 à 6.13 e a 6.15, por enviar |
 | 7 | Notas de crédito e de débito | Por enviar |
@@ -138,6 +138,26 @@ Por agora, sim, e compara-se em UTC, como na 4.1. Na hora que se repete em outub
 **4.8. Há um prazo para anular um documento?** As perguntas frequentes da AT dizem que se anula um documento "invalidamente emitido", desde que o original não fique com o cliente (2764). O Ofício-Circulado n.º 25131/2026 manda anular as faturas com erros formais ou de vendas que não existiram, mesmo depois de entregue a declaração de IVA (pontos 4 e 5). Não encontrámos um prazo.
 Por agora, não há prazo.
 
+**4.9. Se nenhuma cópia de segurança tiver o original de um documento alterado, como volta a empresa a emitir?** O Decreto-Lei n.º 28/2019 só pede o relato técnico (artigo 11.º, n.º 2, alínea c)). O Despacho trata dos documentos que faltam na cópia reposta (2.5.2), mas não de um que está na base de dados com outro conteúdo.
+
+1. Depois do relato, a empresa pode emitir em séries novas, ficando o documento alterado identificado no relato?
+2. Se houver o duplicado, em papel ou em PDF, pode integrar-se como no ponto 2.5.2, embora o número original ainda exista na base de dados?
+3. No SAF-T, o documento alterado sai como está, sai como anulado ou não sai? E, se o duplicado se integrar noutra série, qual dos dois fica ativo, para a venda não contar duas vezes?
+
+Por agora, a empresa fica parada.
+
+**4.10. Enviado o relato técnico, a empresa pode emitir logo? E, enquanto está parada, como passa faturas?** A lei impede o uso do programa até o produtor "produzir relato técnico" (Decreto-Lei n.º 28/2019, artigo 11.º, n.º 2, alínea c)). A AT disse que o relato se envia (4.5), mas não se é preciso esperar por uma resposta. Fora do programa, encontrámos dois meios, com as fontes lidas a 28 de dezembro de 2026:
+
+- **O Portal das Finanças.** Desde 1 de julho de 2025, quem tem de passar faturas segundo as regras portuguesas pode usar as aplicações da AT (artigo 4.º-A, n.º 1). A lei não fala de um limite de volume de negócios, e o [Ofício-Circulado n.º 25066/2025](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/instrucoes_administrativas/Documents/Oficio_circulado_25066_2025.pdf), parte II, inclui quem é obrigado a usar um programa certificado. Diz também que a abertura às pessoas coletivas é "faseada". Na [página das aplicações](https://info.portaldasfinancas.gov.pt/pt/apoio_contribuinte/Apps/Pages/Apps_AT_.aspx), a AT já fala de "pessoas singulares ou coletivas", e só de faturas, faturas-recibo e recibos.
+- **Os impressos de uma tipografia autorizada.** São para os casos de "inoperacionalidade do programa" (artigo 4.º, n.º 4), que a AT diz existir "quando o acesso a este se mostre inviável", como numa avaria ou sem eletricidade ([Ofício-Circulado n.º 30213/2019](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/instrucoes_administrativas/Documents/Oficio_Circulado_30213_2019.pdf), ponto 7). Aqui há acesso, mas o programa recusa emitir porque a lei o manda.
+
+1. Enviado o relato, a empresa pode emitir logo no programa?
+2. O Portal serve durante a paragem? E as faturas passadas lá têm de ser recuperadas para o programa, como as dos impressos?
+3. Os impressos também servem, ou esta paragem não conta como "inoperacionalidade"?
+
+Lemos que pode emitir logo, porque a lei só pede que o relato exista. Lemos também que os dois meios servem: o artigo 4.º-A não depende de o programa funcionar, e a empresa continua obrigada a faturar.
+Por agora, o programa indica os dois a quem tenta emitir, e ainda não há maneira de reabrir uma empresa.
+
 ## Pedido 5: credenciais, acessos, modelos de impressão e recibos
 
 **5.1. O programa pode guardar, cifrada, a palavra-passe de um subutilizador que só comunique séries e faturas?** O manual de comunicação de séries diz que as credenciais não devem ficar no programa.
@@ -187,6 +207,12 @@ Por agora, sim. A outra saída é anular o primeiro recibo e passar outro com tu
 
 **5.15. Por quanto tempo se pode mostrar o nome de quem já saiu da empresa?** Esta não é para a AT, mas para quem souber de proteção de dados. O Despacho proíbe voltar a usar o código de um utilizador que já tenha feito movimentos fiscalmente relevantes (3.3.6), o que obriga a guardar o código, mas não fala do nome. O [RGPD](https://eur-lex.europa.eu/legal-content/PT/TXT/?uri=CELEX:32016R0679) limita os dados ao necessário, e só durante o tempo necessário (artigo 5.º, n.º 1, alíneas c) e e)). A pessoa pode pedir que se apaguem quando deixam de o ser (artigo 17.º, n.º 1, alínea a)), a não ser que uma lei obrigue a tratá-los (n.º 3, alínea b)). Os registos da faturação guardam-se 10 anos, com o que for preciso para reconstituir as operações (Decreto-Lei n.º 28/2019, artigo 19.º, n.º 1 e n.º 3, alínea a), iii)). Saber quem está por trás do código de quem emitiu pode fazer parte disso. O nome de quem nunca emitiu nada parece não ter essa razão.
 Por agora, o nome fica guardado sem prazo. Veem-no os administradores da empresa e, com `open-fatura list-companies`, quem gere a instalação. Ainda não há código para o apagar. O registo das ações (`audit_log`) e os documentos só têm o código. A escolha que nos parece melhor é apagar o nome 10 anos depois do último documento da pessoa, e logo que ela saia se nunca emitiu. Está em `servidor/migrations/0015_people.sql`.
+
+**5.16. Se um recibo tiver várias faturas e o cliente tiver pago de mais do que uma maneira, o que diz cada fatura no SAF-T?** A pergunta frequente 2783 manda gerar a estrutura `Payment` da fatura "sempre e apenas quando existir informação no repositório de dados", também com o pagamento registado depois, no mesmo programa. O recibo guarda quanto se recebeu de cada fatura, e quanto chegou por cada meio, mas não que dinheiro foi de cada uma. A 3519, sobre seguros, fala de `Payment` "ou" recibo, e no ficheiro de demonstração as faturas pagas por recibo não têm `Payment`. A 2783 é mais direta, e seguimo-la.
+Por agora, a fatura só leva o que se sabe: tudo, se o recibo for só dela, ou o valor dela, se tiver sido tudo pago da mesma maneira e no mesmo dia, sem retenção. Nos outros casos não leva nada, e o recibo diz tudo na tabela 4.4. Quando só muda o meio, também se sabem o valor e o dia de cada fatura, e o meio é opcional (4.1.4.20.6.1). Mas a nota do 4.1.4.20.6 pede os montantes por meio, e não sabemos se um pagamento sem ele serve. Está em `servidor/src/saft.rs`.
+
+**5.17. Uma fatura que saiu sem retenção leva no SAF-T a que o cliente fez ao pagar?** Os campos que se sabem preenchem-se (Portaria n.º 302/2016, anexo I, 1, alínea d)), e o 4.1.4.21.3 pede o "montante retido de imposto". Mas o campo P do código QR é o "campo WithholdingTaxAmount do SAF-T", e o código da fatura já saiu impresso sem ele: os dois diziam coisas diferentes do mesmo documento. A pergunta frequente 2784 fala da retenção que deva "constar numa fatura". No ficheiro de demonstração, uma fatura diz 150,00 e o recibo dela diz 135,00, por isso um não vem do outro.
+Por agora, não: a retenção vai só no recibo, e a fatura diz o que saiu nela. Está em `servidor/src/saft.rs`.
 
 ## Pedido 6: modo de formação e ficheiros da AT
 
