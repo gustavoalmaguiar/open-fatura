@@ -161,6 +161,8 @@ As regras estão numa função da base de dados, `check_correction`. A aplicaç�
 | À volta de uma correção de IVA, as datas das notas seguem a ordem em que saíram. Senão, uma devolução de janeiro usava uma taxa só corrigida em fevereiro | Regra nossa |
 | À volta de uma correção de IVA, as notas anulam-se da última para a primeira, menos as de débito sobre o preço de outras linhas | Regra nossa ([dúvida 7.15](duvidas-at.md)) |
 
+**Creditar tudo.** Quem escolhe creditar o que resta não escreve linhas: `servidor/src/note.rs` faz uma por cada linha da fatura, com o preço e o desconto dela. Depois de outras notas, o arredondamento pode não deixar levar os últimos cêntimos ([dúvida 7.1](duvidas-at.md)). O programa baixa então o preço da linha maior só o necessário, e avisa de quanto fica. O rascunho guarda as linhas, e não a escolha.
+
 **Corrigir só o IVA.** Se a taxa estava errada, a nota corrige o imposto e não mexe no preço ([Ofício-Circulado n.º 25131/2026](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/instrucoes_administrativas/Documents/Oficio-circulado-25131-2026.pdf), pontos 23 e 25). Quem a escreve escolhe a linha e a taxa que ela devia ter, com o motivo de isenção, se for caso disso. O programa calcula o resto, e ninguém escreve o valor à mão.
 
 Corrige-se tudo o que ainda resta da linha. A partir daí, a linha tem a taxa nova, e é essa que as notas seguintes usam. Por exemplo, uma fatura de 1000 euros a 23% devia ser a 6%:

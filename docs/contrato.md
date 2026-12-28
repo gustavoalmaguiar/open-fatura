@@ -61,6 +61,50 @@ Sem o passo 3, o teste `the_files_of_the_screens_are_up_to_date` falha.
 | `warnings` | O que é permitido, mas pode ser engano. Não impede nada |
 | `to_confirm` | Os avisos que alguém tem de confirmar. Vão em `confirmed`, ao emitir. Também estão em `warnings`, com o campo e o texto. Se só se descobrirem ao emitir ou ao anular, a recusa é `needs_confirmation`, e o texto vem em `errors` |
 
+### Notas de crédito e de débito
+
+O ecrã parte de uma fatura e nunca copia valores. `getCorrectable` diz o que resta dela, a pessoa escolhe o que muda, e `saveNote` grava um rascunho. A partir daí é um rascunho como os outros: valida-se com `checkDraft` e emite-se com `issueDraft`.
+
+`correction` tem uma só de três formas:
+
+| Forma | Para quê | Série |
+|---|---|---|
+| `everything` | Tudo o que ainda resta da fatura | `NC` |
+| `lines`, com `returned` | Unidades que o cliente devolveu | `NC` |
+| `lines`, com `less` | Unidades que passam a custar menos | `NC` |
+| `lines`, com `more` | Unidades que passam a custar mais | `ND` |
+| `vat` | A taxa estava errada, e o preço fica igual | `NC` se a taxa desce, `ND` se sobe |
+
+- **O ecrã pergunta o preço certo e envia a diferença.** É no preço certo que as pessoas pensam. Mas se outra pessoa corrigir a fatura entretanto, o mesmo preço certo já é outra diferença, e o servidor não sabia de qual a pessoa partiu. Por isso, o ecrã calcula-a a partir de `unit_price_now`, para todas as unidades que restam, e mostra-a antes de gravar. Faz a conta com números inteiros ou com uma biblioteca de decimais, e nunca com um `number` com casas decimais.
+- **`unit_price_now` é uma média** se uma nota mudou só algumas unidades. Já conta com os descontos e com as notas de débito. Se não acabar, como um terço, é cortado na décima casa.
+- **A série tem de ir no mesmo sentido.** O rascunho não guarda se o preço subia ou descia: só o diz a série. Uma troca saía ao contrário, por isso é recusada ao gravar, com `only_in_credit_notes` ou `only_in_debit_notes`.
+- **`everything` não conta com as notas de débito.** Uma nota não corrige outra ([dúvida 7.3](duvidas-at.md)).
+- **`everything` como primeira nota deixa sempre a fatura a zero.** Depois de outras, podem sobrar cêntimos, porque cada nota arredonda o seu total ([dúvida 7.1](duvidas-at.md)). Leva então o máximo que as regras deixam, e `checkDraft` avisa com `leaves_cents` e o valor que fica.
+- **Se a pessoa devolver o que falta, o ecrã sugere `everything`.** Menos notas deixam menos cêntimos. Também o sugere quando ela escolhe uma parte: se o resto também for para devolver, mais vale ir já tudo.
+- **Para acabar com os cêntimos, anulam-se as notas anteriores e faz-se uma só com tudo.** Só serve enquanto o original de cada uma puder voltar: se já estiver com o cliente, ele tem de o devolver.
+- **O rascunho guarda linhas, e não a escolha.** `getDraft` volta a dizê-la em `corrects.correction`, na forma em que `saveNote` a recebe. `everything` é o que é tudo agora. Se outra nota for emitida ou anulada entretanto, o rascunho antigo volta como `lines`, `checkDraft` diz o que já não cabe, e emitir responde `draft_changed`. Para levar tudo outra vez, a pessoa escolhe-o de novo.
+- **Escolher à mão todas as linhas também volta como `everything`**, porque é a mesma nota.
+- **`correction` a `null` num rascunho de nota** quer dizer que outro programa o escreveu de uma maneira que estes tipos não dizem. O ecrã mostra as linhas, e só deixa emitir ou apagar.
+- **O rascunho de uma fatura nunca passa a nota, nem o contrário.** `saveDraft` e `saveNote` recusam-no com `other_draft`.
+- **O motivo tem até 50 caracteres e é preciso para emitir.** Não é o Código do IVA que o pede: o artigo 36.º, n.º 6, quer a referência à fatura e o que nela se altera. Quem o pede é a [Portaria n.º 302/2016](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Portaria_302_2016.pdf), anexo I, 4.1.4.19.10.2, para o SAF-T.
+
+### Anular uma fatura ou uma nota
+
+`cancelDocument` é só para administradores. Leva o mesmo que anular um recibo: o motivo, a confirmação de que o original não ficou com o cliente e os avisos confirmados.
+
+| Recusa | O que a pessoa faz |
+|---|---|
+| `has_notes` | Anula primeiro as notas do documento (Despacho n.º 8632/2014, 3.3.8) |
+| `has_later_notes` | Anula primeiro as notas mais recentes da mesma fatura que contam com esta, da última para a primeira ([dúvida 7.15](duvidas-at.md)) |
+| `has_receipts` | Anula primeiro os recibos ([dúvida 5.12](duvidas-at.md)) |
+| `original_not_recovered`, em `original_recovered` | Recupera o original. Se não conseguir, faz uma nota de crédito |
+| `required`, `too_long` ou `invalid_characters`, em `reason` | Corrige o motivo, que tem até 50 caracteres |
+| `needs_confirmation`, com `clock_behind` | Confirma que a hora do servidor está certa |
+
+- **Vem uma recusa de cada vez**, pela ordem da tabela, porque cada uma pode mudar a seguinte.
+- **Repetir dá a mesma anulação**, mesmo com outro motivo.
+- **Se a resposta se perder, nenhuma recusa posterior prova que não ficou anulado.** O ecrã lê o documento e vê `cancellation`.
+
 ### Recibos
 
 Não há rascunhos de recibos. O ecrã escolhe o identificador quando a pessoa começa a registar o que recebeu, envia o mesmo conteúdo a `checkReceipt` e a `issueReceipt`, e junta em `confirmed` o que a pessoa confirmou. `checkReceipt` devolve as mesmas três listas de um rascunho. Enquanto a data pedida não for válida, `date` vem a `null`.
@@ -79,7 +123,7 @@ Não há rascunhos de recibos. O ecrã escolhe o identificador quando a pessoa c
 - **`waives_withholding` diz que a pessoa aproveita a dispensa de retenção.** O recibo leva então a frase que a lei fixa: "Sem retenção, nos termos do n.º 1 do artigo 101.º-B do Código do IRS." Vale para o reembolso de despesas e para quem prevê ganhar no ano menos do que o limite do artigo 53.º do Código do IVA. Neste segundo caso, não serve para comissões por intermediação na celebração de contratos, não a pode usar quem chegou a esse limite no ano anterior, e deixa de valer no mês a seguir a chegar lá. O programa não sabe quanto a pessoa ganhou, por isso é ela que o confirma. Pode ir ao lado de retenções sobre o resto.
 - **Quando a retenção seria inferior a 25 euros, não se retém e o recibo não leva frase.** Os 25 euros são o valor da retenção, e não o do recibo. Como o programa não calcula a retenção, o ecrã não sabe quando calar a pergunta: explica as regras ao lado dela, incluindo a das comissões.
 - **`listReceipts` com `document_id`** encontra os recibos de um documento. É o que o ecrã mostra a quem recebe `has_receipts`.
-- **Anular é só para administradores.** O pedido leva o motivo, a confirmação de que o original não ficou com o cliente e os avisos confirmados. `CancelDocument` e `Cancellation` servem também para anular faturas e notas, quando houver esse pedido.
+- **Anular é só para administradores.** O pedido leva o motivo, a confirmação de que o original não ficou com o cliente e os avisos confirmados. `CancelDocument` e `Cancellation` servem também para [anular faturas e notas](#anular-uma-fatura-ou-uma-nota).
 - **Cabem cerca de 700 documentos num recibo**, porque o programa lê até 64 KB por pedido. Acima disso é `too_large`.
 
 O que vem da lei ou da AT, e o que é escolha nossa:
@@ -208,14 +252,15 @@ O contrato não apanha isto sozinho. O [programa](servidor-http.md) já o faz, e
 - que `signing_unavailable` só vem de uma assinatura nova. Uma chave desconhecida, ao conferir um documento que já existe, é `internal_error`, porque repetir não muda nada;
 - que `key_reused` e `key_not_proved` só vêm de emitir. São `IssueError::KeyReused` e `IssueError::KeyNotProved`: a chave que assina tem um número que [já é de outra](base-de-dados.md#uma-chave-trocada-ou-um-documento-alterado), ou que ainda não se sabe de qual é. Não se gastou nenhum número, e repetir não muda nada;
 - que emitir um rascunho apagado responde `draft_deleted`, e `not_found` só se ele nunca existiu;
-- que gravar um rascunho que seja uma nota é recusado com `unsupported_type`: estes tipos só sabem escrever faturas, e apagavam o que ela corrige.
+- que gravar com `saveDraft` um rascunho que seja uma nota é recusado com `other_draft`, porque apagava o que ela corrige, e que `saveNote` recusa o de uma fatura;
+- que os problemas de `saveNote` dizem o lugar no que a pessoa enviou, e não no rascunho que o servidor faz com isso.
 
 Falta ligar, com os recibos:
 
 - que dois pedidos com o mesmo identificador de recibo, ao mesmo tempo, dão um só recibo;
 - que `issueReceipt` volta a conferir tudo o que `checkReceipt` disse, porque o que falta receber pode ter mudado entretanto.
 
-Ficam de fora anular faturas e notas, os recibos em IVA de caixa ou pedidos por clientes desse regime, registar devoluções, exportar o SAF-T, notas de crédito e de débito, gerir pessoas e credenciais. `/health` não está na tabela, porque nenhum ecrã o usa.
+Ficam de fora os recibos em IVA de caixa ou pedidos por clientes desse regime, registar devoluções, exportar o SAF-T, gerir pessoas e credenciais. `/health` não está na tabela, porque nenhum ecrã o usa.
 
 ## Porquê assim
 
