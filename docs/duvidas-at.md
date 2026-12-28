@@ -137,6 +137,9 @@ Por agora, não. Anulam-se primeiro os recibos, e depois a fatura.
 E se o recibo seguiu por email, não há papel para devolver.
 Por agora, sim: quem anula tem de confirmar que o cliente não ficou com ele. Se o recebeu por email, pede-se-lhe que o apague.
 
+**5.14. Pode passar-se um recibo só com o imposto que o cliente reteve, sem nenhum valor recebido?** Serve a quem recebeu o resto noutro recibo e se esqueceu da retenção. A Portaria n.º 302/2016 não marca a forma de pagamento como obrigatória (anexo I, 4.4.4.10), embora mande preencher os campos assim quando há informação. O esquema do SAF-T também a deixa faltar, e o total do recibo não desconta a retenção (4.4.4.15.3). Mas a pergunta frequente 2793 diz que os recibos são emitidos "pelas importâncias embolsadas", e aqui não se embolsa nada.
+Por agora, sim. A outra saída é anular o primeiro recibo e passar outro com tudo.
+
 ## Pedido 6: modo de formação e ficheiros da AT
 
 **6.1. O programa pode ser aberto ao público antes da certificação, só em modo de formação?** (Despacho, 1.5)

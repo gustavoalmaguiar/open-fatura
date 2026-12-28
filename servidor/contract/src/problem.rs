@@ -176,11 +176,11 @@ field_codes! {
     InvalidLogin "Use entre 3 e 100 caracteres: letras sem acentos, algarismos e ._@+-.",
     // Only in receipts.
     /// `value` is what the lines add up to.
-    DoesNotAddUp "As linhas somam {} euros, e o que recebeu, com o que o cliente reteve, tem de dar o mesmo. Veja se falta um documento ou uma retenção. Se recebeu a mais, registe só a parte que paga estes documentos.",
+    DoesNotAddUp "As linhas somam {} euros, e o que recebeu, com o que o cliente reteve, tem de dar o mesmo. Se recebeu só uma parte, baixe o valor das linhas. Se recebeu a mais, registe só a parte que paga estes documentos.",
     /// Another line of the receipt has the same document. Our choice.
     RepeatedDocument "Este documento está repetido. Junte os valores numa só linha.",
-    /// Nothing is outstanding.
-    AlreadyPaid "Este documento já está pago. Retire-o do recibo.",
+    /// It was paid, or credit notes took it all.
+    NothingOutstanding "Neste documento já não falta receber nada. Retire-o do recibo.",
     /// `value` is what is outstanding, after the credit notes and the other receipts. Never zero.
     MoreThanOutstanding "Neste documento só falta receber {} euros. Baixe o valor.",
     Zero "Tem de ser mais do que zero. Corrija o valor ou retire a linha.",

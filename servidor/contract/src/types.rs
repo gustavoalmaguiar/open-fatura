@@ -678,9 +678,9 @@ pub struct Document {
     pub corrects: Option<DocumentCorrection>,
     pub lines: Vec<DocumentLine>,
     pub totals: Totals,
-    /// What is still to be received, as in `OutstandingDocument`: zero in an invoice that was paid. `null`,
-    /// like the next one, in what isn't received by itself: credit notes, and documents that were
-    /// cancelled.
+    /// What is still to be received, as in `OutstandingDocument`: zero in an invoice that was paid or fully
+    /// credited. `null`, like the next one, in what isn't received by itself: credit notes, and documents
+    /// that were cancelled.
     pub outstanding: Option<Decimal>,
     /// What the credit notes and the receipts have above the total. The program doesn't know if it was
     /// already given back.
@@ -800,7 +800,8 @@ pub struct ReceiptContent {
     pub payments: Vec<Payment>,
     pub withholdings: Vec<Withholding>,
     /// The person makes use of the waiver of the Código do IRS, article 101-B(1)(a) or (b): who expects to
-    /// earn little in the year, and the reimbursement of expenses. The receipt has to say so, with the
+    /// earn little in the year, except in commissions for brokering contracts, and the reimbursement of
+    /// expenses. The receipt has to say so, with the
     /// words of article 101-B(2): "Sem retenção, nos termos do n.º 1 do artigo 101.º-B do Código do IRS."
     ///
     /// It can come together with withholdings, for the rest of what was received. When the tax to withhold

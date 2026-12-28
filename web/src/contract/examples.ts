@@ -1381,7 +1381,7 @@ export const problems: Record<T.Code, T.Problem> = {
     "errors": [
       {
         "code": "does_not_add_up",
-        "detail": "As linhas somam 691,48 euros, e o que recebeu, com o que o cliente reteve, tem de dar o mesmo. Veja se falta um documento ou uma retenção. Se recebeu a mais, registe só a parte que paga estes documentos.",
+        "detail": "As linhas somam 691,48 euros, e o que recebeu, com o que o cliente reteve, tem de dar o mesmo. Se recebeu só uma parte, baixe o valor das linhas. Se recebeu a mais, registe só a parte que paga estes documentos.",
         "field": "payments",
         "line": null,
         "pointer": "/payments",
