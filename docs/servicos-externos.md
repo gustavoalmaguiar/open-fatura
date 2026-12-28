@@ -23,13 +23,13 @@ O que falta:
 |---|---|
 | Credenciais por empresa, que se podem revogar, cada uma só com as permissões escolhidas. Tem de haver uma que só leia fichas e escreva rascunhos. Exportar o SAF-T é uma permissão à parte | Hoje só há pessoas, com três papéis. Exportar também exige a sessão de uma pessoa (`servidor/src/saft.rs`), por isso falta outro caminho para a API |
 | Ler séries, clientes e artigos | Um rascunho aponta para fichas que já existem. Já se criam e alteram, mas ainda não se procuram |
-| Validar um rascunho sem o emitir, e dizer que linha e que campo estão errados | Hoje os erros só aparecem ao emitir, e sem a linha |
 
 O que o servidor já faz, à espera da API. O desenho está em [base-de-dados.md](base-de-dados.md#rascunhos):
 
 | Requisito | Como |
 |---|---|
 | Guardar quem criou o rascunho, e se foi uma pessoa ou um serviço | O nome fica no rascunho e, depois de emitido ou apagado, em `deleted_drafts`. Vem da sessão, e nunca do pedido. O de um serviço virá da credencial, quando houver: até lá, só pessoas escrevem rascunhos |
+| Validar um rascunho sem o emitir | `check_draft` devolve todos os problemas, com um código que não muda, a linha e o campo. Os avisos vêm à parte |
 | Recusar à entrada valores que não sejam decimais exatos em texto | Um número em JSON, `NaN` ou `1e3` são recusados ao gravar. A base de dados também recusa `NaN` e infinitos |
 | Não gravar por cima de outra pessoa | Quem altera ou apaga diz a revisão que tinha. Se for antiga, recebe a atual. Repetir o mesmo pedido resulta |
 | Repetir um pedido sem criar dois rascunhos, nem trazer de volta um que foi apagado | Quem cria escolhe o identificador. Um rascunho apagado ou emitido não volta |
