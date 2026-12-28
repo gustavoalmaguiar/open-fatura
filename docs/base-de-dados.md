@@ -42,9 +42,9 @@ A dona das tabelas pode passar a `open_fatura_access` para criar as funções, m
 ### Atualizar uma instalação que já tinha pessoas
 
 1. Corre `servidor/setup.sql` outra vez, como administrador do Postgres: `psql -d postgres -f servidor/setup.sql`. Cria as contas que faltam.
-2. Corre as migrações com `migrate`, ligado com a conta `open_fatura_owner`.
-3. Com a mesma conta, `list_companies` dá o identificador de cada empresa.
-4. `invite_administrator(empresa, código de utilizador, nome)` devolve um código. O código de utilizador tem de ser novo, mesmo que seja para a mesma pessoa, porque os antigos nunca se voltam a usar.
+2. Corre as migrações com `open-fatura migrate`, que se liga com a conta `open_fatura_owner`.
+3. Com a mesma conta, `open-fatura list-companies` dá o identificador de cada empresa.
+4. `open-fatura invite-administrator` dá um código. O código de utilizador tem de ser novo, mesmo que seja para a mesma pessoa, porque os antigos nunca se voltam a usar.
 5. O administrador usa o código, entra, convida os outros e retira as pessoas antigas.
 
 Os documentos antigos ficam com o código de quem os emitiu.
@@ -76,15 +76,15 @@ As regras estão em [`0007_access.sql`](../servidor/migrations/0007_access.sql),
 
 **Códigos de uso único.** É assim que se entra pela primeira vez e que se recupera o acesso. Quem entrega o código nunca escolhe nem vê a palavra-passe (Despacho, 3.1.1, [dúvida 5.8](duvidas-at.md)). Um convite dura 72 horas e uma recuperação 24.
 
-- **A primeira pessoa** de uma empresa recebe o código de quem gere a instalação, com `create_company` e a conta `open_fatura_owner`. De propósito, não se pode fazer isto por um ecrã: a empresa ficava para quem o abrisse antes dos outros.
+- **A primeira pessoa** de uma empresa recebe o código de quem gere a instalação, com `open-fatura create-company` e a conta `open_fatura_owner`. De propósito, não se pode fazer isto por um ecrã: a empresa ficava para quem o abrisse antes dos outros.
 - **Convidar** é escolher o nome, o papel e o código de utilizador (`SourceID`). O nome de entrada é sempre a pessoa que o escolhe. Se já tiver conta, entra e aceita. À quinta vez que escolher um nome que já existe, o convite deixa de valer. Ao fim de 20 desses nomes num dia, ninguém entra nessa empresa com um convite até ao dia seguinte. Senão, os convites serviam para descobrir quem usa o programa. Quem volta a uma empresa fica com o código que tinha.
 - **Repor o acesso** tem três comandos. Cada um faz uma coisa inteira, e a ordem em que se usam não estraga nada:
 
   | Situação | Comando | O que faz |
   |---|---|---|
-  | Outra pessoa pode conhecer a palavra-passe | `reset_access`, por quem gere a instalação | Termina as sessões e dá um código novo. A palavra-passe antiga deixa de servir. Acabam os códigos por usar, tanto os da pessoa como os que ela deu a outros |
+  | Outra pessoa pode conhecer a palavra-passe | `open-fatura reset-access`, por quem gere a instalação | Termina as sessões e dá um código novo. A palavra-passe antiga deixa de servir. Acabam os códigos por usar, tanto os da pessoa como os que ela deu a outros |
   | A pessoa esqueceu-se dela | `offer_recovery`, por um administrador | Dá um código. **Não termina nada:** a palavra-passe antiga e as sessões continuam até o código ser usado |
-  | É altura de a mudar | `require_new_password`, por um administrador, ou `expire_password`, por quem gere a instalação | Termina as sessões e os códigos por usar que a pessoa deu a outros, de convite ou de recuperação. A palavra-passe antiga só serve para escolher outra |
+  | É altura de a mudar | `require_new_password`, por um administrador, ou `open-fatura expire-password`, por quem gere a instalação | Termina as sessões e os códigos por usar que a pessoa deu a outros, de convite ou de recuperação. A palavra-passe antiga só serve para escolher outra |
 
   `reset_access` não faz tudo:
 
@@ -92,7 +92,7 @@ As regras estão em [`0007_access.sql`](../servidor/migrations/0007_access.sql),
   2. Se a conta reposta era de um administrador, veja em `audit_log` quem entrou com códigos dela.
 
   Um administrador só o faz a quem trabalha apenas na empresa dele. Senão, podia entrar nas outras ([dúvida 5.9](duvidas-at.md)). Nesse caso, é com quem gere a instalação. A aplicação não consegue chamar as funções dessa pessoa. Ninguém gera um código para si próprio: para mudar a sua palavra-passe, é preciso saber a atual.
-- **Quem gere a instalação** encontra as empresas e as pessoas com `list_companies`, que diz também com que nome cada uma entra.
+- **Quem gere a instalação** encontra as empresas e as pessoas com `open-fatura list-companies`, que diz também com que nome cada uma entra.
 - **Quem aceita um convite** perde os códigos de recuperação que tinha por usar. Um administrador que sai, ou que deixa de o ser, leva consigo os convites que fez. O mesmo acontece quando alguém muda ou recupera a palavra-passe.
 - **Uma empresa fica sempre com um administrador** que consiga entrar. Depois de `reset_access`, um administrador só volta a contar quando usar o código.
 
