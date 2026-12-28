@@ -183,7 +183,7 @@ class Terminal:
 
     def text(self, start=0):
         text = self.seen[start:].decode("utf-8", "replace")
-        text = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", text)
+        text = re.sub(r"\x1b(?:\[[0-9;?]*[A-Za-z]|[78])", "", text)
         # Whoever goes back to the start of a line writes over it, as `apt` does to count.
         return re.sub(r"[^\n]*\r(?!\n)", "", re.sub(r"\r+\n", "\n", text))
 

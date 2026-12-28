@@ -35,7 +35,14 @@ jobs:
           persist-credentials: false
       - name: Test the program that follows it
         run: scripts/test_follow_install_guide.py
-      - name: Take out what a new machine doesn't have
-        run: sudo rm -rf /var/lib/apt/lists
+      # GitHub brings another Postgres that never starts, an `apt` that asks nothing and a home folder that
+      # everyone can open. Git, a C compiler and rustup stay, so nothing here proves how those are installed.
+      - name: Make the machine like a new one
+        run: |
+          sudo apt-get purge --yes --quiet 'postgresql*'
+          sudo rm -rf /etc/postgresql /etc/postgresql-common /var/lib/postgresql /var/lib/apt/lists
+          sudo rm -f /etc/apt/apt.conf.d/90assumeyes
+          chmod 750 "$HOME"
+          ls -d /etc/apt/apt.conf.d/* /etc/apt/sources.list.d/*
       - name: Follow it
         run: scripts/follow_install_guide.py
