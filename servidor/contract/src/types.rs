@@ -413,8 +413,9 @@ pub struct SavedDraft {
     pub id: Uuid,
     /// To send the next time.
     pub revision: i64,
-    /// Seconds since 1970 (UTC).
-    pub changed_at: i64,
+    /// Seconds since 1970 (UTC). `null` if someone created one from before this was kept with the same
+    /// content, because then nothing is saved.
+    pub changed_at: Option<i64>,
 }
 
 /// Who wrote a draft.

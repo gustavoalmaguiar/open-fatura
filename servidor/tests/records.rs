@@ -774,3 +774,150 @@ async fn a_company_only_changes_its_own_records() {
     assert!(create.is_ok());
     assert!(change(&it, id, &content).await.is_ok());
 }
+
+/// Every page of the customers, two at a time, with what goes between them.
+async fn customers_by_name(it: &Setup, search: Option<&str>) -> Vec<String> {
+    let (company, ana) = (it.company.id, &it.company.ana);
+    let (mut names, mut after) = (Vec::new(), None::<String>);
+    for _ in 0..20 {
+        let page = it
+            .issuer
+            .list_customers(company, ana, search, after.as_deref(), 2)
+            .await;
+        let page = page.unwrap();
+        assert!(page.items.len() <= 2);
+        names.extend(page.items.into_iter().map(|it| it.content.name));
+        after = page.next;
+        if after.is_none() {
+            return names;
+        }
+    }
+    panic!("the pages never end");
+}
+
+#[tokio::test]
+async fn finds_customers_by_part_of_the_name_the_code_or_the_nif() {
+    let it = setup().await;
+    // The same name twice, and the order that a person expects, whatever the language of the database.
+    let names = [
+        "Zulmira",
+        "Álvaro",
+        "bruno",
+        "Cátia 100%",
+        "Bruno",
+        "Ângela",
+    ];
+    for (number, name) in (2..).zip(names) {
+        let content = CustomerContent {
+            nif: (name == "Zulmira").then(|| "501234567".into()),
+            name: name.into(),
+            ..customer(&format!("Loja{number}"))
+        };
+        create(&it, Uuid::now_v7(), &content).await.unwrap();
+    }
+    let mut all = customers_by_name(&it, None).await;
+    let same = all.iter().position(|it| it.to_lowercase() == "bruno");
+    all[same.unwrap()..][..2].sort();
+    let expected = [
+        "Álvaro",
+        "Ângela",
+        "Bruno",
+        "bruno",
+        "Cátia 100%",
+        "Cliente de Exemplo",
+        "Zulmira",
+    ];
+    assert_eq!(all, expected);
+    for (search, expected) in [
+        ("ALVARO", &["Álvaro"][..]),
+        ("cátia", &["Cátia 100%"]),
+        // As it's written, and not a pattern.
+        ("0%", &["Cátia 100%"]),
+        ("%", &["Cátia 100%"]),
+        ("_", &[]),
+        ("  loja2 ", &["Zulmira"]),
+        ("0123", &["Zulmira"]),
+        ("ninguém", &[]),
+    ] {
+        assert_eq!(
+            customers_by_name(&it, Some(search)).await,
+            expected,
+            "{search}"
+        );
+    }
+    assert_eq!(customers_by_name(&it, Some("  ")).await.len(), 7);
+}
+
+/// Neither if the last one of the page changes its name before the next page.
+#[tokio::test]
+async fn a_list_of_records_goes_on_from_where_it_was() {
+    let it = setup().await;
+    let (company, ana) = (it.company.id, &it.company.ana);
+    let mut ids = Vec::new();
+    for name in ["A", "B", "C", "D"] {
+        let id = Uuid::now_v7();
+        let content = ProductContent {
+            description: format!("Artigo {name}"),
+            ..product(name)
+        };
+        let created = it.issuer.create_product(company, ana, id, &content).await;
+        assert!(created.is_ok());
+        ids.push(id);
+    }
+    let list = async |after: Option<&str>| {
+        let page = it
+            .issuer
+            .list_products(company, ana, Some("artigo"), after, 2);
+        page.await.unwrap()
+    };
+    let found = |page: &open_fatura_servidor::Page<SavedProduct>| {
+        page.items.iter().map(|it| it.id).collect::<Vec<_>>()
+    };
+    let first = list(None).await;
+    assert_eq!(found(&first), ids[..2]);
+    let content = ProductContent {
+        description: "Artigo Z".into(),
+        ..product("B")
+    };
+    let changed = it
+        .issuer
+        .change_product(company, ana, ids[1], &content)
+        .await;
+    assert!(changed.is_ok());
+    let second = list(first.next.as_deref()).await;
+    assert_eq!(found(&second), ids[2..]);
+    for wrong in ["", "x", "é".repeat(40).as_str(), &"0".repeat(31)] {
+        let page = it
+            .issuer
+            .list_products(company, ana, None, Some(wrong), 2)
+            .await;
+        assert!(matches!(page, Err(IssueError::InvalidCursor)), "{wrong}");
+        let page = it
+            .issuer
+            .list_customers(company, ana, None, Some(wrong), 2)
+            .await;
+        assert!(matches!(page, Err(IssueError::InvalidCursor)), "{wrong}");
+    }
+}
+
+#[tokio::test]
+async fn a_company_only_reads_its_own_records() {
+    let it = setup().await;
+    let other = Company::new(&it.server, 1).await;
+    let ana = &other.ana;
+    let result = it.issuer.customer(other.id, ana, it.company.customer).await;
+    assert!(matches!(result, Err(IssueError::NotFound)));
+    let result = it.issuer.product(other.id, ana, it.company.product).await;
+    assert!(matches!(result, Err(IssueError::NotFound)));
+    let page = it
+        .issuer
+        .list_customers(other.id, ana, None, None, 10)
+        .await;
+    let ids: Vec<_> = page.unwrap().items.iter().map(|it| it.id).collect();
+    assert_eq!(ids, [other.customer]);
+    let theirs = it.issuer.customer(other.id, ana, other.customer).await;
+    let theirs = theirs.unwrap();
+    assert_eq!((theirs.content, theirs.warnings), (customer("C1"), vec![]));
+    let theirs = it.issuer.product(other.id, ana, other.product).await;
+    assert_eq!(theirs.unwrap().content, product("P1"));
+}

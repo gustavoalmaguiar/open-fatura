@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! What the requests do, with a database and through a real connection.
 
+mod drafting;
+
 use super::common::made_up::made_up;
 use super::common::{ADMIN, APP, DETAILS, OWNER};
 use super::*;
-use open_fatura_servidor::{Document, IssueError, Issuer, create_company};
+use open_fatura_servidor::{Document, Issuer, create_company};
 use sqlx::postgres::PgConnection;
 use sqlx::{AssertSqlSafe, Executor};
 
@@ -418,7 +420,7 @@ async fn a_company_is_only_for_its_people() {
     assert_eq!(series["items"].as_array().unwrap().len(), 1);
 }
 
-/// Issues in the company of the test, as the library does. No request does that yet.
+/// Issues in the company of the test, as the library does.
 struct Issuing<'a> {
     server: &'a Connected,
     issuer: Issuer,
@@ -686,7 +688,7 @@ async fn the_check_only_gives_up_if_postgres_is_gone() {
         database: crate::config::Database::read(variables).unwrap(),
         ..place.outside.clone()
     };
-    let services = Arc::new(Services::open(&outside).await.unwrap());
+    let services = Arc::new(Services::open(&outside, common::producer()).await.unwrap());
     Company::new(&place.postgres, 1).await;
     let mut admin = place.postgres.connect(ADMIN).await;
     let lock = "begin; lock table cancellations in access exclusive mode";
@@ -707,16 +709,6 @@ async fn the_check_only_gives_up_if_postgres_is_gone() {
     sleep(pulse).await;
     cut.send(true).unwrap();
     assert!(!timeout(LONG, checking).await.unwrap().unwrap());
-}
-
-/// Nobody would be in the header of the document.
-#[tokio::test]
-async fn nothing_is_issued_without_who_makes_the_program() {
-    let server = Connected::usual().await;
-    let mut app = server.place.postgres.connect(APP).await;
-    let draft = server.company.draft(&mut app).await;
-    let result = server.company.issue(&server.services.issuer, draft).await;
-    assert!(matches!(result, Err(IssueError::Qr(_))), "{result:?}");
 }
 
 /// With its own Postgres, because the others would stop too. Killed, or as an administrator stops it.

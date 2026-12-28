@@ -58,6 +58,9 @@ codes! {
     /// A document was changed after it was issued. Nothing can be issued until there is a technical
     /// report (Decreto-Lei n.º 28/2019, article 11(2)(c)).
     CompanyStopped 409 "Não se pode emitir, porque um documento já emitido foi alterado. Avise quem gere o programa: é preciso um relatório técnico para continuar.",
+    /// This version of the program doesn't say who makes it, and every training document needs that in its
+    /// header (Despacho n.º 8632/2014, 1.5). A document that already exists is still given.
+    NoProducer 409 "Esta versão do programa ainda não emite documentos, porque não diz quem a produz. Avise quem a instalou.",
     /// Somebody else already signs in with this name.
     LoginTaken 409 "Esse nome de entrada já existe. Se for o seu, entre e aceite o convite. Se não, escolha outro.",
     /// The invitation is for a company where the person already works.
@@ -150,6 +153,8 @@ field_codes! {
     /// Only a warning.
     CustomerWithoutAddress "A fatura precisa da morada se o cliente for empresa ou tiver atividade aberta.",
     CompanyStopped "Não se pode emitir, porque um documento já emitido foi alterado. Avise quem gere o programa.",
+    /// See the one with the same name in `Code`.
+    NoProducer "Esta versão do programa ainda não emite documentos, porque não diz quem a produz. Avise quem a instalou.",
     SeriesClosed "A série está fechada. Escolha outra.",
     SeriesFull "A série já não tem números. Escolha outra.",
     UnsupportedType "Ainda não é possível trabalhar com este tipo de documento. Escolha uma série de faturas.",
@@ -243,6 +248,11 @@ impl FieldCode {
                 | Self::MoreThanOutstanding
                 | Self::BeforeDocument
         )
+    }
+
+    /// Whether there can be a `value` that the text doesn't mention.
+    pub const fn may_have_value(self) -> bool {
+        matches!(self, Self::LockedNif | Self::LockedName)
     }
 
     pub fn detail(self, value: Option<&str>) -> String {

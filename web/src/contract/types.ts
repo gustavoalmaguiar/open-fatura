@@ -69,6 +69,7 @@ export type Code = "invalid_request"
   | "needs_confirmation"
   | "series_closed"
   | "company_stopped"
+  | "no_producer"
   | "login_taken"
   | "already_member"
   | "already_issued"
@@ -577,6 +578,7 @@ export type FieldCode = "required"
   | "customer_without_nif"
   | "customer_without_address"
   | "company_stopped"
+  | "no_producer"
   | "series_closed"
   | "series_full"
   | "unsupported_type"
@@ -1236,9 +1238,10 @@ export type SavedDraft = {
    */
   revision: number,
   /**
-   * Seconds since 1970 (UTC).
+   * Seconds since 1970 (UTC). `null` if someone created one from before this was kept with the same
+   * content, because then nothing is saved.
    */
-  changed_at: number,
+  changed_at: number | null,
 };
 
 /**

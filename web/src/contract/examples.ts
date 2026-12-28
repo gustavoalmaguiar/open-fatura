@@ -1277,6 +1277,15 @@ export const problems: Record<T.Code, T.Problem> = {
     "support_id": null,
     "to_confirm": []
   },
+  no_producer: {
+    "code": "no_producer",
+    "detail": "Esta versão do programa ainda não emite documentos, porque não diz quem a produz. Avise quem a instalou.",
+    "errors": [],
+    "retry_after": null,
+    "status": 409,
+    "support_id": null,
+    "to_confirm": []
+  },
   login_taken: {
     "code": "login_taken",
     "detail": "Esse nome de entrada já existe. Se for o seu, entre e aceite o convite. Se não, escolha outro.",

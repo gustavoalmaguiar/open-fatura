@@ -2,10 +2,11 @@
 //! The records of customers and products. The first document locks part of each one (Despacho n.º
 //! 8632/2014, 3.3.3 to 3.3.5), and the database is what keeps it.
 
-use crate::access::Session;
+use crate::access::{Session, begin_for};
 use crate::draft::{DraftCustomer, DraftProduct};
 use crate::issue::{FINAL_CONSUMER_NIF, IssueError, Issuer};
 use crate::letters::{has_unseen, missing_letters};
+use crate::list::{LONGEST_PAGE, Page};
 use crate::problem::{FieldProblem, ProblemCode, check_letters, text_in, text_problem};
 use crate::saft::is_generated;
 use crate::writing::{begin_to_write, finish_writing};
@@ -14,6 +15,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
 use sqlx::postgres::PgConnection;
 use sqlx::types::Json;
+use sqlx::{AssertSqlSafe, Row};
 use std::{error, fmt};
 use uuid::Uuid;
 
@@ -155,8 +157,13 @@ trait Record: DeserializeOwned + Send + Unpin + 'static {
     /// They take the identifier and the content.
     const INSERT: &'static str;
     const UPDATE: &'static str;
-    /// It takes the identifier.
-    const READ: &'static str;
+    const TABLE: &'static str;
+    /// The record as [`Self`] reads it, from a row of the table.
+    const JSON: &'static str;
+    /// The lists are in the order of this one.
+    const TITLE: &'static str;
+    /// Where someone can look for part of a text.
+    const LOOKED_IN: &'static str;
 
     fn content(&self) -> &Self::Content;
 
@@ -169,10 +176,14 @@ trait Record: DeserializeOwned + Send + Unpin + 'static {
     fn keeps(&self, content: &Self::Content, field: &str) -> bool;
 
     async fn read(tx: &mut PgConnection, id: Uuid) -> Result<Option<Self>, sqlx::Error> {
-        let record: Option<Json<Self>> = sqlx::query_scalar(Self::READ)
-            .bind(id)
-            .fetch_optional(tx)
-            .await?;
+        // Safe, because both are written here.
+        let read = AssertSqlSafe(format!(
+            "select {} from {} where company_id = current_company() and id = $1",
+            Self::JSON,
+            Self::TABLE
+        ));
+        let record: Option<Json<Self>> =
+            sqlx::query_scalar(read).bind(id).fetch_optional(tx).await?;
         Ok(record.map(|Json(record)| record))
     }
 }
@@ -204,15 +215,17 @@ impl Record for SavedCustomer {
                 country text, is_taxable_person boolean
             )
             where company_id = current_company() and id = $1";
-    const READ: &'static str = "
-        select jsonb_build_object('id', id, 'has_documents', has_documents, 'content',
+    const TABLE: &'static str = "customers";
+    const TITLE: &'static str = "name";
+    const LOOKED_IN: &'static str = "concat_ws(chr(10), name, code, nif)";
+    const JSON: &'static str = "
+        jsonb_build_object('id', id, 'has_documents', has_documents, 'content',
                 jsonb_build_object('code', code, 'nif', nif, 'name', name,
                     'address', nullif(address, 'Desconhecido'),
                     'city', nullif(city, 'Desconhecido'),
                     'postal_code', nullif(postal_code, 'Desconhecido'),
                     'country', nullif(country, 'Desconhecido'),
-                    'is_taxable_person', is_taxable_person))
-            from customers where company_id = current_company() and id = $1";
+                    'is_taxable_person', is_taxable_person))";
 
     fn content(&self) -> &CustomerContent {
         &self.content
@@ -255,11 +268,13 @@ impl Record for SavedProduct {
                 description = p.description, unit = p.unit
             from jsonb_to_record($2) as p(code text, kind text, description text, unit text)
             where company_id = current_company() and id = $1";
-    const READ: &'static str = "
-        select jsonb_build_object('id', id, 'has_documents', has_documents, 'content',
+    const TABLE: &'static str = "products";
+    const TITLE: &'static str = "description";
+    const LOOKED_IN: &'static str = "concat_ws(chr(10), description, code)";
+    const JSON: &'static str = "
+        jsonb_build_object('id', id, 'has_documents', has_documents, 'content',
                 jsonb_build_object('code', code, 'kind', kind, 'description', description,
-                    'unit', unit))
-            from products where company_id = current_company() and id = $1";
+                    'unit', unit))";
 
     fn content(&self) -> &ProductContent {
         &self.content
@@ -392,6 +407,35 @@ fn in_record(mut problems: Vec<FieldProblem>) -> Vec<FieldProblem> {
     problems
 }
 
+/// A text without accents and in small letters, so that `joao` finds `João` and `Álvaro` isn't after `Zulmira`.
+/// It's always the same, whatever the language of the database.
+fn simple(text: &str) -> String {
+    format!(
+        "lower(regexp_replace(normalize({text}, NFD), '[\\u0300-\\u036f]', '', 'g') collate pg_c_utf8)"
+    )
+}
+
+/// Where a list goes on: the identifier of the last one, and its place in the order. It works even if someone
+/// changes that record.
+fn cursor(id: Uuid, place: &str) -> String {
+    format!("{}{place}", id.simple())
+}
+
+fn read_cursor(cursor: &str) -> Result<(Uuid, &str), IssueError> {
+    let read = || {
+        let (id, place) = cursor.split_at_checked(32)?;
+        Some((Uuid::try_parse(id).ok()?, place))
+    };
+    read().ok_or(IssueError::InvalidCursor)
+}
+
+impl SavedCustomer {
+    fn with_warnings(mut self) -> Self {
+        self.warnings = in_record(customer_warnings(&self.content.in_draft(self.id)));
+        self
+    }
+}
+
 impl CustomerContent {
     /// The same content as the database gives it back.
     fn as_saved(&self) -> Self {
@@ -462,20 +506,125 @@ impl Issuer {
         let result = self
             .save_record::<SavedCustomer>(company, session, id, &content, problems, create)
             .await;
-        let warn = |saved: &mut SavedCustomer| {
-            saved.warnings = in_record(customer_warnings(&saved.content.in_draft(id)));
-        };
         match result {
-            Ok(mut saved) => {
-                warn(&mut saved);
-                Ok(saved)
-            }
-            Err(RecordError::Exists(mut saved)) => {
-                warn(&mut saved);
-                Err(RecordError::Exists(saved))
+            Ok(saved) => Ok(saved.with_warnings()),
+            Err(RecordError::Exists(saved)) => {
+                Err(RecordError::Exists(Box::new(saved.with_warnings())))
             }
             Err(error) => Err(error),
         }
+    }
+
+    pub async fn customer(
+        &self,
+        company: Uuid,
+        session: &Session,
+        id: Uuid,
+    ) -> Result<SavedCustomer, IssueError> {
+        let customer: SavedCustomer = self.record(company, session, id).await?;
+        Ok(customer.with_warnings())
+    }
+
+    /// The customers of a company, by name. `search` is part of the name, the code or the NIF, with or without
+    /// accents. `after` is the [`Page::next`] of the page before.
+    pub async fn list_customers(
+        &self,
+        company: Uuid,
+        session: &Session,
+        search: Option<&str>,
+        after: Option<&str>,
+        limit: u16,
+    ) -> Result<Page<SavedCustomer>, IssueError> {
+        let page = self.list_records(company, session, search, after, limit);
+        let Page { items, next } = page.await?;
+        let items = items.into_iter().map(SavedCustomer::with_warnings);
+        Ok(Page {
+            items: items.collect(),
+            next,
+        })
+    }
+
+    pub async fn product(
+        &self,
+        company: Uuid,
+        session: &Session,
+        id: Uuid,
+    ) -> Result<SavedProduct, IssueError> {
+        self.record(company, session, id).await
+    }
+
+    /// The products of a company, by description. The rest is as in [`Self::list_customers`].
+    pub async fn list_products(
+        &self,
+        company: Uuid,
+        session: &Session,
+        search: Option<&str>,
+        after: Option<&str>,
+        limit: u16,
+    ) -> Result<Page<SavedProduct>, IssueError> {
+        self.list_records(company, session, search, after, limit)
+            .await
+    }
+
+    async fn record<T: Record>(
+        &self,
+        company: Uuid,
+        session: &Session,
+        id: Uuid,
+    ) -> Result<T, IssueError> {
+        let mut tx = begin_for(&self.pool, company, session).await?;
+        T::read(&mut tx, id).await?.ok_or(IssueError::NotFound)
+    }
+
+    async fn list_records<T: Record>(
+        &self,
+        company: Uuid,
+        session: &Session,
+        search: Option<&str>,
+        after: Option<&str>,
+        limit: u16,
+    ) -> Result<Page<T>, IssueError> {
+        let after = after.map(read_cursor).transpose()?;
+        let limit = limit.clamp(1, LONGEST_PAGE);
+        let mut tx = begin_for(&self.pool, company, session).await?;
+        // Safe, because everything that goes in is written here. Only the ones of the page are turned into
+        // JSON. It reads every record of the company, which has thousands and not millions.
+        let list = AssertSqlSafe(format!(
+            "select {json} as record, id, place from (
+                 select id as found, {place} as place from {table}
+                 where company_id = current_company()
+                     and ($1::text is null or strpos({looked_in}, {search}) > 0)
+             ) as found join {table} on company_id = current_company() and id = found
+             where $2::uuid is null or (place, id) > ($3::text, $2)
+             order by place, id limit $4",
+            json = T::JSON,
+            table = T::TABLE,
+            place = simple(T::TITLE),
+            looked_in = simple(T::LOOKED_IN),
+            search = simple("$1::text"),
+        ));
+        let mut rows = sqlx::query(list)
+            .bind(search.map(str::trim).filter(|it| !it.is_empty()))
+            .bind(after.map(|(id, _)| id))
+            .bind(after.map(|(_, place)| place))
+            // One more, to know if there is another page.
+            .bind(i64::from(limit) + 1)
+            .fetch_all(&mut *tx)
+            .await?;
+        let has_more = rows.len() > usize::from(limit);
+        rows.truncate(limit.into());
+        let next = match rows.last() {
+            Some(last) if has_more => Some(cursor(last.try_get("id")?, last.try_get("place")?)),
+            _ => None,
+        };
+        let items = rows.iter().map(|row| {
+            let Json(record) = row.try_get::<Json<T>, _>("record")?;
+            Ok(record)
+        });
+        Ok(Page {
+            items: items.collect::<Result<_, sqlx::Error>>()?,
+            next,
+        })
     }
 
     /// Creates a product. Asking twice for the same one gives the one that exists.

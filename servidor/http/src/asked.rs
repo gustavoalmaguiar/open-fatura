@@ -90,7 +90,6 @@ pub(crate) enum Revision {
 pub(crate) struct Asked {
     /// The ones in the address, in the same order. First comes the company.
     ids: Vec<Uuid>,
-    #[cfg_attr(not(test), expect(dead_code, reason = "no draft is connected yet"))]
     pub revision: Option<Revision>,
     query: String,
     session: Option<Session>,

@@ -4,6 +4,7 @@
 
 use crate::access::{Session, begin_for};
 use crate::issue::{IssueError, Issuer};
+use crate::reading::{OWED, is_paid};
 use crate::writing::Actor;
 use serde::{Deserialize, Serialize};
 use sqlx::types::Json;
@@ -15,7 +16,7 @@ use uuid::Uuid;
 const LATEST: i64 = 253_402_300_800_000_000;
 
 /// The most rows in a page.
-const LONGEST_PAGE: u16 = 200;
+pub(crate) const LONGEST_PAGE: u16 = 200;
 
 /// Part of a list.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -69,6 +70,9 @@ pub struct DocumentSummary {
     pub corrects: Option<DocumentReference>,
     /// Some credit note over it still counts, even if it's only for part of it.
     pub is_credited: bool,
+    /// As in [`ShownDocument`](crate::ShownDocument).
+    pub outstanding: Option<String>,
+    pub to_return: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -240,9 +244,11 @@ impl Issuer {
                              where c.company_id = current_company() and c.document_id = n.id
                          )
                      limit 1
-                 ) is not null
+                 ) is not null,
+                 'outstanding', owed.outstanding,
+                 'to_return', owed.to_return
              )
-             from documents d
+             from documents d cross join lateral ({OWED}) as owed
              where d.company_id = current_company() and {of_customer}
                  and (d.saved_at, d.series_id, d.number) < ($1::text::timestamptz, $2, $3)
              order by d.saved_at desc, d.series_id desc, d.number desc limit $4"
@@ -256,6 +262,11 @@ impl Issuer {
         .fetch_all(&mut *tx)
         .await?;
         let mut items: Vec<_> = rows.into_iter().map(|Json(row)| row).collect();
+        for item in &mut items {
+            if !is_paid(&item.document_number, item.is_cancelled) {
+                (item.outstanding, item.to_return) = (None, None);
+            }
+        }
         let has_more = items.len() > usize::from(limit);
         items.truncate(limit.into());
         let last = items.last().filter(|_| has_more);

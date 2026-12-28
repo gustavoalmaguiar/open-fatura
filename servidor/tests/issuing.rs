@@ -11,8 +11,8 @@ use common::{
 use open_fatura_assinatura::{SignRequest, Signer};
 use open_fatura_motor::{NumberingError, Warning};
 use open_fatura_servidor::{
-    Access, Checker, Document, Draft, ExportRequest, IssueError, Issuer, Keys, Period, Session,
-    SessionLimits, SignerError,
+    Access, Checker, Document, Draft, ExportRequest, IssueError, IssueRequest, Issuer, Keys,
+    Period, ProblemCode, Producer, Session, SessionLimits, SignerError,
 };
 use sqlx::postgres::PgConnection;
 use sqlx::{AssertSqlSafe, Connection, Executor};
@@ -1726,4 +1726,66 @@ async fn never_saves_a_signature_it_cannot_check() {
         Err(IssueError::Signer(SignerError::UnknownKey(1)))
     ));
     assert_eq!(it.try_issue(draft).await.unwrap().number, 1);
+}
+
+/// Whoever makes the program is in the header of every training document (Despacho n.º 8632/2014, 1.5).
+#[tokio::test]
+async fn nothing_is_issued_without_who_makes_the_program() {
+    let mut it = setup().await;
+    let issued = it.issue().await;
+    let draft = it.company.draft(&mut it.app).await;
+    let full = producer();
+    for missing in [
+        Producer {
+            nif: String::new(),
+            ..full.clone()
+        },
+        Producer {
+            name: " ".into(),
+            ..full.clone()
+        },
+        Producer {
+            postal_code: String::new(),
+            ..full.clone()
+        },
+    ] {
+        let keys = Keys::from([(1, it.signing.key())]);
+        let pool = it.server.pool(APP).await;
+        let issuer = Issuer::new(pool, keys, it.signing.program(), missing)
+            .await
+            .unwrap();
+        let result = it.company.issue(&issuer, draft).await;
+        assert!(matches!(result, Err(IssueError::NoProducer)), "{result:?}");
+        let checked = issuer
+            .check_draft(it.company.id, &it.company.ana, draft)
+            .await;
+        let codes: Vec<_> = checked.unwrap().problems.iter().map(|it| it.code).collect();
+        assert_eq!(codes, [ProblemCode::NoProducer]);
+        // What already exists is still given.
+        let request = it.company.request(issued.id, "");
+        assert_eq!(issuer.issue(request).await.unwrap().document, issued);
+    }
+    let checker = common::checker(&it.server, it.signing.key()).await;
+    let producers: Vec<_> = checker.producers().await.unwrap().into_iter().collect();
+    assert_eq!(producers, [full.nif]);
+}
+
+/// They can read the document, but not from here, whatever happened to the draft.
+#[tokio::test]
+async fn whoever_only_reads_issues_nothing() {
+    let mut it = setup().await;
+    let issued = it.issue().await;
+    let reader = it.company.invite(&mut it.app, "conta", "reader").await;
+    for draft in [
+        it.company.draft(&mut it.app).await,
+        issued.id,
+        Uuid::now_v7(),
+    ] {
+        let request = IssueRequest {
+            session: &reader,
+            ..it.company.request(draft, "")
+        };
+        let result = it.issuer.issue(request).await;
+        assert!(matches!(result, Err(IssueError::NotAllowed)), "{result:?}");
+    }
 }

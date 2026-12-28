@@ -8,7 +8,7 @@ use crate::services::update;
 use sqlx::{AssertSqlSafe, Executor};
 
 async fn refused(outside: Outside) -> String {
-    match Services::open(&outside).await {
+    match Services::open(&outside, common::producer()).await {
         Ok(_) => panic!("it should have been refused"),
         Err(reason) => reason,
     }
@@ -28,7 +28,7 @@ async fn the_tables_come_first() {
     update(&outside.database).await.unwrap();
     // Again changes nothing.
     update(&outside.database).await.unwrap();
-    assert!(Services::open(&outside).await.is_ok());
+    assert!(Services::open(&outside, common::producer()).await.is_ok());
 }
 
 /// Each reason says what to do, and has nothing that Postgres said.
@@ -70,7 +70,7 @@ async fn an_account_that_is_wrong_is_explained() {
         assert!(!reason.contains("role"), "{reason}");
         admin.execute(AssertSqlSafe(fix_it)).await.unwrap();
     }
-    assert!(Services::open(&outside).await.is_ok());
+    assert!(Services::open(&outside, common::producer()).await.is_ok());
     let address = place.postgres.address().replace("open_fatura", "other");
     let variables = [("OPEN_FATURA_DATABASE".into(), address.into())];
     let database = Database::read(variables).unwrap();
@@ -95,7 +95,7 @@ async fn wrong_keys_stop_no_company() {
     let kept = fs::read(&right).unwrap();
     // Nobody signed anything yet, so nobody can tell.
     fs::copy(&second, &right).unwrap();
-    assert!(Services::open(&outside).await.is_ok());
+    assert!(Services::open(&outside, common::producer()).await.is_ok());
     fs::write(&right, &kept).unwrap();
 
     let signing = &server.place.signing;
@@ -106,7 +106,7 @@ async fn wrong_keys_stop_no_company() {
         let draft = server.company.draft(&mut app).await;
         documents.push(server.company.issue(&issuer, draft).await.unwrap().id);
     }
-    assert!(Services::open(&outside).await.is_ok());
+    assert!(Services::open(&outside, common::producer()).await.is_ok());
     // The wrong one, and then none for that version.
     fs::copy(&second, &right).unwrap();
     let reason = refused(outside.clone()).await;
@@ -120,7 +120,7 @@ async fn wrong_keys_stop_no_company() {
 
     // With another company, the doubt can't keep it from working, and no check stops the first one.
     let another = common::Company::new(postgres, 1).await;
-    let services = Services::open(&outside).await.unwrap();
+    let services = Services::open(&outside, common::producer()).await.unwrap();
     assert!(services.check_all(LONG).await);
     assert_eq!(server.company.get::<i64>(&mut app, stopped).await, 0);
     let company = services.access.company(another.id, &another.ana).await;
@@ -135,7 +135,7 @@ async fn wrong_keys_stop_no_company() {
         documents[1]
     );
     admin.execute(AssertSqlSafe(change)).await.unwrap();
-    let services = Services::open(&outside).await.unwrap();
+    let services = Services::open(&outside, common::producer()).await.unwrap();
     services.check_all(LONG).await;
     assert_eq!(server.company.get::<i64>(&mut app, stopped).await, 1);
 }
@@ -183,7 +183,8 @@ async fn the_program_waits_for_postgres() {
     let mut place = Place::new().await;
     let outside = place.outside.clone();
     place.postgres.crash();
-    let opening = tokio::spawn(async move { Services::open(&outside).await.map(drop) });
+    let opening =
+        tokio::spawn(async move { Services::open(&outside, common::producer()).await.map(drop) });
     sleep(5 * SHORT).await;
     assert!(!opening.is_finished());
     place.postgres.restart();

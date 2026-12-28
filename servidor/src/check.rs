@@ -111,6 +111,9 @@ impl Issuer {
         if series.stopped {
             found.push(FieldProblem::anywhere(ProblemCode::CompanyStopped));
         }
+        if !self.producer.is_known() {
+            found.push(FieldProblem::anywhere(ProblemCode::NoProducer));
+        }
         let last = match series.check_last(&self.keys) {
             Ok(last) => last,
             Err(Problem::Changed(_)) if series.stopped => None,
@@ -176,7 +179,7 @@ impl Issuer {
             }
         }
 
-        let mut warnings: Vec<_> = to_confirm.iter().map(|it| warning(*it)).collect();
+        let mut warnings: Vec<_> = to_confirm.iter().map(|it| (*it).into()).collect();
         // In a note, the customer is the one of the invoice, and nobody can change it.
         if let (None, Some(customer)) = (&shown.corrects, &shown.customer) {
             warnings.extend(customer_warnings(customer));
@@ -231,13 +234,6 @@ fn locked(customer: &DraftCustomer, field: Option<&str>) -> Option<ProblemCode> 
 
 fn is_note(kind: &str) -> bool {
     kind == InvoiceType::CreditNote.code() || kind == InvoiceType::DebitNote.code()
-}
-
-fn warning(warning: Warning) -> FieldProblem {
-    match warning {
-        Warning::FutureDate => FieldProblem::new(ProblemCode::FutureDate, "date"),
-        Warning::ClockBehind => FieldProblem::anywhere(ProblemCode::ClockBehind),
-    }
 }
 
 /// Why issuing would refuse a draft that seemed right. An error that has nothing to do with the draft

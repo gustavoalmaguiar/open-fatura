@@ -299,6 +299,25 @@ impl Checker {
         Ok(wrong.into_keys().collect())
     }
 
+    /// The NIFs of whoever made the program that issued the first and the last document of each series. With
+    /// another producer in the same database, a SAF-T file would have the wrong one for some documents.
+    pub async fn producers(&self) -> Result<BTreeSet<String>, sqlx::Error> {
+        let mut producers = BTreeSet::new();
+        for company in self.companies().await? {
+            let mut tx = snapshot(&self.pool, company).await?;
+            let theirs: Vec<String> = sqlx::query_scalar(
+                "select distinct d.issuer_nif
+                 from series s join documents d on d.company_id = current_company()
+                     and d.series_id = s.id and d.number in (1, s.last_number)
+                 where s.company_id = current_company()",
+            )
+            .fetch_all(&mut *tx)
+            .await?;
+            producers.extend(theirs);
+        }
+        Ok(producers)
+    }
+
     /// Ends the connections, after the ones that are being used. Nothing works afterwards.
     pub async fn close(&self) {
         self.pool.close().await;

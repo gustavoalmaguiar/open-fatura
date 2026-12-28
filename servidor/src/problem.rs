@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use crate::issue::CorrectionError;
 use crate::letters::{is_blank, missing_letters};
-use open_fatura_motor::{Decimal, is_date, parse_decimal};
+use open_fatura_motor::{Decimal, Warning, is_date, parse_decimal};
 use serde::{Serialize, Serializer};
 use std::fmt;
 
@@ -47,6 +47,15 @@ impl FieldProblem {
     }
 }
 
+impl From<Warning> for FieldProblem {
+    fn from(warning: Warning) -> Self {
+        match warning {
+            Warning::FutureDate => Self::new(ProblemCode::FutureDate, "date"),
+            Warning::ClockBehind => Self::anywhere(ProblemCode::ClockBehind),
+        }
+    }
+}
+
 /// What is wrong. Programs use [`Self::code`], which never changes. The text is for whoever writes
 /// programs, and not for screens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -84,6 +93,8 @@ pub enum ProblemCode {
     CustomerWithoutAddress,
     /// A document of the company was changed after it was issued, and nothing can be issued.
     CompanyStopped,
+    /// This version of the program doesn't say who makes it, so nothing can be issued.
+    NoProducer,
     SeriesClosed,
     SeriesFull,
     UnsupportedType,
@@ -136,6 +147,7 @@ impl ProblemCode {
             Self::CustomerWithoutNif => "customer_without_nif",
             Self::CustomerWithoutAddress => "customer_without_address",
             Self::CompanyStopped => "company_stopped",
+            Self::NoProducer => "no_producer",
             Self::SeriesClosed => "series_closed",
             Self::SeriesFull => "series_full",
             Self::UnsupportedType => "unsupported_type",
@@ -185,6 +197,7 @@ impl fmt::Display for ProblemCode {
                 "whoever does business needs the address in the invoice"
             }
             Self::CompanyStopped => "the company is stopped, because its documents changed",
+            Self::NoProducer => "this version doesn't say who makes it",
             Self::SeriesClosed => "the series is closed",
             Self::SeriesFull => "the series has no numbers left",
             Self::UnsupportedType => "documents of this type can't be issued yet",
