@@ -119,7 +119,8 @@ class TheRealGuide(unittest.TestCase):
                 others = re.findall(r'\{ path = "([^"]+)"', (folder / "Cargo.toml").read_text())
                 waiting += [folder / other for other in others]
         self.assertGreater(len(found), 3)
-        files = {word for word in text.split() if "/" in word and (root / word).is_file()}
+        # Some machines also have the ones that start with `/`, but they aren't ours.
+        files = {word for word in text.split() if "/" in word and word[0] != "/" and (root / word).is_file()}
         self.assertIn("servidor/setup.sql", files)
         always = {"Cargo.lock", "Cargo.toml", "rust-toolchain.toml", "docs/servidor-http.md", str(WORKFLOW.relative_to(root))}
         always |= {f"scripts/{name}" for name in ["follow_install_guide.py", "test_follow_install_guide.py"]}
