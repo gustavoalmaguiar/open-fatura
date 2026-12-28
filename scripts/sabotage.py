@@ -104,8 +104,9 @@ times = {}
 timing = defaultdict(threading.Lock)
 # The ones that passed in each group.
 passed = {}
-# The names of the functions in each group of files, to look for a test there.
-functions = {}
+# The names of the tests in each group of files, and how to find them.
+tests = {}
+TEST = re.compile(r"#\[(?:tokio::)?test[^\n]*\]\n(?:\s*#\[[^\n]*\n)*\s*(?:async )?fn (\w+)")
 
 
 def update(copy, source=ROOT):
@@ -276,19 +277,44 @@ def timed(*arguments):
     return sabotage(*arguments), time.monotonic() - start
 
 
-def has_test(arguments, test):
-    """Whether one of the files of tests that the entry runs has this one. It only looks at the text."""
-    tops = {Path(entry[1]).parts[0] for entry in LIST["SABOTAGES"]}
+def tests_of(arguments):
+    """The names of the tests in the files that the entry runs, as far as their text says."""
     if "--test" in arguments:
         file = arguments[arguments.index("--test") + 1]
-        places = [f"**/tests/{file}.rs", f"**/tests/{file}/**/*.rs"]
+        places = (f"**/tests/{file}.rs", f"**/tests/{file}/**/*.rs")
     else:
-        places = ["**/src/**/*.rs"] if "--lib" in arguments else ["**/*.rs"]
-    key = tuple(places)
-    if key not in functions:
-        files = {file for top in tops for place in places for file in (ROOT / top).glob(place)}
-        functions[key] = {name for file in files for name in re.findall(r"\bfn (\w+)", file.read_text())}
-    return test.split("::")[-1] in functions[key]
+        places = ("**/src/**/*.rs",) if "--lib" in arguments else ("**/src/**/*.rs", "**/tests/**/*.rs")
+    if places not in tests:
+        found = tests[places] = set()
+        for top in {Path(entry[1]).parts[0] for entry in LIST["SABOTAGES"]}:
+            for file in {file for place in places for file in (ROOT / top).glob(place)}:
+                parts = file.relative_to(ROOT).with_suffix("").parts
+                # The names of the modules come after src/, or after the file in tests/.
+                skip = parts.index("src") + 1 if "src" in parts else parts.index("tests") + 2
+                modules = [part for part in parts[skip:] if part not in ("lib", "main", "mod")]
+                before, inside, after = file.read_text().partition("\nmod tests {")
+                for text, more in ((before, []), (after, ["tests"])):
+                    found.update("::".join([*modules, *more, name]) for name in TEST.findall(text))
+    return tests[places]
+
+
+def has_test(arguments, test):
+    """Whether one of those has this name. Not with its modules, which the text doesn't always say."""
+    return test.split("::")[-1] in {name.split("::")[-1] for name in tests_of(arguments)}
+
+
+def guess(entry, known, entries):
+    """A test that may notice this one, because it notices others like it, or because it's one of its own."""
+    _, file, _, _, arguments = entry
+    same = [other for other in known if entries[other][4] == arguments]
+    like = [known[other] for other in same if entries[other][1] == file] or [known[other] for other in same]
+    if like:
+        return Counter(sorted(like)).most_common(1)[0][0]
+    # What comes after the options is a part of the names.
+    options = {place + 1 for place, option in enumerate(arguments) if option in ("-p", "--test")}
+    parts = [it for place, it in enumerate(arguments) if place not in options and not it.startswith("-")]
+    fit = [test for test in tests_of(arguments) if all(part in test for part in parts)]
+    return min(fit, key=lambda test: (zlib.crc32(f"{entry[0]} {test}".encode()), test), default=None)
 
 
 def stale():
@@ -320,13 +346,9 @@ def learn(files):
         if tests and known.get(name) not in tests:
             # The one that notices the fewest others says more about this one.
             known[name] = min(tests, key=lambda test: (others[test], test))
-    for name in sorted(tried - known.keys()):
-        # The one that notices the most of the same file, or of the same tests. If it's wrong, the others follow.
-        _, file, _, _, arguments = entries[name]
-        same = [other for other in known if entries[other][4] == arguments]
-        like = [known[other] for other in same if entries[other][1] == file] or [known[other] for other in same]
-        if like:
-            known[name] = Counter(sorted(like)).most_common(1)[0][0]
+    # If one is wrong, the tests of the entry follow.
+    guesses = {name: guess(entries[name], known, entries) for name in sorted(tried - known.keys())}
+    known.update({name: test for name, test in guesses.items() if test})
     CAUGHT_FILE.write_text(json.dumps(dict(sorted(known.items())), indent=0, ensure_ascii=False) + "\n")
     print(f"{len(known)} of {len(entries)} have the test that notices them")
 

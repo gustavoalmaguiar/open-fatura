@@ -187,7 +187,8 @@ echo "test result: ok. 2 passed; 0 failed"
         (self.folder / "bin" / "cargo").write_text(self.CARGO)
         (self.folder / "servidor" / "src").mkdir()
         (self.folder / "servidor" / "src" / "code.rs").write_text("good")
-        (self.folder / "servidor" / "src" / "tests.rs").write_text("fn slow() {}\nfn other() {}\n")
+        code = "#[test]\nfn slow() {}\n#[tokio::test]\n#[ignore]\nasync fn other() {}\nfn helper() {}\n"
+        (self.folder / "servidor" / "src" / "tests.rs").write_text(code)
         self.file = self.folder / "servidor" / "sabotages-caught.json"
 
     def run_it(self, *arguments):
@@ -256,6 +257,27 @@ echo "test result: ok. 2 passed; 0 failed"
         # Every one that ran is there. The last one never did.
         expected = {"0": "slow", "1": "slow", "2": "other", "3": "slow", "4": "slow"}
         self.assertEqual(json.loads(self.file.read_text()), expected)
+
+    def test_one_unlike_any_other_also_has_a_guess(self):
+        tests = self.folder / "servidor" / "tests"
+        (tests / "receipts").mkdir(parents=True)
+        (tests / "receipts.rs").write_text("mod asking;\n#[test]\nfn first() {}\n")
+        (tests / "receipts" / "asking.rs").write_text("#[test]\nfn second() {}\nfn helper() {}\n")
+        ways = {
+            "lib": (["--lib"], {"tests::slow", "tests::other"}),
+            "file": (["--test", "receipts", "first"], {"first"}),
+            "module": (["-p", "x", "--test", "receipts", "asking::"], {"asking::second"}),
+        }
+        entries = [(name, "servidor/src/code.rs", "good", "bad", way) for name, (way, _) in ways.items()]
+        file = self.folder / "servidor" / "sabotages.py"
+        file.write_text(f"PACKAGES = []\nSABOTAGES = {entries!r}\n")
+        results = {name: {"result": "*** NOT CAUGHT ***", "seconds": 1} for name in ways}
+        (self.folder / "results.json").write_text(json.dumps(results))
+        self.assertEqual(self.run_it("--learn", str(self.folder / "results.json"))[0], 0)
+        found = json.loads(self.file.read_text())
+        self.assertEqual(found.keys(), ways.keys())
+        for name, (_, expected) in ways.items():
+            self.assertIn(found[name], expected)
 
     def test_one_that_already_fails_proves_nothing(self):
         # It isn't among the tests of the entry, so those don't say it.
