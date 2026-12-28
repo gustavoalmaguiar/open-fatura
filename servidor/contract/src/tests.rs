@@ -1314,7 +1314,7 @@ fn what_nobody_in_the_company_can_do_says_who_can() {
     }
 }
 
-/// The company still has to invoice while it's stopped (Decreto-Lei n.º 28/2019, article 4(4)).
+/// The company still has to invoice while it's stopped (Decreto-Lei n.º 28/2019, articles 4-A(1) and 4(4)).
 #[test]
 fn a_stopped_company_knows_who_to_call_and_how_to_invoice() {
     for text in [
@@ -1323,6 +1323,7 @@ fn a_stopped_company_knows_who_to_call_and_how_to_invoice() {
     ] {
         for part in [
             "quem gere o programa",
+            "Portal das Finanças",
             "impressos de uma tipografia autorizada",
         ] {
             assert!(text.contains(part), "{text}");

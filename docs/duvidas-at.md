@@ -146,9 +146,17 @@ Por agora, não há prazo.
 
 Por agora, a empresa fica parada.
 
-**4.10. Enviado o relato técnico, a empresa pode emitir logo? E, enquanto está parada, passa faturas em impressos de tipografia?** A lei impede o uso do programa até o produtor "produzir relato técnico" (Decreto-Lei n.º 28/2019, artigo 11.º, n.º 2, alínea c)). A AT disse que o relato se envia (4.5), mas não se é preciso esperar por uma resposta. Os impressos são para os casos de "inoperacionalidade do programa" (artigo 4.º, n.º 4), que a AT diz existir "quando o acesso a este se mostre inviável", como numa avaria ou sem eletricidade ([Ofício-Circulado n.º 30213/2019](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/instrucoes_administrativas/Documents/Oficio_Circulado_30213_2019.pdf), ponto 7, lido a 28 de dezembro de 2026). Aqui há acesso, mas o programa recusa emitir porque a lei o manda.
-Lemos que sim às duas. À primeira, porque a lei só pede que o relato exista. À segunda, porque a empresa continua obrigada a faturar e não encontrámos outro meio.
-Por agora, o programa diz a quem tenta emitir que use os impressos, se tiver de faturar entretanto, e ainda não há maneira de reabrir uma empresa.
+**4.10. Enviado o relato técnico, a empresa pode emitir logo? E, enquanto está parada, como passa faturas?** A lei impede o uso do programa até o produtor "produzir relato técnico" (Decreto-Lei n.º 28/2019, artigo 11.º, n.º 2, alínea c)). A AT disse que o relato se envia (4.5), mas não se é preciso esperar por uma resposta. Fora do programa, encontrámos dois meios, com as fontes lidas a 28 de dezembro de 2026:
+
+- **O Portal das Finanças.** Desde 1 de julho de 2025, quem tem de passar faturas segundo as regras portuguesas pode usar as aplicações da AT (artigo 4.º-A, n.º 1). A lei não fala de um limite de volume de negócios, e o [Ofício-Circulado n.º 25066/2025](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/instrucoes_administrativas/Documents/Oficio_circulado_25066_2025.pdf), parte II, inclui quem é obrigado a usar um programa certificado. Diz também que a abertura às pessoas coletivas é "faseada". Na [página das aplicações](https://info.portaldasfinancas.gov.pt/pt/apoio_contribuinte/Apps/Pages/Apps_AT_.aspx), a AT já fala de "pessoas singulares ou coletivas", e só de faturas, faturas-recibo e recibos.
+- **Os impressos de uma tipografia autorizada.** São para os casos de "inoperacionalidade do programa" (artigo 4.º, n.º 4), que a AT diz existir "quando o acesso a este se mostre inviável", como numa avaria ou sem eletricidade ([Ofício-Circulado n.º 30213/2019](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/instrucoes_administrativas/Documents/Oficio_Circulado_30213_2019.pdf), ponto 7). Aqui há acesso, mas o programa recusa emitir porque a lei o manda.
+
+1. Enviado o relato, a empresa pode emitir logo no programa?
+2. O Portal serve durante a paragem? E as faturas passadas lá têm de ser recuperadas para o programa, como as dos impressos?
+3. Os impressos também servem, ou esta paragem não conta como "inoperacionalidade"?
+
+Lemos que pode emitir logo, porque a lei só pede que o relato exista. Lemos também que os dois meios servem: o artigo 4.º-A não depende de o programa funcionar, e a empresa continua obrigada a faturar.
+Por agora, o programa indica os dois a quem tenta emitir, e ainda não há maneira de reabrir uma empresa.
 
 ## Pedido 5: credenciais, acessos, modelos de impressão e recibos
 
