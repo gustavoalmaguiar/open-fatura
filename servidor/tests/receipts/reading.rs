@@ -226,7 +226,7 @@ async fn lists_what_is_still_to_be_received() {
     let mut it = receipts().await;
     let company = it.it.company.clone();
     let mut made = Vec::new();
-    for _ in 0..7 {
+    for _ in 0..8 {
         made.push(it.it.issue().await);
     }
     it.receive(&made[0], TOTAL).await;
@@ -241,6 +241,14 @@ async fn lists_what_is_still_to_be_received() {
     let after_paid = it.credit(&made[4], "1").await.unwrap();
     let cancelled = it.receive(&made[5], TOTAL).await;
     it.cancel(&cancelled).await.unwrap();
+
+    // Nothing to give back, because the note was a mistake.
+    it.receive(&made[7], TOTAL).await;
+    let mistake = it.credit(&made[7], "1").await.unwrap();
+    company
+        .cancel(&it.it.issuer, mistake.id, "Engano")
+        .await
+        .unwrap();
 
     let page = it.owed(Owed::Outstanding, None, 50).await;
     assert_eq!(page.next, None);
@@ -297,7 +305,17 @@ async fn a_debit_note_that_is_owed_says_what_it_corrects() {
         .note(&mut it.it.app, debit, invoice.id, &lines)
         .await;
     let note = it.it.try_issue(draft).await.unwrap();
-    it.receive(&invoice, TOTAL).await;
+    // The note takes nothing from the invoice, although it's more than what is missing there.
+    it.receive(&invoice, "128.17").await;
+    let page = it.owed(Owed::Outstanding, None, 9).await;
+    let mut kinds: Vec<_> = page
+        .items
+        .iter()
+        .map(|it| (&*it.kind, &*it.outstanding))
+        .collect();
+    kinds.sort_unstable();
+    assert_eq!(kinds, [("FT", "1.00"), ("ND", &*note.gross)]);
+    it.receive(&invoice, "1").await;
     let page = it.owed(Owed::Outstanding, None, 9).await;
     let [owed] = &page.items[..] else {
         panic!("{page:?}");
@@ -334,6 +352,18 @@ async fn the_next_page_goes_on_after_something_was_paid() {
     assert_eq!(expected.len(), 4);
     let digits: Vec<_> = expected.iter().map(|it| it.split('/').nth(1)).collect();
     assert_eq!(digits, [Some("1"), Some("1"), Some("2"), Some("2")]);
+    // Nothing comes twice, also when nobody pays.
+    let (mut found, mut after) = (Vec::new(), None);
+    loop {
+        let page = it.owed(Owed::Outstanding, after.as_deref(), 1).await;
+        found.extend(page.items.iter().map(|it| it.document_number.clone()));
+        assert!(found.len() <= made.len(), "{found:?}");
+        after = page.next;
+        if after.is_none() {
+            break;
+        }
+    }
+    assert_eq!(found, expected);
     let (mut found, mut after) = (Vec::new(), None);
     loop {
         let page = it.owed(Owed::Outstanding, after.as_deref(), 1).await;
