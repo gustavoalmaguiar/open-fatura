@@ -846,6 +846,9 @@ SABOTAGES = [
     ("any number of drafts arrive", "servidor/http/src/app.rs", "Semaphore::new(limits.arriving)", "Semaphore::new(limits.arriving + 1000)", ["--lib"]),
     ("a draft keeps its place", "servidor/http/src/app.rs", "            Ok(free) => place = Some(free),", "            Ok(free) => {\n                free.forget();\n                place = Some(());\n            }", ["--lib"]),
     ("a refused draft has all the time", "servidor/http/src/asked.rs", "            longest: 0,\n            whole: limits.body,\n            pause: limits.body,", "            longest: 0,\n            whole: limits.draft,\n            pause: limits.pause,", ["--lib"]),
+    # Who made a signature
+    ("any key made any signature", "motor/src/signature.rs", ".eq(start.chain(SHA1_START))", ".eq(start.chain(SHA1_START)) || true", ["--test", "unusual_series"]),
+    ("a number above the key is a signature", "motor/src/signature.rs", ".filter(|it| it < key.n().as_ref())", ".filter(|_| true)", ["--test", "unusual_series"]),
     # Connecting it to the database
     ("one person takes every place", "servidor/http/src/app.rs", "Places::new(limits.person, limits.room)", "Places::new(limits.person + 1000, limits.room)", ["--lib"]),
     ("each request has places of its own", "servidor/http/src/app.rs", "self.places.one_for(&person.login)", "self.places.one_for(&uuid::Uuid::new_v4().to_string())", ["--lib"]),
@@ -876,7 +879,6 @@ SABOTAGES = [
     ("the doubt about one company is for all", "servidor/src/integrity.rs", "theirs.len() > 1 || companies.len() == 1", "!theirs.is_empty() || companies.len() == 1", ["--test", "issuing"]),
     ("nothing after a doubt is checked", "servidor/src/integrity.rs", "Some(_) => check(document, previous.as_deref(), keys).map(drop),", "Some(_) => Ok(()),", ["--test", "issuing"]),
     ("a doubt never ends", "servidor/src/integrity.rs", "                doubt.result = self.verify(doubt.company).await;", "                let _ = doubt.company;", ["--test", "issuing"]),
-    ("any key made any signature", "motor/src/signature.rs", ".eq(start.chain(SHA1_START))", ".eq(start.chain(SHA1_START)) || true", ["--test", "issuing"]),
     ("nobody says which company stopped", "servidor/http/src/refusals.rs", "            log::stopped(company, 1);\n", "            let _ = company;\n", ["--test", "program"]),
     ("a refusal after issuing looks like nothing was issued", "servidor/http/src/drafts.rs", "        let _ = refused(error, company);\n        Failure::internal(\"it was issued, but can't be shown now\")", "        refused(error, company)", ["--lib"]),
     ("only the first problem of a draft", "servidor/http/src/drafts.rs", "        && is_about_the_draft(error)\n", "        && false\n        && is_about_the_draft(error)\n", ["--lib"]),
