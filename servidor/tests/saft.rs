@@ -606,7 +606,7 @@ async fn a_company_that_stops_half_way_has_no_file() {
     assert_eq!(files(&it), Vec::<String>::new());
 }
 
-/// Everything is read a thousand rows at a time.
+/// Each query reads a thousand rows.
 #[tokio::test]
 async fn a_file_with_many_documents_and_customers() {
     let mut it = setup().await;
@@ -626,6 +626,24 @@ async fn a_file_with_many_documents_and_customers() {
     assert_eq!(all(&text, "Customer").len(), 1001);
     assert_eq!(all(&text, "Invoice").len(), 1001);
     assert_eq!(all(&text, "TotalCredit"), ["105120.015"]);
+
+    // The last document of a query and the first one of the next. Each one goes to the other series and back.
+    issue(&mut it, "2026-01-01", "").await;
+    for missing in [1000, 1001] {
+        let [from, to] = [it.company.series[0], it.company.series[1]];
+        let moves = |from, to| {
+            format!(
+                "update documents set series_id = '{to}'
+                 where series_id = '{from}' and number = {missing}"
+            )
+        };
+        it.tamper(&moves(from, to)).await;
+        let problems = it.checker.verify(it.company.id).await.unwrap();
+        let next = format!("FT A/{}: ", missing + 1);
+        assert!(problems[0].starts_with(&next), "{problems:?}");
+        it.tamper(&moves(to, from)).await;
+    }
+    assert!(it.checker.verify(it.company.id).await.unwrap().is_empty());
 }
 
 /// It reads everything as it was when it started, but the log has to say who exported.

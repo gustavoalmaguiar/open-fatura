@@ -5,6 +5,7 @@ use crate::cancel::Cancellation;
 use crate::document::{Document, Issued};
 use crate::issue::{IssueError, Series, begin, begin_as, refuse_privileges, stop};
 use crate::receipt::{RECEIPT, changed_receipts};
+use crate::rows::next_row;
 use open_fatura_motor::{
     DocumentNumber, Notice, PublicKey, SeriesProblem, SeriesVerifier, SignatureError, SignedFields,
 };
@@ -111,7 +112,7 @@ pub enum WrongKey {
     Unproved,
 }
 
-/// How many documents are in memory at a time.
+/// How many documents, or cancellations, each query reads. Only one document is in memory at a time.
 const PAGE: i64 = 1000;
 
 pub(crate) enum Problem {
@@ -341,15 +342,13 @@ impl Checker {
         let companies = self.companies().await?;
         let mut doubts = Vec::new();
         for company in &companies {
-            let documents = self.ends_of_series(*company).await?;
-            for (Json(document), previous) in documents {
-                if let Err(Problem::UnknownKey(version)) =
-                    check(&document, previous.as_deref(), &self.keys)
-                {
+            self.ends_of_series(*company, |document, previous| {
+                if let Err(Problem::UnknownKey(version)) = check(document, previous, &self.keys) {
                     let signature = document["signature"].as_str().unwrap_or_default();
                     doubts.push((version, *company, signature.to_string()));
                 }
-            }
+            })
+            .await?;
         }
         let mut wrong = BTreeMap::<u32, BTreeSet<Uuid>>::new();
         for (version, company, signature) in doubts {
@@ -362,13 +361,15 @@ impl Checker {
         Ok(wrong.into_keys().collect())
     }
 
-    /// The first and the last document of each series of a company, each with the signature of the one before.
+    /// Goes through the first and the last document of each series of a company, each with the signature of
+    /// the one before.
     async fn ends_of_series(
         &self,
         company: Uuid,
-    ) -> Result<Vec<(Json<Value>, Option<String>)>, sqlx::Error> {
+        mut then: impl FnMut(&Value, Option<&str>),
+    ) -> Result<(), sqlx::Error> {
         let mut tx = snapshot(&self.pool, company).await?;
-        sqlx::query_as(
+        let mut ends = sqlx::query_as(
             "select document_json(d), p.signature
              from series s
                  join documents d on d.company_id = current_company() and d.series_id = s.id
@@ -377,8 +378,12 @@ impl Checker {
                      and p.series_id = s.id and p.number = d.number - 1
              where s.company_id = current_company()",
         )
-        .fetch_all(&mut *tx)
-        .await
+        .fetch(&mut *tx);
+        while let Some((Json(document), previous)) = next_row(&mut ends).await? {
+            let previous: Option<String> = previous;
+            then(&document, previous.as_deref());
+        }
+        Ok(())
     }
 
     /// The NIFs of whoever made the program that issued the first and the last document of each series. With
@@ -387,11 +392,12 @@ impl Checker {
     pub async fn producers(&self) -> Result<BTreeSet<String>, sqlx::Error> {
         let mut producers = BTreeSet::new();
         for company in self.companies().await? {
-            for (Json(document), previous) in self.ends_of_series(company).await? {
-                if let Ok(document) = check(&document, previous.as_deref(), &self.keys) {
+            self.ends_of_series(company, |document, previous| {
+                if let Ok(document) = check(document, previous, &self.keys) {
                     producers.insert(document.issuer_nif);
                 }
-            }
+            })
+            .await?;
         }
         Ok(producers)
     }
@@ -526,37 +532,40 @@ async fn check_everything(
         let (mut after, mut unknown, mut previous) = (0, None, None);
         while after < last_number && result.is_ok() {
             // By number instead of `limit`, which would sort the rest of the series each time.
-            let page: Vec<Json<Value>> = sqlx::query_scalar(
+            let mut page = sqlx::query_scalar(
                 "select document_json(d) from documents d
                  where d.company_id = current_company() and d.series_id = $1
                      and d.number > $2 and d.number <= $2 + $3
-                 order by d.number",
+                 order by d.number limit $3",
             )
             .bind(id)
             .bind(after)
             .bind(PAGE)
-            .fetch_all(&mut *tx)
-            .await?;
-            if page.is_empty() {
-                result = Err(Problem::Changed(format!(
-                    "the series {kind} {code} has documents missing after {after}"
-                )));
-                break;
-            }
-            after += PAGE;
-            result = page.iter().try_for_each(|Json(document)| {
+            .fetch(&mut *tx);
+            let mut is_empty = true;
+            while let Some(Json(document)) = next_row(&mut page).await? {
+                is_empty = false;
                 let checked = match unknown {
-                    None => check_next(keys, &mut verifier, document),
+                    None => check_next(keys, &mut verifier, &document),
                     // The chain can't go on, but each one still says if the one before was changed.
-                    Some(_) => check(document, previous.as_deref(), keys).map(drop),
+                    Some(_) => check(&document, previous.as_deref(), keys).map(drop),
                 };
                 previous = document["signature"].as_str().map(str::to_string);
                 match checked {
+                    Ok(()) => {}
                     Err(Problem::UnknownKey(version)) => unknown = Some(version),
-                    checked => checked?,
+                    Err(changed) => {
+                        result = Err(changed);
+                        break;
+                    }
                 }
-                Ok(())
-            });
+            }
+            if is_empty {
+                result = Err(Problem::Changed(format!(
+                    "the series {kind} {code} has documents missing after {after}"
+                )));
+            }
+            after += PAGE;
         }
         // Whoever issues next compares the clock with this time.
         if result.is_ok() && !series.try_get::<bool, _>("same_time")? {

@@ -252,6 +252,7 @@ A assinatura da AT cobre a data, a hora, o número, o total e a assinatura anter
 - **Ao emitir**, confere-se só o último documento da série. Uma nota confere também a fatura e as notas que dizem corrigi-la. Anular uma fatura ou uma nota confere as mesmas.
 - **Ao pedir outra vez uma fatura já emitida**, confere-se essa fatura, porque pode ser para imprimir.
 - **`Checker::verify`** confere todos os documentos da empresa, a cadeia de assinaturas, a hora que cada série guarda do seu último documento e as anulações. Também procura documentos cuja série desapareceu, notas cuja fatura desapareceu e linhas que ficaram sem documento. `Checker::verify_all` faz isso a todas as empresas, e um erro numa não impede a verificação das outras. Tem de correr quando a aplicação arranca e uma vez por dia. Usa uma conta própria, com ligações que os pedidos de fora não alcançam. Exportar o SAF-T faz a mesma verificação, com a sessão de quem exporta. Quem a chama é o [programa que responde aos ecrãs](servidor-http.md#sem-ninguém-pedir).
+- **Os documentos leem-se um a um.** Cada consulta pede até mil, mas o programa só tem um em memória, e o Postgres só faz os seguintes à medida que são lidos (`servidor/src/rows.rs`). Assim, a memória é a do maior documento, e não a de todos juntos. Entre dois, os outros pedidos têm a sua vez. O mesmo vale para os recibos, e para o que se confere antes de uma nota ou de um recibo.
 
 Uma anulação também guarda um resumo do seu conteúdo, que inclui a empresa e o documento. O mesmo resumo fica em `audit_log`. Sem isso, bastava apagar uma linha para uma fatura anulada parecer válida. Assim, a verificação encontra uma anulação apagada, mudada, passada para outro documento ou inventada. A aplicação não consegue escrever esse registo sem anular.
 
@@ -296,7 +297,7 @@ Para as que não estão, procura a prova no primeiro e no último documento de c
 
 1. **Tira uma fotografia.** Tudo o que se segue lê a base de dados tal como estava nesse instante, mesmo que alguém emita ou anule entretanto.
 2. **Confere a empresa inteira**, como `Checker::verify`, e não só o período. Se alguma coisa foi alterada, a empresa pára e não há ficheiro.
-3. **Escreve ao lado**, num ficheiro que acaba em `.partial` e que só o dono consegue ler. Passa duas vezes pelos documentos, porque os totais vêm antes deles, e nunca tem mais de mil em memória.
+3. **Escreve ao lado**, num ficheiro que acaba em `.partial` e que só o dono consegue ler. Passa duas vezes pelos documentos, porque os totais vêm antes deles, e nunca tem mais de um em memória.
 4. **Regista a exportação** em `audit_log`: quem, que período e quantos documentos.
 5. **Dá o nome final ao ficheiro.** Se alguma coisa falhar antes, o `.partial` é apagado. Se o programa morrer, fica, mas nunca com o nome de um ficheiro completo.
 

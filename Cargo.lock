@@ -2409,6 +2409,7 @@ name = "open-fatura-servidor"
 version = "0.0.0"
 dependencies = [
  "argon2",
+ "futures-util",
  "getrandom 0.4.4",
  "open-fatura-assinatura",
  "open-fatura-impressao",
