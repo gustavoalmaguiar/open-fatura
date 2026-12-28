@@ -43,4 +43,4 @@ jobs:
         env:
           TURN: ${{ github.run_number }}
           PARTS: 7
-        run: scripts/sabotage.py --part "$TURN/$PARTS"
+        run: scripts/sabotage.py --discreet --part "$TURN/$PARTS"

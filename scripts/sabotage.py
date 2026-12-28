@@ -3,12 +3,13 @@
 """Breaks each protection of the server on purpose, and says which test notices.
 
 Usage: scripts/sabotage.py [--check] [--workers N] [--part TURN/PARTS] [--results FILE] [--exactly]
-                           [part of a name ...]
+                           [--discreet] [part of a name ...]
 
 The list is in servidor/sabotages.py. With SABOTAGE_ROOT, it works on another folder: another copy of this
-repository, or one with a sabotages.py of its own, such as one with a program that signs or prints. Each entry changes one piece of the code, runs the tests and
-puts the code back. If they still pass, nothing would warn whoever broke that by mistake: write the
-missing test, or drop an entry that doesn't break anything.
+repository, or one with a sabotages.py of its own, such as one with a program that signs or prints. Each
+entry changes one piece of the code, runs the tests and puts the code back. If they still pass, nothing
+would warn whoever broke that by mistake: write the missing test, or drop an entry that doesn't break
+anything.
 
 An entry that breaks much more than its protection is always noticed, and proves nothing. If many
 tests fail with one, look at what it changes.
@@ -20,6 +21,9 @@ again. Whoever adds one to the turn every night goes around the whole list, with
 it was. An entry stays in its part when others come and go.
 
 --results also writes them to a file, in JSON, after each one. --exactly takes whole names, and not parts.
+
+--discreet is for a log that everyone can read. One that isn't caught says where a protection may be missing,
+so it only counts them. It doesn't name the caught ones either, or the one left out would be the other.
 
 It needs the same programs as the tests, and rsync. It works in copies, in .cache/sabotages, which
 take a few GB each. They make the next run faster, and can be deleted.
@@ -67,6 +71,8 @@ PROBLEMS = {
     "Postgres doesn't answer": "POSTGRES DID NOT START, try fewer workers",
     **LIST.get("PROBLEMS", {}),
 }
+
+NOT_CAUGHT = "*** NOT CAUGHT ***"
 
 running = set()
 stopping = False
@@ -187,7 +193,8 @@ def patience(copy, arguments):
             failed, problem = failures(copy, arguments)
             if failed or problem:
                 # Any failure would look like a catch.
-                return None, f"THE TESTS ALREADY FAIL WITHOUT IT: {problem or ', '.join(failed)}"
+                said = (copy / "target" / "tests.log").read_text().partition("\nfailures:\n")[2][:1500]
+                return None, f"THE TESTS ALREADY FAIL WITHOUT IT: {problem or ', '.join(failed)}\n{said}"
             times[tuple(arguments)] = time.monotonic() - start
         return max(SHORTEST_WAIT, PATIENCE * times[tuple(arguments)]), None
 
@@ -216,7 +223,7 @@ def sabotage(entry, copies):
                 return problem
             if failed:
                 return "caught by " + ", ".join(failed)
-        return "*** NOT CAUGHT ***"
+        return NOT_CAUGHT
     finally:
         if original is not None:
             path.write_text(original)
@@ -279,6 +286,7 @@ def main():
     parser.add_argument("--part", type=turn_and_parts, metavar="TURN/PARTS", help="run only this part of them")
     parser.add_argument("--results", type=Path, metavar="FILE", help="write them here too")
     parser.add_argument("--exactly", action="store_true", help="the names are whole")
+    parser.add_argument("--discreet", action="store_true", help="don't say which ones aren't caught")
     parser.add_argument("names", nargs="*", help="run only the ones with this in the name")
     options = parser.parse_args()
 
@@ -327,11 +335,19 @@ def main():
                 traceback.print_exc()
                 interrupted()
             caught += result.startswith("caught by")
-            print(f"{jobs[job]}: {result} ({seconds:.0f} s)", flush=True)
+            results[jobs[job]] = {"result": result, "seconds": round(seconds)}
+            if not options.discreet:
+                print(f"{jobs[job]}: {result} ({seconds:.0f} s)", flush=True)
+            elif result == NOT_CAUGHT or result.startswith("caught by"):
+                print(f"{len(results)} of {len(entries)}", flush=True)
+            else:
+                print(f"{len(results)} of {len(entries)}: {jobs[job]}: {result}", flush=True)
             if options.results:
-                results[jobs[job]] = {"result": result, "seconds": round(seconds)}
                 options.results.write_text(json.dumps(results))
     print(f"{caught} of {len(entries)} caught, in {time.monotonic() - start:.0f} s")
+    missed = sum(found["result"] == NOT_CAUGHT for found in results.values())
+    if options.discreet and missed:
+        print(f"{missed} NOT CAUGHT. To know which, run the same on your computer without --discreet")
     sys.exit(caught != len(entries))
 
 

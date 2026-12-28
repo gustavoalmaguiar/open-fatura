@@ -110,7 +110,7 @@ class Night(unittest.TestCase):
     def test_fails_unless_a_test_notices_each_one(self):
         expected = {
             "noticed": "2 of 2 caught",
-            "not noticed": "NOT CAUGHT",
+            "not noticed": "1 NOT CAUGHT. To know which",
             "does not compile": "DOES NOT COMPILE",
             "hangs": "HUNG",
             "no Postgres": "POSTGRES DID NOT START",
@@ -124,6 +124,10 @@ class Night(unittest.TestCase):
                 said, _ = process.communicate(timeout=60)
                 self.assertIn(expected[code], said)
                 self.assertEqual(process.returncode == 0, code == "noticed", said)
+                # The log is public. It only names the ones that didn't run, and never the ones left out.
+                named = re.findall(r"^\d+ of 2: (.*?): ", said, re.MULTILINE)
+                self.assertEqual(len(named), 0 if code in ("noticed", "not noticed") else 1, said)
+                self.assertNotIn("caught by", said)
 
     def test_tests_that_already_fail_prove_nothing(self):
         process = self.start(PARTS, "good", before="noticed")
@@ -162,7 +166,8 @@ class OnRequest(unittest.TestCase):
         self.commit("main", [*old, ("only in main", "code.txt", "good", "noticed", [])])
 
     def git(self, *arguments):
-        settings = {"commit.gpgsign": "false", "core.hooksPath": "/dev/null", "user.email": "a@b.c", "user.name": "A"}
+        settings = {"commit.gpgsign": "false", "core.hooksPath": "/dev/null"}
+        settings.update({"user.email": "a@b.c", "user.name": "A"})
         options = [part for name, value in settings.items() for part in ("-c", f"{name}={value}")]
         command = ["git", *options, *arguments]
         done = subprocess.run(command, cwd=self.repository, check=True, stdout=subprocess.PIPE, text=True)
@@ -264,7 +269,8 @@ class OnRequest(unittest.TestCase):
         self.assertRegex(table, r"\| old 1 \| \*\*\*\*\* NOT CAUGHT")
         self.assertRegex(table, r"\| the last \| \*\*NO RESULT")
         self.assertRegex(table, r"\| new; touch hacked \\\| &lt;b&gt; \| caught \| it_works \| \d+ \|")
-        code, said = self.step("sabotage_branch.py report", self.repository, JOBS=json.dumps([{"names": [self.new[0]]}]))
+        only_one = json.dumps([{"names": [self.new[0]]}])
+        code, said = self.step("sabotage_branch.py report", self.repository, JOBS=only_one)
         self.assertEqual(code, 0, said)
 
     def test_what_is_asked_never_goes_in_a_command(self):
