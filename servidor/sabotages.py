@@ -1236,9 +1236,11 @@ SABOTAGES = [
     ("series of receipts in the cash accounting scheme", "servidor/src/installing.rs", "series.kind == RECEIPT && series.cash_vat", "false && series.kind == RECEIPT && series.cash_vat", ["--test", "installing"]),
     ("plans of another company", "servidor/src/issue.rs", ";\n         discard plans\"", "\"", ["--test", "receipts", "small_companies"]),
     # Asking about a receipt before issuing it
+    ("receipt looks for others with a day that does not exist", "servidor/src/receipt.rs", "is_complete && content.has_days()", "is_complete", ["--test", "receipts", "asking::"]),
+    ("no day until there is a series", "servidor/src/receipt.rs", "            (None, None) => {\n", "            (None, None) if false => {\n", ["--test", "receipts", "asking::"]),
     ("asking about a receipt reads two moments", "servidor/src/receipt.rs", "        let mut tx = snapshot(&self.pool, company).await?;\n        set_session(&mut tx, session).await?;", "        let mut tx = begin_for(&self.pool, company, session).await?;\n        let _ = (snapshot, set_session);", ["--test", "receipts", "asking::"]),
     ("asking hides that the receipt exists", "servidor/src/receipt.rs", "            return Err(ReceiptError::AlreadyIssued);\n        }\n        let kind", "        }\n        let kind", ["--test", "receipts", "asking::"]),
-    ("asking says nothing about who makes the program", "servidor/src/receipt.rs", "            review.problems.push(ReceiptProblem {\n                code: ReceiptProblemCode::NoProducer", "            drop(ReceiptProblem {\n                code: ReceiptProblemCode::NoProducer", ["--test", "receipts", "asking::"]),
+    ("asking says nothing about who makes the program", "servidor/src/receipt.rs", "            found.add(Code::NoProducer, \"\", None);\n", "", ["--test", "receipts", "asking::"]),
     ("totals of a receipt that can not be added up", "servidor/src/receipt.rs", "if is_complete => Some(ReceiptTotals", "if is_complete || true => Some(ReceiptTotals", ["--test", "receipts", "asking::"]),
     ("asking without what has to be confirmed", "servidor/src/receipt.rs", "            to_confirm: review.warnings(),", "            to_confirm: Vec::new(),", ["--test", "receipts", "confirm"]),
     ("asking about a receipt with a session of nobody", "servidor/src/receipt.rs", "        set_session(&mut tx, session).await?;\n        if let Some(problem) = content.too_long()", "        let _ = (session, set_session);\n        if let Some(problem) = content.too_long()", ["--test", "receipts", "asking::"]),

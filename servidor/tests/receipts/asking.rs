@@ -139,26 +139,66 @@ async fn asking_too_early_says_what_is_missing() {
     }
 }
 
+/// Someone receives in instalments, and hasn't chosen the day of the second one yet.
+#[tokio::test]
+async fn a_payment_without_a_day_only_needs_a_day() {
+    let mut it = receipts().await;
+    let invoice = it.it.issue().await;
+    it.receive(&invoice, "50").await;
+    for date in ["", "2026-02-30"] {
+        let mut content = it.content(&[(&invoice, "50")]);
+        content.payments[0].date = date.into();
+        let result = codes(it.issue(&content).await);
+        assert_eq!(result, [(Code::Invalid, "payments.date", Some(1))]);
+    }
+}
+
+/// The day doesn't depend on the series, which may not be there yet.
+#[tokio::test]
+async fn asking_without_a_series_still_says_the_day() {
+    let mut it = receipts().await;
+    let invoice = it.it.issue().await;
+    for series_id in [Uuid::now_v7(), it.it.company.series[0]] {
+        let content = ReceiptContent {
+            series_id,
+            ..it.content(&[(&invoice, "50")])
+        };
+        let check = it.check(Uuid::now_v7(), &content).await.unwrap();
+        assert_eq!(
+            (check.problems.len(), check.date.as_ref()),
+            (1, Some(&it.today))
+        );
+    }
+}
+
 /// The screen shows it before anyone writes anything.
 #[tokio::test]
 async fn asking_also_says_that_this_version_does_not_issue() {
     let mut it = receipts().await;
     let invoice = it.it.issue().await;
     let content = it.content(&[(&invoice, "20")]);
-    let nobody = Producer {
-        name: String::new(),
-        ..common::producer()
-    };
-    let keys = Keys::from([(1, it.it.signing.key())]);
-    let pool = it.it.server.pool(APP).await;
-    let issuer = Issuer::new(pool, keys, it.it.signing.program(), nobody)
-        .await
-        .unwrap();
-    let company = &it.it.company;
-    let check = issuer.check_receipt(company.id, &company.ana, Uuid::now_v7(), &content);
-    let problems = check.await.unwrap().problems;
-    let codes: Vec<_> = problems.iter().map(|it| (it.code, it.field)).collect();
-    assert_eq!(codes, [(Code::NoProducer, "")]);
+    let full = common::producer();
+    for nobody in [
+        Producer {
+            name: String::new(),
+            ..full.clone()
+        },
+        // The QR code can't have it, but that isn't what someone has to know.
+        Producer {
+            nif: String::new(),
+            ..full.clone()
+        },
+    ] {
+        let keys = Keys::from([(1, it.it.signing.key())]);
+        let pool = it.it.server.pool(APP).await;
+        let issuer = Issuer::new(pool, keys, it.it.signing.program(), nobody);
+        let issuer = issuer.await.unwrap();
+        let company = &it.it.company;
+        let check = issuer.check_receipt(company.id, &company.ana, Uuid::now_v7(), &content);
+        let problems = check.await.unwrap().problems;
+        let codes: Vec<_> = problems.iter().map(|it| (it.code, it.field)).collect();
+        assert_eq!(codes, [(Code::NoProducer, "")]);
+    }
 }
 
 /// Half of the answer from before a receipt and half from after would look like a change in the database.

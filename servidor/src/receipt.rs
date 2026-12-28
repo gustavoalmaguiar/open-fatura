@@ -940,6 +940,13 @@ impl Review {
 }
 
 impl ReceiptContent {
+    /// Whether each payment has a day that exists.
+    fn has_days(&self) -> bool {
+        self.payments
+            .iter()
+            .all(|it| wrong_date(&it.date).is_none())
+    }
+
     fn too_long(&self) -> Option<ReceiptProblem> {
         let sizes = [
             self.lines.len(),
@@ -1013,7 +1020,7 @@ impl Issuer {
             _ => None,
         };
         let review = self.examine(&mut tx, company, receipt, content, series, kind.is_some());
-        let mut review = match review.await? {
+        let review = match review.await? {
             Ok(review) => review,
             Err(problem) => {
                 // The other one can't save anything.
@@ -1022,17 +1029,18 @@ impl Issuer {
                 return Err(refuse(tx, company, problem).await?.into());
             }
         };
-        if !self.producer.is_known() {
-            review.problems.push(ReceiptProblem {
-                code: ReceiptProblemCode::NoProducer,
-                field: "",
-                line: None,
-                value: None,
-            });
-        }
+        let date = match (&review.date, &content.date) {
+            // Without a series, there was nowhere to read it from.
+            (None, None) => {
+                let today = "select (statement_timestamp() at time zone time_zone)::date::text
+                    from companies where id = current_company()";
+                Some(sqlx::query_scalar(today).fetch_one(&mut *tx).await?)
+            }
+            (date, _) => date.clone(),
+        };
         Ok(ReceiptCheck {
             to_confirm: review.warnings(),
-            date: review.date,
+            date,
             problems: review.problems,
             repeated: review.repeated,
             totals: review.totals,
@@ -1073,6 +1081,10 @@ impl Issuer {
 
         use ReceiptProblemCode as Code;
         let mut found = Found::default();
+        // Before the rest, because the QR code can't have a blank one. Issuing never gets here like this.
+        if !self.producer.is_known() {
+            found.add(Code::NoProducer, "", None);
+        }
         let mut last = None;
         match &series {
             None if !exists => found.add(Code::NotFound, "series_id", None),
@@ -1145,7 +1157,10 @@ impl Issuer {
                 .map(|(_, _, next)| next.warnings.clone())
                 .unwrap_or_default(),
             repeated: match date {
-                Some(date) if is_complete => repeated_lines(tx, content, date).await?,
+                // Postgres only takes days that exist, and someone may not have chosen one yet.
+                Some(date) if is_complete && content.has_days() => {
+                    repeated_lines(tx, content, date).await?
+                }
                 _ => Vec::new(),
             },
             problems: found.0,
