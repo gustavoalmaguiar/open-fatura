@@ -4,12 +4,13 @@
 //! it could stay in a log.
 
 use crate::config::Database;
+use crate::databases::{self, Alone, Installation};
 use crate::services::{owner, refused_owner};
 use open_fatura_servidor::{
     AccessError, Code, CompanyDetails, CompanyPeople, Created, Failure, FieldProblem, NewSeries,
     Person, ProblemCode, Role, SERIES_KINDS, SeriesError, check_administrator, check_company,
     check_series, create_company_once, create_series, expire_password, invite_administrator,
-    is_hidden, is_likely_company, list_companies, open_failures, reset_access,
+    is_hidden, is_likely_company, open_failures, reset_access,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -125,9 +126,7 @@ pub(crate) async fn run(
         is_screen,
     };
     terminal.can_do(command, &options)?;
-    // Before the questions, so that nobody answers them for nothing.
-    let mut owner = owner(&database).await?;
-    terminal.run(command, &options, &mut owner).await
+    terminal.run(command, &options, &database).await
 }
 
 /// The answers for `create-company`. Without one of them, it says so together with the rest.
@@ -162,6 +161,8 @@ struct NewAdministrator {
 #[serde(default, deny_unknown_fields)]
 struct Login {
     login: String,
+    /// As in [`NewAdministrator`]. Only needed if this name is in more than one.
+    company: String,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -286,16 +287,59 @@ fn escaped(json: &str) -> String {
     text
 }
 
-/// Why the database takes no other company, and what to do in each case.
+/// The same NIF in two databases could have two documents with the same number.
+fn has_nif(found: &Installation, nif: &str) -> Result<Option<String>, String> {
+    if let Some(there) = found.companies.iter().find(|it| it.nif == nif) {
+        return Ok(Some(already_has(there)));
+    }
+    if found.unread.is_empty() {
+        return Ok(None);
+    }
+    Err(format!(
+        "Há bases de dados que não se conseguem ler, e uma delas pode já ser desta empresa. Resolva isso \
+         primeiro:\n{}\n{NOTHING_DONE}",
+        unread(found)
+    ))
+}
+
 fn already_has(company: &CompanyPeople) -> String {
     format!(
-        "Esta base de dados já tem uma empresa, e só aceita uma:\n  {} (NIF {}), {}\nSe é esta e o convite do \
-         administrador se perdeu, corra: open-fatura invite-administrator\nPara outra empresa, crie outra base \
-         de dados, ponha-a em OPEN_FATURA_DATABASE e corra primeiro: open-fatura migrate",
+        "Já existe uma empresa com este NIF, e não foi criada outra:\n  {}, {}\nSe o convite do administrador se \
+         perdeu, corra: open-fatura invite-administrator",
         clean(&company.name),
-        company.nif,
         company.company
     )
+}
+
+fn unread(found: &Installation) -> String {
+    let lines = found.unread.iter();
+    let lines: Vec<_> = lines
+        .map(|(name, reason)| format!("  {name}: {reason}"))
+        .collect();
+    lines.join("\n")
+}
+
+/// A database for this company, and what keeps anyone else from creating one until it's done. Or what to say
+/// if the company already exists.
+async fn room_for(
+    database: &Database,
+    nif: &str,
+) -> Result<Result<(Alone, PgConnection), String>, String> {
+    let nothing = |reason| format!("{reason}\n{NOTHING_DONE}");
+    let mut alone = databases::alone(database).await.map_err(nothing)?;
+    // Again, because someone else may have created it while this one waited.
+    let found = databases::find(database).await.map_err(nothing)?;
+    if let Some(there) = has_nif(&found, nif)? {
+        return Ok(Err(there));
+    }
+    let halfway = |reason| {
+        format!(
+            "{reason}\nA empresa não foi criada. Pode ter ficado uma base de dados vazia: depois de resolver \
+             isto, corra o mesmo comando, que a aproveita."
+        )
+    };
+    let place = alone.make_room(database, &found).await.map_err(halfway)?;
+    Ok(Ok((alone, owner(&place).await.map_err(halfway)?)))
 }
 
 /// A sentence, from what the library says.
@@ -439,16 +483,16 @@ impl Terminal<'_> {
         &mut self,
         command: Command,
         options: &Options,
-        owner: &mut PgConnection,
+        database: &Database,
     ) -> Result<Ending, String> {
         match command {
-            Command::CreateCompany => self.create_company(options, owner).await,
-            Command::CreateSeries => self.create_series(options, owner).await,
-            Command::InviteAdministrator => self.invite_administrator(options, owner).await,
-            Command::ResetAccess => self.reset_access(options, owner).await,
-            Command::ExpirePassword => self.expire(options, owner).await,
+            Command::CreateCompany => self.create_company(options, database).await,
+            Command::CreateSeries => self.create_series(options, database).await,
+            Command::InviteAdministrator => self.invite_administrator(options, database).await,
+            Command::ResetAccess => self.reset_access(options, database).await,
+            Command::ExpirePassword => self.expire(options, database).await,
             Command::ListCompanies => {
-                self.list_companies(options, owner).await?;
+                self.list_companies(options, database).await?;
                 Ok(Ending::Done)
             }
         }
@@ -562,23 +606,21 @@ impl Terminal<'_> {
     async fn create_company(
         &mut self,
         options: &Options,
-        owner: &mut PgConnection,
+        database: &Database,
     ) -> Result<Ending, String> {
         let again = "Se a empresa já existir, o programa di-lo e não cria outra.";
+        // Before the questions, so that nobody answers them for nothing.
+        databases::can_create(database).await?;
+        let found = databases::find(database).await?;
         let company = match &options.from {
             Some(path) => read_file(path)?,
-            None => {
-                // Before the questions, so that nobody answers them for nothing.
-                let there = list_companies(owner)
-                    .await
-                    .map_err(|it| failed(&it, again))?;
-                if let Some(there) = there.first() {
-                    return Ok(Ending::AlreadyThere(already_has(there)));
-                }
-                self.ask_company()?
-            }
+            None => self.ask_company()?,
         };
         wrong(company.problems())?;
+        // Nobody confirms something that can't be done.
+        if let Some(there) = has_nif(&found, &company.nif)? {
+            return Ok(Ending::AlreadyThere(there));
+        }
         let details = company.details();
         let Administrator { user_code, name } = &company.administrator;
         self.say(&format!(
@@ -608,11 +650,30 @@ impl Terminal<'_> {
         }
         self.confirm(options)?;
         let kept = options.code_file.as_deref().map(Kept::new).transpose()?;
-        let created = create_company_once(owner, &company.nif, details, user_code, name).await;
+        let room = room_for(database, &company.nif).await;
+        let (alone, mut owner) = match room {
+            Ok(Ok(room)) => room,
+            Ok(Err(there)) => {
+                forget(kept);
+                return Ok(Ending::AlreadyThere(there));
+            }
+            Err(reason) => {
+                forget(kept);
+                return Err(reason);
+            }
+        };
+        let created = create_company_once(&mut owner, &company.nif, details, user_code, name).await;
+        drop(alone);
         match undo_kept(kept, created, again)? {
             (kept, Created::New(id, code)) => {
+                let others = if found.companies.is_empty() {
+                    ""
+                } else {
+                    "\n\nJá há outra empresa, e o serve ainda só serve uma: pode recusar-se a arrancar até lhe \
+                     dizer qual. Veja docs/servidor-http.md, em Outra empresa."
+                };
                 let uses = format!(
-                    "{}\n\nIdentificador da empresa: {id}\n\nPara emitir, ainda falta uma série de formação para \
+                    "{}\n\nIdentificador da empresa: {id}{others}\n\nPara emitir, ainda falta uma série de formação para \
                      cada tipo de documento: FT para as faturas e NC para as corrigir. Cada uma cria-se com: \
                      open-fatura create-series",
                     invitation(name)
@@ -627,13 +688,8 @@ impl Terminal<'_> {
             }
             (kept, Created::AlreadyThere(there)) => {
                 forget(kept);
-                let taken = already_has(&there);
-                if there.nif == company.nif {
-                    Ok(Ending::AlreadyThere(taken))
-                } else {
-                    // Whoever writes a script would take the other ending for this company.
-                    Err(format!("{taken}\n{NOTHING_DONE}"))
-                }
+                // Someone wrote it in this database by hand in the meantime.
+                Ok(Ending::AlreadyThere(already_has(&there)))
             }
         }
     }
@@ -714,23 +770,23 @@ impl Terminal<'_> {
     async fn invite_administrator(
         &mut self,
         options: &Options,
-        owner: &mut PgConnection,
+        database: &Database,
     ) -> Result<Ending, String> {
-        let companies = list_companies(owner).await.map_err(|it| failed(&it, ""))?;
+        let found = databases::find(database).await?;
         let asked = match &options.from {
             Some(path) => read_file(path)?,
             None => NewAdministrator {
                 company: self.ask("NIF ou identificador da empresa:", |answer| {
-                    find_company(&companies, answer).err().into_iter().collect()
+                    find_company(&found, answer).err().into_iter().collect()
                 })?,
                 administrator: self.ask_administrator()?,
             },
         };
         let mut problems = asked.administrator.problems();
-        let found = find_company(&companies, &asked.company);
-        problems.splice(0..0, found.as_ref().err().cloned());
+        let company = find_company(&found, &asked.company);
+        problems.splice(0..0, company.as_ref().err().cloned());
         wrong(problems)?;
-        let company = found?;
+        let company = company?;
         let Administrator { user_code, name } = &asked.administrator;
         self.say(&format!(
             "\nConvite para administrar:\n  Empresa          {} (NIF {})\n  Pessoa           {} (código de \
@@ -742,8 +798,9 @@ impl Terminal<'_> {
             user_code,
         ))?;
         self.confirm(options)?;
+        let mut owner = found.owner_of(company).await?;
         let kept = options.code_file.as_deref().map(Kept::new).transpose()?;
-        let invited = invite_administrator(owner, company.company, user_code, name).await;
+        let invited = invite_administrator(&mut owner, company.company, user_code, name).await;
         let again = "O código novo toma o lugar do anterior.";
         let is_taken = matches!(invited, Err(AccessError::UserCodeTaken));
         let (kept, code) = undo_kept(kept, invited, again).map_err(|reason| {
@@ -766,18 +823,18 @@ impl Terminal<'_> {
     async fn create_series(
         &mut self,
         options: &Options,
-        owner: &mut PgConnection,
+        database: &Database,
     ) -> Result<Ending, String> {
-        let companies = list_companies(owner).await.map_err(|it| failed(&it, ""))?;
+        let found = databases::find(database).await?;
         let asked = match &options.from {
             Some(path) => read_file(path)?,
-            None => self.ask_series(&companies)?,
+            None => self.ask_series(&found)?,
         };
-        let found = find_company(&companies, &asked.company);
+        let company = find_company(&found, &asked.company);
         let mut problems = asked.problems();
-        problems.splice(0..0, found.as_ref().err().cloned());
+        problems.splice(0..0, company.as_ref().err().cloned());
         wrong(problems)?;
-        let (company, series) = (found?, asked.series());
+        let (company, series) = (company?, asked.series());
         self.say(&format!(
             "\nSérie a criar:\n  Empresa          {} (NIF {})\n  Tipo             {}\n  Código           {}\n  \
              Validação da AT  nenhuma: não se comunica à AT, e leva um código que começa por FORMACAO\n  \
@@ -791,7 +848,8 @@ impl Terminal<'_> {
             if series.cash_vat { "sim" } else { "não" },
         ))?;
         self.confirm(options)?;
-        let created = create_series(owner, company.company, series).await;
+        let mut owner = found.owner_of(company).await?;
+        let created = create_series(&mut owner, company.company, series).await;
         match created {
             Ok(_) => {}
             Err(SeriesError::CodeTaken) => {
@@ -814,9 +872,9 @@ impl Terminal<'_> {
         Ok(self.say_done("A série está criada."))
     }
 
-    fn ask_series(&mut self, companies: &[CompanyPeople]) -> Result<SeriesAnswers, String> {
+    fn ask_series(&mut self, found: &Installation) -> Result<SeriesAnswers, String> {
         let company = self.ask("NIF ou identificador da empresa:", |answer| {
-            find_company(companies, answer).err().into_iter().collect()
+            find_company(found, answer).err().into_iter().collect()
         })?;
         let mut asked = SeriesAnswers {
             company,
@@ -860,48 +918,82 @@ impl Terminal<'_> {
         Ok(asked)
     }
 
-    /// The name of someone who signs in, and what is about to happen to them.
+    /// The name of someone who signs in, and what is about to happen to them. With a connection to the
+    /// database of the company, because the same name in another one is another account.
     async fn person(
         &mut self,
         options: &Options,
-        owner: &mut PgConnection,
+        database: &Database,
         what: &str,
-    ) -> Result<String, String> {
-        let companies = list_companies(owner).await.map_err(|it| failed(&it, ""))?;
+    ) -> Result<(String, PgConnection), String> {
+        let found = databases::find(database).await?;
         let nobody = || format!("o nome de entrada: {}", AccessError::UnknownLogin);
-        let login = match &options.from {
-            Some(path) => read_file::<Login>(path)?.login,
-            None => self.ask("Nome de entrada da pessoa:", |answer| {
-                match find_login(&companies, answer) {
-                    Some(_) => Vec::new(),
-                    None => vec![nobody()],
-                }
-            })?,
+        let Login { login, company } = match &options.from {
+            Some(path) => read_file(path)?,
+            None => {
+                let login = self.ask("Nome de entrada da pessoa:", |answer| {
+                    match find_login(&found.companies, answer) {
+                        Some(_) => Vec::new(),
+                        None => vec![nobody()],
+                    }
+                })?;
+                let places = find_login(&found.companies, &login).map_or(0, |it| it.places.len());
+                let company = if places > 1 || !found.unread.is_empty() {
+                    self.ask(
+                        "Pode entrar em mais do que uma empresa. NIF ou identificador da empresa:",
+                        |answer| find_company(&found, answer).err().into_iter().collect(),
+                    )?
+                } else {
+                    String::new()
+                };
+                Login { login, company }
+            }
         };
-        let Some(found) = find_login(&companies, &login) else {
+        // One that can't be read may have someone else with the same name.
+        if company.is_empty() && !found.unread.is_empty() {
+            return Err(to_correct(&[format!(
+                "a empresa: há bases de dados que não se conseguem ler, por isso diga em qual entra, em \
+                 company:\n{}",
+                unread(&found)
+            )]));
+        }
+        let Some(mut person) = find_login(&found.companies, &login) else {
             wrong(vec![nobody()])?;
             return Err(NOTHING_DONE.into());
         };
-        let mut summary = format!("\n{what}:\n  Nome de entrada  {}", clean(found.login));
-        for (company, person) in &found.places {
-            summary += &format!(
-                "\n  {}, na empresa {} (NIF {}): {}",
-                clean(&person.name),
-                clean(&company.name),
-                company.nif,
-                ListedRole::of(person).in_portuguese()
-            );
+        if !company.is_empty() {
+            let chosen = find_company(&found, &company);
+            let chosen = chosen.map_err(|it| to_correct(&[it]))?;
+            person.places.retain(|(it, _)| std::ptr::eq(*it, chosen));
         }
-        self.say(&summary)?;
-        Ok(found.login.into())
+        if person.places.is_empty() {
+            wrong(vec![nobody()])?;
+        }
+        let [(company, who)] = person.places[..] else {
+            wrong(vec![
+                "a empresa: esta pessoa entra em mais do que uma, por isso diga em qual, em company".into(),
+            ])?;
+            return Err(NOTHING_DONE.into());
+        };
+        self.say(&format!(
+            "\n{what}:\n  Nome de entrada  {}\n  {}, na empresa {} (NIF {}): {}\n  Só nesta empresa. Noutras, \
+             tem outra palavra-passe.",
+            clean(person.login),
+            clean(&who.name),
+            clean(&company.name),
+            company.nif,
+            ListedRole::of(who).in_portuguese()
+        ))?;
+        let owner = found.owner_of(company).await?;
+        Ok((person.login.into(), owner))
     }
 
     async fn reset_access(
         &mut self,
         options: &Options,
-        owner: &mut PgConnection,
+        database: &Database,
     ) -> Result<Ending, String> {
-        let login = self.person(options, owner, "Acesso a repor").await?;
+        let (login, mut owner) = self.person(options, database, "Acesso a repor").await?;
         self.say(
             "\nA palavra-passe atual deixa já de servir, e as sessões abertas terminam. Os códigos por usar \
              acabam, incluindo os que a pessoa deu a outros. Até usar o código novo, ela não entra.\n\
@@ -911,7 +1003,7 @@ impl Terminal<'_> {
         self.confirm(options)?;
         let kept = options.code_file.as_deref().map(Kept::new).transpose()?;
         let again = "O código novo toma o lugar do anterior.";
-        let reset = reset_access(owner, &login).await;
+        let reset = reset_access(&mut owner, &login).await;
         let (kept, code) = undo_kept(kept, reset, again)?;
         let uses = format!(
             "Entregue-o em mão ou por um meio em que confie. Serve uma vez, durante 24 horas, para {} escolher \
@@ -928,19 +1020,17 @@ impl Terminal<'_> {
         Ok(self.give(&given, &code, kept))
     }
 
-    async fn expire(
-        &mut self,
-        options: &Options,
-        owner: &mut PgConnection,
-    ) -> Result<Ending, String> {
-        let login = self.person(options, owner, "Palavra-passe a mudar").await?;
+    async fn expire(&mut self, options: &Options, database: &Database) -> Result<Ending, String> {
+        let (login, mut owner) = self
+            .person(options, database, "Palavra-passe a mudar")
+            .await?;
         self.say(
             "\nAs sessões abertas terminam. Ao entrar, a pessoa escreve a palavra-passe atual e tem de \
              escolher outra. Se alguém mais a puder conhecer, use antes: open-fatura reset-access",
         )?;
         self.confirm(options)?;
         let again = "Fazê-lo duas vezes não muda nada.";
-        let expired = expire_password(owner, &login).await;
+        let expired = expire_password(&mut owner, &login).await;
         expired.map_err(|error| failed(&error, again))?;
         Ok(self.say_done("Está feito."))
     }
@@ -948,29 +1038,46 @@ impl Terminal<'_> {
     async fn list_companies(
         &mut self,
         options: &Options,
-        owner: &mut PgConnection,
+        database: &Database,
     ) -> Result<(), String> {
-        let companies = list_companies(owner).await.map_err(|it| failed(&it, ""))?;
+        let found = databases::find(database).await?;
+        let companies = &found.companies;
         let mut listed = Vec::new();
-        for company in &companies {
-            let failures = open_failures(owner, company.company).await;
+        for company in companies {
+            let mut owner = found.owner_of(company).await?;
+            let failures = open_failures(&mut owner, company.company).await;
             let failures = failures.map_err(|it| failed(&it, ""))?;
-            listed.push(Listed::new(company, &failures));
+            let place = found.place_of(company).map_or("", Database::name);
+            listed.push(Listed::new(company, place, &failures));
         }
         if options.json {
             let text = serde_json::to_string_pretty(&listed);
             let text = text.map_err(|_| "Não foi possível escrever a lista.".to_string())?;
+            if !found.unread.is_empty() {
+                // The list would look whole to the program that reads it.
+                return Err(format!(
+                    "Estas bases de dados não se conseguem ler, por isso a lista não está completa:\n{}",
+                    unread(&found)
+                ));
+            }
             return self.say(&escaped(&text));
         }
-        if listed.is_empty() {
+        if !found.unread.is_empty() {
+            self.say(&format!(
+                "Estas bases de dados não se conseguem ler, e as empresas delas não aparecem aqui:\n{}",
+                unread(&found)
+            ))?;
+        }
+        if listed.is_empty() && found.unread.is_empty() {
             return self.say("Ainda não há empresas. Para criar uma: open-fatura create-company");
         }
         for company in &listed {
             self.say(&format!(
-                "{}\n  NIF {}, identificador {}",
+                "{}\n  NIF {}, identificador {}\n  Base de dados {}",
                 clean(company.name),
                 company.nif,
-                company.id
+                company.id,
+                company.database
             ))?;
             for stop in &company.stopped {
                 let place = match &*stop.documents {
@@ -1015,6 +1122,7 @@ impl Terminal<'_> {
 #[derive(Serialize)]
 struct Listed<'a> {
     id: String,
+    database: &'a str,
     nif: &'a str,
     name: &'a str,
     /// Empty if it isn't stopped.
@@ -1050,7 +1158,7 @@ enum ListedRole {
 }
 
 impl<'a> Listed<'a> {
-    fn new(company: &'a CompanyPeople, failures: &[Failure]) -> Self {
+    fn new(company: &'a CompanyPeople, database: &'a str, failures: &[Failure]) -> Self {
         let stop = |it: &Failure| Stop {
             since: it.found_at.clone(),
             documents: documents_in(&it.problem),
@@ -1063,6 +1171,7 @@ impl<'a> Listed<'a> {
         };
         Self {
             id: company.company.to_string(),
+            database,
             nif: &company.nif,
             name: &company.name,
             stopped: failures.iter().map(stop).collect(),
@@ -1120,24 +1229,32 @@ fn wrong(problems: Vec<String>) -> Result<(), String> {
     if problems.is_empty() {
         return Ok(());
     }
-    Err(format!(
-        "Há dados por corrigir. {NOTHING_DONE}\n  {}",
-        problems.join("\n  ")
-    ))
+    Err(to_correct(&problems))
 }
 
-fn find_company<'a>(
-    companies: &'a [CompanyPeople],
-    asked: &str,
-) -> Result<&'a CompanyPeople, String> {
-    let is_it = |it: &&CompanyPeople| it.nif == asked || it.company.to_string() == asked;
-    let mut found = companies.iter().filter(is_it);
-    match (found.next(), found.next()) {
+fn to_correct(problems: &[String]) -> String {
+    format!(
+        "Há dados por corrigir. {NOTHING_DONE}\n  {}",
+        problems.join("\n  ")
+    )
+}
+
+fn find_company<'a>(found: &'a Installation, asked: &str) -> Result<&'a CompanyPeople, String> {
+    let is_it = |it: &&CompanyPeople| {
+        let place = found.place_of(it).map(Database::name);
+        it.nif == asked || it.company.to_string() == asked || place == Some(asked)
+    };
+    let mut companies = found.companies.iter().filter(is_it);
+    match (companies.next(), companies.next()) {
         (Some(company), None) => Ok(company),
+        (None, _) if !found.unread.is_empty() => Err(format!(
+            "a empresa: nenhuma das que se conseguem ler tem este NIF ou identificador. Não se leem:\n{}",
+            unread(found)
+        )),
         (None, _) => Err("a empresa: nenhuma tem este NIF ou identificador".into()),
         _ => Err(
-            "a empresa: há mais de uma com este NIF, por isso escreva o identificador, que está em \
-             open-fatura list-companies"
+            "a empresa: há mais de uma com este NIF, por isso escreva o identificador ou, se for uma cópia, o \
+             nome da base de dados, que estão em open-fatura list-companies"
                 .into(),
         ),
     }
@@ -1215,14 +1332,18 @@ mod tests {
             company(2, "599999993"),
             company(3, "599999994"),
         ];
-        let reason = find_company(&companies, "599999993").unwrap_err();
+        let found = Installation {
+            companies: companies.to_vec(),
+            ..Installation::default()
+        };
+        let reason = find_company(&found, "599999993").unwrap_err();
         assert!(reason.contains("há mais de uma com este NIF"));
         for one in &companies {
-            let found = find_company(&companies, &one.company.to_string());
+            let found = find_company(&found, &one.company.to_string());
             assert_eq!(found, Ok(one));
         }
-        assert_eq!(find_company(&companies, "599999994"), Ok(&companies[2]));
-        assert!(find_company(&companies, "599999995").is_err());
+        assert_eq!(find_company(&found, "599999994"), Ok(&companies[2]));
+        assert!(find_company(&found, "599999995").is_err());
     }
 
     /// Such as when the disk is full.

@@ -1,12 +1,8 @@
 -- SPDX-License-Identifier: AGPL-3.0-or-later
--- An administrator runs this in each Postgres server, and then creates the database:
+-- An administrator runs this in each Postgres server. Then `open-fatura create-company` creates the
+-- database of each company.
 --
---     create database open_fatura owner open_fatura_owner;
---
--- Whoever runs it without being a superuser needs CREATEROLE and CREATEDB, and this before creating the
--- database, with their own account in the place of `installer`:
---
---     grant open_fatura_owner to installer with inherit false, set true;
+-- Whoever runs it without being a superuser needs CREATEROLE and CREATEDB.
 --
 -- It can run again, and has to when a new version needs another account. The migrations say so.
 --
@@ -36,6 +32,8 @@ begin
     end if;
 end $$;
 alter role open_fatura_access nologin;
+-- `create-company` makes a database for each company. The program only goes into the ones of this account.
+alter role open_fatura_owner createdb;
 
 -- The migrations create those functions. The policies for an account also apply to whoever inherits
 -- from it, so without `inherit false` the owner of the tables would see every company.

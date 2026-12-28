@@ -3,6 +3,7 @@
 //! are in Portuguese, with what to do. Nothing that Postgres says goes in them.
 
 use crate::config::{Database, Outside};
+use crate::databases;
 use crate::exports;
 use crate::keys::{NOTHING_TO_COMPARE, TO_CONFIRM};
 use crate::log::{self, Cause};
@@ -26,7 +27,10 @@ use tokio::select;
 use tokio::time::{sleep, timeout};
 
 /// The accounts that `servidor/setup.sql` makes.
-const OWNER: &str = "open_fatura_owner";
+pub(crate) const OWNER: &str = "open_fatura_owner";
+/// The database that every server of Postgres has. We only ask there which others exist. Other people can use it
+/// too, so nothing of theirs is looked for.
+pub(crate) const COMMON: &str = "postgres";
 const APP: &str = "open_fatura_app";
 pub(crate) const CHECKS: &str = "open_fatura_checks";
 
@@ -79,6 +83,10 @@ impl Services {
     pub async fn open(outside: &Outside, producer: Producer) -> Result<Self, String> {
         let keys = read_keys(&outside.keys)?;
         let printing = printing_program(&outside.printing)?;
+        let outside = &Outside {
+            database: databases::to_serve(&outside.database, Patience::Forever).await?,
+            ..outside.clone()
+        };
         ready(&outside.database).await?;
         let app = pool(&outside.database, APP, CONNECTIONS).await?;
         let limits = SessionLimits::default();
@@ -269,8 +277,10 @@ pub(crate) async fn update(database: &Database) -> Result<(), String> {
             let rule = why.as_database_error().and_then(|it| it.constraint());
             if rule == Some("only_one_company") {
                 return "Esta base de dados tem mais do que uma empresa, e agora cada uma precisa da sua. Nada se \
-                        apagou, mas esta versão não a consegue usar. Como os dados são inventados, crie uma base \
-                        nova para cada empresa e corra open-fatura migrate em cada uma."
+                        apagou, mas esta versão não a consegue usar. Como os dados são inventados, mude-lhe o \
+                        nome, como administrador, para um que não comece igual aos outros, como em alter \
+                        database open_fatura rename to antiga. Depois crie cada empresa outra vez, com \
+                        open-fatura create-company."
                     .into();
             }
         }
@@ -290,12 +300,16 @@ fn options(database: &Database, account: &str) -> Result<PgConnectOptions, Strin
         ("tcp_keepalives_interval", "10"),
         ("tcp_keepalives_count", "3"),
     ]);
+    let options = match database.name() {
+        COMMON => options.options([("search_path", "pg_catalog")]),
+        _ => options,
+    };
     Ok(options.application_name("open-fatura"))
 }
 
 /// How long to wait for Postgres.
 #[derive(Clone, Copy)]
-enum Patience {
+pub(crate) enum Patience {
     /// Someone is looking, and has to know what is wrong.
     Little,
     /// The machine can be still starting, and nobody would start the program again.
@@ -309,7 +323,7 @@ const NOBODY_THERE: &str = "Nada responde no endereço em OPEN_FATURA_DATABASE. 
 const NOT_READY: &str =
     "Ele responde, mas não aceita ligações. Pode estar a arrancar, a parar ou cheio.";
 
-async fn connect(
+pub(crate) async fn connect(
     database: &Database,
     account: &'static str,
     patience: Patience,
@@ -418,7 +432,7 @@ async fn pool(
         .connect_lazy_with(options(database, account)?))
 }
 
-const SETUP: &str = "psql -d postgres -f servidor/setup.sql";
+pub(crate) const SETUP: &str = "psql -d postgres -f servidor/setup.sql";
 
 /// What to do about it.
 pub(crate) fn refused(error: &Error, account: &str) -> String {
@@ -435,15 +449,14 @@ pub(crate) fn refused(error: &Error, account: &str) -> String {
              - Já lhe escolheu uma palavra-passe? Se não, abra o psql como administrador e escreva: \
              \\password {account}\n  \
              - A mesma palavra-passe está no ficheiro de palavras-passe do Postgres (PGPASSFILE), numa linha \
-             com esta conta e com a máquina, a porta e a base de dados de OPEN_FATURA_DATABASE? Só o dono o \
-             pode ler: chmod 600.\n  \
+             com esta conta, com a máquina e a porta de OPEN_FATURA_DATABASE, e com * no lugar da base de \
+             dados? Só o dono o pode ler: chmod 600.\n  \
              - Está a ligar por um socket? O Postgres pode não aceitar aí palavras-passe. Use \
              postgres://localhost/open_fatura"
         ),
-        (_, Some("3D000")) => format!(
-            "Essa base de dados não existe. Corra como administrador {SETUP} e depois: \
-             createdb -E UTF8 -T template0 -O {OWNER} <nome da base em OPEN_FATURA_DATABASE>"
-        ),
+        (_, Some("3D000")) => {
+            "Essa base de dados não existe. A de cada empresa cria-se com: open-fatura create-company".into()
+        }
         (_, Some("42501")) => format!(
             "A conta {account} não tem os direitos de que precisa. Corra: open-fatura migrate"
         ),
