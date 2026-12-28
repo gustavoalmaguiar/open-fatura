@@ -880,19 +880,14 @@ async fn the_amount_carried_over_is_the_same_as_the_total() {
 async fn the_program_can_have_a_relative_path() {
     let mut it = printer().await;
     let document = it.it.issue().await;
-    // `cargo` runs the tests in the folder of the package, and this one is beside it.
     let refuses = script(&it.it, "relative", "cat >/dev/null; echo found >&2; exit 1");
-    // Where this test is now, and not where it was compiled: someone may have copied the folder since.
-    let this = std::env::current_exe().unwrap();
-    let folder = this.parent().unwrap();
-    let name = format!("print-{}", std::process::id());
-    fs::copy(&refuses, folder.join(&name)).unwrap();
     let here = std::env::current_dir().unwrap();
-    let inside = folder.strip_prefix(here.parent().unwrap()).unwrap();
-    let relative = std::path::Path::new("..").join(inside).join(&name);
+    // Out of this folder and back, which only works from here, and then up to `/` and down to the program.
+    let up: PathBuf = here.components().skip(1).map(|_| "..").collect();
+    let back = Path::new("..").join(here.file_name().unwrap());
+    let relative = back.join(up).join(refuses.strip_prefix("/").unwrap());
     let program = PrintingProgram::new(relative);
     let result = it.it.issuer.print(&program, it.request(document.id)).await;
-    fs::remove_file(folder.join(&name)).unwrap();
     assert!(
         matches!(
             &result,
