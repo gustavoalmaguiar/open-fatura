@@ -1730,6 +1730,75 @@ fn an_invoice_and_a_receipt_can_not_share_a_code() {
     }
 }
 
+/// The cash accounting scheme needs `RC` and the VAT of each line (4.4.4.6 and 4.4.4.14.6). And a credit
+/// note isn't money that came in: it would go to debit (4.4.4.14.4).
+#[test]
+fn a_receipt_is_not_of_a_credit_note_or_of_cash_accounting() {
+    let line = line("1", "100", "0", VatCategory::Normal);
+    let document_totals = totals(std::slice::from_ref(&line)).unwrap();
+    let sold = [invoice_line(&line)];
+    let references = [Reference::Invoice {
+        number: "FT A/1",
+        reason: Some("Devolução"),
+    }];
+    let returned = [InvoiceLine {
+        references: &references,
+        ..sold[0]
+    }];
+    let normal = invoice("FT A/1", &sold, &document_totals);
+    let invoices = [
+        normal,
+        Invoice {
+            number: "FT CAIXA/1",
+            cash_vat: true,
+            ..normal
+        },
+        Invoice {
+            kind: InvoiceType::CreditNote,
+            ..invoice("NC A/1", &returned, &document_totals)
+        },
+        Invoice {
+            kind: InvoiceType::DebitNote,
+            ..invoice("ND A/1", &returned, &document_totals)
+        },
+    ];
+    let mut sales = SalesSummary::default();
+    for invoice in &invoices {
+        sales.add(invoice).unwrap();
+    }
+    for (document, refused) in [
+        ("FT A/1", None),
+        ("ND A/1", None),
+        // From before this file, but the series says enough.
+        ("FT A/0", None),
+        ("FT CAIXA/9", Some("PaymentType")),
+        ("NC A/9", Some("OriginatingON")),
+        ("NC B/1", Some("OriginatingON")),
+    ] {
+        let lines = [
+            RECEIVED[0],
+            ReceiptLine {
+                document,
+                ..RECEIVED[0]
+            },
+        ];
+        let receipt = receipt("RG A/1", "RGDF7T5H-1", &lines);
+        let mut summary = ReceiptsSummary::default();
+        summary.add(&receipt).unwrap();
+        let mut saft = ready(&sales);
+        for invoice in &invoices {
+            saft.invoice(invoice).unwrap();
+        }
+        saft.start_receipts(&summary).unwrap();
+        let field = match saft.receipt(&receipt) {
+            Ok(()) => None,
+            Err(SaftError::InvalidField(field)) => Some(field),
+            Err(error) => panic!("{error}"),
+        };
+        assert_eq!(field, refused, "{document}");
+    }
+}
+
 #[test]
 fn receipts_come_after_the_invoices_and_match_their_summary() {
     let one = receipt("RG A/1", "RGDF7T5H-1", &RECEIVED);

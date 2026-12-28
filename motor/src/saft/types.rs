@@ -193,7 +193,8 @@ pub enum Reference<'a> {
 /// `RC`, in other series and with the VAT of each line, and isn't supported yet.
 ///
 /// It only says what was received. Whoever issues it has to check that the payments and the withholdings
-/// add up to the lines, and that no document gets more than its total.
+/// add up to the lines, that no document gets more than its total, and that none is a credit note or of the
+/// cash accounting scheme. [`SaftWriter`](super::SaftWriter) refuses those two if it wrote their series.
 #[derive(Debug, Clone, Copy)]
 pub struct Receipt<'a> {
     pub number: &'a str,

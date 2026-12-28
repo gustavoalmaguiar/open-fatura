@@ -115,6 +115,9 @@ Por agora, os rascunhos só são vistos por utilizadores do programa.
 **5.6. O que vai no campo Q do código QR de um recibo?** O campo é obrigatório e leva quatro caracteres da assinatura, mas os recibos não se assinam (Despacho, 1.1). A AT exige o código QR também nos recibos (pergunta frequente 4119).
 Por agora, vai `0`, que é o que o SAF-T usa quando falta a assinatura. Está em `motor/src/qr.rs`.
 
+**5.7. Um recibo fora do IVA de caixa pode juntar o IVA ao valor recebido, quando o programa sabe qual ele é?** A Portaria n.º 302/2016 define `CreditAmount` e `NetTotal` como valores sem impostos (4.4.4.14.5 e 4.4.4.15.2), mas só pede a taxa nos recibos que discriminem impostos (4.4.4.14.6). A pergunta frequente 2795 admite recibos que não os discriminam. A 2794 manda pôr o valor recebido, com imposto zero, "nas situações em que não seja possível determinar os impostos".
+Por agora, o valor é o que se recebeu, com o IVA lá dentro, e o imposto é zero. O campo L do código QR também existe para "recibos gerais sem discriminação de imposto". Está em `motor/src/saft/mod.rs`.
+
 ## Pedido 6: modo de formação e ficheiros da AT
 
 **6.1. O programa pode ser aberto ao público antes da certificação, só em modo de formação?** (Despacho, 1.5)
