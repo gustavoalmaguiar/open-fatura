@@ -433,7 +433,7 @@ impl Terminal<'_> {
             Command::CreateSeries => self.create_series(options, owner).await,
             Command::InviteAdministrator => self.invite_administrator(options, owner).await,
             Command::ResetAccess => self.reset_access(options, owner).await,
-            Command::ExpirePassword => self.expire_password(options, owner).await,
+            Command::ExpirePassword => self.expire(options, owner).await,
             Command::ListCompanies => {
                 self.list_companies(options, owner).await?;
                 Ok(Ending::Done)
@@ -911,7 +911,7 @@ impl Terminal<'_> {
         Ok(self.give(&given, &code, kept))
     }
 
-    async fn expire_password(
+    async fn expire(
         &mut self,
         options: &Options,
         owner: &mut PgConnection,
