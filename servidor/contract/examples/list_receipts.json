@@ -1,0 +1,49 @@
+{
+  "path": "/app/companies/01980000-0000-7000-8000-000000000001/receipts",
+  "revision": null,
+  "query": {
+    "customer_id": null,
+    "document_id": "01980000-0000-7000-a000-000000000001",
+    "after": null,
+    "limit": 20
+  },
+  "body": null,
+  "status": 200,
+  "answer": {
+    "items": [
+      {
+        "id": "01980000-0000-7000-e000-000000000001",
+        "series_id": "01980000-0000-7000-9000-000000000003",
+        "document_number": "RG FORMACAO/3",
+        "date": "2026-12-28",
+        "saved_at": 1798474805,
+        "customer_id": "01980000-0000-7000-b000-000000000001",
+        "customer_name": "Cliente de Exemplo, Lda.",
+        "customer_nif": "599999993",
+        "totals": {
+          "total": "691.48",
+          "received": "579.74",
+          "withheld": "111.74"
+        },
+        "is_cancelled": false
+      },
+      {
+        "id": "01980000-0000-7000-e000-000000000002",
+        "series_id": "01980000-0000-7000-9000-000000000003",
+        "document_number": "RG FORMACAO/2",
+        "date": "2026-12-28",
+        "saved_at": 1798473000,
+        "customer_id": "01980000-0000-7000-b000-000000000001",
+        "customer_name": "Cliente de Exemplo, Lda.",
+        "customer_nif": "599999993",
+        "totals": {
+          "total": "591.48",
+          "received": "591.48",
+          "withheld": "0.00"
+        },
+        "is_cancelled": true
+      }
+    ],
+    "next": null
+  }
+}

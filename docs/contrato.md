@@ -30,9 +30,9 @@ Sem o passo 3, o teste `the_files_of_the_screens_are_up_to_date` falha.
 
 ## Regras
 
-- **Emitir e anular só existem em `/app`.** Um pedido desses leva `effect: Issues`, e o teste `only_the_application_issues` falha se alguém o puser em `/api`, ou se lhe der outro efeito.
+- **Emitir e anular só existem em `/app`.** Um pedido desses leva `effect: Issues`, e o teste `only_the_application_issues` falha se alguém o puser em `/api`, ou se lhe der outro efeito. Dos recibos, a API só pode ler: em `/api`, o mesmo teste recusa qualquer pedido de recibos que não seja um `GET`, mesmo que diga que não grava nada.
 - **Um `GET` nunca muda nada.** O browser pode repeti-lo sozinho. Há uma exceção que não vem do pedido: se, ao ler, o servidor descobrir que um documento foi alterado, pára a empresa.
-- **O PDF pede-se com `POST`**, porque o pedido deixa marca: só o primeiro é o original, e a resposta diz se é esse, em `is_original`. A lei manda que uma 2.ª via se identifique. Tratar como 2.ª via cada descarga seguinte é escolha nossa ([dúvida 6.12](duvidas-at.md)). Os ecrãs só o pedem quando a pessoa quer o ficheiro: nunca para pré-visualizar, nem outra vez sem ela o dizer. `original_printed`, no documento, diz antes se o original já saiu.
+- **O PDF pede-se com `POST`**, porque o pedido deixa marca: só o primeiro é o original, e a resposta diz se é esse, em `is_original`. A lei manda que uma 2.ª via se identifique. Tratar como 2.ª via cada descarga seguinte é escolha nossa ([dúvida 6.12](duvidas-at.md)). Os ecrãs só o pedem quando a pessoa quer o ficheiro: nunca para pré-visualizar, nem outra vez sem ela o dizer. `original_printed`, no documento ou no recibo, diz antes se o original já saiu.
 - **Uma nota nunca se mostra como fatura.** Num documento, `kind` diz o que é. Num rascunho, é uma nota se `corrects` não for `null`.
 - **Dinheiro, quantidades e percentagens são texto**, como `"12.50"`. Um número é recusado.
 - **O que se envia tem os campos todos, e só esses.** Um campo a mais ou em falta é recusado. Só `null` quer dizer vazio. Quem lê uma resposta ignora os campos que não conhece.
@@ -40,7 +40,7 @@ Sem o passo 3, o teste `the_files_of_the_screens_are_up_to_date` falha.
 - **A empresa vai no endereço**, para dois separadores com empresas diferentes nunca se confundirem.
 - **Quem cria escolhe o identificador** (UUID). Repetir o pedido não cria dois.
 - **Gravar ou apagar um rascunho leva a revisão que se leu**, em `If-Match: "3"`. Para criar, leva `If-None-Match: *`. Se outra pessoa gravou entretanto, a resposta é 412: o ecrã lê a versão atual e mostra as duas. A impressão digital serve só para emitir, porque também muda quando se corrige a morada do cliente.
-- **Repetir um pedido que já resultou volta a resultar.** Gravar outra vez o mesmo conteúdo, apagar um rascunho já apagado ou emitir o mesmo rascunho é um sucesso. Há três exceções:
+- **Repetir um pedido que já resultou volta a resultar.** Gravar outra vez o mesmo conteúdo, apagar um rascunho já apagado, emitir o mesmo rascunho ou o mesmo recibo, ou anular outra vez é um sucesso. Há três exceções:
   - **Usar um código** (`redeemCode`): só serve uma vez. Se a resposta se perder, o ecrã tenta entrar com o nome e a palavra-passe escolhidos. Se era para aceitar um convite, volta a ler a sessão e vê se a empresa já lá está.
   - **Mudar a palavra-passe:** se a resposta se perder, o ecrã tenta entrar com a nova e, se não der, com a antiga.
   - **Pedir o PDF:** o segundo já não é o original, mesmo que o primeiro nunca tenha chegado.
@@ -58,7 +58,55 @@ Sem o passo 3, o teste `the_files_of_the_screens_are_up_to_date` falha.
 |---|---|
 | `problems` | Tudo o que impede a emissão |
 | `warnings` | O que é permitido, mas pode ser engano. Não impede nada |
-| `to_confirm` | Os avisos que alguém tem de confirmar. Vão em `confirmed`, ao emitir. Também estão em `warnings`, com o campo |
+| `to_confirm` | Os avisos que alguém tem de confirmar. Vão em `confirmed`, ao emitir. Também estão em `warnings`, com o campo e o texto. Se só se descobrirem ao emitir ou ao anular, a recusa é `needs_confirmation`, e o texto vem em `errors` |
+
+### Recibos
+
+Não há rascunhos de recibos. O ecrã escolhe o identificador quando a pessoa começa a registar o que recebeu, envia o mesmo conteúdo a `checkReceipt` e a `issueReceipt`, e junta em `confirmed` o que a pessoa confirmou. `checkReceipt` devolve as mesmas três listas de um rascunho. Enquanto a data pedida não for válida, `date` vem a `null`.
+
+- **O mesmo identificador com o mesmo conteúdo dá o mesmo recibo.** Com outro conteúdo é `already_issued`, e o ecrã mostra o recibo que existe. Comparam-se a série, a data, a dispensa de retenção e, pela mesma ordem, as linhas, os pagamentos e as retenções. Os valores comparam-se como números: `"10.5"` é igual a `"10.50"`. Uma data a `null` é igual à que o recibo ficou a ter, mesmo que já seja outro dia. `confirmed` não conta.
+- **Antes de começar um recibo, o ecrã mostra os recibos ativos do documento**, com `listReceipts` e o seu `document_id`. É a primeira defesa contra passar dois recibos do mesmo dinheiro.
+- **Um recebimento igual a outro pede confirmação** (`repeated_receipt`). Acontece se já houver um recibo ativo com o mesmo documento, o mesmo valor nessa linha e a mesma data em algum pagamento. Num recibo só com retenção, conta a data do recibo. É para quem perdeu a página e começou outra vez. Repetir o mesmo identificador nunca o dá, porque devolve o recibo que existe. **`confirmed` não diz a linha:** confirmar um aceita todos os do mesmo pedido. Por isso, o ecrã mostra-os todos antes de a pessoa confirmar.
+- **O que se recebeu e o que se liquidou não são o mesmo.** `settled` junta o que entrou e o que o cliente reteve. Uma fatura de 861 euros, dos quais 161 são de IVA, fica paga com 700 se o cliente retiver 161.
+- **`payments` pode ir vazio** quando o recibo é só da retenção, por exemplo se alguém se esqueceu dela no anterior ([dúvida 5.14](duvidas-at.md)).
+- **`outstanding` nunca é negativo.** Se uma fatura paga receber depois uma nota de crédito, fica a zero e o resto aparece em `to_return`. **O programa não regista devoluções**, por isso esse valor pode já ter sido devolvido, e o ecrã tem de o dizer. Os dois também vêm em cada documento, para se saber se ainda falta receber alguma coisa. Zero não quer dizer que alguém pagou: a fatura pode ter sido toda creditada. São `null` nas notas de crédito e no que foi anulado.
+- **O que falta receber e o que há a devolver nunca vêm na mesma lista.** `listOutstanding` mostra só o que tem algo por receber. Com `filter=to_return`, mostra só o que tem algo a devolver.
+- **Um adiantamento não é um recibo.** O que se recebe antes de entregar os bens ou de prestar o serviço pede uma fatura, no próprio dia. Por isso, um recibo refere sempre um documento que já existe, e quem recebeu a mais regista só a parte que o paga.
+- **`listOutstanding` sem cliente mostra os documentos de todos**, por páginas. É a única maneira de encontrar os de consumidores finais, que não têm ficha. Vão por data e, dentro dela, por número. Duas séries podem ter o mesmo número no mesmo dia, por isso o cursor leva também o identificador. Guarda a posição, e não o documento: se ele for recebido entre duas páginas, a seguinte continua no sítio certo.
+- **Um documento em IVA de caixa aparece na lista**, com `cash_vat`, para ninguém o dar por perdido. Ainda não se pode receber.
+- **Um cliente que esteja no regime de IVA de caixa pode pedir um recibo com o IVA separado**, mesmo que a fatura não seja desse regime. O programa ainda não o faz e não sabe que cliente o vai pedir. O ecrã avisa disso antes de emitir.
+- **`waives_withholding` diz que a pessoa aproveita a dispensa de retenção.** O recibo leva então a frase que a lei fixa: "Sem retenção, nos termos do n.º 1 do artigo 101.º-B do Código do IRS." Vale para o reembolso de despesas e para quem prevê ganhar no ano menos do que o limite do artigo 53.º do Código do IVA. Neste segundo caso, não serve para comissões por intermediação na celebração de contratos, não a pode usar quem chegou a esse limite no ano anterior, e deixa de valer no mês a seguir a chegar lá. O programa não sabe quanto a pessoa ganhou, por isso é ela que o confirma. Pode ir ao lado de retenções sobre o resto.
+- **Quando a retenção seria inferior a 25 euros, não se retém e o recibo não leva frase.** Os 25 euros são o valor da retenção, e não o do recibo. Como o programa não calcula a retenção, o ecrã não sabe quando calar a pergunta: explica as regras ao lado dela, incluindo a das comissões.
+- **`listReceipts` com `document_id`** encontra os recibos de um documento. É o que o ecrã mostra a quem recebe `has_receipts`.
+- **Anular é só para administradores.** O pedido leva o motivo, a confirmação de que o original não ficou com o cliente e os avisos confirmados. `CancelDocument` e `Cancellation` servem também para anular faturas e notas, quando houver esse pedido.
+- **Cabem cerca de 700 documentos num recibo**, porque o programa lê até 64 KB por pedido. Acima disso é `too_large`.
+
+O que vem da lei ou da AT, e o que é escolha nossa:
+
+| Regra | De onde vem |
+|---|---|
+| Os meios de pagamento e os tipos de retenção | [Portaria n.º 302/2016](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Portaria_302_2016.pdf), anexo I, 4.4.4.10.1 e 4.4.4.16.1 |
+| O total do recibo não desconta a retenção | A mesma portaria, 4.4.4.15.3 |
+| Um recibo é de um só cliente | A mesma portaria, 4.4.4.13. Exigir a mesma ficha, e não só o mesmo NIF, é escolha nossa |
+| Recibos de faturas e notas de débito | A [AT](https://info.portaldasfinancas.gov.pt/pt/apoio_contribuinte/questoes_frequentes/Pages/faqs-00082.aspx) diz como se registam (pergunta 2791). Também deixa mencionar uma nota de crédito da mesma fatura (2793): não o fazer é escolha nossa |
+| Avisar de uma data futura e confirmar um relógio atrasado | Despacho n.º 8632/2014, 3.4.2 e 3.4.3 |
+| Um recibo em IVA de caixa separa o IVA. O que se passa a um cliente que esteja no regime também, se ele o pedir | [Decreto-Lei n.º 71/2013](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Decreto_Lei_71_2013.pdf), anexo, artigo 6.º, n.º 3. Ainda não fazemos nenhum dos dois: o primeiro é recusado, e do segundo o ecrã avisa |
+| Um adiantamento pede fatura na data em que se recebe | Código do IVA, artigos [29.º](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/codigos_tributarios/civa_rep/Pages/iva29.aspx), n.º 1, alínea b), e [36.º](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/codigos_tributarios/civa_rep/Pages/iva36.aspx), n.º 1, alínea c) |
+| A frase da dispensa de retenção | [Código do IRS](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/codigos_tributarios/cirs_rep/Pages/irs101b.aspx), artigo 101.º-B, n.º 2, para as alíneas a) e b) do n.º 1. Os 25 euros são da alínea d), e quem não pode usar a a) está no n.º 3 |
+| Uma retenção diz sempre a lei em que se baseia (`description`) | A Portaria pede-o, mas não o torna obrigatório (4.4.4.16.2). Exigi-lo é escolha nossa, e o ecrã sugere o texto |
+| Confirmar que o original de um recibo anulado não ficou com o cliente | Escolha nossa. A pergunta 2764 da AT di-lo dos "documentos", sem dizer se conta com os recibos ([dúvida 5.13](duvidas-at.md)). Pedir a quem o recebeu por email que o apague também |
+| Um recibo pode ser só de uma retenção, sem meios de pagamento | Escolha nossa. Na Portaria, a forma de pagamento não é um campo obrigatório (4.4.4.10), mas a pergunta 2793 da AT diz que os recibos são "pelas importâncias embolsadas" ([dúvida 5.14](duvidas-at.md)) |
+| O motivo de uma anulação | A Portaria dá-lhe 50 caracteres (4.4.4.9.3). Exigi-lo é escolha nossa |
+| Um pagamento não é posterior ao recibo, nem o recibo anterior ao documento (`payment_after_receipt` e `before_document`) | Escolha nossa |
+| Pagamentos e retenções dão a soma das linhas | Escolha nossa |
+| Nunca se recebe mais do que falta (`more_than_outstanding`), nem nada de um documento em que já não falta receber (`nothing_outstanding`) | Escolha nossa |
+| Confirmar um recebimento igual a outro | Escolha nossa |
+| Cada documento vai numa só linha do recibo (`repeated_document`) | Escolha nossa |
+| A consumidor final, um só documento por recibo | Escolha nossa: não se sabe se dois consumidores finais são a mesma pessoa |
+| Não se anula um documento com recibos ativos (`has_receipts`) | Escolha nossa. O Despacho só o proíbe quando há notas (3.3.8, [dúvida 5.12](duvidas-at.md)) |
+| Só um administrador anula | Escolha nossa |
+
+As ligações para o Código do IRS, o Código do IVA e o Decreto-Lei n.º 71/2013 foram abertas a 28 de dezembro de 2026. As outras, a 27.
 
 ## Erros
 
@@ -86,10 +134,11 @@ Seguem a [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457.html), com `applicati
 ```
 
 - Os programas usam o `code`. O `detail` é para pessoas, diz o que fazer e pode mudar.
-- `value` tem o que o texto menciona, para o escrever noutra língua: o mínimo de caracteres em `too_short`, o primeiro dia possível em `date_before_last` e os caracteres que o PDF não sabe escrever em `cannot_print`.
+- `value` tem o que o texto menciona, para o escrever noutra língua: o mínimo de caracteres em `too_short`, o primeiro dia possível em `date_before_last` e os caracteres que o PDF não sabe escrever em `cannot_print`, a soma das linhas em `does_not_add_up`, o que falta receber em `more_than_outstanding` e a data do documento em `before_document`. Os valores vão com ponto em `value` e com vírgula no texto.
+- `line` conta a partir de 1. Num recibo também pode ser um pagamento ou uma retenção, e `field` diz qual: `payments.amount`.
 - Não há `type` nem `title`. Sem um `type` próprio, a RFC quer em `title` o nome do código HTTP, que não diz nada a quem lê.
 - O `pointer` vai sem o `#` que a RFC usa nos exemplos. É uma extensão nossa.
-- `invalid_draft` e `invalid_fields` trazem todos os erros. `invalid_request` traz só o primeiro, porque a leitura pára aí. Aparece num separador que ficou aberto antes de uma atualização, e por isso manda copiar o trabalho e recarregar. Nunca repete o que recebeu, nem o nome de um campo desconhecido.
+- `invalid_draft`, `invalid_receipt` e `invalid_fields` trazem todos os erros. `invalid_request` traz só o primeiro, porque a leitura pára aí. Aparece num separador que ficou aberto antes de uma atualização, e por isso manda copiar o trabalho e recarregar. Nunca repete o que recebeu, nem o nome de um campo desconhecido.
 
 ### Quando a resposta se perde
 
@@ -98,31 +147,39 @@ Seguem a [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457.html), com `applicati
 - **Não houve resposta** (`outdated: false`): a ligação falhou, passou um minuto e meio, ou respondeu outro programa pelo caminho. O pedido pode repetir-se. O minuto e meio é só paciência: o servidor pode demorar mais, e desistir não o pára.
 - **A página está desatualizada** (`outdated: true`): veio um sucesso em JSON, mas sem os campos que esta página conhece. Não vale a pena repetir, e pode não se ter gravado nada. O ecrã diz para copiar o que se escreveu, recarregar e procurar o que se pediu. Quem recarrega é a pessoa: a página nunca o faz sozinha. Uma rede que responda com o seu próprio JSON também cai aqui.
 
-Um sucesso só conta se vier em `application/json`, com os campos todos. Um erro só conta se vier em `application/problem+json`, com a forma certa e um código que esse pedido possa ter. Ao emitir, o documento tem de ter o identificador do rascunho enviado.
+Um sucesso só conta se vier em `application/json`, com os campos todos. Um erro só conta se vier em `application/problem+json`, com a forma certa e um código que esse pedido possa ter. Ao emitir, o documento ou o recibo tem de ter o identificador que se enviou.
 
-### Emitir sem dar duas faturas ao cliente
+### Emitir sem dar dois documentos ao cliente
 
-**Nenhuma recusa prova que um pedido perdido não emitiu.** O primeiro pode ainda estar à espera quando o segundo é recusado. Só um documento com o identificador do rascunho prova que a fatura saiu.
+Vale para faturas e para recibos. Só muda o que identifica cada um:
 
-Uma venda é sempre o mesmo rascunho. Pedir outra vez a emissão é sempre seguro, porque dá o mesmo documento. Por isso, o ecrã faz assim:
+| | Fatura | Recibo |
+|---|---|---|
+| O que não pode sair duas vezes | Uma venda | Um recebimento |
+| O que a identifica | O rascunho | O identificador que o ecrã escolheu ao começar |
+| Se o conteúdo for outro | `draft_changed`: o rascunho mudou | `already_issued`: o recibo já existe, com outros valores |
+
+**Nenhuma recusa prova que um pedido perdido não emitiu.** O primeiro pode ainda estar à espera quando o segundo é recusado. Só um documento com esse identificador prova que saiu.
+
+Uma venda é sempre o mesmo rascunho, e um recebimento é sempre o mesmo identificador. Pedir outra vez é sempre seguro, porque dá o mesmo documento. Por isso, o ecrã faz assim:
 
 1. Se a resposta se perder, ou for `internal_error` ou `try_again`, repete o pedido poucas vezes, com pausas.
-2. Se ainda não tiver o documento, lê-o com o identificador do rascunho. Se existir, mostra-o. Isto vale também quando a repetição recebe outra recusa qualquer, porque ela não diz o que aconteceu ao pedido perdido.
-3. Se não o encontrar, mostra a última recusa, se houve alguma, com o seu `support_id`, e ao lado: "Não sabemos se a fatura foi emitida. Volte a este rascunho e emita-o outra vez. Não crie outro."
+2. Se ainda não tiver o documento, lê-o com o identificador. Se existir, mostra-o. Isto vale também quando a repetição recebe outra recusa qualquer, porque ela não diz o que aconteceu ao pedido perdido.
+3. Se não o encontrar, mostra a última recusa, se houve alguma, com o seu `support_id`, e ao lado: "Não sabemos se a fatura foi emitida. Volte a este rascunho e emita-o outra vez. Não crie outro." Num recibo: "Não sabemos se o recibo foi emitido. Volte a este recebimento e emita-o outra vez. Não comece outro."
 4. Esse aviso fica até haver documento. Se a leitura também for recusada, por exemplo com `signed_out`, o ecrã volta a procurar depois de a pessoa entrar.
 
 Uma recusa só se mostra sozinha, sem procurar o documento e sem o aviso, quando nenhuma resposta se perdeu nem houve `internal_error`.
 
-Se a página estiver desatualizada, não repete. Mostra o aviso e, depois de a pessoa recarregar, começa no passo 2.
+Se a página estiver desatualizada, não repete. Mostra o aviso e, depois de a pessoa recarregar, começa no passo 2. **O identificador de um recibo só existe no ecrã**, por isso vai no endereço da página desde o início. Sem isso, recarregar perdia-o, e a pessoa começava outro recebimento.
 
-**O documento pode não ser igual ao rascunho que a pessoa reviu**, se outra pessoa o tiver mudado e emitido antes. O ecrã mostra sempre o documento que veio, e não o que tinha.
+**O documento pode não ser igual ao que a pessoa reviu**, se outra pessoa tiver mudado e emitido o mesmo rascunho antes. O ecrã mostra sempre o documento que veio, e não o que tinha.
 
-**O ecrã não propõe outro rascunho para a mesma venda**, com duas exceções em que esse é o caminho certo:
+**O ecrã não propõe outro rascunho para a mesma venda, nem outro identificador para o mesmo recebimento**, com duas exceções em que esse é o caminho certo:
 
 - **`draft_deleted`:** um rascunho apagado não volta e já não pode ser emitido.
-- **Um documento com `cancellation`:** a fatura foi anulada, e pedir outra vez dá sempre essa. O ecrã mostra que foi anulada.
+- **Um documento ou um recibo com `cancellation`:** foi anulado, e pedir outra vez dá sempre esse. O ecrã mostra que foi anulado.
 
-Corrigir o rascunho também é seguro. A emissão bloqueia-o e volta a ler o que lá está. Se o conteúdo mudou, a impressão digital é outra, e o pedido antigo é recusado com `draft_changed`. Se o pedido antigo chegou primeiro, é a gravação que é recusada, com `draft_issued`.
+Corrigir o que se enviou também é seguro. Num rascunho, a emissão bloqueia-o e volta a ler o que lá está. Se o conteúdo mudou, a impressão digital é outra, e o pedido antigo é recusado com `draft_changed`. Se o pedido antigo chegou primeiro, é a gravação que é recusada, com `draft_issued`. Num recibo, fica o pedido que chegar primeiro, e o outro recebe `already_issued`.
 
 ## Browsers
 
@@ -144,13 +201,15 @@ Ficam de fora por serem mais recentes, segundo a MDN:
 O contrato não apanha isto sozinho. O [programa](servidor-http.md) já trata da forma dos pedidos, do `application/json` e dos limites das pesquisas. O resto falta, e fica aqui até estar ligado:
 
 - que cada pedido responde com o tipo, o código HTTP e os erros da tabela. `Request` obriga a tratar todos os pedidos, e `Request::is_answer` serve para os testes conferirem cada resposta;
+- que dois pedidos com o mesmo identificador de recibo, ao mesmo tempo, dão um só recibo;
+- que `issueReceipt` volta a conferir tudo o que `checkReceipt` disse, porque o que falta receber pode ter mudado entretanto;
 - que os valores são conferidos depois de `read`, incluindo o carácter U+0000;
 - que um `after` que não veio de uma página anterior é `invalid_request`;
 - que uma chave desconhecida, encontrada ao conferir um documento que já existe, é `internal_error`: repetir não muda nada. `signing_unavailable` só vem de uma assinatura nova;
 - que emitir um rascunho apagado responde `draft_deleted`. `Issuer::issue` só diz que não o encontrou, por isso é preciso perguntar a `draft_fate`;
 - recusar a gravação de um rascunho que seja uma nota, com `unsupported_type`: estes tipos só sabem escrever faturas, e apagavam o que ela corrige.
 
-Ficam de fora anular, exportar o SAF-T, notas de crédito e de débito, gerir pessoas e credenciais. `/health` não está na tabela, porque nenhum ecrã o usa.
+Ficam de fora anular faturas e notas, os recibos em IVA de caixa ou pedidos por clientes desse regime, registar devoluções, exportar o SAF-T, notas de crédito e de débito, gerir pessoas e credenciais. `/health` não está na tabela, porque nenhum ecrã o usa.
 
 ## Porquê assim
 

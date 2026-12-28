@@ -1,0 +1,16 @@
+{
+  "path": "/app/companies/01980000-0000-7000-8000-000000000001/receipts/01980000-0000-7000-e000-000000000001/cancel",
+  "revision": null,
+  "query": null,
+  "body": {
+    "reason": "Passado ao cliente errado",
+    "original_recovered": true,
+    "confirmed": []
+  },
+  "status": 200,
+  "answer": {
+    "system_entry_date": "2026-12-29T09:02:11",
+    "user_code": "ana",
+    "reason": "Passado ao cliente errado"
+  }
+}

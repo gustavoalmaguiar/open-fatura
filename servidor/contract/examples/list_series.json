@@ -12,6 +12,13 @@
         "code": "FORMACAO",
         "cash_vat": false,
         "training": true
+      },
+      {
+        "id": "01980000-0000-7000-9000-000000000003",
+        "kind": "RG",
+        "code": "FORMACAO",
+        "cash_vat": false,
+        "training": true
       }
     ]
   }

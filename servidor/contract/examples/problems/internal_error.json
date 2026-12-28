@@ -1,7 +1,7 @@
 {
   "status": 500,
   "code": "internal_error",
-  "detail": "Algo falhou no servidor, e pode ter ficado feito. Se estava a emitir, volte a emitir este mesmo rascunho, e não crie outro.",
+  "detail": "Algo falhou no servidor, e pode ter ficado feito. Se estava a emitir, repita este mesmo pedido: não crie outro rascunho nem comece outro recibo.",
   "errors": [],
   "to_confirm": [],
   "retry_after": null,

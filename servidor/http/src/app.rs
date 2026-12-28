@@ -15,8 +15,9 @@ use axum::middleware::map_response;
 use axum::response::Response;
 use axum::routing::{MethodFilter, get, on};
 use open_fatura_servidor_contract::{
-    AboutCode, ChangePassword, Code, IssueDraft, List, ListDocuments, Method, RedeemCode, Request,
-    SaveCustomer, SaveDraft, SaveProduct, Search, SignIn,
+    AboutCode, CancelDocument, ChangePassword, Code, IssueDraft, List, ListDocuments,
+    ListOutstanding, ListReceipts, Method, ReceiptContent, RedeemCode, Request, SaveCustomer,
+    SaveDraft, SaveProduct, Search, SignIn,
 };
 use std::sync::Arc;
 use tokio::sync::Semaphore;
@@ -167,6 +168,23 @@ async fn answer(request: Request, asked: Asked) -> Result<Answer, Failure> {
         }
         Request::GetDocument => Err(ISSUER),
         Request::PrintDocument => Err(PDF),
+        Request::CheckReceipt | Request::IssueReceipt => {
+            let ReceiptContent { .. } = asked.body()?;
+            Err(RECEIPTS)
+        }
+        Request::ListReceipts => {
+            let ListReceipts { .. } = asked.query()?;
+            Err(RECEIPTS)
+        }
+        Request::CancelReceipt => {
+            let CancelDocument { .. } = asked.body()?;
+            Err(RECEIPTS)
+        }
+        Request::ListOutstanding => {
+            let ListOutstanding { .. } = asked.query()?;
+            Err(RECEIPTS)
+        }
+        Request::GetReceipt | Request::PrintReceipt => Err(RECEIPTS),
     }
 }
 
@@ -175,3 +193,4 @@ const ACCESS: Failure = Failure::Internal("not connected yet: people and session
 const DRAFTS: Failure = Failure::Internal("not connected yet: drafts, records and lists");
 const ISSUER: Failure = Failure::Internal("not connected yet: documents of people who signed in");
 const PDF: Failure = Failure::Internal("not connected yet: the PDF");
+const RECEIPTS: Failure = Failure::Internal("not connected yet: receipts");
