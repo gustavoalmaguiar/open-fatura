@@ -1210,4 +1210,5 @@ SABOTAGES = [
     ("the order is the one of the local time", "servidor/src/issue.rs", "extract(epoch from date_trunc('second', statement_timestamp()))::bigint as now", "extract(epoch from date_trunc('second', statement_timestamp() at time zone c.time_zone))::bigint as now", ["-p", "open-fatura-servidor-http", "--lib"]),
     ("the name of a person has to fit in an invoice", "servidor/http/src/commands.rs", "(\"name\", ProblemCode::TooLong) if of_administrator =>", "(\"name\", ProblemCode::TooLong) if of_administrator && false =>", ["--lib"]),
     ("receipts and notes look the same", "servidor/http/src/refusals.rs", "IssueError::HasReceipts => invalid_field(\"\", FieldCode::HasReceipts),", "IssueError::HasReceipts => invalid_field(\"\", FieldCode::HasNotes),", ["--lib"]),
+    ("plans of another company", "servidor/src/issue.rs", ";\n         discard plans\"", "\"", ["--test", "receipts", "small_companies"]),
 ]
