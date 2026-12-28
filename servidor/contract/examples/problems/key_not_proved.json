@@ -1,0 +1,9 @@
+{
+  "status": 409,
+  "code": "key_not_proved",
+  "detail": "Não se pode emitir, porque não há um documento que prove que a chave é a certa. Avise quem gere o programa: pode precisar de uma chave nova, com um número novo.",
+  "errors": [],
+  "to_confirm": [],
+  "retry_after": null,
+  "support_id": null
+}

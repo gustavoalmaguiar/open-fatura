@@ -7,6 +7,7 @@ use crate::letters::{blank_field, unprintable};
 use crate::print::PrintingError;
 use crate::saft::{is_generated, product, with_invoice};
 use crate::signer::{SignerError, SigningProgram};
+use crate::writing::begin_to_write;
 use open_fatura_motor::saft::{Address, InvoiceStatus, InvoiceType, SaftError};
 use open_fatura_motor::{
     Amounts, Clock, Decimal, DocumentNumber, ExemptionReason, LastDocument, NextDocument,
@@ -39,6 +40,9 @@ pub enum IssueError {
     /// 2764).
     OriginalNotRecovered,
     SeriesClosed,
+    /// This version of the program doesn't say who makes it, and the header of a training document would be
+    /// blank (Despacho n.º 8632/2014, 1.5).
+    NoProducer,
     /// Somebody deleted the draft, and it doesn't come back.
     DraftDeleted,
     /// Nobody chose the customer of the draft, not even a final consumer.
@@ -63,6 +67,12 @@ pub enum IssueError {
     /// A document that already exists was signed with a key that nobody gave to the program, so nothing
     /// says whether it's intact. It's a mistake in the settings, and asking again changes nothing.
     UnknownKey(u32),
+    /// Another key already signed documents with this version. A new key always has a new number
+    /// (Despacho n.º 8632/2014, 2.1.3).
+    KeyReused,
+    /// The version signed documents before the database kept which key each one is, and no document proved it
+    /// yet. [`Checker::wrong_keys`](crate::Checker::wrong_keys) looks for one.
+    KeyNotProved,
     /// A document of the company was changed after it was issued. The company can't issue anything
     /// until there is a technical report (Decreto-Lei n.º 28/2019, article 11(2)(c)).
     Stopped,
@@ -219,6 +229,7 @@ impl fmt::Display for IssueError {
             Self::DraftDeleted => f.write_str("the draft was deleted"),
             Self::CustomerMissing => f.write_str("nobody chose the customer"),
             Self::SeriesClosed => f.write_str("the series is closed"),
+            Self::NoProducer => f.write_str("this version doesn't say who makes it"),
             Self::UnsupportedType(kind) => write!(f, "{kind} can't be issued yet"),
             Self::CannotCorrect(error) => error.fmt(f),
             Self::HasCorrections => f.write_str("the document has notes that still count"),
@@ -229,6 +240,8 @@ impl fmt::Display for IssueError {
             Self::Qr(error) => error.fmt(f),
             Self::Signer(error) => error.fmt(f),
             Self::UnknownKey(version) => SignerError::UnknownKey(*version).fmt(f),
+            Self::KeyReused => f.write_str("another key already has this version"),
+            Self::KeyNotProved => f.write_str("no document proved which key has this version"),
             Self::Stopped => f.write_str("the company is stopped, because its documents changed"),
             Self::Busy => f.write_str("something else is changing the same data, try again"),
             Self::CannotPrint(characters) => {
@@ -254,6 +267,8 @@ impl From<sqlx::Error> for IssueError {
             Some("needs_a_new_password") => return Self::MustChangePassword,
             Some("needs_a_membership") => return Self::UnknownUser,
             Some("needs_to_write") => return Self::NotAllowed,
+            Some("key_is_the_same") => return Self::KeyReused,
+            Some("key_is_proved") => return Self::KeyNotProved,
             _ => {}
         }
         let correction = rule.and_then(CorrectionError::from_constraint);
@@ -340,6 +355,20 @@ pub struct Producer {
     pub postal_code: String,
 }
 
+impl Producer {
+    pub fn is_known(&self) -> bool {
+        let Self {
+            nif,
+            name,
+            address,
+            city,
+            postal_code,
+        } = self;
+        let all = [nif, name, address, city, postal_code];
+        all.iter().all(|it| !it.trim().is_empty())
+    }
+}
+
 /// What to issue, and who asks for it.
 #[derive(Debug, Clone, Copy)]
 pub struct IssueRequest<'a> {
@@ -392,7 +421,8 @@ impl Issuer {
             draft,
             ..
         } = request;
-        let mut tx = begin_for(&self.pool, company, session).await?;
+        // Whoever only reads can see a document, but doesn't get it from here.
+        let (mut tx, _) = begin_to_write(&self.pool, company, session).await?;
         if let Err(problem) = self.check_corrected(&mut tx, draft, true).await? {
             return Err(refuse(tx, company, problem).await?);
         }
@@ -401,6 +431,9 @@ impl Issuer {
         };
         if content.fingerprint() != request.seen {
             return Err(IssueError::DraftChanged);
+        }
+        if !self.producer.is_known() {
+            return Err(IssueError::NoProducer);
         }
         // Whatever doesn't depend on the series comes before locking it.
         //
@@ -444,12 +477,14 @@ impl Issuer {
             .await?;
         confirm(&warnings, request.confirmed)?;
 
-        self.sign(&mut document, totals.gross, last.as_ref())
+        let key = self
+            .sign(&mut document, totals.gross, last.as_ref())
             .await?;
         check_qr(&document, &totals)?;
         document.content_hash = document.hash();
-        sqlx::query("select issue_document($1)")
+        sqlx::query("select issue_document($1, $2)")
             .bind(Json(&document))
+            .bind(key)
             .execute(&mut *tx)
             .await?;
         let user_code = &document.user_code;
@@ -629,12 +664,13 @@ impl Issuer {
         }
     }
 
+    /// Gives the public key, for the database to see if it's the one of this version.
     async fn sign(
         &self,
         document: &mut Document,
         gross: Decimal,
         last: Option<&Document>,
-    ) -> Result<(), IssueError> {
+    ) -> Result<Vec<u8>, IssueError> {
         let fields = SignedFields {
             date: &document.date,
             system_entry_date: &document.system_entry_date,
@@ -654,7 +690,8 @@ impl Issuer {
             .map_err(|_| IssueError::Signer(SignerError::BadAnswer))?;
         document.signature = signature;
         document.key_version = version;
-        Ok(())
+        key.to_der()
+            .map_err(|_| IssueError::Signer(SignerError::UnknownKey(version)))
     }
 }
 

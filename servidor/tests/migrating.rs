@@ -10,11 +10,12 @@ use common::{APP, Company, OWNER, Server, Signing, checker, issuer};
 use open_fatura_assinatura::{SignRequest, Signer};
 use open_fatura_servidor::{
     Access, AccessError, Actor, Document, DraftError, DraftSummary, IssueError, SaveDraft,
-    SessionLimits, invite_administrator, is_migrated, list_companies,
+    SessionLimits, WrongKey, invite_administrator, is_migrated, list_companies,
 };
 use sha2::{Digest, Sha256};
 use sqlx::migrate::{Migration, MigrationType, Migrator};
 use sqlx::{AssertSqlSafe, Executor, Row, SqlSafeStr};
+use std::collections::BTreeMap;
 use uuid::Uuid;
 
 /// A document as the first version of the application wrote it. The content hash is the SHA-256 of
@@ -520,6 +521,22 @@ async fn documents_are_still_intact(migrations: usize, name: &str) {
     company.let_in(&server).await;
     let checker = checker(&server, signing.key()).await;
     let issuer = issuer(&server, signing.key(), signing.program()).await;
+    // The migration doesn't know which key it was. Another one can't take its place, and it can't be used
+    // until a document proves it.
+    let new = Company::new(&server, 1).await;
+    let draft = new.draft(&mut app).await;
+    let early = new.issue(&issuer, draft).await;
+    assert!(matches!(early, Err(IssueError::KeyNotProved)), "{early:?}");
+    let other = Signing::in_folder(&server, "other", 1);
+    let wrong = common::checker(&server, other.key()).await;
+    // Only one company has documents, so this alone could be a document that was changed.
+    assert_eq!(wrong.wrong_keys().await.unwrap(), BTreeMap::new());
+    let early = new.issue(&issuer, draft).await;
+    assert!(matches!(early, Err(IssueError::KeyNotProved)), "{early:?}");
+    assert_eq!(checker.wrong_keys().await.unwrap(), BTreeMap::new());
+    let known = BTreeMap::from([(1, WrongKey::Another)]);
+    assert_eq!(wrong.wrong_keys().await.unwrap(), known);
+    assert_eq!(new.issue(&issuer, draft).await.unwrap().number, 1);
     let problems = checker.verify(company.id).await.unwrap();
     assert_eq!(problems, Vec::<String>::new());
     for (number, draft) in (1..).zip(&drafts) {

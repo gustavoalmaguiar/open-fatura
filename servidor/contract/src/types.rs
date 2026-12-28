@@ -185,7 +185,7 @@ pub enum DocumentKind {
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(deny_unknown_fields)]
 pub struct Search {
-    /// Part of the name, the code or the NIF.
+    /// Each word is part of the name, the code or the NIF, with or without accents.
     pub q: Option<String>,
     /// The `next` of the page before.
     pub after: Option<String>,
@@ -418,8 +418,9 @@ pub struct SavedDraft {
     pub id: Uuid,
     /// To send the next time.
     pub revision: i64,
-    /// Seconds since 1970 (UTC).
-    pub changed_at: i64,
+    /// Seconds since 1970 (UTC). `null` if someone created one from before this was kept with the same
+    /// content, because then nothing is saved.
+    pub changed_at: Option<i64>,
 }
 
 /// Who wrote a draft.

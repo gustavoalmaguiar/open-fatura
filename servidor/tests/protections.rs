@@ -871,7 +871,7 @@ async fn functions_with_more_privileges_also_need_a_session() {
         ("select draft_fate('{C}8')", true),
         ("select from lock_document('{C}8')", true),
         // Before looking at anything that they get.
-        ("select issue_document('{}')", false),
+        ("select issue_document('{}', null)", false),
         ("select cancel_document('{}')", false),
     ] {
         let call = of('a', call);
@@ -914,7 +914,11 @@ async fn the_daily_check_only_reads() {
         "insert into audit_log (company_id, action) values ('{C}1', 'x')",
         "update integrity_failures set closed_at = now(), report = 'ok'",
         "update series set closed_at = now()",
-        "select issue_document('{}')",
+        "select issue_document('{}', null)",
+        "select claim_key(9, '\\x00')",
+        "insert into signing_keys (version) values (9)",
+        "update signing_keys set public_key = null",
+        "delete from signing_keys",
         "select cancel_document('{}')",
         "select lock_document('{C}8')",
         "select hold_document('{C}8')",
@@ -956,7 +960,8 @@ async fn every_table_separates_companies() {
         .unwrap();
     let mut names: Vec<&str> = rows.iter().map(|row| row.get("name")).collect();
     names.sort_unstable();
-    let mut expected = [&TABLES[..], &ACCESS_TABLES].concat();
+    // The keys are of the installation, and the application can't read them.
+    let mut expected = [&TABLES[..], &ACCESS_TABLES, &["signing_keys"]].concat();
     expected.sort_unstable();
     assert_eq!(names, expected);
     for row in &rows {
@@ -1547,6 +1552,58 @@ async fn refuses_accounts_with_too_many_privileges() {
         assert!(
             error.to_string().contains("can't be superusers"),
             "{change}: {error}"
+        );
+    }
+}
+
+/// The keys are of the installation. The application only adds one with the document that it signed, and
+/// nobody changes what is there.
+#[tokio::test]
+async fn nobody_changes_which_key_a_version_is() {
+    let server = two_companies().await;
+    let hash = |digit: &str| format!("'\\x{}'", digit.repeat(64));
+    let mut app = server.connect(APP).await;
+    for denied in [
+        "select from signing_keys",
+        "insert into signing_keys (version) values (9)",
+        "update signing_keys set public_key = null",
+        "delete from signing_keys",
+    ] {
+        refused(&mut app, denied, DENIED).await;
+    }
+    for denied in [
+        "select claim_key(9, '\\x00')",
+        "select prove_key(9, '\\x00')",
+    ] {
+        refused(&mut app, denied, "permission denied for function").await;
+    }
+    let mut owner = server.connect(OWNER).await;
+    let new = format!(
+        "insert into signing_keys values (8, null), (9, {})",
+        hash("a")
+    );
+    owner.execute(AssertSqlSafe(new)).await.unwrap();
+    // The one that nobody knew can be known once. The check says it, and can't change the others.
+    let mut checks = server.connect(CHECKS).await;
+    for (version, digit) in [(8, "b"), (8, "c"), (9, "c"), (7, "c")] {
+        let prove = format!("select prove_key({version}, {})", hash(digit));
+        checks.execute(AssertSqlSafe(prove)).await.unwrap();
+    }
+    let kept =
+        "select string_agg(version || left(encode(public_key, 'hex'), 1), ' ' order by version)
+        from signing_keys where version in (7, 8, 9)";
+    let kept: String = checks.fetch_one(kept).await.unwrap().get(0);
+    assert_eq!(kept, "8b 9a");
+    for change in [
+        format!("update signing_keys set public_key = {}", hash("c")),
+        "update signing_keys set public_key = null".into(),
+        "update signing_keys set version = version + 10".into(),
+        "delete from signing_keys".into(),
+        "truncate signing_keys".into(),
+    ] {
+        assert!(
+            owner.execute(AssertSqlSafe(change.clone())).await.is_err(),
+            "{change}"
         );
     }
 }

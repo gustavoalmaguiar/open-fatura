@@ -1,10 +1,10 @@
 # O programa que responde aos ecrãs
 
-Está em [`servidor/http`](../servidor/http/src/app.rs) e chama-se `open-fatura`. Recebe os pedidos do [contrato](contrato.md) e serve os ficheiros dos ecrãs. Já deixa entrar as pessoas, mostra a empresa, as séries e os documentos emitidos, e faz os PDF. **Ainda não emite nem grava rascunhos:** lê e confere esses pedidos e responde `internal_error`. O que falta está [no fim](#o-que-falta-ligar).
+Está em [`servidor/http`](../servidor/http/src/app.rs) e chama-se `open-fatura`. Recebe os pedidos do [contrato](contrato.md) e serve os ficheiros dos ecrãs. Deixa entrar as pessoas, grava clientes, artigos e rascunhos, mostra os documentos e faz os PDF. **Nenhuma versão emite ainda**, porque nenhuma diz [quem a produz](#quem-produz-o-programa). Também não há recibos. O que falta está [no fim](#o-que-falta-ligar).
 
 ## Experimentar
 
-Ainda não serve para faturar: o programa não está certificado pela AT e não emite nada. **Com estes passos chegas a um programa a correr e pronto a receber pedidos, e não mais longe:** não há ecrãs, nem um comando para criar a primeira empresa. Para a criar é preciso escrever código em Rust, com `open_fatura_servidor::create_company`, como diz o [AGENTS.md](../AGENTS.md#comandos). Sem ela, ninguém consegue entrar.
+Ainda não serve para faturar: o programa não está certificado pela AT e não emite nada. **Com estes passos chegas a um programa a correr e pronto a receber pedidos, e não mais longe:** não há ecrãs, nem um comando para criar a primeira empresa. Para a criar é preciso escrever código em Rust, com `open_fatura_servidor::create_company`, como diz o [AGENTS.md](../AGENTS.md#comandos). Sem ela, ninguém consegue entrar. **As séries ainda só se criam por SQL**, e sem uma série não há rascunhos.
 
 **Antes de começar**, precisas de Linux ou macOS e disto:
 
@@ -34,7 +34,7 @@ Ainda não serve para faturar: o programa não está certificado pela AT e não 
 
    ```sh
    psql -d postgres < servidor/setup.sql
-   createdb -O open_fatura_owner open_fatura
+   createdb -E UTF8 -T template0 -O open_fatura_owner open_fatura
    psql -d postgres
    ```
 
@@ -69,6 +69,14 @@ Ainda não serve para faturar: o programa não está certificado pela AT e não 
    cp ~/open-fatura-dados/assinatura/public-key.txt ~/open-fatura-dados/chaves/1.txt
    ```
 
+   **O programa recusa-se a criar a chave dentro de um repositório Git**, de onde ela podia ir parar a outros. Se for a tua pasta pessoal que está num, por exemplo para guardar configurações, cria outra e usa-a em vez de `~/open-fatura-dados` em todos os passos:
+
+   ```text
+   sudo install -d -m 700 -o "$(id -un)" /srv/open-fatura
+   ```
+
+   Em macOS não se pode criar `/srv`. Usa `/Users/Shared/open-fatura`.
+
    Noutro terminal, também na pasta do código, deixa o programa de assinatura a correr. O último valor é o **socket**: um ficheiro por onde dois programas da mesma máquina falam um com o outro.
 
    ```sh
@@ -100,7 +108,7 @@ Ainda não serve para faturar: o programa não está certificado pela AT e não 
 | `OPEN_FATURA_DATABASE` | A base de dados, como `postgres://localhost/open_fatura`. Obrigatória. É a única de que o `migrate` precisa. Usa `localhost`, mesmo que o Postgres esteja na mesma máquina: [a razão](#ligar-ao-postgres-por-um-socket) |
 | `OPEN_FATURA_SIGNING` | O socket do programa de assinatura. Obrigatória |
 | `OPEN_FATURA_PRINTING` | O programa que faz os PDF, `open-fatura-impressao`. Obrigatória |
-| `OPEN_FATURA_KEYS` | A pasta com as chaves públicas, cada uma com o número da versão, como `1.txt`. Obrigatória. Guarda também as antigas, que ainda conferem os documentos que assinaram. **O número de uma versão nunca se volta a usar**, nem que a chave se tenha perdido: uma chave nova tem sempre um número novo |
+| `OPEN_FATURA_KEYS` | A pasta com as chaves públicas, cada uma com o número da versão, como `1.txt`. Obrigatória. Guarda também as antigas, que ainda conferem os documentos que assinaram. Uma chave nova tem sempre um [número novo](#mudar-de-chave). **Guarda uma cópia desta pasta**, fora do servidor, com as da base de dados: sem ela, [recuperá-la](#recuperar-as-chaves-públicas) dá mais trabalho |
 
 Uma variável começada por `OPEN_FATURA_` que o programa não conheça é recusada, para um engano no nome não passar em silêncio. Só não contam as que o [Kubernetes cria](https://kubernetes.io/docs/concepts/services-networking/service/#environment-variables) para um serviço chamado `open-fatura`, como `OPEN_FATURA_PORT=tcp://10.0.0.11:80`. Se houver outros serviços com nomes começados por `open-fatura-`, põe [`enableServiceLinks: false`](https://kubernetes.io/docs/tutorials/services/connect-applications-service/#accessing-the-service) no pod, e ele deixa de as criar.
 
@@ -118,9 +126,53 @@ local   open_fatura   open_fatura_owner,open_fatura_app,open_fatura_checks   scr
 
 ### Arrancar e parar
 
-**Ao arrancar**, o `serve` espera pelo Postgres enquanto ele não responder, e escreve-o nos registos logo ao início e depois a cada minuto. O `migrate` desiste ao fim de 10 segundos. Recusa-se a arrancar, e diz o que fazer, se faltar uma conta, se as tabelas forem de outra versão, se uma conta contornar as proteções ou se as chaves não forem as que assinaram os documentos.
+**Ao arrancar**, o `serve` espera pelo Postgres enquanto ele não responder, e escreve-o nos registos logo ao início e depois a cada minuto. O `migrate` desiste ao fim de 10 segundos. Recusa-se a arrancar, e diz o que fazer, se faltar uma conta, se as tabelas forem de outra versão, se a base de dados não estiver em UTF-8, se uma conta contornar as proteções ou se as chaves não forem as que assinaram os documentos.
 
-**Uma chave trocada não pára nenhuma empresa**, e um documento alterado numa empresa não impede as outras de trabalhar. [As duas coisas distinguem-se](base-de-dados.md#uma-chave-trocada-ou-um-documento-alterado) pela própria assinatura. Se a dúvida for só de uma empresa e houver outras, o programa arranca, e os registos dizem `company ... wasn't checked`. Essa empresa não pára por inteiro: não mostra o documento em causa nem emite na série dele, se for o último, mas as outras séries continuam. Confirma então que a chave dessa versão, em `OPEN_FATURA_KEYS`, é a certa. **Se for, alguém alterou o documento: trata a empresa como parada**, como se diz [mais à frente](#sem-ninguém-pedir), e não emitas mais nada nela.
+**Uma chave trocada não pára nenhuma empresa**, e um documento alterado numa empresa não impede as outras de trabalhar. [As duas coisas distinguem-se](base-de-dados.md#uma-chave-trocada-ou-um-documento-alterado) pela própria assinatura. A base de dados sabe que chave é cada versão desde o primeiro documento que ela assinou, e com outra o programa não arranca.
+
+Só uma instalação com documentos de antes disso pode ficar em dúvida. Se a dúvida for só de uma empresa e houver outras, o programa arranca, e os registos dizem `company ... wasn't checked`. Essa empresa não pára por inteiro: não mostra o documento em causa nem emite na série dele, se for o último, mas as outras séries continuam. Confirma então que a chave dessa versão, em `OPEN_FATURA_KEYS`, é a certa. **Se for, alguém alterou o documento: trata a empresa como parada**, como se diz [mais à frente](#sem-ninguém-pedir), e não emitas mais nada nela. Se esse for o único documento da chave, nenhuma empresa consegue emitir com ela, e todas recebem `key_not_proved`: faz [uma chave nova, com um número novo](#mudar-de-chave).
+
+### Recuperar as chaves públicas
+
+Se perderes a pasta em `OPEN_FATURA_KEYS`, por exemplo ao mudar de máquina, o programa não arranca e diz que versões faltam. Há três maneiras de as repor, da melhor para a pior:
+
+1. **De uma cópia da pasta.**
+2. **A partir da chave privada**, se a tiveres. A pública refaz-se sempre igual:
+
+   ```sh
+   openssl pkey -in ~/open-fatura-dados/assinatura/private-key.pem -pubout -out ~/open-fatura-dados/chaves/1.txt
+   ```
+
+3. **Da base de dados**, que guarda uma cópia de cada chave que já assinou documentos:
+
+   ```sh
+   target/servidor/open-fatura recover-keys
+   ```
+
+   Usa `OPEN_FATURA_DATABASE`, `OPEN_FATURA_KEYS` e a conta `open_fatura_checks`. Não substitui nenhum ficheiro. As que faltam ficam com o nome `1.por-confirmar`, e o programa não arranca enquanto alguém não as confirmar e lhes mudar o nome para `1.txt`. Quem altere documentos na base de dados também pode trocar lá a chave, por isso compara cada uma com a privada ou com uma cópia que não tenha estado nesse servidor. O comando diz como. **Se não tiveres nem uma nem outra, não a confirmes:** fala com quem produz o programa.
+
+**Se o programa disser que `1.txt` não é a chave que a base de dados conhece** e não tiveres mexido nas chaves, não a troques. Refaz a pública a partir da privada, noutro ficheiro, e compara. Se for igual a `1.txt`, foi a base de dados que alguém alterou: guarda uma cópia dela como está e trata as empresas como paradas, como se diz [mais à frente](#sem-ninguém-pedir).
+
+### Mudar de chave
+
+Depois da certificação, só o produtor pode mudar de chave, e tem de o comunicar primeiro à AT ([Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf), 2.1.4). As versões são números seguidos (2.1.3), e **o número de uma chave nunca se volta a usar**, nem que ela se tenha perdido. Esta última regra é [nossa](base-de-dados.md#uma-chave-trocada-ou-um-documento-alterado). Também vale para as experiências: se já emitiste nesta base de dados com uma chave tua como 1, outra chave tem de ser a 2. Se alguém se enganar, o programa recusa-se a emitir e a arrancar com ela, e nenhuma empresa pára.
+
+1. Faz a chave nova noutra pasta, e junta a pública às que já lá estão, com o número a seguir:
+
+   ```sh
+   mkdir -m 700 ~/open-fatura-dados/assinatura-2
+   target/servidor/open-fatura-assinatura generate-key ~/open-fatura-dados/assinatura-2
+   cp ~/open-fatura-dados/assinatura-2/public-key.txt ~/open-fatura-dados/chaves/2.txt
+   ```
+
+2. Reinicia o `open-fatura serve`, que só lê as chaves ao arrancar. Continua a assinar com a antiga.
+3. Pára o programa de assinatura e arranca-o com a chave nova, o número novo e o mesmo socket:
+
+   ```sh
+   target/servidor/open-fatura-assinatura serve ~/open-fatura-dados/assinatura-2/private-key.pem 2 ~/open-fatura-dados/socket
+   ```
+
+O documento seguinte já sai com a chave nova, na mesma série. A chave pública antiga fica na pasta para sempre, porque é com ela que se conferem os documentos que assinou.
 
 **Em `http://localhost`, usa o Chrome, o Edge ou o Firefox.** O Safari [não guarda aí um cookie `Secure`](https://bugs.webkit.org/show_bug.cgi?id=232088), e ninguém consegue entrar. Com HTTPS não há este problema.
 
@@ -135,6 +187,23 @@ Ao arrancar e uma vez por dia, confere os documentos de todas as empresas e apag
 A verificação não tem um prazo, porque uma empresa grande pode demorar muito e tem de ser conferida até ao fim. Em vez disso, uma segunda ligação pergunta ao Postgres, a cada minuto, se a primeira ainda está a trabalhar. Se ele não responder ou já não a conhecer três vezes seguidas, a verificação desiste e volta a tentar.
 
 **Se uma empresa parar**, não emite nem anula, mas os outros documentos continuam a ver-se. Não apagues nada, guarda uma cópia da base de dados como está e avisa quem produz o programa. A lei só deixa voltar a usá-lo depois de o **produtor** fazer um relato técnico a identificar o que aconteceu ([Decreto-Lei n.º 28/2019](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Decreto_Lei_28_2019.pdf), artigo 11.º, n.º 2, alínea c)): quem instala não o pode fazer por ele. O que é preciso repor está em [Encontrar alterações](base-de-dados.md#encontrar-alterações). Ainda não há um comando para voltar a abrir a empresa.
+
+### Quem produz o programa
+
+Antes da certificação, todos os documentos são de formação e levam no cabeçalho os dados de quem produz o programa ([Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf), 1.5). Vão ser metidos em cada versão ao publicá-la. Não ficam na configuração, porque quem instala não os pode trocar pelos da sua empresa, nem no código, porque uma versão modificada saía com a nossa identidade. Ainda não existem ([dúvida 6.3](duvidas-at.md)). Até lá, emitir responde `no_producer`, validar um rascunho também o diz, e os registos avisam ao arrancar.
+
+**Para experimentar a emissão**, há uma compilação com um produtor fictício. Também precisa de uma empresa e de uma série, que ainda se criam à mão, como se diz [em cima](#experimentar):
+
+```sh
+cargo build --locked -p open-fatura-servidor-http --features example-producer
+target/debug/open-fatura serve
+```
+
+- **Os documentos não servem para nada**, e o programa di-lo ao arrancar.
+- **Nunca se publica.** Com otimizações, como em `--profile servidor` ou `--release`, nem compila, e o CI confirma-o.
+- **Usa uma base de dados só para isto.** Um documento não se apaga, por isso uma compilação destas não arranca com documentos de uma versão verdadeira. Uma versão normal também recusa os documentos fictícios, mesmo que ainda não emita: de outra forma, só se descobria quando saísse a primeira que emite, já com os dados de toda a gente lá dentro.
+
+Se dois produtores verdadeiros usarem a mesma base de dados, o programa arranca, continua as séries e avisa nos registos. Um projeto pode mudar de mãos, e quem o usa não podia ficar sem faturas por isso. Não é certo que as séries possam continuar ([dúvida 6.14](duvidas-at.md)). E o SAF-T só leva um produtor no cabeçalho, que é o da versão que o exporta.
 
 ## O servidor web à frente
 
@@ -209,11 +278,11 @@ faturas.exemplo.pt {
 
 ### As pesquisas nos registos dele
 
-Uma pesquisa leva no endereço o nome ou o NIF que a pessoa escreveu. O nginx [grava os endereços completos](https://nginx.org/en/docs/http/ngx_http_log_module.html) por omissão, e o Caddy também, [se lhe pedirem registos](https://caddyserver.com/docs/caddyfile/directives/log). As configurações acima tiram a parte da pesquisa.
+Uma pesquisa leva no endereço o nome ou o NIF que a pessoa escreveu. Passar à página seguinte não junta mais nada: leva só o identificador da última ficha. O nginx [grava os endereços completos](https://nginx.org/en/docs/http/ngx_http_log_module.html) por omissão, e o Caddy também, [se lhe pedirem registos](https://caddyserver.com/docs/caddyfile/directives/log). As configurações acima tiram a parte da pesquisa.
 
 No Caddy, é preciso o filtro nos dois sítios. O do endereço trata dos registos de acesso, e o [`log default`](https://caddyserver.com/docs/caddyfile/options#log) trata dos erros, que também levam o endereço: por exemplo, quando o programa está parado.
 
-**No nginx, isso não chega ao `error_log`**, que escreve o pedido completo quando o programa não responde, e não tem um formato que se escolha. Não se consegue tirar. Trata esse ficheiro como dados de clientes: pouca gente a lê-lo, e apagado cedo.
+**No nginx, isso não chega ao `error_log`**, que escreve o pedido completo quando o programa não responde, com o texto da pesquisa, e não tem um formato que se escolha. Não se consegue tirar. Trata esse ficheiro como dados de clientes: pouca gente a lê-lo, e apagado cedo.
 
 ### Obrigar ao HTTPS
 
@@ -251,6 +320,8 @@ Vem da tabela do contrato, por isso um pedido novo não entra sem isto:
 - **Um corpo recusado lê-se até ao fim**, até 16 MB, sem o guardar. Sem isso, o browser ainda estava a enviar quando a ligação fechava, e a pessoa nunca sabia o motivo.
 - **Os 8 lugares são da pessoa, e não da sessão**, porque qualquer um pode entrar muitas vezes. Contam desde que a sessão é conferida até a resposta sair toda. Como um rascunho tem no máximo 2 MB, os de uma pessoa nunca ocupam mais de 16 MB. Um PDF pode ter até 64 MB, e quem o lê devagar fica com o lugar ocupado até ao fim.
 - **Quem já entrou tem sempre lugares.** Dos 64, os pedidos sem sessão só usam 16, e conferir as sessões outros 16. Usar um convite conta como pedido sem sessão, mesmo para quem já entrou.
+- **Uma recusa só fala do pedido que a recebeu.** Nenhuma diz que o anterior não emitiu. Se o documento já existir e não se conseguir mostrar, a resposta é `internal_error`, que faz o ecrã procurá-lo.
+- **Quando um rascunho não pode ser emitido**, a emissão pára no primeiro problema. O programa valida-o a seguir, para `invalid_draft` os trazer todos.
 - **Sem ligação à base de dados**, a resposta é `try_again`, porque nada se fez. Se a ligação cair a meio, é `internal_error`, porque ninguém sabe.
 - **Cada ligação tem memória para um corpo de 64 KB**, que nunca espera pelos outros. O que um rascunho tiver a mais sai de 64 MB que todos partilham.
 - **A velocidade mínima para gravar um rascunho** depende do tamanho. Um normal, com 2000 linhas, tem cerca de 500 KB e passa a 5 KB por segundo. Com 200 letras em cada linha, precisa de 11, e os 2 MB inteiros precisam de 18. O ecrã desiste mais cedo, ao fim de [minuto e meio](contrato.md#quando-a-resposta-se-perde), por isso pede um pouco mais: 6 KB por segundo no rascunho normal.
@@ -268,7 +339,7 @@ Entrar e mudar a palavra-passe dão um cookie novo, e sair apaga-o. Se o browser
 Vão para a saída de erros, uma linha por pedido, sem a hora, que quem os guarda acrescenta:
 
 ```text
-292aa19f-fa77-4cf2-8748-33c394cbf9e0 GET /app/companies/{company}/drafts 500 InternalError 1 ms: not connected yet: drafts, records and lists
+292aa19f-fa77-4cf2-8748-33c394cbf9e0 GET /app/companies/{company}/receipts 500 InternalError 1 ms: not connected yet: receipts
 ```
 
 O primeiro valor é o `support_id` de um erro interno. O endereço é o da tabela, com `{company}` e `{id}` em vez dos valores. **Nada do que veio num pedido vai para os registos.** As funções de `log.rs` só aceitam textos do próprio programa ou da configuração, por isso uma mensagem do Postgres, que pode trazer a linha recusada com os dados de um cliente, não passa. De um `panic` fica só o ficheiro e a linha.
@@ -308,6 +379,7 @@ O programa compila-se com um perfil próprio, `servidor`. No `release`, um `pani
 | Chega | Quem pede e não lê a resposta | A ligação fecha. Até lá, ocupa um dos lugares dessa pessoa |
 | Chega | Um rascunho por uma rede lenta | Tem 2 minutos, se não parar. Um que já foi recusado tem 30 segundos |
 | Chega | Rascunhos lentos em muitas ligações | Só 128 ao mesmo tempo, das 512 ligações. O seguinte recebe `try_again` |
+| Chega | Um rascunho com 2000 linhas | Grava-se, valida-se e emite-se. Com 2001 é `invalid_fields`, com `too_many_lines` |
 | Chega | Metade de um pedido, e a ligação cai | Nada se faz |
 | Chega | `../`, ficheiros escondidos e ligações simbólicas na pasta dos ecrãs | Nunca se servem |
 | Chega | Uma sessão inventada, com a forma certa | `signed_out`, antes de receber o corpo |
@@ -315,6 +387,10 @@ O programa compila-se com um perfil próprio, `servidor`. No `release`, um `pani
 | Chega | Dois campos errados ao usar um convite | Os dois na mesma resposta |
 | Encontra | O Postgres ainda não arrancou | Espera por ele, e só depois aceita pedidos |
 | Encontra | Tabelas de outra versão, conta em falta ou com privilégios a mais, chave trocada | Não arranca, e diz o que fazer |
+| Encontra | Falta uma chave que já assinou documentos | Não arranca, e diz qual e como a [recuperar](#recuperar-as-chaves-públicas) |
+| Encontra | Uma chave tirada da base de dados que ninguém confirmou | Não arranca, e diz como a confirmar |
+| Encontra | Uma versão que ainda nenhum documento provou, numa instalação antiga | Arranca, e os registos dizem qual é. Não se emite com ela até a verificação encontrar um documento que a prove |
+| Encontra | Uma chave nova com o número de uma antiga | Não arranca. Se já estivesse a correr, não emite nem gasta o número, e nenhuma empresa pára |
 | Encontra | O Postgres cai a meio e volta | `try_again` enquanto está em baixo. As sessões continuam |
 | Encontra | A máquina do Postgres desaparece, e as ligações ficam abertas | O pedido responde ao fim de 55 segundos e devolve o lugar ao fim de 5 minutos. A verificação desiste ao fim de 3 |
 | Encontra | Sair com a base de dados em baixo | `try_again`, e o cookie fica, porque a sessão não acabou |
@@ -324,10 +400,28 @@ O programa compila-se com um perfil próprio, `servidor`. No `release`, um `pani
 | Repete | Mudar a palavra-passe, e a resposta perde-se | A sessão antiga acabou. Entra-se com a nova |
 | Repete | Cinco palavras-passe erradas seguidas | `too_many_attempts`, com o tempo de espera |
 | Repete | Pedir o PDF outra vez | Já não é o original |
+| Repete | Gravar uma ficha, e a resposta perde-se | Repetir, com a revisão que se tinha, devolve a mesma ficha. Não cria outra |
+| Repete | Gravar um rascunho, e a resposta perde-se | Repetir com a revisão que se tinha devolve o que ficou gravado, com a revisão nova |
+| Repete | Apagar um rascunho, e a resposta perde-se | Repetir é um sucesso |
+| Repete | Emitir, e a resposta perde-se | Repetir dá o mesmo documento, mesmo com o programa de assinatura parado |
 | Segue | A sessão acaba entre a chegada do pedido e a resposta | A base de dados confere-a outra vez, e responde `signed_out` |
+| Segue | Passa a meia-noite entre rever e emitir um rascunho sem data | `draft_changed`. A pessoa vê a data nova antes de emitir |
+| Segue | O relógio está atrasado em relação ao último documento | `needs_confirmation`, com o texto de cada aviso |
+| Segue | O Postgres cai com a emissão a meio | `internal_error`, porque ninguém sabe. Quando voltar, repetir emite ou dá o documento que já existe |
+| Segue | O programa de assinatura está parado | `signing_unavailable`. O número não se gasta, e o rascunho fica |
+| Segue | O documento foi emitido, mas já não se consegue ler para responder | `internal_error`, e nunca uma recusa que pareça dizer que não saiu |
 | Segue | O relógio do servidor muda | As sessões e as tentativas usam a hora da base de dados. A verificação diária conta o tempo que passou |
 | Acaba | Um documento foi alterado | Quem o pede recebe `company_stopped`, e a empresa pára. Os outros documentos continuam a ver-se |
-| Encontra | Dois separadores no mesmo rascunho | A revisão diz qual está atrasado |
+| Encontra | Dois separadores a gravar o mesmo rascunho | A revisão diz qual está atrasado, e esse recebe `changed_meanwhile` |
+| Encontra | Dois separadores a emitir o mesmo rascunho ao mesmo tempo | Sai um só documento, e os dois o recebem |
+| Encontra | Dois separadores a criar a mesma ficha, com dados diferentes | Há uma só ficha, com os dados do primeiro. O outro recebe `changed_meanwhile` |
+| Encontra | Dois separadores a mudar a mesma ficha | A revisão diz qual está atrasado, e esse recebe `changed_meanwhile`. O que o outro corrigiu fica |
+| Encontra | Um rascunho que outra pessoa apagou | `draft_deleted`. Apagá-lo outra vez é um sucesso |
+| Encontra | Um rascunho que outra pessoa emitiu | Abrir, gravar, validar ou apagar dá `draft_issued`. Emitir dá o documento dela |
+| Encontra | Um rascunho, uma ficha ou uma lista de outra empresa | `not_found`, sem dizer se existe |
+| Encontra | Quem só lê tenta gravar ou emitir | `not_allowed`, antes de qualquer outra recusa. Pode ler, listar e validar |
+| Encontra | Uma versão sem os dados de quem a produz | `no_producer`, e nada se emite. Os documentos que já existem continuam a ver-se |
+| Encontra | Documentos de um produtor fictício, ou uma compilação para experimentar numa base de dados que não é dela | Não arranca, e diz porquê |
 | Encontra | Separador de antes de uma atualização | Um script que já não existe dá `not_found`, e nunca `index.html` |
 | Encontra | Um proxy que muda o `Host` ou aproveita a ligação para outra pessoa | Não muda nada, e nada de um pedido passa para o seguinte |
 | Repete | Mais pedidos do que cabem | `try_again`, e nada se faz |
@@ -344,7 +438,7 @@ O programa compila-se com um perfil próprio, `servidor`. No `release`, um `pani
 - **Um só endereço pode ocupar os 16 lugares sem sessão.** Enquanto isso durar, ninguém consegue entrar nem usar um código, e recebe `try_again`. Quem já entrou não é afetado. O limite por endereço do servidor web à frente ajuda, mas não o impede.
 - **Uma base de dados de uma versão mais nova** não é recusada. Não voltes a uma versão antiga depois do `migrate`: repõe a cópia de segurança.
 - **Quem repõe uma cópia tem de encerrar as séries em uso e criar outras** antes de voltar a emitir ([Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf), 2.5.1). Os documentos emitidos depois da cópia já não estão nela, e a série repetia os números deles. O programa não sabe que a base de dados foi reposta, por isso não o faz sozinho nem avisa.
-- **Atualizar tem alguns segundos sem programa.** O que já começou acaba, mas os pedidos novos não têm quem os receba. Com `lb_try_duration`, o Caddy fica com eles e volta a tentar. O nginx responde `502`. Para o evitar, arranca a versão nova noutra porta, muda o `proxy_pass`, [recarrega a configuração](https://nginx.org/en/docs/control.html) e só depois pára a antiga.
+- **Atualizar tem alguns segundos sem programa.** O que já começou acaba, mas os pedidos novos não têm quem os receba. Com `lb_try_duration`, o Caddy fica com eles e volta a tentar. O nginx responde `502`. Para o evitar, se a versão nova não mudar as tabelas, arranca-a noutra porta, muda o `proxy_pass`, [recarrega a configuração](https://nginx.org/en/docs/control.html) e só depois pára a antiga. Se for preciso correr o `migrate`, pára a antiga primeiro: as funções da base de dados mudam com ele, e ela pode deixar de conseguir emitir.
 - **`/health` não vê a base de dados.** Quem o vigia não sabe por ele se é possível emitir.
 
 ## O que falta ligar
@@ -353,16 +447,11 @@ Cada pedido tem o seu lugar em `answer`, em `app.rs`. Um que falte não compila.
 
 | Pedidos | O que falta |
 |---|---|
-| `listCustomers`, `getCustomer`, `listProducts`, `getProduct` | Funções que procurem e leiam as fichas |
-| `saveCustomer`, `saveProduct` | Chamar `Issuer::create_customer` se o pedido trouxer `If-None-Match: *`, e `change_customer` se trouxer a revisão. Nos artigos é igual. Já pedem a sessão. `RecordError::Changed` é `changed_meanwhile` |
-| `listDrafts`, `getDraft`, `saveDraft`, `deleteDraft` | Chamar `list_drafts`, `open_draft`, `save_draft` e `delete_draft`, do `Issuer`. Já pedem a sessão |
-| `checkDraft` | Chamar `Issuer::check_draft`, que já pede a sessão |
-| `listDocuments` | Chamar `Issuer::list_documents`, que já pede a sessão. Falta calcular `outstanding` e `to_return` de cada um |
-| `issueDraft` | Chamar `Issuer::issue`, que já pede a sessão e já diz se o rascunho foi apagado. A resposta também leva `outstanding` e `to_return`: ao repetir o pedido, a fatura já pode ter recibos ou notas |
-| Tudo dos recibos, e `listOutstanding` | Os recibos, que o servidor ainda não tem. Quando existirem, `outstanding` e `to_return` de `getDocument` têm de os contar (`servidor/src/reading.rs`): por agora, só contam as notas de crédito |
+| Tudo dos recibos, e `listOutstanding` | Os recibos, que o servidor ainda não tem. Quando existirem, têm de contar em `OWED` (`servidor/src/reading.rs`), que é de onde vêm `outstanding` e `to_return`: por agora, só contam as notas de crédito |
 
 E também:
 
-- os dados do produtor, que são os de quem faz o programa (`producer`, em `services.rs`). Vão ser metidos em cada versão ao publicá-la. Não ficam na configuração, porque quem instala não os pode trocar pelos da sua empresa, nem no código, porque uma versão modificada saía com a nossa identidade. Ainda não existem ([dúvida 6.3](duvidas-at.md)). Enquanto estiverem em branco, a emissão recusa-se;
+- [os dados do produtor](#quem-produz-o-programa), sem os quais nada se emite;
+- criar séries. Só se faz por SQL, numa transação com a empresa e a sessão definidas, como em `servidor/tests/common/mod.rs`;
 - os comandos de quem instala. O código já existe em `servidor/src/access.rs`, mas só se chama a partir de Rust: criar a primeira empresa (`create_company`), convidar um administrador (`invite_administrator`), repor o acesso de quem o perdeu (`reset_access`), obrigar alguém a mudar a palavra-passe (`expire_password`) e ver as empresas e as pessoas (`list_companies`);
 - voltar a abrir uma empresa que parou, com o relato técnico. Para isto ainda não há código.

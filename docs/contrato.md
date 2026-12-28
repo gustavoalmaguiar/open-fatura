@@ -1,6 +1,6 @@
 # O contrato entre o servidor e os ecrãs
 
-O que os ecrãs podem pedir, o que o servidor responde e como diz que não. Está escrito uma só vez, em Rust, em [`servidor/contract`](../servidor/contract/src/requests.rs). Os ficheiros de `web/src/contract/` são gerados a partir daí e ficam no Git, para que uma mudança se leia no pull request. O [programa que responde](servidor-http.md) já deixa entrar as pessoas e mostra os documentos, mas ainda não emite nem grava. Ainda não há ecrãs.
+O que os ecrãs podem pedir, o que o servidor responde e como diz que não. Está escrito uma só vez, em Rust, em [`servidor/contract`](../servidor/contract/src/requests.rs). Os ficheiros de `web/src/contract/` são gerados a partir daí e ficam no Git, para que uma mudança se leia no pull request. O [programa que responde](servidor-http.md) já liga todos os pedidos, menos os dos recibos, mas [nenhuma versão emite ainda](servidor-http.md#quem-produz-o-programa). Ainda não há ecrãs.
 
 | Ficheiro | O que tem |
 |---|---|
@@ -204,17 +204,21 @@ Ficam de fora por serem mais recentes, segundo a MDN:
 
 ## O que o servidor HTTP tem de garantir
 
-O contrato não apanha isto sozinho. O [programa](servidor-http.md) já trata da forma dos pedidos, do `application/json` e dos limites das pesquisas. O resto falta, e fica aqui até estar ligado:
+O contrato não apanha isto sozinho. O [programa](servidor-http.md) já o faz, e os testes dele conferem cada resposta com `Request::is_answer`, exceto o que é dos recibos:
 
-- que cada pedido responde com o tipo, o código HTTP e os erros da tabela. `Request` obriga a tratar todos os pedidos, e `Request::is_answer` serve para os testes conferirem cada resposta;
-- que dois pedidos com o mesmo identificador de recibo, ao mesmo tempo, dão um só recibo;
-- que `issueReceipt` volta a conferir tudo o que `checkReceipt` disse, porque o que falta receber pode ter mudado entretanto;
+- que cada pedido responde com o tipo, o código HTTP e os erros da tabela. `Request` obriga a tratar todos os pedidos;
 - que os valores são conferidos depois de `read`, incluindo o carácter U+0000;
 - que um `after` que não veio de uma página anterior é `invalid_request`;
 - que `is_taxable_person` a `null` chega a `CustomerContent` como `Some(None)`. `None` quer dizer "deixa como está", e assim nunca se voltava a "não se sabe";
-- que `signing_unavailable` só vem de uma assinatura nova. Uma chave desconhecida, ao conferir um documento que já existe, é `internal_error`, porque repetir não muda nada. Já é assim ao ler e ao pedir o PDF;
-- que emitir um rascunho apagado responde `draft_deleted`. `Issuer::issue` devolve `DraftDeleted` nesse caso, e `NotFound` só se o rascunho nunca existiu;
-- recusar a gravação de um rascunho que seja uma nota, com `unsupported_type`: estes tipos só sabem escrever faturas, e apagavam o que ela corrige.
+- que `signing_unavailable` só vem de uma assinatura nova. Uma chave desconhecida, ao conferir um documento que já existe, é `internal_error`, porque repetir não muda nada;
+- que `key_reused` e `key_not_proved` só vêm de emitir. São `IssueError::KeyReused` e `IssueError::KeyNotProved`: a chave que assina tem um número que [já é de outra](base-de-dados.md#uma-chave-trocada-ou-um-documento-alterado), ou que ainda não se sabe de qual é. Não se gastou nenhum número, e repetir não muda nada;
+- que emitir um rascunho apagado responde `draft_deleted`, e `not_found` só se ele nunca existiu;
+- que gravar um rascunho que seja uma nota é recusado com `unsupported_type`: estes tipos só sabem escrever faturas, e apagavam o que ela corrige.
+
+Falta ligar, com os recibos:
+
+- que dois pedidos com o mesmo identificador de recibo, ao mesmo tempo, dão um só recibo;
+- que `issueReceipt` volta a conferir tudo o que `checkReceipt` disse, porque o que falta receber pode ter mudado entretanto.
 
 Ficam de fora anular faturas e notas, os recibos em IVA de caixa ou pedidos por clientes desse regime, registar devoluções, exportar o SAF-T, notas de crédito e de débito, gerir pessoas e credenciais. `/health` não está na tabela, porque nenhum ecrã o usa.
 

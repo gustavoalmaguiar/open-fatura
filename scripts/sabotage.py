@@ -37,7 +37,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 COPIES = ROOT / ".cache" / "sabotages"
 PACKAGES = [
-    "-p", "open-fatura-motor",
+    "-p", "open-fatura-motor", "-p", "open-fatura-assinatura",
     "-p", "open-fatura-servidor", "-p", "open-fatura-servidor-contract", "-p", "open-fatura-servidor-http",
 ]
 # Each test has its own Postgres. macOS only has room for 32, and the ones that were killed keep their

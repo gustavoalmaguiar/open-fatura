@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-use open_fatura_servidor_http::{Config, Database, start, update};
+use open_fatura_servidor_http::{Config, Database, KeyPlace, recover_keys, start, update};
 use std::process::ExitCode;
 
 // One request that panics would end all the others, and maybe a document that is being issued.
@@ -9,8 +9,10 @@ compile_error!("build it with `cargo build --profile servidor -p open-fatura-ser
 /// Whoever installs it reads this, so it's in Portuguese, as is everything that `start` refuses.
 const USAGE: &str = "\
 Uso:
-  open-fatura serve    Responde aos ecrãs
-  open-fatura migrate  Cria ou atualiza as tabelas, com a conta open_fatura_owner
+  open-fatura serve         Responde aos ecrãs
+  open-fatura migrate       Cria ou atualiza as tabelas, com a conta open_fatura_owner
+  open-fatura recover-keys  Tira da base de dados as chaves públicas que faltam em OPEN_FATURA_KEYS, para
+                            alguém as confirmar. Usa a conta open_fatura_checks
 
 Lê a configuração destas variáveis de ambiente:
   OPEN_FATURA_ORIGIN    O endereço que as pessoas abrem, como https://faturas.exemplo.pt.
@@ -32,6 +34,7 @@ fn main() -> ExitCode {
     let result = match arguments[..] {
         ["serve"] => Config::read(std::env::vars_os()).and_then(start),
         ["migrate"] => Database::read(std::env::vars_os()).and_then(update),
+        ["recover-keys"] => KeyPlace::read(std::env::vars_os()).and_then(recover_keys),
         _ => {
             eprintln!("{USAGE}");
             return ExitCode::from(2);

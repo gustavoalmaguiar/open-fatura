@@ -86,7 +86,7 @@ Por agora, fecham-se sempre.
 
 **4.4. Quando a integridade falha, pára só a empresa afetada?** Decreto-Lei n.º 28/2019, artigo 11.º, n.º 2, alínea c).
 Por agora, sim: pára essa empresa por inteiro. Não emite nem anula documentos.
-Há uma exceção. Se a assinatura de um documento não for de nenhuma das chaves configuradas, e nenhum outro documento provar que a chave dessa versão é a certa, não se sabe se foi o documento que mudou ou se a chave está trocada. Nesse caso, só não se emite na série em que ele é o último, e os registos avisam quem gere a instalação, que tem de confirmar a chave. Se ela for a certa, a empresa deve ser tratada como parada. Está em [base-de-dados.md](base-de-dados.md#uma-chave-trocada-ou-um-documento-alterado).
+Há uma exceção, só em instalações com documentos de antes de a base de dados guardar que chave é cada versão. Se a assinatura de um documento não for de nenhuma das chaves configuradas, e nenhum outro documento provar que a chave dessa versão é a certa, não se sabe se foi o documento que mudou ou se a chave está trocada. Nesse caso, só não se emite na série em que ele é o último, e os registos avisam quem gere a instalação, que tem de confirmar a chave. Se ela for a certa, a empresa deve ser tratada como parada. Está em [base-de-dados.md](base-de-dados.md#uma-chave-trocada-ou-um-documento-alterado).
 
 **4.5. O relato técnico do produtor envia-se à AT ou guarda-se?**
 
@@ -180,6 +180,9 @@ Por agora, sim, e é escolha nossa: só o primeiro PDF é o original, e o pedido
 
 **6.13. Como se calcula o dígito de controlo de um NIF, e há NIF válidos que falhem a conta?** O [Decreto-Lei n.º 14/2013](https://files.diariodarepublica.pt/1s/2013/01/01900/0054200548.pdf), lido a 27 de dezembro de 2026, só diz que o último dígito é de controlo nos NIF das pessoas singulares (artigo 4.º, n.º 1). Aos que a AT atribui a outras entidades, começados por 7, aplica a mesma regra "com as necessárias adaptações" (artigo 11.º, n.º 3). O das empresas é o NIPC, atribuído pelo Registo Nacional de Pessoas Coletivas (artigo 11.º, n.º 1), e essa regra não a lemos. A AT recusa numa das suas declarações os NIF que não respeitem o "algoritmo de validação do check-digit" ([manual da DMIS](https://info.portaldasfinancas.gov.pt/pt/apoio_ao_contribuinte/Outras_entidades/Suporte_tecnologico/Webservice/DMIS/Documents/Entrega_da_declaracao_DMIS.pdf), erro 1002). Não encontrámos nenhum texto oficial com a conta, nem a dizer se há exceções.
 Por agora, usamos a conta conhecida, de módulo 11, para todos, e só para avisar quem escreve o NIF de um cliente de Portugal. Nada é recusado por causa dela. Está em `motor/src/nif.rs`.
+
+**6.14. Se o programa passar a ser produzido por outra entidade, as séries que já existem podem continuar?** O Despacho manda que o código de uma série seja "específico de cada um dos estabelecimentos e ou programa(s)" (1.8), e a chave que assina é "de conhecimento exclusivo do produtor do programa" (Portaria n.º 363/2010, artigo 3.º, alínea b)). Visto assim, outro produtor é outro programa, com outra chave, e tem de abrir séries novas. Mas também se pode ler que o programa é o mesmo e só mudou quem o produz: o Despacho prevê que a chave mude, e manda gravar em cada documento a versão da que o assinou (2.1.3 e 2.1.4). Não diz se isso pode acontecer no meio de uma série.
+Por agora, as séries continuam, e os registos avisam. Todos os documentos são ainda de formação. O SAF-T leva no cabeçalho só o produtor da versão que o exporta. Está em `servidor/http/src/producer.rs`.
 
 ## Pedido 7: notas de crédito e de débito
 

@@ -59,7 +59,9 @@ impl Spec {
             return false;
         };
         let is_known = self.errors.contains(&problem.code) || COMMON_ERRORS.contains(&problem.code);
-        let has_values = |it: &FieldProblem| it.value.is_some() == it.code.needs_value();
+        let has_values = |it: &FieldProblem| {
+            it.value.is_some() == it.code.needs_value() || it.code.may_have_value()
+        };
         // Each warning to confirm comes with its text, and nothing else does.
         let texts: Vec<_> = problem.errors.iter().map(|it| json!(it.code)).collect();
         let warnings: Vec<_> = problem.to_confirm.iter().map(|it| json!(it)).collect();
@@ -371,7 +373,8 @@ requests! {
         answer: [200] Document,
         errors: [
             SignedOut, MustChangePassword, NotAllowed, NotFound, DraftDeleted, DraftChanged,
-            NeedsConfirmation, SeriesClosed, CompanyStopped, InvalidDraft, SigningUnavailable
+            NeedsConfirmation, SeriesClosed, CompanyStopped, KeyReused, KeyNotProved, NoProducer,
+            InvalidDraft, SigningUnavailable
         ],
     }
     /// The last issued comes first. With a customer, it finds their last invoice: notes, and invoices
@@ -425,7 +428,7 @@ requests! {
         answer: [200] Receipt,
         errors: [
             SignedOut, MustChangePassword, NotAllowed, NotFound, AlreadyIssued, NeedsConfirmation,
-            CompanyStopped, InvalidReceipt
+            CompanyStopped, NoProducer, InvalidReceipt
         ],
     }
     /// The last issued comes first. The cancelled ones are also here, and say so.

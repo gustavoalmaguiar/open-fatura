@@ -1227,7 +1227,7 @@ export const problems: Record<T.Code, T.Problem> = {
   },
   draft_changed: {
     "code": "draft_changed",
-    "detail": "O rascunho mudou desde que o viu. Reveja-o antes de emitir.",
+    "detail": "Alguma coisa mudou desde que reviu este rascunho: o que lá está, uma ficha ou o dia da fatura. Reveja-o antes de emitir.",
     "errors": [],
     "retry_after": null,
     "status": 409,
@@ -1275,6 +1275,33 @@ export const problems: Record<T.Code, T.Problem> = {
   company_stopped: {
     "code": "company_stopped",
     "detail": "Não se pode emitir, porque um documento já emitido foi alterado. Avise quem gere o programa: é preciso um relatório técnico para continuar.",
+    "errors": [],
+    "retry_after": null,
+    "status": 409,
+    "support_id": null,
+    "to_confirm": []
+  },
+  key_reused: {
+    "code": "key_reused",
+    "detail": "Não se pode emitir, porque a chave que assina os documentos tem o número de uma antiga. Avise quem gere o programa: uma chave nova precisa de um número novo.",
+    "errors": [],
+    "retry_after": null,
+    "status": 409,
+    "support_id": null,
+    "to_confirm": []
+  },
+  key_not_proved: {
+    "code": "key_not_proved",
+    "detail": "Não se pode emitir, porque não há um documento que prove que a chave é a certa. Avise quem gere o programa: pode precisar de uma chave nova, com um número novo.",
+    "errors": [],
+    "retry_after": null,
+    "status": 409,
+    "support_id": null,
+    "to_confirm": []
+  },
+  no_producer: {
+    "code": "no_producer",
+    "detail": "Esta versão do programa ainda não emite documentos, porque não diz quem a produz. Avise quem a instalou.",
     "errors": [],
     "retry_after": null,
     "status": 409,

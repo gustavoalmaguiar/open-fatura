@@ -30,7 +30,7 @@ pub use document::{Document, DocumentLine, DocumentTax, Issued};
 pub use draft::{
     CorrectedLine, Draft, DraftCorrection, DraftCustomer, DraftLine, DraftProduct, VatCorrection,
 };
-pub use integrity::{Checked, Checker, Keys};
+pub use integrity::{Checked, Checker, Keys, WrongKey, registered_keys};
 pub use issue::{CorrectionError, IssueError, IssueRequest, Issuer, Producer};
 pub use list::{DocumentReference, DocumentSummary, DraftSummary, Page};
 pub use print::{PrintRequest, Printed, PrintingError, PrintingProgram};
@@ -48,7 +48,7 @@ use sqlx::migrate::{MigrateError, Migration, MigrationType, Migrator};
 use sqlx::{PgConnection, SqlSafeStr};
 
 /// Never change a migration that is already in `main`. Add another one.
-const MIGRATIONS: [(i64, &str, &str); 12] = [
+const MIGRATIONS: [(i64, &str, &str); 13] = [
     (1, "tables", include_str!("../migrations/0001_tables.sql")),
     (2, "issue", include_str!("../migrations/0002_issue.sql")),
     (3, "cancel", include_str!("../migrations/0003_cancel.sql")),
@@ -64,6 +64,7 @@ const MIGRATIONS: [(i64, &str, &str); 12] = [
     (9, "choices", include_str!("../migrations/0009_choices.sql")),
     (10, "nif", include_str!("../migrations/0010_nif.sql")),
     (11, "drafts", include_str!("../migrations/0011_drafts.sql")),
+    (12, "keys", include_str!("../migrations/0012_keys.sql")),
     (
         14,
         "record revisions",

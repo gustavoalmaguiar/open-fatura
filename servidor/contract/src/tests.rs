@@ -1000,8 +1000,14 @@ fn a_list_of_documents_says_what_was_corrected() {
 #[test]
 fn only_issuing_waits_for_a_signature() {
     for request in Request::ALL {
-        let signs = request.spec().errors.contains(&Code::SigningUnavailable);
-        assert_eq!(signs, *request == Request::IssueDraft, "{request:?}");
+        for code in [
+            Code::SigningUnavailable,
+            Code::KeyReused,
+            Code::KeyNotProved,
+        ] {
+            let signs = request.spec().errors.contains(&code);
+            assert_eq!(signs, *request == Request::IssueDraft, "{request:?}");
+        }
     }
 }
 
@@ -1026,6 +1032,23 @@ fn an_answer_has_to_be_in_the_table() {
     assert!(Request::IssueDraft.is_answer(422, &without_value));
     without_value["errors"][0]["value"] = Value::Null;
     assert!(!Request::IssueDraft.is_answer(422, &without_value));
+
+    // The characters that a locked record has wrong. The text doesn't say them, and there may be none.
+    for (code, value, is_right) in [
+        (FieldCode::LockedNif, Some("–"), true),
+        (FieldCode::LockedNif, None, true),
+        (FieldCode::Required, Some("–"), false),
+    ] {
+        let mut error = FieldProblem::in_field("customer.nif", code);
+        error.value = value.map(String::from);
+        let mut locked = problem(Code::InvalidDraft);
+        locked["errors"] = json!([error]);
+        assert_eq!(
+            Request::IssueDraft.is_answer(422, &locked),
+            is_right,
+            "{code:?}"
+        );
+    }
 
     // Each warning to confirm comes with its text, and nothing else does.
     let issue = Request::IssueReceipt;

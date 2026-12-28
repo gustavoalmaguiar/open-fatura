@@ -8,7 +8,7 @@ use crate::services::update;
 use sqlx::{AssertSqlSafe, Executor};
 
 async fn refused(outside: Outside) -> String {
-    match Services::open(&outside).await {
+    match Services::open(&outside, common::producer()).await {
         Ok(_) => panic!("it should have been refused"),
         Err(reason) => reason,
     }
@@ -28,7 +28,7 @@ async fn the_tables_come_first() {
     update(&outside.database).await.unwrap();
     // Again changes nothing.
     update(&outside.database).await.unwrap();
-    assert!(Services::open(&outside).await.is_ok());
+    assert!(Services::open(&outside, common::producer()).await.is_ok());
 }
 
 /// Each reason says what to do, and has nothing that Postgres said.
@@ -70,7 +70,7 @@ async fn an_account_that_is_wrong_is_explained() {
         assert!(!reason.contains("role"), "{reason}");
         admin.execute(AssertSqlSafe(fix_it)).await.unwrap();
     }
-    assert!(Services::open(&outside).await.is_ok());
+    assert!(Services::open(&outside, common::producer()).await.is_ok());
     let address = place.postgres.address().replace("open_fatura", "other");
     let variables = [("OPEN_FATURA_DATABASE".into(), address.into())];
     let database = Database::read(variables).unwrap();
@@ -80,6 +80,31 @@ async fn an_account_that_is_wrong_is_explained() {
     });
     let reason = reason.await;
     assert!(reason.contains("createdb"), "{reason}");
+}
+
+/// `createdb` can choose another encoding by itself, from the language of the machine.
+#[tokio::test]
+async fn the_database_has_to_be_in_utf_8() {
+    let postgres = common::Server::empty().await;
+    let mut admin = postgres.connect(ADMIN).await;
+    let create = format!(
+        "create database other owner {OWNER} encoding 'SQL_ASCII' locale 'C' template template0"
+    );
+    admin.execute(AssertSqlSafe(create)).await.unwrap();
+    let address = postgres.address().replace("/open_fatura", "/other");
+    let variables = [("OPEN_FATURA_DATABASE".into(), address.into())];
+    let database = Database::read(variables).unwrap();
+    let place = Place::shared().await;
+    let outside = Outside {
+        database,
+        ..place.outside.clone()
+    };
+    for reason in [
+        update(&outside.database).await.unwrap_err(),
+        refused(outside.clone()).await,
+    ] {
+        assert!(reason.contains("createdb -E UTF8 -T template0"), "{reason}");
+    }
 }
 
 /// With a wrong key every document looks changed. The program doesn't start, and stops nobody.
@@ -95,7 +120,7 @@ async fn wrong_keys_stop_no_company() {
     let kept = fs::read(&right).unwrap();
     // Nobody signed anything yet, so nobody can tell.
     fs::copy(&second, &right).unwrap();
-    assert!(Services::open(&outside).await.is_ok());
+    assert!(Services::open(&outside, common::producer()).await.is_ok());
     fs::write(&right, &kept).unwrap();
 
     let signing = &server.place.signing;
@@ -106,21 +131,36 @@ async fn wrong_keys_stop_no_company() {
         let draft = server.company.draft(&mut app).await;
         documents.push(server.company.issue(&issuer, draft).await.unwrap().id);
     }
-    assert!(Services::open(&outside).await.is_ok());
+    assert!(Services::open(&outside, common::producer()).await.is_ok());
     // The wrong one, and then none for that version.
     fs::copy(&second, &right).unwrap();
     let reason = refused(outside.clone()).await;
-    assert!(reason.contains("versão 1."), "{reason}");
+    assert!(
+        reason.contains("1.txt não é a chave que a base de dados conhece"),
+        "{reason}"
+    );
+    assert!(!reason.contains("alterou"), "{reason}");
     fs::copy(&second, outside.keys.join("2.txt")).unwrap();
     fs::remove_file(&right).unwrap();
     let reason = refused(outside.clone()).await;
-    assert!(reason.contains("versão 1."), "{reason}");
+    assert!(reason.contains("Falta a versão 1,"), "{reason}");
+    assert!(!reason.contains("alterou"), "{reason}");
     let stopped = "select count(*) from integrity_failures";
     assert_eq!(server.company.get::<i64>(&mut app, stopped).await, 0);
 
-    // With another company, the doubt can't keep it from working, and no check stops the first one.
+    // In an older installation nobody knows which key it was. With another company, the doubt can't keep it
+    // from working, and no check stops the first one.
+    let mut admin = postgres.connect(ADMIN).await;
+    let forget = "set session_replication_role = replica;
+        update signing_keys set public_key = null";
+    admin.execute(forget).await.unwrap();
+    let reason = refused(outside.clone()).await;
+    assert!(
+        reason.contains("foram os documentos que alguém alterou"),
+        "{reason}"
+    );
     let another = common::Company::new(postgres, 1).await;
-    let services = Services::open(&outside).await.unwrap();
+    let services = Services::open(&outside, common::producer()).await.unwrap();
     assert!(services.check_all(LONG).await);
     assert_eq!(server.company.get::<i64>(&mut app, stopped).await, 0);
     let company = services.access.company(another.id, &another.ana).await;
@@ -128,14 +168,13 @@ async fn wrong_keys_stop_no_company() {
 
     // One document that was changed isn't a wrong key: the program starts, and stops the company.
     fs::write(&right, &kept).unwrap();
-    let mut admin = postgres.connect(ADMIN).await;
     let change = format!(
         "set session_replication_role = replica;
          update documents set customer_name = 'Outro' where id = '{}'",
         documents[1]
     );
     admin.execute(AssertSqlSafe(change)).await.unwrap();
-    let services = Services::open(&outside).await.unwrap();
+    let services = Services::open(&outside, common::producer()).await.unwrap();
     services.check_all(LONG).await;
     assert_eq!(server.company.get::<i64>(&mut app, stopped).await, 1);
 }
@@ -183,7 +222,8 @@ async fn the_program_waits_for_postgres() {
     let mut place = Place::new().await;
     let outside = place.outside.clone();
     place.postgres.crash();
-    let opening = tokio::spawn(async move { Services::open(&outside).await.map(drop) });
+    let opening =
+        tokio::spawn(async move { Services::open(&outside, common::producer()).await.map(drop) });
     sleep(5 * SHORT).await;
     assert!(!opening.is_finished());
     place.postgres.restart();

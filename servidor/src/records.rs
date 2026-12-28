@@ -2,16 +2,18 @@
 //! The records of customers and products. The first document locks part of each one (Despacho n.º
 //! 8632/2014, 3.3.3 to 3.3.5), and the database is what keeps it.
 
-use crate::access::Session;
+use crate::access::{Session, begin_for};
 use crate::draft::{DraftCustomer, DraftProduct};
 use crate::issue::{FINAL_CONSUMER_NIF, IssueError, Issuer};
 use crate::letters::{has_unseen, missing_letters};
+use crate::list::{LONGEST_PAGE, Page};
 use crate::problem::{FieldProblem, ProblemCode, check_letters, text_in, text_problem};
 use crate::saft::is_generated;
 use crate::writing::{begin_to_write, finish_writing};
 use open_fatura_motor::{TaxRegion, is_likely_nif};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
+use sqlx::AssertSqlSafe;
 use sqlx::postgres::PgConnection;
 use sqlx::types::Json;
 use std::{error, fmt};
@@ -160,9 +162,15 @@ trait Record: DeserializeOwned + Send + Unpin + 'static {
     /// They take the identifier and the content.
     const INSERT: &'static str;
     const UPDATE: &'static str;
-    /// They take the identifier.
-    const LOCK: &'static str;
-    const READ: &'static str;
+    const TABLE: &'static str;
+    /// The record as [`Self`] reads it, from a row of the table.
+    const JSON: &'static str;
+    /// The lists are in the order of this one.
+    const TITLE: &'static str;
+    /// Where someone can look for part of a text.
+    const LOOKED_IN: &'static str;
+
+    fn id(&self) -> Uuid;
 
     fn revision(&self) -> i64;
 
@@ -176,11 +184,26 @@ trait Record: DeserializeOwned + Send + Unpin + 'static {
     /// Whether a document already locked a field, and the new content leaves it as it is.
     fn keeps(&self, content: &Self::Content, field: &str) -> bool;
 
+    /// Nobody else changes it until the end of the transaction.
+    async fn lock(tx: &mut PgConnection, id: Uuid) -> Result<(), sqlx::Error> {
+        // Safe, because it's written here.
+        let lock = AssertSqlSafe(format!(
+            "select from {} where company_id = current_company() and id = $1 for no key update",
+            Self::TABLE
+        ));
+        sqlx::query(lock).bind(id).execute(tx).await?;
+        Ok(())
+    }
+
     async fn read(tx: &mut PgConnection, id: Uuid) -> Result<Option<Self>, sqlx::Error> {
-        let record: Option<Json<Self>> = sqlx::query_scalar(Self::READ)
-            .bind(id)
-            .fetch_optional(tx)
-            .await?;
+        // Safe, because both are written here.
+        let read = AssertSqlSafe(format!(
+            "select {} from {} where company_id = current_company() and id = $1",
+            Self::JSON,
+            Self::TABLE
+        ));
+        let record: Option<Json<Self>> =
+            sqlx::query_scalar(read).bind(id).fetch_optional(tx).await?;
         Ok(record.map(|Json(record)| record))
     }
 }
@@ -212,17 +235,21 @@ impl Record for SavedCustomer {
                 country text, is_taxable_person boolean
             )
             where company_id = current_company() and id = $1";
-    const LOCK: &'static str = "
-        select from customers where company_id = current_company() and id = $1 for no key update";
-    const READ: &'static str = "
-        select jsonb_build_object('id', id, 'revision', revision, 'has_documents', has_documents,
-                'content', jsonb_build_object('code', code, 'nif', nif, 'name', name,
+    const TABLE: &'static str = "customers";
+    const TITLE: &'static str = "name";
+    const LOOKED_IN: &'static str = "concat_ws(chr(10), name, code, nif)";
+    const JSON: &'static str = "
+        jsonb_build_object('id', id, 'revision', revision, 'has_documents', has_documents, 'content',
+                jsonb_build_object('code', code, 'nif', nif, 'name', name,
                     'address', nullif(address, 'Desconhecido'),
                     'city', nullif(city, 'Desconhecido'),
                     'postal_code', nullif(postal_code, 'Desconhecido'),
                     'country', nullif(country, 'Desconhecido'),
-                    'is_taxable_person', is_taxable_person))
-            from customers where company_id = current_company() and id = $1";
+                    'is_taxable_person', is_taxable_person))";
+
+    fn id(&self) -> Uuid {
+        self.id
+    }
 
     fn revision(&self) -> i64 {
         self.revision
@@ -269,13 +296,17 @@ impl Record for SavedProduct {
                 description = p.description, unit = p.unit
             from jsonb_to_record($2) as p(code text, kind text, description text, unit text)
             where company_id = current_company() and id = $1";
-    const LOCK: &'static str = "
-        select from products where company_id = current_company() and id = $1 for no key update";
-    const READ: &'static str = "
-        select jsonb_build_object('id', id, 'revision', revision, 'has_documents', has_documents,
-                'content', jsonb_build_object('code', code, 'kind', kind, 'description', description,
-                    'unit', unit))
-            from products where company_id = current_company() and id = $1";
+    const TABLE: &'static str = "products";
+    const TITLE: &'static str = "description";
+    const LOOKED_IN: &'static str = "concat_ws(chr(10), description, code)";
+    const JSON: &'static str = "
+        jsonb_build_object('id', id, 'revision', revision, 'has_documents', has_documents, 'content',
+                jsonb_build_object('code', code, 'kind', kind, 'description', description,
+                    'unit', unit))";
+
+    fn id(&self) -> Uuid {
+        self.id
+    }
 
     fn revision(&self) -> i64 {
         self.revision
@@ -412,6 +443,43 @@ fn in_record(mut problems: Vec<FieldProblem>) -> Vec<FieldProblem> {
     problems
 }
 
+/// A text without accents and in small letters, so that `joao` finds `João` and `Álvaro` isn't after `Zulmira`.
+/// It's always the same, whatever the language of the database.
+fn simple(text: &str) -> String {
+    format!(
+        "lower(regexp_replace(normalize({text}, NFD), '[\\u0300-\\u036f]', '', 'g') collate pg_c_utf8)"
+    )
+}
+
+/// The longest search, in characters. A name, a code and a NIF together have fewer.
+const LONGEST_SEARCH: usize = 300;
+
+/// The most pieces of a search, because each one is looked for in every record. Each piece is a word, and the last
+/// one has all the words that are left, in the order they were written.
+const MOST_WORDS: usize = 8;
+
+/// A pattern for each word, or nothing if there are none. Whatever is special in a pattern counts as it is.
+fn patterns(search: &str) -> Option<Vec<String>> {
+    let mut words: Vec<_> = search.split_whitespace().collect();
+    let rest = words.split_off(words.len().min(MOST_WORDS - 1)).join(" ");
+    words.extend((!rest.is_empty()).then_some(rest.as_str()));
+    let pattern = |word: &&str| {
+        let escaped = word
+            .replace('\\', r"\\")
+            .replace('%', r"\%")
+            .replace('_', r"\_");
+        format!("%{escaped}%")
+    };
+    (!words.is_empty()).then(|| words.iter().map(pattern).collect())
+}
+
+impl SavedCustomer {
+    fn with_warnings(mut self) -> Self {
+        self.warnings = in_record(customer_warnings(&self.content.in_draft(self.id)));
+        self
+    }
+}
+
 impl CustomerContent {
     /// The same content as the database gives it back.
     fn as_saved(&self) -> Self {
@@ -483,20 +551,143 @@ impl Issuer {
         let result = self
             .save_record::<SavedCustomer>(company, session, id, revision, &content, problems)
             .await;
-        let warn = |saved: &mut SavedCustomer| {
-            saved.warnings = in_record(customer_warnings(&saved.content.in_draft(id)));
-        };
         match result {
-            Ok(mut saved) => {
-                warn(&mut saved);
-                Ok(saved)
-            }
-            Err(RecordError::Changed(mut saved)) => {
-                warn(&mut saved);
-                Err(RecordError::Changed(saved))
+            Ok(saved) => Ok(saved.with_warnings()),
+            Err(RecordError::Changed(saved)) => {
+                Err(RecordError::Changed(Box::new(saved.with_warnings())))
             }
             Err(error) => Err(error),
         }
+    }
+
+    pub async fn customer(
+        &self,
+        company: Uuid,
+        session: &Session,
+        id: Uuid,
+    ) -> Result<SavedCustomer, IssueError> {
+        let customer: SavedCustomer = self.record(company, session, id).await?;
+        Ok(customer.with_warnings())
+    }
+
+    /// The customers of a company, by name. Each word of `search` is part of the name, the code or the NIF, with
+    /// or without accents. `after` is the [`Page::next`] of the page before. If someone changes the name of the
+    /// last one of a page, the next page goes on from its new place.
+    pub async fn list_customers(
+        &self,
+        company: Uuid,
+        session: &Session,
+        search: Option<&str>,
+        after: Option<&str>,
+        limit: u16,
+    ) -> Result<Page<SavedCustomer>, IssueError> {
+        let page = self.list_records(company, session, search, after, limit);
+        let Page { items, next } = page.await?;
+        let items = items.into_iter().map(SavedCustomer::with_warnings);
+        Ok(Page {
+            items: items.collect(),
+            next,
+        })
+    }
+
+    pub async fn product(
+        &self,
+        company: Uuid,
+        session: &Session,
+        id: Uuid,
+    ) -> Result<SavedProduct, IssueError> {
+        self.record(company, session, id).await
+    }
+
+    /// The products of a company, by description. The rest is as in [`Self::list_customers`].
+    pub async fn list_products(
+        &self,
+        company: Uuid,
+        session: &Session,
+        search: Option<&str>,
+        after: Option<&str>,
+        limit: u16,
+    ) -> Result<Page<SavedProduct>, IssueError> {
+        self.list_records(company, session, search, after, limit)
+            .await
+    }
+
+    async fn record<T: Record>(
+        &self,
+        company: Uuid,
+        session: &Session,
+        id: Uuid,
+    ) -> Result<T, IssueError> {
+        let mut tx = begin_for(&self.pool, company, session).await?;
+        T::read(&mut tx, id).await?.ok_or(IssueError::NotFound)
+    }
+
+    async fn list_records<T: Record>(
+        &self,
+        company: Uuid,
+        session: &Session,
+        search: Option<&str>,
+        after: Option<&str>,
+        limit: u16,
+    ) -> Result<Page<T>, IssueError> {
+        let limit = limit.clamp(1, LONGEST_PAGE);
+        let mut tx = begin_for(&self.pool, company, session).await?;
+        if search.is_some_and(|it| it.chars().count() > LONGEST_SEARCH) {
+            return Ok(Page {
+                items: Vec::new(),
+                next: None,
+            });
+        }
+        // Records never go away, so the identifier of the last one is enough to go on from it. Its name would
+        // stay in the logs of whoever is in front of the server.
+        let after: Option<(Uuid, String)> = match after {
+            None => None,
+            Some(cursor) => {
+                let id = cursor.parse().map_err(|_| IssueError::InvalidCursor)?;
+                // Safe, because everything that goes in is written here, as below.
+                let find = AssertSqlSafe(format!(
+                    "select {} from {} where company_id = current_company() and id = $1",
+                    simple(T::TITLE),
+                    T::TABLE
+                ));
+                let place = sqlx::query_scalar(find).bind(id).fetch_optional(&mut *tx);
+                Some((id, place.await?.ok_or(IssueError::InvalidCursor)?))
+            }
+        };
+        // Only the ones of the page are turned into JSON. It reads every record of the company, which has
+        // thousands and not millions. The patterns are worked out once, and the text once for each record.
+        let list = AssertSqlSafe(format!(
+            "select {json} as record from (
+                 select id as found, {place} as place from {table}
+                 where company_id = current_company()
+                     and ($1::text[] is null or {looked_in} like all (
+                         (select array_agg({pattern}) from unnest($1) as words(word))::text[]
+                     ))
+             ) as found join {table} on company_id = current_company() and id = found
+             where $2::uuid is null or (place, id) > ($3::text, $2)
+             order by place, id limit $4",
+            json = T::JSON,
+            table = T::TABLE,
+            place = simple(T::TITLE),
+            looked_in = simple(T::LOOKED_IN),
+            pattern = simple("word"),
+        ));
+        let mut rows: Vec<Json<T>> = sqlx::query_scalar(list)
+            .bind(search.and_then(patterns))
+            .bind(after.as_ref().map(|(id, _)| id))
+            .bind(after.as_ref().map(|(_, place)| place))
+            // One more, to know if there is another page.
+            .bind(i64::from(limit) + 1)
+            .fetch_all(&mut *tx)
+            .await?;
+        let has_more = rows.len() > usize::from(limit);
+        rows.truncate(limit.into());
+        let items: Vec<T> = rows.into_iter().map(|Json(record)| record).collect();
+        let last = items.last().filter(|_| has_more);
+        Ok(Page {
+            next: last.map(|last| last.id().to_string()),
+            items,
+        })
     }
 
     /// Creates a product. Asking twice for the same one gives the one that exists.
@@ -566,7 +757,7 @@ impl Issuer {
         let mut asked = content.clone();
         if let Some(revision) = revision {
             // The next statement sees what someone saved while this one waited.
-            sqlx::query(T::LOCK).bind(id).execute(&mut *tx).await?;
+            T::lock(&mut tx, id).await?;
             let saved = T::read(&mut tx, id).await?;
             let saved = saved.ok_or(RecordError::Other(IssueError::NotFound))?;
             if saved.revision() != revision {

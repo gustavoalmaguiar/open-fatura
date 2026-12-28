@@ -17,6 +17,7 @@ A regra geral é esta: o que nunca pode falhar está na própria base de dados. 
 | `documents`, `document_lines` | Documentos emitidos, com uma cópia dos dados de quem emite, do cliente, dos artigos e das taxas. Cada linha de uma nota diz que linha de que fatura corrige, e porquê | **Nunca** |
 | `cancellations` | Quem anulou, quando e porquê. Uma por documento, no máximo | Nunca. Só se acrescenta |
 | `audit_log` | Ações sensíveis | Nunca. Só se acrescenta |
+| `signing_keys` | Que chave é cada versão, com a própria chave pública. É da instalação, e não de uma empresa | Nunca. Só se acrescenta |
 | `integrity_failures` | Alterações encontradas em documentos emitidos | Só para fechar, com um relatório |
 | `sign_ins` | Nome de entrada de cada pessoa e um resumo da palavra-passe | Sim |
 | `sessions`, `access_codes`, `failed_sign_ins` | Sessões, códigos de uso único e tentativas falhadas, só com resumos | Sim, e apagam-se depois de acabarem |
@@ -32,7 +33,7 @@ O documento fica com o identificador do rascunho de onde veio. É isso que imped
 | `open_fatura_owner` | Criar e mudar as tabelas | Alterar ou apagar documentos, ver linhas sem dizer a empresa |
 | `open_fatura_app` | A aplicação | O mesmo, e também ver uma empresa sem a sessão de alguém que lá trabalhe, escrever diretamente em documentos ou em pessoas e empresas, ou mudar o último número de uma série |
 | `open_fatura_access` | Ser dona das funções que sabem quem trabalha em que empresa. Ninguém se liga com ela | Ler documentos, clientes, artigos ou rascunhos |
-| `open_fatura_checks` | A verificação diária: listar as empresas e ler os documentos de uma de cada vez | Emitir, anular, ler clientes, rascunhos ou pessoas. Só escreve em `integrity_failures`, para parar uma empresa |
+| `open_fatura_checks` | A verificação diária: listar as empresas e ler os documentos de uma de cada vez | Emitir, anular, ler clientes, rascunhos ou pessoas. Só escreve em `integrity_failures`, para parar uma empresa, e em `signing_keys`, para dizer uma vez que chave é uma versão antiga |
 
 Nenhuma pode ser superutilizador nem ter `BYPASSRLS`. A separação entre empresas não se aplica a essas contas, e as migrações recusam-nas.
 
@@ -224,15 +225,25 @@ Nos dois casos, a assinatura não bate certo com o documento. Mas uma chave troc
 | A chave dessa versão fez a assinatura, mas para outros dados | O documento foi alterado |
 | Outra chave, que já deu provas, fez a assinatura | A versão da chave foi alterada |
 | Nenhuma chave a fez, e a dessa versão já deu provas noutro documento | A assinatura foi alterada |
-| Nenhuma chave a fez, e a dessa versão ainda não deu provas | Não se sabe. A empresa não pára, mas o documento não se mostra nem se emite a seguir a ele. As outras séries continuam, até alguém [confirmar a chave](servidor-http.md#arrancar-e-parar) |
+| Nenhuma chave a fez, e a dessa versão ainda não deu provas. Só numa instalação antiga | Não se sabe. A empresa não pára, mas o documento não se mostra nem se emite a seguir a ele. As outras séries continuam, até alguém [confirmar a chave](servidor-http.md#arrancar-e-parar) |
 
-**Um número de versão é de uma só chave, para sempre.** Se uma chave nova ficar com o número de uma antiga e assinar um documento, dá provas nesse número, e os documentos da antiga passam a parecer alterados. O programa ainda não o impede, por isso cabe a quem cria a chave.
+**Um número de versão é de uma só chave, para sempre.** Se uma chave nova ficasse com o número de uma antiga, os documentos da antiga passavam a parecer alterados. Isto é uma conclusão nossa: o [Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf) só pede que as versões sejam números inteiros seguidos (2.1.3) e que o produtor comunique a mudança (2.1.4). Por isso, a base de dados guarda em `signing_keys` que chave é cada versão:
 
-Uma chave dá provas quando fez a assinatura de um documento, de qualquer empresa, que diz ser da versão dela. Com RSA, a chave pública chega para saber se uma assinatura foi feita pelo seu par, mesmo sem saber para quê (`PublicKey::made`, no motor).
+- **O primeiro documento de uma versão regista a chave**, na mesma transação, dentro de `issue_document`. A aplicação não tem outra maneira de lá escrever, nem lê a tabela. Se já lá estiver outra chave, o documento não se grava, não se gasta o número e a emissão responde `KeyReused`. O programa de assinatura só diz a versão com a assinatura, por isso confere-se depois de assinar e antes de gravar. Essa assinatura não sai da memória.
+- **Dois primeiros documentos ao mesmo tempo** não se bloqueiam. O registo é o último passo que pode esperar, e espera só que o outro acabe de gravar. Depois disso, ninguém volta a esperar.
+- **Ninguém muda nem apaga uma linha**, nem a dona das tabelas.
+- **Numa instalação que já tinha documentos**, a migração só sabe os números das versões. Uma versão fica sem chave até um documento provar qual é, ao arrancar ou na verificação diária (`prove_key`). Até lá não serve para emitir em nenhuma empresa, e a resposta é `KeyNotProved`. É o que acontece se só uma empresa tiver documentos dessa chave e o que a provava tiver sido alterado. A saída é usar uma chave nova com um número novo.
+- **Se duas chaves já tiveram o mesmo número antes de esta tabela existir**, fica registada a primeira que se provar, e as empresas com documentos da outra param na verificação seguinte, mesmo que ninguém os tenha alterado. Os dois documentos dizem a mesma versão, por isso não há maneira de os distinguir. Só pode ter acontecido em experiências, porque nenhuma versão emitiu ainda documentos a sério: começa outra base de dados.
+- **Uma cópia de segurança reposta não conhece as versões usadas depois dela.** Os números continuam gastos, porque os documentos que assinaram já podem ter saído. Repõe a base de dados, mas nunca a pasta das chaves por uma mais antiga, e dá à chave nova o número a seguir ao maior que alguma vez usaste.
+- **A pasta das chaves é que manda.** A cópia na base de dados serve para comparar e para a [recuperar](servidor-http.md#recuperar-as-chaves-públicas), e nunca chega para dar um documento por bom: quem alterasse os documentos na base de dados podia trocar lá também a chave.
 
-Só a última linha deixa dúvidas. É preciso que alguém tenha inventado uma assinatura, refeito o resumo, e que nenhum outro documento use essa chave. O documento seguinte da série tira a dúvida, porque a assinatura dele cobre a anterior.
+Uma chave dá provas quando é a que está registada ou, se ainda não houver nenhuma, quando fez a assinatura de um documento, de qualquer empresa, que diz ser da versão dela. Com RSA, a chave pública chega para saber se uma assinatura foi feita pelo seu par, mesmo sem saber para quê (`PublicKey::made`, no motor).
 
-`Checker::wrong_keys` pergunta isto ao arrancar, só com o primeiro e o último documento de cada série, para não atrasar quem está à espera: com 1000 empresas e 10 mil séries, demora 0,9 s na máquina das [medições](#medições). O programa só se recusa a arrancar se a dúvida for de mais de uma empresa, ou se não houver outras. Uma chave antiga trocada que só apareça a meio das séries encontra-se na verificação de todos os documentos, que também não pára ninguém por isso.
+Só a última linha deixa dúvidas, e só enquanto a versão não estiver registada. É preciso que alguém tenha inventado uma assinatura, refeito o resumo, e que nenhum outro documento use essa chave. O documento seguinte da série tira a dúvida, porque a assinatura dele cobre a anterior.
+
+`Checker::wrong_keys` corre ao arrancar. Se faltar uma chave registada, ou se for outra, o programa não arranca. Se todas estiverem registadas, não lê nenhum documento.
+
+Para as que não estão, procura a prova no primeiro e no último documento de cada série, para não atrasar quem está à espera: com 1000 empresas e 10 mil séries, demora 0,9 s na máquina das [medições](#medições). Nesse caso, só se recusa a arrancar se a dúvida for de mais de uma empresa, ou se não houver outras. Uma chave antiga que só apareça a meio das séries encontra-se na verificação de todos os documentos, que também não pára ninguém por isso.
 
 ## Exportar o SAF-T
 
@@ -335,9 +346,13 @@ A revisão conta o que as pessoas mudam. Não sobe quando o primeiro documento b
 
 **Repetir um pedido.** Com uma revisão antiga, mas o mesmo conteúdo que lá está, é um sucesso: ou a resposta se perdeu, ou outra pessoa gravou o mesmo, e nenhum trabalho se perde. Ao criar é igual. As fichas de antes desta migração começam na revisão 1.
 
+**Procurar.** `list_customers` procura no nome, no código e no NIF, e `list_products` na descrição e no código. Cada palavra pode estar em qualquer um deles e por qualquer ordem: `joao silva` encontra `João Manuel Silva`, e `599 999 993` encontra o NIF. A partir da oitava palavra, o resto procura-se junto, tal como foi escrito. Um texto com mais de 300 letras não encontra nada, porque nenhuma ficha tem tantas. Os acentos e as maiúsculas não contam: `joao` encontra `João`, e `Álvaro` aparece no `A`. Não depende da língua com que a base de dados foi criada. Cada pesquisa lê todas as fichas da empresa. São milhares, e não milhões, por isso não há um índice: com 20 mil clientes, uma pesquisa levou entre 60 e 145 milissegundos num MacBook com M5 Pro, só na base de dados.
+
 ## Listas
 
 Os documentos vêm do mais recente para o mais antigo, pela hora a que foram gravados. Os do mesmo segundo seguem o número dentro da série. O identificador não serve de ordem, porque vem do rascunho. Podem pedir-se só os de um cliente. Uma nota diz que fatura corrige, e uma fatura diz se tem uma nota de crédito que ainda conte. Os rascunhos vêm pela ordem em que foram criados, que não muda enquanto alguém passa as páginas. Nos que já existiam, essa data vem do identificador, se ele a tiver.
+
+As fichas vêm por nome ou por descrição. Para continuar, basta o identificador da última, e o nome de um cliente não fica nos registos de ninguém. Se alguém mudar entretanto o nome dessa ficha, a página seguinte continua a partir do sítio novo, e pode saltar ou repetir algumas.
 
 Cada página continua a partir da última linha da anterior, e não de um número de página. Assim, ler a página do meio custa o mesmo que ler a primeira, e nada se repete se alguém emitir entretanto. Não há total, porque contar obrigava a ler a empresa inteira.
 

@@ -6,7 +6,7 @@
 mod common;
 
 use common::{APP, Company, Server, Signing};
-use open_fatura_servidor::is_migrated;
+use open_fatura_servidor::{Issuer, is_migrated};
 use sqlx::Executor;
 use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -51,6 +51,13 @@ impl Place {
     }
 }
 
+/// The program here has no producer, so it only takes what was issued by a version with a real one.
+async fn issuer(place: &Place) -> Issuer {
+    let Place { postgres, signing } = place;
+    let producer = common::real_producer();
+    common::issuer_by(producer, postgres, signing.key(), signing.program()).await
+}
+
 struct Running {
     child: Child,
     address: String,
@@ -62,15 +69,22 @@ impl Running {
         let mut program = program();
         program.arg("serve").envs(place.variables());
         let mut child = program.spawn().unwrap();
-        let mut log = BufReader::new(child.stderr.take().unwrap());
-        let mut line = String::new();
-        log.read_line(&mut line).unwrap();
-        let address = line.trim().strip_prefix("ready at ").unwrap().into();
-        Self {
+        let log = BufReader::new(child.stderr.take().unwrap());
+        // Before anything that can fail, because this is what ends the program.
+        let mut running = Self {
             child,
-            address,
+            address: String::new(),
             log,
-        }
+        };
+        // Until there is a producer to put in it (src/producer.rs).
+        let line = running.next_line();
+        assert!(
+            line.starts_with("Esta versão não emite documentos"),
+            "{line}"
+        );
+        let line = running.next_line();
+        running.address = line.trim().strip_prefix("ready at ").unwrap().into();
+        running
     }
 
     fn connect(&self) -> TcpStream {
@@ -201,8 +215,14 @@ async fn nothing_of_a_request_gets_to_the_log() {
         ("SEGREDO /app/session".into(), "application/json", ""),
     ] {
         let length = body.len();
+        // Without it, nobody would look at the body of a record.
+        let new = if line.starts_with("PUT ") {
+            "If-None-Match: *\r\n"
+        } else {
+            ""
+        };
         answers.push(running.send(&format!(
-            "{line} HTTP/1.1\r\n{common}Content-Type: {kind}\r\nContent-Length: {length}\r\n\r\n{body}"
+            "{line} HTTP/1.1\r\n{common}{new}Content-Type: {kind}\r\nContent-Length: {length}\r\n\r\n{body}"
         )));
     }
     // What Postgres says when something is wrong there can have a whole row.
@@ -330,9 +350,9 @@ async fn a_wrong_start_says_why() {
 #[tokio::test]
 async fn it_checks_the_documents_when_it_starts() {
     let place = Place::new().await;
-    let Place { postgres, signing } = &place;
+    let postgres = &place.postgres;
     let company = Company::new(postgres, 1).await;
-    let issuer = common::issuer(postgres, signing.key(), signing.program()).await;
+    let issuer = issuer(&place).await;
     let mut app = postgres.connect(APP).await;
     for _ in 0..2 {
         let draft = company.draft(&mut app).await;
@@ -358,9 +378,9 @@ async fn it_checks_the_documents_when_it_starts() {
 #[tokio::test]
 async fn the_log_says_which_company_stopped() {
     let place = Place::new().await;
-    let Place { postgres, signing } = &place;
+    let postgres = &place.postgres;
     let company = Company::new(postgres, 1).await;
-    let issuer = common::issuer(postgres, signing.key(), signing.program()).await;
+    let issuer = issuer(&place).await;
     let mut app = postgres.connect(APP).await;
     let mut admin = postgres.connect(common::ADMIN).await;
     let mut running = Running::start(&place);
@@ -458,4 +478,105 @@ async fn the_tables_are_made_with_a_command() {
         assert!(output.stderr.is_empty());
     }
     assert!(is_migrated(&mut app).await.unwrap());
+}
+
+/// Someone put the database back in another machine, and lost the folder. What comes from the database is
+/// only used after someone confirms it.
+#[tokio::test]
+async fn a_lost_key_comes_back_from_the_database() {
+    let place = Place::new().await;
+    let keys = place.postgres.folder().join("lost");
+    std::fs::create_dir(&keys).unwrap();
+    let run = |command: &str| {
+        let mut program = program();
+        program.arg(command).envs(place.variables());
+        let output = program.env("OPEN_FATURA_KEYS", &keys).output().unwrap();
+        let said = [output.stdout, output.stderr].concat();
+        (output.status.success(), String::from_utf8(said).unwrap())
+    };
+    let (is_right, said) = run("recover-keys");
+    assert!(!is_right && said.contains("ainda não tem chaves"), "{said}");
+    let issuer = issuer(&place).await;
+    let mut app = place.postgres.connect(APP).await;
+    let company = Company::new(&place.postgres, 1).await;
+    let draft = company.draft(&mut app).await;
+    company.issue(&issuer, draft).await.unwrap();
+    // One that isn't the one in the folder, and one from before the database kept them.
+    let second = Signing::with_version(&place.postgres, 2);
+    let others = format!(
+        "insert into signing_keys (version, public_key) values (2, '{}'), (3, null)",
+        second.key_text()
+    );
+    let mut owner = place.postgres.connect(common::OWNER).await;
+    owner.execute(sqlx::AssertSqlSafe(others)).await.unwrap();
+
+    let (is_right, said) = run("serve");
+    assert!(
+        !is_right && said.contains("open-fatura recover-keys"),
+        "{said}"
+    );
+    // One of them is there, and is another.
+    std::fs::copy(place.signing.keys().join("1.txt"), keys.join("2.txt")).unwrap();
+    let (is_right, said) = run("serve");
+    assert!(!is_right && said.contains("Falta a versão 1,"), "{said}");
+    // The second time gives the same.
+    for _ in 0..2 {
+        let (is_right, said) = run("recover-keys");
+        assert!(is_right, "{said}");
+        for told in [
+            "Versão 1: ficou em 1.por-confirmar.",
+            "Versão 2: 2.txt é outra chave.",
+            "Versão 3: a base de dados não a tem",
+            "openssl pkey -in <chave privada> -pubout | diff - 1.por-confirmar",
+        ] {
+            assert!(said.contains(told), "{told}: {said}");
+        }
+    }
+    // As the signing program and `openssl` write it.
+    let made = std::fs::read(place.signing.keys().join("1.txt")).unwrap();
+    let waiting = keys.join("1.por-confirmar");
+    assert_eq!(std::fs::read(&waiting).unwrap(), made);
+    let (is_right, said) = run("serve");
+    assert!(!is_right && said.contains("ninguém a confirmou"), "{said}");
+    assert!(
+        said.contains("não a confirme: fale com quem produz"),
+        "{said}"
+    );
+    // With the right one there too, changing the name would lose it.
+    std::fs::write(keys.join("1.txt"), &made).unwrap();
+    let (is_right, said) = run("serve");
+    assert!(
+        !is_right && said.contains("Tire de lá 1.por-confirmar"),
+        "{said}"
+    );
+    assert!(!said.contains("no nome"), "{said}");
+    std::fs::remove_file(keys.join("1.txt")).unwrap();
+    std::fs::write(&waiting, "outra coisa").unwrap();
+    let (is_right, _) = run("recover-keys");
+    assert!(!is_right);
+    assert_eq!(std::fs::read(&waiting).unwrap(), b"outra coisa");
+    std::fs::rename(&waiting, keys.join("other")).unwrap();
+    std::fs::write(keys.join("1.txt"), &made).unwrap();
+    let (is_right, said) = run("recover-keys");
+    assert!(is_right && said.contains("1.txt é a mesma."), "{said}");
+    assert!(!said.contains("openssl"), "{said}");
+
+    // With the right ones it starts, and says which version can't be used yet.
+    std::fs::remove_file(keys.join("other")).unwrap();
+    std::fs::copy(second.keys().join("2.txt"), keys.join("2.txt")).unwrap();
+    let mut program = program();
+    program.arg("serve").envs(place.variables());
+    let mut child = program.env("OPEN_FATURA_KEYS", &keys).spawn().unwrap();
+    let mut log = BufReader::new(child.stderr.take().unwrap()).lines();
+    let said = log.next().unwrap().unwrap();
+    let no_producer = log.next().unwrap().unwrap();
+    let ready = log.next().unwrap().unwrap();
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert!(said.contains("which key version 3 is"), "{said}");
+    assert!(
+        no_producer.contains("não diz quem a produz"),
+        "{no_producer}"
+    );
+    assert!(ready.starts_with("ready at "), "{ready}");
 }

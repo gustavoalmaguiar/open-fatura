@@ -3,13 +3,15 @@
 //! are in Portuguese, with what to do. Nothing that Postgres says goes in them.
 
 use crate::config::{Database, Outside};
+use crate::keys::{NOTHING_TO_COMPARE, TO_CONFIRM};
 use crate::log::{self, Cause};
 use crate::people::cause;
+use crate::producer;
 use crate::serve::Limits;
 use open_fatura_motor::PublicKey;
 use open_fatura_servidor::{
     Access, Checker, IssueError, Issuer, Keys, PrintingProgram, Producer, SessionLimits,
-    SigningProgram, is_migrated, migrate,
+    SigningProgram, WrongKey, is_migrated, migrate,
 };
 use sqlx::postgres::{PgConnectOptions, PgConnection, PgPool, PgPoolOptions};
 use sqlx::{Connection, Error};
@@ -24,7 +26,7 @@ use tokio::time::{sleep, timeout};
 /// The accounts that `servidor/setup.sql` makes.
 const OWNER: &str = "open_fatura_owner";
 const APP: &str = "open_fatura_app";
-const CHECKS: &str = "open_fatura_checks";
+pub(crate) const CHECKS: &str = "open_fatura_checks";
 
 /// Postgres takes 100 in all, unless someone changes it. A new version runs at the same time as the old
 /// one for a moment, and whoever looks after the server also needs some.
@@ -68,23 +70,9 @@ pub(crate) struct Services {
     pulse: PgConnectOptions,
 }
 
-/// Who makes the program, for the header of training documents (Despacho n.º 8632/2014, 1.5). It isn't in
-/// the configuration, because whoever installs the program can't put their own company there: it's put
-/// in each version when it's published. It isn't here either, or a changed version would have our name. There
-/// is none yet, and then nothing can be issued, because the header would be blank.
-fn producer() -> Producer {
-    Producer {
-        nif: String::new(),
-        name: String::new(),
-        address: String::new(),
-        city: String::new(),
-        postal_code: String::new(),
-    }
-}
-
 impl Services {
     /// Waits for Postgres, if it isn't there yet, and refuses to start if something else is wrong.
-    pub async fn open(outside: &Outside) -> Result<Self, String> {
+    pub async fn open(outside: &Outside, producer: Producer) -> Result<Self, String> {
         let keys = read_keys(&outside.keys)?;
         let printing = printing_program(&outside.printing)?;
         ready(&outside.database).await?;
@@ -93,7 +81,7 @@ impl Services {
         let access = Access::new(app.clone(), limits).await;
         let access = access.map_err(|error| refused(&error, APP))?;
         let signer = SigningProgram::new(&outside.signing);
-        let issuer = Issuer::new(app, keys.clone(), signer, producer()).await;
+        let issuer = Issuer::new(app, keys.clone(), signer, producer.clone()).await;
         let checks = pool(&outside.database, CHECKS, CONNECTIONS_TO_CHECK).await?;
         let checker = Checker::new(checks, keys).await;
         let services = Self {
@@ -104,6 +92,8 @@ impl Services {
             pulse: options(&outside.database, CHECKS)?,
         };
         services.check_keys().await?;
+        let before = services.checker.producers().await;
+        producer::check(&before.map_err(|error| refused(&error, CHECKS))?, &producer)?;
         Ok(services)
     }
 
@@ -112,15 +102,29 @@ impl Services {
         let wrong = self.checker.wrong_keys().await;
         let wrong = wrong.map_err(|error| refused(&error, CHECKS))?;
         if wrong.is_empty() {
+            self.say_unproved_keys().await;
             return Ok(());
         }
-        let versions: Vec<_> = wrong.iter().map(u32::to_string).collect();
-        Err(format!(
-            "As chaves públicas em OPEN_FATURA_KEYS não são as que assinaram os documentos. Faltam ou estão \
-             trocadas as da versão {}. Nenhuma empresa foi parada. Se as chaves forem as certas, foram os \
-             documentos que alguém alterou: veja docs/base-de-dados.md.",
-            versions.join(", ")
-        ))
+        let mut said = vec![
+            "As chaves públicas em OPEN_FATURA_KEYS não estão certas. Nenhuma empresa foi parada."
+                .to_string(),
+        ];
+        said.extend(wrong.iter().map(|(version, why)| match why {
+            WrongKey::Missing => format!(
+                "Falta a versão {version}, que já assinou documentos. Reponha {version}.txt de uma cópia ou a \
+                 partir da chave privada. Se não tiver nenhuma, corra: open-fatura recover-keys"
+            ),
+            WrongKey::Another => format!(
+                "{version}.txt não é a chave que a base de dados conhece como a versão {version}. Se pôs lá uma \
+                 chave nova, dê-lhe um número novo e reponha a antiga. Se não mexeu nas chaves, não as troque: \
+                 veja em docs/servidor-http.md como as confirmar."
+            ),
+            WrongKey::Unproved => format!(
+                "A versão {version} falta, ou não é a que assinou os documentos. Se for a certa, foram os \
+                 documentos que alguém alterou: veja docs/base-de-dados.md."
+            ),
+        }));
+        Err(said.join("\n"))
     }
 
     /// Checks every document when the program starts and once a day (docs/base-de-dados.md), and forgets
@@ -220,7 +224,16 @@ impl Services {
             }
         }
         log::checked(checked);
+        self.say_unproved_keys().await;
         is_whole
+    }
+
+    /// The program works, but whoever tries to issue with one of these can't.
+    async fn say_unproved_keys(&self) {
+        match self.checker.unproved_keys().await {
+            Ok(versions) => versions.into_iter().for_each(log::unproved_key),
+            Err(error) => log::note_why("the keys weren't read", &Cause::from(&error)),
+        }
     }
 
     pub async fn close(&self) {
@@ -232,6 +245,7 @@ impl Services {
 /// Creates or updates the tables, with the account that owns them.
 pub(crate) async fn update(database: &Database) -> Result<(), String> {
     let mut owner = connect(database, OWNER, Patience::Little).await?;
+    check_encoding(&mut owner, OWNER).await?;
     migrate(&mut owner).await.map_err(|error| {
         // What a migration says is written in it, and nobody is using the program yet.
         format!("Não foi possível atualizar a base de dados: {error}")
@@ -312,11 +326,37 @@ fn may_come_back(error: &Error) -> bool {
     }
 }
 
+/// Only in UTF-8 can Postgres look for a name without its accents.
+async fn check_encoding(connection: &mut PgConnection, account: &str) -> Result<(), String> {
+    let encoding: Result<String, _> = sqlx::query_scalar("show server_encoding")
+        .fetch_one(connection)
+        .await;
+    match encoding.map_err(|error| refused(&error, account))?.as_str() {
+        "UTF8" => Ok(()),
+        _ => Err(format!(
+            "A base de dados tem de estar em UTF-8, e esta não está. Crie outra, com: \
+             createdb -E UTF8 -T template0 -O {OWNER} open_fatura"
+        )),
+    }
+}
+
 /// Whether the tables are the ones of this version.
 async fn ready(database: &Database) -> Result<(), String> {
     let mut app = connect(database, APP, Patience::Forever).await?;
-    let is_ready = is_migrated(&mut app).await;
-    if is_ready.map_err(|error| refused(&error, APP))? {
+    are_ready(&mut app, APP).await
+}
+
+/// The account that reads which keys there are.
+pub(crate) async fn for_checks(database: &Database) -> Result<PgConnection, String> {
+    let mut checks = connect(database, CHECKS, Patience::Little).await?;
+    are_ready(&mut checks, CHECKS).await?;
+    Ok(checks)
+}
+
+async fn are_ready(connection: &mut PgConnection, account: &str) -> Result<(), String> {
+    check_encoding(connection, account).await?;
+    let are_ready = is_migrated(connection).await;
+    if are_ready.map_err(|error| refused(&error, account))? {
         return Ok(());
     }
     Err(
@@ -354,7 +394,7 @@ async fn pool(
 const SETUP: &str = "psql -d postgres -f servidor/setup.sql";
 
 /// What to do about it.
-fn refused(error: &Error, account: &str) -> String {
+pub(crate) fn refused(error: &Error, account: &str) -> String {
     let code = error.as_database_error().and_then(|error| error.code());
     match (error, code.as_deref()) {
         // The library refuses an account that gets around the protections.
@@ -375,7 +415,7 @@ fn refused(error: &Error, account: &str) -> String {
         ),
         (_, Some("3D000")) => format!(
             "Essa base de dados não existe. Corra como administrador {SETUP} e depois: \
-             createdb -O {OWNER} open_fatura"
+             createdb -E UTF8 -T template0 -O {OWNER} open_fatura"
         ),
         (_, Some("42501")) => format!(
             "A conta {account} não tem os direitos de que precisa. Corra: open-fatura migrate"
@@ -402,6 +442,20 @@ fn read_keys(folder: &Path) -> Result<Keys, String> {
         if name.starts_with('.') {
             continue;
         }
+        if let Some(version) = name.strip_suffix(TO_CONFIRM) {
+            // Changing its name would put it in the place of one that is already right.
+            if folder.join(format!("{version}.txt")).exists() {
+                return Err(format!(
+                    "Em OPEN_FATURA_KEYS já está {version}.txt. Tire de lá {name}, que veio da base de dados e \
+                     ninguém confirmou."
+                ));
+            }
+            return Err(format!(
+                "{name}, em OPEN_FATURA_KEYS, veio da base de dados e ninguém a confirmou. É preciso compará-la \
+                 com a chave privada, porque quem altere a base de dados também pode trocar lá a chave. Se for a \
+                 certa, troque-lhe {TO_CONFIRM} por .txt no nome. {NOTHING_TO_COMPARE}"
+            ));
+        }
         let version = name.strip_suffix(".txt").and_then(|it| it.parse().ok());
         let version: u32 = version
             .filter(|version| *version > 0 && name == format!("{version}.txt"))
@@ -418,7 +472,8 @@ fn read_keys(folder: &Path) -> Result<Keys, String> {
     if keys.is_empty() {
         return Err(
             "A pasta em OPEN_FATURA_KEYS não tem chaves. Copie para lá o public-key.txt do \
-                    programa de assinatura, com o nome 1.txt."
+                    programa de assinatura, com o nome 1.txt. Se já emitiu documentos e perdeu a pasta, \
+                    corra: open-fatura recover-keys"
                 .into(),
         );
     }

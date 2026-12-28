@@ -784,6 +784,33 @@ async fn saves_the_draft_of_a_note() {
     assert_eq!(save(&it, draft, Some(3), &note).await.unwrap().revision, 4);
 }
 
+/// The end of a page comes between them, and then the identifier decides.
+#[tokio::test]
+async fn drafts_of_the_same_moment_are_all_listed() {
+    let it = setup().await;
+    let (id, content) = (it.company.id, content(&it.company));
+    for number in [2, 3, 1] {
+        let draft = Uuid::from_u128(number);
+        save(&it, draft, None, &content).await.unwrap();
+        let same = "update drafts set created_at = to_timestamp(1772000000)";
+        it.tamper(&format!("{same} where id = '{draft}'")).await;
+    }
+    let (mut found, mut after) = (Vec::new(), None::<String>);
+    for _ in 0..4 {
+        let page = it
+            .issuer
+            .list_drafts(id, &it.company.ana, after.as_deref(), 1)
+            .await;
+        let page = page.unwrap();
+        found.extend(page.items.iter().map(|it| it.id.as_u128()));
+        after = page.next;
+        if after.is_none() {
+            break;
+        }
+    }
+    assert_eq!(found, [3, 2, 1]);
+}
+
 #[tokio::test]
 async fn lists_drafts_from_the_newest() {
     let it = setup().await;

@@ -24,7 +24,7 @@ use axum::http::{Request as HttpRequest, StatusCode};
 use axum::routing::get;
 use common::{Company, Signing};
 use hyper::body::Frame;
-use open_fatura_servidor::Session;
+use open_fatura_servidor::{Producer, Session};
 use open_fatura_servidor_contract::{COMMON_ERRORS, Code, Method, Problem, Request, SavedDraft};
 use serde_json::{Value, json};
 use std::collections::{HashMap, VecDeque};
@@ -131,7 +131,18 @@ impl Connected {
     }
 
     async fn start_in(place: Arc<Place>, limits: Limits, screens: Screens) -> Self {
-        let services = Arc::new(Services::open(&place.outside).await.unwrap());
+        Self::start_by(common::producer(), place, limits, screens).await
+    }
+
+    /// A version made by this producer.
+    async fn start_by(
+        producer: Producer,
+        place: Arc<Place>,
+        limits: Limits,
+        screens: Screens,
+    ) -> Self {
+        let services = Services::open(&place.outside, producer).await;
+        let services = Arc::new(services.unwrap());
         let company = Company::new(&place.postgres, 2).await;
         let origin = Origin::parse(HERE).unwrap();
         let server = Server::with(limits, |work| {
@@ -460,8 +471,24 @@ async fn every_request_of_the_contract_has_an_answer() {
             Request::SignIn => "wrong_credentials",
             Request::AboutCode | Request::RedeemCode => "invalid_code",
             Request::ChangePassword => "wrong_password",
-            Request::GetDocument | Request::PrintDocument => "not_found",
-            Request::GetSession | Request::GetCompany | Request::ListSeries => {
+            Request::GetCustomer
+            | Request::SaveCustomer
+            | Request::GetProduct
+            | Request::SaveProduct
+            | Request::GetDraft
+            | Request::SaveDraft
+            | Request::DeleteDraft
+            | Request::CheckDraft
+            | Request::IssueDraft
+            | Request::GetDocument
+            | Request::PrintDocument => "not_found",
+            Request::GetSession
+            | Request::GetCompany
+            | Request::ListSeries
+            | Request::ListCustomers
+            | Request::ListProducts
+            | Request::ListDrafts
+            | Request::ListDocuments => {
                 assert_eq!(got.status, 200);
                 continue;
             }
@@ -470,20 +497,7 @@ async fn every_request_of_the_contract_has_an_answer() {
                 continue;
             }
             // Not connected yet.
-            Request::ListCustomers
-            | Request::GetCustomer
-            | Request::SaveCustomer
-            | Request::ListProducts
-            | Request::GetProduct
-            | Request::SaveProduct
-            | Request::ListDrafts
-            | Request::GetDraft
-            | Request::SaveDraft
-            | Request::DeleteDraft
-            | Request::CheckDraft
-            | Request::IssueDraft
-            | Request::ListDocuments
-            | Request::CheckReceipt
+            Request::CheckReceipt
             | Request::IssueReceipt
             | Request::ListReceipts
             | Request::GetReceipt
@@ -759,7 +773,7 @@ async fn what_someone_looks_for_has_limits() {
         "",
         "limit=1",
         "limit=200&q=",
-        "q=caf%C3%A9+%26+ch%C3%A1&after=abc",
+        &format!("q=caf%C3%A9+%26+ch%C3%A1&after={}", server.company.customer),
     ] {
         let got = server.send(&customers.clone().query(right)).await;
         got.got_through(Request::ListCustomers);
@@ -1264,7 +1278,7 @@ async fn a_success_is_what_the_contract_says() {
     let saved = SavedDraft {
         id: Uuid::from_u128(1),
         revision: 1,
-        changed_at: 0,
+        changed_at: Some(0),
     };
     let entry = crate::log::Entry::new(Request::SaveDraft.spec(), &Origin::parse(HERE).unwrap());
     let respond = async |result: Result<Answer, Failure>| {

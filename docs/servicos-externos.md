@@ -22,7 +22,7 @@ O que falta:
 | Requisito | Porquê |
 |---|---|
 | Credenciais por empresa, que se podem revogar, cada uma só com as permissões escolhidas. Tem de haver uma que só leia fichas e escreva rascunhos. Exportar o SAF-T é uma permissão à parte | Hoje só há pessoas, com três papéis. Exportar também exige a sessão de uma pessoa (`servidor/src/saft.rs`), por isso falta outro caminho para a API |
-| Ler séries, clientes e artigos | Um rascunho aponta para fichas que já existem. Já se criam e alteram, mas ainda não se procuram |
+| Ler séries, clientes e artigos com uma credencial | Um rascunho aponta para fichas que já existem. Já se procuram, criam e alteram, mas só com a sessão de uma pessoa |
 
 O que o servidor já faz, à espera da API. O desenho está em [base-de-dados.md](base-de-dados.md#rascunhos):
 

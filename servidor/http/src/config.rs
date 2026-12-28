@@ -139,6 +139,25 @@ impl Database {
     }
 }
 
+/// What getting the public keys back from the database needs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeyPlace {
+    pub(crate) database: Database,
+    pub(crate) keys: PathBuf,
+}
+
+impl KeyPlace {
+    pub fn read(variables: impl IntoIterator<Item = (OsString, OsString)>) -> Result<Self, String> {
+        let Variables { database, keys, .. } = Variables::read(variables)?;
+        match (database, keys) {
+            (Some(database), Some(keys)) => Ok(Self { database, keys }),
+            _ => Err("Faltam OPEN_FATURA_DATABASE, a base de dados, ou OPEN_FATURA_KEYS, a pasta com as \
+                      chaves públicas."
+                .into()),
+        }
+    }
+}
+
 impl Variables {
     fn read(variables: impl IntoIterator<Item = (OsString, OsString)>) -> Result<Self, String> {
         let mut read = Self::default();
