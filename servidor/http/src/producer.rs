@@ -39,7 +39,7 @@ pub(crate) fn producer() -> Producer {
     );
     Producer {
         nif: EXAMPLE_NIF.into(),
-        name: "Produtor de Exemplo".into(),
+        name: "Produtor Fictício".into(),
         address: "Rua de Exemplo, 1".into(),
         city: "Lisboa".into(),
         postal_code: "1000-001".into(),

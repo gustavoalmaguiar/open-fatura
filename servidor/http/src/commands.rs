@@ -6,13 +6,13 @@
 use crate::config::Database;
 use crate::services::{owner, refused_owner};
 use open_fatura_servidor::{
-    AccessError, Code, CompanyDetails, CompanyPeople, Created, FieldProblem, NewSeries, Person,
-    ProblemCode, Role, SERIES_KINDS, SeriesError, check_administrator, check_company, check_series,
-    create_company_once, create_series, expire_password, invite_administrator, is_likely_company,
-    list_companies, open_failures, reset_access,
+    AccessError, Code, CompanyDetails, CompanyPeople, Created, Failure, FieldProblem, NewSeries,
+    Person, ProblemCode, Role, SERIES_KINDS, SeriesError, check_administrator, check_company,
+    check_series, create_company_once, create_series, expire_password, invite_administrator,
+    is_likely_company, list_companies, open_failures, reset_access,
 };
-use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use sqlx::postgres::PgConnection;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, IsTerminal, Write};
@@ -60,6 +60,16 @@ pub struct Options {
     yes: bool,
     /// Where to leave the code, instead of showing it.
     code_file: Option<PathBuf>,
+    /// The list, for a program to read.
+    json: bool,
+}
+
+/// How a command ends, if nothing failed.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Ending {
+    Done,
+    /// What was asked for is already there, and nothing was done. With what to say.
+    AlreadyThere(String),
 }
 
 impl Options {
@@ -69,6 +79,11 @@ impl Options {
         let mut arguments = arguments.iter();
         while let Some(name) = arguments.next() {
             match *name {
+                "--json" if command == Command::ListCompanies && !options.json => {
+                    options.json = true;
+                }
+                // It only shows what there is, so it takes nothing else.
+                _ if command == Command::ListCompanies => return None,
                 "--from" if options.from.is_none() => options.from = Some(arguments.next()?.into()),
                 "--code-file" if options.code_file.is_none() && command.gives_a_code() => {
                     options.code_file = Some(arguments.next()?.into());
@@ -77,8 +92,7 @@ impl Options {
                 _ => return None,
             }
         }
-        let is_alone = options == Self::default();
-        (is_alone || command != Command::ListCompanies).then_some(options)
+        Some(options)
     }
 }
 
@@ -98,7 +112,7 @@ pub(crate) async fn run(
     command: Command,
     options: Options,
     database: Database,
-) -> Result<(), String> {
+) -> Result<Ending, String> {
     let (input, output) = (io::stdin(), io::stdout());
     let (answers, is_screen) = (input.is_terminal(), output.is_terminal());
     let mut terminal = Terminal {
@@ -358,15 +372,16 @@ impl Terminal<'_> {
         command: Command,
         options: &Options,
         owner: &mut PgConnection,
-    ) -> Result<(), String> {
+    ) -> Result<Ending, String> {
         match command {
-            Command::CreateCompany => self.create_company(options, owner).await,
+            Command::CreateCompany => return self.create_company(options, owner).await,
+            Command::CreateSeries => return self.create_series(options, owner).await,
             Command::InviteAdministrator => self.invite_administrator(options, owner).await,
-            Command::CreateSeries => self.create_series(options, owner).await,
             Command::ResetAccess => self.reset_access(options, owner).await,
             Command::ExpirePassword => self.expire_password(options, owner).await,
-            Command::ListCompanies => self.list_companies(owner).await,
-        }
+            Command::ListCompanies => self.list_companies(options, owner).await,
+        }?;
+        Ok(Ending::Done)
     }
 
     fn say(&mut self, text: &str) -> Result<(), String> {
@@ -415,7 +430,13 @@ impl Terminal<'_> {
     }
 
     /// The only time that it's shown.
-    fn give(&mut self, code: &Code, kept: Option<Kept<'_>>, uses: &str) -> Result<(), String> {
+    fn give(
+        &mut self,
+        what: &str,
+        code: &Code,
+        kept: Option<Kept<'_>>,
+        uses: &str,
+    ) -> Result<(), String> {
         match kept {
             Some(Kept { path, mut file }) => {
                 writeln!(file, "{}", code.expose())
@@ -427,13 +448,13 @@ impl Terminal<'_> {
                         )
                     })?;
                 self.say(&format!(
-                    "O código está em {}. Apague-o depois de o entregar.",
+                    "{what}: está em {}. Apague o ficheiro depois de o entregar.",
                     path.display()
                 ))?;
             }
             None => {
                 self.say(&format!(
-                    "\n  Código: {}\n\nNão volta a aparecer.",
+                    "\n  {what}: {}\n\nNão volta a aparecer.",
                     code.expose()
                 ))?;
             }
@@ -445,7 +466,7 @@ impl Terminal<'_> {
         &mut self,
         options: &Options,
         owner: &mut PgConnection,
-    ) -> Result<(), String> {
+    ) -> Result<Ending, String> {
         let company = match &options.from {
             Some(path) => read_file(path)?,
             None => self.ask_company()?,
@@ -456,7 +477,7 @@ impl Terminal<'_> {
         self.say(&format!(
             "\nEmpresa a criar:\n  NIF              {}\n  Nome             {}\n  Morada           {}\n  \
              Localidade       {} {}\n  Fuso horário     {}\n  Administrador    {} (código de utilizador {})\n\n\
-             O NIF não se corrige depois, nem o código de utilizador. O resto, muda-o o administrador.\n\
+             O NIF não se corrige depois, nem o código de utilizador. Por agora, o resto também não se muda.\n\
              A empresa fica só em modo de formação: os documentos são para experimentar e não servem de \
              fatura. Falta a certificação da AT.",
             company.nif,
@@ -485,10 +506,12 @@ impl Terminal<'_> {
         match undo_kept(kept, created, again)? {
             (kept, Created::New(id, code)) => {
                 self.say(&format!("\nA empresa está criada. Identificador: {id}"))?;
-                self.give(&code, kept, &invitation(name))?;
+                self.give("Código de convite", &code, kept, &invitation(name))?;
                 self.say(
-                    "\nPara emitir, ainda falta uma série de formação: open-fatura create-series",
-                )
+                    "\nPara emitir, ainda falta uma série de formação para cada tipo de documento: FT para as faturas e NC \
+                     para as corrigir. Cada uma cria-se com: open-fatura create-series",
+                )?;
+                Ok(Ending::Done)
             }
             (kept, Created::AlreadyThere(companies)) => {
                 forget(kept);
@@ -497,8 +520,10 @@ impl Terminal<'_> {
                 for company in &companies {
                     reason += &format!("\n  {}, {}", clean(&company.name), company.company);
                 }
-                Err(reason
-                    + "\nSe o código do administrador se perdeu, corra: open-fatura invite-administrator")
+                Ok(Ending::AlreadyThere(
+                    reason
+                        + "\nSe o convite do administrador se perdeu, corra: open-fatura invite-administrator",
+                ))
             }
         }
     }
@@ -561,7 +586,7 @@ impl Terminal<'_> {
     fn ask_administrator(&mut self) -> Result<Administrator, String> {
         self.say(
             "\nPrimeiro administrador. O código de utilizador vai nos documentos que emitir e nunca muda. \
-             Como entra no programa, decide a própria pessoa ao usar o código.",
+             Com que nome entra, e a palavra-passe, é a própria pessoa que escolhe.",
         )?;
         let only = |field: &'static str| {
             move |answer: &str| {
@@ -610,16 +635,24 @@ impl Terminal<'_> {
         let kept = options.code_file.as_deref().map(Kept::new).transpose()?;
         let invited = invite_administrator(owner, company.company, user_code, name).await;
         let again = "O código novo toma o lugar do anterior.";
-        let (kept, code) = undo_kept(kept, invited, again)?;
+        let is_taken = matches!(invited, Err(AccessError::UserCodeTaken));
+        let (kept, code) = undo_kept(kept, invited, again).map_err(|reason| {
+            if is_taken {
+                reason
+                    + "\nSe é a mesma pessoa e perdeu a palavra-passe, corra: open-fatura reset-access"
+            } else {
+                reason
+            }
+        })?;
         self.say("\nO convite está feito.")?;
-        self.give(&code, kept, &invitation(name))
+        self.give("Código de convite", &code, kept, &invitation(name))
     }
 
     async fn create_series(
         &mut self,
         options: &Options,
         owner: &mut PgConnection,
-    ) -> Result<(), String> {
+    ) -> Result<Ending, String> {
         let companies = list_companies(owner).await.map_err(|it| failed(&it, ""))?;
         let asked = match &options.from {
             Some(path) => read_file(path)?,
@@ -646,20 +679,27 @@ impl Terminal<'_> {
         ))?;
         self.confirm(options)?;
         let created = create_series(owner, company.company, series).await;
-        created.map_err(|error| match error {
-            SeriesError::CodeTaken => format!(
-                "Esta empresa já tem, ou já teve, uma série {} {}. Escolha outro código. {NOTHING_DONE}",
-                series.kind, series.code
-            ),
-            SeriesError::ValidationCodeTaken => {
-                format!("Outra série desta empresa já tem esse código de validação. {NOTHING_DONE}")
+        match created {
+            Ok(_) => {}
+            Err(SeriesError::CodeTaken) => {
+                return Ok(Ending::AlreadyThere(format!(
+                    "Esta empresa já tem, ou já teve, uma série {} {}. Para outra, escolha outro código. \
+                     {NOTHING_DONE}",
+                    series.kind, series.code
+                )));
             }
-            SeriesError::Database(error) => failed(
-                &AccessError::Database(error),
-                "Se a série já existir, o programa di-lo e não cria outra.",
-            ),
-        })?;
-        self.say("\nA série está criada.")
+            Err(SeriesError::ValidationCodeTaken) => {
+                return Err(format!(
+                    "Outra série desta empresa já tem esse código de validação. {NOTHING_DONE}"
+                ));
+            }
+            Err(SeriesError::Database(error)) => {
+                let again = "Se a série já existir, o programa di-lo e não cria outra.";
+                return Err(failed(&AccessError::Database(error), again));
+            }
+        }
+        self.say("\nA série está criada.")?;
+        Ok(Ending::Done)
     }
 
     fn ask_series(&mut self, companies: &[CompanyPeople]) -> Result<SeriesAnswers, String> {
@@ -686,7 +726,9 @@ impl Terminal<'_> {
             code: answer.into(),
             ..with_kind(SERIES_KINDS[0])
         };
-        asked.code = self.ask("Código da série, como 2026A:", |it| {
+        asked.code = self.ask(
+            "Código da série, como FORM2026. Diferente das séries que já usa, também noutros programas:",
+            |it| {
             with_code(it).problems()
         })?;
         let with_validation = |answer: &str| SeriesAnswers {
@@ -696,7 +738,8 @@ impl Terminal<'_> {
         let question = "Código de validação da AT, se comunicou a série como de formação [nenhum]:";
         asked.validation_code = self.ask(question, |it| with_validation(it).problems())?;
         let answer = self.ask(
-            "É do regime de IVA de caixa? sim ou não [não]:",
+            "IVA de caixa? Só se a empresa optou por esse regime; na dúvida, pergunte ao contabilista. sim ou não \
+             [não]:",
             |it| match it {
                 "" | "sim" | "não" | "nao" => Vec::new(),
                 _ => vec!["a resposta: escreva sim ou não".into()],
@@ -735,7 +778,7 @@ impl Terminal<'_> {
                 clean(&person.name),
                 clean(&company.name),
                 company.nif,
-                role(person)
+                ListedRole::of(person).in_portuguese()
             );
         }
         self.say(&summary)?;
@@ -761,6 +804,7 @@ impl Terminal<'_> {
         let (kept, code) = undo_kept(kept, reset, again)?;
         self.say("\nO acesso está reposto.")?;
         self.give(
+            "Código para voltar a entrar",
             &code,
             kept,
             &format!(
@@ -789,41 +833,64 @@ impl Terminal<'_> {
         self.say("\nEstá feito.")
     }
 
-    async fn list_companies(&mut self, owner: &mut PgConnection) -> Result<(), String> {
+    async fn list_companies(
+        &mut self,
+        options: &Options,
+        owner: &mut PgConnection,
+    ) -> Result<(), String> {
         let companies = list_companies(owner).await.map_err(|it| failed(&it, ""))?;
-        if companies.is_empty() {
+        let mut listed = Vec::new();
+        for company in &companies {
+            let failures = open_failures(owner, company.company).await;
+            let failures = failures.map_err(|it| failed(&it, ""))?;
+            listed.push(Listed::new(company, &failures));
+        }
+        if options.json {
+            let text = serde_json::to_string_pretty(&listed);
+            return self.say(&text.map_err(|_| "Não foi possível escrever a lista.".to_string())?);
+        }
+        if listed.is_empty() {
             return self.say("Ainda não há empresas. Para criar uma: open-fatura create-company");
         }
-        for company in &companies {
-            let CompanyPeople { name, nif, .. } = company;
+        for company in &listed {
             self.say(&format!(
-                "{}\n  NIF {nif}, identificador {}",
-                clean(name),
-                company.company
+                "{}\n  NIF {}, identificador {}",
+                clean(company.name),
+                company.nif,
+                company.id
             ))?;
-            let failures = open_failures(owner, company.company).await;
-            for failure in failures.map_err(|it| failed(&it, ""))? {
+            for stop in &company.stopped {
+                let place = match &*stop.documents {
+                    [] => "nos documentos".to_string(),
+                    documents => format!("em {}", documents.join(", ")),
+                };
                 self.say(&format!(
-                    "  PARADA desde {}: {}",
-                    failure.found_at,
-                    clean(&failure.problem)
+                    "  PARADA desde {}: foi encontrada uma alteração {}.",
+                    stop.since,
+                    clean(&place)
                 ))?;
+            }
+            if !company.stopped.is_empty() {
+                self.say(
+                    "  Não emite nem anula. Não apague nada, guarde uma cópia da base de dados como está e fale \
+                     com quem produz o programa. O resto está em docs/servidor-http.md, em Se uma empresa parar.",
+                )?;
             }
             if company.people.is_empty() {
                 self.say(
-                    "  Ninguém entrou ainda. Se o código se perdeu: open-fatura invite-administrator",
+                    "  Ninguém entrou ainda. Se o convite se perdeu: open-fatura invite-administrator",
                 )?;
             }
             for person in &company.people {
-                let login = match &person.login {
+                let login = match person.login {
                     Some(login) => format!("entra como {}", clean(login)),
                     None => "não tem nome de entrada".into(),
                 };
                 self.say(&format!(
                     "  {} ({}): {}, {login}",
-                    clean(&person.name),
+                    clean(person.name),
                     person.user_code,
-                    role(person)
+                    person.role.in_portuguese(),
                 ))?;
             }
         }
@@ -831,20 +898,105 @@ impl Terminal<'_> {
     }
 }
 
-fn role(person: &Person) -> &'static str {
-    match (person.has_left, person.role) {
-        (true, _) => "já saiu",
-        (false, Role::Admin) => "administra",
-        (false, Role::Member) => "emite",
-        (false, Role::Reader) => "só consulta",
+/// What `list-companies --json` gives. Someone may have a program that reads it, so the names stay.
+#[derive(Serialize)]
+struct Listed<'a> {
+    id: String,
+    nif: &'a str,
+    name: &'a str,
+    /// Empty if it isn't stopped.
+    stopped: Vec<Stop>,
+    people: Vec<ListedPerson<'a>>,
+}
+
+#[derive(Serialize)]
+struct Stop {
+    /// The local time of the company, such as `2026-12-28 10:30`.
+    since: String,
+    /// The numbers of the documents that were changed, if it's known which ones.
+    documents: Vec<String>,
+}
+
+#[derive(Serialize)]
+struct ListedPerson<'a> {
+    user_code: &'a str,
+    name: &'a str,
+    role: ListedRole,
+    /// `null` if the person never came in.
+    login: Option<&'a str>,
+}
+
+#[derive(Serialize, Clone, Copy)]
+#[serde(rename_all = "snake_case")]
+enum ListedRole {
+    Admin,
+    Member,
+    Reader,
+    /// Doesn't work there any more.
+    Left,
+}
+
+impl<'a> Listed<'a> {
+    fn new(company: &'a CompanyPeople, failures: &[Failure]) -> Self {
+        let stop = |it: &Failure| Stop {
+            since: it.found_at.clone(),
+            documents: documents_in(&it.problem),
+        };
+        let person = |it: &'a Person| ListedPerson {
+            user_code: &it.user_code,
+            name: &it.name,
+            role: ListedRole::of(it),
+            login: it.login.as_deref(),
+        };
+        Self {
+            id: company.company.to_string(),
+            nif: &company.nif,
+            name: &company.name,
+            stopped: failures.iter().map(stop).collect(),
+            people: company.people.iter().map(person).collect(),
+        }
     }
+}
+
+impl ListedRole {
+    fn of(person: &Person) -> Self {
+        match (person.has_left, person.role) {
+            (true, _) => Self::Left,
+            (false, Role::Admin) => Self::Admin,
+            (false, Role::Member) => Self::Member,
+            (false, Role::Reader) => Self::Reader,
+        }
+    }
+
+    fn in_portuguese(self) -> &'static str {
+        match self {
+            Self::Left => "já saiu",
+            Self::Admin => "administra",
+            Self::Member => "emite",
+            Self::Reader => "só consulta",
+        }
+    }
+}
+
+/// The numbers in what the check wrote, such as `FT A/1`. The rest of it is in English, for whoever makes the
+/// program.
+fn documents_in(problem: &str) -> Vec<String> {
+    let words: Vec<&str> = problem.split_whitespace().collect();
+    let pairs = words.windows(2).filter_map(|pair| {
+        let (kind, number) = (pair[0], pair[1].trim_end_matches([':', ',']));
+        let is_kind = kind.len() == 2 && kind.bytes().all(|it| it.is_ascii_uppercase());
+        let (_, last) = number.rsplit_once('/')?;
+        let is_number = !last.is_empty() && last.bytes().all(|it| it.is_ascii_digit());
+        (is_kind && is_number).then(|| format!("{kind} {number}"))
+    });
+    pairs.collect()
 }
 
 /// What to do with the code of an invitation.
 fn invitation(name: &str) -> String {
     format!(
-        "Entregue-o a {} por um meio em que confie. Serve uma vez, durante 72 horas, e é com ele que essa \
-         pessoa se regista: quem o tiver fica com o lugar dela. Se se perder ou passar do \
+        "Entregue-o a {} por um meio em que confie. Serve uma vez, durante 72 horas, para a pessoa escolher com que nome \
+         entra e a palavra-passe: quem o tiver fica com o lugar dela. Se se perder ou passar do \
          prazo, corra open-fatura invite-administrator com o mesmo código de utilizador.",
         clean(name)
     )

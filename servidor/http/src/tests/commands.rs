@@ -4,7 +4,7 @@
 use super::common::made_up::made_up;
 use super::common::{ADMIN, APP, OWNER};
 use super::*;
-use crate::commands::{Command as Name, Options, Terminal};
+use crate::commands::{Command as Name, Ending, Options, Terminal};
 use open_fatura_servidor::{Access, AccessError, Code as OneTime, SessionLimits, list_companies};
 use sqlx::postgres::PgConnection;
 use sqlx::{AssertSqlSafe, Executor};
@@ -35,7 +35,7 @@ impl Desk {
         command: Name,
         options: &[&str],
         answers: &str,
-    ) -> (Result<(), String>, String) {
+    ) -> (Result<Ending, String>, String) {
         let options = Options::parse(command, options).unwrap();
         let mut output = Vec::new();
         let mut terminal = Terminal {
@@ -73,8 +73,18 @@ const FILE: &str = r#"{
     "administrator": {"user_code": "rita", "name": "Rita"}
 }"#;
 
+/// What it says when there was nothing to do.
+fn already(result: Result<Ending, String>) -> String {
+    match result {
+        Ok(Ending::AlreadyThere(reason)) => reason,
+        other => panic!("{other:?}"),
+    }
+}
+
 fn code_in(said: &str) -> OneTime {
-    let (_, after) = said.split_once("Código: ").unwrap();
+    let invitation = said.split_once("Código de convite: ");
+    let after = invitation.or(said.split_once("Código para voltar a entrar: "));
+    let (_, after) = after.unwrap();
     let code = after.lines().next().unwrap();
     // Only once.
     assert_eq!(said.matches(code).count(), 1);
@@ -127,10 +137,10 @@ async fn asking_again_creates_no_other_company() {
     let mut desk = Desk::new().await;
     let lost = desk.create().await;
     let (result, said) = desk.run(Name::CreateCompany, &[], ANSWERS).await;
-    let reason = result.unwrap_err();
+    let reason = already(result);
     assert!(reason.contains("Já existe uma empresa com este NIF"));
     assert!(reason.contains("open-fatura invite-administrator"));
-    assert!(!said.contains("Código: "));
+    assert!(!said.contains("Código de convite"));
     assert_eq!(desk.companies().await, 1);
     // Another code for the same person takes the place of the lost one, every time.
     let mut before = lost;
@@ -148,7 +158,8 @@ async fn asking_again_creates_no_other_company() {
     let (result, _) = desk.run(Name::InviteAdministrator, &[], answers).await;
     let reason = result.unwrap_err();
     assert!(reason.starts_with("Esse código de utilizador já foi usado"));
-    assert!(reason.ends_with("Nada foi feito."));
+    assert!(reason.contains("Nada foi feito."));
+    assert!(reason.ends_with("open-fatura reset-access"));
 }
 
 #[tokio::test]
@@ -257,7 +268,7 @@ async fn a_code_can_go_to_a_file() {
     // Without a code, there is no file.
     fs::remove_file(file("code")).unwrap();
     let (result, _) = desk.run(Name::CreateCompany, &right, "").await;
-    assert!(result.unwrap_err().contains("Já existe"));
+    assert!(already(result).contains("Já existe"));
     assert!(!Path::new(&file("code")).exists());
     let answers = "599999993\nRita\nrita\nsim\n";
     let options = ["--code-file", &file("code")];
@@ -303,6 +314,8 @@ fn a_code_is_only_shown_in_a_terminal() {
     for (command, options) in [
         (Name::ExpirePassword, &["--code-file", "a"][..]),
         (Name::ListCompanies, &["--yes"]),
+        (Name::ListCompanies, &["--json", "--json"]),
+        (Name::CreateCompany, &["--json"]),
         (Name::ResetAccess, &["rita"]),
         (Name::ResetAccess, &["--password", "a"]),
         (Name::ResetAccess, &["--from"]),
@@ -398,10 +411,27 @@ async fn the_companies_and_what_stopped_them_can_be_seen() {
     assert!(said.contains("Rita (rita): administra, entra como rita"));
     assert!(said.contains(&company.to_string()));
     assert!(said.contains("PARADA desde 20"));
-    assert!(said.contains(": FT A/1: changed"));
-    assert!(!said.contains("FT A/0"));
+    assert!(
+        said.contains("foi encontrada uma alteração em FT A/1."),
+        "{said}"
+    );
+    assert!(said.contains("fale com quem produz o programa"));
+    assert!(!said.contains("FT A/0") && !said.contains("changed"));
     // A name can't change what the terminal shows.
     assert!(!said.contains('\u{1b}'));
+    let (result, said) = desk.run(Name::ListCompanies, &["--json"], "").await;
+    result.unwrap();
+    assert!(!said.contains('\u{1b}'));
+    let mut listed: Value = serde_json::from_str(&said).unwrap();
+    assert!(listed[0]["stopped"][0]["since"].take().is_string());
+    assert_eq!(
+        listed,
+        json!([{
+            "id": company, "nif": "599999993", "name": "Empresa\u{1b}[2J",
+            "stopped": [{"since": null, "documents": ["FT A/1"]}],
+            "people": [{"user_code": "rita", "name": "Rita", "role": "admin", "login": "rita"}],
+        }])
+    );
 }
 
 /// Nobody can tell, so it says what to do.
@@ -448,11 +478,7 @@ async fn a_series_for_training_is_created() {
     for code in ["2026A", "2026a"] {
         let again = format!("599999993\nFT\n{code}\n\n\nsim\n");
         let (result, _) = desk.run(Name::CreateSeries, &[], &again).await;
-        assert!(
-            result
-                .unwrap_err()
-                .contains("já tem, ou já teve, uma série FT")
-        );
+        assert!(already(result).contains("já tem, ou já teve, uma série FT"));
     }
     // The same code is for another type of document.
     let file = r#"{"company": "599999993", "kind": "NC", "code": "2026A", "validation_code": "ABCD1234",

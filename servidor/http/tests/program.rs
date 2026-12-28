@@ -525,6 +525,11 @@ async fn a_company_is_created_with_a_command() {
     let (status, said) = run(&["list-companies"]);
     assert_eq!(status, Some(0));
     assert!(said.contains("entra como rita"), "{said}");
+    // Whoever writes a script can tell this from something that failed.
+    std::fs::remove_file(&code).unwrap();
+    let (status, said) = run(&create);
+    assert_eq!(status, Some(3));
+    assert!(said.contains("Já existe uma empresa"), "{said}");
 
     // Anything else in the arguments is a mistake, and isn't repeated.
     for wrong in [

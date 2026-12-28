@@ -110,25 +110,27 @@ Ainda não serve para faturar: o programa não está certificado pela AT e não 
 
    No fim, aparece um código que serve uma vez, durante 72 horas. Entrega-o ao administrador, para o passo seguinte.
 
-7. Quando houver ecrãs, o administrador faz isto no browser. Por agora, faz-se com o `curl`. O texto escreve-se depois de correr o comando e acaba com Ctrl-D, para a palavra-passe não ficar no histórico do terminal. Primeiro, usa o código:
+7. Quando houver ecrãs, o administrador faz isto no browser. Por agora, faz-se com o `curl`. Corre estes dois comandos, um de cada vez. O primeiro espera pelo código e o segundo pela palavra-passe, que não aparece no ecrã nem fica no histórico do terminal. Ela precisa de pelo menos 15 caracteres e, só por causa destes comandos, não pode ter `"` nem `\`:
 
    ```sh
-   curl -H 'Origin: http://localhost:8080' -H 'Content-Type: application/json' --data @- http://localhost:8080/app/codes/redeem
+   read -r CODIGO
+   read -rs PALAVRA
    ```
 
-   ```json
-   {"action": "join", "code": "<código>", "login": "rita", "password": "<pelo menos 15 caracteres>"}
+   Usa o código, que só serve uma vez:
+
+   ```sh
+   printf '{"action": "join", "code": "%s", "login": "rita", "password": "%s"}' "$CODIGO" "$PALAVRA" |
+     curl -H 'Origin: http://localhost:8080' -H 'Content-Type: application/json' --data @- http://localhost:8080/app/codes/redeem
    ```
 
    Depois entra. O `curl` guarda a sessão num ficheiro, como o browser guarda o cookie:
 
    ```sh
    touch ~/open-fatura-dados/sessao && chmod 600 ~/open-fatura-dados/sessao
-   curl -c ~/open-fatura-dados/sessao -H 'Origin: http://localhost:8080' -H 'Content-Type: application/json' --data @- http://localhost:8080/app/session
-   ```
-
-   ```json
-   {"login": "rita", "password": "<a mesma>"}
+   printf '{"login": "rita", "password": "%s"}' "$PALAVRA" |
+     curl -c ~/open-fatura-dados/sessao -H 'Origin: http://localhost:8080' -H 'Content-Type: application/json' --data @- http://localhost:8080/app/session
+   unset PALAVRA CODIGO
    ```
 
    Está certo se este pedido mostrar a empresa:
@@ -142,6 +144,8 @@ Ainda não serve para faturar: o programa não está certificado pela AT e não 
    ```sh
    target/servidor/open-fatura create-series
    ```
+
+   O código da série tem de ser diferente dos que a empresa já usa, também noutros programas, e dos que quiser usar nas faturas a sério: `FORM2026`, por exemplo. Cada série é de um só tipo de documento. Para corrigir faturas é preciso outra, de notas de crédito (`NC`).
 
 | Variável | O que é |
 |---|---|
@@ -169,16 +173,18 @@ Uma variável começada por `OPEN_FATURA_` que o programa não conheça é recus
 | `reset-access` | Repõe o acesso de quem se esqueceu da palavra-passe, ou se outra pessoa a souber. A antiga deixa logo de servir | `open_fatura_owner` |
 | `expire-password` | Termina as sessões de alguém, que tem de mudar a palavra-passe quando voltar a entrar | `open_fatura_owner` |
 | `recover-keys` | [Recupera as chaves públicas](#recuperar-as-chaves-públicas) que faltam em `OPEN_FATURA_KEYS` | `open_fatura_checks` |
-| `list-companies` | Mostra as empresas, quem lá trabalha, com que nome entra, e as que estão paradas, com o motivo | `open_fatura_owner` |
+| `list-companies` | Mostra as empresas, quem lá trabalha, com que nome entra, e as que estão paradas, com os documentos alterados | `open_fatura_owner` |
 
 - **Ninguém pede nem mostra uma palavra-passe.** Um código aparece uma só vez, e só num terminal. Nada disto se escreve nos argumentos, que qualquer pessoa na mesma máquina consegue ver.
 - **O NIF não se corrige depois**, nem o código de utilizador. Se o último algarismo do NIF não for o esperado, o comando avisa antes de continuar.
 - **Uma empresa nova fica só em modo de formação.** Os documentos servem para experimentar, e não são faturas.
-- **Todas as séries são de formação**, até o programa estar certificado. Uma série não se apaga nem muda, e o código nunca se repete na mesma empresa para o mesmo tipo de documento ([Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf), 1.8). Por agora, só há faturas (`FT`), notas de crédito (`NC`) e notas de débito (`ND`).
+- **Todas as séries são de formação**, até o programa estar certificado. Uma série não se apaga nem muda, e o código nunca se repete na mesma empresa para o mesmo tipo de documento, nem noutro programa ([Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf), 1.8). O comando só conhece as séries deste programa, por isso não gastes numa série de formação um código que a empresa use ou venha a usar a sério. Por agora, só há faturas (`FT`), notas de crédito (`NC`) e notas de débito (`ND`).
 - **O código de validação** é o que a AT dá ao comunicar a série, e vai no ATCUD. Sem ele, a série fica com um que começa por `FORMACAO`, para ninguém o tomar por um da AT. Se é obrigatório comunicar estas séries ainda está em dúvida ([6.2](duvidas-at.md)).
 - **Antes de `reset-access`, confirma por um meio em que confies que é mesmo a pessoa que o pede.** O que ele não resolve está em [base-de-dados.md](base-de-dados.md#entrar).
 
 **Se a resposta se perder, corre o comando outra vez.** `create-company` não cria uma segunda empresa com o mesmo NIF: diz qual já existe, e `invite-administrator`, com o mesmo código de utilizador, dá outro código, e o anterior deixa de servir. `reset-access` também dá um código novo no lugar do anterior. `create-series` diz que a série já existe, e `expire-password` pode repetir-se sem mudar nada.
+
+**Como acabam:** com `0` se ficou feito, `1` se falhou, `2` se o comando está mal escrito e `3` se a empresa ou a série já existe, e então não fazem nada. `list-companies --json` escreve a lista para outro programa a ler.
 
 **Sem ninguém a responder**, as respostas vão num ficheiro JSON e o código fica noutro, que o comando cria e só o dono lê:
 
@@ -286,7 +292,7 @@ Ao arrancar e uma vez por dia, confere os documentos de todas as empresas e apag
 
 A verificação não tem um prazo, porque uma empresa grande pode demorar muito e tem de ser conferida até ao fim. Em vez disso, uma segunda ligação pergunta ao Postgres, a cada minuto, se a primeira ainda está a trabalhar. Se ele não responder ou já não a conhecer três vezes seguidas, a verificação desiste e volta a tentar.
 
-**Se uma empresa parar**, não emite nem anula, mas os outros documentos continuam a ver-se. Não apagues nada, guarda uma cópia da base de dados como está e avisa quem produz o programa. A lei só deixa voltar a usá-lo depois de o **produtor** fazer um relato técnico a identificar o que aconteceu ([Decreto-Lei n.º 28/2019](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Decreto_Lei_28_2019.pdf), artigo 11.º, n.º 2, alínea c)): quem instala não o pode fazer por ele. O que é preciso repor está em [Encontrar alterações](base-de-dados.md#encontrar-alterações). Ainda não há um comando para voltar a abrir a empresa, e [a razão está no fim](#o-que-falta-ligar).
+**Se uma empresa parar**, não emite nem anula, mas os outros documentos continuam a ver-se. Não apagues nada, guarda uma cópia da base de dados como está e avisa quem produz o programa. A lei só deixa voltar a usá-lo depois de o **produtor** fazer um relato técnico a identificar o que aconteceu ([Decreto-Lei n.º 28/2019](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Decreto_Lei_28_2019.pdf), artigo 11.º, n.º 2, alínea c)): quem instala não o pode fazer por ele. O que é preciso repor está em [Encontrar alterações](base-de-dados.md#encontrar-alterações). Ainda não há um comando para voltar a abrir a empresa, e [a razão está no fim](#o-que-falta-ligar). Enquanto só houver documentos de formação, continua noutra base de dados e guarda esta como está.
 
 ### Quem produz o programa
 
@@ -602,6 +608,8 @@ Cada pedido tem o seu lugar em `answer`, em `app.rs`. Um que falte não compila.
 E também:
 
 - [os dados do produtor](#quem-produz-o-programa), sem os quais nada se emite;
+- convidar quem não administra a empresa, e mudar os papéis;
+- mudar o nome, a morada e o resto dos dados de uma empresa, menos o NIF;
 - voltar a abrir uma empresa que parou. A lei só o permite depois de o produtor fazer o relato técnico, e hoje o programa não consegue saber se foi ele que o fez: um comando que aceitasse qualquer texto servia para esconder uma alteração. Falta:
   - o produtor assinar cada relato, com uma chave que não seja a das faturas, a dizer a empresa e as falhas a que responde;
   - guardar com a falha fechada quem a fechou e o relato, sem nunca mais se poderem mudar;

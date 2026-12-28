@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use open_fatura_servidor_http::{
-    Command, Config, Database, KeyPlace, Options, command as run_command, recover_keys, start,
-    update,
+    Command, Config, Database, Ending, KeyPlace, Options, command as run_command, recover_keys,
+    start, update,
 };
 use std::process::ExitCode;
 
@@ -30,6 +30,10 @@ Os que mudam alguma coisa fazem perguntas e pedem confirmação. Para os usar se
   --from <ficheiro>       As respostas, em JSON
   --yes                   Não pede confirmação
   --code-file <ficheiro>  Guarda o código num ficheiro novo, que só o dono lê, em vez de o mostrar
+Com --json, o list-companies escreve a lista em JSON.
+
+Acabam com 0 se ficou feito, 1 se falhou, 2 se o comando está mal escrito e 3 se a empresa ou a série já
+existe, e então não fazem nada.
 
 Lê a configuração destas variáveis de ambiente:
   OPEN_FATURA_ORIGIN    O endereço que as pessoas abrem, como https://faturas.exemplo.pt.
@@ -49,9 +53,13 @@ fn main() -> ExitCode {
         .collect();
     let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
     let result = match arguments[..] {
-        ["serve"] => Config::read(std::env::vars_os()).and_then(start),
-        ["migrate"] => Database::read(std::env::vars_os()).and_then(update),
-        ["recover-keys"] => KeyPlace::read(std::env::vars_os()).and_then(recover_keys),
+        ["serve"] => Config::read(std::env::vars_os()).and_then(start).map(done),
+        ["migrate"] => Database::read(std::env::vars_os())
+            .and_then(update)
+            .map(done),
+        ["recover-keys"] => KeyPlace::read(std::env::vars_os())
+            .and_then(recover_keys)
+            .map(done),
         [name, ref options @ ..] if let Some((command, options)) = parse(name, options) => {
             Database::read(std::env::vars_os())
                 .and_then(|database| run_command(command, options, database))
@@ -62,12 +70,20 @@ fn main() -> ExitCode {
         }
     };
     match result {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(Ending::Done) => ExitCode::SUCCESS,
+        Ok(Ending::AlreadyThere(reason)) => {
+            eprintln!("{reason}");
+            ExitCode::from(3)
+        }
         Err(reason) => {
             eprintln!("{reason}");
             ExitCode::FAILURE
         }
     }
+}
+
+fn done(_: ()) -> Ending {
+    Ending::Done
 }
 
 fn parse(name: &str, options: &[&str]) -> Option<(Command, Options)> {

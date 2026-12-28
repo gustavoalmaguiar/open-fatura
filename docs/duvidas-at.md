@@ -147,7 +147,8 @@ Por agora, sim. A outra saída é anular o primeiro recibo e passar outro com tu
 Por agora, é o que planeamos. Nenhuma versão foi publicada.
 
 **6.2. É obrigatório comunicar as séries de formação, mesmo antes de haver certificado? Os seus documentos levam ATCUD e QR e entram no SAF-T?** O manual de comunicação de séries prevê o tipo F, de formação (Aspetos Específicos, 1.3.6), e aceita um pedido sem número de certificado.
-Por agora, prevemos comunicá-las com o tipo F e tratar os documentos como os outros. O ficheiro SAF-T deles leva no cabeçalho os dados de quem produz o programa, como os próprios documentos (Despacho, 1.5), embora a AT diga que esses campos são do sujeito passivo (pergunta frequente 2745).
+A lei diz que o código que vai no ATCUD é atribuído pela AT quando se comunica a série (Decreto-Lei n.º 28/2019, artigo 35.º, n.º 2; Portaria n.º 195/2020, artigo 3.º, n.º 1). Não encontrámos nada que trate de uma série de formação por comunicar, nem que permita usar outro código.
+Por agora, prevemos comunicá-las com o tipo F e tratar os documentos como os outros. Mas o programa também cria uma série de formação sem o código da AT, para se poder experimentar. Nesse caso, põe um que começa por `FORMACAO`, para ninguém o tomar por um da AT. Esta escolha é nossa. O ficheiro SAF-T deles leva no cabeçalho os dados de quem produz o programa, como os próprios documentos (Despacho, 1.5), embora a AT diga que esses campos são do sujeito passivo (pergunta frequente 2745).
 
 **6.3. Que dados de quem produz o programa vão no cabeçalho, se for uma pessoa e não uma empresa?**
 Por agora, só está escolhido de onde vêm: são metidos em cada versão ao publicá-la. Não estão na configuração, porque quem instala não os pode trocar pelos da sua empresa, nem no código, para uma versão modificada não sair com a nossa identidade. Uma versão sem eles não emite.
