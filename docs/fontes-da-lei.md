@@ -48,6 +48,8 @@ Repete quase todo o [n.º 25120/2026](https://info.portaldasfinancas.gov.pt/pt/i
 | 2764 | Quando se anula, e que o original não pode ficar com o cliente |
 | 2769 | O IVA de caixa tem séries próprias, também para as notas |
 | 2772 | A data da fatura e a data da entrega ou do serviço |
+| 2783 | A fatura leva o pagamento (`Payment`) sempre que o programa o saiba, e só então, mesmo que seja posterior. Se um recibo misturar várias faturas e vários meios, não se sabe ([dúvida 5.16](duvidas-at.md)) |
+| 2784 | A retenção na fonte vai em `WithholdingTax` e não muda os totais. Fala da que deva "constar numa fatura" ([dúvida 5.17](duvidas-at.md)) |
 | 2785 | Uma devolução é uma nota de crédito, e nunca uma linha negativa numa fatura |
 | 2790 | Todos os recibos vão no ficheiro, e não só os do IVA de caixa, que têm séries próprias. A numeração é seguida e por ordem de datas. Se não se souber que fatura se recebeu, escreve-se "Omisso" |
 | 2791 | O que se recebe de uma fatura ou nota de débito vai em `CreditAmount` |
