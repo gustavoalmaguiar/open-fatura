@@ -235,3 +235,27 @@ ewIDAQAB\n\
         Some(SignatureError::InvalidKey)
     );
 }
+
+/// Both have 1024 bits, and their private halves were never written down.
+#[test]
+fn tells_a_key_with_another_exponent() {
+    let common = "-----BEGIN PUBLIC KEY-----\n\
+MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQCvF3kL73dJq+4ZLptShIQYa3Ih\n\
+SS1pPVvolnXUeYhIWmyOw5IaOYfLM2VzoJLFgsgBKDdWwA8+1vHgRGFLCT1VZCCK\n\
+7G6+JHUt4YEqjjuPgy5wQMuAOca6URObY4O1D0lbqwpJO/T8d/q0uVlkSlZ21YMp\n\
+Mz+BrYFvTO+i4MvwtwIDAQAB\n\
+-----END PUBLIC KEY-----";
+    let other = "-----BEGIN PUBLIC KEY-----\n\
+MIGeMA0GCSqGSIb3DQEBAQUAA4GMADCBiAKBgQDPl+4y12xIuOzbPII5MHq22vZq\n\
+ucO7qRGJ8jMtJm7+S+hMg7KCw6R9dM2vY2GtxZ7dieOGkbgyWqK+dd4oSo9jYC+2\n\
+sE7tvqSZSbrUJFk7wTBAFt4ulNmQwe3Uru49Y5GBOrmRquVuzyZPaPIvvGXPVT6A\n\
+Mhco5SkezXEKsAZjeQICAQE=\n\
+-----END PUBLIC KEY-----";
+    for (key, is_common) in [(common, true), (other, false)] {
+        let key = PublicKey::from_pem(key).unwrap();
+        assert_eq!(key.has_common_exponent(), is_common);
+        // It's the same after the database keeps it.
+        let kept = PublicKey::from_der(&key.to_der().unwrap()).unwrap();
+        assert_eq!(kept.has_common_exponent(), is_common);
+    }
+}
