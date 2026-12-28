@@ -98,7 +98,12 @@ fn outside(postgres: &common::Server, signing: &Signing) -> Outside {
         ("KEYS", signing.keys().into_os_string()),
     ];
     let variables = variables.map(|(name, value)| (format!("OPEN_FATURA_{name}").into(), value));
-    Config::read(variables).unwrap().outside
+    let temporary = postgres.folder().join("temporary");
+    fs::create_dir(&temporary).unwrap();
+    Outside {
+        temporary,
+        ..Config::read(variables).unwrap().outside
+    }
 }
 
 /// The program, in a port of its own.
@@ -282,14 +287,22 @@ impl Got {
 
     /// What the contract asks of every answer to this request. Gives the body, or `null` without one.
     fn answers(&self, request: Request) -> Value {
+        let is_file = request.spec().answer == "ExportedFile" && self.status == 200;
         let content = match self.body.is_empty() {
             true => Value::Null,
+            // As `web/src/call.ts` gives it.
+            false if is_file => {
+                let place = self.header("content-disposition").unwrap();
+                let name = place.strip_prefix("attachment; filename=\"").unwrap();
+                json!({"file_name": name.strip_suffix('"').unwrap()})
+            }
             false => serde_json::from_slice(&self.body).unwrap(),
         };
         // Without what it was, because some answers have a cookie or a name.
         assert!(request.is_answer(self.status, &content), "{request:?}");
         let kind = match self.status {
             204 => None,
+            200 if is_file => Some("application/xml; charset=windows-1252"),
             200..300 => Some("application/json"),
             _ => Some("application/problem+json"),
         };
@@ -485,7 +498,8 @@ async fn every_request_of_the_contract_has_an_answer() {
             | Request::ChangePerson
             | Request::RemovePerson
             | Request::OfferRecovery
-            | Request::RequireNewPassword => "not_allowed",
+            | Request::RequireNewPassword
+            | Request::ExportSaft => "not_allowed",
             Request::GetCustomer
             | Request::SaveCustomer
             | Request::GetProduct
@@ -1300,7 +1314,7 @@ async fn a_success_is_what_the_contract_says() {
     };
     let entry = crate::log::Entry::new(Request::SaveDraft.spec(), &Origin::parse(HERE).unwrap());
     let respond = async |result: Result<Answer, Failure>| {
-        let mut response = crate::answer::finish(&entry, result);
+        let mut response = crate::answer::finish(&entry, result, LONG);
         crate::answer::protect(&mut response);
         let (parts, body) = response.into_parts();
         let headers = parts.headers.iter();
@@ -1336,6 +1350,25 @@ async fn a_success_is_what_the_contract_says() {
         respond(Err(code.into()))
             .await
             .refuses(Request::SaveDraft, code);
+    }
+}
+
+/// The length goes first, so a file that ends before it can't look whole.
+#[tokio::test]
+async fn half_a_file_is_an_error() {
+    let folder = Folder::new(&[("whole", "<AuditFile/>"), ("cut", "<AuditFile/>")]);
+    for (name, is_whole) in [("whole", true), ("cut", false)] {
+        let path = folder.0.join(name);
+        let answer = Answer::file(fs::File::open(&path).unwrap(), "application/xml", "a.xml");
+        if !is_whole {
+            fs::write(&path, "<Audit").unwrap();
+        }
+        let entry =
+            crate::log::Entry::new(Request::ExportSaft.spec(), &Origin::parse(HERE).unwrap());
+        let response = crate::answer::finish(&entry, Ok(answer.unwrap()), LONG);
+        assert_eq!(response.body().size_hint().exact(), Some(12));
+        let read = to_bytes(response.into_body(), 100).await;
+        assert_eq!(read.is_ok(), is_whole, "{name}");
     }
 }
 

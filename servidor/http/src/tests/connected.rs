@@ -3,6 +3,7 @@
 
 mod correcting;
 mod drafting;
+mod exporting;
 mod managing;
 
 use super::common::made_up::made_up;

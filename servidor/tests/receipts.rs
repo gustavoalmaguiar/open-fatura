@@ -1492,6 +1492,47 @@ async fn a_period_with_receipts_is_not_exported_yet() {
     );
 }
 
+/// The invoice is of the month before. Saying that there are no documents would hide the receipt.
+#[tokio::test]
+async fn a_month_with_only_a_receipt_says_that_it_has_receipts() {
+    let mut it = receipts().await;
+    // The first days of two months in a row, always in the past.
+    let mut days: Vec<String> = vec![];
+    for before in [2, 1] {
+        let day = format!(
+            "select (date_trunc('month', {TODAY}) - interval '{before} months')::date::text"
+        );
+        days.push(it.it.company.get(&mut it.it.app, &day).await);
+    }
+    let draft = it.it.company.draft(&mut it.it.app).await;
+    let change = format!("update drafts set date = '{}'", days[0]);
+    it.it.company.run(&mut it.it.app, &change).await.unwrap();
+    let invoice = it.it.try_issue(draft).await.unwrap();
+    let mut content = it.content(&[(&invoice, "1")]);
+    content.date = Some(days[1].clone());
+    content.payments[0].date = days[1].clone();
+    it.issue(&content).await.unwrap();
+    let path = it.it.server.folder().join("saft.xml");
+    let mut results = vec![];
+    for day in &days {
+        let request = ExportRequest {
+            company: it.it.company.id,
+            session: &it.it.company.chefe,
+            period: Period::Month {
+                year: day[..4].parse().unwrap(),
+                month: day[5..7].parse().unwrap(),
+            },
+            path: &path,
+        };
+        results.push(it.it.issuer.export_saft(request).await);
+    }
+    assert!(matches!(&results[0], Ok(it) if it.documents == 1));
+    assert!(
+        matches!(&results[1], Err(IssueError::HasReceiptsToExport)),
+        "{results:?}"
+    );
+}
+
 /// An error half way doesn't hide what was already found.
 #[tokio::test]
 async fn a_changed_receipt_stops_the_company_even_if_the_check_fails() {

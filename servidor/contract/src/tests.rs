@@ -229,7 +229,7 @@ fn list(texts: impl IntoIterator<Item = String>) -> String {
 
 fn requests() -> String {
     let mut all = format!(
-        "{HEADER}import {{ call, path }} from '../call.ts'\nimport type * as T from './types.ts'\n"
+        "{HEADER}import {{ call, download, path }} from '../call.ts'\nimport type * as T from './types.ts'\n"
     );
     for request in Request::ALL {
         let (spec, types) = (request.spec(), request.types());
@@ -270,13 +270,17 @@ fn requests() -> String {
         }
         arguments.push("signal?: AbortSignal".into());
         options.push("signal");
+        // A file isn't JSON, and takes as long as the network of whoever wants it.
+        let call = match spec.answer {
+            FILE => "download".into(),
+            _ => format!("call<{}>()", in_typescript(&types.answer)),
+        };
         writeln!(
             all,
-            "\nexport const {} = ({}) =>\n  call<{}>()({{\n    method: '{}',\n    address: path`{}`,\n    \
+            "\nexport const {} = ({}) =>\n  {call}({{\n    method: '{}',\n    address: path`{}`,\n    \
              statuses: {:?},\n    fields: {},\n    errors: {},\n{secrets}    {},\n  }})",
             camel_case(*request),
             arguments.join(", "),
-            in_typescript(&types.answer),
             spec.method.name(),
             spec.path.replace('{', "${"),
             spec.statuses,
@@ -288,6 +292,9 @@ fn requests() -> String {
     }
     all
 }
+
+/// The only answer that isn't JSON.
+const FILE: &str = "ExportedFile";
 
 /// With the prefix of the import, also inside `Page<Customer>`.
 fn in_typescript(it: &Type) -> String {
@@ -524,6 +531,30 @@ fn asking_for_the_pdf_is_never_a_get() {
     for request in all {
         let spec = request.spec();
         assert_eq!((spec.method, spec.effect), (Method::Post, Effect::Writes));
+    }
+}
+
+/// It stays in the log of the company, so a browser can't ask for it by itself, and an address in a message can't
+/// either.
+#[test]
+fn asking_for_a_file_is_never_a_get() {
+    let exports = |it: &&Request| it.spec().answer == FILE;
+    let all: Vec<_> = Request::ALL.iter().filter(exports).collect();
+    assert_eq!(all, [&Request::ExportSaft]);
+    let spec = Request::ExportSaft.spec();
+    assert_eq!((spec.method, spec.effect), (Method::Post, Effect::Writes));
+    // Whoever tries the program sees it in the name, before they send it to anyone.
+    let answer = example(Request::ExportSaft)["answer"].clone();
+    let name = answer["file_name"].as_str().unwrap();
+    assert!(name.starts_with("FORMACAO-SAFT-"));
+}
+
+/// Whoever reads that there is nothing to export could think that nothing is left to do.
+#[test]
+fn a_month_without_invoices_is_still_said_to_the_at() {
+    let detail = Code::NothingToExport.detail();
+    for part in ["Portal das Finanças", "dia 5", "nem noutro programa"] {
+        assert!(detail.contains(part), "{part}");
     }
 }
 

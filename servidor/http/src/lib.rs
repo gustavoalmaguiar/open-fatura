@@ -10,6 +10,7 @@ mod company;
 mod config;
 mod documents;
 mod drafts;
+mod exports;
 mod keys;
 mod log;
 mod people;

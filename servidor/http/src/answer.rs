@@ -4,17 +4,20 @@
 use crate::log::{Cause, Entry};
 use axum::body::{Body, Bytes, HttpBody};
 use axum::http::header::{
-    CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE, HeaderName, REFERRER_POLICY, RETRY_AFTER,
-    SET_COOKIE, X_CONTENT_TYPE_OPTIONS,
+    CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_SECURITY_POLICY, CONTENT_TYPE, HeaderName,
+    REFERRER_POLICY, RETRY_AFTER, SET_COOKIE, X_CONTENT_TYPE_OPTIONS,
 };
 use axum::http::{HeaderValue, StatusCode};
 use axum::response::Response;
 use hyper::body::{Frame, SizeHint};
 use open_fatura_servidor_contract::{Code, FieldCode, FieldProblem, Problem};
 use serde::Serialize;
-use std::io::ErrorKind;
+use std::fs::File;
+use std::io::{self, ErrorKind};
 use std::pin::Pin;
 use std::task::{Context, Poll, ready};
+use std::time::{Duration, Instant};
+use tokio::io::{AsyncRead, ReadBuf};
 use tokio::sync::OwnedSemaphorePermit;
 
 /// Everything comes from here, no other site can show these pages inside its own, and a form never
@@ -26,8 +29,21 @@ const POLICY: &str = "default-src 'self'; object-src 'none'; base-uri 'none'; fo
 #[derive(Debug)]
 pub(crate) struct Answer {
     status: StatusCode,
-    body: Option<Vec<u8>>,
+    body: Content,
     cookie: Option<HeaderValue>,
+}
+
+#[derive(Debug)]
+enum Content {
+    Nothing,
+    Json(Vec<u8>),
+    File {
+        file: File,
+        length: u64,
+        kind: &'static str,
+        /// `Content-Disposition`, with the name.
+        place: HeaderValue,
+    },
 }
 
 impl Answer {
@@ -39,7 +55,22 @@ impl Answer {
         let body = serde_json::to_vec(content).map_err(|_| Failure::internal("not JSON"))?;
         Ok(Self {
             status,
-            body: Some(body),
+            body: Content::Json(body),
+            cookie: None,
+        })
+    }
+
+    /// The name can't have quotes or anything that isn't ASCII.
+    pub fn file(file: File, kind: &'static str, name: &str) -> io::Result<Self> {
+        let place = HeaderValue::try_from(format!("attachment; filename=\"{name}\""));
+        Ok(Self {
+            status: StatusCode::OK,
+            body: Content::File {
+                length: file.metadata()?.len(),
+                file,
+                kind,
+                place: place.map_err(io::Error::other)?,
+            },
             cookie: None,
         })
     }
@@ -47,7 +78,7 @@ impl Answer {
     pub fn nothing() -> Self {
         Self {
             status: StatusCode::NO_CONTENT,
-            body: None,
+            body: Content::Nothing,
             cookie: None,
         }
     }
@@ -59,12 +90,28 @@ impl Answer {
         }
     }
 
-    fn into_response(self) -> Response {
+    /// `download` is how long a file can take to leave.
+    fn into_response(self, download: Duration) -> Response {
         let mut response = Response::new(Body::empty());
         *response.status_mut() = self.status;
-        if let Some(body) = self.body {
-            *response.body_mut() = body.into();
-            set(&mut response, CONTENT_TYPE, "application/json");
+        match self.body {
+            Content::Nothing => {}
+            Content::Json(body) => {
+                *response.body_mut() = body.into();
+                set(&mut response, CONTENT_TYPE, "application/json");
+            }
+            Content::File {
+                file,
+                length,
+                kind,
+                place,
+            } => {
+                *response.body_mut() = Body::new(Download::new(file, length, download));
+                set(&mut response, CONTENT_TYPE, kind);
+                response.headers_mut().insert(CONTENT_DISPOSITION, place);
+                // Otherwise nginx would keep a copy of it on its disk.
+                set(&mut response, NOT_KEPT_BY_PROXY, "no");
+            }
         }
         if let Some(cookie) = self.cookie {
             response.headers_mut().insert(SET_COOKIE, cookie);
@@ -172,12 +219,16 @@ pub(crate) fn not_done(error: &sqlx::Error) -> Failure {
     }
 }
 
-/// Writes it in the log and gives what goes back.
-pub(crate) fn finish(entry: &Entry, result: Result<Answer, Failure>) -> Response {
+/// Writes it in the log and gives what goes back. `download` is how long a file can take to leave.
+pub(crate) fn finish(
+    entry: &Entry,
+    result: Result<Answer, Failure>,
+    download: Duration,
+) -> Response {
     let Failure { mut problem, cause } = match result {
         Ok(answer) => {
             entry.end(answer.status.as_u16(), None, None);
-            return answer.into_response();
+            return answer.into_response(download);
         }
         Err(failure) => failure,
     };
@@ -191,23 +242,87 @@ pub(crate) fn finish(entry: &Entry, result: Result<Answer, Failure>) -> Response
 /// How much of an answer the connection gets at a time.
 const PART: usize = 64 * 1024;
 
-/// An answer that keeps the place of whoever asked until it left, because it takes memory until then. All
+/// <https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_buffering>
+const NOT_KEPT_BY_PROXY: HeaderName = HeaderName::from_static("x-accel-buffering");
+
+/// A file on its way out, one part in memory at a time. If something fails, or it takes too long, the
+/// connection ends before the length that was promised, so nobody takes it for a whole file.
+struct Download {
+    file: tokio::fs::File,
+    left: u64,
+    part: Box<[u8]>,
+    until: Instant,
+}
+
+impl Download {
+    fn new(file: File, length: u64, time: Duration) -> Self {
+        Self {
+            file: tokio::fs::File::from_std(file),
+            left: length,
+            part: vec![0; PART].into(),
+            until: Instant::now() + time,
+        }
+    }
+}
+
+impl HttpBody for Download {
+    type Data = Bytes;
+    type Error = io::Error;
+
+    fn poll_frame(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<io::Result<Frame<Bytes>>>> {
+        let Self {
+            file,
+            left,
+            part,
+            until,
+        } = self.get_mut();
+        if *left == 0 {
+            return Poll::Ready(None);
+        }
+        // Someone who reads just enough to keep the connection would keep the file for days. Whoever doesn't read
+        // at all never gets here, and `Limits::unread` ends that.
+        if Instant::now() > *until {
+            return Poll::Ready(Some(Err(ErrorKind::TimedOut.into())));
+        }
+        let mut read = ReadBuf::new(part);
+        ready!(Pin::new(file).poll_read(cx, &mut read))?;
+        let read = read.filled();
+        *left = match left.checked_sub(read.len() as u64) {
+            Some(rest) if !read.is_empty() => rest,
+            _ => return Poll::Ready(Some(Err(ErrorKind::UnexpectedEof.into()))),
+        };
+        Poll::Ready(Some(Ok(Frame::data(Bytes::copy_from_slice(read)))))
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.left == 0
+    }
+
+    fn size_hint(&self) -> SizeHint {
+        SizeHint::with_exact(self.left)
+    }
+}
+
+/// An answer that keeps the places of whoever asked until it left, because it takes memory until then. All
 /// at once, the connection would keep the rest without anyone knowing.
 struct Held {
     body: Body,
     part: Bytes,
-    _place: OwnedSemaphorePermit,
+    _places: Vec<OwnedSemaphorePermit>,
 }
 
-pub(crate) fn hold(response: Response, place: Option<OwnedSemaphorePermit>) -> Response {
-    let Some(place) = place else {
+pub(crate) fn hold(response: Response, places: Vec<OwnedSemaphorePermit>) -> Response {
+    if places.is_empty() {
         return response;
-    };
+    }
     response.map(|body| {
         Body::new(Held {
             body,
             part: Bytes::new(),
-            _place: place,
+            _places: places,
         })
     })
 }

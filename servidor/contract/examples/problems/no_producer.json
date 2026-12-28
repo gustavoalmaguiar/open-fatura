@@ -1,7 +1,7 @@
 {
   "status": 409,
   "code": "no_producer",
-  "detail": "Esta versão do programa ainda não emite documentos, porque não diz quem a produz. Avise quem a instalou.",
+  "detail": "Esta versão do programa ainda não emite documentos nem faz o SAF-T, porque não diz quem a produz. Avise quem a instalou.",
   "errors": [],
   "to_confirm": [],
   "retry_after": null,

@@ -101,6 +101,10 @@ impl Issuer {
         let mut tx = snapshot(&self.pool, company).await?;
         set_session(&mut tx, session).await?;
         let scope = Scope::read(&mut tx, request).await?;
+        // The header would be blank.
+        if !self.producer.is_known() {
+            return Err(IssueError::NoProducer);
+        }
         let checked = check_snapshot(&self.keys, tx).await?;
         let mut tx = match checked {
             Ok(tx) => tx,
@@ -123,6 +127,19 @@ impl Issuer {
             .await?
         {
             return Err(IssueError::HasReceiptsToExport);
+        }
+        // After the receipts: a month can have only those, of invoices from the month before.
+        let documents = "select exists (
+            select from documents
+            where company_id = current_company() and date between $1::date and $2::date
+        )";
+        if !sqlx::query_scalar(documents)
+            .bind(&scope.start_date)
+            .bind(&scope.end_date)
+            .fetch_one(&mut *tx)
+            .await?
+        {
+            return Err(IssueError::NothingToExport);
         }
         let partial = Partial::create(path, scope.id)?;
         let documents = self.write_saft(&mut tx, &scope, &partial.file).await?;

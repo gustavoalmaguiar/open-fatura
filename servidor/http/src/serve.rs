@@ -60,6 +60,13 @@ pub struct Limits {
     /// How long someone waits for an answer, without the time of the body. It's shorter than the 60 seconds
     /// that nginx waits, so that people get the `support_id`. A draft can also wait as long as `room`.
     pub answer: Duration,
+    /// SAF-T files being made at the same time. The next ones wait as long as `room`. Each one reads every document
+    /// of a company, which takes Postgres more than anything else here. A file that is already leaving doesn't
+    /// count.
+    pub exports: usize,
+    /// How long a file can take to leave after it's made, which only depends on the network of whoever asked. Until
+    /// then, it takes room on the disk.
+    pub download: Duration,
     /// After this, something that didn't end never will. Nothing here takes a minute.
     pub longest: Duration,
     /// How long the last answers can take to leave when the program stops.
@@ -84,6 +91,8 @@ impl Default for Limits {
             strangers: 16,
             checks: 16,
             answer: Duration::from_secs(55),
+            exports: 2,
+            download: Duration::from_secs(60 * 60),
             longest: Duration::from_secs(5 * 60),
             goodbye: Duration::from_secs(5),
         }

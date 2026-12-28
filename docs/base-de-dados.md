@@ -287,7 +287,7 @@ Para as que não estão, procura a prova no primeiro e no último documento de c
 `Issuer::export_saft` escreve o ficheiro de um ano ou de um mês completo ([Portaria n.º 302/2016](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Portaria_302_2016.pdf), anexo I, 1, alíneas c) e i)). Só exporta um administrador da empresa ou quem tem o papel de só ler, e só escolhe o período: não pode deixar de fora séries nem tipos de documento (Despacho, 2.6.4 e 3.3.1).
 
 1. **Tira uma fotografia.** Tudo o que se segue lê a base de dados tal como estava nesse instante, mesmo que alguém emita ou anule entretanto.
-2. **Confere a empresa inteira**, como `Checker::verify`, e não só o período. Se alguma coisa foi alterada, a empresa pára e não há ficheiro.
+2. **Confere a empresa inteira**, como `Checker::verify`, e não só o período. Se alguma coisa foi alterada, a empresa pára e não há ficheiro. Também não há se o período tiver recibos, que ainda não sabe escrever, ou se não tiver nada: um ficheiro vazio podia passar pelo que a AT pede a quem não faturou, que se diz de outra maneira ([Decreto-Lei n.º 198/2012](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Decreto-Lei%20n%20_198_2012_24_08.pdf), artigo 3.º, n.º 9).
 3. **Escreve ao lado**, num ficheiro que acaba em `.partial` e que só o dono consegue ler. Passa duas vezes pelos documentos, porque os totais vêm antes deles, e nunca tem mais de mil em memória.
 4. **Regista a exportação** em `audit_log`: quem, que período e quantos documentos.
 5. **Dá o nome final ao ficheiro.** Se alguma coisa falhar antes, o `.partial` é apagado. Se o programa morrer, fica, mas nunca com o nome de um ficheiro completo.

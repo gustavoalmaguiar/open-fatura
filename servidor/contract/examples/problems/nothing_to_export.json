@@ -1,0 +1,9 @@
+{
+  "status": 409,
+  "code": "nothing_to_export",
+  "detail": "Não há documentos neste período, por isso não há ficheiro. Se a empresa não passou mesmo nenhuma fatura durante um mês, nem noutro programa, tem de o dizer à AT no Portal das Finanças, até ao dia 5 do mês seguinte.",
+  "errors": [],
+  "to_confirm": [],
+  "retry_after": null,
+  "support_id": null
+}

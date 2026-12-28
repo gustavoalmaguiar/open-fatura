@@ -1,0 +1,13 @@
+{
+  "path": "/app/companies/01980000-0000-7000-8000-000000000001/saft",
+  "revision": null,
+  "query": null,
+  "body": {
+    "year": 2026,
+    "month": 11
+  },
+  "status": 200,
+  "answer": {
+    "file_name": "FORMACAO-SAFT-599999993-2026-11.xml"
+  }
+}

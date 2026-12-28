@@ -7,6 +7,7 @@ use crate::company;
 use crate::config::Origin;
 use crate::documents;
 use crate::drafts;
+use crate::exports;
 use crate::log::Entry;
 use crate::people::{self, Places};
 use crate::records;
@@ -35,6 +36,10 @@ struct App {
     /// A place for each draft that is getting here.
     arriving: Semaphore,
     places: Places,
+    /// One file for each person, until it left.
+    files: Places,
+    /// For the files that are being made.
+    exports: Arc<Semaphore>,
     /// For the requests without a session, and to find out if a session still works. Whoever signed in
     /// always has the other places of `work`.
     strangers: Arc<Semaphore>,
@@ -57,6 +62,8 @@ pub(crate) fn router(
         memory: Memory::new(limits.bodies, limits.room),
         arriving: Semaphore::new(limits.arriving),
         places: Places::new(limits.person, limits.room),
+        files: Places::new(1, limits.room),
+        exports: Arc::new(Semaphore::new(limits.exports)),
         strangers: Arc::new(Semaphore::new(limits.strangers)),
         checks: Arc::new(Semaphore::new(limits.checks)),
         limits,
@@ -129,23 +136,24 @@ async fn handle(app: Arc<App>, request: Request, http: HttpRequest) -> Response 
         Ok(asked) => app.keep_a_place(request).await.map(|kept| (asked, kept)),
         Err(failure) => Err(failure),
     };
+    let download = app.limits.download;
     let (mut asked, kept) = match kept {
         Ok(kept) => kept,
-        Err(failure) => return finish(&entry, Err(failure)),
+        Err(failure) => return finish(&entry, Err(failure), download),
     };
     // The log is written inside, for when nobody is waiting any more.
     let ending = entry.clone();
     let services = Arc::clone(&app.services);
     let task = async move {
         let _kept = kept;
-        let place = asked.place.take();
-        let response = finish(&ending, answer(&services, request, asked).await);
-        hold(response, place)
+        let places = std::mem::take(&mut asked.places);
+        let response = finish(&ending, answer(&services, request, asked).await, download);
+        hold(response, places)
     };
     let left = app.limits.answer.saturating_sub(spent);
     match app.work.run(task, left).await {
         Ok(response) => response,
-        Err(why) => finish(&entry, Err(why.into())),
+        Err(why) => finish(&entry, Err(why.into()), download),
     }
 }
 
@@ -167,8 +175,10 @@ impl App {
             Err(NoResult::TooLong) => return Err(busy().because("the session took too long")),
             person => person??,
         };
-        let place = self.places.one_for(&person.login).await?;
-        asked.place = Some(place);
+        asked.places.push(self.places.one_for(&person.login).await?);
+        if request == Request::ExportSaft {
+            asked.places.push(self.files.one_for(&person.login).await?);
+        }
         Ok(asked)
     }
 
@@ -181,11 +191,19 @@ impl App {
         }
     }
 
-    /// Before the answer to a request without a session.
+    /// Before the answer to a request without a session, or to one that takes much more work. Until the answer is
+    /// made, and not until it left.
     async fn keep_a_place(
         &self,
         request: Request,
     ) -> Result<Option<OwnedSemaphorePermit>, Failure> {
+        if request == Request::ExportSaft {
+            let place = Arc::clone(&self.exports).acquire_owned();
+            return match timeout(self.limits.room, place).await {
+                Ok(Ok(place)) => Ok(Some(place)),
+                _ => Err(busy().because("too many files being made")),
+            };
+        }
         if needs_session(request) {
             return Ok(None);
         }
@@ -216,6 +234,7 @@ async fn answer(services: &Services, request: Request, asked: Asked) -> Result<A
         access,
         issuer,
         printing,
+        temporary,
         ..
     } = services;
     match request {
@@ -253,6 +272,7 @@ async fn answer(services: &Services, request: Request, asked: Asked) -> Result<A
         Request::PrintDocument => documents::print_document(issuer, printing, &asked).await,
         Request::GetCorrectable => documents::get_correctable(issuer, &asked).await,
         Request::CancelDocument => documents::cancel_document(issuer, &asked).await,
+        Request::ExportSaft => exports::export_saft(access, issuer, temporary, &asked).await,
         Request::CheckReceipt | Request::IssueReceipt => {
             let ReceiptContent { .. } = asked.body()?;
             Err(no_receipts())

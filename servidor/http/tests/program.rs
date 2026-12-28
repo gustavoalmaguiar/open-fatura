@@ -9,6 +9,7 @@ use common::{APP, Company, Server, Signing};
 use open_fatura_servidor::{Issuer, is_migrated};
 use sqlx::Executor;
 use std::ffi::OsString;
+use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::process::{Child, Command, Stdio};
@@ -66,8 +67,13 @@ struct Running {
 
 impl Running {
     fn start(place: &Place) -> Self {
+        Self::start_with(place, &[])
+    }
+
+    fn start_with(place: &Place, more: &[(&str, OsString)]) -> Self {
         let mut program = program();
         program.arg("serve").envs(place.variables());
+        program.envs(more.iter().map(|(name, value)| (name, value)));
         let mut child = program.spawn().unwrap();
         let log = BufReader::new(child.stderr.take().unwrap());
         // Before anything that can fail, because this is what ends the program.
@@ -425,6 +431,33 @@ async fn it_checks_the_documents_when_it_starts() {
     let log = running.stop("-TERM");
     let expected = format!("company {} is stopped: 1 problems", company.id);
     assert!(log.contains(&expected), "{log}");
+}
+
+/// A program that was killed while exporting left everything about the customers of a company there.
+#[tokio::test]
+async fn a_file_that_was_left_behind_goes_away_when_it_starts() {
+    let place = Place::new().await;
+    let temporary = place.postgres.folder().join("temporary");
+    fs::create_dir(&temporary).unwrap();
+    let [dead, in_use] = [1, 2].map(|id| {
+        let name = format!("open-fatura-saft-{}", uuid::Uuid::from_u128(id));
+        let folder = temporary.join(name);
+        fs::create_dir(&folder).unwrap();
+        fs::write(folder.join("saft.xml.1.partial"), "<AuditFile>").unwrap();
+        folder
+    });
+    // The version from before, which is still ending.
+    let lock = fs::File::open(&in_use).unwrap();
+    lock.lock().unwrap();
+    let with_folder = [("TMPDIR", temporary.into())];
+    let running = Running::start_with(&place, &with_folder);
+    let limit = Instant::now() + Duration::from_secs(20);
+    while dead.exists() {
+        assert!(Instant::now() < limit, "the file stays there");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    running.stop("-TERM");
+    assert!(in_use.join("saft.xml.1.partial").exists());
 }
 
 /// The company stops because someone opened a document, and not only once a day.
