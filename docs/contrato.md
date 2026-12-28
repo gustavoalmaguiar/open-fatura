@@ -64,11 +64,13 @@ Sem o passo 3, o teste `the_files_of_the_screens_are_up_to_date` falha.
 
 Não há rascunhos de recibos. O ecrã escolhe o identificador quando a pessoa começa a registar o que recebeu, envia o mesmo conteúdo a `checkReceipt` e a `issueReceipt`, e junta em `confirmed` o que a pessoa confirmou. `checkReceipt` devolve as mesmas três listas de um rascunho.
 
-- **O mesmo identificador com o mesmo conteúdo dá o mesmo recibo.** Com outro conteúdo é `already_issued`, e o ecrã mostra o recibo que existe. `confirmed` não conta para a comparação. Uma data a `null` é igual à que o recibo ficou a ter, mesmo que já seja outro dia.
+- **O mesmo identificador com o mesmo conteúdo dá o mesmo recibo.** Com outro conteúdo é `already_issued`, e o ecrã mostra o recibo que existe. Comparam-se a série, a data, a dispensa de retenção e, pela mesma ordem, as linhas, os pagamentos e as retenções. Os valores comparam-se como números: `"10.5"` é igual a `"10.50"`. Uma data a `null` é igual à que o recibo ficou a ter, mesmo que já seja outro dia. `confirmed` não conta.
 - **`received` é o que os recibos já liquidaram**, com o que o cliente reteve. Uma fatura de 1230 euros com 230 de retenção fica paga com 1000.
 - **`outstanding` nunca é negativo.** Se uma fatura paga receber depois uma nota de crédito, fica a zero e o resto aparece em `to_return`, a devolver. Nenhum recibo trata dessa devolução.
-- **`listOutstanding` sem cliente mostra os documentos de todos.** É a única maneira de encontrar os de consumidores finais, que não têm ficha.
+- **`listOutstanding` sem cliente mostra os documentos de todos**, por páginas. É a única maneira de encontrar os de consumidores finais, que não têm ficha. Vão por data e, dentro dela, por número. Duas séries podem ter o mesmo número no mesmo dia, por isso o cursor leva também o identificador. Guarda a posição, e não o documento: se ele for recebido entre duas páginas, a seguinte continua no sítio certo.
 - **Um documento em IVA de caixa aparece na lista**, com `cash_vat`, para ninguém o dar por perdido. Ainda não se pode receber.
+- **`waives_withholding` diz que a pessoa aproveita a dispensa de retenção.** O recibo leva então a frase que a lei fixa: "Sem retenção, nos termos do n.º 1 do artigo 101.º-B do Código do IRS." Só vale para quem prevê ganhar pouco no ano e para o reembolso de despesas, e pode ir ao lado de retenções sobre o resto. Abaixo de 25 euros a dispensa é automática e não pede frase nenhuma, por isso o ecrã não pergunta.
+- **`listReceipts` com `document_id`** encontra os recibos de um documento. É o que o ecrã mostra a quem recebe `has_receipts`.
 - **Anular é só para administradores.** O pedido leva o motivo, a confirmação de que o original não ficou com o cliente e os avisos confirmados. `CancelDocument` e `Cancellation` servem também para anular faturas e notas, quando houver esse pedido.
 - **Cabem cerca de 700 documentos num recibo**, porque o programa lê até 64 KB por pedido. Acima disso é `too_large`.
 
@@ -82,14 +84,17 @@ O que vem da lei ou da AT, e o que é escolha nossa:
 | Recibos de faturas e notas de débito | A [AT](https://info.portaldasfinancas.gov.pt/pt/apoio_contribuinte/questoes_frequentes/Pages/faqs-00082.aspx) diz como se registam (pergunta 2791). Também deixa mencionar uma nota de crédito da mesma fatura (2793): não o fazer é escolha nossa |
 | Avisar de uma data futura e confirmar um relógio atrasado | Despacho n.º 8632/2014, 3.4.2 e 3.4.3 |
 | Um recibo em IVA de caixa separa o IVA | Decreto-Lei n.º 71/2013, anexo, artigo 6.º, n.º 3. Ainda não o fazemos, por isso recusa-se |
-| O original de um documento anulado não fica com o cliente | AT, pergunta 2764. O motivo tem até 50 caracteres (Portaria, 4.4.4.9.3), e exigi-lo é escolha nossa |
+| A frase da dispensa de retenção | [Código do IRS](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/codigos_tributarios/cirs_rep/Pages/irs101b.aspx), artigo 101.º-B, n.º 2, para as alíneas a) e b) do n.º 1. A dos 25 euros é a alínea d). Aberto a 28 de dezembro de 2026 |
+| Confirmar que o original de um recibo anulado não ficou com o cliente | Escolha nossa. A pergunta 2764 da AT di-lo dos "documentos", sem dizer se conta com os recibos ([dúvida 5.13](duvidas-at.md)) |
+| O motivo de uma anulação | A Portaria dá-lhe 50 caracteres (4.4.4.9.3). Exigi-lo é escolha nossa |
+| Um pagamento não é posterior ao recibo, nem o recibo anterior ao documento (`payment_after_receipt` e `before_document`) | Escolha nossa |
 | Pagamentos e retenções dão a soma das linhas | Escolha nossa |
 | Nunca se recebe mais do que falta | Escolha nossa |
 | A consumidor final, um só documento por recibo | Escolha nossa: não se sabe se dois consumidores finais são a mesma pessoa |
-| Não se anula um documento com recibos ativos (`has_receipts`) | Escolha nossa. O Despacho só o proíbe quando há notas (3.3.8) |
+| Não se anula um documento com recibos ativos (`has_receipts`) | Escolha nossa. O Despacho só o proíbe quando há notas (3.3.8, [dúvida 5.12](duvidas-at.md)) |
 | Só um administrador anula | Escolha nossa |
 
-As ligações foram abertas a 27 de dezembro de 2026.
+As outras ligações foram abertas a 27 de dezembro de 2026.
 
 ## Erros
 
@@ -117,7 +122,7 @@ Seguem a [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457.html), com `applicati
 ```
 
 - Os programas usam o `code`. O `detail` é para pessoas, diz o que fazer e pode mudar.
-- `value` tem o que o texto menciona, para o escrever noutra língua: o mínimo de caracteres em `too_short`, o primeiro dia possível em `date_before_last` e os caracteres que o PDF não sabe escrever em `cannot_print`, a soma das linhas em `does_not_add_up` e o que falta receber em `more_than_outstanding`. Os valores vão com ponto em `value` e com vírgula no texto.
+- `value` tem o que o texto menciona, para o escrever noutra língua: o mínimo de caracteres em `too_short`, o primeiro dia possível em `date_before_last` e os caracteres que o PDF não sabe escrever em `cannot_print`, a soma das linhas em `does_not_add_up`, o que falta receber em `more_than_outstanding` e a data do documento em `before_document`. Os valores vão com ponto em `value` e com vírgula no texto.
 - `line` conta a partir de 1. Num recibo também pode ser um pagamento ou uma retenção, e `field` diz qual: `payments.amount`.
 - Não há `type` nem `title`. Sem um `type` próprio, a RFC quer em `title` o nome do código HTTP, que não diz nada a quem lê.
 - O `pointer` vai sem o `#` que a RFC usa nos exemplos. É uma extensão nossa.

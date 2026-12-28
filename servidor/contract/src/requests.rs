@@ -414,7 +414,7 @@ requests! {
             CompanyStopped, InvalidReceipt
         ],
     }
-    /// The last issued comes first. The cancelled ones too.
+    /// The last issued comes first. The cancelled ones are also here, and say so.
     ListReceipts: Get "/app/companies/{company}/receipts" {
         effect: Reads,
         needs_revision: false,
@@ -453,7 +453,7 @@ requests! {
             CompanyStopped
         ],
     }
-    /// The oldest comes first.
+    /// The oldest comes first: by date, and then by number.
     ListOutstanding: Get "/app/companies/{company}/outstanding" {
         effect: Reads,
         needs_revision: false,

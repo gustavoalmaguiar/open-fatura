@@ -30,7 +30,8 @@ export type CancelDocument = {
   reason: string,
   /**
    * The person says that the original never got to the customer, or came back. It can't stay with
-   * them (AT, frequently asked question 2764).
+   * them (AT, frequently asked question 2764). Asking the same of a receipt is our choice
+   * (docs/duvidas-at.md, 5.13).
    */
   original_recovered: boolean,
   /**
@@ -582,6 +583,8 @@ export type FieldCode = "required"
   | "other_customer"
   | "cash_vat"
   | "one_document_each"
+  | "payment_after_receipt"
+  | "before_document"
   | "has_receipts"
   | "original_not_recovered"
   | "not_an_invoice"
@@ -626,7 +629,8 @@ export type FieldProblem = {
   /**
    * What `detail` mentions, to write it in another language: the least number of characters in
    * `too_short`, the first day in `date_before_last`, the characters in `cannot_print`, the sum of the
-   * lines in `does_not_add_up` and what is outstanding in `more_than_outstanding`.
+   * lines in `does_not_add_up`, what is outstanding in `more_than_outstanding` and the date of the
+   * document in `before_document`.
    */
   value: string | null,
   /**
@@ -705,6 +709,10 @@ export type ListReceipts = {
    * Only the ones of this customer.
    */
   customer_id: string | null,
+  /**
+   * Only the ones that settle something of this document, such as the ones to cancel before it.
+   */
+  document_id: string | null,
   /**
    * The `next` of the page before.
    */
@@ -904,6 +912,10 @@ export type Receipt = {
   lines: Array<ReceiptLine>,
   payments: Array<Payment>,
   withholdings: Array<Withholding>,
+  /**
+   * The receipt says that there was no withholding, as in `ReceiptContent`.
+   */
+  waives_withholding: boolean,
   totals: ReceiptTotals,
   /**
    * `null` if it still counts. Whoever shows a cancelled one has to say so.
@@ -956,6 +968,15 @@ export type ReceiptContent = {
   lines: Array<ReceiptContentLine>,
   payments: Array<Payment>,
   withholdings: Array<Withholding>,
+  /**
+   * The person makes use of the waiver of the Código do IRS, article 101-B(1)(a) or (b): who expects to
+   * earn little in the year, and the reimbursement of expenses. The receipt has to say so, with the
+   * words of article 101-B(2): "Sem retenção, nos termos do n.º 1 do artigo 101.º-B do Código do IRS."
+   *
+   * It can come together with withholdings, for the rest of what was received. Below 25 euros, tax isn't
+   * withheld anyway (101-B(1)(d)) and the receipt says nothing, so the screen doesn't ask for this.
+   */
+  waives_withholding: boolean,
   /**
    * The warnings that the person saw and accepted. Checking doesn't look at them.
    */

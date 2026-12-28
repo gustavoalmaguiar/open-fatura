@@ -118,6 +118,12 @@ Por agora, vai `0`, que é o que o SAF-T usa quando falta a assinatura. Está em
 **5.7. Um recibo fora do IVA de caixa pode juntar o IVA ao valor recebido, quando o programa sabe qual ele é?** A Portaria n.º 302/2016 define `CreditAmount` e `NetTotal` como valores sem impostos (4.4.4.14.5 e 4.4.4.15.2), mas só pede a taxa nos recibos que discriminem impostos (4.4.4.14.6). A pergunta frequente 2795 admite recibos que não os discriminam. Mas a 2794 manda pôr o valor recebido, com imposto zero, "nas situações em que não seja possível determinar os impostos". E os dois recibos `RG` do ficheiro de demonstração separam o IVA.
 Por agora, o valor é o que se recebeu, com o IVA lá dentro, e o imposto é zero. Os recibos que têm mesmo de separar o IVA, por causa do regime de IVA de caixa, recusam-se (Decreto-Lei n.º 71/2013, anexo, artigo 6.º, n.º 3). O campo L do código QR também existe para "recibos gerais sem discriminação de imposto". Está em `motor/src/saft/mod.rs`.
 
+**5.12. Pode anular-se uma fatura que já tem recibos?** O Despacho só proíbe anular um documento quando há sobre ele uma nota de crédito ou de débito por anular (3.3.8), e não fala de recibos. Visto assim, nada o impede: a fatura foi mal emitida, e o recibo continua a dizer que o dinheiro entrou, que é para isso que serve (pergunta frequente 2793). Mas o recibo identifica a fatura que liquida (Portaria n.º 302/2016, anexo I, 4.4.4.14.2), e ficava a dar por paga uma que já não conta.
+Por agora, não. Anulam-se primeiro os recibos, e depois a fatura.
+
+**5.13. Para anular um recibo, também é preciso que o original não tenha ficado com o cliente?** A pergunta frequente 2764 diz que o original de um "documento" anulado "em circunstância alguma pode ficar na posse do cliente". Os exemplos dela são faturas e documentos de conferência ou de transporte, o que deixa pensar que só fala desses. Mas no fim remete também para o campo `PaymentStatus`, que é o estado dos recibos.
+Por agora, sim: quem anula tem de confirmar que o cliente não ficou com ele.
+
 ## Pedido 6: modo de formação e ficheiros da AT
 
 **6.1. O programa pode ser aberto ao público antes da certificação, só em modo de formação?** (Despacho, 1.5)

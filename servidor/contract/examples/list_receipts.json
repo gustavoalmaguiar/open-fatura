@@ -2,7 +2,8 @@
   "path": "/app/companies/01980000-0000-7000-8000-000000000001/receipts",
   "revision": null,
   "query": {
-    "customer_id": "01980000-0000-7000-b000-000000000001",
+    "customer_id": null,
+    "document_id": "01980000-0000-7000-a000-000000000001",
     "after": null,
     "limit": 20
   },

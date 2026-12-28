@@ -34,6 +34,7 @@
         "amount": "111.74"
       }
     ],
+    "waives_withholding": false,
     "confirmed": []
   },
   "status": 200,

@@ -246,3 +246,9 @@ test('works in the oldest browser that we support', async (t) => {
   assert.equal(listed.ok, true)
   assert.match(asked[0]!.url, /\?q=a$/)
 })
+
+test('finds the receipts of a document', async (t) => {
+  const asked = server(t, 200, examples.listReceipts.answer)
+  await requests.listReceipts(company, { customer_id: null, document_id: id, after: null, limit: null })
+  assert.equal(asked[0]!.url, `/app/companies/${company}/receipts?document_id=${id}`)
+})

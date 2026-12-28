@@ -186,6 +186,10 @@ field_codes! {
     CashVat "Este documento está no regime de IVA de caixa. O programa ainda não passa esses recibos.",
     /// Nobody knows if two final consumers are the same person.
     OneDocumentEach "Sem cliente identificado, cada recibo é de um só documento. Passe um recibo para cada um.",
+    /// Our choice: a receipt is of what was already received.
+    PaymentAfterReceipt "O pagamento tem uma data posterior à do recibo. Corrija uma das datas.",
+    /// Our choice. `value` is the date of the document.
+    BeforeDocument "Este documento é de {}, e o recibo não pode ser anterior. Mude a data do recibo.",
     // Only when cancelling.
     /// Of an invoice or a debit note. The receipts have to be cancelled first.
     HasReceipts "Este documento tem recibos. Anule primeiro os recibos.",
@@ -222,6 +226,7 @@ impl FieldCode {
                 | Self::CannotPrint
                 | Self::DoesNotAddUp
                 | Self::MoreThanOutstanding
+                | Self::BeforeDocument
         )
     }
 
@@ -253,7 +258,8 @@ pub struct FieldProblem {
     pub field: Option<String>,
     /// What `detail` mentions, to write it in another language: the least number of characters in
     /// `too_short`, the first day in `date_before_last`, the characters in `cannot_print`, the sum of the
-    /// lines in `does_not_add_up` and what is outstanding in `more_than_outstanding`.
+    /// lines in `does_not_add_up`, what is outstanding in `more_than_outstanding` and the date of the
+    /// document in `before_document`.
     pub value: Option<String>,
     /// In Portuguese.
     pub detail: String,

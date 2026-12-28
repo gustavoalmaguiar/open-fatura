@@ -756,7 +756,8 @@ pub struct CancelDocument {
     /// Up to 50 characters, for SAF-T (Portaria n.º 302/2016, annex I, 4.1.4.3.3 and 4.4.4.9.3).
     pub reason: String,
     /// The person says that the original never got to the customer, or came back. It can't stay with
-    /// them (AT, frequently asked question 2764).
+    /// them (AT, frequently asked question 2764). Asking the same of a receipt is our choice
+    /// (docs/duvidas-at.md, 5.13).
     pub original_recovered: bool,
     /// The warnings that the person saw and accepted.
     pub confirmed: Vec<Warning>,
@@ -779,6 +780,13 @@ pub struct ReceiptContent {
     pub lines: Vec<ReceiptContentLine>,
     pub payments: Vec<Payment>,
     pub withholdings: Vec<Withholding>,
+    /// The person makes use of the waiver of the Código do IRS, article 101-B(1)(a) or (b): who expects to
+    /// earn little in the year, and the reimbursement of expenses. The receipt has to say so, with the
+    /// words of article 101-B(2): "Sem retenção, nos termos do n.º 1 do artigo 101.º-B do Código do IRS."
+    ///
+    /// It can come together with withholdings, for the rest of what was received. Below 25 euros, tax isn't
+    /// withheld anyway (101-B(1)(d)) and the receipt says nothing, so the screen doesn't ask for this.
+    pub waives_withholding: bool,
     /// The warnings that the person saw and accepted. Checking doesn't look at them.
     pub confirmed: Vec<Warning>,
 }
@@ -915,6 +923,8 @@ pub struct Receipt {
     pub lines: Vec<ReceiptLine>,
     pub payments: Vec<Payment>,
     pub withholdings: Vec<Withholding>,
+    /// The receipt says that there was no withholding, as in `ReceiptContent`.
+    pub waives_withholding: bool,
     pub totals: ReceiptTotals,
     /// `null` if it still counts. Whoever shows a cancelled one has to say so.
     pub cancellation: Option<Cancellation>,
@@ -942,6 +952,8 @@ pub struct ReceiptLine {
 pub struct ListReceipts {
     /// Only the ones of this customer.
     pub customer_id: Option<Uuid>,
+    /// Only the ones that settle something of this document, such as the ones to cancel before it.
+    pub document_id: Option<Uuid>,
     /// The `next` of the page before.
     pub after: Option<String>,
     /// From 1 to 200. Without it, 50.

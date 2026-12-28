@@ -1082,6 +1082,50 @@ fn what_is_outstanding_is_never_below_zero() {
     assert!(dates.is_sorted(), "the oldest comes first");
 }
 
+/// `has_receipts` says to cancel the receipts of a document, so the screen has to be able to find them.
+#[test]
+fn the_receipts_of_a_document_can_be_found() {
+    let example = example(Request::ListReceipts);
+    let document = &example["query"]["document_id"];
+    assert!(document.is_string());
+    let query: ListReceipts = serde_json::from_value(json!({ "document_id": document })).unwrap();
+    assert_eq!(json!(query)["document_id"], *document);
+}
+
+/// Código do IRS, article 101-B(2): whoever asks for it has to say so in the receipt. It isn't a tax that
+/// was withheld, so it has its own place.
+#[test]
+fn a_receipt_says_if_the_withholding_was_waived() {
+    let issue = Request::IssueReceipt;
+    let mut body = example(issue)["body"].clone();
+    for (waives, is_right) in [
+        (json!(true), true),
+        (json!(false), true),
+        // Nobody guesses.
+        (Value::Null, false),
+        (json!("Sem retenção"), false),
+    ] {
+        body["waives_withholding"] = waives;
+        let result = (issue.types().body.read)(&body);
+        assert_eq!(result.is_ok(), is_right, "{}", body["waives_withholding"]);
+    }
+    let receipt = &example(Request::GetReceipt)["answer"];
+    assert_eq!(receipt["waives_withholding"], true);
+    assert_eq!(receipt["withholdings"], json!([]));
+}
+
+/// The date of a receipt is between the ones of the documents and the ones of the payments.
+#[test]
+fn a_date_out_of_order_says_which_one() {
+    let line = FieldProblem::in_line(2, "document_id", FieldCode::BeforeDocument);
+    let line = line.with_value("2026-12-28");
+    assert_eq!(line.pointer, "/lines/1/document_id");
+    assert!(line.detail.contains("2026-12-28"));
+    let payment = FieldProblem::in_item("payments", 1, "date", FieldCode::PaymentAfterReceipt);
+    assert_eq!(payment.pointer, "/payments/0/date");
+    assert_eq!(payment.field.as_deref(), Some("payments.date"));
+}
+
 /// People write amounts with a comma. Programs don't.
 #[test]
 fn an_amount_in_a_text_has_a_comma() {

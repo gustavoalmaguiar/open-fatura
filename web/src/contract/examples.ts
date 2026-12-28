@@ -831,6 +831,7 @@ export const examples = {
         }
       ],
       "series_id": "01980000-0000-7000-9000-000000000003",
+      "waives_withholding": false,
       "withholdings": [
         {
           "amount": "111.74",
@@ -898,6 +899,7 @@ export const examples = {
       },
       "training": true,
       "user_code": "ana",
+      "waives_withholding": false,
       "withholdings": [
         {
           "amount": "111.74",
@@ -934,6 +936,7 @@ export const examples = {
         }
       ],
       "series_id": "01980000-0000-7000-9000-000000000003",
+      "waives_withholding": false,
       "withholdings": [
         {
           "amount": "111.74",
@@ -989,7 +992,8 @@ export const examples = {
     "path": "/app/companies/01980000-0000-7000-8000-000000000001/receipts",
     "query": {
       "after": null,
-      "customer_id": "01980000-0000-7000-b000-000000000001",
+      "customer_id": null,
+      "document_id": "01980000-0000-7000-a000-000000000001",
       "limit": 20
     },
     "revision": null,
@@ -1034,32 +1038,22 @@ export const examples = {
       "original_printed": true,
       "payments": [
         {
-          "amount": "500.00",
-          "date": "2026-12-27",
-          "mechanism": "TB"
-        },
-        {
-          "amount": "79.74",
+          "amount": "691.48",
           "date": "2026-12-28",
-          "mechanism": "NU"
+          "mechanism": "TB"
         }
       ],
       "series_id": "01980000-0000-7000-9000-000000000003",
       "system_entry_date": "2026-12-28T16:20:05",
       "totals": {
-        "received": "579.74",
+        "received": "691.48",
         "total": "691.48",
-        "withheld": "111.74"
+        "withheld": "0.00"
       },
       "training": true,
       "user_code": "ana",
-      "withholdings": [
-        {
-          "amount": "111.74",
-          "description": "Artigo 101.º do Código do IRS",
-          "kind": "IRS"
-        }
-      ]
+      "waives_withholding": true,
+      "withholdings": []
     },
     "body": null,
     "path": "/app/companies/01980000-0000-7000-8000-000000000001/receipts/01980000-0000-7000-e000-000000000001",

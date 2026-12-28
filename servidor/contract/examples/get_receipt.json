@@ -41,26 +41,16 @@
     "payments": [
       {
         "mechanism": "TB",
-        "amount": "500.00",
-        "date": "2026-12-27"
-      },
-      {
-        "mechanism": "NU",
-        "amount": "79.74",
+        "amount": "691.48",
         "date": "2026-12-28"
       }
     ],
-    "withholdings": [
-      {
-        "kind": "IRS",
-        "description": "Artigo 101.º do Código do IRS",
-        "amount": "111.74"
-      }
-    ],
+    "withholdings": [],
+    "waives_withholding": true,
     "totals": {
       "total": "691.48",
-      "received": "579.74",
-      "withheld": "111.74"
+      "received": "691.48",
+      "withheld": "0.00"
     },
     "cancellation": {
       "system_entry_date": "2026-12-29T09:02:11",

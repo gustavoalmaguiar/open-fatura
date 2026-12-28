@@ -329,13 +329,13 @@ export const issueReceipt = (company: string, id: string, body: T.ReceiptContent
     method: 'POST',
     address: path`/app/companies/${company}/receipts/${id}/issue`,
     statuses: [200],
-    fields: ['id', 'series_id', 'document_number', 'atcud', 'date', 'system_entry_date', 'user_code', 'training', 'customer', 'lines', 'payments', 'withholdings', 'totals', 'cancellation', 'original_printed'],
+    fields: ['id', 'series_id', 'document_number', 'atcud', 'date', 'system_entry_date', 'user_code', 'training', 'customer', 'lines', 'payments', 'withholdings', 'waives_withholding', 'totals', 'cancellation', 'original_printed'],
     errors: ['signed_out', 'must_change_password', 'not_allowed', 'not_found', 'already_issued', 'needs_confirmation', 'company_stopped', 'invalid_receipt'],
     id, body, signal,
   })
 
 /**
- * The last issued comes first. The cancelled ones too.
+ * The last issued comes first. The cancelled ones are also here, and say so.
  */
 export const listReceipts = (company: string, query: T.ListReceipts, signal?: AbortSignal) =>
   call<T.Page<T.ReceiptSummary>>()({
@@ -352,7 +352,7 @@ export const getReceipt = (company: string, id: string, signal?: AbortSignal) =>
     method: 'GET',
     address: path`/app/companies/${company}/receipts/${id}`,
     statuses: [200],
-    fields: ['id', 'series_id', 'document_number', 'atcud', 'date', 'system_entry_date', 'user_code', 'training', 'customer', 'lines', 'payments', 'withholdings', 'totals', 'cancellation', 'original_printed'],
+    fields: ['id', 'series_id', 'document_number', 'atcud', 'date', 'system_entry_date', 'user_code', 'training', 'customer', 'lines', 'payments', 'withholdings', 'waives_withholding', 'totals', 'cancellation', 'original_printed'],
     errors: ['signed_out', 'must_change_password', 'not_found', 'company_stopped'],
     id, signal,
   })
@@ -385,7 +385,7 @@ export const cancelReceipt = (company: string, id: string, body: T.CancelDocumen
   })
 
 /**
- * The oldest comes first.
+ * The oldest comes first: by date, and then by number.
  */
 export const listOutstanding = (company: string, query: T.ListOutstanding, signal?: AbortSignal) =>
   call<T.Page<T.OutstandingDocument>>()({

@@ -34,6 +34,7 @@
         "amount": "111.74"
       }
     ],
+    "waives_withholding": false,
     "confirmed": [
       "clock_behind"
     ]
@@ -92,6 +93,7 @@
         "amount": "111.74"
       }
     ],
+    "waives_withholding": false,
     "totals": {
       "total": "691.48",
       "received": "579.74",
