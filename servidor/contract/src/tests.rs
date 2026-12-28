@@ -233,10 +233,16 @@ fn requests() -> String {
     );
     for request in Request::ALL {
         let (spec, types) = (request.spec(), request.types());
-        let mut arguments: Vec<_> = parameters(spec.path)
-            .map(|name| format!("{name}: string"))
-            .collect();
         let mut options = vec![];
+        // First, so that a screen can't forget it.
+        let entry = spec.errors.contains(&Code::OtherEntry).then(|| {
+            options.push("entry");
+            // Most uses of a code are of someone who isn't signed in.
+            let nobody = *request == Request::RedeemCode;
+            format!("entry: string{}", if nobody { " | null" } else { "" })
+        });
+        let places = parameters(spec.path).map(|name| format!("{name}: string"));
+        let mut arguments: Vec<_> = entry.into_iter().chain(places).collect();
         // Whatever was asked by its identifier has to come back with the same one.
         if parameters(spec.path).any(|it| it == "id") && types.answer.fields.contains(&"id".into())
         {
@@ -519,6 +525,17 @@ fn only_the_application_issues() {
             };
             assert!(misplaced(name, &spec).is_some(), "{name} {effect:?}");
         }
+    }
+}
+
+/// A new request can't forget it. Reading the session is how a screen finds out.
+#[test]
+fn whatever_needs_a_session_says_which_one() {
+    for request in Request::ALL {
+        let errors = request.spec().errors;
+        let uses_session = errors.contains(&Code::SignedOut) || *request == Request::SignOut;
+        let expected = uses_session && *request != Request::GetSession;
+        assert_eq!(errors.contains(&Code::OtherEntry), expected, "{request:?}");
     }
 }
 

@@ -10,7 +10,7 @@ use crate::cancel::check_in_saft;
 use crate::document::sha256;
 use crate::integrity::{self, Keys, Problem, snapshot, unless_changed};
 use crate::issue::{
-    FINAL_CONSUMER_NIF, IssueError, Issuer, Series, confirm, log_confirmed, refuse,
+    FINAL_CONSUMER_NIF, IssueError, Issuer, Series, confirm, log_confirmed, refuse, refuse_to_save,
 };
 use crate::letters::{is_blank, missing_from_font};
 use crate::received::ReceiptTotals;
@@ -1079,7 +1079,7 @@ impl Issuer {
                 // The other one can't save anything.
                 drop(tx);
                 let tx = begin_for(&self.pool, company, session).await?;
-                return Err(refuse(tx, company, problem).await?.into());
+                return Err(refuse_to_save(tx, company, problem).await?.into());
             }
         };
         Ok(ReceiptCheck {
@@ -1393,7 +1393,7 @@ impl Issuer {
         let review = self.examine(&mut tx, company, id, content, series, kind.is_some());
         let mut review = match review.await? {
             Ok(review) => review,
-            Err(problem) => return Err(refuse(tx, company, problem).await?.into()),
+            Err(problem) => return Err(refuse_to_save(tx, company, problem).await?.into()),
         };
         // Midnight may have come since someone saw it, and it would have a day that nobody saw.
         if content.date.is_none() {
@@ -1500,7 +1500,7 @@ impl Issuer {
         let Json(stored) = stored.ok_or(IssueError::NotFound)?;
         let issued = match stored.check(&self.keys) {
             Ok(issued) => issued,
-            Err(problem) => return Err(refuse(tx, company, problem).await?),
+            Err(problem) => return Err(refuse_to_save(tx, company, problem).await?),
         };
         if let Some(cancellation) = issued.cancellation {
             return Ok(cancellation);

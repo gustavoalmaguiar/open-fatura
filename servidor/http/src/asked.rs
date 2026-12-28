@@ -93,10 +93,16 @@ pub(crate) struct Asked {
     pub revision: Option<Revision>,
     query: String,
     session: Option<Session>,
+    /// Whether the screen says that it's using that session. `None` if it says nothing.
+    is_same: Option<bool>,
     /// Of the person who asks, if the request needs a session. Held until the whole answer left.
     pub places: Vec<OwnedSemaphorePermit>,
     body: Content,
 }
+
+/// Where the screens say which session they are using, from what `GetSession` answered. It has to be the one of the
+/// cookie.
+const ENTRY: &str = "open-fatura-entry";
 
 /// Whether nobody can ask it without a session. Someone new uses a code without one, so that request looks
 /// at it later.
@@ -116,6 +122,22 @@ impl Asked {
         if !reads && !is_json(headers) {
             return Err(invalid("", FieldCode::Invalid));
         }
+        let session = session::read(headers);
+        let entry = only(headers, ENTRY).map_err(|()| invalid("", FieldCode::Invalid))?;
+        let is_same = match (&session, entry) {
+            (Some(session), Some(entry)) => Some(entry == session.entry()),
+            _ => None,
+        };
+        // Before everything else that can be wrong with it.
+        if spec.errors.contains(&Code::OtherEntry) && request != Request::RedeemCode {
+            match is_same {
+                Some(true) => {}
+                Some(false) => return Err(Code::OtherEntry.into()),
+                // A page from before this. Without a cookie, it isn't what is wrong.
+                None if session.is_some() => return Err(invalid("", FieldCode::Invalid)),
+                None => {}
+            }
+        }
         let query = parts.uri.query().unwrap_or_default();
         if spec.query == "()" && !query.is_empty() {
             return Err(invalid("", FieldCode::Invalid));
@@ -127,7 +149,8 @@ impl Asked {
                 false => None,
             },
             query: query.into(),
-            session: session::read(headers),
+            session,
+            is_same,
             places: Vec::new(),
             body: Content::default(),
         })
@@ -146,6 +169,17 @@ impl Asked {
 
     pub fn session(&self) -> Result<&Session, Failure> {
         self.session.as_ref().ok_or(Code::SignedOut.into())
+    }
+
+    /// For a request that not always needs one: the one that the screen is using.
+    pub fn same_session(&self) -> Result<&Session, Failure> {
+        let session = self.session()?;
+        match self.is_same {
+            Some(true) => Ok(session),
+            Some(false) => Err(Code::OtherEntry.into()),
+            // For the screen nobody is signed in, whatever is left in the cookie.
+            None => Err(Code::SignedOut.into()),
+        }
     }
 
     /// The one in the cookie, whether or not it still works.
