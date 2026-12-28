@@ -36,6 +36,9 @@ codes! {
     InvalidRequest 400 "Esta página está desatualizada. Copie o que escreveu e recarregue-a.",
     /// There is no session, or it ended.
     SignedOut 401 "A sessão terminou. Entre outra vez.",
+    /// The entry that the screen says isn't the one of the cookie, even if it's the same person. This request did
+    /// nothing. Read the session again, and show who it is before going on (docs/contrato.md).
+    OtherEntry 409 "Entretanto, alguém entrou outra vez neste browser. Isto não foi feito. Veja com que nome está antes de continuar.",
     /// It never says which of the two is wrong.
     WrongCredentials 401 "O nome ou a palavra-passe não estão certos.",
     /// The current one, when changing it.

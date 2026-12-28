@@ -347,16 +347,17 @@ Depois dos passos de [Experimentar](#experimentar), com a empresa, a sessão e a
    target/debug/open-fatura serve
    ```
 
-2. No outro terminal, isto evita repetir o mesmo em cada pedido. O primeiro mostra o identificador da empresa, em `company_id`:
+2. No outro terminal, isto evita repetir o mesmo em cada pedido. O primeiro mostra o identificador da empresa, em `company_id`, e o da entrada, em `entry`:
 
    ```sh
-   pede() { curl -sS -w '\n' -b ~/open-fatura-dados/sessao -H 'Origin: http://localhost:8080' -H 'Content-Type: application/json' "$@"; }
+   pede() { curl -sS -w '\n' -b ~/open-fatura-dados/sessao -H "Open-Fatura-Entry: $ENTRADA" -H 'Origin: http://localhost:8080' -H 'Content-Type: application/json' "$@"; }
    pede http://localhost:8080/app/session
    ```
 
-   Com ele, o segundo mostra o identificador da série, em `id`:
+   Com eles, o segundo mostra o identificador da série, em `id`. Todos os pedidos seguintes levam a entrada, [para o servidor conferir que é a do cookie](contrato.md#regras). Se voltares a entrar, repete este passo, porque a entrada muda:
 
    ```sh
+   ENTRADA=<identificador da entrada>
    EMPRESA=http://localhost:8080/app/companies/<identificador da empresa>
    pede $EMPRESA/series
    ```
@@ -430,6 +431,7 @@ server {
 	log default {
 		format filter {
 			request>uri regexp \?.* ""
+			request>headers>Open-Fatura-Entry delete
 		}
 	}
 	servers {
@@ -452,6 +454,7 @@ faturas.exemplo.pt {
 	log {
 		format filter {
 			request>uri regexp \?.* ""
+			request>headers>Open-Fatura-Entry delete
 		}
 	}
 }
@@ -465,7 +468,9 @@ faturas.exemplo.pt {
 
 Uma pesquisa leva no endereço o nome ou o NIF que a pessoa escreveu. Passar à página seguinte não junta mais nada: leva só o identificador da última ficha. O nginx [grava os endereços completos](https://nginx.org/en/docs/http/ngx_http_log_module.html) por omissão, e o Caddy também, [se lhe pedirem registos](https://caddyserver.com/docs/caddyfile/directives/log). As configurações acima tiram a parte da pesquisa.
 
-No Caddy, é preciso o filtro nos dois sítios. O do endereço trata dos registos de acesso, e o [`log default`](https://caddyserver.com/docs/caddyfile/options#log) trata dos erros, que também levam o endereço: por exemplo, quando o programa está parado.
+O Caddy também grava os cabeçalhos dos pedidos. [Já esconde o cookie](https://caddyserver.com/docs/caddyfile/directives/log), e a configuração acima tira a [entrada](contrato.md#regras), que não é segredo, mas junta os pedidos da mesma sessão.
+
+No Caddy, são precisos os filtros nos dois sítios. Os do endereço tratam dos registos de acesso, e o [`log default`](https://caddyserver.com/docs/caddyfile/options#log) trata dos erros, que também levam o endereço: por exemplo, quando o programa está parado.
 
 **No nginx, isso não chega ao `error_log`**, que escreve o pedido completo quando o programa não responde, com o texto da pesquisa, e não tem um formato que se escolha. Não se consegue tirar. Trata esse ficheiro como dados de clientes: pouca gente a lê-lo, e apagado cedo.
 
@@ -489,6 +494,7 @@ Vem da tabela do contrato, por isso um pedido novo não entra sem isto:
 | O endereço existe, com identificadores válidos | `not_found` |
 | `Sec-Fetch-Site` e `Origin` dizem que vem dos ecrãs. Para mudar dados, pelo menos um tem de vir | `other_site` |
 | Tudo o que não seja `GET` vem em `application/json` | `invalid_request` |
+| Nos pedidos que precisam de sessão, [`Open-Fatura-Entry`](contrato.md#regras) vem uma só vez e é a entrada do cookie. Sem ele, a página é de uma versão antiga | `other_entry` ou `invalid_request` |
 | Há uma sessão que ainda vale, nos pedidos que podem responder `signed_out`. Pergunta-se à base de dados antes de receber o corpo | `signed_out` |
 | A pessoa não tem de mudar primeiro a palavra-passe | `must_change_password` |
 | A pessoa tem menos de 8 pedidos ao mesmo tempo. O seguinte espera 2 segundos | `try_again` |
@@ -610,7 +616,8 @@ O programa compila-se com um perfil próprio, `servidor`. No `release`, um `pani
 | Encontra | A máquina do Postgres desaparece, e as ligações ficam abertas | O pedido responde ao fim de 55 segundos e devolve o lugar ao fim de 5 minutos. A verificação desiste ao fim de 3 |
 | Encontra | Sair com a base de dados em baixo | `try_again`, e o cookie fica, porque a sessão não acabou |
 | Encontra | Dois separadores, com empresas diferentes | A empresa vai no endereço |
-| Encontra | Dois separadores, e um sai ou muda de pessoa | É o mesmo cookie: o outro recebe `signed_out`, ou `not_found` nas empresas que não são da pessoa nova |
+| Encontra | Dois separadores, e um sai ou muda de pessoa | É o mesmo cookie: o outro recebe `other_entry`, ou `signed_out` se ninguém voltou a entrar. O pedido não faz nada |
+| Encontra | Sair, e a resposta chega depois de alguém voltar a entrar | O browser apaga o cookie novo, e é preciso entrar outra vez. O servidor não o pode evitar, porque um cookie apaga-se pelo nome, e não pelo valor |
 | Repete | Usar um código, e a resposta perde-se | Repetir dá `invalid_code`. Entrar com o que se escolheu funciona |
 | Repete | Mudar a palavra-passe, e a resposta perde-se | A sessão antiga acabou. Entra-se com a nova |
 | Repete | Pedir um código para alguém, e a resposta perde-se | Pedir outra vez dá um código novo, e só esse serve |
@@ -699,7 +706,7 @@ O programa compila-se com um perfil próprio, `servidor`. No `release`, um `pani
 - **A lista de empresas de uma pessoa só tem o nome, o código e o papel.** Não diz o NIF, e duas empresas com nomes parecidos confundem-se. Também não diz quais estão paradas: só se vê ao abrir cada uma.
 - **Uma empresa muito grande pode não conseguir exportar.** Cada exportação confere primeiro todos os documentos da empresa, e não só os do período. Com [cerca de 6,5 segundos por 100 mil](base-de-dados.md#exportar-o-saf-t-1), os 55 segundos chegam ao fim perto dos 800 mil, e antes disso num servidor mais lento ou ocupado. Recebe `internal_error`, mesmo para um só mês, e nunca tem o ficheiro. A saída é separar o pedido em dois, um para preparar o ficheiro e outro para o descarregar.
 - **O contabilista ainda não tem tudo o que precisa no SAF-T.** O ecrã não mostra os totais do período, para os conferir com o ficheiro. Não diz que períodos já foram exportados, embora a empresa o tenha registado, nem o que mudou desde então, como uma fatura anulada depois. E um trimestre são três pedidos.
-- **`training` diz hoje duas coisas que vão deixar de ser a mesma:** que o programa não tem certificado, e que os documentos são para aprender a usá-lo. Um programa certificado também tem um modo de formação ([Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf), 1.5). O nome e os avisos do SAF-T dependem da primeira, por isso têm de se separar antes da certificação.
+- **`training` diz hoje duas coisas que vão deixar de ser a mesma:** que o programa não tem certificado, e que os documentos são para aprender a usá-lo. Um programa certificado também tem um modo de formação ([Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf), 1.5). O nome e os avisos do SAF-T dependem da primeira, por isso têm de se separar antes da certificação. O aviso que vai dentro do ficheiro já se decide pelo número do certificado (`CERTIFICATE`, em `servidor/src/saft.rs`), e o nome e o ecrã por `training`. Hoje dizem sempre o mesmo. Ao separá-los, os três têm de passar a depender do certificado, ou um ficheiro podia avisar no nome e não lá dentro.
 - **O SAF-T não leva faturas trazidas de outro programa**, porque ainda não se podem importar. Quando puderem, têm de sair neste ficheiro (Despacho, 2.6.6; [dúvida 6.4](duvidas-at.md)).
 - **Parar o programa corta os ficheiros que estão a sair**, ao fim de 5 segundos. Quem os esperava pede outra vez.
 - **O PDF não explica os cêntimos.** A soma das linhas pode não dar o "Total sem IVA" ao cêntimo, porque cada linha se mostra arredondada. O ecrã [di-lo a quem revê](contrato.md#validar-um-rascunho), mas o cliente e o contabilista só veem o PDF, que não diz nada. Fica para quando se mudarem as casas decimais ([dúvidas 3.3 e 3.4](duvidas-at.md)).

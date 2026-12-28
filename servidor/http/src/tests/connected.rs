@@ -60,14 +60,18 @@ impl<'a> Browser<'a> {
     async fn ask_about(&mut self, request: Request, id: Uuid, body: Value) -> Got {
         let mut asking = asking(self.server.company.id, request, id, &body);
         if let Some(cookie) = &self.cookie {
-            asking = asking.with("Cookie", cookie);
+            asking = asking.cookie(cookie);
         }
         let got = self.server.send(&asking).await;
-        got.answers(request);
+        let content = got.answers(request);
         if let Some(cookie) = got.header("set-cookie") {
             let (value, attributes) = cookie.split_once("; ").unwrap();
             assert!(attributes.starts_with("Path=/; Secure; HttpOnly; SameSite=Lax"));
             self.cookie = (!attributes.contains("Max-Age=0")).then(|| value.into());
+            // Whatever changes the cookie says which session it is now, or the page would be refused from then on.
+            if let Some(cookie) = &self.cookie {
+                assert_eq!(content["entry"], json!(entry_in(cookie)), "{request:?}");
+            }
         }
         got
     }
@@ -102,6 +106,14 @@ fn join(code: &str, login: &str, password: &str) -> Value {
 fn pointers(problem: &Problem) -> Vec<&str> {
     let errors = problem.errors.iter();
     errors.map(|error| error.pointer.as_str()).collect()
+}
+
+/// What the screen reads, which is never the session itself.
+fn entry_in(cookie: &str) -> String {
+    let session = cookie.strip_prefix("__Host-session=").unwrap();
+    let entry = Session::parse(session).unwrap().entry();
+    assert!(!session.contains(&entry));
+    entry
 }
 
 /// A name that no other test uses.
@@ -150,6 +162,7 @@ async fn someone_new_comes_in_and_leaves() {
     assert_eq!(rita.cookie, None);
     let got = rita.sign_in(&login, right).await;
     let session = json!({
+        "entry": entry_in(rita.cookie.as_ref().unwrap()),
         "login": login,
         "must_change_password": false,
         "companies": [{
@@ -177,8 +190,15 @@ async fn someone_new_comes_in_and_leaves() {
     }
     let before = rita.cookie.clone();
     let got = rita.change_password(right, other).await;
-    assert_eq!(got.status, 204);
+    assert_eq!(got.status, 200);
     assert_ne!(rita.cookie, before);
+    // The page goes on with what this answer said.
+    let entry = got.answers(Request::ChangePassword)["entry"].clone();
+    let get = rita
+        .asking(Request::GetCompany, company, &Value::Null)
+        .without(ENTRY);
+    let got = server.send(&get.with(ENTRY, entry.as_str().unwrap())).await;
+    assert_eq!(got.status, 200);
     assert_eq!(rita.get_session().await.status, 200);
     // The one from before is gone, wherever it was.
     let mut old = Browser {
@@ -224,7 +244,7 @@ async fn an_answer_that_was_lost_locks_nobody_out() {
 
     let body = json!({"current": right, "new": other});
     let change = asking(id, Request::ChangePassword, id, &body);
-    let change = change.with("Cookie", rita.cookie.as_ref().unwrap());
+    let change = change.cookie(rita.cookie.as_ref().unwrap());
     lost(&change).await;
     // The session from before ended with it, and the new one never got here.
     let got = server.send(&change).await;
@@ -356,8 +376,7 @@ async fn whoever_has_to_change_the_password_only_does_that() {
             && request != Request::RedeemCode
         {
             let cookie = browser.cookie.as_ref().unwrap();
-            let asking = server.example(request).without("Cookie");
-            let got = server.send(&asking.with("Cookie", cookie)).await;
+            let got = server.send(&server.example(request).cookie(cookie)).await;
             got.refuses(request, Code::MustChangePassword);
         }
     }
@@ -365,9 +384,92 @@ async fn whoever_has_to_change_the_password_only_does_that() {
     let got = browser.redeem(accept).await;
     got.refuses(Request::RedeemCode, Code::MustChangePassword);
     let (right, other) = (made_up("right"), made_up("other"));
-    assert_eq!(browser.change_password(right, other).await.status, 204);
+    assert_eq!(browser.change_password(right, other).await.status, 200);
     let got = browser.ask(Request::GetCompany, Value::Null).await;
     assert_eq!(got.status, 200);
+}
+
+/// Neither a code nor time change the cookie, so whoever has a page open goes on with the same entry.
+#[tokio::test]
+async fn the_entry_only_changes_with_the_cookie() {
+    let server = Connected::usual().await;
+    let login = person(&server, "rita").await;
+    let mut rita = Browser::new(&server);
+    rita.sign_in(&login, made_up("right")).await;
+    let cookie = rita.cookie.clone();
+    let entry = async |rita: &mut Browser<'_>| {
+        let session = rita.get_session().await.answers(Request::GetSession);
+        session["entry"].clone()
+    };
+    let before = entry(&mut rita).await;
+    let used = json!({"action": "accept", "code": invite(&server, "rita2").await});
+    rita.redeem(used)
+        .await
+        .refuses(Request::RedeemCode, Code::AlreadyMember);
+    let used = join(
+        &invite(&server, "rui").await,
+        &name("rui"),
+        made_up("right"),
+    );
+    assert_eq!(rita.redeem(used).await.status, 200);
+    // Almost at the end of an hour without asking for anything. Asking gives another one.
+    let ends = "update sessions set ends_at = now() + interval '1 minute'";
+    drafting::change(&server, ends).await;
+    assert_eq!(rita.ask(Request::GetCompany, Value::Null).await.status, 200);
+    let mut admin = server.place.postgres.connect(ADMIN).await;
+    let renewed = "select max(ends_at) > now() + interval '10 minutes' from sessions";
+    let renewed: bool = sqlx::query_scalar(renewed)
+        .fetch_one(&mut admin)
+        .await
+        .unwrap();
+    assert!(renewed);
+    assert_eq!((entry(&mut rita).await, &rita.cookie), (before, &cookie));
+}
+
+/// The entry has to be the one of the cookie to issue, print, read, sign out and accept an invitation. A refusal
+/// changes nothing.
+#[tokio::test]
+async fn only_the_entry_of_the_cookie_does_anything() {
+    let server = Connected::usual().await;
+    let login = person(&server, "rita").await;
+    let mut browser = Browser::new(&server);
+    browser.sign_in(&login, made_up("right")).await;
+    let draft = browser.draft().await;
+    let seen = browser.seen(draft).await;
+    // Of a session that works, and that isn't this one.
+    let other = server.company.ana.entry();
+    let wrong = |browser: &Browser<'_>, request, body: &Value| {
+        let asking = browser.asking(request, draft, body);
+        asking.without(ENTRY).with(ENTRY, &other)
+    };
+    let issue = wrong(&browser, Request::IssueDraft, &seen);
+    let got = server.send(&issue).await;
+    got.refuses(Request::IssueDraft, Code::OtherEntry);
+    assert_eq!(browser.numbers().await, Vec::<String>::new());
+
+    // With the right entry it goes on, and the first PDF is still the original.
+    assert_eq!(browser.issue(draft, &seen).await.status, 200);
+    let invitation = json!({"action": "accept", "code": invite(&server, "rita2").await});
+    for (request, body) in [
+        (Request::PrintDocument, &Value::Null),
+        (Request::ListDocuments, &Value::Null),
+        (Request::RedeemCode, &invitation),
+        (Request::SignOut, &Value::Null),
+    ] {
+        let got = server.send(&wrong(&browser, request, body)).await;
+        got.refuses(request, Code::OtherEntry);
+    }
+    let printed = browser.gets(Request::PrintDocument, draft).await;
+    assert_eq!(printed["is_original"], json!(true));
+    assert_eq!(browser.numbers().await, ["FT A/1"]);
+
+    // Signing in again gives another entry, even to the same person.
+    let before = browser.cookie.clone().unwrap();
+    browser.sign_in(&login, made_up("right")).await;
+    assert_ne!(
+        entry_in(&before),
+        entry_in(browser.cookie.as_ref().unwrap())
+    );
 }
 
 /// They are the same browser, so they have the same cookie.
@@ -915,10 +1017,7 @@ async fn requests_without_a_session_have_places_of_their_own() {
     // The sessions that are being looked at also have theirs.
     lock(&mut admin, "sessions").await;
     let mut first = server.connect().await;
-    let ask = get
-        .clone()
-        .without("Cookie")
-        .with("Cookie", &made_up_cookie());
+    let ask = get.clone().cookie(&made_up_cookie());
     first.write_all(&ask.bytes()).await.unwrap();
     sleep(SHORT).await;
     let got = server.send(&get).await;
@@ -998,7 +1097,7 @@ async fn nobody_takes_all_the_places() {
 async fn only_who_is_signed_in_sends_a_draft() {
     let server = Connected::usual().await;
     let draft = server.example(Request::SaveDraft);
-    let made_up = draft.without("Cookie").with("Cookie", &made_up_cookie());
+    let made_up = draft.cookie(&made_up_cookie());
     let got = server.send(&made_up.body(longest_draft())).await;
     got.refuses(Request::SaveDraft, Code::SignedOut);
 }
