@@ -1558,8 +1558,14 @@ async fn a_change_in_one_company_never_stops_the_others() {
     let result = two.it.company.issue(&issuer.await.unwrap(), draft).await;
     assert!(matches!(result, Err(IssueError::UnknownKey(2))));
     two.issue(&other, 0).await;
-    let found = two.check(two.keys()).await;
-    assert_eq!(found, (vec![], [true, false]));
+    // The proof comes from the second company, after the first one was checked.
+    let pool = two.it.server.pool(CHECKS).await;
+    let checker = Checker::new(pool, two.keys()).await.unwrap();
+    let checked = checker.verify_all().await.unwrap();
+    let companies: Vec<_> = checked.iter().map(|it| it.company).collect();
+    assert_eq!(companies, [two.it.company.id, other.id]);
+    assert_eq!(checked[0].result.as_ref().unwrap().len(), 1);
+    assert_eq!(two.stopped().await, [true, false]);
 }
 
 /// The signature of each document covers the one before, so the next one shows it, whatever the keys.
