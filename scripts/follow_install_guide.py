@@ -270,6 +270,13 @@ class Walk:
             found += [line.split("\t")[6] for line in session.read_text().splitlines() if line.count("\t") == 6]
         return [each for each in found if each]
 
+    def hide(self, text):
+        # The program shows the code on purpose, to whoever installs it.
+        codes = re.findall(r"Código de convite: (\S+)", self.screens())
+        for each in [*self.never_shown(), *codes]:
+            text = text.replace(each, "(hidden)")
+        return text
+
     def say(self, terminal):
         """Shows what is new in a terminal, without what nobody else can know."""
         text = terminal.text(terminal.printed)
@@ -281,14 +288,9 @@ class Walk:
             terminal.printed -= len(prompt[0])
         text = re.sub(rf"\[{terminal.mark} \d+\] ", "$ ", text)
         text = re.sub(rf"\[{terminal.mark} more\] ", "> ", text)
-        hidden = self.never_shown()
-        leaked = any(each in text for each in hidden)
-        codes = re.findall(r"Código de convite: (\S+)", self.screens())
-        for each in [*hidden, *codes]:
-            text = text.replace(each, "(hidden)")
         if text:
-            print(text, end="" if text.endswith("\n") else "\n", flush=True)
-        if leaked:
+            print(self.hide(text), end="" if text.endswith("\n") else "\n", flush=True)
+        if any(each in text for each in self.never_shown()):
             raise Failed("a password, the private key or the session was on the screen")
 
     def say_all(self):
@@ -438,10 +440,12 @@ def follow_all(walk, blocks):
             results[block] = ("**failed**", None)
             walk.follow(block)
             results[block] = ("followed", time.monotonic() - start)
-    except Failed as failure:
         walk.say_all()
-        return results, f"line {block.line} of the guide: {failure}"
-    walk.say_all()
+    except Failed as failure:
+        # What the others wrote can explain it.
+        with contextlib.suppress(Failed):
+            walk.say_all()
+        return results, walk.hide(f"line {block.line} of the guide: {failure}")
     return results, None
 
 

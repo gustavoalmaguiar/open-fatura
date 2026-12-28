@@ -324,6 +324,34 @@ class Following(unittest.TestCase):
         self.assertIsNone(self.follow("```sh\nprintf 'at 1%%\\rat 2%%\\rdone\\n'\n```"))
         self.assertIn("\ndone\n", self.screen)
 
+    def test_a_failure_does_not_show_secrets(self):
+        self.program("open-fatura", "read -r -p \"$CODIGO, sim? \" answer")
+        failure = self.follow("""
+            ```sh
+            echo 'Código de convite: ABCD-EFGH'
+            export CODIGO=ABCD-EFGH
+            open-fatura create-company
+            ```
+            """)
+        self.assertIn("(hidden), sim?", failure)
+
+    def test_a_secret_on_the_screen_of_a_service_fails(self):
+        self.walk.passwords["rita"] = "password-password"
+        self.program("open-fatura", "echo ready at 127.0.0.1:8080; while ! [ -e ~/out ]; do sleep 0.1; done; echo password-password; touch ~/said; sleep 60")
+        failure = self.follow("""
+            ```sh
+            open-fatura serve
+            ```
+            Noutro terminal:
+            ```sh
+            touch ~/out
+            until [ -e ~/said ]; do sleep 0.1; done
+            ```
+            """)
+        self.assertIn("was on the screen", failure)
+        self.assertNotIn("password-password", self.screen)
+        self.assertIn("3 of 3 blocks followed", guide.report(self.blocks, self.results))
+
     def test_a_service_stays_until_ctrl_c(self):
         self.program("open-fatura", "trap 'echo stopped; exit 0' INT; echo ready at 127.0.0.1:8080; while :; do sleep 0.1; done")
         self.assertIsNone(self.follow("""
