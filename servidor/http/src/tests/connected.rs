@@ -645,6 +645,10 @@ async fn a_company_that_was_not_checked_is_checked_again_soon() {
     let stopped = "select count(*) from integrity_failures";
     assert_eq!(server.company.get::<i64>(&mut app, stopped).await, 0);
     assert!(server.services.check_all(LONG).await);
+    // The same if nobody can say which companies there are.
+    let revoke = "revoke execute on function companies_to_check from open_fatura_checks";
+    admin.execute(revoke).await.unwrap();
+    assert!(!server.services.check_all(LONG).await);
 }
 
 /// Between the program and Postgres, as another machine. After `cut`, it disappears: the connections stay

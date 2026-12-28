@@ -12,6 +12,7 @@ use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::process::{Child, Command, Stdio};
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 const ORIGIN: &str = "https://faturas.exemplo.pt";
@@ -86,6 +87,21 @@ impl Running {
         let mut answer = String::new();
         connection.read_to_string(&mut answer).unwrap();
         answer
+    }
+
+    /// What it writes next. If it takes too long the program ends, and there is nothing to read.
+    fn next_line(&mut self) -> String {
+        let id = self.child.id().to_string();
+        let (done, wait) = mpsc::channel::<()>();
+        std::thread::spawn(move || {
+            if wait.recv_timeout(Duration::from_secs(20)) == Err(RecvTimeoutError::Timeout) {
+                let _ = Command::new("kill").args(["-KILL", &id]).status();
+            }
+        });
+        let mut line = String::new();
+        self.log.read_line(&mut line).unwrap();
+        drop(done);
+        line
     }
 
     /// Asks it to stop, and gives everything that it wrote.
@@ -349,9 +365,10 @@ async fn the_log_says_which_company_stopped() {
     let mut admin = postgres.connect(common::ADMIN).await;
     let mut running = Running::start(&place);
     // The first check has nothing to find.
-    let mut line = String::new();
-    running.log.read_line(&mut line).unwrap();
-    assert_eq!(line, "checked the documents of 1 companies\n");
+    assert_eq!(
+        running.next_line(),
+        "checked the documents of 1 companies\n"
+    );
     let mut documents = Vec::new();
     for _ in 0..2 {
         let draft = company.draft(&mut app).await;
