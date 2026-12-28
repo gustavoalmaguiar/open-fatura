@@ -118,8 +118,14 @@ async fn wrong_keys_stop_no_company() {
     let stopped = "select count(*) from integrity_failures";
     assert_eq!(server.company.get::<i64>(&mut app, stopped).await, 0);
 
-    // With another company, the doubt can't keep it from working, and no check stops the first one.
+    // In an older installation nobody knows which key it was. With another company, the doubt can't keep it
+    // from working, and no check stops the first one.
     let another = common::Company::new(postgres, 1).await;
+    assert!(refused(outside.clone()).await.contains("versão 1."));
+    let mut admin = postgres.connect(ADMIN).await;
+    let forget = "set session_replication_role = replica;
+        update signing_keys set public_key_hash = null";
+    admin.execute(forget).await.unwrap();
     let services = Services::open(&outside).await.unwrap();
     assert!(services.check_all(LONG).await);
     assert_eq!(server.company.get::<i64>(&mut app, stopped).await, 0);
@@ -128,7 +134,6 @@ async fn wrong_keys_stop_no_company() {
 
     // One document that was changed isn't a wrong key: the program starts, and stops the company.
     fs::write(&right, &kept).unwrap();
-    let mut admin = postgres.connect(ADMIN).await;
     let change = format!(
         "set session_replication_role = replica;
          update documents set customer_name = 'Outro' where id = '{}'",

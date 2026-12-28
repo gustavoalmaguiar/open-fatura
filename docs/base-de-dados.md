@@ -17,6 +17,7 @@ A regra geral é esta: o que nunca pode falhar está na própria base de dados. 
 | `documents`, `document_lines` | Documentos emitidos, com uma cópia dos dados de quem emite, do cliente, dos artigos e das taxas. Cada linha de uma nota diz que linha de que fatura corrige, e porquê | **Nunca** |
 | `cancellations` | Quem anulou, quando e porquê. Uma por documento, no máximo | Nunca. Só se acrescenta |
 | `audit_log` | Ações sensíveis | Nunca. Só se acrescenta |
+| `signing_keys` | Que chave é cada versão, com o SHA-256 da chave pública. É da instalação, e não de uma empresa | Nunca. Só se acrescenta |
 | `integrity_failures` | Alterações encontradas em documentos emitidos | Só para fechar, com um relatório |
 | `sign_ins` | Nome de entrada de cada pessoa e um resumo da palavra-passe | Sim |
 | `sessions`, `access_codes`, `failed_sign_ins` | Sessões, códigos de uso único e tentativas falhadas, só com resumos | Sim, e apagam-se depois de acabarem |
@@ -32,7 +33,7 @@ O documento fica com o identificador do rascunho de onde veio. É isso que imped
 | `open_fatura_owner` | Criar e mudar as tabelas | Alterar ou apagar documentos, ver linhas sem dizer a empresa |
 | `open_fatura_app` | A aplicação | O mesmo, e também ver uma empresa sem a sessão de alguém que lá trabalhe, escrever diretamente em documentos ou em pessoas e empresas, ou mudar o último número de uma série |
 | `open_fatura_access` | Ser dona das funções que sabem quem trabalha em que empresa. Ninguém se liga com ela | Ler documentos, clientes, artigos ou rascunhos |
-| `open_fatura_checks` | A verificação diária: listar as empresas e ler os documentos de uma de cada vez | Emitir, anular, ler clientes, rascunhos ou pessoas. Só escreve em `integrity_failures`, para parar uma empresa |
+| `open_fatura_checks` | A verificação diária: listar as empresas e ler os documentos de uma de cada vez | Emitir, anular, ler clientes, rascunhos ou pessoas. Só escreve em `integrity_failures`, para parar uma empresa, e em `signing_keys`, para dizer uma vez que chave é uma versão antiga |
 
 Nenhuma pode ser superutilizador nem ter `BYPASSRLS`. A separação entre empresas não se aplica a essas contas, e as migrações recusam-nas.
 
@@ -224,15 +225,22 @@ Nos dois casos, a assinatura não bate certo com o documento. Mas uma chave troc
 | A chave dessa versão fez a assinatura, mas para outros dados | O documento foi alterado |
 | Outra chave, que já deu provas, fez a assinatura | A versão da chave foi alterada |
 | Nenhuma chave a fez, e a dessa versão já deu provas noutro documento | A assinatura foi alterada |
-| Nenhuma chave a fez, e a dessa versão ainda não deu provas | Não se sabe. A empresa não pára, mas o documento não se mostra nem se emite a seguir a ele. As outras séries continuam, até alguém [confirmar a chave](servidor-http.md#arrancar-e-parar) |
+| Nenhuma chave a fez, e a dessa versão ainda não deu provas. Só numa instalação antiga | Não se sabe. A empresa não pára, mas o documento não se mostra nem se emite a seguir a ele. As outras séries continuam, até alguém [confirmar a chave](servidor-http.md#arrancar-e-parar) |
 
-**Um número de versão é de uma só chave, para sempre.** Se uma chave nova ficar com o número de uma antiga e assinar um documento, dá provas nesse número, e os documentos da antiga passam a parecer alterados. O programa ainda não o impede, por isso cabe a quem cria a chave.
+**Um número de versão é de uma só chave, para sempre.** Se uma chave nova ficasse com o número de uma antiga, os documentos da antiga passavam a parecer alterados. Por isso, a base de dados guarda em `signing_keys` que chave é cada versão:
 
-Uma chave dá provas quando fez a assinatura de um documento, de qualquer empresa, que diz ser da versão dela. Com RSA, a chave pública chega para saber se uma assinatura foi feita pelo seu par, mesmo sem saber para quê (`PublicKey::made`, no motor).
+- **O primeiro documento de uma versão regista a chave**, na mesma transação, dentro de `issue_document`. A aplicação não tem outra maneira de lá escrever, nem lê a tabela. Se já lá estiver outra chave, o documento não se grava, não se gasta o número e a emissão responde `KeyReused`. O programa de assinatura só diz a versão com a assinatura, por isso confere-se depois de assinar e antes de gravar. Essa assinatura não sai da memória.
+- **Dois primeiros documentos ao mesmo tempo** não se bloqueiam. O registo é o último passo que pode esperar, e espera só que o outro acabe de gravar. Depois disso, ninguém volta a esperar.
+- **Ninguém muda nem apaga uma linha**, nem a dona das tabelas.
+- **Numa instalação que já tinha documentos**, a migração só sabe os números das versões. Uma versão fica sem chave até um documento provar qual é, ao arrancar ou na verificação diária (`prove_key`). Até lá não serve para emitir, e a resposta é `KeyNotProved`. Se nunca se provar, usa-se uma chave nova com um número novo.
 
-Só a última linha deixa dúvidas. É preciso que alguém tenha inventado uma assinatura, refeito o resumo, e que nenhum outro documento use essa chave. O documento seguinte da série tira a dúvida, porque a assinatura dele cobre a anterior.
+Uma chave dá provas quando é a que está registada ou, se ainda não houver nenhuma, quando fez a assinatura de um documento, de qualquer empresa, que diz ser da versão dela. Com RSA, a chave pública chega para saber se uma assinatura foi feita pelo seu par, mesmo sem saber para quê (`PublicKey::made`, no motor).
 
-`Checker::wrong_keys` pergunta isto ao arrancar, só com o primeiro e o último documento de cada série, para não atrasar quem está à espera: com 1000 empresas e 10 mil séries, demora 0,9 s na máquina das [medições](#medições). O programa só se recusa a arrancar se a dúvida for de mais de uma empresa, ou se não houver outras. Uma chave antiga trocada que só apareça a meio das séries encontra-se na verificação de todos os documentos, que também não pára ninguém por isso.
+Só a última linha deixa dúvidas, e só enquanto a versão não estiver registada. É preciso que alguém tenha inventado uma assinatura, refeito o resumo, e que nenhum outro documento use essa chave. O documento seguinte da série tira a dúvida, porque a assinatura dele cobre a anterior.
+
+`Checker::wrong_keys` corre ao arrancar. Se faltar uma chave registada, ou se for outra, o programa não arranca. Se todas estiverem registadas, não lê nenhum documento.
+
+Para as que não estão, procura a prova no primeiro e no último documento de cada série, para não atrasar quem está à espera: com 1000 empresas e 10 mil séries, demora 0,9 s na máquina das [medições](#medições). Nesse caso, só se recusa a arrancar se a dúvida for de mais de uma empresa, ou se não houver outras. Uma chave antiga que só apareça a meio das séries encontra-se na verificação de todos os documentos, que também não pára ninguém por isso.
 
 ## Exportar o SAF-T
 

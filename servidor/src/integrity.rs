@@ -9,6 +9,7 @@ use open_fatura_motor::{
 };
 use serde::Deserialize;
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use sqlx::postgres::{PgConnection, PgPool};
 use sqlx::types::Json;
 use sqlx::{AssertSqlSafe, Postgres, Row, Transaction};
@@ -83,6 +84,12 @@ impl Keys {
 }
 
 const MISMATCH: &str = "the signature doesn't match the document";
+
+/// What the database keeps of a public key.
+pub(crate) fn hash_of(key: &PublicKey) -> Option<Vec<u8>> {
+    let der = key.to_der().ok()?;
+    Some(Sha256::digest(der).to_vec())
+}
 
 /// How many documents are in memory at a time.
 const PAGE: i64 = 1000;
@@ -260,10 +267,39 @@ impl Checker {
     /// The versions of the keys that aren't here, or that are the wrong ones. [`Self::verify`] doesn't
     /// stop a company because of them, but nothing can be issued either, so ask this before anything else.
     ///
-    /// It looks at the first and the last document of each series, and not at all of them, because the
-    /// program waits for it. A company that is the only one with a doubt isn't enough, unless there are no
-    /// others: its documents may have been changed, and the others have to go on working.
+    /// The database knows which key each version is, since the first document that it signed. Only the
+    /// versions from before that have to be proved by a document. Until then, a company that is the only one
+    /// with a doubt isn't enough, unless there are no others: its documents may have been changed, and the
+    /// others have to go on working.
     pub async fn wrong_keys(&self) -> Result<Vec<u32>, sqlx::Error> {
+        let versions: Vec<(i32, Option<Vec<u8>>)> =
+            sqlx::query_as("select version, public_key_hash from signing_keys")
+                .fetch_all(&self.pool)
+                .await?;
+        let mut wrong = BTreeSet::new();
+        let mut unproved = BTreeSet::new();
+        for (version, known) in versions {
+            let version = version.unsigned_abs();
+            let ours = self.keys.get(&version).and_then(hash_of);
+            if known.is_none() {
+                unproved.insert(version);
+            } else if known == ours {
+                self.keys.right().insert(version);
+            } else {
+                wrong.insert(version);
+            }
+        }
+        if !unproved.is_empty() {
+            let doubts = self.look_for_proof().await?;
+            wrong.extend(doubts.intersection(&unproved));
+            self.prove().await?;
+        }
+        Ok(wrong.into_iter().collect())
+    }
+
+    /// Looks at the first and the last document of each series, and not at all of them, because the program
+    /// waits for it. Gives the versions that are still in doubt.
+    async fn look_for_proof(&self) -> Result<BTreeSet<u32>, sqlx::Error> {
         let companies = self.companies().await?;
         let mut doubts = Vec::new();
         for company in &companies {
@@ -299,6 +335,23 @@ impl Checker {
         Ok(wrong.into_keys().collect())
     }
 
+    /// Says to the database which keys the old versions are, once a document proved it. Nothing changes in
+    /// the ones that it already knows.
+    async fn prove(&self) -> Result<(), sqlx::Error> {
+        let proved: Vec<_> = self.keys.right().iter().copied().collect();
+        for version in proved {
+            let hash = self.keys.get(&version).and_then(hash_of);
+            if let (Ok(number), Some(hash)) = (i32::try_from(version), hash) {
+                sqlx::query("select prove_key($1, $2)")
+                    .bind(number)
+                    .bind(hash)
+                    .execute(&self.pool)
+                    .await?;
+            }
+        }
+        Ok(())
+    }
+
     /// Ends the connections, after the ones that are being used. Nothing works afterwards.
     pub async fn close(&self) {
         self.pool.close().await;
@@ -324,6 +377,8 @@ impl Checker {
                 doubt.result = self.verify(doubt.company).await;
             }
         }
+        // A key may have signed only in the middle of a series.
+        self.prove().await?;
         Ok(checked)
     }
 

@@ -60,6 +60,8 @@ fn refused_to_show(error: IssueError, company: Uuid) -> Failure {
         | IssueError::Qr(_)
         | IssueError::CustomerMissing
         | IssueError::Signer(_)
+        | IssueError::KeyReused
+        | IssueError::KeyNotProved
         | IssueError::CannotPrint(_)
         | IssueError::InvalidPeriod
         | IssueError::File(_) => Failure::internal("an error of issuing"),

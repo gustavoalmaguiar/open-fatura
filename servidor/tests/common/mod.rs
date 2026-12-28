@@ -43,6 +43,8 @@ impl Server {
         let number = NEXT.fetch_add(1, Ordering::Relaxed);
         // Socket paths have to be short, about 100 characters.
         let folder = Path::new("/tmp").join(format!("ofs-{}-{number}", std::process::id()));
+        // From a process that was killed and had the same number.
+        let _ = fs::remove_dir_all(&folder);
         // Whoever gets to the socket can run programs as whoever runs the tests.
         fs::DirBuilder::new().mode(0o700).create(&folder).unwrap();
         let made = Command::new("initdb")
@@ -214,7 +216,12 @@ impl Signing {
     }
 
     pub fn with_version(server: &Server, key_version: u32) -> Self {
-        let folder = server.folder.join(format!("signing{key_version}"));
+        Self::in_folder(server, &format!("signing{key_version}"), key_version)
+    }
+
+    /// Another key with the same version needs another folder.
+    pub fn in_folder(server: &Server, name: &str, key_version: u32) -> Self {
+        let folder = server.folder.join(name);
         fs::create_dir(&folder).unwrap();
         generate_key(&folder).unwrap();
         fs::write(folder.join("version"), key_version.to_string()).unwrap();
@@ -231,6 +238,13 @@ impl Signing {
     pub fn key(&self) -> PublicKey {
         let key = fs::read_to_string(self.folder.join("public-key.txt")).unwrap();
         PublicKey::from_pem(&key).unwrap()
+    }
+
+    /// What the database keeps of it, as `\x...`.
+    pub fn key_hash(&self) -> String {
+        let hash = Sha256::digest(self.key().to_der().unwrap());
+        let digits: String = hash.iter().map(|byte| format!("{byte:02x}")).collect();
+        format!("\\x{digits}")
     }
 
     /// The folder of public keys that the program takes, with only this one.
@@ -814,7 +828,7 @@ impl Setup {
     pub async fn save(&mut self, document: &Document, seconds: i64) -> Result<u64, String> {
         let result = self
             .company
-            .run(&mut self.app, &saving(document, seconds))
+            .run(&mut self.app, &saving(document, seconds, &self.signing))
             .await;
         result.map_err(message)
     }
@@ -899,8 +913,9 @@ impl Setup {
         document.content_hash = String::new();
         let hash = Sha256::digest(serde_json::to_vec(&document).unwrap());
         document.content_hash = hash.iter().map(|byte| format!("{byte:02x}")).collect();
-        sqlx::query("select issue_document($1)")
+        sqlx::query("select issue_document($1, $2::bytea)")
             .bind(sqlx::types::Json(&document))
+            .bind(self.signing.key_hash())
             .execute(&mut self.app)
             .await
             .unwrap();
@@ -934,11 +949,12 @@ impl Setup {
 }
 
 /// Saves a document without the application, some seconds away from now.
-pub fn saving(document: &Document, seconds: i64) -> String {
+pub fn saving(document: &Document, seconds: i64, signing: &Signing) -> String {
     let json = serde_json::to_string(document).unwrap();
+    let key = signing.key_hash();
     format!(
         "select issue_document(jsonb_set('{json}', '{{saved_at}}',
-             to_jsonb(floor(extract(epoch from now()))::bigint + {seconds})))"
+             to_jsonb(floor(extract(epoch from now()))::bigint + {seconds})), '{key}')"
     )
 }
 

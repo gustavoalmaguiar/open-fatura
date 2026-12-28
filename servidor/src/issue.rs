@@ -2,7 +2,7 @@
 use crate::access::{Session, begin_for};
 use crate::document::{Document, DocumentTax, Issued, MotorLine};
 use crate::draft::{Draft, DraftCustomer};
-use crate::integrity::{Keys, Problem, Stored};
+use crate::integrity::{Keys, Problem, Stored, hash_of};
 use crate::letters::{blank_field, unprintable};
 use crate::print::PrintingError;
 use crate::saft::{is_generated, product, with_invoice};
@@ -63,6 +63,12 @@ pub enum IssueError {
     /// A document that already exists was signed with a key that nobody gave to the program, so nothing
     /// says whether it's intact. It's a mistake in the settings, and asking again changes nothing.
     UnknownKey(u32),
+    /// Another key already signed documents with this version. A new key always has a new number
+    /// (Despacho n.º 8632/2014, 2.1.3).
+    KeyReused,
+    /// The version signed documents before the database kept which key each one is, and no document proved it
+    /// yet. [`Checker::wrong_keys`](crate::Checker::wrong_keys) looks for one.
+    KeyNotProved,
     /// A document of the company was changed after it was issued. The company can't issue anything
     /// until there is a technical report (Decreto-Lei n.º 28/2019, article 11(2)(c)).
     Stopped,
@@ -229,6 +235,8 @@ impl fmt::Display for IssueError {
             Self::Qr(error) => error.fmt(f),
             Self::Signer(error) => error.fmt(f),
             Self::UnknownKey(version) => SignerError::UnknownKey(*version).fmt(f),
+            Self::KeyReused => f.write_str("another key already has this version"),
+            Self::KeyNotProved => f.write_str("no document proved which key has this version"),
             Self::Stopped => f.write_str("the company is stopped, because its documents changed"),
             Self::Busy => f.write_str("something else is changing the same data, try again"),
             Self::CannotPrint(characters) => {
@@ -254,6 +262,8 @@ impl From<sqlx::Error> for IssueError {
             Some("needs_a_new_password") => return Self::MustChangePassword,
             Some("needs_a_membership") => return Self::UnknownUser,
             Some("needs_to_write") => return Self::NotAllowed,
+            Some("key_is_the_same") => return Self::KeyReused,
+            Some("key_is_proved") => return Self::KeyNotProved,
             _ => {}
         }
         let correction = rule.and_then(CorrectionError::from_constraint);
@@ -444,12 +454,14 @@ impl Issuer {
             .await?;
         confirm(&warnings, request.confirmed)?;
 
-        self.sign(&mut document, totals.gross, last.as_ref())
+        let key = self
+            .sign(&mut document, totals.gross, last.as_ref())
             .await?;
         check_qr(&document, &totals)?;
         document.content_hash = document.hash();
-        sqlx::query("select issue_document($1)")
+        sqlx::query("select issue_document($1, $2)")
             .bind(Json(&document))
+            .bind(key)
             .execute(&mut *tx)
             .await?;
         let user_code = &document.user_code;
@@ -629,12 +641,13 @@ impl Issuer {
         }
     }
 
+    /// Gives the hash of the public key, for the database to see if it's the one of this version.
     async fn sign(
         &self,
         document: &mut Document,
         gross: Decimal,
         last: Option<&Document>,
-    ) -> Result<(), IssueError> {
+    ) -> Result<Vec<u8>, IssueError> {
         let fields = SignedFields {
             date: &document.date,
             system_entry_date: &document.system_entry_date,
@@ -654,7 +667,7 @@ impl Issuer {
             .map_err(|_| IssueError::Signer(SignerError::BadAnswer))?;
         document.signature = signature;
         document.key_version = version;
-        Ok(())
+        hash_of(key).ok_or(IssueError::Signer(SignerError::UnknownKey(version)))
     }
 }
 

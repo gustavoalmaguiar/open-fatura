@@ -117,7 +117,8 @@ impl Services {
         let versions: Vec<_> = wrong.iter().map(u32::to_string).collect();
         Err(format!(
             "As chaves públicas em OPEN_FATURA_KEYS não são as que assinaram os documentos. Faltam ou estão \
-             trocadas as da versão {}. Nenhuma empresa foi parada. Se as chaves forem as certas, foram os \
+             trocadas as da versão {}. Nenhuma empresa foi parada. Uma chave nova \
+             tem sempre um número novo, e as antigas ficam na pasta. Se as chaves forem as certas, foram os \
              documentos que alguém alterou: veja docs/base-de-dados.md.",
             versions.join(", ")
         ))
