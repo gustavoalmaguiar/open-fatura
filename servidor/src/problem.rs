@@ -1,0 +1,295 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+use crate::issue::CorrectionError;
+use crate::letters::{is_blank, missing_letters};
+use open_fatura_motor::{Decimal, is_date, parse_decimal};
+use serde::{Serialize, Serializer};
+use std::fmt;
+
+/// Something wrong, or odd, in what someone wrote. Whoever shows it can point to where it is.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
+pub struct FieldProblem {
+    pub code: ProblemCode,
+    /// The line of the draft, from 1. `None` if it isn't in the lines.
+    pub line: Option<u16>,
+    /// The field, with the name it has in [`crate::DraftContent`], [`crate::LineContent`],
+    /// [`crate::CustomerContent`] or [`crate::ProductContent`]. The ones of a record start with its
+    /// name, as in `customer.city`. `None` if it isn't in one field.
+    pub field: Option<&'static str>,
+    /// What whoever explains it has to mention: the least number of characters in
+    /// [`ProblemCode::TooShort`], the first day in [`ProblemCode::DateBeforeLast`], and the characters
+    /// in [`ProblemCode::CannotPrint`].
+    pub value: Option<String>,
+}
+
+impl FieldProblem {
+    pub(crate) fn new(code: ProblemCode, field: &'static str) -> Self {
+        Self {
+            field: Some(field),
+            ..Self::anywhere(code)
+        }
+    }
+
+    /// One that isn't in a field.
+    pub(crate) fn anywhere(code: ProblemCode) -> Self {
+        Self {
+            code,
+            line: None,
+            field: None,
+            value: None,
+        }
+    }
+
+    pub(crate) fn in_line(self, line: u16) -> Self {
+        Self {
+            line: Some(line),
+            ..self
+        }
+    }
+}
+
+/// What is wrong. Programs use [`Self::code`], which never changes. The text is for whoever writes
+/// programs, and not for screens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ProblemCode {
+    Required,
+    /// Not a decimal, a date, or a code that exists.
+    Invalid,
+    /// More digits than what can be calculated exactly.
+    TooPrecise,
+    TooShort,
+    TooLong,
+    InvalidCharacters,
+    /// The company has no such series, customer, product, invoice, or line in the invoice.
+    NotFound,
+    TooManyLines,
+    /// Notes take this from the invoice, so nobody writes it.
+    ComesFromInvoice,
+    OnlyInNotes,
+    /// SAF-T has another customer with this code.
+    Reserved,
+    /// Another record of the company has this code.
+    Taken,
+    /// It was in a document, so it can't change any more (Despacho n.º 8632/2014, 3.3.3 to 3.3.5).
+    HasDocuments,
+    /// Only a warning: the check digit isn't the one that the NIF should have.
+    NifCheckDigit,
+    /// Only a warning: whoever does business needs the NIF in the invoice (Código do IVA, article 36(5)(a)).
+    CustomerWithoutNif,
+    /// Only a warning: whoever does business needs the address in the invoice, for the same reason.
+    CustomerWithoutAddress,
+    /// A document of the company was changed after it was issued, and nothing can be issued.
+    CompanyStopped,
+    SeriesClosed,
+    SeriesFull,
+    UnsupportedType,
+    /// A sale in a series of notes, or a note in a series of invoices.
+    WrongSeries,
+    DateTooOld,
+    /// Despacho n.º 8632/2014, 3.2.1 and 3.4.2.
+    DateBeforeLast,
+    Negative,
+    OutOfRange,
+    VatDoesNotMatchCategory,
+    OnlyWithoutVat,
+    NotValidOnDate,
+    MarginScheme,
+    TooManyRegions,
+    TooLarge,
+    /// The PDF doesn't have some of its characters.
+    CannotPrint,
+    /// Issuing refuses it for another reason. If the field has the SAF-T name, that's where it is.
+    Refused,
+    /// Only a warning, but someone has to confirm it: after this document, the series refuses any other
+    /// with a date before this one (Despacho n.º 8632/2014, 3.4.2).
+    FutureDate,
+    /// Only a warning, but someone has to confirm that the clock is right (Despacho n.º 8632/2014,
+    /// 3.4.3).
+    ClockBehind,
+    /// The note doesn't fit in its invoice.
+    Correction(CorrectionError),
+}
+
+impl ProblemCode {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Required => "required",
+            Self::Invalid => "invalid",
+            Self::TooPrecise => "too_precise",
+            Self::TooShort => "too_short",
+            Self::TooLong => "too_long",
+            Self::InvalidCharacters => "invalid_characters",
+            Self::NotFound => "not_found",
+            Self::TooManyLines => "too_many_lines",
+            Self::ComesFromInvoice => "comes_from_invoice",
+            Self::OnlyInNotes => "only_in_notes",
+            Self::Reserved => "reserved",
+            Self::Taken => "taken",
+            Self::HasDocuments => "has_documents",
+            Self::NifCheckDigit => "nif_check_digit",
+            Self::CustomerWithoutNif => "customer_without_nif",
+            Self::CustomerWithoutAddress => "customer_without_address",
+            Self::CompanyStopped => "company_stopped",
+            Self::SeriesClosed => "series_closed",
+            Self::SeriesFull => "series_full",
+            Self::UnsupportedType => "unsupported_type",
+            Self::WrongSeries => "wrong_series",
+            Self::DateTooOld => "date_too_old",
+            Self::DateBeforeLast => "date_before_last",
+            Self::Negative => "negative",
+            Self::OutOfRange => "out_of_range",
+            Self::VatDoesNotMatchCategory => "vat_does_not_match_category",
+            Self::OnlyWithoutVat => "only_without_vat",
+            Self::NotValidOnDate => "not_valid_on_date",
+            Self::MarginScheme => "margin_scheme",
+            Self::TooManyRegions => "too_many_regions",
+            Self::TooLarge => "too_large",
+            Self::CannotPrint => "cannot_print",
+            Self::Refused => "refused",
+            Self::FutureDate => "future_date",
+            Self::ClockBehind => "clock_behind",
+            Self::Correction(why) => why.code(),
+        }
+    }
+}
+
+impl fmt::Display for ProblemCode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Required => "it's missing",
+            Self::Invalid => "it isn't valid",
+            Self::TooPrecise => "it has too many digits to be calculated exactly",
+            Self::TooShort => "it's too short",
+            Self::TooLong => "it's too long",
+            Self::InvalidCharacters => "it has characters that can't be there",
+            Self::NotFound => "the company doesn't have it",
+            Self::TooManyLines => "there are too many lines",
+            Self::ComesFromInvoice => "a note takes it from the invoice",
+            Self::OnlyInNotes => "only credit and debit notes have it",
+            Self::Reserved => "no customer can have this code",
+            Self::Taken => "another record has this code",
+            Self::HasDocuments => "it was in a document, so it can't change any more",
+            Self::NifCheckDigit => "the NIF may have a typing mistake",
+            Self::CustomerWithoutNif => "whoever does business needs the NIF in the invoice",
+            Self::CustomerWithoutAddress => {
+                "whoever does business needs the address in the invoice"
+            }
+            Self::CompanyStopped => "the company is stopped, because its documents changed",
+            Self::SeriesClosed => "the series is closed",
+            Self::SeriesFull => "the series has no numbers left",
+            Self::UnsupportedType => "documents of this type can't be issued yet",
+            Self::WrongSeries => "invoices and notes have different series",
+            Self::DateTooOld => "no SAF-T file could have a date before 2000",
+            Self::DateBeforeLast => "the date is before the last document of the series",
+            Self::Negative => "it can't be negative",
+            Self::OutOfRange => "it isn't between 0 and 100",
+            Self::VatDoesNotMatchCategory => {
+                "exempt and not subject lines have a zero VAT rate, and the others don't"
+            }
+            Self::OnlyWithoutVat => "only lines without VAT have a reason for it",
+            Self::NotValidOnDate => "this reason isn't valid on this date",
+            Self::MarginScheme => "margin schemes aren't supported yet",
+            Self::TooManyRegions => "a QR code has room for three tax regions",
+            Self::TooLarge => "the total doesn't fit in the QR code",
+            Self::CannotPrint => "the PDF can't show some of its characters",
+            Self::Refused => "it can't be issued like this",
+            Self::FutureDate => {
+                "after this document, the series refuses any other with a date before this one"
+            }
+            Self::ClockBehind => "the clock is behind the last document of the company",
+            Self::Correction(why) => return why.fmt(f),
+        })
+    }
+}
+
+impl Serialize for ProblemCode {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.code())
+    }
+}
+
+/// An amount exactly as the database gives it back, so `007` is `7` and `-0` is `0`.
+pub(crate) fn amount(text: &str) -> Result<String, ProblemCode> {
+    decimal(text).map(|amount| amount.to_string())
+}
+
+pub(crate) fn decimal(text: &str) -> Result<Decimal, ProblemCode> {
+    parse_decimal(text).ok_or_else(|| {
+        // Everything else that isn't exact, such as `1e3`, `NaN` or `1,5`, has other characters.
+        let is_number = text.contains(|it: char| it.is_ascii_digit())
+            && !text.contains(|it: char| !it.is_ascii_digit() && it != '.' && it != '-');
+        if is_number && text.len() > 28 {
+            ProblemCode::TooPrecise
+        } else {
+            ProblemCode::Invalid
+        }
+    })
+}
+
+/// A day that exists. Postgres has no year 0.
+pub(crate) fn date(text: &str) -> Result<(), ProblemCode> {
+    if is_date(text) && !text.starts_with("0000") {
+        Ok(())
+    } else {
+        Err(ProblemCode::Invalid)
+    }
+}
+
+/// Postgres can't keep this character in a text.
+pub(crate) fn storable(text: &str) -> Result<(), ProblemCode> {
+    if text.contains('\0') {
+        Err(ProblemCode::InvalidCharacters)
+    } else {
+        Ok(())
+    }
+}
+
+/// Whether SAF-T can have a text with this many characters. The same as in the engine, which stops at
+/// the first one.
+pub(crate) fn text_problem(text: &str, shortest: usize, longest: usize) -> Option<ProblemCode> {
+    let is_forbidden = |it| match it {
+        '\t' | '\n' | '\r' => false,
+        _ => it < ' ' || matches!(it, '\u{fffe}' | '\u{ffff}'),
+    };
+    let length = text.chars().count();
+    if length == 0 {
+        Some(ProblemCode::Required)
+    } else if length < shortest {
+        Some(ProblemCode::TooShort)
+    } else if length > longest {
+        Some(ProblemCode::TooLong)
+    } else {
+        text.contains(is_forbidden)
+            .then_some(ProblemCode::InvalidCharacters)
+    }
+}
+
+/// The same, with the field and what has to be mentioned.
+pub(crate) fn text_in(
+    field: &'static str,
+    text: &str,
+    shortest: usize,
+    longest: usize,
+) -> Option<FieldProblem> {
+    let code = text_problem(text, shortest, longest)?;
+    Some(FieldProblem {
+        value: (code == ProblemCode::TooShort).then(|| shortest.to_string()),
+        ..FieldProblem::new(code, field)
+    })
+}
+
+/// Adds why the PDF of a document couldn't show a text, if the field has no other problem. To whoever
+/// reads it, a text with nothing but characters that nobody sees is missing.
+pub(crate) fn check_letters(problems: &mut Vec<FieldProblem>, field: &'static str, text: &str) {
+    if problems.iter().any(|it| it.field == Some(field)) {
+        return;
+    }
+    let missing = missing_letters([text]);
+    if is_blank(text) {
+        problems.push(FieldProblem::new(ProblemCode::Required, field));
+    } else if !missing.is_empty() {
+        problems.push(FieldProblem {
+            value: Some(missing),
+            ..FieldProblem::new(ProblemCode::CannotPrint, field)
+        });
+    }
+}

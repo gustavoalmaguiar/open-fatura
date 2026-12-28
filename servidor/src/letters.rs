@@ -76,8 +76,13 @@ fn is_note(document: &Document) -> bool {
         .any(|line| line.corrects_line.is_some())
 }
 
+/// Whether there is something that nobody sees, spaces included.
+pub(crate) fn has_unseen(text: &str) -> bool {
+    text.chars().any(is_unseen)
+}
+
 /// Whether the paper would show nothing.
-fn is_blank(text: &str) -> bool {
+pub(crate) fn is_blank(text: &str) -> bool {
     !text.is_empty() && text.chars().all(is_unseen)
 }
 
@@ -127,14 +132,15 @@ pub(crate) fn unprintable(document: &Document, copied: &[String]) -> String {
             .chain(description)
             .chain(unit)
     });
-    let mut missing = String::new();
     let customer = customer.into_iter().filter(|_| !copies);
-    for character in own_texts
-        .into_iter()
-        .chain(customer)
-        .chain(line_texts)
-        .flat_map(|it| it.chars())
-    {
+    let texts = own_texts.into_iter().chain(customer).chain(line_texts);
+    missing_letters(texts.map(String::as_str))
+}
+
+/// The characters that a PDF couldn't show, each one once.
+pub(crate) fn missing_letters<'a>(texts: impl IntoIterator<Item = &'a str>) -> String {
+    let mut missing = String::new();
+    for character in texts.into_iter().flat_map(str::chars) {
         if !is_in(&PRINTABLE, character) && !missing.contains(character) {
             missing.push(character);
         }

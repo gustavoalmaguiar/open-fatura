@@ -157,6 +157,7 @@ export const examples = {
           "code": "C1",
           "country": "PT",
           "id": "01980000-0000-7000-b000-000000000001",
+          "is_taxable_person": true,
           "name": "Cliente de Exemplo, Lda.",
           "nif": "599999993",
           "postal_code": "1000-001"
@@ -182,6 +183,7 @@ export const examples = {
         "code": "C1",
         "country": "PT",
         "id": "01980000-0000-7000-b000-000000000001",
+        "is_taxable_person": true,
         "name": "Cliente de Exemplo, Lda.",
         "nif": "599999993",
         "postal_code": "1000-001"
@@ -203,6 +205,7 @@ export const examples = {
         "code": "2",
         "country": "PT",
         "id": "01980000-0000-7000-b000-000000000002",
+        "is_taxable_person": null,
         "name": "Pessoa de Exemplo",
         "nif": null,
         "postal_code": null
@@ -232,6 +235,7 @@ export const examples = {
       "city": null,
       "code": null,
       "country": "PT",
+      "is_taxable_person": null,
       "name": "Pessoa de Exemplo",
       "nif": null,
       "postal_code": null
@@ -326,22 +330,16 @@ export const examples = {
           "series_id": "01980000-0000-7000-9000-000000000001"
         },
         {
-          "changed_at": 1798452900,
-          "changed_by": {
-            "kind": "person",
-            "name": "ana"
-          },
+          "changed_at": null,
+          "changed_by": null,
           "corrects": "FT FORMACAO/6",
-          "created_by": {
-            "kind": "person",
-            "name": "ana"
-          },
+          "created_by": null,
           "customer_missing": false,
           "customer_name": "Cliente de Exemplo, Lda.",
           "date": null,
           "id": "01980000-0000-7000-a000-000000000002",
           "lines": 1,
-          "revision": 4,
+          "revision": 1,
           "series_id": "01980000-0000-7000-9000-000000000002"
         }
       ],
@@ -375,6 +373,7 @@ export const examples = {
         "code": "C1",
         "country": "PT",
         "id": "01980000-0000-7000-b000-000000000001",
+        "is_taxable_person": true,
         "name": "Cliente de Exemplo, Lda.",
         "nif": "599999993",
         "postal_code": "1000-001"

@@ -3,7 +3,7 @@
 //! 1(j)).
 
 /// `YYYY-MM-DD`, and a day that exists.
-pub(crate) fn is_date(text: &str) -> bool {
+pub fn is_date(text: &str) -> bool {
     let Some([year, month, day]) = numbers(text, "0000-00-00") else {
         return false;
     };

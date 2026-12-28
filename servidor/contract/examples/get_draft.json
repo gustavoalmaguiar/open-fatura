@@ -29,7 +29,8 @@
       "address": "Rua Inventada, 1",
       "city": "Lisboa",
       "postal_code": "1000-001",
-      "country": "PT"
+      "country": "PT",
+      "is_taxable_person": true
     },
     "customer_missing": false,
     "corrects": null,

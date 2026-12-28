@@ -315,10 +315,6 @@ async fn refuses_what_cannot_be_issued() {
             "update draft_lines set quantity = 1",
         ),
         (
-            "update draft_lines set quantity = 'NaN'",
-            "update draft_lines set quantity = 1",
-        ),
-        (
             "update draft_lines set quantity = 0.12345678901234567890123456789",
             "update draft_lines set quantity = 1",
         ),

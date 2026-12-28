@@ -5,7 +5,7 @@
 
 pub mod made_up;
 
-use open_fatura_assinatura::{Limits, Signer, generate_key, listen, serve};
+use open_fatura_assinatura::{Limits, SignRequest, Signer, generate_key, listen, serve};
 use open_fatura_motor::{IssuedDocument, PublicKey, SeriesVerifier, Warning, parse_decimal};
 use open_fatura_servidor::{
     CancelRequest, Cancellation, Checker, Code, CompanyDetails, Document, IssueError, IssueRequest,
@@ -772,6 +772,101 @@ impl Setup {
             .run(&mut self.app, &saving(document, seconds))
             .await;
         result.map_err(message)
+    }
+
+    /// Saves an invoice as the versions without a limit of lines or of letters did. Each line is one unit
+    /// at 1 euro. It comes after another one of the first series, with the same date.
+    pub async fn old_invoice(&mut self, lines: u16, letters: &str) -> Document {
+        let draft = self.company.draft(&mut self.app).await;
+        // The database compares them with the records.
+        let odd = format!(
+            "update customers set name = name || '{letters}' where id = '{}';
+             update products set unit = unit || '{letters}' where id = '{}'",
+            self.company.customer, self.company.product
+        );
+        self.company.run(&mut self.app, &odd).await.unwrap();
+        let shown = self
+            .issuer
+            .draft(self.company.id, &self.company.ana, draft)
+            .await
+            .unwrap();
+        let last = "select issued_json(id) -> 'document' from documents
+            where document_number like 'FT A/%' order by number desc limit 1";
+        let last: sqlx::types::Json<Document> = self.company.get(&mut self.app, last).await;
+        let mut document = last.0;
+        let previous_signature = Some(document.signature.clone());
+        let begin = AssertSqlSafe(self.company.begin());
+        self.app.execute(begin).await.unwrap();
+        let now = "select to_char(now() at time zone 'Europe/Lisbon', 'YYYY-MM-DD\"T\"HH24:MI:SS'),
+            floor(extract(epoch from now()))::bigint";
+        let now = self.app.fetch_one(now).await.unwrap();
+        document.id = draft;
+        document.number += 1;
+        document.document_number = format!("FT A/{}", document.number);
+        document.atcud = format!("AAAAAAAA-{}", document.number);
+        document.system_entry_date = now.get(0);
+        document.saved_at = now.get(1);
+        let customer = shown.customer.unwrap();
+        document.customer_id = Some(customer.id);
+        document.customer_code = customer.code;
+        document.customer_nif = customer.nif.unwrap_or("999999990".into());
+        document.customer_name = customer.name;
+        document.customer_address = customer.address;
+        document.customer_city = customer.city;
+        document.customer_postal_code = customer.postal_code;
+        document.customer_country = customer.country;
+        let cents = |amount: u32| format!("{}.{:02}", amount / 100, amount % 100);
+        let net = u32::from(lines) * 100;
+        let vat = u32::from(lines) * 23;
+        document.net = cents(net);
+        document.vat = cents(vat);
+        document.gross = cents(net + vat);
+        document.taxes.truncate(1);
+        document.taxes[0].vat_category = "NOR".into();
+        document.taxes[0].vat_percent = "23".into();
+        document.taxes[0].base = cents(net);
+        document.taxes[0].vat = cents(vat);
+        document.lines.truncate(1);
+        let mut line = document.lines.remove(0);
+        line.quantity = "1".into();
+        line.unit_price = "1".into();
+        line.discount_percent = "0".into();
+        line.tax_point_date = document.date.clone();
+        line.vat_category = "NOR".into();
+        line.vat_percent = "23".into();
+        line.exemption_code = None;
+        line.exemption_mention = None;
+        line.unit += letters;
+        line.description += letters;
+        document.lines = vec![line; lines.into()];
+        for (number, line) in (1..).zip(&mut document.lines) {
+            line.line_number = number;
+        }
+        let signer = Signer::load(&self.signing.private_key(), 1).unwrap();
+        let signed = signer.sign(&SignRequest {
+            date: document.date.clone(),
+            system_entry_date: document.system_entry_date.clone(),
+            number: document.document_number.clone(),
+            gross: document.gross.clone(),
+            previous_signature,
+        });
+        document.signature = signed.unwrap();
+        document.content_hash = String::new();
+        let hash = Sha256::digest(serde_json::to_vec(&document).unwrap());
+        document.content_hash = hash.iter().map(|byte| format!("{byte:02x}")).collect();
+        sqlx::query("select issue_document($1)")
+            .bind(sqlx::types::Json(&document))
+            .execute(&mut self.app)
+            .await
+            .unwrap();
+        self.app.execute("commit").await.unwrap();
+        let right = format!(
+            "update customers set name = replace(name, '{letters}', '') where id = '{}';
+             update products set unit = replace(unit, '{letters}', '') where id = '{}'",
+            self.company.customer, self.company.product
+        );
+        self.company.run(&mut self.app, &right).await.unwrap();
+        document
     }
 
     /// How many rows were read since the server started, without the ones that say who is asking. Those are

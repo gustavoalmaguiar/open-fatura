@@ -134,8 +134,9 @@ field_codes! {
     /// Another record of the company has this code.
     Taken "Esse código já existe. Escolha outro.",
     /// It was in a document (Despacho n.º 8632/2014, 3.3.3 to 3.3.5). `has_documents` in the record
-    /// says what can still change.
-    HasDocuments "Já há documentos com este dado, que por isso não pode mudar. Crie outra ficha.",
+    /// says what can still change. The name of a customer only gets this without a NIF, and one that is
+    /// added lets it change.
+    HasDocuments "Já há documentos com este dado, que por isso não pode mudar. Crie outra ficha ou, se for o nome de um cliente, acrescente primeiro o NIF.",
     /// Only a warning.
     NifCheckDigit "Este NIF pode ter um engano. Confirme-o com o cliente.",
     /// Only a warning.

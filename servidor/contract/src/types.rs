@@ -240,6 +240,9 @@ pub struct Customer {
     pub postal_code: Option<String>,
     /// Two letters, such as `PT`.
     pub country: Option<String>,
+    /// Whether they are a taxable person for VAT, which includes whoever works for themselves. `null`
+    /// if nobody knows. It only changes the warnings, and never goes to a document.
+    pub is_taxable_person: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -263,6 +266,10 @@ pub struct SaveCustomer {
     /// Two letters, such as `PT`.
     #[serde(deserialize_with = "nullable")]
     pub country: Option<String>,
+    /// Whether they are a taxable person for VAT. `null` if nobody knows, and never for something that
+    /// the screen didn't show: that would erase it.
+    #[serde(deserialize_with = "nullable")]
+    pub is_taxable_person: Option<bool>,
 }
 
 /// The record of a customer.
@@ -432,8 +439,8 @@ pub struct Draft {
     /// `null` in the ones from before this was kept.
     pub created_by: Option<Actor>,
     pub changed_by: Option<Actor>,
-    /// Seconds since 1970 (UTC).
-    pub changed_at: i64,
+    /// Seconds since 1970 (UTC). `null` in the ones from before this was kept, until someone saves them.
+    pub changed_at: Option<i64>,
     /// Of everything that would go to the document. Also changes if the customer or a product does.
     /// Whoever issues sends the one they saw.
     pub fingerprint: String,
@@ -536,8 +543,8 @@ pub struct DraftSummary {
     /// `null` in the ones from before this was kept.
     pub created_by: Option<Actor>,
     pub changed_by: Option<Actor>,
-    /// Seconds since 1970 (UTC).
-    pub changed_at: i64,
+    /// Seconds since 1970 (UTC). `null` in the ones from before this was kept, until someone saves them.
+    pub changed_at: Option<i64>,
     pub series_id: Uuid,
     pub date: Option<Day>,
     /// `null` for a final consumer, or while nobody chose.
