@@ -1550,6 +1550,65 @@ async fn nobody_calls_a_privileged_function_by_mistake() {
     assert_eq!(names, "");
 }
 
+/// Every column is something that someone wrote, except these. A new one counts by itself.
+#[tokio::test]
+async fn the_revision_of_a_record_counts_what_someone_writes() {
+    let server = two_companies().await;
+    let mut app = server.connect(APP).await;
+    let mut admin = server.connect(ADMIN).await;
+    let columns =
+        "select attrelid::regclass::text || ' ' || attname || ' ' || format_type(atttypid, null)
+        from pg_attribute
+        where attrelid in ('customers'::regclass, 'products'::regclass) and attnum > 0
+            and not attisdropped
+            and attname not in ('company_id', 'id', 'has_documents', 'revision')
+        order by 1";
+    let columns: Vec<String> = sqlx::query_scalar(columns)
+        .fetch_all(&mut admin)
+        .await
+        .unwrap();
+    assert!(columns.len() >= 12, "{columns:?}");
+    // The first document locked some of them.
+    let unlock = "set session_replication_role = replica;
+        update customers set has_documents = false; update products set has_documents = false;
+        set session_replication_role = origin";
+    admin.execute(sqlx::raw_sql(unlock)).await.unwrap();
+    for (number, column) in (1..).zip(&columns) {
+        let [table, name, kind] = column.split(' ').collect::<Vec<_>>()[..] else {
+            panic!("{column}")
+        };
+        let value = match (name, kind) {
+            ("kind", _) => "'O'",
+            (_, "boolean") => "true",
+            _ => "'9'",
+        };
+        let before = columns[..number - 1]
+            .iter()
+            .filter(|it| it.starts_with(table))
+            .count();
+        let change = format!("update {table} set {name} = {value}");
+        accepted(&mut app, &change).await;
+        // The second time, nothing changes.
+        accepted(&mut app, &change).await;
+        let counted = format!("select from {table} where revision = {}", before + 2);
+        accepted(&mut app, &counted).await;
+    }
+    for table in ["customers", "products"] {
+        refused(
+            &mut app,
+            &format!("update {table} set revision = 1"),
+            DENIED,
+        )
+        .await;
+        // Not even whoever could write it. A document only changes the other one.
+        let locks = format!("update {table} set has_documents = true, revision = 1");
+        let mut owner = server.connect(OWNER).await;
+        accepted(&mut owner, &locks).await;
+        let kept = format!("select from {table} where has_documents and revision > 3");
+        accepted(&mut app, &kept).await;
+    }
+}
+
 #[tokio::test]
 async fn where_a_draft_came_from_never_changes() {
     let server = two_companies().await;

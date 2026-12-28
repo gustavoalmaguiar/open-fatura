@@ -9,6 +9,7 @@ use open_fatura_assinatura::{SignRequest, SignResponse, Signer};
 use open_fatura_servidor::{
     Cancellation, CorrectionError, Document, IssueError, Issuer, SignerError, SigningProgram,
 };
+use sqlx::Executor;
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -205,6 +206,8 @@ async fn others_go_on_writing_drafts_while_one_is_issued() {
     let signing = Signing::start(&server);
     let mut app = server.connect(APP).await;
     let mut other = server.connect(APP).await;
+    // It only counts the time waiting for a lock, however busy the computer is.
+    other.execute("set lock_timeout = '1s'").await.unwrap();
     let company = Company::new(&server, 1).await;
     let draft = company.draft(&mut app).await;
     let signer = Signer::load(&signing.private_key(), 1).unwrap();
@@ -212,18 +215,16 @@ async fn others_go_on_writing_drafts_while_one_is_issued() {
     let writer = company.clone();
     let slow = impostor(&server, move |mut stream| {
         let request: SignRequest = serde_json::from_str(&read(&stream)).unwrap();
-        // If it waited for the document, it would also wait for the signature, which comes later.
-        let _inside = runtime.enter();
-        let new = timeout(Duration::from_millis(200), writer.draft(&mut other));
-        if runtime.block_on(new).is_err() {
-            return;
-        }
+        // The signature only comes after the draft is saved, so a draft that waited for the document would
+        // never be.
+        runtime.block_on(writer.draft(&mut other));
         let answer = SignResponse::Signed {
             signature: signer.sign(&request).unwrap(),
             key_version: 1,
         };
         writeln!(stream, "{}", serde_json::to_string(&answer).unwrap()).unwrap();
     });
+    let slow = slow.with_patience(Duration::from_secs(60));
     let issuer = issuer(&server, signing.key(), slow).await;
     let document = company.issue(&issuer, draft).await.unwrap();
     assert_eq!(document.number, 1);

@@ -260,15 +260,19 @@ requests! {
         answer: [200] SavedCustomer,
         errors: [SignedOut, MustChangePassword, NotFound],
     }
-    /// Creates or changes. Whoever creates chooses the identifier, so that asking twice doesn't make
-    /// two. If two people change it at the same time, the last one wins.
+    /// Creates or changes, with the revision that was read, so that nobody puts back what someone else
+    /// already corrected. Whoever creates chooses the identifier. If the answer gets lost, ask again: saving
+    /// the same content twice gives the same answer.
     SaveCustomer: Put "/app/companies/{company}/customers/{id}" {
         effect: Writes,
-        needs_revision: false,
+        needs_revision: true,
         query: (),
         body: SaveCustomer,
         answer: [200, 201] SavedCustomer,
-        errors: [SignedOut, MustChangePassword, NotAllowed, NotFound, InvalidFields],
+        errors: [
+            SignedOut, MustChangePassword, NotAllowed, NotFound, InvalidFields,
+            PreconditionRequired, ChangedMeanwhile
+        ],
     }
     /// By description.
     ListProducts: Get "/app/companies/{company}/products" {
@@ -290,11 +294,14 @@ requests! {
     /// The same as with customers.
     SaveProduct: Put "/app/companies/{company}/products/{id}" {
         effect: Writes,
-        needs_revision: false,
+        needs_revision: true,
         query: (),
         body: SaveProduct,
         answer: [200, 201] SavedProduct,
-        errors: [SignedOut, MustChangePassword, NotAllowed, NotFound, InvalidFields],
+        errors: [
+            SignedOut, MustChangePassword, NotAllowed, NotFound, InvalidFields,
+            PreconditionRequired, ChangedMeanwhile
+        ],
     }
     /// The newest comes first. Saving one doesn't change its place.
     ListDrafts: Get "/app/companies/{company}/drafts" {

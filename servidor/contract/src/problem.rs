@@ -78,8 +78,9 @@ codes! {
     DraftDeleted 410 "O rascunho foi apagado. Se ainda precisa dele, crie outro.",
     /// It's a document now, with the same identifier.
     DraftIssued 410 "O rascunho já foi emitido. Abra o documento.",
-    /// Someone else saved it first. Read it again and show both.
-    ChangedMeanwhile 412 "Foi alterado entretanto noutro sítio. Compare as duas versões antes de gravar.",
+    /// Someone else saved it first, and this request did nothing. Read it again, and ask only about what both
+    /// changed (docs/contrato.md). Deleting a draft also gives this one.
+    ChangedMeanwhile 412 "Nada se gravou: isto mudou entretanto, noutro separador ou por outra pessoa. Compare as duas versões e tente outra vez.",
     TooLarge 413 "O pedido é demasiado grande. Divida-o em partes.",
     /// `errors` has all of them.
     InvalidDraft 422 "O rascunho ainda não pode ser emitido. Corrija os campos assinalados.",

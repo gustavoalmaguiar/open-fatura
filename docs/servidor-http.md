@@ -554,7 +554,7 @@ O programa compila-se com um perfil próprio, `servidor`. No `release`, um `pani
 | Repete | Mudar a palavra-passe, e a resposta perde-se | A sessão antiga acabou. Entra-se com a nova |
 | Repete | Cinco palavras-passe erradas seguidas | `too_many_attempts`, com o tempo de espera |
 | Repete | Pedir o PDF outra vez | Já não é o original |
-| Repete | Gravar uma ficha, e a resposta perde-se | Repetir devolve a mesma ficha. Não cria outra |
+| Repete | Gravar uma ficha, e a resposta perde-se | Repetir, com a revisão que se tinha, devolve a mesma ficha. Não cria outra |
 | Repete | Gravar um rascunho, e a resposta perde-se | Repetir com a revisão que se tinha devolve o que ficou gravado, com a revisão nova |
 | Repete | Apagar um rascunho, e a resposta perde-se | Repetir é um sucesso |
 | Repete | Emitir, e a resposta perde-se | Repetir dá o mesmo documento, mesmo com o programa de assinatura parado |
@@ -568,7 +568,8 @@ O programa compila-se com um perfil próprio, `servidor`. No `release`, um `pani
 | Acaba | Um documento foi alterado | Quem o pede recebe `company_stopped`, e a empresa pára. Os outros documentos continuam a ver-se |
 | Encontra | Dois separadores a gravar o mesmo rascunho | A revisão diz qual está atrasado, e esse recebe `changed_meanwhile` |
 | Encontra | Dois separadores a emitir o mesmo rascunho ao mesmo tempo | Sai um só documento, e os dois o recebem |
-| Encontra | Dois separadores a criar a mesma ficha, com dados diferentes | Há uma só ficha, com os dados do último |
+| Encontra | Dois separadores a criar a mesma ficha, com dados diferentes | Há uma só ficha, com os dados do primeiro. O outro recebe `changed_meanwhile` |
+| Encontra | Dois separadores a mudar a mesma ficha | A revisão diz qual está atrasado, e esse recebe `changed_meanwhile`. O que o outro corrigiu fica |
 | Encontra | Um rascunho que outra pessoa apagou | `draft_deleted`. Apagá-lo outra vez é um sucesso |
 | Encontra | Um rascunho que outra pessoa emitiu | Abrir, gravar, validar ou apagar dá `draft_issued`. Emitir dá o documento dela |
 | Encontra | Um rascunho, uma ficha ou uma lista de outra empresa | `not_found`, sem dizer se existe |
@@ -592,10 +593,6 @@ O programa compila-se com um perfil próprio, `servidor`. No `release`, um `pani
 - **Uma base de dados de uma versão mais nova** não é recusada. Não voltes a uma versão antiga depois do `migrate`: repõe a cópia de segurança.
 - **Quem repõe uma cópia tem de encerrar as séries em uso e criar outras** antes de voltar a emitir ([Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf), 2.5.1). Os documentos emitidos depois da cópia já não estão nela, e a série repetia os números deles. O programa não sabe que a base de dados foi reposta, por isso não o faz sozinho nem avisa.
 - **Atualizar tem alguns segundos sem programa.** O que já começou acaba, mas os pedidos novos não têm quem os receba. Com `lb_try_duration`, o Caddy fica com eles e volta a tentar. O nginx responde `502`. Para o evitar, se a versão nova não mudar as tabelas, arranca-a noutra porta, muda o `proxy_pass`, [recarrega a configuração](https://nginx.org/en/docs/control.html) e só depois pára a antiga. Se for preciso correr o `migrate`, pára a antiga primeiro: as funções da base de dados mudam com ele, e ela pode deixar de conseguir emitir.
-- **Uma ficha antiga pode apagar uma correção.** Os rascunhos têm uma revisão, e as fichas não. Se alguém abrir um cliente, um colega lhe corrigir a morada e a primeira pessoa gravar depois outro campo, a morada antiga volta sem ninguém dar por isso, porque o ecrã envia tudo o que leu. Para o resolver como nos rascunhos, é preciso:
-  - uma migração, com uma revisão em `customers` e em `products`, que suba sozinha quando o conteúdo muda e não quando um documento bloqueia a ficha;
-  - `If-Match` ou `If-None-Match` em `saveCustomer` e `saveProduct`, e a revisão no que se lê. Muda o contrato;
-  - bloquear a ficha e comparar a revisão antes de gravar. Repetir o mesmo conteúdo com a revisão antiga continua a resultar, para uma resposta perdida não parecer um conflito.
 - **`/health` não vê a base de dados.** Quem o vigia não sabe por ele se é possível emitir.
 
 ## O que falta ligar

@@ -215,8 +215,14 @@ async fn nothing_of_a_request_gets_to_the_log() {
         ("SEGREDO /app/session".into(), "application/json", ""),
     ] {
         let length = body.len();
+        // Without it, nobody would look at the body of a record.
+        let new = if line.starts_with("PUT ") {
+            "If-None-Match: *\r\n"
+        } else {
+            ""
+        };
         answers.push(running.send(&format!(
-            "{line} HTTP/1.1\r\n{common}Content-Type: {kind}\r\nContent-Length: {length}\r\n\r\n{body}"
+            "{line} HTTP/1.1\r\n{common}{new}Content-Type: {kind}\r\nContent-Length: {length}\r\n\r\n{body}"
         )));
     }
     // What Postgres says when something is wrong there can have a whole row.

@@ -31,7 +31,7 @@ O que o servidor já faz, à espera da API. O desenho está em [base-de-dados.md
 | Guardar quem criou o rascunho, e se foi uma pessoa ou um serviço | O nome fica no rascunho e, depois de emitido ou apagado, em `deleted_drafts`. Vem da sessão, e nunca do pedido. O de um serviço virá da credencial, quando houver: até lá, só pessoas escrevem rascunhos |
 | Validar um rascunho sem o emitir | `check_draft` devolve todos os problemas, com um código que não muda, a linha e o campo. Os avisos vêm à parte |
 | Recusar à entrada valores que não sejam decimais exatos em texto | Um número em JSON, `NaN` ou `1e3` são recusados ao gravar. A base de dados também recusa `NaN` e infinitos |
-| Não gravar por cima de outra pessoa | Quem altera ou apaga diz a revisão que tinha. Se for antiga, recebe a atual. Repetir o mesmo pedido resulta |
+| Não gravar por cima de outra pessoa | Quem altera ou apaga um rascunho, ou altera uma ficha, diz a revisão que tinha. Se for antiga, recebe a atual. Repetir o mesmo pedido resulta |
 | Repetir um pedido sem criar dois rascunhos, nem trazer de volta um que foi apagado | Quem cria escolhe o identificador. Um rascunho apagado ou emitido não volta |
 | Uma conta da base de dados que escreva rascunhos sem ler documentos | Grava e apaga rascunhos de faturas, sempre com a sessão de uma pessoa. As regras de sessão das tabelas são só para a conta da aplicação, por isso quem cria outra dá-lhe as mesmas. Abrir rascunhos, listá-los ou escrever uma nota já precisa de ler documentos. A conta de um serviço, sem pessoa, fica para quando houver credenciais |
 

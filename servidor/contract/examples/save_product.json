@@ -1,22 +1,23 @@
 {
   "path": "/app/companies/01980000-0000-7000-8000-000000000001/products/01980000-0000-7000-c000-000000000001",
-  "revision": null,
+  "revision": 2,
   "query": null,
   "body": {
     "code": null,
     "kind": "S",
     "description": "Hora de consultoria",
-    "unit": "h"
+    "unit": "hora"
   },
-  "status": 201,
+  "status": 200,
   "answer": {
     "product": {
       "id": "01980000-0000-7000-c000-000000000001",
       "code": "HORA",
       "kind": "S",
       "description": "Hora de consultoria",
-      "unit": "h"
+      "unit": "hora"
     },
-    "has_documents": false
+    "revision": 3,
+    "has_documents": true
   }
 }
