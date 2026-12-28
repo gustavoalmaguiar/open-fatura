@@ -25,13 +25,15 @@ tokio = { version = "=1.55.0", features = ["io-util", "macros", "net", "process"
 unicode-normalization = "=0.1.26"
 uuid = { version = "=1.30.0", features = ["serde"] }
 
-# The signing program only comes in for the tests. It can read the private key, and nothing here
-# should be able to.
+# The programs that sign and print are others. These two take their place in the tests.
 [dev-dependencies]
-open-fatura-assinatura = { path = "../assinatura" }
-open-fatura-impressao = { path = "../impressao" }
+base64ct = { version = "=1.8.3", features = ["alloc"] }
+getrandom = { version = "=0.4.4", features = ["sys_rng"] }
+open-fatura-testes = { path = "../testes" }
 pdf-extract = "=0.12.1"
 quick-xml = "=0.43.0"
+rsa = { version = "=0.10.0", default-features = false, features = ["encoding", "pkcs1v15", "sha1"] }
+sha1 = { version = "=0.11.0", default-features = false }
 tokio = { version = "=1.55.0", features = ["macros", "rt-multi-thread"] }
 uuid = { version = "=1.30.0", features = ["v4", "v7"] }
 xsd-schema = { version = "=0.4.1", features = ["xsd11"] }

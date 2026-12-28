@@ -4,7 +4,8 @@
 
 Usage: scripts/sabotage.py [--check] [--workers N] [part of a name ...]
 
-The list is in servidor/sabotages.py. Each entry changes one piece of the code, runs the tests and
+The list is in servidor/sabotages.py. With SABOTAGE_ROOT, it's the sabotages.py of another repository, such as
+one with a program that signs or prints. Each entry changes one piece of the code, runs the tests and
 puts the code back. If they still pass, nothing would warn whoever broke that by mistake: write the
 missing test, or drop an entry that doesn't break anything.
 
@@ -34,12 +35,11 @@ import traceback
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+HERE = Path(__file__).resolve().parent.parent
+ROOT = Path(os.environ.get("SABOTAGE_ROOT", HERE)).resolve()
+LIST = runpy.run_path(str(ROOT / ("servidor/sabotages.py" if ROOT == HERE else "sabotages.py")))
 COPIES = ROOT / ".cache" / "sabotages"
-PACKAGES = [
-    "-p", "open-fatura-motor", "-p", "open-fatura-assinatura", "-p", "open-fatura-servidor",
-    "-p", "open-fatura-servidor-contract", "-p", "open-fatura-servidor-http", "-p", "open-fatura-servidor-protocol",
-]
+PACKAGES = [part for name in LIST["PACKAGES"] for part in ("-p", name)]
 # Each test has its own Postgres. macOS only has room for 32, and the ones that were killed keep their
 # place until the computer restarts.
 THREADS = 3
@@ -238,7 +238,7 @@ def main():
     parser.add_argument("names", nargs="*", help="run only the ones with this in the name")
     options = parser.parse_args()
 
-    entries = runpy.run_path(str(ROOT / "servidor/sabotages.py"))["SABOTAGES"]
+    entries = LIST["SABOTAGES"]
     names = [entry[0] for entry in entries]
     wrong = [f"{name}: repeated" for name in sorted(set(names)) if names.count(name) > 1]
     for name, file, old, _, _ in entries:

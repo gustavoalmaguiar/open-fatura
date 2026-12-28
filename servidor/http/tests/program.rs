@@ -36,7 +36,7 @@ struct Place {
 impl Place {
     async fn new() -> Self {
         let postgres = Server::new().await;
-        let signing = Signing::start(&postgres);
+        let signing = Signing::of_a_producer(&postgres);
         Self { postgres, signing }
     }
 

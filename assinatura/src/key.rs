@@ -3,11 +3,12 @@ use crate::SignRequest;
 use base64ct::{Base64, Encoding};
 use getrandom::SysRng;
 use open_fatura_motor::{PublicKey, SignedFields, parse_decimal};
-use rsa::PrivateKey;
 use rsa::pkcs1::DecodeRsaPrivateKey;
 use rsa::pkcs1v15::SigningKey;
 use rsa::pkcs8::{DecodePrivateKey, EncodePrivateKey, EncodePublicKey, LineEnding};
 use rsa::signature::{RandomizedSigner, SignatureEncoding};
+use rsa::traits::PublicKeyParts;
+use rsa::{BoxedUint, PrivateKey};
 use sha1::Sha1;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Write};
@@ -21,6 +22,9 @@ const PRIVATE_KEY_FILE: &str = "private-key.pem";
 const PUBLIC_KEY_FILE: &str = "public-key.txt";
 /// Despacho n.º 8632/2014, 6.2.
 const KEY_BITS: usize = 1024;
+/// The public one, which every program that makes keys uses, unless it's told otherwise. The ones that are
+/// only for tests have another.
+const EXPONENT: u64 = 65537;
 
 #[derive(Debug)]
 pub enum KeyError {
@@ -28,6 +32,8 @@ pub enum KeyError {
     OpenToOthers,
     /// Not a private key in PEM, or not one of 1024 bits.
     Invalid,
+    /// Of the program in `testes/`, whose documents are never invoices.
+    ForTests,
     /// Versions start at 1.
     InvalidVersion,
     /// The folder is inside this Git repository, from where the key could go to everyone.
@@ -42,6 +48,9 @@ impl fmt::Display for KeyError {
         match self {
             Self::OpenToOthers => f.write_str("only the owner can have access to the private key"),
             Self::Invalid => f.write_str("the private key must be a 1024-bit RSA key in PEM"),
+            Self::ForTests => {
+                f.write_str("this key was made for tests, and never signs a real document")
+            }
             Self::InvalidVersion => f.write_str("the version of the key starts at 1"),
             Self::InRepository(place) => write!(
                 f,
@@ -99,6 +108,9 @@ impl Signer {
         let private = PrivateKey::from_pkcs8_pem(&pem)
             .or_else(|_| PrivateKey::from_pkcs1_pem(&pem))
             .map_err(|_| KeyError::Invalid)?;
+        if *private.e() != BoxedUint::from(EXPONENT) {
+            return Err(KeyError::ForTests);
+        }
         // This also refuses keys that don't have 1024 bits.
         let public = public_pem(&private)?;
         let public = PublicKey::from_pem(&public).map_err(|_| KeyError::Invalid)?;

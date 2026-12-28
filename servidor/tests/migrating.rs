@@ -7,11 +7,12 @@ mod common;
 
 use common::made_up::made_up;
 use common::{ADMIN, APP, Company, OWNER, Server, Signing, checker, hash_of, issuer, new_code};
-use open_fatura_assinatura::{SignRequest, Signer};
 use open_fatura_servidor::{
     Access, AccessError, Actor, Document, DraftError, DraftSummary, IssueError, SaveDraft,
     SessionLimits, WrongKey, invite_administrator, is_migrated, list_companies,
 };
+use open_fatura_servidor_protocol::signing::SignRequest;
+use open_fatura_testes::Signer;
 use sha2::{Digest, Sha256};
 use sqlx::migrate::{Migration, MigrationType, Migrator};
 use sqlx::{AssertSqlSafe, Executor, Row, SqlSafeStr};
@@ -374,7 +375,7 @@ const NOTE: &str = r#"{"company_id":"{company}","id":"{id}","series_id":"{series
 async fn new_documents_have_the_same_bytes() {
     let server = Server::new().await;
     let signing = Signing::start(&server);
-    let signer = Signer::load(&signing.private_key(), 1).unwrap();
+    let signer = signing.signer();
     let issuer = issuer(&server, signing.key(), signing.program()).await;
     let mut app = server.connect(APP).await;
     let company = Company::new(&server, 1).await;
@@ -464,7 +465,7 @@ async fn documents_are_still_intact(migrations: usize, name: &str) {
     let server = Server::empty().await;
     first_tables(&server, migrations).await;
     let signing = Signing::start(&server);
-    let signer = Signer::load(&signing.private_key(), 1).unwrap();
+    let signer = signing.signer();
     let mut app = server.connect(APP).await;
     let company = Company::before_access(&mut app, 1).await;
     let renamed = |name: &str, unit: &str| {

@@ -42,7 +42,7 @@ ROUTE = ["Experimentar", "Emitir uma fatura de formação"]
 
 # What runs until someone stops it, and what it writes when it's ready.
 SERVICES = {
-    "open-fatura-assinatura serve": "Signing with version ",
+    "open-fatura-assinatura-de-teste": "Assinante de testes: ",
     "open-fatura serve": "ready at ",
 }
 # What each question gets. A function receives the walk and the question.
@@ -507,6 +507,7 @@ def wrong_in_pdf(text, number):
     words = text.split()
     text = " ".join(words)
     expected = [
+        "Impressor de testes: este documento não tem valor",
         number,
         "Produtor Fictício",
         "Documento emitido para fins de Formação",
@@ -514,7 +515,7 @@ def wrong_in_pdf(text, number):
         "Hora de trabalho 2 h 10,00 € 23% 20,00 €",
         "Total sem IVA 20,00 €",
         "IVA 4,60 €",
-        "Total 24,60 €",
+        "Total 24,60 € (sem valor)",
     ]
     # The company isn't there, and no document can say that the program is certified.
     refused = ["Empresa de Exemplo", "Processado por programa certificado"]

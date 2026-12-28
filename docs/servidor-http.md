@@ -31,14 +31,15 @@ Está em [`servidor/http`](../servidor/http/src/app.rs) e chama-se `open-fatura`
 
   Em macOS, `brew install postgresql@18` e `brew services start postgresql@18`. Os programas dele ficam em `$(brew --prefix postgresql@18)/bin`, que tens de juntar ao `PATH`.
 
-**Todos os comandos correm na pasta do código.** O que é teu, como a chave privada, fica fora dela, em `~/open-fatura-dados`. Uma chave privada nunca pode ir parar a um repositório.
+**Todos os comandos correm na pasta do código.** O que é teu, como a chave e as palavras-passe, fica fora dela, em `~/open-fatura-dados`.
 
-1. Obtém o código e compila os três programas. Da primeira vez, demora alguns minutos:
+1. Obtém o código e compila o `open-fatura` e os dois programas de que ele precisa, o que assina e o que faz os PDF. Os dois são [só para testes](assinar-e-imprimir.md#os-programas-só-para-testes). Da primeira vez, demora alguns minutos:
 
    ```sh
    git clone https://github.com/gustavoalmaguiar/open-fatura
    cd open-fatura
-   cargo build --locked --profile servidor -p open-fatura-servidor-http -p open-fatura-assinatura -p open-fatura-impressao
+   cargo build --locked --profile servidor -p open-fatura-servidor-http
+   cargo build --locked -p open-fatura-testes
    ```
 
 2. Cria as contas, como administrador do Postgres 18. Em macOS, com o Homebrew, o administrador é a tua conta: tira o `sudo -u postgres` das duas linhas. A base de dados de cada empresa cria-se sozinha, no passo 5.
@@ -71,27 +72,19 @@ Está em [`servidor/http`](../servidor/http/src/app.rs) e chama-se `open-fatura`
    chmod 600 ~/.pgpass
    ```
 
-4. Faz uma chave e copia a parte pública para uma pasta à parte. Só tu entras nestas pastas, e o programa cria a chave privada sem deixar mais ninguém lê-la:
+4. Cria a pasta para o que é teu, onde só tu entras:
 
    ```sh
-   mkdir -m 700 ~/open-fatura-dados ~/open-fatura-dados/assinatura ~/open-fatura-dados/chaves
-   target/servidor/open-fatura-assinatura generate-key ~/open-fatura-dados/assinatura
-   cp ~/open-fatura-dados/assinatura/public-key.txt ~/open-fatura-dados/chaves/1.txt
+   mkdir -m 700 ~/open-fatura-dados ~/open-fatura-dados/chaves
    ```
 
-   **O programa recusa-se a criar a chave dentro de um repositório Git**, de onde ela podia ir parar a outros. **O bloco seguinte é só para quem tem a pasta pessoal dentro de um**, por exemplo para guardar configurações. Se não for o teu caso, salta-o. Se for, cria esta pasta e usa-a em vez de `~/open-fatura-dados` em todos os passos:
+   Noutro terminal, também na pasta do código, deixa a correr o programa que assina. O último valor é o **socket**: um ficheiro por onde dois programas da mesma máquina falam um com o outro.
 
    ```sh
-   sudo install -d -m 700 -o "$(id -un)" /srv/open-fatura
+   target/debug/open-fatura-assinatura-de-teste ~/open-fatura-dados/chaves ~/open-fatura-dados/socket
    ```
 
-   Em macOS não se pode criar `/srv`. Usa `/Users/Shared/open-fatura`.
-
-   Noutro terminal, também na pasta do código, deixa o programa de assinatura a correr. O último valor é o **socket**: um ficheiro por onde dois programas da mesma máquina falam um com o outro.
-
-   ```sh
-   target/servidor/open-fatura-assinatura serve ~/open-fatura-dados/assinatura/private-key.pem 1 ~/open-fatura-dados/socket
-   ```
+   Ao arrancar, faz uma chave que só existe enquanto corre, e deixa a parte pública em `chaves/1.txt`. **Se o parares e o arrancares outra vez, faz outra, com o número a seguir**, e tens de reiniciar também o `open-fatura`, que só lê as chaves ao arrancar.
 
    Para desenvolver, os dois programas correm com a tua conta. Com faturas reais, que [só prevemos no alojamento de quem produz o programa](duvidas-at.md), o de assinatura tem uma conta do sistema só dele. A pasta da chave é dessa conta, com permissões `700`, e o socket fica noutra pasta, onde também entra o grupo do `open-fatura`. Quem conseguir abrir o socket consegue assinar documentos.
 
@@ -110,7 +103,7 @@ Está em [`servidor/http`](../servidor/http/src/app.rs) e chama-se `open-fatura`
    ```sh
    export OPEN_FATURA_ORIGIN=http://localhost:8080
    export OPEN_FATURA_SIGNING=~/open-fatura-dados/socket
-   export OPEN_FATURA_PRINTING=target/servidor/open-fatura-impressao
+   export OPEN_FATURA_PRINTING=target/debug/open-fatura-impressao-de-teste
    export OPEN_FATURA_KEYS=~/open-fatura-dados/chaves
    target/servidor/open-fatura serve
    ```
@@ -163,7 +156,7 @@ Está em [`servidor/http`](../servidor/http/src/app.rs) e chama-se `open-fatura`
 | `OPEN_FATURA_SCREENS` | A pasta com os ecrãs. Se faltar, não os serve |
 | `OPEN_FATURA_DATABASE` | Onde está o Postgres, e como começa o nome das bases de dados, uma por empresa: `postgres://localhost/open_fatura`. Obrigatória. O nome só pode ter letras minúsculas sem acentos, algarismos e `_`. É a única de que os outros comandos precisam, menos o `recover-keys`, que também usa `OPEN_FATURA_KEYS`. Usa `localhost`, mesmo que o Postgres esteja na mesma máquina: [a razão](#ligar-ao-postgres-por-um-socket) |
 | `OPEN_FATURA_SIGNING` | O socket do programa de assinatura. Obrigatória |
-| `OPEN_FATURA_PRINTING` | O programa que faz os PDF, `open-fatura-impressao`. Obrigatória |
+| `OPEN_FATURA_PRINTING` | O programa que faz os PDF. Obrigatória |
 | `OPEN_FATURA_KEYS` | A pasta com as chaves públicas, cada uma com o número da versão, como `1.txt`. Obrigatória. Guarda também as antigas, que ainda conferem os documentos que assinaram. Uma chave nova tem sempre um [número novo](#mudar-de-chave). **Guarda uma cópia desta pasta**, fora do servidor, com as da base de dados: sem ela, [recuperá-la](#recuperar-as-chaves-públicas) dá mais trabalho |
 
 Uma variável começada por `OPEN_FATURA_` que o programa não conheça é recusada, para um engano no nome não passar em silêncio. Só não contam as que o [Kubernetes cria](https://kubernetes.io/docs/concepts/services-networking/service/#environment-variables) para um serviço chamado `open-fatura`, como `OPEN_FATURA_PORT=tcp://10.0.0.11:80`. Se houver outros serviços com nomes começados por `open-fatura-`, põe [`enableServiceLinks: false`](https://kubernetes.io/docs/tutorials/services/connect-applications-service/#accessing-the-service) no pod, e ele deixa de as criar.
@@ -265,10 +258,10 @@ Só uma instalação com documentos de antes disso pode ficar em dúvida. Como c
 Se perderes a pasta em `OPEN_FATURA_KEYS`, por exemplo ao mudar de máquina, o programa não arranca e diz que versões faltam. Há três maneiras de as repor, da melhor para a pior:
 
 1. **De uma cópia da pasta.**
-2. **A partir da chave privada**, se a tiveres. A pública refaz-se sempre igual:
+2. **A partir da chave privada**, se a tiveres. A pública refaz-se sempre igual. A de testes nunca fica guardada, por isso não dá para isto:
 
    ```sh
-   openssl pkey -in ~/open-fatura-dados/assinatura/private-key.pem -pubout -out ~/open-fatura-dados/chaves/1.txt
+   openssl pkey -in <chave privada> -pubout -out ~/open-fatura-dados/chaves/1.txt
    ```
 
 3. **Da base de dados**, que guarda uma cópia de cada chave que já assinou documentos:
@@ -277,28 +270,17 @@ Se perderes a pasta em `OPEN_FATURA_KEYS`, por exemplo ao mudar de máquina, o p
    target/servidor/open-fatura recover-keys
    ```
 
-   Usa `OPEN_FATURA_DATABASE`, `OPEN_FATURA_KEYS` e a conta `open_fatura_checks`. Não substitui nenhum ficheiro. As que faltam ficam com o nome `1.por-confirmar`, e o programa não arranca enquanto alguém não as confirmar e lhes mudar o nome para `1.txt`. Quem altere documentos na base de dados também pode trocar lá a chave, por isso compara cada uma com a privada ou com uma cópia que não tenha estado nesse servidor. O comando diz como. **Se não tiveres nem uma nem outra, não a confirmes:** fala com quem produz o programa.
+   Usa `OPEN_FATURA_DATABASE`, `OPEN_FATURA_KEYS` e a conta `open_fatura_checks`. Não substitui nenhum ficheiro. As que faltam ficam com o nome `1.por-confirmar`, e o programa não arranca enquanto alguém não as confirmar e lhes mudar o nome para `1.txt`. Quem altere documentos na base de dados também pode trocar lá a chave, por isso compara cada uma com a privada ou com uma cópia que não tenha estado nesse servidor. O comando diz como. **Se não tiveres nem uma nem outra, não a confirmes:** fala com quem produz o programa. Se só tiveres dados inventados, começa outra base de dados.
 
 **Se o programa disser que `1.txt` não é a chave que a base de dados conhece** e não tiveres mexido nas chaves, não a troques. Refaz a pública a partir da privada, noutro ficheiro, e compara. Se for igual a `1.txt`, foi a base de dados que alguém alterou: guarda uma cópia dela como está e trata as empresas como paradas, como se diz [mais à frente](#sem-ninguém-pedir).
 
 ### Mudar de chave
 
-Depois da certificação, só o produtor pode mudar de chave, e tem de o comunicar primeiro à AT ([Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf), 2.1.4). As versões são números seguidos (2.1.3), e **o número de uma chave nunca se volta a usar**, nem que ela se tenha perdido. Esta última regra é [nossa](base-de-dados.md#uma-chave-trocada-ou-um-documento-alterado). Também vale para as experiências: se já emitiste nesta base de dados com uma chave tua como 1, outra chave tem de ser a 2. Se alguém se enganar, o programa recusa-se a emitir e a arrancar com ela, e nenhuma empresa pára.
+Depois da certificação, só o produtor pode mudar de chave, e tem de o comunicar primeiro à AT ([Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf), 2.1.4). As versões são números seguidos (2.1.3), e **o número de uma chave nunca se volta a usar**, nem que ela se tenha perdido. Esta última regra é [nossa](base-de-dados.md#uma-chave-trocada-ou-um-documento-alterado). Se alguém se enganar, o programa recusa-se a emitir e a arrancar com ela, e nenhuma empresa pára.
 
-1. Faz a chave nova noutra pasta, e junta a pública às que já lá estão, com o número a seguir:
+Quem muda de chave junta primeiro a pública nova às que já lá estão, com o número a seguir, e reinicia o `open-fatura serve`, que continua a assinar com a antiga. Só depois arranca o programa de assinatura com a chave nova e o mesmo socket.
 
-   ```sh
-   mkdir -m 700 ~/open-fatura-dados/assinatura-2
-   target/servidor/open-fatura-assinatura generate-key ~/open-fatura-dados/assinatura-2
-   cp ~/open-fatura-dados/assinatura-2/public-key.txt ~/open-fatura-dados/chaves/2.txt
-   ```
-
-2. Reinicia o `open-fatura serve`, que só lê as chaves ao arrancar. Continua a assinar com a antiga.
-3. Pára o programa de assinatura e arranca-o com a chave nova, o número novo e o mesmo socket:
-
-   ```sh
-   target/servidor/open-fatura-assinatura serve ~/open-fatura-dados/assinatura-2/private-key.pem 2 ~/open-fatura-dados/socket
-   ```
+Para o experimentar, pára o assinante de testes e arranca-o outra vez. Ele faz a chave e dá-lhe o número. Até reiniciares o `open-fatura serve`, emitir responde `signing_unavailable`.
 
 O documento seguinte já sai com a chave nova, na mesma série. A chave pública antiga fica na pasta para sempre, porque é com ela que se conferem os documentos que assinou.
 
@@ -385,7 +367,7 @@ Depois dos passos de [Experimentar](#experimentar), com a empresa, a sessão e a
    pede -X POST $EMPRESA/documents/$FATURA/pdf | sed 's/.*"pdf":"\([^"]*\)".*/\1/' | base64 -d > ~/open-fatura-dados/fatura.pdf
    ```
 
-Está certo se `~/open-fatura-dados/fatura.pdf` abrir com "Documento emitido para fins de Formação", com os dados do produtor fictício no cabeçalho em vez dos da empresa.
+Está certo se `~/open-fatura-dados/fatura.pdf` abrir com "Impressor de testes: este documento não tem valor" e "Documento emitido para fins de Formação", com os dados do produtor fictício no cabeçalho em vez dos da empresa. Só tem texto: o desenho das faturas verdadeiras é de [outro programa](assinar-e-imprimir.md).
 
 ## O servidor web à frente
 

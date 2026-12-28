@@ -46,7 +46,7 @@ Lê a configuração destas variáveis de ambiente:
                         no ficheiro de palavras-passe do Postgres (PGPASSFILE). O recover-keys também
                         precisa de OPEN_FATURA_KEYS, e só o serve precisa das outras.
   OPEN_FATURA_SIGNING   O socket do programa de assinatura.
-  OPEN_FATURA_PRINTING  O programa que faz os PDF, open-fatura-impressao.
+  OPEN_FATURA_PRINTING  O programa que faz os PDF.
   OPEN_FATURA_KEYS      A pasta com as chaves públicas, cada uma com o número da versão, como 1.txt.";
 
 fn main() -> ExitCode {
