@@ -1004,48 +1004,67 @@ async fn only_an_administrator_cancels_a_receipt() {
 }
 
 /// Otherwise it could be saved after another request read the clock, and that one would say that the clock is
-/// behind.
+/// behind. The same for whoever has the receipt.
 #[tokio::test(flavor = "multi_thread")]
-async fn cancelling_a_receipt_waits_for_whoever_holds_its_invoice() {
+async fn cancelling_a_receipt_waits_for_whoever_holds_it_or_its_invoice() {
     let mut it = receipts().await;
     let invoice = it.it.issue().await;
-    let receipt = it.receive(&invoice, "1").await;
     let company = it.it.company.clone();
-    let mut app = it.it.server.connect(APP).await;
-    let hold = format!(
-        "{}; select hold_document('{}')",
-        company.begin(),
-        invoice.id
-    );
-    app.execute(AssertSqlSafe(hold)).await.unwrap();
-    let issuer = Arc::clone(&it.it.issuer);
-    let cancelling = tokio::spawn(async move {
-        let request = CancelReceiptRequest {
-            company: company.id,
-            session: &company.chefe,
-            receipt: receipt.id,
-            reason: "Engano",
-            original_recovered: true,
-            confirmed: &[],
-        };
-        issuer.cancel_receipt(request).await
-    });
     let mut admin = it.it.server.connect(ADMIN).await;
-    let waiting = "select exists (select from pg_stat_activity where wait_event_type = 'Lock')";
-    for _ in 0..200 {
-        if sqlx::query_scalar(waiting)
-            .fetch_one(&mut admin)
-            .await
-            .unwrap()
-        {
-            break;
+    let mut holder = it.it.server.connect(ADMIN).await;
+    for (table, id) in [("documents", Some(invoice.id)), ("receipts", None)] {
+        let receipt = it.receive(&invoice, "1").await;
+        // Saving the cancellation alone doesn't wait for this kind of lock.
+        let hold = format!(
+            "begin; select from {table} where id = '{}' for no key update",
+            id.unwrap_or(receipt.id)
+        );
+        holder.execute(AssertSqlSafe(hold)).await.unwrap();
+        let (issuer, company) = (Arc::clone(&it.it.issuer), company.clone());
+        let cancelling = tokio::spawn(async move {
+            let request = CancelReceiptRequest {
+                company: company.id,
+                session: &company.chefe,
+                receipt: receipt.id,
+                reason: "Engano",
+                original_recovered: true,
+                confirmed: &[],
+            };
+            issuer.cancel_receipt(request).await
+        });
+        let waiting = "select exists (select from pg_stat_activity where wait_event_type = 'Lock')";
+        for _ in 0..200 {
+            if sqlx::query_scalar(waiting)
+                .fetch_one(&mut admin)
+                .await
+                .unwrap()
+            {
+                break;
+            }
+            assert!(!cancelling.is_finished(), "{table}: it didn't wait");
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
-        assert!(!cancelling.is_finished(), "it didn't wait");
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        assert!(!cancelling.is_finished(), "{table}: it didn't wait");
+        holder.execute("commit").await.unwrap();
+        cancelling.await.unwrap().unwrap();
     }
-    assert!(!cancelling.is_finished(), "it didn't wait");
-    app.execute("commit").await.unwrap();
-    cancelling.await.unwrap().unwrap();
+}
+
+/// A receipt that was changed, or a cancellation made up for it, would let the invoice go.
+#[tokio::test]
+async fn an_invoice_with_a_changed_receipt_stops_the_company() {
+    let mut it = receipts().await;
+    let invoice = it.it.issue().await;
+    it.receive(&invoice, "1").await;
+    let company = it.it.company.clone();
+    it.tamper(
+        "insert into receipt_cancellations
+             select company_id, id, 'chefe', now(), now(), 'x', sha256('') from receipts",
+    )
+    .await;
+    let result = company.cancel(&it.it.issuer, invoice.id, "Engano").await;
+    assert!(matches!(result, Err(IssueError::Stopped)), "{result:?}");
+    assert_eq!(it.count("cancellations").await, 0);
 }
 
 /// Our choice (docs/duvidas-at.md, 5.12).
