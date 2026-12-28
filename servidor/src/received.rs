@@ -336,9 +336,6 @@ impl Issuer {
                  document_balance(c.id) b
              order by c.date, c.number, c.id"
         )))
-        // Postgres would keep the plan for every company that this connection serves. The one of a company with a
-        // few documents takes minutes in a large one.
-        .persistent(false)
         .bind(date)
         .bind(number)
         .bind(id)

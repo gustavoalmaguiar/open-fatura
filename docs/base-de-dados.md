@@ -526,13 +526,17 @@ Uma empresa com 100 mil faturas, das quais 90 mil têm um recibo, metidas direta
 | Todos os recibos, ou os de um cliente | 0,04 a 0,10 s |
 | Os recibos de uma fatura | cerca de 1 ms |
 
-O Postgres guarda o plano de cada consulta em cada ligação. Um plano feito para uma empresa com duas faturas levava 30 s numa com 12 mil, e a verificação diária tinha o mesmo problema, com 12 s. As consultas que juntam a empresa inteira pedem por isso um plano novo de cada vez, e o teste `a_small_company_does_not_slow_down_a_large_one` confirma-o.
-
 Estas listas leem a empresa inteira, menos a dos recibos de uma fatura, e por isso crescem com ela.
 
 ### Passar e conferir recibos
 
 Uma empresa com 4000 faturas e um recibo em cada duas, com a máquina ocupada. Um recibo de um documento levou quase sempre entre 6 e 36 ms, um de 100 levou 0,15 a 0,27 s, e um de 700 levou 1,1 s. Conferir a empresa inteira levou cerca de 0,5 s.
+
+### Muitas empresas na mesma ligação
+
+O Postgres guarda em cada ligação a maneira de fazer cada consulta. Feita para uma empresa com poucos documentos, lia vezes sem conta os de uma grande. Por isso, cada transação começa sem os planos das anteriores. O teste `small_companies_do_not_slow_down_a_large_one` passa por uma empresa pequena e depois emite uma fatura e uma nota, recebe, lista e anula tudo numa com 5000 documentos. Ler 527 milhões de linhas passou a cerca de 3 mil.
+
+Tem um preço, porque cada transação volta a escolher os seus planos. Com 4000 faturas e uma só empresa, emitir uma fatura passou de 3 para 11 ms, um recibo de 5 para 10 ms, e a verificação diária de 0,33 para 0,37 s.
 
 ### Imprimir um documento
 

@@ -483,9 +483,7 @@ pub(crate) async fn changed_receipts(
              )",
         ),
     ] {
-        // Each company with its own plan, as in `first_line_left_behind`.
-        let count = sqlx::query_scalar(sql).persistent(false);
-        let count: i64 = count.fetch_one(&mut *tx).await?;
+        let count: i64 = sqlx::query_scalar(sql).fetch_one(&mut *tx).await?;
         if count > 0 {
             problems.push(format!("{what}: {count}"));
         }

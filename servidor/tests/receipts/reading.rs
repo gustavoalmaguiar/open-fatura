@@ -526,8 +526,8 @@ async fn the_list_says_the_same_as_each_document() {
     );
 }
 
-/// Postgres keeps the plan of a query in each connection. One that is right for a company with a few
-/// documents takes minutes in a large one.
+/// The list looks at every document, so here it's the time that counts: with the plans of a small company, it
+/// takes minutes. The same for the daily check.
 #[tokio::test]
 async fn a_small_company_does_not_slow_down_a_large_one() {
     let mut it = receipts().await;
@@ -535,28 +535,44 @@ async fn a_small_company_does_not_slow_down_a_large_one() {
     let invoice = it.it.issue().await;
     it.receive(&invoice, TOTAL).await;
     let small = common::Company::new(&it.it.server, 1).await;
+    // With something to receive and a note, so that each part of the calculation runs.
+    let mut app = it.it.server.connect(APP).await;
+    let credit = small.add_series(&mut app, "NC", "N").await;
+    let draft = small.draft(&mut app).await;
+    let open = small.issue(&it.it.issuer, draft).await.unwrap();
+    let draft = small
+        .note(&mut app, credit, open.id, &[(1, "1", "1")])
+        .await;
+    small.issue(&it.it.issuer, draft).await.unwrap();
     let mut admin = it.it.server.connect(ADMIN).await;
     let without_triggers = "set session_replication_role = replica";
     admin.execute(without_triggers).await.unwrap();
-    for (table, change) in [
+    // The last hundred are still to be received.
+    for (table, count, change) in [
         (
             "documents",
+            12_000,
             "'id', {d}, 'number', n + 2, 'document_number', 'FT A/' || n + 2",
         ),
-        ("document_lines", "'document_id', {d}"),
+        ("document_lines", 12_000, "'document_id', {d}"),
         (
             "receipts",
+            11_900,
             "'id', {r}, 'number', n + 2, 'document_number', 'RG R/' || n + 2",
         ),
-        ("receipt_lines", "'receipt_id', {r}, 'document_id', {d}"),
-        ("receipt_payments", "'receipt_id', {r}"),
+        (
+            "receipt_lines",
+            11_900,
+            "'receipt_id', {r}, 'document_id', {d}",
+        ),
+        ("receipt_payments", 11_900, "'receipt_id', {r}"),
     ] {
         let change = change
             .replace("{d}", "lpad(to_hex(n), 32, '0')")
             .replace("{r}", "lpad(to_hex(n + 1000000), 32, '0')");
         let copies = format!(
             "insert into {table}
-             select copy.* from (select * from {table} limit 1) as one, generate_series(1, 12000) n,
+             select copy.* from (select * from {table} limit 1) as one, generate_series(1, {count}) n,
                  jsonb_populate_record(
                      null::{table}, to_jsonb(one) || jsonb_build_object({change})
                  ) as copy"
@@ -573,11 +589,12 @@ async fn a_small_company_does_not_slow_down_a_large_one() {
     let checker = Checker::new(pool, keys).await.unwrap();
     for company in [&small; 8].into_iter().chain([&large]) {
         let list =
-            issuer.list_outstanding(company.id, &company.ana, Owed::Outstanding, None, None, 9);
+            issuer.list_outstanding(company.id, &company.ana, Owed::Outstanding, None, None, 50);
         let page = timeout(ENOUGH, list)
             .await
             .expect("the list takes too long");
-        assert_eq!(page.unwrap().items, []);
+        let expected = if company.id == large.id { 50 } else { 1 };
+        assert_eq!(page.unwrap().items.len(), expected);
         let list = issuer.list_receipts(company.id, &company.ana, EVERY, None, 9);
         let page = timeout(ENOUGH, list)
             .await
