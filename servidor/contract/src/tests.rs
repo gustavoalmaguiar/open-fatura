@@ -1027,6 +1027,27 @@ fn an_answer_has_to_be_in_the_table() {
     without_value["errors"][0]["value"] = Value::Null;
     assert!(!Request::IssueDraft.is_answer(422, &without_value));
 
+    // Each warning to confirm comes with its text, and nothing else does.
+    let issue = Request::IssueReceipt;
+    let confirm = problem(Code::NeedsConfirmation);
+    assert!(issue.is_answer(409, &confirm));
+    let first = confirm["errors"][0].clone();
+    for (name, value) in [
+        ("errors", json!([])),
+        ("errors", json!([first])),
+        ("to_confirm", json!([])),
+        ("to_confirm", json!([first["code"]])),
+    ] {
+        let mut changed = confirm.clone();
+        changed[name] = value;
+        assert!(!issue.is_answer(409, &changed), "{changed}");
+    }
+    // The same warning in two lines is confirmed once.
+    let mut twice = confirm.clone();
+    let repeated = twice["errors"][1].clone();
+    twice["errors"].as_array_mut().unwrap().push(repeated);
+    assert!(issue.is_answer(409, &twice));
+
     let mut draft = example(Request::GetDraft)["answer"].clone();
     assert!(Request::GetDraft.is_answer(200, &draft));
     draft.as_object_mut().unwrap().remove("corrects");
@@ -1204,13 +1225,24 @@ fn a_document_is_the_same_in_every_example() {
         ("/waives_withholding", "waives_withholding"),
     ];
     let mut documents: BTreeMap<String, BTreeMap<&str, Value>> = BTreeMap::new();
+    let mut numbers = BTreeMap::new();
     let mut compared = 0;
     for document in with_field("document_number") {
         let id = document.get("id").or(document.get("document_id"));
         let Some(id) = id.and_then(Value::as_str) else {
             continue;
         };
+        let number = document["document_number"].to_string();
+        let same = numbers.entry(number).or_insert_with(|| id.to_string());
+        assert_eq!(same, id, "{}", document["document_number"]);
         let known = documents.entry(id.into()).or_default();
+        let in_full = document.get("cancellation").map(|it| !it.is_null());
+        let in_list = document.get("is_cancelled").and_then(Value::as_bool);
+        if let Some(is_cancelled) = in_full.or(in_list) {
+            let is_cancelled = json!(is_cancelled);
+            let before = known.entry("is_cancelled").or_insert(is_cancelled.clone());
+            assert_eq!(*before, is_cancelled, "{id}");
+        }
         for (place, name) in places {
             if let Some(value) = document.pointer(place) {
                 let before = known.entry(name).or_insert_with(|| value.clone());

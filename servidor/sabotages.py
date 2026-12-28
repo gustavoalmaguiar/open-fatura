@@ -460,6 +460,7 @@ SABOTAGES = [
     ("unknown names come back", "servidor/contract/src/problem.rs", "                path.pop();\n", "", ["--lib"]),
     ("names of a broken body come back", "servidor/contract/src/problem.rs", "            path.clear();\n", "", ["--lib"]),
     ("something after the body", "servidor/contract/src/problem.rs", "    json.end().map_err(|_| invalid(vec![]))?;\n", "", ["--lib"]),
+    ("a warning to confirm comes without its text", "servidor/contract/src/requests.rs", "            && (problem.code != Code::NeedsConfirmation || has_texts)\n", "", ["--lib"]),
     ("any error is an answer", "servidor/contract/src/requests.rs", "        is_known\n            && ", "        ", ["--lib"]),
     ("readers are not refused", "servidor/contract/src/requests.rs", "SignedOut, MustChangePassword, NotAllowed, NotFound, DraftDeleted, DraftChanged,", "SignedOut, MustChangePassword, NotFound, DraftDeleted, DraftChanged,", ["--lib"]),
     # Signing in, and the people of a company

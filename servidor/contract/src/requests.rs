@@ -3,7 +3,7 @@ use crate::problem::{Code, FieldProblem, Problem};
 use crate::types::*;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Method {
@@ -60,7 +60,14 @@ impl Spec {
         };
         let is_known = self.errors.contains(&problem.code) || COMMON_ERRORS.contains(&problem.code);
         let has_values = |it: &FieldProblem| it.value.is_some() == it.code.needs_value();
+        // Each warning to confirm comes with its text, and nothing else does.
+        let texts: Vec<_> = problem.errors.iter().map(|it| json!(it.code)).collect();
+        let warnings: Vec<_> = problem.to_confirm.iter().map(|it| json!(it)).collect();
+        let has_texts = !warnings.is_empty()
+            && warnings.iter().all(|it| texts.contains(it))
+            && texts.iter().all(|it| warnings.contains(it));
         is_known
+            && (problem.code != Code::NeedsConfirmation || has_texts)
             && is_same::<Problem>(answer)
             && (status, problem.status) == (problem.code.status(), status)
             && problem.errors.iter().all(has_values)
