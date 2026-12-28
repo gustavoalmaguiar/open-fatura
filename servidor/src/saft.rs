@@ -8,7 +8,7 @@ use crate::cancel::Cancellation;
 use crate::document::{Document, MotorLine, sha256};
 use crate::integrity::{check_snapshot, snapshot};
 use crate::issue::{FINAL_CONSUMER_NIF, IssueError, Issuer};
-use crate::rows::next_row;
+use crate::rows::Rows;
 use open_fatura_motor::saft::{
     Address, Customer, Header, Invoice, InvoiceLine, InvoiceStatus, Product, ProductType,
     Reference, SaftError, SaftWriter, SalesSummary, StatusChange, TaxTableEntry,
@@ -491,7 +491,7 @@ async fn for_each_document(
     for (series, first, last) in series {
         let mut next = first;
         while next <= last {
-            let mut page = sqlx::query(
+            let page = sqlx::query(
                 "select document_json(d) as document, cancellation_json(c) as cancellation
                  from documents d
                      left join cancellations c
@@ -505,8 +505,9 @@ async fn for_each_document(
             .bind(PAGE)
             .bind(last)
             .fetch(&mut *tx);
+            let mut page = Rows::new(page);
             next += PAGE;
-            while let Some(row) = next_row(&mut page).await? {
+            while let Some(row) = page.next().await? {
                 let Json(mut document): Json<Document> = row.try_get("document")?;
                 let cancellation: Option<Json<Cancellation>> = row.try_get("cancellation")?;
                 let cancellation = cancellation.map(|Json(cancellation)| cancellation);

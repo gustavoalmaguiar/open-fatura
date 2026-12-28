@@ -5,7 +5,7 @@ use crate::draft::{Draft, DraftCustomer};
 use crate::integrity::{Keys, Problem, Stored};
 use crate::letters::{blank_field, unprintable};
 use crate::print::PrintingError;
-use crate::rows::next_row;
+use crate::rows::Rows;
 use crate::saft::{is_generated, product, with_invoice};
 use crate::signer::{SignerError, SigningProgram};
 use crate::writing::begin_to_write;
@@ -592,7 +592,7 @@ impl Issuer {
         tx: &mut PgConnection,
         invoice: Uuid,
     ) -> Result<Result<(), Problem>, sqlx::Error> {
-        let mut related = sqlx::query(
+        let related = sqlx::query(
             "select id, issued_json(id) as stored from (
                  select $1 as id
                  union
@@ -602,8 +602,9 @@ impl Issuer {
         )
         .bind(invoice)
         .fetch(tx);
+        let mut related = Rows::new(related);
         let mut result = Ok(());
-        while let Some(row) = next_row(&mut related).await? {
+        while let Some(row) = related.next().await? {
             let stored: Option<Json<Stored>> = row.try_get("stored")?;
             let checked = match stored {
                 Some(Json(stored)) => stored.check(&self.keys).map(drop),

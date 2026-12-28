@@ -14,7 +14,7 @@ use crate::issue::{
 };
 use crate::letters::{is_blank, missing_from_font};
 use crate::received::ReceiptTotals;
-use crate::rows::next_row;
+use crate::rows::Rows;
 use crate::writing::begin_to_write;
 use open_fatura_motor::saft::{self, InvoiceStatus, InvoiceType, SaftError, StatusChange};
 use open_fatura_motor::{
@@ -373,7 +373,7 @@ pub(crate) async fn check_receipts_of(
     tx: &mut PgConnection,
     documents: &[Uuid],
 ) -> Result<Result<(), Problem>, sqlx::Error> {
-    let mut receipts = sqlx::query(
+    let receipts = sqlx::query(
         "select receipt_id, issued_receipt_json(receipt_id) as stored from (
              select distinct l.receipt_id from receipt_lines l
              where l.company_id = current_company() and l.document_id = any(array(
@@ -383,7 +383,8 @@ pub(crate) async fn check_receipts_of(
     )
     .bind(documents)
     .fetch(tx);
-    while let Some(row) = next_row(&mut receipts).await? {
+    let mut receipts = Rows::new(receipts);
+    while let Some(row) = receipts.next().await? {
         let stored: Option<Json<StoredReceipt>> = row.try_get("stored")?;
         let checked = match stored {
             Some(Json(stored)) => stored.check().map(drop),
@@ -500,7 +501,7 @@ async fn changed_receipt(
 ) -> Result<Option<String>, sqlx::Error> {
     let mut after = 0;
     while after < last_number {
-        let mut page = sqlx::query_scalar(
+        let page = sqlx::query_scalar(
             "select issued_receipt_json(id) from receipts
              where company_id = current_company() and series_id = $1
                  and number > $2 and number <= $2 + $3
@@ -510,8 +511,9 @@ async fn changed_receipt(
         .bind(after)
         .bind(PAGE)
         .fetch(&mut *tx);
+        let mut page = Rows::new(page);
         let mut number = after;
-        while let Some(Json(stored)) = next_row(&mut page).await? {
+        while let Some(Json(stored)) = page.next().await? {
             let stored: StoredReceipt = stored;
             number += 1;
             let receipt = match stored.check() {

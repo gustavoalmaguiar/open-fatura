@@ -5,7 +5,7 @@ use crate::cancel::Cancellation;
 use crate::document::{Document, Issued};
 use crate::issue::{IssueError, Series, begin, begin_as, refuse_privileges, stop};
 use crate::receipt::{RECEIPT, changed_receipts};
-use crate::rows::next_row;
+use crate::rows::Rows;
 use open_fatura_motor::{
     DocumentNumber, Notice, PublicKey, SeriesProblem, SeriesVerifier, SignatureError, SignedFields,
 };
@@ -369,7 +369,7 @@ impl Checker {
         mut then: impl FnMut(&Value, Option<&str>),
     ) -> Result<(), sqlx::Error> {
         let mut tx = snapshot(&self.pool, company).await?;
-        let mut ends = sqlx::query_as(
+        let ends = sqlx::query_as(
             "select document_json(d), p.signature
              from series s
                  join documents d on d.company_id = current_company() and d.series_id = s.id
@@ -379,7 +379,8 @@ impl Checker {
              where s.company_id = current_company()",
         )
         .fetch(&mut *tx);
-        while let Some((Json(document), previous)) = next_row(&mut ends).await? {
+        let mut ends = Rows::new(ends);
+        while let Some((Json(document), previous)) = ends.next().await? {
             let previous: Option<String> = previous;
             then(&document, previous.as_deref());
         }
@@ -532,7 +533,7 @@ async fn check_everything(
         let (mut after, mut unknown, mut previous) = (0, None, None);
         while after < last_number && result.is_ok() {
             // By number instead of `limit`, which would sort the rest of the series each time.
-            let mut page = sqlx::query_scalar(
+            let page = sqlx::query_scalar(
                 "select document_json(d) from documents d
                  where d.company_id = current_company() and d.series_id = $1
                      and d.number > $2 and d.number <= $2 + $3
@@ -542,8 +543,9 @@ async fn check_everything(
             .bind(after)
             .bind(PAGE)
             .fetch(&mut *tx);
+            let mut page = Rows::new(page);
             let mut is_empty = true;
-            while let Some(Json(document)) = next_row(&mut page).await? {
+            while let Some(Json(document)) = page.next().await? {
                 is_empty = false;
                 let checked = match unknown {
                     None => check_next(keys, &mut verifier, &document),
