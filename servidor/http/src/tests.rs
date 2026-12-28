@@ -490,7 +490,8 @@ async fn every_request_of_the_contract_has_an_answer() {
             | Request::ChangePerson
             | Request::RemovePerson
             | Request::OfferRecovery
-            | Request::RequireNewPassword => "not_allowed",
+            | Request::RequireNewPassword
+            | Request::CancelReceipt => "not_allowed",
             Request::GetCustomer
             | Request::SaveCustomer
             | Request::GetProduct
@@ -504,14 +505,19 @@ async fn every_request_of_the_contract_has_an_answer() {
             | Request::GetDocument
             | Request::PrintDocument
             | Request::GetCorrectable
-            | Request::CancelDocument => "not_found",
+            | Request::CancelDocument
+            | Request::GetReceipt => "not_found",
+            Request::IssueReceipt => "invalid_receipt",
             Request::GetSession
             | Request::GetCompany
             | Request::ListSeries
             | Request::ListCustomers
             | Request::ListProducts
             | Request::ListDrafts
-            | Request::ListDocuments => {
+            | Request::ListDocuments
+            | Request::CheckReceipt
+            | Request::ListReceipts
+            | Request::ListOutstanding => {
                 assert_eq!(got.status, 200);
                 continue;
             }
@@ -520,13 +526,7 @@ async fn every_request_of_the_contract_has_an_answer() {
                 continue;
             }
             // Not connected yet.
-            Request::CheckReceipt
-            | Request::IssueReceipt
-            | Request::ListReceipts
-            | Request::GetReceipt
-            | Request::PrintReceipt
-            | Request::CancelReceipt
-            | Request::ListOutstanding => "internal_error",
+            Request::PrintReceipt => "internal_error",
         };
         assert_eq!(content["code"], expected, "{request:?}");
     }
