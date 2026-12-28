@@ -57,9 +57,8 @@ target/debug/open-fatura-impressao-de-teste < folha.json > folha.pdf
 ```
 
 - **A chave nasce quando o programa arranca e acaba com ele.** Nunca é escrita, e não há maneira de lhe dar outra. Só a metade pública fica na pasta, com o número a seguir ao último: `1.txt`, depois `2.txt`.
-- **O servidor só aceita estas chaves com o produtor fictício.** Têm 257 no expoente público, em vez do 65537 habitual, e isso vê-se na chave pública. Uma versão com um produtor verdadeiro não arranca com uma delas, nem emite.
+- **O servidor só aceita estas chaves com o produtor fictício.** Têm 257 no expoente público, em vez do 65537 habitual, e isso vê-se na chave pública. Uma versão com um produtor verdadeiro não arranca com uma delas, nem emite. É essa a proteção. E o programa recusa uma pasta que tenha chaves de outro tipo, para nunca juntar a sua às de uma instalação verdadeira.
 - **O PDF só tem texto.** Cada página começa por "Impressor de testes: este documento não tem valor", e o total leva "(sem valor)" ao lado. A frase serve também para notas e recibos. Leva todas as palavras que o servidor mandou e, em vez do código QR, o texto que ele teria. Uma letra que a Courier não tenha vai com o número dela, como `[U+0416]`.
-- **Não há versões para outros.** Com otimizações, nenhum dos dois compila, e o CI confirma-o.
 
 Porque não os tomamos pelo "módulo da assinatura" está na [dúvida 2.8](duvidas-at.md).
 

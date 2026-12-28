@@ -178,7 +178,7 @@ cargo run -p open-fatura-testes --bin open-fatura-assinatura-de-teste -- ~/open-
 
 Quem conseguir abrir o socket consegue assinar documentos. Em produção, o socket fica numa pasta onde só entram o dono e o grupo da aplicação.
 
-O que o servidor diz ao programa que assina e ao que faz os PDF está em `servidor/protocol/`, uma só vez. Como se escreve outro, ou se muda o protocolo, está em [docs/assinar-e-imprimir.md](docs/assinar-e-imprimir.md). Os testes do servidor usam os dois de `testes/`, que só compilam sem otimizações.
+O que o servidor diz ao programa que assina e ao que faz os PDF está em `servidor/protocol/`, uma só vez. Como se escreve outro, ou se muda o protocolo, está em [docs/assinar-e-imprimir.md](docs/assinar-e-imprimir.md). Os testes do servidor usam os dois de `testes/`, que se compilam sem `--release`.
 
 Programa que faz os PDF. Lê o conteúdo em JSON e escreve o ficheiro. Os testes do servidor guardam os que fazem na pasta que lhes disseres, para os veres. Sem `OPEN_FATURA_TEST_PRINTING`, são os do programa de testes. Os dois caminhos têm de ser completos.
 
