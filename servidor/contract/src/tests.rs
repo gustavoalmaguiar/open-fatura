@@ -1025,7 +1025,15 @@ fn an_odd_vat_rate_says_what_may_be_wrong() {
         ),
         (
             "PT-AC, PT-MA",
-            "Com este tipo de IVA, a taxa que escreveu é a dos Açores ou da Madeira.",
+            "Com este tipo de IVA, a taxa que escreveu é a dos Açores ou a da Madeira.",
+        ),
+        (
+            "PT-AC INT",
+            "A taxa que escreveu é a intermédia dos Açores.",
+        ),
+        (
+            "PT-AC RED, PT-MA RED",
+            "A taxa que escreveu é a reduzida dos Açores ou a reduzida da Madeira.",
         ),
         (
             "12.5",

@@ -634,6 +634,7 @@ A primeira vez que o programa correu demorou 358 ms, porque ainda não estava em
 - **Pessoas de antes da migração das contas** não têm nome de entrada. Quem gere a instalação convida um administrador, e ele convida as outras, sempre com outro código de utilizador. Os passos estão a seguir às [contas](#atualizar-uma-instalação-que-já-tinha-pessoas).
 - **Emitir notas e exportar com a mesma pessoa** obriga-a a ser `admin`. Um `member` emite, mas não exporta, e um `reader` exporta, mas não emite.
 - **Anos fiscais que não começam em janeiro.** A exportação conta sempre com o ano civil.
+- **A data da operação numa nota só de IVA.** A taxa nova compara-se com a da data da fatura, mesmo que a linha da fatura tenha outra data. Numa venda a 30 de setembro de 2024, faturada na Madeira a 1 de outubro, 5% pode estar certo, e o programa pede na mesma que alguém confirme.
 - **O IVA de uma oferta.** Quando dar um bem paga IVA, a linha teria preço zero e o imposto calculado sobre outro valor. O SAF-T tem um campo para isso (`TaxBase`), mas uma fatura ainda não o consegue levar. O programa só avisa.
 - **Mudar a região do imposto.** Uma nota só de IVA fica na região da fatura, mesmo quando o motor aceitaria outra ([dúvida 7.9](duvidas-at.md)). Resta creditar tudo e faturar de novo.
 - **Corrigir a taxa do que uma nota de débito acrescentou.** Anula-se a nota de débito, corrige-se a fatura e emite-se outra.

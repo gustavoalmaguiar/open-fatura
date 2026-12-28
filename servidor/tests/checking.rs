@@ -516,6 +516,21 @@ async fn a_vat_rate_that_is_not_the_usual_one_needs_confirmation() {
             "null",
             Some(("vat_percent", "13")),
         ),
+        // Neither the region nor the kind of VAT were changed.
+        ("'PT', 'NOR', 9", "null", "null", Some(("", "PT-AC INT"))),
+        ("'PT', 'NOR', 12", "null", "null", Some(("", "PT-MA INT"))),
+        (
+            "'PT', 'NOR', 4",
+            "null",
+            "null",
+            Some(("", "PT-AC RED, PT-MA RED")),
+        ),
+        (
+            "'PT-AC', 'NOR', 4",
+            "null",
+            "null",
+            Some(("", "PT-AC RED, PT-MA RED")),
+        ),
         // The one of another region, or of two.
         (
             "'PT-AC', 'NOR', 23",

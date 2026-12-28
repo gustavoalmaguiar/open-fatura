@@ -74,8 +74,9 @@ pub(crate) fn unusual_rates(draft: &Draft, date: &str) -> Vec<FieldProblem> {
         .filter_map(|(number, line)| {
             let (field, value) = usual(line)?;
             let problem = FieldProblem {
+                field,
                 value: Some(value),
-                ..FieldProblem::new(ProblemCode::UnusualVatRate, field)
+                ..FieldProblem::anywhere(ProblemCode::UnusualVatRate)
             };
             Some(problem.in_line(number))
         })
@@ -84,17 +85,18 @@ pub(crate) fn unusual_rates(draft: &Draft, date: &str) -> Vec<FieldProblem> {
 
 /// What the line may have wrong, if we know another rate for it: the field, and what would go there.
 ///
-/// Often it's the rate that is right: someone wrote 13%, and left the kind of VAT as it was. So if the same
-/// region has that rate for another kind, it's the kind. If not, and other regions have it for the same kind,
-/// it's the region, which can be more than one. Only then is it the rate. A note never moves the tax to another
-/// region (docs/duvidas-at.md, 7.9), so there it's never the region.
+/// Often it's the rate that is right, and whoever wrote it left the kind of VAT or the region as they were. So
+/// first it looks for that rate in all of them. It's the kind if only that would change, and the region if only
+/// that would. If both would, it's the whole line, with the region and the kind, as in `PT-AC INT`. There can be
+/// more than one, and nobody chooses for the person. Only if no one has that rate is it the rate. A note never
+/// moves the tax to another region (docs/duvidas-at.md, 7.9), so there it only looks in its own.
 ///
 /// The law wants the one of the day in which the tax is due (Código do IVA, article 18(9)). It's the day of
 /// the invoice or, if it's late, the last one in which it could be issued. What was paid before counts on the
 /// day in which it was paid (article 8(1)). Nobody tells us which, so the one of the day in the line, which is
 /// of the sale or of the payment (article 36(5)(f)), is also right. If we don't know one of the two, nobody can say
 /// that it's wrong.
-fn what_fits(line: &DraftLine, date: &str) -> Option<(&'static str, String)> {
+fn what_fits(line: &DraftLine, date: &str) -> Option<(Option<&'static str>, String)> {
     let region = TaxRegion::from_code(&line.tax_region)?;
     let category = VatCategory::from_code(line.vat_category.as_deref()?)?;
     let percent = parse_decimal(line.vat_percent.as_deref()?)?;
@@ -111,23 +113,35 @@ fn what_fits(line: &DraftLine, date: &str) -> Option<(&'static str, String)> {
     if known.contains(&percent) {
         return None;
     }
-    let has_it = |region, category| {
+    let is_it = |region, category| {
         [date, sold]
             .iter()
             .any(|day| vat_rate(region, category, day) == Some(percent))
     };
-    if let Some(category) = TAXED.into_iter().find(|it| has_it(region, *it)) {
-        return Some(("vat_category", category.code().to_string()));
-    }
     let is_note = line.vat_correction.is_some();
-    let regions = REGIONS
+    // The ones of the same region first.
+    let others = REGIONS.into_iter().filter(|it| *it != region && !is_note);
+    let fits: Vec<_> = [region]
         .into_iter()
-        .filter(|it| !is_note && has_it(*it, category));
-    let regions: Vec<_> = regions.map(|it| it.code().to_string()).collect();
-    if !regions.is_empty() {
-        return Some(("tax_region", regions.join(", ")));
-    }
-    Some(("vat_percent", known[0].to_string()))
+        .chain(others)
+        .flat_map(|region| TAXED.map(|category| (region, category)))
+        .filter(|(region, category)| is_it(*region, *category))
+        .collect();
+    let list = |text: &dyn Fn(&(TaxRegion, VatCategory)) -> String| {
+        fits.iter().map(text).collect::<Vec<_>>().join(", ")
+    };
+    Some(if fits.is_empty() {
+        (Some("vat_percent"), known[0].to_string())
+    } else if fits.iter().all(|(it, _)| *it == region) {
+        (Some("vat_category"), list(&|(_, it)| it.code().into()))
+    } else if fits.iter().all(|(_, it)| *it == category) {
+        (Some("tax_region"), list(&|(it, _)| it.code().into()))
+    } else {
+        (
+            None,
+            list(&|(region, category)| format!("{} {}", region.code(), category.code())),
+        )
+    })
 }
 
 /// The lines of an invoice that cost nothing. It's legal, but someone may have forgotten the price. A good
@@ -152,4 +166,77 @@ pub(crate) fn free_lines(draft: &Draft) -> Vec<FieldProblem> {
             Some(FieldProblem::new(ProblemCode::FreeLine, field).in_line(number))
         })
         .collect()
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    const DATE: &str = "2026-12-28";
+
+    fn line(region: TaxRegion, category: VatCategory, percent: Decimal) -> DraftLine {
+        DraftLine {
+            product: None,
+            description: None,
+            quantity: None,
+            unit_price: None,
+            discount_percent: "0".into(),
+            tax_region: region.code().into(),
+            vat_category: Some(category.code().into()),
+            vat_percent: Some(percent.to_string()),
+            exemption_code: None,
+            tax_point_date: None,
+            units_returned: None,
+            corrects: None,
+            vat_correction: None,
+        }
+    }
+
+    /// Every rate that exists, in every region and kind of VAT. Nobody is told to change it for another one.
+    #[test]
+    fn a_rate_that_exists_is_never_the_one_to_change() {
+        let all = || {
+            REGIONS
+                .into_iter()
+                .flat_map(|region| TAXED.map(|category| (region, category)))
+        };
+        let rate = |region, category| vat_rate(region, category, DATE).unwrap();
+        for (region, category) in all() {
+            let percent = rate(region, category);
+            for (written_region, written_category) in all() {
+                let found = what_fits(&line(written_region, written_category, percent), DATE);
+                if rate(written_region, written_category) == percent {
+                    assert_eq!(found, None);
+                    continue;
+                }
+                let (field, value) = found.unwrap();
+                let fits: Vec<_> = value.split(", ").collect();
+                let both = format!("{} {}", region.code(), category.code());
+                let what = format!("{percent} in {written_region:?} {written_category:?}: {value}");
+                let expected = match field {
+                    Some("vat_category") => {
+                        assert_eq!(written_region, region, "{what}");
+                        category.code()
+                    }
+                    Some("tax_region") => {
+                        assert_eq!(written_category, category, "{what}");
+                        region.code()
+                    }
+                    None => &both,
+                    _ => panic!("{what}"),
+                };
+                assert!(fits.contains(&expected), "{what}");
+                // As many as there are, so nobody chose.
+                let same = all().filter(|(region, category)| rate(*region, *category) == percent);
+                assert_eq!(fits.len(), same.count(), "{what}");
+            }
+        }
+        // And one that nobody has.
+        let odd = line(TaxRegion::MAINLAND, VatCategory::Normal, Decimal::from(5));
+        assert_eq!(
+            what_fits(&odd, DATE),
+            Some((Some("vat_percent"), "23".into()))
+        );
+    }
 }

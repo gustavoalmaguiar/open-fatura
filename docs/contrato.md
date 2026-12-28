@@ -83,19 +83,20 @@ Sem o passo 3, o teste `the_files_of_the_screens_are_up_to_date` falha.
 | `clock_behind` | A hora do servidor |
 | `unusual_vat_rate`, em cada linha | A região, o tipo de IVA e a taxa |
 
-**O que `unusual_vat_rate` propõe.** A taxa escrita pode ser a certa. Quem puser 13% numa refeição e deixar o tipo `NOR` engana-se no tipo, e não na taxa. Por isso, o aviso vem no campo que pode estar errado, e `value` traz o que lá ficaria. O ecrã oferece essa troca, e deixa sempre confirmar como está.
+**O que `unusual_vat_rate` propõe.** A taxa escrita pode ser a certa. Quem puser 13% numa refeição e deixar o tipo `NOR` engana-se no tipo, e não na taxa. Por isso, o servidor procura primeiro essa taxa em todas as regiões e tipos. O aviso vem no campo que pode estar errado, e `value` traz o que lá ficaria. Se houver mais do que uma hipótese, vêm todas, separadas por vírgulas, e o ecrã oferece-as sem escolher nenhuma. Deixa sempre confirmar como está.
 
 | `field` | Quando | `value` |
 |---|---|---|
 | `vat_category` | A taxa é a de outro tipo de IVA na mesma região | O outro tipo, como `INT` |
-| `tax_region` | A taxa é a do mesmo tipo noutra região | A região. Podem ser duas, como `PT-AC, PT-MA`, e o ecrã oferece as duas |
-| `vat_percent` | Não a conhecemos em nenhum destes casos | A taxa que conhecemos para aquela região e aquele tipo |
+| `tax_region` | A taxa é a do mesmo tipo noutra região | A região, como `PT`, ou `PT-AC, PT-MA` |
+| `null`: é a linha toda | A taxa só existe mudando a região e o tipo, ou há hipóteses das duas maneiras | A região e o tipo, como `PT-AC INT`, ou `PT-AC RED, PT-MA RED` |
+| `vat_percent` | Não a conhecemos em nenhuma região nem tipo | A taxa que conhecemos para aquela região e aquele tipo |
 
 **Uma linha a zero só avisa** (`free_line`, em `unit_price` ou em `discount_percent`). O ecrã mostra o aviso ao pé da linha, **uma só vez por artigo**, e deixa emitir. Quem dá sempre a mesma amostra deixava de o ler, e deixava também de ler os outros.
 
 Se a pessoa recebeu antes de passar a fatura, conta a taxa do dia em que recebeu, e a que escreveu pode ser a certa. O texto do aviso di-lo. Com esse dia em `tax_point_date`, o aviso só aparece se a taxa também não for a dele.
 
-**Numa nota, a taxa e o preço vêm da fatura**, e por isso não há estes dois avisos. A exceção é uma nota só de IVA (`vat`): a taxa nova é escrita por alguém, e compara-se com a da data da fatura. Aí o aviso nunca propõe outra região, porque uma nota não a muda. As razões e as fontes estão em [validar sem emitir](base-de-dados.md#validar-sem-emitir).
+**Numa nota, a taxa e o preço vêm da fatura**, e por isso não há estes dois avisos. A exceção é uma nota só de IVA (`vat`): a taxa nova é escrita por alguém, e compara-se com a da data da fatura. Aí o aviso só procura na região da fatura, porque uma nota não a muda. As razões e as fontes estão em [validar sem emitir](base-de-dados.md#validar-sem-emitir).
 
 **O ecrã nunca faz contas com os valores.** Mostra os que o servidor manda:
 
