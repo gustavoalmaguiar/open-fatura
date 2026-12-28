@@ -516,6 +516,12 @@ Mede-se com `scripts/measure-export.py`. Uma empresa com 100 mil documentos num 
 
 O Postgres é o dos testes, com só 16 MB para guardar dados em memória, e a máquina tinha outros programas a gastar três núcleos. Com 128 MB, o ano demorou 16,8 s ± 1%. À mesma proporção, mil documentos demoram cerca de 0,2 s. Isso já não foi medido.
 
+### Muitas empresas na mesma ligação
+
+O Postgres guarda em cada ligação a maneira de fazer cada consulta. Feita para uma empresa com poucos documentos, lia vezes sem conta os de uma grande. Por isso, cada transação começa sem os planos das anteriores. O teste `small_companies_do_not_slow_down_a_large_one` passa por uma empresa pequena e depois emite uma fatura e uma nota, recebe, lista e anula tudo numa com 5000 documentos. Ler 527 milhões de linhas passou a cerca de 3 mil.
+
+Tem um preço, porque cada transação volta a escolher os seus planos. Com 4000 faturas e uma só empresa, emitir uma fatura passou de 3 para 11 ms, um recibo de 5 para 10 ms, e a verificação diária de 0,33 para 0,37 s.
+
 ### Imprimir um documento
 
 O programa `impressao/`, compilado para produção e corrido uma vez por documento, três vezes cada. A máquina estava ocupada com outras compilações, por isso os tempos são por cima.
