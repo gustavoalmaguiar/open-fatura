@@ -31,6 +31,22 @@ async fn the_tables_come_first() {
     assert!(Services::open(&outside, common::producer()).await.is_ok());
 }
 
+/// It would only say what the migration says, in English and with nothing to do about it.
+#[tokio::test]
+async fn an_old_database_with_two_companies_is_explained() {
+    let place = Place::new().await;
+    for _ in 0..2 {
+        common::Company::new(&place.postgres, 1).await;
+    }
+    // As it was before the last migration.
+    let mut admin = place.postgres.connect(ADMIN).await;
+    let before = "drop index only_one_company; delete from _sqlx_migrations where version = 16";
+    admin.execute(before).await.unwrap();
+    let reason = update(&place.outside.database).await.unwrap_err();
+    assert!(reason.contains("mais do que uma empresa"), "{reason}");
+    assert!(reason.contains("Nada se apagou"), "{reason}");
+}
+
 /// Each reason says what to do, and has nothing that Postgres said.
 #[tokio::test]
 async fn an_account_that_is_wrong_is_explained() {

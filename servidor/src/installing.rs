@@ -93,8 +93,8 @@ async fn begin(owner: &mut PgConnection) -> Result<Transaction<'_, Postgres>, sq
 #[derive(Debug)]
 pub enum Created {
     New(Uuid, Code),
-    /// The ones that already have this NIF. Nothing changed.
-    AlreadyThere(Vec<CompanyPeople>),
+    /// The one that the database already has, maybe with another NIF. Nothing changed.
+    AlreadyThere(CompanyPeople),
 }
 
 /// The same as [`create_company`], for someone who may be asking again because the first answer got lost.
@@ -111,10 +111,8 @@ pub async fn create_company_once(
     sqlx::query("select pg_advisory_xact_lock(hashtext('open-fatura create-company'))")
         .execute(&mut *tx)
         .await?;
-    let mut companies = list_companies(&mut tx).await?;
-    companies.retain(|company| company.nif == nif);
-    if !companies.is_empty() {
-        return Ok(Created::AlreadyThere(companies));
+    if let Some(company) = list_companies(&mut tx).await?.pop() {
+        return Ok(Created::AlreadyThere(company));
     }
     let (company, code) = create_company(&mut tx, nif, details, user_code, name).await?;
     tx.commit().await?;

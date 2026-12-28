@@ -82,6 +82,30 @@ impl Server {
         server
     }
 
+    /// Lets several companies into the same tables, as if the program had connected to the wrong database.
+    /// Then only the rules by `company_id` keep them apart.
+    pub async fn let_companies_share(&self) {
+        let mut admin = self.connect(ADMIN).await;
+        // The name stays, because the program looks for it to know that the tables are ready.
+        // Only the first time, because the others may already be working.
+        let index = "do $$ begin
+            if (select indisunique from pg_index where indexrelid = 'only_one_company'::regclass) then
+                drop index only_one_company;
+                create index only_one_company on companies ((true));
+            end if;
+        end $$";
+        admin.execute(index).await.unwrap();
+    }
+
+    /// Another database in the same server, with the tables.
+    pub async fn another_database(&self, name: &str) {
+        let mut admin = self.connect_to("postgres", ADMIN).await;
+        let database = format!("create database {name} owner {OWNER}");
+        admin.execute(AssertSqlSafe(database)).await.unwrap();
+        let mut owner = self.connect_to(name, OWNER).await;
+        open_fatura_servidor::migrate(&mut owner).await.unwrap();
+    }
+
     /// Where it is, as the configuration of the program says it.
     pub fn address(&self) -> String {
         let folder = self.folder.to_str().unwrap().replace('/', "%2F");
@@ -191,7 +215,7 @@ impl Server {
             .database(database)
     }
 
-    async fn connect_to(&self, database: &str, role: &str) -> PgConnection {
+    pub async fn connect_to(&self, database: &str, role: &str) -> PgConnection {
         let options = self.options(database, role);
         for _ in 0..500 {
             if let Ok(connection) = PgConnection::connect_with(&options).await {
@@ -449,6 +473,12 @@ impl Company {
         company.admin = company.get(app, &user("chefe")).await;
         company.add_records(app).await;
         company
+    }
+
+    /// One more in the same tables. See [`Server::let_companies_share`].
+    pub async fn another(server: &Server, series: usize) -> Self {
+        server.let_companies_share().await;
+        Self::new(server, series).await
     }
 
     /// Someone else in the company, who already signed in.

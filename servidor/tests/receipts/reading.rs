@@ -59,7 +59,7 @@ async fn a_receipt_is_shown_as_it_was_issued() {
     let shown = it.it.issuer.receipt(company.id, &reader, id).await.unwrap();
     assert_eq!(shown.issued.cancellation, Some(cancellation));
 
-    let other = common::Company::new(&it.it.server, 1).await;
+    let other = common::Company::another(&it.it.server, 1).await;
     for (company, session, id) in [
         (company.id, &company.ana, Uuid::now_v7()),
         (company.id, &company.ana, invoice.id),
@@ -205,7 +205,7 @@ async fn receipts_are_listed_from_the_newest() {
     }
 
     // Nobody goes on from something that isn't a receipt of the company.
-    let other = common::Company::new(&it.it.server, 1).await;
+    let other = common::Company::another(&it.it.server, 1).await;
     let elsewhere = made[0].id.to_string();
     for (company, after) in [
         (&company, "x"),
@@ -418,7 +418,7 @@ async fn the_next_page_goes_on_after_something_was_paid() {
 async fn an_invoice_in_the_cash_accounting_scheme_is_also_owed() {
     let mut it = receipts().await;
     let mine = it.it.issue().await;
-    let company = common::Company::new(&it.it.server, 1).await;
+    let company = common::Company::another(&it.it.server, 1).await;
     let mut admin = it.it.server.connect(ADMIN).await;
     let cash = format!(
         "update series set cash_vat = true where company_id = '{}'",
@@ -534,7 +534,7 @@ async fn a_small_company_does_not_slow_down_a_large_one() {
     let large = it.it.company.clone();
     let invoice = it.it.issue().await;
     it.receive(&invoice, TOTAL).await;
-    let small = common::Company::new(&it.it.server, 1).await;
+    let small = common::Company::another(&it.it.server, 1).await;
     // With something to receive and a note, so that each part of the calculation runs.
     let mut app = it.it.server.connect(APP).await;
     let credit = small.add_series(&mut app, "NC", "N").await;

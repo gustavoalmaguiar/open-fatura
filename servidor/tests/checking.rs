@@ -470,7 +470,7 @@ async fn a_changed_document_stops_the_company() {
 async fn a_company_only_checks_its_own_drafts() {
     let mut it = setup().await;
     let draft = it.company.draft(&mut it.app).await;
-    let other = Company::new(&it.server, 1).await;
+    let other = Company::another(&it.server, 1).await;
     let result = it.issuer.check_draft(other.id, &other.ana, draft).await;
     assert!(matches!(
         result,

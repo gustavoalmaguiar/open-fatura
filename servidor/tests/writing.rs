@@ -569,7 +569,7 @@ async fn an_account_that_reads_no_documents_writes_drafts() {
 #[tokio::test]
 async fn two_companies_can_have_a_draft_with_the_same_identifier() {
     let mut it = setup().await;
-    let other = Company::new(&it.server, 1).await;
+    let other = Company::another(&it.server, 1).await;
     let draft = Uuid::now_v7();
     let ours = save(&it, draft, None, &content(&it.company)).await.unwrap();
     let missing = |result: Result<_, DraftError>| {
@@ -614,7 +614,7 @@ async fn two_companies_can_have_a_draft_with_the_same_identifier() {
 #[tokio::test]
 async fn says_everything_that_cannot_be_saved() {
     let it = setup().await;
-    let other = Company::new(&it.server, 1).await;
+    let other = Company::another(&it.server, 1).await;
     let good = content(&it.company);
     let mut wrong = good.clone();
     wrong.date = text("0000-01-01");
@@ -880,7 +880,7 @@ async fn lists_drafts_from_the_newest() {
         .await;
     assert!(matches!(result, Err(IssueError::InvalidCursor)));
 
-    let other = Company::new(&it.server, 1).await;
+    let other = Company::another(&it.server, 1).await;
     let theirs = it.issuer.list_drafts(other.id, &other.ana, None, 200).await;
     assert!(theirs.unwrap().items.is_empty());
     // The most rows in a page, whatever is asked.

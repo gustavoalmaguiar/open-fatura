@@ -893,7 +893,7 @@ SABOTAGES = [
     ("only the first thing to correct", "servidor/http/src/people.rs", "            if !problems.is_empty() {", "            if false && !problems.is_empty() {", ["--lib"]),
     ("a wrong key stops every company", "servidor/http/src/services.rs", "        services.check_keys().await?;\n", "        let _ = services.check_keys();\n", ["--lib"]),
     ("the program starts without the tables", "servidor/http/src/services.rs", "        ready(&outside.database).await?;\n", "        let _ = ready(&outside.database);\n", ["--lib"]),
-    ("older tables look ready", "servidor/src/lib.rs", "const LAST_MADE: &str = \"company_people()\";", "const LAST_MADE: &str = \"count_record_change()\";", ["--test", "migrating"]),
+    ("older tables look ready", "servidor/src/lib.rs", "const LAST_MADE: &str = \"only_one_company\";", "const LAST_MADE: &str = \"signing_keys\";", ["--test", "migrating"]),
     ("a password in the configuration", "servidor/http/src/config.rs", "!rest.contains(['@', '?', '#'])", "!rest.contains(['#'])", ["--lib"]),
     ("what Postgres says goes in the log", "servidor/http/src/log.rs", "            sqlx::Error::Database(error) => {\n", "            sqlx::Error::Database(error) if error.message() != \"\" => error.message().into(),\n            sqlx::Error::Database(error) => {\n", ["--test", "program"]),
     ("any name of a rule goes in the log", "servidor/http/src/log.rs", "text.filter(|it| is_name(it))", "text.filter(|it| is_name(it) || true)", ["--test", "program"]),
@@ -1042,7 +1042,6 @@ SABOTAGES = [
     ("a note for everything has too many lines", "servidor/src/note.rs", "        if lines.len() <= LONGEST_DOCUMENT {", "        if lines.len() > 0 {", ["--lib"]),
     ("one place too many gives up on everything", "servidor/src/note.rs", "        let Some(nets) = nets.collect::<Option<Vec<_>>>() else {\n            break;\n        };\n", "        let nets = nets.collect::<Option<Vec<_>>>()?;\n", ["--lib"]),
     # The commands of whoever installs the program
-    ("a lost answer creates another company", "servidor/src/installing.rs", "    if !companies.is_empty() {\n        return Ok(Created::AlreadyThere", "    if false && !companies.is_empty() {\n        return Ok(Created::AlreadyThere", ["--lib"]),
     ("two create the same company at once", "servidor/src/installing.rs", "select pg_advisory_xact_lock(hashtext('open-fatura create-company'))", "select hashtext('open-fatura create-company')", ["--test", "installing"]),
     ("a company without a city", "servidor/src/installing.rs", "        (\"city\", details.city, 50),\n", "", ["--lib"]),
     ("any NIF is asked for once", "servidor/http/src/commands.rs", "        if !is_likely_company(&company.nif) {", "        if false && !is_likely_company(&company.nif) {", ["--lib"]),
@@ -1250,6 +1249,8 @@ SABOTAGES = [
     ("no series of receipts", "servidor/src/installing.rs", "[\"FT\", \"NC\", \"ND\", RECEIPT]", "[\"FT\", \"NC\", \"ND\", \"RC\"]", ["--test", "installing"]),
     ("series of receipts in the cash accounting scheme", "servidor/src/installing.rs", "series.kind == RECEIPT && series.cash_vat", "false && series.kind == RECEIPT && series.cash_vat", ["--test", "installing"]),
     ("plans of another company", "servidor/src/issue.rs", ";\n         discard plans\"", "\"", ["--test", "receipts", "small_companies"]),
+    ("a second company in the same database", "servidor/migrations/0016_one_company.sql", "create unique index only_one_company", "create index only_one_company", ["--test", "installing", "company"]),
+    ("a lost answer creates another company", "servidor/src/installing.rs", "if let Some(company) = list_companies(&mut tx).await?.pop() {", "if let Some(company) = list_companies(&mut tx).await?.pop().filter(|_| false) {", ["--test", "installing", "company"]),
     # Asking about a receipt before issuing it
     ("receipt looks for others with a day that does not exist", "servidor/src/receipt.rs", "is_complete && content.has_days()", "is_complete", ["--test", "receipts", "asking::"]),
     ("no day until there is a series", "servidor/src/receipt.rs", "(None, None) => Some(today.as_str()),", "(None, None) => series.as_ref().map(Series::today),", ["--test", "receipts"]),
