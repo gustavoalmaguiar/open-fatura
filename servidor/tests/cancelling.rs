@@ -138,7 +138,7 @@ async fn cancels_a_document_that_could_not_be_issued_today() {
 async fn only_administrators_cancel() {
     let mut it = setup().await;
     let document = it.issue().await;
-    let other = Company::new(&it.server, 1).await;
+    let other = Company::another(&it.server, 1).await;
     let admin = it.company.admin;
     let as_user = |session: &Session| Company {
         chefe: session.clone(),
@@ -192,7 +192,7 @@ async fn someone_has_to_say_that_the_customer_has_no_original() {
 #[tokio::test]
 async fn only_documents_of_the_company_can_be_cancelled() {
     let mut it = setup().await;
-    let other = Company::new(&it.server, 1).await;
+    let other = Company::another(&it.server, 1).await;
     let theirs = other.draft(&mut it.app).await;
     other.issue(&it.issuer, theirs).await.unwrap();
     let draft = it.company.draft(&mut it.app).await;
@@ -262,7 +262,7 @@ async fn a_changed_document_is_not_cancelled() {
         "update document_lines set quantity = 9 where line_number = 1 and document_id =
             (select id from documents where number = 1)",
     ] {
-        it.company = Company::new(&it.server, 2).await;
+        it.company = Company::another(&it.server, 2).await;
         let document = it.issue().await;
         it.issue().await;
         it.tamper(change).await;
@@ -424,7 +424,7 @@ async fn changed_cancellations_stop_the_company() {
             gone,
         ),
     ] {
-        it.company = Company::new(&it.server, 2).await;
+        it.company = Company::another(&it.server, 2).await;
         let document = it.issue().await;
         it.cancel(&document).await.unwrap();
         it.tamper(change).await;
@@ -698,7 +698,7 @@ async fn a_company_never_cancels_for_another() {
     let document = it.issue().await;
     let cancellation = it.cancel(&document).await.unwrap();
     let theirs = it.issue().await;
-    let other = Company::new(&it.server, 1).await;
+    let other = Company::another(&it.server, 1).await;
     let forged = Cancellation {
         document_id: theirs.id,
         ..cancellation

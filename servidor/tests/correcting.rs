@@ -547,7 +547,7 @@ async fn only_corrects_invoices_that_count() {
         assert!(refused(&result, CorrectionError::Cancelled));
     }
     // One of another company, or none at all.
-    let other = Company::new(&it.it.server, 1).await;
+    let other = Company::another(&it.it.server, 1).await;
     let theirs = other.draft(&mut it.it.app).await;
     other.issue(&it.it.issuer, theirs).await.unwrap();
     for target in [theirs, Uuid::now_v7()] {
@@ -838,7 +838,7 @@ async fn changed_documents_are_not_corrected() {
         "update documents set taxes = '[{}]' where document_number = 'FT A/1'",
         "update documents set taxes = '[{\"base\": \"x\"}]' where document_number = 'NC N/1'",
     ] {
-        it.it.company = Company::new(&it.it.server, 2).await;
+        it.it.company = Company::another(&it.it.server, 2).await;
         it.credit = it.it.company.add_series(&mut it.it.app, "NC", "N").await;
         it.invoice = it.it.issue().await;
         it.credit(&[(1, "0.5", "10.01")]).await.unwrap();
@@ -857,7 +857,7 @@ async fn changed_documents_are_not_corrected() {
 async fn a_missing_document_stops_the_company() {
     let mut it = notes().await;
     for gone in ["FT A/1", "NC N/1"] {
-        it.it.company = Company::new(&it.it.server, 2).await;
+        it.it.company = Company::another(&it.it.server, 2).await;
         it.credit = it.it.company.add_series(&mut it.it.app, "NC", "N").await;
         it.invoice = it.it.issue().await;
         it.credit(&[(1, "0.5", "10.01")]).await.unwrap();
@@ -913,7 +913,7 @@ async fn a_note_shows_that_its_invoice_is_gone() {
 async fn an_unknown_key_does_not_hide_a_changed_note() {
     let mut it = notes().await;
     for changed in [0, 1] {
-        it.it.company = Company::new(&it.it.server, 2).await;
+        it.it.company = Company::another(&it.it.server, 2).await;
         it.credit = it.it.company.add_series(&mut it.it.app, "NC", "N").await;
         it.invoice = it.it.issue().await;
         let mut notes = Vec::new();
@@ -1003,7 +1003,7 @@ async fn an_invoice_with_changed_notes_is_not_cancelled() {
         forged,
         "update document_lines set quantity = 0.01 where corrects_line is not null",
     ] {
-        it.it.company = Company::new(&it.it.server, 2).await;
+        it.it.company = Company::another(&it.it.server, 2).await;
         it.credit = it.it.company.add_series(&mut it.it.app, "NC", "N").await;
         it.invoice = it.it.issue().await;
         it.credit(&[(1, "0.5", "10.01")]).await.unwrap();
@@ -1348,7 +1348,7 @@ async fn a_company_never_corrects_the_invoice_of_another() {
     let mut it = notes().await;
     let note = it.credit(&[(1, "0.5", "10.01")]).await.unwrap();
     let mut app = it.it.server.connect(APP).await;
-    let other = Company::new(&it.it.server, 1).await;
+    let other = Company::another(&it.it.server, 1).await;
     let series = other.add_series(&mut app, "NC", "N").await;
     let mine = other.draft(&mut app).await;
     let forged = Document {
@@ -2284,7 +2284,7 @@ async fn a_changed_correction_of_vat_stops_the_company() {
         "charged_vat_category = null, charged_vat_percent = null, vat_base = null,
              charged_vat = null, due_vat = null, corrects_after = null",
     ] {
-        it.it.company = Company::new(&it.it.server, 2).await;
+        it.it.company = Company::another(&it.it.server, 2).await;
         it.credit = it.it.company.add_series(&mut it.it.app, "NC", "N").await;
         it.invoice_of(&[("10", "100", "NOR", "23")]).await;
         let earlier = it.credit(&[(1, "1", "100")]).await.unwrap();

@@ -183,6 +183,7 @@ async fn run(
 /// A server with companies A and B, and an issued document in each.
 async fn two_companies() -> Server {
     let server = Server::new().await;
+    server.let_companies_share().await;
     let mut app = server.connect(APP).await;
     let mut owner = server.connect(OWNER).await;
     let mut admin = server.connect(ADMIN).await;
