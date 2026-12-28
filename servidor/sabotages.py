@@ -447,6 +447,8 @@ SABOTAGES = [
     ("a payment takes unknown fields", "servidor/contract/src/types.rs", "#[serde(deny_unknown_fields)]\npub struct Payment {", "pub struct Payment {", ["--lib"]),
     ("a receipt doesn't ask about the waiver", "servidor/contract/src/types.rs", "    pub waives_withholding: bool,\n    /// The warnings", "    #[serde(default)]\n    pub waives_withholding: bool,\n    /// The warnings", ["--lib"]),
     ("a warning about receipts has another name", "servidor/contract/src/problem.rs", "    RepeatedReceipt \"", "    #[serde(rename = \"repeated\")]\n    RepeatedReceipt \"", ["--lib"]),
+    ("the API writes about receipts", "servidor/contract/src/requests.rs", "PrintReceipt: Post \"/app/", "PrintReceipt: Post \"/api/v1/", ["--lib"]),
+    ("a document has another date in another example", "servidor/contract/examples/get_receipt.json", "\"document_date\": \"2026-12-28\"", "\"document_date\": \"2026-12-27\"", ["--lib"]),
     ("what is outstanding looks like zero in a note", "servidor/contract/examples/get_document.json", "\"outstanding\": null", "\"outstanding\": \"0.00\"", ["--lib"]),
     ("a payment looks like a line", "servidor/contract/src/problem.rs", "if names.first().is_some_and(|list| list == \"lines\") {", "if true {", ["--lib"]),
     ("readers cancel receipts", "servidor/contract/src/requests.rs", "SignedOut, MustChangePassword, NotAllowed, NotFound, InvalidFields, NeedsConfirmation,", "SignedOut, MustChangePassword, NotFound, InvalidFields, NeedsConfirmation,", ["--lib"]),

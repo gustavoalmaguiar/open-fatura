@@ -20,6 +20,14 @@
       "detail": "Neste documento só falta receber 591,48 euros. Baixe o valor."
     },
     {
+      "code": "repeated_document",
+      "pointer": "/lines/2/document_id",
+      "line": 3,
+      "field": "document_id",
+      "value": null,
+      "detail": "Este documento está repetido. Junte os valores numa só linha."
+    },
+    {
       "code": "required",
       "pointer": "/withholdings/0/description",
       "line": 1,

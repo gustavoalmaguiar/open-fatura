@@ -1011,10 +1011,10 @@ export const examples = {
   } satisfies Example<T.ListReceipts, null, T.Page<T.ReceiptSummary>>,
   getReceipt: {
     "answer": {
-      "atcud": "JKLM9012-3",
+      "atcud": "JKLM9012-2",
       "cancellation": {
         "reason": "Passado ao cliente errado",
-        "system_entry_date": "2026-12-29T09:02:11",
+        "system_entry_date": "2026-12-28T16:02:11",
         "user_code": "ana"
       },
       "customer": {
@@ -1027,16 +1027,9 @@ export const examples = {
         "postal_code": "1000-001"
       },
       "date": "2026-12-28",
-      "document_number": "RG FORMACAO/3",
-      "id": "01980000-0000-7000-e000-000000000001",
+      "document_number": "RG FORMACAO/2",
+      "id": "01980000-0000-7000-e000-000000000002",
       "lines": [
-        {
-          "amount": "100.00",
-          "document_date": "2026-12-22",
-          "document_id": "01980000-0000-7000-a000-000000000005",
-          "document_number": "ND FORMACAO/1",
-          "kind": "ND"
-        },
         {
           "amount": "591.48",
           "document_date": "2026-12-28",
@@ -1048,16 +1041,16 @@ export const examples = {
       "original_printed": true,
       "payments": [
         {
-          "amount": "691.48",
+          "amount": "591.48",
           "date": "2026-12-28",
           "mechanism": "TB"
         }
       ],
       "series_id": "01980000-0000-7000-9000-000000000003",
-      "system_entry_date": "2026-12-28T16:20:05",
+      "system_entry_date": "2026-12-28T15:50:00",
       "totals": {
-        "received": "691.48",
-        "total": "691.48",
+        "received": "591.48",
+        "total": "591.48",
         "withheld": "0.00"
       },
       "training": true,
@@ -1066,7 +1059,7 @@ export const examples = {
       "withholdings": []
     },
     "body": null,
-    "path": "/app/companies/01980000-0000-7000-8000-000000000001/receipts/01980000-0000-7000-e000-000000000001",
+    "path": "/app/companies/01980000-0000-7000-8000-000000000001/receipts/01980000-0000-7000-e000-000000000002",
     "query": null,
     "revision": null,
     "status": 200
@@ -1401,6 +1394,14 @@ export const problems: Record<T.Code, T.Problem> = {
         "line": 2,
         "pointer": "/lines/1/amount",
         "value": "591.48"
+      },
+      {
+        "code": "repeated_document",
+        "detail": "Este documento está repetido. Junte os valores numa só linha.",
+        "field": "document_id",
+        "line": 3,
+        "pointer": "/lines/2/document_id",
+        "value": null
       },
       {
         "code": "required",

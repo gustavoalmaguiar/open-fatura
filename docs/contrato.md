@@ -62,9 +62,10 @@ Sem o passo 3, o teste `the_files_of_the_screens_are_up_to_date` falha.
 
 ### Recibos
 
-Não há rascunhos de recibos. O ecrã escolhe o identificador quando a pessoa começa a registar o que recebeu, envia o mesmo conteúdo a `checkReceipt` e a `issueReceipt`, e junta em `confirmed` o que a pessoa confirmou. `checkReceipt` devolve as mesmas três listas de um rascunho.
+Não há rascunhos de recibos. O ecrã escolhe o identificador quando a pessoa começa a registar o que recebeu, envia o mesmo conteúdo a `checkReceipt` e a `issueReceipt`, e junta em `confirmed` o que a pessoa confirmou. `checkReceipt` devolve as mesmas três listas de um rascunho. Enquanto a data pedida não for válida, `date` vem a `null`.
 
 - **O mesmo identificador com o mesmo conteúdo dá o mesmo recibo.** Com outro conteúdo é `already_issued`, e o ecrã mostra o recibo que existe. Comparam-se a série, a data, a dispensa de retenção e, pela mesma ordem, as linhas, os pagamentos e as retenções. Os valores comparam-se como números: `"10.5"` é igual a `"10.50"`. Uma data a `null` é igual à que o recibo ficou a ter, mesmo que já seja outro dia. `confirmed` não conta.
+- **Antes de começar um recibo, o ecrã mostra os recibos ativos do documento**, com `listReceipts` e o seu `document_id`. É a primeira defesa contra passar dois recibos do mesmo dinheiro.
 - **Um recebimento igual a outro pede confirmação** (`repeated_receipt`). Acontece se já houver um recibo ativo com o mesmo documento, o mesmo valor nessa linha e a mesma data em algum pagamento. Num recibo só com retenção, conta a data do recibo. É para quem perdeu a página e começou outra vez. Repetir o mesmo identificador nunca o dá, porque devolve o recibo que existe.
 - **O que se recebeu e o que se liquidou não são o mesmo.** `settled` junta o que entrou e o que o cliente reteve. Uma fatura de 861 euros, dos quais 161 são de IVA, fica paga com 700 se o cliente retiver 161.
 - **`payments` pode ir vazio** quando o recibo é só da retenção, por exemplo se alguém se esqueceu dela no anterior.
@@ -99,6 +100,7 @@ O que vem da lei ou da AT, e o que é escolha nossa:
 | Pagamentos e retenções dão a soma das linhas | Escolha nossa |
 | Nunca se recebe mais do que falta (`more_than_outstanding`), nem nada do que já está pago (`already_paid`) | Escolha nossa |
 | Confirmar um recebimento igual a outro | Escolha nossa |
+| Cada documento vai numa só linha do recibo (`repeated_document`) | Escolha nossa |
 | A consumidor final, um só documento por recibo | Escolha nossa: não se sabe se dois consumidores finais são a mesma pessoa |
 | Não se anula um documento com recibos ativos (`has_receipts`) | Escolha nossa. O Despacho só o proíbe quando há notas (3.3.8, [dúvida 5.12](duvidas-at.md)) |
 | Só um administrador anula | Escolha nossa |

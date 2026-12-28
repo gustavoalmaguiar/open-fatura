@@ -2,6 +2,10 @@
 //! The bodies of the requests refuse fields that nobody knows and fields that are missing, so that a
 //! mistake doesn't get lost in silence. Only `null` means empty: every `Option` in a body needs
 //! [`nullable`]. Whoever reads an answer ignores what they don't know, so that a field can be added.
+//!
+//! [`Payment`] and [`Withholding`] are the exception: a receipt says back what the request said, with the
+//! same types. A program in Rust that reads receipts refuses a field that is new in them, so it has to be
+//! updated first. The screens don't.
 
 use crate::problem::FieldProblem;
 use crate::values::{Day, Decimal, Secret, nullable};
@@ -898,8 +902,9 @@ pub enum WithholdingKind {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ReceiptCheck {
-    /// The date the receipt would have.
-    pub date: Day,
+    /// The date the receipt would have. `null` while the one in the request isn't valid, and then
+    /// `problems` says it.
+    pub date: Option<Day>,
     /// Everything that keeps it from being issued.
     pub problems: Vec<FieldProblem>,
     /// What is allowed, but may be a mistake. The ones to confirm are here too, with their place.

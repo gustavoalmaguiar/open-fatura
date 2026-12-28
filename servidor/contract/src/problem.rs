@@ -177,6 +177,8 @@ field_codes! {
     // Only in receipts.
     /// `value` is what the lines add up to.
     DoesNotAddUp "As linhas somam {} euros, e o que recebeu, com o que o cliente reteve, tem de dar o mesmo. Veja se falta um documento ou uma retenção. Se recebeu a mais, registe só a parte que paga estes documentos.",
+    /// Another line of the receipt has the same document. Our choice.
+    RepeatedDocument "Este documento está repetido. Junte os valores numa só linha.",
     /// Nothing is outstanding.
     AlreadyPaid "Este documento já está pago. Retire-o do recibo.",
     /// `value` is what is outstanding, after the credit notes and the other receipts. Never zero.

@@ -593,6 +593,7 @@ export type FieldCode = "required"
   | "password_is_login"
   | "invalid_login"
   | "does_not_add_up"
+  | "repeated_document"
   | "already_paid"
   | "more_than_outstanding"
   | "zero"
@@ -965,9 +966,10 @@ export type Receipt = {
  */
 export type ReceiptCheck = {
   /**
-   * The date the receipt would have.
+   * The date the receipt would have. `null` while the one in the request isn't valid, and then
+   * `problems` says it.
    */
-  date: Day,
+  date: Day | null,
   /**
    * Everything that keeps it from being issued.
    */

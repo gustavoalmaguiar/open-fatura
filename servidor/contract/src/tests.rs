@@ -398,6 +398,10 @@ fn the_files_of_the_screens_are_up_to_date() {
 /// Each problem of a list of requests that breaks a rule about where a request can be.
 fn misplaced(name: &str, spec: &Spec) -> Option<&'static str> {
     let in_app = spec.path.starts_with("/app/");
+    // In the API, whatever is about a receipt only reads it. The method can't be wrong, and the effect can.
+    let is_about_receipts = [name, spec.path, spec.body, spec.answer]
+        .iter()
+        .any(|it| it.to_lowercase().contains("receipt"));
     // By its looks, in case someone gets the effect wrong.
     let looks_like_issuing = ["issue", "cancel"].iter().any(|word| {
         spec.path.contains(word)
@@ -406,6 +410,9 @@ fn misplaced(name: &str, spec: &Spec) -> Option<&'static str> {
     });
     match spec.effect {
         Effect::Issues if !in_app => Some("only the application issues"),
+        _ if !in_app && is_about_receipts && spec.method != Method::Get => {
+            Some("the API only reads receipts")
+        }
         Effect::Reads | Effect::Writes if looks_like_issuing => {
             Some("it has to say that it issues")
         }
@@ -470,6 +477,41 @@ fn only_the_application_issues() {
     let save = Request::SaveDraft.spec();
     let path = "/api/v1/companies/{company}/drafts/{id}";
     assert_eq!(misplaced("SaveDraft", &Spec { path, ..save }), None);
+
+    // Every request about receipts, moved to the API with any effect. Only the ones with a GET can be there.
+    for request in Request::ALL {
+        let spec = request.spec();
+        if !spec.path.contains("/receipts") {
+            continue;
+        }
+        let path = spec.path.replace("/app/", "/api/v1/").leak();
+        for effect in [Effect::Writes, Effect::Reads] {
+            let moved = Spec {
+                path,
+                effect,
+                ..spec
+            };
+            let is_right = spec.method == Method::Get && effect == Effect::Reads;
+            let found = misplaced(&format!("{request:?}"), &moved);
+            assert_eq!(found.is_none(), is_right, "{request:?} {effect:?}");
+        }
+    }
+    // One that saves a receipt without a word about issuing, or that only the body gives away.
+    for (name, path) in [
+        ("SaveReceipt", "/api/v1/companies/{company}/receipts/{id}"),
+        ("Settle", "/api/v1/companies/{company}/settlements/{id}"),
+    ] {
+        for effect in [Effect::Writes, Effect::Reads] {
+            let body = "ReceiptContent";
+            let spec = Spec {
+                path,
+                effect,
+                body,
+                ..save
+            };
+            assert!(misplaced(name, &spec).is_some(), "{name} {effect:?}");
+        }
+    }
 }
 
 /// A browser can repeat a GET by itself, and only the first PDF is the original.
@@ -1125,6 +1167,69 @@ fn the_examples_of_receipts_follow_the_rules() {
     }
 }
 
+/// The same document has the same data in every example. What changes with time doesn't count, such as
+/// what is outstanding.
+#[test]
+fn a_document_is_the_same_in_every_example() {
+    // Another place for the same thing.
+    let places = [
+        ("/id", "id"),
+        ("/document_id", "id"),
+        ("/series_id", "series"),
+        ("/kind", "kind"),
+        ("/document_number", "number"),
+        ("/atcud", "atcud"),
+        ("/date", "date"),
+        ("/document_date", "date"),
+        ("/saved_at", "saved_at"),
+        ("/cash_vat", "cash_vat"),
+        ("/customer_id", "customer"),
+        ("/customer/id", "customer"),
+        ("/customer_name", "customer_name"),
+        ("/customer/name", "customer_name"),
+        ("/customer_nif", "customer_nif"),
+        ("/customer/nif", "customer_nif"),
+        ("/total", "total"),
+        ("/gross", "total"),
+        ("/totals/gross", "total"),
+        ("/totals/total", "total"),
+        ("/totals/received", "received"),
+        ("/totals/withheld", "withheld"),
+        ("/corrects/id", "corrects"),
+        ("/system_entry_date", "system_entry_date"),
+        ("/user_code", "user_code"),
+        ("/lines", "lines"),
+        ("/payments", "payments"),
+        ("/withholdings", "withholdings"),
+        ("/waives_withholding", "waives_withholding"),
+    ];
+    let mut documents: BTreeMap<String, BTreeMap<&str, Value>> = BTreeMap::new();
+    let mut compared = 0;
+    for document in with_field("document_number") {
+        let id = document.get("id").or(document.get("document_id"));
+        let Some(id) = id.and_then(Value::as_str) else {
+            continue;
+        };
+        let known = documents.entry(id.into()).or_default();
+        for (place, name) in places {
+            if let Some(value) = document.pointer(place) {
+                let before = known.entry(name).or_insert_with(|| value.clone());
+                assert_eq!(before, value, "{place} of {id}");
+                compared += 1;
+            }
+        }
+    }
+    assert!(documents.len() > 4 && compared > 60, "{compared}");
+}
+
+/// Without a valid date, the check has none to show, and says what is wrong with it.
+#[test]
+fn a_check_can_have_no_date() {
+    let mut check = example(Request::CheckReceipt)["answer"].clone();
+    check["date"] = Value::Null;
+    assert!(Request::CheckReceipt.is_answer(200, &check));
+}
+
 /// An invoice that was paid can have a credit note afterwards. Then nothing is outstanding, and there is
 /// something to give back.
 #[test]
@@ -1221,7 +1326,8 @@ fn a_receipt_says_if_the_withholding_was_waived() {
     assert_eq!(receipt["withholdings"], json!([]));
 }
 
-/// The date of a receipt is between the ones of the documents and the ones of the payments.
+/// The date of a receipt isn't before any of the others: the ones of the documents and the ones of the
+/// payments.
 #[test]
 fn a_date_out_of_order_says_which_one() {
     let line = FieldProblem::in_line(2, "document_id", FieldCode::BeforeDocument);
