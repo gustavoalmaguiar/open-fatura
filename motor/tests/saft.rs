@@ -5,8 +5,8 @@
 
 use open_fatura_motor::saft::{
     Address, Customer, Header, Invoice, InvoiceLine, InvoiceStatus, InvoiceType, Payment, Product,
-    ProductType, Reference, SaftError, SaftWriter, SalesSummary, StatusChange, TaxTableEntry,
-    Withholding,
+    ProductType, Receipt, ReceiptLine, ReceiptsSummary, Reference, SaftError, SaftWriter,
+    SalesSummary, StatusChange, TaxTableEntry, Withholding,
 };
 use open_fatura_motor::{
     AnyLine, Decimal, ExemptionReason, Line, LineTax, TaxRegion, Totals, TotalsError, VatCategory,
@@ -1331,4 +1331,439 @@ fn the_rate_of_a_vat_only_line_is_in_the_tax_table() {
     // This table only has the rate that was charged, 23%, and the line goes under 6%.
     let result = ready(&SalesSummary::default()).invoice(&note);
     assert!(matches!(result, Err(SaftError::NotInTables("TaxCode"))));
+}
+
+const RECEIVED: [ReceiptLine<'static>; 1] = [ReceiptLine {
+    document: "FT A/1",
+    document_date: "2026-03-10",
+    amount: Decimal::from_parts(12300, 0, 0, false, 2),
+}];
+
+fn receipt<'a>(number: &'a str, atcud: &'a str, lines: &'a [ReceiptLine<'a>]) -> Receipt<'a> {
+    Receipt {
+        number,
+        atcud,
+        status: StatusChange {
+            status: InvoiceStatus::Normal,
+            date: "2026-04-02T10:00:00",
+            reason: None,
+            user: "ana",
+        },
+        date: "2026-04-02",
+        user: "ana",
+        system_entry_date: "2026-04-02T10:00:00",
+        customer_id: "C1",
+        lines,
+        payments: &[],
+        withholdings: &[],
+    }
+}
+
+/// Writes a file without invoices and with these receipts.
+fn write_receipts(receipts: &[Receipt<'_>]) -> Result<Vec<u8>, SaftError> {
+    let mut summary = ReceiptsSummary::default();
+    for receipt in receipts {
+        summary.add(receipt)?;
+    }
+    let mut file = Vec::new();
+    let mut saft = SaftWriter::new(&mut file, &HEADER)?;
+    saft.customer(&CUSTOMER)?;
+    saft.start_invoices(&SalesSummary::default())?;
+    saft.start_receipts(&summary)?;
+    for receipt in receipts {
+        saft.receipt(receipt)?;
+    }
+    saft.finish()?;
+    Ok(file)
+}
+
+/// One receipt can pay more than one document, in more than one way. The one that doesn't separate the
+/// VAT has none, and both totals are the same (AT, frequently asked questions 2791 and 2794).
+#[test]
+fn a_receipt_says_what_was_received() {
+    let lines = [
+        ReceiptLine {
+            amount: dec("1230"),
+            ..RECEIVED[0]
+        },
+        ReceiptLine {
+            document: "ND A/7",
+            document_date: "2025-12-30",
+            amount: dec("10.5"),
+        },
+    ];
+    let payments = [("TB", "1000", "2026-04-01"), ("NU", "10.50", "2026-04-02")];
+    let payments = payments.map(|(mechanism, amount, date)| Payment {
+        mechanism,
+        amount: dec(amount),
+        date,
+    });
+    let withheld = [Withholding {
+        kind: "IRS",
+        description: "Artigo 101.º do CIRS",
+        amount: dec("230"),
+    }];
+    let receipt = Receipt {
+        payments: &payments,
+        withholdings: &withheld,
+        ..receipt("RG A/1", "RGDF7T5H-1", &lines)
+    };
+    let file = write_receipts(&[receipt]).unwrap();
+    assert_eq!(problems(&file), Vec::<String>::new());
+    let xml = windows_1252(&file);
+    for (element, expected) in [
+        ("PaymentRefNo", &["RG A/1"][..]),
+        ("ATCUD", &["RGDF7T5H-1"]),
+        ("TransactionDate", &["2026-04-02"]),
+        ("PaymentType", &["RG"]),
+        ("PaymentStatus", &["N"]),
+        ("SourcePayment", &["P"]),
+        ("PaymentMechanism", &["TB", "NU"]),
+        ("PaymentAmount", &["1000.00", "10.50"]),
+        ("OriginatingON", &["FT A/1", "ND A/7"]),
+        ("InvoiceDate", &["2026-03-10", "2025-12-30"]),
+        ("CreditAmount", &["1230.00", "10.50"]),
+        ("DebitAmount", &[]),
+        ("TaxType", &[]),
+        ("TaxPayable", &["0.00"]),
+        ("NetTotal", &["1240.50"]),
+        // What was withheld doesn't change it (4.4.4.15.3).
+        ("GrossTotal", &["1240.50"]),
+        ("WithholdingTaxAmount", &["230.00"]),
+        ("NumberOfEntries", &["0", "1"]),
+        ("TotalDebit", &["0.00", "0.00"]),
+        ("TotalCredit", &["0.00", "1240.50"]),
+    ] {
+        assert_eq!(values(&xml, element), expected, "{element}");
+    }
+}
+
+/// The AT says that a receipt can have this tax (frequently asked questions 2794 and 2795), but its own
+/// schema wants a reason of exemption next to it.
+#[test]
+fn the_schema_refuses_the_tax_that_the_at_suggests() {
+    let good = write_receipts(&[receipt("RG A/1", "RGDF7T5H-1", &RECEIVED)]).unwrap();
+    assert_eq!(problems(&good), Vec::<String>::new());
+    let tax = "</CreditAmount>\n<Tax><TaxType>NS</TaxType><TaxCountryRegion>PT</TaxCountryRegion>\
+        <TaxCode>NA</TaxCode><TaxPercentage>0</TaxPercentage></Tax>";
+    let bad = windows_1252(&good).replace("</CreditAmount>", tax);
+    assert!(!problems(bad.as_bytes()).is_empty());
+}
+
+/// 4.4.1 to 4.4.3.
+#[test]
+fn cancelled_receipts_count_but_do_not_add_up() {
+    let cancelled = Receipt {
+        status: StatusChange {
+            status: InvoiceStatus::Cancelled,
+            date: "2026-04-03T09:00:00",
+            reason: Some("Engano no valor"),
+            user: "rui",
+        },
+        ..receipt("RG A/2", "RGDF7T5H-2", &RECEIVED)
+    };
+    let good = receipt("RG A/1", "RGDF7T5H-1", &RECEIVED);
+    let file = write_receipts(&[good, cancelled]).unwrap();
+    assert_eq!(problems(&file), Vec::<String>::new());
+    let xml = windows_1252(&file);
+    assert_eq!(values(&xml, "NumberOfEntries"), ["0", "2"]);
+    assert_eq!(values(&xml, "TotalCredit"), ["0.00", "123.00"]);
+    assert_eq!(values(&xml, "PaymentStatus"), ["N", "A"]);
+    assert_eq!(values(&xml, "Reason"), ["Engano no valor"]);
+    assert_eq!(values(&xml, "GrossTotal"), ["123.00", "123.00"]);
+}
+
+/// The sum would take it as money that came in. And the summary stays as it was.
+#[test]
+fn a_negative_receipt_does_not_count() {
+    let mut summary = ReceiptsSummary::default();
+    let bad = ReceiptLine {
+        amount: dec("-1"),
+        ..RECEIVED[0]
+    };
+    let lines = [RECEIVED[0], bad];
+    let result = summary.add(&receipt("RG A/1", "RGDF7T5H-1", &lines));
+    assert!(matches!(
+        result,
+        Err(SaftError::InvalidField("CreditAmount"))
+    ));
+    assert_eq!(summary, ReceiptsSummary::default());
+}
+
+/// The schema doesn't ask for the table (`minOccurs="0"`), and the files without receipts stay as they
+/// were.
+#[test]
+fn without_receipts_there_is_no_table_of_them() {
+    let file = write(&[]).unwrap();
+    let xml = windows_1252(&file);
+    assert!(xml.ends_with("</SalesInvoices>\n</SourceDocuments>\n</AuditFile>\n"));
+    assert!(!xml.contains("Payments"));
+}
+
+#[test]
+fn refuses_receipts_that_the_file_can_not_have() {
+    let good = receipt("RG A/1", "RGDF7T5H-1", &RECEIVED);
+    let line = RECEIVED[0];
+    let with = |lines: &[ReceiptLine<'_>]| {
+        let receipt = Receipt { lines, ..good };
+        assert_eq!(receipt.check().is_ok(), write_receipts(&[receipt]).is_ok());
+        receipt.check().map_err(|error| error.to_string())
+    };
+    assert_eq!(with(&[line]), Ok(()));
+    let invalid = |field: &str| Err(format!("{field} isn't valid in SAF-T"));
+    assert_eq!(with(&[]), invalid("Line"));
+    for (field, bad) in [
+        (
+            "OriginatingON",
+            ReceiptLine {
+                document: "Omisso",
+                ..line
+            },
+        ),
+        (
+            "OriginatingON",
+            ReceiptLine {
+                document: "",
+                ..line
+            },
+        ),
+        (
+            "InvoiceDate",
+            ReceiptLine {
+                document_date: "2026-02-30",
+                ..line
+            },
+        ),
+        (
+            "CreditAmount",
+            ReceiptLine {
+                amount: dec("-1"),
+                ..line
+            },
+        ),
+        (
+            "CreditAmount",
+            ReceiptLine {
+                amount: dec("1.005"),
+                ..line
+            },
+        ),
+    ] {
+        assert_eq!(with(&[line, bad]), invalid(field));
+    }
+    let payment = Payment {
+        mechanism: "TB",
+        amount: dec("1"),
+        date: "2026-04-01",
+    };
+    let withholding = Withholding {
+        kind: "IRS",
+        description: "Retenção",
+        amount: dec("1"),
+    };
+    for (field, bad) in [
+        (
+            "PaymentRefNo",
+            Receipt {
+                number: "RG/1",
+                ..good
+            },
+        ),
+        (
+            "ATCUD",
+            Receipt {
+                atcud: "RGDF7T5H-2",
+                ..good
+            },
+        ),
+        ("ATCUD", Receipt { atcud: "0", ..good }),
+        (
+            "TransactionDate",
+            Receipt {
+                date: "2026-04-31",
+                ..good
+            },
+        ),
+        (
+            "SystemEntryDate",
+            Receipt {
+                system_entry_date: "2026-04-02",
+                ..good
+            },
+        ),
+        ("SourceID", Receipt { user: "", ..good }),
+        (
+            "CustomerID",
+            Receipt {
+                customer_id: "",
+                ..good
+            },
+        ),
+        (
+            "PaymentMechanism",
+            Receipt {
+                payments: &[Payment {
+                    mechanism: "XX",
+                    ..payment
+                }],
+                ..good
+            },
+        ),
+        (
+            "PaymentAmount",
+            Receipt {
+                payments: &[Payment {
+                    amount: dec("0.001"),
+                    ..payment
+                }],
+                ..good
+            },
+        ),
+        (
+            "PaymentDate",
+            Receipt {
+                payments: &[Payment {
+                    date: "ontem",
+                    ..payment
+                }],
+                ..good
+            },
+        ),
+        (
+            "WithholdingTaxType",
+            Receipt {
+                withholdings: &[Withholding {
+                    kind: "IVA",
+                    ..withholding
+                }],
+                ..good
+            },
+        ),
+    ] {
+        let error = bad.check().unwrap_err().to_string();
+        assert_eq!(Err(error), invalid(field));
+    }
+}
+
+/// The same rules as for the invoices: in order, without gaps, in the period and with its customer.
+#[test]
+fn receipts_are_whole_and_in_order() {
+    let first = receipt("RG A/1", "RGDF7T5H-1", &RECEIVED);
+    let other = |number, atcud| Receipt {
+        number,
+        atcud,
+        ..first
+    };
+    let error = |receipts: &[Receipt<'_>]| write_receipts(receipts).unwrap_err();
+    let second = other("RG A/2", "RGDF7T5H-2");
+    let third = other("RG A/3", "RGDF7T5H-3");
+    assert!(write_receipts(&[first, second, other("RG B/9", "RGDF7T5B-9")]).is_ok());
+    assert!(matches!(
+        error(&[first, first]),
+        SaftError::Repeated("PaymentRefNo")
+    ));
+    assert!(matches!(
+        error(&[second, first]),
+        SaftError::Repeated("PaymentRefNo")
+    ));
+    assert!(matches!(error(&[first, third]), SaftError::MissingDocument(it) if it == "RG A/2"));
+    let late = Receipt {
+        date: "2027-01-01",
+        ..first
+    };
+    assert!(matches!(error(&[late]), SaftError::OutsidePeriod));
+    let stranger = Receipt {
+        customer_id: "C2",
+        ..first
+    };
+    assert!(matches!(
+        error(&[stranger]),
+        SaftError::NotInTables("CustomerID")
+    ));
+}
+
+/// 4.4.4.1: an internal code is only of one type of document.
+#[test]
+fn an_invoice_and_a_receipt_can_not_share_a_code() {
+    let line = line("1", "100", "0", VatCategory::Normal);
+    let document_totals = totals(std::slice::from_ref(&line)).unwrap();
+    let lines = [invoice_line(&line)];
+    let invoice = invoice("FT A/1", &lines, &document_totals);
+    for (number, is_good) in [("RG B/1", true), ("FT B/1", false)] {
+        let receipt = receipt(number, "RGDF7T5H-1", &RECEIVED);
+        let (mut sales, mut summary) = (SalesSummary::default(), ReceiptsSummary::default());
+        sales.add(&invoice).unwrap();
+        summary.add(&receipt).unwrap();
+        let mut saft = ready(&sales);
+        saft.invoice(&invoice).unwrap();
+        saft.start_receipts(&summary).unwrap();
+        let result = saft.receipt(&receipt);
+        match is_good {
+            true => assert!(result.is_ok() && saft.finish().is_ok()),
+            false => assert!(matches!(
+                result,
+                Err(SaftError::InvalidField("PaymentType"))
+            )),
+        }
+    }
+}
+
+#[test]
+fn receipts_come_after_the_invoices_and_match_their_summary() {
+    let one = receipt("RG A/1", "RGDF7T5H-1", &RECEIVED);
+    let (none, mut summary) = (ReceiptsSummary::default(), ReceiptsSummary::default());
+    summary.add(&one).unwrap();
+    let sales = SalesSummary::default();
+
+    // Neither table starts twice, and the invoices don't start after the receipts.
+    let mut saft = ready(&sales);
+    assert!(matches!(
+        saft.start_invoices(&sales),
+        Err(SaftError::OutOfOrder)
+    ));
+    let mut saft = ready(&sales);
+    saft.start_receipts(&none).unwrap();
+    assert!(matches!(
+        saft.start_invoices(&sales),
+        Err(SaftError::OutOfOrder)
+    ));
+
+    // Before the invoices, before their own table, and twice.
+    let mut saft = SaftWriter::new(Vec::new(), &HEADER).unwrap();
+    assert!(matches!(
+        saft.start_receipts(&none),
+        Err(SaftError::OutOfOrder)
+    ));
+    assert!(matches!(
+        ready(&sales).receipt(&one),
+        Err(SaftError::OutOfOrder)
+    ));
+    let mut saft = ready(&sales);
+    saft.start_receipts(&none).unwrap();
+    assert!(matches!(
+        saft.start_receipts(&none),
+        Err(SaftError::OutOfOrder)
+    ));
+
+    // More, fewer, or invoices that are missing.
+    let mut saft = ready(&sales);
+    saft.start_receipts(&none).unwrap();
+    saft.receipt(&one).unwrap();
+    assert!(matches!(saft.finish(), Err(SaftError::SummaryMismatch)));
+    let mut saft = ready(&sales);
+    saft.start_receipts(&summary).unwrap();
+    assert!(matches!(saft.finish(), Err(SaftError::SummaryMismatch)));
+    with_invoice(|invoice, _| {
+        let mut sales = SalesSummary::default();
+        sales.add(&invoice).unwrap();
+        let mut saft = ready(&sales);
+        assert!(matches!(
+            saft.start_receipts(&none),
+            Err(SaftError::SummaryMismatch)
+        ));
+        // And none after the receipts start.
+        let mut saft = ready(&SalesSummary::default());
+        saft.start_receipts(&none).unwrap();
+        assert!(matches!(saft.invoice(&invoice), Err(SaftError::OutOfOrder)));
+    });
 }

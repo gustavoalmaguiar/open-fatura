@@ -189,6 +189,34 @@ pub enum Reference<'a> {
     Period(&'a str),
 }
 
+/// A receipt of table 4.4, as it was issued. It's always one of type `RG`. The cash accounting scheme has
+/// `RC`, in other series and with the VAT of each line, and isn't supported yet.
+///
+/// It only says what was received. Whoever issues it has to check that the payments and the withholdings
+/// add up to the lines, and that no document gets more than its total.
+#[derive(Debug, Clone, Copy)]
+pub struct Receipt<'a> {
+    pub number: &'a str,
+    pub atcud: &'a str,
+    pub status: StatusChange<'a>,
+    pub date: &'a str,
+    pub user: &'a str,
+    pub system_entry_date: &'a str,
+    pub customer_id: &'a str,
+    /// Their sum is the total of the receipt.
+    pub lines: &'a [ReceiptLine<'a>],
+    pub payments: &'a [Payment<'a>],
+    pub withholdings: &'a [Withholding<'a>],
+}
+
+/// What was received for an invoice or a debit note, with the VAT and with what was withheld.
+#[derive(Debug, Clone, Copy)]
+pub struct ReceiptLine<'a> {
+    pub document: &'a str,
+    pub document_date: &'a str,
+    pub amount: Decimal,
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct Payment<'a> {
     /// The SAF-T code, such as `TB` for a bank transfer.
