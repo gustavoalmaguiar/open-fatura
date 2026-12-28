@@ -1,5 +1,5 @@
 {
-  "path": "/app/session",
+  "path": "/app/companies/01980000-0000-7000-8000-000000000001/session",
   "revision": null,
   "query": null,
   "body": {
@@ -9,15 +9,14 @@
   "status": 200,
   "answer": {
     "entry": "5c1f0a9be27d4f3886d1b04c7ae95f12",
+    "company_id": "01980000-0000-7000-8000-000000000001",
+    "company_name": "Empresa de Exemplo, Lda.",
+    "company_nif": "599999993",
     "login": "ana",
     "must_change_password": false,
-    "companies": [
-      {
-        "company_id": "01980000-0000-7000-8000-000000000001",
-        "company_name": "Empresa de Exemplo, Lda.",
-        "user_code": "ana",
-        "role": "admin"
-      }
-    ]
+    "membership": {
+      "user_code": "ana",
+      "role": "admin"
+    }
   }
 }

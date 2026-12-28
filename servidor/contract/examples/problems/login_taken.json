@@ -1,7 +1,7 @@
 {
   "status": 409,
   "code": "login_taken",
-  "detail": "Esse nome de entrada já existe. Se for o seu, entre e aceite o convite. Se não, escolha outro.",
+  "detail": "Esse nome de entrada já existe nesta empresa. Se já trabalhou aqui, use a palavra-passe que tinha. Se não, ou se já não se lembra dela, escolha outro nome.",
   "errors": [],
   "to_confirm": [],
   "retry_after": null,

@@ -1,7 +1,7 @@
 {
   "status": 409,
   "code": "user_code_taken",
-  "detail": "Esse código de utilizador já foi usado nesta empresa. Escolha outro. Se for para alguém que volta, ao aceitar fica com o código que tinha.",
+  "detail": "Esse código de utilizador já foi usado nesta empresa. Escolha outro. Se for para alguém que volta, fica com o código que tinha se entrar com o nome e a palavra-passe de antes.",
   "errors": [],
   "to_confirm": [],
   "retry_after": null,

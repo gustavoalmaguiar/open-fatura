@@ -393,6 +393,18 @@ pub struct SignedIn {
     pub must_change_password: bool,
 }
 
+/// What a screen shows about a session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AboutSession {
+    pub login: String,
+    /// Then there is no membership.
+    pub must_change_password: bool,
+    pub company_name: String,
+    pub company_nif: String,
+    /// The user code and the role. `None` for someone who left the company.
+    pub membership: Option<(String, Role)>,
+}
+
 /// One of the companies of a person.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Membership {
@@ -571,12 +583,69 @@ struct NewPassword {
     result: [u8; 32],
 }
 
+/// The passwords being worked out at the same time, in all the companies of the program. Each one takes memory and
+/// a processor, so this can't grow with how many companies there are.
+#[derive(Debug, Clone)]
+pub struct Passwords(Arc<Semaphore>);
+
+impl Default for Passwords {
+    fn default() -> Self {
+        Self(Arc::new(Semaphore::new(PASSWORDS_AT_A_TIME)))
+    }
+}
+
+impl PartialEq for Passwords {
+    /// Whether they are the same places.
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Passwords {
+    /// For a company that doesn't exist. It takes as much work as a wrong password, so that nobody finds out by the
+    /// time, and never lets anyone in.
+    pub async fn pretend(&self, login: &str, password: &str) -> AccessError {
+        let salt = login_hash(login)[..16].to_vec();
+        match self
+            .work_out(normalize(password), Cost::CURRENT, salt)
+            .await
+        {
+            Ok(_) => AccessError::WrongCredentials,
+            Err(error) => error,
+        }
+    }
+
+    /// Argon2id, in another thread, so that everything else goes on in the meantime.
+    async fn work_out(
+        &self,
+        password: String,
+        cost: Cost,
+        salt: Vec<u8>,
+    ) -> Result<[u8; 32], AccessError> {
+        let place = timeout(WAIT_FOR_A_PLACE, Arc::clone(&self.0).acquire_owned()).await;
+        let Ok(Ok(place)) = place else {
+            return Err(AccessError::Busy);
+        };
+        let work = spawn_blocking(move || {
+            // Until the end, even if whoever asked has given up.
+            let _place = place;
+            cost.result(&password, &salt)
+        });
+        match work.await {
+            // Postgres can write what it's asked in its log. This way, not even that goes there.
+            Ok(Ok(result)) => Ok(Sha256::digest(result).into()),
+            Ok(Err(error)) => Err(AccessError::Failed(error.to_string())),
+            Err(error) => Err(AccessError::Failed(error.to_string())),
+        }
+    }
+}
+
 /// Signs people in, and changes who can.
 #[derive(Debug)]
 pub struct Access {
     pub(crate) pool: PgPool,
     limits: SessionLimits,
-    places: Arc<Semaphore>,
+    passwords: Passwords,
 }
 
 impl Access {
@@ -594,31 +663,19 @@ impl Access {
         Ok(Self {
             pool,
             limits,
-            places: Arc::new(Semaphore::new(PASSWORDS_AT_A_TIME)),
+            passwords: Passwords::default(),
         })
     }
 
-    /// Argon2id, in another thread, so that everything else goes on in the meantime.
-    async fn work_out(
-        &self,
-        password: String,
-        cost: Cost,
-        salt: Vec<u8>,
-    ) -> Result<[u8; 32], AccessError> {
-        let place = timeout(WAIT_FOR_A_PLACE, Arc::clone(&self.places).acquire_owned()).await;
-        let Ok(Ok(place)) = place else {
-            return Err(AccessError::Busy);
-        };
-        let work = spawn_blocking(move || {
-            // Until the end, even if whoever asked has given up.
-            let _place = place;
-            cost.result(&password, &salt)
-        });
-        match work.await {
-            // Postgres can write what it's asked in its log. This way, not even that goes there.
-            Ok(Ok(result)) => Ok(Sha256::digest(result).into()),
-            Ok(Err(error)) => Err(AccessError::Failed(error.to_string())),
-            Err(error) => Err(AccessError::Failed(error.to_string())),
+    pub fn passwords(&self) -> &Passwords {
+        &self.passwords
+    }
+
+    /// With the same places for passwords as other companies.
+    pub fn sharing(self, passwords: &Passwords) -> Self {
+        Self {
+            passwords: passwords.clone(),
+            ..self
         }
     }
 
@@ -637,13 +694,15 @@ impl Access {
             passes: row.try_get("passes")?,
             lanes: row.try_get("lanes")?,
         };
-        self.work_out(normalize(password), cost, row.try_get("salt")?)
+        self.passwords
+            .work_out(normalize(password), cost, row.try_get("salt")?)
             .await
     }
 
     async fn new_password(&self, password: String) -> Result<NewPassword, AccessError> {
         let salt = random::<16>()?;
         let result = self
+            .passwords
             .work_out(password, Cost::CURRENT, salt.to_vec())
             .await?;
         Ok(NewPassword { salt, result })
@@ -680,6 +739,31 @@ impl Access {
         Ok(SignedIn {
             login: row.try_get("login")?,
             must_change_password: row.try_get("must_change")?,
+        })
+    }
+
+    /// The same, and whose company it is. The session doesn't last longer for this.
+    pub async fn about_session(
+        &self,
+        session: &Session,
+        company: Uuid,
+    ) -> Result<AboutSession, AccessError> {
+        let row = sqlx::query("select * from about_session($1, $2)")
+            .bind(&session.hash()[..])
+            .bind(company)
+            .fetch_optional(&self.pool)
+            .await?
+            .ok_or(AccessError::SignedOut)?;
+        let role: Option<&str> = row.try_get("role")?;
+        Ok(AboutSession {
+            login: row.try_get("login")?,
+            must_change_password: row.try_get("must_change")?,
+            company_name: row.try_get("company_name")?,
+            company_nif: row.try_get("nif")?,
+            membership: match role {
+                Some(role) => Some((row.try_get("code")?, Role::from_name(role)?)),
+                None => None,
+            },
         })
     }
 
@@ -764,6 +848,21 @@ impl Access {
                 login: row.try_get("login")?,
             }
         })
+    }
+
+    /// Whether the database still answers, with a connection that is open or another one.
+    pub async fn answers(&self) -> bool {
+        sqlx::query("select 1").execute(&self.pool).await.is_ok()
+    }
+
+    /// Whether someone in this company already has this name. Only for whoever has an invitation that works.
+    pub async fn is_taken(&self, code: &Code, login: &str) -> Result<bool, AccessError> {
+        let taken = sqlx::query_scalar("select is_name_taken($1, $2)")
+            .bind(&code.hash()[..])
+            .bind(&login_hash(login)[..])
+            .fetch_one(&self.pool)
+            .await?;
+        Ok(taken)
     }
 
     /// Uses an invitation to come in for the first time. The person chooses the name and the password,
@@ -1312,7 +1411,7 @@ mod tests {
             // Nothing here gets to connect.
             pool: PgPool::connect_lazy("postgres://localhost/nowhere").unwrap(),
             limits: SessionLimits::default(),
-            places: Arc::new(Semaphore::new(1)),
+            passwords: Passwords(Arc::new(Semaphore::new(1))),
         };
         // It lasts at least three times longer than the wait below.
         let slow = Cost {
@@ -1320,12 +1419,16 @@ mod tests {
             ..Cost::CURRENT
         };
         let salt = || made_up("salt").into();
-        let work = |cost| access.work_out(made_up("right").into(), cost, salt());
+        let work = |cost| {
+            access
+                .passwords
+                .work_out(made_up("right").into(), cost, salt())
+        };
         // Whoever asked gives up, but the work goes on and still takes the place.
         let gave_up = timeout(Duration::from_millis(20), work(slow)).await;
         assert!(gave_up.is_err());
-        assert_eq!(access.places.available_permits(), 0);
-        let place = access.places.acquire().await.unwrap();
+        assert_eq!(access.passwords.0.available_permits(), 0);
+        let place = access.passwords.0.acquire().await.unwrap();
         assert!(matches!(work(Cost::CURRENT).await, Err(AccessError::Busy)));
         drop(place);
         assert!(work(Cost::CURRENT).await.is_ok());

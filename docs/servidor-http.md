@@ -117,11 +117,17 @@ Está em [`servidor/http`](../servidor/http/src/app.rs) e chama-se `open-fatura`
    read -rs PALAVRA
    ```
 
+   O `create-company` mostrou também o endereço onde se usa o código, `/empresas/…/codigo`. É para quando houver ecrãs, e por agora não abre nada. O que se usa aqui tem o mesmo identificador:
+
+   ```sh
+   EMPRESA=http://localhost:8080/app/companies/<identificador da empresa>
+   ```
+
    Usa o código, que só serve uma vez:
 
    ```sh
    printf '{"action": "join", "code": "%s", "login": "rita", "password": "%s"}' "$CODIGO" "$PALAVRA" |
-     curl -H 'Origin: http://localhost:8080' -H 'Content-Type: application/json' --data @- http://localhost:8080/app/codes/redeem
+     curl -H 'Origin: http://localhost:8080' -H 'Content-Type: application/json' --data @- $EMPRESA/codes/redeem
    ```
 
    Depois entra. O `curl` guarda a sessão num ficheiro, como o browser guarda o cookie:
@@ -129,14 +135,14 @@ Está em [`servidor/http`](../servidor/http/src/app.rs) e chama-se `open-fatura`
    ```sh
    touch ~/open-fatura-dados/sessao && chmod 600 ~/open-fatura-dados/sessao
    printf '{"login": "rita", "password": "%s"}' "$PALAVRA" |
-     curl -c ~/open-fatura-dados/sessao -H 'Origin: http://localhost:8080' -H 'Content-Type: application/json' --data @- http://localhost:8080/app/session
+     curl -c ~/open-fatura-dados/sessao -H 'Origin: http://localhost:8080' -H 'Content-Type: application/json' --data @- $EMPRESA/session
    unset PALAVRA CODIGO
    ```
 
    Está certo se este pedido mostrar a empresa:
 
    ```sh
-   curl -b ~/open-fatura-dados/sessao http://localhost:8080/app/session
+   curl -b ~/open-fatura-dados/sessao http://localhost:8080/app/sessions
    ```
 
 8. Cria uma série de formação, sem a qual não se emite nada:
@@ -225,15 +231,18 @@ open-fatura create-company --from empresa.json --yes --code-file codigo
 
 ### Outra empresa
 
-`create-company` cria outra base de dados, com `open_fatura_` e 32 algarismos ao acaso por nome. O programa só conhece as que têm esse nome ou exatamente `open_fatura`, e que são da conta `open_fatura_owner`. Está em `list-companies`. **Mas o `serve` ainda só serve uma empresa.** Com duas, serve a que tiver exatamente o nome que está em `OPEN_FATURA_DATABASE` e, se nenhuma o tiver, recusa-se a arrancar. Para escolher:
+`create-company` cria outra base de dados, com `open_fatura_` e 32 algarismos ao acaso por nome. O programa só conhece as que têm esse nome ou exatamente `open_fatura`, e que são da conta `open_fatura_owner`. Está em `list-companies`. O `serve` serve todas, e encontra uma nova em cerca de um minuto, sem reiniciar. Pode demorar dois, se houver outra base que não responde. Não há um limite de empresas, mas cada uma tem:
 
-1. Põe o nome completo da base dela em `OPEN_FATURA_DATABASE`, só para o `serve`. Os outros comandos continuam com `open_fatura`, para verem todas. O `create-company` recusa um nome completo.
-2. Para servir as duas ao mesmo tempo, arranca outro `serve`, com outra porta em `OPEN_FATURA_LISTEN` e em `OPEN_FATURA_ORIGIN`.
-3. Abre cada uma num browser diferente, ou uma delas numa janela privada. Os cookies não distinguem as portas: no mesmo browser, entrar numa faz sair da outra.
+- **A sua entrada.** O mesmo nome em duas empresas são duas contas, com duas palavras-passe. A AT exige autenticação em cada empresa, e [é assim que a lemos](duvidas-at.md) (4.4). Quem não souber o endereço da empresa entra com o NIF dela.
+- **As suas ligações:** até 4, que se fecham ao fim de um minuto sem uso. Só 9 empresas têm ligações ao mesmo tempo. Se for preciso, fecham-se as da que está parada há mais tempo. No total, com o que serve para ver várias empresas de uma vez e com a verificação diária, o `serve` usa até 52 ligações, e mais 24 enquanto confere bases novas ou avariadas, até oito de cada vez. O Postgres aceita 100. Se arrancares uma versão nova com a antiga ainda a correr e muitas empresas em uso, sobe o [`max_connections`](https://www.postgresql.org/docs/18/runtime-config-connection.html#GUC-MAX-CONNECTIONS) para 200.
+- **Os seus problemas.** Uma base que não se consiga usar só pára a sua empresa. Os registos dizem qual é e porquê, e o programa volta a tentar a cada minuto. Só não arranca se nenhuma servir. As chaves públicas só se leem ao arrancar: depois de mexer nelas, reinicia o programa.
+- **O seu tempo no arranque.** O `serve` confere todas antes de aceitar pedidos. Num MacBook com M5 Pro, ocupado com outras coisas, 100 empresas sem documentos demoraram 1 segundo e 1000 demoraram 22.
+
+**A mesma empresa em duas bases não abre em nenhuma**, com o mesmo identificador ou com o mesmo NIF. Uma delas é uma cópia, e com a errada os números repetiam-se. Muda o nome à cópia, para um que não comece por `open_fatura`, e a outra volta a abrir em menos de um minuto. Enquanto uma das bases nunca se conseguir ler, o programa não sabe de quem é, e por isso não consegue avisar que é uma cópia.
 
 **Para começar de novo com a mesma empresa inventada**, por exemplo se ela parou ou para a compilação de experiências, usa outro começo de nome, como `postgres://localhost/experiencias`, em todos os comandos. Conta como outra instalação, e não vê a primeira. Por isso, **o programa só impede o mesmo NIF em duas bases com o mesmo começo de nome, no mesmo servidor Postgres**.
 
-**Quem já tinha uma instalação** corre outra vez o `servidor/setup.sql`, que deixa a conta `open_fatura_owner` criar bases de dados, e põe `*` no lugar da base de dados em todas as linhas do ficheiro de palavras-passe. A base que já tinha continua a servir. Uma com mais do que uma empresa, ou com recibos de antes de serem assinados, não se atualiza: o `migrate` diz o que fazer e não apaga nada.
+**Quem já tinha uma instalação** corre outra vez o `servidor/setup.sql`, que deixa a conta `open_fatura_owner` criar bases de dados, e põe `*` no lugar da base de dados em todas as linhas do ficheiro de palavras-passe. A base que já tinha continua a servir. **Se tinhas em `OPEN_FATURA_DATABASE` o nome completo de uma base**, para escolher que empresa o `serve` servia, volta a pôr só `open_fatura`: com o nome completo, as outras empresas não abrem. Uma com mais do que uma empresa, ou com recibos de antes de serem assinados, não se atualiza: o `migrate` diz o que fazer e não apaga nada.
 
 ### Ligar ao Postgres por um socket
 
@@ -247,15 +256,15 @@ local   postgres,"/^open_fatura"   open_fatura_owner,open_fatura_app,open_fatura
 
 ### Arrancar e parar
 
-**Ao arrancar**, o `serve` espera pelo Postgres enquanto ele não responder, e escreve-o nos registos logo ao início e depois a cada minuto. O `migrate` desiste ao fim de 10 segundos. Recusa-se a arrancar, e diz o que fazer, se faltar uma conta, se as tabelas forem de outra versão, se a base de dados não estiver em UTF-8, se uma conta contornar as proteções ou se as chaves não forem as que assinaram os documentos.
+**Ao arrancar**, o `serve` espera pelo Postgres enquanto ele não responder, e escreve-o nos registos logo ao início e depois a cada minuto. O `migrate` desiste ao fim de 10 segundos. Recusa-se a arrancar, e diz o que fazer, se nenhuma empresa se puder usar: porque falta uma conta, as tabelas são de outra versão, a base de dados não está em UTF-8, uma conta contorna as proteções ou as chaves não são as que assinaram os documentos. Se for só uma empresa, as outras trabalham, e os registos dizem o que falta a essa.
 
-**Uma chave trocada não pára nenhuma empresa**, e um documento alterado numa empresa não impede as outras de trabalhar. [As duas coisas distinguem-se](base-de-dados.md#uma-chave-trocada-ou-um-documento-alterado) pela própria assinatura. A base de dados sabe que chave é cada versão desde o primeiro documento que ela assinou, e com outra o programa não arranca.
+**Uma chave trocada não pára nenhuma empresa**, e um documento alterado numa empresa não impede as outras de trabalhar. [As duas coisas distinguem-se](base-de-dados.md#uma-chave-trocada-ou-um-documento-alterado) pela própria assinatura. A base de dados sabe que chave é cada versão desde o primeiro documento que ela assinou, e com outra essa empresa não abre.
 
-Só uma instalação com documentos de antes disso pode ficar em dúvida. Como cada base só tem uma empresa, o programa não arranca enquanto a dúvida durar. Confirma então que a chave dessa versão, em `OPEN_FATURA_KEYS`, é a certa. **Se for, alguém alterou o documento: trata a empresa como parada**, como se diz [mais à frente](#sem-ninguém-pedir), e não emitas mais nada nela. Se nenhum outro documento provar a chave, a dúvida não acaba, nem com uma chave nova: guarda esta base como está e começa outra. Só há dados inventados, por isso não se perde nada.
+Só uma instalação com documentos de antes disso pode ficar em dúvida. Como cada base só tem uma empresa, ela não abre enquanto a dúvida durar. Confirma então que a chave dessa versão, em `OPEN_FATURA_KEYS`, é a certa. **Se for, alguém alterou o documento: trata a empresa como parada**, como se diz [mais à frente](#sem-ninguém-pedir), e não emitas mais nada nela. Se nenhum outro documento provar a chave, a dúvida não acaba, nem com uma chave nova: guarda esta base como está e começa outra. Só há dados inventados, por isso não se perde nada.
 
 ### Recuperar as chaves públicas
 
-Se perderes a pasta em `OPEN_FATURA_KEYS`, por exemplo ao mudar de máquina, o programa não arranca e diz que versões faltam. Há três maneiras de as repor, da melhor para a pior:
+Se perderes a pasta em `OPEN_FATURA_KEYS`, por exemplo ao mudar de máquina, as empresas que já assinaram documentos não abrem, e o programa diz que versões faltam. Há três maneiras de as repor, da melhor para a pior:
 
 1. **De uma cópia da pasta.**
 2. **A partir da chave privada**, se a tiveres. A pública refaz-se sempre igual. A de testes nunca fica guardada, por isso não dá para isto:
@@ -276,7 +285,7 @@ Se perderes a pasta em `OPEN_FATURA_KEYS`, por exemplo ao mudar de máquina, o p
 
 ### Mudar de chave
 
-Depois da certificação, só o produtor pode mudar de chave, e tem de o comunicar primeiro à AT ([Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf), 2.1.4). As versões são números seguidos (2.1.3), e **o número de uma chave nunca se volta a usar**, nem que ela se tenha perdido. Esta última regra é [nossa](base-de-dados.md#uma-chave-trocada-ou-um-documento-alterado). Se alguém se enganar, o programa recusa-se a emitir e a arrancar com ela, e nenhuma empresa pára.
+Depois da certificação, só o produtor pode mudar de chave, e tem de o comunicar primeiro à AT ([Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf), 2.1.4). As versões são números seguidos (2.1.3), e **o número de uma chave nunca se volta a usar**, nem que ela se tenha perdido. Esta última regra é [nossa](base-de-dados.md#uma-chave-trocada-ou-um-documento-alterado). Se alguém se enganar, o programa não emite com ela, e as empresas que têm a antiga não abrem, e nenhuma empresa pára.
 
 Quem muda de chave junta primeiro a pública nova às que já lá estão, com o número a seguir, e reinicia o `open-fatura serve`, que continua a assinar com a antiga. Só depois arranca o programa de assinatura com a chave nova e o mesmo socket.
 
@@ -318,7 +327,7 @@ Antes da certificação, todos os documentos são de formação e levam no cabe�
 
 - **Os documentos não servem para nada**, e o programa di-lo ao arrancar.
 - **Nunca se publica.** Com otimizações, como em `--profile servidor` ou `--release`, nem compila, e o CI confirma-o.
-- **Usa uma base de dados só para isto.** Um documento não se apaga, por isso uma compilação destas não arranca com documentos de uma versão verdadeira. Uma versão normal também recusa os documentos fictícios, mesmo que ainda não emita: de outra forma, só se descobria quando houvesse uma que emitisse, já com outros dados lá dentro.
+- **Usa uma base de dados só para isto.** Um documento não se apaga, por isso uma compilação destas não abre uma empresa com documentos de uma versão verdadeira. Uma versão normal também recusa os documentos fictícios, mesmo que ainda não emita: de outra forma, só se descobria quando houvesse uma que emitisse, já com outros dados lá dentro.
 
 **Se mudar quem produz o programa, abrem-se séries novas**, e os documentos antigos ficam nas deles. É como lemos a resposta da AT ([dúvida 6.14](duvidas-at.md)). **O programa ainda não o faz:** com a mesma base de dados, arranca, continua as séries antigas e só avisa nos registos. E o SAF-T só leva um produtor no cabeçalho, que é o da versão que o exporta.
 
@@ -337,7 +346,7 @@ Depois dos passos de [Experimentar](#experimentar), com a empresa, a sessão e a
 
    ```sh
    pede() { curl -sS -w '\n' -b ~/open-fatura-dados/sessao -H "Open-Fatura-Entry: $ENTRADA" -H 'Origin: http://localhost:8080' -H 'Content-Type: application/json' "$@"; }
-   pede http://localhost:8080/app/session
+   pede http://localhost:8080/app/sessions
    ```
 
    Com eles, o segundo mostra o identificador da série, em `id`. Todos os pedidos seguintes levam a entrada, [para o servidor conferir que é a do cookie](contrato.md#regras). Se voltares a entrar, repete este passo, porque a entrada muda:
@@ -402,6 +411,8 @@ server {
     location / {
         limit_req zone=open_fatura burst=100 nodelay;
         proxy_pass http://127.0.0.1:8080;
+        # Sair de 40 empresas de uma vez apaga 40 cookies, que não cabem nos 4 KB habituais.
+        proxy_buffer_size 16k;
     }
 }
 ```
@@ -480,12 +491,13 @@ Vem da tabela do contrato, por isso um pedido novo não entra sem isto:
 | O endereço existe, com identificadores válidos | `not_found` |
 | `Sec-Fetch-Site` e `Origin` dizem que vem dos ecrãs. Para mudar dados, pelo menos um tem de vir | `other_site` |
 | Tudo o que não seja `GET` vem em `application/json` | `invalid_request` |
-| Nos pedidos que precisam de sessão, [`Open-Fatura-Entry`](contrato.md#regras) vem uma só vez e é a entrada do cookie. Sem ele, a página é de uma versão antiga | `other_entry` ou `invalid_request` |
+| Nos pedidos que precisam de sessão, conta só o cookie da empresa do endereço. [`Open-Fatura-Entry`](contrato.md#regras) vem uma só vez e é a entrada do cookie. Sem ele, a página é de uma versão antiga | `other_entry` ou `invalid_request` |
 | Há uma sessão que ainda vale, nos pedidos que podem responder `signed_out`. Pergunta-se à base de dados antes de receber o corpo | `signed_out` |
 | A pessoa não tem de mudar primeiro a palavra-passe | `must_change_password` |
 | A pessoa tem menos de 8 pedidos ao mesmo tempo. O seguinte espera 2 segundos | `try_again` |
 | Há menos de 16 pedidos sem sessão a ser respondidos, de todos os endereços juntos | `try_again` |
 | Há menos de 16 sessões a ser conferidas ou fechadas. A seguinte espera 2 segundos | `try_again` |
+| A empresa tem menos de 16 pedidos a ser respondidos, 4 pessoas a entrar e 4 sessões a ser conferidas. O seguinte espera 2 segundos | `try_again` |
 | `If-Match: "3"` ou `If-None-Match: *`, e nunca os dois | `precondition_required` ou `invalid_request` |
 | O corpo não passa de 2 MB num rascunho, que chega para 2000 linhas, e de 64 KB no resto | `too_large` |
 | O corpo é o do contrato, e não há corpo nem parâmetros onde ninguém os lê | `invalid_request` |
@@ -495,8 +507,8 @@ Vem da tabela do contrato, por isso um pedido novo não entra sem isto:
 
 - **Um pedido que começou acaba sempre**, mesmo que a ligação caia ou que a pessoa desista. Ao fim de 55 segundos sem resultado, a resposta é `internal_error`, mas o trabalho continua. A exceção é um [ficheiro SAF-T](#o-ficheiro-saf-t), que só serve a quem o espera. Esse prazo é um só para conferir a sessão, esperar por um lugar e responder, e não conta a chegada do corpo. O que não acabar em 5 minutos já não acaba, porque o Postgres desapareceu: desiste-se, como quando a ligação cai.
 - **Um corpo recusado lê-se até ao fim**, até 16 MB, sem o guardar. Sem isso, o browser ainda estava a enviar quando a ligação fechava, e a pessoa nunca sabia o motivo.
-- **Os 8 lugares são da pessoa, e não da sessão**, porque qualquer um pode entrar muitas vezes. Contam desde que a sessão é conferida até a resposta sair toda. Como um rascunho tem no máximo 2 MB, os de uma pessoa nunca ocupam mais de 16 MB. Um PDF pode ter até 64 MB, e quem o lê devagar fica com o lugar ocupado até ao fim.
-- **Quem já entrou tem sempre lugares.** Dos 64, os pedidos sem sessão só usam 16, e conferir as sessões outros 16. Usar um convite conta como pedido sem sessão, mesmo para quem já entrou.
+- **Os 8 lugares são da pessoa em cada empresa, e não da sessão**, porque qualquer um pode entrar muitas vezes. Contam desde que a sessão é conferida até a resposta sair toda. Como um rascunho tem no máximo 2 MB, os de uma pessoa nunca ocupam mais de 16 MB. Um PDF pode ter até 64 MB, e quem o lê devagar fica com o lugar ocupado até ao fim.
+- **Quem já entrou tem sempre lugares.** Dos 64, os pedidos sem sessão só usam 16, e conferir as sessões outros 16. Usar um convite conta como pedido sem sessão, mesmo para quem já entrou. Ver em que empresas se entrou e sair de todas contam com as sessões a conferir.
 - **Uma recusa só fala do pedido que a recebeu.** Nenhuma diz que o anterior não emitiu. Se o documento já existir e não se conseguir mostrar, a resposta é `internal_error`, que faz o ecrã procurá-lo.
 - **Quando um rascunho não pode ser emitido**, a emissão pára no primeiro problema. O programa valida-o a seguir, para `invalid_draft` os trazer todos.
 - **Sem ligação à base de dados**, a resposta é `try_again`, porque nada se fez. Se a ligação cair a meio, é `internal_error`, porque ninguém sabe.
@@ -510,7 +522,7 @@ Vem da tabela do contrato, por isso um pedido novo não entra sem isto:
   | A ser feitos | 2, e 1 por empresa | Cada um lê todos os documentos da empresa |
   | No disco, desde o início até ao último byte | 8, 2 por empresa e 1 por pessoa | O disco pode ser o do Postgres |
 
-  Os limites por empresa contam com o dia em que o programa servir várias. Hoje só serve uma, que faz um ficheiro de cada vez e tem dois a sair. Com várias, oito ligações lentas de pelo menos quatro empresas deixam as outras à espera. É no máximo o prazo de cima, que é curto para ficheiros pequenos, mais 3 minutos se quem lê parar mesmo no fim.
+  Oito ligações lentas de pelo menos quatro empresas deixam as outras à espera. É no máximo o prazo de cima, que é curto para ficheiros pequenos, mais 3 minutos se quem lê parar mesmo no fim.
 - **Uma ligação fecha-se se a resposta não avançar durante 3 minutos.** Quem lê a menos de cerca de 3 KB por segundo pode ser cortado: o sistema de quem lê só diz que tem espaço de tempos a tempos. Medimo-lo em macOS. Com um servidor web à frente, conta [o prazo dele](#o-servidor-web-à-frente).
 - **Os limites estão em `Limits`**, em `serve.rs`, com a razão de cada um.
 - **`405` não existe:** um método errado é `not_found`, porque o contrato não tem outro código.
@@ -518,7 +530,11 @@ Vem da tabela do contrato, por isso um pedido novo não entra sem isto:
 
 ### Sessão
 
-Entrar e mudar a palavra-passe dão um cookie novo, e sair apaga-o. Se o browser já tinha uma sessão, entrar acaba com ela, ou ficava aberta sem ninguém a poder fechar. O cookie chama-se `__Host-session` e leva `Secure`, `HttpOnly`, `SameSite=Lax` e `Path=/`. Com [este prefixo](https://developer.mozilla.org/docs/Web/HTTP/Reference/Headers/Set-Cookie), o browser recusa um que venha de outro nome do mesmo domínio. Com `Strict`, quem abrisse uma ligação recebida por email parecia não ter entrado. A proteção contra outros sites é a de cima, que segue a [OWASP](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html): compara com o endereço configurado e recusa quando os dois cabeçalhos faltam.
+Entrar e mudar a palavra-passe dão um cookie novo, e sair apaga-o. Se o browser já tinha uma sessão nessa empresa, entrar acaba com ela, ou ficava aberta sem ninguém a poder fechar. Há um cookie por empresa, `__Host-session-` e o identificador dela, e cada um só conta para a sua. Leva `Secure`, `HttpOnly`, `SameSite=Lax` e `Path=/`. Com [este prefixo](https://developer.mozilla.org/docs/Web/HTTP/Reference/Headers/Set-Cookie), o browser recusa um que venha de outro nome do mesmo domínio. Com `Strict`, quem abrisse uma ligação recebida por email parecia não ter entrado. A proteção contra outros sites é a de cima, que segue a [OWASP](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html): compara com o endereço configurado e recusa quando os dois cabeçalhos faltam.
+
+**Um browser entra em 40 empresas, no máximo.** Os cookies vão todos no mesmo cabeçalho, até 5 KB, e o nginx recusa mais de [8 KB numa linha](https://nginx.org/en/docs/http/ngx_http_core_module.html#large_client_header_buffers). Na seguinte, o browser esquece a mais antiga, e a sessão dela acaba por falta de uso.
+
+**Ninguém descobre por aqui que empresas usam o programa.** Entrar pelo NIF responde sempre `wrong_credentials`: se não houver essa empresa, se o nome ou a palavra-passe não estiverem certos, ou se for preciso esperar depois de muitas tentativas. O trabalho é o mesmo e uma recusa demora sempre 2 segundos. Também responde assim se a base de dados dessa empresa estiver avariada, por isso o ecrã diz que pode ser isso. `try_again` só vem quando o Postgres não responde a ninguém, e `invalid_fields` quando o que se escreveu não tem a forma de um NIF.
 
 ### Registos
 
@@ -592,14 +608,17 @@ O programa compila-se com um perfil próprio, `servidor`. No `release`, um `pani
 | Encontra | Um convite para outra pessoa com o mesmo código, ainda dentro do prazo | `already_invited`, e o primeiro continua a servir |
 | Encontra | Dois administradores com a mesma lista aberta. Um tira o papel a uma pessoa, e o outro corrige-lhe o nome | O segundo recebe `changed_meanwhile`, e o papel não volta |
 | Encontra | Dois administradores saem, ou deixam de o ser, ao mesmo tempo | Só um consegue. O outro recebe `last_administrator` |
-| Encontra | Uma pessoa que também trabalha noutra empresa | `only_installation`, ao recuperar o acesso ou ao pedir outra palavra-passe |
-| Encontra | Quem não é administrador pede a lista das pessoas | `not_allowed`. De outra empresa, `not_found` |
+| Encontra | Uma pessoa que também trabalha noutra empresa | São duas contas. Recuperar o acesso ou mudar a palavra-passe numa não muda a outra |
+| Encontra | Quem já trabalhou na empresa usa um convite, com o nome e a palavra-passe que tinha | Volta como quem era, com o mesmo código de utilizador |
+| Encontra | Uma base de dados que não se consegue usar | Só a empresa dela recebe `company_unavailable`, que manda avisar quem gere o programa. Até o programa dar por isso, em menos de um minuto, `try_again`. Se for uma coisa que passa sozinha, como a base ter ligações a mais ou o Postgres estar a arrancar, é sempre `try_again` |
+| Encontra | Uma empresa que não existe | `wrong_credentials` ao entrar, `invalid_code` com um código e `signed_out` no resto. Se houver uma base que nunca se conseguiu ler, pode ser essa, e a resposta é a dela: `company_unavailable`, ou `try_again` se passar sozinho |
+| Encontra | Quem não é administrador pede a lista das pessoas | `not_allowed`. De outra empresa, `signed_out`, porque a sessão só serve na sua |
 | Encontra | O Postgres ainda não arrancou | Espera por ele, e só depois aceita pedidos |
-| Encontra | Tabelas de outra versão, conta em falta ou com privilégios a mais, chave trocada | Não arranca, e diz o que fazer |
-| Encontra | Falta uma chave que já assinou documentos | Não arranca, e diz qual e como a [recuperar](#recuperar-as-chaves-públicas) |
+| Encontra | Tabelas de outra versão, conta em falta ou com privilégios a mais, chave trocada | A empresa não abre, e os registos dizem o que fazer. Se forem todas, não arranca |
+| Encontra | Falta uma chave que já assinou documentos | As empresas que a usaram não abrem, e os registos dizem qual é e como a [recuperar](#recuperar-as-chaves-públicas) |
 | Encontra | Uma chave tirada da base de dados que ninguém confirmou | Não arranca, e diz como a confirmar |
 | Encontra | Uma versão que ainda nenhum documento provou, numa instalação antiga | Arranca, e os registos dizem qual é. Não se emite com ela até a verificação encontrar um documento que a prove |
-| Encontra | Uma chave nova com o número de uma antiga | Não arranca. Se já estivesse a correr, não emite nem gasta o número, e nenhuma empresa pára |
+| Encontra | Uma chave nova com o número de uma antiga | As empresas que têm a antiga não abrem, nem as que ainda não assinaram nada com esse número. Se o programa já estivesse a correr, não emitem nem gastam o número, e nenhuma empresa fica marcada como parada |
 | Encontra | O Postgres cai a meio e volta | `try_again` enquanto está em baixo. As sessões continuam |
 | Encontra | A máquina do Postgres desaparece, e as ligações ficam abertas | O pedido responde ao fim de 55 segundos e devolve o lugar ao fim de 5 minutos. A verificação desiste ao fim de 3 |
 | Encontra | Sair com a base de dados em baixo | `try_again`, e o cookie fica, porque a sessão não acabou |
@@ -639,7 +658,7 @@ O programa compila-se com um perfil próprio, `servidor`. No `release`, um `pani
 | Encontra | Dois separadores a mudar a mesma ficha | A revisão diz qual está atrasado, e esse recebe `changed_meanwhile`. O que o outro corrigiu fica |
 | Encontra | Um rascunho que outra pessoa apagou | `draft_deleted`. Apagá-lo outra vez é um sucesso |
 | Encontra | Um rascunho que outra pessoa emitiu | Abrir, gravar, validar ou apagar dá `draft_issued`. Emitir dá o documento dela |
-| Encontra | Um rascunho, uma ficha ou uma lista de outra empresa | `not_found`, sem dizer se existe |
+| Encontra | Um rascunho, uma ficha ou uma lista de outra empresa | `signed_out` com o endereço da outra empresa, e `not_found` com o da sua, sem dizer se existe |
 | Encontra | Gravar uma fatura por cima do rascunho de uma nota, ou o contrário | `invalid_fields`, com `other_draft`, e o rascunho fica como estava |
 | Encontra | Outra nota saiu depois de alguém escolher creditar tudo | Emitir dá `draft_changed`, e a verificação diz o que já não cabe |
 | Encontra | Uma nota numa série do sentido contrário | `invalid_fields` ao gravar, porque o rascunho não guarda o sentido |
@@ -656,12 +675,12 @@ O programa compila-se com um perfil próprio, `servidor`. No `release`, um `pani
 | Encontra | Quem não é administrador tenta anular | `not_allowed` |
 | Encontra | Quem só lê tenta gravar ou emitir | `not_allowed`, antes de qualquer outra recusa. Pode ler, listar e validar |
 | Encontra | Uma versão sem os dados de quem a produz | `no_producer`, e nada se emite. Os documentos que já existem continuam a ver-se |
-| Encontra | Documentos de um produtor fictício, ou uma compilação para experimentar numa base de dados que não é dela | Não arranca, e diz porquê |
+| Encontra | Documentos de um produtor fictício, ou uma compilação para experimentar numa base de dados que não é dela | Essa empresa não abre, e os registos dizem porquê |
 | Encontra | Separador de antes de uma atualização | Um script que já não existe dá `not_found`, e nunca `index.html` |
 | Encontra | Um proxy que muda o `Host` ou aproveita a ligação para outra pessoa | Não muda nada, e nada de um pedido passa para o seguinte |
 | Repete | Mais pedidos do que cabem | `try_again`, e nada se faz |
 | Segue | A ligação cai com a emissão a meio | A emissão acaba, e repetir o pedido dá o mesmo documento |
-| Chega | Quem não é administrador nem só lê pede o SAF-T | `not_allowed`. De outra empresa, `not_found` |
+| Chega | Quem não é administrador nem só lê pede o SAF-T | `not_allowed`. De outra empresa, `signed_out`, porque a sessão só serve na sua |
 | Encontra | Um mês sem documentos | `nothing_to_export`, com o que a AT pede nesse caso |
 | Encontra | Um mês só com recibos, de faturas do mês anterior | Há ficheiro, com os recibos e o cliente. O ecrã tem de lembrar que a falta de faturas se diz à AT ([contrato](contrato.md)) |
 | Encontra | Dois ficheiros SAF-T já a ser feitos, ou um da mesma empresa | O seguinte espera 2 segundos, e depois recebe `try_again` |
@@ -684,16 +703,16 @@ O programa compila-se com um perfil próprio, `servidor`. No `release`, um `pani
 
 ## O que isto não resolve
 
-- **Um `serve` só serve uma empresa.** Cada base de dados só aceita uma, como a AT exige ([dúvida 4.4](duvidas-at.md)), e falta o programa ligar-se a várias.
 - **No Docker, `127.0.0.1` é só o próprio contentor.** Lá dentro é preciso `OPEN_FATURA_LISTEN=0.0.0.0:8080`. Cá fora, publica a porta só para a máquina, com `-p 127.0.0.1:8080:8080`: sem isso, [fica aberta a toda a gente](https://docs.docker.com/engine/network/port-publishing/), e sem HTTPS.
-- **Os 64 lugares são de todas as empresas.** Cada pessoa só ocupa 8, mas uma empresa com muita gente a fazer pedidos lentos ainda pode ocupar os das outras, que recebem `try_again`.
-- **Um só endereço pode ocupar os 16 lugares sem sessão.** Enquanto isso durar, ninguém consegue entrar nem usar um código, e recebe `try_again`. Quem já entrou não é afetado. O limite por endereço do servidor web à frente ajuda, mas não o impede.
+- **Os 64 lugares são de todas as empresas.** Cada pessoa só ocupa 8 em cada empresa, e cada empresa só ocupa 16. Mas quatro empresas com muita gente a fazer pedidos lentos ainda podem ocupar os das outras, que recebem `try_again`.
+- **Um só endereço pode ocupar os 16 lugares sem sessão.** Enquanto isso durar, ninguém consegue entrar nem usar um código, e recebe `try_again`. Quem já entrou não é afetado, nem ao ver em que empresas entrou ou ao sair de todas. O limite por endereço do servidor web à frente ajuda, mas não o impede.
 - **Uma base de dados de uma versão mais nova** não é recusada. Não voltes a uma versão antiga depois do `migrate`: repõe a cópia de segurança.
 - **Quem repõe uma cópia tem de encerrar as séries em uso e criar outras** antes de voltar a emitir ([Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf), 2.5.1). Os documentos emitidos depois da cópia já não estão nela, e a série repetia os números deles. O programa não sabe que a base de dados foi reposta, por isso não o faz sozinho nem avisa.
 - **Atualizar tem alguns segundos sem programa.** O que já começou acaba, mas os pedidos novos não têm quem os receba. Com `lb_try_duration`, o Caddy fica com eles e volta a tentar. O nginx responde `502`. Para o evitar, se a versão nova não mudar as tabelas, arranca-a noutra porta, muda o `proxy_pass`, [recarrega a configuração](https://nginx.org/en/docs/control.html) e só depois pára a antiga. Se for preciso correr o `migrate`, pára a antiga primeiro: as funções da base de dados mudam com ele, e ela pode deixar de conseguir emitir.
 - **Ninguém sai de uma empresa por sua vontade.** Só um administrador retira alguém. Um contabilista que deixou um cliente tem de lho pedir, e continua a ver a faturação até lá. O único administrador nem isso pode fazer.
 - **Um gabinete com vários colegas e muitos clientes convida-os um a um.** Não há grupos: cinco colegas e quarenta clientes são duzentos convites, e outros tantos passos quando um colega sai. Partilhar uma conta não é solução, porque deixa de se saber quem fez o quê, e retirar uma pessoa retirava todas.
-- **A lista de empresas de uma pessoa só tem o nome, o código e o papel.** Não diz o NIF, e duas empresas com nomes parecidos confundem-se. Também não diz quais estão paradas: só se vê ao abrir cada uma.
+- **A lista de empresas de uma pessoa só tem aquelas em que entrou neste browser**, com o nome, o NIF, o código e o papel. Não diz quais estão paradas: só se vê ao abrir cada uma.
+- **Quem trabalha em muitas empresas entra uma a uma**, com uma palavra-passe em cada. [É a nossa leitura do que a AT exige](duvidas-at.md) (4.4).
 - **Uma empresa muito grande pode não conseguir exportar.** Cada exportação confere primeiro todos os documentos da empresa, e não só os do período. Com [cerca de 6,5 segundos por 100 mil](base-de-dados.md#exportar-o-saf-t-1), os 55 segundos chegam ao fim perto dos 800 mil, e antes disso num servidor mais lento ou ocupado. Recebe `internal_error`, mesmo para um só mês, e nunca tem o ficheiro. A saída é separar o pedido em dois, um para preparar o ficheiro e outro para o descarregar.
 - **O contabilista ainda não tem tudo o que precisa no SAF-T.** O ecrã não mostra os totais do período, para os conferir com o ficheiro. Não diz que períodos já foram exportados, embora a empresa o tenha registado, nem o que mudou desde então, como uma fatura anulada depois. E um trimestre são três pedidos.
 - **`training` diz hoje duas coisas que vão deixar de ser a mesma:** que o programa não tem certificado, e que os documentos são para aprender a usá-lo. Um programa certificado também tem um modo de formação ([Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf), 1.5). O nome e os avisos do SAF-T dependem da primeira, por isso têm de se separar antes da certificação. O aviso que vai dentro do ficheiro já se decide pelo número do certificado (`CERTIFICATE`, em `servidor/src/saft.rs`), e o nome e o ecrã por `training`. Hoje dizem sempre o mesmo. Ao separá-los, os três têm de passar a depender do certificado, ou um ficheiro podia avisar no nome e não lá dentro.

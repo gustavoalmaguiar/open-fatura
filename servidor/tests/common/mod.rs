@@ -607,6 +607,26 @@ async fn come_in(app: &mut PgConnection, code: &Code, login: &str) -> Session {
     session
 }
 
+/// AGENTS.md only has one NIF for examples, and two companies can't have the same. These have the right check digit,
+/// and nobody knows if they belong to someone. They are only here, so that they are easy to change.
+pub const OTHER_NIF: &str = "599999985";
+pub const THIRD_NIF: &str = "599999977";
+
+/// Many more, all different from those.
+pub fn made_up_nif(number: u32) -> String {
+    let start = format!("5999{number:04}");
+    let digits = start.bytes().map(|it| u32::from(it - b'0'));
+    let sum: u32 = digits
+        .zip((2..=9).rev())
+        .map(|(digit, weight)| digit * weight)
+        .sum();
+    let check = match 11 - sum % 11 {
+        10 | 11 => 0,
+        check => check,
+    };
+    format!("{start}{check}")
+}
+
 /// A company with a customer, a product and some series, and what's needed to issue for it.
 #[derive(Debug, Clone)]
 pub struct Company {

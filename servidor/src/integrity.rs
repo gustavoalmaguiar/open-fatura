@@ -13,7 +13,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use sqlx::postgres::{PgConnection, PgPool};
 use sqlx::types::Json;
-use sqlx::{AssertSqlSafe, PgExecutor, Postgres, Row, Transaction};
+use sqlx::{AssertSqlSafe, Connection, PgExecutor, Postgres, Row, Transaction};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use uuid::Uuid;
@@ -117,6 +117,42 @@ impl Keys {
 }
 
 const MISMATCH: &str = "the signature doesn't match the document";
+
+/// Whether something of this company was signed with this key, as this version. Without it, the key that the database
+/// knows is only something that someone wrote there. Connect with the account of the checks.
+pub async fn has_signed(
+    checks: &mut PgConnection,
+    company: Uuid,
+    version: u32,
+    key: &[u8],
+) -> Result<bool, sqlx::Error> {
+    let (Ok(key), Ok(version)) = (PublicKey::from_der(key), i32::try_from(version)) else {
+        return Ok(false);
+    };
+    let mut tx = checks.begin().await?;
+    sqlx::query("select set_config('open_fatura.company_id', $1, true)")
+        .bind(company.to_string())
+        .execute(&mut *tx)
+        .await?;
+    let mut signed = false;
+    // Apart, because the receipts of an older version have no signature, and then only the documents say it.
+    for table in ["documents", "receipts"] {
+        let ask = format!(
+            "select signature from {table} where company_id = current_company() and key_version = $1 limit 5"
+        );
+        let signatures: Result<Vec<String>, _> = sqlx::query_scalar(AssertSqlSafe(ask))
+            .bind(version)
+            .fetch_all(&mut *tx)
+            .await;
+        match signatures {
+            Ok(signatures) => signed |= signatures.iter().any(|it| key.made(it)),
+            Err(sqlx::Error::Database(why)) if why.code().as_deref() == Some("42703") => break,
+            Err(error) => return Err(error),
+        }
+    }
+    tx.rollback().await?;
+    Ok(signed)
+}
 
 /// The key of each version that already signed a document, in DER. `None` if no document proved it yet.
 pub async fn registered_keys(
