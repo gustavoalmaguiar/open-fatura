@@ -1459,6 +1459,11 @@ async fn an_unknown_key_does_not_hide_a_changed_receipt() {
         "update receipt_lines set amount = 9.00 where amount = 10",
         "update receipts set number = 5, document_number = 'RG R/5' where number = 1;
          update series set last_number = 5 where kind = 'RG'",
+        // The last one is gone, and the one before it has the key that isn't there.
+        "delete from audit_log where document_id in (select id from receipts where number = 2);
+         delete from receipt_lines where receipt_id in (select id from receipts where number = 2);
+         delete from receipt_payments where receipt_id in (select id from receipts where number = 2);
+         delete from receipts where number = 2",
     ];
     // Each one by itself, because the first one to notice stops the company.
     for (change, checks) in changes.iter().flat_map(|it| [(*it, true), (*it, false)]) {

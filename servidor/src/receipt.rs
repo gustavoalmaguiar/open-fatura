@@ -8,7 +8,7 @@
 use crate::access::{Session, begin_for, set_session};
 use crate::cancel::check_in_saft;
 use crate::document::sha256;
-use crate::integrity::{self, Keys, Problem, snapshot};
+use crate::integrity::{self, Keys, Problem, snapshot, worst};
 use crate::issue::{
     FINAL_CONSUMER_NIF, IssueError, Issuer, Series, confirm, log_confirmed, refuse,
 };
@@ -1111,17 +1111,20 @@ impl Issuer {
         .bind(&documents)
         .fetch_all(&mut *tx)
         .await?;
-        let mut related = Vec::new();
+        let mut problems = Vec::new();
         for invoice in invoices {
-            related.push(self.check_related(tx, invoice).await?);
+            problems.extend(self.check_related(tx, invoice).await?.err());
         }
-        related.push(check_receipts_of(&self.keys, tx, &documents).await?);
-        let mut problems = related.into_iter().filter_map(Result::err);
-        // Something that was changed matters more than a key that isn't here.
-        let is_changed = |it: &Problem| matches!(it, Problem::Changed(_));
-        if let Some(first) = problems.next() {
-            let changed = problems.find(is_changed).filter(|_| !is_changed(&first));
-            return Ok(Err(changed.unwrap_or(first)));
+        problems.extend(check_receipts_of(&self.keys, tx, &documents).await?.err());
+        let mut last = None;
+        if let Some(series) = series.as_ref().filter(|it| !it.stopped) {
+            match last_receipt(&self.keys, tx, series, content.series_id).await? {
+                Ok(receipt) => last = receipt,
+                Err(problem) => problems.push(problem),
+            }
+        }
+        if let Some(problem) = worst(problems) {
+            return Ok(Err(problem));
         }
         let settled = Settled::read(tx, &documents).await?;
 
@@ -1147,19 +1150,11 @@ impl Issuer {
         if stopped {
             return Err(IssueError::Stopped.into());
         }
-        let mut last = None;
         match &series {
             None if !exists => found.add(Code::NotFound, "series_id", None),
             None => found.add(Code::WrongSeries, "series_id", None),
-            Some(series) => {
-                last = match last_receipt(&self.keys, tx, series, content.series_id).await? {
-                    Ok(last) => last,
-                    Err(problem) => return Ok(Err(problem)),
-                };
-                if series.closed {
-                    found.add(Code::SeriesClosed, "series_id", None);
-                }
-            }
+            Some(series) if series.closed => found.add(Code::SeriesClosed, "series_id", None),
+            Some(_) => {}
         }
         let written = content.date.as_deref();
         let date = match (written, written.and_then(wrong_date)) {
@@ -1559,21 +1554,27 @@ async fn last_receipt(
     .bind(id)
     .fetch_optional(tx)
     .await?;
-    let last = match stored.map(|Json(stored)| stored.check(keys)).transpose() {
-        Ok(last) => last.map(|it| it.receipt),
+    let last = match stored.map(|Json(stored)| stored.read()).transpose() {
+        Ok(last) => last.map(|(issued, previous)| (issued.receipt, previous)),
         Err(problem) => return Ok(Err(problem)),
     };
-    let number = last.as_ref().map_or("none", |last| &last.document_number);
+    let number = last
+        .as_ref()
+        .map_or("none", |(last, _)| &last.document_number);
     let expected = match series.last_number {
         0 => "none".to_string(),
         last => format!("{RECEIPT} {}/{last}", series.code),
     };
-    if number == expected {
-        return Ok(Ok(last));
+    if number != expected {
+        return Ok(Err(Problem::Changed(format!(
+            "the last receipt should be {expected}, but it's {number}"
+        ))));
     }
-    Ok(Err(Problem::Changed(format!(
-        "the last receipt should be {expected}, but it's {number}"
-    ))))
+    let Some((last, previous)) = last else {
+        return Ok(Ok(None));
+    };
+    let checked = last.check_signature(keys, previous.as_deref());
+    Ok(checked.map(|()| Some(last)))
 }
 
 /// The lines, from 1, whose document is already in another receipt that still counts, with the same amount

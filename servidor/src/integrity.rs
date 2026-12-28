@@ -148,6 +148,13 @@ pub(crate) enum Problem {
     UnknownKey(u32),
 }
 
+/// The one to act on. Something that was changed matters more than a key that isn't here.
+pub(crate) fn worst(problems: impl IntoIterator<Item = Problem>) -> Option<Problem> {
+    let mut problems: Vec<_> = problems.into_iter().collect();
+    problems.sort_by_key(|it| matches!(it, Problem::UnknownKey(_)));
+    problems.into_iter().next()
+}
+
 impl Series {
     /// The last document, if it's the one the series says and is as it was signed.
     ///

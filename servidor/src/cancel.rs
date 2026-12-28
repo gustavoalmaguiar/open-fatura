@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use crate::access::{Session, begin_for};
 use crate::document::sha256;
-use crate::integrity::Stored;
+use crate::integrity::{Stored, worst};
 use crate::issue::{IssueError, Issuer, confirm, log_confirmed, refuse};
 use crate::problem::{FieldProblem, ProblemCode, text_in};
 use crate::receipt::check_receipts_of;
@@ -114,7 +114,10 @@ impl Issuer {
             return Err(IssueError::Stopped);
         }
         // A note that was changed, or a cancellation made up for it, would let the invoice go.
-        if let Err(problem) = self.check_related(&mut tx, document).await? {
+        // The same for a receipt that was changed.
+        let related = self.check_related(&mut tx, document).await?;
+        let receipts = check_receipts_of(&self.keys, &mut tx, &[document]).await?;
+        if let Some(problem) = worst(related.err().into_iter().chain(receipts.err())) {
             return Err(refuse(tx, company, problem).await?);
         }
         let corrected = "select exists (select from active_notes($1))";
@@ -124,10 +127,6 @@ impl Issuer {
             .await?
         {
             return Err(IssueError::HasCorrections);
-        }
-        // The same for a receipt that was changed.
-        if let Err(problem) = check_receipts_of(&self.keys, &mut tx, &[document]).await? {
-            return Err(refuse(tx, company, problem).await?);
         }
         if sqlx::query_scalar("select exists (select from active_receipt_lines($1))")
             .bind(document)
