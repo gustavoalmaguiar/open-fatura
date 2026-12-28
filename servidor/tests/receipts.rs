@@ -69,7 +69,7 @@ impl Receipts {
             .sum();
         ReceiptContent {
             series_id: self.series,
-            date: None,
+            date: Some(self.today.clone()),
             lines: lines
                 .iter()
                 .map(|(document, amount)| ReceiptContentLine {
@@ -703,7 +703,7 @@ async fn asking_again_gives_the_same_receipt() {
         .await
         .unwrap();
     let mut same = content.clone();
-    same.date = Some(it.today.clone());
+    same.date = None;
     same.lines[0].amount = "40.50".into();
     same.payments[0].amount = "030.500".into();
     for content in [&content, &same] {

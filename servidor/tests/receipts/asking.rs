@@ -161,6 +161,7 @@ async fn asking_without_a_series_still_says_the_day() {
     for series_id in [Uuid::now_v7(), it.it.company.series[0]] {
         let content = ReceiptContent {
             series_id,
+            date: None,
             ..it.content(&[(&invoice, "50")])
         };
         let check = it.check(Uuid::now_v7(), &content).await.unwrap();
@@ -247,4 +248,29 @@ async fn asking_while_someone_issues_never_stops_the_company() {
     issuing.await.unwrap();
     assert!(asked > 10, "{asked}");
     assert!(!it.it.is_stopped().await);
+}
+
+/// Midnight can come between seeing it and pressing the button. Nobody issues a receipt with a day that they
+/// didn't see.
+#[tokio::test]
+async fn issuing_needs_the_day_that_someone_saw() {
+    let mut it = receipts().await;
+    let invoice = it.it.issue().await;
+    let mut content = ReceiptContent {
+        date: None,
+        ..it.content(&[(&invoice, "20")])
+    };
+    let id = Uuid::now_v7();
+    let check = it.check(id, &content).await.unwrap();
+    assert_eq!(check.problems, []);
+    let result = it.it.issuer.issue_receipt(it.request(id, &content)).await;
+    assert_eq!(codes(result), [(Code::Required, "date", None)]);
+    assert_eq!(it.count("receipts").await, 0);
+    content.date = check.date;
+    let issued = it.it.issuer.issue_receipt(it.request(id, &content)).await;
+    let issued = issued.unwrap();
+    // Once there is one, asking again without the day still gives it.
+    content.date = None;
+    let again = it.it.issuer.issue_receipt(it.request(id, &content)).await;
+    assert_eq!(again.unwrap(), issued);
 }

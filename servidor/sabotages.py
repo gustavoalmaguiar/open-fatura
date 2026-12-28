@@ -1248,5 +1248,6 @@ SABOTAGES = [
     ("asking without what has to be confirmed", "servidor/src/receipt.rs", "            to_confirm: review.warnings(),", "            to_confirm: Vec::new(),", ["--test", "receipts", "confirm"]),
     ("asking about a receipt with a session of nobody", "servidor/src/receipt.rs", "        set_session(&mut tx, session).await?;\n        if let Some(problem) = content.too_long()", "        let _ = (session, set_session);\n        if let Some(problem) = content.too_long()", ["--test", "receipts", "asking::"]),
     ("clock confirmed before the reason of a cancelled receipt", "servidor/src/receipt.rs", "        // First what someone has to correct, as in a document.\n", "        confirm(warnings, request.confirmed)?;\n", ["--test", "receipts", "nothing_comes_before"]),
+    ("receipt with a day that nobody saw", "servidor/src/receipt.rs", "        if content.date.is_none() {", "        if false && content.date.is_none() {", ["--test", "receipts", "asking::"]),
     ("receipt that the QR code refuses is a failure", "servidor/src/receipt.rs", "Err(IssueError::Invalid(_) | IssueError::Qr(_)) =>", "Err(IssueError::Invalid(_)) =>", ["--test", "receipts", "asking::"]),
 ]

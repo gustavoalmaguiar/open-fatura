@@ -46,7 +46,7 @@ const PAGE: i64 = 1000;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReceiptContent {
     pub series_id: Uuid,
-    /// `None` for the day in which it's issued.
+    /// `None` for today, but only to ask. Issuing needs the one that [`ReceiptCheck`] showed.
     pub date: Option<String>,
     pub lines: Vec<ReceiptContentLine>,
     /// Empty if it's only for what was withheld (docs/duvidas-at.md, 5.14).
@@ -1325,10 +1325,20 @@ impl Issuer {
         }
 
         let review = self.examine(&mut tx, company, id, content, series, kind.is_some());
-        let review = match review.await? {
+        let mut review = match review.await? {
             Ok(review) => review,
             Err(problem) => return Err(refuse(tx, company, problem).await?.into()),
         };
+        // Midnight may have come since someone saw it, and it would have a day that nobody saw.
+        if content.date.is_none() {
+            review.receipt = None;
+            review.problems.push(ReceiptProblem {
+                code: ReceiptProblemCode::Required,
+                field: "date",
+                line: None,
+                value: None,
+            });
+        }
         let warnings = review.warnings();
         // Never missing if nothing is wrong.
         let Some(mut receipt) = review.receipt else {
