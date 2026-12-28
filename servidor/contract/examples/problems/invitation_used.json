@@ -1,0 +1,9 @@
+{
+  "status": 409,
+  "code": "invitation_used",
+  "detail": "Este convite já foi aceite. Procure a pessoa na lista e, se não devia ter entrado, retire-a da empresa.",
+  "errors": [],
+  "to_confirm": [],
+  "retry_after": null,
+  "support_id": null
+}

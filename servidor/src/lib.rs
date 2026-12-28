@@ -20,9 +20,10 @@ mod signer;
 mod writing;
 
 pub use access::{
-    Access, AccessError, Code, CodeUse, CompanyDetails, CompanyPeople, Invitation, Membership,
-    Person, Role, Session, SessionLimits, SignedIn, check_choices, create_company, expire_password,
-    invite_administrator, list_companies, reset_access,
+    Access, AccessError, Code, CodeUse, Colleague, CompanyDetails, CompanyPeople, Invitation,
+    Membership, NewCode, PendingInvitation, Person, Role, Session, SessionLimits, SignedIn, Staff,
+    check_choices, create_company, expire_password, invite_administrator, list_companies,
+    reset_access,
 };
 pub use cancel::{CancelRequest, Cancellation};
 pub use check::{DraftCheck, DraftTotals};
@@ -48,7 +49,7 @@ use sqlx::migrate::{MigrateError, Migration, MigrationType, Migrator};
 use sqlx::{PgConnection, SqlSafeStr};
 
 /// Never change a migration that is already in `main`. Add another one.
-const MIGRATIONS: [(i64, &str, &str); 12] = [
+const MIGRATIONS: [(i64, &str, &str); 13] = [
     (1, "tables", include_str!("../migrations/0001_tables.sql")),
     (2, "issue", include_str!("../migrations/0002_issue.sql")),
     (3, "cancel", include_str!("../migrations/0003_cancel.sql")),
@@ -65,11 +66,12 @@ const MIGRATIONS: [(i64, &str, &str); 12] = [
     (10, "nif", include_str!("../migrations/0010_nif.sql")),
     (11, "drafts", include_str!("../migrations/0011_drafts.sql")),
     (12, "keys", include_str!("../migrations/0012_keys.sql")),
+    (15, "people", include_str!("../migrations/0015_people.sql")),
 ];
 
 /// Something that only the last migration makes. Whoever adds a migration changes this too, and
 /// `only_the_last_migration_makes_the_tables_ready` in `tests/migrating.rs` fails until then.
-const LAST_MADE: &str = "keep_key()";
+const LAST_MADE: &str = "company_people()";
 
 /// Whether [`migrate`] already ran with this version. Any account can ask, because the ones that the
 /// application uses can't read which migrations ran.

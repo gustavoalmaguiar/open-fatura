@@ -6,7 +6,7 @@
 mod common;
 
 use common::made_up::made_up;
-use common::{APP, Company, OWNER, Server, Signing, checker, issuer};
+use common::{APP, Company, OWNER, Server, Signing, checker, hash_of, issuer, new_code};
 use open_fatura_assinatura::{SignRequest, Signer};
 use open_fatura_servidor::{
     Access, AccessError, Actor, Document, DraftError, DraftSummary, IssueError, SaveDraft,
@@ -189,7 +189,7 @@ async fn documents_from_before_people_signed_in_are_still_intact() {
     documents_are_still_intact(6, "Loja 😀").await;
 }
 
-/// People who were already signed in go on with the drafts that they had.
+/// People who were already signed in go on with the drafts that they had, and whoever was invited still comes in.
 #[tokio::test]
 async fn people_go_on_with_the_drafts_from_before() {
     let server = Server::empty().await;
@@ -204,9 +204,28 @@ async fn people_go_on_with_the_drafts_from_before() {
         drafts.push(company.draft(&mut app).await);
     }
     other.draft(&mut app).await;
+    let codes = [new_code(), new_code()];
+    for (code, user_code) in codes.iter().zip(["rita", "rui"]) {
+        let hash = hash_of(&code.expose());
+        let invite = format!("select invite('\\x{hash}', '{user_code}', 'Pessoa', 'member')");
+        let invited = company.run_as(&company.chefe, &mut app, &invite).await;
+        invited.unwrap();
+    }
 
     let mut owner = server.connect(OWNER).await;
     open_fatura_servidor::migrate(&mut owner).await.unwrap();
+    let pool = server.pool(APP).await;
+    let access = Access::new(pool, SessionLimits::default()).await.unwrap();
+    let staff = access.people(company.id, &company.chefe).await.unwrap();
+    assert!(staff.people.iter().all(|it| it.revision == 1));
+    let [rita, rui] = &staff.invitations[..] else {
+        panic!("{staff:?}")
+    };
+    assert_eq!((&*rita.user_code, &*rui.user_code), ("rita", "rui"));
+    let withdrawn = access.withdraw_invitation(company.id, &company.chefe, rita.id);
+    withdrawn.await.unwrap();
+    assert!(access.about(&codes[0]).await.is_err());
+    assert!(access.about(&codes[1]).await.is_ok());
     let issuer = issuer(&server, signing.key(), signing.program()).await;
     for who in [&company.ana, &company.chefe, &reader] {
         let listed = issuer.list_drafts(company.id, who, None, 10).await;

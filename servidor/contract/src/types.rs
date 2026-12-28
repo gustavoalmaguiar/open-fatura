@@ -8,7 +8,7 @@
 //! updated first. The screens don't.
 
 use crate::problem::FieldProblem;
-use crate::values::{Day, Decimal, Secret, nullable};
+use crate::values::{Day, Decimal, NewSecret, Secret, nullable};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -106,12 +106,94 @@ pub enum Role {
     Reader,
 }
 
+/// Everyone who works or worked in the company, and the invitations that nobody accepted yet. Each list is by
+/// user code.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct People {
+    pub items: Vec<Person>,
+    pub invitations: Vec<Invitation>,
+}
+
+/// Someone who accepted an invitation. It never has the name that they sign in with, because it also works in
+/// other companies.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct Person {
+    pub id: Uuid,
+    /// To send when changing them.
+    pub revision: i64,
+    /// `SourceID` in SAF-T. It never changes, and nobody else can have it (Despacho n.º 8632/2014, 3.3.6). The one
+    /// of whoever is asking is in the session.
+    pub user_code: String,
+    pub name: String,
+    pub role: Role,
+    /// They still have a user code, and nothing else.
+    pub has_left: bool,
+    /// `false` for whoever left, for whoever has to use a code first, and for whoever never chose a name to sign
+    /// in with. The last administrator who can has to stay.
+    pub can_sign_in: bool,
+}
+
+/// One that nobody accepted. It doesn't have the code: nobody can read it again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct Invitation {
+    pub id: Uuid,
+    pub user_code: String,
+    pub name: String,
+    pub role: Role,
+    /// Seconds since 1970 (UTC). After this the code doesn't work, and the invitation stays here for some time, so
+    /// that someone sees that it wasn't accepted.
+    pub ends_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(test, derive(Serialize, ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct InvitePerson {
+    /// Up to 30 letters without accents, digits and `._@-`. It goes in every document that the person issues, and
+    /// never changes. Whoever comes back to the company needs another one here, and still keeps the one they had.
+    pub user_code: String,
+    pub name: String,
+    /// `reader` for an accountant (docs/contrato.md).
+    pub role: Role,
+}
+
+/// A code to hand over. It's only here, so the screen shows it until someone says that they have it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct NewCode {
+    pub code: NewSecret,
+    /// Seconds since 1970 (UTC).
+    pub ends_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(test, derive(Serialize, ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct ChangePerson {
+    pub name: String,
+    pub role: Role,
+}
+
+/// Something that was saved. Only this, so that nothing can fail after saving it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct NewRevision {
+    /// To send the next time.
+    pub revision: i64,
+}
+
 // The company, its customers and its products
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Company {
     pub id: Uuid,
+    /// To send when changing it.
+    pub revision: i64,
+    /// It never changes. Another NIF is another company.
     pub nif: String,
     pub name: String,
     pub address: String,
@@ -126,6 +208,19 @@ pub struct Company {
     pub stopped: bool,
     /// Documents aren't real invoices. The screens always have to say so.
     pub training: bool,
+}
+
+/// What an administrator can change. Documents that were already issued stay as they are.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(test, derive(Serialize, ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct ChangeCompany {
+    pub name: String,
+    pub address: String,
+    pub city: String,
+    pub postal_code: String,
+    /// `Europe/Lisbon`, `Atlantic/Madeira` or `Atlantic/Azores`.
+    pub time_zone: String,
 }
 
 /// Only the ones that are open.

@@ -804,8 +804,9 @@ async fn whoever_only_reads_can_export_and_nothing_else() {
             .map(drop),
         access.remove_member(company.id, &reader, ana).await,
         access
-            .change_member(company.id, &reader, ana, "Ana", Role::Reader)
-            .await,
+            .change_member(company.id, &reader, ana, 1, "Ana", Role::Reader)
+            .await
+            .map(drop),
     ] {
         assert!(matches!(result, Err(AccessError::NotAllowed)), "{result:?}");
     }

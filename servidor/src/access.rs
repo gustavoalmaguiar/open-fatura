@@ -3,6 +3,8 @@
 //! `0007_access.sql`. This makes the random values and works out Argon2id.
 
 use crate::issue::{begin, refuse_privileges};
+use crate::letters::is_blank;
+use crate::problem::{FieldProblem, ProblemCode, check_letters, text_in};
 use argon2::{Algorithm, Argon2, Params, Version};
 use sha2::{Digest, Sha256};
 use sqlx::postgres::{PgConnection, PgPool, PgRow};
@@ -61,11 +63,15 @@ pub enum AccessError {
     },
     /// The code of a user is never used again (Despacho n.º 8632/2014, 3.3.6).
     UserCodeTaken,
-    /// `SourceID` takes 30 characters in SAF-T.
-    InvalidUserCode,
-    MissingName,
+    /// An invitation with this user code still works, and it has another name or another role.
+    AlreadyInvited,
+    /// Someone already came in with the invitation, so it can't be withdrawn.
+    InvitationUsed,
+    /// Someone else changed it after it was read, and this changed nothing.
+    Changed,
+    /// Everything to correct in a person or in a company.
+    Fields(Vec<FieldProblem>),
     InvalidNif,
-    InvalidTimeZone,
     AlreadyMember,
     UnknownMember,
     /// Only [`reset_access`] says this. Signing in never does.
@@ -130,12 +136,19 @@ impl fmt::Display for AccessError {
             Self::UserCodeTaken => {
                 "esse código de utilizador já foi usado nesta empresa: escolha outro"
             }
-            Self::InvalidUserCode => {
-                "o código de utilizador tem entre 1 e 30 letras sem acentos, algarismos ou ._@-"
+            Self::AlreadyInvited => {
+                "já há um convite por aceitar com esse código de utilizador, com outro nome ou outro \
+                 papel: retire-o primeiro ou escolha outro código"
             }
-            Self::MissingName => "falta o nome da pessoa",
+            Self::InvitationUsed => {
+                "este convite já foi aceite: se a pessoa não devia ter entrado, retire-a da empresa"
+            }
+            Self::Changed => "foi alterado entretanto noutro sítio: veja como está agora",
+            Self::Fields(problems) => {
+                let names: Vec<_> = problems.iter().map(|it| name_of(it.field)).collect();
+                return write!(f, "há campos por corrigir: {}", names.join(", "));
+            }
             Self::InvalidNif => "o NIF tem nove algarismos e não começa por zero",
-            Self::InvalidTimeZone => "o fuso horário tem de ser o do continente, Madeira ou Açores",
             Self::AlreadyMember => "já faz parte desta empresa",
             Self::UnknownMember => "essa pessoa não está na empresa",
             Self::UnknownLogin => "ninguém entra com esse nome",
@@ -155,6 +168,21 @@ impl fmt::Display for AccessError {
             Self::Busy => "há muitos pedidos ao mesmo tempo: tente outra vez",
             Self::Failed(_) | Self::Database(_) => "ocorreu uma falha no programa: tente outra vez",
         })
+    }
+}
+
+/// A field, for whoever has to correct it.
+fn name_of(field: Option<&str>) -> &str {
+    match field {
+        Some("name") => "nome",
+        Some("user_code") => {
+            "código de utilizador (entre 1 e 30 letras sem acentos, algarismos ou ._@-)"
+        }
+        Some("address") => "morada",
+        Some("city") => "localidade",
+        Some("postal_code") => "código postal",
+        Some("time_zone") => "fuso horário (o do continente, da Madeira ou dos Açores)",
+        field => field.unwrap_or("?"),
     }
 }
 
@@ -182,10 +210,10 @@ impl From<sqlx::Error> for AccessError {
             ("sign_ins_login_key", _) => Self::LoginTaken,
             ("sign_ins_login_check", _) => Self::InvalidLogin,
             ("memberships_code", _) => Self::UserCodeTaken,
-            ("access_codes_member_code_check", _) => Self::InvalidUserCode,
-            ("access_codes_name_check" | "memberships_have_a_name", _) => Self::MissingName,
+            ("access_not_invited_yet", _) => Self::AlreadyInvited,
+            ("access_of_a_pending_invitation", _) => Self::InvitationUsed,
+            ("access_of_the_last_revision", _) => Self::Changed,
             ("companies_nif_check", _) => Self::InvalidNif,
-            ("companies_time_zone_check", _) => Self::InvalidTimeZone,
             ("access_not_a_member_yet", _) => Self::AlreadyMember,
             ("access_of_a_member", _) => Self::UnknownMember,
             ("access_of_a_login", _) => Self::UnknownLogin,
@@ -379,6 +407,76 @@ pub struct Invitation<'a> {
     pub role: Role,
 }
 
+/// A code that was just made, and until when it works.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewCode {
+    pub code: Code,
+    /// Seconds since 1970 (UTC).
+    pub ends_at: i64,
+}
+
+/// Everyone who works or worked in a company, and the invitations that nobody accepted. Each list is by user code.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Staff {
+    pub people: Vec<Colleague>,
+    pub invitations: Vec<PendingInvitation>,
+}
+
+/// Someone of a company, for its administrators. Their name to sign in with isn't here, because it also works in
+/// other companies.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Colleague {
+    pub user: Uuid,
+    /// To say when changing them, in [`Access::change_member`].
+    pub revision: i64,
+    pub user_code: String,
+    pub name: String,
+    pub role: Role,
+    pub has_left: bool,
+    /// Only these count for the administrator that a company always has.
+    pub can_sign_in: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingInvitation {
+    pub id: Uuid,
+    pub user_code: String,
+    pub name: String,
+    pub role: Role,
+    /// Seconds since 1970 (UTC). It can already have passed.
+    pub ends_at: i64,
+}
+
+/// The ones of `companies` in the database.
+const TIME_ZONES: [&str; 3] = ["Europe/Lisbon", "Atlantic/Madeira", "Atlantic/Azores"];
+
+/// The longest name of a person. It's our choice, because no document has it.
+const LONGEST_NAME: usize = 100;
+
+fn all_right(problems: Vec<FieldProblem>) -> Result<(), AccessError> {
+    match problems.is_empty() {
+        true => Ok(()),
+        false => Err(AccessError::Fields(problems)),
+    }
+}
+
+fn check_name(name: &str) -> Option<FieldProblem> {
+    let missing = is_blank(name).then(|| FieldProblem::new(ProblemCode::Required, "name"));
+    missing.or_else(|| text_in("name", name, 1, LONGEST_NAME))
+}
+
+fn check_person(user_code: &str, name: &str) -> Result<(), AccessError> {
+    let right = |byte: u8| byte.is_ascii_alphanumeric() || b"._@-".contains(&byte);
+    let code = match user_code {
+        "" => Some(ProblemCode::Required),
+        // `SourceID` in SAF-T.
+        code if code.len() <= 30 && code.bytes().all(right) => None,
+        _ => Some(ProblemCode::InvalidUserCode),
+    };
+    let code = code.map(|code| FieldProblem::new(code, "user_code"));
+    all_right(code.into_iter().chain(check_name(name)).collect())
+}
+
 /// What an administrator can change in a company. The NIF never changes.
 #[derive(Debug, Clone, Copy)]
 pub struct CompanyDetails<'a> {
@@ -388,6 +486,28 @@ pub struct CompanyDetails<'a> {
     pub postal_code: &'a str,
     /// Such as `Europe/Lisbon`.
     pub time_zone: &'a str,
+}
+
+impl CompanyDetails<'_> {
+    /// Everything that the header of a SAF-T file couldn't have, or that a document couldn't show. The sizes are the
+    /// ones of `CompanyName` and `CompanyAddress` in the schema of the AT.
+    fn check(&self) -> Result<(), AccessError> {
+        let texts = [
+            ("name", self.name, 100),
+            ("address", self.address, 210),
+            ("city", self.city, 50),
+            ("postal_code", self.postal_code, 20),
+        ];
+        let mut problems = Vec::new();
+        for (field, text, longest) in texts {
+            problems.extend(text_in(field, text, 1, longest));
+            check_letters(&mut problems, field, text);
+        }
+        if !TIME_ZONES.contains(&self.time_zone) {
+            problems.push(FieldProblem::new(ProblemCode::Invalid, "time_zone"));
+        }
+        all_right(problems)
+    }
 }
 
 /// How much work Argon2id takes. It's saved with each password, so that it can go up later.
@@ -763,16 +883,59 @@ impl Access {
         Ok(())
     }
 
-    /// Invites someone to a company. The code works for 72 hours, and takes the place of another one
-    /// that wasn't used and has the same user code.
+    /// Who is in the company, for its administrators.
+    pub async fn people(&self, company: Uuid, session: &Session) -> Result<Staff, AccessError> {
+        let mut tx = begin_for(&self.pool, company, session).await?;
+        let rows = sqlx::query(
+            "select is_invitation, id, user_code, name, role, revision, has_left, can_sign_in,
+                 floor(extract(epoch from ends_at))::bigint as ends_at
+             from company_people()",
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+        let mut staff = Staff {
+            people: Vec::new(),
+            invitations: Vec::new(),
+        };
+        for row in &rows {
+            let (id, user_code) = (row.try_get("id")?, row.try_get("user_code")?);
+            let name = row.try_get("name")?;
+            let role = Role::from_name(row.try_get("role")?)?;
+            if row.try_get("is_invitation")? {
+                staff.invitations.push(PendingInvitation {
+                    id,
+                    user_code,
+                    name,
+                    role,
+                    ends_at: row.try_get("ends_at")?,
+                });
+            } else {
+                staff.people.push(Colleague {
+                    user: id,
+                    revision: row.try_get("revision")?,
+                    user_code,
+                    name,
+                    role,
+                    has_left: row.try_get("has_left")?,
+                    can_sign_in: row.try_get("can_sign_in")?,
+                });
+            }
+        }
+        Ok(staff)
+    }
+
+    /// Invites someone to a company. The code works for 72 hours. If the same person was already invited with this
+    /// user code, that one stops working. With another name or another role it's refused, and someone has to
+    /// withdraw the first one.
     pub async fn invite(
         &self,
         company: Uuid,
         session: &Session,
         person: Invitation<'_>,
-    ) -> Result<Code, AccessError> {
+    ) -> Result<NewCode, AccessError> {
         let code = Code::new()?;
         let mut tx = begin_for(&self.pool, company, session).await?;
+        check_person(person.user_code, person.name)?;
         sqlx::query("select invite($1, $2, $3, $4)")
             .bind(&code.hash()[..])
             .bind(person.user_code)
@@ -780,30 +943,52 @@ impl Access {
             .bind(person.role.name())
             .execute(&mut *tx)
             .await?;
-        tx.commit().await?;
-        Ok(code)
+        commit_code(tx, code).await
     }
 
-    /// Changes the name and the role of someone. A company always has an administrator.
-    pub async fn change_member(
+    /// The code of this invitation stops working. It's right if there is no such invitation any more, unless
+    /// someone came in with it.
+    pub async fn withdraw_invitation(
         &self,
         company: Uuid,
         session: &Session,
-        user: Uuid,
-        name: &str,
-        role: Role,
+        invitation: Uuid,
     ) -> Result<(), AccessError> {
         let mut tx = begin_for(&self.pool, company, session).await?;
-        sqlx::query("select change_member($1, $2, $3)")
-            .bind(user)
-            .bind(name)
-            .bind(role.name())
+        sqlx::query("select withdraw_invitation($1)")
+            .bind(invitation)
             .execute(&mut *tx)
             .await?;
         Ok(tx.commit().await?)
     }
 
-    /// Takes someone out of a company at once, even with a session open.
+    /// Changes the name and the role of someone, and gives the new revision. `revision` is the one that whoever
+    /// asks had read. Asking again for what is already there is right, with any revision. A company always has an
+    /// administrator.
+    pub async fn change_member(
+        &self,
+        company: Uuid,
+        session: &Session,
+        user: Uuid,
+        revision: i64,
+        name: &str,
+        role: Role,
+    ) -> Result<i64, AccessError> {
+        let mut tx = begin_for(&self.pool, company, session).await?;
+        all_right(check_name(name).into_iter().collect())?;
+        let revision = sqlx::query_scalar("select change_member($1, $2, $3, $4)")
+            .bind(user)
+            .bind(revision)
+            .bind(name)
+            .bind(role.name())
+            .fetch_one(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(revision)
+    }
+
+    /// Takes someone out of a company at once, even with a session open. Asking again for someone who already left
+    /// is right.
     pub async fn remove_member(
         &self,
         company: Uuid,
@@ -826,7 +1011,7 @@ impl Access {
         company: Uuid,
         session: &Session,
         user: Uuid,
-    ) -> Result<Code, AccessError> {
+    ) -> Result<NewCode, AccessError> {
         let code = Code::new()?;
         let mut tx = begin_for(&self.pool, company, session).await?;
         sqlx::query("select offer_recovery($1, $2)")
@@ -834,8 +1019,7 @@ impl Access {
             .bind(&code.hash()[..])
             .execute(&mut *tx)
             .await?;
-        tx.commit().await?;
-        Ok(code)
+        commit_code(tx, code).await
     }
 
     /// Ends every session of this person, who can then only change the password (Despacho n.º 8632/2014,
@@ -856,23 +1040,42 @@ impl Access {
         Ok(tx.commit().await?)
     }
 
+    /// Changes the data of the company, and gives the new revision. As in [`Self::change_member`], `revision` is
+    /// the one that was read. The documents that were already issued stay as they are.
     pub async fn change_company(
         &self,
         company: Uuid,
         session: &Session,
+        revision: i64,
         details: CompanyDetails<'_>,
-    ) -> Result<(), AccessError> {
+    ) -> Result<i64, AccessError> {
         let mut tx = begin_for(&self.pool, company, session).await?;
-        sqlx::query("select change_company($1, $2, $3, $4, $5)")
+        details.check()?;
+        let revision = sqlx::query_scalar("select change_company($1, $2, $3, $4, $5, $6)")
+            .bind(revision)
             .bind(details.name)
             .bind(details.address)
             .bind(details.city)
             .bind(details.postal_code)
             .bind(details.time_zone)
-            .execute(&mut *tx)
+            .fetch_one(&mut *tx)
             .await?;
-        Ok(tx.commit().await?)
+        tx.commit().await?;
+        Ok(revision)
     }
+}
+
+/// Reads how long a code works before saving it, because nothing can fail afterwards.
+async fn commit_code(
+    mut tx: Transaction<'static, Postgres>,
+    code: Code,
+) -> Result<NewCode, AccessError> {
+    let ends_at = sqlx::query_scalar("select floor(extract(epoch from code_deadline($1)))::bigint")
+        .bind(&code.hash()[..])
+        .fetch_one(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(NewCode { code, ends_at })
 }
 
 fn seconds(duration: Duration) -> i64 {
@@ -945,6 +1148,8 @@ pub async fn create_company(
     user_code: &str,
     name: &str,
 ) -> Result<(Uuid, Code), AccessError> {
+    details.check()?;
+    check_person(user_code, name)?;
     let code = Code::new()?;
     let company = sqlx::query_scalar("select create_company($1, $2, $3, $4, $5, $6, $7, $8, $9)")
         .bind(nif)
@@ -969,6 +1174,7 @@ pub async fn invite_administrator(
     user_code: &str,
     name: &str,
 ) -> Result<Code, AccessError> {
+    check_person(user_code, name)?;
     let code = Code::new()?;
     sqlx::query("select invite_administrator($1, $2, $3, $4)")
         .bind(company)

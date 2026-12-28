@@ -1,0 +1,15 @@
+{
+  "path": "/app/companies/01980000-0000-7000-8000-000000000001/invitations",
+  "revision": null,
+  "query": null,
+  "body": {
+    "user_code": "contabilidade",
+    "name": "Carla Exemplo",
+    "role": "reader"
+  },
+  "status": 200,
+  "answer": {
+    "code": "0123-4567-89ab-cdef-0123-4567-89ab-cdef",
+    "ends_at": 1798712100
+  }
+}

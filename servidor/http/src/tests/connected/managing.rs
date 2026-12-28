@@ -1,0 +1,525 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! An administrator manages the people and the data of a company.
+
+use super::drafting::{alone, lose, since};
+use super::*;
+use open_fatura_servidor_contract::FieldCode;
+
+const ABOUT_PEOPLE: [Request; 8] = [
+    Request::ListPeople,
+    Request::InvitePerson,
+    Request::WithdrawInvitation,
+    Request::ChangePerson,
+    Request::RemovePerson,
+    Request::OfferRecovery,
+    Request::RequireNewPassword,
+    Request::ChangeCompany,
+];
+
+fn invited(user_code: &str, name: &str, role: &str) -> Value {
+    json!({"user_code": user_code, "name": name, "role": role})
+}
+
+fn is_now(name: &str, role: &str) -> Value {
+    json!({"name": name, "role": role})
+}
+
+fn text(value: &Value) -> &str {
+    value.as_str().unwrap()
+}
+
+fn id_of(value: &Value) -> Uuid {
+    text(&value["id"]).parse().unwrap()
+}
+
+impl Browser<'_> {
+    async fn change_person(&self, id: Uuid, revision: i64, body: &Value) -> Got {
+        let asking = self.asking(Request::ChangePerson, id, body);
+        let got = self.server.send(&since(asking, Some(revision))).await;
+        got.answers(Request::ChangePerson);
+        got
+    }
+
+    async fn change_company(&self, revision: i64, body: &Value) -> Got {
+        let asking = self.asking(Request::ChangeCompany, Uuid::nil(), body);
+        let got = self.server.send(&since(asking, Some(revision))).await;
+        got.answers(Request::ChangeCompany);
+        got
+    }
+
+    /// Without a body, and for one person or one invitation.
+    async fn about(&mut self, request: Request, id: Uuid) -> Got {
+        self.ask_about(request, id, Value::Null).await
+    }
+
+    /// The code that an administrator hands over.
+    async fn new_code(&mut self, request: Request, id: Uuid, body: Value) -> String {
+        let got = self.ask_about(request, id, body).await;
+        assert_eq!(got.status, 200, "{request:?}");
+        text(&got.answers(request)["code"]).into()
+    }
+
+    async fn invite(&mut self, user_code: &str, role: &str) -> String {
+        let body = invited(user_code, "Pessoa", role);
+        self.new_code(Request::InvitePerson, Uuid::nil(), body)
+            .await
+    }
+
+    async fn people(&mut self) -> Value {
+        self.gets(Request::ListPeople, Uuid::nil()).await
+    }
+
+    /// One of the people, by user code.
+    async fn person(&mut self, user_code: &str) -> Value {
+        let people = self.people().await;
+        let mut items = people["items"].as_array().unwrap().iter();
+        let person = items.find(|it| it["user_code"] == user_code);
+        person.unwrap().clone()
+    }
+}
+
+/// Someone new, who already signed in.
+async fn comes_in<'a>(
+    server: &'a Connected,
+    code: &str,
+    user_code: &str,
+) -> (Browser<'a>, String, Uuid) {
+    let login = name(user_code);
+    let mut browser = Browser::new(server);
+    let got = browser.redeem(join(code, &login, made_up("right"))).await;
+    assert_eq!(got.status, 200);
+    let got = browser.sign_in(&login, made_up("right")).await;
+    assert_eq!(got.status, 200);
+    let id = user(server, user_code).await;
+    (browser, login, id)
+}
+
+/// Everything that an administrator does with one person, and what that person sees each time.
+#[tokio::test]
+async fn a_person_from_the_invitation_until_they_leave() {
+    let server = Connected::usual().await;
+    let mut chefe = Browser::with(&server, &server.company.chefe);
+    let (right, other) = (made_up("right"), made_up("other"));
+    let body = invited("rita", "Rita Exemplo", "member");
+    let got = chefe.ask(Request::InvitePerson, body).await;
+    let new = got.answers(Request::InvitePerson);
+    let code = text(&new["code"]);
+    let people = chefe.people().await;
+    let waiting = &people["invitations"][0];
+    assert_eq!(people["invitations"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        *waiting,
+        json!({
+            "id": waiting["id"], "user_code": "rita", "name": "Rita Exemplo", "role": "member",
+            "ends_at": new["ends_at"],
+        })
+    );
+    // Nobody can read the code again.
+    assert!(!people.to_string().contains(code));
+
+    let (mut rita, login, id) = comes_in(&server, code, "rita").await;
+    let people = chefe.people().await;
+    assert_eq!(people["invitations"], json!([]));
+    assert_eq!(
+        chefe.person("rita").await,
+        json!({
+            "id": id, "revision": 1, "user_code": "rita", "name": "Rita Exemplo", "role": "member",
+            "has_left": false, "can_sign_in": true,
+        })
+    );
+    // The name to sign in with is only hers.
+    assert!(!people.to_string().contains(&login));
+    let got = rita.about(Request::ListPeople, Uuid::nil()).await;
+    got.refuses(Request::ListPeople, Code::NotAllowed);
+
+    // It counts at once, with the session that was already open.
+    let got = chefe.change_person(id, 1, &is_now("Rita", "admin")).await;
+    assert_eq!(got.answers(Request::ChangePerson), json!({"revision": 2}));
+    assert_eq!(rita.person("rita").await["name"], json!("Rita"));
+    let got = chefe.change_person(id, 2, &is_now("Rita", "reader")).await;
+    assert_eq!(got.status, 200);
+    let session = rita.get_session().await.answers(Request::GetSession);
+    assert_eq!(session["companies"][0]["role"], json!("reader"));
+    let customer = server.example(Request::SaveCustomer).without("Cookie");
+    let customer = customer.with("Cookie", rita.cookie.as_ref().unwrap());
+    let got = server.send(&customer).await;
+    got.refuses(Request::SaveCustomer, Code::NotAllowed);
+
+    // She forgot the password. Nothing ends until she uses the code.
+    let code = chefe
+        .new_code(Request::OfferRecovery, id, Value::Null)
+        .await;
+    assert_eq!(rita.get_session().await.status, 200);
+    let got = rita
+        .redeem(json!({"action": "recover", "code": code, "password": other}))
+        .await;
+    assert_eq!(got.answers(Request::RedeemCode), json!({"login": login}));
+    let got = rita.get_session().await;
+    got.refuses(Request::GetSession, Code::SignedOut);
+    let got = rita.sign_in(&login, right).await;
+    got.refuses(Request::SignIn, Code::WrongCredentials);
+    assert_eq!(rita.sign_in(&login, other).await.status, 200);
+
+    // The time to change it came.
+    let got = chefe.about(Request::RequireNewPassword, id).await;
+    assert_eq!(got.status, 204);
+    let got = rita.get_session().await;
+    got.refuses(Request::GetSession, Code::SignedOut);
+    let session = rita.sign_in(&login, other).await.answers(Request::SignIn);
+    assert_eq!(session["must_change_password"], json!(true));
+    let got = rita.about(Request::GetCompany, Uuid::nil()).await;
+    got.refuses(Request::GetCompany, Code::MustChangePassword);
+    assert_eq!(rita.change_password(other, right).await.status, 204);
+    let got = rita.about(Request::GetCompany, Uuid::nil()).await;
+    assert_eq!(got.status, 200);
+
+    // She leaves. Her session goes on, because it's also of the other companies.
+    let got = chefe.about(Request::RemovePerson, id).await;
+    assert_eq!(got.status, 204);
+    let got = rita.about(Request::GetCompany, Uuid::nil()).await;
+    got.refuses(Request::GetCompany, Code::NotFound);
+    let session = rita.get_session().await.answers(Request::GetSession);
+    assert_eq!(session["companies"], json!([]));
+    let session = rita.sign_in(&login, right).await.answers(Request::SignIn);
+    assert_eq!(session["companies"], json!([]));
+    let got = rita.about(Request::GetCompany, Uuid::nil()).await;
+    got.refuses(Request::GetCompany, Code::NotFound);
+
+    // Whoever leaves stays in the list, and so does the user code.
+    let left = chefe.person("rita").await;
+    assert_eq!(
+        (&left["has_left"], &left["can_sign_in"]),
+        (&json!(true), &json!(false))
+    );
+    let body = invited("RITA", "Outra", "member");
+    let got = chefe.ask(Request::InvitePerson, body).await;
+    got.refuses(Request::InvitePerson, Code::UserCodeTaken);
+    // Coming back with another code, she keeps the one she had.
+    let code = chefe.invite("rita2", "member").await;
+    let accept = json!({"action": "accept", "code": code});
+    assert_eq!(rita.redeem(accept).await.status, 200);
+    let session = rita.get_session().await.answers(Request::GetSession);
+    assert_eq!(session["companies"][0]["user_code"], json!("rita"));
+}
+
+/// Whatever the two do, and whoever gets there first.
+#[tokio::test]
+async fn two_administrators_who_leave_at_the_same_time() {
+    let leave = Request::RemovePerson;
+    let step_down = Request::ChangePerson;
+    let server = alone().await;
+    let mut admin = server.place.postgres.connect(ADMIN).await;
+    let mut busy = server.place.postgres.connect(ADMIN).await;
+    let mut chefe = Browser::with(&server, &server.company.chefe);
+    for (round, doing) in [[leave, leave], [step_down, step_down], [leave, step_down]]
+        .into_iter()
+        .enumerate()
+    {
+        // Two who are only for this round, after which nobody else is an administrator.
+        let mut people = Vec::new();
+        for which in ["a", "b"] {
+            let user_code = format!("{which}{round}");
+            let code = chefe.invite(&user_code, "admin").await;
+            people.push(comes_in(&server, &code, &user_code).await);
+        }
+        let me = server.company.admin;
+        let mine = chefe.person("chefe").await["revision"].as_i64().unwrap();
+        let body = is_now("Chefe", "member");
+        assert_eq!(chefe.change_person(me, mine, &body).await.status, 200);
+
+        let asking = |index: usize| {
+            let (browser, _, id) = &people[index];
+            let body = match doing[index] {
+                Request::ChangePerson => is_now("Pessoa", "member"),
+                _ => Value::Null,
+            };
+            let asking = browser.asking(doing[index], *id, &body);
+            match doing[index] {
+                Request::ChangePerson => since(asking, Some(1)),
+                _ => asking,
+            }
+        };
+        let (first, second) = (asking(0), asking(1));
+        busy.execute("begin; select from companies for update")
+            .await
+            .unwrap();
+        let both_wait = async {
+            // The second one can wait for the first one, and not for this lock.
+            let waiting = "select count(*) from pg_stat_activity
+                where wait_event_type = 'Lock' and usename = 'open_fatura_app'";
+            let limit = Instant::now() + LONG;
+            loop {
+                let many: i64 = sqlx::query_scalar(waiting)
+                    .fetch_one(&mut admin)
+                    .await
+                    .unwrap();
+                if many == 2 {
+                    break;
+                }
+                assert!(Instant::now() < limit, "they don't wait");
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            busy.execute("rollback").await.unwrap();
+        };
+        let (first, second, ()) =
+            tokio::join!(server.send(&first), server.send(&second), both_wait);
+        let mut done = 0;
+        for (got, request) in [(first, doing[0]), (second, doing[1])] {
+            got.answers(request);
+            if got.status < 300 {
+                done += 1;
+            } else {
+                got.refuses(request, Code::LastAdministrator);
+            }
+        }
+        assert_eq!(done, 1, "{doing:?}");
+
+        // The one who stayed can still do everything, such as giving the role back.
+        let mut stayed = None;
+        for (mut browser, _, _) in people {
+            let got = browser.about(Request::ListPeople, Uuid::nil()).await;
+            if got.status == 200 {
+                stayed = Some(browser);
+            }
+        }
+        let stayed = stayed.unwrap();
+        let body = is_now("Chefe", "admin");
+        let got = stayed.change_person(me, mine + 1, &body).await;
+        assert_eq!(got.status, 200);
+        // Then the ones of this round go, so that the next one starts alone.
+        for which in ["a", "b"] {
+            let id = user(&server, &format!("{which}{round}")).await;
+            let got = chefe.about(Request::RemovePerson, id).await;
+            assert_eq!(got.status, 204);
+        }
+    }
+}
+
+/// Nobody reads the first answer, and docs/contrato.md says that asking again is enough.
+#[tokio::test]
+async fn an_answer_about_people_that_was_lost_is_asked_again() {
+    let server = Connected::usual().await;
+    let mut chefe = Browser::with(&server, &server.company.chefe);
+    let body = invited("rita", "Pessoa", "member");
+    let nobody = Uuid::nil();
+    lose(&server, &chefe.asking(Request::InvitePerson, nobody, &body)).await;
+    let first = chefe.invite("rita", "member").await;
+    let code = chefe.invite("rita", "member").await;
+    let people = chefe.people().await;
+    assert_eq!(people["invitations"].as_array().unwrap().len(), 1);
+    // Only the last one works.
+    let got = chefe.ask(Request::AboutCode, json!({"code": first})).await;
+    got.refuses(Request::AboutCode, Code::InvalidCode);
+    let (_, _, rita) = comes_in(&server, &code, "rita").await;
+
+    let first = chefe
+        .new_code(Request::OfferRecovery, rita, Value::Null)
+        .await;
+    let code = chefe
+        .new_code(Request::OfferRecovery, rita, Value::Null)
+        .await;
+    let got = chefe.ask(Request::AboutCode, json!({"code": first})).await;
+    got.refuses(Request::AboutCode, Code::InvalidCode);
+    let got = chefe.ask(Request::AboutCode, json!({"code": code})).await;
+    assert_eq!(got.status, 200);
+
+    let body = is_now("Rita", "reader");
+    let asking = chefe.asking(Request::ChangePerson, rita, &body);
+    lose(&server, &since(asking, Some(1))).await;
+    let got = chefe.change_person(rita, 1, &body).await;
+    assert_eq!(got.answers(Request::ChangePerson), json!({"revision": 2}));
+    let body = moved();
+    let asking = chefe.asking(Request::ChangeCompany, nobody, &body);
+    lose(&server, &since(asking, Some(1))).await;
+    let got = chefe.change_company(1, &body).await;
+    assert_eq!(got.answers(Request::ChangeCompany), json!({"revision": 2}));
+
+    chefe.invite("rui", "member").await;
+    let invitation = id_of(&chefe.people().await["invitations"][0]);
+    for (request, id) in [
+        (Request::WithdrawInvitation, invitation),
+        (Request::RequireNewPassword, rita),
+        (Request::RemovePerson, rita),
+    ] {
+        lose(&server, &chefe.asking(request, id, &Value::Null)).await;
+        assert_eq!(chefe.about(request, id).await.status, 204, "{request:?}");
+    }
+    assert_eq!(chefe.people().await["invitations"], json!([]));
+}
+
+/// What someone else may know about the people of a company: nothing, not even who they are.
+#[tokio::test]
+async fn only_administrators_manage_a_company() {
+    let server = Connected::usual().await;
+    let elsewhere = Connected::usual().await;
+    let mut chefe = Browser::with(&server, &server.company.chefe);
+    let code = chefe.invite("contabilidade", "reader").await;
+    let (reader, _, _) = comes_in(&server, &code, "contabilidade").await;
+    chefe.invite("rui", "member").await;
+    let invitation = id_of(&chefe.people().await["invitations"][0]);
+    let ana = server.company.user;
+    let there = Browser::with(&elsewhere, &elsewhere.company.chefe);
+    for request in ABOUT_PEOPLE {
+        let id = match request {
+            Request::WithdrawInvitation => invitation,
+            _ => ana,
+        };
+        let path = asking(server.company.id, request, id, &Value::Null).path;
+        let example = server.example(request);
+        let asking = Asking { path, ..example }.without("Cookie");
+        for (cookie, code) in [
+            (&reader.cookie, Code::NotAllowed),
+            (
+                &Browser::with(&server, &server.company.ana).cookie,
+                Code::NotAllowed,
+            ),
+            (&there.cookie, Code::NotFound),
+        ] {
+            let asking = asking.clone().with("Cookie", cookie.as_ref().unwrap());
+            server.send(&asking).await.refuses(request, code);
+        }
+    }
+    let people = chefe.people().await;
+    assert_eq!(people["invitations"].as_array().unwrap().len(), 1);
+    assert_eq!(chefe.person("ana").await["revision"], json!(1));
+
+    // An administrator with someone of another company.
+    let theirs = elsewhere.company.user;
+    for request in [
+        Request::RemovePerson,
+        Request::OfferRecovery,
+        Request::RequireNewPassword,
+    ] {
+        let got = chefe.about(request, theirs).await;
+        got.refuses(request, Code::NotFound);
+    }
+    let got = chefe
+        .change_person(theirs, 1, &is_now("Ana", "admin"))
+        .await;
+    got.refuses(Request::ChangePerson, Code::NotFound);
+}
+
+#[tokio::test]
+async fn each_refusal_about_people_has_its_code() {
+    let server = Connected::usual().await;
+    let elsewhere = Connected::usual().await;
+    let mut chefe = Browser::with(&server, &server.company.chefe);
+    let (me, ana) = (server.company.admin, server.company.user);
+
+    let got = chefe.about(Request::RemovePerson, me).await;
+    got.refuses(Request::RemovePerson, Code::LastAdministrator);
+    let got = chefe.change_person(me, 1, &is_now("Chefe", "member")).await;
+    got.refuses(Request::ChangePerson, Code::LastAdministrator);
+    let got = chefe.about(Request::OfferRecovery, me).await;
+    got.refuses(Request::OfferRecovery, Code::CodeForOneself);
+
+    let code = chefe.invite("rita", "member").await;
+    let invitation = id_of(&chefe.people().await["invitations"][0]);
+    let body = invited("rita", "Outra", "member");
+    let got = chefe.ask(Request::InvitePerson, body).await;
+    got.refuses(Request::InvitePerson, Code::AlreadyInvited);
+    let (mut rita, _, id) = comes_in(&server, &code, "rita").await;
+    let got = chefe.about(Request::WithdrawInvitation, invitation).await;
+    got.refuses(Request::WithdrawInvitation, Code::InvitationUsed);
+
+    // She also works somewhere else, and an administrator here could get in there.
+    let code = invite(&elsewhere, "rita").await;
+    let accept = json!({"action": "accept", "code": code});
+    assert_eq!(rita.redeem(accept).await.status, 200);
+    for request in [Request::OfferRecovery, Request::RequireNewPassword] {
+        let got = chefe.about(request, id).await;
+        got.refuses(request, Code::OnlyInstallation);
+    }
+
+    // From before there were names to sign in with.
+    let old = Uuid::now_v7();
+    let mut admin = server.place.postgres.connect(ADMIN).await;
+    let company = server.company.id;
+    let add = format!(
+        "insert into users values ('{old}');
+         insert into memberships values ('{company}', '{old}', 'antigo', 'Antigo', 'member')"
+    );
+    admin.execute(AssertSqlSafe(add)).await.unwrap();
+    for request in [Request::OfferRecovery, Request::RequireNewPassword] {
+        let got = chefe.about(request, old).await;
+        got.refuses(request, Code::NeedsInvitation);
+    }
+
+    // Everything to correct comes together.
+    let body = invited("com espaço", " ", "reader");
+    let got = chefe.ask(Request::InvitePerson, body).await;
+    let problem = got.refuses(Request::InvitePerson, Code::InvalidFields);
+    assert_eq!(pointers(&problem), ["/user_code", "/name"]);
+    assert_eq!(problem.errors[0].code, FieldCode::InvalidUserCode);
+    let got = chefe.change_person(ana, 1, &is_now("", "member")).await;
+    let problem = got.refuses(Request::ChangePerson, Code::InvalidFields);
+    assert_eq!(pointers(&problem), ["/name"]);
+    let body = invited("rui", "Rui", "dono");
+    let got = chefe.ask(Request::InvitePerson, body).await;
+    got.refuses(Request::InvitePerson, Code::InvalidRequest);
+
+    // An old screen, one that says nothing, and one that thinks that it's creating.
+    let body = is_now("Ana", "admin");
+    let got = chefe.change_person(ana, 7, &body).await;
+    got.refuses(Request::ChangePerson, Code::ChangedMeanwhile);
+    let asking = chefe.asking(Request::ChangePerson, ana, &body);
+    let got = server.send(&asking).await;
+    got.refuses(Request::ChangePerson, Code::PreconditionRequired);
+    let got = server.send(&since(asking, None)).await;
+    got.refuses(Request::ChangePerson, Code::InvalidRequest);
+    assert_eq!(chefe.person("ana").await["role"], json!("member"));
+}
+
+/// The company of the test, in another place.
+fn moved() -> Value {
+    json!({
+        "name": "Outro Nome, Lda.", "address": "Rua Inventada, 10", "city": "Funchal",
+        "postal_code": "9000-001", "time_zone": "Atlantic/Madeira",
+    })
+}
+
+/// While a draft is open, and with a document that was already issued.
+#[tokio::test]
+async fn new_data_of_a_company_changes_no_document() {
+    let server = Connected::usual().await;
+    let chefe = Browser::with(&server, &server.company.chefe);
+    let mut ana = Browser::with(&server, &server.company.ana);
+    let issued = ana.draft().await;
+    let seen = ana.seen(issued).await;
+    assert_eq!(ana.issue(issued, &seen).await.status, 200);
+    let before = ana.gets(Request::GetDocument, issued).await;
+    let open = ana.draft().await;
+    let seen = ana.seen(open).await;
+
+    let body = moved();
+    let got = chefe.change_company(1, &body).await;
+    assert_eq!(got.answers(Request::ChangeCompany), json!({"revision": 2}));
+    let company = ana.gets(Request::GetCompany, Uuid::nil()).await;
+    for (field, value) in body.as_object().unwrap() {
+        assert_eq!(company[field], *value, "{field}");
+    }
+    assert_eq!(
+        (&company["revision"], &company["nif"]),
+        (&json!(2), &json!("599999993"))
+    );
+    assert_eq!(ana.gets(Request::GetDocument, issued).await, before);
+    // Training documents have the data of who makes the program, so what was reviewed is still right. Madeira has
+    // the same time as Lisbon.
+    assert_eq!(ana.issue(open, &seen).await.status, 200);
+
+    // The NIF isn't something that a request can say.
+    let mut with_nif = body.clone();
+    with_nif["nif"] = json!("599999993");
+    let got = chefe.change_company(2, &with_nif).await;
+    got.refuses(Request::ChangeCompany, Code::InvalidRequest);
+    let mut wrong = body;
+    wrong["name"] = json!("");
+    wrong["time_zone"] = json!("Europe/Madrid");
+    let got = chefe.change_company(2, &wrong).await;
+    let problem = got.refuses(Request::ChangeCompany, Code::InvalidFields);
+    assert_eq!(pointers(&problem), ["/name", "/time_zone"]);
+    wrong["name"] = json!("Terceiro Nome");
+    wrong["time_zone"] = json!("Europe/Lisbon");
+    let got = chefe.change_company(1, &wrong).await;
+    got.refuses(Request::ChangeCompany, Code::ChangedMeanwhile);
+}

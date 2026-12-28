@@ -4,6 +4,7 @@
 use crate::answer::{Answer, Failure, busy, invalid_fields, not_done, too_many_attempts};
 use crate::asked::Asked;
 use crate::log::Cause;
+use crate::refusals::fields;
 use crate::session;
 use open_fatura_servidor::{Access, AccessError, Session, SignedIn, check_choices};
 use open_fatura_servidor_contract as contract;
@@ -79,25 +80,27 @@ pub(crate) fn refused(error: AccessError, chosen: &str) -> Failure {
         AccessError::Busy => busy().because("too many people at the same time"),
         AccessError::Failed(_) => Failure::internal("random numbers or Argon2id failed"),
         AccessError::Database(error) => not_done(&error),
-        // Only for managing people and companies, which no request does yet.
-        AccessError::UserCodeTaken
-        | AccessError::InvalidUserCode
-        | AccessError::MissingName
-        | AccessError::InvalidNif
-        | AccessError::InvalidTimeZone
-        | AccessError::UnknownMember
-        | AccessError::UnknownLogin
-        | AccessError::NeedsInvitation
-        | AccessError::CodeForOneself
-        | AccessError::OnlyInstallation
-        | AccessError::LastAdministrator
-        | AccessError::UnknownCompany => Failure::internal("an error of managing people"),
+        // The same as for someone of another company.
+        AccessError::UnknownMember => Code::NotFound.into(),
+        AccessError::UserCodeTaken => Code::UserCodeTaken.into(),
+        AccessError::AlreadyInvited => Code::AlreadyInvited.into(),
+        AccessError::InvitationUsed => Code::InvitationUsed.into(),
+        AccessError::LastAdministrator => Code::LastAdministrator.into(),
+        AccessError::OnlyInstallation => Code::OnlyInstallation.into(),
+        AccessError::CodeForOneself => Code::CodeForOneself.into(),
+        AccessError::NeedsInvitation => Code::NeedsInvitation.into(),
+        AccessError::Changed => Code::ChangedMeanwhile.into(),
+        AccessError::Fields(problems) => invalid_fields(fields(problems)),
+        // Only for whoever runs the installation, and never through a request.
+        AccessError::InvalidNif | AccessError::UnknownLogin | AccessError::UnknownCompany => {
+            Failure::internal("an error of running the installation")
+        }
         AccessError::Invalid(_) => Failure::internal("a rule of the tables refused it"),
     }
 }
 
 /// For the requests that choose no password.
-fn refused_here(error: AccessError) -> Failure {
+pub(crate) fn refused_here(error: AccessError) -> Failure {
     refused(error, "")
 }
 

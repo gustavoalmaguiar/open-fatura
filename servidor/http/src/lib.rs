@@ -5,6 +5,7 @@
 mod answer;
 mod app;
 mod asked;
+mod company;
 mod config;
 mod documents;
 mod drafts;

@@ -45,6 +45,9 @@ codes! {
     MustChangePassword 403 "Antes de continuar, tem de mudar a palavra-passe.",
     /// The role of the person doesn't allow it.
     NotAllowed 403 "Não tem permissão para isto. Peça a um administrador da empresa.",
+    /// The person also works in another company. The text doesn't say why, but whoever asks can find out
+    /// (docs/duvidas-at.md, 5.9).
+    OnlyInstallation 403 "Não é possível mudar daqui o acesso desta pessoa. Peça-o a quem gere esta instalação do programa.",
     /// The request came from another site.
     OtherSite 403 "O pedido veio de outro endereço. Abra o programa no endereço habitual e tente outra vez.",
     /// Also a company that the person isn't in, so that nobody can find out which ones exist.
@@ -71,6 +74,19 @@ codes! {
     LoginTaken 409 "Esse nome de entrada já existe. Se for o seu, entre e aceite o convite. Se não, escolha outro.",
     /// The invitation is for a company where the person already works.
     AlreadyMember 409 "Já faz parte desta empresa. Pode entrar nela sem o convite.",
+    /// Someone has or had this user code in the company, and it's never of anybody else (Despacho n.º 8632/2014,
+    /// 3.3.6).
+    UserCodeTaken 409 "Esse código de utilizador já foi usado nesta empresa. Escolha outro. Se for para alguém que volta, ao aceitar fica com o código que tinha.",
+    /// There is an invitation with this user code that still works, with another name or another role.
+    AlreadyInvited 409 "Já há um convite por aceitar com este código de utilizador, com outro nome ou outro papel. Escolha outro código. Se quer corrigir esse convite, retire-o primeiro.",
+    /// It can't be withdrawn any more.
+    InvitationUsed 409 "Este convite já foi aceite. Procure a pessoa na lista e, se não devia ter entrado, retire-a da empresa.",
+    /// Someone who can't sign in doesn't count: `can_sign_in` in the list says who.
+    LastAdministrator 409 "A empresa tem de ficar com um administrador que consiga entrar. Escolha outro primeiro.",
+    /// A code would let whoever has the session choose a password without knowing the old one.
+    CodeForOneself 409 "Para mudar a sua palavra-passe, escreva também a atual. Se a esqueceu, peça um código a outro administrador ou a quem gere esta instalação do programa.",
+    /// They are from before the program had names to sign in with.
+    NeedsInvitation 409 "Esta pessoa nunca escolheu um nome de entrada. Convide-a, com outro código de utilizador.",
     /// There is already a receipt with this identifier. Asking to issue it, that's only a refusal if what
     /// was sent isn't the same. Read the receipt and show it.
     AlreadyIssued 409 "Este recibo já foi emitido. Se estiver errado, anule-o antes de passar outro.",
@@ -191,6 +207,7 @@ field_codes! {
     SamePassword "Escolha uma palavra-passe diferente da atual.",
     /// Whoever knows the name would know the password.
     PasswordIsLogin "A palavra-passe não pode ser igual ao nome de entrada.",
+    InvalidUserCode "Use entre 1 e 30 caracteres: letras sem acentos, algarismos e ._@-.",
     InvalidLogin "Use entre 3 e 100 caracteres: letras sem acentos, algarismos e ._@+-.",
     // Only in receipts.
     /// `value` is what the lines add up to.
