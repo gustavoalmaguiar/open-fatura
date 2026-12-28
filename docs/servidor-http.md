@@ -283,7 +283,11 @@ O documento seguinte já sai com a chave nova, na mesma série. A chave pública
 
 **Em `http://localhost`, usa o Chrome, o Edge ou o Firefox.** O Safari [não guarda aí um cookie `Secure`](https://bugs.webkit.org/show_bug.cgi?id=232088), e ninguém consegue entrar. Com HTTPS não há este problema.
 
-**Para parar**, `SIGTERM` ou Ctrl-C. Deixa de aceitar pedidos, espera que acabe tudo o que já tinha começado e só depois sai. Uma verificação a meio é interrompida, e o arranque seguinte faz outra. No fim, escreve `stopped` nos registos. Quase sempre são segundos. Só se o Postgres desaparecer a meio é que pode esperar 5 minutos. Quem o gere pode ter um limite seu, e deve dar-lhe pelo menos um minuto. O Docker, por omissão, só dá [10 segundos](https://docs.docker.com/reference/cli/docker/container/stop/). Mesmo que o matem a meio de uma emissão, a base de dados grava tudo ou nada.
+**Para parar**, `SIGTERM` ou Ctrl-C. Deixa de aceitar pedidos, espera que acabe tudo o que já tinha começado e só depois sai. Uma verificação a meio é interrompida, e o arranque seguinte faz outra. No fim, escreve `stopped` nos registos. Quase sempre são segundos. Só se o Postgres desaparecer a meio é que pode esperar 5 minutos. Quem o gere pode ter um limite seu, e deve dar-lhe pelo menos um minuto. O Docker, por omissão, só dá [10 segundos](https://docs.docker.com/reference/cli/docker/container/stop/).
+
+**`stopped` só fala do `open-fatura`.** Antes de desligar a máquina ou de copiar os ficheiros da base de dados, pára também o programa de assinatura e o Postgres, por esta ordem. Uma cópia dos ficheiros com o Postgres a correr [não serve](https://www.postgresql.org/docs/18/backup-file.html). O [`pg_dump`](https://www.postgresql.org/docs/18/backup-dump.html) não precisa de nada parado.
+
+**Se `stopped` não aparecer, o que conta é o processo ter acabado.** Parado antes de escrever `ready at`, sai sem o dizer. Se o mataram, basta arrancá-lo outra vez. De uma emissão a meio, a base de dados grava tudo ou nada: quem a pediu emite o mesmo rascunho outra vez, e recebe o documento que já existe ou um novo, nunca os dois.
 
 `GET /health` diz só que o programa está vivo. Não pergunta nada à base de dados, ou quem o vigia reiniciava-o sem razão.
 
