@@ -101,7 +101,7 @@ impl Issuer {
         let mut tx = snapshot(&self.pool, company).await?;
         set_session(&mut tx, session).await?;
         let scope = Scope::read(&mut tx, request).await?;
-        let checked = check_snapshot(&self.keys, tx).await?;
+        let checked = check_snapshot(&self.keys, tx, false).await?;
         let mut tx = match checked {
             Ok(tx) => tx,
             Err(found) => {

@@ -1412,6 +1412,20 @@ async fn without_a_signature_no_number_is_used() {
     assert_eq!(issued.unwrap().receipt.document_number, "RG R/1");
 }
 
+/// Every version that signed something is registered, so one that isn't comes from a change.
+#[tokio::test]
+async fn a_receipt_can_not_have_a_key_that_signed_nothing() {
+    let mut it = receipts().await;
+    let invoice = it.it.issue().await;
+    let mut receipt = it.receive(&invoice, "10").await;
+    receipt.signature = "A".repeat(172);
+    receipt.key_version = 9;
+    it.forge(&mut receipt).await;
+    let problem = "RG R/1: its key never signed anything";
+    assert_eq!(it.verify().await, [problem]);
+    assert!(it.it.is_stopped().await);
+}
+
 /// Nothing says if a receipt is intact without its key, and that never stops a company. The next ones can have
 /// another key.
 #[tokio::test]

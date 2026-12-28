@@ -896,6 +896,9 @@ async fn an_unknown_key_does_not_hide_other_changes() {
     it.issue_in(1).await;
     it.tamper("update documents set customer_name = 'Outro' where document_number = 'FT B/1'")
         .await;
+    // One that signed something else, and that isn't here.
+    it.tamper("insert into signing_keys (version, public_key) values (2, 'another')")
+        .await;
     let mut unknown = Document {
         key_version: 2,
         ..first
@@ -1596,6 +1599,14 @@ async fn a_change_in_one_company_never_stops_the_others() {
         Document {
             signature: second.signature.clone(),
             ..first.clone()
+        },
+        // Every version that signed something is registered.
+        Document {
+            net: "5.02".into(),
+            gross: "29.17".into(),
+            signature: "A".repeat(172),
+            key_version: 9,
+            ..second.clone()
         },
     ] {
         let original = [&first, &second].into_iter().find(|it| it.id == changed.id);

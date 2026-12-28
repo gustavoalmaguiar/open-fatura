@@ -475,13 +475,13 @@ impl Checker {
 
     /// Checks every document and every cancellation of a company, and stops the company if one was
     /// changed. Issuing only checks the last one of the series, and what a note corrects. Exporting
-    /// SAF-T also does this.
+    /// SAF-T also does this, except for what needs `signing_keys`.
     ///
     /// Gives the first problem of each series, and the first one of the cancellations. It's empty if
     /// everything is intact.
     pub async fn verify(&self, company: Uuid) -> Result<Vec<String>, IssueError> {
         let tx = snapshot(&self.pool, company).await?;
-        match check_snapshot(&self.keys, tx).await? {
+        match check_snapshot(&self.keys, tx, true).await? {
             Ok(_) => Ok(Vec::new()),
             Err(found) => found.stop(begin(&self.pool, company).await?, company).await,
         }
@@ -489,13 +489,18 @@ impl Checker {
 }
 
 /// Checks the company as this transaction sees it. If it's intact, gives the transaction back, to go
-/// on reading the same. If not, gives what [`Found::stop`] needs.
+/// on reading the same. If not, gives what [`Found::stop`] needs. `sees_keys` is whether this account can
+/// read which versions are registered.
 pub(crate) async fn check_snapshot(
     keys: &Keys,
     mut tx: Transaction<'static, Postgres>,
+    sees_keys: bool,
 ) -> Result<Result<Transaction<'static, Postgres>, Found>, IssueError> {
     let mut found = Found::default();
-    let ended = check_everything(keys, &mut tx, &mut found).await;
+    let mut ended = check_everything(keys, &mut tx, &mut found).await;
+    if sees_keys && ended.is_ok() && found.unknown_key.is_some() {
+        ended = key_of_nothing(&mut tx, &mut found).await;
+    }
     if !found.problems.is_empty() {
         // Nothing was written, and the connection may be gone.
         found.ended = ended.err();
@@ -504,6 +509,30 @@ pub(crate) async fn check_snapshot(
     ended?;
     check_known(found.unknown_key)?;
     Ok(Ok(tx))
+}
+
+/// Whatever says that it has a key that never signed anything. The first document of a version registers it, in
+/// the same transaction, so it isn't a key that is missing here.
+async fn key_of_nothing(tx: &mut PgConnection, found: &mut Found) -> Result<(), sqlx::Error> {
+    let unregistered: Vec<(String, i32)> = sqlx::query_as(
+        "select distinct on (key_version) document_number, key_version from (
+             select document_number, key_version from documents where company_id = current_company()
+             union all
+             select document_number, key_version from receipts where company_id = current_company()
+         ) signed
+         where not exists (select from signing_keys k where k.version = signed.key_version)
+         order by key_version, document_number",
+    )
+    .fetch_all(tx)
+    .await?;
+    for (name, version) in unregistered {
+        let problem = format!("{name}: its key never signed anything");
+        found.problems.push(problem);
+        if found.unknown_key == Some(version.unsigned_abs()) {
+            found.unknown_key = None;
+        }
+    }
+    Ok(())
 }
 
 async fn check_everything(

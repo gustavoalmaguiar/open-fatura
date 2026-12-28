@@ -172,7 +172,7 @@ SABOTAGES = [
     ("log without a hash looks like no log", "servidor/migrations/0003_cancel.sql", "coalesce(details ->> 'content_hash', '')", "details ->> 'content_hash'", ["--test", "cancelling"]),
     ("time of the document not compared", "servidor/src/cancel.rs", "company_saved_at.max(last_saved_at)", "{ let _ = last_saved_at; company_saved_at }", ["--test", "cancelling"]),
     ("empty record in the log fails the check", "servidor/src/integrity.rs", "let document: Option<Uuid> = row.try_get(\"document_id\")?;\n                let document = document.unwrap_or_default();", "let document: Uuid = row.try_get(\"document_id\")?;", ["--test", "cancelling"]),
-    ("error half way hides the rest", "servidor/src/integrity.rs", "let ended = check_everything(keys, &mut tx, &mut found).await;", "check_everything(keys, &mut tx, &mut found).await?;\n    let ended: Result<(), sqlx::Error> = Ok(());", ["--test", "cancelling"]),
+    ("error half way hides the rest", "servidor/src/integrity.rs", "let mut ended = check_everything(keys, &mut tx, &mut found).await;", "check_everything(keys, &mut tx, &mut found).await?;\n    let mut ended: Result<(), sqlx::Error> = Ok(());", ["--test", "cancelling"]),
     ("previous signature reads the whole company", "servidor/migrations/0003_cancel.sql", "(select d.number - 1)", "d.number - 1", ["--test", "issuing"]),
     ("no lock on the document", "servidor/migrations/0008_people_issue.sql", "        for no key update;\n    -- Again,", "        ;\n    -- Again,", ["--test", "cancelling"]),
     ("cancellation time from the start of the transaction", "servidor/migrations/0008_people_issue.sql", "date_trunc('second', clock_timestamp());", "date_trunc('second', now());", ["--test", "cancelling"]),
@@ -275,7 +275,7 @@ SABOTAGES = [
     # SAF-T
     ("anyone exports", "servidor/src/saft.rs", "        if !sqlx::query_scalar(MAY_EXPORT).fetch_one(&mut *tx).await? {\n            return Err(IssueError::NotAllowed);\n        }\n        let row", "        let row", ["--test", "saft"]),
     ("stopped company exports", "servidor/src/saft.rs", "if row.try_get(\"stopped\")? {", "if row.try_get::<bool, _>(\"stopped\")? && false {", ["--test", "saft"]),
-    ("export without a check", "servidor/src/saft.rs", "let checked = check_snapshot(&self.keys, tx).await?;", "let checked: Result<_, crate::integrity::Found> = Ok(tx);", ["--test", "saft"]),
+    ("export without a check", "servidor/src/saft.rs", "let checked = check_snapshot(&self.keys, tx, false).await?;", "let checked: Result<_, crate::integrity::Found> = Ok(tx);", ["--test", "saft"]),
     ("company that stops meanwhile exports", "servidor/src/saft.rs", "if sqlx::query_scalar(stopped).fetch_one(&mut *tx).await? {", "if sqlx::query_scalar::<_, bool>(stopped).fetch_one(&mut *tx).await? && false {", ["--test", "saft"]),
     ("incomplete file with its name", "servidor/src/saft.rs", "partial.push(format!(\".{}.partial\", id.simple()));", "let _ = id; partial.push(\"\");", ["--test", "saft"]),
     ("incomplete file stays behind", "servidor/src/saft.rs", "let _ = fs::remove_file(&self.path);", "", ["--test", "saft"]),
@@ -1285,4 +1285,6 @@ SABOTAGES = [
     ("last receipt with a key that is not here hides one that is gone", "servidor/src/receipt.rs", "stored.map(|Json(stored)| stored.read()).transpose() {", "stored.map(|Json(stored)| {\n        let (issued, previous) = stored.read()?;\n        issued.receipt.check_signature(keys, previous.as_deref())?;\n        Ok((issued, previous))\n    }).transpose() {", ["--test", "receipts"]),
     ("receipt with a key that is not here hides the others", "servidor/src/receipt.rs", "            Err(Problem::UnknownKey(_)) => result = checked,\n            Err(Problem::Changed(_)) => return Ok(checked),", "            checked => return Ok(checked),", ["--test", "receipts"]),
     ("signature of a receipt left out of its hash", "servidor/src/receipt.rs", "            content_hash: String::new(),\n            ..self.clone()\n        };\n        sha256(&content)\n    }\n\n    /// The same fields", "            content_hash: String::new(),\n            signature: String::new(),\n            key_version: 0,\n            ..self.clone()\n        };\n        sha256(&content)\n    }\n\n    /// The same fields", ["--test", "receipts"]),
+    ("key that signed nothing", "servidor/src/integrity.rs", "    if sees_keys && ended", "    if false && sees_keys && ended", ["--test", "issuing"]),
+    ("receipt whose key signed nothing", "servidor/src/integrity.rs", "             select document_number, key_version from receipts where company_id = current_company()\n", "             select document_number, key_version from receipts where false\n", ["--test", "receipts"]),
 ]
