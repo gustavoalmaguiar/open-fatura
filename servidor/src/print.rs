@@ -5,7 +5,7 @@ use crate::integrity::Stored;
 use crate::issue::{FINAL_CONSUMER, FINAL_CONSUMER_NIF, IssueError, Issuer, qr_message, refuse};
 use crate::saft::decimal;
 use open_fatura_motor::saft::{Address, InvoiceType, SaftError};
-use open_fatura_motor::{Decimal, RoundingStrategy, printed_characters};
+use open_fatura_motor::{Decimal, printed_characters, to_cents};
 use serde::Serialize;
 use sqlx::types::Json;
 use sqlx::{Postgres, Row, Transaction};
@@ -444,16 +444,10 @@ fn rows(document: &Document, reasons: &mut Vec<String>) -> Result<Rows, IssueErr
     let mut rows = Vec::new();
     let has_one_date = operation_date(document).is_some();
     let is_credit = document.kind() == Some(InvoiceType::CreditNote);
-    for (line, amounts) in document.lines.iter().zip(document.line_amounts()?) {
-        let quantity = decimal(&line.quantity, "Quantity")?;
+    for line in &document.lines {
         let price = decimal(&line.unit_price, "UnitPrice")?;
         let discount = percent(&line.discount_percent)?;
-        let value = (|| {
-            let paid = Decimal::ONE_HUNDRED.checked_sub(discount)?;
-            let value = quantity.checked_mul(price)?.checked_mul(paid)?;
-            value.checked_mul(Decimal::new(1, 2))
-        })()
-        .ok_or(SaftError::InvalidField("UnitPrice"))?;
+        let value = line.amount();
         let tax = (
             line.tax_region.as_str(),
             line.vat_category.as_str(),
@@ -465,7 +459,7 @@ fn rows(document: &Document, reasons: &mut Vec<String>) -> Result<Rows, IssueErr
             quantity_of(line)?,
             format!("{} €", number(price, 2)),
             rate_of(line, reasons)?,
-            euros(&amounts.net.unwrap_or_default())?,
+            value.map_or_else(String::new, money),
         ];
         if has_discount {
             let discount = match discount.is_zero() {
@@ -496,17 +490,14 @@ fn vat_rows(document: &Document, reasons: &mut Vec<String>) -> Result<Rows, Issu
     let mut carried = Carried::default();
     let mut rows = Vec::new();
     let has_one_date = operation_date(document).is_some();
-    for (line, amounts) in document.lines.iter().zip(document.line_amounts()?) {
+    for line in &document.lines {
         let amount = |it: &Option<String>| {
             let text = it.as_deref().ok_or(SaftError::InvalidField("TaxBase"))?;
             decimal(text, "TaxBase")
         };
         let (charged, due) = (amount(&line.charged_vat)?, amount(&line.due_vat)?);
         // Never negative (2.2.6). The type of note says which way it goes.
-        let difference = charged
-            .checked_sub(due)
-            .ok_or(SaftError::InvalidField("TaxBase"))?
-            .abs();
+        let difference = line.amount();
         let charged_percent = line.charged_vat_percent.as_deref().unwrap_or_default();
         let charged_category = line.charged_vat_category.as_deref().unwrap_or_default();
         let tax = (
@@ -525,7 +516,7 @@ fn vat_rows(document: &Document, reasons: &mut Vec<String>) -> Result<Rows, Issu
                 money(charged),
                 rate_of(line, reasons)?,
                 money(due),
-                euros(&amounts.corrected_vat.unwrap_or_default())?,
+                difference.map_or_else(String::new, money),
             ],
             carried,
         });
@@ -534,9 +525,10 @@ fn vat_rows(document: &Document, reasons: &mut Vec<String>) -> Result<Rows, Issu
 }
 
 /// What the lines up to one of them add up to. It's rounded for each tax, as in the totals. All the lines
-/// together could be a cent away from them.
+/// together could be a cent away from them. After a line without an amount, it says nothing.
 #[derive(Default)]
 struct Carried<'a> {
+    is_unknown: bool,
     /// The exact sum of each region, category and rate, and the rounded one.
     taxes: BTreeMap<(&'a str, &'a str, Decimal), (Decimal, Decimal)>,
     total: Decimal,
@@ -547,12 +539,16 @@ impl<'a> Carried<'a> {
     fn with(
         &mut self,
         tax: (&'a str, &'a str, Decimal),
-        value: Decimal,
+        value: Option<Decimal>,
     ) -> Result<String, SaftError> {
+        self.is_unknown |= value.is_none();
+        let Some(value) = value.filter(|_| !self.is_unknown) else {
+            return Ok(String::new());
+        };
         let (exact, rounded) = self.taxes.entry(tax).or_default();
         let without = add(self.total, -*rounded)?;
         *exact = add(*exact, value)?;
-        *rounded = exact.round_dp_with_strategy(2, RoundingStrategy::MidpointAwayFromZero);
+        *rounded = to_cents(*exact);
         self.total = add(without, *rounded)?;
         Ok(money(self.total))
     }
@@ -623,10 +619,10 @@ fn euros(text: &str) -> Result<String, SaftError> {
     Ok(money(decimal(text, "GrossTotal")?))
 }
 
-/// In cents, as in the totals.
+/// In cents, as in the totals. If the totals get more decimal places (docs/duvidas-at.md, 3.4), the documents
+/// that already exist still have to come out with these.
 fn money(value: Decimal) -> String {
-    let cents = value.round_dp_with_strategy(2, RoundingStrategy::MidpointAwayFromZero);
-    format!("{} €", number(cents, 2))
+    format!("{} €", number(to_cents(value), 2))
 }
 
 /// The way numbers are written in Portugal: `1 234,5`. The spaces don't break the line.
@@ -665,5 +661,14 @@ mod tests {
             assert_eq!(number(value, places), expected);
         }
         assert_eq!(money(decimal("0.005", "").unwrap()), "0,01 €");
+    }
+
+    #[test]
+    fn a_line_without_an_amount_does_not_stop_the_page() {
+        let tax = ("PT", "NOR", Decimal::ONE);
+        let mut carried = Carried::default();
+        let mut with = |value| carried.with(tax, value).unwrap();
+        assert_eq!(with(Some(Decimal::ONE)), "1,00 €");
+        assert_eq!([with(None), with(Some(Decimal::ONE))], ["", ""]);
     }
 }

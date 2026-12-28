@@ -5,7 +5,7 @@ use crate::saft::{decimal, tax};
 use open_fatura_motor::saft::{Address, Customer, InvoiceType, SaftError};
 use open_fatura_motor::{
     AnyLine, Decimal, DocumentNumber, IssuedDocument, Line, LineTax, TaxSummary, Totals,
-    VatOnlyLine, parse_decimal, totals,
+    VatOnlyLine, line_net, parse_decimal, to_cents, totals,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -170,38 +170,60 @@ pub struct LineAmounts {
 }
 
 impl LineAmounts {
-    /// Rounded as if the document had only this line, so the rule is always the one of the totals.
+    /// Of a line that someone is still writing. If it has something wrong, it has no amount.
     pub(crate) fn of(line: &MotorLine) -> Self {
         /// A note can have a line with nothing to correct, but not when it's the only one (docs/duvidas-at.md,
         /// 7.17).
         const CENT: Decimal = Decimal::from_parts(1, 0, 0, false, 2);
-        match line {
-            MotorLine::Sale(line) => Self {
-                net: totals([line]).ok().map(|it| it.net.to_string()),
-                corrected_vat: None,
-            },
+        let amount = match line {
+            MotorLine::Sale(line) => line_net(line).ok(),
             MotorLine::VatOnly(line) => {
                 let alone = VatOnlyLine {
                     vat: line.vat.max(CENT),
                     ..*line
                 };
-                let is_right = totals([&alone]).is_ok();
-                Self {
-                    net: None,
-                    corrected_vat: is_right.then(|| line.vat.to_string()),
-                }
+                totals([&alone]).is_ok().then_some(line.vat)
             }
+        };
+        Self::shown(amount, matches!(line, MotorLine::VatOnly(_)))
+    }
+
+    fn shown(amount: Option<Decimal>, corrects_vat: bool) -> Self {
+        let amount = amount.map(|it| to_cents(it).to_string());
+        match corrects_vat {
+            true => Self {
+                net: None,
+                corrected_vat: amount,
+            },
+            false => Self {
+                net: amount,
+                corrected_vat: None,
+            },
         }
+    }
+}
+
+/// What a line that was issued costs or corrects, not rounded. The document exists, so whatever the engine
+/// refuses by now, there is still something to show.
+fn issued_amount(line: &MotorLine) -> Option<Decimal> {
+    match line {
+        MotorLine::VatOnly(line) => Some(line.vat),
+        MotorLine::Sale(line) => line_net(line).ok().or_else(|| {
+            // It loses digits that are far below a cent.
+            let paid = Decimal::ONE_HUNDRED.checked_sub(line.discount_percent)?;
+            let full = line.quantity.checked_mul(line.unit_price)?;
+            full.checked_mul(paid)?.checked_mul(Decimal::new(1, 2))
+        }),
     }
 }
 
 /// Whether the amounts of the lines, as they show, give the total. Each line is rounded by itself, and the
 /// totals only after adding up the lines of each rate, so they can be some cents apart. In a note that corrects
 /// only the VAT they always do, because each line already corrects whole cents.
-pub(crate) fn lines_add_up(lines: &[LineAmounts], totals: &Totals) -> bool {
+pub(crate) fn lines_add_up(lines: &[LineAmounts], net: Decimal) -> bool {
     let mut nets = lines.iter().filter_map(|it| it.net.as_deref());
     let sum = nets.try_fold(Decimal::ZERO, |sum, it| sum.checked_add(parse_decimal(it)?));
-    sum == Some(totals.net)
+    sum == Some(net)
 }
 
 /// A line that corrects only the VAT. `quantity` and the other amounts are the ones of
@@ -248,6 +270,33 @@ impl DocumentLine {
             due_vat: self.due_vat.clone()?,
         })
     }
+
+    /// As the engine takes it.
+    fn motor_line(&self) -> Result<MotorLine, SaftError> {
+        let (tax_region, vat_category, vat_percent) =
+            tax(&self.tax_region, &self.vat_category, &self.vat_percent)?;
+        if let Some(correction) = self.vat_correction() {
+            let due = LineTax {
+                tax_region,
+                vat_category,
+                vat_percent,
+            };
+            return vat_only_line(&self.quantity, due, &correction);
+        }
+        Ok(MotorLine::Sale(Line {
+            quantity: decimal(&self.quantity, "Quantity")?,
+            unit_price: decimal(&self.unit_price, "UnitPrice")?,
+            discount_percent: decimal(&self.discount_percent, "SettlementAmount")?,
+            tax_region,
+            vat_category,
+            vat_percent,
+        }))
+    }
+
+    /// What it costs, or the VAT that it corrects, not rounded. `None` never keeps a document from showing.
+    pub(crate) fn amount(&self) -> Option<Decimal> {
+        issued_amount(&self.motor_line().ok()?)
+    }
 }
 
 impl Document {
@@ -281,38 +330,18 @@ impl Document {
 
     /// The lines, as the engine takes them.
     pub(crate) fn motor_lines(&self) -> Result<Vec<MotorLine>, SaftError> {
-        let lines = self.lines.iter().map(|line| {
-            let (tax_region, vat_category, vat_percent) =
-                tax(&line.tax_region, &line.vat_category, &line.vat_percent)?;
-            if let Some(correction) = line.vat_correction() {
-                let due = LineTax {
-                    tax_region,
-                    vat_category,
-                    vat_percent,
-                };
-                return vat_only_line(&line.quantity, due, &correction);
-            }
-            Ok(MotorLine::Sale(Line {
-                quantity: decimal(&line.quantity, "Quantity")?,
-                unit_price: decimal(&line.unit_price, "UnitPrice")?,
-                discount_percent: decimal(&line.discount_percent, "SettlementAmount")?,
-                tax_region,
-                vat_category,
-                vat_percent,
-            }))
-        });
-        lines.collect()
+        self.lines.iter().map(DocumentLine::motor_line).collect()
     }
 
     /// The amount of each line, in the same order.
-    pub fn line_amounts(&self) -> Result<Vec<LineAmounts>, SaftError> {
-        let lines = self.motor_lines()?;
-        Ok(lines.iter().map(LineAmounts::of).collect())
+    pub fn line_amounts(&self) -> Vec<LineAmounts> {
+        let amounts = |it: &DocumentLine| LineAmounts::shown(it.amount(), it.charged_vat.is_some());
+        self.lines.iter().map(amounts).collect()
     }
 
     /// Whether what the lines show gives the total that was signed.
-    pub fn lines_add_up(&self) -> Result<bool, SaftError> {
-        Ok(lines_add_up(&self.line_amounts()?, &self.motor_totals()?))
+    pub fn lines_add_up(&self) -> bool {
+        parse_decimal(&self.net).is_some_and(|net| lines_add_up(&self.line_amounts(), net))
     }
 
     /// The totals that were signed. They aren't worked out again (Despacho n.º 8632/2014, 2.6.7).
@@ -360,8 +389,32 @@ impl Document {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use open_fatura_motor::{TaxRegion, VatCategory};
+
+    /// A document that was issued always shows, even with a line that the engine would now refuse.
+    #[test]
+    fn an_issued_line_has_an_amount_even_if_the_engine_refuses_it() {
+        let line = |quantity: &str, unit_price: &str| {
+            MotorLine::Sale(Line {
+                quantity: parse_decimal(quantity).unwrap(),
+                unit_price: parse_decimal(unit_price).unwrap(),
+                discount_percent: Decimal::TEN,
+                tax_region: TaxRegion::from_code("PT").unwrap(),
+                vat_category: VatCategory::from_code("NOR").unwrap(),
+                vat_percent: Decimal::from(23),
+            })
+        };
+        let long = line("1.23456789012345678", "2.34567890123456789");
+        assert_eq!(LineAmounts::of(&long), LineAmounts::default());
+        // 2.8959 less 10%.
+        let shown = issued_amount(&long).map(to_cents);
+        assert_eq!(shown.unwrap().to_string(), "2.61");
+        let largest = Decimal::MAX.to_string();
+        assert_eq!(issued_amount(&line(&largest, &largest)), None);
+    }
 
     /// If this fails, no document issued before the change matches its hash any more, and every
     /// company stops. Fix the code, not the test.

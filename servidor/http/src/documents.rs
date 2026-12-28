@@ -216,9 +216,8 @@ pub(crate) fn document(shown: ShownDocument) -> Result<contract::Document, Failu
             reason: line.correction_reason.clone()?,
         })
     });
-    let unreadable = |_| Failure::internal("the amounts of a document can't be read");
-    let line_amounts = document.line_amounts().map_err(unreadable)?;
-    let lines_add_up = document.lines_add_up().map_err(unreadable)?;
+    let line_amounts = document.line_amounts();
+    let lines_add_up = document.lines_add_up();
     let taxes = document.taxes.into_iter().map(tax);
     let kind = document.document_number.split(' ').next();
     Ok(contract::Document {

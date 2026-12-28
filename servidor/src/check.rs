@@ -231,7 +231,7 @@ impl Issuer {
                 net: sums.net.to_string(),
                 vat: sums.vat.to_string(),
                 gross: sums.gross.to_string(),
-                lines_add_up: lines_add_up(&lines, &sums),
+                lines_add_up: lines_add_up(&lines, sums.net),
             }),
             lines,
             draft: open,

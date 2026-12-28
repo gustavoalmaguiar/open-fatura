@@ -4,7 +4,7 @@
 
 use open_fatura_motor::{
     AnyLine, Decimal, Line, LineTax, TaxRegion, TaxSummary, TotalsError, VatCategory, VatOnlyLine,
-    totals,
+    line_net, to_cents, totals,
 };
 
 fn dec(value: &str) -> Decimal {
@@ -549,4 +549,15 @@ fn the_cents_of_a_correction_can_be_shared_without_negative_lines() {
         }
         assert_eq!(totals(&lines).unwrap().vat, dec(expected), "{price}");
     }
+}
+
+/// The VAT of each one has more digits than there are, and the one of both doesn't.
+#[test]
+fn what_a_line_costs_does_not_depend_on_its_vat() {
+    let first = line("1", "0.555555555555555555555555556", "0", "23");
+    let second = line("1", "0.444444444444444444444444444", "0", "23");
+    assert_eq!(totals([&first]), Err(TotalsError::TooPrecise));
+    assert_eq!(to_cents(line_net(&first).unwrap()).to_string(), "0.56");
+    assert_eq!(to_cents(line_net(&second).unwrap()).to_string(), "0.44");
+    assert_eq!(totals([&first, &second]).unwrap().net.to_string(), "1.00");
 }

@@ -74,8 +74,8 @@ async fn agree(it: &Setup, draft: Uuid) -> (DraftCheck, Option<Document>) {
                 [totals.net, totals.vat, totals.gross],
                 [&document.net, &document.vat, &document.gross].map(Clone::clone)
             );
-            assert_eq!(checked.lines, document.line_amounts().unwrap());
-            assert_eq!(totals.lines_add_up, document.lines_add_up().unwrap());
+            assert_eq!(checked.lines, document.line_amounts());
+            assert_eq!(totals.lines_add_up, document.lines_add_up());
             (checked, Some(document))
         }
         Err(
@@ -175,6 +175,24 @@ async fn each_line_says_its_amount_even_if_another_is_wrong() {
     );
     assert!(document.is_some());
 }
+
+/// The VAT of one of them alone needs too many digits, but the document only has the one of both.
+#[tokio::test]
+async fn a_line_has_an_amount_even_if_its_vat_alone_has_too_many_digits() {
+    let mut it = setup().await;
+    let draft = it.company.draft(&mut it.app).await;
+    run(&mut it, TOGETHER).await;
+    let (checked, document) = agree(&it, draft).await;
+    assert_eq!(nets(&checked), [Some("0.56"), Some("0.44")]);
+    let totals = checked.totals.unwrap();
+    assert_eq!((totals.net.as_str(), totals.lines_add_up), ("1.00", true));
+    assert!(document.is_some());
+}
+
+/// Two lines that are exactly 1 euro together.
+const TOGETHER: &str = "update draft_lines set quantity = 1, discount_percent = 0,
+    unit_price = case line_number when 1 then 0.555555555555555555555555556
+        else 0.444444444444444444444444444 end";
 
 /// Each one is rounded up, and the total only once.
 #[tokio::test]
