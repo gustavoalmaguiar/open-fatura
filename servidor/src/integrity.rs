@@ -283,6 +283,18 @@ pub(crate) struct Found {
 }
 
 impl Found {
+    /// Adds what has these keys, unless it already has another problem. They aren't keys that are missing here.
+    fn blame(&mut self, keys_of_nothing: Vec<(String, i32)>) {
+        for (name, version) in keys_of_nothing {
+            let is_known = |it: &String| it.starts_with(&format!("{name}: "));
+            if !self.problems.iter().any(is_known) {
+                let problem = format!("{name}: its key never signed anything");
+                self.problems.push(problem);
+            }
+            self.unknown_key = self.unknown_key.filter(|it| *it != version.unsigned_abs());
+        }
+    }
+
     /// Stops the company and gives the problems. `tx` can't be the one that found them, because it
     /// only reads.
     pub async fn stop(
@@ -494,31 +506,53 @@ impl Checker {
     /// everything is intact.
     pub async fn verify(&self, company: Uuid) -> Result<Vec<String>, IssueError> {
         let tx = snapshot(&self.pool, company).await?;
-        match check_snapshot(&self.keys, tx, true).await? {
-            Ok(_) => Ok(Vec::new()),
-            Err(found) => found.stop(begin(&self.pool, company).await?, company).await,
+        let mut found = match check_snapshot(&self.keys, tx).await {
+            Ok(Ok(_)) => return Ok(Vec::new()),
+            Ok(Err(found)) => found,
+            Err(IssueError::UnknownKey(version)) => Found {
+                unknown_key: Some(version),
+                ..Found::default()
+            },
+            Err(IssueError::Database(error)) => Found {
+                ended: Some(error),
+                ..Found::default()
+            },
+            Err(error) => return Err(error),
+        };
+        // In another transaction, because after an error Postgres answers nothing more in that one.
+        match self.keys_of_nothing(company).await {
+            Ok(unregistered) => found.blame(unregistered),
+            Err(error) => found.ended = found.ended.or(Some(error)),
         }
+        found.stop(begin(&self.pool, company).await?, company).await
+    }
+
+    /// The versions of the keys that never signed anything, each with something that says it has it. The first
+    /// document of a version registers it, in the same transaction.
+    async fn keys_of_nothing(&self, company: Uuid) -> Result<Vec<(String, i32)>, sqlx::Error> {
+        let mut tx = snapshot(&self.pool, company).await?;
+        sqlx::query_as(
+            "select distinct on (key_version) document_number, key_version from (
+                 select document_number, key_version from documents where company_id = current_company()
+                 union all
+                 select document_number, key_version from receipts where company_id = current_company()
+             ) signed
+             where not exists (select from signing_keys k where k.version = signed.key_version)
+             order by key_version, document_number",
+        )
+        .fetch_all(&mut *tx)
+        .await
     }
 }
 
 /// Checks the company as this transaction sees it. If it's intact, gives the transaction back, to go
-/// on reading the same. If not, gives what [`Found::stop`] needs. `sees_keys` is whether this account can
-/// read which versions are registered.
+/// on reading the same. If not, gives what [`Found::stop`] needs.
 pub(crate) async fn check_snapshot(
     keys: &Keys,
     mut tx: Transaction<'static, Postgres>,
-    sees_keys: bool,
 ) -> Result<Result<Transaction<'static, Postgres>, Found>, IssueError> {
     let mut found = Found::default();
-    // Before anything else, because after an error Postgres answers nothing more.
-    let unregistered = match sees_keys {
-        true => keys_of_nothing(&mut tx, &mut found).await?,
-        false => Vec::new(),
-    };
     let ended = check_everything(keys, &mut tx, &mut found).await;
-    // It isn't a key that is missing here.
-    let is_registered = |version: &u32| !unregistered.contains(version);
-    found.unknown_key = found.unknown_key.filter(is_registered);
     if !found.problems.is_empty() {
         // Nothing was written, and the connection may be gone.
         found.ended = ended.err();
@@ -527,31 +561,6 @@ pub(crate) async fn check_snapshot(
     ended?;
     check_known(found.unknown_key)?;
     Ok(Ok(tx))
-}
-
-/// Finds whatever says that it has a key that never signed anything, and gives the versions of those keys. The
-/// first document of a version registers it, in the same transaction.
-async fn keys_of_nothing(
-    tx: &mut PgConnection,
-    found: &mut Found,
-) -> Result<Vec<u32>, sqlx::Error> {
-    let unregistered: Vec<(String, i32)> = sqlx::query_as(
-        "select distinct on (key_version) document_number, key_version from (
-             select document_number, key_version from documents where company_id = current_company()
-             union all
-             select document_number, key_version from receipts where company_id = current_company()
-         ) signed
-         where not exists (select from signing_keys k where k.version = signed.key_version)
-         order by key_version, document_number",
-    )
-    .fetch_all(tx)
-    .await?;
-    let name = |(name, version): (String, i32)| {
-        let problem = format!("{name}: its key never signed anything");
-        found.problems.push(problem);
-        version.unsigned_abs()
-    };
-    Ok(unregistered.into_iter().map(name).collect())
 }
 
 async fn check_everything(
