@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["motor", "motor/wasm", "assinatura", "servidor", "servidor/contract", "servidor/http", "impressao"]
+members = ["motor", "motor/wasm", "assinatura", "servidor", "servidor/contract", "servidor/http", "servidor/protocol", "impressao"]
 
 [workspace.package]
 version = "0.0.0"
