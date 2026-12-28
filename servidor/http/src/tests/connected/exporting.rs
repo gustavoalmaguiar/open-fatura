@@ -156,7 +156,7 @@ async fn only_whoever_can_export_gets_a_file() {
     let got = server.send(&export(&other, chefe, 2026, Some(1))).await;
     got.refuses(request, Code::NotFound);
     let nobody = export(&server, chefe, 2026, Some(1));
-    let nobody = nobody.without("Cookie").with("Cookie", &made_up_cookie());
+    let nobody = nobody.cookie(&made_up_cookie());
     server.send(&nobody).await.refuses(request, Code::SignedOut);
     for body in [
         json!({"year": 2026}),

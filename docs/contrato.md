@@ -38,6 +38,14 @@ Sem o passo 3, o teste `the_files_of_the_screens_are_up_to_date` falha.
 - **O que se envia tem os campos todos, e só esses.** Um campo a mais ou em falta é recusado. Só `null` quer dizer vazio. Quem lê uma resposta ignora os campos que não conhece.
 - **A forma confere-se aqui, os valores no servidor.** Um rascunho pode ter uma quantidade que não se consegue emitir. O servidor diz tudo o que está errado, com a linha e o campo, em vez de o pedido parar no primeiro erro.
 - **A empresa vai no endereço**, para dois separadores com empresas diferentes nunca se confundirem.
+- **Cada pedido diz que entrada o ecrã está a usar**, no cabeçalho `Open-Fatura-Entry`. É o `entry` que `getSession` e `signIn` respondem. Os separadores de um browser partilham o cookie, por isso a página pode ser de outra entrada. Cada pedido é recusado, com `other_entry` e sem fazer nada, se a entrada não for a do cookie.
+  - **Vale também para ler** e para pedir o PDF, que só na primeira vez é o original.
+  - **É uma entrada, e não uma pessoa.** Quem sai e volta a entrar tem outra. Mudar a palavra-passe também dá outra. **Toda a resposta que muda o cookie traz o `entry` novo**, e o ecrã passa logo a usá-lo. Nem usar um código nem o passar do tempo o mudam.
+  - **Não é segredo.** Não serve para entrar, e dele não se chega ao cookie. Mesmo assim, não aparece nos registos.
+  - **Só não o levam** `signIn`, `getSession` e `aboutCode`. Em `redeemCode`, vai a `null` se ninguém entrou, e só conta ao aceitar um convite, que sem ele responde `signed_out`.
+  - **Nada se abre por ligação direta**, porque um endereço aberto pelo browser não leva cabeçalhos. Um ficheiro, como o PDF, pede-se com `fetch`.
+  - **Só vale em `/app`.** Quando houver `/api`, não usa o cookie nem este cabeçalho: cada pedido traz a sua credencial, e nenhum separador a partilha.
+  - **Depois de `other_entry`, o ecrã nunca repete sozinho com a entrada nova.** Guarda o que a pessoa escreveu, lê a sessão e mostra o nome com que está agora. Se for o mesmo, continua com a entrada nova. Se for outro, é a pessoa que decide se continua com ele ou se entra com o seu.
 - **Quem cria escolhe o identificador** (UUID). Repetir o pedido não cria dois.
 - **Gravar ou apagar um rascunho, gravar um cliente ou um artigo, mudar ou retirar uma pessoa e mudar a empresa leva a revisão que se leu**, em `If-Match: "3"`. Para criar, leva `If-None-Match: *`, que as pessoas e a empresa recusam, porque não se criam assim. Se outra pessoa gravou entretanto, a resposta é 412 e nada se grava. A impressão digital serve só para emitir, porque também muda quando se corrige a morada do cliente.
 - **Depois de um 412, o ecrã só pergunta o que for preciso.** O servidor recusa sempre, e quem junta as duas versões é o ecrã:
@@ -49,7 +57,7 @@ Sem o passo 3, o teste `the_files_of_the_screens_are_up_to_date` falha.
   - **Usar um código** (`redeemCode`): só serve uma vez. Se a resposta se perder, o ecrã tenta entrar com o nome e a palavra-passe escolhidos. Se era para aceitar um convite, volta a ler a sessão e vê se a empresa já lá está.
   - **Mudar a palavra-passe:** se a resposta se perder, o ecrã tenta entrar com a nova e, se não der, com a antiga.
   - **Pedir o PDF:** o segundo já não é o original, mesmo que o primeiro nunca tenha chegado.
-- **Nada pode falhar depois de o que se pediu estar feito.** Por isso, gravar um rascunho devolve só o identificador, a revisão e a hora, que saem da mesma transação. Usar um código devolve só o nome de entrada, e mudar a palavra-passe não devolve nada: o ecrã pede a seguir o que lhe faltar. Mudar uma pessoa ou a empresa devolve só a revisão nova.
+- **Nada pode falhar depois de o que se pediu estar feito.** Por isso, gravar um rascunho devolve só o identificador, a revisão e a hora, que saem da mesma transação. Usar um código devolve só o nome de entrada, e mudar a palavra-passe só a entrada nova: o ecrã pede a seguir o que lhe faltar. Mudar uma pessoa ou a empresa devolve só a revisão nova.
 - **Uma ficha só sobe de revisão quando alguém muda alguma coisa nela.** Um documento bloqueia parte da ficha sem a mudar, por isso não estraga o trabalho de quem a tem aberta. Gravar o que já lá está também não a sobe. Se a resposta se perder, o mesmo pedido volta a resultar, desde que ninguém tenha mudado a ficha entretanto. O mesmo identificador com outro conteúdo, ao criar, é 412. Um identificador que só exista noutra empresa conta como se não existisse. O código pode ir a `null`, e o servidor escolhe um. A morada que não se conhece também vai a `null`. O mesmo com `is_taxable_person`, que diz se o cliente é sujeito passivo de IVA: `null` é "não se sabe". Como o pedido leva os campos todos, o ecrã envia o que leu, para não apagar o que outra pessoa escreveu.
 - **Quem só lê** (`reader`) recebe `not_allowed` em tudo o que grava ou emite. Pode pedir o PDF e validar um rascunho.
 - **Só um administrador vê e gere as pessoas** e muda os dados da empresa. Os outros recebem `not_allowed`, também ao ler a lista. O seu próprio papel e o seu código estão na sessão, e o código de quem emitiu está em cada documento.
@@ -424,7 +432,8 @@ Uma venda é sempre o mesmo rascunho, e um recebimento é sempre o mesmo identif
 1. Se a resposta se perder, ou for `internal_error` ou `try_again`, repete o pedido poucas vezes, com pausas.
 2. Se ainda não tiver o documento, lê-o com o identificador. Se existir, mostra-o. Isto vale também quando a repetição recebe outra recusa qualquer, porque ela não diz o que aconteceu ao pedido perdido.
 3. Se não o encontrar, mostra a última recusa, se houve alguma, com o seu `support_id`, e ao lado: "Não sabemos se a fatura foi emitida. Volte a este rascunho e emita-o outra vez. Não crie outro." Num recibo: "Não sabemos se o recibo foi emitido. Volte a este recebimento e emita-o outra vez. Não comece outro."
-4. Esse aviso fica até haver documento. Se a leitura também for recusada, por exemplo com `signed_out`, o ecrã volta a procurar depois de a pessoa entrar.
+4. Esse aviso fica até haver documento. Se a leitura também for recusada, por exemplo com `signed_out` ou `other_entry`, o ecrã volta a procurar depois de a pessoa entrar.
+5. **Com `other_entry`, não emite outra vez por sua conta**, porque a fatura leva o código de quem a emite. Primeiro mostra o nome com que está, e só repete se a pessoa o disser.
 
 Uma recusa só se mostra sozinha, sem procurar o documento e sem o aviso, quando nenhuma resposta se perdeu nem houve `internal_error`.
 

@@ -148,6 +148,7 @@ async fn session_of(access: &Access, session: &Session) -> Result<Answer, Failur
         role: role(it.role),
     });
     Answer::json(&contract::Session {
+        entry: session.entry(),
         login: person.login,
         must_change_password: person.must_change_password,
         companies: companies.collect(),
@@ -202,7 +203,7 @@ pub(crate) async fn redeem_code(access: &Access, asked: &Asked) -> Result<Answer
             access.join(&code(&text)?, &login, password.expose()).await
         }
         contract::RedeemCode::Accept { code: text } => {
-            access.accept(asked.session()?, &code(&text)?).await
+            access.accept(asked.same_session()?, &code(&text)?).await
         }
         contract::RedeemCode::Recover {
             code: text,
@@ -232,7 +233,9 @@ pub(crate) async fn change_password(access: &Access, asked: &Asked) -> Result<An
     let session = asked.session()?;
     let changed = access.change_password(session, current.expose(), new.expose());
     let session = changed.await.map_err(|error| refused(error, "new"))?;
-    Ok(Answer::nothing().with_cookie(session::start(&session)?))
+    // Nothing here asks the database again: the password already changed.
+    let entry = session.entry();
+    Ok(Answer::json(&contract::NewEntry { entry })?.with_cookie(session::start(&session)?))
 }
 
 /// For the log of what runs without anyone asking.

@@ -1,0 +1,9 @@
+{
+  "status": 409,
+  "code": "other_entry",
+  "detail": "Entretanto, alguém entrou outra vez neste browser. Isto não foi feito. Veja com que nome está antes de continuar.",
+  "errors": [],
+  "to_confirm": [],
+  "retry_after": null,
+  "support_id": null
+}
