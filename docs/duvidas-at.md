@@ -109,7 +109,7 @@ Por agora, prevemos palavra-passe com mudança no primeiro acesso.
 
 **5.4. O utilizador pode mudar logótipo, cores, tipo de letra e rodapé sem o produtor validar?** O Despacho reserva o desenho dos modelos ao produtor (3.2.9).
 
-**5.5. Pode mostrar-se um rascunho ao cliente final no ecrã, com a indicação de que não tem valor fiscal?** O Despacho proíbe imprimi-lo (1.10).
+**5.5. Pode mostrar-se um rascunho ao cliente final no ecrã, com a indicação de que não tem valor fiscal?** O Despacho proíbe imprimi-lo (1.10). O [Decreto-Lei n.º 28/2019](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Decreto_Lei_28_2019.pdf) pede número, data, hora, preço, imposto e a indicação de que não são fatura aos documentos que sirvam para conferir mercadorias ou serviços, seja qual for o suporte em que o cliente os veja (artigo 7.º, n.º 2). Não sabemos se um rascunho mostrado no ecrã passa a ser um deles.
 Por agora, os rascunhos só são vistos por utilizadores do programa.
 
 **5.6. O que vai no campo Q do código QR de um recibo?** O campo é obrigatório e leva quatro caracteres da assinatura, mas os recibos não se assinam (Despacho, 1.1). A AT exige o código QR também nos recibos (pergunta frequente 4119).
@@ -175,6 +175,9 @@ Por agora, só o primeiro PDF que o programa faz é o original. Todos os outros 
 
 **6.12. Descarregar outra vez o PDF de uma fatura dá uma 2.ª via?** O Despacho manda que uma 2.ª via indique que não é um original (2.2.15). Esse ponto fala de "impressão" e de "reimpressão", e não diz se descarregar outra vez o mesmo ficheiro é uma delas.
 Por agora, sim, e é escolha nossa: só o primeiro PDF é o original, e o pedido responde qual deles é. Está em `servidor/contract/src/types.rs`, em `PrintedDocument`.
+
+**6.13. Como se calcula o dígito de controlo de um NIF, e há NIF válidos que falhem a conta?** O [Decreto-Lei n.º 14/2013](https://files.diariodarepublica.pt/1s/2013/01/01900/0054200548.pdf), lido a 27 de dezembro de 2026, só diz que o último dígito é de controlo nos NIF das pessoas singulares (artigo 4.º, n.º 1). Aos que a AT atribui a outras entidades, começados por 7, aplica a mesma regra "com as necessárias adaptações" (artigo 11.º, n.º 3). O das empresas é o NIPC, atribuído pelo Registo Nacional de Pessoas Coletivas (artigo 11.º, n.º 1), e essa regra não a lemos. A AT recusa numa das suas declarações os NIF que não respeitem o "algoritmo de validação do check-digit" ([manual da DMIS](https://info.portaldasfinancas.gov.pt/pt/apoio_ao_contribuinte/Outras_entidades/Suporte_tecnologico/Webservice/DMIS/Documents/Entrega_da_declaracao_DMIS.pdf), erro 1002). Não encontrámos nenhum texto oficial com a conta, nem a dizer se há exceções.
+Por agora, usamos a conta conhecida, de módulo 11, para todos, e só para avisar quem escreve o NIF de um cliente de Portugal. Nada é recusado por causa dela. Está em `motor/src/nif.rs`.
 
 ## Pedido 7: notas de crédito e de débito
 
