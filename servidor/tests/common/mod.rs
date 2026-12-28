@@ -392,7 +392,8 @@ fn kept_in(folder: &Path) -> Signer {
 }
 
 /// Another signing program, to take the place of the one for tests in the tests that don't use
-/// [`Signing::signer`].
+/// [`Signing::signer`]. With the one that signs real documents, `a_real_producer_takes_no_key_for_tests` fails,
+/// as it should: its keys aren't for tests.
 const OTHER_PROGRAM: &str = "OPEN_FATURA_TEST_SIGNING";
 const SIGNING_FOLDER: &str = "OPEN_FATURA_TEST_SIGNING_FOLDER";
 

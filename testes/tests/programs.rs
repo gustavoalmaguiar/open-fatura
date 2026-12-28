@@ -12,6 +12,7 @@ use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
 
 /// A folder that goes away at the end of the test.
 struct Folder(PathBuf);
@@ -96,15 +97,25 @@ fn never_puts_its_key_next_to_a_real_one() {
         fs::create_dir(&keys).unwrap();
         fs::write(keys.join("1.txt"), content).unwrap();
         let mut program = Command::new(env!("CARGO_BIN_EXE_open-fatura-assinatura-de-teste"));
-        let output = program.arg(&keys).arg(folder.0.join("s")).output().unwrap();
-        assert!(!output.status.success());
-        let why = String::from_utf8(output.stderr).unwrap();
+        program.arg(&keys).arg(folder.0.join("s"));
+        // If it took the folder it would never end, so this only waits for what it says first.
+        let program = program.stdout(Stdio::null()).stderr(Stdio::piped());
+        let mut running = Running(program.spawn().unwrap());
+        let mut why = String::new();
+        let mut errors = BufReader::new(running.0.stderr.take().unwrap());
+        let limit = Instant::now() + Duration::from_secs(20);
+        while running.0.try_wait().unwrap().is_none() && !folder.0.join("s").exists() {
+            assert!(Instant::now() < limit, "it neither ends nor starts");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(!folder.0.join("s").exists(), "it took the folder");
+        errors.read_line(&mut why).unwrap();
+        assert!(!running.0.wait().unwrap().success());
         assert!(
             why.starts_with("1.txt não é uma chave só para testes"),
             "{why}"
         );
         assert_eq!(fs::read_dir(&keys).unwrap().count(), 1);
-        assert!(!folder.0.join("s").exists());
     }
 }
 
