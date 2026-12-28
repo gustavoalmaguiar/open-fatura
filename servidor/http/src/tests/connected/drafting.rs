@@ -3,16 +3,6 @@
 
 use super::*;
 
-/// Not the one of the examples. The check digit is wrong, so nobody has it.
-const REAL: &str = "500000001";
-
-fn real_producer() -> Producer {
-    Producer {
-        nif: REAL.into(),
-        ..common::producer()
-    }
-}
-
 /// With a Postgres and a signing program that nobody else uses, for the tests that break them.
 async fn alone() -> Connected {
     let place = Arc::new(Place::new().await);
@@ -872,7 +862,8 @@ async fn know_key(server: &Connected, key: Option<&[u8]>) {
 async fn a_version_without_a_producer_only_shows() {
     let place = Arc::new(Place::new().await);
     let limits = Limits::default();
-    let server = Connected::start_by(real_producer(), place, limits, Screens::default()).await;
+    let server =
+        Connected::start_by(common::real_producer(), place, limits, Screens::default()).await;
     let mut ana = Browser::with(&server, &server.company.ana);
     let (issued, draft) = (ana.draft().await, ana.draft().await);
     let seen = ana.seen(issued).await;
@@ -905,7 +896,7 @@ async fn a_version_without_a_producer_only_shows() {
 #[tokio::test]
 async fn a_made_up_producer_never_mixes_with_another() {
     let limits = Limits::default();
-    let (real, nobody) = (real_producer(), crate::producer::producer());
+    let (real, nobody) = (common::real_producer(), crate::producer::producer());
     let refused = async |server: &Connected, producer: Producer| {
         let opened = Services::open(&server.place.outside, producer).await;
         opened.err().unwrap_or_default()

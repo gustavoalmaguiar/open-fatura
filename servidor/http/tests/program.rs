@@ -6,7 +6,7 @@
 mod common;
 
 use common::{APP, Company, Server, Signing};
-use open_fatura_servidor::is_migrated;
+use open_fatura_servidor::{Issuer, is_migrated};
 use sqlx::Executor;
 use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -49,6 +49,13 @@ impl Place {
             ("OPEN_FATURA_KEYS", self.signing.keys().into()),
         ]
     }
+}
+
+/// The program here has no producer, so it only takes what was issued by a version with a real one.
+async fn issuer(place: &Place) -> Issuer {
+    let Place { postgres, signing } = place;
+    let producer = common::real_producer();
+    common::issuer_by(producer, postgres, signing.key(), signing.program()).await
 }
 
 struct Running {
@@ -337,9 +344,9 @@ async fn a_wrong_start_says_why() {
 #[tokio::test]
 async fn it_checks_the_documents_when_it_starts() {
     let place = Place::new().await;
-    let Place { postgres, signing } = &place;
+    let postgres = &place.postgres;
     let company = Company::new(postgres, 1).await;
-    let issuer = common::issuer(postgres, signing.key(), signing.program()).await;
+    let issuer = issuer(&place).await;
     let mut app = postgres.connect(APP).await;
     for _ in 0..2 {
         let draft = company.draft(&mut app).await;
@@ -347,7 +354,6 @@ async fn it_checks_the_documents_when_it_starts() {
     }
     let mut admin = postgres.connect(common::ADMIN).await;
     let change = "set session_replication_role = replica;
-        update documents set issuer_nif = '500000001';
         update documents set customer_name = 'Outro' where number = 1";
     admin.execute(change).await.unwrap();
     let running = Running::start(&place);
@@ -366,9 +372,9 @@ async fn it_checks_the_documents_when_it_starts() {
 #[tokio::test]
 async fn the_log_says_which_company_stopped() {
     let place = Place::new().await;
-    let Place { postgres, signing } = &place;
+    let postgres = &place.postgres;
     let company = Company::new(postgres, 1).await;
-    let issuer = common::issuer(postgres, signing.key(), signing.program()).await;
+    let issuer = issuer(&place).await;
     let mut app = postgres.connect(APP).await;
     let mut admin = postgres.connect(common::ADMIN).await;
     let mut running = Running::start(&place);
@@ -484,15 +490,11 @@ async fn a_lost_key_comes_back_from_the_database() {
     };
     let (is_right, said) = run("recover-keys");
     assert!(!is_right && said.contains("ainda não tem chaves"), "{said}");
-    let issuer = common::issuer(
-        &place.postgres,
-        place.signing.key(),
-        place.signing.program(),
-    );
+    let issuer = issuer(&place).await;
     let mut app = place.postgres.connect(APP).await;
     let company = Company::new(&place.postgres, 1).await;
     let draft = company.draft(&mut app).await;
-    company.issue(&issuer.await, draft).await.unwrap();
+    company.issue(&issuer, draft).await.unwrap();
     // One that isn't the one in the folder, and one from before the database kept them.
     let second = Signing::with_version(&place.postgres, 2);
     let others = format!(
@@ -561,9 +563,14 @@ async fn a_lost_key_comes_back_from_the_database() {
     let mut child = program.env("OPEN_FATURA_KEYS", &keys).spawn().unwrap();
     let mut log = BufReader::new(child.stderr.take().unwrap()).lines();
     let said = log.next().unwrap().unwrap();
+    let no_producer = log.next().unwrap().unwrap();
     let ready = log.next().unwrap().unwrap();
     child.kill().unwrap();
     child.wait().unwrap();
     assert!(said.contains("which key version 3 is"), "{said}");
+    assert!(
+        no_producer.contains("não diz quem a produz"),
+        "{no_producer}"
+    );
     assert!(ready.starts_with("ready at "), "{ready}");
 }
