@@ -243,6 +243,7 @@ Anular um recibo segue as mesmas regras de uma fatura, e o que ele liquidou volt
 - **Usa as mesmas regras da emissão** (`examine`), por isso o que passa aqui é emitido, se nada mudar entretanto. Quase todos os testes que emitem um recibo perguntam antes e comparam as duas respostas.
 - **Lê tudo do mesmo instante.** Se alguém emitir outro recibo a meio, metade da resposta de antes e metade de depois parecia uma alteração na base de dados, e parava a empresa sem razão.
 - **Um recibo que já existe** dá sempre `AlreadyIssued`, mesmo com outro conteúdo.
+- **Para emitir é preciso a data que a pessoa viu.** Sem data, a verificação diz a de hoje. A emissão recusa: a meia-noite pode ter passado entretanto, e o recibo sairia com um dia que ninguém viu, até noutro ano.
 
 ### Ver os recibos e o que falta receber
 

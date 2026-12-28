@@ -1182,7 +1182,7 @@ export const examples = {
       "confirmed": [
         "clock_behind"
       ],
-      "date": null,
+      "date": "2026-12-28",
       "lines": [
         {
           "amount": "100.00",

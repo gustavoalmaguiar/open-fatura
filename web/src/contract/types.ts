@@ -1362,7 +1362,8 @@ export type ReceiptCheck = {
 export type ReceiptContent = {
   series_id: string,
   /**
-   * `null` for the day in which it's issued.
+   * `null` for today, but only to check. Issuing needs the one that `ReceiptCheck` showed, because midnight can
+   * come in between, and nobody issues a receipt with a day that they didn't see.
    */
   date: Day | null,
   lines: Array<ReceiptContentLine>,

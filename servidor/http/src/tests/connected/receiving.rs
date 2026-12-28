@@ -27,7 +27,7 @@ impl<'a> Receiving<'a> {
             .map(|(id, amount)| json!({"document_id": id, "amount": amount}))
             .collect();
         json!({
-            "series_id": self.series, "date": null, "lines": lines,
+            "series_id": self.series, "date": self.today, "lines": lines,
             "payments": [{"mechanism": "TB", "amount": received, "date": self.today}],
             "withholdings": [], "waives_withholding": false, "confirmed": [],
         })
@@ -317,7 +317,9 @@ async fn cancelling_a_receipt_says_all_that_is_missing() {
         ("required", "/reason"),
         ("original_not_recovered", "/original_recovered"),
     ];
+    let other = it.it.issue().await;
     for (request, id, reason, recovered, expected) in [
+        (Request::CancelDocument, other.id, " ", false, &both[..]),
         (Request::CancelReceipt, id, " ", false, &both[..]),
         (Request::CancelReceipt, id, " ", true, &both[..1]),
         (Request::CancelReceipt, id, "Engano", false, &both[1..]),
@@ -369,4 +371,27 @@ async fn whoever_only_reads_passes_no_receipts() {
         .ask_about(Request::GetReceipt, Uuid::now_v7(), Value::Null)
         .await;
     got.refuses(Request::GetReceipt, Code::NotFound);
+}
+
+/// Midnight can come between the two, and then it would have a day that nobody saw.
+#[tokio::test]
+async fn issuing_needs_the_day_that_checking_showed() {
+    let server = Connected::usual().await;
+    let mut it = Receiving::new(&server).await;
+    let invoice = it.it.issue().await;
+    let mut ana = Browser::with(&server, &server.company.ana);
+    let (id, mut body) = (Uuid::now_v7(), it.body(&[(invoice.id, "10")], "10"));
+    body["date"] = Value::Null;
+    let got = ana.ask_about(Request::CheckReceipt, id, body.clone()).await;
+    let check = got.answers(Request::CheckReceipt);
+    assert_eq!(
+        (&check["problems"], &check["date"]),
+        (&json!([]), &json!(it.today))
+    );
+    let got = ana.ask_about(Request::IssueReceipt, id, body.clone()).await;
+    let problem = got.refuses(Request::IssueReceipt, Code::InvalidReceipt);
+    assert_eq!(told(&errors(&problem)), [("required", "/date")]);
+    body["date"] = check["date"].clone();
+    let got = ana.ask_about(Request::IssueReceipt, id, body).await;
+    assert_eq!(got.answers(Request::IssueReceipt)["date"], json!(it.today));
 }

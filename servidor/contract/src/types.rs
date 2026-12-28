@@ -1106,7 +1106,8 @@ pub struct CancelDocument {
 #[serde(deny_unknown_fields)]
 pub struct ReceiptContent {
     pub series_id: Uuid,
-    /// `null` for the day in which it's issued.
+    /// `null` for today, but only to check. Issuing needs the one that `ReceiptCheck` showed, because midnight can
+    /// come in between, and nobody issues a receipt with a day that they didn't see.
     #[serde(deserialize_with = "nullable")]
     pub date: Option<Day>,
     pub lines: Vec<ReceiptContentLine>,
