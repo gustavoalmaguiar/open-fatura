@@ -87,12 +87,28 @@ pub(crate) fn refused(error: IssueError, company: Uuid) -> Failure {
     }
 }
 
-/// The reason can't be corrected after the document is cancelled, so whoever asks has to know what is wrong.
-pub(crate) fn refused_cancellation(error: IssueError, company: Uuid, reason: &str) -> Failure {
-    match (&error, check_reason(reason)) {
-        (IssueError::Invalid(_), Some(problem)) => invalid_fields(fields(vec![problem])),
-        _ => refused(error, company),
+/// The reason can't be corrected after the document is cancelled, so whoever asks has to know what is wrong. With
+/// everything at once: the library says one thing at a time.
+pub(crate) fn refused_cancellation(
+    error: IssueError,
+    company: Uuid,
+    reason: &str,
+    original_recovered: bool,
+) -> Failure {
+    if !matches!(
+        error,
+        IssueError::Invalid(_) | IssueError::OriginalNotRecovered
+    ) {
+        return refused(error, company);
     }
+    let name = "original_recovered";
+    let original = contract::FieldProblem::in_field(name, FieldCode::OriginalNotRecovered);
+    let mut errors = fields(check_reason(reason).into_iter().collect());
+    errors.extend((!original_recovered).then_some(original));
+    if errors.is_empty() {
+        return refused(error, company);
+    }
+    invalid_fields(errors)
 }
 
 fn invalid_field(name: &str, code: FieldCode) -> Failure {
@@ -467,7 +483,8 @@ mod tests {
     #[test]
     fn a_refused_cancellation_says_what_to_do() {
         let of = |error, reason: &str| {
-            let failure = refused_cancellation(error, Uuid::nil(), reason);
+            let is_back = !matches!(error, IssueError::OriginalNotRecovered);
+            let failure = refused_cancellation(error, Uuid::nil(), reason, is_back);
             let error = failure.problem.errors[0].clone();
             (failure.problem.code, error.code, error.pointer)
         };
@@ -479,7 +496,7 @@ mod tests {
             (IssueError::HasLaterNotes, "", FieldCode::HasLaterNotes, ""),
             (
                 IssueError::OriginalNotRecovered,
-                "",
+                "x",
                 FieldCode::OriginalNotRecovered,
                 "/original_recovered",
             ),

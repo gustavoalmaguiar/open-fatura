@@ -18,6 +18,10 @@
         "date": "2026-12-22",
         "customer_id": "01980000-0000-7000-b000-000000000001",
         "customer_name": "Cliente de Exemplo, Lda.",
+        "corrects": {
+          "id": "01980000-0000-7000-a000-000000000009",
+          "document_number": "FT FORMACAO/6"
+        },
         "cash_vat": false,
         "total": "123.00",
         "credited": "0.00",
@@ -32,6 +36,7 @@
         "date": "2026-12-28",
         "customer_id": "01980000-0000-7000-b000-000000000001",
         "customer_name": "Cliente de Exemplo, Lda.",
+        "corrects": null,
         "cash_vat": false,
         "total": "591.48",
         "credited": "0.00",
