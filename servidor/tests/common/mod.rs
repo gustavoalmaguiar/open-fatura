@@ -152,6 +152,14 @@ impl Server {
         }
     }
 
+    fn quit(&mut self) {
+        // SIGQUIT: stop at once. What's in the folder doesn't matter any more.
+        let _ = Command::new("kill")
+            .args(["-QUIT", &self.process.id().to_string()])
+            .status();
+        let _ = self.process.wait();
+    }
+
     fn options(&self, database: &str, role: &str) -> PgConnectOptions {
         PgConnectOptions::new_without_pgpass()
             .socket(&self.folder)
@@ -174,16 +182,25 @@ impl Server {
 impl Drop for Server {
     fn drop(&mut self) {
         if let Ok(Some(_)) = self.process.try_wait() {
-            // After `crash`, only another server in the same folder would give the memory back.
-            if let Some(memory) = self.memory() {
-                let _ = Command::new("ipcrm").args(["-m", &memory]).status();
+            // After `crash`, only another server in the same folder gives back the memory and, on a Mac, the
+            // semaphores.
+            if self.memory().is_some() {
+                self.process = run(&self.folder);
+                let start = Instant::now();
+                let is_up = |log: String| log.contains("database system was");
+                while !fs::read_to_string(self.folder.join("log")).is_ok_and(is_up)
+                    && start.elapsed().as_secs() < 10
+                {
+                    if let Ok(Some(_)) = self.process.try_wait() {
+                        // A process of the old one is still dying.
+                        self.process = run(&self.folder);
+                    }
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                self.quit();
             }
         } else {
-            // SIGQUIT: stop at once. What's in the folder doesn't matter any more.
-            let _ = Command::new("kill")
-                .args(["-QUIT", &self.process.id().to_string()])
-                .status();
-            let _ = self.process.wait();
+            self.quit();
         }
         let _ = fs::remove_dir_all(&self.folder);
     }
