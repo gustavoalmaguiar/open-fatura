@@ -58,18 +58,24 @@ Sem o passo 3, o teste `the_files_of_the_screens_are_up_to_date` falha.
 |---|---|
 | `problems` | Tudo o que impede a emissão |
 | `warnings` | O que é permitido, mas pode ser engano. Não impede nada |
-| `to_confirm` | Os avisos que alguém tem de confirmar. Vão em `confirmed`, ao emitir. Também estão em `warnings`, com o campo |
+| `to_confirm` | Os avisos que alguém tem de confirmar. Vão em `confirmed`, ao emitir. Também estão em `warnings`, com o campo e o texto. Se só se descobrirem ao emitir ou ao anular, a recusa é `needs_confirmation`, e o texto vem em `errors` |
 
 ### Recibos
 
 Não há rascunhos de recibos. O ecrã escolhe o identificador quando a pessoa começa a registar o que recebeu, envia o mesmo conteúdo a `checkReceipt` e a `issueReceipt`, e junta em `confirmed` o que a pessoa confirmou. `checkReceipt` devolve as mesmas três listas de um rascunho.
 
 - **O mesmo identificador com o mesmo conteúdo dá o mesmo recibo.** Com outro conteúdo é `already_issued`, e o ecrã mostra o recibo que existe. Comparam-se a série, a data, a dispensa de retenção e, pela mesma ordem, as linhas, os pagamentos e as retenções. Os valores comparam-se como números: `"10.5"` é igual a `"10.50"`. Uma data a `null` é igual à que o recibo ficou a ter, mesmo que já seja outro dia. `confirmed` não conta.
-- **`received` é o que os recibos já liquidaram**, com o que o cliente reteve. Uma fatura de 1230 euros com 230 de retenção fica paga com 1000.
-- **`outstanding` nunca é negativo.** Se uma fatura paga receber depois uma nota de crédito, fica a zero e o resto aparece em `to_return`, a devolver. Nenhum recibo trata dessa devolução.
+- **Um recebimento igual a outro pede confirmação** (`repeated_receipt`). Acontece se já houver um recibo ativo com o mesmo documento, o mesmo valor nessa linha e a mesma data em algum pagamento. Num recibo só com retenção, conta a data do recibo. É para quem perdeu a página e começou outra vez. Repetir o mesmo identificador nunca o dá, porque devolve o recibo que existe.
+- **O que se recebeu e o que se liquidou não são o mesmo.** `settled` junta o que entrou e o que o cliente reteve. Uma fatura de 861 euros, dos quais 161 são de IVA, fica paga com 700 se o cliente retiver 161.
+- **`payments` pode ir vazio** quando o recibo é só da retenção, por exemplo se alguém se esqueceu dela no anterior.
+- **`outstanding` nunca é negativo.** Se uma fatura paga receber depois uma nota de crédito, fica a zero e o resto aparece em `to_return`. **O programa não regista devoluções**, por isso esse valor pode já ter sido devolvido, e o ecrã tem de o dizer. Os dois também vêm em cada documento, para se saber se está pago. São `null` nas notas de crédito e no que foi anulado.
+- **O que falta receber e o que há a devolver nunca vêm na mesma lista.** `listOutstanding` mostra só o que tem algo por receber. Com `filter=to_return`, mostra só o que tem algo a devolver.
+- **Um adiantamento não é um recibo.** O que se recebe antes de entregar os bens ou de prestar o serviço pede uma fatura, no próprio dia. Por isso, um recibo refere sempre um documento que já existe, e quem recebeu a mais regista só a parte que o paga.
 - **`listOutstanding` sem cliente mostra os documentos de todos**, por páginas. É a única maneira de encontrar os de consumidores finais, que não têm ficha. Vão por data e, dentro dela, por número. Duas séries podem ter o mesmo número no mesmo dia, por isso o cursor leva também o identificador. Guarda a posição, e não o documento: se ele for recebido entre duas páginas, a seguinte continua no sítio certo.
 - **Um documento em IVA de caixa aparece na lista**, com `cash_vat`, para ninguém o dar por perdido. Ainda não se pode receber.
-- **`waives_withholding` diz que a pessoa aproveita a dispensa de retenção.** O recibo leva então a frase que a lei fixa: "Sem retenção, nos termos do n.º 1 do artigo 101.º-B do Código do IRS." Só vale para quem prevê ganhar pouco no ano e para o reembolso de despesas, e pode ir ao lado de retenções sobre o resto. Abaixo de 25 euros a dispensa é automática e não pede frase nenhuma, por isso o ecrã não pergunta.
+- **Um cliente que esteja no regime de IVA de caixa pode pedir um recibo com o IVA separado**, mesmo que a fatura não seja desse regime. O programa ainda não o faz e não sabe que cliente o vai pedir. O ecrã avisa disso antes de emitir.
+- **`waives_withholding` diz que a pessoa aproveita a dispensa de retenção.** O recibo leva então a frase que a lei fixa: "Sem retenção, nos termos do n.º 1 do artigo 101.º-B do Código do IRS." Vale para o reembolso de despesas e para quem prevê ganhar no ano menos do que o limite do artigo 53.º do Código do IVA. Neste segundo caso, não a pode usar quem chegou a esse limite no ano anterior, e deixa de valer no mês a seguir a chegar lá. O programa não sabe quanto a pessoa ganhou, por isso é ela que o confirma. Pode ir ao lado de retenções sobre o resto.
+- **Quando a retenção seria inferior a 25 euros, não se retém e o recibo não leva frase.** Os 25 euros são o valor da retenção, e não o do recibo. Como o programa não calcula a retenção, o ecrã não sabe quando calar a pergunta: explica a regra ao lado dela.
 - **`listReceipts` com `document_id`** encontra os recibos de um documento. É o que o ecrã mostra a quem recebe `has_receipts`.
 - **Anular é só para administradores.** O pedido leva o motivo, a confirmação de que o original não ficou com o cliente e os avisos confirmados. `CancelDocument` e `Cancellation` servem também para anular faturas e notas, quando houver esse pedido.
 - **Cabem cerca de 700 documentos num recibo**, porque o programa lê até 64 KB por pedido. Acima disso é `too_large`.
@@ -83,18 +89,21 @@ O que vem da lei ou da AT, e o que é escolha nossa:
 | Um recibo é de um só cliente | A mesma portaria, 4.4.4.13. Exigir a mesma ficha, e não só o mesmo NIF, é escolha nossa |
 | Recibos de faturas e notas de débito | A [AT](https://info.portaldasfinancas.gov.pt/pt/apoio_contribuinte/questoes_frequentes/Pages/faqs-00082.aspx) diz como se registam (pergunta 2791). Também deixa mencionar uma nota de crédito da mesma fatura (2793): não o fazer é escolha nossa |
 | Avisar de uma data futura e confirmar um relógio atrasado | Despacho n.º 8632/2014, 3.4.2 e 3.4.3 |
-| Um recibo em IVA de caixa separa o IVA | Decreto-Lei n.º 71/2013, anexo, artigo 6.º, n.º 3. Ainda não o fazemos, por isso recusa-se |
-| A frase da dispensa de retenção | [Código do IRS](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/codigos_tributarios/cirs_rep/Pages/irs101b.aspx), artigo 101.º-B, n.º 2, para as alíneas a) e b) do n.º 1. A dos 25 euros é a alínea d). Aberto a 28 de dezembro de 2026 |
-| Confirmar que o original de um recibo anulado não ficou com o cliente | Escolha nossa. A pergunta 2764 da AT di-lo dos "documentos", sem dizer se conta com os recibos ([dúvida 5.13](duvidas-at.md)) |
+| Um recibo em IVA de caixa separa o IVA. O que se passa a um cliente que esteja no regime também, se ele o pedir | [Decreto-Lei n.º 71/2013](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Decreto_Lei_71_2013.pdf), anexo, artigo 6.º, n.º 3. Ainda não fazemos nenhum dos dois: o primeiro é recusado, e do segundo o ecrã avisa |
+| Um adiantamento pede fatura na data em que se recebe | Código do IVA, artigos [29.º](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/codigos_tributarios/civa_rep/Pages/iva29.aspx), n.º 1, alínea b), e [36.º](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/codigos_tributarios/civa_rep/Pages/iva36.aspx), n.º 1, alínea c) |
+| A frase da dispensa de retenção | [Código do IRS](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/codigos_tributarios/cirs_rep/Pages/irs101b.aspx), artigo 101.º-B, n.º 2, para as alíneas a) e b) do n.º 1. Os 25 euros são da alínea d), e quem não pode usar a a) está no n.º 3 |
+| Uma retenção diz sempre a lei em que se baseia (`description`) | A Portaria pede-o, mas não o torna obrigatório (4.4.4.16.2). Exigi-lo é escolha nossa, e o ecrã sugere o texto |
+| Confirmar que o original de um recibo anulado não ficou com o cliente | Escolha nossa. A pergunta 2764 da AT di-lo dos "documentos", sem dizer se conta com os recibos ([dúvida 5.13](duvidas-at.md)). Pedir a quem o recebeu por email que o apague também |
 | O motivo de uma anulação | A Portaria dá-lhe 50 caracteres (4.4.4.9.3). Exigi-lo é escolha nossa |
 | Um pagamento não é posterior ao recibo, nem o recibo anterior ao documento (`payment_after_receipt` e `before_document`) | Escolha nossa |
 | Pagamentos e retenções dão a soma das linhas | Escolha nossa |
-| Nunca se recebe mais do que falta | Escolha nossa |
+| Nunca se recebe mais do que falta (`more_than_outstanding`), nem nada do que já está pago (`already_paid`) | Escolha nossa |
+| Confirmar um recebimento igual a outro | Escolha nossa |
 | A consumidor final, um só documento por recibo | Escolha nossa: não se sabe se dois consumidores finais são a mesma pessoa |
 | Não se anula um documento com recibos ativos (`has_receipts`) | Escolha nossa. O Despacho só o proíbe quando há notas (3.3.8, [dúvida 5.12](duvidas-at.md)) |
 | Só um administrador anula | Escolha nossa |
 
-As outras ligações foram abertas a 27 de dezembro de 2026.
+As ligações para o Código do IRS, o Código do IVA e o Decreto-Lei n.º 71/2013 foram abertas a 28 de dezembro de 2026. As outras, a 27.
 
 ## Erros
 
@@ -197,7 +206,7 @@ O contrato não apanha isto sozinho. O [programa](servidor-http.md) já trata da
 - que emitir um rascunho apagado responde `draft_deleted`. `Issuer::issue` só diz que não o encontrou, por isso é preciso perguntar a `draft_fate`;
 - recusar a gravação de um rascunho que seja uma nota, com `unsupported_type`: estes tipos só sabem escrever faturas, e apagavam o que ela corrige.
 
-Ficam de fora anular faturas e notas, os recibos em IVA de caixa, exportar o SAF-T, notas de crédito e de débito, gerir pessoas e credenciais. `/health` não está na tabela, porque nenhum ecrã o usa.
+Ficam de fora anular faturas e notas, os recibos em IVA de caixa ou pedidos por clientes desse regime, registar devoluções, exportar o SAF-T, notas de crédito e de débito, gerir pessoas e credenciais. `/health` não está na tabela, porque nenhum ecrã o usa.
 
 ## Porquê assim
 

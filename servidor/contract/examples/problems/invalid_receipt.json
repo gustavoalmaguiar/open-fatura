@@ -9,7 +9,7 @@
       "line": null,
       "field": "payments",
       "value": "691.48",
-      "detail": "O que recebeu, mais o que o cliente reteve, tem de dar 691,48 euros, que é a soma das linhas. Corrija os valores."
+      "detail": "As linhas somam 691,48 euros, e o que recebeu, com o que o cliente reteve, tem de dar o mesmo. Veja se falta um documento ou uma retenção. Se recebeu a mais, registe só a parte que paga estes documentos."
     },
     {
       "code": "more_than_outstanding",

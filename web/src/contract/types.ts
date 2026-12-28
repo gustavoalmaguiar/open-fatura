@@ -222,6 +222,17 @@ export type Document = {
   lines: Array<DocumentLine>,
   totals: Totals,
   /**
+   * What is still to be received, as in `OutstandingDocument`: zero in an invoice that was paid. `null`,
+   * like the next one, in what isn't received by itself: credit notes, and documents that were
+   * cancelled.
+   */
+  outstanding: Decimal | null,
+  /**
+   * What the credit notes and the receipts have above the total. The program doesn't know if it was
+   * already given back.
+   */
+  to_return: Decimal | null,
+  /**
    * `null` if it still counts. Whoever shows a cancelled one has to say so.
    */
   cancellation: Cancellation | null,
@@ -354,6 +365,11 @@ export type DocumentSummary = {
    * offered as the last invoice of the customer.
    */
   is_credited: boolean,
+  /**
+   * As in `Document`.
+   */
+  outstanding: Decimal | null,
+  to_return: Decimal | null,
 };
 
 /**
@@ -572,10 +588,12 @@ export type FieldCode = "required"
   | "refused"
   | "future_date"
   | "clock_behind"
+  | "repeated_receipt"
   | "same_password"
   | "password_is_login"
   | "invalid_login"
   | "does_not_add_up"
+  | "already_paid"
   | "more_than_outstanding"
   | "zero"
   | "not_receivable"
@@ -692,6 +710,10 @@ export type ListOutstanding = {
    */
   customer_id: string | null,
   /**
+   * Without it, `outstanding`.
+   */
+  filter: OutstandingFilter | null,
+  /**
    * The `next` of the page before.
    */
   after: string | null,
@@ -763,19 +785,27 @@ export type OutstandingDocument = {
    */
   credited: Decimal,
   /**
-   * What the receipts settled, with what was withheld.
+   * What the receipts settled: what was received, and what was withheld.
    */
-  received: Decimal,
+  settled: Decimal,
   /**
    * What a receipt can still have. Never below zero.
    */
   outstanding: Decimal,
   /**
    * What the credit notes and the receipts have above the total. An invoice that was paid can have a
-   * credit note afterwards. No receipt settles this.
+   * credit note afterwards. The program doesn't keep what was given back, so the customer may already
+   * have it, and the screen says so.
    */
   to_return: Decimal,
 };
+
+/**
+ * Which documents to list. The two are never together, because one is money to ask for and the other is
+ * money to give back.
+ */
+export type OutstandingFilter = "outstanding"
+  | "to_return";
 
 /**
  * Part of a list. It doesn't say how many there are, because counting reads all of them.
@@ -855,6 +885,9 @@ export type Problem = {
    * In Portuguese, to show to people.
    */
   detail: string,
+  /**
+   * What to correct or, in `needs_confirmation`, the text of each one in `to_confirm`.
+   */
   errors: Array<FieldProblem>,
   /**
    * The ones that someone still has to confirm.
@@ -966,6 +999,9 @@ export type ReceiptContent = {
    */
   date: Day | null,
   lines: Array<ReceiptContentLine>,
+  /**
+   * Empty if it's only for what was withheld, such as when someone forgot it in the last receipt.
+   */
   payments: Array<Payment>,
   withholdings: Array<Withholding>,
   /**
@@ -973,8 +1009,9 @@ export type ReceiptContent = {
    * earn little in the year, and the reimbursement of expenses. The receipt has to say so, with the
    * words of article 101-B(2): "Sem retenção, nos termos do n.º 1 do artigo 101.º-B do Código do IRS."
    *
-   * It can come together with withholdings, for the rest of what was received. Below 25 euros, tax isn't
-   * withheld anyway (101-B(1)(d)) and the receipt says nothing, so the screen doesn't ask for this.
+   * It can come together with withholdings, for the rest of what was received. When the tax to withhold
+   * is below 25 euros, whatever the receipt adds up to, nobody withholds it and the receipt says nothing
+   * (101-B(1)(d)). The program doesn't work out the tax, so the screen can't know when not to ask.
    */
   waives_withholding: boolean,
   /**
@@ -1316,7 +1353,8 @@ export type VatCorrection = {
  * Someone has to confirm it. The codes are the same as in `FieldCode`.
  */
 export type Warning = "future_date"
-  | "clock_behind";
+  | "clock_behind"
+  | "repeated_receipt";
 
 /**
  * Tax that the customer kept, to hand it over to the state.
@@ -1325,7 +1363,8 @@ export type Withholding = {
   kind: WithholdingKind,
   /**
    * The law it's based on or, in stamp duty, the code of the item in its table. Up to 60 characters
-   * (Portaria n.º 302/2016, annex I, 4.4.4.16.2).
+   * (Portaria n.º 302/2016, annex I, 4.4.4.16.2). It can't be empty, which is our choice. The screen
+   * suggests it.
    */
   description: string,
   amount: Decimal,

@@ -574,6 +574,10 @@ pub enum Warning {
     FutureDate,
     /// The clock of the server is behind the last document (3.4.3).
     ClockBehind,
+    /// Only when issuing a receipt, and our choice: there is already another one, that still counts, with
+    /// the same document, the same amount in its line and the same date in some payment. Without payments,
+    /// it's the date of the receipt. Asking again with the same identifier never gives this.
+    RepeatedReceipt,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -635,6 +639,9 @@ pub struct DocumentSummary {
     /// Some credit note over this invoice still counts, even if it's only for part of it. Then it isn't
     /// offered as the last invoice of the customer.
     pub is_credited: bool,
+    /// As in `Document`.
+    pub outstanding: Option<Decimal>,
+    pub to_return: Option<Decimal>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -667,6 +674,13 @@ pub struct Document {
     pub corrects: Option<DocumentCorrection>,
     pub lines: Vec<DocumentLine>,
     pub totals: Totals,
+    /// What is still to be received, as in `OutstandingDocument`: zero in an invoice that was paid. `null`,
+    /// like the next one, in what isn't received by itself: credit notes, and documents that were
+    /// cancelled.
+    pub outstanding: Option<Decimal>,
+    /// What the credit notes and the receipts have above the total. The program doesn't know if it was
+    /// already given back.
+    pub to_return: Option<Decimal>,
     /// `null` if it still counts. Whoever shows a cancelled one has to say so.
     pub cancellation: Option<Cancellation>,
     /// Someone already asked for the PDF, so the next one won't be the original.
@@ -778,14 +792,16 @@ pub struct ReceiptContent {
     #[serde(deserialize_with = "nullable")]
     pub date: Option<Day>,
     pub lines: Vec<ReceiptContentLine>,
+    /// Empty if it's only for what was withheld, such as when someone forgot it in the last receipt.
     pub payments: Vec<Payment>,
     pub withholdings: Vec<Withholding>,
     /// The person makes use of the waiver of the Código do IRS, article 101-B(1)(a) or (b): who expects to
     /// earn little in the year, and the reimbursement of expenses. The receipt has to say so, with the
     /// words of article 101-B(2): "Sem retenção, nos termos do n.º 1 do artigo 101.º-B do Código do IRS."
     ///
-    /// It can come together with withholdings, for the rest of what was received. Below 25 euros, tax isn't
-    /// withheld anyway (101-B(1)(d)) and the receipt says nothing, so the screen doesn't ask for this.
+    /// It can come together with withholdings, for the rest of what was received. When the tax to withhold
+    /// is below 25 euros, whatever the receipt adds up to, nobody withholds it and the receipt says nothing
+    /// (101-B(1)(d)). The program doesn't work out the tax, so the screen can't know when not to ask.
     pub waives_withholding: bool,
     /// The warnings that the person saw and accepted. Checking doesn't look at them.
     pub confirmed: Vec<Warning>,
@@ -859,7 +875,8 @@ pub enum PaymentMechanism {
 pub struct Withholding {
     pub kind: WithholdingKind,
     /// The law it's based on or, in stamp duty, the code of the item in its table. Up to 60 characters
-    /// (Portaria n.º 302/2016, annex I, 4.4.4.16.2).
+    /// (Portaria n.º 302/2016, annex I, 4.4.4.16.2). It can't be empty, which is our choice. The screen
+    /// suggests it.
     pub description: String,
     pub amount: Decimal,
 }
@@ -979,6 +996,18 @@ pub struct ReceiptSummary {
     pub is_cancelled: bool,
 }
 
+/// Which documents to list. The two are never together, because one is money to ask for and the other is
+/// money to give back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum OutstandingFilter {
+    /// With something still to be received.
+    Outstanding,
+    /// With more in credit notes and receipts than their total.
+    ToReturn,
+}
+
 /// What goes in the address to list what is outstanding.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -987,6 +1016,8 @@ pub struct ListOutstanding {
     /// Only the ones of this customer. Without it, the ones of everybody, which is the only way to find
     /// the ones of final consumers.
     pub customer_id: Option<Uuid>,
+    /// Without it, `outstanding`.
+    pub filter: Option<OutstandingFilter>,
     /// The `next` of the page before.
     pub after: Option<String>,
     /// From 1 to 200. Without it, 50.
@@ -1012,11 +1043,12 @@ pub struct OutstandingDocument {
     pub total: Decimal,
     /// What the credit notes took from it.
     pub credited: Decimal,
-    /// What the receipts settled, with what was withheld.
-    pub received: Decimal,
+    /// What the receipts settled: what was received, and what was withheld.
+    pub settled: Decimal,
     /// What a receipt can still have. Never below zero.
     pub outstanding: Decimal,
     /// What the credit notes and the receipts have above the total. An invoice that was paid can have a
-    /// credit note afterwards. No receipt settles this.
+    /// credit note afterwards. The program doesn't keep what was given back, so the customer may already
+    /// have it, and the screen says so.
     pub to_return: Decimal,
 }

@@ -134,7 +134,8 @@ Por agora, a escolha é nossa: as tentativas falhadas apagam-se ao fim de 1 dia,
 Por agora, não. Anulam-se primeiro os recibos, e depois a fatura.
 
 **5.13. Para anular um recibo, também é preciso que o original não tenha ficado com o cliente?** A pergunta frequente 2764 diz que o original de um "documento" anulado "em circunstância alguma pode ficar na posse do cliente". Os exemplos dela são faturas e documentos de conferência ou de transporte, o que deixa pensar que só fala desses. Mas no fim remete também para o campo `PaymentStatus`, que é o estado dos recibos.
-Por agora, sim: quem anula tem de confirmar que o cliente não ficou com ele.
+E se o recibo seguiu por email, não há papel para devolver.
+Por agora, sim: quem anula tem de confirmar que o cliente não ficou com ele. Se o recebeu por email, pede-se-lhe que o apague.
 
 ## Pedido 6: modo de formação e ficheiros da AT
 

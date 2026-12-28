@@ -260,7 +260,7 @@ export const issueDraft = (company: string, id: string, body: T.IssueDraft, sign
     method: 'POST',
     address: path`/app/companies/${company}/drafts/${id}/issue`,
     statuses: [200],
-    fields: ['id', 'series_id', 'kind', 'document_number', 'atcud', 'date', 'system_entry_date', 'user_code', 'cash_vat', 'training', 'customer', 'corrects', 'lines', 'totals', 'cancellation', 'original_printed'],
+    fields: ['id', 'series_id', 'kind', 'document_number', 'atcud', 'date', 'system_entry_date', 'user_code', 'cash_vat', 'training', 'customer', 'corrects', 'lines', 'totals', 'outstanding', 'to_return', 'cancellation', 'original_printed'],
     errors: ['signed_out', 'must_change_password', 'not_allowed', 'not_found', 'draft_deleted', 'draft_changed', 'needs_confirmation', 'series_closed', 'company_stopped', 'invalid_draft', 'signing_unavailable'],
     id, body, signal,
   })
@@ -284,7 +284,7 @@ export const getDocument = (company: string, id: string, signal?: AbortSignal) =
     method: 'GET',
     address: path`/app/companies/${company}/documents/${id}`,
     statuses: [200],
-    fields: ['id', 'series_id', 'kind', 'document_number', 'atcud', 'date', 'system_entry_date', 'user_code', 'cash_vat', 'training', 'customer', 'corrects', 'lines', 'totals', 'cancellation', 'original_printed'],
+    fields: ['id', 'series_id', 'kind', 'document_number', 'atcud', 'date', 'system_entry_date', 'user_code', 'cash_vat', 'training', 'customer', 'corrects', 'lines', 'totals', 'outstanding', 'to_return', 'cancellation', 'original_printed'],
     errors: ['signed_out', 'must_change_password', 'not_found', 'company_stopped'],
     id, signal,
   })
@@ -385,7 +385,8 @@ export const cancelReceipt = (company: string, id: string, body: T.CancelDocumen
   })
 
 /**
- * The oldest comes first: by date, and then by number.
+ * What is still to be received or, with a filter, what is to be given back. The oldest comes first: by
+ * date, and then by number.
  */
 export const listOutstanding = (company: string, query: T.ListOutstanding, signal?: AbortSignal) =>
   call<T.Page<T.OutstandingDocument>>()({

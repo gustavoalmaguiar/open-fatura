@@ -453,7 +453,8 @@ requests! {
             CompanyStopped
         ],
     }
-    /// The oldest comes first: by date, and then by number.
+    /// What is still to be received or, with a filter, what is to be given back. The oldest comes first: by
+    /// date, and then by number.
     ListOutstanding: Get "/app/companies/{company}/outstanding" {
         effect: Reads,
         needs_revision: false,

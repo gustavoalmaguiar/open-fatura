@@ -51,7 +51,8 @@ codes! {
     NotFound 404 "Não existe, ou já não tem acesso.",
     /// The screen may be showing an old draft. Read it again before asking again.
     DraftChanged 409 "O rascunho mudou desde que o viu. Reveja-o antes de emitir.",
-    /// `to_confirm` has the ones that are missing. Ask again with them in `confirmed`.
+    /// `to_confirm` has the ones that are missing, and `errors` has the text of each one. Ask again with
+    /// them in `confirmed`.
     NeedsConfirmation 409 "É preciso confirmar os avisos antes de continuar.",
     SeriesClosed 409 "A série está fechada. Escolha outra.",
     /// A document was changed after it was issued. Nothing can be issued until there is a technical
@@ -63,7 +64,7 @@ codes! {
     AlreadyMember 409 "Já faz parte desta empresa. Pode entrar nela sem o convite.",
     /// There is already a receipt with this identifier. Asking to issue it, that's only a refusal if what
     /// was sent isn't the same. Read the receipt and show it.
-    AlreadyIssued 409 "Este recibo já foi emitido. Veja se está certo antes de passar outro.",
+    AlreadyIssued 409 "Este recibo já foi emitido. Se estiver errado, anule-o antes de passar outro.",
     /// It doesn't come back.
     DraftDeleted 410 "O rascunho foi apagado. Se ainda precisa dele, crie outro.",
     /// It's a document now, with the same identifier.
@@ -85,7 +86,7 @@ codes! {
     TooManyAttempts 429 "Demasiadas tentativas. Espere um pouco antes de tentar outra vez.",
     /// Nobody knows if it was done: the server may have lost the database while saving. After asking to
     /// issue, the document may exist (docs/contrato.md). What happened stays in the log of the server.
-    InternalError 500 "Algo falhou no servidor, e pode ter ficado feito. Se estava a emitir, volte a emitir este mesmo rascunho, e não crie outro.",
+    InternalError 500 "Algo falhou no servidor, e pode ter ficado feito. Se estava a emitir, repita este mesmo pedido: não crie outro rascunho nem comece outro recibo.",
     /// Something else is changing the same data. This request did nothing, and can be made again. Like
     /// any other refusal, it doesn't prove that an earlier one, whose answer got lost, did nothing.
     TryAgain 503 "O servidor está ocupado, e este pedido não foi feito. Repita-o tal como estava.",
@@ -166,15 +167,19 @@ field_codes! {
     /// Someone has to confirm it.
     FutureDate "A data é futura. Depois deste documento, a série não aceita outro com uma data anterior.",
     /// Someone has to confirm it.
-    ClockBehind "O relógio do servidor está atrasado em relação ao último documento. Confirme a hora.",
+    ClockBehind "O relógio do servidor está atrasado em relação ao último documento. Confirme que a hora está certa antes de continuar.",
+    /// Someone has to confirm it.
+    RepeatedReceipt "Já há um recibo deste documento com o mesmo valor e a mesma data. Confirme que recebeu duas vezes antes de passar outro.",
     SamePassword "Escolha uma palavra-passe diferente da atual.",
     /// Whoever knows the name would know the password.
     PasswordIsLogin "A palavra-passe não pode ser igual ao nome de entrada.",
     InvalidLogin "Use entre 3 e 100 caracteres: letras sem acentos, algarismos e ._@+-.",
     // Only in receipts.
     /// `value` is what the lines add up to.
-    DoesNotAddUp "O que recebeu, mais o que o cliente reteve, tem de dar {} euros, que é a soma das linhas. Corrija os valores.",
-    /// `value` is what is outstanding, after the credit notes and the other receipts.
+    DoesNotAddUp "As linhas somam {} euros, e o que recebeu, com o que o cliente reteve, tem de dar o mesmo. Veja se falta um documento ou uma retenção. Se recebeu a mais, registe só a parte que paga estes documentos.",
+    /// Nothing is outstanding.
+    AlreadyPaid "Este documento já está pago. Retire-o do recibo.",
+    /// `value` is what is outstanding, after the credit notes and the other receipts. Never zero.
     MoreThanOutstanding "Neste documento só falta receber {} euros. Baixe o valor.",
     Zero "Tem de ser mais do que zero. Corrija o valor ou retire a linha.",
     /// Only invoices and debit notes. An invoice-receipt was paid when it was issued.
@@ -183,7 +188,7 @@ field_codes! {
     /// Even if it's the same person, with two records.
     OtherCustomer "Este documento é de outra ficha de cliente. Passe um recibo à parte para ele.",
     /// The receipt would have to separate the VAT (Decreto-Lei n.º 71/2013, annex, article 6(3)).
-    CashVat "Este documento está no regime de IVA de caixa. O programa ainda não passa esses recibos.",
+    CashVat "Este documento está no regime de IVA de caixa. O programa ainda não passa esses recibos. Retire-o deste recibo.",
     /// Nobody knows if two final consumers are the same person.
     OneDocumentEach "Sem cliente identificado, cada recibo é de um só documento. Passe um recibo para cada um.",
     /// Our choice: a receipt is of what was already received.
@@ -193,8 +198,9 @@ field_codes! {
     // Only when cancelling.
     /// Of an invoice or a debit note. The receipts have to be cancelled first.
     HasReceipts "Este documento tem recibos. Anule primeiro os recibos.",
-    /// Someone has to say that the customer doesn't have it (AT, frequently asked question 2764).
-    OriginalNotRecovered "Confirme que o original não ficou com o cliente. Se ficou, peça-lho antes de anular.",
+    /// Someone has to say that the customer doesn't have it (AT, frequently asked question 2764). What to
+    /// do with a file is our choice (docs/duvidas-at.md, 5.13).
+    OriginalNotRecovered "Confirme que o cliente não ficou com o original. Se o tem em papel, peça-lho. Se o recebeu por email, peça-lhe que o apague.",
     // Only in credit and debit notes.
     NotAnInvoice "Só se podem corrigir faturas. Uma nota errada anula-se.",
     InvoiceCancelled "A fatura foi anulada, e já não se corrige.",
@@ -332,6 +338,7 @@ pub struct Problem {
     pub code: Code,
     /// In Portuguese, to show to people.
     pub detail: String,
+    /// What to correct or, in `needs_confirmation`, the text of each one in `to_confirm`.
     pub errors: Vec<FieldProblem>,
     /// The ones that someone still has to confirm.
     pub to_confirm: Vec<Warning>,

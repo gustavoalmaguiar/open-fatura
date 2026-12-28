@@ -3,6 +3,7 @@
   "revision": null,
   "query": {
     "customer_id": "01980000-0000-7000-b000-000000000001",
+    "filter": null,
     "after": null,
     "limit": null
   },
@@ -10,20 +11,6 @@
   "status": 200,
   "answer": {
     "items": [
-      {
-        "id": "01980000-0000-7000-a000-000000000009",
-        "kind": "FT",
-        "document_number": "FT FORMACAO/6",
-        "date": "2026-12-20",
-        "customer_id": "01980000-0000-7000-b000-000000000001",
-        "customer_name": "Cliente de Exemplo, Lda.",
-        "cash_vat": false,
-        "total": "591.48",
-        "credited": "55.35",
-        "received": "591.48",
-        "outstanding": "0.00",
-        "to_return": "55.35"
-      },
       {
         "id": "01980000-0000-7000-a000-000000000005",
         "kind": "ND",
@@ -34,7 +21,7 @@
         "cash_vat": false,
         "total": "123.00",
         "credited": "0.00",
-        "received": "0.00",
+        "settled": "0.00",
         "outstanding": "123.00",
         "to_return": "0.00"
       },
@@ -48,7 +35,7 @@
         "cash_vat": false,
         "total": "591.48",
         "credited": "0.00",
-        "received": "0.00",
+        "settled": "0.00",
         "outstanding": "591.48",
         "to_return": "0.00"
       }

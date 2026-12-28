@@ -574,7 +574,11 @@ fn every_code_has_a_valid_example() {
         }
         let has_errors = matches!(
             code,
-            Code::InvalidRequest | Code::InvalidFields | Code::InvalidDraft | Code::InvalidReceipt
+            Code::InvalidRequest
+                | Code::InvalidFields
+                | Code::InvalidDraft
+                | Code::InvalidReceipt
+                | Code::NeedsConfirmation
         );
         assert_eq!(!it.errors.is_empty(), has_errors, "{code:?}");
         assert_eq!(
@@ -582,6 +586,11 @@ fn every_code_has_a_valid_example() {
             *code == Code::NeedsConfirmation,
             "{code:?}"
         );
+        if *code == Code::NeedsConfirmation {
+            // With the text of each one, for whoever had nothing to check before.
+            let codes: Vec<_> = it.errors.iter().map(|error| json!(error.code)).collect();
+            assert_eq!(json!(it.to_confirm), json!(codes));
+        }
         let waits = matches!(
             code,
             Code::TooManyAttempts | Code::TryAgain | Code::SigningUnavailable
@@ -860,6 +869,7 @@ fn a_warning_has_the_same_name_in_both_lists() {
     for (warning, code) in [
         (Warning::FutureDate, FieldCode::FutureDate),
         (Warning::ClockBehind, FieldCode::ClockBehind),
+        (Warning::RepeatedReceipt, FieldCode::RepeatedReceipt),
     ] {
         assert_eq!(json!(warning), json!(code));
     }
@@ -1062,24 +1072,121 @@ fn what_was_received_and_withheld_is_what_was_settled() {
     assert_eq!(checked["answer"]["totals"], issued["answer"]["totals"]);
 }
 
+/// Every object in the examples that has this field, wherever it is.
+fn with_field(name: &str) -> Vec<Value> {
+    let mut found = vec![];
+    for request in Request::ALL {
+        let example = example(*request);
+        let mut all = vec![];
+        places(&example, "", &mut all);
+        let objects = all.iter().map(|place| example.pointer(place).unwrap());
+        found.extend(objects.filter(|it| it.get(name).is_some()).cloned());
+    }
+    found
+}
+
+/// Whoever makes the screens copies the examples, so they follow our own rules too.
+#[test]
+fn the_examples_of_receipts_follow_the_rules() {
+    let day = |value: &Value| value.as_str().unwrap().to_string();
+    // Of each document, in every example that has it.
+    let mut documents: BTreeMap<String, String> = BTreeMap::new();
+    for document in with_field("kind") {
+        if let (Some(id), Some(date)) = (document.get("id"), document.get("date")) {
+            let before = documents.insert(day(id), day(date));
+            assert!(before.is_none_or(|it| it == day(date)), "{id}");
+        }
+    }
+    let receipts = with_field("waives_withholding");
+    assert_eq!(receipts.len(), 4);
+    for receipt in receipts {
+        let date = receipt["date"].as_str().unwrap_or("2026-12-28");
+        for line in receipt["lines"].as_array().unwrap() {
+            let of_document = &documents[line["document_id"].as_str().unwrap()];
+            assert!(of_document.as_str() <= date);
+            let copied = line.get("document_date");
+            assert!(copied.is_none_or(|it| day(it) == *of_document));
+        }
+        for payment in receipt["payments"].as_array().unwrap() {
+            assert!(day(&payment["date"]).as_str() <= date);
+        }
+    }
+    // The ones in the list are of the document that was looked for.
+    let list = example(Request::ListReceipts);
+    let document = &documents[list["query"]["document_id"].as_str().unwrap()];
+    for receipt in list["answer"]["items"].as_array().unwrap() {
+        assert!(day(&receipt["date"]) >= *document);
+    }
+    let totals = with_field("withheld");
+    assert!(totals.len() > 3);
+    for it in totals {
+        let settled = decimal(&it["received"]) + decimal(&it["withheld"]);
+        assert_eq!(settled, decimal(&it["total"]));
+    }
+}
+
 /// An invoice that was paid can have a credit note afterwards. Then nothing is outstanding, and there is
 /// something to give back.
 #[test]
 fn what_is_outstanding_is_never_below_zero() {
     let zero = motor::Decimal::ZERO;
-    let answer = &example(Request::ListOutstanding)["answer"];
-    let items = answer["items"].as_array().unwrap();
+    let list = example(Request::ListOutstanding);
+    // Without saying which ones, it's what is still to be received.
+    assert_eq!(list["query"]["filter"], Value::Null);
+    let items = list["answer"]["items"].as_array().unwrap();
     for item in items {
-        let [total, credited, received, outstanding, to_return] =
-            ["total", "credited", "received", "outstanding", "to_return"]
+        let [total, credited, settled, outstanding, to_return] =
+            ["total", "credited", "settled", "outstanding", "to_return"]
                 .map(|name| decimal(&item[name]));
-        assert_eq!(outstanding - to_return, total - credited - received);
-        assert!(outstanding >= zero && to_return >= zero);
-        assert!((outstanding == zero) != (to_return == zero));
+        assert_eq!(outstanding - to_return, total - credited - settled);
+        assert!(outstanding > zero && to_return == zero);
     }
-    assert!(items.iter().any(|it| decimal(&it["to_return"]) > zero));
     let dates: Vec<_> = items.iter().map(|it| it["date"].as_str()).collect();
     assert!(dates.is_sorted(), "the oldest comes first");
+    for (filter, is_right) in [("outstanding", true), ("to_return", true), ("all", false)] {
+        let query = serde_json::from_value::<ListOutstanding>(json!({ "filter": filter }));
+        assert_eq!(query.is_ok(), is_right, "{filter}");
+    }
+}
+
+/// Whoever opens an invoice sees if it's paid. What isn't received by itself doesn't say anything.
+#[test]
+fn a_document_says_what_is_outstanding() {
+    let zero = motor::Decimal::ZERO;
+    let mut documents = vec![];
+    for document in with_field("customer_id")
+        .into_iter()
+        .chain(with_field("atcud"))
+    {
+        // Receipts and drafts have no kind.
+        if document.get("kind").is_some() {
+            documents.push(document);
+        }
+    }
+    let is_receivable = |it: &&Value| ["FT", "ND"].contains(&it["kind"].as_str().unwrap());
+    let (receivable, others): (Vec<_>, Vec<_>) = documents.iter().partition(is_receivable);
+    for document in &receivable {
+        let [outstanding, to_return] =
+            ["outstanding", "to_return"].map(|it| decimal(&document[it]));
+        assert!(outstanding >= zero && to_return >= zero);
+        assert!(outstanding == zero || to_return == zero);
+    }
+    assert!(receivable.iter().any(|it| decimal(&it["to_return"]) > zero));
+    assert!(!others.is_empty());
+    for document in others {
+        assert_eq!(
+            (&document["outstanding"], &document["to_return"]),
+            (&Value::Null, &Value::Null)
+        );
+    }
+}
+
+/// Someone who forgot what was withheld in the last receipt makes another with only that.
+#[test]
+fn a_receipt_can_have_only_what_was_withheld() {
+    let mut body = example(Request::IssueReceipt)["body"].clone();
+    body["payments"] = json!([]);
+    assert!(read::<ReceiptContent>(body.to_string().as_bytes()).is_ok());
 }
 
 /// `has_receipts` says to cancel the receipts of a document, so the screen has to be able to find them.
