@@ -162,6 +162,8 @@ pub(crate) async fn export_saft(
     // for that. The place and the folder go with it, because it has them until it ends.
     let made = spawn_blocking(move || {
         let _making = making;
+        #[cfg(test)]
+        hold(&services.temporary);
         let path = folder.path.join("saft.xml");
         let request = ExportRequest {
             company,
@@ -185,6 +187,24 @@ pub(crate) async fn export_saft(
     Answer::file(file, "application/xml; charset=windows-1252", &name)
         .map(|answer| answer.holding(leaving))
         .map_err(|error| no_file(&error))
+}
+
+/// While this file is in the folder for temporary files, no SAF-T file goes on.
+#[cfg(test)]
+pub(crate) const HELD: &str = "held";
+
+/// Keeps the thread, as checking and writing many documents does. If nobody lets it go on, it deletes the file by
+/// itself, and the test sees that it's gone.
+#[cfg(test)]
+fn hold(temporary: &Path) {
+    let held = temporary.join(HELD);
+    let start = Instant::now();
+    while held.exists() {
+        if start.elapsed().as_secs() >= 10 {
+            let _ = fs::remove_file(&held);
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
 }
 
 fn took_too_long() -> Failure {
