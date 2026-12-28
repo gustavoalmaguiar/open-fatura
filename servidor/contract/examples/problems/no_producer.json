@@ -1,7 +1,7 @@
 {
   "status": 409,
   "code": "no_producer",
-  "detail": "Esta versão do programa é só para desenvolver e não emite documentos, porque não diz quem a produz.",
+  "detail": "Esta versão do programa é só para desenvolver, e não emite documentos nem exporta o SAF-T, porque não diz quem a produz.",
   "errors": [],
   "to_confirm": [],
   "retry_after": null,

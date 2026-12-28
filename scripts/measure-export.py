@@ -2,10 +2,11 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Measures how long it takes to check a company and to export its SAF-T, and how much memory.
 
-Usage: scripts/measure-export.py [documents]
+Usage: scripts/measure-export.py [documents] [--issuing]
 
 It makes up a company with 100,000 signed documents, unless told otherwise, and measures three
-rounds, each in a process of its own. The figures in docs/base-de-dados.md come from here. Don't
+rounds, each in a process of its own. With --issuing, it measures instead how long it takes to issue
+an invoice while the same program exports the whole year. The figures in docs/base-de-dados.md come from here. Don't
 compile or measure anything else in the meantime.
 """
 
@@ -33,8 +34,13 @@ def build():
 
 
 def main():
-    documents = int(sys.argv[1]) if len(sys.argv) > 1 else 100_000
+    numbers = [int(it) for it in sys.argv[1:] if it != "--issuing"]
+    documents = numbers[0] if numbers else 100_000
     program = build()
+    if "--issuing" in sys.argv:
+        command = [program, "--ignored", "--exact", "issuing_meanwhile", "--nocapture"]
+        environment = {**os.environ, "MEASURE_DOCUMENTS": str(documents)}
+        sys.exit(subprocess.run(command, cwd=ROOT / "servidor", env=environment).returncode)
     with tempfile.TemporaryDirectory() as folder:
         folder = Path(folder)
         environment = {

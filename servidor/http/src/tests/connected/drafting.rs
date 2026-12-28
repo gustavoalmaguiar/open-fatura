@@ -1014,6 +1014,14 @@ async fn a_version_without_a_producer_only_shows() {
         .send(&ana.asking(Request::IssueDraft, issued, &seen))
         .await;
     assert_eq!(got.answers(Request::IssueDraft), document);
+    // The header of the file would be blank too.
+    let year: u16 = document["date"].as_str().unwrap()[..4].parse().unwrap();
+    let body = json!({"year": year, "month": null});
+    let chefe = Browser::with(&server, &server.company.chefe);
+    let export = chefe.asking(Request::ExportSaft, Uuid::nil(), &body);
+    let got = without.send(&export).await;
+    got.refuses(Request::ExportSaft, Code::NoProducer);
+    assert_eq!(server.send(&export).await.status, 200);
 }
 
 /// Made-up documents and real ones never go in the same database.

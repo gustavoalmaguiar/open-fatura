@@ -332,17 +332,6 @@ async fn a_month_only_has_its_documents() {
         (month(2), "2026-02-01", "2026-02-28", &["FT A/2", "FT A/3"]),
         (month(3), "2026-03-01", "2026-03-31", &["FT A/4"]),
         (month(4), "2026-04-01", "2026-04-30", &["NC N/1"]),
-        (month(5), "2026-05-01", "2026-05-31", &[]),
-        (
-            Period::Month {
-                year: 2024,
-                month: 2,
-            },
-            "2024-02-01",
-            "2024-02-29",
-            &[],
-        ),
-        (Period::Year(2025), "2025-01-01", "2025-12-31", &[]),
     ] {
         let (export, text) = export(&it, period).await.unwrap();
         assert_eq!(all(&text, "InvoiceNo"), numbers, "{period:?}");
@@ -352,16 +341,49 @@ async fn a_month_only_has_its_documents() {
         );
         assert_eq!(export.documents, numbers.len() as u64);
         // Only what is in the documents (AT, frequently asked question 2747).
-        let used = usize::from(!numbers.is_empty());
         for table in ["Customer", "Product", "TaxTableEntry"] {
-            assert_eq!(all(&text, table).len(), used, "{period:?} {table}");
+            assert_eq!(all(&text, table).len(), 1, "{period:?} {table}");
         }
     }
 }
 
+/// The last day of February depends on the year.
+#[tokio::test]
+async fn february_has_all_its_days() {
+    let mut it = setup().await;
+    for (year, last) in [(2024, "2024-02-29"), (2025, "2025-02-28")] {
+        issue(&mut it, last, "").await;
+        let (export, _) = export(&it, Period::Month { year, month: 2 }).await.unwrap();
+        assert_eq!((export.end_date.as_str(), export.documents), (last, 1));
+    }
+}
+
+/// Decreto-Lei n.º 198/2012, article 3(9): a month without documents is said to the AT in another way, so an
+/// empty file would only mislead.
+#[tokio::test]
+async fn a_period_without_documents_has_no_file() {
+    let mut it = setup().await;
+    issue(&mut it, "2026-02-28", "").await;
+    issue(&mut it, "2026-04-01", "").await;
+    for period in [month(1), month(3), Period::Year(2025)] {
+        let result = export(&it, period).await;
+        assert!(
+            matches!(result, Err(IssueError::NothingToExport)),
+            "{period:?}"
+        );
+    }
+    assert_eq!(files(&it), Vec::<String>::new());
+    let log = "select count(*) from audit_log where action = 'exported SAF-T'";
+    assert_eq!(it.company.get::<i64>(&mut it.app, log).await, 0);
+    for period in [month(2), month(4)] {
+        assert_eq!(export(&it, period).await.unwrap().0.documents, 1);
+    }
+    assert_eq!(export(&it, YEAR).await.unwrap().0.documents, 2);
+}
+
 #[tokio::test]
 async fn refuses_periods_that_do_not_exist_yet() {
-    let it = setup().await;
+    let mut it = setup().await;
     let mut app = it.server.connect(APP).await;
     let now = "select extract(year from now() at time zone 'Europe/Lisbon')::integer";
     let year: i32 = it.company.get(&mut app, now).await;
@@ -385,7 +407,10 @@ async fn refuses_periods_that_do_not_exist_yet() {
             "{period:?}"
         );
     }
-    assert!(export(&it, Period::Year(2000)).await.is_ok());
+    // These exist, with or without documents.
+    let result = export(&it, Period::Year(2000)).await;
+    assert!(matches!(result, Err(IssueError::NothingToExport)));
+    it.issue().await;
     assert!(export(&it, Period::Year(next - 1)).await.is_ok());
     assert_eq!(files(&it), ["saft.xml"]);
 }
@@ -912,6 +937,29 @@ async fn a_failure_half_way_leaves_nothing() {
     assert_eq!(files(&it), Vec::<String>::new());
     let log = "select count(*) from audit_log where action = 'exported SAF-T'";
     assert_eq!(it.company.get::<i64>(&mut it.app, log).await, 0);
+}
+
+/// The documents are from a version that had one.
+#[tokio::test]
+async fn a_version_without_a_producer_has_no_file() {
+    let mut it = setup().await;
+    issue(&mut it, "2026-01-01", "").await;
+    let nobody = Producer {
+        nif: String::new(),
+        name: String::new(),
+        address: String::new(),
+        city: String::new(),
+        postal_code: String::new(),
+    };
+    let keys = Keys::from([(1, it.signing.key())]);
+    let pool = it.server.pool(APP).await;
+    let issuer = Issuer::new(pool, keys, it.signing.program(), nobody);
+    let issuer = Arc::new(issuer.await.unwrap());
+    let with_producer = std::mem::replace(&mut it.issuer, issuer);
+    let result = export(&it, YEAR).await;
+    assert!(matches!(result, Err(IssueError::NoProducer)), "{result:?}");
+    it.issuer = with_producer;
+    assert!(export(&it, YEAR).await.is_ok());
 }
 
 #[tokio::test]
