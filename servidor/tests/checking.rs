@@ -189,6 +189,42 @@ async fn a_line_has_an_amount_even_if_its_vat_alone_has_too_many_digits() {
     assert!(document.is_some());
 }
 
+/// The person has to know which line to correct, and never a line that is right.
+#[tokio::test]
+async fn says_which_line_has_too_many_digits() {
+    let mut it = setup().await;
+    let draft = it.company.draft(&mut it.app).await;
+    let too_many = |line| ("too_precise", line, "unit_price");
+    // The second line can't be added up yet. The first one may still be right, so nobody says otherwise.
+    run(&mut it, TOGETHER).await;
+    let unfinished = "update draft_lines set unit_price = null where line_number = 3";
+    run(&mut it, unfinished).await;
+    let (checked, _) = agree(&it, draft).await;
+    assert_eq!(told(&checked.problems), [("required", 2, "unit_price")]);
+    assert_eq!(nets(&checked), [Some("0.56"), None]);
+
+    // Now the second one is right, and the VAT of both together still has too many digits.
+    let other = "update draft_lines set unit_price = 1 where line_number = 3";
+    run(&mut it, other).await;
+    let (checked, _) = agree(&it, draft).await;
+    assert_eq!(told(&checked.problems), [too_many(1)]);
+    assert_eq!(nets(&checked), [Some("0.56"), Some("1.00")]);
+    assert_eq!(checked.totals, None);
+
+    // Nothing in the others can help this one, so it says it even if they aren't finished.
+    let longer =
+        "update draft_lines set quantity = 0.1234567890123456, unit_price = 0.1234567890123456
+            where line_number = 1;
+        update draft_lines set unit_price = null where line_number = 3";
+    run(&mut it, longer).await;
+    let (checked, _) = agree(&it, draft).await;
+    assert_eq!(
+        told(&checked.problems),
+        [too_many(1), ("required", 2, "unit_price")]
+    );
+    assert_eq!(nets(&checked), [None, None]);
+}
+
 /// Two lines that are exactly 1 euro together.
 const TOGETHER: &str = "update draft_lines set quantity = 1, discount_percent = 0,
     unit_price = case line_number when 1 then 0.555555555555555555555555556

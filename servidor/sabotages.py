@@ -439,6 +439,8 @@ SABOTAGES = [
     ("a wrong line hides the amounts of the others", "servidor/src/check.rs", "lines.map(Result::unwrap_or_default).collect();", "lines.collect::<Result<_, _>>().unwrap_or_default();", ["--test", "checking"]),
     ("amounts of the lines in another order", "servidor/src/check.rs", "        let lines = shown.lines.iter().map(amounts);\n", "        let lines = shown.lines.iter().rev().map(amounts);\n", ["--test", "checking"]),
     ("amount of a line with VAT", "servidor/src/document.rs", "MotorLine::Sale(line) => line_net(line).ok(),", "MotorLine::Sale(line) => totals([line]).ok().map(|it| it.gross),", ["--test", "checking"]),
+    ("check refuses a price that is issued", "servidor/src/check.rs", "MotorLine::Sale(line) => line_net(line).err(),", "MotorLine::Sale(_) => totals([line]).err(),", ["--test", "checking"]),
+    ("nobody knows which line has too many digits", "servidor/src/check.rs", "                        if totals([line]) == Err(TotalsError::TooPrecise) {\n", "                        if false && totals([line]) == Err(TotalsError::TooPrecise) {\n", ["--test", "checking"]),
     ("a line needs its VAT alone to have an amount", "servidor/src/document.rs", "MotorLine::Sale(line) => line_net(line).ok(),", "MotorLine::Sale(line) => totals([line]).ok().map(|it| it.net),", ["--test", "checking"]),
     ("an issued line that the engine refuses has no amount", "servidor/src/document.rs", "MotorLine::Sale(line) => line_net(line).ok().or_else(|| {", "MotorLine::Sale(line) => line_net(line).ok().or_else(|| {\n            line_net(line).ok()?;", ["--lib"]),
     ("lines always give the total", "servidor/src/document.rs", "    sum == Some(net)\n", "    sum.is_some() || sum == Some(net)\n", ["--test", "checking"]),
