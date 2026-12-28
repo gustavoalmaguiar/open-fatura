@@ -225,9 +225,9 @@ impl Drop for Server {
 /// after the other, and skips the ones of a server that is running. Far from the others, a server always finds
 /// the ones of the server that was there before it.
 fn make_apart(folder: &Path) {
-    let lock = fs::File::create(std::env::temp_dir().join("open-fatura-tests.lock")).unwrap();
     // Until the end of this function, and also for the tests that run in other programs.
-    lock.lock().unwrap();
+    let everyone = fs::File::open("/tmp").unwrap();
+    everyone.lock().unwrap();
     let apart = folder.join("apart");
     fs::create_dir(&apart).unwrap();
     fs::DirBuilder::new()
