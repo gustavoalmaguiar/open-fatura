@@ -196,18 +196,12 @@ impl LineAmounts {
 }
 
 /// Whether the amounts of the lines, as they show, give the total. Each line is rounded by itself, and the
-/// totals only after adding up the lines of each rate, so they can be some cents apart.
+/// totals only after adding up the lines of each rate, so they can be some cents apart. In a note that corrects
+/// only the VAT they always do, because each line already corrects whole cents.
 pub(crate) fn lines_add_up(lines: &[LineAmounts], totals: &Totals) -> bool {
-    let sum = |amount: fn(&LineAmounts) -> Option<&String>| {
-        let amounts = lines.iter().filter_map(amount);
-        let mut amounts = amounts.map(|it| parse_decimal(it));
-        amounts.try_fold(Decimal::ZERO, |sum, it| sum.checked_add(it?))
-    };
-    if lines.iter().any(|it| it.corrected_vat.is_some()) {
-        sum(|it| it.corrected_vat.as_ref()) == Some(totals.vat)
-    } else {
-        sum(|it| it.net.as_ref()) == Some(totals.net)
-    }
+    let mut nets = lines.iter().filter_map(|it| it.net.as_deref());
+    let sum = nets.try_fold(Decimal::ZERO, |sum, it| sum.checked_add(parse_decimal(it)?));
+    sum == Some(totals.net)
 }
 
 /// A line that corrects only the VAT. `quantity` and the other amounts are the ones of
