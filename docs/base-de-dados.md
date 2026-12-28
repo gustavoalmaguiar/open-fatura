@@ -11,7 +11,7 @@ A regra geral é esta: o que nunca pode falhar está na própria base de dados. 
 | `companies` | Empresa, NIF, morada, fuso horário | Sim, menos o NIF |
 | `users`, `memberships` | Pessoas, e o nome, o papel e o código de cada uma em cada empresa | Sim. O código nunca muda nem se reutiliza (Despacho n.º 8632/2014, 3.3.6) |
 | `series` | Tipo, código, código de validação da AT, se é de IVA de caixa, último número usado | Só o último número, de um em um, e o fecho |
-| `customers`, `products` | Fichas | Sim. Depois do primeiro documento, com os bloqueios do Despacho (3.3.3 a 3.3.5) |
+| `customers`, `products` | Fichas, com a revisão | Sim. Depois do primeiro documento, com os bloqueios do Despacho (3.3.3 a 3.3.5) |
 | `drafts`, `draft_lines` | Rascunhos, que podem estar incompletos, com a revisão e quem os escreveu | Sim, e apagam-se |
 | `deleted_drafts` | O identificador de cada rascunho que já não existe, emitido ou apagado, e quem o tinha escrito | Nunca. Só se acrescenta |
 | `documents`, `document_lines` | Documentos emitidos, com uma cópia dos dados de quem emite, do cliente, dos artigos e das taxas. Cada linha de uma nota diz que linha de que fatura corrige, e porquê | **Nunca** |
@@ -329,7 +329,11 @@ Uma ficha antiga pode ter bloqueado um NIF ou um nome que já não se consegue e
 
 A ficha de um cliente pode dizer se ele é sujeito passivo de IVA: sim, não, ou não se sabe. Só muda os avisos. Não vai para os documentos nem para a impressão digital. Um programa que não conheça este campo não o apaga ao gravar a ficha.
 
-Se dois separadores mudarem a mesma ficha, o último ganha. Só os bloqueios do Despacho são recusados, com o campo.
+**Gravar por cima de outra pessoa.** Quem grava uma ficha diz a revisão que tinha, como num rascunho. Se for antiga, nada se grava e devolve-se a ficha atual. Sem isto, quem tivesse a ficha aberta repunha em silêncio uma morada que um colega já tinha corrigido, porque o pedido leva os campos todos.
+
+A revisão conta o que as pessoas mudam. Não sobe quando o primeiro documento bloqueia a ficha, nem quando se grava o que já lá está. Quem a conta é a base de dados, e a aplicação não a pode escrever. Uma coluna nova conta sozinha.
+
+**Repetir um pedido.** Com uma revisão antiga, mas o mesmo conteúdo que lá está, é um sucesso: ou a resposta se perdeu, ou outra pessoa gravou o mesmo, e nenhum trabalho se perde. Ao criar é igual. As fichas de antes desta migração começam na revisão 1.
 
 ## Listas
 

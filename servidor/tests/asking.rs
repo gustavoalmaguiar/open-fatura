@@ -82,10 +82,10 @@ async fn ask(
     };
     let (person, thing) = (customer(), product());
     let created = issuer.create_customer(id, session, new, &person).await;
-    let changed = issuer.change_customer(id, session, company.customer, &person);
+    let changed = issuer.change_customer(id, session, company.customer, 1, &person);
     let changed = changed.await;
     let made = issuer.create_product(id, session, new, &thing).await;
-    let remade = issuer.change_product(id, session, company.product, &thing);
+    let remade = issuer.change_product(id, session, company.product, 1, &thing);
     let remade = remade.await;
     vec![
         (
@@ -261,6 +261,16 @@ async fn nothing_is_saved_after(change: &str, is_expected: fn(&IssueError) -> bo
     let draft = it.company.draft(&mut it.app).await;
     let mut busy = it.server.connect(ADMIN).await;
     let mut admin = it.server.connect(ADMIN).await;
+    // Nobody locks these, so changing them only waits for their new code.
+    let free = Uuid::now_v7();
+    let others = format!(
+        "insert into customers (company_id, id, code, name, address, city, postal_code, country)
+             select company_id, '{free}', 'livre', name, address, city, postal_code, country
+             from customers;
+         insert into products (company_id, id, code, kind, description, unit)
+             select company_id, '{free}', 'livre', kind, description, unit from products",
+    );
+    it.company.run(&mut it.app, &others).await.unwrap();
     for (number, what) in [
         "create",
         "save",
@@ -268,8 +278,10 @@ async fn nothing_is_saved_after(change: &str, is_expected: fn(&IssueError) -> bo
         "delete",
         "create a customer",
         "change a customer",
+        "change the code of a customer",
         "create a product",
         "change a product",
+        "change the code of a product",
     ]
     .into_iter()
     .enumerate()
@@ -279,7 +291,8 @@ async fn nothing_is_saved_after(change: &str, is_expected: fn(&IssueError) -> bo
         // The new ones wait to know whether this one takes their code.
         let lock = format!(
             "begin; select from drafts where id = '{draft}' for update;
-             select from customers for update; select from products for update;
+             select from customers where id = '{1}' for update;
+             select from products where id = '{2}' for update;
              insert into customers (company_id, id, code, name, address, city, postal_code, country)
                  select company_id, '{0}', 'novo', name, address, city, postal_code, country
                  from customers where id = '{1}';
@@ -323,6 +336,7 @@ async fn nothing_is_saved_after(change: &str, is_expected: fn(&IssueError) -> bo
                 content,
             };
             let (person, thing) = (customer(), product());
+            let (customer_id, product_id) = (company.customer, company.product);
             let (new_person, new_thing) = (
                 CustomerContent {
                     code: Some("novo".into()),
@@ -346,14 +360,22 @@ async fn nothing_is_saved_after(change: &str, is_expected: fn(&IssueError) -> bo
                     of_record(issuer.create_customer(id, &asks, new, &new_person).await)
                 }
                 "change a customer" => {
-                    let result = issuer.change_customer(id, &asks, company.customer, &person);
+                    let result = issuer.change_customer(id, &asks, customer_id, 1, &person);
+                    of_record(result.await)
+                }
+                "change the code of a customer" => {
+                    let result = issuer.change_customer(id, &asks, free, 1, &new_person);
                     of_record(result.await)
                 }
                 "create a product" => {
                     of_record(issuer.create_product(id, &asks, new, &new_thing).await)
                 }
+                "change a product" => {
+                    let result = issuer.change_product(id, &asks, product_id, 1, &thing);
+                    of_record(result.await)
+                }
                 _ => {
-                    let result = issuer.change_product(id, &asks, company.product, &thing);
+                    let result = issuer.change_product(id, &asks, free, 1, &new_thing);
                     of_record(result.await)
                 }
             }
@@ -375,12 +397,12 @@ async fn nothing_is_saved_after(change: &str, is_expected: fn(&IssueError) -> bo
         }
     }
     let same = "select (select count(*) from drafts where revision = 1 and not final_consumer)
-        + (select count(*) from customers where name = 'Cliente de Exemplo')
-        + (select count(*) from products where description = 'Consultoria')";
-    assert_eq!(it.company.get::<i64>(&mut it.app, same).await, 4);
+        + (select count(*) from customers where name = 'Cliente de Exemplo' and revision = 1)
+        + (select count(*) from products where description = 'Consultoria' and revision = 1)";
+    assert_eq!(it.company.get::<i64>(&mut it.app, same).await, 6);
     let all = "select (select count(*) from drafts) + (select count(*) from customers)
         + (select count(*) from products)";
-    assert_eq!(it.company.get::<i64>(&mut it.app, all).await, 4);
+    assert_eq!(it.company.get::<i64>(&mut it.app, all).await, 6);
 }
 
 /// Someone signs out in another window while a request waits.

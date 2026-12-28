@@ -219,6 +219,15 @@ async fn people_go_on_with_the_drafts_from_before() {
     let listed = issuer.list_drafts(company.id, &other.ana, None, 10).await;
     assert!(matches!(listed, Err(IssueError::UnknownUser)));
 
+    // The records from before have the first revision, like a new one.
+    let content = serde_json::from_value(serde_json::json!({
+        "nif": "599999993", "name": "Cliente de Exemplo", "city": "Faro"
+    }))
+    .unwrap();
+    let (id, ana) = (company.customer, &company.ana);
+    let moved = issuer.change_customer(company.id, ana, id, 1, &content);
+    assert_eq!(moved.await.unwrap().revision, 2);
+
     // Now it's known who changed it, but never who created it.
     let [changed, deleted, issued] = drafts[..] else {
         panic!("{drafts:?}")

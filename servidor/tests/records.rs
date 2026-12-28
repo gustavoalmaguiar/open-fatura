@@ -9,7 +9,7 @@ use open_fatura_servidor::{
     CustomerContent, FieldProblem, IssueError, ProductContent, RecordError, SavedCustomer,
     SavedProduct,
 };
-use sqlx::Executor;
+use sqlx::{AssertSqlSafe, Executor};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::task::JoinSet;
@@ -46,10 +46,46 @@ async fn create(it: &Setup, id: Uuid, content: &CustomerContent) -> CustomerResu
         .await
 }
 
+/// The revision that is there now, or 1 if there is no such record.
+async fn revision(it: &Setup, table: &str, id: Uuid) -> i64 {
+    let mut admin = it.server.connect(ADMIN).await;
+    let sql = format!("select revision from {table} where id = '{id}'");
+    let found = sqlx::query_scalar(AssertSqlSafe(sql));
+    found.fetch_optional(&mut admin).await.unwrap().unwrap_or(1)
+}
+
+/// Changes a customer that someone just read.
 async fn change(it: &Setup, id: Uuid, content: &CustomerContent) -> CustomerResult {
+    let revision = revision(it, "customers", id).await;
+    change_from(it, id, revision, content).await
+}
+
+async fn change_from(
+    it: &Setup,
+    id: Uuid,
+    revision: i64,
+    content: &CustomerContent,
+) -> CustomerResult {
     let company = it.company.id;
     it.issuer
-        .change_customer(company, &it.company.ana, id, content)
+        .change_customer(company, &it.company.ana, id, revision, content)
+        .await
+}
+
+async fn change_product(it: &Setup, id: Uuid, content: &ProductContent) -> ProductResult {
+    let revision = revision(it, "products", id).await;
+    change_product_from(it, id, revision, content).await
+}
+
+async fn change_product_from(
+    it: &Setup,
+    id: Uuid,
+    revision: i64,
+    content: &ProductContent,
+) -> ProductResult {
+    let company = it.company.id;
+    it.issuer
+        .change_product(company, &it.company.ana, id, revision, content)
         .await
 }
 
@@ -83,7 +119,7 @@ async fn creates_and_changes_a_customer() {
     // The answer got lost.
     assert_eq!(create(&it, id, &customer("C2")).await.unwrap(), first);
     let result = create(&it, id, &customer("C3")).await;
-    assert!(matches!(result, Err(RecordError::Exists(saved)) if *saved == first));
+    assert!(matches!(result, Err(RecordError::Changed(saved)) if *saved == first));
     let taken = [("taken", "code")];
     let other = Uuid::now_v7();
     assert_eq!(problems(create(&it, other, &customer("C1")).await), taken);
@@ -117,7 +153,7 @@ async fn creates_and_changes_a_product() {
     assert_eq!(first.content, content);
     assert_eq!(create(id, &content).await.unwrap(), first);
     let result = create(id, &product("P3")).await;
-    assert!(matches!(result, Err(RecordError::Exists(saved)) if *saved == first));
+    assert!(matches!(result, Err(RecordError::Changed(saved)) if *saved == first));
     let taken = [("taken", "code")];
     let other = Uuid::now_v7();
     assert_eq!(problems(create(other, &product("P1")).await), taken);
@@ -145,11 +181,7 @@ async fn creates_and_changes_a_product() {
 
     // Despacho n.º 8632/2014, 3.3.5: after the first document, the description is locked.
     it.issue().await;
-    let change = async |id: Uuid, content: &ProductContent| -> ProductResult {
-        it.issuer
-            .change_product(company, &it.company.ana, id, content)
-            .await
-    };
+    let change = async |id: Uuid, content: &ProductContent| change_product(&it, id, content).await;
     assert_eq!(problems(change(id, &product("P1")).await), taken);
     let id = it.company.product;
     let other_unit = ProductContent {
@@ -190,7 +222,7 @@ async fn the_server_chooses_the_codes_that_nobody_wrote() {
         ..nameless.clone()
     };
     let result = create(&it, id, &other).await;
-    assert!(matches!(result, Err(RecordError::Exists(saved)) if *saved == first));
+    assert!(matches!(result, Err(RecordError::Changed(saved)) if *saved == first));
     // It counts by itself, and only skips the ones that someone wrote. Some of them have the size of a
     // NIF, which could be the one of another person.
     for written in [
@@ -272,10 +304,7 @@ async fn the_server_chooses_the_codes_that_nobody_wrote() {
     assert_eq!(create(id).await, first);
     let second = create(Uuid::now_v7()).await;
     assert_eq!(second.content.code.as_deref(), Some("16"));
-    let changed = it
-        .issuer
-        .change_product(company, &it.company.ana, id, &nameless)
-        .await;
+    let changed = change_product_from(&it, id, 1, &nameless).await;
     assert_eq!(changed.unwrap(), first);
 }
 
@@ -562,7 +591,6 @@ async fn says_which_field_it_is_if_only_the_database_refuses_a_nif() {
 #[tokio::test]
 async fn an_old_record_can_still_change() {
     let mut it = setup().await;
-    let company = it.company.id;
     let old = ProductContent {
         description: "Bolo 🎂".into(),
         unit: "cx 😀".into(),
@@ -572,35 +600,23 @@ async fn an_old_record_can_still_change() {
     it.company.run(&mut it.app, set).await.unwrap();
     let letters = [("cannot_print", "description"), ("cannot_print", "unit")];
     let id = it.company.product;
-    let result = it
-        .issuer
-        .change_product(company, &it.company.ana, id, &old)
-        .await;
+    let result = change_product(&it, id, &old).await;
     assert_eq!(problems(result), letters);
     it.tamper("update products set has_documents = true").await;
     // The unit can still change, so it has to.
-    let result = it
-        .issuer
-        .change_product(company, &it.company.ana, id, &old)
-        .await;
+    let result = change_product(&it, id, &old).await;
     assert_eq!(problems(result), letters[1..]);
     let right = ProductContent {
         unit: "cx".into(),
         ..old
     };
-    let result = it
-        .issuer
-        .change_product(company, &it.company.ana, id, &right)
-        .await;
+    let result = change_product(&it, id, &right).await;
     assert_eq!(result.unwrap().content, right);
     let other = ProductContent {
         description: "Bolos 🎂".into(),
         ..right
     };
-    let result = it
-        .issuer
-        .change_product(company, &it.company.ana, id, &other)
-        .await;
+    let result = change_product(&it, id, &other).await;
     assert_eq!(problems(result), letters[..1]);
 
     // Without a NIF, the name is what is locked, until someone adds one.
@@ -752,6 +768,216 @@ async fn says_what_a_document_locked_in_a_customer() {
     assert_eq!(problems(change(&it, id, &other).await), locked("nif"));
 }
 
+/// Someone corrected the address while another person had the old one open.
+#[tokio::test]
+async fn never_puts_back_what_someone_else_corrected() {
+    let it = setup().await;
+    let id = it.company.customer;
+    let old = customer("C1");
+    let corrected = CustomerContent {
+        address: Some("Rua Certa".into()),
+        ..old.clone()
+    };
+    let saved = change_from(&it, id, 1, &corrected).await.unwrap();
+    assert_eq!(saved.revision, 2);
+    // Only the NIF of the other one changed, but the request has every field.
+    let theirs = CustomerContent {
+        nif: Some("599999992".into()),
+        ..old
+    };
+    for wrong in [1, 0, -1, 3, i64::MAX] {
+        let result = change_from(&it, id, wrong, &theirs).await;
+        assert!(
+            matches!(&result, Err(RecordError::Changed(now)) if **now == saved),
+            "{wrong}: {result:?}"
+        );
+    }
+    let both = CustomerContent {
+        nif: theirs.nif,
+        ..corrected
+    };
+    let saved = change_from(&it, id, 2, &both).await.unwrap();
+    assert_eq!((saved.revision, saved.content), (3, both));
+
+    let id = it.company.product;
+    let unit = |unit: &str| ProductContent {
+        unit: unit.into(),
+        ..product("P1")
+    };
+    let saved = change_product_from(&it, id, 1, &unit("dia")).await.unwrap();
+    assert_eq!(saved.revision, 2);
+    for wrong in [1, 3] {
+        let result = change_product_from(&it, id, wrong, &unit("mês")).await;
+        assert!(
+            matches!(&result, Err(RecordError::Changed(now)) if **now == saved),
+            "{wrong}: {result:?}"
+        );
+    }
+    let saved = change_product_from(&it, id, 2, &unit("mês")).await.unwrap();
+    assert_eq!((saved.revision, saved.content), (3, unit("mês")));
+}
+
+/// What someone sees is old, so the first thing to know is that, and not what is wrong with it.
+#[tokio::test]
+async fn an_old_revision_comes_before_what_is_wrong() {
+    let it = setup().await;
+    let id = it.company.customer;
+    let moved = CustomerContent {
+        city: Some("Faro".into()),
+        ..customer("C1")
+    };
+    change_from(&it, id, 1, &moved).await.unwrap();
+    let wrong = CustomerContent {
+        name: String::new(),
+        ..customer("C1")
+    };
+    let result = change_from(&it, id, 1, &wrong).await;
+    assert!(matches!(result, Err(RecordError::Changed(_))), "{result:?}");
+    let required = [("required", "name")];
+    assert_eq!(problems(change_from(&it, id, 2, &wrong).await), required);
+}
+
+/// The answer got lost, and whoever asked can't tell whether it was saved.
+#[tokio::test]
+async fn asking_twice_for_the_same_change_is_a_success() {
+    let it = setup().await;
+    let id = it.company.customer;
+    // Without the fields that stay as they are.
+    let moved = CustomerContent {
+        code: None,
+        is_taxable_person: None,
+        city: Some("Faro".into()),
+        ..customer("C1")
+    };
+    let first = change_from(&it, id, 1, &moved).await.unwrap();
+    assert_eq!(first.revision, 2);
+    assert_eq!(change_from(&it, id, 1, &moved).await.unwrap(), first);
+    // Nothing changes, so nobody else has to look at it again.
+    assert_eq!(change_from(&it, id, 2, &moved).await.unwrap(), first);
+    // Nobody can have read this one.
+    let result = change_from(&it, id, 3, &moved).await;
+    assert!(matches!(result, Err(RecordError::Changed(_))), "{result:?}");
+    // It was saved, but someone changed it afterwards.
+    let away = CustomerContent {
+        city: Some("Évora".into()),
+        ..moved.clone()
+    };
+    let last = change_from(&it, id, 2, &away).await.unwrap();
+    let result = change_from(&it, id, 1, &moved).await;
+    assert!(
+        matches!(&result, Err(RecordError::Changed(now)) if **now == last),
+        "{result:?}"
+    );
+
+    let id = it.company.product;
+    let day = ProductContent {
+        code: None,
+        unit: "dia".into(),
+        ..product("P1")
+    };
+    let first = change_product_from(&it, id, 1, &day).await.unwrap();
+    assert_eq!(first.revision, 2);
+    let again = change_product_from(&it, id, 1, &day).await.unwrap();
+    assert_eq!(again, first);
+}
+
+/// Creating is the same: the second one with the same identifier either has the same or is refused.
+#[tokio::test]
+async fn a_new_record_starts_with_the_first_revision() {
+    let it = setup().await;
+    let id = Uuid::now_v7();
+    let first = create(&it, id, &customer("C2")).await.unwrap();
+    assert_eq!(first.revision, 1);
+    let moved = CustomerContent {
+        city: Some("Faro".into()),
+        ..customer("C2")
+    };
+    let changed = change_from(&it, id, 1, &moved).await.unwrap();
+    // The first request, that comes late.
+    let result = create(&it, id, &customer("C2")).await;
+    assert!(
+        matches!(&result, Err(RecordError::Changed(now)) if **now == changed),
+        "{result:?}"
+    );
+    assert_eq!(create(&it, id, &moved).await.unwrap(), changed);
+}
+
+/// Only what someone writes counts. If not, issuing would refuse the work of whoever has the record open.
+#[tokio::test]
+async fn a_document_locks_a_record_without_changing_its_revision() {
+    let mut it = setup().await;
+    let (customer_id, product_id) = (it.company.customer, it.company.product);
+    it.issue().await;
+    assert_eq!(revision(&it, "customers", customer_id).await, 1);
+    assert_eq!(revision(&it, "products", product_id).await, 1);
+    let moved = CustomerContent {
+        city: Some("Faro".into()),
+        ..customer("C1")
+    };
+    let saved = change_from(&it, customer_id, 1, &moved).await.unwrap();
+    assert_eq!((saved.revision, saved.has_documents), (2, true));
+    // What it locked is still refused, and says why.
+    let recoded = CustomerContent {
+        code: Some("C9".into()),
+        ..moved
+    };
+    let locked = [("has_documents", "code")];
+    assert_eq!(
+        problems(change_from(&it, customer_id, 2, &recoded).await),
+        locked
+    );
+    assert_eq!(revision(&it, "customers", customer_id).await, 2);
+}
+
+/// Each one waits for the one before, and then sees that it changed.
+#[tokio::test]
+async fn only_one_of_many_changes_at_the_same_time_is_saved() {
+    let it = setup().await;
+    let id = it.company.customer;
+    let mut tasks = JoinSet::new();
+    for number in 0..8 {
+        let (issuer, company) = (Arc::clone(&it.issuer), it.company.clone());
+        let content = CustomerContent {
+            address: Some(format!("Rua {number}")),
+            ..customer("C1")
+        };
+        tasks.spawn(async move {
+            issuer
+                .change_customer(company.id, &company.ana, id, 1, &content)
+                .await
+        });
+    }
+    let (mut saved, mut refused) = (Vec::new(), Vec::new());
+    for result in tasks.join_all().await {
+        match result {
+            Ok(it) => saved.push(it),
+            Err(RecordError::Changed(now)) => refused.push(*now),
+            Err(error) => panic!("{error:?}"),
+        }
+    }
+    assert_eq!((saved.len(), refused.len()), (1, 7));
+    assert_eq!(saved[0].revision, 2);
+    assert!(refused.iter().all(|now| *now == saved[0]));
+
+    let id = it.company.product;
+    let mut tasks = JoinSet::new();
+    for number in 0..8 {
+        let (issuer, company) = (Arc::clone(&it.issuer), it.company.clone());
+        let content = ProductContent {
+            unit: format!("h{number}"),
+            ..product("P1")
+        };
+        tasks.spawn(async move {
+            issuer
+                .change_product(company.id, &company.ana, id, 1, &content)
+                .await
+        });
+    }
+    let results = tasks.join_all().await;
+    assert_eq!(results.iter().filter(|it| it.is_ok()).count(), 1);
+    assert_eq!(revision(&it, "products", id).await, 2);
+}
+
 #[tokio::test]
 async fn a_company_only_changes_its_own_records() {
     let it = setup().await;
@@ -759,7 +985,7 @@ async fn a_company_only_changes_its_own_records() {
     let (id, content) = (it.company.customer, customer("C1"));
     let missing = it
         .issuer
-        .change_customer(other.id, &other.ana, id, &content)
+        .change_customer(other.id, &other.ana, id, 1, &content)
         .await;
     assert!(matches!(
         missing,

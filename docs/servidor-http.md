@@ -354,7 +354,7 @@ Cada pedido tem o seu lugar em `answer`, em `app.rs`. Um que falte não compila.
 | Pedidos | O que falta |
 |---|---|
 | `listCustomers`, `getCustomer`, `listProducts`, `getProduct` | Funções que procurem e leiam as fichas |
-| `saveCustomer`, `saveProduct` | Chamar `Issuer::change_customer` e, se a ficha não existir, `create_customer`, como diz o [contrato](contrato.md#regras). Nos artigos é igual. Já pedem a sessão |
+| `saveCustomer`, `saveProduct` | Chamar `Issuer::create_customer` se o pedido trouxer `If-None-Match: *`, e `change_customer` se trouxer a revisão. Nos artigos é igual. Já pedem a sessão. `RecordError::Changed` é `changed_meanwhile` |
 | `listDrafts`, `getDraft`, `saveDraft`, `deleteDraft` | Chamar `list_drafts`, `open_draft`, `save_draft` e `delete_draft`, do `Issuer`. Já pedem a sessão |
 | `checkDraft` | Chamar `Issuer::check_draft`, que já pede a sessão |
 | `listDocuments` | Chamar `Issuer::list_documents`, que já pede a sessão. Falta calcular `outstanding` e `to_return` de cada um |
