@@ -11,7 +11,8 @@ begin
         add column signature text not null check (length(signature) = 172),
         add column key_version integer not null check (key_version > 0);
 exception when not_null_violation then
-    raise exception 'this database has receipts without a signature, and nobody can sign them now: keep it as it is, and start another one';
+    raise exception 'this database has receipts without a signature, and nobody can sign them now'
+        using errcode = 'restrict_violation', constraint = 'receipts_are_signed';
 end $$;
 
 -- As before, and with the signature of the receipt before this one in the series, which this one covers.

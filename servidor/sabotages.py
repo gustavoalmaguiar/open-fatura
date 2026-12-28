@@ -1211,6 +1211,7 @@ SABOTAGES = [
     ("credit note only for the invoice", "servidor/migrations/0013_receipts.sql", "for p in reverse cardinality(parts)..1 loop", "for p in reverse 1..1 loop", ["--test", "receipts"]),
     ("payment that hasn't happened yet", "servidor/src/receipt.rs", "} else if &*payment.date > today {", "} else if false && &*payment.date > today {", ["--test", "receipts"]),
     ("payment in the database that hasn't happened yet", "servidor/migrations/0013_receipts.sql", "least(receipt.date, receipt.system_entry_date::date)", "receipt.date", ["--test", "protections"]),
+    ("nobody says what to do with unsigned receipts", "servidor/http/src/services.rs", "rule == Some(\"receipts_are_signed\")", "rule == Some(\"receipts_are_signed\") && false", ["--lib"]),
     ("receipts without a signature stay", "servidor/migrations/0017_signed_receipts.sql", "add column signature text not null check (length(signature) = 172),\n        add column key_version integer not null check", "add column signature text check (length(signature) = 172),\n        add column key_version integer check", ["--test", "migrating"]),
     ("previous receipt found by reading them all", "servidor/migrations/0017_signed_receipts.sql", "(select r.number - 1)", "r.number - 1", ["--test", "receipts"]),
     ("receipt whose key nobody notes", "servidor/migrations/0017_signed_receipts.sql", "    perform claim_key(receipt.key_version, p_public_key);\n", "", ["--test", "receipts"]),
