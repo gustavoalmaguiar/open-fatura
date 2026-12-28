@@ -1090,10 +1090,41 @@ async fn customers_with_documents_keep_their_identity() {
     let no_name = "the name of a customer with documents and no NIF never changes";
     refused(&mut app, name, no_name).await;
     // Something that isn't a NIF doesn't open the way.
-    for blank in ["", " ", "\t", "5 9", "5*9", &"5".repeat(31)] {
+    for blank in ["", "5*9", &"5".repeat(31)] {
         let change = name.replace("set", &format!("set nif = '{blank}',"));
         refused(&mut app, &change, "customers_nif_check").await;
     }
+    // Nor one that nobody sees or that the PDF can't write. It could never be corrected, and this customer
+    // never invoiced again.
+    let unseen = "the NIF has a letter that is never in a NIF";
+    for blank in [
+        " ",
+        "\t",
+        "5 9",
+        "\u{200b}",
+        "599999993\u{200b}",
+        "\u{a0}599999993",
+        "599999993\u{80}",
+        // A dash that looks like a hyphen, which the PDF could write.
+        "ESX\u{2013}1234567",
+        "５９９９９９９９３",
+    ] {
+        let change = name.replace("set", &format!("set nif = '{blank}',"));
+        refused(&mut app, &change, unseen).await;
+        let new = insert.replace("{C}9", "{C}8").replace("599999993", blank);
+        refused(&mut app, &new, unseen).await;
+    }
+    // One from before this rule can still change in everything else.
+    let mut admin = server.connect(ADMIN).await;
+    let old = "set session_replication_role = replica;
+        update customers set nif = E'599999993\\u200b' where id = '{C}5'";
+    admin
+        .execute(sqlx::raw_sql(AssertSqlSafe(of('a', old))))
+        .await
+        .unwrap();
+    let same = "update customers set nif = E'599999993\\u200b', city = 'Faro' where id = '{C}5'";
+    accepted(&mut app, same).await;
+
     let nif = "update customers set nif = '{nif}' where id = '{C}9'";
     accepted(&mut app, &nif.replace("{nif}", "999999990")).await;
     refused(&mut app, name, no_name).await;
@@ -1112,6 +1143,30 @@ async fn customers_with_documents_keep_their_identity() {
         used,
     )
     .await;
+}
+
+/// Whatever the table takes, an invoice has to be able to show. If the font loses a letter, this fails.
+#[tokio::test]
+async fn a_nif_only_has_letters_that_can_be_printed() {
+    let server = two_companies().await;
+    let mut app = server.connect(APP).await;
+    let sql = "select n from generate_series(1, 1114111) n
+        where n not between 55296 and 57343 and nif_can_be_printed(chr(n)) order by n";
+    let found: Vec<i32> = sqlx::query_scalar(sql).fetch_all(&mut app).await.unwrap();
+    let found: Vec<char> = found
+        .into_iter()
+        .map(|it| char::from_u32(it.try_into().unwrap()).unwrap())
+        .collect();
+    for it in &found {
+        let shows = open_fatura_impressao::can_print(*it)
+            && !open_fatura_impressao::is_invisible(*it)
+            && !it.is_whitespace();
+        assert!(shows, "{:#06x}", u32::from(*it));
+    }
+    // The ones of other countries too: a Mexican one can have these two.
+    for it in ('!'..='~').chain(['Ñ', '&', 'É', 'Ω', 'Б']) {
+        assert!(found.contains(&it), "{it}");
+    }
 }
 
 /// Despacho n.º 8632/2014, 3.3.5.
