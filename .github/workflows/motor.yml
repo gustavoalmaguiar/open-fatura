@@ -33,6 +33,13 @@ jobs:
           scripts/fetch-postgres-for-ci.sh "$RUNNER_TEMP/postgres"
           echo "$RUNNER_TEMP/postgres/usr/lib/postgresql/18/bin" >> "$GITHUB_PATH"
       - run: cargo test --locked --workspace
+      # The one with a made-up producer is only to try the program. Nobody can publish it.
+      - run: cargo check --locked -p open-fatura-servidor-http --features example-producer
+      - name: Refuse a version for others with a made-up producer
+        run: |
+          if cargo check --locked --profile servidor -p open-fatura-servidor-http \
+            --features example-producer 2> refused.txt; then exit 1; fi
+          grep "no version for others can have a made-up producer" refused.txt
 
   browser:
     name: Browser

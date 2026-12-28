@@ -199,17 +199,20 @@ Ficam de fora por serem mais recentes, segundo a MDN:
 
 ## O que o servidor HTTP tem de garantir
 
-O contrato não apanha isto sozinho. O [programa](servidor-http.md) já trata da forma dos pedidos, do `application/json` e dos limites das pesquisas. O resto falta, e fica aqui até estar ligado:
+O contrato não apanha isto sozinho. O [programa](servidor-http.md) já o faz, e os testes dele conferem cada resposta com `Request::is_answer`, exceto o que é dos recibos:
 
-- que cada pedido responde com o tipo, o código HTTP e os erros da tabela. `Request` obriga a tratar todos os pedidos, e `Request::is_answer` serve para os testes conferirem cada resposta;
-- que dois pedidos com o mesmo identificador de recibo, ao mesmo tempo, dão um só recibo;
-- que `issueReceipt` volta a conferir tudo o que `checkReceipt` disse, porque o que falta receber pode ter mudado entretanto;
+- que cada pedido responde com o tipo, o código HTTP e os erros da tabela. `Request` obriga a tratar todos os pedidos;
 - que os valores são conferidos depois de `read`, incluindo o carácter U+0000;
 - que um `after` que não veio de uma página anterior é `invalid_request`;
 - que `is_taxable_person` a `null` chega a `CustomerContent` como `Some(None)`. `None` quer dizer "deixa como está", e assim nunca se voltava a "não se sabe";
-- que `signing_unavailable` só vem de uma assinatura nova. Uma chave desconhecida, ao conferir um documento que já existe, é `internal_error`, porque repetir não muda nada. Já é assim ao ler e ao pedir o PDF;
-- que emitir um rascunho apagado responde `draft_deleted`. `Issuer::issue` devolve `DraftDeleted` nesse caso, e `NotFound` só se o rascunho nunca existiu;
-- recusar a gravação de um rascunho que seja uma nota, com `unsupported_type`: estes tipos só sabem escrever faturas, e apagavam o que ela corrige.
+- que `signing_unavailable` só vem de uma assinatura nova. Uma chave desconhecida, ao conferir um documento que já existe, é `internal_error`, porque repetir não muda nada;
+- que emitir um rascunho apagado responde `draft_deleted`, e `not_found` só se ele nunca existiu;
+- que gravar um rascunho que seja uma nota é recusado com `unsupported_type`: estes tipos só sabem escrever faturas, e apagavam o que ela corrige.
+
+Falta ligar, com os recibos:
+
+- que dois pedidos com o mesmo identificador de recibo, ao mesmo tempo, dão um só recibo;
+- que `issueReceipt` volta a conferir tudo o que `checkReceipt` disse, porque o que falta receber pode ter mudado entretanto.
 
 Ficam de fora anular faturas e notas, os recibos em IVA de caixa ou pedidos por clientes desse regime, registar devoluções, exportar o SAF-T, notas de crédito e de débito, gerir pessoas e credenciais. `/health` não está na tabela, porque nenhum ecrã o usa.
 

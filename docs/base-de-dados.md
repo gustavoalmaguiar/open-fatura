@@ -329,9 +329,13 @@ A ficha de um cliente pode dizer se ele é sujeito passivo de IVA: sim, não, ou
 
 Se dois separadores mudarem a mesma ficha, o último ganha. Só os bloqueios do Despacho são recusados, com o campo.
 
+**Procurar.** `list_customers` procura parte do nome, do código ou do NIF, e `list_products` parte da descrição ou do código. Os acentos e as maiúsculas não contam: `joao` encontra `João`, e `Álvaro` aparece no `A`. Não depende da língua com que a base de dados foi criada. Cada pesquisa lê todas as fichas da empresa. São milhares, e não milhões, por isso não há um índice: com 20 mil clientes, uma pesquisa levou 83 milissegundos num MacBook com M5 Pro.
+
 ## Listas
 
 Os documentos vêm do mais recente para o mais antigo, pela hora a que foram gravados. Os do mesmo segundo seguem o número dentro da série. O identificador não serve de ordem, porque vem do rascunho. Podem pedir-se só os de um cliente. Uma nota diz que fatura corrige, e uma fatura diz se tem uma nota de crédito que ainda conte. Os rascunhos vêm pela ordem em que foram criados, que não muda enquanto alguém passa as páginas. Nos que já existiam, essa data vem do identificador, se ele a tiver.
+
+As fichas vêm por nome ou por descrição. Se alguém mudar o nome da última de uma página, a seguinte continua no mesmo sítio.
 
 Cada página continua a partir da última linha da anterior, e não de um número de página. Assim, ler a página do meio custa o mesmo que ler a primeira, e nada se repete se alguém emitir entretanto. Não há total, porque contar obrigava a ler a empresa inteira.
 
