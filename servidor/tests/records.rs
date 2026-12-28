@@ -775,17 +775,26 @@ async fn a_company_only_changes_its_own_records() {
     assert!(change(&it, id, &content).await.is_ok());
 }
 
-/// Every page of the customers, two at a time, with what goes between them.
+/// Every page of the customers, with what goes between them. Pages of each size give the same, or two with the
+/// same name would only be apart by chance.
 async fn customers_by_name(it: &Setup, search: Option<&str>) -> Vec<String> {
+    let all = pages_of(it, search, 1).await;
+    for limit in 2..=3 {
+        assert_eq!(pages_of(it, search, limit).await, all, "{limit}");
+    }
+    all
+}
+
+async fn pages_of(it: &Setup, search: Option<&str>, limit: u16) -> Vec<String> {
     let (company, ana) = (it.company.id, &it.company.ana);
     let (mut names, mut after) = (Vec::new(), None::<String>);
     for _ in 0..20 {
         let page = it
             .issuer
-            .list_customers(company, ana, search, after.as_deref(), 2)
+            .list_customers(company, ana, search, after.as_deref(), limit)
             .await;
         let page = page.unwrap();
-        assert!(page.items.len() <= 2);
+        assert!(page.items.len() <= limit.into());
         names.extend(page.items.into_iter().map(|it| it.content.name));
         after = page.next;
         if after.is_none() {
@@ -798,7 +807,7 @@ async fn customers_by_name(it: &Setup, search: Option<&str>) -> Vec<String> {
 #[tokio::test]
 async fn finds_customers_by_part_of_the_name_the_code_or_the_nif() {
     let it = setup().await;
-    // The same name twice, and the order that a person expects, whatever the language of the database.
+    // The same name three times, and the order that a person expects, whatever the language of the database.
     let names = [
         "Zulmira",
         "Álvaro",
@@ -806,6 +815,7 @@ async fn finds_customers_by_part_of_the_name_the_code_or_the_nif() {
         "Cátia 100%",
         "Bruno",
         "Ângela",
+        "BRUNO",
     ];
     for (number, name) in (2..).zip(names) {
         let content = CustomerContent {
@@ -817,10 +827,11 @@ async fn finds_customers_by_part_of_the_name_the_code_or_the_nif() {
     }
     let mut all = customers_by_name(&it, None).await;
     let same = all.iter().position(|it| it.to_lowercase() == "bruno");
-    all[same.unwrap()..][..2].sort();
+    all[same.unwrap()..][..3].sort();
     let expected = [
         "Álvaro",
         "Ângela",
+        "BRUNO",
         "Bruno",
         "bruno",
         "Cátia 100%",
@@ -853,7 +864,7 @@ async fn finds_customers_by_part_of_the_name_the_code_or_the_nif() {
             "{search}"
         );
     }
-    assert_eq!(customers_by_name(&it, Some("  ")).await.len(), 7);
+    assert_eq!(customers_by_name(&it, Some("  ")).await.len(), 8);
     // Nothing has more letters than this.
     let longest = format!("cliente{}", " ".repeat(293));
     let long = format!("{longest} ");
@@ -863,6 +874,37 @@ async fn finds_customers_by_part_of_the_name_the_code_or_the_nif() {
             .list_customers(it.company.id, &it.company.ana, Some(search), None, 2);
         assert_eq!(page.await.unwrap().items.len(), found, "{}", search.len());
     }
+}
+
+/// The end of a page comes between them.
+#[tokio::test]
+async fn products_with_the_same_description_are_all_listed() {
+    let it = setup().await;
+    let (company, ana) = (it.company.id, &it.company.ana);
+    let mut ids = Vec::new();
+    for code in ["X", "Y", "Z"] {
+        let (id, content) = (Uuid::now_v7(), product(code));
+        let created = it.issuer.create_product(company, ana, id, &content);
+        assert!(created.await.is_ok());
+        ids.push(id);
+    }
+    // The one of `Company::new` has the same description too.
+    ids.push(it.company.product);
+    ids.sort();
+    let (mut found, mut after) = (Vec::new(), None::<String>);
+    for _ in 0..=ids.len() {
+        let page = it
+            .issuer
+            .list_products(company, ana, None, after.as_deref(), 1)
+            .await;
+        let page = page.unwrap();
+        found.extend(page.items.iter().map(|it| it.id));
+        after = page.next;
+        if after.is_none() {
+            break;
+        }
+    }
+    assert_eq!(found, ids);
 }
 
 /// The page only says which one was the last, because the name of a customer would stay in other logs.
