@@ -14,9 +14,11 @@ const NORMAL: VatCategory = VatCategory::Normal;
 ///   31 December 2010.
 /// - Azores and Madeira: Ofício Circulado n.º 25045/2024, of 6 December. The regional parliaments
 ///   set these rates, so a regional budget can change them.
+/// - All of them, for 2026: "Sistema Fiscal Português, Taxas aplicáveis 2026", a leaflet of the AT
+///   (docs/fontes-da-lei.md). It says that the reduced rate of Madeira was 5% before 1 October 2024,
+///   but not since when, so that one isn't here.
 ///
-/// Checked on 26 December 2026. We found no official text with other rates, but we haven't read
-/// the regional budgets for 2025, 2026 and 2027.
+/// Checked on 28 December 2026. We haven't read the regional budgets for 2027.
 #[rustfmt::skip]
 const RATES: [(TaxRegion, VatCategory, &str, i64); 9] = [
     (TaxRegion::MAINLAND, REDUCED,      "2011-01-01", 6),

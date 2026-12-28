@@ -103,7 +103,13 @@ impl Notes {
         lines: &[(u16, &str, &str, &str)],
     ) -> Result<Document, IssueError> {
         let draft = self.vat_draft(series, lines).await;
-        self.it.try_issue(draft).await
+        self.issue_at_any_rate(draft).await
+    }
+
+    /// Some of these have a rate that isn't the one of the law, to see what the rounding does.
+    async fn issue_at_any_rate(&self, draft: Uuid) -> Result<Document, IssueError> {
+        let confirmed = [Warning::UnusualVatRate];
+        self.it.try_issue_confirming(draft, &confirmed).await
     }
 
     /// An invoice with these quantities, prices and rates. The first line is always there.
@@ -124,7 +130,7 @@ impl Notes {
             ))
             .await;
         }
-        self.invoice = self.it.try_issue(draft).await.unwrap();
+        self.invoice = self.issue_at_any_rate(draft).await.unwrap();
     }
 
     /// What is left of the invoice at each rate: the percentage, the base and the VAT.

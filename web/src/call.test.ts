@@ -203,6 +203,78 @@ test('without an answer nobody knows what happened', async (t) => {
   assert.deepEqual(await requests.getSession(), NO_ANSWER)
 })
 
+/** The file of the server, with any other headers. */
+function file(t: TestContext, content: BodyInit, headers: Record<string, string> = {}) {
+  const { file_name } = examples.exportSaft.answer
+  const usual = {
+    'Content-Type': 'application/xml; charset=windows-1252',
+    'Content-Disposition': `attachment; filename="${file_name}"`,
+  }
+  t.mock.method(globalThis, 'fetch', async () => new Response(content, { headers: { ...usual, ...headers } }))
+}
+
+test('a file comes with its name and not one byte changes', async (t) => {
+  const { body, answer } = examples.exportSaft
+  // In Windows-1252, which isn't valid as text in UTF-8.
+  const bytes = new Uint8Array([0xe7, 0x80, ...new TextEncoder().encode('</AuditFile>\n')])
+  file(t, bytes)
+  const exported = await requests.exportSaft(company, body)
+  assert.ok(exported.ok)
+  assert.equal(exported.body.file_name, answer.file_name)
+  assert.deepEqual(new Uint8Array(await exported.body.content.arrayBuffer()), bytes)
+})
+
+test('what is not the file of the server is never saved', async (t) => {
+  const { body } = examples.exportSaft
+  const others: Record<string, string>[] = [
+    { 'Content-Type': 'text/html' },
+    { 'Content-Disposition': 'inline' },
+    { 'Content-Disposition': 'attachment; filename="../a.xml"' },
+  ]
+  for (const headers of others) {
+    file(t, '<html>Sign in to the network</html>', headers)
+    assert.deepEqual(await requests.exportSaft(company, body), NO_ANSWER)
+    t.mock.restoreAll()
+  }
+  // The connection ended before the file did, and this browser didn't mind.
+  file(t, '<AuditFile><Invoice>')
+  assert.deepEqual(await requests.exportSaft(company, body), NO_ANSWER)
+  t.mock.restoreAll()
+  server(t, 409, problems.nothing_to_export, PROBLEM)
+  assert.deepEqual(await requests.exportSaft(company, body), { ok: false, problem: problems.nothing_to_export })
+})
+
+test('a file has much longer than an answer, but not forever', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { body } = examples.exportSaft
+  const settle = () => new Promise(setImmediate)
+  for (const [minutes, isWhole] of [[179, true], [181, false]] as const) {
+    let end = () => {}
+    let cut = (_: unknown) => {}
+    const slow = new ReadableStream({
+      start(controller) {
+        end = () => {
+          controller.enqueue(new TextEncoder().encode('</AuditFile>'))
+          controller.close()
+        }
+        cut = (reason) => controller.error(reason)
+      },
+    })
+    const { file_name } = examples.exportSaft.answer
+    t.mock.method(globalThis, 'fetch', async (_: string, { signal }: RequestInit) => {
+      signal!.addEventListener('abort', () => cut(signal!.reason))
+      const headers = { 'Content-Type': 'application/xml', 'Content-Disposition': `attachment; filename="${file_name}"` }
+      return new Response(slow, { headers })
+    })
+    const exporting = requests.exportSaft(company, body)
+    await settle()
+    t.mock.timers.tick(minutes * 60_000)
+    if (isWhole) end()
+    assert.equal((await exporting).ok, isWhole, `${minutes}`)
+    t.mock.restoreAll()
+  }
+})
+
 /** Never answers. Ends only when the signal says so, as `fetch` does. */
 function silence(t: TestContext) {
   t.mock.method(globalThis, 'fetch', (_: string, { signal }: RequestInit) => {

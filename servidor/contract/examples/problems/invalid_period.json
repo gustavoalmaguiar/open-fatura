@@ -1,0 +1,9 @@
+{
+  "status": 422,
+  "code": "invalid_period",
+  "detail": "Escolha um ano ou um mês que já tenha começado.",
+  "errors": [],
+  "to_confirm": [],
+  "retry_after": null,
+  "support_id": null
+}

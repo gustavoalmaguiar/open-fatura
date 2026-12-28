@@ -56,16 +56,19 @@ impl From<Warning> for FieldProblem {
     }
 }
 
-/// The lines whose VAT rate isn't the one we know, in an invoice with this date. In a note, the lines come
-/// from the invoice.
+/// The lines whose VAT rate isn't the one we know, in a document with this date. In a note, the rate comes from
+/// the invoice, unless the note is there to correct it. Then someone wrote the new one, and it's the one of the
+/// invoice that counts (Código do IVA, article 18(9)).
 ///
 /// It's never a refusal: our list may be missing a regional budget, and that can't stop someone from
 /// invoicing.
 pub(crate) fn unusual_rates(draft: &Draft, date: &str) -> Vec<FieldProblem> {
-    if draft.corrects.is_some() {
-        return Vec::new();
-    }
-    let usual = |line| what_fits(line, date);
+    let invoice = draft.corrects.as_ref();
+    let date = invoice.map_or(date, |it| it.date.as_str());
+    let usual = |line: &DraftLine| {
+        let is_written = invoice.is_none() || line.vat_correction.is_some();
+        is_written.then(|| what_fits(line, date)).flatten()
+    };
     (1..)
         .zip(&draft.lines)
         .filter_map(|(number, line)| {
@@ -83,11 +86,13 @@ pub(crate) fn unusual_rates(draft: &Draft, date: &str) -> Vec<FieldProblem> {
 ///
 /// Often it's the rate that is right: someone wrote 13%, and left the kind of VAT as it was. So if the same
 /// region has that rate for another kind, it's the kind. If not, and other regions have it for the same kind,
-/// it's the region, which can be more than one. Only then is it the rate.
+/// it's the region, which can be more than one. Only then is it the rate. A note never moves the tax to another
+/// region (docs/duvidas-at.md, 7.9), so there it's never the region.
 ///
 /// The law wants the one of the day in which the tax is due (Código do IVA, article 18(9)). It's the day of
-/// the invoice or, if it's late, the last one in which it could be issued (article 8(1)). Nobody tells us
-/// which, so the one of the day of the sale is also right. If we don't know one of the two, nobody can say
+/// the invoice or, if it's late, the last one in which it could be issued. What was paid before counts on the
+/// day in which it was paid (article 8(1)). Nobody tells us which, so the one of the day in the line, which is
+/// of the sale or of the payment (article 36(5)(f)), is also right. If we don't know one of the two, nobody can say
 /// that it's wrong.
 fn what_fits(line: &DraftLine, date: &str) -> Option<(&'static str, String)> {
     let region = TaxRegion::from_code(&line.tax_region)?;
@@ -114,7 +119,10 @@ fn what_fits(line: &DraftLine, date: &str) -> Option<(&'static str, String)> {
     if let Some(category) = TAXED.into_iter().find(|it| has_it(region, *it)) {
         return Some(("vat_category", category.code().to_string()));
     }
-    let regions = REGIONS.into_iter().filter(|it| has_it(*it, category));
+    let is_note = line.vat_correction.is_some();
+    let regions = REGIONS
+        .into_iter()
+        .filter(|it| !is_note && has_it(*it, category));
     let regions: Vec<_> = regions.map(|it| it.code().to_string()).collect();
     if !regions.is_empty() {
         return Some(("tax_region", regions.join(", ")));

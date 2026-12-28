@@ -101,6 +101,8 @@ export type Code = "invalid_request"
   | "code_for_oneself"
   | "needs_invitation"
   | "already_issued"
+  | "receipts_not_exported"
+  | "nothing_to_export"
   | "draft_deleted"
   | "draft_issued"
   | "changed_meanwhile"
@@ -108,6 +110,7 @@ export type Code = "invalid_request"
   | "invalid_draft"
   | "invalid_receipt"
   | "invalid_fields"
+  | "invalid_period"
   | "invalid_code"
   | "precondition_required"
   | "too_many_attempts"
@@ -438,6 +441,10 @@ export type DocumentLine = {
    * Only in lines that correct just the VAT.
    */
   vat_correction: VatCorrection | null,
+  /**
+   * The same that `checkDraft` said before it was issued.
+   */
+  amounts: LineAmounts,
 };
 
 export type DocumentReference = {
@@ -569,6 +576,10 @@ export type DraftCheck = {
    */
   to_confirm: Array<Warning>,
   /**
+   * One for each line of the draft, in the same order. Even if other lines have something wrong.
+   */
+  lines: Array<LineAmounts>,
+  /**
    * `null` while they can't be calculated.
    */
   totals: Totals | null,
@@ -681,6 +692,30 @@ export type DraftSummary = {
    * How many.
    */
   lines: number,
+};
+
+/**
+ * A whole year, or one of its months. Nobody can leave out anything else (Portaria n.º 302/2016, annex I, 1(c)
+ * and 1(i), and Despacho n.º 8632/2014, 2.6.4). A period that isn't over yet goes until today.
+ */
+export type ExportSaft = {
+  year: number,
+  /**
+   * From 1 to 12, or `null` for the whole year.
+   */
+  month: number | null,
+};
+
+/**
+ * A file to save, which isn't JSON: the answer is the file itself, and its name is in
+ * `Content-Disposition`. The screens get both.
+ */
+export type ExportedFile = {
+  /**
+   * Such as `TESTE-SAFT-599999993-2026-11.xml`, with the NIF of the company. Without a certificate, it
+   * always starts by saying that it's only a test.
+   */
+  file_name: string,
 };
 
 /**
@@ -846,6 +881,23 @@ export type IssueDraft = {
    * The warnings that the person saw and accepted.
    */
   confirmed: Array<Warning>,
+};
+
+/**
+ * What a line shows for its amount, already rounded: the same in the check of a draft, in the document and in
+ * its PDF. The screen writes it with the decimal places that come, which can change, and never adds them up.
+ */
+export type LineAmounts = {
+  /**
+   * Without VAT, and with the discount. `null` while it can't be calculated, and in a line that corrects just
+   * the VAT, because the price doesn't change.
+   */
+  net: Decimal | null,
+  /**
+   * Only in a line that corrects just the VAT: how much it corrects. It's never negative. The type of the
+   * note says which way it goes. If the two are `null`, the line has something wrong.
+   */
+  corrected_vat: Decimal | null,
 };
 
 /**
@@ -1738,6 +1790,12 @@ export type Totals = {
   net: Decimal,
   vat: Decimal,
   gross: Decimal,
+  /**
+   * `false` if the amounts of the lines, as they show, don't give the total to the cent. Nothing is wrong: they
+   * are rounded one by one, and the totals only after adding up the lines of each rate. The screen says so
+   * (docs/contrato.md).
+   */
+  lines_add_up: boolean,
 };
 
 /**

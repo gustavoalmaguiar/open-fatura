@@ -127,7 +127,7 @@ O número, a hora, a assinatura e a gravação estão na mesma transação. Se u
 3. **Bloqueia a série.** Quem chegar a seguir espera. Só depois disso se lê a hora e o último documento.
 4. **Confere o último documento:** a série, o número, a assinatura e o resumo do conteúdo. Se algum falhar, a empresa inteira deixa de poder emitir (Decreto-Lei n.º 28/2019, artigo 11.º, n.º 2, alínea c)).
 5. **Confirma que o documento cabe no SAF-T**, antes de o assinar.
-6. **Pede confirmação** se a data for futura, se o relógio estiver atrasado ou se uma linha de uma fatura tiver uma taxa de IVA diferente da que conhecemos. A ordem verifica-se em UTC. A confirmação fica em `audit_log`.
+6. **Pede confirmação** se a data for futura, se o relógio estiver atrasado ou se alguém escreveu uma taxa de IVA diferente da que conhecemos. A ordem verifica-se em UTC. A confirmação fica em `audit_log`.
 7. **Pede a assinatura** ao programa de assinatura e confere-a com a chave pública. Confirma também que o código QR se consegue escrever.
 8. **Grava.** Uma função da base de dados insere o documento e as linhas e apaga o rascunho. É a única forma de a aplicação criar um documento.
 
@@ -188,7 +188,7 @@ Nos cêntimos, cada linha leva a diferença que faz no total da sua taxa, e não
 - **Se o cliente soube da correção.** Sem prova disso, ou de que o imposto lhe foi devolvido, quem emite não pode recuperar o IVA (Código do IVA, artigo 78.º, n.º 5; ofício, pontos 11 a 15 e 23).
 - **Se ainda está no prazo.** O IVA cobrado a mais recupera-se em quatro anos, se a taxa estava errada, ou em dois, se foi um engano a escrever a fatura (ofício, quadro do ponto 21 e ponto 27). O programa não recusa a nota depois disso ([dúvida 7.13](duvidas-at.md)).
 - **Se um cliente com NIF é um consumidor final.** O programa só o reconhece quando não há NIF.
-- **Se a taxa nova existe** nessa região e na data da fatura. O programa só a compara com a lista do motor [nas faturas](#validar-sem-emitir).
+- **Se a taxa nova está certa.** O programa compara-a com a que conhece para a data da fatura, e pede confirmação se for outra ([validar sem emitir](#validar-sem-emitir)).
 
 **Quem espera por quem.** Duas notas sobre a mesma fatura, em séries diferentes, não se cruzam na série. Por isso, quem corrige ou anula uma fatura, ou anula uma das suas notas, bloqueia primeiro essa fatura. A ordem é sempre a mesma: rascunho, fatura, série. Só depois disso se lê o que falta creditar.
 
@@ -305,7 +305,7 @@ Para as que não estão, procura a prova no primeiro e no último documento de c
 `Issuer::export_saft` escreve o ficheiro de um ano ou de um mês completo ([Portaria n.º 302/2016](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Portaria_302_2016.pdf), anexo I, 1, alíneas c) e i)). Só exporta um administrador da empresa ou quem tem o papel de só ler, e só escolhe o período: não pode deixar de fora séries nem tipos de documento (Despacho, 2.6.4 e 3.3.1).
 
 1. **Tira uma fotografia.** Tudo o que se segue lê a base de dados tal como estava nesse instante, mesmo que alguém emita ou anule entretanto.
-2. **Confere a empresa inteira**, como `Checker::verify`, e não só o período. Se alguma coisa foi alterada, a empresa pára e não há ficheiro.
+2. **Confere a empresa inteira**, como `Checker::verify`, e não só o período. Se alguma coisa foi alterada, a empresa pára e não há ficheiro. Também não há se o período tiver recibos, que ainda não sabe escrever, ou se não tiver nada: um ficheiro vazio podia passar pelo que a AT pede a quem não faturou, que se diz de outra maneira ([Decreto-Lei n.º 198/2012](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Decreto-Lei%20n%20_198_2012_24_08.pdf), artigo 3.º, n.º 9).
 3. **Escreve ao lado**, num ficheiro que acaba em `.partial` e que só o dono consegue ler. Passa duas vezes pelos documentos, porque os totais vêm antes deles, e nunca tem mais de mil em memória.
 4. **Regista a exportação** em `audit_log`: quem, que período e quantos documentos.
 5. **Dá o nome final ao ficheiro.** Se alguma coisa falhar antes, o `.partial` é apagado. Se o programa morrer, fica, mas nunca com o nome de um ficheiro completo.
@@ -359,12 +359,12 @@ Numa nota, a base de dados pára no primeiro problema. Por isso, a validação c
 |---|---|
 | A data é futura. Depois deste documento, a série recusa qualquer outro com uma data anterior à dele. Pede confirmação ao emitir | Despacho, 3.4.2 |
 | O relógio está atrasado. Pede confirmação ao emitir | Despacho, 3.4.3 |
-| A taxa de IVA de uma linha não é a que conhecemos para a região, o tipo de IVA e a data. Diz qual dos três pode estar errado. Pede confirmação ao emitir. Só nas faturas | Código do IVA, [artigo 18.º](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/codigos_tributarios/civa_rep/Pages/iva18.aspx). Pedir a confirmação é escolha nossa |
+| A taxa de IVA de uma linha não é a que conhecemos para a região, o tipo de IVA e a data. Diz qual dos três pode estar errado. Pede confirmação ao emitir. Só nas faturas e na taxa nova de uma nota só de IVA | Código do IVA, [artigo 18.º](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/codigos_tributarios/civa_rep/Pages/iva18.aspx). Pedir a confirmação é escolha nossa |
 | Uma linha fica a zero, pelo preço ou por um desconto de 100%. Não pede confirmação. Só nas faturas | Código do IVA, artigos [3.º](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/codigos_tributarios/civa_rep/Pages/iva3.aspx), n.ºs 3, alínea f), e 7, e [16.º](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/codigos_tributarios/civa_rep/Pages/iva16.aspx), n.º 2, alínea b). Avisar é escolha nossa |
 | O cliente não tem NIF, ou não se conhece a morada. São obrigatórios se for sujeito passivo de IVA, o que inclui quem tem atividade aberta por conta própria. Se a ficha disser que não é, não há aviso | [Código do IVA](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/codigos_tributarios/civa_rep/Pages/iva36.aspx), artigo 36.º, n.º 5, alínea a) |
 | O último dígito de um NIF português não bate certo com a conta conhecida. Pode ser um engano a escrever | Sem fonte oficial para a conta ([dúvida 6.13](duvidas-at.md)) |
 
-**Porque é que uma taxa estranha não é recusada.** A lista do motor está em [`rates.rs`](../motor/src/rates.rs), com as fontes. Não lemos os orçamentos regionais de 2025 a 2027, que podem ter mudado as taxas dos Açores e da Madeira. Recusar por causa de uma lista atrasada impedia alguém de passar uma fatura certa. A exceção são os 0% numa linha com imposto: continuam a ser recusados, porque o SAF-T pede um motivo para uma taxa a zero, e ainda não há nenhum para os alimentos de 2027 ([dúvida 3.6](duvidas-at.md)).
+**Porque é que uma taxa estranha não é recusada.** A lista do motor está em [`rates.rs`](../motor/src/rates.rs), com as fontes, e bate certo com o [folheto da AT para 2026](https://info.portaldasfinancas.gov.pt/pt/apoio_contribuinte/Folhetos_informativos/Documents/SFP-Taxas-2026.pdf). Não lemos os orçamentos regionais para 2027, que podem mudar as taxas dos Açores e da Madeira. Recusar por causa de uma lista atrasada impedia alguém de passar uma fatura certa. A exceção são os 0% numa linha com imposto: continuam a ser recusados, porque o SAF-T pede um motivo para uma taxa a zero, e ainda não há nenhum para os alimentos de 2027 ([dúvida 3.6](duvidas-at.md)).
 
 A taxa é a do dia em que o imposto se torna exigível (artigo 18.º, n.º 9): o da fatura ou, se ela sair fora do prazo, o último em que podia sair ([artigo 8.º](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/codigos_tributarios/civa_rep/Pages/iva8.aspx), n.º 1). O que se recebeu adiantado conta no dia em que se recebeu (n.º 1, alínea c)). O programa não sabe se a fatura saiu a tempo nem se houve um adiantamento. Aceita a taxa do dia da fatura e a da data que estiver na linha, onde se escreve o dia da operação ou o do pagamento. Se não conhecer uma das duas, como a de outro país, não avisa.
 
@@ -425,7 +425,7 @@ Uma lista não confere se os documentos foram alterados. Antes de mostrar ou imp
 
 `Issuer::print` devolve o PDF de um documento emitido. Usa só o que ficou gravado, e confere-o antes: um documento alterado não se imprime, e a empresa pára. Se o cliente mudar de morada, a 2.ª via mantém a antiga. Qualquer pessoa da empresa o pode pedir.
 
-**Quem escreve e quem desenha.** O servidor decide todas as palavras, em `servidor/src/print.rs`. Um programa à parte, em `impressao/`, só as põe na página. Corre uma vez por documento, recebe texto e devolve o PDF. Assim, uma falha a desenhar nunca pára quem emite faturas, e o servidor não fica com as 290 bibliotecas de que o desenho precisa.
+**Quem escreve e quem desenha.** O servidor decide todas as palavras, em `servidor/src/print.rs`. Um programa à parte, em `impressao/`, só as põe na página. Corre uma vez por documento, recebe texto e devolve o PDF. Assim, uma falha a desenhar nunca pára quem emite faturas, e o servidor não fica com as 290 bibliotecas de que o desenho precisa. O que um diz ao outro está em [assinar-e-imprimir.md](assinar-e-imprimir.md).
 
 | O que aparece | De onde vem |
 |---|---|
@@ -542,6 +542,17 @@ Mede-se com `scripts/measure-export.py`. Uma empresa com 100 mil documentos num 
 
 O Postgres é o dos testes, com só 16 MB para guardar dados em memória, e a máquina tinha outros programas a gastar três núcleos. Com 128 MB, o ano demorou 16,8 s ± 1%. À mesma proporção, mil documentos demoram cerca de 0,2 s. Isso já não foi medido.
 
+A 28 de dezembro de 2026, com a máquina muito mais ocupada (carga entre 14 e 24), um ano inteiro com 5000 documentos demorou 1,7 s ± 19% e deu 9 MB. Com 50 mil, demorou 15,8 s ± 6% e deu 89 MB. É quase o dobro da proporção de cima: quanto demora depende do que mais estiver a correr.
+
+**Exportar não faz esperar quem emite.** Mede-se com `scripts/measure-export.py 50000 --issuing`: o mesmo programa exporta um ano com 50 mil documentos enquanto alguém emite, uma fatura a seguir à outra, na mesma empresa. Três voltas, com a máquina também ocupada (carga entre 8 e 17):
+
+| | Metade até | 95% até | A pior |
+|---|---|---|---|
+| Emitir, sem mais nada | 5 a 8 ms | 5 a 12 ms | 50 ms |
+| Emitir durante a exportação, que demorou entre 11 e 14 s | 4 a 6 ms | 9 a 13 ms | 39 ms |
+
+A exportação lê uma fotografia da base de dados, e não bloqueia nada do que a emissão precisa. Só medimos uma de cada vez, e antes de cada transação passar a [escolher os seus planos](#muitas-empresas-na-mesma-ligação), o que acrescenta alguns milissegundos a cada emissão. Falta repetir as duas medições com a máquina livre.
+
 ### Listar recibos e o que falta receber
 
 Uma empresa com 100 mil faturas, das quais 90 mil têm um recibo, metidas diretamente na base de dados. Páginas de 50, três vezes cada, com a máquina ocupada por outros testes.
@@ -611,7 +622,6 @@ A primeira vez que o programa correu demorou 358 ms, porque ainda não estava em
 - **Emitir notas e exportar com a mesma pessoa** obriga-a a ser `admin`. Um `member` emite, mas não exporta, e um `reader` exporta, mas não emite.
 - **Anos fiscais que não começam em janeiro.** A exportação conta sempre com o ano civil.
 - **O IVA de uma oferta.** Quando dar um bem paga IVA, a linha teria preço zero e o imposto calculado sobre outro valor. O SAF-T tem um campo para isso (`TaxBase`), mas uma fatura ainda não o consegue levar. O programa só avisa.
-- **A taxa nova de uma nota só de IVA** não se compara com a lista do motor. Quem a escrever errada não vê nenhum aviso.
 - **Mudar a região do imposto.** Uma nota só de IVA fica na região da fatura, mesmo quando o motor aceitaria outra ([dúvida 7.9](duvidas-at.md)). Resta creditar tudo e faturar de novo.
 - **Corrigir a taxa do que uma nota de débito acrescentou.** Anula-se a nota de débito, corrige-se a fatura e emite-se outra.
 - **Creditar tudo e faturar de novo.** É a alternativa que a AT aceita para uma taxa errada, por agora sem data para acabar ([Ofício-Circulado n.º 25131/2026](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/instrucoes_administrativas/Documents/Oficio-circulado-25131-2026.pdf), pontos 65 e 66). A nota de crédito já se consegue emitir. Falta a nova fatura dizer qual é a que corrige, porque só as notas têm essa referência ([dúvida 7.16](duvidas-at.md)).

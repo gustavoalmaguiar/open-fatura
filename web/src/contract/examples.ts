@@ -666,6 +666,16 @@ export const examples = {
     "answer": {
       "date": "2026-12-28",
       "fingerprint": "5f1d7a84db00d2fce00b31a7fc73224f1d5f0a0d4c1b8e6f3a9c2b7d8e4f6a10",
+      "lines": [
+        {
+          "corrected_vat": null,
+          "net": "450.00"
+        },
+        {
+          "corrected_vat": null,
+          "net": "35.83"
+        }
+      ],
       "problems": [],
       "revision": 4,
       "to_confirm": [
@@ -673,6 +683,7 @@ export const examples = {
       ],
       "totals": {
         "gross": "591.48",
+        "lines_add_up": true,
         "net": "485.83",
         "taxes": [
           {
@@ -730,6 +741,10 @@ export const examples = {
       "kind": "FT",
       "lines": [
         {
+          "amounts": {
+            "corrected_vat": null,
+            "net": "450.00"
+          },
           "corrects_line": null,
           "description": "Hora de consultoria",
           "discount_percent": "0",
@@ -748,6 +763,10 @@ export const examples = {
           "vat_percent": "23"
         },
         {
+          "amounts": {
+            "corrected_vat": null,
+            "net": "35.83"
+          },
           "corrects_line": null,
           "description": "Livro técnico, 2.ª edição",
           "discount_percent": "10",
@@ -773,6 +792,7 @@ export const examples = {
       "to_return": "0.00",
       "totals": {
         "gross": "591.48",
+        "lines_add_up": true,
         "net": "485.83",
         "taxes": [
           {
@@ -907,6 +927,10 @@ export const examples = {
       "kind": "NC",
       "lines": [
         {
+          "amounts": {
+            "corrected_vat": null,
+            "net": "45.00"
+          },
           "corrects_line": 1,
           "description": "Hora de consultoria",
           "discount_percent": "0",
@@ -932,6 +956,7 @@ export const examples = {
       "to_return": null,
       "totals": {
         "gross": "55.35",
+        "lines_add_up": true,
         "net": "45.00",
         "taxes": [
           {
@@ -1052,6 +1077,19 @@ export const examples = {
     "revision": null,
     "status": 200
   } satisfies Example<null, null, T.PrintedDocument>,
+  exportSaft: {
+    "answer": {
+      "file_name": "TESTE-SAFT-599999993-2026-11.xml"
+    },
+    "body": {
+      "month": 11,
+      "year": 2026
+    },
+    "path": "/app/companies/01980000-0000-7000-8000-000000000001/saft",
+    "query": null,
+    "revision": null,
+    "status": 200
+  } satisfies Example<null, T.ExportSaft, T.ExportedFile>,
   checkReceipt: {
     "answer": {
       "date": "2026-12-28",
@@ -1557,7 +1595,7 @@ export const problems: Record<T.Code, T.Problem> = {
   },
   company_stopped: {
     "code": "company_stopped",
-    "detail": "Não se pode emitir, porque um documento já emitido foi alterado. Avise quem gere o programa: é preciso um relatório técnico para continuar.",
+    "detail": "Não se pode emitir nem exportar o SAF-T, porque um documento já emitido foi alterado. Avise quem gere o programa: é preciso um relatório técnico para continuar.",
     "errors": [],
     "retry_after": null,
     "status": 409,
@@ -1584,7 +1622,7 @@ export const problems: Record<T.Code, T.Problem> = {
   },
   no_producer: {
     "code": "no_producer",
-    "detail": "Esta versão do programa é só para desenvolver e não emite documentos, porque não diz quem a produz.",
+    "detail": "Esta versão do programa é só para desenvolver, e não emite documentos nem exporta o SAF-T, porque não diz quem a produz.",
     "errors": [],
     "retry_after": null,
     "status": 409,
@@ -1666,6 +1704,24 @@ export const problems: Record<T.Code, T.Problem> = {
   already_issued: {
     "code": "already_issued",
     "detail": "Este recibo já foi emitido. Se estiver errado, anule-o antes de passar outro.",
+    "errors": [],
+    "retry_after": null,
+    "status": 409,
+    "support_id": null,
+    "to_confirm": []
+  },
+  receipts_not_exported: {
+    "code": "receipts_not_exported",
+    "detail": "Este período tem recibos, e o programa ainda não os sabe pôr no SAF-T. Não se fez o ficheiro, porque ficava incompleto. Se pediu um ano, pode exportar os meses que não têm recibos. Ainda não há outra forma de o tirar neste programa.",
+    "errors": [],
+    "retry_after": null,
+    "status": 409,
+    "support_id": null,
+    "to_confirm": []
+  },
+  nothing_to_export: {
+    "code": "nothing_to_export",
+    "detail": "Não há documentos neste período, por isso não há ficheiro. Se a empresa não passou mesmo nenhuma fatura durante um mês, nem noutro programa, tem de o dizer à AT no Portal das Finanças, no prazo da comunicação mensal.",
     "errors": [],
     "retry_after": null,
     "status": 409,
@@ -1805,6 +1861,15 @@ export const problems: Record<T.Code, T.Problem> = {
         "value": null
       }
     ],
+    "retry_after": null,
+    "status": 422,
+    "support_id": null,
+    "to_confirm": []
+  },
+  invalid_period: {
+    "code": "invalid_period",
+    "detail": "Escolha um ano ou um mês que já tenha começado.",
+    "errors": [],
     "retry_after": null,
     "status": 422,
     "support_id": null,

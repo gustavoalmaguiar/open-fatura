@@ -10,6 +10,7 @@ use open_fatura_servidor::{
 };
 use open_fatura_servidor_contract as contract;
 use open_fatura_servidor_contract::{Code, FieldCode, Problem};
+use std::io::{self, ErrorKind};
 use uuid::Uuid;
 
 /// What stops something about documents, drafts or records. None of these says that an earlier request did
@@ -81,11 +82,23 @@ pub(crate) fn refused(error: IssueError, company: Uuid) -> Failure {
         IssueError::HasCorrections => invalid_field("", FieldCode::HasNotes),
         IssueError::HasReceipts => invalid_field("", FieldCode::HasReceipts),
         IssueError::HasLaterNotes => invalid_field("", FieldCode::HasLaterNotes),
-        // Only for exporting, which no request does yet.
-        IssueError::HasReceiptsToExport | IssueError::InvalidPeriod | IssueError::File(_) => {
-            Failure::internal("an error of exporting")
-        }
+        // Only exporting gives these.
+        IssueError::InvalidPeriod => Code::InvalidPeriod.into(),
+        IssueError::HasReceiptsToExport => Code::ReceiptsNotExported.into(),
+        IssueError::NothingToExport => Code::NothingToExport.into(),
+        IssueError::File(error) => no_file(&error),
     }
+}
+
+/// Asking again changes nothing until someone makes room, so whoever looks after the program has to know which
+/// disk it is. What the system says could have the place of the file.
+pub(crate) fn no_file(error: &io::Error) -> Failure {
+    Failure::internal(match error.kind() {
+        ErrorKind::StorageFull | ErrorKind::QuotaExceeded => {
+            "the disk with the temporary files (TMPDIR) is full"
+        }
+        _ => "the folder for temporary files (TMPDIR) can't be used",
+    })
 }
 
 /// The reason can't be corrected after the document is cancelled, so whoever asks has to know what is wrong. With
@@ -332,6 +345,22 @@ fn field_code(code: ProblemCode) -> FieldCode {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// Only the log can say which disk it is.
+    #[test]
+    fn a_full_disk_says_so_in_the_log() {
+        for (kind, is_full) in [
+            (ErrorKind::StorageFull, true),
+            (ErrorKind::QuotaExceeded, true),
+            (ErrorKind::PermissionDenied, false),
+        ] {
+            let failure = no_file(&kind.into());
+            assert_eq!(failure.problem.code, Code::InternalError);
+            let said = format!("{failure:?}");
+            assert!(said.contains("TMPDIR"), "{said}");
+            assert_eq!(said.contains("is full"), is_full, "{said}");
+        }
+    }
 
     /// The names are the same in both, so a mistake in the list above shows.
     #[test]

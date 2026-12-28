@@ -5,8 +5,10 @@ use crate::integrity::Stored;
 use crate::issue::{FINAL_CONSUMER, FINAL_CONSUMER_NIF, IssueError, Issuer, qr_message, refuse};
 use crate::saft::decimal;
 use open_fatura_motor::saft::{Address, InvoiceType, SaftError};
-use open_fatura_motor::{Decimal, RoundingStrategy, printed_characters};
-use serde::Serialize;
+use open_fatura_motor::{Decimal, printed_characters, to_cents};
+use open_fatura_servidor_protocol::printing::{
+    LARGEST_PDF, LONGEST_REASON, PATIENCE, PROGRAMS, REFUSED, Row as SheetRow, Sheet, is_whole,
+};
 use sqlx::types::Json;
 use sqlx::{Postgres, Row, Transaction};
 use std::collections::BTreeMap;
@@ -19,15 +21,6 @@ use tokio::process::Command;
 use tokio::sync::Semaphore;
 use tokio::time::timeout;
 use uuid::Uuid;
-
-/// How long a document can wait for others, and then how long it can take. The longest documents take
-/// 3.7 seconds in a fast computer.
-const PATIENCE: Duration = Duration::from_secs(20);
-/// No document gets near this.
-const LARGEST_PDF: u64 = 64 * 1024 * 1024;
-const LONGEST_REASON: u64 = 2000;
-/// How many documents are printed at once. The others wait.
-const PROGRAMS: usize = 4;
 
 #[derive(Debug)]
 pub enum PrintingError {
@@ -96,35 +89,6 @@ pub struct Printed {
     pub is_original: bool,
 }
 
-/// The same as `Sheet` in the printing program. That crate brings a whole typesetter, so this one
-/// doesn't depend on it.
-#[derive(Debug, Serialize)]
-struct Sheet {
-    title: &'static str,
-    number: String,
-    date: String,
-    issuer: Vec<String>,
-    notices: Vec<&'static str>,
-    watermark: &'static str,
-    customer: Vec<String>,
-    details: Vec<(&'static str, String)>,
-    columns: Vec<&'static str>,
-    rows: Vec<SheetRow>,
-    nothing_carried: String,
-    taxes: Vec<Vec<String>>,
-    reasons: Vec<String>,
-    totals: Vec<(&'static str, String)>,
-    signature: String,
-    atcud: String,
-    qr: String,
-}
-
-#[derive(Debug, Serialize)]
-struct SheetRow {
-    cells: Vec<String>,
-    carried: String,
-}
-
 impl PrintingProgram {
     /// Waits for its turn, and then for the program.
     async fn run(&self, sheet: &Sheet) -> Result<Vec<u8>, PrintingError> {
@@ -173,7 +137,7 @@ impl PrintingProgram {
         match status.code() {
             Some(0) => {}
             // It says why, and it would say the same again.
-            Some(1) => {
+            Some(code) if code == i32::from(REFUSED) => {
                 let why = String::from_utf8_lossy(&why).trim().to_string();
                 return Err(PrintingError::Refused(why));
             }
@@ -184,8 +148,7 @@ impl PrintingProgram {
                 )));
             }
         }
-        let is_whole = pdf.starts_with(b"%PDF-") && pdf.trim_ascii_end().ends_with(b"%%EOF");
-        if !is_whole {
+        if !is_whole(&pdf) {
             return Err(PrintingError::Unavailable(
                 io::ErrorKind::InvalidData.into(),
             ));
@@ -337,8 +300,9 @@ fn sheet(issued: &Issued, is_original: bool) -> Result<Sheet, IssueError> {
     // no certificate is an open question (docs/duvidas-at.md, 6.9).
     let signature = printed_characters(&document.signature)
         .ok_or(IssueError::Invalid(SaftError::InvalidField("Hash")))?;
+    let texts = |it: Vec<&str>| it.into_iter().map(Into::into).collect();
     Ok(Sheet {
-        title,
+        title: title.into(),
         number: document.document_number.clone(),
         date: document.date.clone(),
         issuer: vec![
@@ -347,19 +311,19 @@ fn sheet(issued: &Issued, is_original: bool) -> Result<Sheet, IssueError> {
             format!("{} {}", document.issuer_postal_code, document.issuer_city),
             format!("NIF {}", document.issuer_nif),
         ],
-        notices,
-        watermark: "FORMAÇÃO",
+        notices: texts(notices),
+        watermark: "FORMAÇÃO".into(),
         customer: customer(document),
         details: details(document),
-        columns,
+        columns: texts(columns),
         rows,
         nothing_carried: euros("0")?,
         taxes,
         reasons,
         totals: vec![
-            ("Total sem IVA", euros(&document.net)?),
-            ("IVA", euros(&document.vat)?),
-            ("Total", euros(&document.gross)?),
+            ("Total sem IVA".into(), euros(&document.net)?),
+            ("IVA".into(), euros(&document.vat)?),
+            ("Total".into(), euros(&document.gross)?),
         ],
         signature,
         atcud: format!("ATCUD:{}", document.atcud),
@@ -403,11 +367,11 @@ fn operation_date(document: &Document) -> Option<&str> {
     dates.all(|it| it == first).then_some(first)
 }
 
-fn details(document: &Document) -> Vec<(&'static str, String)> {
+fn details(document: &Document) -> Vec<(String, String)> {
     let mut details = Vec::new();
-    let mut add = |name, value: Option<&str>| {
+    let mut add = |name: &str, value: Option<&str>| {
         if let Some(value) = value {
-            details.push((name, value.to_string()));
+            details.push((name.to_string(), value.to_string()));
         }
     };
     let first = document.lines.first();
@@ -445,15 +409,9 @@ fn rows(document: &Document, reasons: &mut Vec<String>) -> Result<Rows, IssueErr
     let has_one_date = operation_date(document).is_some();
     let is_credit = document.kind() == Some(InvoiceType::CreditNote);
     for line in &document.lines {
-        let quantity = decimal(&line.quantity, "Quantity")?;
         let price = decimal(&line.unit_price, "UnitPrice")?;
         let discount = percent(&line.discount_percent)?;
-        let value = (|| {
-            let paid = Decimal::ONE_HUNDRED.checked_sub(discount)?;
-            let value = quantity.checked_mul(price)?.checked_mul(paid)?;
-            value.checked_mul(Decimal::new(1, 2))
-        })()
-        .ok_or(SaftError::InvalidField("UnitPrice"))?;
+        let value = line.amount();
         let tax = (
             line.tax_region.as_str(),
             line.vat_category.as_str(),
@@ -465,7 +423,7 @@ fn rows(document: &Document, reasons: &mut Vec<String>) -> Result<Rows, IssueErr
             quantity_of(line)?,
             format!("{} €", number(price, 2)),
             rate_of(line, reasons)?,
-            money(value),
+            value.map_or_else(String::new, money),
         ];
         if has_discount {
             let discount = match discount.is_zero() {
@@ -503,10 +461,7 @@ fn vat_rows(document: &Document, reasons: &mut Vec<String>) -> Result<Rows, Issu
         };
         let (charged, due) = (amount(&line.charged_vat)?, amount(&line.due_vat)?);
         // Never negative (2.2.6). The type of note says which way it goes.
-        let difference = charged
-            .checked_sub(due)
-            .ok_or(SaftError::InvalidField("TaxBase"))?
-            .abs();
+        let difference = line.amount();
         let charged_percent = line.charged_vat_percent.as_deref().unwrap_or_default();
         let charged_category = line.charged_vat_category.as_deref().unwrap_or_default();
         let tax = (
@@ -525,7 +480,7 @@ fn vat_rows(document: &Document, reasons: &mut Vec<String>) -> Result<Rows, Issu
                 money(charged),
                 rate_of(line, reasons)?,
                 money(due),
-                money(difference),
+                difference.map_or_else(String::new, money),
             ],
             carried,
         });
@@ -534,9 +489,10 @@ fn vat_rows(document: &Document, reasons: &mut Vec<String>) -> Result<Rows, Issu
 }
 
 /// What the lines up to one of them add up to. It's rounded for each tax, as in the totals. All the lines
-/// together could be a cent away from them.
+/// together could be a cent away from them. After a line without an amount, it says nothing.
 #[derive(Default)]
 struct Carried<'a> {
+    is_unknown: bool,
     /// The exact sum of each region, category and rate, and the rounded one.
     taxes: BTreeMap<(&'a str, &'a str, Decimal), (Decimal, Decimal)>,
     total: Decimal,
@@ -547,12 +503,16 @@ impl<'a> Carried<'a> {
     fn with(
         &mut self,
         tax: (&'a str, &'a str, Decimal),
-        value: Decimal,
+        value: Option<Decimal>,
     ) -> Result<String, SaftError> {
+        self.is_unknown |= value.is_none();
+        let Some(value) = value.filter(|_| !self.is_unknown) else {
+            return Ok(String::new());
+        };
         let (exact, rounded) = self.taxes.entry(tax).or_default();
         let without = add(self.total, -*rounded)?;
         *exact = add(*exact, value)?;
-        *rounded = exact.round_dp_with_strategy(2, RoundingStrategy::MidpointAwayFromZero);
+        *rounded = to_cents(*exact);
         self.total = add(without, *rounded)?;
         Ok(money(self.total))
     }
@@ -623,10 +583,10 @@ fn euros(text: &str) -> Result<String, SaftError> {
     Ok(money(decimal(text, "GrossTotal")?))
 }
 
-/// In cents, as in the totals.
+/// In cents, as in the totals. If the totals get more decimal places (docs/duvidas-at.md, 3.4), the documents
+/// that already exist still have to come out with these.
 fn money(value: Decimal) -> String {
-    let cents = value.round_dp_with_strategy(2, RoundingStrategy::MidpointAwayFromZero);
-    format!("{} €", number(cents, 2))
+    format!("{} €", number(to_cents(value), 2))
 }
 
 /// The way numbers are written in Portugal: `1 234,5`. The spaces don't break the line.
@@ -665,5 +625,14 @@ mod tests {
             assert_eq!(number(value, places), expected);
         }
         assert_eq!(money(decimal("0.005", "").unwrap()), "0,01 €");
+    }
+
+    #[test]
+    fn a_line_without_an_amount_does_not_stop_the_page() {
+        let tax = ("PT", "NOR", Decimal::ONE);
+        let mut carried = Carried::default();
+        let mut with = |value| carried.with(tax, value).unwrap();
+        assert_eq!(with(Some(Decimal::ONE)), "1,00 €");
+        assert_eq!([with(None), with(Some(Decimal::ONE))], ["", ""]);
     }
 }

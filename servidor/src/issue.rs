@@ -43,7 +43,7 @@ pub enum IssueError {
     OriginalNotRecovered,
     SeriesClosed,
     /// This version of the program doesn't say who makes it, and the header of a training document would be
-    /// blank (Despacho n.º 8632/2014, 1.5).
+    /// blank (Despacho n.º 8632/2014, 1.5). So would the one of a SAF-T file.
     NoProducer,
     /// Somebody deleted the draft, and it doesn't come back.
     DraftDeleted,
@@ -99,6 +99,9 @@ pub enum IssueError {
     InvalidPeriod,
     /// The period has receipts, and the file would be missing them. It's only until they can be exported.
     HasReceiptsToExport,
+    /// The period has no documents, and no receipts either. There is no file, or someone could take an empty one
+    /// for what the AT asks when a company issued nothing (Decreto-Lei n.º 198/2012, article 3(9)).
+    NothingToExport,
     /// The file to export couldn't be written.
     File(io::Error),
     /// If the connection was lost, the document may have been issued. Asking again tells.
@@ -267,6 +270,7 @@ impl fmt::Display for IssueError {
             Self::HasReceiptsToExport => {
                 f.write_str("the period has receipts, which can't be exported yet")
             }
+            Self::NothingToExport => f.write_str("the period has no documents"),
             Self::File(error) => error.fmt(f),
             Self::Database(error) => error.fmt(f),
         }

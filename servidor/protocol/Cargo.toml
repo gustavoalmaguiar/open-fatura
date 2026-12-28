@@ -1,0 +1,25 @@
+[package]
+name = "open-fatura-servidor-protocol"
+description = "What the server of open-fatura says to the programs that sign and print"
+license = "AGPL-3.0-or-later"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# What a program has to do to take the place of another one. Only for tests, so that the server doesn't
+# bring what reads a PDF.
+[features]
+checks = ["dep:hayro", "dep:open-fatura-motor", "dep:pdf-extract", "dep:rqrr"]
+
+[dependencies]
+hayro = { version = "=0.7.1", optional = true }
+open-fatura-motor = { path = "../../motor", optional = true }
+pdf-extract = { version = "=0.12.1", optional = true }
+rqrr = { version = "=0.11.0", default-features = false, optional = true }
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = "=1.0.157"

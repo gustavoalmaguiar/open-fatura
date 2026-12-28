@@ -200,6 +200,8 @@ async fn an_invoice_from_signing_in_to_the_pdf() {
     found.sort_by_key(|(_, place)| *place);
     assert_eq!(found, expected);
     assert_eq!(check["totals"], Value::Null);
+    let nothing = json!([{"net": null, "corrected_vat": null}]);
+    assert_eq!(check["lines"], nothing);
     let seen = json!({"fingerprint": check["fingerprint"], "confirmed": []});
     let problem = rita.issue(draft, &seen).await;
     let problem = problem.refuses(Request::IssueDraft, Code::InvalidDraft);
@@ -222,6 +224,9 @@ async fn an_invoice_from_signing_in_to_the_pdf() {
         (&json!([]), &json!([]))
     );
     assert_eq!(check["totals"]["gross"], json!("24.60"));
+    assert_eq!(check["totals"]["lines_add_up"], json!(true));
+    let amount = json!({"net": "20.00", "corrected_vat": null});
+    assert_eq!(check["lines"], json!([amount]));
     assert_eq!(check["fingerprint"], shown["fingerprint"]);
     let listed = rita.gets(Request::ListDrafts, Uuid::nil()).await;
     assert_eq!(listed["items"][0]["id"], json!(draft));
@@ -235,6 +240,8 @@ async fn an_invoice_from_signing_in_to_the_pdf() {
     assert_eq!(issued["id"], json!(draft));
     assert_eq!(issued["document_number"], json!("FT A/1"));
     assert_eq!(issued["user_code"], json!("rita"));
+    assert_eq!(issued["lines"][0]["amounts"], amount);
+    assert_eq!(issued["totals"], check["totals"]);
     assert_eq!(
         (&issued["outstanding"], &issued["to_return"]),
         (&json!("24.60"), &json!("0.00"))
@@ -1035,6 +1042,14 @@ async fn a_version_without_a_producer_only_shows() {
         .send(&ana.asking(Request::IssueDraft, issued, &seen))
         .await;
     assert_eq!(got.answers(Request::IssueDraft), document);
+    // The header of the file would be blank too.
+    let year: u16 = document["date"].as_str().unwrap()[..4].parse().unwrap();
+    let body = json!({"year": year, "month": null});
+    let chefe = Browser::with(&server, &server.company.chefe);
+    let export = chefe.asking(Request::ExportSaft, Uuid::nil(), &body);
+    let got = without.send(&export).await;
+    got.refuses(Request::ExportSaft, Code::NoProducer);
+    assert_eq!(server.send(&export).await.status, 200);
 }
 
 /// Made-up documents and real ones never go in the same database.

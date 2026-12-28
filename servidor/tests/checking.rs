@@ -7,7 +7,7 @@ mod common;
 use common::{ADMIN, Company, OWNER, Setup, message, setup};
 use open_fatura_servidor::{
     Document, DocumentWarning as Warning, DraftCheck, DraftError, FieldProblem, IssueError,
-    IssueRequest, ProblemCode,
+    IssueRequest, LineAmounts, ProblemCode,
 };
 use sqlx::Executor;
 use std::collections::BTreeMap;
@@ -57,6 +57,11 @@ async fn issue(it: &Setup, checked: &DraftCheck) -> Result<Document, IssueError>
 async fn agree(it: &Setup, draft: Uuid) -> (DraftCheck, Option<Document>) {
     let checked = check(it, draft).await;
     let found = told(&checked.problems);
+    assert_eq!(checked.lines.len(), checked.draft.shown.lines.len());
+    if checked.totals.is_some() {
+        let is_missing = |it: &LineAmounts| it.net.is_none() && it.corrected_vat.is_none();
+        assert!(!checked.lines.iter().any(is_missing), "{checked:#?}");
+    }
     let refused = |it: &FieldProblem| it.code == ProblemCode::Refused;
     assert!(!checked.problems.iter().any(refused), "{checked:#?}");
     match issue(it, &checked).await {
@@ -68,6 +73,8 @@ async fn agree(it: &Setup, draft: Uuid) -> (DraftCheck, Option<Document>) {
                 [totals.net, totals.vat, totals.gross],
                 [&document.net, &document.vat, &document.gross].map(Clone::clone)
             );
+            assert_eq!(checked.lines, document.line_amounts());
+            assert_eq!(totals.lines_add_up, document.lines_add_up());
             (checked, Some(document))
         }
         Err(
@@ -114,6 +121,126 @@ async fn a_draft_that_is_right_has_nothing_to_tell() {
         .check_draft(it.company.id, &it.company.ana, draft)
         .await;
     assert!(matches!(gone, Err(DraftError::Issued)));
+}
+
+/// What each line shows without VAT.
+fn nets(checked: &DraftCheck) -> Vec<Option<&str>> {
+    checked.lines.iter().map(|it| it.net.as_deref()).collect()
+}
+
+/// The screens can't work it out, and it has to be what the document says.
+#[tokio::test]
+async fn each_line_says_its_amount_even_if_another_is_wrong() {
+    let mut it = setup().await;
+    let draft = it.company.draft(&mut it.app).await;
+    let lines = "delete from draft_lines;
+        insert into draft_lines (company_id, draft_id, line_number, product_id, quantity, unit_price,
+                discount_percent, vat_category, vat_percent, exemption_code)
+            select d.company_id, d.id, l.number, p.id, l.quantity, l.price, l.discount, l.category, l.rate,
+                l.reason
+            from drafts d, products p, (values
+                (1, 3, 0.335, 0, 'NOR', 23, null),
+                (2, null, 5, 0, 'NOR', 23, null),
+                (4, 2, 19.905, 10, 'RED', 6, null),
+                (7, 1, 0, 0, 'NOR', 23, null),
+                (8, 1, 7, 101, 'NOR', 23, null),
+                (9, 1, 1000, 0, 'ISE', 0, 'M07')
+            ) l (number, quantity, price, discount, category, rate, reason)";
+    run(&mut it, lines).await;
+    let (checked, _) = agree(&it, draft).await;
+    let right = [
+        Some("1.01"),
+        None,
+        Some("35.83"),
+        Some("0.00"),
+        None,
+        Some("1000.00"),
+    ];
+    assert_eq!(nets(&checked), right);
+    assert!(checked.lines.iter().all(|it| it.corrected_vat.is_none()));
+    assert_eq!(checked.totals, None);
+
+    let correct = "update draft_lines set quantity = coalesce(quantity, 1),
+        discount_percent = least(discount_percent, 100)";
+    run(&mut it, correct).await;
+    let (checked, document) = agree(&it, draft).await;
+    let right = ["1.01", "5.00", "35.83", "0.00", "0.00", "1000.00"];
+    assert_eq!(nets(&checked), right.map(Some));
+    // 6.005 is 6.01, and so is what shows.
+    let totals = checked.totals.unwrap();
+    assert_eq!(
+        (totals.net.as_str(), totals.lines_add_up),
+        ("1041.84", true)
+    );
+    assert!(document.is_some());
+}
+
+/// The VAT of one of them alone needs too many digits, but the document only has the one of both.
+#[tokio::test]
+async fn a_line_has_an_amount_even_if_its_vat_alone_has_too_many_digits() {
+    let mut it = setup().await;
+    let draft = it.company.draft(&mut it.app).await;
+    run(&mut it, TOGETHER).await;
+    let (checked, document) = agree(&it, draft).await;
+    assert_eq!(nets(&checked), [Some("0.56"), Some("0.44")]);
+    let totals = checked.totals.unwrap();
+    assert_eq!((totals.net.as_str(), totals.lines_add_up), ("1.00", true));
+    assert!(document.is_some());
+}
+
+/// The person has to know which line to correct, and never a line that is right.
+#[tokio::test]
+async fn says_which_line_has_too_many_digits() {
+    let mut it = setup().await;
+    let draft = it.company.draft(&mut it.app).await;
+    let too_many = |line| ("too_precise", line, "unit_price");
+    // The second line can't be added up yet. The first one may still be right, so nobody says otherwise.
+    run(&mut it, TOGETHER).await;
+    let unfinished = "update draft_lines set unit_price = null where line_number = 3";
+    run(&mut it, unfinished).await;
+    let (checked, _) = agree(&it, draft).await;
+    assert_eq!(told(&checked.problems), [("required", 2, "unit_price")]);
+    assert_eq!(nets(&checked), [Some("0.56"), None]);
+
+    // Now the second one is right, and the VAT of both together still has too many digits.
+    let other = "update draft_lines set unit_price = 1 where line_number = 3";
+    run(&mut it, other).await;
+    let (checked, _) = agree(&it, draft).await;
+    assert_eq!(told(&checked.problems), [too_many(1)]);
+    assert_eq!(nets(&checked), [Some("0.56"), Some("1.00")]);
+    assert_eq!(checked.totals, None);
+
+    // Nothing in the others can help this one, so it says it even if they aren't finished.
+    let longer =
+        "update draft_lines set quantity = 0.1234567890123456, unit_price = 0.1234567890123456
+            where line_number = 1;
+        update draft_lines set unit_price = null where line_number = 3";
+    run(&mut it, longer).await;
+    let (checked, _) = agree(&it, draft).await;
+    assert_eq!(
+        told(&checked.problems),
+        [too_many(1), ("required", 2, "unit_price")]
+    );
+    assert_eq!(nets(&checked), [None, None]);
+}
+
+/// Two lines that are exactly 1 euro together.
+const TOGETHER: &str = "update draft_lines set quantity = 1, discount_percent = 0,
+    unit_price = case line_number when 1 then 0.555555555555555555555555556
+        else 0.444444444444444444444444444 end";
+
+/// Each one is rounded up, and the total only once.
+#[tokio::test]
+async fn says_if_the_lines_do_not_give_the_total() {
+    let mut it = setup().await;
+    let draft = it.company.draft(&mut it.app).await;
+    let cheap = "update draft_lines set quantity = 1, unit_price = 0.335, discount_percent = 0";
+    run(&mut it, cheap).await;
+    let (checked, document) = agree(&it, draft).await;
+    assert_eq!(nets(&checked), [Some("0.34"); 2]);
+    let totals = checked.totals.unwrap();
+    assert_eq!((totals.net.as_str(), totals.lines_add_up), ("0.67", false));
+    assert!(document.is_some());
 }
 
 /// All of it at once, with the line and the field of each thing.
@@ -410,6 +537,19 @@ async fn a_vat_rate_that_is_not_the_usual_one_needs_confirmation() {
             assert_eq!(details, checked.warnings);
         }
     }
+    // A line that still can't be calculated has no amount, but its rate is already there.
+    let unfinished = "update drafts set date = null;
+        update draft_lines set (tax_region, vat_category, vat_percent) = ('PT', 'NOR', 5),
+            quantity = null, tax_point_date = null where line_number = 3";
+    run(&mut it, unfinished).await;
+    let checked = check(&it, draft).await;
+    assert_eq!(told(&checked.problems), [("required", 2, "quantity")]);
+    assert_eq!(checked.lines[1], LineAmounts::default());
+    assert_eq!(
+        told(&checked.warnings),
+        [("unusual_vat_rate", 2, "vat_percent")]
+    );
+    run(&mut it, "update draft_lines set quantity = 2").await;
     let both = "update drafts set date = null;
         update draft_lines set (tax_region, vat_category, vat_percent) = ('PT', 'NOR', 5),
             tax_point_date = null";
@@ -481,6 +621,74 @@ async fn a_note_says_nothing_about_the_rates_and_prices_of_its_invoice() {
         );
         assert_eq!(checked.to_confirm, []);
         it.try_issue(note).await.unwrap();
+    }
+}
+
+/// The new rate of a note that corrects only the VAT is the only one that someone writes in a note. It's the one of
+/// the day of the invoice (Código do IVA, article 18(9)), and never of another region.
+#[tokio::test]
+async fn the_new_rate_of_a_note_is_also_looked_at() {
+    let mut it = setup().await;
+    let notes = it.company.add_series(&mut it.app, "NC", "N").await;
+    for (date, sold, due, expected) in [
+        ("null", "'PT', 'NOR', 23", "'INT', 13", None),
+        // Madeira has it, but the note can't go there.
+        (
+            "null",
+            "'PT', 'NOR', 23",
+            "'NOR', 22",
+            Some(("vat_percent", "23")),
+        ),
+        (
+            "null",
+            "'PT', 'NOR', 23",
+            "'NOR', 13",
+            Some(("vat_category", "INT")),
+        ),
+        // The day after, it was 4%. That day, we don't know.
+        ("'2024-09-30'", "'PT-MA', 'NOR', 22", "'RED', 5", None),
+        (
+            "'2024-10-01'",
+            "'PT-MA', 'NOR', 22",
+            "'RED', 5",
+            Some(("vat_percent", "4")),
+        ),
+    ] {
+        let sale = it.company.draft(&mut it.app).await;
+        let series = it
+            .company
+            .add_series(&mut it.app, "FT", &format!("S{}", sale.simple()))
+            .await;
+        let change = format!(
+            "update drafts set date = {date}, series_id = '{series}';
+             update draft_lines set (tax_region, vat_category, vat_percent) = ({sold})"
+        );
+        run(&mut it, &change).await;
+        let invoice = it.try_issue(sale).await.unwrap();
+        let note = Uuid::now_v7();
+        let insert = format!(
+            "insert into drafts (company_id, id, series_id, corrects_document_id, correction_reason)
+                 values ('{0}', '{note}', '{notes}', '{1}', 'Taxa');
+             insert into draft_lines (company_id, draft_id, line_number, corrects_line, corrects_vat,
+                     vat_category, vat_percent)
+                 values ('{0}', '{note}', 1, 1, true, {due})",
+            it.company.id, invoice.id
+        );
+        run(&mut it, &insert).await;
+        let checked = check(&it, note).await;
+        assert_eq!(checked.problems, [], "{due}");
+        let found: Vec<_> = checked
+            .warnings
+            .iter()
+            .map(|it| (it.field.unwrap(), it.value.as_deref().unwrap()))
+            .collect();
+        assert_eq!(found, Vec::from_iter(expected), "{sold}: {due}");
+        let alone = it.try_issue(note).await;
+        let asked = matches!(alone, Err(IssueError::NeedsConfirmation { .. }));
+        assert_eq!(asked, expected.is_some(), "{:?}", alone.err());
+        if asked {
+            assert!(issue(&it, &checked).await.is_ok());
+        }
     }
 }
 

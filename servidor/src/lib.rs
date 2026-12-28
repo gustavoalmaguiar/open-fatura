@@ -32,7 +32,7 @@ pub use access::{
 };
 pub use cancel::{CancelRequest, Cancellation, check_reason};
 pub use check::{DraftCheck, DraftTotals};
-pub use document::{Document, DocumentLine, DocumentTax, Issued};
+pub use document::{Document, DocumentLine, DocumentTax, Issued, LineAmounts};
 pub use draft::{
     CorrectedLine, Draft, DraftCorrection, DraftCustomer, DraftLine, DraftProduct, VatCorrection,
 };
