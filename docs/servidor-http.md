@@ -27,7 +27,7 @@ Está em [`servidor/http`](../servidor/http/src/app.rs) e chama-se `open-fatura`
   sudo apt install postgresql-18
   ```
 
-  Se já tiveres outra versão instalada, mesmo parada, a 18 fica [na porta livre a seguir à 5432](https://manpages.ubuntu.com/manpages/noble/en/man1/pg_createcluster.1.html), que o `pg_lsclusters` mostra. Se for a 5433, junta `-p 5433` ao `psql` e ao `createdb`, e usa-a também no `~/.pgpass`, no passo 3, e em `OPEN_FATURA_DATABASE`, que se define **nos passos 5 e 6**: `postgres://localhost:5433/open_fatura`.
+  Se já tiveres outra versão instalada, mesmo parada, a 18 fica [na porta livre a seguir à 5432](https://manpages.ubuntu.com/manpages/noble/en/man1/pg_createcluster.1.html), que o `pg_lsclusters` mostra. Se for a 5433, junta `-p 5433` ao `psql`, e usa-a também no `~/.pgpass`, no passo 3, e em `OPEN_FATURA_DATABASE`, que se define **nos passos 5 e 8**: `postgres://localhost:5433/open_fatura`.
 
   Em macOS, `brew install postgresql@18` e `brew services start postgresql@18`. Os programas dele ficam em `$(brew --prefix postgresql@18)/bin`, que tens de juntar ao `PATH`.
 
@@ -41,11 +41,10 @@ Está em [`servidor/http`](../servidor/http/src/app.rs) e chama-se `open-fatura`
    cargo build --locked --profile servidor -p open-fatura-servidor-http -p open-fatura-assinatura -p open-fatura-impressao
    ```
 
-2. Cria as contas e a base de dados, como administrador do Postgres 18. Em macOS, com o Homebrew, o administrador é a tua conta: tira o `sudo -u postgres` das três linhas.
+2. Cria as contas, como administrador do Postgres 18. Em macOS, com o Homebrew, o administrador é a tua conta: tira o `sudo -u postgres` das duas linhas. A base de dados de cada empresa cria-se sozinha, no passo 5.
 
    ```sh
    sudo -u postgres psql -v ON_ERROR_STOP=1 -d postgres < servidor/setup.sql
-   sudo -u postgres createdb -E UTF8 -T template0 -O open_fatura_owner open_fatura
    sudo -u postgres psql -d postgres
    ```
 
@@ -58,12 +57,12 @@ Está em [`servidor/http`](../servidor/http/src/app.rs) e chama-se `open-fatura`
    \q
    ```
 
-3. Escreve as mesmas num [ficheiro de palavras-passe do Postgres](https://www.postgresql.org/docs/18/libpq-pgpass.html), por exemplo `~/.pgpass`. Cada linha tem a máquina, a porta, a base de dados, a conta e a palavra-passe. A máquina escreve-se como em `OPEN_FATURA_DATABASE`: `localhost` e `127.0.0.1` não são iguais. Se a palavra-passe tiver `:` ou `\`, põe `\` antes:
+3. Escreve as mesmas num [ficheiro de palavras-passe do Postgres](https://www.postgresql.org/docs/18/libpq-pgpass.html), por exemplo `~/.pgpass`. Cada linha tem a máquina, a porta, a base de dados, a conta e a palavra-passe. A máquina escreve-se como em `OPEN_FATURA_DATABASE`: `localhost` e `127.0.0.1` não são iguais. O `*` serve para a base de dados de qualquer empresa. Se a palavra-passe tiver `:` ou `\`, põe `\` antes:
 
    ```text
-   localhost:5432:open_fatura:open_fatura_owner:<palavra-passe>
-   localhost:5432:open_fatura:open_fatura_app:<palavra-passe>
-   localhost:5432:open_fatura:open_fatura_checks:<palavra-passe>
+   localhost:5432:*:open_fatura_owner:<palavra-passe>
+   localhost:5432:*:open_fatura_app:<palavra-passe>
+   localhost:5432:*:open_fatura_checks:<palavra-passe>
    ```
 
    Só o dono o pode ler. De outra forma, em Linux, o programa ignora-o:
@@ -96,22 +95,7 @@ Está em [`servidor/http`](../servidor/http/src/app.rs) e chama-se `open-fatura`
 
    Para desenvolver, os dois programas correm com a tua conta. Com faturas reais, que [só prevemos no alojamento de quem produz o programa](duvidas-at.md), o de assinatura tem uma conta do sistema só dele. A pasta da chave é dessa conta, com permissões `700`, e o socket fica noutra pasta, onde também entra o grupo do `open-fatura`. Quem conseguir abrir o socket consegue assinar documentos.
 
-5. No primeiro terminal, define as variáveis, cria as tabelas e arranca:
-
-   ```sh
-   export PGPASSFILE=~/.pgpass
-   export OPEN_FATURA_ORIGIN=http://localhost:8080
-   export OPEN_FATURA_DATABASE=postgres://localhost/open_fatura
-   export OPEN_FATURA_SIGNING=~/open-fatura-dados/socket
-   export OPEN_FATURA_PRINTING=target/servidor/open-fatura-impressao
-   export OPEN_FATURA_KEYS=~/open-fatura-dados/chaves
-   target/servidor/open-fatura migrate
-   target/servidor/open-fatura serve
-   ```
-
-   Está pronto quando escrever `ready at 127.0.0.1:8080`, e `curl -i http://localhost:8080/health` responde `200`.
-
-6. Noutro terminal, na pasta do código, cria uma empresa inventada, com o NIF de exemplo `599999993`. O comando faz as perguntas, mostra um resumo e só grava depois de confirmares:
+5. No primeiro terminal, cria uma empresa inventada, com o NIF de exemplo `599999993`. O comando faz as perguntas, mostra um resumo e só depois de confirmares cria a base de dados dela, com as tabelas:
 
    ```sh
    export PGPASSFILE=~/.pgpass
@@ -119,9 +103,21 @@ Está em [`servidor/http`](../servidor/http/src/app.rs) e chama-se `open-fatura`
    target/servidor/open-fatura create-company
    ```
 
-   No fim, aparece um código que serve uma vez, durante 72 horas. Entrega-o ao administrador, para o passo seguinte.
+   No fim, aparece um código que serve uma vez, durante 72 horas. Entrega-o ao administrador, para o passo 7.
 
-7. Quando houver ecrãs, o administrador faz isto no browser. Por agora, faz-se com o `curl`. Corre estes dois comandos, um de cada vez. O primeiro espera pelo código e o segundo pela palavra-passe, que não aparece no ecrã nem fica no histórico do terminal. Ela precisa de pelo menos 15 caracteres e, só por causa destes comandos, não pode ter `"` nem `\`:
+6. Define as outras variáveis e arranca:
+
+   ```sh
+   export OPEN_FATURA_ORIGIN=http://localhost:8080
+   export OPEN_FATURA_SIGNING=~/open-fatura-dados/socket
+   export OPEN_FATURA_PRINTING=target/servidor/open-fatura-impressao
+   export OPEN_FATURA_KEYS=~/open-fatura-dados/chaves
+   target/servidor/open-fatura serve
+   ```
+
+   Está pronto quando escrever `ready at 127.0.0.1:8080`, e `curl -i http://localhost:8080/health` responde `200`.
+
+7. Quando houver ecrãs, o administrador faz isto no browser. Por agora, faz-se com o `curl`. Noutro terminal, também na pasta do código, corre estes dois comandos, um de cada vez. O primeiro espera pelo código e o segundo pela palavra-passe, que não aparece no ecrã nem fica no histórico do terminal. Ela precisa de pelo menos 15 caracteres e, só por causa destes comandos, não pode ter `"` nem `\`:
 
    ```sh
    read -r CODIGO
@@ -153,6 +149,8 @@ Está em [`servidor/http`](../servidor/http/src/app.rs) e chama-se `open-fatura`
 8. Cria uma série de formação, sem a qual não se emite nada:
 
    ```sh
+   export PGPASSFILE=~/.pgpass
+   export OPEN_FATURA_DATABASE=postgres://localhost/open_fatura
    target/servidor/open-fatura create-series
    ```
 
@@ -163,7 +161,7 @@ Está em [`servidor/http`](../servidor/http/src/app.rs) e chama-se `open-fatura`
 | `OPEN_FATURA_ORIGIN` | O endereço que as pessoas abrem, como `https://faturas.exemplo.pt`. Obrigatório. Sem HTTPS, só aceita `http://localhost` |
 | `OPEN_FATURA_LISTEN` | Onde espera pelos pedidos. Se faltar, `127.0.0.1:8080` |
 | `OPEN_FATURA_SCREENS` | A pasta com os ecrãs. Se faltar, não os serve |
-| `OPEN_FATURA_DATABASE` | A base de dados, como `postgres://localhost/open_fatura`. Obrigatória. É a única de que os outros comandos precisam, menos o `recover-keys`, que também usa `OPEN_FATURA_KEYS`. Usa `localhost`, mesmo que o Postgres esteja na mesma máquina: [a razão](#ligar-ao-postgres-por-um-socket) |
+| `OPEN_FATURA_DATABASE` | Onde está o Postgres, e como começa o nome das bases de dados, uma por empresa: `postgres://localhost/open_fatura`. Obrigatória. O nome só pode ter letras minúsculas sem acentos, algarismos e `_`. É a única de que os outros comandos precisam, menos o `recover-keys`, que também usa `OPEN_FATURA_KEYS`. Usa `localhost`, mesmo que o Postgres esteja na mesma máquina: [a razão](#ligar-ao-postgres-por-um-socket) |
 | `OPEN_FATURA_SIGNING` | O socket do programa de assinatura. Obrigatória |
 | `OPEN_FATURA_PRINTING` | O programa que faz os PDF, `open-fatura-impressao`. Obrigatória |
 | `OPEN_FATURA_KEYS` | A pasta com as chaves públicas, cada uma com o número da versão, como `1.txt`. Obrigatória. Guarda também as antigas, que ainda conferem os documentos que assinaram. Uma chave nova tem sempre um [número novo](#mudar-de-chave). **Guarda uma cópia desta pasta**, fora do servidor, com as da base de dados: sem ela, [recuperá-la](#recuperar-as-chaves-públicas) dá mais trabalho |
@@ -177,8 +175,8 @@ Uma variável começada por `OPEN_FATURA_` que o programa não conheça é recus
 | Comando | O que faz | Conta |
 |---|---|---|
 | `serve` | Responde aos ecrãs | `open_fatura_app` e `open_fatura_checks` |
-| `migrate` | Cria ou atualiza as tabelas | `open_fatura_owner` |
-| `create-company` | Cria uma empresa e dá o código do primeiro administrador | `open_fatura_owner` |
+| `migrate` | Atualiza as tabelas de todas as empresas. Se uma falhar, as outras seguem | `open_fatura_owner` |
+| `create-company` | Cria uma empresa, com uma base de dados só para ela, e dá o código do primeiro administrador | `open_fatura_owner` |
 | `invite-administrator` | Dá o código de outro administrador, ou outro código a quem perdeu o primeiro | `open_fatura_owner` |
 | `create-series` | Cria uma série de formação | `open_fatura_owner` |
 | `reset-access` | Repõe o acesso de quem se esqueceu da palavra-passe, ou se outra pessoa a souber. A antiga deixa logo de servir | `open_fatura_owner` |
@@ -193,7 +191,7 @@ Uma variável começada por `OPEN_FATURA_` que o programa não conheça é recus
 - **Não comuniques nenhuma série à AT.** Antes do certificado não comunicamos nenhuma, nem de formação. É escolha nossa: a AT não respondeu a essa parte ([dúvida 6.2](duvidas-at.md)). O ATCUD leva o código que a AT dá ao comunicar. Em vez dele, o programa põe um que começa por `FORMACAO`, para ninguém o tomar por um da AT, e não aceita outro.
 - **Antes de `reset-access`, confirma por um meio em que confies que é mesmo a pessoa que o pede.** O que ele não resolve está em [base-de-dados.md](base-de-dados.md#entrar).
 
-**Se a resposta se perder, corre o comando outra vez.** `create-company` não cria uma segunda empresa: diz qual já existe. Cada base de dados só aceita uma ([dúvida 4.4](duvidas-at.md)), e para outra é preciso [outra base](#outra-empresa). Se o que se perdeu foi o código, `invite-administrator`, com o mesmo código de utilizador, dá outro, e o anterior deixa de servir. `reset-access` também dá um código novo no lugar do anterior. `create-series` diz que a série já existe, e `expire-password` pode repetir-se sem mudar nada.
+**Se a resposta se perder, corre o comando outra vez.** `create-company` não cria uma segunda empresa com o mesmo NIF: diz qual já existe. Se parou depois de criar a base de dados, com ou sem tabelas, acaba essa. Se houver uma base que não se consegue ler, não cria nenhuma empresa, porque ela pode já ter esse NIF. Se o que se perdeu foi o código, `invite-administrator`, com o mesmo código de utilizador, dá outro, e o anterior deixa de servir. `reset-access` também dá um código novo no lugar do anterior. `create-series` diz que a série já existe, e `expire-password` pode repetir-se sem mudar nada.
 
 **Como acabam:** com `0` se ficou feito, `1` se falhou, `2` se o comando está mal escrito, `3` se a empresa ou a série já existe, e então não fazem nada, e `4` se ficou feito, mas depois não foi possível guardar o código ou escrever no ecrã. Com `4`, lê o que diz antes de repetir: outro `reset-access` faz o código anterior deixar de servir. `list-companies --json` escreve a lista para outro programa a ler. Os caracteres que não se veem, ou que mudam a direção do texto, vão como `\u202e`.
 
@@ -215,7 +213,7 @@ open-fatura create-company --from empresa.json --yes --code-file codigo
 }
 ```
 
-`time_zone` é `Europe/Lisbon`, `Atlantic/Madeira` ou `Atlantic/Azores`. Para `invite-administrator`, o ficheiro tem `company`, com o NIF ou o identificador, e `administrator`. Para `reset-access` e `expire-password`, tem só `login`. Para `create-series`, tem `company`, `kind`, `code` e, se for preciso, `cash_vat`, que é `true` numa série do regime de IVA de caixa. Uma série de recibos (`RG`) não pode ser desse regime, porque ainda não há recibos com o IVA separado.
+`time_zone` é `Europe/Lisbon`, `Atlantic/Madeira` ou `Atlantic/Azores`. Para `invite-administrator`, o ficheiro tem `company`, com o NIF ou o identificador, e `administrator`. Para `reset-access` e `expire-password`, tem `login` e, se esse nome entrar em mais do que uma empresa, `company`: são contas diferentes, cada uma com a sua palavra-passe. Para `create-series`, tem `company`, `kind`, `code` e, se for preciso, `cash_vat`, que é `true` numa série do regime de IVA de caixa. Uma série de recibos (`RG`) não pode ser desse regime, porque ainda não há recibos com o IVA separado.
 
 | Momento | Caso | O que acontece |
 |---|---|---|
@@ -234,15 +232,15 @@ open-fatura create-company --from empresa.json --yes --code-file codigo
 
 ### Outra empresa
 
-Cada base de dados só aceita uma empresa, e cada `serve` só se liga a uma base. Para desenvolver com duas:
+`create-company` cria outra base de dados, com `open_fatura_` e 32 algarismos ao acaso por nome. O programa só conhece as que têm esse nome ou exatamente `open_fatura`, e que são da conta `open_fatura_owner`. Está em `list-companies`. **Mas o `serve` ainda só serve uma empresa.** Com duas, serve a que tiver exatamente o nome que está em `OPEN_FATURA_DATABASE` e, se nenhuma o tiver, recusa-se a arrancar. Para escolher:
 
-1. Cria outra base, como no [passo 2 de Experimentar](#experimentar), com outro nome.
-2. Junta ao ficheiro de palavras-passe as três linhas dessa base.
-3. Põe o nome dela em `OPEN_FATURA_DATABASE`, e corre `migrate` e `create-company`.
-4. Arranca outro `serve`, com outra porta em `OPEN_FATURA_LISTEN` e em `OPEN_FATURA_ORIGIN`.
-5. Abre cada uma num browser diferente, ou uma delas numa janela privada. Os cookies não distinguem as portas: no mesmo browser, entrar numa faz sair da outra.
+1. Põe o nome completo da base dela em `OPEN_FATURA_DATABASE`, só para o `serve`. Os outros comandos continuam com `open_fatura`, para verem todas. O `create-company` recusa um nome completo.
+2. Para servir as duas ao mesmo tempo, arranca outro `serve`, com outra porta em `OPEN_FATURA_LISTEN` e em `OPEN_FATURA_ORIGIN`.
+3. Abre cada uma num browser diferente, ou uma delas numa janela privada. Os cookies não distinguem as portas: no mesmo browser, entrar numa faz sair da outra.
 
-Uma base antiga com mais do que uma empresa não se atualiza. O `migrate` di-lo e não apaga nenhuma.
+**Para começar de novo com a mesma empresa inventada**, por exemplo se ela parou ou para a compilação de experiências, usa outro começo de nome, como `postgres://localhost/experiencias`, em todos os comandos. Conta como outra instalação, e não vê a primeira. Por isso, **o programa só impede o mesmo NIF em duas bases com o mesmo começo de nome, no mesmo servidor Postgres**.
+
+**Quem já tinha uma instalação** corre outra vez o `servidor/setup.sql`, que deixa a conta `open_fatura_owner` criar bases de dados, e põe `*` no lugar da base de dados em todas as linhas do ficheiro de palavras-passe. A base que já tinha continua a servir. Uma com mais do que uma empresa não se atualiza: o `migrate` diz o que fazer e não apaga nenhuma.
 
 ### Ligar ao Postgres por um socket
 
@@ -251,7 +249,7 @@ O Postgres também aceita ligações por um socket, com `postgres://%2Fvar%2Frun
 Se quiseres mesmo o socket, junta estas linhas ao [`pg_hba.conf`](https://www.postgresql.org/docs/18/auth-pg-hba-conf.html), antes das que começam por `local`, e corre `select pg_reload_conf()` como administrador. No ficheiro de palavras-passe, escreve `*` no lugar da máquina.
 
 ```text
-local   open_fatura   open_fatura_owner,open_fatura_app,open_fatura_checks   scram-sha-256
+local   postgres,"/^open_fatura"   open_fatura_owner,open_fatura_app,open_fatura_checks   scram-sha-256
 ```
 
 ### Arrancar e parar
@@ -347,16 +345,17 @@ Depois dos passos de [Experimentar](#experimentar), com a empresa, a sessão e a
    target/debug/open-fatura serve
    ```
 
-2. No outro terminal, isto evita repetir o mesmo em cada pedido. O primeiro mostra o identificador da empresa, em `company_id`:
+2. No outro terminal, isto evita repetir o mesmo em cada pedido. O primeiro mostra o identificador da empresa, em `company_id`, e o da entrada, em `entry`:
 
    ```sh
-   pede() { curl -sS -w '\n' -b ~/open-fatura-dados/sessao -H 'Origin: http://localhost:8080' -H 'Content-Type: application/json' "$@"; }
+   pede() { curl -sS -w '\n' -b ~/open-fatura-dados/sessao -H "Open-Fatura-Entry: $ENTRADA" -H 'Origin: http://localhost:8080' -H 'Content-Type: application/json' "$@"; }
    pede http://localhost:8080/app/session
    ```
 
-   Com ele, o segundo mostra o identificador da série, em `id`:
+   Com eles, o segundo mostra o identificador da série, em `id`. Todos os pedidos seguintes levam a entrada, [para o servidor conferir que é a do cookie](contrato.md#regras). Se voltares a entrar, repete este passo, porque a entrada muda:
 
    ```sh
+   ENTRADA=<identificador da entrada>
    EMPRESA=http://localhost:8080/app/companies/<identificador da empresa>
    pede $EMPRESA/series
    ```
@@ -430,6 +429,7 @@ server {
 	log default {
 		format filter {
 			request>uri regexp \?.* ""
+			request>headers>Open-Fatura-Entry delete
 		}
 	}
 	servers {
@@ -452,6 +452,7 @@ faturas.exemplo.pt {
 	log {
 		format filter {
 			request>uri regexp \?.* ""
+			request>headers>Open-Fatura-Entry delete
 		}
 	}
 }
@@ -465,7 +466,9 @@ faturas.exemplo.pt {
 
 Uma pesquisa leva no endereço o nome ou o NIF que a pessoa escreveu. Passar à página seguinte não junta mais nada: leva só o identificador da última ficha. O nginx [grava os endereços completos](https://nginx.org/en/docs/http/ngx_http_log_module.html) por omissão, e o Caddy também, [se lhe pedirem registos](https://caddyserver.com/docs/caddyfile/directives/log). As configurações acima tiram a parte da pesquisa.
 
-No Caddy, é preciso o filtro nos dois sítios. O do endereço trata dos registos de acesso, e o [`log default`](https://caddyserver.com/docs/caddyfile/options#log) trata dos erros, que também levam o endereço: por exemplo, quando o programa está parado.
+O Caddy também grava os cabeçalhos dos pedidos. [Já esconde o cookie](https://caddyserver.com/docs/caddyfile/directives/log), e a configuração acima tira a [entrada](contrato.md#regras), que não é segredo, mas junta os pedidos da mesma sessão.
+
+No Caddy, são precisos os filtros nos dois sítios. Os do endereço tratam dos registos de acesso, e o [`log default`](https://caddyserver.com/docs/caddyfile/options#log) trata dos erros, que também levam o endereço: por exemplo, quando o programa está parado.
 
 **No nginx, isso não chega ao `error_log`**, que escreve o pedido completo quando o programa não responde, com o texto da pesquisa, e não tem um formato que se escolha. Não se consegue tirar. Trata esse ficheiro como dados de clientes: pouca gente a lê-lo, e apagado cedo.
 
@@ -489,6 +492,7 @@ Vem da tabela do contrato, por isso um pedido novo não entra sem isto:
 | O endereço existe, com identificadores válidos | `not_found` |
 | `Sec-Fetch-Site` e `Origin` dizem que vem dos ecrãs. Para mudar dados, pelo menos um tem de vir | `other_site` |
 | Tudo o que não seja `GET` vem em `application/json` | `invalid_request` |
+| Nos pedidos que precisam de sessão, [`Open-Fatura-Entry`](contrato.md#regras) vem uma só vez e é a entrada do cookie. Sem ele, a página é de uma versão antiga | `other_entry` ou `invalid_request` |
 | Há uma sessão que ainda vale, nos pedidos que podem responder `signed_out`. Pergunta-se à base de dados antes de receber o corpo | `signed_out` |
 | A pessoa não tem de mudar primeiro a palavra-passe | `must_change_password` |
 | A pessoa tem menos de 8 pedidos ao mesmo tempo. O seguinte espera 2 segundos | `try_again` |
@@ -610,7 +614,8 @@ O programa compila-se com um perfil próprio, `servidor`. No `release`, um `pani
 | Encontra | A máquina do Postgres desaparece, e as ligações ficam abertas | O pedido responde ao fim de 55 segundos e devolve o lugar ao fim de 5 minutos. A verificação desiste ao fim de 3 |
 | Encontra | Sair com a base de dados em baixo | `try_again`, e o cookie fica, porque a sessão não acabou |
 | Encontra | Dois separadores, com empresas diferentes | A empresa vai no endereço |
-| Encontra | Dois separadores, e um sai ou muda de pessoa | É o mesmo cookie: o outro recebe `signed_out`, ou `not_found` nas empresas que não são da pessoa nova |
+| Encontra | Dois separadores, e um sai ou muda de pessoa | É o mesmo cookie: o outro recebe `other_entry`, ou `signed_out` se ninguém voltou a entrar. O pedido não faz nada |
+| Encontra | Sair, e a resposta chega depois de alguém voltar a entrar | O browser apaga o cookie novo, e é preciso entrar outra vez. O servidor não o pode evitar, porque um cookie apaga-se pelo nome, e não pelo valor |
 | Repete | Usar um código, e a resposta perde-se | Repetir dá `invalid_code`. Entrar com o que se escolheu funciona |
 | Repete | Mudar a palavra-passe, e a resposta perde-se | A sessão antiga acabou. Entra-se com a nova |
 | Repete | Pedir um código para alguém, e a resposta perde-se | Pedir outra vez dá um código novo, e só esse serve |
@@ -701,7 +706,7 @@ O programa compila-se com um perfil próprio, `servidor`. No `release`, um `pani
 - **A lista de empresas de uma pessoa só tem o nome, o código e o papel.** Não diz o NIF, e duas empresas com nomes parecidos confundem-se. Também não diz quais estão paradas: só se vê ao abrir cada uma.
 - **Uma empresa muito grande pode não conseguir exportar.** Cada exportação confere primeiro todos os documentos da empresa, e não só os do período. Com [cerca de 6,5 segundos por 100 mil](base-de-dados.md#exportar-o-saf-t-1), os 55 segundos chegam ao fim perto dos 800 mil, e antes disso num servidor mais lento ou ocupado. Recebe `internal_error`, mesmo para um só mês, e nunca tem o ficheiro. A saída é separar o pedido em dois, um para preparar o ficheiro e outro para o descarregar.
 - **O contabilista ainda não tem tudo o que precisa no SAF-T.** O ecrã não mostra os totais do período, para os conferir com o ficheiro. Não diz que períodos já foram exportados, embora a empresa o tenha registado, nem o que mudou desde então, como uma fatura anulada depois. E um trimestre são três pedidos.
-- **`training` diz hoje duas coisas que vão deixar de ser a mesma:** que o programa não tem certificado, e que os documentos são para aprender a usá-lo. Um programa certificado também tem um modo de formação ([Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf), 1.5). O nome e os avisos do SAF-T dependem da primeira, por isso têm de se separar antes da certificação.
+- **`training` diz hoje duas coisas que vão deixar de ser a mesma:** que o programa não tem certificado, e que os documentos são para aprender a usá-lo. Um programa certificado também tem um modo de formação ([Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf), 1.5). O nome e os avisos do SAF-T dependem da primeira, por isso têm de se separar antes da certificação. O aviso que vai dentro do ficheiro já se decide pelo número do certificado (`CERTIFICATE`, em `servidor/src/saft.rs`), e o nome e o ecrã por `training`. Hoje dizem sempre o mesmo. Ao separá-los, os três têm de passar a depender do certificado, ou um ficheiro podia avisar no nome e não lá dentro.
 - **O SAF-T não leva faturas trazidas de outro programa**, porque ainda não se podem importar. Quando puderem, têm de sair neste ficheiro (Despacho, 2.6.6; [dúvida 6.4](duvidas-at.md)).
 - **Parar o programa corta os ficheiros que estão a sair**, ao fim de 5 segundos. Quem os esperava pede outra vez.
 - **O PDF não explica os cêntimos.** A soma das linhas pode não dar o "Total sem IVA" ao cêntimo, porque cada linha se mostra arredondada. O ecrã [di-lo a quem revê](contrato.md#validar-um-rascunho), mas o cliente e o contabilista só veem o PDF, que não diz nada. Fica para quando se mudarem as casas decimais ([dúvidas 3.3 e 3.4](duvidas-at.md)).

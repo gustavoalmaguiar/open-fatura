@@ -20,6 +20,8 @@ pub struct Header<'a> {
     /// Name of the program, a slash and the name of its producer.
     pub product_id: &'a str,
     pub product_version: &'a str,
+    /// What whoever opens the file has to know (1.18), in one line with up to 255 characters.
+    pub comment: Option<&'a str>,
 }
 
 #[derive(Debug, Clone, Copy)]

@@ -208,9 +208,10 @@ impl Issuer {
             end_date: &scope.end_date,
             date_created: &scope.today,
             producer_nif: &producer.nif,
-            certificate: 0,
+            certificate: CERTIFICATE,
             product_id: &product_id,
             product_version: env!("CARGO_PKG_VERSION"),
+            comment: comment(CERTIFICATE),
         };
         let mut saft = SaftWriter::new(BufWriter::new(file), &header)?;
         write_customers(tx, scope, &mut saft).await?;
@@ -230,6 +231,20 @@ impl Issuer {
         saft.finish()?;
         Ok(documents)
     }
+}
+
+/// The program has none yet (docs/duvidas-at.md, 6.6).
+const CERTIFICATE: u16 = 0;
+
+/// The file can get to someone who never saw the screen, such as an accountant or the AT. It's what the screen says
+/// too (docs/contrato.md).
+const WITHOUT_CERTIFICATE: &str = "Só para desenvolver, com dados inventados. Não o entregue à AT nem ao \
+    contabilista. Os documentos não são faturas.";
+
+/// `HeaderComment` (1.18). It's the only place in the header for anything else that has to be said, such as the time
+/// zone of the hours, if it's ever not the one of the company. That goes after this, in the same 255 characters.
+fn comment(certificate: u16) -> Option<&'static str> {
+    (certificate == 0).then_some(WITHOUT_CERTIFICATE)
 }
 
 /// Administrators, and whoever only reads, such as an accountant.
@@ -679,4 +694,16 @@ pub(crate) fn product<'a>(
         description,
         barcode: None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// With one, the file is the real thing.
+    #[test]
+    fn a_certified_program_has_no_warning() {
+        assert_eq!(comment(0), Some(WITHOUT_CERTIFICATE));
+        assert_eq!(comment(1), None);
+    }
 }
