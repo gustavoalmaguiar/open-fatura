@@ -3,6 +3,7 @@
 //! to a request of the contract goes through [`Got::answers`].
 #![allow(clippy::unwrap_used)]
 
+mod commands;
 #[path = "../../tests/common/mod.rs"]
 mod common;
 mod connected;
