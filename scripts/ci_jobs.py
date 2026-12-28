@@ -45,7 +45,7 @@ def misplaced(workspace):
     """What is wrong with how the tests are divided. `workspace` has the targets of each package."""
     placed = [name for packages in PACKAGES.values() for name in packages]
     problems = [
-        *(f"{name} is in no job" for name in sorted(set(workspace) - set(placed))),
+        *(f"{name} is in no job. Add it to PACKAGES, in scripts/ci_jobs.py" for name in sorted(set(workspace) - set(placed))),
         *(f"{name} is not in the workspace" for name in sorted(set(placed) - set(workspace))),
         *(f"{name} is in more than one job" for name in sorted(set(placed)) if placed.count(name) > 1),
     ]

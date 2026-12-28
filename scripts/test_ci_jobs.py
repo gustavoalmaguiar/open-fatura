@@ -19,6 +19,8 @@ sys.dont_write_bytecode = True
 
 import ci_jobs  # noqa: E402
 
+# The jobs that no other waits for. GitHub shows each one by itself.
+ALONE = ["browser", "web"]
 WORKFLOW = (HERE.parent / ".github" / "workflows" / "motor.yml").read_text()
 
 
@@ -98,7 +100,10 @@ class Division(unittest.TestCase):
 
     def test_says_what_is_out_of_place(self):
         self.workspace["new"] = [("lib", "new")]
-        self.assertEqual(ci_jobs.misplaced(self.workspace), ["new is in no job"])
+        self.assertEqual(
+            ci_jobs.misplaced(self.workspace),
+            ["new is in no job. Add it to PACKAGES, in scripts/ci_jobs.py"],
+        )
         del self.workspace["new"], self.workspace["c"]
         self.assertEqual(ci_jobs.misplaced(self.workspace), ["c is not in the workspace"])
         self.workspace["c"] = []
@@ -119,6 +124,25 @@ class Division(unittest.TestCase):
                 for name in ["one", "two", "long"]:
                     self.assertIn("new is in no job", ci_jobs.main(["test", name]))
                 run.assert_not_called()
+
+    def test_runs_the_tests_and_nothing_else(self):
+        for arguments in [[], ["--list"]]:
+            with mock.patch.object(ci_jobs, "read_workspace", lambda: self.workspace):
+                with mock.patch.object(ci_jobs.subprocess, "run") as run:
+                    run.return_value.returncode = 0
+                    with contextlib.redirect_stdout(io.StringIO()):
+                        self.assertEqual(ci_jobs.main(["test", "one", *arguments]), 0)
+            expected = [
+                ["-p", "a", "-p", "b", "--lib", "--bins", "--test", "quick"],
+                ["-p", "a", "-p", "b", "--doc"],
+            ]
+            self.assertEqual(
+                run.call_args_list,
+                [
+                    mock.call(["cargo", "test", "--locked", *options, "--", *arguments])
+                    for options in expected
+                ],
+            )
 
     def test_a_failure_stops_the_job(self):
         with mock.patch.object(ci_jobs, "read_workspace", lambda: self.workspace):
@@ -142,7 +166,16 @@ class Workflow(unittest.TestCase):
 
     def test_each_job_runs_its_tests(self):
         for name in [*ci_jobs.PACKAGES, *ci_jobs.APART]:
-            self.assertIn(f"run: scripts/ci_jobs.py test {name}\n", self.job(name))
+            self.assertIn(f"\n      - run: scripts/ci_jobs.py test {name}\n", self.job(name))
+        for command in [
+            "cargo clippy --locked --workspace --all-targets -- -D warnings",
+            "cargo fmt --all --check",
+        ]:
+            self.assertIn(f"\n      - run: {command}\n", self.job("style"))
+
+    def test_nobody_forgets_a_new_job(self):
+        jobs = re.findall(r"(?m)^  ([\w-]+):$", WORKFLOW.split("\njobs:\n")[1])
+        self.assertEqual(sorted(jobs), sorted([*ci_jobs.JOBS, "tests", *ALONE]))
 
     def test_nothing_hides_a_failure(self):
         for name in [*ci_jobs.JOBS, "tests"]:
@@ -153,7 +186,8 @@ class Workflow(unittest.TestCase):
     def test_the_required_job_always_runs_and_asks_for_the_verdict(self):
         job = self.job("tests")
         self.assertIn("    name: Tests\n", job)
-        self.assertIn("    if: always()\n", job)
+        # Another one, in a step, could skip the verdict.
+        self.assertEqual(re.findall(r"(?m)^ +(?:- )?if:.*", job), ["    if: always()"])
         self.assertIn(f"    needs: [{', '.join(ci_jobs.JOBS)}]\n", job)
         self.assertIn("NEEDS: ${{ toJSON(needs) }}\n        run: scripts/ci_jobs.py verdict\n", job)
 
