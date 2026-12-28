@@ -516,6 +516,17 @@ Mede-se com `scripts/measure-export.py`. Uma empresa com 100 mil documentos num 
 
 O Postgres é o dos testes, com só 16 MB para guardar dados em memória, e a máquina tinha outros programas a gastar três núcleos. Com 128 MB, o ano demorou 16,8 s ± 1%. À mesma proporção, mil documentos demoram cerca de 0,2 s. Isso já não foi medido.
 
+A 28 de dezembro de 2026, com a máquina muito mais ocupada (carga entre 14 e 24), um ano inteiro com 5000 documentos demorou 1,7 s ± 19% e deu 9 MB. Com 50 mil, demorou 15,8 s ± 6% e deu 89 MB. É quase o dobro da proporção de cima: quanto demora depende do que mais estiver a correr.
+
+**Exportar não faz esperar quem emite.** Mede-se com `scripts/measure-export.py 50000 --issuing`: o mesmo programa exporta um ano com 50 mil documentos enquanto alguém emite, uma fatura a seguir à outra, na mesma empresa. Três voltas, com a máquina também ocupada (carga entre 8 e 17):
+
+| | Metade até | 95% até | A pior |
+|---|---|---|---|
+| Emitir, sem mais nada | 5 a 8 ms | 5 a 12 ms | 50 ms |
+| Emitir durante a exportação, que demorou entre 11 e 14 s | 4 a 6 ms | 9 a 13 ms | 39 ms |
+
+A exportação lê uma fotografia da base de dados, e não bloqueia nada do que a emissão precisa. Só medimos uma de cada vez.
+
 ### Imprimir um documento
 
 O programa `impressao/`, compilado para produção e corrido uma vez por documento, três vezes cada. A máquina estava ocupada com outras compilações, por isso os tempos são por cima.
