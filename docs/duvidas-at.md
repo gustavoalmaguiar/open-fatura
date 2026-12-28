@@ -1,16 +1,20 @@
 # Dúvidas por esclarecer com a AT
 
-Os textos oficiais não respondem a estas perguntas ou deixam mais do que uma leitura. Onde diz "Por agora", está a escolha que o projeto faz enquanto não houver resposta. Muitas ainda não têm código.
+Os textos oficiais não respondem a estas perguntas ou deixam mais do que uma leitura. Onde diz "Por agora", está a escolha que o projeto faz enquanto não houver resposta, ou enquanto a resposta não chegar para decidir. Onde diz "Lemos", a conclusão é nossa, e não da AT. Muitas ainda não têm código.
 
 | Pedido | Tema | Estado |
 |---|---|---|
-| 1 | Chave privada e API | Enviado a 26 de dezembro de 2026, sem resposta |
-| 2 | Código aberto | Enviado a 26 de dezembro de 2026, sem resposta |
-| 3 | Arredondamento e ordem dos documentos | Por enviar |
-| 4 | Horas, falhas e cópias de segurança | Por enviar |
-| 5 | Credenciais, acessos, modelos de impressão e recibos | Por enviar |
-| 6 | Modo de formação e ficheiros da AT | Por enviar |
+| 1 | Chave privada e API | Respondido a 28 de dezembro de 2026: não |
+| 2 | Código aberto | Respondido a 28 de dezembro de 2026, em parte |
+| 3 | Arredondamento e ordem dos documentos | Respondido a 28 de dezembro de 2026. A 3.7 está por enviar |
+| 4 | Horas, falhas e cópias de segurança | Respondido a 28 de dezembro de 2026, menos a 4.6. A 4.7 e a 4.8 estão por enviar |
+| 5 | Credenciais, acessos, modelos de impressão e recibos | Respondido a 28 de dezembro de 2026, em parte. Da 5.7 em diante, por enviar |
+| 6 | Modo de formação e ficheiros da AT | Respondido a 28 de dezembro de 2026, em parte. Da 6.7 à 6.13, por enviar |
 | 7 | Notas de crédito e de débito | Por enviar |
+
+**O que as respostas mudam, e ainda não está feito:** uma base de dados por empresa e autenticação em cada uma (4.4), recibos assinados (5.6), `assinatura/` e `impressao/` fora deste repositório (pedido 2), mais casas decimais e o arredondamento por taxa revisto (3.3 e 3.4), e séries novas se mudar quem produz o programa (6.14). E nada se abre ao público antes da certificação (6.1).
+
+**Por enviar não quer dizer que se vá enviar.** A AT respondeu que cabe ao produtor interpretar as normas, com competências próprias ou apoio especializado. As dúvidas que restam vão primeiro a um especialista.
 
 **Quando chegar uma resposta**, escreve aqui a data e o que muda, e corrige o código no mesmo pull request ou num issue ligado. Não publiques nomes, NIF nem o número do pedido.
 
@@ -20,55 +24,75 @@ Nas perguntas, "Despacho" é o [Despacho n.º 8632/2014](https://info.portaldasf
 
 ## Pedido 1: chave privada e API
 
+A AT respondeu a 28 de dezembro de 2026: "nenhuma das propostas colhe provimento". Não disse porquê, nem citou artigos. O pedido propunha a assinatura remota (1.1), com a chave num equipamento na nuvem (1.2), e a emissão sem uma pessoa a confirmar (1.3). Lemos a resposta como um não às três.
+
 **1.1. Quem instala o programa no próprio servidor pode pedir a assinatura a um serviço do produtor?** A Portaria exige uma chave que só o produtor conheça (artigo 3.º, alínea b)). O Despacho exige que esteja protegida no software (3.1.4 e 4.3).
-Por agora, a instalação própria fica em modo de formação. Só no alojamento do produtor prevemos faturas reais, com a mesma versão pública.
+**A AT não aceitou.** Uma instalação própria só serve para desenvolver o programa, com dados inventados. Só no alojamento do produtor prevemos faturas reais, com o código publicado aqui e, à parte, a assinatura e os modelos (pedido 2). A resposta ao pedido 2 vai no mesmo sentido: quem usa a aplicação não pode ter acesso de administrador do sistema (root). Lemo-lo como o administrador da máquina, e quem instala no próprio servidor tem esse acesso.
 
 **1.2. A chave pode estar num equipamento criptográfico de um fornecedor na nuvem?**
-Por agora, nada está decidido. O programa de assinatura lê a chave de um ficheiro.
+**A AT não aceitou a proposta de que isto fazia parte.** Não é claro se recusa também o equipamento em si, quando é o produtor a alojar. Por agora, não se usa: o programa de assinatura lê a chave de um ficheiro, na mesma máquina.
 
 **1.3. O programa pode emitir sozinho uma fatura pedida por API, segundo regras definidas antes por um utilizador?** Uma resposta da administração fiscal de 2010 diz que a fatura é confirmada "pela aplicação e não pela API", mas não diz se tem de ser por uma pessoa.
-Por agora, a API só cria rascunhos e a emissão automática não existe.
+**A AT não aceitou.** A API só cria rascunhos, e é uma pessoa que os emite na aplicação.
 
 **1.4. Se puder, que utilizador fica no campo `SourceID` do SAF-T?**
-Por agora, sem escolha.
+Deixou de se pôr. É sempre o código de uma pessoa: a que emitiu o documento e, no estado de um documento anulado, a que o anulou.
 
 ## Pedido 2: código aberto
 
-**2.1. É produtor quem publica as versões e tem a chave, mesmo que outras pessoas tenham escrito parte do código?**
+A AT respondeu a 28 de dezembro de 2026, com dois documentos em anexo. Sobre programas de código aberto, disse:
+
+- **Root:** "o utilizador Administrador do sistema (root) é o produtor do software, não devendo ser disponibilizado o acesso ao utilizador da aplicação".
+- **Modelos:** "os relatórios (faturas e demais documentos fiscalmente relevantes), são disponibilizados em versão compilada, não sendo distribuídas as 'fontes'".
+- **Aviso:** onde se disponibilizar o código, diz-se que "as versões disponíveis para download (compilada e respetivas fontes) não estão certificadas".
+- **Assinatura:** "o módulo da assinatura não será disponibilizado".
+
+Sobre o que não respondeu, disse que cabe ao produtor interpretar as normas, com competências próprias ou apoio especializado.
+
+**O que falta fazer por causa disto:**
+
+- **Tirar `assinatura/` deste repositório.** Ainda cá está. Nunca assinou uma fatura real nem teve uma chave verdadeira. Fica um assinante só para os testes, com uma chave que se deita fora. O que já foi publicado continua no histórico, por isso o módulo que assinar faturas reais não pode depender de este ser segredo. O que tem de ser secreto é a chave.
+- **Tirar também `impressao/`,** que desenha as faturas. A AT admite que se publique código com o aviso, mas diz que as fontes dos modelos não se distribuem. Não é claro se isso proíbe publicá-las ou só entregá-las com o programa certificado. Seguimos a leitura mais estrita.
+
+**2.1. É produtor quem publica as versões e tem a chave, mesmo que outras pessoas tenham escrito parte do código?** O anexo diz que o certificado é emitido em nome de quem tem os direitos de autor do programa. Não diz o que acontece quando são de várias pessoas, e aqui quem contribui continua dono do que escreveu.
+Por agora, não se junta código de outras pessoas ao programa até isto estar resolvido.
 
 **2.2. O certificado vale só para as versões publicadas pelo produtor, e como devem ser identificadas?**
-Por agora, o README diz que uma versão alterada não pode ser apresentada como certificada.
+**Respondido:** as versões que se descarregam, compiladas ou em código, não estão certificadas, e tem de se dizer isso onde estiverem. O README di-lo. Só prevemos pedir o certificado para a que o produtor aloja. É escolha nossa, tirada destas respostas: a AT não diz que um programa certificado só possa correr no alojamento do produtor.
 
 **2.3. Quem alterar o programa, ou o alojar para os seus clientes, precisa de certificado e chave próprios?** A resposta 37 das perguntas frequentes de 2010 diz que o software livre não está dispensado e que quem presta serviços sobre ele o tem de certificar.
+A AT não respondeu diretamente.
 Por agora, assumimos que sim.
 
-**2.4. A edição alojada e a instalada pelo cliente precisam de um certificado ou de dois?**
+**2.4. A edição alojada e a instalada pelo cliente precisam de um certificado ou de dois?** **Respondido:** "por cada aplicação informática apenas pode existir um certificado". Não prevemos uma edição instalada pelo cliente (2.2).
 
-**2.5. Um certificado pedido em nome individual pode passar para uma empresa?**
+**2.5. Um certificado pedido em nome individual pode passar para uma empresa?** **Respondido: não.** A empresa tem de adquirir os direitos de autor, prová-lo e pedir um certificado novo, com nova declaração modelo 24. O anterior só se anula depois. Se a equipa técnica mudar, a AT aconselha a trocar também a chave. Aos dados que já existem "deverá dar cumprimento ao disposto no ponto 2.3 do Despacho n.º 8632/2014 [...], com as devidas adaptações" (6.14).
 
-**2.6. As perguntas frequentes de 2010 sobre certificação continuam válidas?** Só as encontrámos num site que não é da AT.
-Por agora, não servem de fonte.
+**2.6. As perguntas frequentes de 2010 sobre certificação continuam válidas?** Só as encontrámos num site que não é da AT. Ela não disse se continuam válidas: respondeu que o produtor deve repudiar as fontes que não sejam fidedignas.
+Não servem de fonte.
 
 ## Pedido 3: arredondamento e ordem dos documentos
 
 **3.1. Meio cêntimo arredonda-se para cima?** O Despacho só diz "arredondado a duas casas decimais" (2.6.7).
-Por agora, sim. Está em `motor/src/totals.rs`.
+**Resposta às duas, 3.1 e 3.2:** "Arredondamento padrão". Lemo-lo como meio cêntimo para cima, uma só vez. Está em `motor/src/totals.rs`.
 
 **3.2. Arredonda-se uma só vez ou casa a casa?** Com 10,1446, uma só vez dá 10,14 e casa a casa dá 10,15. As perguntas frequentes de 2010 arredondam casa a casa.
-Por agora, uma só vez. Está em `motor/src/totals.rs`.
+Uma só vez, como se diz na 3.1. Está em `motor/src/totals.rs`.
 
 **3.3. Com várias taxas de IVA, arredonda-se cada taxa ou só o total?**
+**Resposta:** "Ambas são admissíveis, no entanto, vide resposta à questão seguinte", que é a 3.4.
 Por agora, cada grupo do resumo (região, tipo de taxa e percentagem), para o resumo somar o mesmo que o total. Está em `motor/src/totals.rs`.
 
 **3.4. Com preços com IVA incluído, onde se acerta o cêntimo que sobra?** Um artigo de 3,51 euros com IVA a 4% tem uma base de 3,375 e um imposto de 0,135. Arredondados, dão 3,38 e 0,14, que somam 3,52. Só acontece quando os dois valores caem em meio cêntimo. O Despacho prevê estes preços (3.2.3), mas não este caso.
-Por agora, o motor só aceita preços sem IVA.
+**Resposta:** "Em qualquer campos decimal ou monetário com exceção do GrossTotal deve utilizar-se mais do que 2 casas decimais para evitar erros de arredondamento", também com IVA incluído. Assim, 3,375 e 0,135 somam 3,51, e não há cêntimo a acertar.
+**Por fazer, junto com a 3.3:** não basta mudar o SAF-T. Uma linha isenta e outra não sujeita, de 0,335 cada, dão hoje 0,68, porque cada grupo se arredonda. Com mais casas só no `NetTotal`, ficava 0,67 com um `GrossTotal` de 0,68. É preciso rever o arredondamento (`motor/src/totals.rs`), o SAF-T das faturas e dos recibos (`motor/src/saft/mod.rs`), a base de dados, que só aceita totais ao cêntimo (`servidor/migrations/0001_tables.sql`), e os cêntimos das notas (7.1). O motor também só aceita preços sem IVA.
 
 **3.5. Depois de alguém confirmar um relógio atrasado, o documento pode ficar na mesma série?** O Despacho manda pedir a confirmação (3.4.3), mas também que a numeração siga a data e a hora (3.2.1).
-Por agora, sim, com confirmação. Está em `motor/src/series.rs`.
+**Resposta:** "Ambas as situações são admissíveis". Fica na mesma série, com confirmação. Está em `motor/src/series.rs`.
 
 **3.6. Com que código sai um alimento com IVA a 0% em 2027?** O Orçamento do Estado para 2027 manda o Governo definir um cabaz de alimentos com uma taxa de 0%, de 1 de janeiro a 31 de março, renovável (Decreto da Assembleia n.º 124/XVII, artigo 106.º). O SAF-T exige um motivo de isenção quando a taxa é zero, e o único parecido, o M26, é da Lei n.º 17/2023, que já não está em vigor.
 A 27 de dezembro de 2026, o decreto está promulgado, e o Presidente anunciou que ia pedir ao Tribunal Constitucional que fiscalizasse esta norma. Não encontrámos a lei no Diário da República, nem a lista de alimentos, nem um código novo na tabela da AT.
-Por agora, o motor não tem código para este caso.
+**Resposta:** "Será oportunamente divulgado no respetivo Manual". Até lá, o motor não tem código para este caso.
 
 **3.7. Que código leva em 2027 a construção civil faturada a quem não deduz IVA?** A partir de 1 de janeiro de 2027, a autoliquidação passa a valer também para esses clientes, com a menção "IVA - Autoliquidação" (Ofício-Circulado n.º 25132/2026, pontos 5, 19 e 30). A tabela de códigos da AT, na versão 4.0, de junho, ainda limita o M31 a clientes com direito à dedução, total ou parcial, e o M35 às obras da verba 2.42.
 Por agora, o motor aceita o M31, que é o código do mesmo artigo (2.º, n.º 1, alínea j)). Está em `motor/src/exemption.rs`.
@@ -76,21 +100,28 @@ Por agora, o motor aceita o M31, que é o código do mesmo artigo (2.º, n.º 1,
 ## Pedido 4: horas, falhas e cópias de segurança
 
 **4.1. Como se verifica a ordem dos documentos na hora que se repete em outubro, ou entre lojas de Lisboa e dos Açores?** O Despacho manda comparar a hora do sistema com o `SystemEntryDate` do último documento e pedir confirmação se for anterior (3.4.3). Esse campo tem a hora local, sem fuso (Portaria n.º 302/2016, anexo I, 1 j)). À letra, o programa pediria confirmações sem haver nada de errado no relógio.
-Por agora, afastamo-nos da letra: a ordem verifica-se em UTC e o documento leva a hora local. O mesmo acontece quando uma empresa muda de fuso: de Lisboa para os Açores, a hora local do documento seguinte pode ser anterior à do último, na mesma série, e não se pede nada. Está em `motor/src/series.rs`.
+**Resposta, sobre a hora que se repete:** "A mudança de hora é um exceção". Lemo-la como aceitando esse caso. Não fala de uma empresa que muda de fuso.
+A ordem verifica-se em UTC e o documento leva a hora local. O mesmo acontece quando uma empresa muda de fuso: de Lisboa para os Açores, a hora local do documento seguinte pode ser anterior à do último, na mesma série, e não se pede nada. Está em `motor/src/series.rs`.
 
 **4.2. Numa loja dos Açores, regista-se a hora dos Açores ou a de Lisboa?**
-Por agora, a hora local de quem emite.
+**Resposta:** pode usar-se a hora local, converter a do servidor para a de Portugal continental ou dos Açores, ou dizer o fuso do servidor no `HeaderComment` do SAF-T. A AT aconselha a conversão, porque nos documentos de transporte a hora impressa tem de ser a de Portugal continental ou a dos Açores.
+Fica a hora local de quem emite.
 
 **4.3. Se o programa passar para uma segunda base de dados sem perder documentos, as séries podem continuar?** O Despacho manda fechá-las depois de repor uma cópia (2.5.1) e admite bases de dados simultâneas (3.1.2).
-Por agora, fecham-se sempre.
+**Resposta: sim**, se se provar que nenhum documento se perdeu.
+Por agora, fecham-se sempre, porque o programa ainda não faz essa prova. Depois de repor uma cópia, continuam a fechar-se.
 
 **4.4. Quando a integridade falha, pára só a empresa afetada?** Decreto-Lei n.º 28/2019, artigo 11.º, n.º 2, alínea c).
-Por agora, sim: pára essa empresa por inteiro. Não emite nem anula documentos.
+**Resposta: sim**, só a empresa afetada. E junta uma regra: "os programas multiempresa têm de utilizar bases de dados distintas por sujeito passivo utilizador, não sendo admissíveis bases de dados e/ou tabelas partilhadas. Também tem de existir controlo de acessos sempre que pretenda aceder a cada uma dessas empresas, autenticando-se para o efeito."
+**Por fazer:** hoje, todas as empresas estão nas mesmas tabelas, separadas por regras da base de dados, e entra-se uma vez para todas. Cada uma vai ter a sua base de dados, e vai ser preciso autenticar-se em cada uma. Se as pessoas têm uma conta em cada empresa ou um registo comum, sem dados fiscais, está por decidir. Muda também a 5.9 e o [contrato](contrato.md), que contam com um só nome de entrada.
+Hoje, a empresa pára por inteiro. Não emite nem anula documentos.
 Há uma exceção, só em instalações com documentos de antes de a base de dados guardar que chave é cada versão. Se a assinatura de um documento não for de nenhuma das chaves configuradas, e nenhum outro documento provar que a chave dessa versão é a certa, não se sabe se foi o documento que mudou ou se a chave está trocada. Nesse caso, só não se emite na série em que ele é o último, e os registos avisam quem gere a instalação, que tem de confirmar a chave. Se ela for a certa, a empresa deve ser tratada como parada. Está em [base-de-dados.md](base-de-dados.md#uma-chave-trocada-ou-um-documento-alterado).
 
 **4.5. O relato técnico do produtor envia-se à AT ou guarda-se?**
+**Resposta:** envia-se, pelo e-Balcão.
 
 **4.6. O disco e as cópias de segurança podem ser cifrados?** O Despacho diz que a base de dados "não pode estar encriptada" (2.1.2).
+A AT não respondeu a esta. Por agora, sem escolha: tem de se resolver antes de haver dados reais, porque também está em causa a proteção de dados pessoais.
 
 **4.7. Um relógio atrasado também se confirma ao anular?** O Despacho só o pede "antes da emissão" de um documento (3.4.3). Sem isso, um documento podia ficar anulado antes de ser emitido.
 Por agora, sim, e compara-se em UTC, como na 4.1. Na hora que se repete em outubro, o SAF-T pode mostrar uma anulação com uma hora local anterior à da emissão, sem haver nada de errado. Está em `servidor/src/cancel.rs`.
@@ -101,20 +132,23 @@ Por agora, não há prazo.
 ## Pedido 5: credenciais, acessos, modelos de impressão e recibos
 
 **5.1. O programa pode guardar, cifrada, a palavra-passe de um subutilizador que só comunique séries e faturas?** O manual de comunicação de séries diz que as credenciais não devem ficar no programa.
-Por agora, não se guardam credenciais do Portal das Finanças.
+**Resposta, a esta e à 5.2:** "Matéria que não se insere nas competências deste serviço". Por agora, não se guardam credenciais do Portal das Finanças.
 
 **5.2. Se não puder, como comunica as faturas um programa alojado, sem pedir a palavra-passe de cada vez?**
 
 **5.3. Os utilizadores podem entrar sem palavra-passe, com uma passkey ou uma conta externa?** O Despacho só fala de palavras-passe (3.1.1).
-Por agora, prevemos palavra-passe com mudança no primeiro acesso.
+A AT não respondeu: disse que cabe ao produtor interpretar. Fica a palavra-passe com mudança no primeiro acesso.
 
 **5.4. O utilizador pode mudar logótipo, cores, tipo de letra e rodapé sem o produtor validar?** O Despacho reserva o desenho dos modelos ao produtor (3.2.9).
+**Resposta:** "Consulte o Despacho n.º 8632/2014". Por agora, o utilizador não muda nada.
 
 **5.5. Pode mostrar-se um rascunho ao cliente final no ecrã, com a indicação de que não tem valor fiscal?** O Despacho proíbe imprimi-lo (1.10). O [Decreto-Lei n.º 28/2019](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Decreto_Lei_28_2019.pdf) pede número, data, hora, preço, imposto e a indicação de que não são fatura aos documentos que sirvam para conferir mercadorias ou serviços, seja qual for o suporte em que o cliente os veja (artigo 7.º, n.º 2). Não sabemos se um rascunho mostrado no ecrã passa a ser um deles.
-Por agora, os rascunhos só são vistos por utilizadores do programa.
+**Resposta:** "Não relevante o suporte (papel ou digital) onde o documento fiscalmente relevante (DFR) é exibido. as regras são as mesmas". Não diz se um rascunho é um DFR, mas lemo-la como um não. Os rascunhos só são vistos por utilizadores do programa.
 
 **5.6. O que vai no campo Q do código QR de um recibo?** O campo é obrigatório e leva quatro caracteres da assinatura, mas os recibos não se assinam (Despacho, 1.1). A AT exige o código QR também nos recibos (pergunta frequente 4119).
-Por agora, vai `0`, que é o que o SAF-T usa quando falta a assinatura. Está em `motor/src/qr.rs`.
+**Resposta, de 28 de dezembro de 2026:** "Com a publicação do DL n.º 28/2019, os recibos de qualquer tipo são DFR pelo que se lhes aplicam as mesmas regras de emissão. A assinatura (Hash) deverá ser mantida em base de dados e, quando a estrutura do SAF-T PT for alterada, será exportada para o campo correspondente. Entretanto, deverá constar da impressão e do código QR previsto na Portaria n.º 195/2020." DFR são os documentos fiscalmente relevantes.
+O Despacho (1.1) ainda diz que os recibos não se assinam. Seguimos a resposta, que é mais recente e mais estrita.
+**Por fazer:** os recibos ainda não se assinam, e o campo leva `0`. Está em `motor/src/qr.rs`.
 
 **5.7. Um recibo fora do IVA de caixa pode juntar o IVA ao valor recebido, quando o programa sabe qual ele é?** A Portaria n.º 302/2016 define `CreditAmount` e `NetTotal` como valores sem impostos (4.4.4.14.5 e 4.4.4.15.2), mas só pede a taxa nos recibos que discriminem impostos (4.4.4.14.6). A pergunta frequente 2795 admite recibos que não os discriminam. Mas a 2794 manda pôr o valor recebido, com imposto zero, "nas situações em que não seja possível determinar os impostos". E os dois recibos `RG` do ficheiro de demonstração separam o IVA.
 Por agora, o valor é o que se recebeu, com o IVA lá dentro, e o imposto é zero. Os recibos que têm mesmo de separar o IVA, por causa do regime de IVA de caixa, recusam-se (Decreto-Lei n.º 71/2013, anexo, artigo 6.º, n.º 3). O campo L do código QR também existe para "recibos gerais sem discriminação de imposto". Está em `motor/src/saft/mod.rs`.
@@ -147,19 +181,22 @@ Por agora, o nome fica guardado sem prazo. Veem-no os administradores da empresa
 ## Pedido 6: modo de formação e ficheiros da AT
 
 **6.1. O programa pode ser aberto ao público antes da certificação, só em modo de formação?** (Despacho, 1.5)
-Por agora, é o que planeamos. Nenhuma versão foi publicada.
+**Resposta: não.** Os documentos de formação são emitidos "em ambiente de produção do programa de faturação num módulo especificamente desenvolvido com o intuito de formar os utilizadores", e os programas em produção "têm de se encontrar previamente certificados".
+Não se abre ao público antes da certificação. Nenhuma versão foi publicada. O código continua à vista, com o aviso de que não está certificado (2.2), e quem o corre para o desenvolver usa dados inventados.
 
 **6.2. É obrigatório comunicar as séries de formação, mesmo antes de haver certificado? Os seus documentos levam ATCUD e QR e entram no SAF-T?** O manual de comunicação de séries prevê o tipo F, de formação (Aspetos Específicos, 1.3.6), e aceita um pedido sem número de certificado.
 A lei diz que o código que vai no ATCUD é atribuído pela AT quando se comunica a série (Decreto-Lei n.º 28/2019, artigo 35.º, n.º 2; Portaria n.º 195/2020, artigo 3.º, n.º 1). Não encontrámos nada que trate de uma série de formação por comunicar, nem que permita usar outro código.
-Por agora, prevemos comunicá-las com o tipo F e tratar os documentos como os outros. Mas o programa também cria uma série de formação sem o código da AT, para se poder experimentar. Nesse caso, põe um que começa por `FORMACAO`, para ninguém o tomar por um da AT. Esta escolha é nossa. O ficheiro SAF-T deles leva no cabeçalho os dados de quem produz o programa, como os próprios documentos (Despacho, 1.5), embora a AT diga que esses campos são do sujeito passivo (pergunta frequente 2745).
+A AT não respondeu a esta parte, nem à 6.3 e à 6.6: disse que a formação é um módulo de um programa já certificado.
+**Antes do certificado, não se comunica nenhuma.** Quem desenvolve cria séries sem o código da AT, e o programa põe um que começa por `FORMACAO`, para ninguém o tomar por um da AT. Depois do certificado, prevemos comunicá-las com o tipo F e tratar os documentos como os outros. Esta escolha é nossa. O ficheiro SAF-T deles leva no cabeçalho os dados de quem produz o programa, como os próprios documentos (Despacho, 1.5), embora a AT diga que esses campos são do sujeito passivo (pergunta frequente 2745).
 
 **6.3. Que dados de quem produz o programa vão no cabeçalho, se for uma pessoa e não uma empresa?**
-Por agora, só está escolhido de onde vêm: são metidos em cada versão ao publicá-la. Não estão na configuração, porque quem instala não os pode trocar pelos da sua empresa, nem no código, para uma versão modificada não sair com a nossa identidade. Uma versão sem eles não emite.
+Por agora, só está escolhido de onde vêm: entram na versão que o produtor compila para o seu alojamento, que não se publica. Não estão na configuração, para ninguém os trocar, nem no código, para uma versão modificada não sair com a nossa identidade. Uma versão sem eles não emite.
 
 **6.4. Faturas antigas importadas só para consulta têm de voltar a sair no SAF-T?** (Despacho, 2.6.6)
+**Resposta: sim.** O programa ainda não importa faturas. Quando o fizer, tem de as exportar.
 
 **6.5. O esquema, o ficheiro de demonstração e as chaves de exemplo da AT podem estar neste repositório?**
-Por agora, não estão. `scripts/fetch-official-files.sh` descarrega os que os testes usam e confere-os por hash.
+**Resposta:** pode usar-se uma hiperligação para o Portal das Finanças. Não estão, nem vão estar: `scripts/fetch-official-files.sh` descarrega os que os testes usam e confere-os por hash.
 
 **6.6. Um documento de formação emitido antes do certificado leva a assinatura no SAF-T?** Um programa não certificado põe `0` nos campos `Hash` e `HashControl` (Portaria n.º 302/2016, anexo I, 4.1.4.4 e 4.1.4.5). A Portaria não diz o que fazer a esses documentos num ficheiro exportado depois da certificação.
 Por agora, sem certificado vai sempre `0`, e com certificado todos os documentos têm de estar assinados. Está em `motor/src/saft/mod.rs`.
@@ -186,7 +223,8 @@ Por agora, sim, e é escolha nossa: só o primeiro PDF é o original, e o pedido
 Por agora, usamos a conta conhecida, de módulo 11, para todos, e só para avisar quem escreve o NIF de um cliente de Portugal. Nada é recusado por causa dela. Está em `motor/src/nif.rs`.
 
 **6.14. Se o programa passar a ser produzido por outra entidade, as séries que já existem podem continuar?** O Despacho manda que o código de uma série seja "específico de cada um dos estabelecimentos e ou programa(s)" (1.8), e a chave que assina é "de conhecimento exclusivo do produtor do programa" (Portaria n.º 363/2010, artigo 3.º, alínea b)). Visto assim, outro produtor é outro programa, com outra chave, e tem de abrir séries novas. Mas também se pode ler que o programa é o mesmo e só mudou quem o produz: o Despacho prevê que a chave mude, e manda gravar em cada documento a versão da que o assinou (2.1.3 e 2.1.4). Não diz se isso pode acontecer no meio de uma série.
-Por agora, as séries continuam, e os registos avisam. Todos os documentos são ainda de formação. O SAF-T leva no cabeçalho só o produtor da versão que o exporta. Está em `servidor/http/src/producer.rs`.
+**Resposta, num anexo ao pedido 2:** com um certificado novo, aos dados que já existem "deverá dar cumprimento ao disposto no ponto 2.3 do Despacho n.º 8632/2014 [...], com as devidas adaptações". Esse ponto trata de documentos vindos de outros programas, e proíbe juntar origens diferentes na mesma série (2.3.3). Lemo-lo assim: os documentos antigos ficam nas séries deles, e o novo produtor abre séries novas.
+**Por fazer:** hoje, as séries continuam, e os registos avisam. Todos os documentos são ainda de formação. O SAF-T leva no cabeçalho só o produtor da versão que o exporta. Está em `servidor/http/src/producer.rs`.
 
 ## Pedido 7: notas de crédito e de débito
 

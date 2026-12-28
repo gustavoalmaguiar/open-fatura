@@ -1,22 +1,33 @@
 # O programa que responde aos ecrãs
 
+> [!CAUTION]
+> **Este guia é só para desenvolver o programa, com dados inventados. Nenhuma empresa pode usar o que se instala assim, nem em formação**, porque nada do que se descarrega daqui está certificado pela AT. **Os documentos que fizeres não são faturas.** O que a AT respondeu está em [dúvidas 2.2 e 6.1](duvidas-at.md).
+
 Está em [`servidor/http`](../servidor/http/src/app.rs) e chama-se `open-fatura`. Recebe os pedidos do [contrato](contrato.md) e serve os ficheiros dos ecrãs. Deixa entrar as pessoas, deixa os administradores gerir quem está na empresa e os dados dela, grava clientes, artigos e rascunhos, mostra os documentos, faz os PDF, e passa, lista e anula recibos. **Nenhuma versão emite ainda**, porque nenhuma diz [quem a produz](#quem-produz-o-programa). Os recibos ainda não têm PDF. O que falta está [no fim](#o-que-falta-ligar).
 
 ## Experimentar
 
-Ainda não serve para faturar: o programa não está certificado pela AT e não emite nada. **Com estes passos crias a primeira empresa e o administrador dela entra, e não mais longe:** ainda não há ecrãs, por isso os pedidos fazem-se com o `curl`. Para ver uma fatura de formação, segue depois [estes passos](#emitir-uma-fatura-de-formação).
+**Só para desenvolver, com dados inventados: não serve a nenhuma empresa, nem para formação.** O programa não está certificado pela AT e não emite nada. **Com estes passos crias a primeira empresa e o administrador dela entra, e não mais longe:** ainda não há ecrãs, por isso os pedidos fazem-se com o `curl`. Para ver uma fatura de formação, segue depois [estes passos](#emitir-uma-fatura-de-formação).
 
 **Antes de começar**, precisas de Linux ou macOS e disto:
 
-- **Git e um compilador de C.** Em Debian e Ubuntu, `sudo apt install git curl build-essential`. Em macOS, `xcode-select --install` traz os dois.
-- **[Rust](https://rustup.rs)**, pelo `rustup`, que descarrega sozinho a versão certa.
+- **Git e um compilador de C.** Em macOS, `xcode-select --install` traz os dois. Em Debian e Ubuntu:
+
+  ```sh
+  sudo apt update
+  sudo apt install git curl build-essential
+  ```
+
+- **[Rust](https://rust-lang.org/tools/install/)**, pelo `rustup`, que descarrega sozinho a versão certa. O comando oficial é `curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh`. Quando acabar, fecha este terminal e abre outro: só um novo encontra o `cargo`.
 - **Postgres 18.** O Debian e o Ubuntu podem trazer outra versão. O [repositório oficial](https://www.postgresql.org/download/linux/debian/) tem a 18:
 
-  ```text
+  ```sh
   sudo apt install postgresql-common
   sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh
   sudo apt install postgresql-18
   ```
+
+  Se já tiveres outra versão instalada, mesmo parada, a 18 fica [na porta livre a seguir à 5432](https://manpages.ubuntu.com/manpages/noble/en/man1/pg_createcluster.1.html), que o `pg_lsclusters` mostra. Se for a 5433, junta `-p 5433` ao `psql` e ao `createdb`, e usa-a também no `~/.pgpass`, no passo 3, e em `OPEN_FATURA_DATABASE`, que se define **nos passos 5 e 6**: `postgres://localhost:5433/open_fatura`.
 
   Em macOS, `brew install postgresql@18` e `brew services start postgresql@18`. Os programas dele ficam em `$(brew --prefix postgresql@18)/bin`, que tens de juntar ao `PATH`.
 
@@ -30,12 +41,12 @@ Ainda não serve para faturar: o programa não está certificado pela AT e não 
    cargo build --locked --profile servidor -p open-fatura-servidor-http -p open-fatura-assinatura -p open-fatura-impressao
    ```
 
-2. Cria as contas e a base de dados, como administrador do Postgres 18. Em Debian e Ubuntu, põe `sudo -u postgres` antes do `psql` e do `createdb`:
+2. Cria as contas e a base de dados, como administrador do Postgres 18. Em macOS, com o Homebrew, o administrador é a tua conta: tira o `sudo -u postgres` das três linhas.
 
    ```sh
-   psql -d postgres < servidor/setup.sql
-   createdb -E UTF8 -T template0 -O open_fatura_owner open_fatura
-   psql -d postgres
+   sudo -u postgres psql -v ON_ERROR_STOP=1 -d postgres < servidor/setup.sql
+   sudo -u postgres createdb -E UTF8 -T template0 -O open_fatura_owner open_fatura
+   sudo -u postgres psql -d postgres
    ```
 
    As contas nascem sem palavra-passe, e o Postgres costuma exigir uma. No `psql` que ficou aberto, escolhe uma para cada conta. Ele pergunta-as sem as mostrar:
@@ -69,9 +80,9 @@ Ainda não serve para faturar: o programa não está certificado pela AT e não 
    cp ~/open-fatura-dados/assinatura/public-key.txt ~/open-fatura-dados/chaves/1.txt
    ```
 
-   **O programa recusa-se a criar a chave dentro de um repositório Git**, de onde ela podia ir parar a outros. Se for a tua pasta pessoal que está num, por exemplo para guardar configurações, cria outra e usa-a em vez de `~/open-fatura-dados` em todos os passos:
+   **O programa recusa-se a criar a chave dentro de um repositório Git**, de onde ela podia ir parar a outros. **O bloco seguinte é só para quem tem a pasta pessoal dentro de um**, por exemplo para guardar configurações. Se não for o teu caso, salta-o. Se for, cria esta pasta e usa-a em vez de `~/open-fatura-dados` em todos os passos:
 
-   ```text
+   ```sh
    sudo install -d -m 700 -o "$(id -un)" /srv/open-fatura
    ```
 
@@ -83,7 +94,7 @@ Ainda não serve para faturar: o programa não está certificado pela AT e não 
    target/servidor/open-fatura-assinatura serve ~/open-fatura-dados/assinatura/private-key.pem 1 ~/open-fatura-dados/socket
    ```
 
-   Para experimentar, os dois programas correm com a tua conta. Numa instalação a sério, o de assinatura tem uma conta do sistema só dele. A pasta da chave é dessa conta, com permissões `700`, e o socket fica noutra pasta, onde também entra o grupo do `open-fatura`. Quem conseguir abrir o socket consegue assinar documentos.
+   Para desenvolver, os dois programas correm com a tua conta. Com faturas reais, que [só prevemos no alojamento de quem produz o programa](duvidas-at.md), o de assinatura tem uma conta do sistema só dele. A pasta da chave é dessa conta, com permissões `700`, e o socket fica noutra pasta, onde também entra o grupo do `open-fatura`. Quem conseguir abrir o socket consegue assinar documentos.
 
 5. No primeiro terminal, define as variáveis, cria as tabelas e arranca:
 
@@ -100,7 +111,7 @@ Ainda não serve para faturar: o programa não está certificado pela AT e não 
 
    Está pronto quando escrever `ready at 127.0.0.1:8080`, e `curl -i http://localhost:8080/health` responde `200`.
 
-6. Noutro terminal, na pasta do código, cria a empresa. O comando faz as perguntas, mostra um resumo e só grava depois de confirmares:
+6. Noutro terminal, na pasta do código, cria uma empresa inventada, com o NIF de exemplo `599999993`. O comando faz as perguntas, mostra um resumo e só grava depois de confirmares:
 
    ```sh
    export PGPASSFILE=~/.pgpass
@@ -145,7 +156,7 @@ Ainda não serve para faturar: o programa não está certificado pela AT e não 
    target/servidor/open-fatura create-series
    ```
 
-   O código da série tem de ser diferente dos que a empresa já usa, também noutros programas, e dos que quiser usar nas faturas a sério: `FORM2026`, por exemplo. Cada série é de um só tipo de documento. Para corrigir faturas é preciso outra, de notas de crédito (`NC`), e para passar recibos uma de recibos (`RG`).
+   O código da série, como `FORM2026`, não se pode repetir na mesma empresa para o mesmo tipo de documento. Cada série é de um só tipo de documento. Para corrigir faturas é preciso outra, de notas de crédito (`NC`), e para passar recibos uma de recibos (`RG`).
 
 | Variável | O que é |
 |---|---|
@@ -177,9 +188,9 @@ Uma variável começada por `OPEN_FATURA_` que o programa não conheça é recus
 
 - **Ninguém pede nem mostra uma palavra-passe.** Um código aparece uma só vez, e só num terminal. Nada disto se escreve nos argumentos, que qualquer pessoa na mesma máquina consegue ver.
 - **O NIF não se corrige depois**, nem o código de utilizador. Se o último algarismo do NIF não for o esperado, o comando avisa antes de continuar.
-- **Uma empresa nova fica só em modo de formação.** Os documentos servem para experimentar, e não são faturas.
-- **Todas as séries são de formação**, até o programa estar certificado. Uma série não se apaga nem muda, e o código nunca se repete na mesma empresa para o mesmo tipo de documento, nem noutro programa ([Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf), 1.8). O comando só conhece as séries deste programa, por isso não gastes numa série de formação um código que a empresa use ou venha a usar a sério. Por agora, só há faturas (`FT`), notas de crédito (`NC`), notas de débito (`ND`) e recibos (`RG`). Para passar recibos é preciso uma série `RG`, que só se cria com este comando. Os recibos ainda não têm PDF, e um período que os tenha ainda não se exporta.
-- **O código de validação** é o que a AT dá ao comunicar a série, e vai no ATCUD. Sem ele, a série fica com um que começa por `FORMACAO`, para ninguém o tomar por um da AT. Por isso, o comando recusa um assim escrito à mão. Se é obrigatório comunicar estas séries ainda está em dúvida ([6.2](duvidas-at.md)).
+- **Uma empresa é sempre inventada, e só serve para desenvolver.** Os documentos não são faturas, e nenhuma empresa verdadeira pode usar o programa, nem em formação ([dúvida 6.1](duvidas-at.md)).
+- **Todas as séries são de formação**, até o programa estar certificado. Uma série não se apaga nem muda, e o código nunca se repete na mesma empresa para o mesmo tipo de documento, nem noutro programa ([Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf), 1.8). Uma empresa inventada não tem outros programas, por isso o comando só confere as séries deste. Por agora, só há faturas (`FT`), notas de crédito (`NC`), notas de débito (`ND`) e recibos (`RG`). Para passar recibos é preciso uma série `RG`, que só se cria com este comando. Os recibos ainda não têm PDF, e um período que os tenha ainda não se exporta.
+- **Não comuniques nenhuma série à AT.** Antes do certificado não comunicamos nenhuma, nem de formação. É escolha nossa: a AT não respondeu a essa parte ([dúvida 6.2](duvidas-at.md)). O ATCUD leva o código que a AT dá ao comunicar. Em vez dele, o programa põe um que começa por `FORMACAO`, para ninguém o tomar por um da AT, e não aceita outro.
 - **Antes de `reset-access`, confirma por um meio em que confies que é mesmo a pessoa que o pede.** O que ele não resolve está em [base-de-dados.md](base-de-dados.md#entrar).
 
 **Se a resposta se perder, corre o comando outra vez.** `create-company` não cria uma segunda empresa com o mesmo NIF: diz qual já existe, e `invite-administrator`, com o mesmo código de utilizador, dá outro código, e o anterior deixa de servir. `reset-access` também dá um código novo no lugar do anterior. `create-series` diz que a série já existe, e `expire-password` pode repetir-se sem mudar nada.
@@ -204,7 +215,7 @@ open-fatura create-company --from empresa.json --yes --code-file codigo
 }
 ```
 
-`time_zone` é `Europe/Lisbon`, `Atlantic/Madeira` ou `Atlantic/Azores`. Para `invite-administrator`, o ficheiro tem `company`, com o NIF ou o identificador, e `administrator`. Para `reset-access` e `expire-password`, tem só `login`. Para `create-series`, tem `company`, `kind`, `code` e, se for preciso, `validation_code` e `cash_vat`, que é `true` numa série do regime de IVA de caixa. Uma série de recibos (`RG`) não pode ser desse regime, porque ainda não há recibos com o IVA separado.
+`time_zone` é `Europe/Lisbon`, `Atlantic/Madeira` ou `Atlantic/Azores`. Para `invite-administrator`, o ficheiro tem `company`, com o NIF ou o identificador, e `administrator`. Para `reset-access` e `expire-password`, tem só `login`. Para `create-series`, tem `company`, `kind`, `code` e, se for preciso, `cash_vat`, que é `true` numa série do regime de IVA de caixa. Uma série de recibos (`RG`) não pode ser desse regime, porque ainda não há recibos com o IVA separado.
 
 | Momento | Caso | O que acontece |
 |---|---|---|
@@ -297,23 +308,23 @@ Ao arrancar e uma vez por dia, confere os documentos de todas as empresas e apag
 
 A verificação não tem um prazo, porque uma empresa grande pode demorar muito e tem de ser conferida até ao fim. Em vez disso, uma segunda ligação pergunta ao Postgres, a cada minuto, se a primeira ainda está a trabalhar. Se ele não responder ou já não a conhecer três vezes seguidas, a verificação desiste e volta a tentar.
 
-**Se uma empresa parar**, não emite nem anula, mas os outros documentos continuam a ver-se. Não apagues nada, guarda uma cópia da base de dados como está e avisa quem produz o programa. A lei só deixa voltar a usá-lo depois de o **produtor** fazer um relato técnico a identificar o que aconteceu ([Decreto-Lei n.º 28/2019](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Decreto_Lei_28_2019.pdf), artigo 11.º, n.º 2, alínea c)): quem instala não o pode fazer por ele. O que é preciso repor está em [Encontrar alterações](base-de-dados.md#encontrar-alterações). Ainda não há um comando para voltar a abrir a empresa, e [a razão está no fim](#o-que-falta-ligar). Enquanto só houver documentos de formação, continua noutra base de dados e guarda esta como está.
+**Se uma empresa parar**, não emite nem anula, mas os outros documentos continuam a ver-se. Não apagues nada, guarda uma cópia da base de dados como está e avisa quem produz o programa. A lei só deixa voltar a usá-lo depois de o **produtor** fazer um relato técnico a identificar o que aconteceu ([Decreto-Lei n.º 28/2019](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Decreto_Lei_28_2019.pdf), artigo 11.º, n.º 2, alínea c)): quem instala não o pode fazer por ele. O relato envia-se à AT, pelo e-Balcão ([dúvida 4.5](duvidas-at.md)). O que é preciso repor está em [Encontrar alterações](base-de-dados.md#encontrar-alterações). Ainda não há um comando para voltar a abrir a empresa, e [a razão está no fim](#o-que-falta-ligar). Enquanto só houver documentos de formação, continua noutra base de dados e guarda esta como está.
 
 ### Quem produz o programa
 
-Antes da certificação, todos os documentos são de formação e levam no cabeçalho os dados de quem produz o programa ([Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf), 1.5). Vão ser metidos em cada versão ao publicá-la. Não ficam na configuração, porque quem instala não os pode trocar pelos da sua empresa, nem no código, porque uma versão modificada saía com a nossa identidade. Ainda não existem ([dúvida 6.3](duvidas-at.md)). Até lá, emitir responde `no_producer`, validar um rascunho também o diz, e os registos avisam ao arrancar.
+Antes da certificação, todos os documentos são de formação e levam no cabeçalho os dados de quem produz o programa ([Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf), 1.5). O produtor mete-os na versão que aloja, e essa não se publica. Não ficam na configuração, porque quem instala não os pode trocar, nem no código, porque uma versão modificada saía com a nossa identidade. Ainda não existem ([dúvida 6.3](duvidas-at.md)). Até lá, emitir responde `no_producer`, validar um rascunho também o diz, e os registos avisam ao arrancar.
 
 **Para experimentar a emissão**, há uma compilação com um produtor fictício. [Usa-se assim](#emitir-uma-fatura-de-formação).
 
 - **Os documentos não servem para nada**, e o programa di-lo ao arrancar.
 - **Nunca se publica.** Com otimizações, como em `--profile servidor` ou `--release`, nem compila, e o CI confirma-o.
-- **Usa uma base de dados só para isto.** Um documento não se apaga, por isso uma compilação destas não arranca com documentos de uma versão verdadeira. Uma versão normal também recusa os documentos fictícios, mesmo que ainda não emita: de outra forma, só se descobria quando saísse a primeira que emite, já com os dados de toda a gente lá dentro.
+- **Usa uma base de dados só para isto.** Um documento não se apaga, por isso uma compilação destas não arranca com documentos de uma versão verdadeira. Uma versão normal também recusa os documentos fictícios, mesmo que ainda não emita: de outra forma, só se descobria quando houvesse uma que emitisse, já com outros dados lá dentro.
 
-Se dois produtores verdadeiros usarem a mesma base de dados, o programa arranca, continua as séries e avisa nos registos. Um projeto pode mudar de mãos, e quem o usa não podia ficar sem faturas por isso. Não é certo que as séries possam continuar ([dúvida 6.14](duvidas-at.md)). E o SAF-T só leva um produtor no cabeçalho, que é o da versão que o exporta.
+**Se mudar quem produz o programa, abrem-se séries novas**, e os documentos antigos ficam nas deles. É como lemos a resposta da AT ([dúvida 6.14](duvidas-at.md)). **O programa ainda não o faz:** com a mesma base de dados, arranca, continua as séries antigas e só avisa nos registos. E o SAF-T só leva um produtor no cabeçalho, que é o da versão que o exporta.
 
 ### Emitir uma fatura de formação
 
-Depois dos passos de [Experimentar](#experimentar), com a empresa, a sessão e a série já criadas. **A partir daqui, esta base de dados só serve para experiências.**
+Depois dos passos de [Experimentar](#experimentar), com a empresa, a sessão e a série já criadas. **O que sai daqui não é uma fatura, nem serve para formação:** é só para ver o programa a funcionar, com dados inventados. **A partir daqui, esta base de dados só serve para experiências.**
 
 1. No terminal do `open-fatura serve`, pára-o com Ctrl-C e arranca a compilação com o produtor fictício, com as mesmas variáveis:
 
@@ -336,15 +347,15 @@ Depois dos passos de [Experimentar](#experimentar), com a empresa, a sessão e a
    pede $EMPRESA/series
    ```
 
-3. Cria um cliente, um artigo e um rascunho. Quem pede é que escolhe os identificadores. O preço é sem IVA:
+3. Cria um cliente, um artigo e um rascunho. Quem pede é que escolhe os identificadores, e `If-None-Match: *` diz que é para criar e não para mudar. O preço é sem IVA:
 
    ```sh
    SERIE=<identificador da série>
    CLIENTE=01980000-0000-7000-b000-000000000001
    ARTIGO=01980000-0000-7000-c000-000000000001
    FATURA=01980000-0000-7000-a000-000000000001
-   pede -X PUT $EMPRESA/customers/$CLIENTE --data '{"code": null, "nif": "599999993", "name": "Cliente de Exemplo", "address": "Rua Inventada, 1", "city": "Lisboa", "postal_code": "1000-001", "country": "PT", "is_taxable_person": true}'
-   pede -X PUT $EMPRESA/products/$ARTIGO --data '{"code": null, "kind": "S", "description": "Hora de trabalho", "unit": "h"}'
+   pede -X PUT -H 'If-None-Match: *' $EMPRESA/customers/$CLIENTE --data '{"code": null, "nif": "599999993", "name": "Cliente de Exemplo", "address": "Rua Inventada, 1", "city": "Lisboa", "postal_code": "1000-001", "country": "PT", "is_taxable_person": true}'
+   pede -X PUT -H 'If-None-Match: *' $EMPRESA/products/$ARTIGO --data '{"code": null, "kind": "S", "description": "Hora de trabalho", "unit": "h"}'
    pede -X PUT -H 'If-None-Match: *' $EMPRESA/drafts/$FATURA --data '{"series_id": "'$SERIE'", "date": null, "customer": {"record": "'$CLIENTE'"}, "lines": [{"product_id": "'$ARTIGO'", "description": null, "quantity": "2", "unit_price": "10.00", "discount_percent": "0", "tax_region": "PT", "vat_category": "NOR", "vat_percent": "23", "exemption_code": null, "tax_point_date": null}]}'
    ```
 
@@ -364,6 +375,8 @@ Depois dos passos de [Experimentar](#experimentar), com a empresa, a sessão e a
 Está certo se `~/open-fatura-dados/fatura.pdf` abrir com "Documento emitido para fins de Formação", com os dados do produtor fictício no cabeçalho em vez dos da empresa.
 
 ## O servidor web à frente
+
+**Para desenvolver, não precisas dele.** Faz falta a quem alojar o programa para empresas, e isso só está previsto para quem o produz, depois da certificação ([dúvidas 1.1 e 2.2](duvidas-at.md)). O mesmo vale para o que aqui se diz sobre cópias de segurança e atualizações.
 
 É ele que trata do HTTPS, sem o qual o browser não guarda a sessão. O programa não acredita em nada do que ele acrescenta, como `X-Forwarded-For`, nem usa o `Host`.
 
@@ -624,6 +637,7 @@ O programa compila-se com um perfil próprio, `servidor`. No `release`, um `pani
 
 ## O que isto não resolve
 
+- **As empresas ainda partilham a mesma base de dados.** A AT exige uma para cada uma ([dúvida 4.4](duvidas-at.md)), e está por fazer.
 - **No Docker, `127.0.0.1` é só o próprio contentor.** Lá dentro é preciso `OPEN_FATURA_LISTEN=0.0.0.0:8080`. Cá fora, publica a porta só para a máquina, com `-p 127.0.0.1:8080:8080`: sem isso, [fica aberta a toda a gente](https://docs.docker.com/engine/network/port-publishing/), e sem HTTPS.
 - **Os 64 lugares são de todas as empresas.** Cada pessoa só ocupa 8, mas uma empresa com muita gente a fazer pedidos lentos ainda pode ocupar os das outras, que recebem `try_again`.
 - **Um só endereço pode ocupar os 16 lugares sem sessão.** Enquanto isso durar, ninguém consegue entrar nem usar um código, e recebe `try_again`. Quem já entrou não é afetado. O limite por endereço do servidor web à frente ajuda, mas não o impede.
@@ -647,7 +661,7 @@ E também:
 
 - [os dados do produtor](#quem-produz-o-programa), sem os quais nada se emite;
 - um contacto de quem gere a instalação, configurado por quem a aloja, para o ecrã de entrada e as recusas que mandam falar com essa pessoa (`only_installation`, `code_for_oneself`). Por agora, os textos só dizem "quem gere esta instalação";
-- voltar a abrir uma empresa que parou. A lei só o permite depois de o produtor fazer o relato técnico, e hoje o programa não consegue saber se foi ele que o fez: um comando que aceitasse qualquer texto servia para esconder uma alteração. Falta:
+- voltar a abrir uma empresa que parou. A lei só o permite depois de o produtor fazer o relato técnico, que se envia à AT pelo e-Balcão ([dúvida 4.5](duvidas-at.md)), e hoje o programa não consegue saber se foi ele que o fez: um comando que aceitasse qualquer texto servia para esconder uma alteração. Falta:
   - o produtor assinar cada relato, com uma chave que não seja a das faturas, a dizer a empresa e as falhas a que responde;
   - guardar com a falha fechada quem a fechou e o relato, sem nunca mais se poderem mudar;
   - conferir a empresa inteira e fechar as falhas na mesma transação, para nada mudar entre uma coisa e a outra.

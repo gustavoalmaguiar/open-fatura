@@ -79,7 +79,7 @@ impl Running {
         // Until there is a producer to put in it (src/producer.rs).
         let line = running.next_line();
         assert!(
-            line.starts_with("Esta versão não emite documentos"),
+            line.contains("não emite documentos, porque não diz quem a produz"),
             "{line}"
         );
         let line = running.next_line();
