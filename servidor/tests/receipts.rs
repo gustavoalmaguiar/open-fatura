@@ -1,0 +1,1935 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Receipts: what was received for invoices and debit notes, with what the customer withheld.
+#![allow(clippy::unwrap_used)]
+
+mod common;
+
+use common::{ADMIN, APP, OWNER, Setup, message, setup};
+use open_fatura_motor::Warning;
+use open_fatura_motor::saft::SaftError;
+use open_fatura_servidor::{
+    CancelReceiptRequest, Document, ExportRequest, IssueError, IssuedReceipt, Issuer, Keys, Period,
+    Producer, Receipt, ReceiptCancellation, ReceiptContent, ReceiptContentLine, ReceiptError,
+    ReceiptPayment, ReceiptProblem, ReceiptProblemCode as Code, ReceiptRequest, ReceiptWarning,
+    ReceiptWithholding, Session,
+};
+use sha2::{Digest, Sha256};
+use sqlx::{AssertSqlSafe, Executor};
+use std::sync::Arc;
+use tokio::task::JoinSet;
+use uuid::Uuid;
+
+const TOTAL: &str = "129.17";
+const TODAY: &str = "(statement_timestamp() at time zone 'Europe/Lisbon')::date";
+
+struct Receipts {
+    it: Setup,
+    series: Uuid,
+    today: String,
+}
+
+async fn receipts() -> Receipts {
+    let mut it = setup().await;
+    let series = it.company.add_series(&mut it.app, "RG", "R").await;
+    let today = format!("select {TODAY}::text");
+    let today = it.company.get(&mut it.app, &today).await;
+    Receipts { it, series, today }
+}
+
+fn invalid(result: Result<IssuedReceipt, ReceiptError>) -> Vec<ReceiptProblem> {
+    match result {
+        Err(ReceiptError::Invalid(problems)) => problems,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn codes(result: Result<IssuedReceipt, ReceiptError>) -> Vec<(Code, &'static str, Option<u16>)> {
+    let problems = invalid(result).into_iter();
+    problems.map(|it| (it.code, it.field, it.line)).collect()
+}
+
+fn withheld(amount: &str) -> ReceiptWithholding {
+    ReceiptWithholding {
+        kind: "IRS".into(),
+        description: "Artigo 101.º do Código do IRS".into(),
+        amount: amount.into(),
+    }
+}
+
+impl Receipts {
+    /// All paid by bank transfer, today.
+    fn content(&self, lines: &[(&Document, &str)]) -> ReceiptContent {
+        let sum: open_fatura_motor::Decimal = lines
+            .iter()
+            .filter_map(|(_, amount)| open_fatura_motor::parse_decimal(amount))
+            .sum();
+        ReceiptContent {
+            series_id: self.series,
+            date: None,
+            lines: lines
+                .iter()
+                .map(|(document, amount)| ReceiptContentLine {
+                    document_id: document.id,
+                    amount: (*amount).to_string(),
+                })
+                .collect(),
+            payments: vec![self.payment(&sum.to_string())],
+            withholdings: Vec::new(),
+            waives_withholding: false,
+        }
+    }
+
+    fn payment(&self, amount: &str) -> ReceiptPayment {
+        ReceiptPayment {
+            mechanism: "TB".into(),
+            amount: amount.into(),
+            date: self.today.clone(),
+        }
+    }
+
+    fn request<'a>(&'a self, receipt: Uuid, content: &'a ReceiptContent) -> ReceiptRequest<'a> {
+        ReceiptRequest {
+            company: self.it.company.id,
+            session: &self.it.company.ana,
+            receipt,
+            content,
+            confirmed: &[],
+        }
+    }
+
+    async fn issue(&self, content: &ReceiptContent) -> Result<IssuedReceipt, ReceiptError> {
+        let request = self.request(Uuid::now_v7(), content);
+        self.it.issuer.issue_receipt(request).await
+    }
+
+    async fn receive(&self, document: &Document, amount: &str) -> Receipt {
+        let content = self.content(&[(document, amount)]);
+        let id = Uuid::now_v7();
+        let request = ReceiptRequest {
+            confirmed: &[ReceiptWarning::RepeatedReceipt, ReceiptWarning::ClockBehind],
+            ..self.request(id, &content)
+        };
+        self.it.issuer.issue_receipt(request).await.unwrap().receipt
+    }
+
+    fn cancel_request<'a>(
+        &'a self,
+        receipt: Uuid,
+        session: &'a Session,
+    ) -> CancelReceiptRequest<'a> {
+        CancelReceiptRequest {
+            company: self.it.company.id,
+            session,
+            receipt,
+            reason: "Valor errado",
+            original_recovered: true,
+            confirmed: &[],
+        }
+    }
+
+    async fn cancel(&self, receipt: &Receipt) -> Result<ReceiptCancellation, IssueError> {
+        let request = self.cancel_request(receipt.id, &self.it.company.chefe);
+        self.it.issuer.cancel_receipt(request).await
+    }
+
+    /// What was credited and settled, what is outstanding and what there is to give back.
+    async fn balance(&mut self, document: &Document) -> String {
+        let sql = format!(
+            "select concat_ws(' ', credited, settled, outstanding, to_return)
+             from document_balance('{}')",
+            document.id
+        );
+        self.it.company.get(&mut self.it.app, &sql).await
+    }
+
+    async fn count(&mut self, what: &str) -> i64 {
+        let sql = format!("select count(*) from {what}");
+        self.it.company.get(&mut self.it.app, &sql).await
+    }
+
+    /// Changes the database without any protection, in one place or more.
+    async fn tamper(&self, sql: &str) {
+        let mut admin = self.it.server.connect(ADMIN).await;
+        let off = "set session_replication_role = replica";
+        admin.execute(off).await.unwrap();
+        let result = admin.execute(AssertSqlSafe(sql.to_string())).await;
+        assert!(result.unwrap().rows_affected() > 0, "{sql}");
+    }
+
+    /// Changes a receipt with its hash, here and in the log, as someone who knows this code and can write in
+    /// the database without protections would.
+    async fn forge(&self, receipt: &mut Receipt) {
+        receipt.content_hash = String::new();
+        let hash = Sha256::digest(serde_json::to_vec(receipt).unwrap());
+        receipt.content_hash = hash.iter().map(|byte| format!("{byte:02x}")).collect();
+        let Receipt {
+            id,
+            saved_at,
+            total,
+            content_hash,
+            ..
+        } = receipt;
+        let (line, payment) = (&receipt.lines[0].amount, &receipt.payments[0].amount);
+        self.tamper(&format!(
+            "update receipts set total = {total}, saved_at = to_timestamp({saved_at}),
+                 content_hash = '\\x{content_hash}' where id = '{id}';
+             update receipt_lines set amount = {line} where receipt_id = '{id}';
+             update receipt_payments set amount = {payment} where receipt_id = '{id}';
+             update audit_log set details = details || '{{\"content_hash\": \"{content_hash}\"}}'
+                 where document_id = '{id}' and action = 'issued a receipt'"
+        ))
+        .await;
+    }
+
+    /// A note that corrects only the VAT of these lines of the invoice, to this rate.
+    async fn correct_vat(
+        &mut self,
+        series: Uuid,
+        invoice: &Document,
+        lines: &[(u16, &str, &str)],
+    ) -> Document {
+        let (id, draft) = (self.it.company.id, Uuid::now_v7());
+        let mut sql = format!(
+            "insert into drafts (company_id, id, series_id, corrects_document_id, correction_reason)
+                 values ('{id}', '{draft}', '{series}', '{}', 'Taxa errada');",
+            invoice.id
+        );
+        for (number, (line, category, percent)) in (1..).zip(lines) {
+            sql += &format!(
+                "insert into draft_lines (company_id, draft_id, line_number, corrects_line,
+                         corrects_vat, vat_category, vat_percent, exemption_code)
+                     values ('{id}', '{draft}', {number}, {line}, true, '{category}', {percent},
+                         case when {percent} = 0 then 'M07' end);"
+            );
+        }
+        let company = self.it.company.clone();
+        company.run(&mut self.it.app, &sql).await.unwrap();
+        self.it.try_issue(draft).await.unwrap()
+    }
+
+    /// An invoice with both lines at 6%: 15.02 and 90.00, without VAT.
+    async fn at_reduced_rate(&mut self) -> Document {
+        let company = self.it.company.clone();
+        let draft = company.draft(&mut self.it.app).await;
+        let reduced = format!(
+            "update draft_lines set vat_category = 'RED', vat_percent = 6 where draft_id = '{draft}'"
+        );
+        company.run(&mut self.it.app, &reduced).await.unwrap();
+        self.it.try_issue(draft).await.unwrap()
+    }
+
+    async fn verify(&self) -> Vec<String> {
+        self.it.checker.verify(self.it.company.id).await.unwrap()
+    }
+
+    /// A credit note of the first line, for 1.5 hours at this price.
+    async fn credit(&mut self, invoice: &Document, price: &str) -> Result<Document, IssueError> {
+        let known = "select id::text from series where kind = 'NC'
+            union all select '' order by 1 desc limit 1";
+        let known: String = self.it.company.get(&mut self.it.app, known).await;
+        let series = match known.parse() {
+            Ok(series) => series,
+            Err(_) => {
+                self.it
+                    .company
+                    .add_series(&mut self.it.app, "NC", "N")
+                    .await
+            }
+        };
+        let lines = [(1, "1.5", price)];
+        let company = self.it.company.clone();
+        let draft = company
+            .note(&mut self.it.app, series, invoice.id, &lines)
+            .await;
+        self.it.try_issue(draft).await
+    }
+}
+
+/// Código do IRS, article 101(8), and Portaria n.º 302/2016, annex I, 4.4.4.15.3 and 4.4.4.16. The invoice
+/// is paid, although the customer kept a part.
+#[tokio::test]
+async fn what_was_withheld_also_settles_the_invoice() {
+    let mut it = receipts().await;
+    let invoice = it.it.issue().await;
+    assert_eq!(it.balance(&invoice).await, "0.00 0.00 129.17 0.00");
+    let content = ReceiptContent {
+        payments: vec![it.payment("100"), it.payment("5.02")],
+        withholdings: vec![withheld("24.15")],
+        waives_withholding: true,
+        ..it.content(&[(&invoice, TOTAL)])
+    };
+    let IssuedReceipt {
+        receipt,
+        cancellation,
+    } = it.issue(&content).await.unwrap();
+    assert_eq!(cancellation, None);
+    assert_eq!(receipt.document_number, "RG R/1");
+    assert_eq!(receipt.atcud, "RGR000000-1");
+    assert_eq!((receipt.number, receipt.total.as_str()), (1, TOTAL));
+    assert_eq!((&receipt.date, &*receipt.user_code), (&it.today, "ana"));
+    // As the invoice has them.
+    assert_eq!(receipt.customer_id, invoice.customer_id);
+    assert_eq!(receipt.customer_nif, invoice.customer_nif);
+    assert_eq!(receipt.issuer_name, invoice.issuer_name);
+    let [line] = &receipt.lines[..] else {
+        panic!("{:?}", receipt.lines);
+    };
+    assert_eq!(line.document_number, "FT A/1");
+    assert_eq!(line.document_date, invoice.date);
+    // Always with cents, whatever the way they were written.
+    let amounts: Vec<_> = receipt.payments.iter().map(|it| &*it.amount).collect();
+    assert_eq!(amounts, ["100.00", "5.02"]);
+    assert_eq!(receipt.withholdings, content.withholdings);
+    assert!(receipt.waives_withholding);
+    assert_eq!(it.balance(&invoice).await, "0.00 129.17 0.00 0.00");
+    let log = "select user_code || ' ' || (details ->> 'content_hash') from audit_log
+        where action = 'issued a receipt'";
+    let logged: String = it.it.company.get(&mut it.it.app, log).await;
+    assert_eq!(logged, format!("ana {}", receipt.content_hash));
+    assert_eq!(it.verify().await, Vec::<String>::new());
+}
+
+/// Someone forgot it in the last receipt (docs/duvidas-at.md, 5.14).
+#[tokio::test]
+async fn a_receipt_can_have_only_what_was_withheld() {
+    let mut it = receipts().await;
+    let invoice = it.it.issue().await;
+    it.receive(&invoice, "105.02").await;
+    let content = ReceiptContent {
+        payments: Vec::new(),
+        withholdings: vec![withheld("24.15")],
+        ..it.content(&[(&invoice, "24.15")])
+    };
+    it.issue(&content).await.unwrap();
+    assert_eq!(it.balance(&invoice).await, "0.00 129.17 0.00 0.00");
+}
+
+#[tokio::test]
+async fn nobody_receives_more_than_what_is_outstanding() {
+    let mut it = receipts().await;
+    let invoice = it.it.issue().await;
+    let more = invalid(it.issue(&it.content(&[(&invoice, "129.18")])).await);
+    assert_eq!(more[0].value.as_deref(), Some(TOTAL));
+    it.receive(&invoice, "100").await;
+    let more = invalid(it.issue(&it.content(&[(&invoice, "29.18")])).await);
+    assert_eq!(
+        more,
+        [ReceiptProblem {
+            code: Code::MoreThanOutstanding,
+            field: "lines.amount",
+            line: Some(1),
+            value: Some("29.17".into()),
+        }]
+    );
+    assert_eq!(
+        it.receive(&invoice, "29.17").await.document_number,
+        "RG R/2"
+    );
+    let none = codes(it.issue(&it.content(&[(&invoice, "0.01")])).await);
+    let expected = (Code::NothingOutstanding, "lines.document_id", Some(1));
+    assert_eq!(none, [expected]);
+    // 15.02 without VAT are 18.47 with it.
+    let other = it.it.issue().await;
+    it.credit(&other, "10.01").await.unwrap();
+    assert_eq!(it.balance(&other).await, "18.47 0.00 110.70 0.00");
+    let more = invalid(it.issue(&it.content(&[(&other, "110.71")])).await);
+    assert_eq!(more[0].value.as_deref(), Some("110.70"));
+    it.receive(&other, "110.70").await;
+    assert_eq!(it.verify().await, Vec::<String>::new());
+}
+
+/// Someone gives something back after paying. The note is issued all the same, and what is outstanding is
+/// never below zero.
+#[tokio::test]
+async fn a_paid_invoice_can_still_be_credited() {
+    let mut it = receipts().await;
+    let invoice = it.it.issue().await;
+    let receipt = it.receive(&invoice, TOTAL).await;
+    let note = it.credit(&invoice, "10.01").await.unwrap();
+    assert_eq!(it.balance(&invoice).await, "18.47 129.17 0.00 18.47");
+    let result = it.issue(&it.content(&[(&invoice, "0.01")])).await;
+    assert_eq!(codes(result)[0].0, Code::NothingOutstanding);
+    // The daily check doesn't take it for a mistake.
+    assert_eq!(it.verify().await, Vec::<String>::new());
+    // Without the note, or without the receipt, everything goes back.
+    it.it
+        .company
+        .cancel(&it.it.issuer, note.id, "Engano")
+        .await
+        .unwrap();
+    assert_eq!(it.balance(&invoice).await, "0.00 129.17 0.00 0.00");
+    it.cancel(&receipt).await.unwrap();
+    assert_eq!(it.balance(&invoice).await, "0.00 0.00 129.17 0.00");
+}
+
+#[tokio::test]
+async fn one_receipt_settles_several_documents() {
+    let mut it = receipts().await;
+    let first = it.it.issue().await;
+    let second = it.it.issue().await;
+    // In any order.
+    let content = it.content(&[(&second, "10"), (&first, TOTAL)]);
+    let receipt = it.issue(&content).await.unwrap().receipt;
+    assert_eq!(receipt.total, "139.17");
+    let numbers: Vec<_> = receipt
+        .lines
+        .iter()
+        .map(|it| &*it.document_number)
+        .collect();
+    assert_eq!(numbers, ["FT A/2", "FT A/1"]);
+    assert_eq!(it.balance(&first).await, "0.00 129.17 0.00 0.00");
+    assert_eq!(it.balance(&second).await, "0.00 10.00 119.17 0.00");
+}
+
+/// Everything at once, with its place.
+#[tokio::test]
+async fn says_all_that_is_wrong_and_uses_no_number() {
+    let mut it = receipts().await;
+    let invoice = it.it.issue().await;
+    let other = it.it.issue().await;
+    let right = it.content(&[(&invoice, "20")]);
+    let day_after = format!("select ({TODAY} + 1)::text");
+    let tomorrow: String = it.it.company.get(&mut it.it.app, &day_after).await;
+
+    let content = ReceiptContent {
+        lines: it
+            .content(&[(&invoice, "0"), (&other, "1.005"), (&other, "-1")])
+            .lines,
+        payments: vec![ReceiptPayment {
+            mechanism: "XX".into(),
+            amount: "NaN".into(),
+            date: "2026-02-30".into(),
+        }],
+        withholdings: vec![ReceiptWithholding {
+            kind: "IVA".into(),
+            description: "\u{200b}".into(),
+            amount: "0.00".into(),
+        }],
+        ..right.clone()
+    };
+    let expected = [
+        (Code::Zero, "lines.amount", Some(1)),
+        (Code::TooPrecise, "lines.amount", Some(2)),
+        (Code::RepeatedDocument, "lines.document_id", Some(3)),
+        (Code::Negative, "lines.amount", Some(3)),
+        (Code::Invalid, "payments.mechanism", Some(1)),
+        (Code::Invalid, "payments.amount", Some(1)),
+        (Code::Invalid, "payments.date", Some(1)),
+        (Code::Invalid, "withholdings.kind", Some(1)),
+        (Code::Required, "withholdings.description", Some(1)),
+        (Code::Zero, "withholdings.amount", Some(1)),
+    ];
+    assert_eq!(codes(it.issue(&content).await), expected);
+
+    let change = |change: fn(&mut ReceiptContent, &str)| {
+        let mut content = right.clone();
+        change(&mut content, &tomorrow);
+        content
+    };
+    let long = |it: &mut ReceiptContent, letter: &str, times: usize| {
+        it.payments[0].amount = "10".into();
+        it.withholdings = vec![ReceiptWithholding {
+            description: letter.repeat(times),
+            ..withheld("10")
+        }];
+    };
+    for (content, code, field, line, value) in [
+        (
+            change(|it, _| it.lines.clear()),
+            Code::Required,
+            "lines",
+            None,
+            None,
+        ),
+        (
+            change(|it, _| it.payments[0].amount = "19.99".into()),
+            Code::DoesNotAddUp,
+            "payments",
+            None,
+            Some("20.00"),
+        ),
+        (
+            change(|it, tomorrow| it.payments[0].date = tomorrow.into()),
+            Code::PaymentInFuture,
+            "payments.date",
+            Some(1),
+            None,
+        ),
+        (
+            change(|it, _| it.date = Some("2020-01-01".into())),
+            Code::PaymentAfterReceipt,
+            "payments.date",
+            Some(1),
+            None,
+        ),
+        (
+            change(|it, _| it.date = Some("2020-01-01".into())),
+            Code::BeforeDocument,
+            "lines.document_id",
+            Some(1),
+            Some(&*invoice.date),
+        ),
+        (
+            change(|it, _| it.date = Some("1999-12-31".into())),
+            Code::DateTooOld,
+            "date",
+            None,
+            None,
+        ),
+        (
+            change(|it, _| it.payments[0].date = "1999-12-31".into()),
+            Code::DateTooOld,
+            "payments.date",
+            Some(1),
+            None,
+        ),
+        (
+            {
+                let mut content = right.clone();
+                long(&mut content, "a\nb", 1);
+                content
+            },
+            Code::InvalidCharacters,
+            "withholdings.description",
+            Some(1),
+            None,
+        ),
+        (
+            change(|it, _| it.date = Some("hoje".into())),
+            Code::Invalid,
+            "date",
+            None,
+            None,
+        ),
+        (
+            change(|it, _| it.lines[0].document_id = Uuid::now_v7()),
+            Code::NotFound,
+            "lines.document_id",
+            Some(1),
+            None,
+        ),
+        (
+            change(|it, _| it.series_id = Uuid::now_v7()),
+            Code::NotFound,
+            "series_id",
+            None,
+            None,
+        ),
+        (
+            ReceiptContent {
+                series_id: it.it.company.series[0],
+                ..right.clone()
+            },
+            Code::WrongSeries,
+            "series_id",
+            None,
+            None,
+        ),
+        (
+            {
+                let mut content = right.clone();
+                long(&mut content, "é", 61);
+                content
+            },
+            Code::TooLong,
+            "withholdings.description",
+            Some(1),
+            None,
+        ),
+        (
+            {
+                let mut content = right.clone();
+                long(&mut content, "😀", 2);
+                content
+            },
+            Code::CannotPrint,
+            "withholdings.description",
+            Some(1),
+            Some("😀"),
+        ),
+    ] {
+        let problems = invalid(it.issue(&content).await);
+        let expected = ReceiptProblem {
+            code,
+            field,
+            line,
+            value: value.map(Into::into),
+        };
+        // A date before the invoice is also before the payment.
+        assert!(problems.contains(&expected), "{expected:?}\n{problems:?}");
+        let alone = problems.len() == 1 || content.date.as_deref() == Some("2020-01-01");
+        assert!(alone, "{problems:?}");
+    }
+    assert_eq!(it.count("receipts").await, 0);
+    let mut content = right.clone();
+    long(&mut content, "é", 60);
+    let receipt = it.issue(&content).await.unwrap().receipt;
+    assert_eq!(receipt.document_number, "RG R/1");
+}
+
+/// Decreto-Lei n.º 71/2013, annex, article 6(3), for the cash accounting scheme. The rest is our choice.
+#[tokio::test]
+async fn only_what_can_be_received_has_receipts() {
+    let mut it = receipts().await;
+    let invoice = it.it.issue().await;
+    let note = it.credit(&invoice, "1").await.unwrap();
+    let cancelled = it.it.issue().await;
+    let company = it.it.company.clone();
+    company
+        .cancel(&it.it.issuer, cancelled.id, "Engano")
+        .await
+        .unwrap();
+
+    let cash = Uuid::now_v7();
+    let sql = format!(
+        "insert into series (company_id, id, kind, code, validation_code, cash_vat)
+             values ('{}', '{cash}', 'FT', 'CX', 'CAIXA00000', true)",
+        company.id
+    );
+    company.run(&mut it.it.app, &sql).await.unwrap();
+    let mut in_cash = company.clone();
+    in_cash.series[0] = cash;
+    let draft = in_cash.draft(&mut it.it.app).await;
+    let cash = it.it.try_issue(draft).await.unwrap();
+
+    let other = Uuid::now_v7();
+    let sql = format!(
+        "insert into customers (company_id, id, code, nif, name, address, city, postal_code, country)
+             select company_id, '{other}', 'C2', nif, name, address, city, postal_code, country
+             from customers where id = '{}'",
+        company.customer
+    );
+    company.run(&mut it.it.app, &sql).await.unwrap();
+    let mut of_other = company.clone();
+    of_other.customer = other;
+    let draft = of_other.draft(&mut it.it.app).await;
+    let same_nif = it.it.try_issue(draft).await.unwrap();
+
+    for (document, code) in [
+        (&note, Code::NotReceivable),
+        (&cancelled, Code::DocumentCancelled),
+        (&cash, Code::CashVat),
+    ] {
+        let result = it.issue(&it.content(&[(document, "1")])).await;
+        assert_eq!(codes(result), [(code, "lines.document_id", Some(1))]);
+    }
+    // The same person, but SAF-T has two customers.
+    let result = it
+        .issue(&it.content(&[(&invoice, "1"), (&same_nif, "1")]))
+        .await;
+    assert_eq!(
+        codes(result),
+        [(Code::OtherCustomer, "lines.document_id", Some(2))]
+    );
+
+    // Nobody knows if two final consumers are the same one.
+    let mut consumers = Vec::new();
+    for _ in 0..2 {
+        let draft = company.draft(&mut it.it.app).await;
+        let sql = format!(
+            "update drafts set customer_id = null, final_consumer = true where id = '{draft}'"
+        );
+        company.run(&mut it.it.app, &sql).await.unwrap();
+        consumers.push(it.it.try_issue(draft).await.unwrap());
+    }
+    let result = it
+        .issue(&it.content(&[(&consumers[0], "1"), (&consumers[1], "1")]))
+        .await;
+    assert_eq!(
+        codes(result),
+        [(Code::OneDocumentEach, "lines.document_id", Some(2))]
+    );
+    let receipt = it.receive(&consumers[0], "1").await;
+    assert_eq!(
+        (receipt.customer_id, &*receipt.customer_nif),
+        (None, "999999990")
+    );
+
+    let debit = company.add_series(&mut it.it.app, "ND", "D").await;
+    let invoice = it.it.issue().await;
+    let draft = company
+        .note(&mut it.it.app, debit, invoice.id, &[(1, "1", "2")])
+        .await;
+    let debit = it.it.try_issue(draft).await.unwrap();
+    let receipt = it.receive(&debit, &debit.gross).await;
+    assert_eq!(receipt.lines[0].document_number, "ND D/1");
+    // It's paid by itself, and doesn't count for its invoice.
+    assert_eq!(it.balance(&invoice).await, "0.00 0.00 129.17 0.00");
+    assert_eq!(it.verify().await, Vec::<String>::new());
+}
+
+/// Asking again always gives the same receipt, also on another day. `docs/contrato.md` promises it.
+#[tokio::test]
+async fn asking_again_gives_the_same_receipt() {
+    let mut it = receipts().await;
+    let invoice = it.it.issue().await;
+    let id = Uuid::now_v7();
+    let content = ReceiptContent {
+        payments: vec![it.payment("30.5")],
+        withholdings: vec![withheld("10")],
+        ..it.content(&[(&invoice, "40.5")])
+    };
+    let first = it
+        .it
+        .issuer
+        .issue_receipt(it.request(id, &content))
+        .await
+        .unwrap();
+    let mut same = content.clone();
+    same.date = Some(it.today.clone());
+    same.lines[0].amount = "40.50".into();
+    same.payments[0].amount = "030.500".into();
+    for content in [&content, &same] {
+        let again = it.it.issuer.issue_receipt(it.request(id, content)).await;
+        assert_eq!(again.unwrap(), first);
+    }
+    let changes: [fn(&mut ReceiptContent); 6] = [
+        |it| it.date = Some("2026-01-01".into()),
+        |it| it.lines[0].amount = "40.51".into(),
+        |it| it.payments[0].mechanism = "NU".into(),
+        |it| it.withholdings[0].description = "Outro".into(),
+        |it| it.waives_withholding = true,
+        |it| it.series_id = Uuid::now_v7(),
+    ];
+    for change in changes {
+        let mut other = content.clone();
+        change(&mut other);
+        let result = it.it.issuer.issue_receipt(it.request(id, &other)).await;
+        assert!(
+            matches!(result, Err(ReceiptError::AlreadyIssued)),
+            "{result:?}"
+        );
+    }
+    // Also after it's cancelled, and then it says so.
+    let cancellation = it.cancel(&first.receipt).await.unwrap();
+    let again = it
+        .it
+        .issuer
+        .issue_receipt(it.request(id, &content))
+        .await
+        .unwrap();
+    assert_eq!(again.cancellation, Some(cancellation));
+    assert_eq!(it.count("receipts").await, 1);
+}
+
+/// The two have nothing else in common, so the second one only finds out when it's saved.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_identifier_is_only_of_one_receipt() {
+    let mut it = receipts().await;
+    let first = it.it.issue().await;
+    let second = it.it.issue().await;
+    let series = it.it.company.add_series(&mut it.it.app, "RG", "S").await;
+    let id = Uuid::now_v7();
+    let one = it.content(&[(&first, "1")]);
+    let other = ReceiptContent {
+        series_id: series,
+        ..it.content(&[(&second, "1")])
+    };
+    // Whoever saves first stays there until the other one is waiting.
+    let mut admin = it.it.server.connect(ADMIN).await;
+    admin
+        .execute("begin; lock table audit_log in share mode")
+        .await
+        .unwrap();
+    let release = async {
+        let waiting = "select count(*) from pg_stat_activity where wait_event_type = 'Lock'";
+        let mut other = it.it.server.connect(ADMIN).await;
+        for _ in 0..200 {
+            let found: i64 = sqlx::query_scalar(waiting)
+                .fetch_one(&mut other)
+                .await
+                .unwrap();
+            if found == 2 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        admin.execute("commit").await.unwrap();
+    };
+    let (one, other, ()) = tokio::join!(
+        it.it.issuer.issue_receipt(it.request(id, &one)),
+        it.it.issuer.issue_receipt(it.request(id, &other)),
+        release
+    );
+    assert!(
+        matches!(
+            (&one, &other),
+            (Ok(_), Err(ReceiptError::AlreadyIssued)) | (Err(ReceiptError::AlreadyIssued), Ok(_))
+        ),
+        "{one:?}\n{other:?}"
+    );
+    assert_eq!(it.count("receipts").await, 1);
+}
+
+/// Someone lost the answer, closed the page and started again.
+#[tokio::test]
+async fn the_same_money_twice_needs_confirmation() {
+    let mut it = receipts().await;
+    let invoice = it.it.issue().await;
+    let content = it.content(&[(&invoice, "10")]);
+    let first = it.issue(&content).await.unwrap().receipt;
+    let result = it.issue(&content).await;
+    let Err(ReceiptError::NeedsConfirmation { warnings, repeated }) = result else {
+        panic!("{result:?}");
+    };
+    assert_eq!(warnings, [ReceiptWarning::RepeatedReceipt]);
+    assert_eq!(repeated, [1]);
+    // With others, it says which one.
+    let another = it.it.issue().await;
+    let result = it
+        .issue(&it.content(&[(&another, "10"), (&invoice, "10")]))
+        .await;
+    let Err(ReceiptError::NeedsConfirmation { repeated, .. }) = result else {
+        panic!("{result:?}");
+    };
+    assert_eq!(repeated, [2]);
+    // Another amount or another day isn't the same.
+    it.issue(&it.content(&[(&invoice, "11")])).await.unwrap();
+    let mut day_before = content.clone();
+    let sql = format!("select ({TODAY} - 1)::text");
+    day_before.payments[0].date = it.it.company.get(&mut it.it.app, &sql).await;
+    it.issue(&day_before).await.unwrap();
+    // Without payments, it's the day of the receipt.
+    let only_withheld = ReceiptContent {
+        payments: Vec::new(),
+        withholdings: vec![withheld("12")],
+        ..it.content(&[(&invoice, "12")])
+    };
+    it.issue(&only_withheld).await.unwrap();
+    let result = it.issue(&only_withheld).await;
+    assert!(
+        matches!(result, Err(ReceiptError::NeedsConfirmation { .. })),
+        "{result:?}"
+    );
+
+    let request = ReceiptRequest {
+        confirmed: &[ReceiptWarning::RepeatedReceipt],
+        ..it.request(Uuid::now_v7(), &content)
+    };
+    it.it.issuer.issue_receipt(request).await.unwrap();
+    let logged = "audit_log where action = 'confirmed a repeated receipt'";
+    assert_eq!(it.count(logged).await, 1);
+    // One that was cancelled doesn't count.
+    let content = it.content(&[(&invoice, "13")]);
+    let wrong = it.issue(&content).await.unwrap().receipt;
+    it.cancel(&wrong).await.unwrap();
+    it.issue(&content).await.unwrap();
+    assert_eq!(first.document_number, "RG R/1");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn at_the_same_time_nobody_receives_too_much() {
+    let mut it = receipts().await;
+    let invoice = it.it.issue().await;
+    let other = it.it.issue().await;
+    // In opposite orders, which must not make them wait for each other for ever, and in two series.
+    let series = it.it.company.add_series(&mut it.it.app, "RG", "S").await;
+    let contents = [
+        it.content(&[(&invoice, "100"), (&other, "100")]),
+        ReceiptContent {
+            series_id: series,
+            ..it.content(&[(&other, "100"), (&invoice, "100")])
+        },
+    ];
+    let mut tasks = JoinSet::new();
+    let same = Uuid::now_v7();
+    for turn in 0..6 {
+        let issuer = Arc::clone(&it.it.issuer);
+        let company = it.it.company.clone();
+        let content = contents[turn % 2].clone();
+        // The first ones are the same receipt.
+        let receipt = if turn % 2 == 0 { same } else { Uuid::now_v7() };
+        tasks.spawn(async move {
+            let request = ReceiptRequest {
+                company: company.id,
+                session: &company.ana,
+                receipt,
+                content: &content,
+                confirmed: &[ReceiptWarning::RepeatedReceipt],
+            };
+            issuer.issue_receipt(request).await
+        });
+    }
+    let mut issued = Vec::new();
+    while let Some(result) = tasks.join_next().await {
+        match result.unwrap() {
+            Ok(it) => issued.push(it.receipt.id),
+            Err(ReceiptError::Invalid(problems)) => {
+                assert!(
+                    problems
+                        .iter()
+                        .all(|it| it.code == Code::MoreThanOutstanding)
+                );
+            }
+            Err(error) => panic!("{error:?}"),
+        }
+    }
+    issued.dedup();
+    assert_eq!(issued.len(), 1);
+    assert_eq!(it.count("receipts").await, 1);
+    assert_eq!(it.balance(&invoice).await, "0.00 100.00 29.17 0.00");
+    assert_eq!(it.verify().await, Vec::<String>::new());
+}
+
+/// Despacho n.º 8632/2014, 3.4.2, and 1.6 for the order of the series.
+#[tokio::test]
+async fn a_date_in_the_future_needs_confirmation() {
+    let mut it = receipts().await;
+    let invoice = it.it.issue().await;
+    let day_after = format!("select ({TODAY} + 1)::text");
+    let tomorrow: String = it.it.company.get(&mut it.it.app, &day_after).await;
+    let content = ReceiptContent {
+        date: Some(tomorrow.clone()),
+        ..it.content(&[(&invoice, "10")])
+    };
+    // The money has to be there already, whatever someone confirms.
+    let mut not_yet = content.clone();
+    not_yet.payments[0].date = tomorrow.clone();
+    let request = ReceiptRequest {
+        confirmed: &[ReceiptWarning::FutureDate],
+        ..it.request(Uuid::now_v7(), &not_yet)
+    };
+    let result = codes(it.it.issuer.issue_receipt(request).await);
+    assert_eq!(result, [(Code::PaymentInFuture, "payments.date", Some(1))]);
+    let result = it.issue(&content).await;
+    let Err(ReceiptError::NeedsConfirmation { warnings, repeated }) = result else {
+        panic!("{result:?}");
+    };
+    assert_eq!(warnings, [ReceiptWarning::FutureDate]);
+    assert_eq!(repeated, [0; 0]);
+    let request = ReceiptRequest {
+        confirmed: &warnings,
+        ..it.request(Uuid::now_v7(), &content)
+    };
+    it.it.issuer.issue_receipt(request).await.unwrap();
+    let logged = "audit_log where action = 'confirmed a date in the future'";
+    assert_eq!(it.count(logged).await, 1);
+    let problems = invalid(it.issue(&it.content(&[(&invoice, "11")])).await);
+    assert_eq!(
+        problems,
+        [ReceiptProblem {
+            code: Code::DateBeforeLast,
+            field: "date",
+            line: None,
+            value: Some(tomorrow),
+        }]
+    );
+}
+
+#[tokio::test]
+async fn a_closed_series_takes_no_receipts() {
+    let mut it = receipts().await;
+    let invoice = it.it.issue().await;
+    let close = format!(
+        "update series set closed_at = now() where id = '{}'",
+        it.series
+    );
+    it.it.company.run(&mut it.it.app, &close).await.unwrap();
+    let result = it.issue(&it.content(&[(&invoice, "10")])).await;
+    assert_eq!(codes(result), [(Code::SeriesClosed, "series_id", None)]);
+    // The one of the cash accounting scheme would be `RC`.
+    let sql = format!(
+        "insert into series (company_id, kind, code, validation_code, cash_vat)
+             values ('{}', 'RG', 'X', 'XXXXXXXX', true)",
+        it.it.company.id
+    );
+    let error = it.it.company.run(&mut it.it.app, &sql).await.unwrap_err();
+    assert!(message(error).contains("receipts_outside_cash_vat"));
+}
+
+/// The series has numbers and no documents, which isn't a document missing.
+#[tokio::test]
+async fn a_draft_in_a_series_of_receipts_stops_nobody() {
+    let mut it = receipts().await;
+    let invoice = it.it.issue().await;
+    it.receive(&invoice, "10").await;
+    let mut wrong = it.it.company.clone();
+    wrong.series[0] = it.series;
+    let draft = wrong.draft(&mut it.it.app).await;
+    let result = it.it.try_issue(draft).await;
+    assert!(
+        matches!(&result, Err(IssueError::UnsupportedType(kind)) if kind == "RG"),
+        "{result:?}"
+    );
+    assert!(!it.it.is_stopped().await);
+}
+
+/// Our choice, as with invoices. What it settled is outstanding again.
+#[tokio::test]
+async fn only_an_administrator_cancels_a_receipt() {
+    let mut it = receipts().await;
+    let invoice = it.it.issue().await;
+    let receipt = it.receive(&invoice, TOTAL).await;
+    let company = it.it.company.clone();
+    let result = it
+        .it
+        .issuer
+        .cancel_receipt(it.cancel_request(receipt.id, &company.ana))
+        .await;
+    assert!(matches!(result, Err(IssueError::NotAllowed)), "{result:?}");
+    let request = it.cancel_request(receipt.id, &company.chefe);
+    let kept = CancelReceiptRequest {
+        original_recovered: false,
+        ..request
+    };
+    let result = it.it.issuer.cancel_receipt(kept).await;
+    assert!(
+        matches!(result, Err(IssueError::OriginalNotRecovered)),
+        "{result:?}"
+    );
+    for reason in ["", " \t", &"é".repeat(51)] {
+        let request = CancelReceiptRequest { reason, ..request };
+        let result = it.it.issuer.cancel_receipt(request).await;
+        let is_reason = matches!(
+            result,
+            Err(IssueError::Invalid(SaftError::InvalidField("Reason")))
+        );
+        assert!(is_reason, "{result:?}");
+    }
+    let unknown = CancelReceiptRequest {
+        receipt: Uuid::now_v7(),
+        ..request
+    };
+    let result = it.it.issuer.cancel_receipt(unknown).await;
+    assert!(matches!(result, Err(IssueError::NotFound)), "{result:?}");
+    assert_eq!(it.balance(&invoice).await, "0.00 129.17 0.00 0.00");
+
+    let cancellation = it.cancel(&receipt).await.unwrap();
+    assert_eq!(cancellation.user_code, "chefe");
+    assert_eq!(cancellation.reason, "Valor errado");
+    assert_eq!(it.cancel(&receipt).await.unwrap(), cancellation);
+    assert_eq!(it.balance(&invoice).await, "0.00 0.00 129.17 0.00");
+    assert_eq!(it.receive(&invoice, "1").await.document_number, "RG R/2");
+    assert_eq!(it.verify().await, Vec::<String>::new());
+}
+
+/// Otherwise it could be saved after another request read the clock, and that one would say that the clock is
+/// behind. The same for whoever has the receipt.
+#[tokio::test(flavor = "multi_thread")]
+async fn cancelling_a_receipt_waits_for_whoever_holds_it_or_its_invoice() {
+    let mut it = receipts().await;
+    let invoice = it.it.issue().await;
+    let company = it.it.company.clone();
+    let mut admin = it.it.server.connect(ADMIN).await;
+    let mut holder = it.it.server.connect(ADMIN).await;
+    for (table, id) in [("documents", Some(invoice.id)), ("receipts", None)] {
+        let receipt = it.receive(&invoice, "1").await;
+        // Saving the cancellation alone doesn't wait for this kind of lock.
+        let hold = format!(
+            "begin; select from {table} where id = '{}' for no key update",
+            id.unwrap_or(receipt.id)
+        );
+        holder.execute(AssertSqlSafe(hold)).await.unwrap();
+        let (issuer, company) = (Arc::clone(&it.it.issuer), company.clone());
+        let cancelling = tokio::spawn(async move {
+            let request = CancelReceiptRequest {
+                company: company.id,
+                session: &company.chefe,
+                receipt: receipt.id,
+                reason: "Engano",
+                original_recovered: true,
+                confirmed: &[],
+            };
+            issuer.cancel_receipt(request).await
+        });
+        let waiting = "select exists (select from pg_stat_activity where wait_event_type = 'Lock')";
+        for _ in 0..200 {
+            if sqlx::query_scalar(waiting)
+                .fetch_one(&mut admin)
+                .await
+                .unwrap()
+            {
+                break;
+            }
+            assert!(!cancelling.is_finished(), "{table}: it didn't wait");
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        assert!(!cancelling.is_finished(), "{table}: it didn't wait");
+        holder.execute("commit").await.unwrap();
+        cancelling.await.unwrap().unwrap();
+    }
+}
+
+/// A receipt that was changed, or a cancellation made up for it, would let the invoice go.
+#[tokio::test]
+async fn an_invoice_with_a_changed_receipt_stops_the_company() {
+    let mut it = receipts().await;
+    let invoice = it.it.issue().await;
+    it.receive(&invoice, "1").await;
+    let company = it.it.company.clone();
+    it.tamper(
+        "insert into receipt_cancellations
+             select company_id, id, 'chefe', now(), now(), 'x', sha256('') from receipts",
+    )
+    .await;
+    let result = company.cancel(&it.it.issuer, invoice.id, "Engano").await;
+    assert!(matches!(result, Err(IssueError::Stopped)), "{result:?}");
+    assert_eq!(it.count("cancellations").await, 0);
+}
+
+/// Our choice (docs/duvidas-at.md, 5.12).
+#[tokio::test]
+async fn an_invoice_with_receipts_is_not_cancelled() {
+    let mut it = receipts().await;
+    let invoice = it.it.issue().await;
+    let receipt = it.receive(&invoice, "1").await;
+    let company = it.it.company.clone();
+    let result = company.cancel(&it.it.issuer, invoice.id, "Engano").await;
+    assert!(matches!(result, Err(IssueError::HasReceipts)), "{result:?}");
+    // The database says the same to whoever doesn't ask the application.
+    let sql = format!(
+        "insert into cancellations (company_id, document_id, user_code, system_entry_date, saved_at,
+                 reason, content_hash)
+             values ('{}', '{}', 'ana', now(), now(), 'x', sha256(''))",
+        company.id, invoice.id
+    );
+    let mut owner = it.it.server.connect(OWNER).await;
+    let error = company.run(&mut owner, &sql).await.unwrap_err();
+    assert!(message(error).contains("receipts that still count"));
+    it.cancel(&receipt).await.unwrap();
+    company
+        .cancel(&it.it.issuer, invoice.id, "Engano")
+        .await
+        .unwrap();
+}
+
+/// Whoever only reads can't issue, and nobody sees the receipts of another company.
+#[tokio::test]
+async fn only_who_works_in_the_company_issues_receipts() {
+    let mut it = receipts().await;
+    let invoice = it.it.issue().await;
+    let receipt = it.receive(&invoice, "1").await;
+    let content = it.content(&[(&invoice, "2")]);
+    let reader = it.it.company.invite(&mut it.it.app, "rui", "reader").await;
+    let other = common::Company::new(&it.it.server, 1).await;
+    let request = it.request(Uuid::now_v7(), &content);
+    let as_reader = ReceiptRequest {
+        session: &reader,
+        ..request
+    };
+    let result = it.it.issuer.issue_receipt(as_reader).await;
+    assert!(
+        matches!(result, Err(ReceiptError::Other(IssueError::NotAllowed))),
+        "{result:?}"
+    );
+    // Whatever is wrong with it.
+    let elsewhere = ReceiptContent {
+        series_id: it.it.company.series[0],
+        ..content.clone()
+    };
+    let too_long = ReceiptContent {
+        lines: vec![content.lines[0].clone(); 2001],
+        ..content.clone()
+    };
+    for content in [&elsewhere, &too_long] {
+        let result = it
+            .it
+            .issuer
+            .issue_receipt(ReceiptRequest {
+                content,
+                ..as_reader
+            })
+            .await;
+        assert!(
+            matches!(result, Err(ReceiptError::Other(IssueError::NotAllowed))),
+            "{result:?}"
+        );
+    }
+    let result = codes(it.issue(&too_long).await);
+    assert_eq!(result, [(Code::TooManyLines, "lines", None)]);
+    let from_outside = ReceiptRequest {
+        session: &other.ana,
+        ..request
+    };
+    let result = it.it.issuer.issue_receipt(from_outside).await;
+    assert!(
+        matches!(result, Err(ReceiptError::Other(IssueError::UnknownUser))),
+        "{result:?}"
+    );
+    let theirs = ReceiptRequest {
+        company: other.id,
+        session: &other.ana,
+        ..request
+    };
+    let result = it.it.issuer.issue_receipt(theirs).await;
+    let expected = [
+        (Code::NotFound, "series_id", None),
+        (Code::NotFound, "lines.document_id", Some(1)),
+    ];
+    assert_eq!(codes(result), expected);
+    let cancel = CancelReceiptRequest {
+        company: other.id,
+        ..it.cancel_request(receipt.id, &other.chefe)
+    };
+    let result = it.it.issuer.cancel_receipt(cancel).await;
+    assert!(matches!(result, Err(IssueError::NotFound)), "{result:?}");
+}
+
+/// Decreto-Lei n.º 28/2019, article 11(2)(c). They aren't signed, so what finds a change is the hash, which
+/// is also in the log.
+#[tokio::test]
+async fn a_receipt_that_was_changed_stops_the_company() {
+    let made_up = "insert into receipts select (jsonb_populate_record(r, jsonb_build_object(
+            'id', uuidv7(), 'number', 3, 'document_number', 'RG R/3'))).* from receipts r where number = 2;
+        update series set last_number = 3 where kind = 'RG'";
+    for change in [
+        "update receipts set total = total + 1 where number = 1",
+        "update receipts set waives_withholding = true where number = 1",
+        "update receipt_lines set amount = 1.00 where amount = 10",
+        "update receipt_payments set date = date - 1 where amount = 10",
+        "delete from receipt_withholdings",
+        "delete from receipt_cancellations",
+        "update receipt_cancellations set reason = 'Outro'",
+        "delete from receipts where number = 1",
+        "delete from receipts where number = 2;
+         update series set last_number = 1, last_saved_at = (select saved_at from receipts where number = 1)
+             where kind = 'RG'",
+        "delete from audit_log where action = 'issued a receipt'",
+        "delete from audit_log where action = 'cancelled a receipt'",
+        "update series set last_number = 1 where kind = 'RG'",
+        "update series set last_saved_at = last_saved_at - interval '1 day' where kind = 'RG'",
+        made_up,
+        // Far from the others, where nobody would look, and as if it had been counted.
+        "insert into receipts select (jsonb_populate_record(r, jsonb_build_object(
+             'id', uuidv7(), 'number', 5000, 'document_number', 'RG R/5000'))).* from receipts r where number = 2",
+        "update receipts set number = 1001, document_number = 'RG R/1001' where number = 2;
+         update series set last_number = 1001 where kind = 'RG'",
+        "update receipts set number = 1000000000000, document_number = 'RG R/1000000000000' where number = 2;
+         update series set last_number = 1000000000000 where kind = 'RG'",
+        // An invoice hidden in a series where only the receipts are checked.
+        "update documents set series_id = (select id from series where kind = 'RG'), customer_name = 'Outro';
+         update series set last_number = 0, last_saved_at = null where code = 'A'",
+    ] {
+        let mut it = receipts().await;
+        let invoice = it.it.issue().await;
+        it.receive(&invoice, "10").await;
+        let content = ReceiptContent {
+            payments: vec![it.payment("10")],
+            withholdings: vec![withheld("10")],
+            ..it.content(&[(&invoice, "20")])
+        };
+        let second = it.issue(&content).await.unwrap().receipt;
+        it.cancel(&second).await.unwrap();
+        assert_eq!(it.verify().await, Vec::<String>::new());
+        it.tamper(change).await;
+        assert!(!it.verify().await.is_empty(), "{change}");
+        assert!(it.it.is_stopped().await);
+        let result = it.issue(&it.content(&[(&invoice, "5")])).await;
+        assert!(
+            matches!(result, Err(ReceiptError::Other(IssueError::Stopped))),
+            "{change}: {result:?}"
+        );
+    }
+}
+
+/// What the hash can't show. Documents are signed, and this can't happen to them: whoever wants to change one
+/// also needs the private key.
+#[tokio::test]
+async fn whoever_can_write_everywhere_can_change_a_receipt() {
+    let mut it = receipts().await;
+    let invoice = it.it.issue().await;
+    let mut receipt = it.receive(&invoice, "10").await;
+    receipt.total = "20.00".into();
+    receipt.lines[0].amount = "20.00".into();
+    receipt.payments[0].amount = "20.00".into();
+    it.forge(&mut receipt).await;
+    assert_eq!(it.verify().await, Vec::<String>::new());
+    // Except what makes no sense: one that doesn't add up, and an invoice with more than its total.
+    receipt.total = "21.00".into();
+    it.forge(&mut receipt).await;
+    assert_eq!(it.verify().await, ["RG R/1: it doesn't add up"]);
+    receipt.total = "500.00".into();
+    receipt.lines[0].amount = "500.00".into();
+    receipt.payments[0].amount = "500.00".into();
+    it.forge(&mut receipt).await;
+    let problems = it.verify().await;
+    assert!(
+        problems[0].contains("have more than their total: 1"),
+        "{problems:?}"
+    );
+}
+
+/// Despacho n.º 8632/2014, 3.4.3. Once someone confirms a clock that is behind, the last document of the
+/// company can be older than others, so each thing is compared with its own time.
+#[tokio::test]
+async fn nothing_comes_before_what_it_depends_on() {
+    let behind = [ReceiptWarning::ClockBehind];
+    let mut it = receipts().await;
+    let first = it.it.issue().await;
+    let second = it.it.issue().await;
+    // As if the clock had been an hour ahead for the first one, and then it was corrected.
+    let mut ahead = Document {
+        saved_at: first.saved_at + 3600,
+        ..first
+    };
+    it.tamper("update documents set saved_at = saved_at + interval '1 hour' where number = 1")
+        .await;
+    it.it.replace(&mut ahead).await;
+    let content = it.content(&[(&ahead, "1")]);
+    let result = it.issue(&content).await;
+    assert!(
+        matches!(&result, Err(ReceiptError::NeedsConfirmation { warnings, .. }) if *warnings == behind),
+        "{result:?}"
+    );
+    let request = ReceiptRequest {
+        confirmed: &behind,
+        ..it.request(Uuid::now_v7(), &content)
+    };
+    it.it.issuer.issue_receipt(request).await.unwrap();
+    let logged = "audit_log where action = 'confirmed a clock that is behind'";
+    assert_eq!(it.count(logged).await, 1);
+
+    // The same for a receipt that is cancelled, and for an invoice whose receipt was cancelled.
+    let mut receipt = it.receive(&second, "2").await;
+    receipt.saved_at += 3600;
+    it.forge(&mut receipt).await;
+    let result = it.cancel(&receipt).await;
+    let is_behind = |result: &Result<_, IssueError>| matches!(result, Err(IssueError::NeedsConfirmation(it)) if *it == [Warning::ClockBehind]);
+    assert!(is_behind(&result.map(drop)));
+    let company = it.it.company.clone();
+    let request = CancelReceiptRequest {
+        confirmed: &[Warning::ClockBehind],
+        ..it.cancel_request(receipt.id, &company.chefe)
+    };
+    it.it.issuer.cancel_receipt(request).await.unwrap();
+    let result = company.cancel(&it.it.issuer, second.id, "Engano").await;
+    assert!(is_behind(&result.map(drop)));
+
+    // And for a debit note, whose receipts aren't the ones of its invoice.
+    let series = company.add_series(&mut it.it.app, "ND", "D").await;
+    let third = it.it.issue().await;
+    let draft = company
+        .note(&mut it.it.app, series, third.id, &[(1, "1", "2")])
+        .await;
+    let note = it.it.try_issue(draft).await.unwrap();
+    // What is left of it also depends on the other notes of its invoice.
+    let credit = it.credit(&third, "1").await.unwrap();
+    let id = credit.id;
+    it.tamper(&format!(
+        "update documents set saved_at = saved_at + interval '1 hour' where id = '{id}'"
+    ))
+    .await;
+    let mut ahead = Document {
+        saved_at: credit.saved_at + 3600,
+        ..credit
+    };
+    it.it.replace(&mut ahead).await;
+    let other = ReceiptContent {
+        series_id: company.add_series(&mut it.it.app, "RG", "S").await,
+        ..it.content(&[(&note, "1")])
+    };
+    let result = it.issue(&other).await;
+    assert!(
+        matches!(&result, Err(ReceiptError::NeedsConfirmation { warnings, .. }) if *warnings == behind),
+        "{result:?}"
+    );
+    let mut receipt = it.receive(&note, "1").await;
+    receipt.saved_at += 3600;
+    it.forge(&mut receipt).await;
+    let request = CancelReceiptRequest {
+        confirmed: &[Warning::ClockBehind],
+        ..it.cancel_request(receipt.id, &company.chefe)
+    };
+    it.it.issuer.cancel_receipt(request).await.unwrap();
+    let result = company.cancel(&it.it.issuer, note.id, "Engano").await;
+    assert!(is_behind(&result.map(drop)));
+}
+
+/// What the application can call without going through its own checks.
+#[tokio::test]
+async fn the_database_only_takes_a_receipt_of_now() {
+    let mut it = receipts().await;
+    let invoice = it.it.issue().await;
+    let receipt = it.receive(&invoice, "1").await;
+    let company = it.it.company.clone();
+    let now = "floor(extract(epoch from clock_timestamp()))::bigint";
+    let issue = |saved_at: &str, more: &str| {
+        format!(
+            "select issue_receipt(receipt_json(r) || jsonb_build_object('id', uuidv7(), 'number', 2,
+                 'document_number', 'RG R/2', 'atcud', 'RGR000000-2', 'saved_at', {saved_at}) || '{more}')
+             from receipts r"
+        )
+    };
+    let cancel = |saved_at: &str, user: &str| {
+        format!(
+            "select cancel_receipt(jsonb_build_object('receipt_id', '{}', 'user_code', '{user}',
+                 'system_entry_date', '2026-12-28T10:00:00', 'saved_at', {saved_at}, 'reason', 'x',
+                 'content_hash', encode(sha256(''), 'hex')))",
+            receipt.id
+        )
+    };
+    let later = format!("{now} + 3600");
+    let time = "the time isn't the one of this transaction";
+    for (sql, reason) in [
+        (issue(&later, "{}"), time),
+        (issue(now, "{\"lines\": []}"), "a receipt needs lines"),
+        (cancel(&later, "chefe"), time),
+        (
+            cancel(now, "ana"),
+            "only an administrator can cancel a receipt",
+        ),
+    ] {
+        let error = company.run(&mut it.it.app, &sql).await.unwrap_err();
+        let why = message(error);
+        assert!(why.contains(reason), "{sql}: {why}");
+    }
+    company
+        .run(&mut it.it.app, &issue(now, "{}"))
+        .await
+        .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cancelling_twice_at_the_same_time_cancels_once() {
+    let mut it = receipts().await;
+    let invoice = it.it.issue().await;
+    let receipt = it.receive(&invoice, "1").await;
+    let mut tasks = JoinSet::new();
+    for _ in 0..4 {
+        let (issuer, company) = (Arc::clone(&it.it.issuer), it.it.company.clone());
+        let id = receipt.id;
+        tasks.spawn(async move {
+            let request = CancelReceiptRequest {
+                company: company.id,
+                session: &company.chefe,
+                receipt: id,
+                reason: "Engano",
+                original_recovered: true,
+                confirmed: &[],
+            };
+            issuer.cancel_receipt(request).await
+        });
+    }
+    let done: Vec<_> = tasks
+        .join_all()
+        .await
+        .into_iter()
+        .map(Result::unwrap)
+        .collect();
+    assert!(done.iter().all(|it| *it == done[0]));
+    assert_eq!(it.count("receipt_cancellations").await, 1);
+}
+
+/// What is outstanding comes from them, so nobody waits for the daily check.
+#[tokio::test]
+async fn what_a_receipt_counts_with_has_to_be_intact() {
+    for change in [
+        // The invoice, another receipt of it, one that seems cancelled, and the last one of the series.
+        "update documents set gross = 200.00, vat = 94.98",
+        "update receipt_lines set amount = 1.00 where amount = 100",
+        "insert into receipt_cancellations select company_id, id, 'chefe', now(), now(), 'x', sha256('')
+             from receipts where number = 1",
+        "delete from receipts where number = 2",
+    ] {
+        let mut it = receipts().await;
+        let invoice = it.it.issue().await;
+        let other = it.it.issue().await;
+        it.receive(&invoice, "100").await;
+        it.receive(&other, "1").await;
+        it.tamper(change).await;
+        let result = it.issue(&it.content(&[(&invoice, "20")])).await;
+        assert!(
+            matches!(result, Err(ReceiptError::Other(IssueError::Stopped))),
+            "{change}: {result:?}"
+        );
+        assert!(it.it.is_stopped().await, "{change}");
+    }
+}
+
+/// The file would be missing them, and nobody would notice. The next change writes them.
+#[tokio::test]
+async fn a_period_with_receipts_is_not_exported_yet() {
+    let mut it = receipts().await;
+    let invoice = it.it.issue().await;
+    let year: u16 = it.today[..4].parse().unwrap();
+    let path = it.it.server.folder().join("saft.xml");
+    let company = it.it.company.clone();
+    let request = ExportRequest {
+        company: company.id,
+        session: &company.chefe,
+        period: Period::Year(year),
+        path: &path,
+    };
+    it.it.issuer.export_saft(request).await.unwrap();
+    std::fs::remove_file(&path).unwrap();
+    let receipt = it.receive(&invoice, "1").await;
+    // Cancelled ones go in the file too.
+    it.cancel(&receipt).await.unwrap();
+    let result = it.it.issuer.export_saft(request).await;
+    assert!(
+        matches!(&result, Err(IssueError::HasReceiptsToExport)),
+        "{result:?}"
+    );
+    assert!(!path.exists());
+
+    // Also one after today, which someone confirmed, in a period with nothing else that late.
+    let mut it = receipts().await;
+    let last = format!(
+        "select (date_trunc('year', {TODAY}) + interval '1 year' - interval '1 day')::date::text"
+    );
+    let last: String = it.it.company.get(&mut it.it.app, &last).await;
+    let invoice = it.it.issue().await;
+    let content = ReceiptContent {
+        date: Some(last),
+        ..it.content(&[(&invoice, "1")])
+    };
+    let request = ReceiptRequest {
+        confirmed: &[ReceiptWarning::FutureDate],
+        ..it.request(Uuid::now_v7(), &content)
+    };
+    it.it.issuer.issue_receipt(request).await.unwrap();
+    let path = it.it.server.folder().join("saft.xml");
+    let request = ExportRequest {
+        company: it.it.company.id,
+        session: &it.it.company.chefe,
+        period: Period::Year(year),
+        path: &path,
+    };
+    let result = it.it.issuer.export_saft(request).await;
+    assert!(
+        matches!(&result, Err(IssueError::HasReceiptsToExport)),
+        "{result:?}"
+    );
+}
+
+/// An error half way doesn't hide what was already found.
+#[tokio::test]
+async fn a_changed_receipt_stops_the_company_even_if_the_check_fails() {
+    let mut it = receipts().await;
+    let invoice = it.it.issue().await;
+    it.receive(&invoice, "1").await;
+    it.series = it.it.company.add_series(&mut it.it.app, "RG", "S").await;
+    it.receive(&invoice, "2").await;
+    it.tamper("update receipts set waives_withholding = true where document_number = 'RG R/1'")
+        .await;
+    let mut owner = it.it.server.connect(OWNER).await;
+    let broken =
+        "create or replace function receipt_json(r receipts) returns jsonb language sql stable
+        return to_jsonb(r) || jsonb_build_object('x', 1 / strpos(r.document_number, 'R/'))";
+    owner.execute(broken).await.unwrap();
+    let result = it.it.checker.verify(it.it.company.id).await;
+    assert!(matches!(result, Err(IssueError::Database(_))), "{result:?}");
+    assert!(it.it.is_stopped().await);
+}
+
+/// After a debit note corrects the VAT, a credit note of everything also takes back what that one charged.
+/// Then nobody owes anything.
+#[tokio::test]
+async fn crediting_everything_also_credits_the_vat_that_was_added() {
+    let mut it = receipts().await;
+    let company = it.it.company.clone();
+    let invoice = it.at_reduced_rate().await;
+    let debit = company.add_series(&mut it.it.app, "ND", "D").await;
+    let normal = [(1, "NOR", "23"), (2, "NOR", "23")];
+    let added = it.correct_vat(debit, &invoice, &normal).await;
+    // 105.02 at 6% are 111.32, and at 23% are 129.17.
+    assert_eq!((&*invoice.gross, &*added.gross), ("111.32", "17.85"));
+    assert_eq!(it.balance(&invoice).await, "0.00 0.00 111.32 0.00");
+    assert_eq!(it.balance(&added).await, "0.00 0.00 17.85 0.00");
+    it.receive(&invoice, "111.32").await;
+
+    let notes = company.add_series(&mut it.it.app, "NC", "N").await;
+    let part = company
+        .note(&mut it.it.app, notes, invoice.id, &[(1, "1.5", "10.01")])
+        .await;
+    let part = it.it.try_issue(part).await.unwrap();
+    assert_eq!(part.gross, "18.47");
+    // They should have paid 110.70 in total, so nothing is outstanding and 0.62 go back.
+    assert_eq!(it.balance(&invoice).await, "0.62 111.32 0.00 0.62");
+    assert_eq!(it.balance(&added).await, "17.85 0.00 0.00 0.00");
+    let rest = company
+        .note(&mut it.it.app, notes, invoice.id, &[(2, "2", "45")])
+        .await;
+    it.it.try_issue(rest).await.unwrap();
+    assert_eq!(it.balance(&invoice).await, "111.32 111.32 0.00 111.32");
+    assert_eq!(it.balance(&added).await, "17.85 0.00 0.00 0.00");
+    let result = it.issue(&it.content(&[(&added, "17.85")])).await;
+    assert_eq!(codes(result)[0].0, Code::NothingOutstanding);
+    assert_eq!(it.verify().await, Vec::<String>::new());
+}
+
+/// Someone corrected the rate by mistake, and corrected it back. The invoice was right, and may be paid.
+#[tokio::test]
+async fn a_correction_of_vat_that_was_undone_is_owed_by_nobody() {
+    let mut it = receipts().await;
+    let company = it.it.company.clone();
+    let invoice = it.at_reduced_rate().await;
+    let debit = company.add_series(&mut it.it.app, "ND", "D").await;
+    let credit = company.add_series(&mut it.it.app, "NC", "N").await;
+    // 15.02 and 90.00, from 6% to 23%.
+    let both = [(1, "NOR", "23"), (2, "NOR", "23")];
+    let added = it.correct_vat(debit, &invoice, &both).await;
+    assert_eq!(added.gross, "17.85");
+    // Until it's paid, what is outstanding is first of the invoice.
+    let undone = it.correct_vat(credit, &invoice, &[(1, "RED", "6")]).await;
+    assert_eq!(undone.gross, "2.55");
+    assert_eq!(it.balance(&invoice).await, "0.00 0.00 111.32 0.00");
+    assert_eq!(it.balance(&added).await, "2.55 0.00 15.30 0.00");
+    it.receive(&invoice, "111.32").await;
+    // The first line didn't need any VAT. It comes from the invoice, but the customer still owes more.
+    let exempt = it.correct_vat(credit, &invoice, &[(1, "ISE", "0")]).await;
+    assert_eq!(exempt.gross, "0.90");
+    assert_eq!(it.balance(&invoice).await, "0.00 111.32 0.00 0.00");
+    assert_eq!(it.balance(&added).await, "3.45 0.00 14.40 0.00");
+    let result = invalid(it.issue(&it.content(&[(&added, "14.41")])).await);
+    assert_eq!(result[0].value.as_deref(), Some("14.40"));
+    let receipt = it.receive(&added, "14.40").await;
+    assert_eq!(it.balance(&added).await, "3.45 14.40 0.00 0.00");
+    // They had paid what they owed, so all of this goes back.
+    let rest = it.correct_vat(credit, &invoice, &[(2, "RED", "6")]).await;
+    assert_eq!(rest.gross, "15.30");
+    assert_eq!(it.balance(&invoice).await, "15.30 111.32 0.00 15.30");
+    assert_eq!(it.balance(&added).await, "3.45 14.40 0.00 0.00");
+    it.cancel(&receipt).await.unwrap();
+    // 0.90 more than what was owed.
+    assert_eq!(it.balance(&invoice).await, "0.90 111.32 0.00 0.90");
+    assert_eq!(it.balance(&added).await, "17.85 0.00 0.00 0.00");
+
+    // One that was cancelled isn't part of the debt any more.
+    let invoice = it.at_reduced_rate().await;
+    let wrong = it.correct_vat(debit, &invoice, &both).await;
+    let issuer = Arc::clone(&it.it.issuer);
+    company.cancel(&issuer, wrong.id, "Engano").await.unwrap();
+    assert_eq!(it.balance(&invoice).await, "0.00 0.00 111.32 0.00");
+    let result = codes(it.issue(&it.content(&[(&wrong, "1")])).await);
+    assert_eq!(
+        result,
+        [(Code::DocumentCancelled, "lines.document_id", Some(1))]
+    );
+    assert_eq!(it.verify().await, Vec::<String>::new());
+}
+
+/// A credit note from before the correction of the VAT can only be for the invoice. What it took may have been
+/// given back already, and the program doesn't know, so the debit note is owed by itself.
+#[tokio::test]
+async fn what_was_credited_before_the_vat_was_corrected_is_of_the_invoice() {
+    let mut it = receipts().await;
+    let company = it.it.company.clone();
+    let debit = company.add_series(&mut it.it.app, "ND", "D").await;
+    let paid = it.at_reduced_rate().await;
+    it.receive(&paid, "111.32").await;
+    let closed = it.at_reduced_rate().await;
+    for (invoice, settled) in [(&paid, "111.32"), (&closed, "95.40")] {
+        let note = it.credit(invoice, "10.01").await.unwrap();
+        assert_eq!(note.gross, "15.92");
+        if settled == "95.40" {
+            it.receive(invoice, settled).await;
+        }
+        let added = it.correct_vat(debit, invoice, &[(2, "NOR", "23")]).await;
+        assert_eq!(added.gross, "15.30");
+        let to_return = if settled == "95.40" { "0.00" } else { "15.92" };
+        let expected = format!("15.92 {settled} 0.00 {to_return}");
+        assert_eq!(it.balance(invoice).await, expected);
+        assert_eq!(it.balance(&added).await, "0.00 0.00 15.30 0.00");
+        it.receive(&added, "15.30").await;
+        assert_eq!(it.balance(&added).await, "0.00 15.30 0.00 0.00");
+        assert_eq!(it.balance(invoice).await, expected);
+    }
+    assert_eq!(it.verify().await, Vec::<String>::new());
+}
+
+/// Each correction keeps the notes that came before it, also the ones that were cancelled afterwards. So a later
+/// one can have fewer, and only the other corrections in that list say which one came first.
+#[tokio::test]
+async fn cancelled_notes_do_not_change_the_order_of_the_corrections() {
+    let mut it = receipts().await;
+    let company = it.it.company.clone();
+    let issuer = Arc::clone(&it.it.issuer);
+    let debit = company.add_series(&mut it.it.app, "ND", "D").await;
+    let invoice = it.at_reduced_rate().await;
+    it.receive(&invoice, "111.32").await;
+    let mut prices = Vec::new();
+    for _ in 0..3 {
+        let lines = [(2, "1", "1")];
+        let draft = company
+            .note(&mut it.it.app, debit, invoice.id, &lines)
+            .await;
+        prices.push(it.it.try_issue(draft).await.unwrap().id);
+    }
+    let first = it.correct_vat(debit, &invoice, &[(1, "NOR", "23")]).await;
+    for price in prices {
+        company.cancel(&issuer, price, "Engano").await.unwrap();
+    }
+    let note = it.credit(&invoice, "10.01").await.unwrap();
+    assert_eq!(note.gross, "18.47");
+    let second = it.correct_vat(debit, &invoice, &[(2, "NOR", "23")]).await;
+    assert_eq!(it.balance(&first).await, "2.55 0.00 0.00 0.00");
+    assert_eq!(it.balance(&second).await, "0.00 0.00 15.30 0.00");
+    assert_eq!(it.balance(&invoice).await, "15.92 111.32 0.00 15.92");
+}
+
+/// Nothing that the person sees in the draft changed.
+#[tokio::test]
+async fn a_receipt_does_not_change_the_draft_of_a_note() {
+    let mut it = receipts().await;
+    let invoice = it.it.issue().await;
+    let company = it.it.company.clone();
+    let notes = company.add_series(&mut it.it.app, "NC", "N").await;
+    let draft = company
+        .note(&mut it.it.app, notes, invoice.id, &[(1, "1.5", "10.01")])
+        .await;
+    let before = it
+        .it
+        .issuer
+        .draft(company.id, &company.ana, draft)
+        .await
+        .unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    let receipt = it.receive(&invoice, "1").await;
+    it.cancel(&receipt).await.unwrap();
+    let after = it
+        .it
+        .issuer
+        .draft(company.id, &company.ana, draft)
+        .await
+        .unwrap();
+    assert_eq!(before.fingerprint(), after.fingerprint());
+}
+
+/// The money came in, whatever the old invoice has. Nobody can issue one like this any more.
+#[tokio::test]
+async fn an_old_invoice_can_still_be_paid() {
+    let mut it = receipts().await;
+    let mut old = it.it.issue().await;
+    old.customer_nif = "599999993\u{200b}".into();
+    old.customer_name = "😀".into();
+    it.tamper(&format!(
+        "update documents set customer_nif = '{}', customer_name = '{}'",
+        old.customer_nif, old.customer_name
+    ))
+    .await;
+    it.it.replace(&mut old).await;
+    let receipt = it.receive(&old, "1").await;
+    assert_eq!(receipt.customer_nif, old.customer_nif);
+    assert_eq!(receipt.customer_name, old.customer_name);
+    assert_eq!(it.verify().await, Vec::<String>::new());
+}
+
+/// A debit note repeats what its invoice says, which may be from before the customer gave their NIF. A
+/// receipt can't be corrected, so it takes the customer from the last invoice.
+#[tokio::test]
+async fn the_customer_is_the_one_of_the_last_invoice() {
+    let mut it = receipts().await;
+    let company = it.it.company.clone();
+    let nif = |nif: &str| format!("update customers set nif = {nif}");
+    company.run(&mut it.it.app, &nif("null")).await.unwrap();
+    let without = it.it.issue().await;
+    company
+        .run(&mut it.it.app, &nif("'599999993'"))
+        .await
+        .unwrap();
+    let with = it.it.issue().await;
+    let series = company.add_series(&mut it.it.app, "ND", "D").await;
+    let draft = company
+        .note(&mut it.it.app, series, without.id, &[(1, "1", "2")])
+        .await;
+    let note = it.it.try_issue(draft).await.unwrap();
+    assert_eq!(note.customer_nif, "999999990");
+    // Something about the first one is the last thing that was saved.
+    it.credit(&without, "1").await.unwrap();
+    for lines in [
+        [(&with, "1"), (&note, "1")],
+        [(&without, "2"), (&with, "2")],
+    ] {
+        let receipt = it.issue(&it.content(&lines)).await.unwrap().receipt;
+        assert_eq!(receipt.customer_nif, "599999993");
+    }
+    // Whatever the order in the request, or the clock: a NIF is only ever added.
+    let mut ahead = Document {
+        saved_at: without.saved_at + 3600,
+        ..without.clone()
+    };
+    let id = without.id;
+    it.tamper(&format!(
+        "update documents set saved_at = saved_at + interval '1 hour' where id = '{id}'"
+    ))
+    .await;
+    it.it.replace(&mut ahead).await;
+    for lines in [
+        [(&with, "4"), (&without, "4")],
+        [(&without, "5"), (&with, "5")],
+    ] {
+        let content = it.content(&lines);
+        let request = ReceiptRequest {
+            confirmed: &[ReceiptWarning::ClockBehind],
+            ..it.request(Uuid::now_v7(), &content)
+        };
+        let issued = it.it.issuer.issue_receipt(request).await.unwrap();
+        assert_eq!(issued.receipt.customer_nif, "599999993");
+    }
+    // One with an earlier date can be issued later, in another series.
+    let sql = format!("select ({TODAY} - 5)::text");
+    let before: String = it.it.company.get(&mut it.it.app, &sql).await;
+    company
+        .run(&mut it.it.app, &nif("'599999993'"))
+        .await
+        .unwrap();
+    let mut other = company.clone();
+    other.series[0] = company.add_series(&mut it.it.app, "FT", "Z").await;
+    let sql = "update customers set address = 'Rua Nova'";
+    company.run(&mut it.it.app, sql).await.unwrap();
+    let draft = other.draft(&mut it.it.app).await;
+    let sql = format!("update drafts set date = '{before}' where id = '{draft}'");
+    company.run(&mut it.it.app, &sql).await.unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    let late = it.it.try_issue(draft).await.unwrap();
+    assert!(late.date < with.date);
+    let content = it.content(&[(&late, "3"), (&with, "3")]);
+    let request = ReceiptRequest {
+        confirmed: &[ReceiptWarning::ClockBehind],
+        ..it.request(Uuid::now_v7(), &content)
+    };
+    let issued = it.it.issuer.issue_receipt(request).await.unwrap();
+    let receipt = issued.receipt;
+    assert_eq!(receipt.customer_address, "Rua Nova");
+}
+
+/// The debit note that was issued last can be of the oldest invoice.
+#[tokio::test]
+async fn a_debit_note_is_as_old_as_its_invoice() {
+    let mut it = receipts().await;
+    let company = it.it.company.clone();
+    let debit = company.add_series(&mut it.it.app, "ND", "D").await;
+    let mut invoices = Vec::new();
+    for address in ["Rua Velha", "Rua Nova"] {
+        let sql = format!("update customers set address = '{address}'");
+        company.run(&mut it.it.app, &sql).await.unwrap();
+        invoices.push(it.it.issue().await);
+        tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    }
+    let mut notes = Vec::new();
+    for invoice in invoices.iter().rev() {
+        let lines = [(1, "1", "2")];
+        let draft = company
+            .note(&mut it.it.app, debit, invoice.id, &lines)
+            .await;
+        notes.push(it.it.try_issue(draft).await.unwrap());
+        tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    }
+    assert_eq!(notes[1].customer_address, "Rua Velha");
+    for lines in [
+        [(&notes[0], "1"), (&notes[1], "1")],
+        [(&notes[0], "1.10"), (&invoices[0], "1.10")],
+    ] {
+        let receipt = it.issue(&it.content(&lines)).await.unwrap().receipt;
+        assert_eq!(receipt.customer_address, "Rua Nova");
+    }
+}
+
+/// The header of a receipt says who makes the program, as in an invoice.
+#[tokio::test]
+async fn no_receipt_without_who_makes_the_program() {
+    let mut it = receipts().await;
+    let invoice = it.it.issue().await;
+    let content = it.content(&[(&invoice, "10.00")]);
+    let id = Uuid::now_v7();
+    let issued = it.it.issuer.issue_receipt(it.request(id, &content)).await;
+    let issued = issued.unwrap();
+    for (nif, name) in [("", "x"), ("599999993", " ")] {
+        let missing = Producer {
+            nif: nif.into(),
+            name: name.into(),
+            ..common::producer()
+        };
+        let keys = Keys::from([(1, it.it.signing.key())]);
+        let pool = it.it.server.pool(APP).await;
+        let issuer = Issuer::new(pool, keys, it.it.signing.program(), missing)
+            .await
+            .unwrap();
+        let other = it.content(&[(&invoice, "20.00")]);
+        let result = issuer
+            .issue_receipt(it.request(Uuid::now_v7(), &other))
+            .await;
+        assert!(
+            matches!(result, Err(ReceiptError::Other(IssueError::NoProducer))),
+            "{result:?}"
+        );
+        // What already exists is still given.
+        let again = issuer.issue_receipt(it.request(id, &content)).await;
+        assert_eq!(again.unwrap(), issued);
+    }
+}
+
+/// A credit note at the same time always gets issued, and the receipt never has more than what it left.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_receipt_and_a_credit_note_wait_for_each_other() {
+    let mut it = receipts().await;
+    let notes = it.it.company.add_series(&mut it.it.app, "NC", "N").await;
+    for _ in 0..4 {
+        let invoice = it.it.issue().await;
+        let company = it.it.company.clone();
+        let lines = [(1, "1.5", "10.01")];
+        let draft = company
+            .note(&mut it.it.app, notes, invoice.id, &lines)
+            .await;
+        let content = it.content(&[(&invoice, TOTAL)]);
+        let (note, receipt) = tokio::join!(it.it.try_issue(draft), it.issue(&content));
+        note.unwrap();
+        let expected = match receipt {
+            // The money came first, and a part has to be given back.
+            Ok(_) => "18.47 129.17 0.00 18.47",
+            Err(ReceiptError::Invalid(problems)) => {
+                assert_eq!(problems[0].code, Code::MoreThanOutstanding);
+                "18.47 0.00 110.70 0.00"
+            }
+            Err(error) => panic!("{error:?}"),
+        };
+        assert_eq!(it.balance(&invoice).await, expected);
+    }
+}
+
+/// The rules are also in the database, for whatever doesn't go through the application.
+#[tokio::test]
+async fn receipts_never_change() {
+    let mut it = receipts().await;
+    let another = it.it.issue().await;
+    let invoice = it.it.issue().await;
+    let content = ReceiptContent {
+        payments: vec![it.payment("10")],
+        withholdings: vec![withheld("10")],
+        ..it.content(&[(&invoice, "20")])
+    };
+    let receipt = it.issue(&content).await.unwrap().receipt;
+    it.cancel(&receipt).await.unwrap();
+    let company = it.it.company.clone();
+    let mut owner = it.it.server.connect(OWNER).await;
+    let mut app = it.it.server.connect(APP).await;
+    for table in [
+        "receipts",
+        "receipt_lines",
+        "receipt_payments",
+        "receipt_withholdings",
+        "receipt_cancellations",
+    ] {
+        for sql in [
+            format!("update {table} set company_id = company_id"),
+            format!("delete from {table}"),
+            format!("truncate {table} cascade"),
+        ] {
+            let error = company.run(&mut owner, &sql).await.unwrap_err();
+            assert!(message(error).contains("never change or go away"), "{sql}");
+            let error = company.run(&mut app, &sql).await.unwrap_err();
+            assert!(message(error).contains("permission denied"), "{sql}");
+        }
+    }
+    for (table, columns) in [
+        ("receipt_lines", &*format!("document_id = '{}'", another.id)),
+        ("receipt_payments", "line_number = 9"),
+        ("receipt_withholdings", "line_number = 9"),
+    ] {
+        let (column, value) = columns.split_once(" = ").unwrap();
+        let sql = format!(
+            "insert into {table} select (jsonb_populate_record(l,
+                 jsonb_build_object('{column}', {value}, 'line_number', 9))).* from {table} l"
+        );
+        let error = company.run(&mut owner, &sql).await.unwrap_err();
+        let why = message(error);
+        assert!(why.contains("don't take new lines"), "{table}: {why}");
+    }
+    // Nobody writes them without the function.
+    let error = company
+        .run(&mut app, "insert into receipts select * from receipts")
+        .await
+        .unwrap_err();
+    assert!(message(error).contains("permission denied"));
+}

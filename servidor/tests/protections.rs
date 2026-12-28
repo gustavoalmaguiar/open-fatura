@@ -60,6 +60,30 @@ const DOCUMENT: &str = "
         values ('{C}1', '{C}8', 'u1', '2026-03-10 15:01', '2026-03-10 15:01Z', 'Engano',
             sha256(''));";
 
+/// A receipt of that document, from before both were cancelled.
+const RECEIPT: &str = "
+    insert into series (company_id, id, kind, code, validation_code)
+        values ('{C}1', '{C}d', 'RG', 'A', 'AAAA3333');
+    insert into receipts (company_id, id, series_id, number, document_number, atcud, date,
+            system_entry_date, saved_at, user_code, issuer_nif, issuer_name, issuer_address,
+            issuer_city, issuer_postal_code, customer_id, customer_code, customer_nif, customer_name,
+            customer_address, customer_city, customer_postal_code, customer_country,
+            waives_withholding, total, content_hash)
+        values ('{C}1', '{C}e', '{C}d', 1, 'RG A/1', 'AAAA3333-1', '2026-03-10',
+            '2026-03-10 15:00', '2026-03-10 15:00Z', 'u1', '599999993', 'Produtor', 'Rua', 'Braga',
+            '4700-001', '{C}5', 'C1', '599999993', 'Cliente', 'Rua', 'Porto', '4000-001', 'PT', false,
+            12.30, sha256(''));
+    insert into receipt_payments (company_id, receipt_id, line_number, mechanism, amount, date)
+        values ('{C}1', '{C}e', 1, 'TB', 10.00, '2026-03-10');
+    insert into receipt_withholdings (company_id, receipt_id, line_number, kind, description, amount)
+        values ('{C}1', '{C}e', 1, 'IRS', 'Artigo 101.º', 2.30);
+    insert into receipt_lines (company_id, receipt_id, line_number, document_id, document_number,
+            document_date, amount)
+        values ('{C}1', '{C}e', 1, '{C}8', 'FT A/1', '2026-03-10', 12.30);
+    insert into receipt_cancellations (company_id, receipt_id, user_code, system_entry_date, saved_at,
+            reason, content_hash)
+        values ('{C}1', '{C}e', 'u1', '2026-03-10 15:01', '2026-03-10 15:01Z', 'Engano', sha256(''));";
+
 /// The document that comes after [`DOCUMENT`] in the same series.
 fn next_document() -> String {
     DOCUMENT
@@ -67,8 +91,20 @@ fn next_document() -> String {
         .replace("1, 'FT A/1', 'AAAA1111-1'", "2, 'FT A/2', 'AAAA1111-2'")
 }
 
+/// The receipt that comes after [`RECEIPT`], of [`next_document`], and still counts.
+fn next_receipt() -> String {
+    let (_, receipt) = RECEIPT.split_once("insert into receipts").unwrap();
+    let (receipt, _) = receipt
+        .split_once("insert into receipt_cancellations")
+        .unwrap();
+    format!("insert into receipts {receipt}")
+        .replace("'{C}e'", "'{C}f'")
+        .replace("'{C}8', 'FT A/1'", "'{C}9', 'FT A/2'")
+        .replace("1, 'RG A/1', 'AAAA3333-1'", "2, 'RG A/2', 'AAAA3333-2'")
+}
+
 /// Every table with rows that belong to a company.
-const TABLES: [&str; 15] = [
+const TABLES: [&str; 20] = [
     "companies",
     "users",
     "memberships",
@@ -82,6 +118,11 @@ const TABLES: [&str; 15] = [
     "documents",
     "document_lines",
     "cancellations",
+    "receipts",
+    "receipt_lines",
+    "receipt_payments",
+    "receipt_withholdings",
+    "receipt_cancellations",
     "audit_log",
     "integrity_failures",
 ];
@@ -159,7 +200,11 @@ async fn two_companies() -> Server {
         // The company would be stopped.
         let close = "update integrity_failures set closed_at = now(), report = 'ok'";
         run(&mut owner, Some(company), close).await.unwrap();
-        run(&mut owner, Some(company), &of(company, DOCUMENT))
+        // The receipt has to be cancelled before its document.
+        let cancellation = "insert into cancellations";
+        let (document, cancelled) = DOCUMENT.split_once(cancellation).unwrap();
+        let rows = format!("{document} {RECEIPT} {cancellation} {cancelled}");
+        run(&mut owner, Some(company), &of(company, &rows))
             .await
             .unwrap();
     }
@@ -244,6 +289,12 @@ async fn a_stopped_company_takes_no_documents() {
     refused(&mut owner, &next_document(), "the company is stopped").await;
     let (_, cancellation) = DOCUMENT.split_once("insert into cancellations").unwrap();
     let cancellation = format!("insert into cancellations {cancellation}");
+    refused(&mut owner, &cancellation, "the company is stopped").await;
+    refused(&mut owner, &next_receipt(), "the company is stopped").await;
+    let (_, cancellation) = RECEIPT
+        .split_once("insert into receipt_cancellations")
+        .unwrap();
+    let cancellation = format!("insert into receipt_cancellations {cancellation}");
     refused(&mut owner, &cancellation, "the company is stopped").await;
     let result = run(&mut owner, Some('b'), &of('b', &next_document())).await;
     assert_eq!(result, Ok(1));
@@ -827,10 +878,15 @@ async fn only_whoever_is_signed_in_writes_documents() {
     let cancellation = format!("insert into cancellations {cancellation}");
     let next = next_document();
     let (next, _) = next.split_once("insert into cancellations").unwrap();
+    let receipt = next_receipt();
+    let (_, cancelled_receipt) = RECEIPT
+        .split_once("insert into receipt_cancellations")
+        .unwrap();
+    let cancelled_receipt = format!("insert into receipt_cancellations {cancelled_receipt}");
     let set = of('a', "set local open_fatura.company_id = '{C}1';");
     for role in [OWNER, ADMIN] {
         let mut connection = server.connect(role).await;
-        for write in [next, &cancellation] {
+        for write in [next, &cancellation, &receipt, &cancelled_receipt] {
             for (session, expected) in [(String::new(), NO_SESSION), (session_of('b'), STRANGER)] {
                 let sql = format!("{set} {session} {}", of('a', write));
                 let error = run(&mut connection, None, &sql).await.unwrap_err();
@@ -862,7 +918,8 @@ async fn functions_with_more_privileges_also_need_a_session() {
     // Whoever adds one has to try it here.
     assert_eq!(
         names,
-        "cancel_document draft_fate hold_document issue_document lock_document"
+        "cancel_document cancel_receipt draft_fate hold_document issue_document issue_receipt \
+         lock_document lock_receipt"
     );
     let mut app = server.connect(APP).await;
     let set = of('a', "set local open_fatura.company_id = '{C}1';");
@@ -873,6 +930,9 @@ async fn functions_with_more_privileges_also_need_a_session() {
         // Before looking at anything that they get.
         ("select issue_document('{}', null)", false),
         ("select cancel_document('{}')", false),
+        ("select from lock_receipt('{C}e')", true),
+        ("select issue_receipt('{}')", false),
+        ("select cancel_receipt('{}')", false),
     ] {
         let call = of('a', call);
         for (session, expected) in [(String::new(), NO_SESSION), (session_of('b'), STRANGER)] {
@@ -896,6 +956,11 @@ async fn the_daily_check_only_reads() {
         ("documents", "company_id"),
         ("document_lines", "company_id"),
         ("cancellations", "company_id"),
+        ("receipts", "company_id"),
+        ("receipt_lines", "company_id"),
+        ("receipt_payments", "company_id"),
+        ("receipt_withholdings", "company_id"),
+        ("receipt_cancellations", "company_id"),
         ("integrity_failures", "company_id"),
         ("audit_log", "company_id"),
     ] {
@@ -920,6 +985,10 @@ async fn the_daily_check_only_reads() {
         "update signing_keys set public_key = null",
         "delete from signing_keys",
         "select cancel_document('{}')",
+        "insert into receipts select * from receipts",
+        "select issue_receipt('{}')",
+        "select cancel_receipt('{}')",
+        "select lock_receipt('{C}e')",
         "select lock_document('{C}8')",
         "select hold_document('{C}8')",
         "select current_session()",
@@ -929,6 +998,141 @@ async fn the_daily_check_only_reads() {
     }
     let stop = "insert into integrity_failures (company_id, problem) values ('{C}1', 'x')";
     accepted(&mut checks, stop).await;
+}
+
+/// The application says all of this before. These are for whatever saves a receipt in another way.
+#[tokio::test]
+async fn a_receipt_only_settles_what_it_can() {
+    let server = two_companies().await;
+    let mut owner = server.connect(OWNER).await;
+    let documents = next_document();
+    let (document, _) = documents.split_once("insert into cancellations").unwrap();
+    let third = document
+        .replace("'{C}9'", "'{C}a'")
+        .replace("2, 'FT A/2', 'AAAA1111-2'", "3, 'FT A/3', 'AAAA1111-3'");
+    let consumers = format!("{document} {third}").replace("'{C}5', 'C1'", "null, 'C1'");
+    let receipt = next_receipt();
+    let of_document = "a document can't be in this receipt";
+    let adds_up = "the receipt doesn't add up";
+    let change = |changes: &[(&str, &str)]| {
+        let mut receipt = receipt.clone();
+        for (from, to) in changes {
+            assert!(receipt.contains(from), "{from}");
+            receipt = receipt.replace(from, to);
+        }
+        receipt
+    };
+    let in_document = |from: &str, to: &str| {
+        assert!(document.contains(from), "{from}");
+        document.replace(from, to)
+    };
+    let day_before = [
+        ("'2026-03-10', 12.30)", "'2026-03-10', 12.30) "),
+        ("'AAAA3333-2', '2026-03-10'", "'AAAA3333-2', '2026-03-09'"),
+        ("10.00, '2026-03-10'", "10.00, '2026-03-09'"),
+    ];
+    for (document, receipt, reason) in [
+        (
+            document.to_string(),
+            change(&[("'TB', 10.00", "'TB', 9.99")]),
+            adds_up,
+        ),
+        (
+            document.to_string(),
+            change(&[("'2026-03-10', 12.30)", "'2026-03-10', 12.29)")]),
+            adds_up,
+        ),
+        (
+            document.to_string(),
+            change(&[("10.00, '2026-03-10'", "10.00, '2026-03-11'")]),
+            "the receipt is older than a payment",
+        ),
+        (
+            // A date after the day in which it was saved.
+            document.to_string(),
+            change(&[
+                ("'AAAA3333-2', '2026-03-10'", "'AAAA3333-2', '2026-03-12'"),
+                ("10.00, '2026-03-10'", "10.00, '2026-03-11'"),
+            ]),
+            "the receipt is older than a payment",
+        ),
+        (document.to_string(), change(&day_before), of_document),
+        (
+            document.to_string(),
+            change(&[("'{C}5', 'C1'", "null, 'C1'")]),
+            of_document,
+        ),
+        (
+            document.to_string(),
+            change(&[("'FT A/2'", "'FT A/1'")]),
+            of_document,
+        ),
+        (
+            document.to_string(),
+            change(&[("'{C}9', 'FT A/2'", "'{C}8', 'FT A/1'")]),
+            of_document,
+        ),
+        (
+            in_document("'u1', false", "'u1', true"),
+            receipt.clone(),
+            of_document,
+        ),
+        (
+            format!(
+                "insert into series (company_id, id, kind, code, validation_code)
+                     values ('{{C}}1', '{{C}}c', 'FR', 'A', 'AAAA4444'); {}",
+                in_document(
+                    "'{C}3', 2, 'FT A/2', 'AAAA1111-2'",
+                    "'{C}c', 1, 'FR A/1', 'AAAA4444-1'"
+                )
+            ),
+            change(&[("'FT A/2'", "'FR A/1'")]),
+            of_document,
+        ),
+        (
+            consumers,
+            change(&[
+                ("'{C}5', 'C1'", "null, 'C1'"),
+                (
+                    "'FT A/2', '2026-03-10', 12.30)",
+                    "'FT A/2', '2026-03-10', 2.30),
+                    ('{C}1', '{C}f', 2, '{C}a', 'FT A/3', '2026-03-10', 10.00)",
+                ),
+            ]),
+            "nobody knows if two final consumers are the same",
+        ),
+        (
+            document.to_string(),
+            change(&[("12.30", "12.31"), ("'TB', 10.00", "'TB', 10.01")]),
+            "the receipt has more than what is outstanding",
+        ),
+        (
+            document.to_string(),
+            change(&[("2, 'RG A/2', 'AAAA3333-2'", "3, 'RG A/3', 'AAAA3333-3'")]),
+            "the number isn't the next one in the series",
+        ),
+        (
+            in_document(
+                "'{C}3', 2, 'FT A/2', 'AAAA1111-2'",
+                "'{C}d', 2, 'RG A/2', 'AAAA3333-2'",
+            ),
+            String::new(),
+            "documents_are_not_receipts",
+        ),
+    ] {
+        refused(&mut owner, &format!("{document} {receipt}"), reason).await;
+    }
+    // The lines close it, also for the rest of the transaction.
+    for late in [
+        "insert into receipt_payments (company_id, receipt_id, line_number, mechanism, amount, date)
+             values ('{C}1', '{C}f', 2, 'TB', 5.00, '2026-03-11')",
+        "insert into receipt_withholdings (company_id, receipt_id, line_number, kind, description, amount)
+             values ('{C}1', '{C}f', 2, 'IRS', 'x', 5.00)",
+    ] {
+        let sql = format!("{document} {receipt} {late}");
+        refused(&mut owner, &sql, "issued receipts don't take new lines").await;
+    }
+    accepted(&mut owner, &format!("{document} {receipt}")).await;
 }
 
 /// The checks of foreign keys don't follow the separation between companies.

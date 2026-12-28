@@ -1,0 +1,213 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! What whoever runs the installation does with a command.
+#![allow(clippy::unwrap_used)]
+
+mod common;
+
+use common::{DETAILS, OWNER, Server};
+use open_fatura_servidor::{
+    CompanyDetails, Created, NewSeries, ProblemCode, check_administrator, check_company,
+    check_series, create_company, create_company_once, create_series,
+};
+use sqlx::Executor;
+
+/// An installation can have another default. Then whoever waited would only see what was there before.
+const OTHER_DEFAULT: &str = "set default_transaction_isolation = 'repeatable read'";
+
+/// Both ask at the same time, such as when the first one seems to have stopped.
+#[tokio::test]
+async fn a_company_is_created_once() {
+    let server = Server::new().await;
+    // Made-up NIFs, one for each time.
+    for last in 0..5 {
+        let (mut one, mut two) = (server.connect(OWNER).await, server.connect(OWNER).await);
+        let nif = &format!("59999999{last}");
+        for connection in [&mut one, &mut two] {
+            connection.execute(OTHER_DEFAULT).await.unwrap();
+        }
+        let (one, two) = tokio::join!(
+            create_company_once(&mut one, nif, DETAILS, "chefe", "Chefe"),
+            create_company_once(&mut two, nif, DETAILS, "chefe", "Chefe"),
+        );
+        let new = [&one, &two].map(|it| matches!(it, Ok(Created::New(..))));
+        let there = [&one, &two].map(|it| match it {
+            Ok(Created::AlreadyThere(companies)) => companies.len() == 1,
+            _ => false,
+        });
+        assert_eq!(new.iter().chain(&there).filter(|it| **it).count(), 2);
+    }
+    let mut owner = server.connect(OWNER).await;
+    let companies = open_fatura_servidor::list_companies(&mut owner).await;
+    assert_eq!(companies.unwrap().len(), 5);
+}
+
+/// The tables have the last word, so this can never take what they refuse.
+#[tokio::test]
+async fn what_the_tables_refuse_is_refused_before() {
+    let server = Server::new().await;
+    let mut owner = server.connect(OWNER).await;
+    let zone = |time_zone| CompanyDetails {
+        time_zone,
+        ..DETAILS
+    };
+    let long = "a".repeat(31);
+    for (nif, details, user_code, name) in [
+        ("599999993", DETAILS, "chefe", "Chefe"),
+        ("599999993", zone("Atlantic/Madeira"), "A.b_c@d-1", "Chefe"),
+        ("599999993", zone("Atlantic/Azores"), &long[..30], "Chefe"),
+        ("59999999", DETAILS, "chefe", "Chefe"),
+        ("5999999930", DETAILS, "chefe", "Chefe"),
+        ("099999993", DETAILS, "chefe", "Chefe"),
+        ("59999999\u{663}", DETAILS, "chefe", "Chefe"),
+        ("599999993\n", DETAILS, "chefe", "Chefe"),
+        ("", DETAILS, "chefe", "Chefe"),
+        ("599999993", zone("Europe/Madrid"), "chefe", "Chefe"),
+        ("599999993", zone("Portugal"), "chefe", "Chefe"),
+        ("599999993", DETAILS, &long, "Chefe"),
+        ("599999993", DETAILS, "", "Chefe"),
+        ("599999993", DETAILS, "chéfe", "Chefe"),
+        ("599999993", DETAILS, "o chefe", "Chefe"),
+        ("599999993", DETAILS, "chefe", ""),
+        ("599999993", DETAILS, "chefe", " \t"),
+        ("599999993", DETAILS, "chefe", "Che\0fe"),
+    ] {
+        let mut problems = check_company(nif, details);
+        problems.extend(check_administrator(user_code, name));
+        let created = create_company(&mut owner, nif, details, user_code, name).await;
+        assert_eq!(problems.is_empty(), created.is_ok(), "{problems:?}");
+    }
+}
+
+/// Without a code of the AT, each one gets the next number.
+#[tokio::test]
+async fn two_series_at_once_are_both_created() {
+    let server = Server::new().await;
+    let (mut one, mut two) = (server.connect(OWNER).await, server.connect(OWNER).await);
+    let created = create_company(&mut one, "599999993", DETAILS, "chefe", "Chefe").await;
+    let (company, _) = created.unwrap();
+    for connection in [&mut one, &mut two] {
+        connection.execute(OTHER_DEFAULT).await.unwrap();
+    }
+    for time in 0..5 {
+        let codes = [format!("A{time}"), format!("B{time}")];
+        let series = codes.each_ref().map(|code| NewSeries {
+            kind: "FT",
+            code,
+            validation_code: None,
+            cash_vat: false,
+        });
+        let (first, second) = tokio::join!(
+            create_series(&mut one, company, series[0]),
+            create_series(&mut two, company, series[1]),
+        );
+        assert!(first.is_ok() && second.is_ok(), "{first:?} {second:?}");
+    }
+}
+
+/// These the tables take, and then no invoice could be issued or exported.
+#[test]
+fn a_company_has_everything_that_an_invoice_needs() {
+    let problems = |details| {
+        let problems = check_company("599999993", details);
+        let problems = problems.into_iter().map(|it| (it.field.unwrap(), it.code));
+        problems.collect::<Vec<_>>()
+    };
+    let long = "a".repeat(211);
+    let blank = CompanyDetails {
+        name: "",
+        address: " ",
+        city: "\u{200b}",
+        postal_code: "",
+        ..DETAILS
+    };
+    let fields = ["name", "address", "city", "postal_code"];
+    assert_eq!(
+        problems(blank),
+        fields.map(|it| (it, ProblemCode::Required))
+    );
+    let too_long = CompanyDetails {
+        name: &long[..101],
+        address: &long,
+        city: &long[..51],
+        postal_code: &long[..9],
+        ..DETAILS
+    };
+    assert_eq!(
+        problems(too_long),
+        fields.map(|it| (it, ProblemCode::TooLong))
+    );
+    let most = CompanyDetails {
+        name: &long[..100],
+        address: &long[..210],
+        city: &long[..50],
+        postal_code: &long[..8],
+        ..DETAILS
+    };
+    assert_eq!(problems(most), []);
+    let odd = CompanyDetails {
+        name: "Loja 😀",
+        ..DETAILS
+    };
+    assert_eq!(problems(odd), [("name", ProblemCode::CannotPrint)]);
+}
+
+/// The tables have the last word here too.
+#[tokio::test]
+async fn a_wrong_series_is_refused_before() {
+    let server = Server::new().await;
+    let mut owner = server.connect(OWNER).await;
+    let created = create_company(&mut owner, "599999993", DETAILS, "chefe", "Chefe").await;
+    let (company, _) = created.unwrap();
+    let (long, longest) = ("a".repeat(36), "Z".repeat(51));
+    for (kind, code, validation_code) in [
+        ("FT", "A", None),
+        ("NC", "2026.A-b_1", Some("ABCD1234")),
+        ("ND", &long[..35], Some("ABCD12345")),
+        ("XX", "B", None),
+        ("", "B", None),
+        ("FT", "", None),
+        ("FT", &long, None),
+        ("FT", "AT1", None),
+        ("FT", "at1", None),
+        ("FT", "B ", None),
+        ("FT", "B/1", None),
+        ("FT", "B.", None),
+        ("FT", "É", None),
+        ("FT", "C", Some("ABCD123")),
+        ("FT", "C", Some("ABCD-1234")),
+        ("FT", "C", Some("")),
+        ("FT", "D", Some(&longest[..50])),
+        ("FT", "E", Some(&longest)),
+    ] {
+        let series = NewSeries {
+            kind,
+            code,
+            validation_code,
+            cash_vat: false,
+        };
+        let problems = check_series(series);
+        let created = create_series(&mut owner, company, series).await;
+        assert_eq!(problems.is_empty(), created.is_ok(), "{series:?}");
+    }
+    // The tables take these, which would look like the ones that the program makes.
+    for given in ["FORMACAO", "FORMACAOFT2", "formacao1234"] {
+        let series = NewSeries {
+            kind: "FT",
+            code: "A",
+            validation_code: Some(given),
+            cash_vat: false,
+        };
+        let problems = check_series(series).into_iter().map(|it| it.field);
+        assert_eq!(problems.collect::<Vec<_>>(), [Some("validation_code")]);
+    }
+    // The tables take these types, and nobody can issue in them yet.
+    for kind in ["FS", "FR"] {
+        let series = NewSeries {
+            kind,
+            code: "A",
+            validation_code: None,
+            cash_vat: false,
+        };
+        assert_eq!(check_series(series).len(), 1);
+    }
+}

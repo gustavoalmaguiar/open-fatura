@@ -4,6 +4,7 @@
 use crate::cancel::Cancellation;
 use crate::document::{Document, Issued};
 use crate::issue::{IssueError, Series, begin, begin_as, refuse_privileges, stop};
+use crate::receipt::{RECEIPT, changed_receipts};
 use open_fatura_motor::{
     DocumentNumber, Notice, PublicKey, SeriesProblem, SeriesVerifier, SignatureError, SignedFields,
 };
@@ -121,7 +122,12 @@ pub(crate) enum Problem {
 
 impl Series {
     /// The last document, if it's the one the series says and is as it was signed.
+    ///
+    /// A series of receipts has no documents, and nothing is missing from it.
     pub(crate) fn check_last(&self, keys: &Keys) -> Result<Option<Document>, Problem> {
+        if self.kind == RECEIPT {
+            return Ok(None);
+        }
         let last = self
             .last_document
             .as_ref()
@@ -484,7 +490,7 @@ async fn check_everything(
              where company_id = current_company() and series_id = series.id
                  and number = series.last_number
          ) as same_time
-         from series where company_id = current_company() order by id",
+         from series where company_id = current_company() and kind <> 'RG' order by id",
     )
     .fetch_all(&mut *tx)
     .await?;
@@ -492,7 +498,7 @@ async fn check_everything(
         "select count(*) from documents d
          where d.company_id = current_company() and not exists (
              select from series s
-             where s.company_id = current_company() and s.id = d.series_id
+             where s.company_id = current_company() and s.id = d.series_id and s.kind <> 'RG'
          )",
     )
     .fetch_one(&mut *tx)
@@ -567,6 +573,7 @@ async fn check_everything(
     }
     found.problems.extend(first_changed_cancellation(tx).await?);
     found.problems.extend(first_line_left_behind(tx).await?);
+    changed_receipts(tx, &mut found.problems).await?;
     Ok(())
 }
 

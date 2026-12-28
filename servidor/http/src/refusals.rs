@@ -77,6 +77,8 @@ pub(crate) fn refused(error: IssueError, company: Uuid) -> Failure {
         IssueError::OriginalNotRecovered
         | IssueError::HasCorrections
         | IssueError::HasLaterNotes
+        | IssueError::HasReceipts
+        | IssueError::HasReceiptsToExport
         | IssueError::InvalidPeriod
         | IssueError::File(_) => Failure::internal("an error of cancelling or exporting"),
     }

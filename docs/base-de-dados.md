@@ -16,6 +16,8 @@ A regra geral é esta: o que nunca pode falhar está na própria base de dados. 
 | `deleted_drafts` | O identificador de cada rascunho que já não existe, emitido ou apagado, e quem o tinha escrito | Nunca. Só se acrescenta |
 | `documents`, `document_lines` | Documentos emitidos, com uma cópia dos dados de quem emite, do cliente, dos artigos e das taxas. Cada linha de uma nota diz que linha de que fatura corrige, e porquê | **Nunca** |
 | `cancellations` | Quem anulou, quando e porquê. Uma por documento, no máximo | Nunca. Só se acrescenta |
+| `receipts`, `receipt_lines`, `receipt_payments`, `receipt_withholdings` | Recibos emitidos: que documentos liquidam, como se recebeu e o que o cliente reteve | **Nunca** |
+| `receipt_cancellations` | O mesmo que `cancellations`, para os recibos | Nunca. Só se acrescenta |
 | `audit_log` | Ações sensíveis | Nunca. Só se acrescenta |
 | `signing_keys` | Que chave é cada versão, com a própria chave pública. É da instalação, e não de uma empresa | Nunca. Só se acrescenta |
 | `integrity_failures` | Alterações encontradas em documentos emitidos | Só para fechar, com um relatório |
@@ -23,6 +25,8 @@ A regra geral é esta: o que nunca pode falhar está na própria base de dados. 
 | `sessions`, `access_codes`, `failed_sign_ins` | Sessões, códigos de uso único e tentativas falhadas, só com resumos | Sim, e apagam-se depois de acabarem |
 
 O estado de uma fatura calcula-se: está anulada se houver uma linha em `cancellations`. `Issuer::issue` e `Issuer::cancel` são as únicas formas de a aplicação criar documentos e anulações.
+
+Os recibos só se criam com `Issuer::issue_receipt`, e só se anulam com `Issuer::cancel_receipt`. Também se calcula se uma fatura está paga. `document_balance` dá o que já foi creditado, o que os recibos liquidaram, o que falta e o que há a devolver. As notas e os recibos anulados não contam, e o que falta nunca é negativo.
 
 O documento fica com o identificador do rascunho de onde veio. É isso que impede que um rascunho dê duas faturas.
 
@@ -42,9 +46,9 @@ A dona das tabelas pode passar a `open_fatura_access` para criar as funções, m
 ### Atualizar uma instalação que já tinha pessoas
 
 1. Corre `servidor/setup.sql` outra vez, como administrador do Postgres: `psql -d postgres -f servidor/setup.sql`. Cria as contas que faltam.
-2. Corre as migrações com `migrate`, ligado com a conta `open_fatura_owner`.
-3. Com a mesma conta, `list_companies` dá o identificador de cada empresa.
-4. `invite_administrator(empresa, código de utilizador, nome)` devolve um código. O código de utilizador tem de ser novo, mesmo que seja para a mesma pessoa, porque os antigos nunca se voltam a usar.
+2. Corre as migrações com `open-fatura migrate`, que se liga com a conta `open_fatura_owner`.
+3. Com a mesma conta, `open-fatura list-companies` dá o identificador de cada empresa.
+4. `open-fatura invite-administrator` dá um código. O código de utilizador tem de ser novo, mesmo que seja para a mesma pessoa, porque os antigos nunca se voltam a usar.
 5. O administrador usa o código, entra, convida os outros e retira as pessoas antigas.
 
 Os documentos antigos ficam com o código de quem os emitiu.
@@ -76,15 +80,15 @@ As regras estão em [`0007_access.sql`](../servidor/migrations/0007_access.sql),
 
 **Códigos de uso único.** É assim que se entra pela primeira vez e que se recupera o acesso. Quem entrega o código nunca escolhe nem vê a palavra-passe (Despacho, 3.1.1, [dúvida 5.8](duvidas-at.md)). Um convite dura 72 horas e uma recuperação 24.
 
-- **A primeira pessoa** de uma empresa recebe o código de quem gere a instalação, com `create_company` e a conta `open_fatura_owner`. De propósito, não se pode fazer isto por um ecrã: a empresa ficava para quem o abrisse antes dos outros.
+- **A primeira pessoa** de uma empresa recebe o código de quem gere a instalação, com `open-fatura create-company` e a conta `open_fatura_owner`. De propósito, não se pode fazer isto por um ecrã: a empresa ficava para quem o abrisse antes dos outros.
 - **Convidar** é escolher o nome, o papel e o código de utilizador (`SourceID`). O nome de entrada é sempre a pessoa que o escolhe. Se já tiver conta, entra e aceita. À quinta vez que escolher um nome que já existe, o convite deixa de valer. Ao fim de 20 desses nomes num dia, ninguém entra nessa empresa com um convite até ao dia seguinte. Senão, os convites serviam para descobrir quem usa o programa. Quem volta a uma empresa fica com o código que tinha.
 - **Repor o acesso** tem três comandos. Cada um faz uma coisa inteira, e a ordem em que se usam não estraga nada:
 
   | Situação | Comando | O que faz |
   |---|---|---|
-  | Outra pessoa pode conhecer a palavra-passe | `reset_access`, por quem gere a instalação | Termina as sessões e dá um código novo. A palavra-passe antiga deixa de servir. Acabam os códigos por usar, tanto os da pessoa como os que ela deu a outros |
+  | Outra pessoa pode conhecer a palavra-passe | `open-fatura reset-access`, por quem gere a instalação | Termina as sessões e dá um código novo. A palavra-passe antiga deixa de servir. Acabam os códigos por usar, tanto os da pessoa como os que ela deu a outros |
   | A pessoa esqueceu-se dela | `offer_recovery`, por um administrador | Dá um código. **Não termina nada:** a palavra-passe antiga e as sessões continuam até o código ser usado |
-  | É altura de a mudar | `require_new_password`, por um administrador, ou `expire_password`, por quem gere a instalação | Termina as sessões e os códigos por usar que a pessoa deu a outros, de convite ou de recuperação. A palavra-passe antiga só serve para escolher outra |
+  | É altura de a mudar | `require_new_password`, por um administrador, ou `open-fatura expire-password`, por quem gere a instalação | Termina as sessões e os códigos por usar que a pessoa deu a outros, de convite ou de recuperação. A palavra-passe antiga só serve para escolher outra |
 
   `reset_access` não faz tudo:
 
@@ -92,7 +96,7 @@ As regras estão em [`0007_access.sql`](../servidor/migrations/0007_access.sql),
   2. Se a conta reposta era de um administrador, veja em `audit_log` quem entrou com códigos dela.
 
   Um administrador só o faz a quem trabalha apenas na empresa dele. Senão, podia entrar nas outras ([dúvida 5.9](duvidas-at.md)). Nesse caso, é com quem gere a instalação. A aplicação não consegue chamar as funções dessa pessoa. Ninguém gera um código para si próprio: para mudar a sua palavra-passe, é preciso saber a atual.
-- **Quem gere a instalação** encontra as empresas e as pessoas com `list_companies`, que diz também com que nome cada uma entra.
+- **Quem gere a instalação** encontra as empresas e as pessoas com `open-fatura list-companies`, que diz também com que nome cada uma entra.
 - **Quem aceita um convite** perde os códigos de recuperação que tinha por usar. Um administrador que sai, ou que deixa de o ser, leva consigo os convites que fez. O mesmo acontece quando alguém muda ou recupera a palavra-passe.
 - **Uma empresa fica sempre com um administrador** que consiga entrar. Depois de `reset_access`, um administrador só volta a contar quando usar o código.
 
@@ -195,12 +199,38 @@ Anula-se um documento que foi "invalidamente emitido". O original não pode fica
 
 1. **Bloqueia o documento**, e antes dele a fatura, se for uma nota. Quem quiser anular o mesmo espera. A hora lê-se depois disso.
 2. **Confirma quem pede.** Só um administrador da empresa anula.
-3. **Confere o documento.** Se foi alterado, a empresa pára e nada se anula. Se já estava anulado, devolve a anulação que existe, mesmo que o motivo agora seja outro. Se tiver notas de crédito ou de débito por anular, recusa.
+3. **Confere o documento.** Se foi alterado, a empresa pára e nada se anula. Se já estava anulado, devolve a anulação que existe, mesmo que o motivo agora seja outro. Se tiver notas ou recibos por anular, recusa. A lei só o diz das notas ([dúvida 5.12](duvidas-at.md)).
 4. **Pede confirmação** de que o original não ficou com o cliente e, se o relógio estiver atrasado, de que a hora está certa. As duas ficam em `audit_log`.
 5. **Confirma que o motivo cabe no SAF-T:** entre 1 e 50 caracteres, e não só espaços.
 6. **Grava** a anulação e o seu registo em `audit_log`, na mesma transação, através de uma função da base de dados.
 
 `Issuer::issue` devolve sempre o documento juntamente com a anulação, se houver. Assim, quem voltar a pedir uma fatura anulada fica a saber.
+
+## Passar um recibo
+
+Um recibo (`RG`) diz quanto se recebeu de uma ou mais faturas e notas de débito do mesmo cliente, por que meios e quanto o cliente reteve de imposto. O que se recebeu mais o que ele reteve é o que fica liquidado: uma fatura de 1230 euros com 230 de retenção fica paga com 1000. A retenção é feita ao pagar, e não ao emitir a fatura ([CIRS](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/codigos_tributarios/cirs_rep/Pages/irs101.aspx), artigo 101.º, n.º 8). O programa regista o valor, mas não calcula a taxa.
+
+1. **Bloqueia os documentos que vai liquidar**, primeiro as faturas e depois as notas de débito, e só então a série. O que falta de uma nota de débito também depende da fatura que ela corrige, por isso bloqueia-se essa também. Quem quiser corrigi-los, anulá-los ou receber deles espera. Anular uma nota de débito bloqueia a fatura antes da nota, e por isso a ordem tem de ser esta.
+2. **Vê se já existe um recibo com esse identificador.** Com o mesmo conteúdo, devolve-o, mesmo noutro dia. Com outro, recusa. Quem pede escolhe o identificador, por isso repetir um pedido nunca dá dois recibos.
+3. **Confere os documentos, as suas notas, os outros recibos que os liquidam e o último da série.** O que falta receber vem daí. Se algum foi alterado, a empresa pára.
+4. **Diz tudo o que está errado** de uma vez, com a linha e o campo. Nunca se recebe mais do que falta. Os pagamentos e as retenções têm de dar a soma das linhas, e nenhum pagamento pode ter uma data que ainda não chegou, mesmo que alguém confirme um recibo com data futura. A consumidor final, cada recibo é de um só documento.
+5. **Pede confirmação** se a data for futura, se o relógio estiver atrasado ou se já houver um recibo igual: o mesmo documento, o mesmo valor e o mesmo dia de pagamento.
+6. **Grava** o recibo e o seu registo em `audit_log`, na mesma transação. A base de dados volta a conferir as somas, o cliente e o que falta.
+
+Uma nota de crédito pode vir depois de a fatura estar paga. Emite-se na mesma, e a diferença aparece como valor a devolver.
+
+**Quando uma nota de débito corrigiu a taxa de IVA, é preciso escolher a quem conta cada nota de crédito.** A nota de crédito só diz que fatura corrige, mas também leva o IVA que a de débito acrescentou. A lei não o resolve, e a escolha é nossa:
+
+- **Uma nota de crédito nunca conta para uma correção que veio depois dela.** Cada correção guarda que notas vieram antes, por isso a ordem não depende do relógio.
+- **As outras** contam primeiro para o que ainda falta receber das correções, da última para a primeira, e depois para a fatura. O que sobrar é para devolver, e aparece na fatura.
+
+O programa não sabe o que já foi devolvido. Por isso, uma fatura pode mostrar um valor a devolver, de antes da correção, enquanto a correção ainda está por receber. Uma nota de débito que não corrige o IVA é sempre uma dívida à parte.
+
+O recibo copia os dados do cliente da fatura mais recente que liquida, e dá sempre preferência a uma que já tenha o NIF. Uma nota de débito conta como a fatura que corrige, porque só repete os dados dela, que podem ser antigos. Só o código QR os pode recusar. Uma fatura antiga com um NIF que hoje já não se aceita continua a poder dar-se como recebida, porque o dinheiro entrou.
+
+Anular um recibo segue as mesmas regras de uma fatura, e o que ele liquidou volta a faltar.
+
+**Por agora**, um período com recibos não se exporta, porque o ficheiro sairia sem eles. Também ainda não há PDF de um recibo, nem como o ler ou listar, nem recibos no regime de IVA de caixa. Um desconto dado no pagamento, ou uns cêntimos que faltem, só se resolvem com uma nota de crédito.
 
 ## Encontrar alterações
 
@@ -211,6 +241,8 @@ A assinatura da AT cobre a data, a hora, o número, o total e a assinatura anter
 - **`Checker::verify`** confere todos os documentos da empresa, a cadeia de assinaturas, a hora que cada série guarda do seu último documento e as anulações. Também procura documentos cuja série desapareceu, notas cuja fatura desapareceu e linhas que ficaram sem documento. `Checker::verify_all` faz isso a todas as empresas, e um erro numa não impede a verificação das outras. Tem de correr quando a aplicação arranca e uma vez por dia. Usa uma conta própria, com ligações que os pedidos de fora não alcançam. Exportar o SAF-T faz a mesma verificação, com a sessão de quem exporta. Quem a chama é o [programa que responde aos ecrãs](servidor-http.md#sem-ninguém-pedir).
 
 Uma anulação também guarda um resumo do seu conteúdo, que inclui a empresa e o documento. O mesmo resumo fica em `audit_log`. Sem isso, bastava apagar uma linha para uma fatura anulada parecer válida. Assim, a verificação encontra uma anulação apagada, mudada, passada para outro documento ou inventada. A aplicação não consegue escrever esse registo sem anular.
+
+Com os recibos é igual: o resumo de cada um, e o de cada anulação, ficam também em `audit_log`. A verificação confere ainda que não falta nenhum na série, que cada um está certo nas suas contas e que nenhum documento recebeu mais do que o seu total. As notas de crédito não entram nessa conta, porque uma devolução depois de paga não é um erro.
 
 O resumo não tem segredo. Quem conhecer o código e tiver acesso total ao servidor consegue mudar o nome de um cliente e refazer o resumo. O que a assinatura cobre, não consegue.
 
@@ -536,4 +568,6 @@ A primeira vez que o programa correu demorou 358 ms, porque ainda não estava em
 - **Falta de corrente.** Os testes matam todos os processos do Postgres a meio de emissões, mas não desligam a máquina. A gravação segura no disco depende do Postgres e do disco.
 - **Uma chave pública errada na configuração** faz com que todos os documentos pareçam alterados, e as empresas param. Nenhum documento se estraga, mas é preciso corrigir a chave e fechar cada falha à mão.
 - **Apagar uma anulação e o seu registo em `audit_log`** faz a fatura parecer válida outra vez, sem deixar rasto. As anulações não são assinadas: a lei só prevê assinar documentos. São precisas cópias fora do servidor.
+- **Um recibo mudado nas tabelas e em `audit_log` ao mesmo tempo** não se nota, se as contas continuarem certas. Os recibos não se assinam (Despacho, 1.1), por isso não há uma chave que o impeça, como nas faturas. O teste `whoever_can_write_everywhere_can_change_a_receipt` mostra-o. São precisas cópias fora do servidor.
+- **Registar o que se devolveu ao cliente.** O programa diz quanto há a devolver, mas não sabe se já foi devolvido.
 - **Cópias de segurança e recuperação** (Despacho, 2.5 e 3.1.2) ficam para um pull request próprio.

@@ -257,7 +257,7 @@ impl Issuer {
                  'outstanding', owed.outstanding,
                  'to_return', owed.to_return
              )
-             from documents d cross join lateral ({OWED}) as owed
+             from documents d left join lateral ({OWED}) as owed on true
              where d.company_id = current_company() and {of_customer}
                  and (d.saved_at, d.series_id, d.number) < ($1::text::timestamptz, $2, $3)
              order by d.saved_at desc, d.series_id desc, d.number desc limit $4"
