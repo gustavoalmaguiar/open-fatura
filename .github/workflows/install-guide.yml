@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# Follows docs/servidor-http.md in an empty Ubuntu, up to the PDF of a training invoice. It isn't one of the
-# checks that GitHub requires. If it becomes one, `paths` has to go: a check that never starts never passes.
+# Follows docs/servidor-http.md in an almost empty Ubuntu, up to the PDF of a training invoice, to prove that
+# the program can be put together from nothing. The guide is only for development. This isn't one of the checks
+# that GitHub requires. If it becomes one, `paths` has to go: a check that never starts never passes.
 name: Install guide
 
 on:

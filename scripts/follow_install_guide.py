@@ -1,6 +1,8 @@
 #!/usr/bin/env -S python3 -I
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Follows docs/servidor-http.md in an empty machine, up to the PDF of a training invoice.
+"""Follows docs/servidor-http.md in an almost empty machine, up to the PDF of a training invoice.
+
+It proves that the program can be put together from nothing. The guide is only for development.
 
 Usage: scripts/follow_install_guide.py          follows it. Only in a machine of GitHub, because it installs
                                                 programs and changes the home folder

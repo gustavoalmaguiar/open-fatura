@@ -1,10 +1,13 @@
 # O programa que responde aos ecrãs
 
+> [!CAUTION]
+> **Este guia é só para desenvolver o programa, com dados inventados. Nenhuma empresa pode usar o que se instala assim, nem em formação**, porque nada do que se descarrega daqui está certificado pela AT. **Os documentos que fizeres não são faturas.** O que a AT respondeu está em [dúvidas 2.2 e 6.1](duvidas-at.md).
+
 Está em [`servidor/http`](../servidor/http/src/app.rs) e chama-se `open-fatura`. Recebe os pedidos do [contrato](contrato.md) e serve os ficheiros dos ecrãs. Deixa entrar as pessoas, deixa os administradores gerir quem está na empresa e os dados dela, grava clientes, artigos e rascunhos, mostra os documentos e faz os PDF. **Nenhuma versão emite ainda**, porque nenhuma diz [quem a produz](#quem-produz-o-programa). Também não há recibos. O que falta está [no fim](#o-que-falta-ligar).
 
 ## Experimentar
 
-Ainda não serve para faturar: o programa não está certificado pela AT e não emite nada. **Com estes passos crias a primeira empresa e o administrador dela entra, e não mais longe:** ainda não há ecrãs, por isso os pedidos fazem-se com o `curl`. Para ver uma fatura de formação, segue depois [estes passos](#emitir-uma-fatura-de-formação).
+**Só para desenvolver, com dados inventados: não serve a nenhuma empresa, nem para formação.** O programa não está certificado pela AT e não emite nada. **Com estes passos crias a primeira empresa e o administrador dela entra, e não mais longe:** ainda não há ecrãs, por isso os pedidos fazem-se com o `curl`. Para ver uma fatura de formação, segue depois [estes passos](#emitir-uma-fatura-de-formação).
 
 **Antes de começar**, precisas de Linux ou macOS e disto:
 
@@ -15,7 +18,7 @@ Ainda não serve para faturar: o programa não está certificado pela AT e não 
   sudo apt install git curl build-essential
   ```
 
-- **[Rust](https://rustup.rs)**, pelo `rustup`, que descarrega sozinho a versão certa.
+- **[Rust](https://rust-lang.org/tools/install/)**, pelo `rustup`, que descarrega sozinho a versão certa. O comando oficial é `curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh`. Quando acabar, fecha este terminal e abre outro: só um novo encontra o `cargo`.
 - **Postgres 18.** O Debian e o Ubuntu podem trazer outra versão. O [repositório oficial](https://www.postgresql.org/download/linux/debian/) tem a 18:
 
   ```sh
@@ -24,7 +27,7 @@ Ainda não serve para faturar: o programa não está certificado pela AT e não 
   sudo apt install postgresql-18
   ```
 
-  Se já tiveres outra versão a correr, a 18 fica [na porta livre a seguir à 5432](https://manpages.ubuntu.com/manpages/noble/en/man1/pg_createcluster.1.html), que o `pg_lsclusters` mostra. Se for a 5433, junta `-p 5433` ao `psql` e ao `createdb`, e usa-a também no `~/.pgpass` e em `OPEN_FATURA_DATABASE=postgres://localhost:5433/open_fatura`.
+  Se já tiveres outra versão instalada, mesmo parada, a 18 fica [na porta livre a seguir à 5432](https://manpages.ubuntu.com/manpages/noble/en/man1/pg_createcluster.1.html), que o `pg_lsclusters` mostra. Se for a 5433, junta `-p 5433` ao `psql` e ao `createdb`, e usa-a também no `~/.pgpass`, no passo 3, e em `OPEN_FATURA_DATABASE`, que se define **nos passos 5 e 6**: `postgres://localhost:5433/open_fatura`.
 
   Em macOS, `brew install postgresql@18` e `brew services start postgresql@18`. Os programas dele ficam em `$(brew --prefix postgresql@18)/bin`, que tens de juntar ao `PATH`.
 
@@ -77,7 +80,7 @@ Ainda não serve para faturar: o programa não está certificado pela AT e não 
    cp ~/open-fatura-dados/assinatura/public-key.txt ~/open-fatura-dados/chaves/1.txt
    ```
 
-   **O programa recusa-se a criar a chave dentro de um repositório Git**, de onde ela podia ir parar a outros. Se for a tua pasta pessoal que está num, por exemplo para guardar configurações, cria outra e usa-a em vez de `~/open-fatura-dados` em todos os passos:
+   **O programa recusa-se a criar a chave dentro de um repositório Git**, de onde ela podia ir parar a outros. **O bloco seguinte é só para quem tem a pasta pessoal dentro de um**, por exemplo para guardar configurações. Se não for o teu caso, salta-o. Se for, cria esta pasta e usa-a em vez de `~/open-fatura-dados` em todos os passos:
 
    ```sh
    sudo install -d -m 700 -o "$(id -un)" /srv/open-fatura
@@ -108,7 +111,7 @@ Ainda não serve para faturar: o programa não está certificado pela AT e não 
 
    Está pronto quando escrever `ready at 127.0.0.1:8080`, e `curl -i http://localhost:8080/health` responde `200`.
 
-6. Noutro terminal, na pasta do código, cria a empresa. O comando faz as perguntas, mostra um resumo e só grava depois de confirmares:
+6. Noutro terminal, na pasta do código, cria uma empresa inventada, com o NIF de exemplo `599999993`. O comando faz as perguntas, mostra um resumo e só grava depois de confirmares:
 
    ```sh
    export PGPASSFILE=~/.pgpass
@@ -321,7 +324,7 @@ Se dois produtores verdadeiros usarem a mesma base de dados, o programa arranca,
 
 ### Emitir uma fatura de formação
 
-Depois dos passos de [Experimentar](#experimentar), com a empresa, a sessão e a série já criadas. **A partir daqui, esta base de dados só serve para experiências.**
+Depois dos passos de [Experimentar](#experimentar), com a empresa, a sessão e a série já criadas. **O que sai daqui não é uma fatura, nem serve para formação:** é só para ver o programa a funcionar, com dados inventados. **A partir daqui, esta base de dados só serve para experiências.**
 
 1. No terminal do `open-fatura serve`, pára-o com Ctrl-C e arranca a compilação com o produtor fictício, com as mesmas variáveis:
 
