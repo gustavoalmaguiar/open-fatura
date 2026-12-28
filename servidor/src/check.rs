@@ -494,12 +494,15 @@ impl Found {
             Err(error) => {
                 // If one line can't be calculated by itself, it already says so.
                 if error == TotalsError::TooPrecise && !self.has(ProblemCode::TooPrecise) {
-                    for (number, line) in (1..).zip(&lines) {
-                        if totals([line]) == Err(TotalsError::TooPrecise) {
-                            self.add(ProblemCode::TooPrecise, Some(number), "unit_price");
-                        }
+                    for index in too_precise_together(&lines) {
+                        let number = (1..).nth(index);
+                        self.add(
+                            ProblemCode::TooPrecise,
+                            number,
+                            longest_field(&lines[index]),
+                        );
                     }
-                    // Each one is right, and together they aren't.
+                    // Rounding wouldn't help any of them.
                     if !self.has(ProblemCode::TooPrecise) {
                         self.add(ProblemCode::TooPrecise, None, "lines");
                     }
@@ -697,6 +700,57 @@ fn is_too_precise(line: &MotorLine) -> bool {
     error == Some(TotalsError::TooPrecise)
 }
 
+/// The lines to round, when each amount can be calculated and all of them together can't. The VAT is worked out
+/// for each rate, so the lines of a rate that can be calculated are right.
+fn too_precise_together(lines: &[MotorLine]) -> BTreeSet<usize> {
+    let fails =
+        |lines: &[&MotorLine]| totals(lines.iter().copied()) == Err(TotalsError::TooPrecise);
+    let mut rates = BTreeMap::<_, Vec<usize>>::new();
+    for (index, line) in lines.iter().enumerate() {
+        let rate = match line {
+            MotorLine::Sale(line) => (line.tax_region, line.vat_category, line.vat_percent),
+            MotorLine::VatOnly(line) => {
+                let tax = line.filed_under();
+                (tax.tax_region, tax.vat_category, tax.vat_percent)
+            }
+        };
+        rates.entry(rate).or_default().push(index);
+    }
+    // One line can be very large and another very small, and the small one is what can be rounded.
+    let places = |index: usize| match &lines[index] {
+        MotorLine::Sale(line) => line_net(line).map_or(0, |net| net.normalize().scale()),
+        // Its VAT only has cents. What can have too many digits is the base, and that's only of this line.
+        line @ MotorLine::VatOnly(_) if fails(&[line]) => Decimal::MAX_SCALE,
+        MotorLine::VatOnly(_) => 0,
+    };
+    let mut to_round = BTreeSet::new();
+    for indexes in rates.into_values() {
+        let together: Vec<_> = indexes.iter().map(|&index| &lines[index]).collect();
+        if fails(&together) {
+            let most = indexes.iter().map(|&it| places(it)).max();
+            let most = most.filter(|&most| most > 2);
+            to_round.extend(indexes.iter().filter(|&&it| Some(places(it)) == most));
+        }
+    }
+    to_round
+}
+
+/// What to round in a line with too many digits: whatever has more decimal places.
+fn longest_field(line: &MotorLine) -> &'static str {
+    let MotorLine::Sale(line) = line else {
+        return "unit_price";
+    };
+    let places = |value: Decimal| value.normalize().scale();
+    // The last one, if they have the same.
+    let fields = [
+        ("discount_percent", places(line.discount_percent)),
+        ("quantity", places(line.quantity)),
+        ("unit_price", places(line.unit_price)),
+    ];
+    let longest = fields.into_iter().max_by_key(|(_, places)| *places);
+    longest.map_or("unit_price", |(field, _)| field)
+}
+
 /// Everything that is wrong with one line by itself. `copied` has the descriptions of the invoice that a
 /// note corrects.
 fn line_problems(
@@ -814,7 +868,7 @@ fn line_problems(
         && let Ok(line) = Draft::motor_line(line)
         && is_too_precise(&line)
     {
-        found.push(problem(ProblemCode::TooPrecise, "unit_price"));
+        found.push(problem(ProblemCode::TooPrecise, longest_field(&line)));
     }
     found
 }
@@ -882,6 +936,31 @@ fn tax_problems(line: &DraftLine, draft: &Draft) -> Vec<FieldProblem> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use open_fatura_motor::{LineTax, VatOnlyLine};
+
+    /// What has too many digits is the base of the second line, and the others with the same rate are right.
+    #[test]
+    fn a_correction_of_vat_with_too_many_digits_is_the_one() {
+        let tax = |category, percent: u32| LineTax {
+            tax_region: TaxRegion::MAINLAND,
+            vat_category: category,
+            vat_percent: percent.into(),
+        };
+        let line = |quantity: &str| {
+            MotorLine::VatOnly(VatOnlyLine {
+                quantity: quantity.parse().unwrap_or_default(),
+                charged: tax(VatCategory::Reduced, 6),
+                due: tax(VatCategory::Normal, 23),
+                vat: Decimal::ONE,
+            })
+        };
+        let lines = ["2", "7.456789012345678901234567891", "1.5"].map(line);
+        assert_eq!(too_precise_together(&lines), BTreeSet::from([1]));
+        assert_eq!(
+            too_precise_together(&["2", "1.5"].map(line)),
+            BTreeSet::new()
+        );
+    }
 
     /// Whoever shows a problem only knows the names of a draft.
     #[test]

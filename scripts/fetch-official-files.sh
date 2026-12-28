@@ -2,10 +2,11 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
 # Downloads the official AT files used by the tests into .cache/at/ and checks
-# them by hash. They stay out of Git because we don't know if the AT allows
-# redistribution.
+# them by hash. They stay out of Git because the AT's answer was to use a link to its
+# site (docs/duvidas-at.md, 6.5).
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
+source scripts/download.sh
 mkdir -p .cache/at
 
 sha256() { if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
@@ -16,7 +17,7 @@ fetch() {
     echo "$name: already here"
     return
   fi
-  curl -sSf --retry 3 --connect-timeout 10 --max-time 60 -o "$file.part" "$url"
+  download "the AT" "$url" "$file.part" 60
   local actual
   actual="$(sha256 "$file.part")"
   if [ "$actual" != "$expected" ]; then
