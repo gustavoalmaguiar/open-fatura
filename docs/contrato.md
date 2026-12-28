@@ -102,6 +102,29 @@ De onde vem cada valor, e que vendas não contam, está em [base-de-dados.md](ba
 | `warnings` | O que é permitido, mas pode ser engano. Não impede nada |
 | `to_confirm` | Os avisos que alguém tem de confirmar. Vão em `confirmed`, ao emitir. Também estão em `warnings`, com o campo e o texto. Se só se descobrirem ao emitir ou ao anular, a recusa é `needs_confirmation`, e o texto vem em `errors` |
 
+**O que se confirma ao emitir.** Cada código vai uma só vez em `to_confirm`, mesmo que haja várias linhas com ele em `warnings`.
+
+| Aviso | O que a pessoa confirma |
+|---|---|
+| `future_date` | A data. Depois deste documento, a série não aceita outro com uma data anterior |
+| `clock_behind` | A hora do servidor |
+| `unusual_vat_rate`, em cada linha | A região, o tipo de IVA e a taxa |
+
+**O que `unusual_vat_rate` propõe.** A taxa escrita pode ser a certa. Quem puser 13% numa refeição e deixar o tipo `NOR` engana-se no tipo, e não na taxa. Por isso, o servidor procura primeiro essa taxa em todas as regiões e tipos. O aviso vem no campo que pode estar errado, e `value` traz o que lá ficaria. Se houver mais do que uma hipótese, vêm todas, separadas por vírgulas, e o ecrã oferece-as sem escolher nenhuma. Deixa sempre confirmar como está.
+
+| `field` | Quando | `value` |
+|---|---|---|
+| `vat_category` | A taxa é a de outro tipo de IVA na mesma região | O outro tipo, como `INT` |
+| `tax_region` | A taxa é a do mesmo tipo noutra região | A região, como `PT`, ou `PT-AC, PT-MA` |
+| `null`: é a linha toda | A taxa só existe mudando a região e o tipo, ou há hipóteses das duas maneiras | A região e o tipo, como `PT-AC INT`, ou `PT-AC RED, PT-MA RED` |
+| `vat_percent` | Não a conhecemos em nenhuma região nem tipo | A taxa que conhecemos para aquela região e aquele tipo |
+
+**Uma linha a zero só avisa** (`free_line`, em `unit_price` ou em `discount_percent`). O ecrã mostra o aviso ao pé da linha, **uma só vez por artigo**, e deixa emitir. Quem dá sempre a mesma amostra deixava de o ler, e deixava também de ler os outros.
+
+Se a pessoa recebeu antes de passar a fatura, conta a taxa do dia em que recebeu, e a que escreveu pode ser a certa. O texto do aviso di-lo. Com esse dia em `tax_point_date`, o aviso só aparece se a taxa também não for a dele.
+
+**Numa nota, a taxa e o preço vêm da fatura**, e por isso não há estes dois avisos. A exceção é uma nota só de IVA (`vat`): a taxa nova é escrita por alguém, e compara-se com a da data da fatura. Aí o aviso só procura na região da fatura, porque uma nota não a muda. As razões e as fontes estão em [validar sem emitir](base-de-dados.md#validar-sem-emitir).
+
 **O ecrã nunca faz contas com os valores.** Mostra os que o servidor manda:
 
 - **`lines` diz o valor de cada linha**, pela ordem do rascunho e já arredondado. É o que vai estar no documento e no PDF, e `getDocument` diz o mesmo em `amounts`. Uma linha por acabar, ou com um valor impossível, não tem `net`, e as outras continuam a tê-lo. O ecrã deixa esse lugar vazio: zero seria outra coisa.
@@ -322,8 +345,7 @@ O nome também o diz, porque o ficheiro sai do ecrã e pode chegar a quem nunca 
 
 | Código | O que aconteceu |
 |---|---|
-| `nothing_to_export` | O período não tem documentos. O texto lembra que uma empresa que não passou nenhuma fatura durante um mês tem de o dizer à AT no Portal das Finanças, no prazo da tabela de cima (Decreto-Lei n.º 198/2012, artigo 3.º, n.º 9). Diz "nem noutro programa", porque quem muda de programa a meio do mês tem faturas no outro |
-| `receipts_not_exported` | O período tem recibos, que o programa ainda não sabe pôr no ficheiro. Aparece também se só houver recibos. **Os recibos nos ecrãs e no SAF-T têm de chegar juntos antes de haver uma versão certificada**: sem isso, quem passasse um recibo deixava de conseguir entregar o mês |
+| `nothing_to_export` | O período não tem documentos nem recibos. O texto lembra que uma empresa que não passou nenhuma fatura durante um mês tem de o dizer à AT no Portal das Finanças, no prazo da tabela de cima (Decreto-Lei n.º 198/2012, artigo 3.º, n.º 9). Diz "nem noutro programa", porque quem muda de programa a meio do mês tem faturas no outro. **Um mês só com recibos dá um ficheiro, e não este erro.** O ecrã tem de lembrar o mesmo nesse caso: não houve faturas, e lemos que os recibos fora do IVA de caixa não dispensam de o dizer. Falta um sinal na resposta, que vem com os ecrãs |
 | `invalid_period` | O período não existe ou ainda não começou |
 | `company_stopped` | Um documento foi alterado depois de emitido |
 | `no_producer` | Esta versão não diz quem a produz, e o cabeçalho ficava em branco |

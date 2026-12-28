@@ -8,7 +8,9 @@ use crate::cancel::Cancellation;
 use crate::document::{Document, MotorLine, sha256};
 use crate::integrity::{check_snapshot, snapshot};
 use crate::issue::{FINAL_CONSUMER_NIF, IssueError, Issuer};
+use crate::receipt::{Receipt, ReceiptCancellation, ReceiptPayment, received};
 use crate::rows::Rows;
+use open_fatura_motor::saft::{self, ReceiptsSummary};
 use open_fatura_motor::saft::{
     Address, Customer, Header, Invoice, InvoiceLine, InvoiceStatus, Product, ProductType,
     Reference, SaftError, SaftWriter, SalesSummary, StatusChange, TaxTableEntry,
@@ -75,8 +77,10 @@ pub struct Export {
     pub start_date: String,
     /// The end of the period, or the day of the export if it comes first.
     pub end_date: String,
-    /// Cancelled ones included.
+    /// Invoices and their notes, cancelled ones included.
     pub documents: u64,
+    /// Cancelled ones included.
+    pub receipts: u64,
 }
 
 impl Issuer {
@@ -117,25 +121,15 @@ impl Issuer {
                 return Err(IssueError::Stopped);
             }
         };
-        // The file would be missing them, and nobody would notice.
-        let receipts = "select exists (
+        // A month can have only receipts, of invoices from the month before.
+        let anything = "select exists (
+            select from documents
+            where company_id = current_company() and date between $1::date and $2::date
+        ) or exists (
             select from receipts
             where company_id = current_company() and date between $1::date and $2::date
         )";
-        if sqlx::query_scalar(receipts)
-            .bind(&scope.start_date)
-            .bind(&scope.end_date)
-            .fetch_one(&mut *tx)
-            .await?
-        {
-            return Err(IssueError::HasReceiptsToExport);
-        }
-        // After the receipts: a month can have only those, of invoices from the month before.
-        let documents = "select exists (
-            select from documents
-            where company_id = current_company() and date between $1::date and $2::date
-        )";
-        if !sqlx::query_scalar(documents)
+        if !sqlx::query_scalar(anything)
             .bind(&scope.start_date)
             .bind(&scope.end_date)
             .fetch_one(&mut *tx)
@@ -144,7 +138,7 @@ impl Issuer {
             return Err(IssueError::NothingToExport);
         }
         let partial = Partial::create(path, scope.id)?;
-        let documents = self.write_saft(&mut tx, &scope, &partial.file).await?;
+        let (documents, receipts) = self.write_saft(&mut tx, &scope, &partial.file).await?;
         drop(tx);
 
         // Before the file has its name, so that there is never one that isn't in the log.
@@ -164,6 +158,7 @@ impl Issuer {
             start_date: scope.start_date,
             end_date: scope.end_date,
             documents,
+            receipts,
         };
         sqlx::query(
             "insert into audit_log (company_id, id, user_code, action, details)
@@ -176,6 +171,7 @@ impl Issuer {
             "start_date": export.start_date,
             "end_date": export.end_date,
             "documents": export.documents,
+            "receipts": export.receipts,
         })))
         .execute(&mut *tx)
         .await?;
@@ -189,7 +185,7 @@ impl Issuer {
         tx: &mut PgConnection,
         scope: &Scope,
         file: &File,
-    ) -> Result<u64, IssueError> {
+    ) -> Result<(u64, u64), IssueError> {
         let producer = &self.producer;
         // The slash separates the two names (1.16).
         let product_id = format!("open-fatura/{}", producer.name.replace('/', "-"));
@@ -228,8 +224,9 @@ impl Issuer {
         .await?;
         saft.start_invoices(&summary)?;
         for_each_document(tx, scope, |invoice| saft.invoice(invoice)).await?;
+        let receipts = write_receipts(tx, scope, &mut saft).await?;
         saft.finish()?;
-        Ok(documents)
+        Ok((documents, receipts))
     }
 }
 
@@ -346,32 +343,65 @@ impl Scope {
     }
 }
 
-/// Writes the customers with documents in the period (AT, frequently asked question 2747).
+/// Writes the customers with documents or receipts in the period (AT, frequently asked question 2747).
 ///
-/// Whoever has a NIF has one record, with the data of the last sale that counts. A note only repeats
-/// what its invoice had, and an invoice may be cancelled because of this data. Without a NIF, there is one for each identification in the documents.
+/// Whoever has a NIF has one record, with the data of the last invoice that counts. A note or a receipt only repeats what its invoice had, so what matters is when that one was issued,
+/// and whether it was cancelled: that may be because of this data. Without a NIF, there is one for each
+/// identification in the documents.
 async fn write_customers<W: Write>(
     tx: &mut PgConnection,
     scope: &Scope,
     saft: &mut SaftWriter<W>,
 ) -> Result<(), IssueError> {
-    let query = "select distinct on (customer_code, customer_nif, identification) *
+    // Which invoice each one repeats is worked out before looking for it, and all of them at once. Otherwise
+    // Postgres can read every document of the company for each receipt, because the rules of who sees each row keep
+    // it from using the index with a function.
+    let query = "with repeated as materialized (
+             select id, invoice_of(id) as invoice from documents
+             where company_id = current_company() and date between $1::date and $2::date
+                 and split_part(document_number, ' ', 1) in ('NC', 'ND')
+         ), settled as materialized (
+             select r.id, invoice_of(d.id) as invoice, d.date, d.number
+             from receipts r
+                 join receipt_lines l on l.company_id = current_company() and l.receipt_id = r.id
+                 join documents d on d.company_id = current_company() and d.id = l.document_id
+             where r.company_id = current_company() and r.date between $1::date and $2::date
+         ), received as materialized (
+             -- Which one the receipt got its customer from, in the order of `Issuer::issue_receipt`.
+             select distinct on (s.id) s.id, s.invoice
+             from settled s
+                 join documents o on o.company_id = current_company() and o.id = s.invoice
+             order by s.id, o.customer_nif = '999999990', o.saved_at desc,
+                 s.date desc, s.number desc
+         )
+         select distinct on (customer_code, customer_nif, identification) customer.*
          from (
              select customer_id, customer_code, customer_nif, customer_name, customer_address,
-                 customer_city, customer_postal_code, customer_country, saved_at, id,
-                 case when customer_nif = '999999990' then row(
-                     customer_name, customer_address, customer_city, customer_postal_code,
-                     customer_country
-                 )::text end as identification,
-                 split_part(document_number, ' ', 1) in ('NC', 'ND') as is_note, exists (
-                     select from cancellations
-                     where company_id = current_company() and document_id = documents.id
-                 ) as is_cancelled
+                 customer_city, customer_postal_code, customer_country, id as invoice
              from documents
              where company_id = current_company() and date between $1::date and $2::date
-         ) as documents
-         order by customer_code, customer_nif, identification, is_cancelled, is_note,
-             saved_at desc, id desc";
+                 and split_part(document_number, ' ', 1) not in ('NC', 'ND')
+             union all
+             select d.customer_id, d.customer_code, d.customer_nif, d.customer_name, d.customer_address,
+                 d.customer_city, d.customer_postal_code, d.customer_country, n.invoice
+             from repeated n join documents d on d.company_id = current_company() and d.id = n.id
+             union all
+             select r.customer_id, r.customer_code, r.customer_nif, r.customer_name, r.customer_address,
+                 r.customer_city, r.customer_postal_code, r.customer_country, s.invoice
+             from received s join receipts r on r.company_id = current_company() and r.id = s.id
+         ) as customer
+             join documents i on i.company_id = current_company() and i.id = customer.invoice
+             cross join lateral (
+                 select case when customer.customer_nif = '999999990' then row(
+                     customer.customer_name, customer.customer_address, customer.customer_city,
+                     customer.customer_postal_code, customer.customer_country
+                 )::text end as identification, exists (
+                     select from cancellations
+                     where company_id = current_company() and document_id = i.id
+                 ) as is_cancelled
+             ) as about
+         order by customer_code, customer_nif, identification, is_cancelled,
+             i.saved_at desc, i.id desc";
     scope
         .for_each_row(tx, "customers_of_file", query, |row| {
             let mut customer = Customer {
@@ -524,10 +554,52 @@ async fn for_each_document(
         let mut next = first;
         while next <= last {
             let page = sqlx::query(
-                "select document_json(d) as document, cancellation_json(c) as cancellation
+                "select document_json(d) as document, cancellation_json(c) as cancellation,
+                     received.payments
                  from documents d
                      left join cancellations c
                          on c.company_id = current_company() and c.document_id = d.id
+                     -- What the receipts that count say that was received for this one, even after the period:
+                     -- `Payment` goes whenever, and only when, the database knows it (2783). With several
+                     -- documents and several ways of paying, nobody knows which money was for each one
+                     -- (docs/duvidas-at.md, 5.16). What was withheld stays in the receipt: in the invoice it has
+                     -- to be what its QR code says, which was printed without it (5.17).
+                     cross join lateral (
+                         select jsonb_agg(p.payments order by r.saved_at, r.id) as payments
+                         from receipt_lines l
+                             join receipts r on r.company_id = current_company() and r.id = l.receipt_id
+                             cross join lateral (
+                                 select not exists (
+                                     select from receipt_lines other
+                                     where other.company_id = current_company()
+                                         and other.receipt_id = r.id and other.document_id <> d.id
+                                 ) as is_alone
+                             ) a
+                             cross join lateral (
+                                 select coalesce(jsonb_agg(jsonb_build_object(
+                                         'mechanism', p.mechanism, 'amount', p.amount::text,
+                                         'date', to_char(p.date, 'YYYY-MM-DD')
+                                     ) order by p.line_number), '[]') as payments,
+                                     jsonb_agg(distinct jsonb_build_object(
+                                         'mechanism', p.mechanism, 'amount', l.amount::text,
+                                         'date', to_char(p.date, 'YYYY-MM-DD')
+                                     )) as ways
+                                 from receipt_payments p
+                                 where p.company_id = current_company() and p.receipt_id = r.id
+                             ) paid
+                             cross join lateral (
+                                 select case when a.is_alone then paid.payments else paid.ways end
+                                         as payments
+                                 where a.is_alone or jsonb_array_length(paid.ways) = 1 and not exists (
+                                     select from receipt_withholdings w
+                                     where w.company_id = current_company() and w.receipt_id = r.id
+                                 )
+                             ) p
+                         where l.company_id = current_company() and l.document_id = d.id and not exists (
+                             select from receipt_cancellations rc
+                             where rc.company_id = current_company() and rc.receipt_id = r.id
+                         )
+                     ) as received
                  where d.company_id = current_company() and d.series_id = $1
                      and d.number >= $2 and d.number < $2 + $3 and d.number <= $4
                  order by d.number limit all",
@@ -546,7 +618,92 @@ async fn for_each_document(
                 document.customer_code = customer_id(document.customer_id, &document.customer());
                 let lines = document.motor_lines()?;
                 let totals = document.motor_totals()?;
-                with_invoice(&document, cancellation.as_ref(), &lines, &totals, &mut then)?;
+                let payments: Option<Json<Vec<Vec<ReceiptPayment>>>> = row.try_get("payments")?;
+                let payments = payments.map_or_else(Vec::new, |Json(it)| it.concat());
+                let (payments, _) = received(&payments, &[])?;
+                let invoice = |invoice: &Invoice<'_>| {
+                    then(&Invoice {
+                        payments: &payments,
+                        ..*invoice
+                    })
+                };
+                with_invoice(&document, cancellation.as_ref(), &lines, &totals, invoice)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Writes the receipts of the period, and says how many there are. They have no signature, because SAF-T has no
+/// place for it yet (docs/duvidas-at.md, 5.6).
+async fn write_receipts<W: Write>(
+    tx: &mut PgConnection,
+    scope: &Scope,
+    saft: &mut SaftWriter<W>,
+) -> Result<u64, IssueError> {
+    // The totals come first, as with the documents.
+    let mut summary = ReceiptsSummary::default();
+    let mut receipts = 0;
+    for_each_receipt(tx, scope, |receipt| {
+        receipts += 1;
+        summary.add(receipt)
+    })
+    .await?;
+    if receipts > 0 {
+        saft.start_receipts(&summary)?;
+        for_each_receipt(tx, scope, |receipt| saft.receipt(receipt)).await?;
+    }
+    Ok(receipts)
+}
+
+/// Goes through the receipts of the period, series by series and in order.
+async fn for_each_receipt(
+    tx: &mut PgConnection,
+    scope: &Scope,
+    mut then: impl FnMut(&saft::Receipt<'_>) -> Result<(), SaftError>,
+) -> Result<(), IssueError> {
+    let series: Vec<(Uuid, i64, i64)> = sqlx::query_as(
+        "select s.id, r.first, r.last
+         from series s join (
+             select series_id, min(number) as first, max(number) as last from receipts
+             where company_id = current_company() and date between $1::date and $2::date
+             group by series_id
+         ) as r on r.series_id = s.id
+         where s.company_id = current_company()
+         order by s.code",
+    )
+    .bind(&scope.start_date)
+    .bind(&scope.end_date)
+    .fetch_all(&mut *tx)
+    .await?;
+    for (series, first, last) in series {
+        let mut next = first;
+        while next <= last {
+            let page = sqlx::query(
+                "select receipt_json(r) as receipt, to_jsonb(c) || jsonb_build_object(
+                         'saved_at', epoch(c.saved_at), 'content_hash', encode(c.content_hash, 'hex')
+                     ) as cancellation
+                 from receipts r
+                     left join receipt_cancellations c
+                         on c.company_id = current_company() and c.receipt_id = r.id
+                 where r.company_id = current_company() and r.series_id = $1
+                     and r.number >= $2 and r.number < $2 + $3 and r.number <= $4
+                 order by r.number limit all",
+            )
+            .bind(series)
+            .bind(next)
+            .bind(PAGE)
+            .bind(last)
+            .fetch(&mut *tx);
+            let mut page = Rows::new(page);
+            next += PAGE;
+            while let Some(row) = page.next().await? {
+                let Json(mut receipt): Json<Receipt> = row.try_get("receipt")?;
+                let cancellation: Option<Json<ReceiptCancellation>> =
+                    row.try_get("cancellation")?;
+                let cancellation = cancellation.map(|Json(cancellation)| cancellation);
+                receipt.customer_code = customer_id(receipt.customer_id, &receipt.customer());
+                receipt.with_saft(cancellation.as_ref(), &mut then)?;
             }
         }
     }

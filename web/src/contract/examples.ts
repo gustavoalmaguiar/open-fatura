@@ -1193,7 +1193,8 @@ export const examples = {
       "date": "2026-12-28",
       "problems": [],
       "to_confirm": [
-        "clock_behind"
+        "clock_behind",
+        "repeated_receipt"
       ],
       "totals": {
         "received": "579.74",
@@ -1207,6 +1208,14 @@ export const examples = {
           "field": null,
           "line": null,
           "pointer": "",
+          "value": null
+        },
+        {
+          "code": "repeated_receipt",
+          "detail": "Já há um recibo deste documento com o mesmo valor e a mesma data. Confirme que recebeu duas vezes antes de passar outro.",
+          "field": "document_id",
+          "line": 1,
+          "pointer": "/lines/0/document_id",
           "value": null
         }
       ]
@@ -1316,7 +1325,8 @@ export const examples = {
     },
     "body": {
       "confirmed": [
-        "clock_behind"
+        "clock_behind",
+        "repeated_receipt"
       ],
       "date": "2026-12-28",
       "lines": [
@@ -1665,12 +1675,12 @@ export const problems: Record<T.Code, T.Problem> = {
         "value": null
       },
       {
-        "code": "repeated_receipt",
-        "detail": "Já há um recibo deste documento com o mesmo valor e a mesma data. Confirme que recebeu duas vezes antes de passar outro.",
-        "field": "document_id",
-        "line": 1,
-        "pointer": "/lines/0/document_id",
-        "value": null
+        "code": "unusual_vat_rate",
+        "detail": "Confirme a região, o tipo de IVA e a taxa desta linha. Nesta região, a taxa que escreveu é a intermédia.",
+        "field": "vat_category",
+        "line": 2,
+        "pointer": "/lines/1/vat_category",
+        "value": "INT"
       }
     ],
     "retry_after": null,
@@ -1678,7 +1688,7 @@ export const problems: Record<T.Code, T.Problem> = {
     "support_id": null,
     "to_confirm": [
       "clock_behind",
-      "repeated_receipt"
+      "unusual_vat_rate"
     ]
   },
   series_closed: {
@@ -1692,7 +1702,7 @@ export const problems: Record<T.Code, T.Problem> = {
   },
   company_stopped: {
     "code": "company_stopped",
-    "detail": "Não se pode emitir nem exportar o SAF-T, porque um documento já emitido foi alterado. Avise quem gere o programa: é preciso um relatório técnico para continuar.",
+    "detail": "Não se pode emitir nem exportar o SAF-T, porque um documento já emitido foi alterado. Avise quem gere o programa: é preciso um relatório técnico para continuar. Se tiver de faturar entretanto, use o Portal das Finanças ou impressos de uma tipografia autorizada.",
     "errors": [],
     "retry_after": null,
     "status": 409,
@@ -1801,15 +1811,6 @@ export const problems: Record<T.Code, T.Problem> = {
   already_issued: {
     "code": "already_issued",
     "detail": "Este recibo já foi emitido. Se estiver errado, anule-o antes de passar outro.",
-    "errors": [],
-    "retry_after": null,
-    "status": 409,
-    "support_id": null,
-    "to_confirm": []
-  },
-  receipts_not_exported: {
-    "code": "receipts_not_exported",
-    "detail": "Este período tem recibos, e o programa ainda não os sabe pôr no SAF-T. Não se fez o ficheiro, porque ficava incompleto. Se pediu um ano, pode exportar os meses que não têm recibos. Ainda não há outra forma de o tirar neste programa.",
     "errors": [],
     "retry_after": null,
     "status": 409,

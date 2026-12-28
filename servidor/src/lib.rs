@@ -23,6 +23,7 @@ mod records;
 mod rows;
 mod saft;
 mod signer;
+mod warning;
 mod writing;
 
 pub use access::{
@@ -66,6 +67,7 @@ pub use received::{
 pub use records::{CustomerContent, ProductContent, RecordError, SavedCustomer, SavedProduct};
 pub use saft::{Export, ExportRequest, Period};
 pub use signer::{SignerError, SigningProgram};
+pub use warning::DocumentWarning;
 pub use writing::{
     Actor, CorrectionContent, CustomerChoice, DraftContent, DraftError, LineContent, OpenDraft,
     SaveDraft, SavedDraft,
@@ -75,7 +77,7 @@ use sqlx::migrate::{MigrateError, Migration, MigrationType, Migrator};
 use sqlx::{PgConnection, SqlSafeStr};
 
 /// Never change a migration that is already in `main`. Add another one.
-const MIGRATIONS: [(i64, &str, &str); 18] = [
+const MIGRATIONS: [(i64, &str, &str); 19] = [
     (1, "tables", include_str!("../migrations/0001_tables.sql")),
     (2, "issue", include_str!("../migrations/0002_issue.sql")),
     (3, "cancel", include_str!("../migrations/0003_cancel.sql")),
@@ -112,6 +114,11 @@ const MIGRATIONS: [(i64, &str, &str); 18] = [
         17,
         "signed receipts",
         include_str!("../migrations/0017_signed_receipts.sql"),
+    ),
+    (
+        18,
+        "vat rate warning",
+        include_str!("../migrations/0018_vat_rate_warning.sql"),
     ),
     (
         20,

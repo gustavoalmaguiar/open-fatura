@@ -2,6 +2,7 @@
 //! Someone asks for the SAF-T file. What is in it is tested in `servidor/tests/saft.rs`.
 
 use super::*;
+use crate::exports::HELD;
 
 /// The company of the server exports from a folder that no other test uses.
 async fn alone(limits: Limits) -> Connected {
@@ -222,11 +223,12 @@ async fn what_can_not_be_exported_says_why() {
         confirmed: &[],
     };
     it.issuer.issue_receipt(receipt).await.unwrap();
-    refuses(2026, Some(2), Code::ReceiptsNotExported).await;
-    refuses(2026, None, Code::ReceiptsNotExported).await;
     assert_eq!(exports_in_log(&server).await, 0);
-    let got = server.send(&export(&server, chefe, 2026, Some(1))).await;
-    assert_eq!(got.status, 200);
+    // The second one only has the receipt.
+    for month in [Some(1), Some(2), None] {
+        let got = server.send(&export(&server, chefe, 2026, month)).await;
+        assert_eq!(got.status, 200);
+    }
 
     it.change(first.id).await;
     // The first time it's found here, and then it's already known.
@@ -281,10 +283,14 @@ async fn a_file_that_takes_too_long_is_given_up() {
     let before = log::WRITTEN.with_borrow(Vec::len);
     let got = server.send(&ask).await;
     got.refuses(Request::ExportSaft, Code::InternalError);
-    // Whoever reads the log sees it once, and not that it goes on.
+    // Whoever reads the log sees it once. A busy machine can choose who says it.
     let written = log::WRITTEN.with_borrow(|it| it[before..].to_vec());
     assert_eq!(written.len(), 1, "{written:?}");
-    assert!(written[0].ends_with("was given up"), "{written:?}");
+    let either = ["was given up", "says how it ends"];
+    assert!(
+        either.iter().any(|it| written[0].ends_with(it)),
+        "{written:?}"
+    );
     // What stopped it is still there. By itself, it would only end after waiting for Postgres for 10 seconds.
     is_empty_in(&server, LONG / 4).await;
     admin.execute("rollback").await.unwrap();
@@ -337,34 +343,26 @@ async fn only_some_files_are_made_at_a_time() {
 #[tokio::test]
 async fn nobody_waits_while_a_file_is_written() {
     let server = alone(Limits::default()).await;
-    let mut it = Issuing::new(&server).await;
-    for _ in 0..4 {
-        it.issue_long("2026-01-31").await;
-    }
-    let ticking = tokio::spawn(async {
-        loop {
-            let start = Instant::now();
-            sleep(SHORT / 50).await;
-            LONGEST.set(LONGEST.get().max(start.elapsed()));
-        }
-    });
+    let invoice = Issuing::new(&server).await.issue_on("2026-01-31", "").await;
+    let held = server.place.outside.temporary.join(HELD);
+    fs::write(&held, "").unwrap();
+    let mut making = server.connect().await;
     let ask = export(&server, &server.company.chefe, 2026, None);
-    let mut found = vec![];
-    // More than once, because a busy computer also makes everybody wait.
-    for _ in 0..3 {
-        LONGEST.set(Duration::ZERO);
-        let start = Instant::now();
-        assert_eq!(server.send(&ask).await.status, 200);
-        found.push((LONGEST.get(), start.elapsed()));
+    making.write_all(&ask.bytes()).await.unwrap();
+    // The folder of the file is there, besides the one that holds it.
+    let limit = Instant::now() + LONG;
+    // If the file goes on by itself, what matters is said below.
+    while held.exists() && left_over(&server) < 2 {
+        assert!(Instant::now() < limit, "nobody makes the file");
+        sleep(SHORT / 10).await;
     }
-    ticking.abort();
-    let is_short = |&(longest, all): &(Duration, Duration)| longest < all / 10;
-    assert!(found.iter().any(is_short), "{found:?}");
-}
-
-thread_local! {
-    /// The longest that something else waited.
-    static LONGEST: std::cell::Cell<Duration> = const { std::cell::Cell::new(Duration::ZERO) };
+    let request = Request::GetDocument;
+    let ask = asking(server.company.id, request, invoice.id, &Value::Null);
+    let got = server.send(&ask.signed_in(&server.company.ana)).await;
+    assert_eq!(got.status, 200);
+    assert!(held.exists(), "it only got an answer after the file");
+    fs::remove_file(&held).unwrap();
+    assert_eq!(read_all(&mut making).await[0].status, 200);
 }
 
 /// Someone who doesn't work there gets no place, or could keep it from whoever does.

@@ -1012,12 +1012,47 @@ fn the_text_says_what_the_value_is() {
     assert!(problem.detail.contains("2027-01-15"));
 }
 
+/// Whoever wrote the right rate, and left the kind of VAT as it was, isn't told to change the rate.
+#[test]
+fn an_odd_vat_rate_says_what_may_be_wrong() {
+    for (value, ends) in [
+        ("INT", "Nesta região, a taxa que escreveu é a intermédia."),
+        ("RED", "Nesta região, a taxa que escreveu é a reduzida."),
+        ("NOR", "Nesta região, a taxa que escreveu é a normal."),
+        (
+            "PT",
+            "Com este tipo de IVA, a taxa que escreveu é a do continente.",
+        ),
+        (
+            "PT-AC, PT-MA",
+            "Com este tipo de IVA, a taxa que escreveu é a dos Açores ou a da Madeira.",
+        ),
+        (
+            "PT-AC INT",
+            "A taxa que escreveu é a intermédia dos Açores.",
+        ),
+        (
+            "PT-AC RED, PT-MA RED",
+            "A taxa que escreveu é a reduzida dos Açores ou a reduzida da Madeira.",
+        ),
+        (
+            "12.5",
+            "Nesta região e com este tipo de IVA, conhecemos 12,5%. Se recebeu antes da fatura, conta a taxa do dia em que recebeu.",
+        ),
+    ] {
+        let detail = FieldCode::UnusualVatRate.detail(Some(value));
+        let asks = "Confirme a região, o tipo de IVA e a taxa desta linha. ";
+        assert_eq!(detail, format!("{asks}{ends}"));
+    }
+}
+
 /// A warning to confirm is also in the other list, with its place.
 #[test]
 fn a_warning_has_the_same_name_in_both_lists() {
     for (warning, code) in [
         (Warning::FutureDate, FieldCode::FutureDate),
         (Warning::ClockBehind, FieldCode::ClockBehind),
+        (Warning::UnusualVatRate, FieldCode::UnusualVatRate),
         (Warning::RepeatedReceipt, FieldCode::RepeatedReceipt),
     ] {
         assert_eq!(json!(warning), json!(code));
@@ -1276,6 +1311,23 @@ fn what_nobody_in_the_company_can_do_says_who_can() {
             code.detail().contains("quem gere esta instalação"),
             "{code:?}"
         );
+    }
+}
+
+/// The company still has to invoice while it's stopped (Decreto-Lei n.º 28/2019, articles 4-A(1) and 4(4)).
+#[test]
+fn a_stopped_company_knows_who_to_call_and_how_to_invoice() {
+    for text in [
+        Code::CompanyStopped.detail(),
+        &FieldCode::CompanyStopped.detail(None),
+    ] {
+        for part in [
+            "quem gere o programa",
+            "Portal das Finanças",
+            "impressos de uma tipografia autorizada",
+        ] {
+            assert!(text.contains(part), "{text}");
+        }
     }
 }
 

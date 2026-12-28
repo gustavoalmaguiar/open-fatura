@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use crate::issue::CorrectionError;
 use crate::letters::{is_blank, missing_letters};
-use open_fatura_motor::{Decimal, Warning, is_date, parse_decimal};
+use open_fatura_motor::{Decimal, is_date, parse_decimal};
 use serde::{Serialize, Serializer};
 use std::fmt;
 
@@ -17,8 +17,9 @@ pub struct FieldProblem {
     pub field: Option<&'static str>,
     /// What whoever explains it has to mention: the least number of characters in
     /// [`ProblemCode::TooShort`], the first day in [`ProblemCode::DateBeforeLast`], and the characters
-    /// in [`ProblemCode::CannotPrint`] what is left in
-    /// [`ProblemCode::LeavesCents`] or [`ProblemCode::CentsForAnotherNote`] and the notes in [`ProblemCode::DebitNotesStay`].
+    /// in [`ProblemCode::CannotPrint`], what is left in [`ProblemCode::LeavesCents`] or
+    /// [`ProblemCode::CentsForAnotherNote`], the notes in [`ProblemCode::DebitNotesStay`], and what
+    /// would go in that field in [`ProblemCode::UnusualVatRate`].
     pub value: Option<String>,
 }
 
@@ -44,15 +45,6 @@ impl FieldProblem {
         Self {
             line: Some(line),
             ..self
-        }
-    }
-}
-
-impl From<Warning> for FieldProblem {
-    fn from(warning: Warning) -> Self {
-        match warning {
-            Warning::FutureDate => Self::new(ProblemCode::FutureDate, "date"),
-            Warning::ClockBehind => Self::anywhere(ProblemCode::ClockBehind),
         }
     }
 }
@@ -132,6 +124,12 @@ pub enum ProblemCode {
     /// Only a warning, but someone has to confirm that the clock is right (Despacho n.º 8632/2014,
     /// 3.4.3).
     ClockBehind,
+    /// Only a warning, but someone has to confirm it: it isn't the VAT rate that we know for this region and
+    /// this date (Código do IVA, article 18). Our list may be missing a regional budget. It's in the field that
+    /// may be wrong: the kind of VAT, the region or the rate.
+    UnusualVatRate,
+    /// Only a warning: the line costs nothing. A gift can also have VAT (Código do IVA, article 3(3)(f)).
+    FreeLine,
     /// Only a warning, in a note for everything that is left of an invoice: the rounding of the notes before it
     /// doesn't let it take the last cents (docs/duvidas-at.md, 7.1).
     LeavesCents,
@@ -189,6 +187,8 @@ impl ProblemCode {
             Self::Refused => "refused",
             Self::FutureDate => "future_date",
             Self::ClockBehind => "clock_behind",
+            Self::UnusualVatRate => "unusual_vat_rate",
+            Self::FreeLine => "free_line",
             Self::LeavesCents => "leaves_cents",
             Self::CentsForAnotherNote => "cents_for_another_note",
             Self::DebitNotesStay => "debit_notes_stay",
@@ -251,6 +251,8 @@ impl fmt::Display for ProblemCode {
                 "after this document, the series refuses any other with a date before this one"
             }
             Self::ClockBehind => "the clock is behind the last document of the company",
+            Self::UnusualVatRate => "it isn't the usual VAT rate in this region and on this date",
+            Self::FreeLine => "the line costs nothing, and a gift may have VAT",
             Self::LeavesCents => "after the notes before it, this one can't take the last cents",
             Self::CentsForAnotherNote => "another note would take the last cents",
             Self::DebitNotesStay => "it doesn't take what the debit notes added",

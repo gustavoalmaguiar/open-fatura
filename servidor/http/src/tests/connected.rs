@@ -941,6 +941,45 @@ async fn a_session_that_ends_meanwhile_is_no_answer() {
     got.refuses(Request::GetSession, Code::SignedOut);
 }
 
+/// The first line of the log promises another one. If nothing ever comes back, that one says so, with the same
+/// `support_id` that the person has.
+#[tokio::test]
+async fn what_never_ends_is_in_the_log_with_its_request() {
+    let place = Arc::new(Place::new().await);
+    let limits = Limits {
+        answer: 10 * SHORT,
+        // Long after, or a machine that stops for a moment would see the two at the same time.
+        longest: 40 * SHORT,
+        ..Limits::default()
+    };
+    let server = Connected::start_in(place, limits, Screens::default()).await;
+    let invoice = Issuing::new(&server).await.issue().await;
+    let mut admin = server.place.postgres.connect(ADMIN).await;
+    let lock = "begin; lock table documents in access exclusive mode";
+    admin.execute(lock).await.unwrap();
+    let request = Request::GetDocument;
+    let ask = asking(server.company.id, request, invoice.id, &Value::Null);
+    let got = server.send(&ask.signed_in(&server.company.ana)).await;
+    let problem = got.refuses(request, Code::InternalError);
+    let id = problem.support_id.unwrap();
+    let of_it = || -> Vec<String> {
+        let lines = log::WRITTEN.with_borrow(Vec::clone).into_iter();
+        lines.filter(|it| it.starts_with(&id)).collect()
+    };
+    let limit = Instant::now() + LONG;
+    while of_it().len() < 2 && Instant::now() < limit {
+        sleep(SHORT).await;
+    }
+    let [first, second] = &of_it()[..] else {
+        panic!("{:?}", of_it());
+    };
+    assert!(first.ends_with("another line says how it ends"), "{first}");
+    assert!(
+        second.ends_with("it never ended, and was given up"),
+        "{second}"
+    );
+}
+
 /// Looking at the session and answering have one time for both, or a proxy would give up first.
 #[tokio::test]
 async fn nobody_waits_twice() {

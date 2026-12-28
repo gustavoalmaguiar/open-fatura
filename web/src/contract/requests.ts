@@ -491,7 +491,7 @@ export const exportSaft = (entry: string, company: string, body: T.ExportSaft, s
     address: path`/app/companies/${company}/saft`,
     statuses: [200],
     fields: ['file_name'],
-    errors: ['signed_out', 'other_entry', 'must_change_password', 'not_allowed', 'not_found', 'invalid_period', 'receipts_not_exported', 'nothing_to_export', 'company_stopped', 'no_producer'],
+    errors: ['signed_out', 'other_entry', 'must_change_password', 'not_allowed', 'not_found', 'invalid_period', 'nothing_to_export', 'company_stopped', 'no_producer'],
     entry, body, signal,
   })
 

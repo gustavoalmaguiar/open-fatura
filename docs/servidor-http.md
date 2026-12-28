@@ -180,7 +180,7 @@ Uma variável começada por `OPEN_FATURA_` que o programa não conheça é recus
 - **Ninguém pede nem mostra uma palavra-passe.** Um código aparece uma só vez, e só num terminal. Nada disto se escreve nos argumentos, que qualquer pessoa na mesma máquina consegue ver.
 - **O NIF não se corrige depois**, nem o código de utilizador. Se o último algarismo do NIF não for o esperado, o comando avisa antes de continuar.
 - **Uma empresa é sempre inventada, e só serve para desenvolver.** Os documentos não são faturas, e nenhuma empresa verdadeira pode usar o programa, nem em formação ([dúvida 6.1](duvidas-at.md)).
-- **Todas as séries são de formação**, até o programa estar certificado. Uma série não se apaga nem muda, e o código nunca se repete na mesma empresa para o mesmo tipo de documento, nem noutro programa ([Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf), 1.8). Uma empresa inventada não tem outros programas, por isso o comando só confere as séries deste. Por agora, só há faturas (`FT`), notas de crédito (`NC`), notas de débito (`ND`) e recibos (`RG`). Para passar recibos é preciso uma série `RG`, que só se cria com este comando. Os recibos ainda não têm PDF, e um período que os tenha ainda não se exporta.
+- **Todas as séries são de formação**, até o programa estar certificado. Uma série não se apaga nem muda, e o código nunca se repete na mesma empresa para o mesmo tipo de documento, nem noutro programa ([Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf), 1.8). Uma empresa inventada não tem outros programas, por isso o comando só confere as séries deste. Por agora, só há faturas (`FT`), notas de crédito (`NC`), notas de débito (`ND`) e recibos (`RG`). Para passar recibos é preciso uma série `RG`, que só se cria com este comando. Os recibos ainda não têm PDF.
 - **Não comuniques nenhuma série à AT.** Antes do certificado não comunicamos nenhuma, nem de formação. É escolha nossa: a AT não respondeu a essa parte ([dúvida 6.2](duvidas-at.md)). O ATCUD leva o código que a AT dá ao comunicar. Em vez dele, o programa põe um que começa por `FORMACAO`, para ninguém o tomar por um da AT, e não aceita outro.
 - **Antes de `reset-access`, confirma por um meio em que confies que é mesmo a pessoa que o pede.** O que ele não resolve está em [base-de-dados.md](base-de-dados.md#entrar).
 
@@ -303,6 +303,12 @@ Conferir demora cerca de 8 segundos por cada 100 mil documentos, numa máquina o
 A verificação não tem um prazo, porque uma empresa grande pode demorar muito e tem de ser conferida até ao fim. Em vez disso, uma segunda ligação pergunta ao Postgres, a cada minuto, se a primeira ainda está a trabalhar. Se ele não responder ou já não a conhecer três vezes seguidas, a verificação desiste e volta a tentar.
 
 **Se uma empresa parar**, não emite nem anula, mas os outros documentos continuam a ver-se. Não apagues nada, guarda uma cópia da base de dados como está e avisa quem produz o programa. A lei só deixa voltar a usá-lo depois de o **produtor** fazer um relato técnico a identificar o que aconteceu ([Decreto-Lei n.º 28/2019](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Decreto_Lei_28_2019.pdf), artigo 11.º, n.º 2, alínea c)): quem instala não o pode fazer por ele. O relato envia-se à AT, pelo e-Balcão ([dúvida 4.5](duvidas-at.md)). O que é preciso repor está em [Encontrar alterações](base-de-dados.md#encontrar-alterações). Ainda não há um comando para voltar a abrir a empresa, e [a razão está no fim](#o-que-falta-ligar). Enquanto só houver documentos de formação, continua noutra base de dados e guarda esta como está.
+
+**Depois da certificação, uma empresa parada continua a ter de passar faturas.** Pode passá-las no Portal das Finanças ([Decreto-Lei n.º 28/2019](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Decreto_Lei_28_2019.pdf), artigo 4.º-A, n.º 1) ou em impressos de uma tipografia autorizada, que depois se recuperam para o programa (artigo 4.º, n.º 4; [Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf), 2.4). Lemos que os dois servem durante a paragem ([dúvida 4.10](duvidas-at.md)). O programa di-lo a quem tenta emitir, mas nessa altura é tarde para os preparar. Por isso, garante antes que cada empresa:
+
+- consegue abrir "Faturas e Recibos > Emitir" no Portal das Finanças, sem emitir nada. A AT abriu-o às empresas por fases, e não encontrámos nenhum aviso de que já chegou a todas;
+- tem um livro de faturas de uma tipografia autorizada, de reserva;
+- sabe a quem ligar.
 
 ### Quem produz o programa
 
@@ -526,6 +532,8 @@ O primeiro valor é o `support_id` de um erro interno. O endereço é o da tabel
 
 Se ninguém conseguir usar o programa e os registos tiverem `OtherSite`, o endereço em `OPEN_FATURA_ORIGIN` pode não ser o que as pessoas abrem. A linha acaba com o que o programa esperava: `expected https://faturas.exemplo.pt`.
 
+**Um pedido que demora mais de 55 segundos pode ter duas linhas**, com o mesmo primeiro valor. A primeira diz que já ninguém espera (`nobody waits any longer`), e a segunda diz como acabou. Numa emissão, só a segunda diz se o documento saiu. **Se ela faltar, ou vier com `InternalError`, isso não prova que o documento não saiu:** repete-se o mesmo pedido, que nunca emite um segundo documento, ou procura-se o documento. A segunda também sai quando não há resultado nenhum: `it panicked after nobody waited`, ou `it never ended, and was given up` ao fim de 5 minutos. Só não sai se o próprio programa parar antes. Quando se desiste de um ficheiro SAF-T, há uma só: escreve-a quem desistir primeiro, o programa que o faz ou quem espera por ele.
+
 Os pedidos nunca esperam pelos registos. Se quem os guarda deixar de ler, ficam em fila até 10 000 linhas. As seguintes perdem-se, e uma linha diz quantas foram.
 
 ### O ficheiro SAF-T
@@ -655,7 +663,7 @@ O programa compila-se com um perfil próprio, `servidor`. No `release`, um `pani
 | Segue | A ligação cai com a emissão a meio | A emissão acaba, e repetir o pedido dá o mesmo documento |
 | Chega | Quem não é administrador nem só lê pede o SAF-T | `not_allowed`. De outra empresa, `not_found` |
 | Encontra | Um mês sem documentos | `nothing_to_export`, com o que a AT pede nesse caso |
-| Encontra | Um mês só com recibos, de faturas do mês anterior | `receipts_not_exported`, e nunca "não há documentos" |
+| Encontra | Um mês só com recibos, de faturas do mês anterior | Há ficheiro, com os recibos e o cliente. O ecrã tem de lembrar que a falta de faturas se diz à AT ([contrato](contrato.md)) |
 | Encontra | Dois ficheiros SAF-T já a ser feitos, ou um da mesma empresa | O seguinte espera 2 segundos, e depois recebe `try_again` |
 | Encontra | Oito ficheiros SAF-T ainda no disco, ou dois da mesma empresa | O mesmo |
 | Chega | Quem não trabalha na empresa pede o SAF-T dela vezes sem conta | `not_found`, sem ocupar nenhum lugar dela |
@@ -705,7 +713,8 @@ Cada pedido tem o seu lugar em `answer`, em `app.rs`. Um que falte não compila.
 E também:
 
 - [os dados do produtor](#quem-produz-o-programa), sem os quais nada se emite;
-- um contacto de quem gere a instalação, configurado por quem a aloja, para o ecrã de entrada e as recusas que mandam falar com essa pessoa (`only_installation`, `code_for_oneself`). Por agora, os textos só dizem "quem gere esta instalação";
+- um contacto de quem gere a instalação, configurado por quem a aloja, para o ecrã de entrada e as recusas que mandam falar com essa pessoa (`only_installation`, `code_for_oneself`, `company_stopped`, `key_reused`, `key_not_proved`). Por agora, os textos só dizem "quem gere esta instalação" ou "quem gere o programa";
+- recuperar para o programa as faturas passadas em impressos enquanto ele não podia emitir (Despacho, 2.4);
 - voltar a abrir uma empresa que parou. A lei só o permite depois de o produtor fazer o relato técnico, que se envia à AT pelo e-Balcão ([dúvida 4.5](duvidas-at.md)), e hoje o programa não consegue saber se foi ele que o fez: um comando que aceitasse qualquer texto servia para esconder uma alteração. Falta:
   - o produtor assinar cada relato, com uma chave que não seja a das faturas, a dizer a empresa e as falhas a que responde;
   - guardar com a falha fechada quem a fechou e o relato, sem nunca mais se poderem mudar;

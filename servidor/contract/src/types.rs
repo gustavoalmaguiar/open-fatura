@@ -992,6 +992,9 @@ pub enum Warning {
     FutureDate,
     /// The clock of the server is behind the last document (3.4.3).
     ClockBehind,
+    /// Only in an invoice or in a note that corrects just the VAT, and our choice: some line has a VAT rate that isn't the one we know for its region
+    /// and dates (Código do IVA, article 18). Our list may be missing a regional budget.
+    UnusualVatRate,
     /// Only when issuing a receipt, and our choice: there is already another one, that still counts, with
     /// the same document, the same amount in its line and the same date in some payment. Without payments,
     /// it's the date of the receipt. Asking again with the same identifier never gives this.

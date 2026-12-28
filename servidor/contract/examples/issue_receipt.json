@@ -36,7 +36,8 @@
     ],
     "waives_withholding": false,
     "confirmed": [
-      "clock_behind"
+      "clock_behind",
+      "repeated_receipt"
     ]
   },
   "status": 200,

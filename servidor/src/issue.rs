@@ -5,15 +5,16 @@ use crate::draft::{Draft, DraftCustomer};
 use crate::integrity::{Keys, Problem, Stored};
 use crate::letters::{blank_field, unprintable};
 use crate::print::PrintingError;
+use crate::problem::FieldProblem;
 use crate::rows::Rows;
 use crate::saft::{is_generated, product, with_invoice};
 use crate::signer::{SignerError, SigningProgram};
+use crate::warning::{DocumentWarning, unusual_rates};
 use crate::writing::begin_to_write;
 use open_fatura_motor::saft::{Address, InvoiceStatus, InvoiceType, SaftError};
 use open_fatura_motor::{
     Amounts, Clock, Decimal, DocumentNumber, ExemptionReason, LastDocument, NextDocument,
-    NumberingError, PublicKey, QrError, QrFields, SeriesState, SignedFields, Totals, Warning,
-    totals,
+    NumberingError, PublicKey, QrError, QrFields, SeriesState, SignedFields, Totals, totals,
 };
 use sqlx::postgres::{PgConnection, PgPool, PgRow};
 use sqlx::types::Json;
@@ -62,7 +63,11 @@ pub enum IssueError {
     /// Later notes over the same invoice count with this one. They have to be cancelled first.
     HasLaterNotes,
     /// Someone has to confirm all of these. Ask again with them in `confirmed`.
-    NeedsConfirmation(Vec<Warning>),
+    NeedsConfirmation {
+        warnings: Vec<DocumentWarning>,
+        /// What each one is about. There can be several lines for the same one.
+        details: Vec<FieldProblem>,
+    },
     Numbering(NumberingError),
     /// Something in the draft isn't valid. It has the SAF-T name of the field.
     Invalid(SaftError),
@@ -95,8 +100,6 @@ pub enum IssueError {
     InvalidDay(&'static str),
     /// There is no such year or month, or it hasn't started yet.
     InvalidPeriod,
-    /// The period has receipts, and the file would be missing them. It's only until they can be exported.
-    HasReceiptsToExport,
     /// The period has no documents, and no receipts either. There is no file, or someone could take an empty one
     /// for what the AT asks when a company issued nothing (Decreto-Lei n.º 198/2012, article 3(9)).
     NothingToExport,
@@ -247,7 +250,9 @@ impl fmt::Display for IssueError {
             Self::HasCorrections => f.write_str("the document has notes that still count"),
             Self::HasReceipts => f.write_str("the document has receipts that still count"),
             Self::HasLaterNotes => f.write_str("there are later notes that count with this one"),
-            Self::NeedsConfirmation(_) => f.write_str("the date or the clock needs confirmation"),
+            Self::NeedsConfirmation { .. } => {
+                f.write_str("the date, the clock or a VAT rate needs confirmation")
+            }
             Self::Numbering(error) => error.fmt(f),
             Self::Invalid(error) => error.fmt(f),
             Self::Qr(error) => error.fmt(f),
@@ -264,9 +269,6 @@ impl fmt::Display for IssueError {
             Self::InvalidDay(field) => write!(f, "there is no such day in {field}"),
             Self::InvalidPeriod => f.write_str("there is no such period, or it hasn't started"),
             Self::InvalidCursor => f.write_str("it doesn't say where the list goes on"),
-            Self::HasReceiptsToExport => {
-                f.write_str("the period has receipts, which can't be exported yet")
-            }
             Self::NothingToExport => f.write_str("the period has no documents"),
             Self::File(error) => error.fmt(f),
             Self::Database(error) => error.fmt(f),
@@ -410,7 +412,7 @@ pub struct IssueRequest<'a> {
     /// The [`Draft::fingerprint`] of what the user saw.
     pub seen: &'a str,
     /// The warnings that the user saw and accepted.
-    pub confirmed: &'a [Warning],
+    pub confirmed: &'a [DocumentWarning],
 }
 
 /// Issues documents. Nothing else in the application does.
@@ -559,9 +561,10 @@ impl Issuer {
         content: &Draft,
         lines: &[MotorLine],
         totals: &Totals,
-    ) -> Result<(Document, Vec<Warning>), IssueError> {
-        let (document, warnings) =
+    ) -> Result<(Document, Vec<FieldProblem>), IssueError> {
+        let (document, mut warnings) =
             series.next(last, company, draft, content, totals, &self.producer)?;
+        warnings.extend(unusual_rates(content, &document.date));
         let invoice_date = content.corrects.as_ref().map(|it| it.date.as_str());
         check(&document, invoice_date, lines, totals)?;
         let copied = match &content.corrects {
@@ -793,13 +796,22 @@ pub(crate) async fn begin_as(
 }
 
 /// Nothing goes on until someone confirms every warning.
-pub(crate) fn confirm(warnings: &[Warning], confirmed: &[Warning]) -> Result<(), IssueError> {
-    let mut unconfirmed = warnings.to_vec();
+pub(crate) fn confirm(
+    warnings: &[FieldProblem],
+    confirmed: &[DocumentWarning],
+) -> Result<(), IssueError> {
+    let mut unconfirmed = DocumentWarning::among(warnings);
     unconfirmed.retain(|warning| !confirmed.contains(warning));
     if unconfirmed.is_empty() {
         Ok(())
     } else {
-        Err(IssueError::NeedsConfirmation(unconfirmed))
+        let is_missing = |it: &&FieldProblem| {
+            DocumentWarning::from_code(it.code).is_some_and(|it| unconfirmed.contains(&it))
+        };
+        Err(IssueError::NeedsConfirmation {
+            details: warnings.iter().filter(is_missing).cloned().collect(),
+            warnings: unconfirmed,
+        })
     }
 }
 
@@ -809,8 +821,9 @@ pub(crate) async fn log_confirmed(
     company: Uuid,
     user_code: &str,
     document: Uuid,
-    warnings: &[Warning],
+    warnings: &[FieldProblem],
 ) -> Result<(), sqlx::Error> {
+    let warnings = DocumentWarning::among(warnings);
     for warning in warnings {
         sqlx::query(
             "insert into audit_log (company_id, user_code, action, details)
@@ -819,8 +832,9 @@ pub(crate) async fn log_confirmed(
         .bind(company)
         .bind(user_code)
         .bind(match warning {
-            Warning::FutureDate => "confirmed a date in the future",
-            Warning::ClockBehind => "confirmed a clock that is behind",
+            DocumentWarning::FutureDate => "confirmed a date in the future",
+            DocumentWarning::ClockBehind => "confirmed a clock that is behind",
+            DocumentWarning::UnusualVatRate => "confirmed an unusual VAT rate",
         })
         .bind(document)
         .execute(&mut *tx)
@@ -1019,7 +1033,7 @@ impl Series {
         draft: &Draft,
         totals: &Totals,
         producer: &Producer,
-    ) -> Result<(Document, Vec<Warning>), IssueError> {
+    ) -> Result<(Document, Vec<FieldProblem>), IssueError> {
         if self.closed {
             return Err(IssueError::SeriesClosed);
         }
@@ -1102,7 +1116,8 @@ impl Series {
             lines,
             content_hash: String::new(),
         };
-        Ok((document, next.warnings))
+        let warnings = next.warnings.into_iter().map(FieldProblem::from);
+        Ok((document, warnings.collect()))
     }
 }
 
@@ -1114,9 +1129,8 @@ pub(crate) fn is_recent(date: &str) -> bool {
 /// Whether SAF-T can have the document. Afterwards it can't be corrected, and it would block the
 /// file of its whole period.
 ///
-/// It doesn't compare the VAT rates with the ones in the engine. That list may be missing a regional
-/// budget, and refusing a rate that is right would stop someone from invoicing. The screen is what
-/// has to warn about a rate that isn't in the list.
+/// It doesn't refuse a VAT rate that isn't in the list of the engine, which may be missing a regional
+/// budget. In an invoice, someone has to confirm it (`unusual_rates`).
 fn check(
     document: &Document,
     invoice_date: Option<&str>,
