@@ -70,4 +70,5 @@ Repete quase todo o [n.º 25120/2026](https://info.portaldasfinancas.gov.pt/pt/i
 Os textos deixam algumas coisas em aberto, e este ficheiro mostra como a própria AT as faz:
 - uma nota de débito que corrige uma fatura de outubro leva a data da nota, de dezembro (`1N 8/00001`);
 - o desconto por período não refere nenhuma fatura: o período vai no motivo (`2T A/2`);
-- os totais do ficheiro não são arredondados aos cêntimos.
+- os totais do ficheiro não são arredondados aos cêntimos;
+- os dois recibos, que não são do IVA de caixa, separam o IVA de cada linha (`PGT 1T1/1` e `PGT 1T1/2`). Nós não o fazemos ([dúvida 5.7](duvidas-at.md)).

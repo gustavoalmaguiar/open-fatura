@@ -376,12 +376,6 @@ impl<W: Write> SaftWriter<W> {
         if !self.customers.contains(receipt.customer_id) {
             return Err(SaftError::NotInTables("CustomerID"));
         }
-        // One that was cancelled adds nothing, and has to be in the file (2798).
-        if receipt.status.status != InvoiceStatus::Cancelled {
-            for line in receipt.lines {
-                self.check_received(line.document)?;
-            }
-        }
         self.written_receipts.add(receipt)?;
         write_receipt(&mut self.xml, receipt)
     }
@@ -447,17 +441,6 @@ impl<W: Write> SaftWriter<W> {
             _ => {}
         }
         self.last_numbers.insert(series, sequence);
-        Ok(())
-    }
-
-    /// Refuses a credit note, which would count as money that came in (4.4.4.14.4). It only knows the ones
-    /// of a type that is in the file.
-    fn check_received(&self, document: &str) -> Result<(), SaftError> {
-        let kind = DocumentNumber::parse(document).ok().map(|it| it.kind);
-        let credit_note = InvoiceType::CreditNote.code();
-        if kind.is_some_and(|kind| self.kinds.get(kind) == Some(&credit_note)) {
-            return Err(SaftError::InvalidField("OriginatingON"));
-        }
         Ok(())
     }
 
@@ -623,6 +606,10 @@ fn write_receipt<W: Write>(xml: &mut Xml<W>, receipt: &Receipt<'_>) -> Result<()
         xml.tag("<Line>\n")?;
         xml.text("LineNumber", &number.to_string(), 10)?;
         xml.tag("<SourceDocumentID>\n")?;
+        // It isn't money that came in, and would go to debit (4.4.4.14.4).
+        if line.document_kind == Some(InvoiceType::CreditNote) {
+            return Err(SaftError::InvalidField("OriginatingON"));
+        }
         // Any text: it may be from another program (4.4.4.14.2.1), or unknown (2790).
         xml.text("OriginatingON", line.document, 60)?;
         write_date(xml, "InvoiceDate", line.document_date)?;

@@ -1335,6 +1335,7 @@ fn the_rate_of_a_vat_only_line_is_in_the_tax_table() {
 
 const RECEIVED: [ReceiptLine<'static>; 1] = [ReceiptLine {
     document: "FT A/1",
+    document_kind: Some(InvoiceType::Invoice),
     document_date: "2026-03-10",
     amount: Decimal::from_parts(12300, 0, 0, false, 2),
 }];
@@ -1389,6 +1390,7 @@ fn a_receipt_says_what_was_received() {
         },
         ReceiptLine {
             document: "ND A/7",
+            document_kind: Some(InvoiceType::DebitNote),
             document_date: "2025-12-30",
             amount: dec("10.5"),
         },
@@ -1450,6 +1452,7 @@ fn a_receipt_can_be_of_a_document_from_somewhere_else() {
     ] {
         let lines = [ReceiptLine {
             document,
+            document_kind: None,
             document_date,
             ..RECEIVED[0]
         }];
@@ -1739,83 +1742,33 @@ fn an_invoice_and_a_receipt_can_not_share_a_code() {
     }
 }
 
-/// It isn't money that came in, and would go to debit (4.4.4.14.4). But one that was cancelled adds
-/// nothing, and has to be in the file whole (AT, frequently asked question 2798).
+/// It isn't money that came in, and would go to debit (4.4.4.14.4). The text of the number doesn't say
+/// what it is: each program has its own codes.
 #[test]
 fn a_receipt_is_not_of_a_credit_note() {
-    let line = line("1", "100", "0", VatCategory::Normal);
-    let document_totals = totals(std::slice::from_ref(&line)).unwrap();
-    let sold = [invoice_line(&line)];
-    let references = [Reference::Invoice {
-        number: "FT A/1",
-        reason: Some("Devolução"),
-    }];
-    let returned = [InvoiceLine {
-        references: &references,
-        ..sold[0]
-    }];
-    let normal = invoice("FT A/1", &sold, &document_totals);
-    let invoices = [
-        normal,
-        Invoice {
-            kind: InvoiceType::CreditNote,
-            ..invoice("NC A/1", &returned, &document_totals)
-        },
-        Invoice {
-            kind: InvoiceType::DebitNote,
-            ..invoice("ND A/1", &returned, &document_totals)
-        },
-    ];
-    let mut sales = SalesSummary::default();
-    for invoice in &invoices {
-        sales.add(invoice).unwrap();
-    }
-    for (document, refused) in [
-        ("FT A/1", None),
-        ("ND A/1", None),
-        // From before this file, but the series says enough.
-        ("FT A/0", None),
-        ("NC A/9", Some("OriginatingON")),
-        ("NC B/1", Some("OriginatingON")),
+    for (document_kind, is_good) in [
+        (Some(InvoiceType::Invoice), true),
+        (Some(InvoiceType::SimplifiedInvoice), true),
+        (Some(InvoiceType::DebitNote), true),
+        (None, true),
+        (Some(InvoiceType::CreditNote), false),
     ] {
         let lines = [
             RECEIVED[0],
             ReceiptLine {
-                document,
+                document: "NC A/1",
+                document_kind,
                 ..RECEIVED[0]
             },
         ];
-        let receipt = receipt("RG A/1", "RGDF7T5H-1", &lines);
-        let mut summary = ReceiptsSummary::default();
-        summary.add(&receipt).unwrap();
-        let mut saft = ready(&sales);
-        for invoice in &invoices {
-            saft.invoice(invoice).unwrap();
+        let result = receipt("RG A/1", "RGDF7T5H-1", &lines).check();
+        match is_good {
+            true => result.unwrap(),
+            false => assert!(matches!(
+                result,
+                Err(SaftError::InvalidField("OriginatingON"))
+            )),
         }
-        saft.start_receipts(&summary).unwrap();
-        let field = match saft.receipt(&receipt) {
-            Ok(()) => None,
-            Err(SaftError::InvalidField(field)) => Some(field),
-            Err(error) => panic!("{error}"),
-        };
-        assert_eq!(field, refused, "{document}");
-
-        let cancelled = Receipt {
-            status: StatusChange {
-                status: InvoiceStatus::Cancelled,
-                ..receipt.status
-            },
-            ..receipt
-        };
-        let mut summary = ReceiptsSummary::default();
-        summary.add(&cancelled).unwrap();
-        let mut saft = ready(&sales);
-        for invoice in &invoices {
-            saft.invoice(invoice).unwrap();
-        }
-        saft.start_receipts(&summary).unwrap();
-        saft.receipt(&cancelled).unwrap();
-        saft.finish().unwrap();
     }
 }
 

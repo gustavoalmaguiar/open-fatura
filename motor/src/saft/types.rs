@@ -192,8 +192,8 @@ pub enum Reference<'a> {
 /// A receipt of table 4.4, as it was issued. It's always one of type `RG`, without the VAT separate.
 ///
 /// It only says what was received. Whoever issues it has to check that the payments and the withholdings
-/// add up to the lines, that no document gets more than its total, and that none is a credit note. There's
-/// no place yet for a discount given in the payment (AT, frequently asked question 2796).
+/// add up to the lines, and that no document gets more than its total. There's no place yet for a discount
+/// given in the payment (AT, frequently asked question 2796).
 #[derive(Debug, Clone, Copy)]
 pub struct Receipt<'a> {
     pub number: &'a str,
@@ -219,6 +219,9 @@ pub struct ReceiptLine<'a> {
     /// Its number, as it is in the file if it's there. The AT suggests `Omisso` for one that nobody knows,
     /// with 1900-01-01 or the date of the receipt (frequently asked question 2790).
     pub document: &'a str,
+    /// `None` for a document of another program, or one that nobody knows. Credit notes aren't supported
+    /// yet.
+    pub document_kind: Option<InvoiceType>,
     pub document_date: &'a str,
     pub amount: Decimal,
 }
