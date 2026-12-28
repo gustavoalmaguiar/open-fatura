@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Follows docs/servidor-http.md in an empty Ubuntu, up to the PDF of a training invoice. It isn't one of the
+# checks that GitHub requires. If it becomes one, `paths` has to go: a check that never starts never passes.
+name: Install guide
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/install-guide.yml
+      - Cargo.lock
+      - Cargo.toml
+      - assinatura/**
+      - docs/servidor-http.md
+      - rust-toolchain.toml
+      - scripts/follow_install_guide.py
+      - scripts/test_follow_install_guide.py
+      - servidor/http/**
+      - servidor/migrations/**
+      - servidor/setup.sql
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  follow:
+    name: Follow the guide
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test the program that follows it
+        run: scripts/test_follow_install_guide.py
+      - name: Take out what a new machine doesn't have
+        run: sudo rm -rf /var/lib/apt/lists
+      - name: Follow it
+        run: scripts/follow_install_guide.py

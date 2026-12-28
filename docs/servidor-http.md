@@ -8,11 +8,16 @@ Ainda não serve para faturar: o programa não está certificado pela AT e não 
 
 **Antes de começar**, precisas de Linux ou macOS e disto:
 
-- **Git e um compilador de C.** Em Debian e Ubuntu, `sudo apt install git curl build-essential`. Em macOS, `xcode-select --install` traz os dois.
+- **Git e um compilador de C.** Em macOS, `xcode-select --install` traz os dois. Em Debian e Ubuntu:
+
+  ```sh
+  sudo apt install git curl build-essential
+  ```
+
 - **[Rust](https://rustup.rs)**, pelo `rustup`, que descarrega sozinho a versão certa.
 - **Postgres 18.** O Debian e o Ubuntu podem trazer outra versão. O [repositório oficial](https://www.postgresql.org/download/linux/debian/) tem a 18:
 
-  ```text
+  ```sh
   sudo apt install postgresql-common
   sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh
   sudo apt install postgresql-18
@@ -30,12 +35,12 @@ Ainda não serve para faturar: o programa não está certificado pela AT e não 
    cargo build --locked --profile servidor -p open-fatura-servidor-http -p open-fatura-assinatura -p open-fatura-impressao
    ```
 
-2. Cria as contas e a base de dados, como administrador do Postgres 18. Em Debian e Ubuntu, põe `sudo -u postgres` antes do `psql` e do `createdb`:
+2. Cria as contas e a base de dados, como administrador do Postgres 18. Em macOS, com o Homebrew, o administrador é a tua conta: tira o `sudo -u postgres` das três linhas.
 
    ```sh
-   psql -d postgres < servidor/setup.sql
-   createdb -E UTF8 -T template0 -O open_fatura_owner open_fatura
-   psql -d postgres
+   sudo -u postgres psql -d postgres < servidor/setup.sql
+   sudo -u postgres createdb -E UTF8 -T template0 -O open_fatura_owner open_fatura
+   sudo -u postgres psql -d postgres
    ```
 
    As contas nascem sem palavra-passe, e o Postgres costuma exigir uma. No `psql` que ficou aberto, escolhe uma para cada conta. Ele pergunta-as sem as mostrar:
@@ -71,7 +76,7 @@ Ainda não serve para faturar: o programa não está certificado pela AT e não 
 
    **O programa recusa-se a criar a chave dentro de um repositório Git**, de onde ela podia ir parar a outros. Se for a tua pasta pessoal que está num, por exemplo para guardar configurações, cria outra e usa-a em vez de `~/open-fatura-dados` em todos os passos:
 
-   ```text
+   ```sh
    sudo install -d -m 700 -o "$(id -un)" /srv/open-fatura
    ```
 

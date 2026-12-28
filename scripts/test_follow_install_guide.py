@@ -1,0 +1,377 @@
+#!/usr/bin/env -S python3 -I
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Tests for follow_install_guide.py, with small guides that change nothing in this machine."""
+
+import contextlib
+import io
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import textwrap
+import unittest
+from pathlib import Path
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+sys.dont_write_bytecode = True
+
+import follow_install_guide as guide  # noqa: E402
+
+WORKFLOW = HERE.parent / ".github" / "workflows" / "install-guide.yml"
+TEXT = guide.GUIDE.read_text()
+
+
+def small(text):
+    """A guide with the text in the first section and nothing of interest in the others."""
+    others = "".join(f"\n## {name}\n\nNoutro terminal:\n```sh\ntrue\n```\n" for name in guide.ROUTE[1:])
+    return f"# Guide\n\n## {guide.ROUTE[0]}\n\n{textwrap.dedent(text)}\n{others}"
+
+
+class Reading(unittest.TestCase):
+    def test_a_block_has_its_line_section_and_text_before(self):
+        text = "# A\n\none\n\n1. two\n\n   ```sh\n   a\n     b\n\n   c\n   ```\n\nthree\n\n```text\nd\n```\n## B\n```sh\ne\n```\n"
+        self.assertEqual(
+            guide.read_blocks(text),
+            [
+                guide.Block(7, "sh", "a\n  b\n\nc", "A", "\none\n\n1. two\n"),
+                guide.Block(16, "text", "d", "A", "\nthree\n"),
+                guide.Block(20, "sh", "e", "B", ""),
+            ],
+        )
+
+    def test_a_title_inside_a_block_is_not_a_title(self):
+        self.assertEqual([each.section for each in guide.read_blocks("# A\n```sh\n# b\n```\n```sh\nc\n```")], ["A", "A"])
+
+    def test_a_block_without_an_end_fails(self):
+        with self.assertRaisesRegex(guide.Failed, "line 2"):
+            guide.read_blocks("# A\n```sh\ntrue\n")
+
+    def test_no_block_of_the_real_guide_is_left_out(self):
+        self.assertEqual(len(guide.read_blocks(TEXT)) * 2, len(re.findall(r"(?m)^ *```", TEXT)))
+
+    def test_a_section_that_changed_its_name_fails(self):
+        for name in guide.ROUTE:
+            with self.subTest(name=name), self.assertRaisesRegex(guide.Failed, name):
+                guide.route(guide.read_blocks(TEXT.replace(f"# {name}\n", "# Other\n")))
+
+
+class TheRealGuide(unittest.TestCase):
+    def setUp(self):
+        self.steps = guide.route(guide.read_blocks(TEXT))
+
+    def test_every_block_has_a_way(self):
+        self.assertEqual([each.line for each in self.steps if not guide.way(each)], [])
+
+    def test_every_value_to_fill_in_is_known(self):
+        found = {place for each in self.steps if guide.way(each) == "type" for place in guide.PLACE.findall(each.text)}
+        self.assertEqual(found, set(guide.PLACES))
+
+    def test_the_route_goes_from_the_programs_to_the_invoice(self):
+        self.assertIn("sudo apt", self.steps[0].text)
+        self.assertIn("> ~/open-fatura-dados/fatura.pdf", self.steps[-1].text)
+        text = "\n".join(each.text for each in self.steps)
+        for line in [f"git clone {guide.ADDRESS}", *guide.WAITING, *guide.SERVICES]:
+            self.assertIn(line, text)
+
+    def test_the_list_shows_every_block(self):
+        done = subprocess.run([HERE / "follow_install_guide.py", "--list"], stdout=subprocess.PIPE, text=True)
+        self.assertEqual(done.returncode, 0)
+        self.assertEqual(len(done.stdout.splitlines()), len(guide.read_blocks(TEXT)))
+
+    def test_it_runs_when_what_it_uses_changes(self):
+        paths = re.findall(r"(?m)^      - (\S+/\S+|\S+\.\w+)$", WORKFLOW.read_text())
+        self.assertIn("docs/servidor-http.md", paths)
+        for path in paths:
+            with self.subTest(path=path):
+                self.assertTrue((HERE.parent / path.replace("/**", "")).exists())
+
+
+class Following(unittest.TestCase):
+    """Each test follows a small guide in real terminals, in a home folder that is deleted at the end."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.home = Path(folder.name).resolve()
+        for name in ["open-fatura", "programs"]:
+            (self.home / name).mkdir()
+        self.addCleanup(lambda: [each.close() for each in list(guide.Terminal.everyone)])
+        self.walk = guide.Walk(self.home, {"PATH": f"{self.home}/programs:{os.environ['PATH']}", "TERM": "dumb", "LC_ALL": "C.UTF-8"})
+        for name in ["QUIET", "QUIET_IN_A_LINE"]:
+            change = mock.patch.object(guide, name, 5 if name == "QUIET" else 1)
+            change.start()
+            self.addCleanup(change.stop)
+
+    def follow(self, text):
+        self.blocks = guide.read_blocks(small(text))
+        screen = io.StringIO()
+        with contextlib.redirect_stdout(screen):
+            self.results, failure = guide.follow_all(self.walk, self.blocks)
+        self.screen = screen.getvalue()
+        return failure
+
+    def program(self, name, text):
+        file = self.home / "programs" / name
+        file.write_text(f"#!/bin/bash\n{textwrap.dedent(text)}")
+        file.chmod(0o700)
+
+    def test_a_terminal_keeps_the_folder_and_the_variables(self):
+        self.assertIsNone(self.follow("""
+            ```sh
+            cd open-fatura
+            A=one
+            ```
+            ```sh
+            printf '%s ' "$A" "${PWD##*/}" |
+              cat > ../out
+            ```
+            """))
+        self.assertEqual((self.home / "out").read_text(), "one open-fatura ")
+
+    def test_the_text_says_which_terminal(self):
+        self.assertIsNone(self.follow("""
+            ```sh
+            A=first
+            ```
+            Noutro terminal, na pasta do código:
+            ```sh
+            echo "${A:-nothing} ${PWD##*/}" >> ~/out
+            A=second
+            ```
+            No primeiro terminal:
+            ```sh
+            echo "$A" >> ~/out
+            ```
+            No outro terminal:
+            ```sh
+            echo "$A" >> ~/out
+            ```
+            """))
+        self.assertEqual((self.home / "out").read_text(), "nothing open-fatura\nfirst\nsecond\n")
+
+    def test_a_terminal_that_is_not_there_fails(self):
+        for text in ["No outro terminal", "No terminal", "No terminal do `open-fatura serve`", "Noutro terminal e no primeiro terminal"]:
+            with self.subTest(text=text):
+                self.assertIn("terminal", self.follow(f"```sh\ntrue\n```\n{text}:\n```sh\ntrue\n```"))
+
+    def test_a_command_that_fails_stops_everything(self):
+        failure = self.follow("""
+            ```sh
+            true
+            (exit 3)
+            touch ~/after
+            ```
+            """)
+        self.assertIn("ended with 3", failure)
+        self.assertIn("line 6 ", failure)
+        self.assertFalse((self.home / "after").exists())
+
+    def test_what_happened_to_each_block_is_in_the_report(self):
+        self.follow("```sh\ntrue\n```\n```sh\nfalse\n```\n```sh\necho 'a|b'\n```\n## Other\n```sh\ntouch ~/other\n```")
+        lines = guide.report(self.blocks, self.results).splitlines()
+        self.assertTrue(lines[0].startswith("1 of 4 blocks followed. The other 1 "))
+        results = [re.split(r"(?<!\\)\|", line)[4].strip() for line in lines[4:]]
+        self.assertEqual(results, ["followed", "**failed**", "**not reached**", "not in the route", "**not reached**"])
+        self.assertFalse((self.home / "other").exists())
+
+    def test_a_block_of_another_kind_fails(self):
+        for kind, text in [("text", "sudo true"), ("json", "{}"), ("", "true"), ("sh", ""), ("text", "a:1:b:c:<other>")]:
+            with self.subTest(kind=kind, text=text):
+                self.assertIn("nobody knows what to do", self.follow(f"```{kind}\n{text}\n```"))
+
+    def test_a_block_that_ends_too_soon_fails(self):
+        self.assertIn("middle of a command", self.follow("```sh\necho 'a\n```"))
+
+    def test_a_refusal_of_the_program_fails(self):
+        self.assertIn("refused", self.follow("""
+            ```sh
+            echo '{"status":422,"code":"invalid_request"}'
+            ```
+            """))
+
+    def test_values_come_from_the_answers(self):
+        self.assertIsNone(self.follow("""
+            ```sh
+            echo '{"id":"old","fingerprint":"x"}{"id":"new"}'
+            ```
+            ```sh
+            echo "<identificador da série> <fingerprint>" > ~/out
+            ```
+            """))
+        self.assertEqual((self.home / "out").read_text(), "new x\n")
+
+    def test_a_value_that_nobody_showed_fails(self):
+        self.assertIn("`fingerprint`", self.follow("```sh\necho '<fingerprint>'\n```"))
+
+    def test_a_value_that_nobody_knows_fails(self):
+        self.assertIn("<outra coisa>", self.follow("```sh\necho '<outra coisa>'\n```"))
+
+    def test_questions_are_answered(self):
+        self.program("open-fatura", """
+            read -r -p 'NIF (não se corrige depois): ' nif
+            read -r -p 'Onde fica: 1 continente [1]: ' zone
+            read -r -p 'Escreva sim para continuar: ' sure
+            echo "$nif,$zone,$sure" > ~/out
+            """)
+        self.assertIsNone(self.follow("```sh\nopen-fatura create-company\n```"))
+        self.assertEqual((self.home / "out").read_text(), "599999993,,sim\n")
+
+    def test_a_new_question_fails(self):
+        self.program("open-fatura", "read -r -p 'Cor preferida: ' color")
+        self.assertIn("Cor preferida", self.follow("```sh\nopen-fatura create-company\n```"))
+
+    def test_an_answer_that_is_refused_fails(self):
+        self.program("open-fatura", "while :; do read -r -p 'Localidade: ' city; done")
+        self.assertIn("isn't accepted", self.follow("```sh\nopen-fatura create-company\n```"))
+
+    def test_passwords_go_from_psql_to_the_file(self):
+        self.program("psql", r"""
+            while read -r -p 'postgres=# ' line && [ "$line" != '\q' ]; do
+              read -rs -p "Enter new password for user \"${line#* }\": " one; echo
+              read -rs -p 'Enter it again: ' two; echo
+              [ "$one" = "$two" ] && echo "localhost:5432:db:${line#* }:$one" >> ~/typed
+            done
+            """)
+        self.assertIsNone(self.follow(r"""
+            ```sh
+            psql -d postgres
+            ```
+            ```text
+            \password open_fatura_owner
+            \password open_fatura_app
+            \q
+            ```
+            Escreve em `~/.pgpass`:
+            ```text
+            localhost:5432:db:open_fatura_owner:<palavra-passe>
+            localhost:5432:db:open_fatura_app:<palavra-passe>
+            ```
+            """))
+        written = (self.home / ".pgpass").read_text()
+        self.assertEqual(written, (self.home / "typed").read_text())
+        self.assertEqual(len({line.split(":")[4] for line in written.split()}), 2)
+        for password in self.walk.passwords.values():
+            self.assertNotIn(password, self.screen)
+
+    def test_a_password_is_not_typed_while_the_screen_shows_it(self):
+        self.program("psql", """read -r -p 'Enter new password for user "open_fatura_app": ' one""")
+        with mock.patch.object(guide, "HIDING", 0.5):
+            self.assertIn("shows what is typed", self.follow("```sh\npsql\n```"))
+
+    def test_psql_and_the_shell_are_not_the_same(self):
+        self.program("psql", "read -r -p 'postgres=# ' line")
+        self.assertIn("isn't in psql", self.follow("```text\n\\q\n```"))
+        self.assertIn("is in psql", self.follow("```sh\npsql\n```\n```sh\ntrue\n```"))
+
+    def test_the_code_and_the_password_of_a_person(self):
+        self.assertIsNone(self.follow("""
+            ```sh
+            echo 'Código de convite: ABCD-EFGH'
+            ```
+            ```sh
+            read -r CODIGO
+            read -rs PALAVRA
+            ```
+            ```sh
+            echo "$CODIGO $PALAVRA" > ~/out
+            ```
+            """))
+        self.assertEqual((self.home / "out").read_text(), f"ABCD-EFGH {self.walk.passwords['rita']}\n")
+        self.assertNotIn("ABCD-EFGH", self.screen)
+        self.assertNotIn(self.walk.passwords["rita"], self.screen)
+
+    def test_a_secret_on_the_screen_fails_and_is_not_shown(self):
+        data = self.home / "open-fatura-dados"
+        (data / "assinatura").mkdir(parents=True)
+        # Not a key: only the shape of the file.
+        (data / "assinatura" / "private-key.pem").write_text("-----BEGIN-----\nkey-key-key\n-----END-----\n")
+        (data / "sessao").write_text("# Netscape\n#HttpOnly_localhost\tFALSE\t/\tFALSE\t0\tname\tsession-session\n")
+        self.walk.passwords["rita"] = "password-password"
+        for file, secret in [("assinatura/private-key.pem", "key-key-key"), ("sessao", "session-session")]:
+            with self.subTest(file=file):
+                self.assertIn("was on the screen", self.follow(f"```sh\ncat ~/open-fatura-dados/{file}\n```"))
+                self.assertNotIn(secret, self.screen)
+        self.assertIn("was on the screen", self.follow("```sh\nread -rs PALAVRA\necho $PALAVRA\n```"))
+        self.assertNotIn("password-password", self.screen)
+
+    def test_a_service_stays_until_ctrl_c(self):
+        self.program("open-fatura", "trap 'echo stopped; exit 0' INT; echo ready at 127.0.0.1:8080; while :; do sleep 0.1; done")
+        self.assertIsNone(self.follow("""
+            ```sh
+            A=kept
+            open-fatura serve
+            ```
+            Noutro terminal:
+            ```sh
+            true
+            ```
+            No terminal do `open-fatura serve`, pára-o com Ctrl-C:
+            ```sh
+            echo "$A" > ~/out
+            open-fatura serve
+            ```
+            """))
+        self.assertEqual((self.home / "out").read_text(), "kept\n")
+        self.assertIn("stopped", self.screen)
+
+    def test_a_service_that_ends_badly_fails(self):
+        self.program("open-fatura", "trap 'exit 4' INT; echo ready at 127.0.0.1:8080; while :; do sleep 0.1; done")
+        failure = self.follow("```sh\nopen-fatura serve\n```\nNo terminal do `open-fatura serve`, Ctrl-C:\n```sh\ntrue\n```")
+        self.assertIn("ended with 4", failure)
+
+    def test_a_service_that_does_not_stay_fails(self):
+        self.program("open-fatura", "echo ready soon")
+        self.assertIn("instead of staying", self.follow("```sh\nopen-fatura serve\n```"))
+
+    def test_nothing_is_typed_over_a_service(self):
+        self.program("open-fatura", "echo ready at 127.0.0.1:8080; sleep 60")
+        self.assertIn("is running", self.follow("```sh\nopen-fatura serve\n```\n```sh\ntrue\n```"))
+
+
+class TheInvoice(unittest.TestCase):
+    TEXT = """FORMAÇÃO\nProdutor Fictício\nDocumento emitido para fins de Formação\nFatura FT FORM2026/1
+        Cliente de Exemplo\nTotal sem IVA 20,00\u00a0€\nTotal        24,60\u00a0€\n"""
+
+    def wrong(self, text):
+        return guide.wrong_in_pdf(text, "FT FORM2026/1", "24.60")
+
+    def test_the_right_one_passes(self):
+        self.assertEqual(self.wrong(self.TEXT), [])
+
+    def test_each_thing_has_to_be_there(self):
+        for each in ["FT FORM2026/1", "24,60", "Documento emitido para fins de Formação", "Produtor Fictício"]:
+            with self.subTest(each=each):
+                self.assertEqual(len(self.wrong(self.TEXT.replace(each, ""))), 1)
+
+    def test_some_things_can_not_be_there(self):
+        for each in ["Empresa de Exemplo", "Processado por programa certificado"]:
+            with self.subTest(each=each):
+                self.assertEqual(self.wrong(self.TEXT + each), [f"the PDF can't have: {each}"])
+
+    def test_there_has_to_be_a_file(self):
+        with self.assertRaisesRegex(guide.Failed, "there is no"):
+            guide.read_pdf(Path("/nowhere/fatura.pdf"))
+
+
+class Running(unittest.TestCase):
+    def test_only_in_an_empty_machine_of_github(self):
+        with tempfile.TemporaryDirectory() as home:
+            (Path(home) / ".pgpass").touch()
+            for environment in [{}, {"RUNNER_ENVIRONMENT": "self-hosted"}, {"RUNNER_ENVIRONMENT": "github-hosted"}]:
+                with self.subTest(environment=environment):
+                    done = subprocess.run(
+                        [HERE / "follow_install_guide.py"],
+                        env={"PATH": os.environ["PATH"], "HOME": home, **environment},
+                        stderr=subprocess.PIPE,
+                        text=True,
+                    )
+                    self.assertEqual(done.returncode, 1)
+                    self.assertIn("empty machine", done.stderr)
+                    self.assertEqual(os.listdir(home), [".pgpass"])
+
+
+if __name__ == "__main__":
+    unittest.main()
