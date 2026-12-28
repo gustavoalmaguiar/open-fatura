@@ -113,7 +113,7 @@ SABOTAGES = [
     ("privileged account accepted", "servidor/src/issue.rs", "if gets_around {", "if false {", ["--test", "issuing"]),
     ("user who left", "servidor/migrations/0002_issue.sql", "user_id = p_user and removed_at is null", "user_id = p_user", ["--test", "issuing"]),
     ("user who left while waiting", "servidor/migrations/0002_issue.sql", "user_code := active_code(p_user);", "user_code := (select m.code from memberships m where m.company_id = current_company() and m.user_id = p_user);", ["--test", "issuing"]),
-    ("owner accepted", "servidor/src/issue.rs", "pg_has_role(relowner, 'member')", "false", ["--test", "issuing"]),
+    ("owner accepted", "servidor/src/issue.rs", "pg_has_role(relowner, 'member')", "false", ["--test", "access"]),
     ("no commit", "servidor/src/issue.rs", "        tx.commit().await?;\n        Ok(Issued {", "        Ok(Issued {", ["--test", "cancelling"]),
     ("chain signature not checked", "servidor/src/integrity.rs", "        })?;\n    keys.right()", "        })\n        .unwrap_or_default();\n    keys.right()", ["--test", "issuing"]),
     ("missing documents at the end", "servidor/src/integrity.rs", "let mut result = if last_document == last_number {", "let mut result = if true {", ["--test", "issuing"]),
