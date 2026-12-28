@@ -31,14 +31,12 @@ Se um segredo chegar a um commit, considera-o perdido: revoga-o primeiro, limpa 
 | `motor/` | Regras fiscais em Rust: cálculo, IVA, séries, assinatura, SAF-T, QR, ATCUD | Apache-2.0 |
 | `conformidade/` | Exemplos e testes para qualquer linguagem | Apache-2.0 |
 | `servidor/` | API e base de dados | AGPL-3.0-or-later |
-| `assinatura/` | Programa isolado que guarda a chave e assina. **Vai sair daqui** | AGPL-3.0-or-later |
-| `impressao/` | Programa isolado que faz o PDF. **Vai sair daqui: não juntes modelos novos.** As fontes têm licença própria, em `impressao/fonts/LICENSE.txt` | AGPL-3.0-or-later |
 | `testes/` | Um assinante e um impressor só para testes. Nada do que sai deles tem valor | AGPL-3.0-or-later |
 | `web/` | Ecrãs em React | AGPL-3.0-or-later |
 
 - `motor/` e `conformidade/` **não podem depender nem copiar código** das pastas AGPL. O contrário é permitido.
-- Por agora existem `motor/`, `assinatura/`, `servidor/`, `impressao/`, `testes/` e `web/`, que ainda só tem o contrato com o servidor. Cria `conformidade/` só quando tiver código, com a respetiva licença.
-- **Nada aqui depende dos serviços pagos.** [O que é aberto e o que é pago](README.md#o-que-é-aberto-e-o-que-é-pago) está no README. Há duas exceções ([pedido 2](docs/duvidas-at.md)): a assinatura, que a AT diz que não se disponibiliza, e as fontes dos modelos das faturas, que na nossa leitura também não. O resto que um deles precisar do programa entra aqui, para todos, ou não entra: ver [docs/servicos-externos.md](docs/servicos-externos.md).
+- Por agora existem `motor/`, `servidor/`, `testes/` e `web/`, que ainda só tem o contrato com o servidor. Cria `conformidade/` só quando tiver código, com a respetiva licença.
+- **Nada aqui depende dos serviços pagos.** [O que é aberto e o que é pago](README.md#o-que-é-aberto-e-o-que-é-pago) está no README. Há duas exceções ([pedido 2](docs/duvidas-at.md)): a assinatura, que a AT diz que não se disponibiliza, e as fontes dos modelos das faturas, que na nossa leitura também não. **Não juntes aqui nem uma coisa nem a outra.** O resto que um deles precisar do programa entra aqui, para todos, ou não entra: ver [docs/servicos-externos.md](docs/servicos-externos.md).
 
 ## Regras fiscais
 
@@ -132,11 +130,23 @@ UPDATE_CONTRACT=1 cargo test --locked -p open-fatura-servidor-contract
 cd web && pnpm install --frozen-lockfile && pnpm check && pnpm test
 ```
 
-Sabotagens do servidor. O primeiro comando só confirma que todas ainda se aplicam ao código. O segundo corre-as em cópias, em `.cache/sabotages`, e leva cerca de meia hora num MacBook com M5 Pro. Também aceita parte de um nome, para correr só essas.
+Sabotagens do servidor. Uma sabotagem estraga uma proteção de propósito, para ver se algum teste dá por isso. O primeiro comando só confirma que todas ainda se aplicam ao código. O segundo corre-as em cópias, em `.cache/sabotages`, e todas juntas levam perto de meia hora num MacBook com M5 Pro. Também aceita parte de um nome, para correr só essas. O terceiro testa estes programas, sem compilar nada.
 
 ```sh
 scripts/sabotage.py --check
 scripts/sabotage.py
+scripts/test_sabotage.py
+```
+
+Num Mac só cabem 32 Postgres ao mesmo tempo, e com várias pessoas ou agentes a trabalhar esperam uns pelos outros. **No GitHub não esperam:** corre lá as sabotagens de um ramo que já tenhas enviado. Sem `names`, são as que ele acrescentou ou mudou em relação à `main`, e depois as dos ficheiros em que ele mexeu. No fim, o resumo da corrida tem uma tabela com cada uma, e o registo do último job diz o mesmo. São até 200 de cada vez, e um pedido espera pelo anterior. Se houver mais, o resumo diz quantas ficaram de fora. Só quem mantém o projeto as pode pedir. Quem contribui corre as suas no computador.
+
+**Um ramo que corrige uma falha de segurança não se corre lá.** Os resultados são públicos, e uma que não seja apanhada aponta a proteção que falta. Corre-as no computador e segue o [SECURITY.md](SECURITY.md).
+
+```sh
+gh workflow run sabotage-branch.yml -f branch=<ramo>
+gh workflow run sabotage-branch.yml -f branch=<ramo> -f names="parte de um nome; parte de outro"
+gh run list --workflow sabotage-branch.yml
+gh run watch <número> --interval 60 --exit-status
 ```
 
 Medir a exportação do SAF-T, com 100 mil documentos inventados. Leva alguns minutos e não deve haver mais nada a compilar.
@@ -180,11 +190,10 @@ Quem conseguir abrir o socket consegue assinar documentos. Em produção, o sock
 
 O que o servidor diz ao programa que assina e ao que faz os PDF está em `servidor/protocol/`, uma só vez. Como se escreve outro, ou se muda o protocolo, está em [docs/assinar-e-imprimir.md](docs/assinar-e-imprimir.md). Os testes do servidor usam os dois de `testes/`, que se compilam sem `--release`.
 
-Programa que faz os PDF. Lê o conteúdo em JSON e escreve o ficheiro. Os testes do servidor guardam os que fazem na pasta que lhes disseres, para os veres. Sem `OPEN_FATURA_TEST_PRINTING`, são os do programa de testes. Os dois caminhos têm de ser completos.
+Programa que faz os PDF. Lê o conteúdo em JSON e escreve o ficheiro. Os testes do servidor guardam os que fazem na pasta que lhes disseres, com o caminho completo, para os veres. São os do programa de testes, que só têm texto.
 
 ```sh
-cargo build --release -p open-fatura-impressao
-OPEN_FATURA_TEST_PRINTING=$PWD/target/release/open-fatura-impressao OPEN_FATURA_KEEP_PDF=<pasta> cargo test --locked -p open-fatura-servidor --test printing
+OPEN_FATURA_KEEP_PDF=<pasta> cargo test --locked -p open-fatura-servidor --test printing
 ```
 
 Base de dados. Um administrador corre `servidor/setup.sql`, que cria as contas. As bases de dados, uma por empresa, faz-as o `open-fatura create-company`. Se uma versão nova precisar de mais contas, a migração pára e pede para o correr outra vez. As tabelas de todas as empresas atualizam-se com `open-fatura migrate`, que se liga com a conta `open_fatura_owner`. O `create-company` dá um código ao primeiro administrador, que o usa para escolher o nome e a palavra-passe. Os outros comandos estão em [docs/servidor-http.md](docs/servidor-http.md#os-comandos-de-quem-instala). As séries criam-se com `open-fatura create-series`. A aplicação liga-se com a conta `open_fatura_app`, e a verificação diária com a `open_fatura_checks`. Com a primeira não se vê nada sem a sessão de alguém que trabalhe na empresa. O desenho está em [docs/base-de-dados.md](docs/base-de-dados.md).

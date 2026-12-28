@@ -1285,7 +1285,7 @@ async fn only_some_connections_and_requests_at_a_time() {
                 started.send(()).unwrap();
                 end.notified().await;
             };
-            work.run(task, LONG).await
+            work.run(task, LONG, |_| {}).await
         }
     });
     has_started.await.unwrap();
@@ -1311,7 +1311,7 @@ async fn slow_server(limits: Limits) -> (Server, Arc<Notify>, oneshot::Receiver<
                 let _ = say.lock().unwrap().take().unwrap().send(());
                 "issued"
             };
-            work.run(task, LONG).await.unwrap_or("lost")
+            work.run(task, LONG, |_| {}).await.unwrap_or("lost")
         };
         Router::new().route("/issue", get(issue))
     })

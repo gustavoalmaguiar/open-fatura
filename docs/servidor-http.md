@@ -526,6 +526,8 @@ O primeiro valor é o `support_id` de um erro interno. O endereço é o da tabel
 
 Se ninguém conseguir usar o programa e os registos tiverem `OtherSite`, o endereço em `OPEN_FATURA_ORIGIN` pode não ser o que as pessoas abrem. A linha acaba com o que o programa esperava: `expected https://faturas.exemplo.pt`.
 
+**Um pedido que demora mais de 55 segundos pode ter duas linhas**, com o mesmo primeiro valor. A primeira diz que já ninguém espera (`nobody waits any longer`), e a segunda diz como acabou. Numa emissão, só a segunda diz se o documento saiu. **Se ela faltar, ou vier com `InternalError`, isso não prova que o documento não saiu:** repete-se o mesmo pedido, que nunca emite um segundo documento, ou procura-se o documento. A segunda também sai quando não há resultado nenhum: `it panicked after nobody waited`, ou `it never ended, and was given up` ao fim de 5 minutos. Só não sai se o próprio programa parar antes. Quando se desiste de um ficheiro SAF-T, há uma só: escreve-a quem desistir primeiro, o programa que o faz ou quem espera por ele.
+
 Os pedidos nunca esperam pelos registos. Se quem os guarda deixar de ler, ficam em fila até 10 000 linhas. As seguintes perdem-se, e uma linha diz quantas foram.
 
 ### O ficheiro SAF-T

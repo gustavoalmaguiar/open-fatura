@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["motor", "motor/wasm", "assinatura", "servidor", "servidor/contract", "servidor/http", "servidor/protocol", "impressao", "testes"]
+members = ["motor", "motor/wasm", "servidor", "servidor/contract", "servidor/http", "servidor/protocol", "testes"]
 
 [workspace.package]
 version = "0.0.0"
@@ -23,9 +23,7 @@ unwrap_used = "deny"
 # Passwords. Not the keys: some tests stop everything half way while documents are signed, and with a faster
 # signature it would be over too soon.
 argon2 = { opt-level = 3 }
-# Making a PDF, and drawing and reading it to check it.
-comemo = { opt-level = 2 }
-ecow = { opt-level = 2 }
+# Drawing and reading a PDF, to check it.
 fearless_simd = { opt-level = 2 }
 hashbrown = { opt-level = 2 }
 indexmap = { opt-level = 2 }
