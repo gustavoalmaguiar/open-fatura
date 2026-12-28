@@ -320,6 +320,57 @@ async fn a_slow_network_gets_the_whole_file() {
     assert_eq!(server.send_until(&slow, 200).await.status, 200);
 }
 
+/// The program only lets go of Postgres after `serve` ends, and an export needs it until the last moment.
+#[tokio::test]
+async fn stopping_waits_for_a_file_that_is_being_made() {
+    let server = alone(Limits::default()).await;
+    Issuing::new(&server).await.issue_on("2026-01-31", "").await;
+    let ask = export(&server, &server.company.chefe, 2026, None);
+    let mut admin = stop_exports(&server).await;
+    let mut waiting = server.connect().await;
+    waiting.write_all(&ask.bytes()).await.unwrap();
+    are_waiting(&server, 1).await;
+    let Connected {
+        server,
+        services,
+        place,
+        ..
+    } = server;
+    server.stop.send(()).unwrap();
+    sleep(2 * SHORT).await;
+    assert!(!server.running.is_finished());
+    admin.execute("rollback").await.unwrap();
+    let got = read_all(&mut waiting).await.remove(0);
+    got.answers(Request::ExportSaft);
+    assert_eq!(got.status, 200);
+    assert!(got.body.trim_ascii_end().ends_with(b"</AuditFile>"));
+    timeout(LONG, server.running).await.unwrap().unwrap();
+    services.close().await;
+    let mut left = fs::read_dir(&place.outside.temporary).unwrap();
+    assert!(left.next().is_none());
+}
+
+/// It would take up to an hour. Whoever was taking it asks again.
+#[tokio::test]
+async fn stopping_does_not_wait_for_a_file_that_is_leaving() {
+    let limits = Limits {
+        goodbye: SHORT,
+        ..Limits::default()
+    };
+    let server = alone(limits).await;
+    let mut it = Issuing::new(&server).await;
+    it.issue_long("2026-01-31").await;
+    let ask = export(&server, &server.company.chefe, 2026, None);
+    let (_reading, _) = start_reading(&server, &ask).await;
+    let Connected {
+        server, services, ..
+    } = server;
+    server.stop.send(()).unwrap();
+    timeout(LONG, server.running).await.unwrap().unwrap();
+    // It doesn't use Postgres any more, so nothing waits for it here either.
+    timeout(LONG, services.close()).await.unwrap();
+}
+
 /// Someone who reads just enough to keep the connection. What they have never looks whole, because the answer
 /// said how long it was.
 #[tokio::test]
