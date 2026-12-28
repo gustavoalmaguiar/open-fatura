@@ -13,6 +13,7 @@ use open_fatura_servidor::{
     Access, Checker, IssueError, Issuer, Keys, PrintingProgram, Producer, SessionLimits,
     SigningProgram, WrongKey, is_migrated, migrate,
 };
+use sqlx::migrate::MigrateError;
 use sqlx::postgres::{PgConnectOptions, PgConnection, PgPool, PgPoolOptions};
 use sqlx::{Connection, Error};
 use std::fs;
@@ -258,6 +259,15 @@ pub(crate) async fn update(database: &Database) -> Result<(), String> {
     let mut owner = connect(database, OWNER, Patience::Little).await?;
     check_encoding(&mut owner, OWNER).await?;
     migrate(&mut owner).await.map_err(|error| {
+        if let MigrateError::ExecuteMigration(why, _) = &error {
+            let rule = why.as_database_error().and_then(|it| it.constraint());
+            if rule == Some("only_one_company") {
+                return "Esta base de dados tem mais do que uma empresa, e agora cada uma precisa da sua. Nada se \
+                        apagou, mas esta versão não a consegue usar. Como os dados são inventados, crie uma base \
+                        nova para cada empresa e corra open-fatura migrate em cada uma."
+                    .into();
+            }
+        }
         // What a migration says is written in it, and nobody is using the program yet.
         format!("Não foi possível atualizar a base de dados: {error}")
     })
@@ -346,7 +356,7 @@ async fn check_encoding(connection: &mut PgConnection, account: &str) -> Result<
         "UTF8" => Ok(()),
         _ => Err(format!(
             "A base de dados tem de estar em UTF-8, e esta não está. Crie outra, com: \
-             createdb -E UTF8 -T template0 -O {OWNER} open_fatura"
+             createdb -E UTF8 -T template0 -O {OWNER} <nome da base em OPEN_FATURA_DATABASE>"
         )),
     }
 }
@@ -426,7 +436,7 @@ pub(crate) fn refused(error: &Error, account: &str) -> String {
         ),
         (_, Some("3D000")) => format!(
             "Essa base de dados não existe. Corra como administrador {SETUP} e depois: \
-             createdb -E UTF8 -T template0 -O {OWNER} open_fatura"
+             createdb -E UTF8 -T template0 -O {OWNER} <nome da base em OPEN_FATURA_DATABASE>"
         ),
         (_, Some("42501")) => format!(
             "A conta {account} não tem os direitos de que precisa. Corra: open-fatura migrate"
