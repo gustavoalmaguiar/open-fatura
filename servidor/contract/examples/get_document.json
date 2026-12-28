@@ -63,6 +63,8 @@
       "vat": "10.35",
       "gross": "55.35"
     },
+    "outstanding": null,
+    "to_return": null,
     "cancellation": null,
     "original_printed": true
   }

@@ -130,6 +130,16 @@ Por agora, uma credencial de API nunca poderá emitir, mas o programa não conse
 **5.11. Por quanto tempo é preciso guardar quem entrou, e quem tentou entrar?** Não encontrámos um prazo próprio. O de 10 anos é o dos "livros, registos" e documentos de suporte (Decreto-Lei n.º 28/2019, artigo 19.º, n.º 1), que não fala de entradas. Mas a lei também se pode ler ao contrário: os programas têm de garantir a "gestão de acessos" e a informação necessária "à reconstituição e verificação" das operações (artigo 11.º, n.º 2, alínea a)), e essa informação guarda-se durante o mesmo prazo (artigo 19.º, n.º 3, alínea a), iii)). Uma entrada pode fazer parte dela.
 Por agora, a escolha é nossa: as tentativas falhadas apagam-se ao fim de 1 dia, e as sessões e os códigos 90 dias depois de acabarem. As mudanças de permissões, e quem emitiu ou anulou, ficam para sempre em `audit_log`. Está em `servidor/migrations/0007_access.sql`.
 
+**5.12. Pode anular-se uma fatura que já tem recibos?** O Despacho só proíbe anular um documento quando há sobre ele uma nota de crédito ou de débito por anular (3.3.8), e não fala de recibos. Visto assim, nada o impede: a fatura foi mal emitida, e o recibo continua a dizer que o dinheiro entrou, que é para isso que serve (pergunta frequente 2793). Mas o recibo identifica a fatura que liquida (Portaria n.º 302/2016, anexo I, 4.4.4.14.2), e ficava a dar por paga uma que já não conta.
+Por agora, não. Anulam-se primeiro os recibos, e depois a fatura.
+
+**5.13. Para anular um recibo, também é preciso que o original não tenha ficado com o cliente?** A pergunta frequente 2764 diz que o original de um "documento" anulado "em circunstância alguma pode ficar na posse do cliente". Os exemplos dela são faturas e documentos de conferência ou de transporte, o que deixa pensar que só fala desses. Mas no fim remete também para o campo `PaymentStatus`, que é o estado dos recibos.
+E se o recibo seguiu por email, não há papel para devolver.
+Por agora, sim: quem anula tem de confirmar que o cliente não ficou com ele. Se o recebeu por email, pede-se-lhe que o apague.
+
+**5.14. Pode passar-se um recibo só com o imposto que o cliente reteve, sem nenhum valor recebido?** Serve a quem recebeu o resto noutro recibo e se esqueceu da retenção. A Portaria n.º 302/2016 não marca a forma de pagamento como obrigatória (anexo I, 4.4.4.10), embora mande preencher os campos assim quando há informação. O esquema do SAF-T também a deixa faltar, e o total do recibo não desconta a retenção (4.4.4.15.3). Mas a pergunta frequente 2793 diz que os recibos são emitidos "pelas importâncias embolsadas", e aqui não se embolsa nada.
+Por agora, sim. A outra saída é anular o primeiro recibo e passar outro com tudo.
+
 ## Pedido 6: modo de formação e ficheiros da AT
 
 **6.1. O programa pode ser aberto ao público antes da certificação, só em modo de formação?** (Despacho, 1.5)

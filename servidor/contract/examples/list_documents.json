@@ -28,7 +28,9 @@
           "id": "01980000-0000-7000-a000-000000000009",
           "document_number": "FT FORMACAO/6"
         },
-        "is_credited": false
+        "is_credited": false,
+        "outstanding": null,
+        "to_return": null
       },
       {
         "id": "01980000-0000-7000-a000-000000000001",
@@ -45,7 +47,9 @@
         "gross": "591.48",
         "is_cancelled": false,
         "corrects": null,
-        "is_credited": false
+        "is_credited": false,
+        "outstanding": "591.48",
+        "to_return": "0.00"
       },
       {
         "id": "01980000-0000-7000-a000-000000000009",
@@ -62,7 +66,9 @@
         "gross": "591.48",
         "is_cancelled": false,
         "corrects": null,
-        "is_credited": true
+        "is_credited": true,
+        "outstanding": "0.00",
+        "to_return": "55.35"
       }
     ],
     "next": "eyJhIjoxfQ"

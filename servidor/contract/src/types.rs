@@ -2,6 +2,10 @@
 //! The bodies of the requests refuse fields that nobody knows and fields that are missing, so that a
 //! mistake doesn't get lost in silence. Only `null` means empty: every `Option` in a body needs
 //! [`nullable`]. Whoever reads an answer ignores what they don't know, so that a field can be added.
+//!
+//! [`Payment`] and [`Withholding`] are the exception: a receipt says back what the request said, with the
+//! same types. A program in Rust that reads receipts refuses a field that is new in them, so it has to be
+//! updated first. The screens don't.
 
 use crate::problem::FieldProblem;
 use crate::values::{Day, Decimal, Secret, nullable};
@@ -135,10 +139,29 @@ pub struct SeriesList {
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Series {
     pub id: Uuid,
-    pub kind: DocumentKind,
+    pub kind: SeriesKind,
     pub code: String,
     pub cash_vat: bool,
     pub training: bool,
+}
+
+/// What a series has: the kinds of `DocumentKind`, and receipts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub enum SeriesKind {
+    #[serde(rename = "FT")]
+    Invoice,
+    #[serde(rename = "FS")]
+    SimplifiedInvoice,
+    #[serde(rename = "FR")]
+    InvoiceReceipt,
+    #[serde(rename = "ND")]
+    DebitNote,
+    #[serde(rename = "NC")]
+    CreditNote,
+    /// `PaymentType` in SAF-T. The ones of the cash accounting scheme are `RC`, which isn't supported.
+    #[serde(rename = "RG")]
+    Receipt,
 }
 
 /// `InvoiceType` in SAF-T.
@@ -555,6 +578,10 @@ pub enum Warning {
     FutureDate,
     /// The clock of the server is behind the last document (3.4.3).
     ClockBehind,
+    /// Only when issuing a receipt, and our choice: there is already another one, that still counts, with
+    /// the same document, the same amount in its line and the same date in some payment. Without payments,
+    /// it's the date of the receipt. Asking again with the same identifier never gives this.
+    RepeatedReceipt,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -616,6 +643,9 @@ pub struct DocumentSummary {
     /// Some credit note over this invoice still counts, even if it's only for part of it. Then it isn't
     /// offered as the last invoice of the customer.
     pub is_credited: bool,
+    /// As in `Document`.
+    pub outstanding: Option<Decimal>,
+    pub to_return: Option<Decimal>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -648,6 +678,13 @@ pub struct Document {
     pub corrects: Option<DocumentCorrection>,
     pub lines: Vec<DocumentLine>,
     pub totals: Totals,
+    /// What is still to be received, as in `OutstandingDocument`: zero in an invoice that was paid or fully
+    /// credited. `null`, like the next one, in what isn't received by itself: credit notes, and documents
+    /// that were cancelled.
+    pub outstanding: Option<Decimal>,
+    /// What the credit notes and the receipts have above the total. The program doesn't know if it was
+    /// already given back.
+    pub to_return: Option<Decimal>,
     /// `null` if it still counts. Whoever shows a cancelled one has to say so.
     pub cancellation: Option<Cancellation>,
     /// Someone already asked for the PDF, so the next one won't be the original.
@@ -727,4 +764,297 @@ pub struct PrintedDocument {
     pub is_original: bool,
     /// Such as `FT-A-1.pdf`, without anything about the customer.
     pub file_name: String,
+}
+
+/// Why a document or a receipt is cancelled. It never comes back.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct CancelDocument {
+    /// Up to 50 characters, for SAF-T (Portaria n.º 302/2016, annex I, 4.1.4.3.3 and 4.4.4.9.3).
+    pub reason: String,
+    /// The person says that the original never got to the customer, or came back. It can't stay with
+    /// them (AT, frequently asked question 2764). Asking the same of a receipt is our choice
+    /// (docs/duvidas-at.md, 5.13).
+    pub original_recovered: bool,
+    /// The warnings that the person saw and accepted.
+    pub confirmed: Vec<Warning>,
+}
+
+// Receipts
+
+/// What someone writes in a receipt, to check it and to issue it. There are no drafts of receipts.
+///
+/// What was received and what was withheld have to add up to the lines. All the documents are of the
+/// same customer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct ReceiptContent {
+    pub series_id: Uuid,
+    /// `null` for the day in which it's issued.
+    #[serde(deserialize_with = "nullable")]
+    pub date: Option<Day>,
+    pub lines: Vec<ReceiptContentLine>,
+    /// Empty if it's only for what was withheld, such as when someone forgot it in the last receipt.
+    pub payments: Vec<Payment>,
+    pub withholdings: Vec<Withholding>,
+    /// The person makes use of the waiver of the Código do IRS, article 101-B(1)(a) or (b): who expects to
+    /// earn little in the year, except in commissions for brokering contracts, and the reimbursement of
+    /// expenses. The receipt has to say so, with the
+    /// words of article 101-B(2): "Sem retenção, nos termos do n.º 1 do artigo 101.º-B do Código do IRS."
+    ///
+    /// It can come together with withholdings, for the rest of what was received. When the tax to withhold
+    /// is below 25 euros, whatever the receipt adds up to, nobody withholds it and the receipt says nothing
+    /// (101-B(1)(d)). The program doesn't work out the tax, so the screen can't know when not to ask.
+    pub waives_withholding: bool,
+    /// The warnings that the person saw and accepted. Checking doesn't look at them.
+    pub confirmed: Vec<Warning>,
+}
+
+/// What was settled of an invoice or a debit note, with the VAT and with what was withheld.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct ReceiptContentLine {
+    pub document_id: Uuid,
+    /// Never more than what is outstanding.
+    pub amount: Decimal,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct Payment {
+    pub mechanism: PaymentMechanism,
+    pub amount: Decimal,
+    /// When it was paid.
+    pub date: Day,
+}
+
+/// `PaymentMechanism` in SAF-T (Portaria n.º 302/2016, annex I, 4.4.4.10.1):
+/// - `CC` credit card, `CD` debit card, `CH` bank cheque, `CI` international documentary credit;
+/// - `CO` gift cheque or card, `CS` offset of balances in a current account;
+/// - `DE` electronic money, such as in loyalty cards, `LC` bill of exchange;
+/// - `MB` payment references for Multibanco, `NU` cash, `PR` exchange of goods;
+/// - `TB` bank transfer or authorized direct debit;
+/// - `TR` titles of extra-salary compensation, such as meal vouchers;
+/// - `OU` others.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub enum PaymentMechanism {
+    #[serde(rename = "CC")]
+    CreditCard,
+    #[serde(rename = "CD")]
+    DebitCard,
+    #[serde(rename = "CH")]
+    Cheque,
+    #[serde(rename = "CI")]
+    DocumentaryCredit,
+    #[serde(rename = "CO")]
+    Gift,
+    #[serde(rename = "CS")]
+    Offset,
+    #[serde(rename = "DE")]
+    ElectronicMoney,
+    #[serde(rename = "LC")]
+    BillOfExchange,
+    #[serde(rename = "MB")]
+    Multibanco,
+    #[serde(rename = "NU")]
+    Cash,
+    #[serde(rename = "OU")]
+    Other,
+    #[serde(rename = "PR")]
+    Exchange,
+    #[serde(rename = "TB")]
+    Transfer,
+    #[serde(rename = "TR")]
+    ExtraSalary,
+}
+
+/// Tax that the customer kept, to hand it over to the state.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct Withholding {
+    pub kind: WithholdingKind,
+    /// The law it's based on or, in stamp duty, the code of the item in its table. Up to 60 characters
+    /// (Portaria n.º 302/2016, annex I, 4.4.4.16.2). It can't be empty, which is our choice. The screen
+    /// suggests it.
+    pub description: String,
+    pub amount: Decimal,
+}
+
+/// `WithholdingTaxType` in SAF-T (Portaria n.º 302/2016, annex I, 4.4.4.16.1): income tax of a person
+/// (`IRS`) or of a company (`IRC`), and stamp duty (`IS`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub enum WithholdingKind {
+    #[serde(rename = "IRS")]
+    Personal,
+    #[serde(rename = "IRC")]
+    Corporate,
+    #[serde(rename = "IS")]
+    StampDuty,
+}
+
+/// What would happen if the receipt was issued now. Nothing is saved.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct ReceiptCheck {
+    /// The date the receipt would have. `null` while the one in the request isn't valid, and then
+    /// `problems` says it.
+    pub date: Option<Day>,
+    /// Everything that keeps it from being issued.
+    pub problems: Vec<FieldProblem>,
+    /// What is allowed, but may be a mistake. The ones to confirm are here too, with their place.
+    pub warnings: Vec<FieldProblem>,
+    /// The ones that whoever issues has to confirm.
+    pub to_confirm: Vec<Warning>,
+    /// `null` while they can't be calculated.
+    pub totals: Option<ReceiptTotals>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct ReceiptTotals {
+    /// What was settled: the sum of the lines.
+    pub total: Decimal,
+    /// The sum of the payments.
+    pub received: Decimal,
+    /// The sum of the withholdings.
+    pub withheld: Decimal,
+}
+
+/// A receipt as it was issued, outside the cash accounting scheme (`RG` in SAF-T).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct Receipt {
+    /// The one that the screen chose.
+    pub id: Uuid,
+    pub series_id: Uuid,
+    /// Such as `RG A/1`.
+    pub document_number: String,
+    pub atcud: String,
+    pub date: Day,
+    /// Local time, as `YYYY-MM-DDThh:mm:ss`.
+    pub system_entry_date: String,
+    pub user_code: String,
+    pub training: bool,
+    pub customer: DocumentCustomer,
+    pub lines: Vec<ReceiptLine>,
+    pub payments: Vec<Payment>,
+    pub withholdings: Vec<Withholding>,
+    /// The receipt says that there was no withholding, as in `ReceiptContent`.
+    pub waives_withholding: bool,
+    pub totals: ReceiptTotals,
+    /// `null` if it still counts. Whoever shows a cancelled one has to say so.
+    pub cancellation: Option<Cancellation>,
+    /// Someone already asked for the PDF, so the next one won't be the original.
+    pub original_printed: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct ReceiptLine {
+    pub document_id: Uuid,
+    pub kind: DocumentKind,
+    /// Such as `FT A/1`.
+    pub document_number: String,
+    /// Of the document that was settled.
+    pub document_date: Day,
+    /// With the VAT and with what was withheld.
+    pub amount: Decimal,
+}
+
+/// What goes in the address to list receipts.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct ListReceipts {
+    /// Only the ones of this customer.
+    pub customer_id: Option<Uuid>,
+    /// Only the ones that settle something of this document, such as the ones to cancel before it.
+    pub document_id: Option<Uuid>,
+    /// The `next` of the page before.
+    pub after: Option<String>,
+    /// From 1 to 200. Without it, 50.
+    pub limit: Option<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct ReceiptSummary {
+    pub id: Uuid,
+    pub series_id: Uuid,
+    /// Such as `RG A/1`.
+    pub document_number: String,
+    pub date: Day,
+    /// Seconds since 1970 (UTC). `null` if someone put something that isn't a time in the database.
+    pub saved_at: Option<i64>,
+    /// `null` for a final consumer.
+    pub customer_id: Option<Uuid>,
+    pub customer_name: String,
+    pub customer_nif: String,
+    pub totals: ReceiptTotals,
+    /// Whoever shows it has to say so.
+    pub is_cancelled: bool,
+}
+
+/// Which documents to list. The two are never together, because one is money to ask for and the other is
+/// money to give back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum OutstandingFilter {
+    /// With something still to be received.
+    Outstanding,
+    /// With more in credit notes and receipts than their total.
+    ToReturn,
+}
+
+/// What goes in the address to list what is outstanding.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct ListOutstanding {
+    /// Only the ones of this customer. Without it, the ones of everybody, which is the only way to find
+    /// the ones of final consumers.
+    pub customer_id: Option<Uuid>,
+    /// Without it, `outstanding`.
+    pub filter: Option<OutstandingFilter>,
+    /// The `next` of the page before.
+    pub after: Option<String>,
+    /// From 1 to 200. Without it, 50.
+    pub limit: Option<u8>,
+}
+
+/// An invoice or a debit note with something to receive or to give back. Cancelled ones aren't here, and
+/// cancelled notes and receipts don't count.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct OutstandingDocument {
+    pub id: Uuid,
+    pub kind: DocumentKind,
+    /// Such as `FT A/1`.
+    pub document_number: String,
+    pub date: Day,
+    /// `null` for a final consumer.
+    pub customer_id: Option<Uuid>,
+    pub customer_name: String,
+    /// It's in the cash accounting scheme, whose receipts aren't supported yet.
+    pub cash_vat: bool,
+    /// With VAT, as in the others.
+    pub total: Decimal,
+    /// What the credit notes took from it.
+    pub credited: Decimal,
+    /// What the receipts settled: what was received, and what was withheld.
+    pub settled: Decimal,
+    /// What a receipt can still have. Never below zero.
+    pub outstanding: Decimal,
+    /// What the credit notes and the receipts have above the total. An invoice that was paid can have a
+    /// credit note afterwards. The program doesn't keep what was given back, so the customer may already
+    /// have it, and the screen says so.
+    pub to_return: Decimal,
 }

@@ -1,0 +1,9 @@
+{
+  "status": 409,
+  "code": "already_issued",
+  "detail": "Este recibo já foi emitido. Se estiver errado, anule-o antes de passar outro.",
+  "errors": [],
+  "to_confirm": [],
+  "retry_after": null,
+  "support_id": null
+}

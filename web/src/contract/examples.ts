@@ -132,6 +132,13 @@ export const examples = {
           "id": "01980000-0000-7000-9000-000000000001",
           "kind": "FT",
           "training": true
+        },
+        {
+          "cash_vat": false,
+          "code": "FORMACAO",
+          "id": "01980000-0000-7000-9000-000000000003",
+          "kind": "RG",
+          "training": true
         }
       ]
     },
@@ -515,7 +522,7 @@ export const examples = {
       "warnings": [
         {
           "code": "clock_behind",
-          "detail": "O relógio do servidor está atrasado em relação ao último documento. Confirme a hora.",
+          "detail": "O relógio do servidor está atrasado em relação ao último documento. Confirme que a hora está certa antes de continuar.",
           "field": null,
           "line": null,
           "pointer": "",
@@ -587,8 +594,10 @@ export const examples = {
         }
       ],
       "original_printed": false,
+      "outstanding": "591.48",
       "series_id": "01980000-0000-7000-9000-000000000001",
       "system_entry_date": "2026-12-28T10:15:30",
+      "to_return": "0.00",
       "totals": {
         "gross": "591.48",
         "net": "485.83",
@@ -643,8 +652,10 @@ export const examples = {
           "is_credited": false,
           "kind": "NC",
           "net": "45.00",
+          "outstanding": null,
           "saved_at": 1798453900,
           "series_id": "01980000-0000-7000-9000-000000000002",
+          "to_return": null,
           "vat": "10.35"
         },
         {
@@ -660,8 +671,10 @@ export const examples = {
           "is_credited": false,
           "kind": "FT",
           "net": "485.83",
+          "outstanding": "591.48",
           "saved_at": 1798452900,
           "series_id": "01980000-0000-7000-9000-000000000001",
+          "to_return": "0.00",
           "vat": "105.65"
         },
         {
@@ -677,8 +690,10 @@ export const examples = {
           "is_credited": true,
           "kind": "FT",
           "net": "485.83",
+          "outstanding": "0.00",
           "saved_at": 1798451900,
           "series_id": "01980000-0000-7000-9000-000000000001",
+          "to_return": "55.35",
           "vat": "105.65"
         }
       ],
@@ -738,8 +753,10 @@ export const examples = {
         }
       ],
       "original_printed": true,
+      "outstanding": null,
       "series_id": "01980000-0000-7000-9000-000000000002",
       "system_entry_date": "2026-12-28T10:15:30",
+      "to_return": null,
       "totals": {
         "gross": "55.35",
         "net": "45.00",
@@ -775,6 +792,351 @@ export const examples = {
     "revision": null,
     "status": 200
   } satisfies Example<null, null, T.PrintedDocument>,
+  checkReceipt: {
+    "answer": {
+      "date": "2026-12-28",
+      "problems": [],
+      "to_confirm": [
+        "clock_behind"
+      ],
+      "totals": {
+        "received": "579.74",
+        "total": "691.48",
+        "withheld": "111.74"
+      },
+      "warnings": [
+        {
+          "code": "clock_behind",
+          "detail": "O relógio do servidor está atrasado em relação ao último documento. Confirme que a hora está certa antes de continuar.",
+          "field": null,
+          "line": null,
+          "pointer": "",
+          "value": null
+        }
+      ]
+    },
+    "body": {
+      "confirmed": [],
+      "date": null,
+      "lines": [
+        {
+          "amount": "100.00",
+          "document_id": "01980000-0000-7000-a000-000000000005"
+        },
+        {
+          "amount": "591.48",
+          "document_id": "01980000-0000-7000-a000-000000000001"
+        }
+      ],
+      "payments": [
+        {
+          "amount": "500.00",
+          "date": "2026-12-27",
+          "mechanism": "TB"
+        },
+        {
+          "amount": "79.74",
+          "date": "2026-12-28",
+          "mechanism": "NU"
+        }
+      ],
+      "series_id": "01980000-0000-7000-9000-000000000003",
+      "waives_withholding": false,
+      "withholdings": [
+        {
+          "amount": "111.74",
+          "description": "Artigo 101.º do Código do IRS",
+          "kind": "IRS"
+        }
+      ]
+    },
+    "path": "/app/companies/01980000-0000-7000-8000-000000000001/receipts/01980000-0000-7000-e000-000000000001/check",
+    "query": null,
+    "revision": null,
+    "status": 200
+  } satisfies Example<null, T.ReceiptContent, T.ReceiptCheck>,
+  issueReceipt: {
+    "answer": {
+      "atcud": "JKLM9012-3",
+      "cancellation": null,
+      "customer": {
+        "address": "Rua Inventada, 1",
+        "city": "Lisboa",
+        "country": "PT",
+        "id": "01980000-0000-7000-b000-000000000001",
+        "name": "Cliente de Exemplo, Lda.",
+        "nif": "599999993",
+        "postal_code": "1000-001"
+      },
+      "date": "2026-12-28",
+      "document_number": "RG FORMACAO/3",
+      "id": "01980000-0000-7000-e000-000000000001",
+      "lines": [
+        {
+          "amount": "100.00",
+          "document_date": "2026-12-22",
+          "document_id": "01980000-0000-7000-a000-000000000005",
+          "document_number": "ND FORMACAO/1",
+          "kind": "ND"
+        },
+        {
+          "amount": "591.48",
+          "document_date": "2026-12-28",
+          "document_id": "01980000-0000-7000-a000-000000000001",
+          "document_number": "FT FORMACAO/7",
+          "kind": "FT"
+        }
+      ],
+      "original_printed": false,
+      "payments": [
+        {
+          "amount": "500.00",
+          "date": "2026-12-27",
+          "mechanism": "TB"
+        },
+        {
+          "amount": "79.74",
+          "date": "2026-12-28",
+          "mechanism": "NU"
+        }
+      ],
+      "series_id": "01980000-0000-7000-9000-000000000003",
+      "system_entry_date": "2026-12-28T16:20:05",
+      "totals": {
+        "received": "579.74",
+        "total": "691.48",
+        "withheld": "111.74"
+      },
+      "training": true,
+      "user_code": "ana",
+      "waives_withholding": false,
+      "withholdings": [
+        {
+          "amount": "111.74",
+          "description": "Artigo 101.º do Código do IRS",
+          "kind": "IRS"
+        }
+      ]
+    },
+    "body": {
+      "confirmed": [
+        "clock_behind"
+      ],
+      "date": null,
+      "lines": [
+        {
+          "amount": "100.00",
+          "document_id": "01980000-0000-7000-a000-000000000005"
+        },
+        {
+          "amount": "591.48",
+          "document_id": "01980000-0000-7000-a000-000000000001"
+        }
+      ],
+      "payments": [
+        {
+          "amount": "500.00",
+          "date": "2026-12-27",
+          "mechanism": "TB"
+        },
+        {
+          "amount": "79.74",
+          "date": "2026-12-28",
+          "mechanism": "NU"
+        }
+      ],
+      "series_id": "01980000-0000-7000-9000-000000000003",
+      "waives_withholding": false,
+      "withholdings": [
+        {
+          "amount": "111.74",
+          "description": "Artigo 101.º do Código do IRS",
+          "kind": "IRS"
+        }
+      ]
+    },
+    "path": "/app/companies/01980000-0000-7000-8000-000000000001/receipts/01980000-0000-7000-e000-000000000001/issue",
+    "query": null,
+    "revision": null,
+    "status": 200
+  } satisfies Example<null, T.ReceiptContent, T.Receipt>,
+  listReceipts: {
+    "answer": {
+      "items": [
+        {
+          "customer_id": "01980000-0000-7000-b000-000000000001",
+          "customer_name": "Cliente de Exemplo, Lda.",
+          "customer_nif": "599999993",
+          "date": "2026-12-28",
+          "document_number": "RG FORMACAO/3",
+          "id": "01980000-0000-7000-e000-000000000001",
+          "is_cancelled": false,
+          "saved_at": 1798474805,
+          "series_id": "01980000-0000-7000-9000-000000000003",
+          "totals": {
+            "received": "579.74",
+            "total": "691.48",
+            "withheld": "111.74"
+          }
+        },
+        {
+          "customer_id": "01980000-0000-7000-b000-000000000001",
+          "customer_name": "Cliente de Exemplo, Lda.",
+          "customer_nif": "599999993",
+          "date": "2026-12-28",
+          "document_number": "RG FORMACAO/2",
+          "id": "01980000-0000-7000-e000-000000000002",
+          "is_cancelled": true,
+          "saved_at": 1798473000,
+          "series_id": "01980000-0000-7000-9000-000000000003",
+          "totals": {
+            "received": "591.48",
+            "total": "591.48",
+            "withheld": "0.00"
+          }
+        }
+      ],
+      "next": null
+    },
+    "body": null,
+    "path": "/app/companies/01980000-0000-7000-8000-000000000001/receipts",
+    "query": {
+      "after": null,
+      "customer_id": null,
+      "document_id": "01980000-0000-7000-a000-000000000001",
+      "limit": 20
+    },
+    "revision": null,
+    "status": 200
+  } satisfies Example<T.ListReceipts, null, T.Page<T.ReceiptSummary>>,
+  getReceipt: {
+    "answer": {
+      "atcud": "JKLM9012-2",
+      "cancellation": {
+        "reason": "Passado ao cliente errado",
+        "system_entry_date": "2026-12-28T16:02:11",
+        "user_code": "ana"
+      },
+      "customer": {
+        "address": "Rua Inventada, 1",
+        "city": "Lisboa",
+        "country": "PT",
+        "id": "01980000-0000-7000-b000-000000000001",
+        "name": "Cliente de Exemplo, Lda.",
+        "nif": "599999993",
+        "postal_code": "1000-001"
+      },
+      "date": "2026-12-28",
+      "document_number": "RG FORMACAO/2",
+      "id": "01980000-0000-7000-e000-000000000002",
+      "lines": [
+        {
+          "amount": "591.48",
+          "document_date": "2026-12-28",
+          "document_id": "01980000-0000-7000-a000-000000000001",
+          "document_number": "FT FORMACAO/7",
+          "kind": "FT"
+        }
+      ],
+      "original_printed": true,
+      "payments": [
+        {
+          "amount": "591.48",
+          "date": "2026-12-28",
+          "mechanism": "TB"
+        }
+      ],
+      "series_id": "01980000-0000-7000-9000-000000000003",
+      "system_entry_date": "2026-12-28T15:50:00",
+      "totals": {
+        "received": "591.48",
+        "total": "591.48",
+        "withheld": "0.00"
+      },
+      "training": true,
+      "user_code": "ana",
+      "waives_withholding": true,
+      "withholdings": []
+    },
+    "body": null,
+    "path": "/app/companies/01980000-0000-7000-8000-000000000001/receipts/01980000-0000-7000-e000-000000000002",
+    "query": null,
+    "revision": null,
+    "status": 200
+  } satisfies Example<null, null, T.Receipt>,
+  printReceipt: {
+    "answer": {
+      "file_name": "RG-FORMACAO-3.pdf",
+      "is_original": true,
+      "pdf": "JVBERi0xLjcKJSVFT0YK"
+    },
+    "body": null,
+    "path": "/app/companies/01980000-0000-7000-8000-000000000001/receipts/01980000-0000-7000-e000-000000000001/pdf",
+    "query": null,
+    "revision": null,
+    "status": 200
+  } satisfies Example<null, null, T.PrintedDocument>,
+  cancelReceipt: {
+    "answer": {
+      "reason": "Passado ao cliente errado",
+      "system_entry_date": "2026-12-29T09:02:11",
+      "user_code": "ana"
+    },
+    "body": {
+      "confirmed": [],
+      "original_recovered": true,
+      "reason": "Passado ao cliente errado"
+    },
+    "path": "/app/companies/01980000-0000-7000-8000-000000000001/receipts/01980000-0000-7000-e000-000000000001/cancel",
+    "query": null,
+    "revision": null,
+    "status": 200
+  } satisfies Example<null, T.CancelDocument, T.Cancellation>,
+  listOutstanding: {
+    "answer": {
+      "items": [
+        {
+          "cash_vat": false,
+          "credited": "0.00",
+          "customer_id": "01980000-0000-7000-b000-000000000001",
+          "customer_name": "Cliente de Exemplo, Lda.",
+          "date": "2026-12-22",
+          "document_number": "ND FORMACAO/1",
+          "id": "01980000-0000-7000-a000-000000000005",
+          "kind": "ND",
+          "outstanding": "123.00",
+          "settled": "0.00",
+          "to_return": "0.00",
+          "total": "123.00"
+        },
+        {
+          "cash_vat": false,
+          "credited": "0.00",
+          "customer_id": "01980000-0000-7000-b000-000000000001",
+          "customer_name": "Cliente de Exemplo, Lda.",
+          "date": "2026-12-28",
+          "document_number": "FT FORMACAO/7",
+          "id": "01980000-0000-7000-a000-000000000001",
+          "kind": "FT",
+          "outstanding": "591.48",
+          "settled": "0.00",
+          "to_return": "0.00",
+          "total": "591.48"
+        }
+      ],
+      "next": null
+    },
+    "body": null,
+    "path": "/app/companies/01980000-0000-7000-8000-000000000001/outstanding",
+    "query": {
+      "after": null,
+      "customer_id": "01980000-0000-7000-b000-000000000001",
+      "filter": null,
+      "limit": null
+    },
+    "revision": null,
+    "status": 200
+  } satisfies Example<T.ListOutstanding, null, T.Page<T.OutstandingDocument>>,
 }
 
 /** One of each problem. */
@@ -871,13 +1233,31 @@ export const problems: Record<T.Code, T.Problem> = {
   },
   needs_confirmation: {
     "code": "needs_confirmation",
-    "detail": "É preciso confirmar os avisos antes de emitir.",
-    "errors": [],
+    "detail": "É preciso confirmar os avisos antes de continuar.",
+    "errors": [
+      {
+        "code": "clock_behind",
+        "detail": "O relógio do servidor está atrasado em relação ao último documento. Confirme que a hora está certa antes de continuar.",
+        "field": null,
+        "line": null,
+        "pointer": "",
+        "value": null
+      },
+      {
+        "code": "repeated_receipt",
+        "detail": "Já há um recibo deste documento com o mesmo valor e a mesma data. Confirme que recebeu duas vezes antes de passar outro.",
+        "field": "document_id",
+        "line": 1,
+        "pointer": "/lines/0/document_id",
+        "value": null
+      }
+    ],
     "retry_after": null,
     "status": 409,
     "support_id": null,
     "to_confirm": [
-      "clock_behind"
+      "clock_behind",
+      "repeated_receipt"
     ]
   },
   series_closed: {
@@ -910,6 +1290,15 @@ export const problems: Record<T.Code, T.Problem> = {
   already_member: {
     "code": "already_member",
     "detail": "Já faz parte desta empresa. Pode entrar nela sem o convite.",
+    "errors": [],
+    "retry_after": null,
+    "status": 409,
+    "support_id": null,
+    "to_confirm": []
+  },
+  already_issued: {
+    "code": "already_issued",
+    "detail": "Este recibo já foi emitido. Se estiver errado, anule-o antes de passar outro.",
     "errors": [],
     "retry_after": null,
     "status": 409,
@@ -986,6 +1375,48 @@ export const problems: Record<T.Code, T.Problem> = {
     "support_id": null,
     "to_confirm": []
   },
+  invalid_receipt: {
+    "code": "invalid_receipt",
+    "detail": "O recibo ainda não pode ser emitido. Corrija os campos assinalados.",
+    "errors": [
+      {
+        "code": "does_not_add_up",
+        "detail": "As linhas somam 691,48 euros, e o que recebeu, com o que o cliente reteve, tem de dar o mesmo. Se recebeu só uma parte, baixe o valor das linhas. Se recebeu a mais, registe só a parte que paga estes documentos.",
+        "field": "payments",
+        "line": null,
+        "pointer": "/payments",
+        "value": "691.48"
+      },
+      {
+        "code": "more_than_outstanding",
+        "detail": "Neste documento só falta receber 591,48 euros. Baixe o valor.",
+        "field": "amount",
+        "line": 2,
+        "pointer": "/lines/1/amount",
+        "value": "591.48"
+      },
+      {
+        "code": "repeated_document",
+        "detail": "Este documento está repetido. Junte os valores numa só linha.",
+        "field": "document_id",
+        "line": 3,
+        "pointer": "/lines/2/document_id",
+        "value": null
+      },
+      {
+        "code": "required",
+        "detail": "Falta preencher.",
+        "field": "withholdings.description",
+        "line": 1,
+        "pointer": "/withholdings/0/description",
+        "value": null
+      }
+    ],
+    "retry_after": null,
+    "status": 422,
+    "support_id": null,
+    "to_confirm": []
+  },
   invalid_fields: {
     "code": "invalid_fields",
     "detail": "Há campos por corrigir.",
@@ -1041,7 +1472,7 @@ export const problems: Record<T.Code, T.Problem> = {
   },
   internal_error: {
     "code": "internal_error",
-    "detail": "Algo falhou no servidor, e pode ter ficado feito. Se estava a emitir, volte a emitir este mesmo rascunho, e não crie outro.",
+    "detail": "Algo falhou no servidor, e pode ter ficado feito. Se estava a emitir, repita este mesmo pedido: não crie outro rascunho nem comece outro recibo.",
     "errors": [],
     "retry_after": null,
     "status": 500,

@@ -16,7 +16,7 @@
         "line": null,
         "field": null,
         "value": null,
-        "detail": "O relógio do servidor está atrasado em relação ao último documento. Confirme a hora."
+        "detail": "O relógio do servidor está atrasado em relação ao último documento. Confirme que a hora está certa antes de continuar."
       }
     ],
     "to_confirm": [

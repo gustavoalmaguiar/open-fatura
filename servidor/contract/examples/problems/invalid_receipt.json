@@ -1,0 +1,42 @@
+{
+  "status": 422,
+  "code": "invalid_receipt",
+  "detail": "O recibo ainda não pode ser emitido. Corrija os campos assinalados.",
+  "errors": [
+    {
+      "code": "does_not_add_up",
+      "pointer": "/payments",
+      "line": null,
+      "field": "payments",
+      "value": "691.48",
+      "detail": "As linhas somam 691,48 euros, e o que recebeu, com o que o cliente reteve, tem de dar o mesmo. Se recebeu só uma parte, baixe o valor das linhas. Se recebeu a mais, registe só a parte que paga estes documentos."
+    },
+    {
+      "code": "more_than_outstanding",
+      "pointer": "/lines/1/amount",
+      "line": 2,
+      "field": "amount",
+      "value": "591.48",
+      "detail": "Neste documento só falta receber 591,48 euros. Baixe o valor."
+    },
+    {
+      "code": "repeated_document",
+      "pointer": "/lines/2/document_id",
+      "line": 3,
+      "field": "document_id",
+      "value": null,
+      "detail": "Este documento está repetido. Junte os valores numa só linha."
+    },
+    {
+      "code": "required",
+      "pointer": "/withholdings/0/description",
+      "line": 1,
+      "field": "withholdings.description",
+      "value": null,
+      "detail": "Falta preencher."
+    }
+  ],
+  "to_confirm": [],
+  "retry_after": null,
+  "support_id": null
+}
