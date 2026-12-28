@@ -3,7 +3,7 @@
 > [!CAUTION]
 > **Este guia é só para desenvolver o programa, com dados inventados. Nenhuma empresa pode usar o que se instala assim, nem em formação**, porque nada do que se descarrega daqui está certificado pela AT. **Os documentos que fizeres não são faturas.** O que a AT respondeu está em [dúvidas 2.2 e 6.1](duvidas-at.md).
 
-Está em [`servidor/http`](../servidor/http/src/app.rs) e chama-se `open-fatura`. Recebe os pedidos do [contrato](contrato.md) e serve os ficheiros dos ecrãs. Deixa entrar as pessoas, deixa os administradores gerir quem está na empresa e os dados dela, grava clientes, artigos e rascunhos, mostra os documentos e faz os PDF. **Nenhuma versão emite ainda**, porque nenhuma diz [quem a produz](#quem-produz-o-programa). Também não há recibos. O que falta está [no fim](#o-que-falta-ligar).
+Está em [`servidor/http`](../servidor/http/src/app.rs) e chama-se `open-fatura`. Recebe os pedidos do [contrato](contrato.md) e serve os ficheiros dos ecrãs. Deixa entrar as pessoas, deixa os administradores gerir quem está na empresa e os dados dela, grava clientes, artigos e rascunhos, mostra os documentos, faz os PDF, e passa, lista e anula recibos. **Nenhuma versão emite ainda**, porque nenhuma diz [quem a produz](#quem-produz-o-programa). Os recibos ainda não têm PDF. O que falta está [no fim](#o-que-falta-ligar).
 
 ## Experimentar
 
@@ -156,7 +156,7 @@ Está em [`servidor/http`](../servidor/http/src/app.rs) e chama-se `open-fatura`
    target/servidor/open-fatura create-series
    ```
 
-   O código da série, como `FORM2026`, não se pode repetir na mesma empresa para o mesmo tipo de documento. Cada série é de um só tipo de documento. Para corrigir faturas é preciso outra, de notas de crédito (`NC`).
+   O código da série, como `FORM2026`, não se pode repetir na mesma empresa para o mesmo tipo de documento. Cada série é de um só tipo de documento. Para corrigir faturas é preciso outra, de notas de crédito (`NC`), e para passar recibos uma de recibos (`RG`).
 
 | Variável | O que é |
 |---|---|
@@ -189,7 +189,7 @@ Uma variável começada por `OPEN_FATURA_` que o programa não conheça é recus
 - **Ninguém pede nem mostra uma palavra-passe.** Um código aparece uma só vez, e só num terminal. Nada disto se escreve nos argumentos, que qualquer pessoa na mesma máquina consegue ver.
 - **O NIF não se corrige depois**, nem o código de utilizador. Se o último algarismo do NIF não for o esperado, o comando avisa antes de continuar.
 - **Uma empresa é sempre inventada, e só serve para desenvolver.** Os documentos não são faturas, e nenhuma empresa verdadeira pode usar o programa, nem em formação ([dúvida 6.1](duvidas-at.md)).
-- **Todas as séries são de formação**, até o programa estar certificado. Uma série não se apaga nem muda, e o código nunca se repete na mesma empresa para o mesmo tipo de documento, nem noutro programa ([Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf), 1.8). Uma empresa inventada não tem outros programas, por isso o comando só confere as séries deste. Por agora, só há faturas (`FT`), notas de crédito (`NC`), notas de débito (`ND`) e recibos (`RG`). A série de recibos já se pode criar, mas os ecrãs ainda não passam recibos.
+- **Todas as séries são de formação**, até o programa estar certificado. Uma série não se apaga nem muda, e o código nunca se repete na mesma empresa para o mesmo tipo de documento, nem noutro programa ([Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf), 1.8). Uma empresa inventada não tem outros programas, por isso o comando só confere as séries deste. Por agora, só há faturas (`FT`), notas de crédito (`NC`), notas de débito (`ND`) e recibos (`RG`). Para passar recibos é preciso uma série `RG`, que só se cria com este comando. Os recibos ainda não têm PDF, e um período que os tenha ainda não se exporta.
 - **Não comuniques nenhuma série à AT.** Antes do certificado não comunicamos nenhuma, nem de formação. É escolha nossa: a AT não respondeu a essa parte ([dúvida 6.2](duvidas-at.md)). O ATCUD leva o código que a AT dá ao comunicar. Em vez dele, o programa põe um que começa por `FORMACAO`, para ninguém o tomar por um da AT, e não aceita outro.
 - **Antes de `reset-access`, confirma por um meio em que confies que é mesmo a pessoa que o pede.** O que ele não resolve está em [base-de-dados.md](base-de-dados.md#entrar).
 
@@ -510,7 +510,7 @@ Entrar e mudar a palavra-passe dão um cookie novo, e sair apaga-o. Se o browser
 Vão para a saída de erros, uma linha por pedido, sem a hora, que quem os guarda acrescenta:
 
 ```text
-292aa19f-fa77-4cf2-8748-33c394cbf9e0 GET /app/companies/{company}/receipts 500 InternalError 1 ms: not connected yet: receipts
+292aa19f-fa77-4cf2-8748-33c394cbf9e0 POST /app/companies/{company}/receipts/{id}/pdf 500 InternalError 1 ms: not connected yet: the PDF of receipts
 ```
 
 O primeiro valor é o `support_id` de um erro interno. O endereço é o da tabela, com `{company}` e `{id}` em vez dos valores. **Nada do que veio num pedido vai para os registos.** As funções de `log.rs` só aceitam textos do próprio programa ou da configuração, por isso uma mensagem do Postgres, que pode trazer a linha recusada com os dados de um cliente, não passa. De um `panic` fica só o ficheiro e a linha.
@@ -610,6 +610,15 @@ O programa compila-se com um perfil próprio, `servidor`. No `release`, um `pani
 | Encontra | Gravar uma fatura por cima do rascunho de uma nota, ou o contrário | `invalid_fields`, com `other_draft`, e o rascunho fica como estava |
 | Encontra | Outra nota saiu depois de alguém escolher creditar tudo | Emitir dá `draft_changed`, e a verificação diz o que já não cabe |
 | Encontra | Uma nota numa série do sentido contrário | `invalid_fields` ao gravar, porque o rascunho não guarda o sentido |
+| Chega | Recibo com vários erros: valor a mais, documento que não existe, pagamento que ainda não aconteceu | `invalid_receipt`, com todos e o lugar de cada um. `checkReceipt` diz os mesmos |
+| Encontra | O que falta receber mudou depois de `checkReceipt` | `issueReceipt` volta a conferir tudo, e recusa |
+| Encontra | A meia-noite passou entre `checkReceipt` e `issueReceipt` | sai com a data que a pessoa viu. Sem data, `required` em `date`, e nada se emite |
+| Encontra | Fatura antiga com um cliente que hoje o código QR não aceita | `refused` em `problems`, na linha dessa fatura, e não um erro do servidor |
+| Encontra | Quem ainda não escolheu a série | `not_found` ou `wrong_series`, com os problemas das datas e os avisos do dia de hoje |
+| Repete | O mesmo recibo outra vez, ou duas vezes ao mesmo tempo | dá o mesmo recibo, e só há um |
+| Repete | `checkReceipt` de um recibo que já foi emitido, porque a página se perdeu | `already_issued`, mesmo com o mesmo conteúdo. O ecrã lê-o com `getReceipt` |
+| Repete | O mesmo documento, valor e dia noutro recibo | pede confirmação, com cada linha repetida |
+| Acaba | Anular um recibo sem motivo e sem confirmar o original | os dois erros de uma vez, como numa fatura |
 | Encontra | Anular uma fatura com notas ou com recibos, ou uma nota com que outras contam | `has_notes`, `has_receipts` ou `has_later_notes`, e nada se anula |
 | Encontra | Quem não é administrador tenta anular | `not_allowed` |
 | Encontra | Quem só lê tenta gravar ou emitir | `not_allowed`, antes de qualquer outra recusa. Pode ler, listar e validar |
@@ -646,9 +655,7 @@ Cada pedido tem o seu lugar em `answer`, em `app.rs`. Um que falte não compila.
 
 | Pedidos | O que falta |
 |---|---|
-| `issueReceipt`, `cancelReceipt` | Chamar `Issuer::issue_receipt` e `Issuer::cancel_receipt`, que já pedem a sessão. Ao anular, falta dizer todos os erros de uma vez |
-| `getReceipt`, `listReceipts`, `listOutstanding` | Chamar `Issuer::receipt`, `Issuer::list_receipts` e `Issuer::list_outstanding`, que já pedem a sessão |
-| `checkReceipt`, `printReceipt` | Uma função que verifique um recibo sem o emitir, e o PDF |
+| `printReceipt` | O PDF de um recibo, que ainda não existe |
 
 E também:
 
