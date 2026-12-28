@@ -92,6 +92,12 @@ fn is_unseen(character: char) -> bool {
     character.is_whitespace() || is_in(&INVISIBLE, character)
 }
 
+/// Whether nobody would see it, or it would change what is around it, such as the ones that turn the text
+/// around. A space between words is what it looks like.
+pub fn is_hidden(character: char) -> bool {
+    character != ' ' && (character.is_control() || is_in(&INVISIBLE, character))
+}
+
 /// The characters of a document that its PDF couldn't show, each one once. An issued document can't be
 /// changed, and would always have an empty box there.
 ///

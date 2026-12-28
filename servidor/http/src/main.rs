@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-use open_fatura_servidor_http::{Config, Database, KeyPlace, recover_keys, start, update};
+use open_fatura_servidor_http::{
+    Command, Config, Database, Ending, KeyPlace, Options, command as run_command, recover_keys,
+    start, update,
+};
+use std::io::{self, Write};
 use std::process::ExitCode;
 
 // One request that panics would end all the others, and maybe a document that is being issued.
@@ -9,18 +13,36 @@ compile_error!("build it with `cargo build --profile servidor -p open-fatura-ser
 /// Whoever installs it reads this, so it's in Portuguese, as is everything that `start` refuses.
 const USAGE: &str = "\
 Uso:
-  open-fatura serve         Responde aos ecrãs
-  open-fatura migrate       Cria ou atualiza as tabelas, com a conta open_fatura_owner
-  open-fatura recover-keys  Tira da base de dados as chaves públicas que faltam em OPEN_FATURA_KEYS, para
-                            alguém as confirmar. Usa a conta open_fatura_checks
+  open-fatura serve                 Responde aos ecrãs
+  open-fatura migrate               Cria ou atualiza as tabelas
+  open-fatura recover-keys          Tira da base de dados as chaves públicas que faltam em OPEN_FATURA_KEYS,
+                                    para alguém as confirmar
+
+  open-fatura create-company        Cria uma empresa e dá o código do primeiro administrador
+  open-fatura invite-administrator  Dá o código de outro administrador, ou outro se o primeiro se perdeu
+  open-fatura create-series         Cria uma série de formação, sem a qual não se emite nada
+  open-fatura reset-access          Repõe o acesso de quem perdeu a palavra-passe, ou se outra pessoa a sabe
+  open-fatura expire-password       Obriga alguém a mudar a palavra-passe quando entrar
+  open-fatura list-companies        Mostra as empresas, quem lá trabalha e as que estão paradas
+
+O serve usa as contas open_fatura_app e open_fatura_checks, e o recover-keys só a segunda. Todos os outros usam open_fatura_owner.
+
+Os que mudam alguma coisa fazem perguntas e pedem confirmação. Para os usar sem ninguém:
+  --from <ficheiro>       As respostas, em JSON
+  --yes                   Não pede confirmação
+  --code-file <ficheiro>  Guarda o código num ficheiro novo, que só o dono lê, em vez de o mostrar
+Com --json, o list-companies escreve a lista em JSON.
+
+Acabam com 0 se ficou feito, 1 se falhou, 2 se o comando está mal escrito e 3 se a empresa ou a série já
+existe, e então não fazem nada.
 
 Lê a configuração destas variáveis de ambiente:
   OPEN_FATURA_ORIGIN    O endereço que as pessoas abrem, como https://faturas.exemplo.pt.
   OPEN_FATURA_LISTEN    Onde espera pelos pedidos. Se faltar, 127.0.0.1:8080.
   OPEN_FATURA_SCREENS   A pasta com os ecrãs. Se faltar, não os serve.
   OPEN_FATURA_DATABASE  A base de dados, como postgres://localhost/open_fatura. Sem palavras-passe: ficam
-                        no ficheiro de palavras-passe do Postgres (PGPASSFILE). Só esta é precisa para
-                        o migrate.
+                        no ficheiro de palavras-passe do Postgres (PGPASSFILE). O recover-keys também
+                        precisa de OPEN_FATURA_KEYS, e só o serve precisa das outras.
   OPEN_FATURA_SIGNING   O socket do programa de assinatura.
   OPEN_FATURA_PRINTING  O programa que faz os PDF, open-fatura-impressao.
   OPEN_FATURA_KEYS      A pasta com as chaves públicas, cada uma com o número da versão, como 1.txt.";
@@ -32,19 +54,49 @@ fn main() -> ExitCode {
         .collect();
     let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
     let result = match arguments[..] {
-        ["serve"] => Config::read(std::env::vars_os()).and_then(start),
-        ["migrate"] => Database::read(std::env::vars_os()).and_then(update),
-        ["recover-keys"] => KeyPlace::read(std::env::vars_os()).and_then(recover_keys),
+        ["serve"] => Config::read(std::env::vars_os()).and_then(start).map(done),
+        ["migrate"] => Database::read(std::env::vars_os())
+            .and_then(update)
+            .map(done),
+        ["recover-keys"] => KeyPlace::read(std::env::vars_os())
+            .and_then(recover_keys)
+            .map(done),
+        [name, ref options @ ..] if let Some((command, options)) = parse(name, options) => {
+            Database::read(std::env::vars_os())
+                .and_then(|database| run_command(command, options, database))
+        }
         _ => {
             eprintln!("{USAGE}");
             return ExitCode::from(2);
         }
     };
     match result {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(Ending::Done) => ExitCode::SUCCESS,
+        Ok(Ending::AlreadyThere(reason)) => {
+            say(&reason);
+            ExitCode::from(3)
+        }
+        Ok(Ending::DoneBut(reason)) => {
+            say(&reason);
+            ExitCode::from(4)
+        }
         Err(reason) => {
-            eprintln!("{reason}");
+            say(&reason);
             ExitCode::FAILURE
         }
     }
+}
+
+/// `eprintln!` panics if nobody reads it any more, and then the code of the exit would say something else.
+fn say(reason: &str) {
+    let _ = writeln!(io::stderr(), "{reason}");
+}
+
+fn done(_: ()) -> Ending {
+    Ending::Done
+}
+
+fn parse(name: &str, options: &[&str]) -> Option<(Command, Options)> {
+    let command = Command::parse(name)?;
+    Some((command, Options::parse(command, options)?))
 }

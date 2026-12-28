@@ -242,6 +242,17 @@ impl Services {
     }
 }
 
+/// The account that owns the tables, for the commands of whoever installs the program.
+pub(crate) async fn owner(database: &Database) -> Result<PgConnection, String> {
+    let mut owner = connect(database, OWNER, Patience::Little).await?;
+    are_ready(&mut owner, OWNER).await?;
+    Ok(owner)
+}
+
+pub(crate) fn refused_owner(error: &Error) -> String {
+    refused(error, OWNER)
+}
+
 /// Creates or updates the tables, with the account that owns them.
 pub(crate) async fn update(database: &Database) -> Result<(), String> {
     let mut owner = connect(database, OWNER, Patience::Little).await?;

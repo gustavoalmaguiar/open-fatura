@@ -7,6 +7,7 @@ mod cancel;
 mod check;
 mod document;
 mod draft;
+mod installing;
 mod integrity;
 mod issue;
 mod letters;
@@ -30,8 +31,13 @@ pub use document::{Document, DocumentLine, DocumentTax, Issued};
 pub use draft::{
     CorrectedLine, Draft, DraftCorrection, DraftCustomer, DraftLine, DraftProduct, VatCorrection,
 };
+pub use installing::{
+    Created, Failure, NewSeries, SERIES_KINDS, SeriesError, check_administrator, check_company,
+    check_series, create_company_once, create_series, is_likely_company, open_failures,
+};
 pub use integrity::{Checked, Checker, Keys, WrongKey, registered_keys};
 pub use issue::{CorrectionError, IssueError, IssueRequest, Issuer, Producer};
+pub use letters::is_hidden;
 pub use list::{DocumentReference, DocumentSummary, DraftSummary, Page};
 pub use print::{PrintRequest, Printed, PrintingError, PrintingProgram};
 pub use problem::{FieldProblem, ProblemCode};
