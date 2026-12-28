@@ -62,7 +62,8 @@ pub struct Limits {
     pub answer: Duration,
     /// After this, something that didn't end never will. Nothing here takes a minute.
     pub longest: Duration,
-    /// How long the last answers can take to leave when the program stops.
+    /// How long the last answers can take to leave when the program stops. Then, how long the check and the
+    /// connections to Postgres can take to end.
     pub goodbye: Duration,
 }
 
@@ -132,7 +133,6 @@ pub(crate) async fn serve(
     work.finish().await;
     // Only answers are missing now, and a body that never got here in full.
     let _ = timeout(limits.goodbye, connections).await;
-    log::note("stopped");
 }
 
 async fn accept(

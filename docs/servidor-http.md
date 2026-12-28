@@ -283,7 +283,7 @@ O documento seguinte já sai com a chave nova, na mesma série. A chave pública
 
 **Em `http://localhost`, usa o Chrome, o Edge ou o Firefox.** O Safari [não guarda aí um cookie `Secure`](https://bugs.webkit.org/show_bug.cgi?id=232088), e ninguém consegue entrar. Com HTTPS não há este problema.
 
-**Para parar**, `SIGTERM` ou Ctrl-C. Deixa de aceitar pedidos, espera que acabe tudo o que já tinha começado e só depois sai. Quase sempre são segundos. Só se o Postgres desaparecer a meio é que pode esperar 5 minutos. Quem o gere pode ter um limite seu, e deve dar-lhe pelo menos um minuto. O Docker, por omissão, só dá [10 segundos](https://docs.docker.com/reference/cli/docker/container/stop/). Mesmo que o matem a meio de uma emissão, a base de dados grava tudo ou nada.
+**Para parar**, `SIGTERM` ou Ctrl-C. Deixa de aceitar pedidos, espera que acabe tudo o que já tinha começado e só depois sai. Uma verificação a meio é interrompida, e o arranque seguinte faz outra. No fim, escreve `stopped` nos registos. Quase sempre são segundos. Só se o Postgres desaparecer a meio é que pode esperar 5 minutos. Quem o gere pode ter um limite seu, e deve dar-lhe pelo menos um minuto. O Docker, por omissão, só dá [10 segundos](https://docs.docker.com/reference/cli/docker/container/stop/). Mesmo que o matem a meio de uma emissão, a base de dados grava tudo ou nada.
 
 `GET /health` diz só que o programa está vivo. Não pergunta nada à base de dados, ou quem o vigia reiniciava-o sem razão.
 
@@ -607,6 +607,7 @@ O programa compila-se com um perfil próprio, `servidor`. No `release`, um `pani
 | Acaba | Retira-se um convite no momento em que alguém o usa | Espera, e responde `invitation_used` se a pessoa entrou |
 | Acaba | O programa pára com a emissão a meio | Espera por ela e entrega a resposta |
 | Acaba | O programa pára com um corpo que nunca mais chega | Não espera, porque nada começou |
+| Acaba | O programa pára com a verificação dos documentos a meio | Interrompe-a e larga o Postgres, em 5 segundos no máximo. Só depois escreve `stopped` |
 
 ## O que isto não resolve
 
