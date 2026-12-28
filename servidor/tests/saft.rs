@@ -802,7 +802,7 @@ async fn whoever_only_reads_can_export_and_nothing_else() {
             .offer_recovery(company.id, &reader, ana)
             .await
             .map(drop),
-        access.remove_member(company.id, &reader, ana).await,
+        access.remove_member(company.id, &reader, ana, 1).await,
         access
             .change_member(company.id, &reader, ana, 1, "Ana", Role::Reader)
             .await

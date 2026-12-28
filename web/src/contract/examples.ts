@@ -228,7 +228,7 @@ export const examples = {
     "body": null,
     "path": "/app/companies/01980000-0000-7000-8000-000000000001/people/01980000-0000-7000-d000-000000000002",
     "query": null,
-    "revision": null,
+    "revision": 1,
     "status": 204
   } satisfies Example<null, null, null>,
   offerRecovery: {

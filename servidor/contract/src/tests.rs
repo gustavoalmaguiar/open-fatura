@@ -1150,9 +1150,9 @@ fn a_new_code_is_only_in_the_answer_to_whoever_asked_for_it() {
     assert!(!format!("{new:?}").contains("0123"));
 }
 
-/// The name to sign in with also works in other companies, and only the person needs it.
+/// The name to sign in with also works in other companies. Only a code to recover the access says it.
 #[test]
-fn nobody_sees_how_the_others_sign_in() {
+fn the_list_of_people_does_not_say_how_they_sign_in() {
     let people = &example(Request::ListPeople)["answer"];
     let mut names = vec![];
     places(people, "", &mut names);

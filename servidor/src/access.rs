@@ -490,13 +490,14 @@ pub struct CompanyDetails<'a> {
 
 impl CompanyDetails<'_> {
     /// Everything that the header of a SAF-T file couldn't have, or that a document couldn't show. The sizes are the
-    /// ones of `CompanyName` and `CompanyAddress` in the schema of the AT.
+    /// ones that the engine writes there.
     fn check(&self) -> Result<(), AccessError> {
         let texts = [
             ("name", self.name, 100),
             ("address", self.address, 210),
             ("city", self.city, 50),
-            ("postal_code", self.postal_code, 20),
+            // Eight is what the header takes, and in the address of a customer it can be longer.
+            ("postal_code", self.postal_code, 8),
         ];
         let mut problems = Vec::new();
         for (field, text, longest) in texts {
@@ -925,8 +926,8 @@ impl Access {
     }
 
     /// Invites someone to a company. The code works for 72 hours. If the same person was already invited with this
-    /// user code, that one stops working. With another name or another role it's refused, and someone has to
-    /// withdraw the first one.
+    /// user code, it's the same invitation with another code, and the first one stops working. With another name or
+    /// another role it's refused, and someone has to withdraw the first one.
     pub async fn invite(
         &self,
         company: Uuid,
@@ -988,16 +989,18 @@ impl Access {
     }
 
     /// Takes someone out of a company at once, even with a session open. Asking again for someone who already left
-    /// is right.
+    /// is right. If they came back in the meantime, the revision is another one and nothing changes.
     pub async fn remove_member(
         &self,
         company: Uuid,
         session: &Session,
         user: Uuid,
+        revision: i64,
     ) -> Result<(), AccessError> {
         let mut tx = begin_for(&self.pool, company, session).await?;
-        sqlx::query("select remove_member($1)")
+        sqlx::query("select remove_member($1, $2)")
             .bind(user)
+            .bind(revision)
             .execute(&mut *tx)
             .await?;
         Ok(tx.commit().await?)

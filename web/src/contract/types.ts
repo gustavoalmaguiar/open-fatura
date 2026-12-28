@@ -970,7 +970,7 @@ export type People = {
 export type Person = {
   id: string,
   /**
-   * To send when changing them.
+   * To send when changing or removing them.
    */
   revision: number,
   /**

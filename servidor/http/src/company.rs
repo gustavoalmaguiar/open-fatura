@@ -93,7 +93,8 @@ pub(crate) async fn change_person(access: &Access, asked: &Asked) -> Result<Answ
 }
 
 pub(crate) async fn remove_person(access: &Access, asked: &Asked) -> Result<Answer, Failure> {
-    let removed = access.remove_member(asked.company()?, asked.session()?, asked.id()?);
+    let (company, session, id) = (asked.company()?, asked.session()?, asked.id()?);
+    let removed = access.remove_member(company, session, id, read_revision(asked)?);
     removed.await.map_err(refused_here)?;
     Ok(Answer::nothing())
 }

@@ -47,6 +47,13 @@ impl Browser<'_> {
         got
     }
 
+    async fn remove_person(&self, id: Uuid, revision: i64) -> Got {
+        let asking = self.asking(Request::RemovePerson, id, &Value::Null);
+        let got = self.server.send(&since(asking, Some(revision))).await;
+        got.answers(Request::RemovePerson);
+        got
+    }
+
     /// Without a body, and for one person or one invitation.
     async fn about(&mut self, request: Request, id: Uuid) -> Got {
         self.ask_about(request, id, Value::Null).await
@@ -174,7 +181,7 @@ async fn a_person_from_the_invitation_until_they_leave() {
     assert_eq!(got.status, 200);
 
     // She leaves. Her session goes on, because it's also of the other companies.
-    let got = chefe.about(Request::RemovePerson, id).await;
+    let got = chefe.remove_person(id, 3).await;
     assert_eq!(got.status, 204);
     let got = rita.about(Request::GetCompany, Uuid::nil()).await;
     got.refuses(Request::GetCompany, Code::NotFound);
@@ -235,7 +242,7 @@ async fn two_administrators_who_leave_at_the_same_time() {
             };
             let asking = browser.asking(doing[index], *id, &body);
             match doing[index] {
-                Request::ChangePerson => since(asking, Some(1)),
+                Request::ChangePerson | Request::RemovePerson => since(asking, Some(1)),
                 _ => asking,
             }
         };
@@ -288,8 +295,9 @@ async fn two_administrators_who_leave_at_the_same_time() {
         assert_eq!(got.status, 200);
         // Then the ones of this round go, so that the next one starts alone.
         for which in ["a", "b"] {
-            let id = user(&server, &format!("{which}{round}")).await;
-            let got = chefe.about(Request::RemovePerson, id).await;
+            let person = chefe.person(&format!("{which}{round}")).await;
+            let revision = person["revision"].as_i64().unwrap();
+            let got = chefe.remove_person(id_of(&person), revision).await;
             assert_eq!(got.status, 204);
         }
     }
@@ -310,7 +318,7 @@ async fn an_answer_about_people_that_was_lost_is_asked_again() {
     // Only the last one works.
     let got = chefe.ask(Request::AboutCode, json!({"code": first})).await;
     got.refuses(Request::AboutCode, Code::InvalidCode);
-    let (_, _, rita) = comes_in(&server, &code, "rita").await;
+    let (_, login, rita) = comes_in(&server, &code, "rita").await;
 
     let first = chefe
         .new_code(Request::OfferRecovery, rita, Value::Null)
@@ -339,11 +347,26 @@ async fn an_answer_about_people_that_was_lost_is_asked_again() {
     for (request, id) in [
         (Request::WithdrawInvitation, invitation),
         (Request::RequireNewPassword, rita),
-        (Request::RemovePerson, rita),
     ] {
         lose(&server, &chefe.asking(request, id, &Value::Null)).await;
         assert_eq!(chefe.about(request, id).await.status, 204, "{request:?}");
     }
+    let asking = chefe.asking(Request::RemovePerson, rita, &Value::Null);
+    let remove = since(asking, Some(2));
+    lose(&server, &remove).await;
+    assert_eq!(chefe.remove_person(rita, 2).await.status, 204);
+    // She comes back, and the same request gets here once more.
+    let code = chefe.invite("rita2", "member").await;
+    let accept = json!({"action": "accept", "code": code});
+    let mut browser = Browser::new(&server);
+    browser.sign_in(&login, made_up("right")).await;
+    let (right, other) = (made_up("right"), made_up("other"));
+    assert_eq!(browser.change_password(right, other).await.status, 204);
+    assert_eq!(browser.redeem(accept).await.status, 200);
+    let got = server.send(&remove).await;
+    got.refuses(Request::RemovePerson, Code::ChangedMeanwhile);
+    let got = browser.about(Request::GetCompany, Uuid::nil()).await;
+    assert_eq!(got.status, 200);
     assert_eq!(chefe.people().await["invitations"], json!([]));
 }
 
@@ -385,14 +408,12 @@ async fn only_administrators_manage_a_company() {
 
     // An administrator with someone of another company.
     let theirs = elsewhere.company.user;
-    for request in [
-        Request::RemovePerson,
-        Request::OfferRecovery,
-        Request::RequireNewPassword,
-    ] {
+    for request in [Request::OfferRecovery, Request::RequireNewPassword] {
         let got = chefe.about(request, theirs).await;
         got.refuses(request, Code::NotFound);
     }
+    let got = chefe.remove_person(theirs, 1).await;
+    got.refuses(Request::RemovePerson, Code::NotFound);
     let got = chefe
         .change_person(theirs, 1, &is_now("Ana", "admin"))
         .await;
@@ -406,7 +427,7 @@ async fn each_refusal_about_people_has_its_code() {
     let mut chefe = Browser::with(&server, &server.company.chefe);
     let (me, ana) = (server.company.admin, server.company.user);
 
-    let got = chefe.about(Request::RemovePerson, me).await;
+    let got = chefe.remove_person(me, 1).await;
     got.refuses(Request::RemovePerson, Code::LastAdministrator);
     let got = chefe.change_person(me, 1, &is_now("Chefe", "member")).await;
     got.refuses(Request::ChangePerson, Code::LastAdministrator);
@@ -467,6 +488,10 @@ async fn each_refusal_about_people_has_its_code() {
     got.refuses(Request::ChangePerson, Code::PreconditionRequired);
     let got = server.send(&since(asking, None)).await;
     got.refuses(Request::ChangePerson, Code::InvalidRequest);
+    let got = chefe.remove_person(ana, 7).await;
+    got.refuses(Request::RemovePerson, Code::ChangedMeanwhile);
+    let got = chefe.about(Request::RemovePerson, ana).await;
+    got.refuses(Request::RemovePerson, Code::PreconditionRequired);
     assert_eq!(chefe.person("ana").await["role"], json!("member"));
 }
 
@@ -522,4 +547,34 @@ async fn new_data_of_a_company_changes_no_document() {
     wrong["time_zone"] = json!("Europe/Lisbon");
     let got = chefe.change_company(1, &wrong).await;
     got.refuses(Request::ChangeCompany, Code::ChangedMeanwhile);
+}
+
+/// The Azores are one hour behind. The order is the one of UTC, so nobody has to confirm a clock that is right
+/// (docs/duvidas-at.md, 4.1).
+#[tokio::test]
+async fn the_local_time_goes_back_when_the_company_moves() {
+    let server = Connected::usual().await;
+    let chefe = Browser::with(&server, &server.company.chefe);
+    let mut ana = Browser::with(&server, &server.company.ana);
+    let first = ana.draft().await;
+    let seen = ana.seen(first).await;
+    let first = ana.issue(first, &seen).await.answers(Request::IssueDraft);
+    let mut body = moved();
+    body["time_zone"] = json!("Atlantic/Azores");
+    assert_eq!(chefe.change_company(1, &body).await.status, 200);
+    let second = ana.draft().await;
+    let check = ana.gets(Request::CheckDraft, second).await;
+    assert_eq!(check["to_confirm"], json!([]));
+    let seen = ana.seen(second).await;
+    let got = ana.issue(second, &seen).await;
+    let before = text(&first["system_entry_date"]);
+    if got.status == 200 {
+        let second = got.answers(Request::IssueDraft);
+        assert!(text(&second["system_entry_date"]) < before);
+    } else {
+        // In the first hour of the day, the Azores are still in the day before.
+        assert!(before.contains("T00:"));
+        let problem = got.refuses(Request::IssueDraft, Code::InvalidDraft);
+        assert_eq!(problem.errors[0].code, FieldCode::DateBeforeLast);
+    }
 }

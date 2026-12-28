@@ -121,7 +121,7 @@ pub struct People {
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Person {
     pub id: Uuid,
-    /// To send when changing them.
+    /// To send when changing or removing them.
     pub revision: i64,
     /// `SourceID` in SAF-T. It never changes, and nobody else can have it (Despacho n.º 8632/2014, 3.3.6). The one
     /// of whoever is asking is in the session.

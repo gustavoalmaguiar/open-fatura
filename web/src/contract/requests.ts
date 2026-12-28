@@ -169,16 +169,16 @@ export const changePerson = (company: string, id: string, revision: number, body
 
 /**
  * The next request of that person in this company gets `not_found`. Their other companies stay the same.
- * Asking twice changes nothing.
+ * Asking twice changes nothing, and it never takes out someone who came back in the meantime.
  */
-export const removePerson = (company: string, id: string, signal?: AbortSignal) =>
+export const removePerson = (company: string, id: string, revision: number, signal?: AbortSignal) =>
   call<null>()({
     method: 'DELETE',
     address: path`/app/companies/${company}/people/${id}`,
     statuses: [204],
     fields: [],
-    errors: ['signed_out', 'must_change_password', 'not_allowed', 'not_found', 'last_administrator'],
-    signal,
+    errors: ['signed_out', 'must_change_password', 'not_allowed', 'not_found', 'precondition_required', 'changed_meanwhile', 'last_administrator'],
+    revision, signal,
   })
 
 /**

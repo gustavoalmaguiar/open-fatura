@@ -76,7 +76,7 @@ Por agora, o motor aceita o M31, que é o código do mesmo artigo (2.º, n.º 1,
 ## Pedido 4: horas, falhas e cópias de segurança
 
 **4.1. Como se verifica a ordem dos documentos na hora que se repete em outubro, ou entre lojas de Lisboa e dos Açores?** O Despacho manda comparar a hora do sistema com o `SystemEntryDate` do último documento e pedir confirmação se for anterior (3.4.3). Esse campo tem a hora local, sem fuso (Portaria n.º 302/2016, anexo I, 1 j)). À letra, o programa pediria confirmações sem haver nada de errado no relógio.
-Por agora, afastamo-nos da letra: a ordem verifica-se em UTC e o documento leva a hora local. Está em `motor/src/series.rs`.
+Por agora, afastamo-nos da letra: a ordem verifica-se em UTC e o documento leva a hora local. O mesmo acontece quando uma empresa muda de fuso: de Lisboa para os Açores, a hora local do documento seguinte pode ser anterior à do último, na mesma série, e não se pede nada. Está em `motor/src/series.rs`.
 
 **4.2. Numa loja dos Açores, regista-se a hora dos Açores ou a de Lisboa?**
 Por agora, a hora local de quem emite.

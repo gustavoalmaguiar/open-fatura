@@ -39,7 +39,7 @@ Sem o passo 3, o teste `the_files_of_the_screens_are_up_to_date` falha.
 - **A forma confere-se aqui, os valores no servidor.** Um rascunho pode ter uma quantidade que não se consegue emitir. O servidor diz tudo o que está errado, com a linha e o campo, em vez de o pedido parar no primeiro erro.
 - **A empresa vai no endereço**, para dois separadores com empresas diferentes nunca se confundirem.
 - **Quem cria escolhe o identificador** (UUID). Repetir o pedido não cria dois.
-- **Gravar ou apagar um rascunho leva a revisão que se leu**, em `If-Match: "3"`. Para criar, leva `If-None-Match: *`. Se outra pessoa gravou entretanto, a resposta é 412: o ecrã lê a versão atual e mostra as duas. A impressão digital serve só para emitir, porque também muda quando se corrige a morada do cliente. Mudar uma pessoa ou a empresa também leva a revisão, mas aí `If-None-Match` é recusado: nenhum dos dois se cria assim.
+- **Gravar ou apagar um rascunho leva a revisão que se leu**, em `If-Match: "3"`. Para criar, leva `If-None-Match: *`. Se outra pessoa gravou entretanto, a resposta é 412: o ecrã lê a versão atual e mostra as duas. A impressão digital serve só para emitir, porque também muda quando se corrige a morada do cliente. Mudar ou retirar uma pessoa, ou mudar a empresa, também leva a revisão, mas aí `If-None-Match` é recusado: nenhum dos dois se cria assim.
 - **Repetir um pedido que já resultou volta a resultar.** Gravar outra vez o mesmo conteúdo, apagar um rascunho já apagado, emitir o mesmo rascunho ou o mesmo recibo, ou anular outra vez é um sucesso. Pedir outra vez um código para a mesma pessoa também resulta, mas o código é outro e o anterior deixa de servir. Há três exceções:
   - **Usar um código** (`redeemCode`): só serve uma vez. Se a resposta se perder, o ecrã tenta entrar com o nome e a palavra-passe escolhidos. Se era para aceitar um convite, volta a ler a sessão e vê se a empresa já lá está.
   - **Mudar a palavra-passe:** se a resposta se perder, o ecrã tenta entrar com a nova e, se não der, com a antiga.
@@ -68,8 +68,8 @@ Sem o passo 3, o teste `the_files_of_the_screens_are_up_to_date` falha.
 
 - **Quem saiu continua na lista**, com `has_left`, e o ecrã mostra-a à parte. O código de utilizador tem de ficar, porque nunca mais pode ser de outra pessoa. **A lei não diz o mesmo do nome**, e por quanto tempo se pode mostrar ainda está por decidir, sobretudo se a pessoa nunca emitiu nada ([dúvida 5.15](duvidas-at.md)).
 - **`can_sign_in` diz quem consegue entrar.** É `false` para quem saiu, para quem espera por um código de quem gere a instalação e para quem vem de antes de haver nomes de entrada. O ecrã mostra-o, porque explica `last_administrator`: um administrador que não consegue entrar não conta.
-- **O nome de entrada nunca aparece**, porque também serve noutras empresas. Quem o esqueceu vê-o ao usar um código.
-- **Um convite fora do prazo continua na lista**, com `ends_at` no passado, para se ver que a pessoa não entrou. Convidá-la outra vez substitui-o.
+- **A lista não traz o nome de entrada**, porque também serve noutras empresas. Mas não é um segredo para um administrador: `aboutCode` di-lo a quem tiver um código de recuperação, porque quem se esqueceu da palavra-passe também pode não saber o nome. Quem pede esse código para alguém consegue por isso vê-lo. Só o pode pedir para quem trabalha apenas na sua empresa.
+- **Um convite fora do prazo continua na lista**, com `ends_at` no passado, para se ver que a pessoa não entrou. Convidá-la outra vez dá um código novo ao mesmo convite.
 
 **Que papel escolher**
 
@@ -95,8 +95,10 @@ O ecrã diz as duas frases a negrito da tabela a quem está a escolher o papel, 
 
 | Era | Ainda ninguém o usou | Já o usaram |
 |---|---|---|
-| Um convite | Retirar o convite. O código deixa logo de servir | A resposta é `invitation_used`. Retirar da empresa a pessoa que entrou |
+| Um convite | Retirar o convite. O código deixa logo de servir, mesmo que alguém o tenha pedido outra vez entretanto | A resposta é `invitation_used`. Retirar da empresa a pessoa que entrou |
 | Uma recuperação | Pedir outro código para a mesma pessoa. O primeiro deixa de servir | Retirar a pessoa da empresa, porque alguém entra em nome dela |
+
+**Numa recuperação, o programa não diz se o código já foi usado.** Na dúvida, trate-o como usado.
 
 Se já o usaram, é preciso também falar com quem gere a instalação, que pode repor o acesso, e ver na lista de documentos o que saiu entretanto. Quando a pessoa certa voltar a ser convidada, precisa de outro código de utilizador.
 
@@ -147,7 +149,9 @@ Um pedido que já tinha começado pode acabar. Quem deixa de ser administrador, 
 | `code_for_oneself` | Um administrador pediu um código para si próprio | Escolha nossa: quem apanhasse a sessão aberta ficava com a conta |
 | `needs_invitation` | A pessoa vem de antes de haver nomes de entrada | Escolha nossa |
 
-**Se um administrador se retirar a si próprio** e a resposta se perder, repetir dá `not_found`, porque já não está na empresa. Se deixou de ser administrador, dá `not_allowed`. Nos dois casos, o ecrã lê a sessão e mostra o que ela tiver. Retirar um convite que já não existe é um sucesso, mesmo que nunca tenha existido: o que se queria já é verdade.
+**Se um administrador se retirar a si próprio** e a resposta se perder, repetir dá `not_found`, porque já não está na empresa. Se deixou de ser administrador, dá `not_allowed`. Nos dois casos, o ecrã lê a sessão e mostra o que ela tiver. Retirar um convite que já não existe é um sucesso, mesmo que nunca tenha existido: o que se queria já é verdade. Mas outro administrador pode tê-lo retirado antes e ter convidado a mesma pessoa de novo, com um código que ainda serve. Por isso, depois de retirar um convite, o ecrã lê a lista outra vez. Se o código de utilizador ainda lá estiver, diz: "Esta pessoa tem outro convite."
+
+**Retirar uma pessoa leva a revisão que se leu**, tal como mudá-la. Se a resposta se perder, repetir com a mesma revisão é um sucesso enquanto ela estiver fora. Se entretanto voltou à empresa, a revisão é outra: a resposta é `changed_meanwhile`, e ninguém a retira sem querer. O mesmo acontece se outro administrador lhe mudou o papel ou o nome. Nesse caso, o ecrã mostra a pessoa como está agora e pergunta outra vez.
 
 ### Dados da empresa
 
@@ -157,7 +161,7 @@ Um pedido que já tinha começado pode acabar. Quem deixa de ser administrador, 
 - **Um rascunho aberto fica igual, e o que a pessoa reviu continua a valer.** Os documentos de treino levam os dados de quem produz o programa, e não os da empresa, por isso mudar a empresa não dá `draft_changed`. Depois de gravar, o ecrã diz: "Os documentos já emitidos não mudam. Os rascunhos também ficam como estão." Quem tem um rascunho aberto não vê nenhum aviso.
 - **Em formação, os dados novos não aparecem em nenhum documento**, nem nos próximos. O ecrã diz isso ao gravar, para ninguém os procurar no PDF e pensar que falhou.
 - **Quando houver documentos a sério, isto muda.** Os dados da empresa passam a ir em cada um. Têm então de entrar na impressão digital do rascunho, para ninguém emitir com uma morada que não viu.
-- **Só o fuso horário já conta.** Os Açores têm uma hora a menos. Perto da meia-noite, o dia pode passar a ser outro: um rascunho sem data dá `draft_changed`, e uma série com um documento do dia seguinte só volta a emitir com esse dia ou um posterior. O ecrã pede uma confirmação antes de mudar o fuso, e diz isto.
+- **Só o fuso horário já conta.** Os Açores têm uma hora a menos. Perto da meia-noite, o dia pode passar a ser outro: um rascunho sem data dá `draft_changed`, e uma série com um documento do dia seguinte só volta a emitir com esse dia ou um posterior. **A qualquer hora, a hora escrita nos documentos anda para trás na mesma série:** depois de um das 10:15 em Lisboa, pode sair um das 9:20 nos Açores. O programa não avisa nem pede confirmação, porque compara as horas em UTC e a ordem está certa. É escolha nossa ([dúvida 4.1](duvidas-at.md)). O ecrã pede uma confirmação antes de mudar o fuso, e diz isto.
 - **Mudar o fuso não muda as taxas de IVA.** A região escolhe-se em cada linha, com `tax_region`. O ecrã di-lo ao lado do fuso, porque quem muda a empresa para os Açores ou para a Madeira pode pensar que as taxas vão atrás.
 
 **Mudar aqui não avisa as Finanças.** Depois de gravar um nome ou uma morada, o ecrã diz: "Esta mudança só fica no programa. Pode ter de a comunicar também às Finanças, e há prazos. Confirme com o seu contabilista." O ecrã não diz se é preciso, porque depende da empresa:

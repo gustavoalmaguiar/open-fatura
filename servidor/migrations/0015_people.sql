@@ -60,6 +60,39 @@ create function code_deadline(p_code bytea) returns timestamptz
     select ends_at from access_codes where code_hash = p_code and used_at is null
 $$;
 
+-- As before, but it waits for whoever is coming in with the code that was lost. If not, that person would get the
+-- user code, and nobody could use the new invitation.
+create or replace function add_invitation(
+    p_company uuid, p_created_by uuid, p_code bytea, p_member_code text, p_name text, p_role text
+) returns void language plpgsql as $$
+declare
+    pending access_codes;
+begin
+    -- There is only one, because each one takes the place of the one before.
+    select * into pending from access_codes
+        where company_id = p_company and lower(member_code) = lower(p_member_code)
+            and used_at is null
+        for update;
+    -- 3.3.6. The person would only find out after choosing a password.
+    if exists (
+        select from memberships
+        where company_id = p_company and lower(code) = lower(p_member_code)
+    ) then
+        raise exception 'the code of the user is taken'
+            using errcode = 'restrict_violation', constraint = 'memberships_code';
+    end if;
+    delete from access_codes
+        where company_id = p_company and lower(member_code) = lower(p_member_code)
+            and used_at is null;
+    insert into access_codes (id, code_hash, company_id, created_by, member_code, name, role, ends_at)
+        values (
+            -- The same for the same person, so that whoever withdraws it from an old list ends the new code.
+            case when (pending.name, pending.role) = (p_name, p_role) then pending.id else uuidv7() end,
+            p_code, p_company, p_created_by, p_member_code, p_name, p_role,
+            now() + interval '72 hours'
+        );
+end $$;
+
 -- As before, but the invitation of someone else doesn't go away in silence.
 create or replace function invite(p_code bytea, p_member_code text, p_name text, p_role text)
     returns void language plpgsql security definer set search_path = public, pg_temp as $$
@@ -117,6 +150,7 @@ end $$;
 
 -- Without these, the application could still change something without saying what it had read.
 drop function change_member(uuid, text, text);
+drop function remove_member(uuid);
 drop function change_company(text, text, text, text, text);
 
 -- Gives the new revision, or the one that it has if there is nothing to change: the answer of the first request
@@ -145,7 +179,9 @@ begin
     return member.revision;
 end $$;
 
-create or replace function remove_member(p_user uuid) returns void
+-- Someone who left can come back, and then the revision is another one. If the same request gets here again
+-- after that, it doesn't take them out.
+create function remove_member(p_user uuid, p_revision bigint) returns void
     language plpgsql security definer set search_path = public, pg_temp as $$
 declare
     member memberships;
@@ -163,6 +199,7 @@ begin
     delete from access_codes
         where company_id = current_company() and user_id = p_user and used_at is null;
     member := active_member(p_user);
+    perform refuse_old_revision(p_revision, member.revision);
     perform log_admin('removed a person', jsonb_build_object('user_code', member.code));
     update memberships set removed_at = now()
         where company_id = current_company() and user_id = p_user;
@@ -193,10 +230,11 @@ begin
 end $$;
 
 revoke execute on function
-    company_people, code_deadline, withdraw_invitation, refuse_old_revision, change_member, change_company
+    company_people, code_deadline, withdraw_invitation, refuse_old_revision, change_member, remove_member,
+    change_company
     from public;
 grant execute on function
-    company_people, code_deadline, withdraw_invitation, change_member, change_company
+    company_people, code_deadline, withdraw_invitation, change_member, remove_member, change_company
     to open_fatura_app;
 
 reset role;

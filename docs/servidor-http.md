@@ -408,6 +408,10 @@ O programa compila-se com um perfil próprio, `servidor`. No `release`, um `pani
 | Repete | Mudar a palavra-passe, e a resposta perde-se | A sessão antiga acabou. Entra-se com a nova |
 | Repete | Pedir um código para alguém, e a resposta perde-se | Pedir outra vez dá um código novo, e só esse serve |
 | Repete | Mudar ou retirar uma pessoa, ou mudar a empresa, e a resposta perde-se | Repetir é um sucesso, e nada muda segunda vez |
+| Repete | Retirar uma pessoa, e o mesmo pedido chega outra vez depois de ela voltar | `changed_meanwhile`, e fica na empresa |
+| Repete | Pedir outro código para um convite, e retirar esse convite num ecrã antigo | Retira-se o convite com o código novo, que deixa de servir |
+| Encontra | Convidar outra vez uma pessoa que está a entrar nesse momento | Espera por ela, e responde `user_code_taken` |
+| Segue | A empresa muda de Lisboa para os Açores | A hora dos documentos seguintes anda para trás, sem aviso, porque a ordem é a de UTC |
 | Repete | Cinco palavras-passe erradas seguidas | `too_many_attempts`, com o tempo de espera |
 | Repete | Pedir o PDF outra vez | Já não é o original |
 | Repete | Gravar uma ficha, e a resposta perde-se | Repetir devolve a mesma ficha. Não cria outra |

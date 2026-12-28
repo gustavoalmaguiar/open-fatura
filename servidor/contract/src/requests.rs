@@ -292,14 +292,17 @@ requests! {
         ],
     }
     /// The next request of that person in this company gets `not_found`. Their other companies stay the same.
-    /// Asking twice changes nothing.
+    /// Asking twice changes nothing, and it never takes out someone who came back in the meantime.
     RemovePerson: Delete "/app/companies/{company}/people/{id}" {
         effect: Writes,
-        needs_revision: false,
+        needs_revision: true,
         query: (),
         body: (),
         answer: [204] (),
-        errors: [SignedOut, MustChangePassword, NotAllowed, NotFound, LastAdministrator],
+        errors: [
+            SignedOut, MustChangePassword, NotAllowed, NotFound, PreconditionRequired,
+            ChangedMeanwhile, LastAdministrator
+        ],
     }
     /// For someone who forgot the password: a code that works for 24 hours, shown only this once. If the answer
     /// gets lost, ask again, and the one before stops working. It ends nothing until the person uses it.

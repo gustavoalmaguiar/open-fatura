@@ -298,7 +298,10 @@ async fn an_old_company_gets_people_who_can_sign_in() {
     let login = access.join(&code.unwrap(), "chefe", password).await;
     let session = access.sign_in(&login.unwrap(), password).await.unwrap();
     for user in [old.user, old.admin] {
-        access.remove_member(old.id, &session, user).await.unwrap();
+        access
+            .remove_member(old.id, &session, user, 1)
+            .await
+            .unwrap();
     }
     let company = Company {
         ana: session.clone(),
