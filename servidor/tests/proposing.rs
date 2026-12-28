@@ -491,6 +491,22 @@ async fn a_reason_that_ended_is_not_proposed() {
     let proposal = propose(&it).await;
     assert_eq!(vat(&proposal).unwrap().3, Some("M07"));
     assert_eq!(proposal.ended_exemption.as_deref(), Some("M26"));
+    // Once the last sale answers without any doubt, nobody has to hear about it.
+    sell(&mut it, "vat_percent = 23").await;
+    age_usual(&it, -120).await;
+    let proposal = propose(&it).await;
+    assert_eq!(vat(&proposal).unwrap().0, "NOR");
+    assert_eq!(proposal.ended_exemption, None);
+    // Nor if it's the customer who pays the VAT, however new the record is.
+    sell(
+        &mut it,
+        "vat_category = 'ISE', vat_percent = 0, exemption_code = 'M40'",
+    )
+    .await;
+    age_usual(&it, 240).await;
+    let proposal = propose(&it).await;
+    assert_eq!(vat(&proposal).unwrap().3, Some("M40"));
+    assert_eq!(proposal.ended_exemption, None);
 }
 
 #[tokio::test]

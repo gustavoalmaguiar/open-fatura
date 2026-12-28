@@ -117,7 +117,8 @@ pub struct LineProposal {
     pub prices: Vec<ProposedPrice>,
     /// Without the ones whose reason for not having VAT doesn't apply on that date.
     pub vat: Vec<ProposedVat>,
-    /// The reason that would be there, if it doesn't apply on that date.
+    /// The reason that would be there, if it doesn't apply on that date. `None` if the proposal is the same without
+    /// it.
     pub ended_exemption: Option<String>,
     pub usual: UsualTerms,
 }
@@ -273,27 +274,35 @@ impl Known {
         from.into_iter().filter_map(price).collect()
     }
 
-    /// Also the reason that doesn't apply on that date, if there is one. Then the other source is what is left.
+    /// Also the reason that doesn't apply on that date, if that's why the proposal is another one, or none.
     fn vat(&self, date: &str, tax_point_date: &str) -> (Vec<ProposedVat>, Option<String>) {
-        let mut ended = None;
-        let mut on_date = |category: &str, code: Option<&String>| {
+        // What it says, or the reason that ended.
+        let on_date = |category: &str, code: Option<&String>| {
             let reason = code.and_then(|it| ExemptionReason::from_code(it));
-            if reason.is_some_and(|it| !it.is_valid_on(date)) {
-                ended = ended.take().or(code.cloned());
-                return None;
+            match reason {
+                Some(it) if !it.is_valid_on(date) => Err(it.code().to_string()),
+                _ => Ok((category.to_string(), reason)),
             }
-            Some((category.to_string(), reason))
         };
         let sale = self.vat_sale.as_ref();
-        let last = sale.and_then(|it| on_date(&it.vat_category, it.exemption_code.as_ref()));
+        let last = sale.map(|it| on_date(&it.vat_category, it.exemption_code.as_ref()));
         let record = self.usual.vat_category.as_ref();
-        let record = record.and_then(|it| on_date(it, self.usual.exemption_code.as_ref()));
+        let record = record.map(|it| on_date(it, self.usual.exemption_code.as_ref()));
 
         // The record can only say something about the product.
-        let reason = last.as_ref().and_then(|(_, reason)| *reason);
-        let is_theirs = reason.is_some_and(ExemptionReason::depends_on_customer);
+        let is_theirs = matches!(
+            &last,
+            Some(Ok((_, Some(reason)))) if reason.depends_on_customer()
+        );
         // Nobody's rate changes in silence.
         let both = self.vat_is_newer && !is_theirs && last != record;
+        let ended = match (&last, &record) {
+            (Some(Err(code)), _) | (None, Some(Err(code))) => Some(code.clone()),
+            // If the last sale already answered, an old record is nobody's problem.
+            (Some(Ok(_)), Some(Err(code))) if both => Some(code.clone()),
+            _ => None,
+        };
+        let (last, record) = (last.and_then(Result::ok), record.and_then(Result::ok));
         // It depends on where the customer is, and never on the product.
         let region = sale.map_or(home_region(&self.time_zone).code(), |it| &it.tax_region);
         let vat = |source| {

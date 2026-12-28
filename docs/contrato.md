@@ -84,7 +84,7 @@ Sem o passo 3, o teste `the_files_of_the_screens_are_up_to_date` falha.
 - **O desconto da última venda** está em `sale.discount_percent`, à parte. Se não for zero e o preço for o dessa venda, o ecrã oferece "Aplicar também o desconto de 10%". Nunca o aplica sozinho.
 - **A quantidade** também vem em `sale`, para a pessoa perceber um preço fora do normal, como o de mil unidades.
 - **`vat_percent` a `null`** é uma venda para outro país, cuja taxa o programa não conhece. O ecrã pede-a.
-- **`ended_exemption`** é um motivo de isenção que a lei já não tem nesse dia. Não vem em `vat_options`, onde só pode ficar o que diz a outra origem. O ecrã diz qual era.
+- **`ended_exemption`** é um motivo de isenção que a lei já não tem na data do rascunho. Só vem quando é por causa dele que a proposta muda, ou que não há nenhuma. Não vem em `vat_options`, onde só pode ficar o que diz a outra origem. O ecrã diz qual era.
 - **Se a unidade do artigo mudar**, o preço da venda anterior não se propõe, porque uma hora não é um dia. O da ficha apaga-se ao gravar, a não ser que a pessoa escreva outro ao mesmo tempo. A resposta traz o que saiu em `dropped_price`, e o ecrã diz: "O preço de 60 € era por hora, e foi retirado. Escreva o novo."
 - **A ficha recusa os motivos que dependem de quem compra** (`depends_on_customer`): a autoliquidação, as vendas para fora do país e as regras do artigo 6.º do Código do IVA. Senão, propunham-se também a um consumidor final. Escolhem-se na linha, e a partir daí vêm da última venda.
 - **Se o dia mudar depois**, a taxa também pode mudar. O ecrã pede outra vez a proposta, ou calcula a taxa com a mesma tabela. O que a pessoa já escreveu fica como está.

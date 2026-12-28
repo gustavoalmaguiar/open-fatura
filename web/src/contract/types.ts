@@ -949,7 +949,7 @@ export type LineProposal = {
    */
   vat_options: Array<ProposedVat>,
   /**
-   * The reason that would be there, if it doesn't apply on that date.
+   * The reason that would be there, if it doesn't apply on that date. `null` if the proposal is the same without it.
    */
   ended_exemption: string | null,
   usual: UsualTerms,

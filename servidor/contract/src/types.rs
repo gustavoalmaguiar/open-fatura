@@ -503,7 +503,7 @@ pub struct LineProposal {
     pub price_options: Vec<ProposedPrice>,
     /// The same. Without VAT, the screen says why and asks to confirm that it still applies.
     pub vat_options: Vec<ProposedVat>,
-    /// The reason that would be there, if it doesn't apply on that date.
+    /// The reason that would be there, if it doesn't apply on that date. `null` if the proposal is the same without it.
     pub ended_exemption: Option<String>,
     pub usual: UsualTerms,
 }
