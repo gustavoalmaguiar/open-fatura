@@ -37,6 +37,10 @@ jobs:
           if cargo check --locked --profile servidor -p open-fatura-servidor-http \
             --features example-producer 2> refused.txt; then exit 1; fi
           grep "no version for others can have a made-up producer" refused.txt
+      - name: Refuse a version for others of the programs that are only for tests
+        run: |
+          if cargo check --locked --release -p open-fatura-testes 2> refused.txt; then exit 1; fi
+          grep "no version for others can have the programs that are only for tests" refused.txt
 
   engine:
     name: Engine
@@ -71,6 +75,12 @@ jobs:
           scripts/fetch-postgres-for-ci.sh "$RUNNER_TEMP/postgres"
           echo "$RUNNER_TEMP/postgres/usr/lib/postgresql/18/bin" >> "$GITHUB_PATH"
       - run: scripts/ci_jobs.py test server
+      # The tests use the one that is only for tests. This is so that both print the same words.
+      - name: Print again with the program that draws the invoices
+        run: |
+          cargo build --locked -p open-fatura-impressao
+          OPEN_FATURA_TEST_PRINTING="$PWD/target/debug/open-fatura-impressao" \
+            cargo test --locked -p open-fatura-servidor --test printing
 
   # Half of the time of the server, in a few files of tests. scripts/ci_jobs.py says which.
   server-long:

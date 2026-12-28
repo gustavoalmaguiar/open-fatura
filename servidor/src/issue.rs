@@ -14,7 +14,7 @@ use crate::writing::begin_to_write;
 use open_fatura_motor::saft::{Address, InvoiceStatus, InvoiceType, SaftError};
 use open_fatura_motor::{
     Amounts, Clock, Decimal, DocumentNumber, ExemptionReason, LastDocument, NextDocument,
-    NumberingError, QrError, QrFields, SeriesState, SignedFields, Totals, totals,
+    NumberingError, PublicKey, QrError, QrFields, SeriesState, SignedFields, Totals, totals,
 };
 use sqlx::postgres::{PgConnection, PgPool, PgRow};
 use sqlx::types::Json;
@@ -378,6 +378,19 @@ pub struct Producer {
 }
 
 impl Producer {
+    /// The NIF of the examples, which nobody has. Whoever has it makes nothing but examples.
+    pub const MADE_UP: &str = "599999993";
+
+    pub fn is_made_up(&self) -> bool {
+        self.nif == Self::MADE_UP
+    }
+
+    /// Whether its documents can be signed with this key. The ones in `testes/` have another exponent, and are
+    /// only for the made-up one.
+    pub fn takes(&self, key: &PublicKey) -> bool {
+        self.is_made_up() || key.has_common_exponent()
+    }
+
     pub fn is_known(&self) -> bool {
         let Self {
             nif,
@@ -703,6 +716,7 @@ impl Issuer {
         let (signature, version) = self.signer.sign(fields).await.map_err(IssueError::Signer)?;
         // A wrong signature would stop the company at the next document.
         let key = self.keys.get(&version);
+        let key = key.filter(|key| self.producer.takes(key));
         let key = key.ok_or(IssueError::Signer(SignerError::UnknownKey(version)))?;
         key.verify(fields, &signature)
             .map_err(|_| IssueError::Signer(SignerError::BadAnswer))?;

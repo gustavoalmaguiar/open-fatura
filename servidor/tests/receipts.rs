@@ -9,7 +9,6 @@ mod common;
 mod reading;
 
 use common::{ADMIN, APP, CHECKS, OWNER, Setup, Signing, issuer, message, setup};
-use open_fatura_assinatura::{SignRequest, Signer};
 use open_fatura_motor::saft::SaftError;
 use open_fatura_servidor::{
     CancelReceiptRequest, Checker, Document, DocumentWarning as Warning, ExportRequest, IssueError,
@@ -17,6 +16,7 @@ use open_fatura_servidor::{
     ReceiptContentLine, ReceiptError, ReceiptPayment, ReceiptProblem, ReceiptProblemCode as Code,
     ReceiptRequest, ReceiptWarning, ReceiptWithholding, Session, SigningProgram, registered_keys,
 };
+use open_fatura_servidor_protocol::signing::SignRequest;
 use sha2::{Digest, Sha256};
 use sqlx::{AssertSqlSafe, Executor};
 use std::process::Command;
@@ -197,7 +197,7 @@ impl Receipts {
 
     /// The same as [`Self::forge`], by someone who also has the private key.
     async fn sign_again(&self, receipt: &mut Receipt, previous: Option<&Receipt>) {
-        let signer = Signer::load(&self.it.signing.private_key(), 1).unwrap();
+        let signer = self.it.signing.signer();
         let request = SignRequest {
             date: receipt.date.clone(),
             system_entry_date: receipt.system_entry_date.clone(),

@@ -11,14 +11,13 @@ on:
       - .github/workflows/install-guide.yml
       - Cargo.lock
       - Cargo.toml
-      - assinatura/**
       - docs/servidor-http.md
-      - impressao/**
       - motor/**
       - rust-toolchain.toml
       - scripts/follow_install_guide.py
       - scripts/test_follow_install_guide.py
       - servidor/**
+      - testes/**
   push:
     branches: [main]
 

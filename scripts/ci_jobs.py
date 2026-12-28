@@ -24,6 +24,7 @@ PACKAGES = {
         "open-fatura-servidor-protocol",
         "open-fatura-assinatura",
         "open-fatura-impressao",
+        "open-fatura-testes",
     ],
     "server": [
         "open-fatura-servidor-contract",

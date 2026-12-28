@@ -4,14 +4,16 @@
 #![allow(dead_code)]
 
 pub mod made_up;
+mod producer;
 
-use open_fatura_assinatura::{Limits, SignRequest, Signer, generate_key, listen, serve};
 use open_fatura_motor::{IssuedDocument, PublicKey, SeriesVerifier, parse_decimal};
 use open_fatura_servidor::{
     CancelRequest, Cancellation, Checker, Code, CompanyDetails, Document,
     DocumentWarning as Warning, IssueError, IssueRequest, Issuer, Keys, Producer, Session,
     SigningProgram, create_company,
 };
+use open_fatura_servidor_protocol::signing::{SignRequest, listen};
+use open_fatura_testes::{Signer, key_to_keep, serve};
 use sha2::{Digest, Sha256};
 use sqlx::postgres::{PgConnectOptions, PgConnection, PgPool, PgPoolOptions};
 use sqlx::{AssertSqlSafe, Connection, Executor, Row};
@@ -288,7 +290,7 @@ fn run(folder: &Path) -> io::Result<Child> {
 /// The signing program, in a process of its own, with a key made on the spot.
 pub struct Signing {
     folder: PathBuf,
-    process: Child,
+    process: Option<Child>,
 }
 
 impl Signing {
@@ -304,10 +306,34 @@ impl Signing {
     pub fn in_folder(server: &Server, name: &str, key_version: u32) -> Self {
         let folder = server.folder.join(name);
         fs::create_dir(&folder).unwrap();
-        generate_key(&folder).unwrap();
         fs::write(folder.join("version"), key_version.to_string()).unwrap();
+        if let Some(other) = std::env::var_os(OTHER_PROGRAM) {
+            let made = Command::new(other)
+                .arg("generate-key")
+                .arg(&folder)
+                .status();
+            assert!(made.unwrap().success());
+        } else {
+            // In a folder where only this user can enter, and that goes away with the test.
+            fs::write(folder.join("key"), key_to_keep().unwrap()).unwrap();
+            let public = kept_in(&folder).public_key().unwrap();
+            fs::write(folder.join("public-key.txt"), public).unwrap();
+        }
         Self {
-            process: sign_in(&folder),
+            process: Some(sign_in(&folder)),
+            folder,
+        }
+    }
+
+    /// For [`real_producer`], which takes no key for tests. It's in this process, and can't be killed.
+    pub fn of_a_producer(server: &Server) -> Self {
+        let folder = server.folder.join("producer");
+        fs::create_dir(&folder).unwrap();
+        let public = producer::sign_as_a_producer(listen(&folder.join("s")).unwrap());
+        fs::write(folder.join("version"), "1").unwrap();
+        fs::write(folder.join("public-key.txt"), public).unwrap();
+        Self {
+            process: None,
             folder,
         }
     }
@@ -342,37 +368,60 @@ impl Signing {
         self.folder.join("s")
     }
 
-    pub fn private_key(&self) -> PathBuf {
-        self.folder.join("private-key.pem")
+    /// Signs with the same key, whatever it's asked.
+    pub fn signer(&self) -> Signer {
+        kept_in(&self.folder)
     }
 
     /// Without any warning, as when the machine runs out of memory.
     pub fn kill(&mut self) {
-        self.process.kill().unwrap();
-        self.process.wait().unwrap();
+        let process = self.process.as_mut().unwrap();
+        process.kill().unwrap();
+        process.wait().unwrap();
     }
 
     pub fn restart(&mut self) {
-        self.process = sign_in(&self.folder);
+        self.process = Some(sign_in(&self.folder));
     }
 }
 
 impl Drop for Signing {
     fn drop(&mut self) {
-        let _ = self.process.kill();
-        let _ = self.process.wait();
+        if let Some(process) = &mut self.process {
+            let _ = process.kill();
+            let _ = process.wait();
+        }
     }
 }
 
+fn kept_in(folder: &Path) -> Signer {
+    let read = |name| fs::read_to_string(folder.join(name)).unwrap();
+    Signer::kept(&read("key"), read("version").parse().unwrap()).unwrap()
+}
+
+/// Another signing program, to take the place of the one for tests in the tests that don't use
+/// [`Signing::signer`]. With the one that signs real documents, `a_real_producer_takes_no_key_for_tests` fails,
+/// as it should: its keys aren't for tests.
+const OTHER_PROGRAM: &str = "OPEN_FATURA_TEST_SIGNING";
 const SIGNING_FOLDER: &str = "OPEN_FATURA_TEST_SIGNING_FOLDER";
 
 /// Runs [`signing_program`] in another process.
 fn sign_in(folder: &Path) -> Child {
-    // In the tests of servidor/http, this file is inside another module.
-    let (_, here) = module_path!().split_once("::").unwrap();
-    let process = Command::new(std::env::current_exe().unwrap())
-        .args(["--ignored", "--exact"])
-        .arg(format!("{here}::signing_program"))
+    let mut program = if let Some(other) = std::env::var_os(OTHER_PROGRAM) {
+        let mut program = Command::new(other);
+        program.arg("serve").arg(folder.join("private-key.pem"));
+        program.arg(fs::read_to_string(folder.join("version")).unwrap());
+        program.arg(folder.join("s"));
+        program
+    } else {
+        // In the tests of servidor/http, this file is inside another module.
+        let (_, here) = module_path!().split_once("::").unwrap();
+        let mut program = Command::new(std::env::current_exe().unwrap());
+        program.args(["--ignored", "--exact"]);
+        program.arg(format!("{here}::signing_program"));
+        program
+    };
+    let process = program
         .env(SIGNING_FOLDER, folder)
         .stdout(Stdio::null())
         .spawn()
@@ -397,14 +446,7 @@ fn signing_program() {
         return;
     };
     let folder = Path::new(&folder);
-    let version = fs::read_to_string(folder.join("version")).unwrap();
-    let key = folder.join("private-key.pem");
-    let signer = Signer::load(&key, version.parse().unwrap()).unwrap();
-    serve(
-        listen(&folder.join("s")).unwrap(),
-        signer,
-        Limits::default(),
-    );
+    serve(listen(&folder.join("s")).unwrap(), kept_in(folder));
 }
 
 pub const DETAILS: CompanyDetails = CompanyDetails {
@@ -1007,7 +1049,7 @@ impl Setup {
         for (number, line) in (1..).zip(&mut document.lines) {
             line.line_number = number;
         }
-        let signer = Signer::load(&self.signing.private_key(), 1).unwrap();
+        let signer = self.signing.signer();
         let signed = signer.sign(&SignRequest {
             date: document.date.clone(),
             system_entry_date: document.system_entry_date.clone(),

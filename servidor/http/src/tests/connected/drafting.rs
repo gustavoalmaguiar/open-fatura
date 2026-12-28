@@ -1012,7 +1012,7 @@ pub(super) async fn know_key(server: &Connected, key: Option<&[u8]>) {
 /// As in every version, until there is a producer to put in it.
 #[tokio::test]
 async fn a_version_without_a_producer_only_shows() {
-    let place = Arc::new(Place::new().await);
+    let place = Arc::new(Place::of_a_producer().await);
     let limits = Limits::default();
     let server =
         Connected::start_by(common::real_producer(), place, limits, Screens::default()).await;
@@ -1062,8 +1062,13 @@ async fn a_made_up_producer_never_mixes_with_another() {
         opened.err().unwrap_or_default()
     };
     let server = alone().await;
-    // Nothing was issued yet.
-    assert_eq!(refused(&server, real.clone()).await, "");
+    // Nothing was issued yet, but the key is only for tests.
+    let reason = refused(&server, real.clone()).await;
+    assert!(
+        reason.contains("1.txt") && reason.contains("só serve para testes"),
+        "{reason}"
+    );
+    assert_eq!(refused(&server, nobody.clone()).await, "");
     issue_one(&server).await;
     // Also by a version that issues nothing, or the first one that does would find it too late.
     for normal in [real.clone(), nobody.clone()] {
@@ -1072,7 +1077,7 @@ async fn a_made_up_producer_never_mixes_with_another() {
     }
     assert_eq!(refused(&server, common::producer()).await, "");
 
-    let place = Arc::new(Place::new().await);
+    let place = Arc::new(Place::of_a_producer().await);
     let server = Connected::start_by(real.clone(), place, limits, Screens::default()).await;
     let document = issue_one(&server).await;
     let reason = refused(&server, common::producer()).await;
