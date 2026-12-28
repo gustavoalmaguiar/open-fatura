@@ -16,6 +16,8 @@ use sha2::{Digest, Sha256};
 use sqlx::{AssertSqlSafe, Error, Executor};
 use uuid::Uuid;
 
+/// What Postgres says when it's asked for the second one.
+const SECOND: &str = "only one at a time";
 /// What the application can't even read as a document.
 const NOTHING: &str = "'\"nothing\"'";
 
@@ -31,7 +33,7 @@ async fn only_one(it: &Setup, function: &str, argument: &str, first: &str, query
                  return whole(it);
              end if;
              if current_setting('test.made', true) = 'yes' then
-                 raise exception 'only one at a time';
+                 raise exception '{SECOND}';
              end if;
              perform set_config('test.made', 'yes', true);
              return {first};
@@ -43,6 +45,12 @@ async fn only_one(it: &Setup, function: &str, argument: &str, first: &str, query
     admin.execute(AssertSqlSafe(change)).await.unwrap();
 }
 
+/// Any other error could come before the first one, and then nothing would be known about it.
+fn assert_second(error: &Error) {
+    let said = error.as_database_error().map(|error| error.message());
+    assert_eq!(said, Some(SECOND), "{error:?}");
+}
+
 fn is_nothing(error: &IssueError) -> bool {
     matches!(error, IssueError::Database(Error::ColumnDecode { .. }))
 }
@@ -50,11 +58,10 @@ fn is_nothing(error: &IssueError) -> bool {
 /// What stopped the company, in a check that then fails with the second one.
 async fn found_before_the_error(it: &mut Setup) -> String {
     let checker = checker(&it.server, it.signing.key()).await;
-    let result = checker.verify(it.company.id).await;
-    assert!(
-        matches!(result, Err(IssueError::Database(Error::Database(_)))),
-        "{result:?}"
-    );
+    match checker.verify(it.company.id).await {
+        Err(IssueError::Database(error)) => assert_second(&error),
+        other => panic!("{other:?}"),
+    }
     let found = "select coalesce(min(problem), 'nothing') from integrity_failures";
     it.company.get(&mut it.app, found).await
 }
@@ -85,8 +92,7 @@ async fn the_start_looks_at_each_document_before_the_next() {
     )
     .await;
     let checker = checker(&it.server, it.signing.key()).await;
-    let result = checker.producers().await;
-    assert!(matches!(result, Err(Error::Database(_))), "{result:?}");
+    assert_second(&checker.producers().await.unwrap_err());
     first.signature = "A".repeat(172);
     it.replace(&mut first).await;
     // Without that proof, it could also be the key.
