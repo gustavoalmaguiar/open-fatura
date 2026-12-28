@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Made from servidor/contract. To change it, see docs/contrato.md.
 
-import { call, path } from '../call.ts'
+import { call, download, path } from '../call.ts'
 import type * as T from './types.ts'
 
 /**
@@ -462,6 +462,22 @@ export const printDocument = (company: string, id: string, signal?: AbortSignal)
     fields: ['pdf', 'is_original', 'file_name'],
     errors: ['signed_out', 'must_change_password', 'not_found', 'company_stopped'],
     signal,
+  })
+
+/**
+ * Makes the SAF-T file of a year or of a month. For administrators, and for whoever only reads, such as an
+ * accountant. Asking again is always safe, and makes another file with what there is by then. While
+ * `training` in `GetCompany` is true, say before asking that the file is only for development, and that it
+ * goes neither to the AT nor to an accountant (docs/contrato.md).
+ */
+export const exportSaft = (company: string, body: T.ExportSaft, signal?: AbortSignal) =>
+  download({
+    method: 'POST',
+    address: path`/app/companies/${company}/saft`,
+    statuses: [200],
+    fields: ['file_name'],
+    errors: ['signed_out', 'must_change_password', 'not_allowed', 'not_found', 'invalid_period', 'receipts_not_exported', 'nothing_to_export', 'company_stopped', 'no_producer'],
+    body, signal,
   })
 
 /**

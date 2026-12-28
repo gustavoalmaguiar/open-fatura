@@ -86,7 +86,8 @@ impl Issuer {
     /// was changed, the company stops and there is no file. The check and the file see the database at
     /// the same moment, even if others go on issuing.
     ///
-    /// The file only gets its name when it's complete. Until then it ends in `.partial`, and it's
+    /// The file only gets its name when it's complete. Nobody waits for it to be on the disk, which would keep a thread
+    /// and slow Postgres down: if the machine fails, ask again. Until then it ends in `.partial`, and it's
     /// deleted if anything fails. One that is still there belongs to an export that is running, or to
     /// a program that died.
     ///
@@ -102,6 +103,10 @@ impl Issuer {
         let mut tx = snapshot(&self.pool, company).await?;
         set_session(&mut tx, session).await?;
         let scope = Scope::read(&mut tx, request).await?;
+        // The header would be blank.
+        if !self.producer.is_known() {
+            return Err(IssueError::NoProducer);
+        }
         let checked = check_snapshot(&self.keys, tx).await?;
         let mut tx = match checked {
             Ok(tx) => tx,
@@ -125,10 +130,22 @@ impl Issuer {
         {
             return Err(IssueError::HasReceiptsToExport);
         }
+        // After the receipts: a month can have only those, of invoices from the month before.
+        let documents = "select exists (
+            select from documents
+            where company_id = current_company() and date between $1::date and $2::date
+        )";
+        if !sqlx::query_scalar(documents)
+            .bind(&scope.start_date)
+            .bind(&scope.end_date)
+            .fetch_one(&mut *tx)
+            .await?
+        {
+            return Err(IssueError::NothingToExport);
+        }
         let partial = Partial::create(path, scope.id)?;
         let documents = self.write_saft(&mut tx, &scope, &partial.file).await?;
         drop(tx);
-        partial.file.sync_all()?;
 
         // Before the file has its name, so that there is never one that isn't in the log.
         let mut tx = begin_for(&self.pool, company, session).await?;

@@ -101,6 +101,8 @@ export type Code = "invalid_request"
   | "code_for_oneself"
   | "needs_invitation"
   | "already_issued"
+  | "receipts_not_exported"
+  | "nothing_to_export"
   | "draft_deleted"
   | "draft_issued"
   | "changed_meanwhile"
@@ -108,6 +110,7 @@ export type Code = "invalid_request"
   | "invalid_draft"
   | "invalid_receipt"
   | "invalid_fields"
+  | "invalid_period"
   | "invalid_code"
   | "precondition_required"
   | "too_many_attempts"
@@ -689,6 +692,30 @@ export type DraftSummary = {
    * How many.
    */
   lines: number,
+};
+
+/**
+ * A whole year, or one of its months. Nobody can leave out anything else (Portaria n.º 302/2016, annex I, 1(c)
+ * and 1(i), and Despacho n.º 8632/2014, 2.6.4). A period that isn't over yet goes until today.
+ */
+export type ExportSaft = {
+  year: number,
+  /**
+   * From 1 to 12, or `null` for the whole year.
+   */
+  month: number | null,
+};
+
+/**
+ * A file to save, which isn't JSON: the answer is the file itself, and its name is in
+ * `Content-Disposition`. The screens get both.
+ */
+export type ExportedFile = {
+  /**
+   * Such as `TESTE-SAFT-599999993-2026-11.xml`, with the NIF of the company. Without a certificate, it
+   * always starts by saying that it's only a test.
+   */
+  file_name: string,
 };
 
 /**

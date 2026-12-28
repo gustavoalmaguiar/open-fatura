@@ -94,7 +94,7 @@ pub(crate) struct Asked {
     query: String,
     session: Option<Session>,
     /// Of the person who asks, if the request needs a session. Held until the whole answer left.
-    pub place: Option<OwnedSemaphorePermit>,
+    pub places: Vec<OwnedSemaphorePermit>,
     body: Content,
 }
 
@@ -128,7 +128,7 @@ impl Asked {
             },
             query: query.into(),
             session: session::read(headers),
-            place: None,
+            places: Vec::new(),
             body: Content::default(),
         })
     }
