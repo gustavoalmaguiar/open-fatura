@@ -3,6 +3,8 @@
 #![allow(clippy::unwrap_used)]
 
 mod common;
+#[path = "receipts/reading.rs"]
+mod reading;
 
 use common::{ADMIN, APP, OWNER, Setup, message, setup};
 use open_fatura_motor::Warning;

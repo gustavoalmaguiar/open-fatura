@@ -215,6 +215,19 @@ async fn a_wrong_series_is_refused_before() {
         let problems = check_series(series).into_iter().map(|it| it.field);
         assert_eq!(problems.collect::<Vec<_>>(), [Some("validation_code")]);
     }
+    // Receipts, but not in the cash accounting scheme.
+    for (cash_vat, expected) in [(false, vec![]), (true, vec![Some("cash_vat")])] {
+        let series = NewSeries {
+            kind: "RG",
+            code: "R",
+            validation_code: None,
+            cash_vat,
+        };
+        let problems = check_series(series).into_iter().map(|it| it.field);
+        assert_eq!(problems.collect::<Vec<_>>(), expected);
+        let created = create_series(&mut owner, company, series).await;
+        assert_eq!(created.is_ok(), !cash_vat, "{created:?}");
+    }
     // The tables take these types, and nobody can issue in them yet.
     for kind in ["FS", "FR"] {
         let series = NewSeries {
