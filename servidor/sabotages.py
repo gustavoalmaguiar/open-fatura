@@ -8,6 +8,16 @@ and part of the permissions.
 If a migration replaces a function, the entries about it have to point to the new one.
 """
 
+# Whose tests run for every entry that has none of its own.
+PACKAGES = [
+    "open-fatura-assinatura",
+    "open-fatura-motor",
+    "open-fatura-servidor",
+    "open-fatura-servidor-contract",
+    "open-fatura-servidor-http",
+    "open-fatura-servidor-protocol",
+]
+
 # Its number can still change until it is in `main`.
 PEOPLE = "servidor/migrations/0015_people.sql"
 
