@@ -342,9 +342,13 @@ A ficha de um cliente pode dizer se ele é sujeito passivo de IVA: sim, não, ou
 
 Se dois separadores mudarem a mesma ficha, o último ganha. Só os bloqueios do Despacho são recusados, com o campo.
 
+**Procurar.** `list_customers` procura no nome, no código e no NIF, e `list_products` na descrição e no código. Cada palavra pode estar em qualquer um deles e por qualquer ordem: `joao silva` encontra `João Manuel Silva`, e `599 999 993` encontra o NIF. A partir da oitava palavra, o resto procura-se junto, tal como foi escrito. Um texto com mais de 300 letras não encontra nada, porque nenhuma ficha tem tantas. Os acentos e as maiúsculas não contam: `joao` encontra `João`, e `Álvaro` aparece no `A`. Não depende da língua com que a base de dados foi criada. Cada pesquisa lê todas as fichas da empresa. São milhares, e não milhões, por isso não há um índice: com 20 mil clientes, uma pesquisa levou entre 60 e 145 milissegundos num MacBook com M5 Pro, só na base de dados.
+
 ## Listas
 
 Os documentos vêm do mais recente para o mais antigo, pela hora a que foram gravados. Os do mesmo segundo seguem o número dentro da série. O identificador não serve de ordem, porque vem do rascunho. Podem pedir-se só os de um cliente. Uma nota diz que fatura corrige, e uma fatura diz se tem uma nota de crédito que ainda conte. Os rascunhos vêm pela ordem em que foram criados, que não muda enquanto alguém passa as páginas. Nos que já existiam, essa data vem do identificador, se ele a tiver.
+
+As fichas vêm por nome ou por descrição. Para continuar, basta o identificador da última, e o nome de um cliente não fica nos registos de ninguém. Se alguém mudar entretanto o nome dessa ficha, a página seguinte continua a partir do sítio novo, e pode saltar ou repetir algumas.
 
 Cada página continua a partir da última linha da anterior, e não de um número de página. Assim, ler a página do meio custa o mesmo que ler a primeira, e nada se repete se alguém emitir entretanto. Não há total, porque contar obrigava a ler a empresa inteira.
 

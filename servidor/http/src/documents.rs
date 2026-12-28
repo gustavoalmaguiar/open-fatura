@@ -1,80 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! What there is to see in a company: its record, the open series, and the documents that were issued.
 
-use crate::answer::{Answer, Failure, busy, not_done};
+use crate::answer::{Answer, Failure};
 use crate::asked::Asked;
-use crate::log;
-use crate::people::{refused, role};
+use crate::people::{self, role};
+use crate::records::USUAL_PAGE;
+use crate::refusals::refused;
 use base64ct::{Base64, Encoding};
 use open_fatura_servidor::{
-    Access, IssueError, Issued, Issuer, PrintRequest, PrintingError, PrintingProgram, ShownDocument,
+    Access, DocumentTax, Issued, Issuer, Page, PrintRequest, PrintingProgram, ShownDocument,
 };
 use open_fatura_servidor_contract as contract;
-use open_fatura_servidor_contract::{Code, Day, Decimal};
+use open_fatura_servidor_contract::{Day, Decimal};
 use serde::de::DeserializeOwned;
-use uuid::Uuid;
-
-/// What the library says when someone reads or prints a document. Without a `_`, so that a new error
-/// doesn't compile until someone chooses its code.
-fn refused_to_show(error: IssueError, company: Uuid) -> Failure {
-    match error {
-        // Someone who isn't in the company can't find out that it exists.
-        IssueError::NotFound | IssueError::UnknownUser => Code::NotFound.into(),
-        IssueError::SignedOut => Code::SignedOut.into(),
-        IssueError::MustChangePassword => Code::MustChangePassword.into(),
-        IssueError::NotAllowed => Code::NotAllowed.into(),
-        // It was this document. The others can still be seen in a company that already stopped.
-        IssueError::Stopped => {
-            log::stopped(company, 1);
-            Code::CompanyStopped.into()
-        }
-        IssueError::Busy => busy().because("something else has the same document"),
-        IssueError::Database(error) => not_done(&error),
-        // Asking again changes nothing: it's in the configuration.
-        IssueError::UnknownKey(_) => {
-            Failure::internal("OPEN_FATURA_KEYS doesn't have the right key of this document")
-        }
-        IssueError::Printing(PrintingError::TimedOut) => {
-            busy().because("the printing program took too long")
-        }
-        IssueError::Printing(PrintingError::Unavailable(_)) => {
-            Failure::internal("the printing program isn't available")
-        }
-        // What it says can have part of the document.
-        IssueError::Printing(PrintingError::Refused(_)) => {
-            Failure::internal("the printing program refused the document")
-        }
-        IssueError::Invalid(_) => Failure::internal("the document can't be printed as it is"),
-        // Only issuing gives these two, and it has a code for each one in the contract.
-        IssueError::KeyReused => {
-            Failure::internal("the key of the signing program has the version of another key")
-        }
-        IssueError::KeyNotProved => {
-            Failure::internal("no document proved which key the signing program has")
-        }
-        // Only for drafts, lists, issuing, cancelling and exporting, which no request does yet.
-        IssueError::DraftChanged
-        | IssueError::DraftDeleted
-        | IssueError::InvalidCursor
-        | IssueError::OriginalNotRecovered
-        | IssueError::SeriesClosed
-        | IssueError::UnsupportedType(_)
-        | IssueError::CannotCorrect(_)
-        | IssueError::HasCorrections
-        | IssueError::HasLaterNotes
-        | IssueError::NeedsConfirmation(_)
-        | IssueError::Numbering(_)
-        | IssueError::Qr(_)
-        | IssueError::CustomerMissing
-        | IssueError::Signer(_)
-        | IssueError::CannotPrint(_)
-        | IssueError::InvalidPeriod
-        | IssueError::File(_) => Failure::internal("an error of issuing"),
-    }
-}
 
 /// A name that the database keeps as text and the contract as a list, such as `FT` or `NOR`.
-fn named<T: DeserializeOwned>(text: &str) -> Result<T, Failure> {
+pub(crate) fn named<T: DeserializeOwned>(text: &str) -> Result<T, Failure> {
     let value = serde_json::from_value(text.into());
     value.map_err(|_| Failure::internal("a name that isn't in the contract"))
 }
@@ -82,7 +23,7 @@ fn named<T: DeserializeOwned>(text: &str) -> Result<T, Failure> {
 pub(crate) async fn get_company(access: &Access, asked: &Asked) -> Result<Answer, Failure> {
     let id = asked.company()?;
     let company = access.company(id, asked.session()?).await;
-    let company = company.map_err(|error| refused(error, ""))?;
+    let company = company.map_err(|error| people::refused(error, ""))?;
     Answer::json(&contract::Company {
         id,
         nif: company.nif,
@@ -100,7 +41,7 @@ pub(crate) async fn get_company(access: &Access, asked: &Asked) -> Result<Answer
 
 pub(crate) async fn list_series(access: &Access, asked: &Asked) -> Result<Answer, Failure> {
     let series = access.open_series(asked.company()?, asked.session()?).await;
-    let series = series.map_err(|error| refused(error, ""))?;
+    let series = series.map_err(|error| people::refused(error, ""))?;
     let items = series.into_iter().map(|it| {
         Ok(contract::Series {
             id: it.id,
@@ -120,14 +61,68 @@ pub(crate) async fn get_document(issuer: &Issuer, asked: &Asked) -> Result<Answe
     let shown = issuer
         .document(company, asked.session()?, asked.id()?)
         .await
-        .map_err(|error| refused_to_show(error, company))?;
+        .map_err(|error| refused(error, company))?;
     Answer::json(&document(shown)?)
 }
 
 /// What a document has in the place of something that wasn't known when it was issued.
 const UNKNOWN: &str = "Desconhecido";
 
-fn document(shown: ShownDocument) -> Result<contract::Document, Failure> {
+pub(crate) fn known(text: String) -> Option<String> {
+    Some(text).filter(|it| it != UNKNOWN)
+}
+
+pub(crate) fn tax(tax: DocumentTax) -> Result<contract::Tax, Failure> {
+    Ok(contract::Tax {
+        tax_region: tax.tax_region,
+        vat_category: named(&tax.vat_category)?,
+        vat_percent: Decimal(tax.vat_percent),
+        base: Decimal(tax.base),
+        vat: Decimal(tax.vat),
+    })
+}
+
+pub(crate) async fn list_documents(issuer: &Issuer, asked: &Asked) -> Result<Answer, Failure> {
+    let contract::ListDocuments {
+        customer_id,
+        after,
+        limit,
+    } = asked.query()?;
+    let (company, session) = (asked.company()?, asked.session()?);
+    let limit = limit.unwrap_or(USUAL_PAGE).into();
+    let page = issuer
+        .list_documents(company, session, customer_id, after.as_deref(), limit)
+        .await;
+    let Page { items, next } = page.map_err(|error| refused(error, company))?;
+    let items = items.into_iter().map(|it| {
+        Ok(contract::DocumentSummary {
+            id: it.id,
+            series_id: it.series_id,
+            kind: named(&it.kind)?,
+            document_number: it.document_number,
+            date: Day(it.date),
+            saved_at: it.saved_at,
+            customer_id: it.customer_id,
+            customer_name: it.customer_name,
+            customer_nif: it.customer_nif,
+            net: Decimal(it.net),
+            vat: Decimal(it.vat),
+            gross: Decimal(it.gross),
+            is_cancelled: it.is_cancelled,
+            corrects: it.corrects.map(|it| contract::DocumentReference {
+                id: it.id,
+                document_number: it.document_number,
+            }),
+            is_credited: it.is_credited,
+            outstanding: it.outstanding.map(Decimal),
+            to_return: it.to_return.map(Decimal),
+        })
+    });
+    let items = items.collect::<Result<_, Failure>>()?;
+    Answer::json(&contract::Page { items, next })
+}
+
+pub(crate) fn document(shown: ShownDocument) -> Result<contract::Document, Failure> {
     let ShownDocument {
         issued: Issued {
             document,
@@ -138,7 +133,6 @@ fn document(shown: ShownDocument) -> Result<contract::Document, Failure> {
         outstanding,
         to_return,
     } = shown;
-    let known = |text: String| Some(text).filter(|it| it != UNKNOWN);
     // Every line of a note says the same about the invoice.
     let corrects = document.lines.iter().find_map(|line| {
         Some(contract::DocumentCorrection {
@@ -147,15 +141,7 @@ fn document(shown: ShownDocument) -> Result<contract::Document, Failure> {
             reason: line.correction_reason.clone()?,
         })
     });
-    let taxes = document.taxes.into_iter().map(|tax| {
-        Ok(contract::Tax {
-            tax_region: tax.tax_region,
-            vat_category: named(&tax.vat_category)?,
-            vat_percent: Decimal(tax.vat_percent),
-            base: Decimal(tax.base),
-            vat: Decimal(tax.vat),
-        })
-    });
+    let taxes = document.taxes.into_iter().map(tax);
     let kind = document.document_number.split(' ').next();
     Ok(contract::Document {
         id: document.id,
@@ -253,7 +239,7 @@ pub(crate) async fn print_document(
         document: asked.id()?,
     };
     let printed = issuer.print(program, request).await;
-    let printed = printed.map_err(|error| refused_to_show(error, company))?;
+    let printed = printed.map_err(|error| refused(error, company))?;
     // The number only has letters, digits and a few signs, and `/` can't be in the name of a file.
     let name = printed.document_number.replace([' ', '/'], "-");
     Answer::json(&contract::PrintedDocument {

@@ -661,15 +661,34 @@ impl Company {
 }
 
 pub async fn issuer(server: &Server, key: PublicKey, signer: SigningProgram) -> Issuer {
+    issuer_by(producer(), server, key, signer).await
+}
+
+/// Of a version made by this producer.
+pub async fn issuer_by(
+    producer: Producer,
+    server: &Server,
+    key: PublicKey,
+    signer: SigningProgram,
+) -> Issuer {
     let keys = Keys::from([(1, key)]);
     let pool = server.pool(APP).await;
-    Issuer::new(pool, keys, signer, producer()).await.unwrap()
+    Issuer::new(pool, keys, signer, producer).await.unwrap()
 }
 
 /// What checks the companies, with a connection of its own.
 pub async fn checker(server: &Server, key: PublicKey) -> Checker {
     let pool = server.pool(CHECKS).await;
     Checker::new(pool, Keys::from([(1, key)])).await.unwrap()
+}
+
+/// Not the one of the examples, whose documents the program refuses. The check digit is wrong, so nobody has
+/// this NIF.
+pub fn real_producer() -> Producer {
+    Producer {
+        nif: "500000001".into(),
+        ..producer()
+    }
 }
 
 pub fn producer() -> Producer {

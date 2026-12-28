@@ -7,9 +7,13 @@ mod app;
 mod asked;
 mod config;
 mod documents;
+mod drafts;
 mod keys;
 mod log;
 mod people;
+mod producer;
+mod records;
+mod refusals;
 mod screens;
 mod serve;
 mod services;
@@ -76,7 +80,7 @@ async fn run(config: Config) -> Result<(), String> {
     let services = select! {
         biased;
         () = stop.asked() => return Ok(()),
-        services = Services::open(&config.outside) => Arc::new(services?),
+        services = Services::open(&config.outside, producer::producer()) => Arc::new(services?),
     };
     let failed = |error| format!("Não foi possível usar {}: {error}.", config.listen);
     let listener = stream::listen(config.listen).map_err(failed)?;

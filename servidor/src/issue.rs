@@ -7,6 +7,7 @@ use crate::letters::{blank_field, unprintable};
 use crate::print::PrintingError;
 use crate::saft::{is_generated, product, with_invoice};
 use crate::signer::{SignerError, SigningProgram};
+use crate::writing::begin_to_write;
 use open_fatura_motor::saft::{Address, InvoiceStatus, InvoiceType, SaftError};
 use open_fatura_motor::{
     Amounts, Clock, Decimal, DocumentNumber, ExemptionReason, LastDocument, NextDocument,
@@ -39,6 +40,9 @@ pub enum IssueError {
     /// 2764).
     OriginalNotRecovered,
     SeriesClosed,
+    /// This version of the program doesn't say who makes it, and the header of a training document would be
+    /// blank (Despacho n.º 8632/2014, 1.5).
+    NoProducer,
     /// Somebody deleted the draft, and it doesn't come back.
     DraftDeleted,
     /// Nobody chose the customer of the draft, not even a final consumer.
@@ -225,6 +229,7 @@ impl fmt::Display for IssueError {
             Self::DraftDeleted => f.write_str("the draft was deleted"),
             Self::CustomerMissing => f.write_str("nobody chose the customer"),
             Self::SeriesClosed => f.write_str("the series is closed"),
+            Self::NoProducer => f.write_str("this version doesn't say who makes it"),
             Self::UnsupportedType(kind) => write!(f, "{kind} can't be issued yet"),
             Self::CannotCorrect(error) => error.fmt(f),
             Self::HasCorrections => f.write_str("the document has notes that still count"),
@@ -350,6 +355,20 @@ pub struct Producer {
     pub postal_code: String,
 }
 
+impl Producer {
+    pub fn is_known(&self) -> bool {
+        let Self {
+            nif,
+            name,
+            address,
+            city,
+            postal_code,
+        } = self;
+        let all = [nif, name, address, city, postal_code];
+        all.iter().all(|it| !it.trim().is_empty())
+    }
+}
+
 /// What to issue, and who asks for it.
 #[derive(Debug, Clone, Copy)]
 pub struct IssueRequest<'a> {
@@ -402,7 +421,8 @@ impl Issuer {
             draft,
             ..
         } = request;
-        let mut tx = begin_for(&self.pool, company, session).await?;
+        // Whoever only reads can see a document, but doesn't get it from here.
+        let (mut tx, _) = begin_to_write(&self.pool, company, session).await?;
         if let Err(problem) = self.check_corrected(&mut tx, draft, true).await? {
             return Err(refuse(tx, company, problem).await?);
         }
@@ -411,6 +431,9 @@ impl Issuer {
         };
         if content.fingerprint() != request.seen {
             return Err(IssueError::DraftChanged);
+        }
+        if !self.producer.is_known() {
+            return Err(IssueError::NoProducer);
         }
         // Whatever doesn't depend on the series comes before locking it.
         //

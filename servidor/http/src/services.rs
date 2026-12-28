@@ -6,6 +6,7 @@ use crate::config::{Database, Outside};
 use crate::keys::{NOTHING_TO_COMPARE, TO_CONFIRM};
 use crate::log::{self, Cause};
 use crate::people::cause;
+use crate::producer;
 use crate::serve::Limits;
 use open_fatura_motor::PublicKey;
 use open_fatura_servidor::{
@@ -69,23 +70,9 @@ pub(crate) struct Services {
     pulse: PgConnectOptions,
 }
 
-/// Who makes the program, for the header of training documents (Despacho n.º 8632/2014, 1.5). It isn't in
-/// the configuration, because whoever installs the program can't put their own company there: it's put
-/// in each version when it's published. It isn't here either, or a changed version would have our name. There
-/// is none yet, and then nothing can be issued, because the header would be blank.
-fn producer() -> Producer {
-    Producer {
-        nif: String::new(),
-        name: String::new(),
-        address: String::new(),
-        city: String::new(),
-        postal_code: String::new(),
-    }
-}
-
 impl Services {
     /// Waits for Postgres, if it isn't there yet, and refuses to start if something else is wrong.
-    pub async fn open(outside: &Outside) -> Result<Self, String> {
+    pub async fn open(outside: &Outside, producer: Producer) -> Result<Self, String> {
         let keys = read_keys(&outside.keys)?;
         let printing = printing_program(&outside.printing)?;
         ready(&outside.database).await?;
@@ -94,7 +81,7 @@ impl Services {
         let access = Access::new(app.clone(), limits).await;
         let access = access.map_err(|error| refused(&error, APP))?;
         let signer = SigningProgram::new(&outside.signing);
-        let issuer = Issuer::new(app, keys.clone(), signer, producer()).await;
+        let issuer = Issuer::new(app, keys.clone(), signer, producer.clone()).await;
         let checks = pool(&outside.database, CHECKS, CONNECTIONS_TO_CHECK).await?;
         let checker = Checker::new(checks, keys).await;
         let services = Self {
@@ -105,6 +92,8 @@ impl Services {
             pulse: options(&outside.database, CHECKS)?,
         };
         services.check_keys().await?;
+        let before = services.checker.producers().await;
+        producer::check(&before.map_err(|error| refused(&error, CHECKS))?, &producer)?;
         Ok(services)
     }
 
@@ -256,6 +245,7 @@ impl Services {
 /// Creates or updates the tables, with the account that owns them.
 pub(crate) async fn update(database: &Database) -> Result<(), String> {
     let mut owner = connect(database, OWNER, Patience::Little).await?;
+    check_encoding(&mut owner, OWNER).await?;
     migrate(&mut owner).await.map_err(|error| {
         // What a migration says is written in it, and nobody is using the program yet.
         format!("Não foi possível atualizar a base de dados: {error}")
@@ -336,6 +326,20 @@ fn may_come_back(error: &Error) -> bool {
     }
 }
 
+/// Only in UTF-8 can Postgres look for a name without its accents.
+async fn check_encoding(connection: &mut PgConnection, account: &str) -> Result<(), String> {
+    let encoding: Result<String, _> = sqlx::query_scalar("show server_encoding")
+        .fetch_one(connection)
+        .await;
+    match encoding.map_err(|error| refused(&error, account))?.as_str() {
+        "UTF8" => Ok(()),
+        _ => Err(format!(
+            "A base de dados tem de estar em UTF-8, e esta não está. Crie outra, com: \
+             createdb -E UTF8 -T template0 -O {OWNER} open_fatura"
+        )),
+    }
+}
+
 /// Whether the tables are the ones of this version.
 async fn ready(database: &Database) -> Result<(), String> {
     let mut app = connect(database, APP, Patience::Forever).await?;
@@ -350,6 +354,7 @@ pub(crate) async fn for_checks(database: &Database) -> Result<PgConnection, Stri
 }
 
 async fn are_ready(connection: &mut PgConnection, account: &str) -> Result<(), String> {
+    check_encoding(connection, account).await?;
     let are_ready = is_migrated(connection).await;
     if are_ready.map_err(|error| refused(&error, account))? {
         return Ok(());
@@ -410,7 +415,7 @@ pub(crate) fn refused(error: &Error, account: &str) -> String {
         ),
         (_, Some("3D000")) => format!(
             "Essa base de dados não existe. Corra como administrador {SETUP} e depois: \
-             createdb -O {OWNER} open_fatura"
+             createdb -E UTF8 -T template0 -O {OWNER} open_fatura"
         ),
         (_, Some("42501")) => format!(
             "A conta {account} não tem os direitos de que precisa. Corra: open-fatura migrate"

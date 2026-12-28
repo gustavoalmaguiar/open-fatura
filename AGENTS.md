@@ -153,7 +153,7 @@ scripts/build-wasm.sh
 scripts/test-wasm-in-browser.sh
 ```
 
-Programa que responde aos ecrãs. Já deixa entrar as pessoas e mostra os documentos, mas ainda não emite. Como se instala para experimentar, o que cada variável é e o que falta está em [docs/servidor-http.md](docs/servidor-http.md). Precisa do perfil `servidor`, porque com `--release` um só pedido podia deitar abaixo os outros.
+Programa que responde aos ecrãs. Já grava rascunhos e mostra os documentos, mas só emite numa compilação para experimentar, com `--features example-producer`. Como se instala para experimentar, o que cada variável é e o que falta está em [docs/servidor-http.md](docs/servidor-http.md). Precisa do perfil `servidor`, porque com `--release` um só pedido podia deitar abaixo os outros.
 
 ```sh
 cargo build --locked --profile servidor -p open-fatura-servidor-http

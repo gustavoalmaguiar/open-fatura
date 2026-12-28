@@ -1,7 +1,7 @@
 {
   "status": 409,
   "code": "draft_changed",
-  "detail": "O rascunho mudou desde que o viu. Reveja-o antes de emitir.",
+  "detail": "Alguma coisa mudou desde que reviu este rascunho: o que lá está, uma ficha ou o dia da fatura. Reveja-o antes de emitir.",
   "errors": [],
   "to_confirm": [],
   "retry_after": null,

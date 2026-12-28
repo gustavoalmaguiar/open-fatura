@@ -4,6 +4,7 @@
 
 use crate::access::{Session, begin_for};
 use crate::issue::{IssueError, Issuer};
+use crate::reading::{OWED, is_paid};
 use crate::writing::Actor;
 use serde::{Deserialize, Serialize};
 use sqlx::types::Json;
@@ -15,7 +16,7 @@ use uuid::Uuid;
 const LATEST: i64 = 253_402_300_800_000_000;
 
 /// The most rows in a page.
-const LONGEST_PAGE: u16 = 200;
+pub(crate) const LONGEST_PAGE: u16 = 200;
 
 /// Part of a list.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -50,7 +51,8 @@ pub struct DraftSummary {
 pub struct DocumentSummary {
     pub id: Uuid,
     pub series_id: Uuid,
-    /// `InvoiceType` in SAF-T, such as `FT`. Notes are here too, and are never shown as invoices.
+    /// `InvoiceType` in SAF-T, such as `FT`. Notes are here too, and are never shown as invoices. It's the one of
+    /// the series, so a document whose number was changed doesn't hide the others.
     pub kind: String,
     /// Such as `FT A/1`.
     pub document_number: String,
@@ -69,6 +71,9 @@ pub struct DocumentSummary {
     pub corrects: Option<DocumentReference>,
     /// Some credit note over it still counts, even if it's only for part of it.
     pub is_credited: bool,
+    /// As in [`ShownDocument`](crate::ShownDocument).
+    pub outstanding: Option<String>,
+    pub to_return: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -198,6 +203,8 @@ impl Issuer {
             .await?
             .ok_or(IssueError::InvalidCursor)?,
         };
+        // The types of the series are read once for the whole page.
+        //
         // Safe, because both are written here. The query has no `exists` over other tables: Postgres can
         // answer one by reading all of their rows.
         let of_customer = match customer {
@@ -208,7 +215,13 @@ impl Issuer {
             "select jsonb_build_object(
                  'id', d.id,
                  'series_id', d.series_id,
-                 'kind', split_part(d.document_number, ' ', 1),
+                 'kind', coalesce(
+                     (
+                         select jsonb_object_agg(s.id, s.kind) from series s
+                         where s.company_id = current_company()
+                     ) ->> d.series_id::text,
+                     split_part(d.document_number, ' ', 1)
+                 ),
                  'document_number', d.document_number,
                  'date', d.date,
                  'saved_at', epoch(d.saved_at),
@@ -240,9 +253,11 @@ impl Issuer {
                              where c.company_id = current_company() and c.document_id = n.id
                          )
                      limit 1
-                 ) is not null
+                 ) is not null,
+                 'outstanding', owed.outstanding,
+                 'to_return', owed.to_return
              )
-             from documents d
+             from documents d cross join lateral ({OWED}) as owed
              where d.company_id = current_company() and {of_customer}
                  and (d.saved_at, d.series_id, d.number) < ($1::text::timestamptz, $2, $3)
              order by d.saved_at desc, d.series_id desc, d.number desc limit $4"
@@ -256,6 +271,11 @@ impl Issuer {
         .fetch_all(&mut *tx)
         .await?;
         let mut items: Vec<_> = rows.into_iter().map(|Json(row)| row).collect();
+        for item in &mut items {
+            if !is_paid(&item.kind, item.is_cancelled) {
+                (item.outstanding, item.to_return) = (None, None);
+            }
+        }
         let has_more = items.len() > usize::from(limit);
         items.truncate(limit.into());
         let last = items.last().filter(|_| has_more);

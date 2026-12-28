@@ -6,8 +6,8 @@ use crate::access::{Access, AccessError, Role, Session, begin_for};
 use crate::document::Issued;
 use crate::integrity::Stored;
 use crate::issue::{IssueError, Issuer, refuse};
-use sqlx::Row;
 use sqlx::types::Json;
+use sqlx::{AssertSqlSafe, Row};
 use uuid::Uuid;
 
 /// A company, for someone who works there.
@@ -55,6 +55,30 @@ pub struct ShownDocument {
     pub outstanding: Option<String>,
     /// What the credit notes have above the total.
     pub to_return: Option<String>,
+}
+
+/// What is owed of the document `d`: the total without the credit notes that still count, and what they have
+/// above it. Whoever makes the receipts has to count them here.
+pub(crate) const OWED: &str = "
+    select greatest(d.gross - credits.gross, 0.00)::text as outstanding,
+        greatest(credits.gross - d.gross, 0.00)::text as to_return
+    from (
+        select coalesce(sum(n.gross), 0.00) as gross from documents n
+        where n.company_id = current_company()
+            and n.id = any (array(
+                select l.document_id from document_lines l
+                where l.company_id = current_company() and l.corrects_document_id = d.id
+            ))
+            and is_credit_note(n.document_number)
+            and (
+                select c.document_id from cancellations c
+                where c.company_id = current_company() and c.document_id = n.id
+            ) is null
+    ) as credits";
+
+/// Whether someone pays a document. Nobody pays a credit note, or what was cancelled.
+pub(crate) fn is_paid(kind: &str, is_cancelled: bool) -> bool {
+    kind != "NC" && !is_cancelled
 }
 
 impl Access {
@@ -132,7 +156,8 @@ impl Issuer {
         document: Uuid,
     ) -> Result<ShownDocument, IssueError> {
         let mut tx = begin_for(&self.pool, company, session).await?;
-        let row = sqlx::query(
+        // Safe, because the text is always written in the code.
+        let row = sqlx::query(AssertSqlSafe(format!(
             "select issued_json(d.id) as issued,
                  (select training from series s
                   where s.company_id = current_company() and s.id = d.series_id) as training,
@@ -140,24 +165,10 @@ impl Issuer {
                      select from audit_log where company_id = current_company()
                          and document_id = d.id and action = 'printed the original'
                  ) as original_printed,
-                 greatest(d.gross - credits.gross, 0.00)::text as outstanding,
-                 greatest(credits.gross - d.gross, 0.00)::text as to_return
-             from documents d cross join lateral (
-                 select coalesce(sum(n.gross), 0.00) as gross
-                 from documents n join series s
-                     on s.company_id = current_company() and s.id = n.series_id and s.kind = 'NC'
-                 where n.company_id = current_company()
-                     and n.id in (
-                         select l.document_id from document_lines l
-                         where l.company_id = current_company() and l.corrects_document_id = d.id
-                     )
-                     and not exists (
-                         select from cancellations c
-                         where c.company_id = current_company() and c.document_id = n.id
-                     )
-             ) credits
-             where d.company_id = current_company() and d.id = $1",
-        )
+                 owed.outstanding, owed.to_return
+             from documents d cross join lateral ({OWED}) as owed
+             where d.company_id = current_company() and d.id = $1"
+        )))
         .bind(document)
         .fetch_optional(&mut *tx)
         .await?;
@@ -167,8 +178,10 @@ impl Issuer {
         let training: Option<bool> = row.try_get("training")?;
         match stored.check(&self.keys) {
             Ok(issued) => {
-                let is_credit = issued.document.document_number.starts_with("NC ");
-                let is_paid = !is_credit && issued.cancellation.is_none();
+                let is_cancelled = issued.cancellation.is_some();
+                let number = &issued.document.document_number;
+                let kind = number.split(' ').next().unwrap_or_default();
+                let is_paid = is_paid(kind, is_cancelled);
                 let amount = |name| Ok::<_, sqlx::Error>(is_paid.then_some(row.try_get(name)?));
                 Ok(ShownDocument {
                     training: training.unwrap_or(true),

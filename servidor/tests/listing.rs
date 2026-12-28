@@ -157,6 +157,25 @@ async fn lists_the_documents_of_a_customer() {
                 [("NC", false), ("ND", false), ("FT", true), ("FT", false)]
             ),
         }
+        let owed = page.items.iter().map(|it| {
+            let owed = (it.outstanding.as_deref(), it.to_return.as_deref());
+            (it.kind.as_str(), owed.0.zip(owed.1))
+        });
+        let owed: Vec<_> = owed.collect();
+        // Nobody pays a credit note.
+        let (whole, little) = (Some(("129.17", "0.00")), Some(("1.23", "0.00")));
+        match kind {
+            "ND" => assert_eq!(owed, [("ND", little), ("FT", whole), ("FT", whole)]),
+            _ => assert_eq!(
+                owed,
+                [
+                    ("NC", None),
+                    ("ND", little),
+                    ("FT", Some(("127.94", "0.00"))),
+                    ("FT", whole)
+                ]
+            ),
+        }
         let corrects = page.items[0].corrects.as_ref().unwrap();
         assert_eq!(corrects.id, last.id);
         assert_eq!(corrects.document_number, last.document_number);
@@ -174,6 +193,7 @@ async fn lists_the_documents_of_a_customer() {
         .await;
     let page = page.unwrap();
     assert!(page.items[0].is_cancelled && !page.items[2].is_credited);
+    assert_eq!(page.items[2].outstanding.as_deref(), Some("129.17"));
     // The next page goes on with the same customer.
     let after = page.next.as_deref();
     let rest = it

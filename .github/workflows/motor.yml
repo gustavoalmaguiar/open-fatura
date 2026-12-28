@@ -28,6 +28,13 @@ jobs:
       - name: Test how the other jobs are divided
         run: scripts/test_ci_jobs.py
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      # The one with a made-up producer is only to try the program. Nobody can publish it.
+      - run: cargo check --locked -p open-fatura-servidor-http --features example-producer
+      - name: Refuse a version for others with a made-up producer
+        run: |
+          if cargo check --locked --profile servidor -p open-fatura-servidor-http \
+            --features example-producer 2> refused.txt; then exit 1; fi
+          grep "no version for others can have a made-up producer" refused.txt
 
   engine:
     name: Engine

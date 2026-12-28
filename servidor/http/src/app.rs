@@ -5,8 +5,10 @@ use crate::answer::{Answer, Failure, busy, finish, hold, protect, refuse};
 use crate::asked::{Asked, Memory, Pace, needs_session, read_body};
 use crate::config::Origin;
 use crate::documents;
+use crate::drafts;
 use crate::log::Entry;
 use crate::people::{self, Places};
+use crate::records;
 use crate::screens::Screens;
 use crate::serve::Limits;
 use crate::services::Services;
@@ -18,8 +20,7 @@ use axum::middleware::map_response;
 use axum::response::Response;
 use axum::routing::{MethodFilter, get, on};
 use open_fatura_servidor_contract::{
-    CancelDocument, Code, IssueDraft, List, ListDocuments, ListOutstanding, ListReceipts, Method,
-    ReceiptContent, Request, SaveCustomer, SaveDraft, SaveProduct, Search,
+    CancelDocument, Code, ListOutstanding, ListReceipts, Method, ReceiptContent, Request,
 };
 use std::sync::Arc;
 use std::time::Instant;
@@ -225,36 +226,19 @@ async fn answer(services: &Services, request: Request, asked: Asked) -> Result<A
         Request::ChangePassword => people::change_password(access, &asked).await,
         Request::GetCompany => documents::get_company(access, &asked).await,
         Request::ListSeries => documents::list_series(access, &asked).await,
-        Request::ListCustomers | Request::ListProducts => {
-            let Search { .. } = asked.query()?;
-            Err(not_connected())
-        }
-        Request::GetCustomer | Request::GetProduct => Err(not_connected()),
-        Request::SaveCustomer => {
-            let SaveCustomer { .. } = asked.body()?;
-            Err(not_connected())
-        }
-        Request::SaveProduct => {
-            let SaveProduct { .. } = asked.body()?;
-            Err(not_connected())
-        }
-        Request::ListDrafts => {
-            let List { .. } = asked.query()?;
-            Err(not_connected())
-        }
-        Request::SaveDraft => {
-            let SaveDraft { .. } = asked.body()?;
-            Err(not_connected())
-        }
-        Request::GetDraft | Request::DeleteDraft | Request::CheckDraft => Err(not_connected()),
-        Request::IssueDraft => {
-            let IssueDraft { .. } = asked.body()?;
-            Err(not_connected())
-        }
-        Request::ListDocuments => {
-            let ListDocuments { .. } = asked.query()?;
-            Err(not_connected())
-        }
+        Request::ListCustomers => records::list_customers(issuer, &asked).await,
+        Request::GetCustomer => records::get_customer(issuer, &asked).await,
+        Request::SaveCustomer => records::save_customer(issuer, &asked).await,
+        Request::ListProducts => records::list_products(issuer, &asked).await,
+        Request::GetProduct => records::get_product(issuer, &asked).await,
+        Request::SaveProduct => records::save_product(issuer, &asked).await,
+        Request::ListDrafts => drafts::list_drafts(issuer, &asked).await,
+        Request::GetDraft => drafts::get_draft(issuer, &asked).await,
+        Request::SaveDraft => drafts::save_draft(issuer, &asked).await,
+        Request::DeleteDraft => drafts::delete_draft(issuer, &asked).await,
+        Request::CheckDraft => drafts::check_draft(issuer, &asked).await,
+        Request::IssueDraft => drafts::issue_draft(issuer, &asked).await,
+        Request::ListDocuments => documents::list_documents(issuer, &asked).await,
         Request::GetDocument => documents::get_document(issuer, &asked).await,
         Request::PrintDocument => documents::print_document(issuer, printing, &asked).await,
         Request::CheckReceipt | Request::IssueReceipt => {
@@ -278,10 +262,6 @@ async fn answer(services: &Services, request: Request, asked: Asked) -> Result<A
 }
 
 /// docs/servidor-http.md has the list of what is missing.
-fn not_connected() -> Failure {
-    Failure::internal("not connected yet: drafts, records and lists")
-}
-
 fn no_receipts() -> Failure {
     Failure::internal("not connected yet: receipts")
 }

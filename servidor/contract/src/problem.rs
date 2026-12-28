@@ -49,8 +49,9 @@ codes! {
     OtherSite 403 "O pedido veio de outro endereço. Abra o programa no endereço habitual e tente outra vez.",
     /// Also a company that the person isn't in, so that nobody can find out which ones exist.
     NotFound 404 "Não existe, ou já não tem acesso.",
-    /// The screen may be showing an old draft. Read it again before asking again.
-    DraftChanged 409 "O rascunho mudou desde que o viu. Reveja-o antes de emitir.",
+    /// The draft, a record that it has or, without a date, the day. The screen may be showing an old one: read it
+    /// again before asking again.
+    DraftChanged 409 "Alguma coisa mudou desde que reviu este rascunho: o que lá está, uma ficha ou o dia da fatura. Reveja-o antes de emitir.",
     /// `to_confirm` has the ones that are missing, and `errors` has the text of each one. Ask again with
     /// them in `confirmed`.
     NeedsConfirmation 409 "É preciso confirmar os avisos antes de continuar.",
@@ -63,6 +64,9 @@ codes! {
     /// The key is from before the program kept which one each version is, and no document proves that it's the
     /// right one. Asking again changes nothing.
     KeyNotProved 409 "Não se pode emitir, porque não há um documento que prove que a chave é a certa. Avise quem gere o programa: pode precisar de uma chave nova, com um número novo.",
+    /// This version of the program doesn't say who makes it, and every training document needs that in its
+    /// header (Despacho n.º 8632/2014, 1.5). A document that already exists is still given.
+    NoProducer 409 "Esta versão do programa ainda não emite documentos, porque não diz quem a produz. Avise quem a instalou.",
     /// Somebody else already signs in with this name.
     LoginTaken 409 "Esse nome de entrada já existe. Se for o seu, entre e aceite o convite. Se não, escolha outro.",
     /// The invitation is for a company where the person already works.
@@ -155,6 +159,8 @@ field_codes! {
     /// Only a warning.
     CustomerWithoutAddress "A fatura precisa da morada se o cliente for empresa ou tiver atividade aberta.",
     CompanyStopped "Não se pode emitir, porque um documento já emitido foi alterado. Avise quem gere o programa.",
+    /// See the one with the same name in `Code`.
+    NoProducer "Esta versão do programa ainda não emite documentos, porque não diz quem a produz. Avise quem a instalou.",
     SeriesClosed "A série está fechada. Escolha outra.",
     SeriesFull "A série já não tem números. Escolha outra.",
     UnsupportedType "Ainda não é possível trabalhar com este tipo de documento. Escolha uma série de faturas.",
@@ -248,6 +254,11 @@ impl FieldCode {
                 | Self::MoreThanOutstanding
                 | Self::BeforeDocument
         )
+    }
+
+    /// Whether there can be a `value` that the text doesn't mention.
+    pub const fn may_have_value(self) -> bool {
+        matches!(self, Self::LockedNif | Self::LockedName)
     }
 
     pub fn detail(self, value: Option<&str>) -> String {
