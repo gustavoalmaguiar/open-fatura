@@ -29,7 +29,8 @@ it was. An entry stays in its part when others come and go.
 
 Next to the list, sabotages-caught.json has the test that noticed each one the last time. It runs before the
 tests of the entry, and when it still notices, nothing else has to run. --learn writes there what the files
-of --results say. Nobody has to do it for a new entry: without it, it only takes longer.
+of --results say. Nobody has to do it for a new entry: without it, it only takes longer. Some are always
+left out, whatever happened with them, or the ones that are missing would be the ones that nothing notices.
 
 --discreet is for a log that everyone can read. One that isn't caught says where a protection may be missing,
 so it only counts them. It doesn't name the caught ones either, or the one left out would be the other. And
@@ -43,9 +44,11 @@ take a few GB each. They make the next run faster, and can be deleted.
 import argparse
 import fcntl
 import json
+import math
 import os
 import platform
 import queue
+import random
 import re
 import runpy
 import shutil
@@ -96,6 +99,8 @@ running = set()
 stopping = False
 # The signal can arrive while this same thread has it.
 starting = threading.RLock()
+# One in how many is always missing from the file with the tests, chosen by chance.
+LEFT_OUT = 20
 # How long each group of tests takes when nothing is broken, by its arguments. Only one copy finds out.
 times = {}
 timing = defaultdict(threading.Lock)
@@ -310,6 +315,10 @@ def learn(files):
         if tests and known.get(name) not in tests:
             # The one that notices the fewest others says more about this one.
             known[name] = min(tests, key=lambda test: (others[test], test))
+    # By chance and not by a rule, because anyone could apply a rule and see who else is missing.
+    extra = len(known) - (len(entries) - math.ceil(len(entries) / LEFT_OUT))
+    for name in random.sample(sorted(known), max(0, extra)):
+        del known[name]
     CAUGHT_FILE.write_text(json.dumps(dict(sorted(known.items())), indent=0, ensure_ascii=False) + "\n")
     print(f"{len(known)} of {len(entries)} have the test that notices them")
 

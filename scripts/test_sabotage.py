@@ -220,6 +220,7 @@ echo "test result: ok. 2 passed; 0 failed"
         # One that isn't in the list, and what says nothing about who notices.
         found["gone"] = {"result": "caught by slow", "seconds": 1}
         results.write_text(json.dumps(found))
+        self.learn_everything()
         self.assertEqual(self.run_it("--learn", str(results))[0], 0)
         self.assertEqual(json.loads(self.file.read_text()), {"one": "slow"})
         other = "caught by elsewhere. But it isn't noticed by what the entry says: --lib"
@@ -239,6 +240,28 @@ echo "test result: ok. 2 passed; 0 failed"
         more.write_text(json.dumps({"two": {"result": "caught by other", "seconds": 1}}))
         self.run_it("--learn", str(results), str(more))
         self.assertEqual(json.loads(self.file.read_text()), {"one": "slow", "two": "other"})
+
+    def learn_everything(self):
+        """Without leaving any out, to see what each one learns."""
+        program = self.folder / "scripts" / "sabotage.py"
+        text = program.read_text()
+        self.assertEqual(text.count("extra = len(known) - "), 1)
+        program.write_text(text.replace("extra = len(known) - ", "extra = 0 * "))
+
+    def test_what_is_missing_says_nothing(self):
+        entries = [(str(number), "servidor/src/code.rs", "good", "bad", ["--lib"]) for number in range(60)]
+        file = self.folder / "servidor" / "sabotages.py"
+        file.write_text(f"PACKAGES = []\nSABOTAGES = {entries!r}\n")
+        results = self.folder / "results.json"
+        results.write_text(json.dumps({entry[0]: {"result": "caught by slow", "seconds": 1} for entry in entries}))
+        missing = []
+        for _ in range(4):
+            self.assertEqual(self.run_it("--learn", str(results))[0], 0)
+            known = json.loads(self.file.read_text())
+            self.assertEqual(len(known), 57)
+            missing.append(frozenset({entry[0] for entry in entries} - known.keys()))
+        # Not always the same ones.
+        self.assertGreater(len(set(missing)), 1)
 
     def test_the_check_notices_what_can_no_longer_be_true(self):
         for text, reason in (
