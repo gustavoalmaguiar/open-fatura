@@ -586,7 +586,7 @@ async fn whoever_forgot_the_password_gets_a_code() {
     assert_eq!(it.count(&log).await, 3);
 }
 
-/// Otherwise the administrator of one company could get into the others (docs/duvidas-at.md, 5.8).
+/// Otherwise the administrator of one company could get into the others (docs/duvidas-at.md, 5.9).
 #[tokio::test]
 async fn an_administrator_never_gets_into_another_company() {
     let mut it = world().await;
@@ -1819,7 +1819,7 @@ async fn secrets_stay_out_of_the_log(without_parameters: bool) {
     }
 }
 
-/// These periods are our choice (docs/duvidas-at.md, 5.10).
+/// These periods are our choice (docs/duvidas-at.md, 5.11).
 #[tokio::test]
 async fn old_records_go_away_but_the_log_stays() {
     let mut it = world().await;

@@ -72,7 +72,7 @@ As regras estão em [`0007_access.sql`](../servidor/migrations/0007_access.sql),
 - **Sessão:** 32 bytes aleatórios que só o browser guarda. Dura até 12 horas, ou 60 minutos sem uso. Uma instalação só pode encurtar estes prazos. Mudar a palavra-passe termina todas as sessões.
 - **Segredos fora do Postgres.** Os parâmetros de uma consulta podem ir parar aos registos do servidor. Por isso, a base de dados só recebe o SHA-256 da sessão e dos códigos, e nunca os próprios. O mesmo vale para o nome de entrada ao entrar, porque há quem escreva lá a palavra-passe por engano. Ao aceitar um convite, o nome tem de seguir como é. Por isso, `setup.sql` tira os parâmetros da aplicação dos registos, o que só um superutilizador consegue fazer.
 
-**Códigos de uso único.** É assim que se entra pela primeira vez e que se recupera o acesso. Quem entrega o código nunca escolhe nem vê a palavra-passe (Despacho, 3.1.1, [dúvida 5.7](duvidas-at.md)). Um convite dura 72 horas e uma recuperação 24.
+**Códigos de uso único.** É assim que se entra pela primeira vez e que se recupera o acesso. Quem entrega o código nunca escolhe nem vê a palavra-passe (Despacho, 3.1.1, [dúvida 5.8](duvidas-at.md)). Um convite dura 72 horas e uma recuperação 24.
 
 - **A primeira pessoa** de uma empresa recebe o código de quem gere a instalação, com `create_company` e a conta `open_fatura_owner`. De propósito, não se pode fazer isto por um ecrã: a empresa ficava para quem o abrisse antes dos outros.
 - **Convidar** é escolher o nome, o papel e o código de utilizador (`SourceID`). O nome de entrada é sempre a pessoa que o escolhe. Se já tiver conta, entra e aceita. À quinta vez que escolher um nome que já existe, o convite deixa de valer. Ao fim de 20 desses nomes num dia, ninguém entra nessa empresa com um convite até ao dia seguinte. Senão, os convites serviam para descobrir quem usa o programa. Quem volta a uma empresa fica com o código que tinha.
@@ -89,14 +89,14 @@ As regras estão em [`0007_access.sql`](../servidor/migrations/0007_access.sql),
   1. Se a pessoa a afastar é administradora da mesma empresa, retire-a primeiro, na aplicação. Um administrador pode sempre gerar outro código.
   2. Se a conta reposta era de um administrador, veja em `audit_log` quem entrou com códigos dela.
 
-  Um administrador só o faz a quem trabalha apenas na empresa dele. Senão, podia entrar nas outras ([dúvida 5.8](duvidas-at.md)). Nesse caso, é com quem gere a instalação. A aplicação não consegue chamar as funções dessa pessoa. Ninguém gera um código para si próprio: para mudar a sua palavra-passe, é preciso saber a atual.
+  Um administrador só o faz a quem trabalha apenas na empresa dele. Senão, podia entrar nas outras ([dúvida 5.9](duvidas-at.md)). Nesse caso, é com quem gere a instalação. A aplicação não consegue chamar as funções dessa pessoa. Ninguém gera um código para si próprio: para mudar a sua palavra-passe, é preciso saber a atual.
 - **Quem gere a instalação** encontra as empresas e as pessoas com `list_companies`, que diz também com que nome cada uma entra.
 - **Quem aceita um convite** perde os códigos de recuperação que tinha por usar. Um administrador que sai, ou que deixa de o ser, leva consigo os convites que fez. O mesmo acontece quando alguém muda ou recupera a palavra-passe.
 - **Uma empresa fica sempre com um administrador** que consiga entrar. Depois de `reset_access`, um administrador só volta a contar quando usar o código.
 
 Quem espera por um bloqueio volta a ler a sessão depois dele. Senão, um pedido feito antes de alguém sair ainda contava. A ordem dos bloqueios é sempre a mesma, e está escrita na migração.
 
-As mudanças de permissões ficam em `audit_log`, com o código de quem as pediu, e não se apagam. A aplicação só lá escreve por si uma lista fechada de ações, como a de ter exportado. Para os registos de entrada não encontrámos prazo na lei, embora haja quem a possa ler de outra maneira ([dúvida 5.10](duvidas-at.md)). Os prazos são escolha nossa: as tentativas apagam-se ao fim de 1 dia, e as sessões e os códigos 90 dias depois de acabarem. `Access::forget_old` faz isso, e tem de correr todos os dias.
+As mudanças de permissões ficam em `audit_log`, com o código de quem as pediu, e não se apagam. A aplicação só lá escreve por si uma lista fechada de ações, como a de ter exportado. Para os registos de entrada não encontrámos prazo na lei, embora haja quem a possa ler de outra maneira ([dúvida 5.11](duvidas-at.md)). Os prazos são escolha nossa: as tentativas apagam-se ao fim de 1 dia, e as sessões e os códigos 90 dias depois de acabarem. `Access::forget_old` faz isso, e tem de correr todos os dias.
 
 ### Uma sessão que acaba a meio
 
@@ -397,7 +397,7 @@ A primeira vez que o programa correu demorou 358 ms, porque ainda não estava em
 
 ## O que isto não resolve
 
-- **Programas que entram como se fossem alguém** conseguem emitir, se tiverem a palavra-passe. A base de dados não vê a diferença ([dúvida 5.9](duvidas-at.md)).
+- **Programas que entram como se fossem alguém** conseguem emitir, se tiverem a palavra-passe. A base de dados não vê a diferença ([dúvida 5.10](duvidas-at.md)).
 - **Quem tomar conta do programa do servidor** pode usar as sessões de quem estiver a trabalhar, e ler os documentos de todas as empresas com a conta da verificação.
 - **Palavras-passe comuns.** O programa não recusa as que toda a gente usa, como o NIST pede. As listas que encontrámos vêm de fugas de dados. A coleção mais usada, a [SecLists](https://github.com/danielmiessler/SecLists), tem licença MIT, mas junta listas de outros autores sem dizer em que condições. O mínimo de 15 caracteres já afasta quase todas: das cem mil da lista do NCSC que lá está, só 331 chegam a esse tamanho.
 - **Um administrador que usa ele próprio o código** que gerou para um colega. O colega nota, porque a palavra-passe dele deixa de funcionar, e `audit_log` diz quem gerou o código.

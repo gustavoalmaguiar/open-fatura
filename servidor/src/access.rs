@@ -76,7 +76,7 @@ pub enum AccessError {
     CodeForOneself,
     /// Only whoever runs the installation can touch the password of this person. The message doesn't say
     /// why. But only someone who works in another company gets it, so whoever asks finds out
-    /// (docs/duvidas-at.md, 5.8).
+    /// (docs/duvidas-at.md, 5.9).
     OnlyInstallation,
     LastAdministrator,
     UnknownCompany,

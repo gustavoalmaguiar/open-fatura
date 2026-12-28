@@ -81,7 +81,7 @@ create table sessions (
 create index sessions_of_user on sessions (user_id);
 
 -- What someone gets in hand to come in for the first time, or after forgetting the password. It's
--- used once, and only to choose a password (docs/duvidas-at.md, 5.7).
+-- used once, and only to choose a password (docs/duvidas-at.md, 5.8).
 create table access_codes (
     -- SHA-256 of the code.
     code_hash bytea primary key check (length(code_hash) = 32),
@@ -561,7 +561,7 @@ begin
     return name;
 end $$;
 
--- How long these stay is our choice, because we found no period in the law (docs/duvidas-at.md, 5.10).
+-- How long these stay is our choice, because we found no period in the law (docs/duvidas-at.md, 5.11).
 -- What gives and takes permissions is in `audit_log`, which stays.
 create function forget_old_access() returns void
     language sql security definer set search_path = public, pg_temp as $$
@@ -639,7 +639,7 @@ end $$;
 
 -- An administrator only touches the password of someone who works nowhere else. If not, they could
 -- get into the other companies. The application doesn't say why, but this is the only reason, so whoever
--- asks finds out (docs/duvidas-at.md, 5.8).
+-- asks finds out (docs/duvidas-at.md, 5.9).
 create function person_only_here(p_user uuid) returns memberships language plpgsql as $$
 declare
     member memberships;
