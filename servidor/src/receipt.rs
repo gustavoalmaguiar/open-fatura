@@ -8,7 +8,7 @@
 use crate::access::{Session, begin_for, set_session};
 use crate::cancel::check_in_saft;
 use crate::document::sha256;
-use crate::integrity::{self, Keys, Problem, snapshot, worst};
+use crate::integrity::{self, Keys, Problem, snapshot, unless_changed};
 use crate::issue::{
     FINAL_CONSUMER_NIF, IssueError, Issuer, Series, confirm, log_confirmed, refuse,
 };
@@ -1113,19 +1113,26 @@ impl Issuer {
         .bind(&documents)
         .fetch_all(&mut *tx)
         .await?;
-        let mut problems = Vec::new();
+        let mut doubt = None;
         for invoice in invoices {
-            problems.extend(self.check_related(tx, invoice).await?.err());
-        }
-        problems.extend(check_receipts_of(&self.keys, tx, &documents).await?.err());
-        let mut last = None;
-        if let Some(series) = series.as_ref().filter(|it| !it.stopped) {
-            match last_receipt(&self.keys, tx, series, content.series_id).await? {
-                Ok(receipt) => last = receipt,
-                Err(problem) => problems.push(problem),
+            let checked = self.check_related(tx, invoice).await?;
+            if let Err(changed) = unless_changed(&mut doubt, checked) {
+                return Ok(Err(changed));
             }
         }
-        if let Some(problem) = worst(problems) {
+        let checked = check_receipts_of(&self.keys, tx, &documents).await?;
+        if let Err(changed) = unless_changed(&mut doubt, checked) {
+            return Ok(Err(changed));
+        }
+        let mut last = None;
+        if let Some(series) = series.as_ref().filter(|it| !it.stopped) {
+            let checked = last_receipt(&self.keys, tx, series, content.series_id).await?;
+            let checked = checked.map(|receipt| last = receipt);
+            if let Err(changed) = unless_changed(&mut doubt, checked) {
+                return Ok(Err(changed));
+            }
+        }
+        if let Some(problem) = doubt {
             return Ok(Err(problem));
         }
         let settled = Settled::read(tx, &documents).await?;

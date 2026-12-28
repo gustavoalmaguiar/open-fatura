@@ -149,11 +149,17 @@ pub(crate) enum Problem {
     UnknownKey(u32),
 }
 
-/// The one to act on. Something that was changed matters more than a key that isn't here.
-pub(crate) fn worst(problems: impl IntoIterator<Item = Problem>) -> Option<Problem> {
-    let mut problems: Vec<_> = problems.into_iter().collect();
-    problems.sort_by_key(|it| matches!(it, Problem::UnknownKey(_)));
-    problems.into_iter().next()
+/// Something that was changed is what matters, and it can't wait: an error in the next query would hide it. A key
+/// that isn't here can, and stays in `doubt`.
+pub(crate) fn unless_changed(
+    doubt: &mut Option<Problem>,
+    checked: Result<(), Problem>,
+) -> Result<(), Problem> {
+    match checked {
+        Err(problem @ Problem::UnknownKey(_)) => *doubt = Some(problem),
+        checked => checked?,
+    }
+    Ok(())
 }
 
 impl Series {
