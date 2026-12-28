@@ -1103,7 +1103,7 @@ SABOTAGES = [
     ("receipt asked again with other withholdings", "servidor/src/receipt.rs", "one.description == other.description", "one.description.len() > 0", ["--test", "receipts"]),
     ("receipt counts with a changed receipt", "servidor/src/receipt.rs", "check_receipts_of(tx, &documents)", "check_receipts_of(tx, &[])", ["--test", "receipts"]),
     ("receipt after a changed one in the series", "servidor/src/receipt.rs", "    if number == expected {\n        return Ok(Ok(last));\n    }", "    if number != expected || number == expected {\n        return Ok(Ok(last));\n    }", ["--test", "receipts"]),
-    ("receipt in a stopped company", "servidor/src/receipt.rs", "                if series.stopped {\n", "                if false && series.stopped {\n", ["--test", "receipts"]),
+    ("receipt in a stopped company", "servidor/src/receipt.rs", "        if stopped {", "        if stopped && series.is_none() {", ["--test", "receipts"]),
     ("receipt in a closed series", "servidor/src/receipt.rs", "                if series.closed {\n", "                if false && series.closed {\n", ["--test", "receipts"]),
     ("receipt with a repeated document", "servidor/src/receipt.rs", "if !seen.insert(line.document_id) {", "if !seen.insert(line.document_id) && false {", ["--test", "receipts"]),
     ("receipt of a credit note", "servidor/src/receipt.rs", "[InvoiceType::Invoice, InvoiceType::DebitNote]", "[InvoiceType::Invoice, InvoiceType::DebitNote, InvoiceType::CreditNote]", ["--test", "receipts"]),
@@ -1250,5 +1250,7 @@ SABOTAGES = [
     ("clock confirmed before the reason of a cancelled receipt", "servidor/src/receipt.rs", "        // First what someone has to correct, as in a document.\n", "        confirm(warnings, request.confirmed)?;\n", ["--test", "receipts", "nothing_comes_before"]),
     ("receipt with a day that nobody saw", "servidor/src/receipt.rs", "        if content.date.is_none() {", "        if false && content.date.is_none() {", ["--test", "receipts", "asking::"]),
     ("failure of the program shown as a problem of the invoice", "servidor/src/receipt.rs", "Some(customer_line)", "Some(1)", ["--test", "receipts", "asking::"]),
+    ("receipt over a changed invoice stops nobody", "servidor/src/receipt.rs", "            Err(problem) => return Err(refuse(tx, company, problem).await?.into()),\n        };\n        // Midnight", "            Err(_) => return Err(IssueError::Stopped.into()),\n        };\n        // Midnight", ["--test", "receipts"]),
+    ("stopped company says it only with a series", "servidor/src/receipt.rs", "        if stopped {", "        if stopped && series.is_some() {", ["--test", "receipts", "asking::"]),
     ("receipt that the QR code refuses is a failure", "servidor/src/receipt.rs", "InvalidField(\"B\" | \"C\")", "InvalidField(\"C\")", ["--test", "receipts", "asking::"]),
 ]

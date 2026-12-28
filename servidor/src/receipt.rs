@@ -1073,14 +1073,27 @@ impl Issuer {
         if !self.producer.is_known() {
             found.add(Code::NoProducer, "", None);
         }
+        // Whoever hasn't chosen a series still sees what is wrong with the days, and that nobody can issue.
+        let (today, stopped) = match &series {
+            Some(series) => (series.today().to_string(), series.stopped),
+            None => {
+                let query =
+                    "select (statement_timestamp() at time zone time_zone)::date::text, exists (
+                        select from integrity_failures
+                        where company_id = current_company() and closed_at is null
+                    )
+                    from companies where id = current_company()";
+                sqlx::query_as(query).fetch_one(&mut *tx).await?
+            }
+        };
+        if stopped {
+            return Err(IssueError::Stopped.into());
+        }
         let mut last = None;
         match &series {
             None if !exists => found.add(Code::NotFound, "series_id", None),
             None => found.add(Code::WrongSeries, "series_id", None),
             Some(series) => {
-                if series.stopped {
-                    return Err(IssueError::Stopped.into());
-                }
                 last = match last_receipt(tx, series, content.series_id).await? {
                     Ok(last) => last,
                     Err(problem) => return Ok(Err(problem)),
@@ -1090,15 +1103,6 @@ impl Issuer {
                 }
             }
         }
-        let today = match &series {
-            Some(series) => series.today().to_string(),
-            // Whoever hasn't chosen one still sees what is wrong with the days.
-            None => {
-                let today = "select (statement_timestamp() at time zone time_zone)::date::text
-                    from companies where id = current_company()";
-                sqlx::query_scalar(today).fetch_one(&mut *tx).await?
-            }
-        };
         let written = content.date.as_deref();
         let date = match (written, written.and_then(wrong_date)) {
             (_, Some(code)) => {

@@ -1461,7 +1461,10 @@ async fn what_a_receipt_counts_with_has_to_be_intact() {
         it.receive(&invoice, "100").await;
         it.receive(&other, "1").await;
         it.tamper(change).await;
-        let result = it.issue(&it.content(&[(&invoice, "20")])).await;
+        // Without asking first, because that also stops the company.
+        let content = it.content(&[(&invoice, "20")]);
+        let request = it.request(Uuid::now_v7(), &content);
+        let result = it.it.issuer.issue_receipt(request).await;
         assert!(
             matches!(result, Err(ReceiptError::Other(IssueError::Stopped))),
             "{change}: {result:?}"
