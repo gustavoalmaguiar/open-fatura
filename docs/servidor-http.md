@@ -31,14 +31,15 @@ Está em [`servidor/http`](../servidor/http/src/app.rs) e chama-se `open-fatura`
 
   Em macOS, `brew install postgresql@18` e `brew services start postgresql@18`. Os programas dele ficam em `$(brew --prefix postgresql@18)/bin`, que tens de juntar ao `PATH`.
 
-**Todos os comandos correm na pasta do código.** O que é teu, como a chave privada, fica fora dela, em `~/open-fatura-dados`. Uma chave privada nunca pode ir parar a um repositório.
+**Todos os comandos correm na pasta do código.** O que é teu, como a chave e as palavras-passe, fica fora dela, em `~/open-fatura-dados`.
 
-1. Obtém o código e compila os três programas. Da primeira vez, demora alguns minutos:
+1. Obtém o código e compila o `open-fatura` e os dois programas de que ele precisa, o que assina e o que faz os PDF. Os dois são [só para testes](assinar-e-imprimir.md#os-programas-só-para-testes). Da primeira vez, demora alguns minutos:
 
    ```sh
    git clone https://github.com/gustavoalmaguiar/open-fatura
    cd open-fatura
-   cargo build --locked --profile servidor -p open-fatura-servidor-http -p open-fatura-assinatura -p open-fatura-impressao
+   cargo build --locked --profile servidor -p open-fatura-servidor-http
+   cargo build --locked -p open-fatura-testes
    ```
 
 2. Cria as contas e a base de dados, como administrador do Postgres 18. Em macOS, com o Homebrew, o administrador é a tua conta: tira o `sudo -u postgres` das três linhas.
@@ -72,26 +73,18 @@ Está em [`servidor/http`](../servidor/http/src/app.rs) e chama-se `open-fatura`
    chmod 600 ~/.pgpass
    ```
 
-4. Faz uma chave e copia a parte pública para uma pasta à parte. Só tu entras nestas pastas, e o programa cria a chave privada sem deixar mais ninguém lê-la:
+4. Faz uma chave e copia a parte pública para uma pasta à parte. **É uma chave de testes:** o programa que assina documentos verdadeiros recusa-a, e este recusa qualquer outra. Só tu entras nestas pastas:
 
    ```sh
    mkdir -m 700 ~/open-fatura-dados ~/open-fatura-dados/assinatura ~/open-fatura-dados/chaves
-   target/servidor/open-fatura-assinatura generate-key ~/open-fatura-dados/assinatura
+   target/debug/open-fatura-assinatura-de-teste generate-key ~/open-fatura-dados/assinatura
    cp ~/open-fatura-dados/assinatura/public-key.txt ~/open-fatura-dados/chaves/1.txt
    ```
-
-   **O programa recusa-se a criar a chave dentro de um repositório Git**, de onde ela podia ir parar a outros. **O bloco seguinte é só para quem tem a pasta pessoal dentro de um**, por exemplo para guardar configurações. Se não for o teu caso, salta-o. Se for, cria esta pasta e usa-a em vez de `~/open-fatura-dados` em todos os passos:
-
-   ```sh
-   sudo install -d -m 700 -o "$(id -un)" /srv/open-fatura
-   ```
-
-   Em macOS não se pode criar `/srv`. Usa `/Users/Shared/open-fatura`.
 
    Noutro terminal, também na pasta do código, deixa o programa de assinatura a correr. O último valor é o **socket**: um ficheiro por onde dois programas da mesma máquina falam um com o outro.
 
    ```sh
-   target/servidor/open-fatura-assinatura serve ~/open-fatura-dados/assinatura/private-key.pem 1 ~/open-fatura-dados/socket
+   target/debug/open-fatura-assinatura-de-teste serve ~/open-fatura-dados/assinatura/private-key.pem 1 ~/open-fatura-dados/socket
    ```
 
    Para desenvolver, os dois programas correm com a tua conta. Com faturas reais, que [só prevemos no alojamento de quem produz o programa](duvidas-at.md), o de assinatura tem uma conta do sistema só dele. A pasta da chave é dessa conta, com permissões `700`, e o socket fica noutra pasta, onde também entra o grupo do `open-fatura`. Quem conseguir abrir o socket consegue assinar documentos.
@@ -103,7 +96,7 @@ Está em [`servidor/http`](../servidor/http/src/app.rs) e chama-se `open-fatura`
    export OPEN_FATURA_ORIGIN=http://localhost:8080
    export OPEN_FATURA_DATABASE=postgres://localhost/open_fatura
    export OPEN_FATURA_SIGNING=~/open-fatura-dados/socket
-   export OPEN_FATURA_PRINTING=target/servidor/open-fatura-impressao
+   export OPEN_FATURA_PRINTING=target/debug/open-fatura-impressao-de-teste
    export OPEN_FATURA_KEYS=~/open-fatura-dados/chaves
    target/servidor/open-fatura migrate
    target/servidor/open-fatura serve
@@ -165,7 +158,7 @@ Está em [`servidor/http`](../servidor/http/src/app.rs) e chama-se `open-fatura`
 | `OPEN_FATURA_SCREENS` | A pasta com os ecrãs. Se faltar, não os serve |
 | `OPEN_FATURA_DATABASE` | A base de dados, como `postgres://localhost/open_fatura`. Obrigatória. É a única de que os outros comandos precisam, menos o `recover-keys`, que também usa `OPEN_FATURA_KEYS`. Usa `localhost`, mesmo que o Postgres esteja na mesma máquina: [a razão](#ligar-ao-postgres-por-um-socket) |
 | `OPEN_FATURA_SIGNING` | O socket do programa de assinatura. Obrigatória |
-| `OPEN_FATURA_PRINTING` | O programa que faz os PDF, `open-fatura-impressao`. Obrigatória |
+| `OPEN_FATURA_PRINTING` | O programa que faz os PDF. Obrigatória |
 | `OPEN_FATURA_KEYS` | A pasta com as chaves públicas, cada uma com o número da versão, como `1.txt`. Obrigatória. Guarda também as antigas, que ainda conferem os documentos que assinaram. Uma chave nova tem sempre um [número novo](#mudar-de-chave). **Guarda uma cópia desta pasta**, fora do servidor, com as da base de dados: sem ela, [recuperá-la](#recuperar-as-chaves-públicas) dá mais trabalho |
 
 Uma variável começada por `OPEN_FATURA_` que o programa não conheça é recusada, para um engano no nome não passar em silêncio. Só não contam as que o [Kubernetes cria](https://kubernetes.io/docs/concepts/services-networking/service/#environment-variables) para um serviço chamado `open-fatura`, como `OPEN_FATURA_PORT=tcp://10.0.0.11:80`. Se houver outros serviços com nomes começados por `open-fatura-`, põe [`enableServiceLinks: false`](https://kubernetes.io/docs/tutorials/services/connect-applications-service/#accessing-the-service) no pod, e ele deixa de as criar.
@@ -279,7 +272,7 @@ Depois da certificação, só o produtor pode mudar de chave, e tem de o comunic
 
    ```sh
    mkdir -m 700 ~/open-fatura-dados/assinatura-2
-   target/servidor/open-fatura-assinatura generate-key ~/open-fatura-dados/assinatura-2
+   target/debug/open-fatura-assinatura-de-teste generate-key ~/open-fatura-dados/assinatura-2
    cp ~/open-fatura-dados/assinatura-2/public-key.txt ~/open-fatura-dados/chaves/2.txt
    ```
 
@@ -287,7 +280,7 @@ Depois da certificação, só o produtor pode mudar de chave, e tem de o comunic
 3. Pára o programa de assinatura e arranca-o com a chave nova, o número novo e o mesmo socket:
 
    ```sh
-   target/servidor/open-fatura-assinatura serve ~/open-fatura-dados/assinatura-2/private-key.pem 2 ~/open-fatura-dados/socket
+   target/debug/open-fatura-assinatura-de-teste serve ~/open-fatura-dados/assinatura-2/private-key.pem 2 ~/open-fatura-dados/socket
    ```
 
 O documento seguinte já sai com a chave nova, na mesma série. A chave pública antiga fica na pasta para sempre, porque é com ela que se conferem os documentos que assinou.
@@ -372,7 +365,7 @@ Depois dos passos de [Experimentar](#experimentar), com a empresa, a sessão e a
    pede -X POST $EMPRESA/documents/$FATURA/pdf | sed 's/.*"pdf":"\([^"]*\)".*/\1/' | base64 -d > ~/open-fatura-dados/fatura.pdf
    ```
 
-Está certo se `~/open-fatura-dados/fatura.pdf` abrir com "Documento emitido para fins de Formação", com os dados do produtor fictício no cabeçalho em vez dos da empresa.
+Está certo se `~/open-fatura-dados/fatura.pdf` abrir com "Impressor de testes: isto não é uma fatura" e "Documento emitido para fins de Formação", com os dados do produtor fictício no cabeçalho em vez dos da empresa. Só tem texto: o desenho das faturas verdadeiras não se faz com o que está neste repositório.
 
 ## O servidor web à frente
 

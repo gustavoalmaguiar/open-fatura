@@ -497,6 +497,6 @@ fn printing_program(path: &Path) -> Result<PrintingProgram, String> {
     if is_program {
         Ok(PrintingProgram::new(path))
     } else {
-        Err("OPEN_FATURA_PRINTING não é um programa. É o caminho do open-fatura-impressao.".into())
+        Err("OPEN_FATURA_PRINTING não é um programa. É o caminho do que faz os PDF.".into())
     }
 }

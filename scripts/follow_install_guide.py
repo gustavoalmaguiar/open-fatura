@@ -42,7 +42,7 @@ ROUTE = ["Experimentar", "Emitir uma fatura de formação"]
 
 # What runs until someone stops it, and what it writes when it's ready.
 SERVICES = {
-    "open-fatura-assinatura serve": "Signing with version ",
+    "open-fatura-assinatura-de-teste serve": "Assinante de testes: ",
     "open-fatura serve": "ready at ",
 }
 # What each question gets. A function receives the walk and the question.
@@ -506,6 +506,7 @@ def wrong_in_pdf(text, number):
     words = text.split()
     text = " ".join(words)
     expected = [
+        "Impressor de testes: isto não é uma fatura",
         number,
         "Produtor Fictício",
         "Documento emitido para fins de Formação",

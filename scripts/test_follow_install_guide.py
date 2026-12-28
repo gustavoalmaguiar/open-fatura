@@ -121,7 +121,9 @@ class TheRealGuide(unittest.TestCase):
                 waiting += [folder / other for other in others if (folder / other / "Cargo.toml").is_file()]
         self.assertGreater(len(found), 3)
         # Some machines also have the ones that start with `/`, but they aren't ours.
-        files = {word for word in text.split() if "/" in word and word[0] != "/" and (root / word).is_file()}
+        # What is in `target/` was built here, from the rest.
+        words = {word for word in text.split() if "/" in word and not word.startswith(("/", "target/"))}
+        files = {word for word in words if (root / word).is_file()}
         self.assertIn("servidor/setup.sql", files)
         always = {"Cargo.lock", "Cargo.toml", "rust-toolchain.toml", "docs/servidor-http.md", str(WORKFLOW.relative_to(root))}
         always |= {f"scripts/{name}" for name in ["follow_install_guide.py", "test_follow_install_guide.py"]}
@@ -478,7 +480,7 @@ class Following(unittest.TestCase):
 
 class TheInvoice(unittest.TestCase):
     # As `pdftotext -raw` gave it.
-    TEXT = """FORM\nAÇÃO\nProdutor Fictício\nDocumento emitido para fins de Formação\nFatura FT FORM2026/1
+    TEXT = """FORM\nAÇÃO\nImpressor de testes: isto não é uma fatura\nProdutor Fictício\nDocumento emitido para fins de Formação\nFatura FT FORM2026/1
         Cliente de Exemplo\nHora de trabalho 2 h 10,00 € 23% 20,00\u00a0€\nTaxa Base IVA\n23% 20,00 € 4,60 €
         Total sem IVA 20,00\u00a0€\nIVA 4,60 €\nTotal        24,60\u00a0€\n"""
 
@@ -490,6 +492,7 @@ class TheInvoice(unittest.TestCase):
 
     def test_each_thing_has_to_be_there(self):
         for each in [
+            "Impressor de testes: isto não é uma fatura",
             "FT FORM2026/1",
             "24,60",
             "Documento emitido para fins de Formação",
