@@ -27,6 +27,8 @@ jobs:
       - run: cargo fmt --all --check
       - name: Test how the other jobs are divided
         run: scripts/test_ci_jobs.py
+      - name: Test what runs the sabotages every night
+        run: scripts/test_sabotage.py
       - name: Test what happens when a site does not answer
         run: scripts/test_download.py
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings

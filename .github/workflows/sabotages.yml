@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Runs the sabotages of the server a few at a time, to go around the whole list in some nights. Before this,
+# only the ones that a pull request touched were run, and one stayed broken in `main` without anyone noticing.
+#
+# The number of the run says which part of the list it is, so a night that GitHub skips loses none. After
+# correcting what failed in `main`, run the same one again: it keeps its part, and takes the new code.
+name: Sabotages
+
+on:
+  # By hand it also runs the next part.
+  workflow_dispatch:
+  # Off until we know how many parts fit in a night.
+  # schedule:
+  #   - cron: "37 1 * * *"
+
+permissions:
+  contents: read
+
+jobs:
+  night:
+    name: One part of the sabotages
+    runs-on: ubuntu-24.04
+    # Longer than the step below, because a job without time left ends as cancelled and not as a failure.
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Also when someone runs an old night again, after a correction.
+          ref: main
+          persist-credentials: false
+      - name: Install the Rust version in rust-toolchain.toml
+        run: rustup toolchain install
+      - name: Download the official AT files
+        run: scripts/fetch-official-files.sh
+      - name: Get Postgres 18
+        run: |
+          sudo apt-get install --yes --no-install-recommends libnuma1 liburing2
+          scripts/fetch-postgres-for-ci.sh "$RUNNER_TEMP/postgres"
+          echo "$RUNNER_TEMP/postgres/usr/lib/postgresql/18/bin" >> "$GITHUB_PATH"
+      - timeout-minutes: 300
+        name: Run the part of tonight
+        env:
+          TURN: ${{ github.run_number }}
+          PARTS: 7
+        run: scripts/sabotage.py --part "$TURN/$PARTS"
