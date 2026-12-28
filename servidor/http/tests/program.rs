@@ -531,6 +531,33 @@ async fn a_company_is_created_with_a_command() {
     assert_eq!(status, Some(3));
     assert!(said.contains("Já existe uma empresa"), "{said}");
 
+    // The same if it was done, and only then the screen is gone. Whoever tries again would lose the code.
+    let login = folder.join("login.json");
+    std::fs::write(&login, r#"{"login": "rita"}"#).unwrap();
+    let mut admin = postgres.connect(common::ADMIN).await;
+    let hold = "begin; select from sign_ins for update";
+    admin.execute(hold).await.unwrap();
+    let mut reset = program();
+    reset.args(["reset-access", "--from", login.to_str().unwrap(), "--yes"]);
+    reset.args(["--code-file", code.to_str().unwrap()]);
+    reset.env("OPEN_FATURA_DATABASE", postgres.address());
+    let reset = reset.stdin(Stdio::null()).stdout(Stdio::piped());
+    let mut reset = reset.stderr(Stdio::piped()).spawn().unwrap();
+    // Until the last thing that it says before doing it.
+    let screen = BufReader::new(reset.stdout.take().unwrap());
+    let mut lines = screen.lines().map(Result::unwrap);
+    assert!(lines.any(|line| line.contains("podia gerar outro código")));
+    drop(lines);
+    admin.execute("rollback").await.unwrap();
+    let output = reset.wait_with_output().unwrap();
+    let said = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(output.status.code(), Some(4), "{said}");
+    assert!(said.starts_with("O acesso está reposto"), "{said}");
+    let kept = std::fs::read_to_string(&code).unwrap();
+    let again = open_fatura_servidor::Code::parse(&kept).unwrap();
+    let password = common::made_up::made_up("other");
+    access.recover(&again, password).await.unwrap();
+
     // Anything else in the arguments is a mistake, and isn't repeated.
     for wrong in [
         &["reset-access", "segredo"][..],
@@ -541,7 +568,6 @@ async fn a_company_is_created_with_a_command() {
         assert_eq!(status, Some(2));
         assert!(said.contains("Uso:") && !said.contains("segredo"));
     }
-    let mut admin = postgres.connect(common::ADMIN).await;
     let refuse = "alter role open_fatura_owner nologin";
     admin.execute(refuse).await.unwrap();
     let (status, said) = run(&["list-companies"]);

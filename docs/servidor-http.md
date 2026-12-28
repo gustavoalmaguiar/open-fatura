@@ -184,7 +184,7 @@ Uma variável começada por `OPEN_FATURA_` que o programa não conheça é recus
 
 **Se a resposta se perder, corre o comando outra vez.** `create-company` não cria uma segunda empresa com o mesmo NIF: diz qual já existe, e `invite-administrator`, com o mesmo código de utilizador, dá outro código, e o anterior deixa de servir. `reset-access` também dá um código novo no lugar do anterior. `create-series` diz que a série já existe, e `expire-password` pode repetir-se sem mudar nada.
 
-**Como acabam:** com `0` se ficou feito, `1` se falhou, `2` se o comando está mal escrito e `3` se a empresa ou a série já existe, e então não fazem nada. `list-companies --json` escreve a lista para outro programa a ler.
+**Como acabam:** com `0` se ficou feito, `1` se falhou, `2` se o comando está mal escrito, `3` se a empresa ou a série já existe, e então não fazem nada, e `4` se ficou feito, mas depois não foi possível guardar o código ou escrever no ecrã. Com `4`, lê o que diz antes de repetir: outro `reset-access` faz o código anterior deixar de servir. `list-companies --json` escreve a lista para outro programa a ler. Os caracteres que não se veem, ou que mudam a direção do texto, vão como `\u202e`.
 
 **Sem ninguém a responder**, as respostas vão num ficheiro JSON e o código fica noutro, que o comando cria e só o dono lê:
 
@@ -214,11 +214,11 @@ open-fatura create-company --from empresa.json --yes --code-file codigo
 | Pergunta | Uma resposta errada | Diz porquê e pergunta outra vez |
 | Lê o ficheiro | Vários campos errados | Diz todos de uma vez, sem repetir o que lá estava |
 | Confirma | Outra coisa que não `sim`, ou Ctrl-C | Nada foi feito |
-| Grava | O ficheiro para o código já existe, ou não se consegue criar | Nada foi feito. Se estiver vazio, de um Ctrl-C depois de confirmar, diz que se pode apagar |
+| Grava | O ficheiro para o código já existe, ou não se consegue criar | Nada foi feito. Se estiver vazio, de um Ctrl-C depois de confirmar, diz que se pode apagar, depois de confirmar que nenhum outro comando está a correr |
 | Grava | Duas pessoas criam a mesma empresa ao mesmo tempo | Só fica uma |
 | Grava | A série já existe, aberta ou fechada, mesmo com maiúsculas diferentes | Não cria outra |
 | Grava | A ligação cai a meio | Diz que não se sabe, e o que fazer |
-| Entrega | O ecrã desaparece depois de gravar, como com `\| head` | O código já está no ficheiro. Diz o que ficou feito e, sem ficheiro, como pedir outro código |
+| Entrega | O ecrã desaparece depois de gravar, como com `\| head` | O código já está no ficheiro. Diz o que ficou feito e, sem ficheiro, como pedir outro código. Acaba com `4` |
 | Entrega | O código perde-se ou passa do prazo | Outro comando dá outro, e o anterior deixa de servir |
 
 ### Ligar ao Postgres por um socket

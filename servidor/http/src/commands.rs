@@ -70,6 +70,9 @@ pub enum Ending {
     Done,
     /// What was asked for is already there, and nothing was done. With what to say.
     AlreadyThere(String),
+    /// It was done, and then the screen or the file for the code failed. With what to say. Whoever asks again as
+    /// if it had failed would undo it, such as with another code.
+    DoneBut(String),
 }
 
 impl Options {
@@ -266,6 +269,22 @@ fn clean(text: &str) -> String {
         .collect()
 }
 
+/// The same JSON, for a terminal too. Whatever reads it gets the same names. Serde already writes the ones of
+/// ASCII like this, and nothing else is outside the texts.
+fn escaped(json: &str) -> String {
+    let mut text = String::with_capacity(json.len());
+    for it in json.chars() {
+        if it == '\u{7f}' || (!it.is_ascii() && is_hidden(it)) {
+            for unit in it.encode_utf16(&mut [0; 2]) {
+                text += &format!("\\u{unit:04x}");
+            }
+        } else {
+            text.push(it);
+        }
+    }
+    text
+}
+
 /// A sentence, from what the library says.
 fn sentence(error: &AccessError) -> String {
     let text = error.to_string();
@@ -320,8 +339,8 @@ impl<'a> Kept<'a> {
             // Ctrl-C can leave an empty one. Someone else's file never goes away by itself.
             if fs::metadata(path).is_ok_and(|it| it.is_file() && it.len() == 0) {
                 return format!(
-                    "{} já existe e está vazio, talvez de um comando interrompido. Pode apagá-lo e correr este \
-                     outra vez. {NOTHING_DONE}",
+                    "{} já existe e está vazio, talvez de um comando interrompido. Confirme primeiro que \
+                     nenhum outro comando está a correr. Depois, pode apagá-lo e correr este outra vez. {NOTHING_DONE}",
                     path.display()
                 );
             }
@@ -410,14 +429,16 @@ impl Terminal<'_> {
         owner: &mut PgConnection,
     ) -> Result<Ending, String> {
         match command {
-            Command::CreateCompany => return self.create_company(options, owner).await,
-            Command::CreateSeries => return self.create_series(options, owner).await,
+            Command::CreateCompany => self.create_company(options, owner).await,
+            Command::CreateSeries => self.create_series(options, owner).await,
             Command::InviteAdministrator => self.invite_administrator(options, owner).await,
             Command::ResetAccess => self.reset_access(options, owner).await,
             Command::ExpirePassword => self.expire_password(options, owner).await,
-            Command::ListCompanies => self.list_companies(options, owner).await,
-        }?;
-        Ok(Ending::Done)
+            Command::ListCompanies => {
+                self.list_companies(options, owner).await?;
+                Ok(Ending::Done)
+            }
+        }
     }
 
     fn write(&mut self, text: &str) -> io::Result<()> {
@@ -436,14 +457,14 @@ impl Terminal<'_> {
     }
 
     /// Nobody can take it for something that wasn't done, even if the screen is gone.
-    fn say_done(&mut self, done: &str) -> Result<(), String> {
-        let written = self.write(&format!("\n{done}"));
-        written.map_err(|error| {
-            format!(
+    fn say_done(&mut self, done: &str) -> Ending {
+        match self.write(&format!("\n{done}")) {
+            Ok(()) => Ending::Done,
+            Err(error) => Ending::DoneBut(format!(
                 "{done} Só não foi possível escrevê-lo no ecrã: {}.",
                 error.kind()
-            )
-        })
+            )),
+        }
     }
 
     fn read(&mut self, question: &str) -> Result<String, String> {
@@ -488,12 +509,7 @@ impl Terminal<'_> {
 
     /// The only time that it's shown. It was already done, so the file comes before the screen: one that is
     /// gone, such as with `| head`, would take the code with it.
-    fn give(
-        &mut self,
-        given: &Given<'_>,
-        code: &Code,
-        kept: Option<Kept<'_>>,
-    ) -> Result<(), String> {
+    fn give(&mut self, given: &Given<'_>, code: &Code, kept: Option<Kept<'_>>) -> Ending {
         let Given {
             done,
             what,
@@ -505,28 +521,29 @@ impl Terminal<'_> {
                 "\n{done}\n\n  {what}: {}\n\nNão volta a aparecer.\n{uses}",
                 code.expose()
             ));
-            return shown.map_err(|error| {
-                format!(
+            return match shown {
+                Ok(()) => Ending::Done,
+                Err(error) => Ending::DoneBut(format!(
                     "{done} Mas não foi possível mostrar o código: {}. {another}",
                     error.kind()
-                )
-            });
+                )),
+            };
         };
         let path = kept.path.display();
-        kept.keep(code).map_err(|error| {
-            format!(
+        if let Err(error) = kept.keep(code) {
+            return Ending::DoneBut(format!(
                 "{done} Mas não foi possível guardar o código: {}. {another}",
                 error.kind()
-            )
-        })?;
+            ));
+        }
         let place = format!("{what}: está em {path}. Apague o ficheiro depois de o entregar.");
-        let shown = self.write(&format!("\n{done}\n{place}\n{uses}"));
-        shown.map_err(|error| {
-            format!(
+        match self.write(&format!("\n{done}\n{place}\n{uses}")) {
+            Ok(()) => Ending::Done,
+            Err(error) => Ending::DoneBut(format!(
                 "{done} Só não foi possível escrevê-lo no ecrã: {}.\n{place}\n{uses}",
                 error.kind()
-            )
-        })
+            )),
+        }
     }
 
     async fn create_company(
@@ -584,8 +601,7 @@ impl Terminal<'_> {
                     uses: &uses,
                     another: INVITE_AGAIN,
                 };
-                self.give(&given, &code, kept)?;
-                Ok(Ending::Done)
+                Ok(self.give(&given, &code, kept))
             }
             (kept, Created::AlreadyThere(companies)) => {
                 forget(kept);
@@ -679,7 +695,7 @@ impl Terminal<'_> {
         &mut self,
         options: &Options,
         owner: &mut PgConnection,
-    ) -> Result<(), String> {
+    ) -> Result<Ending, String> {
         let companies = list_companies(owner).await.map_err(|it| failed(&it, ""))?;
         let asked = match &options.from {
             Some(path) => read_file(path)?,
@@ -724,7 +740,7 @@ impl Terminal<'_> {
             uses: &invitation(name),
             another: INVITE_AGAIN,
         };
-        self.give(&given, &code, kept)
+        Ok(self.give(&given, &code, kept))
     }
 
     async fn create_series(
@@ -777,8 +793,7 @@ impl Terminal<'_> {
                 return Err(failed(&AccessError::Database(error), again));
             }
         }
-        self.say_done("A série está criada.")?;
-        Ok(Ending::Done)
+        Ok(self.say_done("A série está criada."))
     }
 
     fn ask_series(&mut self, companies: &[CompanyPeople]) -> Result<SeriesAnswers, String> {
@@ -868,7 +883,7 @@ impl Terminal<'_> {
         &mut self,
         options: &Options,
         owner: &mut PgConnection,
-    ) -> Result<(), String> {
+    ) -> Result<Ending, String> {
         let login = self.person(options, owner, "Acesso a repor").await?;
         self.say(
             "\nA palavra-passe atual deixa já de servir, e as sessões abertas terminam. Os códigos por usar \
@@ -893,14 +908,14 @@ impl Terminal<'_> {
             uses: &uses,
             another: "Para ter outro, corra outra vez: open-fatura reset-access",
         };
-        self.give(&given, &code, kept)
+        Ok(self.give(&given, &code, kept))
     }
 
     async fn expire_password(
         &mut self,
         options: &Options,
         owner: &mut PgConnection,
-    ) -> Result<(), String> {
+    ) -> Result<Ending, String> {
         let login = self.person(options, owner, "Palavra-passe a mudar").await?;
         self.say(
             "\nAs sessões abertas terminam. Ao entrar, a pessoa escreve a palavra-passe atual e tem de \
@@ -910,7 +925,7 @@ impl Terminal<'_> {
         let again = "Fazê-lo duas vezes não muda nada.";
         let expired = expire_password(owner, &login).await;
         expired.map_err(|error| failed(&error, again))?;
-        self.say_done("Está feito.")
+        Ok(self.say_done("Está feito."))
     }
 
     async fn list_companies(
@@ -927,7 +942,8 @@ impl Terminal<'_> {
         }
         if options.json {
             let text = serde_json::to_string_pretty(&listed);
-            return self.say(&text.map_err(|_| "Não foi possível escrever a lista.".to_string())?);
+            let text = text.map_err(|_| "Não foi possível escrever a lista.".to_string())?;
+            return self.say(&escaped(&text));
         }
         if listed.is_empty() {
             return self.say("Ainda não há empresas. Para criar uma: open-fatura create-company");
@@ -1154,6 +1170,21 @@ mod tests {
         );
     }
 
+    /// The program that reads it gets the name as it is.
+    #[test]
+    fn a_name_in_json_shows_what_it_has() {
+        let name = "Rita\u{202e}\u{2066}\u{200b}\u{7f}\u{9b}\u{e0041}\u{1b}\" Sá 😀\n";
+        let listed = serde_json::to_string_pretty(&[name]).unwrap();
+        let text = escaped(&listed);
+        assert!(
+            text.chars().all(|it| it == '\n' || !is_hidden(it)),
+            "{text}"
+        );
+        assert!(text.contains(r"Rita\u202e\u2066\u200b\u007f\u009b\udb40\udc41\u001b"));
+        assert!(text.contains("Sá 😀"));
+        assert_eq!(serde_json::from_str::<[String; 1]>(&text).unwrap(), [name]);
+    }
+
     #[test]
     fn two_companies_with_the_same_nif_are_told_apart() {
         let company = |id, nif: &str| CompanyPeople {
@@ -1201,7 +1232,9 @@ mod tests {
             another: INVITE_AGAIN,
         };
         let code = Code::parse(&"ab".repeat(16)).unwrap();
-        let reason = terminal.give(&given, &code, Some(kept)).unwrap_err();
+        let Ending::DoneBut(reason) = terminal.give(&given, &code, Some(kept)) else {
+            panic!("it was kept");
+        };
         assert!(reason.starts_with("Está feito. Mas não foi possível guardar o código"));
         assert!(reason.ends_with(INVITE_AGAIN));
         assert!(!path.exists());
@@ -1227,7 +1260,9 @@ mod tests {
                 uses: "",
                 another: INVITE_AGAIN,
             };
-            let reason = terminal.give(&given, &code, kept).unwrap_err();
+            let Ending::DoneBut(reason) = terminal.give(&given, &code, kept) else {
+                panic!("it was shown");
+            };
             assert!(reason.starts_with("Está feito."), "{reason}");
             assert!(!reason.contains(&code.expose()) && !reason.contains(NOTHING_DONE));
             assert_eq!(reason.ends_with(INVITE_AGAIN), !with_file, "{reason}");
@@ -1246,7 +1281,9 @@ mod tests {
         for (content, says_so) in [("", true), ("código", false)] {
             fs::write(&path, content).unwrap();
             let reason = Kept::new(&path).err().unwrap();
-            assert_eq!(reason.contains("Pode apagá-lo"), says_so, "{reason}");
+            for told in ["nenhum outro comando está a correr", "pode apagá-lo"] {
+                assert_eq!(reason.contains(told), says_so, "{reason}");
+            }
             assert!(reason.ends_with(NOTHING_DONE));
             assert_eq!(fs::read_to_string(&path).unwrap(), content);
         }

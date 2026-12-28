@@ -3,6 +3,7 @@ use open_fatura_servidor_http::{
     Command, Config, Database, Ending, KeyPlace, Options, command as run_command, recover_keys,
     start, update,
 };
+use std::io::{self, Write};
 use std::process::ExitCode;
 
 // One request that panics would end all the others, and maybe a document that is being issued.
@@ -72,14 +73,23 @@ fn main() -> ExitCode {
     match result {
         Ok(Ending::Done) => ExitCode::SUCCESS,
         Ok(Ending::AlreadyThere(reason)) => {
-            eprintln!("{reason}");
+            say(&reason);
             ExitCode::from(3)
         }
+        Ok(Ending::DoneBut(reason)) => {
+            say(&reason);
+            ExitCode::from(4)
+        }
         Err(reason) => {
-            eprintln!("{reason}");
+            say(&reason);
             ExitCode::FAILURE
         }
     }
+}
+
+/// `eprintln!` panics if nobody reads it any more, and then the code of the exit would say something else.
+fn say(reason: &str) {
+    let _ = writeln!(io::stderr(), "{reason}");
 }
 
 fn done(_: ()) -> Ending {

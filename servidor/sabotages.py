@@ -993,8 +993,8 @@ SABOTAGES = [
     ("a series with any code", "servidor/src/installing.rs", "    } else if !is_series_identifier(series.code) {", "    } else if false && !is_series_identifier(series.code) {", ["--test", "installing"]),
     ("a series with any validation code", "servidor/src/installing.rs", "        if !is_right {", "        if false && !is_right {", ["--test", "installing"]),
     ("a series that is in no log", "servidor/src/installing.rs", "        \"insert into audit_log (company_id, action, details) values (\n             current_company(), 'created a series',\n             jsonb_build_object('series_id', $1, 'kind', $2, 'code', $3, 'training', true)\n         )\"", "        \"select $1::uuid, $2::text, $3::text\"", ["--lib"]),
-    ("the code of a screen that is gone is lost", "servidor/http/src/commands.rs", "        kept.keep(code).map_err(|error| {", "        self.say(done)?;\n        kept.keep(code).map_err(|error| {", ["--lib"]),
-    ("a screen that is gone says that nothing was done", "servidor/http/src/commands.rs", "        self.say_done(\"A série está criada.\")?;", "        self.say(\"A série está criada.\")?;", ["--lib"]),
+    ("the code of a screen that is gone is lost", "servidor/http/src/commands.rs", "        if let Err(error) = kept.keep(code) {", "        if let Err(error) = self.write(done).and_then(|()| kept.keep(code).map(drop)) {", ["--lib"]),
+    ("a screen that is gone says that nothing was done", "servidor/http/src/commands.rs", "        Ok(self.say_done(\"A série está criada.\"))", "        self.say(\"A série está criada.\")?;\n        Ok(Ending::Done)", ["--lib"]),
     ("half a code is kept", "servidor/http/src/commands.rs", "        if kept.is_err() {", "        if false && kept.is_err() {", ["--lib"]),
     ("nobody says that an empty file can go", "servidor/http/src/commands.rs", "it.is_file() && it.len() == 0", "it.is_file() && it.len() == 0 && false", ["--lib"]),
     ("two companies with the same NIF look like one", "servidor/http/src/commands.rs", "        (Some(company), None) => Ok(company),", "        (Some(company), _) => Ok(company),", ["--lib"]),
@@ -1003,4 +1003,7 @@ SABOTAGES = [
     ("a validation code that does not fit in the QR code", "servidor/src/installing.rs", "(8..=50).contains(&given.len())", "(8..=51).contains(&given.len())", ["--test", "installing"]),
     ("someone writes a code like the ones of the program", "servidor/src/installing.rs", "            && !given.to_ascii_uppercase().starts_with(FOR_TRAINING);", ";", ["--test", "installing"]),
     ("a series that exists looks like another one", "servidor/src/installing.rs", "    if is_taken {", "    if false && is_taken {", ["--lib"]),
+    ("a name in JSON turns the line around", "servidor/http/src/commands.rs", "(!it.is_ascii() && is_hidden(it))", "(false && is_hidden(it))", ["--lib"]),
+    ("nobody asks if another command is running", "servidor/http/src/commands.rs", "nenhum outro comando está a correr. Depois, pode apagá-lo", "pode apagá-lo", ["--lib"]),
+    ("what was done looks like a failure", "servidor/http/src/main.rs", "ExitCode::from(4)", "ExitCode::FAILURE", ["--test", "program"]),
 ]

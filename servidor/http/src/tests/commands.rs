@@ -91,6 +91,14 @@ fn already(result: Result<Ending, String>) -> String {
     }
 }
 
+/// What it says when it was done and something failed afterwards.
+fn done_but(result: Result<Ending, String>) -> String {
+    match result {
+        Ok(Ending::DoneBut(reason)) => reason,
+        other => panic!("{other:?}"),
+    }
+}
+
 fn code_in(said: &str) -> OneTime {
     let invitation = said.split_once("Código de convite: ");
     let after = invitation.or(said.split_once("Código para voltar a entrar: "));
@@ -328,7 +336,7 @@ async fn a_screen_that_is_gone_never_takes_the_code() {
     // Only the summary comes out.
     let gone = &mut Gone(1);
     let result = desk.run_to(gone, Name::CreateCompany, &create, "").await;
-    let reason = result.unwrap_err();
+    let reason = done_but(result);
     assert!(reason.starts_with("A empresa está criada."), "{reason}");
     assert!(reason.contains(&code) && !reason.contains("Nada foi feito"));
     let kept = fs::read_to_string(&code).unwrap();
@@ -341,7 +349,7 @@ async fn a_screen_that_is_gone_never_takes_the_code() {
     let reset = ["--from", &login, "--yes", "--code-file", &code];
     let gone = &mut Gone(2);
     let result = desk.run_to(gone, Name::ResetAccess, &reset, "").await;
-    let reason = result.unwrap_err();
+    let reason = done_but(result);
     assert!(reason.starts_with("O acesso está reposto"), "{reason}");
     let kept = OneTime::parse(&fs::read_to_string(&code).unwrap()).unwrap();
     let recovered = desk.access.recover(&kept, made_up("other")).await;
@@ -350,7 +358,7 @@ async fn a_screen_that_is_gone_never_takes_the_code() {
     // Without a file there is no code, and it says how to have another one.
     let gone = &mut Gone(2);
     let result = desk.run_to(gone, Name::ResetAccess, &reset[..3], "").await;
-    let reason = result.unwrap_err();
+    let reason = done_but(result);
     assert!(
         reason.contains("não foi possível mostrar o código"),
         "{reason}"
@@ -363,7 +371,7 @@ async fn a_screen_that_is_gone_never_takes_the_code() {
     ] {
         let options = ["--from", from, "--yes"];
         let result = desk.run_to(&mut Gone(texts), command, &options, "").await;
-        assert!(result.unwrap_err().starts_with(done), "{command:?}");
+        assert!(done_but(result).starts_with(done), "{command:?}");
     }
 }
 
