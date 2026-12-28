@@ -39,17 +39,6 @@ impl Signer {
         if *private.e() != BoxedUint::from(TEST_EXPONENT) {
             return Err("only the keys for tests, which are made here, can be used");
         }
-        Self::with(private, key_version)
-    }
-
-    /// To see what the server does with the documents of a producer that isn't made up. The key is also new, and
-    /// there is no way to keep it or to use another.
-    pub fn of_a_producer(key_version: u32) -> Result<Self, Failed> {
-        let private = PrivateKey::new(&mut SysRng, KEY_BITS).map_err(|_| "no key was made")?;
-        Self::with(private, key_version)
-    }
-
-    fn with(private: PrivateKey, key_version: u32) -> Result<Self, Failed> {
         if key_version == 0 {
             return Err("the version of the key starts at 1");
         }

@@ -7,7 +7,7 @@ use open_fatura_motor::PublicKey;
 use open_fatura_servidor_protocol::checks;
 use open_fatura_servidor_protocol::printing::{Row, Sheet};
 use open_fatura_testes::{Signer, WARNING, key_to_keep, print};
-use rsa::pkcs8::{EncodePrivateKey, LineEnding};
+use rsa::pkcs8::{EncodePrivateKey, EncodePublicKey, LineEnding};
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -63,7 +63,8 @@ fn signing_does_what_the_server_needs() {
     let keys = folder.0.join("keys");
     fs::create_dir(&keys).unwrap();
     // From the database, to be confirmed.
-    fs::write(keys.join("6.por-confirmar"), "").unwrap();
+    let before = Signer::new(6).unwrap().public_key().unwrap();
+    fs::write(keys.join("6.por-confirmar"), before).unwrap();
     let key = |version: u32| {
         let key = fs::read_to_string(keys.join(format!("{version}.txt"))).unwrap();
         PublicKey::from_pem(&key).unwrap()
@@ -82,6 +83,29 @@ fn signing_does_what_the_server_needs() {
     };
     assert_eq!(names(&keys), ["6.por-confirmar", "7.txt", "8.txt"]);
     assert_eq!(names(&folder.0), ["keys", "s"]);
+}
+
+/// Someone gives it the folder of a real installation, which wouldn't start with another key in there.
+#[test]
+fn never_puts_its_key_next_to_a_real_one() {
+    let real = rsa::PrivateKey::new(&mut SysRng, 1024).unwrap();
+    let real = real.to_public_key().to_public_key_pem(LineEnding::LF);
+    for (name, content) in [("real", &*real.unwrap()), ("other", "not a key")] {
+        let folder = Folder::new(name);
+        let keys = folder.0.join("keys");
+        fs::create_dir(&keys).unwrap();
+        fs::write(keys.join("1.txt"), content).unwrap();
+        let mut program = Command::new(env!("CARGO_BIN_EXE_open-fatura-assinatura-de-teste"));
+        let output = program.arg(&keys).arg(folder.0.join("s")).output().unwrap();
+        assert!(!output.status.success());
+        let why = String::from_utf8(output.stderr).unwrap();
+        assert!(
+            why.starts_with("1.txt não é uma chave só para testes"),
+            "{why}"
+        );
+        assert_eq!(fs::read_dir(&keys).unwrap().count(), 1);
+        assert!(!folder.0.join("s").exists());
+    }
 }
 
 #[test]

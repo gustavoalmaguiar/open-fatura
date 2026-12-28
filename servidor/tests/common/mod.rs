@@ -4,6 +4,7 @@
 #![allow(dead_code)]
 
 pub mod made_up;
+mod producer;
 
 use open_fatura_motor::{IssuedDocument, PublicKey, SeriesVerifier, Warning, parse_decimal};
 use open_fatura_servidor::{
@@ -297,11 +298,19 @@ impl Signing {
     pub fn in_folder(server: &Server, name: &str, key_version: u32) -> Self {
         let folder = server.folder.join(name);
         fs::create_dir(&folder).unwrap();
-        // In a folder where only this user can enter, and that goes away with the test.
-        fs::write(folder.join("key"), key_to_keep().unwrap()).unwrap();
         fs::write(folder.join("version"), key_version.to_string()).unwrap();
-        let public = kept_in(&folder).public_key().unwrap();
-        fs::write(folder.join("public-key.txt"), public).unwrap();
+        if let Some(other) = std::env::var_os(OTHER_PROGRAM) {
+            let made = Command::new(other)
+                .arg("generate-key")
+                .arg(&folder)
+                .status();
+            assert!(made.unwrap().success());
+        } else {
+            // In a folder where only this user can enter, and that goes away with the test.
+            fs::write(folder.join("key"), key_to_keep().unwrap()).unwrap();
+            let public = kept_in(&folder).public_key().unwrap();
+            fs::write(folder.join("public-key.txt"), public).unwrap();
+        }
         Self {
             process: Some(sign_in(&folder)),
             folder,
@@ -312,11 +321,9 @@ impl Signing {
     pub fn of_a_producer(server: &Server) -> Self {
         let folder = server.folder.join("producer");
         fs::create_dir(&folder).unwrap();
-        let signer = Signer::of_a_producer(1).unwrap();
+        let public = producer::sign_as_a_producer(listen(&folder.join("s")).unwrap());
         fs::write(folder.join("version"), "1").unwrap();
-        fs::write(folder.join("public-key.txt"), signer.public_key().unwrap()).unwrap();
-        let listener = listen(&folder.join("s")).unwrap();
-        std::thread::spawn(move || serve(listener, signer));
+        fs::write(folder.join("public-key.txt"), public).unwrap();
         Self {
             process: None,
             folder,
@@ -384,15 +391,28 @@ fn kept_in(folder: &Path) -> Signer {
     Signer::kept(&read("key"), read("version").parse().unwrap()).unwrap()
 }
 
+/// Another signing program, to take the place of the one for tests in the tests that don't use
+/// [`Signing::signer`].
+const OTHER_PROGRAM: &str = "OPEN_FATURA_TEST_SIGNING";
 const SIGNING_FOLDER: &str = "OPEN_FATURA_TEST_SIGNING_FOLDER";
 
 /// Runs [`signing_program`] in another process.
 fn sign_in(folder: &Path) -> Child {
-    // In the tests of servidor/http, this file is inside another module.
-    let (_, here) = module_path!().split_once("::").unwrap();
-    let process = Command::new(std::env::current_exe().unwrap())
-        .args(["--ignored", "--exact"])
-        .arg(format!("{here}::signing_program"))
+    let mut program = if let Some(other) = std::env::var_os(OTHER_PROGRAM) {
+        let mut program = Command::new(other);
+        program.arg("serve").arg(folder.join("private-key.pem"));
+        program.arg(fs::read_to_string(folder.join("version")).unwrap());
+        program.arg(folder.join("s"));
+        program
+    } else {
+        // In the tests of servidor/http, this file is inside another module.
+        let (_, here) = module_path!().split_once("::").unwrap();
+        let mut program = Command::new(std::env::current_exe().unwrap());
+        program.args(["--ignored", "--exact"]);
+        program.arg(format!("{here}::signing_program"));
+        program
+    };
+    let process = program
         .env(SIGNING_FOLDER, folder)
         .stdout(Stdio::null())
         .spawn()

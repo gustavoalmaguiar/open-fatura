@@ -78,8 +78,8 @@ pub(crate) fn check(
     let mut refused = keys.iter().filter(|(_, key)| !producer.takes(key));
     if let Some((version, _)) = refused.next().filter(|_| producer.is_known()) {
         return Err(format!(
-            "{version}.txt, em OPEN_FATURA_KEYS, é uma chave que só serve para testes. Esta versão do programa \
-             só aceita as de quem a produz."
+            "{version}.txt, em OPEN_FATURA_KEYS, é uma chave que só serve para testes, e esta versão do programa \
+             só aceita as de quem a produz. Retire de lá esse ficheiro."
         ));
     }
     if !producer.is_known() {

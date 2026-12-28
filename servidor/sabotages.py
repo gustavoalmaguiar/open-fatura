@@ -1295,6 +1295,7 @@ SABOTAGES = [
     ("total that looks like one to pay", "testes/src/printing.rs", "        *total = format!(\"{total} {WITHOUT_VALUE}\");\n", "        let _ = (total, WITHOUT_VALUE);\n", ["--test", "programs"]),
     ("QR code of something else in the page for tests", "testes/src/printing.rs", "format!(\"QR: {}\", sheet.qr)", "format!(\"QR: {}\", sheet.atcud)", ["--test", "programs"]),
     ("number of a key used again", "testes/src/bin/signing.rs", "    Ok(last + 1)\n", "    Ok(last.max(1))\n", ["--test", "programs"]),
+    ("key for tests next to a real one", "testes/src/bin/signing.rs", "        if !is_for_tests {\n", "        if false && !is_for_tests {\n", ["--test", "programs"]),
     ("every key has the common exponent", "motor/src/signature.rs", "        *key.e() == BoxedUint::from(65537_u32)", "        *key.e() != BoxedUint::from(0_u32)", ["--test", "signature"]),
     ("real producer that signs with a key for tests", "servidor/src/issue.rs", "        let key = key.filter(|key| self.producer.takes(key));\n", "", ["--test", "issuing", "a_real_producer"]),
     ("real producer that starts with a key for tests", "servidor/http/src/producer.rs", "refused.next().filter(|_| producer.is_known())", "refused.next().filter(|_| false)", ["--lib", "a_made_up_producer"]),
