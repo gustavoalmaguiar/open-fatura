@@ -9,13 +9,12 @@ mod common;
 mod reading;
 
 use common::{ADMIN, APP, CHECKS, OWNER, Setup, Signing, issuer, message, setup};
-use open_fatura_motor::Warning;
 use open_fatura_motor::saft::SaftError;
 use open_fatura_servidor::{
-    CancelReceiptRequest, Checker, Document, ExportRequest, IssueError, IssuedReceipt, Issuer,
-    Keys, Period, Producer, Receipt, ReceiptCancellation, ReceiptContent, ReceiptContentLine,
-    ReceiptError, ReceiptPayment, ReceiptProblem, ReceiptProblemCode as Code, ReceiptRequest,
-    ReceiptWarning, ReceiptWithholding, Session, SigningProgram, registered_keys,
+    CancelReceiptRequest, Checker, Document, DocumentWarning as Warning, ExportRequest, IssueError,
+    IssuedReceipt, Issuer, Keys, Period, Producer, Receipt, ReceiptCancellation, ReceiptContent,
+    ReceiptContentLine, ReceiptError, ReceiptPayment, ReceiptProblem, ReceiptProblemCode as Code,
+    ReceiptRequest, ReceiptWarning, ReceiptWithholding, Session, SigningProgram, registered_keys,
 };
 use open_fatura_servidor_protocol::signing::SignRequest;
 use sha2::{Digest, Sha256};
@@ -1691,7 +1690,7 @@ async fn nothing_comes_before_what_it_depends_on() {
     let result = it.it.issuer.cancel_receipt(without_reason).await;
     assert!(matches!(result, Err(IssueError::Invalid(_))), "{result:?}");
     let result = it.cancel(&receipt).await;
-    let is_behind = |result: &Result<_, IssueError>| matches!(result, Err(IssueError::NeedsConfirmation(it)) if *it == [Warning::ClockBehind]);
+    let is_behind = |result: &Result<_, IssueError>| matches!(result, Err(IssueError::NeedsConfirmation { warnings: it, .. }) if *it == [Warning::ClockBehind]);
     assert!(is_behind(&result.map(drop)));
     let request = CancelReceiptRequest {
         confirmed: &[Warning::ClockBehind],

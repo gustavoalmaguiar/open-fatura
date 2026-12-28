@@ -5,9 +5,10 @@
 mod common;
 
 use common::{APP, Company, OWNER, Setup, assert_intact, cancellation_hash, message, setup};
-use open_fatura_motor::Warning;
 use open_fatura_motor::saft::SaftError;
-use open_fatura_servidor::{CancelRequest, Cancellation, Document, IssueError, Session};
+use open_fatura_servidor::{
+    CancelRequest, Cancellation, Document, DocumentWarning as Warning, IssueError, Session,
+};
 use sqlx::{AssertSqlSafe, Executor};
 use std::sync::Arc;
 use std::time::Duration;
@@ -302,14 +303,14 @@ async fn a_clock_that_is_behind_needs_confirmation() {
     let result = it.cancel(&document).await;
     assert!(matches!(
         result,
-        Err(IssueError::NeedsConfirmation(warnings)) if warnings == [Warning::ClockBehind]
+        Err(IssueError::NeedsConfirmation { warnings, .. }) if warnings == [Warning::ClockBehind]
     ));
     let confirming = |confirmed| CancelRequest {
         confirmed,
         ..it.company.cancel_request(document.id, REASON)
     };
     let other = it.issuer.cancel(confirming(&[Warning::FutureDate])).await;
-    assert!(matches!(other, Err(IssueError::NeedsConfirmation(_))));
+    assert!(matches!(other, Err(IssueError::NeedsConfirmation { .. })));
     let done = it.issuer.cancel(confirming(&[Warning::ClockBehind])).await;
     assert!(done.is_ok());
     let log = "select count(*) from audit_log where user_code = 'chefe'
@@ -334,7 +335,7 @@ async fn a_document_is_not_cancelled_before_it_was_issued() {
     let result = it.cancel(&first).await;
     assert!(matches!(
         result,
-        Err(IssueError::NeedsConfirmation(warnings)) if warnings == [Warning::ClockBehind]
+        Err(IssueError::NeedsConfirmation { warnings, .. }) if warnings == [Warning::ClockBehind]
     ));
 }
 

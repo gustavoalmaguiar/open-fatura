@@ -5,6 +5,7 @@ use crate::integrity::{Stored, unless_changed};
 use crate::issue::{IssueError, Issuer, confirm, log_confirmed, refuse};
 use crate::problem::{FieldProblem, ProblemCode, text_in};
 use crate::receipt::check_receipts_of;
+use crate::warning::DocumentWarning;
 use open_fatura_motor::saft::{
     Invoice, InvoiceLine, InvoiceStatus, InvoiceType, SaftError, StatusChange,
 };
@@ -47,7 +48,7 @@ pub struct CancelRequest<'a> {
     /// The user says that the original never got to the customer, or came back.
     pub original_recovered: bool,
     /// The warnings that the user saw and accepted.
-    pub confirmed: &'a [Warning],
+    pub confirmed: &'a [DocumentWarning],
 }
 
 impl Cancellation {
@@ -169,11 +170,8 @@ impl Issuer {
                 .fetch_one(&mut *tx)
                 .await?;
         let behind = company_saved_at.max(last_saved_at) > Some(now);
-        let warnings = if behind {
-            &[Warning::ClockBehind][..]
-        } else {
-            &[]
-        };
+        let warnings = behind.then(|| Warning::ClockBehind.into());
+        let warnings = warnings.as_slice();
         let mut cancellation = Cancellation {
             company_id: company,
             document_id: document,
