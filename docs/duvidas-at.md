@@ -149,6 +149,7 @@ Por agora, é o que planeamos. Nenhuma versão foi publicada.
 Por agora, prevemos comunicá-las com o tipo F e tratar os documentos como os outros. O ficheiro SAF-T deles leva no cabeçalho os dados de quem produz o programa, como os próprios documentos (Despacho, 1.5), embora a AT diga que esses campos são do sujeito passivo (pergunta frequente 2745).
 
 **6.3. Que dados de quem produz o programa vão no cabeçalho, se for uma pessoa e não uma empresa?**
+Por agora, só está escolhido de onde vêm: são metidos em cada versão ao publicá-la. Não estão na configuração, porque quem instala não os pode trocar pelos da sua empresa, nem no código, para uma versão modificada não sair com a nossa identidade. Uma versão sem eles não emite.
 
 **6.4. Faturas antigas importadas só para consulta têm de voltar a sair no SAF-T?** (Despacho, 2.6.6)
 

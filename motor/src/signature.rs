@@ -5,18 +5,27 @@
 use crate::DocumentNumber;
 use crate::dates::{is_date, is_date_time};
 use base64ct::{Base64, Encoding};
+use rsa::BoxedUint;
+use rsa::hazmat::rsa_encrypt;
 use rsa::pkcs1v15::{Signature, VerifyingKey};
 use rsa::pkcs8::DecodePublicKey;
-use rsa::signature::Verifier;
+use rsa::signature::{SignatureEncoding, Verifier};
 use rsa::traits::PublicKeyParts;
 use rust_decimal::Decimal;
 use sha1::Sha1;
 use std::fmt;
+use std::iter::repeat_n;
 
 /// 1024 bits (Despacho n.º 8632/2014, 6.2).
 const KEY_BYTES: usize = 128;
 /// 128 bytes in base64, without line breaks (Despacho n.º 8632/2014, 7.1).
 const SIGNATURE_CHARACTERS: usize = 172;
+
+/// What PKCS#1 v1.5 writes before a SHA-1 hash (RFC 8017, 9.2, note 1), which has 20 bytes.
+const SHA1_START: [u8; 15] = [
+    0x30, 0x21, 0x30, 0x09, 0x06, 0x05, 0x2b, 0x0e, 0x03, 0x02, 0x1a, 0x05, 0x00, 0x04, 0x14,
+];
+const SHA1_BYTES: usize = 20;
 
 /// What the signature of a document covers.
 ///
@@ -129,6 +138,31 @@ impl PublicKey {
         self.0
             .verify(message.as_bytes(), &signature)
             .map_err(|_| SignatureError::Mismatch)
+    }
+
+    /// Whether this key made the signature, even if it was for another document. After a mismatch, this
+    /// tells a document that was changed from a key that isn't the right one. It says nothing about the
+    /// document, so it never takes the place of [`Self::verify`].
+    pub fn made(&self, signature: &str) -> bool {
+        let Some(signature) = decode(signature) else {
+            return false;
+        };
+        let key: &rsa::PublicKey = self.0.as_ref();
+        let signature = BoxedUint::from_be_slice(&signature.to_bytes(), KEY_BYTES as u32 * 8);
+        let Some(signature) = signature.ok().filter(|it| it < key.n().as_ref()) else {
+            return false;
+        };
+        // The public operation gives back what was signed: always the same start, and then the hash.
+        rsa_encrypt(key, &signature).is_ok_and(|signed| {
+            let signed = signed.to_be_bytes();
+            let filler = KEY_BYTES - 3 - SHA1_START.len() - SHA1_BYTES;
+            let start = [0, 1].into_iter().chain(repeat_n(0xff, filler)).chain([0]);
+            signed
+                .iter()
+                .copied()
+                .take(KEY_BYTES - SHA1_BYTES)
+                .eq(start.chain(SHA1_START))
+        })
     }
 }
 

@@ -118,6 +118,14 @@ async fn wrong_keys_stop_no_company() {
     let stopped = "select count(*) from integrity_failures";
     assert_eq!(server.company.get::<i64>(&mut app, stopped).await, 0);
 
+    // With another company, the doubt can't keep it from working, and no check stops the first one.
+    let another = common::Company::new(postgres, 1).await;
+    let services = Services::open(&outside).await.unwrap();
+    assert!(services.check_all().await);
+    assert_eq!(server.company.get::<i64>(&mut app, stopped).await, 0);
+    let company = services.access.company(another.id, &another.ana).await;
+    assert!(!company.unwrap().stopped);
+
     // One document that was changed isn't a wrong key: the program starts, and stops the company.
     fs::write(&right, &kept).unwrap();
     let mut admin = postgres.connect(ADMIN).await;

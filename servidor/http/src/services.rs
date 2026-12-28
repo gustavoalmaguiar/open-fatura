@@ -16,7 +16,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::str::FromStr;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::time::{sleep, timeout};
 
 /// The accounts that `servidor/setup.sql` makes.
@@ -32,6 +32,8 @@ const CONNECTIONS_TO_CHECK: u32 = 1;
 /// How long a request waits for a connection. With Postgres down, all of them wait this long.
 const WAIT_FOR_CONNECTION: Duration = Duration::from_secs(5);
 const BETWEEN_ATTEMPTS: Duration = Duration::from_secs(1);
+const LITTLE: Duration = Duration::from_secs(10);
+const SAY_AGAIN: Duration = Duration::from_secs(60);
 
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 /// After a check that couldn't get to the end. It reads every document, so not all the time.
@@ -45,9 +47,9 @@ pub(crate) struct Services {
 }
 
 /// Who makes the program, for the header of training documents (Despacho n.º 8632/2014, 1.5). It isn't in
-/// the configuration, because whoever installs the program can't put their own company there: it comes
-/// with each published version. There is none yet, and then nothing can be issued, because the header
-/// would be blank.
+/// the configuration, because whoever installs the program can't put their own company there: it's put
+/// in each version when it's published. It isn't here either, or a changed version would have our name. There
+/// is none yet, and then nothing can be issued, because the header would be blank.
 fn producer() -> Producer {
     Producer {
         nif: String::new(),
@@ -82,8 +84,7 @@ impl Services {
         Ok(services)
     }
 
-    /// With a wrong key, the check would stop every company, and nobody could tell them from the ones that
-    /// really have a document that was changed.
+    /// With a wrong key nothing can be issued, and no document can be shown.
     async fn check_keys(&self) -> Result<(), String> {
         let wrong = self.checker.wrong_keys().await;
         let wrong = wrong.map_err(|error| refused(&error, CHECKS))?;
@@ -93,7 +94,8 @@ impl Services {
         let versions: Vec<_> = wrong.iter().map(u32::to_string).collect();
         Err(format!(
             "As chaves públicas em OPEN_FATURA_KEYS não são as que assinaram os documentos. Faltam ou estão \
-             trocadas as da versão {}. Nenhuma empresa foi parada.",
+             trocadas as da versão {}. Nenhuma empresa foi parada. Se as chaves forem as certas, foram os \
+             documentos que alguém alterou: veja docs/base-de-dados.md.",
             versions.join(", ")
         ))
     }
@@ -130,11 +132,16 @@ impl Services {
                         log::stopped(company.company, problems.len());
                     }
                 }
+                // Asking again soon changes nothing.
+                Err(IssueError::UnknownKey(_)) => log::not_checked(
+                    company.company,
+                    &"a key is missing or wrong in OPEN_FATURA_KEYS, or a signature was changed"
+                        .into(),
+                ),
                 Err(error) => {
                     is_whole = false;
                     let cause = match &error {
                         IssueError::Database(error) => Cause::from(error),
-                        IssueError::UnknownKey(_) => "a key is missing in OPEN_FATURA_KEYS".into(),
                         _ => "an error that isn't of Postgres".into(),
                     };
                     log::not_checked(company.company, &cause);
@@ -153,7 +160,7 @@ impl Services {
 
 /// Creates or updates the tables, with the account that owns them.
 pub(crate) async fn update(database: &Database) -> Result<(), String> {
-    let mut owner = connect(database, OWNER).await?;
+    let mut owner = connect(database, OWNER, Patience::Little).await?;
     migrate(&mut owner).await.map_err(|error| {
         // What a migration says is written in it, and nobody is using the program yet.
         format!("Não foi possível atualizar a base de dados: {error}")
@@ -167,10 +174,27 @@ fn options(database: &Database, account: &str) -> Result<PgConnectOptions, Strin
     Ok(options.application_name("open-fatura"))
 }
 
-/// Waits while Postgres isn't there, such as when the machine is still starting.
-async fn connect(database: &Database, account: &'static str) -> Result<PgConnection, String> {
+/// How long to wait for Postgres.
+#[derive(Clone, Copy)]
+enum Patience {
+    /// Someone is looking, and has to know what is wrong.
+    Little,
+    /// The machine can be still starting, and nobody would start the program again.
+    Forever,
+}
+
+/// Without the address, which can have more than it should.
+const NOBODY_THERE: &str = "Nada responde no endereço em OPEN_FATURA_DATABASE. Confirme se o Postgres está a \
+    correr, e se a máquina e a porta são as dele.";
+
+async fn connect(
+    database: &Database,
+    account: &'static str,
+    patience: Patience,
+) -> Result<PgConnection, String> {
     let options = options(database, account)?;
-    let mut waiting = false;
+    let started = Instant::now();
+    let mut said: Option<Instant> = None;
     loop {
         let attempt = timeout(WAIT_FOR_CONNECTION, PgConnection::connect_with(&options));
         let error = match attempt.await {
@@ -181,9 +205,17 @@ async fn connect(database: &Database, account: &'static str) -> Result<PgConnect
         if !may_come_back(&error) {
             return Err(refused(&error, account));
         }
-        if !waiting {
-            waiting = true;
-            log::note_why("waiting for Postgres", &Cause::from(&error));
+        // One that is starting or stopping answers, and says so with a code.
+        let reason = match error {
+            Error::Database(_) => refused(&error, account),
+            _ => NOBODY_THERE.to_string(),
+        };
+        if matches!(patience, Patience::Little) && started.elapsed() > LITTLE {
+            return Err(reason);
+        }
+        if said.is_none_or(|said| said.elapsed() > SAY_AGAIN) {
+            said = Some(Instant::now());
+            log::waiting(&reason);
         }
         sleep(BETWEEN_ATTEMPTS).await;
     }
@@ -202,7 +234,7 @@ fn may_come_back(error: &Error) -> bool {
 
 /// Whether the tables are the ones of this version.
 async fn ready(database: &Database) -> Result<(), String> {
-    let mut app = connect(database, APP).await?;
+    let mut app = connect(database, APP, Patience::Forever).await?;
     let is_ready = is_migrated(&mut app).await;
     if is_ready.map_err(|error| refused(&error, APP))? {
         return Ok(());
@@ -220,7 +252,7 @@ async fn pool(
     connections: u32,
 ) -> Result<PgPool, String> {
     // First by itself, which says what is wrong. The pool would only say that it took too long.
-    let first = connect(database, account).await?;
+    let first = connect(database, account, Patience::Forever).await?;
     let _ = first.close().await;
     Ok(PgPoolOptions::new()
         .max_connections(connections)
@@ -240,9 +272,10 @@ fn refused(error: &Error, account: &str) -> String {
              os que não vêm do servidor/setup.sql."
         ),
         (_, Some("28000" | "28P01")) => format!(
-            "O Postgres não deixou entrar a conta {account}. Se ela não existir, corra como administrador: \
-             {SETUP}. Se existir, confirme a palavra-passe no ficheiro de palavras-passe do Postgres \
-             (PGPASSFILE), que só o dono pode ler."
+            "O Postgres não deixou entrar a conta {account}. Corra como administrador: {SETUP}. Ele cria a \
+             conta sem palavra-passe. Para lhe dar uma, abra o psql e escreva: \\password {account}. \
+             Depois escreva a mesma no ficheiro de palavras-passe do Postgres (PGPASSFILE), que só o dono \
+             pode ler: chmod 600."
         ),
         (_, Some("3D000")) => format!(
             "Essa base de dados não existe. Corra como administrador {SETUP} e depois: \

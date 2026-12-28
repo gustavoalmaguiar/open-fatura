@@ -185,6 +185,12 @@ pub(crate) fn note_why(what: &'static str, cause: &Cause) {
     write(format!("{what}: {}", cause.0));
 }
 
+/// Every minute, or whoever looks at the log wouldn't know that it still waits. In Portuguese, as every reason
+/// why the program doesn't start.
+pub(crate) fn waiting(reason: &str) {
+    write(format!("À espera do Postgres. {reason}"));
+}
+
 /// A document of this company was changed. The identifier comes from the database, and says nothing about
 /// whose it is.
 pub(crate) fn stopped(company: Uuid, problems: usize) {

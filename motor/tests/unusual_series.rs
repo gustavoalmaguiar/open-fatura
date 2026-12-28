@@ -158,3 +158,33 @@ fn a_signature_chained_to_another_document_is_a_problem() {
         Err(SeriesProblem::Signature(SignatureError::Mismatch))
     );
 }
+
+/// After a mismatch, this is what tells a document that was changed from the wrong key.
+#[test]
+fn a_key_knows_its_signatures() {
+    let (key, other) = (TestKey::new(), TestKey::new());
+    let row = ("FT A/1", "2026-01-02", "2026-01-02T10:00:00");
+    let signature = key.sign(row, None);
+    assert!(key.public.made(&signature));
+    assert!(!other.public.made(&signature));
+    // Whatever it was for, and it says nothing about that.
+    let another = key.sign(("FT B/9", row.1, row.2), Some(&signature));
+    assert!(key.public.made(&another));
+    let changed = match signature.strip_prefix('b') {
+        Some(rest) => format!("c{rest}"),
+        None => format!("b{}", &signature[1..]),
+    };
+    // Zero and one stay the same with any key, and a number above the key isn't a signature.
+    let number = |last: u8| Base64::encode_string(&[[0; 127].as_slice(), &[last]].concat());
+    let above = Base64::encode_string(&[0xff; 128]);
+    for wrong in [
+        &changed,
+        &number(0),
+        &number(1),
+        &above,
+        "",
+        &signature[1..],
+    ] {
+        assert!(!key.public.made(wrong), "{wrong}");
+    }
+}

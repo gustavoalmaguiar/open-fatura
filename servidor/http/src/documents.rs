@@ -3,6 +3,7 @@
 
 use crate::answer::{Answer, Failure, busy, not_done};
 use crate::asked::Asked;
+use crate::log;
 use crate::people::{refused, role};
 use base64ct::{Base64, Encoding};
 use open_fatura_servidor::{
@@ -11,22 +12,27 @@ use open_fatura_servidor::{
 use open_fatura_servidor_contract as contract;
 use open_fatura_servidor_contract::{Code, Day, Decimal};
 use serde::de::DeserializeOwned;
+use uuid::Uuid;
 
 /// What the library says when someone reads or prints a document. Without a `_`, so that a new error
 /// doesn't compile until someone chooses its code.
-fn refused_to_show(error: IssueError) -> Failure {
+fn refused_to_show(error: IssueError, company: Uuid) -> Failure {
     match error {
         // Someone who isn't in the company can't find out that it exists.
         IssueError::NotFound | IssueError::UnknownUser => Code::NotFound.into(),
         IssueError::SignedOut => Code::SignedOut.into(),
         IssueError::MustChangePassword => Code::MustChangePassword.into(),
         IssueError::NotAllowed => Code::NotAllowed.into(),
-        IssueError::Stopped => Code::CompanyStopped.into(),
+        // It was this document. The others can still be seen in a company that already stopped.
+        IssueError::Stopped => {
+            log::stopped(company, 1);
+            Code::CompanyStopped.into()
+        }
         IssueError::Busy => busy().because("something else has the same document"),
         IssueError::Database(error) => not_done(&error),
         // Asking again changes nothing: it's in the configuration.
         IssueError::UnknownKey(_) => {
-            Failure::internal("OPEN_FATURA_KEYS doesn't have the key of this document")
+            Failure::internal("OPEN_FATURA_KEYS doesn't have the right key of this document")
         }
         IssueError::Printing(PrintingError::TimedOut) => {
             busy().because("the printing program took too long")
@@ -101,10 +107,11 @@ pub(crate) async fn list_series(access: &Access, asked: &Asked) -> Result<Answer
 }
 
 pub(crate) async fn get_document(issuer: &Issuer, asked: &Asked) -> Result<Answer, Failure> {
+    let company = asked.company()?;
     let shown = issuer
-        .document(asked.company()?, asked.session()?, asked.id()?)
+        .document(company, asked.session()?, asked.id()?)
         .await
-        .map_err(refused_to_show)?;
+        .map_err(|error| refused_to_show(error, company))?;
     Answer::json(&document(shown)?)
 }
 
@@ -230,13 +237,14 @@ pub(crate) async fn print_document(
     program: &PrintingProgram,
     asked: &Asked,
 ) -> Result<Answer, Failure> {
+    let company = asked.company()?;
     let request = PrintRequest {
-        company: asked.company()?,
+        company,
         session: asked.session()?,
         document: asked.id()?,
     };
     let printed = issuer.print(program, request).await;
-    let printed = printed.map_err(refused_to_show)?;
+    let printed = printed.map_err(|error| refused_to_show(error, company))?;
     // The number only has letters, digits and a few signs, and `/` can't be in the name of a file.
     let name = printed.document_number.replace([' ', '/'], "-");
     Answer::json(&contract::PrintedDocument {

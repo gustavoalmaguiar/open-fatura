@@ -206,13 +206,30 @@ A assinatura da AT cobre a data, a hora, o número, o total e a assinatura anter
 
 - **Ao emitir**, confere-se só o último documento da série. Uma nota confere também a fatura e as notas que dizem corrigi-la. Anular uma fatura ou uma nota confere as mesmas.
 - **Ao pedir outra vez uma fatura já emitida**, confere-se essa fatura, porque pode ser para imprimir.
-- **`Checker::verify`** confere todos os documentos da empresa, a cadeia de assinaturas, a hora que cada série guarda do seu último documento e as anulações. Também procura documentos cuja série desapareceu, notas cuja fatura desapareceu e linhas que ficaram sem documento. `Checker::verify_all` faz isso a todas as empresas, e um erro numa não impede a verificação das outras. Tem de correr quando a aplicação arranca e uma vez por dia. Usa uma conta própria, com ligações que os pedidos de fora não alcançam. Exportar o SAF-T faz a mesma verificação, com a sessão de quem exporta. Quem a chama é o [programa que responde aos ecrãs](servidor-http.md#sem-ninguém-pedir), que antes disso confere as chaves com `Checker::wrong_keys`.
+- **`Checker::verify`** confere todos os documentos da empresa, a cadeia de assinaturas, a hora que cada série guarda do seu último documento e as anulações. Também procura documentos cuja série desapareceu, notas cuja fatura desapareceu e linhas que ficaram sem documento. `Checker::verify_all` faz isso a todas as empresas, e um erro numa não impede a verificação das outras. Tem de correr quando a aplicação arranca e uma vez por dia. Usa uma conta própria, com ligações que os pedidos de fora não alcançam. Exportar o SAF-T faz a mesma verificação, com a sessão de quem exporta. Quem a chama é o [programa que responde aos ecrãs](servidor-http.md#sem-ninguém-pedir).
 
 Uma anulação também guarda um resumo do seu conteúdo, que inclui a empresa e o documento. O mesmo resumo fica em `audit_log`. Sem isso, bastava apagar uma linha para uma fatura anulada parecer válida. Assim, a verificação encontra uma anulação apagada, mudada, passada para outro documento ou inventada. A aplicação não consegue escrever esse registo sem anular.
 
 O resumo não tem segredo. Quem conhecer o código e tiver acesso total ao servidor consegue mudar o nome de um cliente e refazer o resumo. O que a assinatura cobre, não consegue.
 
 Para voltar a emitir depois de uma falha, é preciso repor o documento original a partir de uma cópia e fechar a falha com o relatório técnico. Se só se fechar a falha, a verificação seguinte volta a parar a empresa.
+
+### Uma chave trocada ou um documento alterado
+
+Nos dois casos, a assinatura não bate certo com o documento. Mas uma chave trocada é um engano na configuração, que não pode parar ninguém, e um documento alterado tem de parar a sua empresa, e só essa. O resumo do conteúdo não depende da chave, por isso uma alteração que não o refaça vê-se sempre. Nas outras, decide a assinatura (`Keys`, em `integrity.rs`):
+
+| O que se encontra | O que se conclui |
+|---|---|
+| A chave dessa versão fez a assinatura, mas para outros dados | O documento foi alterado |
+| Outra chave, que já deu provas, fez a assinatura | A versão da chave foi alterada |
+| Nenhuma chave a fez, e a dessa versão já deu provas noutro documento | A assinatura foi alterada |
+| Nenhuma chave a fez, e a dessa versão ainda não deu provas | Não se sabe. A empresa não pára, mas o documento não se mostra nem se emite a seguir a ele |
+
+Uma chave dá provas quando fez a assinatura de um documento, de qualquer empresa, que diz ser da versão dela. Com RSA, a chave pública chega para saber se uma assinatura foi feita pelo seu par, mesmo sem saber para quê (`PublicKey::made`, no motor).
+
+Só a última linha deixa dúvidas. É preciso que alguém tenha inventado uma assinatura, refeito o resumo, e que nenhum outro documento use essa chave. O documento seguinte da série tira a dúvida, porque a assinatura dele cobre a anterior.
+
+`Checker::wrong_keys` pergunta isto ao arrancar, só com o primeiro e o último documento de cada série, para não atrasar quem está à espera: com 1000 empresas e 10 mil séries, demora 0,9 s na máquina das [medições](#medições). O programa só se recusa a arrancar se a dúvida for de mais de uma empresa, ou se não houver outras. Uma chave antiga trocada que só apareça a meio das séries encontra-se na verificação de todos os documentos, que também não pára ninguém por isso.
 
 ## Exportar o SAF-T
 

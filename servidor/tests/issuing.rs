@@ -5,8 +5,8 @@
 mod common;
 
 use common::{
-    ADMIN, APP, CHECKS, Company, OWNER, Server, Signing, assert_intact, hash_of, message, producer,
-    saving, setup,
+    ADMIN, APP, CHECKS, Company, OWNER, Server, Setup, Signing, assert_intact, hash_of, message,
+    producer, saving, setup,
 };
 use open_fatura_assinatura::{SignRequest, Signer};
 use open_fatura_motor::{NumberingError, Warning};
@@ -1435,6 +1435,205 @@ async fn a_series_goes_on_with_a_new_key() {
     let result = it.company.issue(&forgot.await.unwrap(), first).await;
     assert!(matches!(result, Err(IssueError::UnknownKey(1))));
     assert!(!it.is_stopped().await);
+}
+
+/// Two companies, and two keys. The first company has a document of each key.
+struct TwoKeys {
+    it: Setup,
+    second: Signing,
+    other: Company,
+    documents: [Document; 2],
+}
+
+impl TwoKeys {
+    async fn new() -> Self {
+        let mut it = setup().await;
+        let second = Signing::with_version(&it.server, 2);
+        let first = it.issue().await;
+        let other = Company::new(&it.server, 1).await;
+        let mut two = Self {
+            documents: [first.clone(), first],
+            it,
+            second,
+            other,
+        };
+        two.documents[1] = two.issue(&two.it.company.clone(), 1).await;
+        two
+    }
+
+    fn keys(&self) -> Keys {
+        Keys::from([(1, self.it.signing.key()), (2, self.second.key())])
+    }
+
+    async fn issue(&mut self, company: &Company, series: usize) -> Document {
+        let pool = self.it.server.pool(APP).await;
+        let issuer = Issuer::new(pool, self.keys(), self.second.program(), producer());
+        let draft = company.draft_in(&mut self.it.app, series).await;
+        company.issue(&issuer.await.unwrap(), draft).await.unwrap()
+    }
+
+    /// As when the program starts, and then once a day. Gives the wrong keys, and if the companies stopped.
+    async fn check(&mut self, keys: Keys) -> (Vec<u32>, [bool; 2]) {
+        let pool = self.it.server.pool(CHECKS).await;
+        let checker = Checker::new(pool, keys).await.unwrap();
+        let wrong = checker.wrong_keys().await.unwrap();
+        checker.verify_all().await.unwrap();
+        (wrong, self.stopped().await)
+    }
+
+    async fn stopped(&mut self) -> [bool; 2] {
+        let mut stopped = [false; 2];
+        for (company, stopped) in [&self.it.company, &self.other]
+            .into_iter()
+            .zip(&mut stopped)
+        {
+            let failures = "select count(*) from integrity_failures";
+            *stopped = company.get::<i64>(&mut self.it.app, failures).await > 0;
+        }
+        stopped
+    }
+}
+
+/// Even by someone who works out the new hash, and in the only document of its key.
+#[tokio::test]
+async fn a_change_in_one_company_never_stops_the_others() {
+    let mut two = TwoKeys::new().await;
+    let [first, second] = two.documents.clone();
+    let other = two.other.clone();
+    let draft = other.draft(&mut two.it.app).await;
+    other.issue(&two.it.issuer, draft).await.unwrap();
+    let intact = two.check(two.keys()).await;
+    assert_eq!(intact, (vec![], [false, false]));
+    for changed in [
+        Document {
+            key_version: 2,
+            ..first.clone()
+        },
+        // Nobody has this one.
+        Document {
+            key_version: 9,
+            ..first.clone()
+        },
+        Document {
+            net: "5.02".into(),
+            gross: "29.17".into(),
+            ..second.clone()
+        },
+        Document {
+            signature: second.signature.clone(),
+            ..first.clone()
+        },
+    ] {
+        let original = [&first, &second].into_iter().find(|it| it.id == changed.id);
+        let (mut changed, mut original) = (changed, original.unwrap().clone());
+        two.it.replace(&mut changed).await;
+        let found = two.check(two.keys()).await;
+        assert_eq!(found, (vec![], [true, false]), "{}", changed.key_version);
+        two.it.replace(&mut original).await;
+        two.it.tamper("delete from integrity_failures").await;
+    }
+
+    // A signature that no key here made, in the only document of its key: it can also be the key that is
+    // wrong. The others go on, and this company waits until some document proves which one it is.
+    let mut forged = Document {
+        signature: Signer::load(&Signing::with_version(&two.it.server, 3).private_key(), 3)
+            .unwrap()
+            .sign(&SignRequest {
+                date: second.date.clone(),
+                system_entry_date: second.system_entry_date.clone(),
+                number: second.document_number.clone(),
+                gross: second.gross.clone(),
+                previous_signature: None,
+            })
+            .unwrap(),
+        ..second
+    };
+    two.it.replace(&mut forged).await;
+    let found = two.check(two.keys()).await;
+    assert_eq!(found, (vec![], [false, false]));
+    let keys = two.keys();
+    let issuer = Issuer::new(
+        two.it.server.pool(APP).await,
+        keys,
+        two.second.program(),
+        producer(),
+    );
+    let draft = two.it.company.draft_in(&mut two.it.app, 1).await;
+    let result = two.it.company.issue(&issuer.await.unwrap(), draft).await;
+    assert!(matches!(result, Err(IssueError::UnknownKey(2))));
+    two.issue(&other, 0).await;
+    let found = two.check(two.keys()).await;
+    assert_eq!(found, (vec![], [true, false]));
+}
+
+/// The signature of each document covers the one before, so the next one shows it, whatever the keys.
+#[tokio::test]
+async fn a_forged_signature_in_the_middle_is_found() {
+    let mut two = TwoKeys::new().await;
+    // The only one of its key, and the next one has the other key.
+    let (pool, keys) = (two.it.server.pool(APP).await, two.keys());
+    let issuer = Issuer::new(pool, keys, two.it.signing.program(), producer());
+    let draft = two.it.company.draft_in(&mut two.it.app, 1).await;
+    let next = two.it.company.issue(&issuer.await.unwrap(), draft).await;
+    assert_eq!(next.unwrap().key_version, 1);
+    let mut forged = Document {
+        signature: "A".repeat(171) + "=",
+        ..two.documents[1].clone()
+    };
+    two.it.replace(&mut forged).await;
+    let found = two.check(two.keys()).await;
+    assert_eq!(found.1, [true, false]);
+}
+
+/// A mistake in the configuration isn't a changed document, whoever asks.
+#[tokio::test]
+async fn a_wrong_key_never_stops_a_company() {
+    let mut two = TwoKeys::new().await;
+    let other = two.other.clone();
+    two.issue(&other, 0).await;
+    let (first, second) = (two.it.signing.key(), two.second.key());
+    let third = Signing::with_version(&two.it.server, 3).key();
+    for (keys, wrong) in [
+        (
+            Keys::from([(1, first.clone()), (2, third.clone())]),
+            vec![2],
+        ),
+        (Keys::from([(1, first.clone())]), vec![2]),
+        (
+            Keys::from([(1, first.clone()), (2, first.clone())]),
+            vec![2],
+        ),
+        // Only one company has the first one, and the others don't wait for it.
+        (
+            Keys::from([(1, third.clone()), (2, second.clone())]),
+            vec![],
+        ),
+        // One in the place of the other.
+        (
+            Keys::from([(1, second.clone()), (2, first.clone())]),
+            vec![2],
+        ),
+    ] {
+        let found = two.check(keys.clone()).await;
+        assert_eq!(found, (wrong, [false, false]));
+        let pool = two.it.server.pool(APP).await;
+        let issuer = Issuer::new(pool, keys, two.second.program(), producer());
+        let issuer = issuer.await.unwrap();
+        let company = two.it.company.clone();
+        let mut unknown = 0;
+        for document in &two.documents {
+            let shown = issuer.document(company.id, &company.ana, document.id).await;
+            match shown {
+                Ok(_) => {}
+                Err(IssueError::UnknownKey(_)) => unknown += 1,
+                Err(error) => panic!("{error:?}"),
+            }
+        }
+        assert!(unknown > 0);
+        assert_eq!(two.stopped().await, [false, false]);
+    }
+    let found = two.check(two.keys()).await;
+    assert_eq!(found, (vec![], [false, false]));
 }
 
 /// Despacho n.º 8632/2014, 3.1.3. An error in a company can't hide what happened in the next ones.

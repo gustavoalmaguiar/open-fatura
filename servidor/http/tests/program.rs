@@ -338,6 +338,91 @@ async fn it_checks_the_documents_when_it_starts() {
     assert!(log.contains(&expected), "{log}");
 }
 
+/// The company stops because someone opened a document, and not only once a day.
+#[tokio::test]
+async fn the_log_says_which_company_stopped() {
+    let place = Place::new().await;
+    let Place { postgres, signing } = &place;
+    let company = Company::new(postgres, 1).await;
+    let issuer = common::issuer(postgres, signing.key(), signing.program()).await;
+    let mut app = postgres.connect(APP).await;
+    let mut admin = postgres.connect(common::ADMIN).await;
+    let mut running = Running::start(&place);
+    // The first check has nothing to find.
+    let mut line = String::new();
+    running.log.read_line(&mut line).unwrap();
+    assert_eq!(line, "checked the documents of 1 companies\n");
+    let mut documents = Vec::new();
+    for _ in 0..2 {
+        let draft = company.draft(&mut app).await;
+        documents.push(company.issue(&issuer, draft).await.unwrap().id);
+    }
+    let change = "set session_replication_role = replica;
+        update documents set customer_name = 'Outro'";
+    admin.execute(change).await.unwrap();
+    let common = format!(
+        "Host: here\r\nOrigin: {ORIGIN}\r\nContent-Type: application/json\r\n\
+         Cookie: __Host-session={}\r\nConnection: close\r\n",
+        company.ana.expose()
+    );
+    let path = format!("/app/companies/{}/documents", company.id);
+    let [first, second] = documents[..] else {
+        unreachable!()
+    };
+    for line in [
+        format!("GET {path}/{first}"),
+        format!("POST {path}/{second}/pdf"),
+    ] {
+        let answer = running.send(&format!("{line} HTTP/1.1\r\n{common}\r\n"));
+        assert!(answer.contains("company_stopped"), "{line}");
+    }
+    let log = running.stop("-TERM");
+    let expected = format!("company {} is stopped: 1 problems", company.id);
+    assert_eq!(log.matches(&expected).count(), 2, "{log}");
+}
+
+/// Nobody has to guess that the machine or the port are wrong.
+#[tokio::test]
+async fn nobody_waits_for_postgres_without_knowing() {
+    let place = Place::new().await;
+    // Nothing answers in a port that was just closed.
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = port.local_addr().unwrap().to_string();
+    drop(port);
+    let database = format!("postgres://{address}/segredo");
+    let expected = "Nada responde no endereço em OPEN_FATURA_DATABASE.";
+
+    let mut serve = program();
+    serve.arg("serve").envs(place.variables());
+    let mut child = serve
+        .env("OPEN_FATURA_DATABASE", &database)
+        .spawn()
+        .unwrap();
+    let mut said = String::new();
+    let mut log = BufReader::new(child.stderr.take().unwrap());
+    log.read_line(&mut said).unwrap();
+    // It goes on waiting, and still stops when asked.
+    assert!(child.try_wait().unwrap().is_none());
+    let id = child.id().to_string();
+    let sent = Command::new("kill").args(["-TERM", &id]).status();
+    assert!(sent.unwrap().success());
+    assert!(child.wait().unwrap().success());
+
+    let mut migrate = program();
+    migrate
+        .arg("migrate")
+        .env("OPEN_FATURA_DATABASE", &database);
+    let output = migrate.output().unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    for said in [said, String::from_utf8(output.stderr).unwrap()] {
+        assert!(said.contains(expected), "{said}");
+        assert!(
+            !said.contains(&address) && !said.contains("segredo"),
+            "{said}"
+        );
+    }
+}
+
 /// The two commands of a new installation, one after the other.
 #[tokio::test]
 async fn the_tables_are_made_with_a_command() {

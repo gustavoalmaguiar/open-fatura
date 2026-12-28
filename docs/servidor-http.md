@@ -4,7 +4,7 @@ Está em [`servidor/http`](../servidor/http/src/app.rs) e chama-se `open-fatura`
 
 ## Experimentar
 
-Ainda não serve para faturar: o programa não está certificado pela AT e não emite nada.
+Ainda não serve para faturar: o programa não está certificado pela AT e não emite nada. **Com estes passos chegas a um programa a correr e pronto a receber pedidos, e não mais longe:** não há ecrãs, nem um comando para criar a primeira empresa. Para a criar é preciso escrever código em Rust, com `open_fatura_servidor::create_company`, como diz o [AGENTS.md](../AGENTS.md#comandos). Sem ela, ninguém consegue entrar.
 
 1. Compila os três programas:
 
@@ -12,29 +12,60 @@ Ainda não serve para faturar: o programa não está certificado pela AT e não 
    cargo build --locked --profile servidor -p open-fatura-servidor-http -p open-fatura-assinatura -p open-fatura-impressao
    ```
 
-2. Cria as contas e a base de dados, como administrador do Postgres 18:
+2. Cria as contas e a base de dados, como administrador do Postgres 18. Em Debian e Ubuntu, põe `sudo -u postgres` antes do `psql` e do `createdb`:
 
    ```sh
-   psql -d postgres -f servidor/setup.sql
+   psql -d postgres < servidor/setup.sql
    createdb -O open_fatura_owner open_fatura
+   psql -d postgres
    ```
 
-3. Faz uma chave, copia a parte pública e deixa o programa de assinatura a correr:
+   As contas nascem sem palavra-passe, e o Postgres costuma exigir uma. No `psql` que ficou aberto, escolhe uma para cada conta. Ele pergunta-as sem as mostrar:
 
-   ```sh
-   target/servidor/open-fatura-assinatura generate-key <pasta>
-   mkdir <chaves> && cp <pasta>/public-key.txt <chaves>/1.txt
-   target/servidor/open-fatura-assinatura serve <pasta>/private-key.pem 1 <pasta>/socket
+   ```text
+   \password open_fatura_owner
+   \password open_fatura_app
+   \password open_fatura_checks
+   \q
    ```
 
-4. Define as variáveis de baixo, cria as tabelas e arranca:
+3. Escreve as mesmas num [ficheiro de palavras-passe do Postgres](https://www.postgresql.org/docs/18/libpq-pgpass.html), por exemplo `~/.pgpass`. Cada linha tem a máquina, a porta, a base de dados, a conta e a palavra-passe. A máquina escreve-se como em `OPEN_FATURA_DATABASE`: `localhost` e `127.0.0.1` não são iguais. Se a palavra-passe tiver `:` ou `\`, põe `\` antes:
+
+   ```text
+   localhost:5432:open_fatura:open_fatura_owner:<palavra-passe>
+   localhost:5432:open_fatura:open_fatura_app:<palavra-passe>
+   localhost:5432:open_fatura:open_fatura_checks:<palavra-passe>
+   ```
+
+   Só o dono o pode ler. De outra forma, em Linux, o programa ignora-o:
 
    ```sh
+   chmod 600 ~/.pgpass
+   ```
+
+4. Faz uma chave, copia a parte pública e deixa o programa de assinatura a correr noutro terminal:
+
+   ```sh
+   mkdir assinatura chaves
+   target/servidor/open-fatura-assinatura generate-key assinatura
+   cp assinatura/public-key.txt chaves/1.txt
+   target/servidor/open-fatura-assinatura serve assinatura/private-key.pem 1 assinatura/socket
+   ```
+
+5. Define as variáveis, cria as tabelas e arranca:
+
+   ```sh
+   export PGPASSFILE=~/.pgpass
+   export OPEN_FATURA_ORIGIN=http://localhost:8080
+   export OPEN_FATURA_DATABASE=postgres://localhost/open_fatura
+   export OPEN_FATURA_SIGNING=assinatura/socket
+   export OPEN_FATURA_PRINTING=target/servidor/open-fatura-impressao
+   export OPEN_FATURA_KEYS=chaves
    target/servidor/open-fatura migrate
    target/servidor/open-fatura serve
    ```
 
-A primeira empresa ainda se cria sem comando, como diz o [AGENTS.md](../AGENTS.md#comandos).
+   Está pronto quando escrever `ready at 127.0.0.1:8080`, e `curl -i http://localhost:8080/health` responde `200`.
 
 | Variável | O que é |
 |---|---|
@@ -48,9 +79,11 @@ A primeira empresa ainda se cria sem comando, como diz o [AGENTS.md](../AGENTS.m
 
 Uma variável começada por `OPEN_FATURA_` que o programa não conheça é recusada, para um engano no nome não passar em silêncio. Só não contam as que o [Kubernetes cria](https://kubernetes.io/docs/concepts/services-networking/service/#environment-variables) para um serviço chamado `open-fatura`, como `OPEN_FATURA_PORT=tcp://10.0.0.11:80`. Se houver outros serviços com nomes começados por `open-fatura-`, põe [`enableServiceLinks: false`](https://kubernetes.io/docs/tutorials/services/connect-applications-service/#accessing-the-service) no pod, e ele deixa de as criar.
 
-**As palavras-passe da base de dados** não entram na configuração. Ficam no [ficheiro de palavras-passe do Postgres](https://www.postgresql.org/docs/18/libpq-pgpass.html), com uma linha para cada conta: `open_fatura_app`, `open_fatura_checks` e, só para o `migrate`, `open_fatura_owner`. A variável `PGPASSFILE` diz onde está, e só o dono o pode ler. **A ligação não é cifrada:** se o Postgres estiver noutra máquina, usa uma rede privada ou um túnel.
+**As palavras-passe da base de dados** não entram na configuração. Ficam no ficheiro do passo 3, e `PGPASSFILE` diz onde está. A de `open_fatura_owner` só serve para o `migrate`: no dia a dia, tira essa linha do ficheiro que o `serve` lê. **A ligação não é cifrada:** se o Postgres estiver noutra máquina, usa uma rede privada ou um túnel.
 
-**Ao arrancar**, o programa espera pelo Postgres, se ele ainda não estiver a responder. Recusa-se a arrancar, e diz o que fazer, se faltar uma conta, se as tabelas forem de outra versão, se uma conta contornar as proteções ou se as chaves não forem as que assinaram os documentos. Com uma chave trocada, todos os documentos pareciam alterados. Por isso, confere-as antes de tudo, e nenhuma empresa pára por engano.
+**Ao arrancar**, o `serve` espera pelo Postgres enquanto ele não responder, e escreve-o nos registos logo ao início e depois a cada minuto. O `migrate` desiste ao fim de 10 segundos. Recusa-se a arrancar, e diz o que fazer, se faltar uma conta, se as tabelas forem de outra versão, se uma conta contornar as proteções ou se as chaves não forem as que assinaram os documentos.
+
+**Uma chave trocada não pára nenhuma empresa**, e um documento alterado numa empresa não impede as outras de trabalhar. [As duas coisas distinguem-se](base-de-dados.md#uma-chave-trocada-ou-um-documento-alterado) pela própria assinatura. Se a dúvida for só de uma empresa e houver outras, o programa arranca. Essa empresa não emite nem mostra os documentos em causa, e os registos dizem `company ... wasn't checked`.
 
 **Em `http://localhost`, usa o Chrome, o Edge ou o Firefox.** O Safari [não guarda aí um cookie `Secure`](https://bugs.webkit.org/show_bug.cgi?id=232088), e ninguém consegue entrar. Com HTTPS não há este problema.
 
@@ -60,7 +93,9 @@ Uma variável começada por `OPEN_FATURA_` que o programa não conheça é recus
 
 ### Sem ninguém pedir
 
-Ao arrancar e uma vez por dia, confere os documentos de todas as empresas e apaga as sessões e tentativas antigas. Se um documento foi alterado, a empresa pára e o motivo fica na base de dados, em `integrity_failures`. Os registos só ajudam a dar por isso mais cedo: `company ... is stopped`. Se a verificação não chegar ao fim, repete passados 15 minutos. O prazo de um dia conta-se desde a última vez, e não depende das horas do relógio.
+Ao arrancar e uma vez por dia, confere os documentos de todas as empresas e apaga as sessões e tentativas antigas. Se um documento foi alterado, a empresa pára e o motivo fica na base de dados, em `integrity_failures`. O mesmo acontece se alguém abrir esse documento antes. Os registos só ajudam a dar por isso mais cedo: `company ... is stopped`. Se a verificação não chegar ao fim, repete passados 15 minutos. O prazo de um dia conta-se desde a última vez, e não depende das horas do relógio.
+
+**Se uma empresa parar**, não emite nem anula, mas os outros documentos continuam a ver-se. Não apagues nada, guarda uma cópia da base de dados como está e avisa quem produz o programa. A lei só deixa voltar a usá-lo depois de o **produtor** fazer um relato técnico a identificar o que aconteceu ([Decreto-Lei n.º 28/2019](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Decreto_Lei_28_2019.pdf), artigo 11.º, n.º 2, alínea c)): quem instala não o pode fazer por ele. O que é preciso repor está em [Encontrar alterações](base-de-dados.md#encontrar-alterações). Ainda não há um comando para voltar a abrir a empresa.
 
 ## O servidor web à frente
 
@@ -191,7 +226,7 @@ Entrar e mudar a palavra-passe dão um cookie novo, e sair apaga-o. Se o browser
 Vão para a saída de erros, uma linha por pedido, sem a hora, que quem os guarda acrescenta:
 
 ```text
-292aa19f-fa77-4cf2-8748-33c394cbf9e0 POST /app/session 500 InternalError 0 ms: not connected yet: people and sessions
+292aa19f-fa77-4cf2-8748-33c394cbf9e0 GET /app/companies/{company}/drafts 500 InternalError 1 ms: not connected yet: drafts, records and lists
 ```
 
 O primeiro valor é o `support_id` de um erro interno. O endereço é o da tabela, com `{company}` e `{id}` em vez dos valores. **Nada do que veio num pedido vai para os registos.** As funções de `log.rs` só aceitam textos do próprio programa ou da configuração, por isso uma mensagem do Postgres, que pode trazer a linha recusada com os dados de um cliente, não passa. De um `panic` fica só o ficheiro e a linha.
@@ -264,6 +299,7 @@ O programa compila-se com um perfil próprio, `servidor`. No `release`, um `pani
 - **No Docker, `127.0.0.1` é só o próprio contentor.** Lá dentro é preciso `OPEN_FATURA_LISTEN=0.0.0.0:8080`. Cá fora, publica a porta só para a máquina, com `-p 127.0.0.1:8080:8080`: sem isso, [fica aberta a toda a gente](https://docs.docker.com/engine/network/port-publishing/), e sem HTTPS.
 - **Os 64 lugares são de todas as empresas.** Cada pessoa só ocupa 8, mas uma empresa com muita gente a fazer pedidos lentos ainda pode ocupar os das outras, que recebem `try_again`.
 - **Uma base de dados de uma versão mais nova** não é recusada. Não voltes a uma versão antiga depois do `migrate`: repõe a cópia de segurança.
+- **Quem repõe uma cópia tem de encerrar as séries em uso e criar outras** antes de voltar a emitir ([Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf), 2.5.1). Os documentos emitidos depois da cópia já não estão nela, e a série repetia os números deles. O programa não sabe que a base de dados foi reposta, por isso não o faz sozinho nem avisa.
 - **Atualizar tem alguns segundos sem programa.** O que já começou acaba, mas os pedidos novos não têm quem os receba. Com `lb_try_duration`, o Caddy fica com eles e volta a tentar. O nginx responde `502`. Para o evitar, arranca a versão nova noutra porta, muda o `proxy_pass`, [recarrega a configuração](https://nginx.org/en/docs/control.html) e só depois pára a antiga.
 - **`/health` não vê a base de dados.** Quem o vigia não sabe por ele se é possível emitir.
 
@@ -281,5 +317,6 @@ Cada pedido tem o seu lugar em `answer`, em `app.rs`. Um que falte não compila.
 
 E também:
 
-- os dados do produtor, que são os de quem faz o programa (`producer`, em `services.rs`). Vêm escritos em cada versão publicada, e não na configuração, porque quem instala não os pode trocar pelos da sua empresa. Ainda não existem ([dúvida 6.3](duvidas-at.md)). Enquanto estiverem em branco, a emissão recusa-se;
-- um comando para criar a primeira empresa, e outro para voltar a abrir uma que parou.
+- os dados do produtor, que são os de quem faz o programa (`producer`, em `services.rs`). Vão ser metidos em cada versão ao publicá-la. Não ficam na configuração, porque quem instala não os pode trocar pelos da sua empresa, nem no código, porque uma versão modificada saía com a nossa identidade. Ainda não existem ([dúvida 6.3](duvidas-at.md)). Enquanto estiverem em branco, a emissão recusa-se;
+- os comandos de quem instala. O código já existe em `servidor/src/access.rs`, mas só se chama a partir de Rust: criar a primeira empresa (`create_company`), convidar um administrador (`invite_administrator`), repor o acesso de quem o perdeu (`reset_access`), obrigar alguém a mudar a palavra-passe (`expire_password`) e ver as empresas e as pessoas (`list_companies`);
+- voltar a abrir uma empresa que parou, com o relato técnico. Para isto ainda não há código.
