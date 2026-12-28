@@ -65,7 +65,7 @@ Os documentos antigos ficam com o código de quem os emitiu.
 
 ## Entrar
 
-As regras estão em [`0007_access.sql`](../servidor/migrations/0007_access.sql), e `servidor/src/access.rs` trata do que tem de ser aleatório e do Argon2id.
+As regras estão em [`0007_access.sql`](../servidor/migrations/0007_access.sql) e, para gerir as pessoas e a empresa, em [`0015_people.sql`](../servidor/migrations/0015_people.sql). `servidor/src/access.rs` trata do que tem de ser aleatório e do Argon2id.
 
 **Quem decide é a base de dados.** A aplicação pede o sal de um nome, calcula o Argon2id (19 MiB, 2 passagens, 1 via, o mínimo da [OWASP](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html)) e envia um resumo do resultado. A base de dados diz se está certo e abre a sessão. Assim, os resumos das palavras-passe nunca saem de lá, e a aplicação não consegue abrir sessões em nome de ninguém sem a palavra-passe certa.
 
@@ -77,7 +77,8 @@ As regras estão em [`0007_access.sql`](../servidor/migrations/0007_access.sql),
 **Códigos de uso único.** É assim que se entra pela primeira vez e que se recupera o acesso. Quem entrega o código nunca escolhe nem vê a palavra-passe (Despacho, 3.1.1, [dúvida 5.8](duvidas-at.md)). Um convite dura 72 horas e uma recuperação 24.
 
 - **A primeira pessoa** de uma empresa recebe o código de quem gere a instalação, com `create_company` e a conta `open_fatura_owner`. De propósito, não se pode fazer isto por um ecrã: a empresa ficava para quem o abrisse antes dos outros.
-- **Convidar** é escolher o nome, o papel e o código de utilizador (`SourceID`). O nome de entrada é sempre a pessoa que o escolhe. Se já tiver conta, entra e aceita. À quinta vez que escolher um nome que já existe, o convite deixa de valer. Ao fim de 20 desses nomes num dia, ninguém entra nessa empresa com um convite até ao dia seguinte. Senão, os convites serviam para descobrir quem usa o programa. Quem volta a uma empresa fica com o código que tinha.
+- **Convidar** é escolher o nome, o papel e o código de utilizador (`SourceID`). O nome de entrada é sempre a pessoa que o escolhe. Se já tiver conta, entra e aceita. Convidar outra vez a mesma pessoa, com o mesmo código, nome e papel, dá um código de acesso novo, e o anterior deixa de servir. Com outro nome ou outro papel é recusado, enquanto o primeiro convite estiver dentro do prazo. À quinta vez que escolher um nome que já existe, o convite deixa de valer. Ao fim de 20 desses nomes num dia, ninguém entra nessa empresa com um convite até ao dia seguinte. Senão, os convites serviam para descobrir quem usa o programa. Quem volta a uma empresa fica com o código que tinha.
+- **Retirar um convite** que ninguém usou faz com que o código deixe de servir. Se alguém estiver a usá-lo nesse momento, espera-se para saber, e quem o quis retirar fica a saber que a pessoa entrou. Cada convite tem um identificador, para se poder falar dele sem o código nem o resumo do código.
 - **Repor o acesso** tem três comandos. Cada um faz uma coisa inteira, e a ordem em que se usam não estraga nada:
 
   | Situação | Comando | O que faz |
@@ -94,6 +95,8 @@ As regras estão em [`0007_access.sql`](../servidor/migrations/0007_access.sql),
   Um administrador só o faz a quem trabalha apenas na empresa dele. Senão, podia entrar nas outras ([dúvida 5.9](duvidas-at.md)). Nesse caso, é com quem gere a instalação. A aplicação não consegue chamar as funções dessa pessoa. Ninguém gera um código para si próprio: para mudar a sua palavra-passe, é preciso saber a atual.
 - **Quem gere a instalação** encontra as empresas e as pessoas com `list_companies`, que diz também com que nome cada uma entra.
 - **Quem aceita um convite** perde os códigos de recuperação que tinha por usar. Um administrador que sai, ou que deixa de o ser, leva consigo os convites que fez. O mesmo acontece quando alguém muda ou recupera a palavra-passe.
+- **Os administradores veem quem está na empresa** e os convites por aceitar, com `Access::people`. O nome de entrada não vem nessa lista, porque também serve noutras empresas.
+- **Mudar uma pessoa ou os dados da empresa leva a revisão que se leu.** Sem isso, um ecrã antigo podia devolver o papel de administrador a quem acabou de o perder. Repetir o mesmo conteúdo resulta com qualquer revisão, porque a primeira resposta pode ter-se perdido.
 - **Uma empresa fica sempre com um administrador** que consiga entrar. Depois de `reset_access`, um administrador só volta a contar quando usar o código.
 
 Quem espera por um bloqueio volta a ler a sessão depois dele. Senão, um pedido feito antes de alguém sair ainda contava. A ordem dos bloqueios é sempre a mesma, e está escrita na migração.

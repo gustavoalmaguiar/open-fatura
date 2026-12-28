@@ -1,6 +1,6 @@
 # O programa que responde aos ecrãs
 
-Está em [`servidor/http`](../servidor/http/src/app.rs) e chama-se `open-fatura`. Recebe os pedidos do [contrato](contrato.md) e serve os ficheiros dos ecrãs. Deixa entrar as pessoas, grava clientes, artigos e rascunhos, mostra os documentos e faz os PDF. **Nenhuma versão emite ainda**, porque nenhuma diz [quem a produz](#quem-produz-o-programa). Também não há recibos. O que falta está [no fim](#o-que-falta-ligar).
+Está em [`servidor/http`](../servidor/http/src/app.rs) e chama-se `open-fatura`. Recebe os pedidos do [contrato](contrato.md) e serve os ficheiros dos ecrãs. Deixa entrar as pessoas, deixa os administradores gerir quem está na empresa e os dados dela, grava clientes, artigos e rascunhos, mostra os documentos e faz os PDF. **Nenhuma versão emite ainda**, porque nenhuma diz [quem a produz](#quem-produz-o-programa). Também não há recibos. O que falta está [no fim](#o-que-falta-ligar).
 
 ## Experimentar
 
@@ -385,6 +385,14 @@ O programa compila-se com um perfil próprio, `servidor`. No `release`, um `pani
 | Chega | Uma sessão inventada, com a forma certa | `signed_out`, antes de receber o corpo |
 | Chega | Um nome de entrada que não existe | A mesma resposta, o mesmo tempo de cálculo e a mesma contagem de um que existe |
 | Chega | Dois campos errados ao usar um convite | Os dois na mesma resposta |
+| Chega | Um convite com um código de utilizador errado e sem nome | Os dois na mesma resposta |
+| Chega | Um nome de empresa vazio, ou com letras que o PDF não sabe escrever | `invalid_fields`, também para quem cria a empresa |
+| Encontra | O código de utilizador de quem já saiu | `user_code_taken` |
+| Encontra | Um convite para outra pessoa com o mesmo código, ainda dentro do prazo | `already_invited`, e o primeiro continua a servir |
+| Encontra | Dois administradores com a mesma lista aberta. Um tira o papel a uma pessoa, e o outro corrige-lhe o nome | O segundo recebe `changed_meanwhile`, e o papel não volta |
+| Encontra | Dois administradores saem, ou deixam de o ser, ao mesmo tempo | Só um consegue. O outro recebe `last_administrator` |
+| Encontra | Uma pessoa que também trabalha noutra empresa | `only_installation`, ao recuperar o acesso ou ao pedir outra palavra-passe |
+| Encontra | Quem não é administrador pede a lista das pessoas | `not_allowed`. De outra empresa, `not_found` |
 | Encontra | O Postgres ainda não arrancou | Espera por ele, e só depois aceita pedidos |
 | Encontra | Tabelas de outra versão, conta em falta ou com privilégios a mais, chave trocada | Não arranca, e diz o que fazer |
 | Encontra | Falta uma chave que já assinou documentos | Não arranca, e diz qual e como a [recuperar](#recuperar-as-chaves-públicas) |
@@ -398,6 +406,8 @@ O programa compila-se com um perfil próprio, `servidor`. No `release`, um `pani
 | Encontra | Dois separadores, e um sai ou muda de pessoa | É o mesmo cookie: o outro recebe `signed_out`, ou `not_found` nas empresas que não são da pessoa nova |
 | Repete | Usar um código, e a resposta perde-se | Repetir dá `invalid_code`. Entrar com o que se escolheu funciona |
 | Repete | Mudar a palavra-passe, e a resposta perde-se | A sessão antiga acabou. Entra-se com a nova |
+| Repete | Pedir um código para alguém, e a resposta perde-se | Pedir outra vez dá um código novo, e só esse serve |
+| Repete | Mudar ou retirar uma pessoa, ou mudar a empresa, e a resposta perde-se | Repetir é um sucesso, e nada muda segunda vez |
 | Repete | Cinco palavras-passe erradas seguidas | `too_many_attempts`, com o tempo de espera |
 | Repete | Pedir o PDF outra vez | Já não é o original |
 | Repete | Gravar uma ficha, e a resposta perde-se | Repetir devolve a mesma ficha. Não cria outra |
@@ -405,6 +415,8 @@ O programa compila-se com um perfil próprio, `servidor`. No `release`, um `pani
 | Repete | Apagar um rascunho, e a resposta perde-se | Repetir é um sucesso |
 | Repete | Emitir, e a resposta perde-se | Repetir dá o mesmo documento, mesmo com o programa de assinatura parado |
 | Segue | A sessão acaba entre a chegada do pedido e a resposta | A base de dados confere-a outra vez, e responde `signed_out` |
+| Segue | Muda o papel de quem tem a sessão aberta, ou a pessoa sai | Conta logo no pedido seguinte |
+| Segue | Mudam os dados da empresa com um rascunho aberto | O que se reviu continua a valer, e emite-se. O documento que já existe não muda |
 | Segue | Passa a meia-noite entre rever e emitir um rascunho sem data | `draft_changed`. A pessoa vê a data nova antes de emitir |
 | Segue | O relógio está atrasado em relação ao último documento | `needs_confirmation`, com o texto de cada aviso |
 | Segue | O Postgres cai com a emissão a meio | `internal_error`, porque ninguém sabe. Quando voltar, repetir emite ou dá o documento que já existe |
@@ -427,6 +439,7 @@ O programa compila-se com um perfil próprio, `servidor`. No `release`, um `pani
 | Segue | A ligação cai com a emissão a meio | A emissão acaba, e repetir o pedido dá o mesmo documento |
 | Segue | Ninguém lê os registos | Os pedidos continuam, e contam-se as linhas perdidas |
 | Segue | Um pedido faz `panic` | `internal_error` nesse, e os outros continuam |
+| Acaba | Retira-se um convite no momento em que alguém o usa | Espera, e responde `invitation_used` se a pessoa entrou |
 | Acaba | O programa pára com a emissão a meio | Espera por ela e entrega a resposta |
 | Acaba | O programa pára com um corpo que nunca mais chega | Não espera, porque nada começou |
 
