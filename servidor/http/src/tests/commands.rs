@@ -129,13 +129,16 @@ async fn a_company_is_created_by_answering() {
     }
     for told in [
         "não se corrige",
-        "modo de formação",
+        "dados inventados",
         "72 horas",
         "open-fatura create-series",
         "Atlantic/Azores",
     ] {
         assert!(said.contains(told), "{told}");
     }
+    // Before anything is saved.
+    let warned = said.find("nenhuma empresa verdadeira pode usar este programa");
+    assert!(warned.unwrap() < said.find("Escreva sim para continuar").unwrap());
     let code = code_in(&said);
     desk.join(&code, "rita").await.unwrap();
     let session = desk.access.sign_in("rita", made_up("right")).await.unwrap();
@@ -589,6 +592,7 @@ async fn a_series_for_training_is_created() {
         assert_eq!(said.matches(why).count(), times, "{why}");
     }
     assert!(said.contains("É uma série de FORMAÇÃO"));
+    assert!(said.contains("Diferente dos que a empresa já tem"));
     // Again, because the answer got lost, and with other letters.
     for code in ["2026A", "2026a"] {
         let again = format!("599999993\nFT\n{code}\n\n\nsim\n");

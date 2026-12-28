@@ -567,8 +567,8 @@ impl Terminal<'_> {
             "\nEmpresa a criar:\n  NIF              {}\n  Nome             {}\n  Morada           {}\n  \
              Localidade       {} {}\n  Fuso horário     {}\n  Administrador    {} (código de utilizador {})\n\n\
              O NIF não se corrige depois, nem o código de utilizador. O resto, um administrador pode mudar.\n\
-             A empresa fica só em modo de formação: os documentos são para experimentar e não servem de \
-             fatura. Falta a certificação da AT.",
+             Esta empresa é só para desenvolver, com dados inventados. Os documentos não são faturas, e nenhuma empresa \
+             verdadeira pode usar este programa, nem em formação: não está certificado.",
             company.nif,
             clean(details.name),
             clean(details.address),
@@ -625,7 +625,7 @@ impl Terminal<'_> {
 
     fn ask_company(&mut self) -> Result<NewCompany, String> {
         self.say(
-            "Dados da empresa, como vão aparecer nas faturas. Para desistir, Ctrl-C: nada fica gravado \
+            "Dados da empresa, que têm de ser inventados. Para desistir, Ctrl-C: nada fica gravado \
              antes de confirmar.",
         )?;
         let empty = CompanyDetails {
@@ -825,11 +825,12 @@ impl Terminal<'_> {
             code: answer.into(),
             ..with_kind(SERIES_KINDS[0])
         };
+        // The code can't be one that the company uses in another program either (Despacho n.º 8632/2014, 1.8).
+        // A made-up company has no other program. The question has to say it when there are real series.
         asked.code = self.ask(
-            "Código da série, como FORM2026. Diferente das séries que já usa, também noutros programas:",
-            |it| {
-            with_code(it).problems()
-        })?;
+            "Código da série, como FORM2026. Diferente dos que a empresa já tem:",
+            |it| with_code(it).problems(),
+        )?;
         let with_validation = |answer: &str| SeriesAnswers {
             validation_code: answer.into(),
             ..with_kind(SERIES_KINDS[0])
