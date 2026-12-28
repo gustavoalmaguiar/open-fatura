@@ -171,6 +171,8 @@ cargo run -p open-fatura-assinatura -- serve ~/open-fatura-dados/assinatura/priv
 
 Quem conseguir abrir o socket consegue assinar documentos. Em produção, o socket fica numa pasta onde só entram o dono e o grupo da aplicação.
 
+O que o servidor diz ao programa que assina e ao que faz os PDF está em `servidor/protocol/`, uma só vez. Como se escreve outro, ou se muda o protocolo, está em [docs/assinar-e-imprimir.md](docs/assinar-e-imprimir.md).
+
 Programa que faz os PDF. Lê o conteúdo em JSON e escreve o ficheiro. Os testes do servidor guardam os que fazem na pasta que lhes disseres, para os veres.
 
 ```sh
