@@ -24,6 +24,8 @@ Ainda não serve para faturar: o programa não está certificado pela AT e não 
   sudo apt install postgresql-18
   ```
 
+  Se já tiveres outra versão a correr, a 18 fica [na porta livre a seguir à 5432](https://manpages.ubuntu.com/manpages/noble/en/man1/pg_createcluster.1.html), que o `pg_lsclusters` mostra. Se for a 5433, junta `-p 5433` ao `psql` e ao `createdb`, e usa-a também no `~/.pgpass` e em `OPEN_FATURA_DATABASE=postgres://localhost:5433/open_fatura`.
+
   Em macOS, `brew install postgresql@18` e `brew services start postgresql@18`. Os programas dele ficam em `$(brew --prefix postgresql@18)/bin`, que tens de juntar ao `PATH`.
 
 **Todos os comandos correm na pasta do código.** O que é teu, como a chave privada, fica fora dela, em `~/open-fatura-dados`. Uma chave privada nunca pode ir parar a um repositório.

@@ -161,6 +161,13 @@ target/servidor/open-fatura migrate
 target/servidor/open-fatura serve
 ```
 
+O CI segue esse guia num Ubuntu vazio, até ao PDF de uma fatura de formação. Escreve num terminal os blocos tal como lá estão, por isso cada um tem de funcionar sem se mudar nada, a não ser os valores entre `<` e `>`. O primeiro comando diz o que faz a cada bloco e falha se houver algum que não saiba correr. O segundo testa o próprio programa. Nenhum instala nada.
+
+```sh
+scripts/follow_install_guide.py --list
+scripts/test_follow_install_guide.py
+```
+
 Programa de assinatura, para experimentar. Usa sempre uma chave feita na hora, fora do repositório: dentro de um, o programa não a cria.
 
 ```sh
