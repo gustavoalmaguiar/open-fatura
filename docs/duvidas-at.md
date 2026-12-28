@@ -148,7 +148,7 @@ Por agora, a empresa fica parada.
 
 **4.10. Enviado o relato técnico, a empresa pode emitir logo? E, enquanto está parada, passa faturas em impressos de tipografia?** A lei impede o uso do programa até o produtor "produzir relato técnico" (Decreto-Lei n.º 28/2019, artigo 11.º, n.º 2, alínea c)). A AT disse que o relato se envia (4.5), mas não se é preciso esperar por uma resposta. Os impressos são para os casos de "inoperacionalidade do programa" (artigo 4.º, n.º 4), que a AT diz existir "quando o acesso a este se mostre inviável", como numa avaria ou sem eletricidade ([Ofício-Circulado n.º 30213/2019](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/instrucoes_administrativas/Documents/Oficio_Circulado_30213_2019.pdf), ponto 7, lido a 28 de dezembro de 2026). Aqui há acesso, mas o programa recusa emitir porque a lei o manda.
 Lemos que sim às duas. À primeira, porque a lei só pede que o relato exista. À segunda, porque a empresa continua obrigada a faturar e não encontrámos outro meio.
-Por agora, o programa diz a quem tenta emitir que use os impressos, e ainda não há maneira de reabrir uma empresa.
+Por agora, o programa diz a quem tenta emitir que use os impressos, se tiver de faturar entretanto, e ainda não há maneira de reabrir uma empresa.
 
 ## Pedido 5: credenciais, acessos, modelos de impressão e recibos
 
