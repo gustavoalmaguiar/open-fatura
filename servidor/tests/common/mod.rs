@@ -15,7 +15,7 @@ use sha2::{Digest, Sha256};
 use sqlx::postgres::{PgConnectOptions, PgConnection, PgPool, PgPoolOptions};
 use sqlx::{AssertSqlSafe, Connection, Executor, Row};
 use std::fs;
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
 use std::os::unix::fs::DirBuilderExt;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -47,6 +47,7 @@ impl Server {
         let _ = fs::remove_dir_all(&folder);
         // Whoever gets to the socket can run programs as whoever runs the tests.
         fs::DirBuilder::new().mode(0o700).create(&folder).unwrap();
+        make_apart(&folder);
         let made = Command::new("initdb")
             .args([
                 "--no-sync",
@@ -62,7 +63,7 @@ impl Server {
             .expect("the Postgres 18 programs must be in PATH");
         assert!(made.success());
         let server = Self {
-            process: run(&folder),
+            process: run(&folder).unwrap(),
             folder,
         };
         let mut admin = server.connect_to("postgres", ADMIN).await;
@@ -160,7 +161,7 @@ impl Server {
     /// like the programs that keep services running.
     pub fn restart(&mut self) {
         let start = Instant::now();
-        self.process = run(&self.folder);
+        self.process = run(&self.folder).unwrap();
         loop {
             let ended = self.process.try_wait().unwrap().is_some();
             let log = fs::read_to_string(self.folder.join("log")).unwrap();
@@ -170,10 +171,41 @@ impl Server {
             }
             assert!(start.elapsed().as_secs() < 10, "{log}");
             if ended {
-                self.process = run(&self.folder);
+                self.process = run(&self.folder).unwrap();
             }
             std::thread::sleep(Duration::from_millis(1));
         }
+    }
+
+    /// Whether another server took the place of the one that was killed. A test may be failing already, so this
+    /// can't panic.
+    fn take_back(&mut self) -> bool {
+        let start = Instant::now();
+        while start.elapsed().as_secs() < 10 {
+            // A process of the old one may still be dying, and then this one ends by itself.
+            if let Ok(Some(_)) = self.process.try_wait() {
+                let Ok(process) = run(&self.folder) else {
+                    return false;
+                };
+                self.process = process;
+            }
+            let log = fs::read_to_string(self.folder.join("log"));
+            if log.is_ok_and(|log| log.contains("database system was")) {
+                self.quit();
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        self.quit();
+        false
+    }
+
+    fn quit(&mut self) {
+        // SIGQUIT: stop at once. What's in the folder doesn't matter any more.
+        let _ = Command::new("kill")
+            .args(["-QUIT", &self.process.id().to_string()])
+            .status();
+        let _ = self.process.wait();
     }
 
     fn options(&self, database: &str, role: &str) -> PgConnectOptions {
@@ -198,22 +230,40 @@ impl Server {
 impl Drop for Server {
     fn drop(&mut self) {
         if let Ok(Some(_)) = self.process.try_wait() {
-            // After `crash`, only another server in the same folder would give the memory back.
-            if let Some(memory) = self.memory() {
+            // After `crash`, only another server in the same folder gives back the memory and, on a Mac, the
+            // semaphores.
+            if let Some(memory) = self.memory()
+                && !self.take_back()
+            {
+                eprintln!("a killed Postgres left its semaphores behind");
                 let _ = Command::new("ipcrm").args(["-m", &memory]).status();
             }
         } else {
-            // SIGQUIT: stop at once. What's in the folder doesn't matter any more.
-            let _ = Command::new("kill")
-                .args(["-QUIT", &self.process.id().to_string()])
-                .status();
-            let _ = self.process.wait();
+            self.quit();
         }
         let _ = fs::remove_dir_all(&self.folder);
     }
 }
 
-fn run(folder: &Path) -> Child {
+/// Makes the folder of the data. On a Mac, a server numbers its semaphores from the number of this folder, one
+/// after the other, and skips the ones of a server that is running. Far from the others, a server always finds
+/// the ones of the server that was there before it.
+fn make_apart(folder: &Path) {
+    // Until the end of this function, and also for the tests that run in other programs.
+    let everyone = fs::File::open("/tmp").unwrap();
+    everyone.lock().unwrap();
+    let apart = folder.join("apart");
+    fs::create_dir(&apart).unwrap();
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .create(folder.join("data"))
+        .unwrap();
+    for number in 0..32 {
+        fs::File::create(apart.join(number.to_string())).unwrap();
+    }
+}
+
+fn run(folder: &Path) -> io::Result<Child> {
     Command::new("postgres")
         .arg("-D")
         .arg(folder.join("data"))
@@ -223,9 +273,8 @@ fn run(folder: &Path) -> Child {
         // `restart` reads the log.
         .args(["-c", "logging_collector=off"])
         .stdout(Stdio::null())
-        .stderr(fs::File::create(folder.join("log")).unwrap())
+        .stderr(fs::File::create(folder.join("log"))?)
         .spawn()
-        .unwrap()
 }
 
 /// The signing program, in a process of its own, with a key made on the spot.
