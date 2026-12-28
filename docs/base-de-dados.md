@@ -224,7 +224,7 @@ Nos dois casos, a assinatura não bate certo com o documento. Mas uma chave troc
 | A chave dessa versão fez a assinatura, mas para outros dados | O documento foi alterado |
 | Outra chave, que já deu provas, fez a assinatura | A versão da chave foi alterada |
 | Nenhuma chave a fez, e a dessa versão já deu provas noutro documento | A assinatura foi alterada |
-| Nenhuma chave a fez, e a dessa versão ainda não deu provas | Não se sabe. A empresa não pára, mas o documento não se mostra nem se emite a seguir a ele |
+| Nenhuma chave a fez, e a dessa versão ainda não deu provas | Não se sabe. A empresa não pára, mas o documento não se mostra nem se emite a seguir a ele. As outras séries continuam, até alguém [confirmar a chave](servidor-http.md#arrancar-e-parar) |
 
 Uma chave dá provas quando fez a assinatura de um documento, de qualquer empresa, que diz ser da versão dela. Com RSA, a chave pública chega para saber se uma assinatura foi feita pelo seu par, mesmo sem saber para quê (`PublicKey::made`, no motor).
 
