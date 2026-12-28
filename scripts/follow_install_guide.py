@@ -480,7 +480,8 @@ def read_pdf(file):
         raise Failed(f"there is no {file}")
     # Only now, so that the guide never depends on it.
     subprocess.run(["sudo", "apt-get", "install", "--yes", "--quiet", "--no-install-recommends", "poppler-utils"], check=True)
-    done = subprocess.run(["pdftotext", "-layout", str(file), "-"], stdout=subprocess.PIPE, text=True)
+    # In the order it was written. By position, the watermark falls between a name and its amount.
+    done = subprocess.run(["pdftotext", "-raw", str(file), "-"], stdout=subprocess.PIPE, text=True)
     if done.returncode:
         raise Failed(f"the PDF doesn't open: pdftotext ended with {done.returncode}")
     return done.stdout
