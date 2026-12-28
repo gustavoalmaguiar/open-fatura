@@ -16,7 +16,11 @@ fn left_over(server: &Connected) -> usize {
 }
 
 async fn is_empty_soon(server: &Connected) {
-    let limit = Instant::now() + LONG;
+    is_empty_in(server, LONG).await;
+}
+
+async fn is_empty_in(server: &Connected, time: Duration) {
+    let limit = Instant::now() + time;
     while left_over(server) > 0 {
         assert!(Instant::now() < limit, "the file stays there");
         sleep(SHORT / 10).await;
@@ -280,8 +284,8 @@ async fn a_file_that_takes_too_long_is_given_up() {
     let mut admin = stop_exports(&server).await;
     let got = server.send(&ask).await;
     got.refuses(Request::ExportSaft, Code::InternalError);
-    // What stopped it is still there.
-    is_empty_soon(&server).await;
+    // What stopped it is still there. By itself, it would only end after waiting for Postgres for 10 seconds.
+    is_empty_in(&server, LONG / 4).await;
     admin.execute("rollback").await.unwrap();
     assert_eq!(server.send_until(&ask, 200).await.status, 200);
     // The log never says that there was a file if there wasn't.
