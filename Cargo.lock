@@ -2411,6 +2411,7 @@ version = "0.0.0"
 dependencies = [
  "argon2",
  "base64ct",
+ "futures-util",
  "getrandom 0.4.4",
  "open-fatura-motor",
  "open-fatura-servidor-protocol",

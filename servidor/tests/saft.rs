@@ -12,7 +12,7 @@ use open_fatura_servidor::{
     Access, AccessError, CustomerContent, Document, Export, ExportRequest, Invitation, IssueError,
     Issuer, Keys, Period, Producer, Role, Session, SessionLimits,
 };
-use sqlx::{Executor, PgConnection, Row};
+use sqlx::{AssertSqlSafe, Executor, PgConnection, Row};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
@@ -631,7 +631,7 @@ async fn a_company_that_stops_half_way_has_no_file() {
     assert_eq!(files(&it), Vec::<String>::new());
 }
 
-/// Everything is read a thousand rows at a time.
+/// Each query reads a thousand rows.
 #[tokio::test]
 async fn a_file_with_many_documents_and_customers() {
     let mut it = setup().await;
@@ -640,17 +640,89 @@ async fn a_file_with_many_documents_and_customers() {
         select id, 'N' || n, 'Sem NIF', 'Rua Um', 'Porto', '4000-001', 'PT'
         from companies, generate_series(1, 1001) n";
     it.company.run(&mut it.app, customers).await.unwrap();
+    let mut documents = Vec::new();
     for number in 1..=1001 {
         let to = format!(
             "update drafts set customer_id = (select id from customers where code = 'N{number}')"
         );
-        issue(&mut it, "2026-01-01", &to).await;
+        documents.push(issue(&mut it, "2026-01-01", &to).await);
     }
-    let (export, text) = export(&it, YEAR).await.unwrap();
-    assert_eq!(export.documents, 1001);
+    let (file, text) = export(&it, YEAR).await.unwrap();
+    assert_eq!(file.documents, 1001);
     assert_eq!(all(&text, "Customer").len(), 1001);
     assert_eq!(all(&text, "Invoice").len(), 1001);
     assert_eq!(all(&text, "TotalCredit"), ["105120.015"]);
+
+    // The last document of a query and the first one of the next. Each one goes to the other series and back.
+    documents.push(issue(&mut it, "2026-01-01", "").await);
+    for missing in [1000, 1001] {
+        let [from, to] = [it.company.series[0], it.company.series[1]];
+        let moves = |from, to| {
+            format!(
+                "update documents set series_id = '{to}'
+                 where series_id = '{from}' and number = {missing}"
+            )
+        };
+        it.tamper(&moves(from, to)).await;
+        let problems = it.checker.verify(it.company.id).await.unwrap();
+        let next = format!("FT A/{}: ", missing + 1);
+        assert!(problems[0].starts_with(&next), "{problems:?}");
+        it.tamper(&moves(to, from)).await;
+    }
+    assert!(it.checker.verify(it.company.id).await.unwrap().is_empty());
+
+    // A number that is there twice, at the start, in the middle and at the end of what a query reads. Both
+    // documents have the right hash, so only the order of the numbers shows it.
+    let mut admin = it.server.connect(ADMIN).await;
+    let alone = "set session_replication_role = replica;
+        delete from integrity_failures;
+        alter table documents drop constraint documents_company_id_series_id_number_key";
+    admin.execute(alone).await.unwrap();
+    for number in [1, 500, 1000, 1001, 1002] {
+        let mut copy = documents[number - 1].clone();
+        let original = std::mem::replace(&mut copy.id, Uuid::now_v7());
+        let id = copy.id;
+        let add = format!(
+            "insert into documents select (jsonb_populate_record(d, '{{\"id\": \"{id}\"}}')).*
+                 from documents d where id = '{original}';
+             insert into document_lines
+                 select (jsonb_populate_record(l, '{{\"document_id\": \"{id}\"}}')).*
+                 from document_lines l where document_id = '{original}'"
+        );
+        admin.execute(AssertSqlSafe(add)).await.unwrap();
+        it.replace(&mut copy).await;
+        // Only the query of the file sees it, or the check would find it first.
+        let hide = format!(
+            "create policy hidden on documents as restrictive for select
+                 using (id <> '{id}' or strpos(current_query(), 'as cancellation') > 0);
+             create policy hidden on document_lines as restrictive for select
+                 using (document_id <> '{id}' or strpos(current_query(), 'as cancellation') > 0)"
+        );
+        admin.execute(AssertSqlSafe(hide)).await.unwrap();
+        let result = export(&it, YEAR).await;
+        assert!(
+            matches!(result, Err(IssueError::Invalid(_))),
+            "{number}: {:?}",
+            result.map(|(export, _)| export)
+        );
+        let show = "drop policy hidden on documents; drop policy hidden on document_lines";
+        admin.execute(show).await.unwrap();
+        let found = it.checker.verify(it.company.id).await;
+        if number == documents.len() {
+            // Nobody can say which one is the last of the series, so there is an error instead.
+            assert!(matches!(found, Err(IssueError::Database(_))), "{found:?}");
+        } else {
+            let twice = format!("FT A/{number}: ");
+            assert!(found.unwrap()[0].starts_with(&twice), "{number}");
+        }
+        let take_away = format!(
+            "delete from document_lines where document_id = '{id}';
+             delete from documents where id = '{id}';
+             delete from integrity_failures"
+        );
+        admin.execute(AssertSqlSafe(take_away)).await.unwrap();
+    }
+    assert_eq!(export(&it, YEAR).await.unwrap().0.documents, 1002);
 }
 
 /// It reads everything as it was when it started, but the log has to say who exported.
