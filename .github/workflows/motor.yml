@@ -77,12 +77,6 @@ jobs:
           scripts/fetch-postgres-for-ci.sh "$RUNNER_TEMP/postgres"
           echo "$RUNNER_TEMP/postgres/usr/lib/postgresql/18/bin" >> "$GITHUB_PATH"
       - run: scripts/ci_jobs.py test server
-      # The tests use the one that is only for tests. This is so that both print the same words.
-      - name: Print again with the program that draws the invoices
-        run: |
-          cargo build --locked -p open-fatura-impressao
-          OPEN_FATURA_TEST_PRINTING="$PWD/target/debug/open-fatura-impressao" \
-            cargo test --locked -p open-fatura-servidor --test printing
 
   # Half of the time of the server, in a few files of tests. scripts/ci_jobs.py says which.
   server-long:

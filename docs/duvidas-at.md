@@ -12,7 +12,7 @@ Os textos oficiais não respondem a estas perguntas ou deixam mais do que uma le
 | 6 | Modo de formação e ficheiros da AT | Respondido a 28 de dezembro de 2026, em parte. Da 6.7 à 6.13 e a 6.15, por enviar |
 | 7 | Notas de crédito e de débito | Por enviar |
 
-**O que as respostas mudam, e ainda não está feito:** servir várias empresas, cada uma com a sua base de dados e a sua entrada (4.4), a assinatura dos recibos no papel (5.6), `assinatura/` e `impressao/` fora deste repositório (pedido 2), mais casas decimais e o arredondamento por taxa revisto (3.3 e 3.4), e séries novas se mudar quem produz o programa (6.14). E nada se abre ao público antes da certificação (6.1).
+**O que as respostas mudam, e ainda não está feito:** servir várias empresas, cada uma com a sua base de dados e a sua entrada (4.4), a assinatura dos recibos no papel (5.6), mais casas decimais e o arredondamento por taxa revisto (3.3 e 3.4), e séries novas se mudar quem produz o programa (6.14). E nada se abre ao público antes da certificação (6.1).
 
 **Por enviar não quer dizer que se vá enviar.** A AT respondeu que cabe ao produtor interpretar as normas, com competências próprias ou apoio especializado. As dúvidas que restam vão primeiro a um especialista.
 
@@ -49,10 +49,10 @@ A AT respondeu a 28 de dezembro de 2026, com dois documentos em anexo. Sobre pro
 
 Sobre o que não respondeu, disse que cabe ao produtor interpretar as normas, com competências próprias ou apoio especializado.
 
-**O que falta fazer por causa disto:**
+**O que mudou por causa disto:**
 
-- **Tirar `assinatura/` deste repositório.** Ainda cá está. Nunca assinou uma fatura real nem teve uma chave verdadeira. Fica um assinante só para os testes, com uma chave que se deita fora. O que já foi publicado continua no histórico, por isso o módulo que assinar faturas reais não pode depender de este ser segredo. O que tem de ser secreto é a chave.
-- **Tirar também `impressao/`,** que desenha as faturas. A AT admite que se publique código com o aviso, mas diz que as fontes dos modelos não se distribuem. Não é claro se isso proíbe publicá-las ou só entregá-las com o programa certificado. Seguimos a leitura mais estrita.
+- **`assinatura/` saiu deste repositório.** Nunca assinou uma fatura real nem teve uma chave verdadeira. Fica um assinante só para os testes, com uma chave que se deita fora. O que já foi publicado continua no histórico, por isso o módulo que assinar faturas reais não pode depender de este ser segredo. O que tem de ser secreto é a chave.
+- **`impressao/`, que desenha as faturas, também saiu.** A AT admite que se publique código com o aviso, mas diz que as fontes dos modelos não se distribuem. Não é claro se isso proíbe publicá-las ou só entregá-las com o programa certificado. Daqui em diante, seguimos a leitura mais estrita e não as publicamos. **As que já foram publicadas continuam no histórico do Git.** Se têm de sair também de lá é dúvida para um especialista (2.7).
 
 **2.1. É produtor quem publica as versões e tem a chave, mesmo que outras pessoas tenham escrito parte do código?** O anexo diz que o certificado é emitido em nome de quem tem os direitos de autor do programa. Não diz o que acontece quando são de várias pessoas, e aqui quem contribui continua dono do que escreveu.
 Por agora, não se junta código de outras pessoas ao programa até isto estar resolvido.
@@ -71,8 +71,8 @@ Por agora, assumimos que sim.
 **2.6. As perguntas frequentes de 2010 sobre certificação continuam válidas?** Só as encontrámos num site que não é da AT. Ela não disse se continuam válidas: respondeu que o produtor deve repudiar as fontes que não sejam fidedignas.
 Não servem de fonte.
 
-**2.7. O que conta como "fontes" dos modelos das faturas?** Esta é para um especialista em certificação. A AT diz que os relatórios, incluindo as faturas, "são disponibilizados em versão compilada, não sendo distribuídas as 'fontes'". Não diz se isso é só o desenho da página ou também o código que junta o que ela leva.
-Por agora, seguimos a leitura estrita no que se publica e uma mais larga no que conta como "fonte". A estrita: a AT podia querer dizer só que as fontes não vão com o programa certificado, e nós também não as publicamos. A larga: tomamos por "fonte" só o desenho, que diz onde fica cada coisa, com que letra e com que tamanho. O código que escolhe as palavras e faz as contas fica público, porque é a lei aplicada a cada documento, e sem ele ninguém podia conferir se o programa a cumpre. É uma leitura nossa. Está em `servidor/src/print.rs`, e quem desenha é [outro programa](assinar-e-imprimir.md).
+**2.7. O que conta como "fontes" dos modelos das faturas?** Esta é para um especialista em certificação. A AT diz que os relatórios, incluindo as faturas, "são disponibilizados em versão compilada, não sendo distribuídas as 'fontes'". Não diz se isso é só o desenho da página ou também o código que junta o que ela leva. Nem diz o que fazer às que já foram publicadas, que continuam no histórico do Git.
+Por agora, seguimos a leitura estrita no que se publica e uma mais larga no que conta como "fonte". A estrita: a AT podia querer dizer só que as fontes não vão com o programa certificado, e nós também deixámos de as publicar. As antigas ficam no histórico, porque apagá-las de lá não as tirava a quem já as tem. A larga: tomamos por "fonte" só o desenho, que diz onde fica cada coisa, com que letra e com que tamanho. O código que escolhe as palavras e faz as contas fica público, porque é a lei aplicada a cada documento, e sem ele ninguém podia conferir se o programa a cumpre. É uma leitura nossa. Está em `servidor/src/print.rs`, e quem desenha é [outro programa](assinar-e-imprimir.md).
 
 **2.8. Um assinante só para testes é "o módulo da assinatura"?** Também é para um especialista em certificação. A AT diz que "o módulo da assinatura não será disponibilizado". O servidor não se consegue testar sem alguma coisa que assine, por isso fica aqui um programa que o faz.
 Por agora, lemos que não é: esse módulo é o que assina documentos com a chave do produtor, e este não tem maneira de a receber. A chave dele nasce quando arranca, nunca é escrita e acaba com ele. **O que protege é o servidor:** recusa as chaves deste programa em qualquer versão com um produtor verdadeiro. É uma leitura nossa. Está em `testes/src/signing.rs`.
@@ -221,7 +221,7 @@ Por agora, tem um, com os dados da última venda. Está em `servidor/src/saft.rs
 Por agora, vão só os quatro caracteres, sem mais nada. Está em `servidor/src/print.rs`.
 
 **6.10. Os 30 x 30 milímetros do código QR incluem a margem de segurança?** As especificações técnicas pedem um mínimo de 30 x 30 mm e uma margem de 0,25 cm (secção 2), e não dizem se uma conta com a outra.
-Por agora, não incluem: o código tem pelo menos 30 mm sem a margem. Está em `impressao/src/qr.rs`.
+Por agora, não incluem: o código tem pelo menos 30 mm sem a margem. Está no programa que desenha as faturas, que não está neste repositório (pedido 2).
 
 **6.11. Voltar a enviar o mesmo PDF por email é uma 2.ª via?** O Despacho manda dizer que uma 2.ª via não é o original (2.2.15), mas não diz o que ela é quando o documento é um ficheiro.
 Por agora, só o primeiro PDF que o programa faz é o original. Todos os outros dizem que são 2.ª via. Reenviar o ficheiro que se guardou da primeira vez não passa pelo programa. Está em `servidor/src/print.rs`.
