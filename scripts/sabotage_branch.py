@@ -4,7 +4,7 @@
 
 For .github/workflows/sabotage-branch.yml, which runs each of these in a job:
 
-    BRANCH=... NAMES=... scripts/sabotage_branch.py plan      which ones, and in which job
+    BRANCH=... NAMES=... WHOLE_FILES=... scripts/sabotage_branch.py plan      which ones, and in which job
     JOB=... scripts/sabotage_branch.py run FILE               the ones of a job, with sabotage.py
     COMMIT=... JOBS=... scripts/sabotage_branch.py report FOLDER     one table with all of them
 
@@ -14,6 +14,7 @@ What whoever asks writes only comes in variables, never in a command.
 import html
 import json
 import os
+import re
 import sys
 from pathlib import Path
 from subprocess import PIPE, run as execute
@@ -26,6 +27,8 @@ JOBS = 8
 LEAST = 5
 # More would leave everyone else waiting for hours.
 MOST = 200
+# How many lines away from a change a sabotage is still about it.
+NEAR = 20
 
 
 def git(*arguments):
@@ -39,11 +42,26 @@ def entries_of(commit):
     return values.get("SABOTAGES", [])
 
 
-def choose(commit, names):
-    """The entries of a commit with any of these in the name.
+def changes(base, commit, file):
+    """The lines of a file that are new or changed in a commit, as pairs of the first and the last one."""
+    found = git("diff", "--unified=0", "--no-renames", base, commit, "--", file)
+    hunks = re.findall(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@", found, re.MULTILINE)
+    return [(int(first), int(first) + max(int(count or 1), 1) - 1) for first, count in hunks]
 
-    Without names, the ones that the branch adds or changes, and then the ones about the files that it changes:
-    those still apply, but may no longer build, or no longer break anything.
+
+def is_near(entry, text, changed):
+    """Whether what the entry breaks is at a few lines from one of the changes."""
+    first = text.partition(entry[2])[0].count("\n") + 1
+    last = first + entry[2].count("\n")
+    return any(start - NEAR <= last and first <= end + NEAR for start, end in changed)
+
+
+def choose(commit, names, whole_files=False):
+    """The entries of a commit with any of these in the name, and how many others are about the same files.
+
+    Without names, the ones that the branch adds or changes, and then the ones near something that it changes:
+    those still apply, but may no longer build, or no longer break anything. The others about the same files can
+    be hundreds, and only come if someone asks.
     """
     entries = entries_of(commit)
     parts = [part.strip() for line in names.splitlines() for part in line.split(";") if part.strip()]
@@ -51,12 +69,17 @@ def choose(commit, names):
         if not any(part in entry[0] for entry in entries):
             sys.exit(f"ERROR: no sabotage of the branch has this in its name: {part}")
     if parts:
-        return [entry for entry in entries if any(part in entry[0] for part in parts)]
+        return [entry for entry in entries if any(part in entry[0] for part in parts)], 0
     base = git("merge-base", "origin/main", commit)
     before = {entry[0]: entry for entry in entries_of(base)}
     files = git("diff", "--name-only", "--no-renames", base, commit).splitlines()
     own = [entry for entry in entries if before.get(entry[0]) != entry]
-    return own + [entry for entry in entries if before.get(entry[0]) == entry and entry[1] in files]
+    others = [entry for entry in entries if before.get(entry[0]) == entry and entry[1] in files]
+    texts = {file: git("show", f"{commit}:{file}") for file in {entry[1] for entry in others}}
+    changed = {file: changes(base, commit, file) for file in texts}
+    near = [entry for entry in others if is_near(entry, texts[entry[1]], changed[entry[1]])]
+    far = [entry for entry in others if entry not in near]
+    return (own + near + far, 0) if whole_files else (own + near, len(far))
 
 
 def divide(entries):
@@ -75,18 +98,21 @@ def write(variable, text):
         file.write(text)
 
 
-def plan(branch, names):
+def plan(branch, names, whole_files):
     # Only one of the branches of this repository, with its whole name. A commit could be of anyone's copy.
     if branch not in git("for-each-ref", "--format=%(refname:lstrip=3)", "refs/remotes/origin").splitlines():
         sys.exit(f"ERROR: this repository has no branch called {branch}")
     commit = git("rev-parse", f"refs/remotes/origin/{branch}")
-    entries = choose(commit, names)
+    entries, far = choose(commit, names, whole_files)
     if not entries:
-        sys.exit("ERROR: this branch changes no sabotage, and nothing that one breaks. Say which ones to run")
+        more = f" There are {far} about the files that it changes: ask for whole_files" if far else ""
+        sys.exit(f"ERROR: this branch changes no sabotage, and nothing near one. Say which ones to run.{more}")
     jobs = divide(entries[:MOST])
     says = f"{min(len(entries), MOST)} sabotages of {commit}, in {len(jobs)} jobs"
     if len(entries) > MOST:
         says += f". {len(entries) - MOST} were left out, because the most is {MOST}. Ask for them by their names"
+    if far:
+        says += f". Another {far} are about the same files, but not near what changed: ask for whole_files"
     print(says)
     write("GITHUB_STEP_SUMMARY", f"{says}\n\n")
     write("GITHUB_OUTPUT", f"commit={commit}\njobs={json.dumps(jobs)}\n")
@@ -139,7 +165,7 @@ def report(folder):
 
 def main(arguments):
     if arguments == ["plan"]:
-        return plan(os.environ["BRANCH"], os.environ["NAMES"])
+        return plan(os.environ["BRANCH"], os.environ["NAMES"], os.environ["WHOLE_FILES"] == "true")
     if len(arguments) == 2 and arguments[0] in ("run", "report"):
         return {"run": run, "report": report}[arguments[0]](arguments[1])
     return __doc__

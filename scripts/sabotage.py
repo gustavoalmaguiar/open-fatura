@@ -67,7 +67,9 @@ ROOT = Path(os.environ.get("SABOTAGE_ROOT", HERE)).resolve()
 LIST_FILE = next(ROOT.glob("servidor/sabotages.py"), ROOT / "sabotages.py")
 LIST = runpy.run_path(str(LIST_FILE))
 CAUGHT_FILE = LIST_FILE.with_name("sabotages-caught.json")
-CAUGHT = json.loads(CAUGHT_FILE.read_text()) if CAUGHT_FILE.exists() else {}
+# An older copy of this repository doesn't have it, but the names are the same, and a wrong one only costs time.
+KNOWN_FILE = CAUGHT_FILE if CAUGHT_FILE.exists() else HERE / "servidor" / CAUGHT_FILE.name
+CAUGHT = json.loads(KNOWN_FILE.read_text()) if KNOWN_FILE.exists() else {}
 COPIES = ROOT / ".cache" / "sabotages"
 # An old branch can have a list without them, and then every package counts.
 PACKAGES = [part for name in LIST.get("PACKAGES", []) for part in ("-p", name)]
@@ -320,7 +322,7 @@ def guess(entry, known, entries):
 def stale():
     """What the file with the tests says that can't be true any more."""
     entries = {entry[0]: entry for entry in LIST["SABOTAGES"]}
-    for name, test in CAUGHT.items():
+    for name, test in CAUGHT.items() if KNOWN_FILE == CAUGHT_FILE else []:
         if name not in entries:
             yield f"{name}: it's in {CAUGHT_FILE.name}, but not in the list. Take it out"
         elif not has_test(entries[name][4], test):

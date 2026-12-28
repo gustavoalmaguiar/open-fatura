@@ -17,8 +17,12 @@ on:
         required: true
         type: string
       names:
-        description: Parts of their names, with ; between them. If empty, the ones about what the branch changes
+        description: Parts of their names, with ; between them. If empty, the ones near what the branch changes
         type: string
+      whole_files:
+        description: Without names, also the others about the same files. They can be hundreds
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -49,6 +53,7 @@ jobs:
         env:
           BRANCH: ${{ inputs.branch }}
           NAMES: ${{ inputs.names }}
+          WHOLE_FILES: ${{ inputs.whole_files }}
         run: scripts/sabotage_branch.py plan
 
   run:

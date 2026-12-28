@@ -209,6 +209,18 @@ echo "test result: ok. 2 passed; 0 failed"
         # Without anything broken, all the ones of the entry. Then only that one, twice.
         self.assertEqual(asked, ["--lib", "--lib -- --exact slow", "--lib -- --exact slow"])
 
+    def test_an_older_copy_uses_the_file_of_this_one(self):
+        code = self.folder / "code"
+        shutil.copytree(self.folder / "servidor", code / "servidor")
+        self.file.write_text('{"one": "slow", "gone": "slow"}')
+        self.environment["SABOTAGE_ROOT"] = str(code)
+        # What this one has and the other doesn't isn't a mistake of the other.
+        self.assertEqual(self.run_it("--check")[0], 0)
+        done = self.run_it()
+        self.assertRegex(done[1], r"one: caught by slow \(")
+        said = (code / ".cache" / "sabotages" / "0" / "asked.txt").read_text()
+        self.assertIn("--lib -- --exact slow", said.splitlines()[1])
+
     def test_goes_on_and_says_so_when_that_one_no_longer_notices(self):
         self.file.write_text('{"one": "other"}')
         code, said, asked = self.run_it()
@@ -368,8 +380,9 @@ class OnRequest(unittest.TestCase):
         )
         return done.returncode, done.stdout
 
-    def plan(self, branch, names=""):
-        code, said = self.step("sabotage_branch.py plan", self.repository, BRANCH=branch, NAMES=names)
+    def plan(self, branch, names="", whole_files="false"):
+        asked = {"BRANCH": branch, "NAMES": names, "WHOLE_FILES": whole_files}
+        code, said = self.step("sabotage_branch.py plan", self.repository, **asked)
         written = dict(line.split("=", 1) for line in (self.folder / "GITHUB_OUTPUT").read_text().splitlines())
         return code, said, written.get("commit"), json.loads(written.get("jobs", "[]"))
 
@@ -378,18 +391,28 @@ class OnRequest(unittest.TestCase):
         self.assertEqual((code, commit), (0, self.wanted), said)
         self.assertEqual(sorted(name for job in jobs for name in job["names"]), sorted([self.new[0], "old 1"]))
 
-    def test_chooses_what_is_about_the_files_that_the_branch_changes(self):
+    def test_chooses_what_is_near_the_changes_of_the_branch(self):
+        def text(change="", start=""):
+            lines = [f"line {number}." + (change if number == 100 else "") for number in range(1, 201)]
+            return start + "\n".join(lines)
+
         files = ["code.txt", "more.txt"]
-        entries = [(f"{file} {number}", file, "good", "noticed", []) for file in files for number in range(150)]
-        self.commit("main", entries, {"more.txt": "good"})
-        wanted = self.commit("many", [*entries, self.new], {"code.txt": "other"})
+        entries = [(f"{file} {at}", file, f"line {at}.", "x", []) for file in files for at in range(1, 201)]
+        self.commit("main", entries, {file: text() for file in files})
+        # Two lines more at the start move the others, and nothing changes in the other file.
+        wanted = self.commit("many", [*entries, self.new], {"code.txt": text(" changed", "new\nnew\n")})
         code, said, commit, jobs = self.plan("many")
         chosen = [name for job in jobs for name in job["names"]]
         self.assertEqual((code, commit), (0, wanted), said)
-        # First its own, and then as many as fit of the ones about what it changes.
-        self.assertIn(self.new[0], chosen)
-        self.assertEqual(len(chosen), 151)
-        self.assertTrue(all(name.startswith("code.txt") for name in chosen if name != self.new[0]))
+        near = [*range(1, 21), *range(80, 121)]
+        self.assertEqual(sorted(chosen), sorted([self.new[0], *(f"code.txt {at}" for at in near)]))
+        self.assertIn(f"Another {200 - len(near)} are about the same files", said)
+        # All of them, first the ones that matter most, and as many as fit.
+        code, said, _, jobs = self.plan("many", whole_files="true")
+        everyone = [name for job in jobs for name in job["names"]]
+        self.assertEqual((code, len(everyone)), (0, 200), said)
+        self.assertLess(set(chosen), set(everyone))
+        self.assertIn("1 were left out", said)
 
     def test_chooses_by_parts_of_the_names(self):
         code, said, _, jobs = self.plan("one", " old 1 ;\nnew ")
