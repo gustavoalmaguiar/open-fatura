@@ -264,7 +264,26 @@ Os ecrãs gravam o rascunho enquanto a pessoa escreve, mesmo com linhas por acab
 
 ## Fichas de clientes e artigos
 
-`Issuer::create_customer`, `change_customer`, `create_product` e `change_product` recusam já o que nenhum documento poderia ter, como um nome com 101 caracteres ou um país por extenso. Os avisos sobre o NIF e a morada aparecem também aqui, porque depois do primeiro documento o NIF já não muda. Uma morada que não se conhece fica vazia na ficha. No documento fica gravado `Desconhecido`, que também vai no SAF-T, e o PDF não a mostra. O que um documento já bloqueou não se recusa se ficar igual, mesmo que hoje não fosse aceite: ninguém o pode corrigir, e assim o resto da ficha continua a poder mudar.
+`Issuer::create_customer`, `change_customer`, `create_product` e `change_product` recusam já o que nenhum documento poderia ter, como um nome com 101 caracteres ou um país por extenso. Os avisos sobre o NIF e a morada aparecem também aqui, porque depois do primeiro documento pode ser tarde para corrigir. Uma morada que não se conhece fica vazia na ficha. No documento fica gravado `Desconhecido`, que também vai no SAF-T, e o PDF não a mostra.
+
+**O que o primeiro documento bloqueia**
+
+| Campo | Regra do Despacho |
+|---|---|
+| O NIF | Já não muda. Só se pode acrescentar, se faltar ou for `999999990` (3.3.3) |
+| O nome de um cliente sem NIF | Já não muda, até alguém acrescentar o NIF (3.3.4). Pode mudar nessa mesma gravação |
+| A descrição de um artigo | Já não muda (3.3.5). Uma linha pode levar outra |
+
+O código também não muda, por escolha nossa. O que ficou bloqueado não se recusa se ficar igual, mesmo que hoje não fosse aceite: ninguém o pode corrigir, e assim o resto da ficha continua a poder mudar.
+
+Uma ficha antiga pode ter bloqueado um NIF ou um nome que já não se consegue emitir. No nome, acrescenta-se o NIF e corrige-se o nome ao mesmo tempo: gravar só o NIF é recusado, porque o nome continua errado. Se não houver NIF, ou se for ele que está errado, cria-se outra ficha para o mesmo cliente.
+
+**Depois de criar outra ficha**, o programa trata as duas como clientes diferentes:
+
+- as faturas antigas ficam na ficha antiga, e as notas sobre elas continuam a sair com os dados que lá estão;
+- a lista de documentos do cliente e os valores por receber ficam separados;
+- um recibo é de uma só ficha ([contrato](contrato.md)). Um pagamento de faturas das duas pede dois recibos;
+- o SAF-T pode levar dois clientes com o mesmo NIF. A Portaria n.º 302/2016 só proíbe repetir o código (anexo I, 2.2.1).
 
 **Códigos por escolher.** Quem não escrever um código recebe o próximo de uma contagem da empresa, que começa em 1, salta os que já existem e nunca repete um que já deu. Não parte do código mais alto que lá está, porque esse pode ser um NIF, e o seguinte seria o NIF de outra pessoa. Se alguém escrever à mão o mesmo código nesse instante, o servidor escolhe outro.
 
@@ -311,7 +330,7 @@ O primeiro PDF fica em `audit_log`, e um índice da base de dados recusa um segu
 
 **Fazer o PDF não prende nada.** Enquanto o programa trabalha, não há ligação à base de dados nem bloqueio, e o documento pode ser anulado ou corrigido. Antes de o entregar, volta a ver-se se a sessão continua aberta e se o PDF ainda diz a verdade. Se o documento foi anulado, ou se outra pessoa já levou o original, esse PDF deita-se fora e faz-se outro. Se o programa encravar, ao fim de 20 segundos diz-se que demorou demais, e o original continua por fazer.
 
-**Só se emite o que se consegue imprimir.** A Inter tem os alfabetos latino, grego e cirílico. Um nome em chinês, ou com um emoji, recusa-se antes de assinar, e o programa diz que letras são. O mesmo acontece a letras lidas da maneira errada, a ícones copiados de páginas web e a textos que não mostravam nada: nome, morada, descrição, unidade ou motivo. Um NIF com uma letra que ninguém vê ou que o PDF não sabe escrever, como quando se copia de uma página, recusa-se ao emitir. A ficha é mais exigente, porque depois do primeiro documento o NIF já não muda: só aceita as letras, os algarismos e os sinais que um NIF pode ter, e recusa, por exemplo, um travessão no lugar de um hífen. Um documento de antes desta regra continua a ter PDF, com um quadrado vazio (□) no lugar de cada letra que falta, e continua a poder corrigir-se: a nota só verifica o que ela própria acrescenta, porque o cliente e a unidade vêm da fatura, e a descrição também, se ninguém a mudar. A lista está em `servidor/src/letters.rs`, e um teste compara-a com a do programa que faz o PDF. É uma regra nossa: quem se chamar assim tem de usar o nome em letras latinas. Se já tiver documentos e não tiver NIF, o nome da ficha não pode mudar (Despacho, 3.3.4), e cria-se outra ficha. O mesmo acontece a um NIF errado que já esteja em documentos (3.3.3).
+**Só se emite o que se consegue imprimir.** A Inter tem os alfabetos latino, grego e cirílico. Um nome em chinês, ou com um emoji, recusa-se antes de assinar, e o programa diz que letras são. O mesmo acontece a letras lidas da maneira errada, a ícones copiados de páginas web e a textos que não mostravam nada: nome, morada, descrição, unidade ou motivo. Um NIF com uma letra que ninguém vê ou que o PDF não sabe escrever, como quando se copia de uma página, recusa-se ao emitir. A ficha é mais exigente, porque depois do primeiro documento o NIF já não muda: só aceita as letras, os algarismos e os sinais que um NIF pode ter, e recusa, por exemplo, um travessão no lugar de um hífen. Um documento de antes desta regra continua a ter PDF, com um quadrado vazio (□) no lugar de cada letra que falta, e continua a poder corrigir-se: a nota só verifica o que ela própria acrescenta, porque o cliente e a unidade vêm da fatura, e a descrição também, se ninguém a mudar. A lista está em `servidor/src/letters.rs`, e um teste compara-a com a do programa que faz o PDF. É uma regra nossa: quem se chamar assim tem de usar o nome em letras latinas. Se a ficha já tiver documentos, vê [o que ainda se pode mudar](#fichas-de-clientes-e-artigos).
 
 **O que ninguém vê não se imprime.** Tabulações, marcas de direção e espaços que não partem a linha podem estar gravados, porque o SAF-T os aceita. O PDF tira-os ou troca-os por espaços normais. Um fim de linha também passa a espaço: uma descrição pode ter cem, e ocupava mais do que uma página.
 

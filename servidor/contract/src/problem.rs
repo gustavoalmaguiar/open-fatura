@@ -122,7 +122,8 @@ field_codes! {
     /// `value` is the least that it can have.
     TooShort "Tem de ter pelo menos {} caracteres.",
     TooLong "É demasiado longo. Encurte-o.",
-    InvalidCharacters "Tem caracteres que não pode ter. Escreva-o outra vez, sem o colar.",
+    /// Such as a dash instead of a hyphen, which some keyboards write by themselves.
+    InvalidCharacters "Tem caracteres que não pode ter. Escreva-o outra vez, sem o colar. Num NIF, use só letras, algarismos e o hífen normal (-).",
     /// The company has no such series, customer, product, invoice, or line in the invoice.
     NotFound "Já não existe. Escolha outra vez.",
     /// More than 2000.
@@ -135,8 +136,8 @@ field_codes! {
     Taken "Esse código já existe. Escolha outro.",
     /// It was in a document (Despacho n.º 8632/2014, 3.3.3 to 3.3.5). `has_documents` in the record
     /// says what can still change. The name of a customer only gets this without a NIF, and one that is
-    /// added lets it change.
-    HasDocuments "Já há documentos com este dado, que por isso não pode mudar. Crie outra ficha ou, se for o nome de um cliente, acrescente primeiro o NIF.",
+    /// added lets it change. If the name has something that is refused, both have to go together.
+    HasDocuments "Já há documentos com este dado, que por isso não pode mudar. Crie outra ficha ou, se for o nome de um cliente, acrescente o NIF e corrija o nome ao mesmo tempo.",
     /// Only a warning.
     NifCheckDigit "Este NIF pode ter um engano. Confirme-o com o cliente.",
     /// Only a warning.
