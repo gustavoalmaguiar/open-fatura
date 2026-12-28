@@ -39,6 +39,8 @@ As ligações estão em [fontes-da-lei.md](fontes-da-lei.md).
 - **Lê a hora depois de bloquear**, com `clock_timestamp()`. `now()` é a hora a que a transação começou.
 - **Os bloqueios têm sempre a mesma ordem:** rascunho, fatura, série. Quem mexe numa nota bloqueia também a fatura dela.
 - **Cada cursor precisa de um nome próprio.** O `sqlx` guarda as colunas pelo texto da consulta, e dois `fetch` iguais confundem-se.
+- **Depois de esperar por um bloqueio, volta a ler quem está a pedir.** A sessão pode ter acabado entretanto.
+- **Uma regra de acesso que dá erro só o dá se houver uma linha a esconder.** Sem linhas, a resposta é vazia. Se isso contar, confere a sessão à parte.
 - **Quando uma migração substitui uma função**, as sabotagens da antiga deixam de estragar seja o que for. Aponta-as para a nova.
 
 ### Testes

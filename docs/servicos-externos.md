@@ -13,13 +13,13 @@ O que o programa tem de oferecer para que outros serviços trabalhem com ele sem
 ## O que a API faz
 
 - **Faz:** ler e alterar as fichas de clientes e artigos, criar e alterar rascunhos, ler documentos e exportar o SAF-T.
-- **Não faz:** emitir nem anular. Uma anulação não se desfaz, só um administrador a pede e tem de confirmar que o original não ficou com o cliente. Por isso, fica na aplicação.
+- **Não faz:** emitir nem anular. A base de dados só aceita as duas coisas com a sessão de uma pessoa. Uma anulação não se desfaz, só um administrador a pede e tem de confirmar que o original não ficou com o cliente. Por isso, fica na aplicação.
 
 ## O que a API precisa
 
 | Requisito | Porquê |
 |---|---|
-| Credenciais por empresa, que se podem revogar, cada uma só com as permissões escolhidas. Tem de haver uma que só leia fichas e escreva rascunhos. Exportar o SAF-T é uma permissão à parte | Hoje, qualquer membro ativo de uma empresa pode emitir (`servidor/src/issue.rs`) |
+| Credenciais por empresa, que se podem revogar, cada uma só com as permissões escolhidas. Tem de haver uma que só leia fichas e escreva rascunhos. Exportar o SAF-T é uma permissão à parte | Hoje só há pessoas, com três papéis. Exportar também exige a sessão de uma pessoa (`servidor/src/saft.rs`), por isso falta outro caminho para a API |
 | Guardar quem criou o rascunho, e se foi uma pessoa ou um serviço | Hoje só fica registado quem emitiu |
 | Ler séries, clientes e artigos | Um rascunho aponta para fichas que já existem |
 | Validar um rascunho sem o emitir, e dizer que linha e que campo estão errados | Hoje os erros só aparecem ao emitir, e sem a linha |
@@ -31,7 +31,8 @@ O que o programa tem de oferecer para que outros serviços trabalhem com ele sem
 
 - **Um programa que se instala e se configura.** O [programa que responde aos ecrãs](servidor-http.md) já arranca e já se configura, mas ainda não está ligado à base de dados. Falta também uma versão pronta a instalar.
 - **Modo real por configuração.** Depois da certificação, a versão publicada tem de servir para faturas reais sem se alterar o código. Só o alojamento do produtor o pode ligar, até a AT responder à dúvida 1.1. O programa tem de recusar uma chave que não seja a do produtor: o número do certificado é público, e qualquer pessoa consegue criar uma chave. Em todos os outros casos, fica em modo de formação. Hoje, a base de dados só aceita séries de formação.
-- **Listar as empresas**, para a verificação diária e para as cópias. Hoje, nenhuma das duas contas da base de dados o consegue.
+- **Verificar todas as empresas uma vez por dia.** `Checker::verify_all` já o faz, com a conta `open_fatura_checks`. Falta o programa que a chama. Essa conta não serve para cópias de segurança, porque só lê uma parte das tabelas.
+- **Uma conta só para criar empresas e recuperar acessos.** Hoje, as duas coisas fazem-se com a conta dona das tabelas, que também pode desligar as proteções. Quem aloja não a devia usar todos os dias.
 - **Voltar a abrir uma empresa** que parou por falha de integridade, com um comando que deixe registo.
 - **Cópias de segurança e recuperação** (Despacho n.º 8632/2014, pontos 2.5 e 3.1.2).
 - **Exportar tudo.** O SAF-T só leva os documentos emitidos e as fichas que eles usam. Quem sai também leva o resto.
