@@ -534,6 +534,7 @@ async fn every_request_of_the_contract_has_an_answer() {
             | Request::SaveCustomer
             | Request::GetProduct
             | Request::SaveProduct
+            | Request::ProposeLine
             | Request::GetDraft
             | Request::SaveDraft
             | Request::SaveNote

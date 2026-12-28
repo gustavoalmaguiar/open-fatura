@@ -414,6 +414,38 @@ pub struct SaveProduct {
     pub kind: ProductKind,
     pub description: String,
     pub unit: String,
+    /// `null` to leave them as they are, for a screen that doesn't show them. To erase them, each one is `null`.
+    #[serde(deserialize_with = "nullable")]
+    pub usual: Option<UsualTerms>,
+}
+
+/// What a line with a product usually has. It only fills in what someone is about to write, so it can always
+/// change, even after the first document.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct UsualTerms {
+    /// Without VAT. `null` if nobody said it, as in the other two.
+    #[serde(deserialize_with = "nullable")]
+    pub unit_price: Option<Decimal>,
+    /// Without the percentage, which depends on the day and on the region.
+    #[serde(deserialize_with = "nullable")]
+    pub vat_category: Option<VatCategory>,
+    /// Needed without VAT, and only then.
+    #[serde(deserialize_with = "nullable")]
+    pub exemption_code: Option<String>,
+}
+
+/// A product in a list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct ListedProduct {
+    pub id: Uuid,
+    pub code: String,
+    pub kind: ProductKind,
+    pub description: String,
+    pub unit: String,
+    pub usual: UsualTerms,
 }
 
 /// The record of a product.
@@ -425,6 +457,100 @@ pub struct SavedProduct {
     pub revision: i64,
     /// The code and the description never change again (Despacho n.º 8632/2014, 3.3.5).
     pub has_documents: bool,
+    pub usual: UsualTerms,
+    /// The usual price that went away because it was for another unit. `null` once there is another. The screen says
+    /// it right after saving.
+    pub dropped_price: Option<Decimal>,
+}
+
+/// What goes in the address to ask what a line probably has.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct ProposeLine {
+    /// `null` for a final consumer, or if nobody chose one yet.
+    pub customer_id: Option<Uuid>,
+    /// The one of the draft. `null` for today, where the company is.
+    pub date: Option<Day>,
+    /// The one of the line, which decides the rate. `null` for the date of the document.
+    pub tax_point_date: Option<Day>,
+}
+
+/// Where a proposal comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum ProposalSource {
+    /// The last sale to the customer.
+    LastSale,
+    /// The record of the product.
+    Record,
+}
+
+/// What a new line with a product probably has. Nothing is saved.
+///
+/// Each list is empty if nobody knows, and then the screen can offer to save in the record what someone writes.
+/// With one, the screen fills it in and says where it comes from. With two, the record changed after the last sale
+/// and says something else: the screen fills in none, and asks. The next sale answers it for the ones after it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct LineProposal {
+    /// The one of the document, which decides if a reason for not having VAT still applies.
+    pub date: Day,
+    /// The day that the rate is for.
+    pub tax_point_date: Day,
+    /// The last sale comes first.
+    pub price_options: Vec<ProposedPrice>,
+    /// The same. Without VAT, the screen says why and asks to confirm that it still applies.
+    pub vat_options: Vec<ProposedVat>,
+    /// The reason that would be there, if it doesn't apply on that date.
+    pub ended_exemption: Option<String>,
+    pub usual: UsualTerms,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct ProposedPrice {
+    pub source: ProposalSource,
+    /// Without VAT.
+    pub unit_price: Decimal,
+    /// `null` if it's from the record.
+    pub sale: Option<LastSale>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct ProposedVat {
+    pub source: ProposalSource,
+    /// `PT`, `PT-AC`, `PT-MA` or the code of another country.
+    pub tax_region: String,
+    pub vat_category: VatCategory,
+    /// The one of the day. `null` for another country, whose rates the program doesn't have.
+    pub vat_percent: Option<Decimal>,
+    pub exemption_code: Option<String>,
+    /// What the document would say.
+    pub exemption_mention: Option<String>,
+    /// Can be a newer one than the one of the price. `null` if it's from the record.
+    pub sale: Option<LastSale>,
+}
+
+/// The last sale of a product to a customer that still stands. If a note corrected its VAT, this is the right one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct LastSale {
+    pub document: DocumentReference,
+    pub date: Day,
+    pub quantity: Decimal,
+    /// The one of the invoice. If the product has another one now, its price isn't proposed.
+    pub unit: String,
+    /// Before the discount.
+    pub unit_price: Decimal,
+    /// The screen can offer to apply it too, and never does it by itself.
+    pub discount_percent: Decimal,
+    pub tax_region: String,
+    pub vat_category: VatCategory,
+    pub vat_percent: Decimal,
+    pub exemption_code: Option<String>,
 }
 
 /// `ProductType` in SAF-T.

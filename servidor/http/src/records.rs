@@ -7,10 +7,10 @@ use crate::documents::named;
 use crate::refusals::{fields, refused, refused_record};
 use axum::http::StatusCode;
 use open_fatura_servidor::{
-    CustomerContent, Issuer, Page, ProductContent, SavedCustomer, SavedProduct,
+    CustomerContent, Issuer, Page, ProductContent, SavedCustomer, SavedProduct, UsualTerms,
 };
 use open_fatura_servidor_contract as contract;
-use open_fatura_servidor_contract::{Code, Search};
+use open_fatura_servidor_contract::{Code, Decimal, Search};
 
 /// How many come in a page, if nobody says it.
 pub(crate) const USUAL_PAGE: u8 = 50;
@@ -118,7 +118,7 @@ pub(crate) async fn list_products(issuer: &Issuer, asked: &Asked) -> Result<Answ
         .list_products(company, session, search, after, limit)
         .await;
     let Page { items, next } = page.map_err(|error| refused(error, company))?;
-    let items = items.into_iter().map(product);
+    let items = items.into_iter().map(listed_product);
     let items = items.collect::<Result<_, _>>()?;
     Answer::json(&contract::Page { items, next })
 }
@@ -137,12 +137,21 @@ pub(crate) async fn save_product(issuer: &Issuer, asked: &Asked) -> Result<Answe
         kind,
         description,
         unit,
+        usual,
     } = asked.body()?;
+    let usual = usual.map(|it| {
+        Ok::<_, Failure>(UsualTerms {
+            unit_price: it.unit_price.map(|it| it.0),
+            vat_category: it.vat_category.as_ref().map(name_of).transpose()?,
+            exemption_code: it.exemption_code,
+        })
+    });
     let content = &ProductContent {
         code,
         kind: name_of(&kind)?,
         description,
         unit,
+        usual: usual.transpose()?,
     };
     let (company, session, id) = (asked.company()?, asked.session()?, asked.id()?);
     let (saved, status) = match asked.revision.ok_or(Code::PreconditionRequired)? {
@@ -167,26 +176,54 @@ pub(crate) fn name_of(value: &impl serde::Serialize) -> Result<String, Failure> 
     }
 }
 
-fn product(saved: SavedProduct) -> Result<contract::Product, Failure> {
+fn listed_product(saved: SavedProduct) -> Result<contract::ListedProduct, Failure> {
     let ProductContent {
         code,
         kind,
         description,
         unit,
+        usual,
     } = saved.content;
-    Ok(contract::Product {
+    Ok(contract::ListedProduct {
         id: saved.id,
         code: code.unwrap_or_default(),
         kind: named(&kind)?,
         description,
         unit,
+        usual: usual_terms(usual.unwrap_or_default())?,
     })
 }
 
 fn saved_product(saved: SavedProduct) -> Result<contract::SavedProduct, Failure> {
+    let (revision, has_documents) = (saved.revision, saved.has_documents);
+    let dropped_price = saved.dropped_price.clone().map(Decimal);
+    let contract::ListedProduct {
+        id,
+        code,
+        kind,
+        description,
+        unit,
+        usual,
+    } = listed_product(saved)?;
     Ok(contract::SavedProduct {
-        revision: saved.revision,
-        has_documents: saved.has_documents,
-        product: product(saved)?,
+        product: contract::Product {
+            id,
+            code,
+            kind,
+            description,
+            unit,
+        },
+        revision,
+        has_documents,
+        usual,
+        dropped_price,
+    })
+}
+
+pub(crate) fn usual_terms(usual: UsualTerms) -> Result<contract::UsualTerms, Failure> {
+    Ok(contract::UsualTerms {
+        unit_price: usual.unit_price.map(Decimal),
+        vat_category: usual.vat_category.as_deref().map(named).transpose()?,
+        exemption_code: usual.exemption_code,
     })
 }
