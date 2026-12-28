@@ -1269,4 +1269,8 @@ SABOTAGES = [
     ("no series of receipts", "servidor/src/installing.rs", "[\"FT\", \"NC\", \"ND\", RECEIPT]", "[\"FT\", \"NC\", \"ND\", \"RC\"]", ["--test", "installing"]),
     ("series of receipts in the cash accounting scheme", "servidor/src/installing.rs", "series.kind == RECEIPT && series.cash_vat", "false && series.kind == RECEIPT && series.cash_vat", ["--test", "installing"]),
     ("plans of another company", "servidor/src/issue.rs", ";\n         discard plans\"", "\"", ["--test", "receipts", "small_companies"]),
+    ("a file without a certificate doesn't say so", "servidor/src/saft.rs", "comment: comment(CERTIFICATE)", "comment: comment(CERTIFICATE).filter(|_| false)", ["--test", "saft"]),
+    ("a certified program warns too", "servidor/src/saft.rs", "(certificate == 0).then_some(WITHOUT_CERTIFICATE)", "(certificate < 10_000).then_some(WITHOUT_CERTIFICATE)", ["--lib"]),
+    ("a comment in many lines", "motor/src/saft/mod.rs", "fits(comment, 255) && !comment.contains(['\\n', '\\r'])", "fits(comment, 255)", ["-p", "open-fatura-motor", "--test", "saft"]),
+    ("a comment that is too long", "motor/src/saft/mod.rs", "fits(comment, 255) && ", "", ["-p", "open-fatura-motor", "--test", "saft"]),
 ]
