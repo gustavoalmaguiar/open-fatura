@@ -5,6 +5,11 @@ use super::*;
 use open_fatura_servidor::{
     Checker, OutstandingDocument, Owed, Page, ReceiptFilter, ReceiptTotals,
 };
+use std::time::Duration;
+use tokio::time::timeout;
+
+/// Each one takes less than a tenth of a second when it's right, and more than ten when it isn't.
+const ENOUGH: Duration = Duration::from_secs(5);
 
 const EVERY: ReceiptFilter = ReceiptFilter {
     customer: None,
@@ -519,4 +524,67 @@ async fn the_list_says_the_same_as_each_document() {
         checker.verify(company.id).await.unwrap(),
         Vec::<String>::new()
     );
+}
+
+/// Postgres keeps the plan of a query in each connection. One that is right for a company with a few
+/// documents takes minutes in a large one.
+#[tokio::test]
+async fn a_small_company_does_not_slow_down_a_large_one() {
+    let mut it = receipts().await;
+    let large = it.it.company.clone();
+    let invoice = it.it.issue().await;
+    it.receive(&invoice, TOTAL).await;
+    let small = common::Company::new(&it.it.server, 1).await;
+    let mut admin = it.it.server.connect(ADMIN).await;
+    let without_triggers = "set session_replication_role = replica";
+    admin.execute(without_triggers).await.unwrap();
+    for (table, change) in [
+        (
+            "documents",
+            "'id', {d}, 'number', n + 2, 'document_number', 'FT A/' || n + 2",
+        ),
+        ("document_lines", "'document_id', {d}"),
+        (
+            "receipts",
+            "'id', {r}, 'number', n + 2, 'document_number', 'RG R/' || n + 2",
+        ),
+        ("receipt_lines", "'receipt_id', {r}, 'document_id', {d}"),
+        ("receipt_payments", "'receipt_id', {r}"),
+    ] {
+        let change = change
+            .replace("{d}", "lpad(to_hex(n), 32, '0')")
+            .replace("{r}", "lpad(to_hex(n + 1000000), 32, '0')");
+        let copies = format!(
+            "insert into {table}
+             select copy.* from (select * from {table} limit 1) as one, generate_series(1, 12000) n,
+                 jsonb_populate_record(
+                     null::{table}, to_jsonb(one) || jsonb_build_object({change})
+                 ) as copy"
+        );
+        large.run(&mut admin, &copies).await.unwrap();
+    }
+    admin.execute("vacuum analyze").await.unwrap();
+    let pool = it.it.server.pool_of(APP, 1).await;
+    let keys = Keys::from([(1, it.it.signing.key())]);
+    let issuer = Issuer::new(pool, keys, it.it.signing.program(), common::producer());
+    let issuer = issuer.await.unwrap();
+    let pool = it.it.server.pool_of(common::CHECKS, 1).await;
+    let keys = Keys::from([(1, it.it.signing.key())]);
+    let checker = Checker::new(pool, keys).await.unwrap();
+    for company in [&small; 8].into_iter().chain([&large]) {
+        let list =
+            issuer.list_outstanding(company.id, &company.ana, Owed::Outstanding, None, None, 9);
+        let page = timeout(ENOUGH, list)
+            .await
+            .expect("the list takes too long");
+        assert_eq!(page.unwrap().items, []);
+        let list = issuer.list_receipts(company.id, &company.ana, EVERY, None, 9);
+        let page = timeout(ENOUGH, list)
+            .await
+            .expect("the receipts take too long");
+        page.unwrap();
+        // The copies aren't signed, so it always finds something in the large one.
+        let checking = timeout(ENOUGH, checker.verify(company.id)).await;
+        checking.expect("the daily check takes too long").unwrap();
+    }
 }

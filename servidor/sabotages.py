@@ -1146,4 +1146,7 @@ SABOTAGES = [
     ("page from a date that does not exist", "servidor/src/received.rs", "is_date(it) && !it.starts_with(\"0000\")", "true", ["--test", "receipts", "reading::"]),
     ("no series of receipts", "servidor/src/installing.rs", "[\"FT\", \"NC\", \"ND\", RECEIPT]", "[\"FT\", \"NC\", \"ND\", \"RC\"]", ["--test", "installing"]),
     ("series of receipts in the cash accounting scheme", "servidor/src/installing.rs", "series.kind == RECEIPT && series.cash_vat", "false && series.kind == RECEIPT && series.cash_vat", ["--test", "installing"]),
+    ("list of what is owed with the plan of another company", "servidor/src/received.rs", "        .persistent(false)\n", "", ["--test", "receipts", "a_small_company"]),
+    ("daily check of receipts with the plan of another company", "servidor/src/receipt.rs", "sqlx::query_scalar(sql).persistent(false)", "sqlx::query_scalar(sql)", ["--test", "receipts", "a_small_company"]),
+    ("daily check of the lines with the plan of another company", "servidor/src/integrity.rs", "    .persistent(false)\n    .fetch_optional(tx)", "    .fetch_optional(tx)", ["--test", "receipts", "a_small_company"]),
 ]

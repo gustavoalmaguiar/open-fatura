@@ -629,6 +629,9 @@ async fn first_line_left_behind(tx: &mut PgConnection) -> Result<Option<String>,
              and (n.id is null or (l.corrects_document_id is not null and i.id is null))
          limit 1",
     )
+    // Postgres would keep the plan for every company that this connection checks. The one of a company with a
+    // few documents takes minutes in a large one.
+    .persistent(false)
     .fetch_optional(tx)
     .await?;
     let Some(row) = row else {
