@@ -267,8 +267,33 @@ echo "test result: ok. 2 passed; 0 failed"
         (self.folder / "results.json").write_text(json.dumps(results))
         self.assertEqual(self.run_it("--learn", str(self.folder / "results.json"))[0], 0)
         # Every one that ran is there. The last one never did.
-        expected = {"0": "slow", "1": "slow", "2": "other", "3": "slow", "4": "slow"}
-        self.assertEqual(json.loads(self.file.read_text()), expected)
+        found = json.loads(self.file.read_text())
+        self.assertEqual({name: found[name] for name in noticed}, noticed)
+        self.assertEqual(found.keys(), {"0", "1", "2", "3", "4"})
+        self.assertLessEqual({found["3"], found["4"]}, {"slow", "other"})
+
+    def test_a_guess_is_drawn_only_once(self):
+        # Half are like others that are known, and the other half are like nobody.
+        ways = [["--lib"]] * 42 + [["-p", str(number), "--lib"] for number in range(40)]
+        entries = [(str(number), "servidor/src/code.rs", "good", "bad", way) for number, way in enumerate(ways)]
+        file = self.folder / "servidor" / "sabotages.py"
+        file.write_text(f"PACKAGES = []\nSABOTAGES = {entries!r}\n")
+        results = {name: {"result": "*** NOT CAUGHT ***", "seconds": 1} for name, *_ in entries}
+        results["0"]["result"], results["1"]["result"] = "caught by slow", "caught by other"
+        (self.folder / "results.json").write_text(json.dumps(results))
+        drawn = []
+        for _ in range(2):
+            self.file.unlink(missing_ok=True)
+            self.assertEqual(self.run_it("--learn", str(self.folder / "results.json"))[0], 0)
+            drawn.append(json.loads(self.file.read_text()))
+        # Nobody can work them out again, in either half. By chance they'd be the same once in 2 ** 40.
+        for half in (range(2, 42), range(42, 82)):
+            first, second = ([draw[str(number)] for number in half] for draw in drawn)
+            self.assertNotEqual(first, second)
+        # And what is already there stays, or its history would say which ones they are.
+        for _ in range(3):
+            self.assertEqual(self.run_it("--learn", str(self.folder / "results.json"))[0], 0)
+            self.assertEqual(json.loads(self.file.read_text()), drawn[1])
 
     def test_one_unlike_any_other_also_has_a_guess(self):
         tests = self.folder / "servidor" / "tests"

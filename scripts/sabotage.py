@@ -32,8 +32,8 @@ it was. An entry stays in its part when others come and go.
 Next to the list, sabotages-caught.json has the test that noticed each one the last time. It runs before the
 tests of the entry, and when it still notices, nothing else has to run. --learn writes there what the files
 of --results say. Nobody has to do it for a new entry: without it, it only takes longer. For one that nothing
-noticed, it writes a test that notices others like it. Everyone can read that file, and neither what it has
-nor what is missing says where a protection may be.
+noticed, it draws a test that notices others like it, and keeps it. Everyone can read that file and what it
+was before, and neither says where a protection may be.
 
 --discreet is for a log that everyone can read. One that isn't caught says where a protection may be missing,
 so it only counts them. It doesn't name the caught ones either, or the one left out would be the other. And
@@ -50,6 +50,7 @@ import json
 import os
 import platform
 import queue
+import random
 import re
 import runpy
 import shutil
@@ -308,17 +309,21 @@ def has_test(arguments, test):
 
 
 def guess(entry, known, entries):
-    """A test that may notice this one, because it notices others like it, or because it's one of its own."""
+    """A test that may notice this one, because it notices others like it, or because it's one of its own.
+
+    By chance, because anyone could work out a rule again and see who has what it gives.
+    """
     _, file, _, _, arguments = entry
     same = [other for other in known if entries[other][4] == arguments]
     like = [known[other] for other in same if entries[other][1] == file] or [known[other] for other in same]
     if like:
-        return Counter(sorted(like)).most_common(1)[0][0]
+        # The ones that notice more of them come out more often.
+        return random.choice(like)
     # What comes after the options is a part of the names.
     options = {place + 1 for place, option in enumerate(arguments) if option in ("-p", "--test")}
     parts = [it for place, it in enumerate(arguments) if place not in options and not it.startswith("-")]
-    fit = [test for test in tests_of(arguments) if all(part in test for part in parts)]
-    return min(fit, key=lambda test: (zlib.crc32(f"{entry[0]} {test}".encode()), test), default=None)
+    fit = sorted(test for test in tests_of(arguments) if all(part in test for part in parts))
+    return random.choice(fit) if fit else None
 
 
 def stale():
@@ -360,7 +365,8 @@ def learn(files):
         if tests and known.get(name) not in tests:
             # The one that notices the fewest others says more about this one.
             known[name] = min(tests, key=lambda test: (others[test], test))
-    # If one is wrong, the tests of the entry follow.
+    # If one is wrong, the tests of the entry follow. One that has a test keeps it, even when nothing noticed it:
+    # to draw again each time would show which ones are guesses.
     guesses = {name: guess(entries[name], known, entries) for name in sorted(tried - known.keys())}
     known.update({name: test for name, test in guesses.items() if test})
     CAUGHT_FILE.write_text(json.dumps(dict(sorted(known.items())), indent=0, ensure_ascii=False) + "\n")
