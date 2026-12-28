@@ -124,7 +124,7 @@ pub(crate) async fn get_correctable(issuer: &Issuer, asked: &Asked) -> Result<An
     })
 }
 
-fn reference(it: DocumentReference) -> contract::DocumentReference {
+pub(crate) fn reference(it: DocumentReference) -> contract::DocumentReference {
     contract::DocumentReference {
         id: it.id,
         document_number: it.document_number,
@@ -148,7 +148,8 @@ pub(crate) async fn cancel_document(issuer: &Issuer, asked: &Asked) -> Result<An
         confirmed: &confirmed(&warnings),
     };
     let cancellation = issuer.cancel(request).await;
-    let cancellation = cancellation.map_err(|error| refused_cancellation(error, company, &reason));
+    let cancellation = cancellation
+        .map_err(|error| refused_cancellation(error, company, &reason, original_recovered));
     Answer::json(&cancelled(cancellation?))
 }
 
