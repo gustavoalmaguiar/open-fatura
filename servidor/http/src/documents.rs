@@ -45,6 +45,13 @@ fn refused_to_show(error: IssueError, company: Uuid) -> Failure {
             Failure::internal("the printing program refused the document")
         }
         IssueError::Invalid(_) => Failure::internal("the document can't be printed as it is"),
+        // Only issuing gives these two, and it has a code for each one in the contract.
+        IssueError::KeyReused => {
+            Failure::internal("the key of the signing program has the version of another key")
+        }
+        IssueError::KeyNotProved => {
+            Failure::internal("no document proved which key the signing program has")
+        }
         // Only for drafts, lists, issuing, cancelling and exporting, which no request does yet.
         IssueError::DraftChanged
         | IssueError::DraftDeleted
@@ -60,8 +67,6 @@ fn refused_to_show(error: IssueError, company: Uuid) -> Failure {
         | IssueError::Qr(_)
         | IssueError::CustomerMissing
         | IssueError::Signer(_)
-        | IssueError::KeyReused
-        | IssueError::KeyNotProved
         | IssueError::CannotPrint(_)
         | IssueError::InvalidPeriod
         | IssueError::File(_) => Failure::internal("an error of issuing"),

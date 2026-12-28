@@ -1636,6 +1636,19 @@ async fn a_version_is_always_of_the_same_key() {
     }
     let issued = other.issue(&it.issuer, draft).await.unwrap();
     assert_eq!((issued.number, issued.key_version), (1, 1));
+    // The application can't leave out which key it was.
+    let next = Document {
+        id: other.draft(&mut it.app).await,
+        number: 2,
+        document_number: "FT A/2".into(),
+        atcud: "AAAAAAAA-2".into(),
+        ..issued
+    };
+    let sql = saving(&next, 0, &it.signing).replace(&it.signing.key_text(), "null");
+    let sql = sql.replace("'null'", "null");
+    assert!(sql.ends_with(", null)"), "{sql}");
+    let error = other.run(&mut it.app, &sql).await.unwrap_err();
+    assert_eq!(message(error), "a document needs its key");
     assert_eq!(it.checker.wrong_keys().await.unwrap(), BTreeMap::new());
     // It's the one of `openssl pkey -pubin -outform der`.
     let mut admin = it.server.connect(ADMIN).await;
@@ -1666,6 +1679,128 @@ async fn a_version_is_always_of_the_same_key() {
     assert_eq!(checker.wrong_keys().await.unwrap(), BTreeMap::new());
     let problems = checker.verify(it.company.id).await.unwrap();
     assert_eq!(problems, Vec::<String>::new());
+}
+
+/// In an older installation, the key can be only in the middle of a series, where nobody looks when the
+/// program starts.
+#[tokio::test]
+async fn the_check_of_everything_also_proves_keys() {
+    let mut it = setup().await;
+    let second = Signing::with_version(&it.server, 2);
+    let keys = || Keys::from([(1, it.signing.key()), (2, second.key())]);
+    let pool = it.server.pool(APP).await;
+    let [first, issuer] = [&it.signing, &second]
+        .map(|signing| Issuer::new(pool.clone(), keys(), signing.program(), producer()));
+    let (first, issuer) = (first.await.unwrap(), issuer.await.unwrap());
+    for issuer in [&first, &issuer, &first] {
+        let draft = it.company.draft(&mut it.app).await;
+        it.company.issue(issuer, draft).await.unwrap();
+    }
+    for version in [1, 2] {
+        let forget = "update signing_keys set public_key = null where version = ";
+        it.tamper(&format!("{forget}{version}")).await;
+    }
+    let checker = Checker::new(it.server.pool(CHECKS).await, keys());
+    let checker = checker.await.unwrap();
+    assert_eq!(checker.wrong_keys().await.unwrap(), BTreeMap::new());
+    assert_eq!(checker.unproved_keys().await.unwrap(), [2]);
+    let other = Company::new(&it.server, 1).await;
+    let draft = other.draft(&mut it.app).await;
+    let result = other.issue(&issuer, draft).await;
+    assert!(matches!(result, Err(IssueError::KeyNotProved)));
+    for checked in checker.verify_all().await.unwrap() {
+        assert_eq!(checked.result.unwrap(), Vec::<String>::new());
+    }
+    assert_eq!(checker.unproved_keys().await.unwrap(), Vec::<u32>::new());
+    assert_eq!(other.issue(&issuer, draft).await.unwrap().number, 1);
+}
+
+/// Two keys had the same number before the database kept them. The first one that is proved stays, and the
+/// documents of the other look changed.
+#[tokio::test]
+async fn a_number_that_two_keys_already_had() {
+    let mut two = TwoKeys::new().await;
+    let again = Signing::in_folder(&two.it.server, "again", 1);
+    let forget = "delete from signing_keys where version = 1";
+    two.it.tamper(forget).await;
+    let pool = two.it.server.pool(APP).await;
+    let keys = Keys::from([(1, again.key())]);
+    let issuer = Issuer::new(pool, keys, again.program(), producer());
+    let draft = two.other.draft(&mut two.it.app).await;
+    let result = two.other.issue(&issuer.await.unwrap(), draft).await;
+    assert_eq!(result.unwrap().key_version, 1);
+    two.forget_keys().await;
+    let found = two.check(two.keys()).await;
+    assert_eq!(found, (vec![], [false, true]));
+}
+
+/// Two keys, with the same new number, in eight companies at the same time. Only one of them gets it.
+#[tokio::test]
+async fn one_of_two_keys_gets_the_number() {
+    let mut it = setup().await;
+    let again = Signing::in_folder(&it.server, "again", 1);
+    let pool = it.server.pool(APP).await;
+    let keys = Keys::from([(1, again.key())]);
+    let other = Issuer::new(pool, keys, again.program(), producer());
+    let issuers = [Arc::clone(&it.issuer), Arc::new(other.await.unwrap())];
+    let mut tasks = JoinSet::new();
+    for number in 0..8 {
+        let company = Company::new(&it.server, 1).await;
+        let draft = company.draft(&mut it.app).await;
+        let issuer = Arc::clone(&issuers[number % 2]);
+        tasks.spawn(async move { (number % 2, company.issue(&issuer, draft).await) });
+    }
+    let mut issued = [0; 2];
+    for (key, result) in tasks.join_all().await {
+        match result {
+            Ok(document) => {
+                assert_eq!(document.number, 1);
+                issued[key] += 1;
+            }
+            Err(IssueError::KeyReused) => {}
+            Err(error) => panic!("{error:?}"),
+        }
+    }
+    issued.sort_unstable();
+    assert_eq!(issued, [0, 4]);
+    let mut admin = it.server.connect(ADMIN).await;
+    let used = "select sum(last_number)::bigint from series";
+    let used: i64 = sqlx::query_scalar(used)
+        .fetch_one(&mut admin)
+        .await
+        .unwrap();
+    assert_eq!(used, 4);
+}
+
+/// As who puts a backup back in another machine.
+#[tokio::test]
+async fn a_backup_has_the_keys() {
+    let mut it = setup().await;
+    it.issue().await;
+    let new = Server::empty().await;
+    let backup = new.folder().join("backup");
+    for (program, server, last) in [("pg_dump", &it.server, "--file"), ("pg_restore", &new, "")] {
+        let mut command = std::process::Command::new(program);
+        command.arg("--host").arg(server.folder());
+        command.args(["--username", ADMIN, "--dbname", "open_fatura"]);
+        if last.is_empty() {
+            command.arg(&backup);
+        } else {
+            command.args(["--format", "custom", last]).arg(&backup);
+        }
+        assert!(command.status().unwrap().success(), "{program}");
+    }
+    let again = Signing::in_folder(&it.server, "again", 1);
+    for (key, wrong) in [
+        (it.signing.key(), BTreeMap::new()),
+        (again.key(), BTreeMap::from([(1, WrongKey::Another)])),
+    ] {
+        let checker = Checker::new(new.pool(CHECKS).await, Keys::from([(1, key)]));
+        let checker = checker.await.unwrap();
+        assert_eq!(checker.wrong_keys().await.unwrap(), wrong);
+    }
+    let mut owner = new.connect(OWNER).await;
+    assert!(owner.execute("delete from signing_keys").await.is_err());
 }
 
 /// Many companies issue for the first time at the same moment, with a key that is also new.

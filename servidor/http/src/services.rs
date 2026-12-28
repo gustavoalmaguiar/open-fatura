@@ -113,6 +113,7 @@ impl Services {
         let wrong = self.checker.wrong_keys().await;
         let wrong = wrong.map_err(|error| refused(&error, CHECKS))?;
         if wrong.is_empty() {
+            self.say_unproved_keys().await;
             return Ok(());
         }
         let mut said = vec![
@@ -234,7 +235,16 @@ impl Services {
             }
         }
         log::checked(checked);
+        self.say_unproved_keys().await;
         is_whole
+    }
+
+    /// The program works, but whoever tries to issue with one of these can't.
+    async fn say_unproved_keys(&self) {
+        match self.checker.unproved_keys().await {
+            Ok(versions) => versions.into_iter().for_each(log::unproved_key),
+            Err(error) => log::note_why("the keys weren't read", &Cause::from(&error)),
+        }
     }
 
     pub async fn close(&self) {

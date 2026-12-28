@@ -122,7 +122,7 @@ local   open_fatura   open_fatura_owner,open_fatura_app,open_fatura_checks   scr
 
 **Uma chave trocada não pára nenhuma empresa**, e um documento alterado numa empresa não impede as outras de trabalhar. [As duas coisas distinguem-se](base-de-dados.md#uma-chave-trocada-ou-um-documento-alterado) pela própria assinatura. A base de dados sabe que chave é cada versão desde o primeiro documento que ela assinou, e com outra o programa não arranca.
 
-Só uma instalação com documentos de antes disso pode ficar em dúvida. Se a dúvida for só de uma empresa e houver outras, o programa arranca, e os registos dizem `company ... wasn't checked`. Essa empresa não pára por inteiro: não mostra o documento em causa nem emite na série dele, se for o último, mas as outras séries continuam. Confirma então que a chave dessa versão, em `OPEN_FATURA_KEYS`, é a certa. **Se for, alguém alterou o documento: trata a empresa como parada**, como se diz [mais à frente](#sem-ninguém-pedir), e não emitas mais nada nela. Se mais nenhum documento provar qual é essa chave, as outras empresas também não conseguem emitir com ela, e recebem `key_not_proved`: faz [uma chave nova, com um número novo](#mudar-de-chave).
+Só uma instalação com documentos de antes disso pode ficar em dúvida. Se a dúvida for só de uma empresa e houver outras, o programa arranca, e os registos dizem `company ... wasn't checked`. Essa empresa não pára por inteiro: não mostra o documento em causa nem emite na série dele, se for o último, mas as outras séries continuam. Confirma então que a chave dessa versão, em `OPEN_FATURA_KEYS`, é a certa. **Se for, alguém alterou o documento: trata a empresa como parada**, como se diz [mais à frente](#sem-ninguém-pedir), e não emitas mais nada nela. Se esse for o único documento da chave, nenhuma empresa consegue emitir com ela, e todas recebem `key_not_proved`: faz [uma chave nova, com um número novo](#mudar-de-chave).
 
 ### Recuperar as chaves públicas
 
@@ -361,6 +361,7 @@ O programa compila-se com um perfil próprio, `servidor`. No `release`, um `pani
 | Encontra | Tabelas de outra versão, conta em falta ou com privilégios a mais, chave trocada | Não arranca, e diz o que fazer |
 | Encontra | Falta uma chave que já assinou documentos | Não arranca, e diz qual e como a [recuperar](#recuperar-as-chaves-públicas) |
 | Encontra | Uma chave tirada da base de dados que ninguém confirmou | Não arranca, e diz como a confirmar |
+| Encontra | Uma versão que ainda nenhum documento provou, numa instalação antiga | Arranca, e os registos dizem qual é. Não se emite com ela até a verificação encontrar um documento que a prove |
 | Encontra | Uma chave nova com o número de uma antiga | Não arranca. Se já estivesse a correr, não emite nem gasta o número, e nenhuma empresa pára |
 | Encontra | O Postgres cai a meio e volta | `try_again` enquanto está em baixo. As sessões continuam |
 | Encontra | A máquina do Postgres desaparece, e as ligações ficam abertas | O pedido responde ao fim de 55 segundos e devolve o lugar ao fim de 5 minutos. A verificação desiste ao fim de 3 |
@@ -391,7 +392,7 @@ O programa compila-se com um perfil próprio, `servidor`. No `release`, um `pani
 - **Um só endereço pode ocupar os 16 lugares sem sessão.** Enquanto isso durar, ninguém consegue entrar nem usar um código, e recebe `try_again`. Quem já entrou não é afetado. O limite por endereço do servidor web à frente ajuda, mas não o impede.
 - **Uma base de dados de uma versão mais nova** não é recusada. Não voltes a uma versão antiga depois do `migrate`: repõe a cópia de segurança.
 - **Quem repõe uma cópia tem de encerrar as séries em uso e criar outras** antes de voltar a emitir ([Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf), 2.5.1). Os documentos emitidos depois da cópia já não estão nela, e a série repetia os números deles. O programa não sabe que a base de dados foi reposta, por isso não o faz sozinho nem avisa.
-- **Atualizar tem alguns segundos sem programa.** O que já começou acaba, mas os pedidos novos não têm quem os receba. Com `lb_try_duration`, o Caddy fica com eles e volta a tentar. O nginx responde `502`. Para o evitar, arranca a versão nova noutra porta, muda o `proxy_pass`, [recarrega a configuração](https://nginx.org/en/docs/control.html) e só depois pára a antiga.
+- **Atualizar tem alguns segundos sem programa.** O que já começou acaba, mas os pedidos novos não têm quem os receba. Com `lb_try_duration`, o Caddy fica com eles e volta a tentar. O nginx responde `502`. Para o evitar, se a versão nova não mudar as tabelas, arranca-a noutra porta, muda o `proxy_pass`, [recarrega a configuração](https://nginx.org/en/docs/control.html) e só depois pára a antiga. Se for preciso correr o `migrate`, pára a antiga primeiro: as funções da base de dados mudam com ele, e ela pode deixar de conseguir emitir.
 - **`/health` não vê a base de dados.** Quem o vigia não sabe por ele se é possível emitir.
 
 ## O que falta ligar

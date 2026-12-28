@@ -486,9 +486,10 @@ async fn a_lost_key_comes_back_from_the_database() {
     let draft = company.draft(&mut app).await;
     company.issue(&issuer.await, draft).await.unwrap();
     // One that isn't the one in the folder, and one from before the database kept them.
+    let second = Signing::with_version(&place.postgres, 2);
     let others = format!(
         "insert into signing_keys (version, public_key) values (2, '{}'), (3, null)",
-        Signing::with_version(&place.postgres, 2).key_text()
+        second.key_text()
     );
     let mut owner = place.postgres.connect(common::OWNER).await;
     owner.execute(sqlx::AssertSqlSafe(others)).await.unwrap();
@@ -530,4 +531,18 @@ async fn a_lost_key_comes_back_from_the_database() {
     let (is_right, said) = run("recover-keys");
     assert!(is_right && said.contains("1.txt é a mesma."), "{said}");
     assert!(!said.contains("openssl"), "{said}");
+
+    // With the right ones it starts, and says which version can't be used yet.
+    std::fs::remove_file(keys.join("other")).unwrap();
+    std::fs::copy(second.keys().join("2.txt"), keys.join("2.txt")).unwrap();
+    let mut program = program();
+    program.arg("serve").envs(place.variables());
+    let mut child = program.env("OPEN_FATURA_KEYS", &keys).spawn().unwrap();
+    let mut log = BufReader::new(child.stderr.take().unwrap()).lines();
+    let said = log.next().unwrap().unwrap();
+    let ready = log.next().unwrap().unwrap();
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert!(said.contains("which key version 3 is"), "{said}");
+    assert!(ready.starts_with("ready at "), "{ready}");
 }

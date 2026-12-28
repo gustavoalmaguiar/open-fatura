@@ -917,4 +917,7 @@ SABOTAGES = [
     ("nobody says that a key waits for someone", "servidor/http/src/services.rs", "        if name.ends_with(TO_CONFIRM) {", "        if false && name.ends_with(TO_CONFIRM) {", ["--test", "program"]),
     ("a missing key blames the documents", "servidor/http/src/services.rs", "\"Falta a versão {version}, que já assinou documentos.", "\"Falta a versão {version}, ou alguém alterou os documentos.", ["--lib"]),
     ("a key of any size comes back", "motor/src/signature.rs", "        rsa::PublicKey::from_public_key_der(der)\n            .ok()\n            .filter(|key| key.size() == KEY_BYTES)", "        rsa::PublicKey::from_public_key_der(der)\n            .ok()", ["--test", "unusual_series"]),
+    ("the check of everything proves no key", "servidor/src/integrity.rs", "        // A key may have signed only in the middle of a series.\n        self.prove().await?;\n", "", ["--test", "issuing"]),
+    ("a document that doesn't say its key", "servidor/migrations/0012_keys.sql", "    if p_public_key is null then", "    if false then", ["--test", "issuing"]),
+    ("nobody says which keys are unproved", "servidor/http/src/log.rs", "pub(crate) fn unproved_key(version: u32) {\n    write(format!(", "pub(crate) fn unproved_key(version: u32) {\n    drop(format!(", ["--test", "program"]),
 ]

@@ -320,6 +320,15 @@ impl Checker {
         Ok(wrong)
     }
 
+    /// The versions that nothing can be issued with yet, because no document proved which key each one is.
+    pub async fn unproved_keys(&self) -> Result<Vec<u32>, sqlx::Error> {
+        let versions = registered_keys(&self.pool).await?.into_iter();
+        Ok(versions
+            .filter(|(_, key)| key.is_none())
+            .map(|(version, _)| version)
+            .collect())
+    }
+
     /// Looks at the first and the last document of each series, and not at all of them, because the program
     /// waits for it. Gives the versions that are still in doubt.
     async fn look_for_proof(&self) -> Result<BTreeSet<u32>, sqlx::Error> {
