@@ -216,6 +216,7 @@ Cada pedido tem o seu lugar em `answer`, em `app.rs`. Um que falte não compila.
 | Pedidos | O que falta |
 |---|---|
 | Entrar, sair, sessão, palavra-passe e códigos | A gestão de pessoas. O cookie já se escreve com `Session::start` e `Session::end` |
+| Tudo dos recibos, e `listOutstanding` | Os recibos, que o servidor ainda não tem |
 | `getCompany`, `listSeries` | Funções que os leiam para quem tem sessão |
 | `listCustomers`, `getCustomer`, `listProducts`, `getProduct` | Funções que procurem e leiam as fichas |
 | `saveCustomer`, `saveProduct`, e tudo dos rascunhos | A gravação de rascunhos e fichas, a aceitar uma sessão |

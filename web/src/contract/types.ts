@@ -20,6 +20,25 @@ export type Actor = {
   "name": string
 };
 
+/**
+ * Why a document or a receipt is cancelled. It never comes back.
+ */
+export type CancelDocument = {
+  /**
+   * Up to 50 characters, for SAF-T (Portaria n.º 302/2016, annex I, 4.1.4.3.3 and 4.4.4.9.3).
+   */
+  reason: string,
+  /**
+   * The person says that the original never got to the customer, or came back. It can't stay with
+   * them (AT, frequently asked question 2764).
+   */
+  original_recovered: boolean,
+  /**
+   * The warnings that the person saw and accepted.
+   */
+  confirmed: Array<Warning>,
+};
+
 export type Cancellation = {
   /**
    * Local time, as `YYYY-MM-DDThh:mm:ss`.
@@ -51,11 +70,13 @@ export type Code = "invalid_request"
   | "company_stopped"
   | "login_taken"
   | "already_member"
+  | "already_issued"
   | "draft_deleted"
   | "draft_issued"
   | "changed_meanwhile"
   | "too_large"
   | "invalid_draft"
+  | "invalid_receipt"
   | "invalid_fields"
   | "invalid_code"
   | "precondition_required"
@@ -553,6 +574,16 @@ export type FieldCode = "required"
   | "same_password"
   | "password_is_login"
   | "invalid_login"
+  | "does_not_add_up"
+  | "more_than_outstanding"
+  | "zero"
+  | "not_receivable"
+  | "document_cancelled"
+  | "other_customer"
+  | "cash_vat"
+  | "one_document_each"
+  | "has_receipts"
+  | "original_not_recovered"
   | "not_an_invoice"
   | "invoice_cancelled"
   | "already_credited"
@@ -583,16 +614,19 @@ export type FieldProblem = {
    */
   pointer: string,
   /**
-   * As people count them, from 1. `null` outside the lines.
+   * As people count them, from 1. In a receipt it can also be of the payments or of the withholdings,
+   * and `field` says which. `null` outside these lists.
    */
   line: number | null,
   /**
-   * Such as `quantity` or `product.unit`. `null` if it's about the whole line or the whole request.
+   * Such as `quantity` or `product.unit`. Outside the lines, it starts with the list:
+   * `payments.date`. `null` if it's about the whole line or the whole request.
    */
   field: string | null,
   /**
    * What `detail` mentions, to write it in another language: the least number of characters in
-   * `too_short`, the first day in `date_before_last` and the characters in `cannot_print`.
+   * `too_short`, the first day in `date_before_last`, the characters in `cannot_print`, the sum of the
+   * lines in `does_not_add_up` and what is outstanding in `more_than_outstanding`.
    */
   value: string | null,
   /**
@@ -644,6 +678,43 @@ export type ListDocuments = {
   limit: number | null,
 };
 
+/**
+ * What goes in the address to list what is outstanding.
+ */
+export type ListOutstanding = {
+  /**
+   * Only the ones of this customer. Without it, the ones of everybody, which is the only way to find
+   * the ones of final consumers.
+   */
+  customer_id: string | null,
+  /**
+   * The `next` of the page before.
+   */
+  after: string | null,
+  /**
+   * From 1 to 200. Without it, 50.
+   */
+  limit: number | null,
+};
+
+/**
+ * What goes in the address to list receipts.
+ */
+export type ListReceipts = {
+  /**
+   * Only the ones of this customer.
+   */
+  customer_id: string | null,
+  /**
+   * The `next` of the page before.
+   */
+  after: string | null,
+  /**
+   * From 1 to 200. Without it, 50.
+   */
+  limit: number | null,
+};
+
 export type Membership = {
   company_id: string,
   company_name: string,
@@ -652,6 +723,50 @@ export type Membership = {
    */
   user_code: string,
   role: Role,
+};
+
+/**
+ * An invoice or a debit note with something to receive or to give back. Cancelled ones aren't here, and
+ * cancelled notes and receipts don't count.
+ */
+export type OutstandingDocument = {
+  id: string,
+  kind: DocumentKind,
+  /**
+   * Such as `FT A/1`.
+   */
+  document_number: string,
+  date: Day,
+  /**
+   * `null` for a final consumer.
+   */
+  customer_id: string | null,
+  customer_name: string,
+  /**
+   * It's in the cash accounting scheme, whose receipts aren't supported yet.
+   */
+  cash_vat: boolean,
+  /**
+   * With VAT, as in the others.
+   */
+  total: Decimal,
+  /**
+   * What the credit notes took from it.
+   */
+  credited: Decimal,
+  /**
+   * What the receipts settled, with what was withheld.
+   */
+  received: Decimal,
+  /**
+   * What a receipt can still have. Never below zero.
+   */
+  outstanding: Decimal,
+  /**
+   * What the credit notes and the receipts have above the total. An invoice that was paid can have a
+   * credit note afterwards. No receipt settles this.
+   */
+  to_return: Decimal,
 };
 
 /**
@@ -664,6 +779,40 @@ export type Page<T> = {
    */
   next: string | null,
 };
+
+export type Payment = {
+  mechanism: PaymentMechanism,
+  amount: Decimal,
+  /**
+   * When it was paid.
+   */
+  date: Day,
+};
+
+/**
+ * `PaymentMechanism` in SAF-T (Portaria n.º 302/2016, annex I, 4.4.4.10.1):
+ * - `CC` credit card, `CD` debit card, `CH` bank cheque, `CI` international documentary credit;
+ * - `CO` gift cheque or card, `CS` offset of balances in a current account;
+ * - `DE` electronic money, such as in loyalty cards, `LC` bill of exchange;
+ * - `MB` payment references for Multibanco, `NU` cash, `PR` exchange of goods;
+ * - `TB` bank transfer or authorized direct debit;
+ * - `TR` titles of extra-salary compensation, such as meal vouchers;
+ * - `OU` others.
+ */
+export type PaymentMechanism = "CC"
+  | "CD"
+  | "CH"
+  | "CI"
+  | "CO"
+  | "CS"
+  | "DE"
+  | "LC"
+  | "MB"
+  | "NU"
+  | "OU"
+  | "PR"
+  | "TB"
+  | "TR";
 
 /**
  * A PDF to give to the customer.
@@ -729,6 +878,157 @@ export type ProductKind = "P"
   | "O"
   | "E"
   | "I";
+
+/**
+ * A receipt as it was issued, outside the cash accounting scheme (`RG` in SAF-T).
+ */
+export type Receipt = {
+  /**
+   * The one that the screen chose.
+   */
+  id: string,
+  series_id: string,
+  /**
+   * Such as `RG A/1`.
+   */
+  document_number: string,
+  atcud: string,
+  date: Day,
+  /**
+   * Local time, as `YYYY-MM-DDThh:mm:ss`.
+   */
+  system_entry_date: string,
+  user_code: string,
+  training: boolean,
+  customer: DocumentCustomer,
+  lines: Array<ReceiptLine>,
+  payments: Array<Payment>,
+  withholdings: Array<Withholding>,
+  totals: ReceiptTotals,
+  /**
+   * `null` if it still counts. Whoever shows a cancelled one has to say so.
+   */
+  cancellation: Cancellation | null,
+  /**
+   * Someone already asked for the PDF, so the next one won't be the original.
+   */
+  original_printed: boolean,
+};
+
+/**
+ * What would happen if the receipt was issued now. Nothing is saved.
+ */
+export type ReceiptCheck = {
+  /**
+   * The date the receipt would have.
+   */
+  date: Day,
+  /**
+   * Everything that keeps it from being issued.
+   */
+  problems: Array<FieldProblem>,
+  /**
+   * What is allowed, but may be a mistake. The ones to confirm are here too, with their place.
+   */
+  warnings: Array<FieldProblem>,
+  /**
+   * The ones that whoever issues has to confirm.
+   */
+  to_confirm: Array<Warning>,
+  /**
+   * `null` while they can't be calculated.
+   */
+  totals: ReceiptTotals | null,
+};
+
+/**
+ * What someone writes in a receipt, to check it and to issue it. There are no drafts of receipts.
+ *
+ * What was received and what was withheld have to add up to the lines. All the documents are of the
+ * same customer.
+ */
+export type ReceiptContent = {
+  series_id: string,
+  /**
+   * `null` for the day in which it's issued.
+   */
+  date: Day | null,
+  lines: Array<ReceiptContentLine>,
+  payments: Array<Payment>,
+  withholdings: Array<Withholding>,
+  /**
+   * The warnings that the person saw and accepted. Checking doesn't look at them.
+   */
+  confirmed: Array<Warning>,
+};
+
+/**
+ * What was settled of an invoice or a debit note, with the VAT and with what was withheld.
+ */
+export type ReceiptContentLine = {
+  document_id: string,
+  /**
+   * Never more than what is outstanding.
+   */
+  amount: Decimal,
+};
+
+export type ReceiptLine = {
+  document_id: string,
+  kind: DocumentKind,
+  /**
+   * Such as `FT A/1`.
+   */
+  document_number: string,
+  /**
+   * Of the document that was settled.
+   */
+  document_date: Day,
+  /**
+   * With the VAT and with what was withheld.
+   */
+  amount: Decimal,
+};
+
+export type ReceiptSummary = {
+  id: string,
+  series_id: string,
+  /**
+   * Such as `RG A/1`.
+   */
+  document_number: string,
+  date: Day,
+  /**
+   * Seconds since 1970 (UTC). `null` if someone put something that isn't a time in the database.
+   */
+  saved_at: number | null,
+  /**
+   * `null` for a final consumer.
+   */
+  customer_id: string | null,
+  customer_name: string,
+  customer_nif: string,
+  totals: ReceiptTotals,
+  /**
+   * Whoever shows it has to say so.
+   */
+  is_cancelled: boolean,
+};
+
+export type ReceiptTotals = {
+  /**
+   * What was settled: the sum of the lines.
+   */
+  total: Decimal,
+  /**
+   * The sum of the payments.
+   */
+  received: Decimal,
+  /**
+   * The sum of the withholdings.
+   */
+  withheld: Decimal,
+};
 
 /**
  * Without a session, except to accept. What comes after a code is used can't fail, or someone would be
@@ -903,11 +1203,21 @@ export type Secret = string;
 
 export type Series = {
   id: string,
-  kind: DocumentKind,
+  kind: SeriesKind,
   code: string,
   cash_vat: boolean,
   training: boolean,
 };
+
+/**
+ * What a series has: the kinds of `DocumentKind`, and receipts.
+ */
+export type SeriesKind = "FT"
+  | "FS"
+  | "FR"
+  | "ND"
+  | "NC"
+  | "RG";
 
 /**
  * Only the ones that are open.
@@ -986,3 +1296,24 @@ export type VatCorrection = {
  */
 export type Warning = "future_date"
   | "clock_behind";
+
+/**
+ * Tax that the customer kept, to hand it over to the state.
+ */
+export type Withholding = {
+  kind: WithholdingKind,
+  /**
+   * The law it's based on or, in stamp duty, the code of the item in its table. Up to 60 characters
+   * (Portaria n.º 302/2016, annex I, 4.4.4.16.2).
+   */
+  description: string,
+  amount: Decimal,
+};
+
+/**
+ * `WithholdingTaxType` in SAF-T (Portaria n.º 302/2016, annex I, 4.4.4.16.1): income tax of a person
+ * (`IRS`) or of a company (`IRC`), and stamp duty (`IS`).
+ */
+export type WithholdingKind = "IRS"
+  | "IRC"
+  | "IS";

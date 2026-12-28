@@ -389,4 +389,77 @@ requests! {
         answer: [200] PrintedDocument,
         errors: [SignedOut, MustChangePassword, NotFound, CompanyStopped],
     }
+    /// What is wrong with a receipt, what has to be confirmed, and its totals. It takes what `IssueReceipt`
+    /// takes.
+    CheckReceipt: Post "/app/companies/{company}/receipts/{id}/check" {
+        effect: Reads,
+        needs_revision: false,
+        query: (),
+        body: ReceiptContent,
+        answer: [200] ReceiptCheck,
+        errors: [SignedOut, MustChangePassword, NotFound, AlreadyIssued, CompanyStopped],
+    }
+    /// The screen chooses the identifier when someone starts to write down what was received, and it's
+    /// always the same one until there is a receipt. Asking again with the same content gives the same
+    /// receipt, and with another content it's `already_issued`. If an answer gets lost, no refusal
+    /// afterwards proves that nothing was issued. Only the receipt proves that it was.
+    IssueReceipt: Post "/app/companies/{company}/receipts/{id}/issue" {
+        effect: Issues,
+        needs_revision: false,
+        query: (),
+        body: ReceiptContent,
+        answer: [200] Receipt,
+        errors: [
+            SignedOut, MustChangePassword, NotAllowed, NotFound, AlreadyIssued, NeedsConfirmation,
+            CompanyStopped, InvalidReceipt
+        ],
+    }
+    /// The last issued comes first. The cancelled ones too.
+    ListReceipts: Get "/app/companies/{company}/receipts" {
+        effect: Reads,
+        needs_revision: false,
+        query: ListReceipts,
+        body: (),
+        answer: [200] Page<ReceiptSummary>,
+        errors: [SignedOut, MustChangePassword, NotFound],
+    }
+    GetReceipt: Get "/app/companies/{company}/receipts/{id}" {
+        effect: Reads,
+        needs_revision: false,
+        query: (),
+        body: (),
+        answer: [200] Receipt,
+        errors: [SignedOut, MustChangePassword, NotFound, CompanyStopped],
+    }
+    /// The same as with documents: only the first one is the original, even if the answer gets lost.
+    PrintReceipt: Post "/app/companies/{company}/receipts/{id}/pdf" {
+        effect: Writes,
+        needs_revision: false,
+        query: (),
+        body: (),
+        answer: [200] PrintedDocument,
+        errors: [SignedOut, MustChangePassword, NotFound, CompanyStopped],
+    }
+    /// Only for administrators. What it settled is outstanding again. Asking twice gives the cancellation
+    /// that exists, whatever the reason.
+    CancelReceipt: Post "/app/companies/{company}/receipts/{id}/cancel" {
+        effect: Issues,
+        needs_revision: false,
+        query: (),
+        body: CancelDocument,
+        answer: [200] Cancellation,
+        errors: [
+            SignedOut, MustChangePassword, NotAllowed, NotFound, InvalidFields, NeedsConfirmation,
+            CompanyStopped
+        ],
+    }
+    /// The oldest comes first.
+    ListOutstanding: Get "/app/companies/{company}/outstanding" {
+        effect: Reads,
+        needs_revision: false,
+        query: ListOutstanding,
+        body: (),
+        answer: [200] Page<OutstandingDocument>,
+        errors: [SignedOut, MustChangePassword, NotFound],
+    }
 }

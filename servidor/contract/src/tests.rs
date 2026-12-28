@@ -429,8 +429,30 @@ fn only_the_application_issues() {
             "{request:?}"
         );
     }
+    let issues = |it: &&Request| it.spec().effect == Effect::Issues;
+    let all: Vec<_> = Request::ALL.iter().filter(issues).collect();
+    let expected = [
+        Request::IssueDraft,
+        Request::IssueReceipt,
+        Request::CancelReceipt,
+    ];
+    assert_eq!(all, expected.each_ref());
+    for request in all {
+        // Only the place is wrong, and then only how it looks says what it does.
+        let path = request.spec().path.replace("/app/", "/api/v1/").leak();
+        for effect in [Effect::Issues, Effect::Writes, Effect::Reads] {
+            let spec = Spec {
+                path,
+                effect,
+                ..request.spec()
+            };
+            assert!(
+                misplaced(&format!("{request:?}"), &spec).is_some(),
+                "{request:?}"
+            );
+        }
+    }
     let issue = Request::IssueDraft.spec();
-    assert_eq!(issue.effect, Effect::Issues);
 
     let path = "/api/v1/companies/{company}/drafts/{id}/issue";
     let refused = |spec| misplaced("IssueDraft", &spec).is_some();
@@ -453,8 +475,13 @@ fn only_the_application_issues() {
 /// A browser can repeat a GET by itself, and only the first PDF is the original.
 #[test]
 fn asking_for_the_pdf_is_never_a_get() {
-    let spec = Request::PrintDocument.spec();
-    assert_eq!((spec.method, spec.effect), (Method::Post, Effect::Writes));
+    let prints = |it: &&Request| it.spec().answer == "PrintedDocument";
+    let all: Vec<_> = Request::ALL.iter().filter(prints).collect();
+    assert_eq!(all, [&Request::PrintDocument, &Request::PrintReceipt]);
+    for request in all {
+        let spec = request.spec();
+        assert_eq!((spec.method, spec.effect), (Method::Post, Effect::Writes));
+    }
 }
 
 #[test]
@@ -547,7 +574,7 @@ fn every_code_has_a_valid_example() {
         }
         let has_errors = matches!(
             code,
-            Code::InvalidRequest | Code::InvalidFields | Code::InvalidDraft
+            Code::InvalidRequest | Code::InvalidFields | Code::InvalidDraft | Code::InvalidReceipt
         );
         assert_eq!(!it.errors.is_empty(), has_errors, "{code:?}");
         assert_eq!(
@@ -790,6 +817,18 @@ fn a_mistake_in_a_line_says_where_it_is() {
             Some("customer.city"),
         ),
         (
+            FieldProblem::in_item("payments", 2, "amount", code),
+            "/payments/1/amount",
+            Some(2),
+            Some("payments.amount"),
+        ),
+        (
+            FieldProblem::in_item("withholdings", 1, "", code),
+            "/withholdings/0",
+            Some(1),
+            Some("withholdings"),
+        ),
+        (
             FieldProblem::in_field("lines", code),
             "/lines",
             None,
@@ -849,7 +888,7 @@ fn whoever_has_to_change_the_password_does_nothing_else() {
 fn whoever_only_reads_changes_nothing() {
     for request in Request::ALL {
         let spec = request.spec();
-        let changes = spec.effect != Effect::Reads && *request != Request::PrintDocument;
+        let changes = spec.effect != Effect::Reads && spec.answer != "PrintedDocument";
         let expected = changes && spec.path.contains("{company}");
         assert_eq!(
             spec.errors.contains(&Code::NotAllowed),
@@ -988,6 +1027,143 @@ fn passwords_and_codes_never_show() {
     assert!(!json!(problem).to_string().contains(secret));
 }
 
+/// The amounts of a list, added up. The examples are what whoever makes the screens looks at.
+fn sum(list: &Value) -> motor::Decimal {
+    let amounts = list.as_array().unwrap().iter();
+    amounts.map(|it| decimal(&it["amount"])).sum()
+}
+
+fn decimal(value: &Value) -> motor::Decimal {
+    motor::parse_decimal(value.as_str().unwrap()).unwrap()
+}
+
+#[test]
+fn what_was_received_and_withheld_is_what_was_settled() {
+    let [checked, issued] = [Request::CheckReceipt, Request::IssueReceipt].map(example);
+    // What was checked is what is issued. Only what was confirmed can be different.
+    let mut content = issued["body"].clone();
+    content["confirmed"] = json!([]);
+    assert_eq!(checked["body"], content);
+
+    let receipts = [
+        issued["answer"].clone(),
+        example(Request::GetReceipt)["answer"].clone(),
+    ];
+    for receipt in [issued["body"].clone()].iter().chain(&receipts) {
+        let settled = sum(&receipt["payments"]) + sum(&receipt["withholdings"]);
+        assert_eq!(settled, sum(&receipt["lines"]));
+    }
+    for receipt in receipts {
+        let totals = &receipt["totals"];
+        assert_eq!(decimal(&totals["total"]), sum(&receipt["lines"]));
+        assert_eq!(decimal(&totals["received"]), sum(&receipt["payments"]));
+        assert_eq!(decimal(&totals["withheld"]), sum(&receipt["withholdings"]));
+    }
+    assert_eq!(checked["answer"]["totals"], issued["answer"]["totals"]);
+}
+
+/// An invoice that was paid can have a credit note afterwards. Then nothing is outstanding, and there is
+/// something to give back.
+#[test]
+fn what_is_outstanding_is_never_below_zero() {
+    let zero = motor::Decimal::ZERO;
+    let answer = &example(Request::ListOutstanding)["answer"];
+    let items = answer["items"].as_array().unwrap();
+    for item in items {
+        let [total, credited, received, outstanding, to_return] =
+            ["total", "credited", "received", "outstanding", "to_return"]
+                .map(|name| decimal(&item[name]));
+        assert_eq!(outstanding - to_return, total - credited - received);
+        assert!(outstanding >= zero && to_return >= zero);
+        assert!((outstanding == zero) != (to_return == zero));
+    }
+    assert!(items.iter().any(|it| decimal(&it["to_return"]) > zero));
+    let dates: Vec<_> = items.iter().map(|it| it["date"].as_str()).collect();
+    assert!(dates.is_sorted(), "the oldest comes first");
+}
+
+/// People write amounts with a comma. Programs don't.
+#[test]
+fn an_amount_in_a_text_has_a_comma() {
+    let problem = FieldProblem::in_line(1, "amount", FieldCode::MoreThanOutstanding);
+    let problem = problem.with_value("1230.50");
+    assert!(
+        problem.detail.contains("1230,50 euros"),
+        "{}",
+        problem.detail
+    );
+    assert_eq!(problem.value.as_deref(), Some("1230.50"));
+    let day = FieldProblem::in_field("date", FieldCode::DateBeforeLast).with_value("2027.01");
+    assert!(day.detail.contains("2027.01"));
+}
+
+/// Portaria n.º 302/2016, annex I, 4.4.4.10.1 and 4.4.4.16.1. The engine has the same lists, and
+/// checks them against the official schema.
+#[test]
+fn saft_takes_every_payment_and_withholding() {
+    use PaymentMechanism::*;
+    let line = motor::saft::ReceiptLine {
+        document: "FT A/1",
+        document_kind: Some(motor::saft::InvoiceType::Invoice),
+        document_date: "2026-12-28",
+        amount: motor::Decimal::ONE,
+    };
+    let takes = |mechanism: &str, kind: &str| {
+        let receipt = motor::saft::Receipt {
+            number: "RG A/1",
+            atcud: "ABCD1234-1",
+            status: motor::saft::StatusChange {
+                status: motor::saft::InvoiceStatus::Normal,
+                date: "2026-12-28T10:00:00",
+                reason: None,
+                user: "ana",
+            },
+            date: "2026-12-28",
+            user: "ana",
+            system_entry_date: "2026-12-28T10:00:00",
+            customer_id: "C1",
+            separate_vat: false,
+            lines: &[line],
+            payments: &[motor::saft::Payment {
+                mechanism,
+                amount: motor::Decimal::ONE,
+                date: "2026-12-28",
+            }],
+            withholdings: &[motor::saft::Withholding {
+                kind,
+                description: "Artigo 101.º do Código do IRS",
+                amount: motor::Decimal::ONE,
+            }],
+        };
+        receipt.check().is_ok()
+    };
+    let name = |it: Value| it.as_str().unwrap().to_string();
+    let mechanisms = [
+        CreditCard,
+        DebitCard,
+        Cheque,
+        DocumentaryCredit,
+        Gift,
+        Offset,
+        ElectronicMoney,
+        BillOfExchange,
+        Multibanco,
+        Cash,
+        Other,
+        Exchange,
+        Transfer,
+        ExtraSalary,
+    ];
+    for mechanism in mechanisms {
+        assert!(takes(&name(json!(mechanism)), "IRS"), "{mechanism:?}");
+    }
+    use WithholdingKind::*;
+    for kind in [Personal, Corporate, StampDuty] {
+        assert!(takes("TB", &name(json!(kind))), "{kind:?}");
+    }
+    assert!(!takes("XX", "IRS") && !takes("TB", "IVA"));
+}
+
 /// The names here have to be the ones that the engine, SAF-T and the database use.
 #[test]
 fn the_names_are_the_ones_of_the_engine() {
@@ -1009,6 +1185,18 @@ fn the_names_are_the_ones_of_the_engine() {
         (DocumentKind::CreditNote, InvoiceType::CreditNote),
     ] {
         assert_eq!(json!(it), known.code());
+    }
+    for (it, known) in [
+        (SeriesKind::Invoice, DocumentKind::Invoice),
+        (
+            SeriesKind::SimplifiedInvoice,
+            DocumentKind::SimplifiedInvoice,
+        ),
+        (SeriesKind::InvoiceReceipt, DocumentKind::InvoiceReceipt),
+        (SeriesKind::DebitNote, DocumentKind::DebitNote),
+        (SeriesKind::CreditNote, DocumentKind::CreditNote),
+    ] {
+        assert_eq!(json!(it), json!(known));
     }
     for (it, known) in [
         (ProductKind::Product, ProductType::Product),

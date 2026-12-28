@@ -1,0 +1,62 @@
+{
+  "path": "/app/companies/01980000-0000-7000-8000-000000000001/receipts/01980000-0000-7000-e000-000000000001/check",
+  "revision": null,
+  "query": null,
+  "body": {
+    "series_id": "01980000-0000-7000-9000-000000000003",
+    "date": null,
+    "lines": [
+      {
+        "document_id": "01980000-0000-7000-a000-000000000005",
+        "amount": "100.00"
+      },
+      {
+        "document_id": "01980000-0000-7000-a000-000000000001",
+        "amount": "591.48"
+      }
+    ],
+    "payments": [
+      {
+        "mechanism": "TB",
+        "amount": "500.00",
+        "date": "2026-12-27"
+      },
+      {
+        "mechanism": "NU",
+        "amount": "79.74",
+        "date": "2026-12-28"
+      }
+    ],
+    "withholdings": [
+      {
+        "kind": "IRS",
+        "description": "Artigo 101.º do Código do IRS",
+        "amount": "111.74"
+      }
+    ],
+    "confirmed": []
+  },
+  "status": 200,
+  "answer": {
+    "date": "2026-12-28",
+    "problems": [],
+    "warnings": [
+      {
+        "code": "clock_behind",
+        "pointer": "",
+        "line": null,
+        "field": null,
+        "value": null,
+        "detail": "O relógio do servidor está atrasado em relação ao último documento. Confirme a hora."
+      }
+    ],
+    "to_confirm": [
+      "clock_behind"
+    ],
+    "totals": {
+      "total": "691.48",
+      "received": "579.74",
+      "withheld": "111.74"
+    }
+  }
+}

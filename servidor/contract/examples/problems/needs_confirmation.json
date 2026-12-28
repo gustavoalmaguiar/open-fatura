@@ -1,7 +1,7 @@
 {
   "status": 409,
   "code": "needs_confirmation",
-  "detail": "É preciso confirmar os avisos antes de emitir.",
+  "detail": "É preciso confirmar os avisos antes de continuar.",
   "errors": [],
   "to_confirm": [
     "clock_behind"

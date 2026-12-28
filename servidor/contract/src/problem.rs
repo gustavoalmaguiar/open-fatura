@@ -52,7 +52,7 @@ codes! {
     /// The screen may be showing an old draft. Read it again before asking again.
     DraftChanged 409 "O rascunho mudou desde que o viu. Reveja-o antes de emitir.",
     /// `to_confirm` has the ones that are missing. Ask again with them in `confirmed`.
-    NeedsConfirmation 409 "É preciso confirmar os avisos antes de emitir.",
+    NeedsConfirmation 409 "É preciso confirmar os avisos antes de continuar.",
     SeriesClosed 409 "A série está fechada. Escolha outra.",
     /// A document was changed after it was issued. Nothing can be issued until there is a technical
     /// report (Decreto-Lei n.º 28/2019, article 11(2)(c)).
@@ -61,6 +61,9 @@ codes! {
     LoginTaken 409 "Esse nome de entrada já existe. Se for o seu, entre e aceite o convite. Se não, escolha outro.",
     /// The invitation is for a company where the person already works.
     AlreadyMember 409 "Já faz parte desta empresa. Pode entrar nela sem o convite.",
+    /// There is already a receipt with this identifier. Asking to issue it, that's only a refusal if what
+    /// was sent isn't the same. Read the receipt and show it.
+    AlreadyIssued 409 "Este recibo já foi emitido. Veja se está certo antes de passar outro.",
     /// It doesn't come back.
     DraftDeleted 410 "O rascunho foi apagado. Se ainda precisa dele, crie outro.",
     /// It's a document now, with the same identifier.
@@ -70,6 +73,8 @@ codes! {
     TooLarge 413 "O pedido é demasiado grande. Divida-o em partes.",
     /// `errors` has all of them.
     InvalidDraft 422 "O rascunho ainda não pode ser emitido. Corrija os campos assinalados.",
+    /// `errors` has all of them.
+    InvalidReceipt 422 "O recibo ainda não pode ser emitido. Corrija os campos assinalados.",
     /// `errors` has all of them.
     InvalidFields 422 "Há campos por corrigir.",
     /// It doesn't exist, was already used or ran out of time. It never says which.
@@ -166,6 +171,26 @@ field_codes! {
     /// Whoever knows the name would know the password.
     PasswordIsLogin "A palavra-passe não pode ser igual ao nome de entrada.",
     InvalidLogin "Use entre 3 e 100 caracteres: letras sem acentos, algarismos e ._@+-.",
+    // Only in receipts.
+    /// `value` is what the lines add up to.
+    DoesNotAddUp "O que recebeu, mais o que o cliente reteve, tem de dar {} euros, que é a soma das linhas. Corrija os valores.",
+    /// `value` is what is outstanding, after the credit notes and the other receipts.
+    MoreThanOutstanding "Neste documento só falta receber {} euros. Baixe o valor.",
+    Zero "Tem de ser mais do que zero. Corrija o valor ou retire a linha.",
+    /// Only invoices and debit notes. An invoice-receipt was paid when it was issued.
+    NotReceivable "Só se passam recibos de faturas e de notas de débito. Retire este documento.",
+    DocumentCancelled "Este documento foi anulado. Retire-o do recibo.",
+    /// Even if it's the same person, with two records.
+    OtherCustomer "Este documento é de outra ficha de cliente. Passe um recibo à parte para ele.",
+    /// The receipt would have to separate the VAT (Decreto-Lei n.º 71/2013, annex, article 6(3)).
+    CashVat "Este documento está no regime de IVA de caixa. O programa ainda não passa esses recibos.",
+    /// Nobody knows if two final consumers are the same person.
+    OneDocumentEach "Sem cliente identificado, cada recibo é de um só documento. Passe um recibo para cada um.",
+    // Only when cancelling.
+    /// Of an invoice or a debit note. The receipts have to be cancelled first.
+    HasReceipts "Este documento tem recibos. Anule primeiro os recibos.",
+    /// Someone has to say that the customer doesn't have it (AT, frequently asked question 2764).
+    OriginalNotRecovered "Confirme que o original não ficou com o cliente. Se ficou, peça-lho antes de anular.",
     // Only in credit and debit notes.
     NotAnInvoice "Só se podem corrigir faturas. Uma nota errada anula-se.",
     InvoiceCancelled "A fatura foi anulada, e já não se corrige.",
@@ -192,12 +217,23 @@ impl FieldCode {
     pub const fn needs_value(self) -> bool {
         matches!(
             self,
-            Self::TooShort | Self::DateBeforeLast | Self::CannotPrint
+            Self::TooShort
+                | Self::DateBeforeLast
+                | Self::CannotPrint
+                | Self::DoesNotAddUp
+                | Self::MoreThanOutstanding
         )
     }
 
     pub fn detail(self, value: Option<&str>) -> String {
-        self.text().replace("{}", value.unwrap_or("?"))
+        let value = value.unwrap_or("?");
+        match self {
+            // As people write amounts here. `value` stays as in the rest of the contract.
+            Self::DoesNotAddUp | Self::MoreThanOutstanding => {
+                self.text().replace("{}", &value.replace('.', ","))
+            }
+            _ => self.text().replace("{}", value),
+        }
     }
 }
 
@@ -209,12 +245,15 @@ pub struct FieldProblem {
     /// Where it is, as in RFC 6901: `/lines/1/quantity`. In RFC 9457 it starts with `#`. Here it
     /// doesn't. What comes from a record has the name of the record first: `/lines/1/product/unit`.
     pub pointer: String,
-    /// As people count them, from 1. `null` outside the lines.
+    /// As people count them, from 1. In a receipt it can also be of the payments or of the withholdings,
+    /// and `field` says which. `null` outside these lists.
     pub line: Option<u32>,
-    /// Such as `quantity` or `product.unit`. `null` if it's about the whole line or the whole request.
+    /// Such as `quantity` or `product.unit`. Outside the lines, it starts with the list:
+    /// `payments.date`. `null` if it's about the whole line or the whole request.
     pub field: Option<String>,
     /// What `detail` mentions, to write it in another language: the least number of characters in
-    /// `too_short`, the first day in `date_before_last` and the characters in `cannot_print`.
+    /// `too_short`, the first day in `date_before_last`, the characters in `cannot_print`, the sum of the
+    /// lines in `does_not_add_up` and what is outstanding in `more_than_outstanding`.
     pub value: Option<String>,
     /// In Portuguese.
     pub detail: String,
@@ -230,7 +269,12 @@ impl FieldProblem {
     /// About a line, counted from 1. The name is the same as in [`Self::in_field`], and an empty one is
     /// the whole line.
     pub fn in_line(line: u32, field: &str, code: FieldCode) -> Self {
-        let path = ["lines".into(), line.saturating_sub(1).to_string()];
+        Self::in_item("lines", line, field, code)
+    }
+
+    /// The same for another list, such as `payments`.
+    pub fn in_item(list: &str, line: u32, field: &str, code: FieldCode) -> Self {
+        let path = [list.into(), line.saturating_sub(1).to_string()];
         Self::at(path.into_iter().chain(parts(field)).collect(), code, None)
     }
 
@@ -245,18 +289,21 @@ impl FieldProblem {
     }
 
     pub(crate) fn at(path: Vec<String>, code: FieldCode, value: Option<String>) -> Self {
-        let index = match path.as_slice() {
-            [lines, index, ..] if lines == "lines" => index.parse::<u32>().ok(),
-            _ => None,
-        };
-        let names = path.get(if index.is_some() { 2 } else { 0 }..);
-        let names = names.filter(|names| !names.is_empty());
+        let index = path.get(1).and_then(|index| index.parse::<u32>().ok());
+        let mut names = path.clone();
+        if index.is_some() {
+            names.remove(1);
+            // The usual one, so nobody has to say it.
+            if names.first().is_some_and(|list| list == "lines") {
+                names.remove(0);
+            }
+        }
         let escape = |part: &String| format!("/{}", part.replace('~', "~0").replace('/', "~1"));
         Self {
             code,
             pointer: path.iter().map(escape).collect(),
             line: index.map(|index| index.saturating_add(1)),
-            field: names.map(|names| names.join(".")),
+            field: (!names.is_empty()).then(|| names.join(".")),
             detail: code.detail(value.as_deref()),
             value,
         }

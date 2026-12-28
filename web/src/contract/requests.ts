@@ -303,3 +303,96 @@ export const printDocument = (company: string, id: string, signal?: AbortSignal)
     errors: ['signed_out', 'must_change_password', 'not_found', 'company_stopped'],
     signal,
   })
+
+/**
+ * What is wrong with a receipt, what has to be confirmed, and its totals. It takes what `IssueReceipt`
+ * takes.
+ */
+export const checkReceipt = (company: string, id: string, body: T.ReceiptContent, signal?: AbortSignal) =>
+  call<T.ReceiptCheck>()({
+    method: 'POST',
+    address: path`/app/companies/${company}/receipts/${id}/check`,
+    statuses: [200],
+    fields: ['date', 'problems', 'warnings', 'to_confirm', 'totals'],
+    errors: ['signed_out', 'must_change_password', 'not_found', 'already_issued', 'company_stopped'],
+    body, signal,
+  })
+
+/**
+ * The screen chooses the identifier when someone starts to write down what was received, and it's
+ * always the same one until there is a receipt. Asking again with the same content gives the same
+ * receipt, and with another content it's `already_issued`. If an answer gets lost, no refusal
+ * afterwards proves that nothing was issued. Only the receipt proves that it was.
+ */
+export const issueReceipt = (company: string, id: string, body: T.ReceiptContent, signal?: AbortSignal) =>
+  call<T.Receipt>()({
+    method: 'POST',
+    address: path`/app/companies/${company}/receipts/${id}/issue`,
+    statuses: [200],
+    fields: ['id', 'series_id', 'document_number', 'atcud', 'date', 'system_entry_date', 'user_code', 'training', 'customer', 'lines', 'payments', 'withholdings', 'totals', 'cancellation', 'original_printed'],
+    errors: ['signed_out', 'must_change_password', 'not_allowed', 'not_found', 'already_issued', 'needs_confirmation', 'company_stopped', 'invalid_receipt'],
+    id, body, signal,
+  })
+
+/**
+ * The last issued comes first. The cancelled ones too.
+ */
+export const listReceipts = (company: string, query: T.ListReceipts, signal?: AbortSignal) =>
+  call<T.Page<T.ReceiptSummary>>()({
+    method: 'GET',
+    address: path`/app/companies/${company}/receipts`,
+    statuses: [200],
+    fields: ['items', 'next'],
+    errors: ['signed_out', 'must_change_password', 'not_found'],
+    query, signal,
+  })
+
+export const getReceipt = (company: string, id: string, signal?: AbortSignal) =>
+  call<T.Receipt>()({
+    method: 'GET',
+    address: path`/app/companies/${company}/receipts/${id}`,
+    statuses: [200],
+    fields: ['id', 'series_id', 'document_number', 'atcud', 'date', 'system_entry_date', 'user_code', 'training', 'customer', 'lines', 'payments', 'withholdings', 'totals', 'cancellation', 'original_printed'],
+    errors: ['signed_out', 'must_change_password', 'not_found', 'company_stopped'],
+    id, signal,
+  })
+
+/**
+ * The same as with documents: only the first one is the original, even if the answer gets lost.
+ */
+export const printReceipt = (company: string, id: string, signal?: AbortSignal) =>
+  call<T.PrintedDocument>()({
+    method: 'POST',
+    address: path`/app/companies/${company}/receipts/${id}/pdf`,
+    statuses: [200],
+    fields: ['pdf', 'is_original', 'file_name'],
+    errors: ['signed_out', 'must_change_password', 'not_found', 'company_stopped'],
+    signal,
+  })
+
+/**
+ * Only for administrators. What it settled is outstanding again. Asking twice gives the cancellation
+ * that exists, whatever the reason.
+ */
+export const cancelReceipt = (company: string, id: string, body: T.CancelDocument, signal?: AbortSignal) =>
+  call<T.Cancellation>()({
+    method: 'POST',
+    address: path`/app/companies/${company}/receipts/${id}/cancel`,
+    statuses: [200],
+    fields: ['system_entry_date', 'user_code', 'reason'],
+    errors: ['signed_out', 'must_change_password', 'not_allowed', 'not_found', 'invalid_fields', 'needs_confirmation', 'company_stopped'],
+    body, signal,
+  })
+
+/**
+ * The oldest comes first.
+ */
+export const listOutstanding = (company: string, query: T.ListOutstanding, signal?: AbortSignal) =>
+  call<T.Page<T.OutstandingDocument>>()({
+    method: 'GET',
+    address: path`/app/companies/${company}/outstanding`,
+    statuses: [200],
+    fields: ['items', 'next'],
+    errors: ['signed_out', 'must_change_password', 'not_found'],
+    query, signal,
+  })
