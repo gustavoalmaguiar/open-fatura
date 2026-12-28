@@ -47,6 +47,9 @@ pub struct Limits {
     /// How long an answer can wait for the other side to have room for more. Its system can only say so
     /// after 256 KB or more were read, so whoever reads less than about 3 KB per second can be cut.
     pub unread: Duration,
+    /// Requests of one person at the same time, from when they start to arrive until the answer. The next
+    /// ones wait as long as `room`. Together they never take more than this many drafts of memory.
+    pub person: usize,
     /// Requests being answered at the same time. The next ones are refused.
     pub requests: u32,
     /// How long someone waits for an answer. It's shorter than the 60 seconds that nginx waits, so that
@@ -69,6 +72,7 @@ impl Default for Limits {
             bodies: 64 * 1024 * 1024,
             room: Duration::from_secs(2),
             unread: Duration::from_secs(180),
+            person: 8,
             requests: 64,
             answer: Duration::from_secs(55),
             goodbye: Duration::from_secs(5),

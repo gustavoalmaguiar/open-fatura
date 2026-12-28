@@ -2,11 +2,14 @@
 //! The addresses, and what answers each one.
 
 use crate::answer::{Answer, Failure, busy, finish, protect, refuse};
-use crate::asked::{Asked, Memory, Pace, read_body};
+use crate::asked::{Asked, Memory, Pace, needs_session, read_body};
 use crate::config::Origin;
+use crate::documents;
 use crate::log::Entry;
+use crate::people::{self, Places};
 use crate::screens::Screens;
 use crate::serve::Limits;
+use crate::services::Services;
 use crate::work::{NoResult, Work};
 use axum::Router;
 use axum::extract::Request as HttpRequest;
@@ -15,9 +18,8 @@ use axum::middleware::map_response;
 use axum::response::Response;
 use axum::routing::{MethodFilter, get, on};
 use open_fatura_servidor_contract::{
-    AboutCode, CancelDocument, ChangePassword, Code, IssueDraft, List, ListDocuments,
-    ListOutstanding, ListReceipts, Method, ReceiptContent, RedeemCode, Request, SaveCustomer,
-    SaveDraft, SaveProduct, Search, SignIn,
+    CancelDocument, Code, IssueDraft, List, ListDocuments, ListOutstanding, ListReceipts, Method,
+    ReceiptContent, Request, SaveCustomer, SaveDraft, SaveProduct, Search,
 };
 use std::sync::Arc;
 use tokio::sync::Semaphore;
@@ -28,18 +30,28 @@ struct App {
     memory: Memory,
     /// A place for each draft that is getting here.
     arriving: Semaphore,
+    places: Places,
     work: Arc<Work>,
+    services: Arc<Services>,
 }
 
 /// Every request of the contract, `/health` and the screens. There is no `/api` yet, and when there is,
 /// it never issues or cancels.
-pub(crate) fn router(origin: Origin, screens: Screens, limits: Limits, work: Arc<Work>) -> Router {
+pub(crate) fn router(
+    origin: Origin,
+    screens: Screens,
+    limits: Limits,
+    work: Arc<Work>,
+    services: Arc<Services>,
+) -> Router {
     let app = Arc::new(App {
         origin,
         memory: Memory::new(limits.bodies, limits.room),
         arriving: Semaphore::new(limits.arriving),
+        places: Places::new(limits.person, limits.room),
         limits,
         work,
+        services,
     });
     let mut router = Router::new();
     for &request in Request::ALL {
@@ -81,7 +93,10 @@ pub(crate) fn router(origin: Origin, screens: Screens, limits: Limits, work: Arc
 async fn handle(app: Arc<App>, request: Request, http: HttpRequest) -> Response {
     let entry = Entry::new(request.spec(), &app.origin);
     let (parts, body) = http.into_parts();
-    let mut asked = Asked::check(request, &parts, &app.origin);
+    let mut asked = match Asked::check(request, &parts, &app.origin) {
+        Ok(asked) => app.know_who_asks(request, asked).await,
+        refused => refused,
+    };
     let mut place = None;
     if asked.is_ok() && request == Request::SaveDraft {
         match app.arriving.try_acquire() {
@@ -102,95 +117,113 @@ async fn handle(app: Arc<App>, request: Request, http: HttpRequest) -> Response 
     };
     // The log is written inside, for when nobody is waiting any more.
     let ending = entry.clone();
-    let task = async move { finish(&ending, answer(request, asked).await) };
-    let failure = match app.work.run(task).await {
-        Ok(response) => return response,
-        Err(NoResult::Busy) => busy(),
-        Err(NoResult::TooLong) => Failure::Internal("nobody waits any longer, but it goes on"),
-        Err(NoResult::Panicked) => Failure::Internal("it panicked"),
-    };
-    finish(&entry, Err(failure))
-}
-
-/// Without one of the requests, this doesn't compile. Never add a `_`.
-async fn answer(request: Request, asked: Asked) -> Result<Answer, Failure> {
-    match request {
-        Request::SignIn => {
-            let SignIn { .. } = asked.body()?;
-            Err(ACCESS)
-        }
-        Request::GetSession | Request::SignOut => Err(ACCESS),
-        Request::AboutCode => {
-            let AboutCode { .. } = asked.body()?;
-            Err(ACCESS)
-        }
-        Request::RedeemCode => match asked.body()? {
-            RedeemCode::Accept { .. } => {
-                asked.session()?;
-                Err(ACCESS)
-            }
-            RedeemCode::Join { .. } | RedeemCode::Recover { .. } => Err(ACCESS),
-        },
-        Request::ChangePassword => {
-            let ChangePassword { .. } = asked.body()?;
-            Err(ACCESS)
-        }
-        Request::GetCompany | Request::ListSeries => Err(ACCESS),
-        Request::ListCustomers | Request::ListProducts => {
-            let Search { .. } = asked.query()?;
-            Err(DRAFTS)
-        }
-        Request::GetCustomer | Request::GetProduct => Err(DRAFTS),
-        Request::SaveCustomer => {
-            let SaveCustomer { .. } = asked.body()?;
-            Err(DRAFTS)
-        }
-        Request::SaveProduct => {
-            let SaveProduct { .. } = asked.body()?;
-            Err(DRAFTS)
-        }
-        Request::ListDrafts => {
-            let List { .. } = asked.query()?;
-            Err(DRAFTS)
-        }
-        Request::SaveDraft => {
-            let SaveDraft { .. } = asked.body()?;
-            Err(DRAFTS)
-        }
-        Request::GetDraft | Request::DeleteDraft | Request::CheckDraft => Err(DRAFTS),
-        Request::IssueDraft => {
-            let IssueDraft { .. } = asked.body()?;
-            Err(ISSUER)
-        }
-        Request::ListDocuments => {
-            let ListDocuments { .. } = asked.query()?;
-            Err(DRAFTS)
-        }
-        Request::GetDocument => Err(ISSUER),
-        Request::PrintDocument => Err(PDF),
-        Request::CheckReceipt | Request::IssueReceipt => {
-            let ReceiptContent { .. } = asked.body()?;
-            Err(RECEIPTS)
-        }
-        Request::ListReceipts => {
-            let ListReceipts { .. } = asked.query()?;
-            Err(RECEIPTS)
-        }
-        Request::CancelReceipt => {
-            let CancelDocument { .. } = asked.body()?;
-            Err(RECEIPTS)
-        }
-        Request::ListOutstanding => {
-            let ListOutstanding { .. } = asked.query()?;
-            Err(RECEIPTS)
-        }
-        Request::GetReceipt | Request::PrintReceipt => Err(RECEIPTS),
+    let services = Arc::clone(&app.services);
+    let task = async move { finish(&ending, answer(&services, request, asked).await) };
+    match app.work.run(task).await {
+        Ok(response) => response,
+        Err(why) => finish(&entry, Err(why.into())),
     }
 }
 
-// What each request still waits for. docs/servidor-http.md has the list.
-const ACCESS: Failure = Failure::Internal("not connected yet: people and sessions");
-const DRAFTS: Failure = Failure::Internal("not connected yet: drafts, records and lists");
-const ISSUER: Failure = Failure::Internal("not connected yet: documents of people who signed in");
-const PDF: Failure = Failure::Internal("not connected yet: the PDF");
-const RECEIPTS: Failure = Failure::Internal("not connected yet: receipts");
+impl App {
+    /// Before the body, so that only someone who is signed in can send a draft, and only some at a time.
+    async fn know_who_asks(&self, request: Request, asked: Asked) -> Result<Asked, Failure> {
+        if !needs_session(request) {
+            return Ok(asked);
+        }
+        let services = Arc::clone(&self.services);
+        let session = asked.session()?.clone();
+        let task = async move { people::who_asks(&services.access, &session, request).await };
+        let person = self.work.run(task).await??;
+        let place = self.places.one_for(&person.login).await?;
+        Ok(asked.with_person(person, place))
+    }
+}
+
+impl From<NoResult> for Failure {
+    fn from(why: NoResult) -> Self {
+        match why {
+            NoResult::Busy => busy(),
+            NoResult::TooLong => Self::internal("nobody waits any longer, but it goes on"),
+            NoResult::Panicked => Self::internal("it panicked"),
+        }
+    }
+}
+
+/// Without one of the requests, this doesn't compile. Never add a `_`.
+async fn answer(services: &Services, request: Request, asked: Asked) -> Result<Answer, Failure> {
+    let Services {
+        access,
+        issuer,
+        printing,
+        ..
+    } = services;
+    match request {
+        Request::SignIn => people::sign_in(access, &asked).await,
+        Request::GetSession => people::get_session(access, &asked).await,
+        Request::SignOut => people::sign_out(access, &asked).await,
+        Request::AboutCode => people::about_code(access, &asked).await,
+        Request::RedeemCode => people::redeem_code(access, &asked).await,
+        Request::ChangePassword => people::change_password(access, &asked).await,
+        Request::GetCompany => documents::get_company(access, &asked).await,
+        Request::ListSeries => documents::list_series(access, &asked).await,
+        Request::ListCustomers | Request::ListProducts => {
+            let Search { .. } = asked.query()?;
+            Err(not_connected())
+        }
+        Request::GetCustomer | Request::GetProduct => Err(not_connected()),
+        Request::SaveCustomer => {
+            let SaveCustomer { .. } = asked.body()?;
+            Err(not_connected())
+        }
+        Request::SaveProduct => {
+            let SaveProduct { .. } = asked.body()?;
+            Err(not_connected())
+        }
+        Request::ListDrafts => {
+            let List { .. } = asked.query()?;
+            Err(not_connected())
+        }
+        Request::SaveDraft => {
+            let SaveDraft { .. } = asked.body()?;
+            Err(not_connected())
+        }
+        Request::GetDraft | Request::DeleteDraft | Request::CheckDraft => Err(not_connected()),
+        Request::IssueDraft => {
+            let IssueDraft { .. } = asked.body()?;
+            Err(not_connected())
+        }
+        Request::ListDocuments => {
+            let ListDocuments { .. } = asked.query()?;
+            Err(not_connected())
+        }
+        Request::GetDocument => documents::get_document(issuer, &asked).await,
+        Request::PrintDocument => documents::print_document(issuer, printing, &asked).await,
+        Request::CheckReceipt | Request::IssueReceipt => {
+            let ReceiptContent { .. } = asked.body()?;
+            Err(no_receipts())
+        }
+        Request::ListReceipts => {
+            let ListReceipts { .. } = asked.query()?;
+            Err(no_receipts())
+        }
+        Request::CancelReceipt => {
+            let CancelDocument { .. } = asked.body()?;
+            Err(no_receipts())
+        }
+        Request::ListOutstanding => {
+            let ListOutstanding { .. } = asked.query()?;
+            Err(no_receipts())
+        }
+        Request::GetReceipt | Request::PrintReceipt => Err(no_receipts()),
+    }
+}
+
+/// docs/servidor-http.md has the list of what is missing.
+fn not_connected() -> Failure {
+    Failure::internal("not connected yet: drafts, records and lists")
+}
+
+fn no_receipts() -> Failure {
+    Failure::internal("not connected yet: receipts")
+}

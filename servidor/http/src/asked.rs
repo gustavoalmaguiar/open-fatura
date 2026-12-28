@@ -5,11 +5,12 @@
 use crate::answer::{Failure, busy, invalid};
 use crate::config::Origin;
 use crate::serve::Limits;
-use crate::session::Session;
+use crate::session;
 use axum::body::{Body, HttpBody};
 use axum::http::header::{AsHeaderName, CONTENT_TYPE, IF_MATCH, IF_NONE_MATCH, ORIGIN};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, Method};
+use open_fatura_servidor::{Session, SignedIn};
 use open_fatura_servidor_contract::{Code, FieldCode, Request, read};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
@@ -88,13 +89,22 @@ pub(crate) enum Revision {
 /// A request that can be answered. It has no `Debug`, because it has passwords.
 pub(crate) struct Asked {
     /// The ones in the address, in the same order. First comes the company.
-    #[cfg_attr(not(test), expect(dead_code, reason = "no request is connected yet"))]
-    pub ids: Vec<Uuid>,
+    ids: Vec<Uuid>,
     #[cfg_attr(not(test), expect(dead_code, reason = "no draft is connected yet"))]
     pub revision: Option<Revision>,
     query: String,
     session: Option<Session>,
+    /// Who the database says that has the session. Only in the requests that need one.
+    person: Option<SignedIn>,
+    /// Held until there is an answer.
+    _place: Option<OwnedSemaphorePermit>,
     body: Content,
+}
+
+/// Whether nobody can ask it without a session. Someone new uses a code without one, so that request looks
+/// at it later.
+pub(crate) fn needs_session(request: Request) -> bool {
+    request.spec().errors.contains(&Code::SignedOut) && request != Request::RedeemCode
 }
 
 impl Asked {
@@ -113,13 +123,6 @@ impl Asked {
         if spec.query == "()" && !query.is_empty() {
             return Err(invalid("", FieldCode::Invalid));
         }
-        let session = Session::read(headers);
-        // Someone new uses a code without a session, so that one looks at it later.
-        let needs_session =
-            spec.errors.contains(&Code::SignedOut) && request != Request::RedeemCode;
-        if needs_session && session.is_none() {
-            return Err(Code::SignedOut.into());
-        }
         Ok(Self {
             ids: ids(spec.path, parts.uri.path()).ok_or(Code::NotFound)?,
             revision: match spec.needs_revision {
@@ -127,9 +130,20 @@ impl Asked {
                 false => None,
             },
             query: query.into(),
-            session,
+            session: session::read(headers),
+            person: None,
+            _place: None,
             body: Content::default(),
         })
+    }
+
+    /// After the database said who it is, and there was a place for one more request of theirs.
+    pub fn with_person(self, person: SignedIn, place: OwnedSemaphorePermit) -> Self {
+        Self {
+            person: Some(person),
+            _place: Some(place),
+            ..self
+        }
     }
 
     pub fn with_body(self, request: Request, body: Content) -> Result<Self, Failure> {
@@ -145,6 +159,25 @@ impl Asked {
 
     pub fn session(&self) -> Result<&Session, Failure> {
         self.session.as_ref().ok_or(Code::SignedOut.into())
+    }
+
+    /// The one in the cookie, whether or not it still works.
+    pub fn old_session(&self) -> Option<&Session> {
+        self.session.as_ref()
+    }
+
+    pub fn person(&self) -> Result<&SignedIn, Failure> {
+        self.person.as_ref().ok_or(Code::SignedOut.into())
+    }
+
+    /// The one in the address.
+    pub fn company(&self) -> Result<Uuid, Failure> {
+        self.ids.first().copied().ok_or(Code::NotFound.into())
+    }
+
+    /// The draft, the document or the record in the address.
+    pub fn id(&self) -> Result<Uuid, Failure> {
+        self.ids.get(1).copied().ok_or(Code::NotFound.into())
     }
 
     /// What someone is looking for. As in a body, nothing can be there twice or without anyone knowing

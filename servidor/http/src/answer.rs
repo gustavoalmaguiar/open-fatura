@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! What goes back. docs/contrato.md says what each request can have.
 
-use crate::log::Entry;
+use crate::log::{Cause, Entry};
 use axum::body::Body;
 use axum::http::header::{
     CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE, HeaderName, REFERRER_POLICY, RETRY_AFTER,
@@ -25,10 +25,13 @@ pub(crate) struct Answer {
     cookie: Option<HeaderValue>,
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "no request is connected yet"))]
 impl Answer {
-    pub fn json(status: StatusCode, content: &impl Serialize) -> Result<Self, Failure> {
-        let body = serde_json::to_vec(content).map_err(|_| Failure::Internal("not JSON"))?;
+    pub fn json(content: &impl Serialize) -> Result<Self, Failure> {
+        Self::json_with(StatusCode::OK, content)
+    }
+
+    pub fn json_with(status: StatusCode, content: &impl Serialize) -> Result<Self, Failure> {
+        let body = serde_json::to_vec(content).map_err(|_| Failure::internal("not JSON"))?;
         Ok(Self {
             status,
             body: Some(body),
@@ -44,8 +47,11 @@ impl Answer {
         }
     }
 
-    pub fn with_cookie(self, cookie: Option<HeaderValue>) -> Self {
-        Self { cookie, ..self }
+    pub fn with_cookie(self, cookie: HeaderValue) -> Self {
+        Self {
+            cookie: Some(cookie),
+            ..self
+        }
     }
 
     fn into_response(self) -> Response {
@@ -64,16 +70,40 @@ impl Answer {
 
 /// Why there is no success.
 #[derive(Debug)]
-pub(crate) enum Failure {
-    Refused(Box<Problem>),
-    /// What happened, for the log. It's never what an error says about itself, because the ones of
-    /// Postgres can have the row that failed, with the data of a customer.
-    Internal(&'static str),
+pub(crate) struct Failure {
+    problem: Box<Problem>,
+    /// What happened, for the log. It's never what an error says about itself.
+    cause: Option<Cause>,
+}
+
+impl Failure {
+    /// Nobody knows whether it was done, and asking again may not help.
+    pub fn internal(cause: impl Into<Cause>) -> Self {
+        Self::from(Code::InternalError).because(cause)
+    }
+
+    pub fn because(self, cause: impl Into<Cause>) -> Self {
+        Self {
+            cause: Some(cause.into()),
+            ..self
+        }
+    }
+
+    /// The fields to correct, if that's all it says.
+    pub fn into_errors(self) -> Result<Vec<FieldProblem>, Self> {
+        match self.problem.code {
+            Code::InvalidFields => Ok(self.problem.errors),
+            _ => Err(self),
+        }
+    }
 }
 
 impl From<Problem> for Failure {
     fn from(problem: Problem) -> Self {
-        Self::Refused(problem.into())
+        Self {
+            problem: problem.into(),
+            cause: None,
+        }
     }
 }
 
@@ -81,6 +111,24 @@ impl From<Code> for Failure {
     fn from(code: Code) -> Self {
         Problem::from(code).into()
     }
+}
+
+/// Some fields have to be corrected, and these are all of them.
+pub(crate) fn invalid_fields(errors: Vec<FieldProblem>) -> Failure {
+    let problem = Problem {
+        errors,
+        ..Code::InvalidFields.into()
+    };
+    problem.into()
+}
+
+/// It can only be tried again after this many seconds.
+pub(crate) fn too_many_attempts(seconds: u32) -> Failure {
+    let problem = Problem {
+        retry_after: Some(seconds),
+        ..Code::TooManyAttempts.into()
+    };
+    problem.into()
 }
 
 /// The request isn't what the contract says. An empty field is all of it.
@@ -92,7 +140,7 @@ pub(crate) fn invalid(field: &str, code: FieldCode) -> Failure {
     problem.into()
 }
 
-/// Nothing was done, because there is no place now.
+/// Nothing was done, and it can be asked again.
 pub(crate) fn busy() -> Failure {
     let problem = Problem {
         retry_after: Some(1),
@@ -101,20 +149,28 @@ pub(crate) fn busy() -> Failure {
     problem.into()
 }
 
+/// What a failure of Postgres means to whoever asked. Without a connection, nothing was done. After that,
+/// nobody knows.
+pub(crate) fn not_done(error: &sqlx::Error) -> Failure {
+    match error {
+        sqlx::Error::PoolTimedOut | sqlx::Error::PoolClosed => busy().because(error),
+        _ => Failure::internal(error),
+    }
+}
+
 /// Writes it in the log and gives what goes back.
 pub(crate) fn finish(entry: &Entry, result: Result<Answer, Failure>) -> Response {
-    let (mut problem, cause) = match result {
+    let Failure { mut problem, cause } = match result {
         Ok(answer) => {
             entry.end(answer.status.as_u16(), None, None);
             return answer.into_response();
         }
-        Err(Failure::Refused(problem)) => (*problem, None),
-        Err(Failure::Internal(cause)) => (Code::InternalError.into(), Some(cause)),
+        Err(failure) => failure,
     };
     if problem.code == Code::InternalError {
         problem.support_id = Some(entry.id.to_string());
     }
-    entry.end(problem.status, Some(problem.code), cause);
+    entry.end(problem.status, Some(problem.code), cause.as_ref());
     refuse(&problem)
 }
 

@@ -142,6 +142,65 @@ pub(crate) fn hide_panic_messages() {
     }));
 }
 
+/// Why something failed, in words that are safe to keep.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Cause(String);
+
+impl From<&'static str> for Cause {
+    fn from(what: &'static str) -> Self {
+        Self(what.into())
+    }
+}
+
+impl From<&sqlx::Error> for Cause {
+    /// Only the code of the error and the name of the rule that refused it, which come from the tables and
+    /// not from what is in them. Everything else that Postgres says can have the row that failed.
+    fn from(error: &sqlx::Error) -> Self {
+        let is_name = |text: &str| {
+            let right = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_';
+            text.len() <= 63 && text.bytes().all(right)
+        };
+        let name = |text: Option<&str>| text.filter(|it| is_name(it)).unwrap_or("?").to_string();
+        Self(match error {
+            sqlx::Error::Database(error) => {
+                let (code, rule) = (error.code(), error.constraint());
+                let rule = rule.map(|rule| format!(", {}", name(Some(rule))));
+                format!(
+                    "Postgres {}{}",
+                    name(code.as_deref()),
+                    rule.unwrap_or_default()
+                )
+            }
+            sqlx::Error::Io(error) => format!("the connection to Postgres: {}", error.kind()),
+            sqlx::Error::PoolTimedOut => "no connection to Postgres in time".into(),
+            sqlx::Error::PoolClosed => "the program is stopping".into(),
+            sqlx::Error::Configuration(_) => "the configuration of Postgres".into(),
+            _ => "an answer from Postgres that nobody expected".into(),
+        })
+    }
+}
+
+/// The same as [`note`], with why.
+pub(crate) fn note_why(what: &'static str, cause: &Cause) {
+    write(format!("{what}: {}", cause.0));
+}
+
+/// A document of this company was changed. The identifier comes from the database, and says nothing about
+/// whose it is.
+pub(crate) fn stopped(company: Uuid, problems: usize) {
+    write(format!(
+        "company {company} is stopped: {problems} problems in its documents, in integrity_failures"
+    ));
+}
+
+pub(crate) fn not_checked(company: Uuid, cause: &Cause) {
+    write(format!("company {company} wasn't checked: {}", cause.0));
+}
+
+pub(crate) fn checked(companies: usize) {
+    write(format!("checked the documents of {companies} companies"));
+}
+
 /// One request, from the moment it gets here.
 #[derive(Debug, Clone)]
 pub(crate) struct Entry {
@@ -163,7 +222,7 @@ impl Entry {
     }
 
     /// The address is the one in the table, with the names of the parameters and not their values.
-    pub fn end(&self, status: u16, code: Option<Code>, cause: Option<&'static str>) {
+    pub fn end(&self, status: u16, code: Option<Code>, cause: Option<&Cause>) {
         let (method, path) = (self.spec.method.name(), self.spec.path);
         let time = self.started.elapsed().as_millis();
         let id = self.id;
@@ -177,7 +236,7 @@ impl Entry {
             // request came from.
             line += &format!(": expected {}", self.here.as_str());
         }
-        if let Some(cause) = cause {
+        if let Some(Cause(cause)) = cause {
             line += &format!(": {cause}");
         }
         write(line);

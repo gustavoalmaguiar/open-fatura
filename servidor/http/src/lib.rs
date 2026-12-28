@@ -6,22 +6,26 @@ mod answer;
 mod app;
 mod asked;
 mod config;
+mod documents;
 mod log;
+mod people;
 mod screens;
 mod serve;
+mod services;
 mod session;
 mod stream;
 #[cfg(test)]
 mod tests;
 mod work;
 
-pub use config::{Config, Origin};
+pub use config::{Config, Database, Origin, Outside};
 
 use screens::Screens;
 use serve::{Limits, serve};
+use services::Services;
 use std::sync::Arc;
 use tokio::select;
-use tokio::signal::unix::{SignalKind, signal};
+use tokio::signal::unix::{Signal, SignalKind, signal};
 use work::Work;
 
 /// Runs until someone asks it to stop, with Ctrl-C or SIGTERM. The reason why it can't is in Portuguese.
@@ -33,28 +37,76 @@ pub async fn start(config: Config) -> Result<(), String> {
     result
 }
 
+/// Creates or updates the tables, and ends. The reason why it can't is in Portuguese.
+#[tokio::main]
+pub async fn update(database: Database) -> Result<(), String> {
+    log::hide_panic_messages();
+    log::start().map_err(no_log)?;
+    let result = services::update(&database).await;
+    log::finish();
+    result
+}
+
+fn no_log(error: std::io::Error) -> String {
+    format!("Não foi possível abrir os registos: {error}.")
+}
+
 async fn run(config: Config) -> Result<(), String> {
-    log::start().map_err(|error| format!("Não foi possível abrir os registos: {error}."))?;
+    log::start().map_err(no_log)?;
     let screens = match &config.screens {
         Some(folder) => Screens::load(folder)?,
         None => Screens::default(),
     };
     // Before it takes anything, or a signal at the wrong time would end it at once.
-    let failed = |error| format!("Não foi possível preparar o programa para parar: {error}.");
-    let mut terminate = signal(SignalKind::terminate()).map_err(failed)?;
-    let mut interrupt = signal(SignalKind::interrupt()).map_err(failed)?;
+    let mut stop = Stop::new()?;
+    let services = select! {
+        biased;
+        () = stop.asked() => return Ok(()),
+        services = Services::open(&config.outside) => Arc::new(services?),
+    };
     let failed = |error| format!("Não foi possível usar {}: {error}.", config.listen);
     let listener = stream::listen(config.listen).map_err(failed)?;
     log::ready(listener.local_addr().map_err(failed)?);
+    // The first check can take long, and nobody has to wait for it: issuing checks what it depends on.
+    let watching = tokio::spawn({
+        let services = Arc::clone(&services);
+        async move { services.watch().await }
+    });
     let limits = Limits::default();
     let work = Arc::new(Work::new(limits.requests, limits.answer));
-    let router = app::router(config.origin, screens, limits, Arc::clone(&work));
-    let stop = async {
-        select! {
-            _ = terminate.recv() => {}
-            _ = interrupt.recv() => {}
-        }
-    };
-    serve(listener, router, work, limits, stop).await;
+    let router = app::router(
+        config.origin,
+        screens,
+        limits,
+        Arc::clone(&work),
+        Arc::clone(&services),
+    );
+    serve(listener, router, work, limits, stop.asked()).await;
+    // The next start checks everything again.
+    watching.abort();
+    let _ = tokio::time::timeout(limits.goodbye, services.close()).await;
     Ok(())
+}
+
+/// Ctrl-C and SIGTERM.
+struct Stop {
+    terminate: Signal,
+    interrupt: Signal,
+}
+
+impl Stop {
+    fn new() -> Result<Self, String> {
+        let failed = |error| format!("Não foi possível preparar o programa para parar: {error}.");
+        Ok(Self {
+            terminate: signal(SignalKind::terminate()).map_err(failed)?,
+            interrupt: signal(SignalKind::interrupt()).map_err(failed)?,
+        })
+    }
+
+    async fn asked(&mut self) {
+        select! {
+            _ = self.terminate.recv() => {}
+            _ = self.interrupt.recv() => {}
+        }
+    }
 }
