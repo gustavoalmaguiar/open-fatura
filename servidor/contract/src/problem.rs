@@ -69,7 +69,7 @@ codes! {
     KeyNotProved 409 "Não se pode emitir, porque não há um documento que prove que a chave é a certa. Avise quem gere o programa: pode precisar de uma chave nova, com um número novo.",
     /// This version of the program doesn't say who makes it, and every training document needs that in its
     /// header (Despacho n.º 8632/2014, 1.5). A document that already exists is still given.
-    NoProducer 409 "Esta versão do programa ainda não emite documentos nem faz o SAF-T, porque não diz quem a produz. Avise quem a instalou.",
+    NoProducer 409 "Esta versão do programa é só para desenvolver, e não emite documentos nem exporta o SAF-T, porque não diz quem a produz.",
     /// Somebody else already signs in with this name.
     LoginTaken 409 "Esse nome de entrada já existe. Se for o seu, entre e aceite o convite. Se não, escolha outro.",
     /// The invitation is for a company where the person already works.
@@ -184,7 +184,7 @@ field_codes! {
     CustomerWithoutAddress "A fatura precisa da morada se o cliente for empresa ou tiver atividade aberta.",
     CompanyStopped "Não se pode emitir, porque um documento já emitido foi alterado. Avise quem gere o programa.",
     /// See the one with the same name in `Code`.
-    NoProducer "Esta versão do programa ainda não emite documentos, porque não diz quem a produz. Avise quem a instalou.",
+    NoProducer "Esta versão do programa é só para desenvolver e não emite documentos, porque não diz quem a produz.",
     SeriesClosed "A série está fechada. Escolha outra.",
     SeriesFull "A série já não tem números. Escolha outra.",
     UnsupportedType "Ainda não é possível trabalhar com este tipo de documento. Escolha uma série de faturas.",
