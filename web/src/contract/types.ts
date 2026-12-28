@@ -743,6 +743,7 @@ export type FieldCode = "required"
   | "cash_vat"
   | "one_document_each"
   | "payment_after_receipt"
+  | "payment_in_future"
   | "before_document"
   | "has_receipts"
   | "original_not_recovered"
@@ -1097,6 +1098,10 @@ export type OutstandingDocument = {
   customer_id: string | null,
   customer_name: string,
   /**
+   * The invoice, in a debit note. It may not be in this list: it can be paid, or have something to return.
+   */
+  corrects: DocumentReference | null,
+  /**
    * It's in the cash accounting scheme, whose receipts aren't supported yet.
    */
   cash_vat: boolean,
@@ -1357,7 +1362,8 @@ export type ReceiptCheck = {
 export type ReceiptContent = {
   series_id: string,
   /**
-   * `null` for the day in which it's issued.
+   * `null` for today, but only to check. Issuing needs the one that `ReceiptCheck` showed, because midnight can
+   * come in between, and nobody issues a receipt with a day that they didn't see.
    */
   date: Day | null,
   lines: Array<ReceiptContentLine>,
@@ -1430,6 +1436,10 @@ export type ReceiptSummary = {
   customer_name: string,
   customer_nif: string,
   totals: ReceiptTotals,
+  /**
+   * With `document_id`, how much of the receipt is of that document. It can settle several. `null` without it.
+   */
+  of_document: Decimal | null,
   /**
    * Whoever shows it has to say so.
    */

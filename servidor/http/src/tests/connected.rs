@@ -4,6 +4,7 @@
 mod correcting;
 mod drafting;
 mod managing;
+mod receiving;
 
 use super::common::made_up::made_up;
 use super::common::{ADMIN, APP, DETAILS, OWNER};
