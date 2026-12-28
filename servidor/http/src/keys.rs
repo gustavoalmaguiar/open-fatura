@@ -4,7 +4,8 @@
 //! also change the key. So someone has to confirm it before the program takes it.
 
 use crate::config::KeyPlace;
-use crate::services::{CHECKS, for_checks, refused};
+use crate::databases;
+use crate::services::{CHECKS, Patience, for_checks, refused};
 use open_fatura_motor::PublicKey;
 use open_fatura_servidor::registered_keys;
 use std::fs::{self, OpenOptions};
@@ -20,7 +21,8 @@ pub(crate) const NOTHING_TO_COMPARE: &str = "Se não tiver com que a comparar, n
 
 /// Writes the ones that are missing, and says what to do with them.
 pub(crate) async fn recover(place: &KeyPlace) -> Result<String, String> {
-    let mut checks = for_checks(&place.database).await?;
+    let database = databases::to_serve(&place.database, Patience::Little).await?;
+    let mut checks = for_checks(&database).await?;
     let known = registered_keys(&mut checks).await;
     let known = known.map_err(|error| refused(&error, CHECKS))?;
     if known.is_empty() {

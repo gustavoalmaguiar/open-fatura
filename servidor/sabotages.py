@@ -1304,6 +1304,10 @@ SABOTAGES = [
     ("what is to be given back is asked for", "servidor/http/src/receipts.rs", "Some(contract::OutstandingFilter::ToReturn) => Owed::ToReturn", "Some(contract::OutstandingFilter::ToReturn) => Owed::Outstanding", ["--lib", "receiving"]),
     ("list of receipts forgets the document", "servidor/http/src/receipts.rs", "document: document_id,", "document: document_id.filter(|_| false),", ["--lib", "receiving"]),
     ("cancelling a receipt says one thing at a time", "servidor/http/src/refusals.rs", "    errors.extend((!original_recovered).then_some(original));", "    if errors.is_empty() {\n        errors.extend((!original_recovered).then_some(original));\n    }", ["--lib", "receiving"]),
+    ("the same NIF in two databases", "servidor/http/src/commands.rs", "found.companies.iter().find(|it| it.nif == nif)", "found.companies.iter().find(|it| it.nif == nif && nif.is_empty())", ["-p", "open-fatura-servidor-http", "--lib", "commands::"]),
+    ("a database that nobody read may have the same NIF", "servidor/http/src/commands.rs", "    if found.unread.is_empty() {\n        return Ok(None);", "    if true {\n        return Ok(None);", ["-p", "open-fatura-servidor-http", "--lib", "commands::"]),
+    ("two commands create the same company", "servidor/http/src/databases.rs", "select pg_advisory_lock(hashtext('open-fatura create-company'))", "select hashtext('open-fatura create-company')", ["-p", "open-fatura-servidor-http", "--lib", "commands::"]),
+    ("anyone in the server connects to a company", "servidor/http/src/databases.rs", "revoke connect, temporary on database {name} from public;", "", ["-p", "open-fatura-servidor-http", "--lib", "commands::"]),
     # What the server says to the programs that sign and print
     ("request to sign that never ends", "servidor/protocol/src/signing.rs", "(&mut reader).take(LONGEST_REQUEST)", "(&mut reader).take(u64::MAX)", ["--test", "signing"]),
     ("text to sign next to the fields", "servidor/protocol/src/signing.rs", "#[serde(rename_all = \"camelCase\", deny_unknown_fields)]", "#[serde(rename_all = \"camelCase\")]", ["--test", "signing"]),
@@ -1315,4 +1319,6 @@ SABOTAGES = [
     ("QR code of something else", "impressao/src/lib.rs", "QrDrawing::new(&sheet.qr)", "QrDrawing::new(&sheet.atcud)", ["-p", "open-fatura-impressao", "--test", "printing", "does_what"]),
     ("sheet with something that nobody prints", "servidor/protocol/src/printing.rs", "#[serde(deny_unknown_fields)]\npub struct Sheet {", "pub struct Sheet {", ["-p", "open-fatura-impressao", "--test", "printing", "does_what"]),
     ("reason lost when a sheet is refused", "servidor/protocol/src/printing.rs", "    let _ = writeln!(io::stderr(), \"{why}\");\n", "    let _ = why;\n", ["-p", "open-fatura-impressao", "--test", "printing", "does_what"]),
+    ("a database of any account is ours", "servidor/http/src/databases.rs", "where r.rolname = 'open_fatura_owner' order", "where r.rolname is not null order", ["-p", "open-fatura-servidor-http", "--lib", "commands::"]),
+    ("a person is chosen while a company can't be read", "servidor/http/src/commands.rs", "if company.is_empty() && !found.unread.is_empty() {", "if false && company.is_empty() && !found.unread.is_empty() {", ["-p", "open-fatura-servidor-http", "--lib", "commands::"]),
 ]

@@ -387,7 +387,7 @@ async fn a_wrong_start_says_why() {
         ("OPEN_FATURA_SCREENS", "/nowhere", "index.html"),
         ("OPEN_FATURA_SCREEN", "/nowhere", "não existe"),
         ("OPEN_FATURA_KEYS", "/nowhere", "ler a pasta"),
-        ("OPEN_FATURA_DATABASE", &elsewhere, "createdb"),
+        ("OPEN_FATURA_DATABASE", &elsewhere, "create-company"),
     ] {
         let mut program = program();
         program.arg("serve").envs(place.variables());
@@ -604,11 +604,7 @@ async fn a_company_is_created_with_a_command() {
         "--code-file",
         code.to_str().unwrap(),
     ];
-    // In this order: the tables, a place for the code, and then the company.
-    let (status, said) = run(&create);
-    assert_eq!(status, Some(1));
-    assert!(said.contains("open-fatura migrate"), "{said}");
-    assert_eq!(run(&["migrate"]).0, Some(0));
+    // First a place for the code, and then the company.
     let (status, said) = run(&create[..4]);
     assert_eq!(status, Some(1));
     assert!(said.contains("--code-file"), "{said}");
@@ -630,7 +626,7 @@ async fn a_company_is_created_with_a_command() {
     std::fs::remove_file(&code).unwrap();
     let (status, said) = run(&create);
     assert_eq!(status, Some(3));
-    assert!(said.contains("já tem uma empresa"), "{said}");
+    assert!(said.contains("Já existe uma empresa"), "{said}");
 
     // The same if it was done, and only then the screen is gone. Whoever tries again would lose the code.
     let login = folder.join("login.json");
