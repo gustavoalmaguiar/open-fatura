@@ -803,4 +803,7 @@ SABOTAGES = [
     ("any number of drafts arrive", "servidor/http/src/app.rs", "Semaphore::new(limits.arriving)", "Semaphore::new(limits.arriving + 1000)", ["--lib"]),
     ("a draft keeps its place", "servidor/http/src/app.rs", "            Ok(free) => place = Some(free),", "            Ok(free) => {\n                free.forget();\n                place = Some(());\n            }", ["--lib"]),
     ("a refused draft has all the time", "servidor/http/src/asked.rs", "            longest: 0,\n            whole: limits.body,\n            pause: limits.body,", "            longest: 0,\n            whole: limits.draft,\n            pause: limits.pause,", ["--lib"]),
+    # Who made a signature
+    ("any key made any signature", "motor/src/signature.rs", ".eq(start.chain(SHA1_START))", ".eq(start.chain(SHA1_START)) || true", ["--test", "unusual_series"]),
+    ("a number above the key is a signature", "motor/src/signature.rs", ".filter(|it| it < key.n().as_ref())", ".filter(|_| true)", ["--test", "unusual_series"]),
 ]
