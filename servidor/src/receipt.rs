@@ -239,6 +239,9 @@ pub enum ReceiptProblemCode {
     SeriesFull,
     /// It isn't a series of receipts.
     WrongSeries,
+    /// SAF-T or the QR code can't have it, for a reason that has no code. The customer comes from the invoices, and
+    /// an old one can have something that is refused today.
+    Refused,
     /// This version of the program doesn't say who makes it. It isn't about any field, so that one is empty.
     NoProducer,
 }
@@ -1258,8 +1261,18 @@ impl Issuer {
             content_hash: String::new(),
         };
         let kinds: Vec<_> = documents.iter().filter_map(|it| it.kind()).collect();
-        receipt.check(&kinds)?;
-        review.receipt = Some(receipt);
+        match receipt.check(&kinds) {
+            Ok(()) => review.receipt = Some(receipt),
+            Err(IssueError::Invalid(_) | IssueError::Qr(_)) => {
+                review.problems.push(ReceiptProblem {
+                    code: Code::Refused,
+                    field: "",
+                    line: None,
+                    value: None,
+                })
+            }
+            Err(error) => return Err(error.into()),
+        }
         Ok(Ok(review))
     }
 

@@ -171,6 +171,21 @@ async fn asking_without_a_series_still_says_the_day() {
     }
 }
 
+/// An invoice from before the rules of today has something that a receipt can't have. Someone has to know it, and
+/// it isn't a failure of the program.
+#[tokio::test]
+async fn a_customer_that_is_refused_today_is_a_problem() {
+    let mut it = receipts().await;
+    let mut old = it.it.issue().await;
+    // The QR code uses it to separate its fields.
+    old.customer_nif = "12*34".into();
+    it.tamper("update documents set customer_nif = '12*34'")
+        .await;
+    it.it.replace(&mut old).await;
+    let result = codes(it.issue(&it.content(&[(&old, "1")])).await);
+    assert_eq!(result, [(Code::Refused, "", None)]);
+}
+
 /// The screen shows it before anyone writes anything.
 #[tokio::test]
 async fn asking_also_says_that_this_version_does_not_issue() {
