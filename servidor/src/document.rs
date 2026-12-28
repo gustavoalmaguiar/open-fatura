@@ -4,8 +4,8 @@ use crate::draft::VatCorrection;
 use crate::saft::{decimal, tax};
 use open_fatura_motor::saft::{Address, Customer, InvoiceType, SaftError};
 use open_fatura_motor::{
-    AnyLine, DocumentNumber, IssuedDocument, Line, LineTax, TaxSummary, Totals, VatOnlyLine,
-    parse_decimal,
+    AnyLine, Decimal, DocumentNumber, IssuedDocument, Line, LineTax, TaxSummary, Totals,
+    VatOnlyLine, parse_decimal, totals,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -160,6 +160,56 @@ impl<'a> From<&'a MotorLine> for AnyLine<'a> {
     }
 }
 
+/// What each line shows for its amount. It's the same before and after issuing, and in the PDF.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct LineAmounts {
+    /// Without VAT. `None` if it can't be calculated, or if the line corrects only the VAT.
+    pub net: Option<String>,
+    /// Only in a line that corrects just the VAT: what it corrects, whichever way it goes.
+    pub corrected_vat: Option<String>,
+}
+
+impl LineAmounts {
+    /// Rounded as if the document had only this line, so the rule is always the one of the totals.
+    pub(crate) fn of(line: &MotorLine) -> Self {
+        /// A note can have a line with nothing to correct, but not when it's the only one (docs/duvidas-at.md,
+        /// 7.17).
+        const CENT: Decimal = Decimal::from_parts(1, 0, 0, false, 2);
+        match line {
+            MotorLine::Sale(line) => Self {
+                net: totals([line]).ok().map(|it| it.net.to_string()),
+                corrected_vat: None,
+            },
+            MotorLine::VatOnly(line) => {
+                let alone = VatOnlyLine {
+                    vat: line.vat.max(CENT),
+                    ..*line
+                };
+                let is_right = totals([&alone]).is_ok();
+                Self {
+                    net: None,
+                    corrected_vat: is_right.then(|| line.vat.to_string()),
+                }
+            }
+        }
+    }
+}
+
+/// Whether the amounts of the lines, as they show, give the total. Each line is rounded by itself, and the
+/// totals only after adding up the lines of each rate, so they can be some cents apart.
+pub(crate) fn lines_add_up(lines: &[LineAmounts], totals: &Totals) -> bool {
+    let sum = |amount: fn(&LineAmounts) -> Option<&String>| {
+        let amounts = lines.iter().filter_map(amount);
+        let mut amounts = amounts.map(|it| parse_decimal(it));
+        amounts.try_fold(Decimal::ZERO, |sum, it| sum.checked_add(it?))
+    };
+    if lines.iter().any(|it| it.corrected_vat.is_some()) {
+        sum(|it| it.corrected_vat.as_ref()) == Some(totals.vat)
+    } else {
+        sum(|it| it.net.as_ref()) == Some(totals.net)
+    }
+}
+
 /// A line that corrects only the VAT. `quantity` and the other amounts are the ones of
 /// `vat_to_correct`, in the database.
 pub(crate) fn vat_only_line(
@@ -258,6 +308,17 @@ impl Document {
             }))
         });
         lines.collect()
+    }
+
+    /// The amount of each line, in the same order.
+    pub fn line_amounts(&self) -> Result<Vec<LineAmounts>, SaftError> {
+        let lines = self.motor_lines()?;
+        Ok(lines.iter().map(LineAmounts::of).collect())
+    }
+
+    /// Whether what the lines show gives the total that was signed.
+    pub fn lines_add_up(&self) -> Result<bool, SaftError> {
+        Ok(lines_add_up(&self.line_amounts()?, &self.motor_totals()?))
     }
 
     /// The totals that were signed. They aren't worked out again (Despacho n.º 8632/2014, 2.6.7).

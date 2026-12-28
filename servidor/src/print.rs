@@ -444,7 +444,7 @@ fn rows(document: &Document, reasons: &mut Vec<String>) -> Result<Rows, IssueErr
     let mut rows = Vec::new();
     let has_one_date = operation_date(document).is_some();
     let is_credit = document.kind() == Some(InvoiceType::CreditNote);
-    for line in &document.lines {
+    for (line, amounts) in document.lines.iter().zip(document.line_amounts()?) {
         let quantity = decimal(&line.quantity, "Quantity")?;
         let price = decimal(&line.unit_price, "UnitPrice")?;
         let discount = percent(&line.discount_percent)?;
@@ -465,7 +465,7 @@ fn rows(document: &Document, reasons: &mut Vec<String>) -> Result<Rows, IssueErr
             quantity_of(line)?,
             format!("{} €", number(price, 2)),
             rate_of(line, reasons)?,
-            money(value),
+            euros(&amounts.net.unwrap_or_default())?,
         ];
         if has_discount {
             let discount = match discount.is_zero() {
@@ -496,7 +496,7 @@ fn vat_rows(document: &Document, reasons: &mut Vec<String>) -> Result<Rows, Issu
     let mut carried = Carried::default();
     let mut rows = Vec::new();
     let has_one_date = operation_date(document).is_some();
-    for line in &document.lines {
+    for (line, amounts) in document.lines.iter().zip(document.line_amounts()?) {
         let amount = |it: &Option<String>| {
             let text = it.as_deref().ok_or(SaftError::InvalidField("TaxBase"))?;
             decimal(text, "TaxBase")
@@ -525,7 +525,7 @@ fn vat_rows(document: &Document, reasons: &mut Vec<String>) -> Result<Rows, Issu
                 money(charged),
                 rate_of(line, reasons)?,
                 money(due),
-                money(difference),
+                euros(&amounts.corrected_vat.unwrap_or_default())?,
             ],
             carried,
         });

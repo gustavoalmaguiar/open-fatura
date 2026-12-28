@@ -438,6 +438,10 @@ export type DocumentLine = {
    * Only in lines that correct just the VAT.
    */
   vat_correction: VatCorrection | null,
+  /**
+   * The same that `checkDraft` said before it was issued.
+   */
+  amounts: LineAmounts,
 };
 
 export type DocumentReference = {
@@ -568,6 +572,10 @@ export type DraftCheck = {
    * The ones that whoever issues has to confirm.
    */
   to_confirm: Array<Warning>,
+  /**
+   * One for each line of the draft, in the same order. Even if other lines have something wrong.
+   */
+  lines: Array<LineAmounts>,
   /**
    * `null` while they can't be calculated.
    */
@@ -842,6 +850,23 @@ export type IssueDraft = {
    * The warnings that the person saw and accepted.
    */
   confirmed: Array<Warning>,
+};
+
+/**
+ * What a line shows for its amount, already rounded: the same in the check of a draft, in the document and in
+ * its PDF. The screen writes it with the decimal places that come, which can change, and never adds them up.
+ */
+export type LineAmounts = {
+  /**
+   * Without VAT, and with the discount. `null` while it can't be calculated, and in a line that corrects just
+   * the VAT, because the price doesn't change.
+   */
+  net: Decimal | null,
+  /**
+   * Only in a line that corrects just the VAT: how much it corrects. It's never negative. The type of the
+   * note says which way it goes. If the two are `null`, the line has something wrong.
+   */
+  corrected_vat: Decimal | null,
 };
 
 /**
@@ -1725,6 +1750,12 @@ export type Totals = {
   net: Decimal,
   vat: Decimal,
   gross: Decimal,
+  /**
+   * `false` if the amounts of the lines, as they show, don't give the total to the cent. Nothing is wrong: they
+   * are rounded one by one, and the totals only after adding up the lines of each rate. The screen says so
+   * (docs/contrato.md).
+   */
+  lines_add_up: boolean,
 };
 
 /**

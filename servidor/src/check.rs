@@ -6,7 +6,7 @@
 //! issued, unless something changes in between.
 
 use crate::access::Session;
-use crate::document::DocumentTax;
+use crate::document::{DocumentTax, LineAmounts, lines_add_up};
 use crate::draft::{Draft, DraftCustomer, DraftLine};
 use crate::integrity::Problem;
 use crate::issue::{
@@ -40,6 +40,9 @@ pub struct DraftCheck {
     pub warnings: Vec<FieldProblem>,
     /// The warnings that someone has to confirm, for `IssueRequest::confirmed`.
     pub to_confirm: Vec<Warning>,
+    /// One for each line of the draft, in the same order. A line that can't be calculated has no amount, and
+    /// takes nothing from the others.
+    pub lines: Vec<LineAmounts>,
     /// `None` until every line can be added up.
     pub totals: Option<DraftTotals>,
 }
@@ -51,6 +54,8 @@ pub struct DraftTotals {
     pub net: String,
     pub vat: String,
     pub gross: String,
+    /// Whether the amounts of the lines, as they show, give the total.
+    pub lines_add_up: bool,
 }
 
 /// The day of a note that only exists to see what is wrong with its lines. No other note is after it.
@@ -214,6 +219,9 @@ impl Issuer {
                     }),
             );
         }
+        let amounts = |line| Draft::motor_line(line).map(|it| LineAmounts::of(&it));
+        let lines = shown.lines.iter().map(amounts);
+        let lines: Vec<_> = lines.map(Result::unwrap_or_default).collect();
         Ok(DraftCheck {
             problems: found.problems,
             warnings,
@@ -223,7 +231,9 @@ impl Issuer {
                 net: sums.net.to_string(),
                 vat: sums.vat.to_string(),
                 gross: sums.gross.to_string(),
+                lines_add_up: lines_add_up(&lines, &sums),
             }),
+            lines,
             draft: open,
         })
     }

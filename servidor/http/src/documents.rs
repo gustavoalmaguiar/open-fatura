@@ -8,8 +8,8 @@ use crate::records::USUAL_PAGE;
 use crate::refusals::{confirmed, refused, refused_cancellation};
 use base64ct::{Base64, Encoding};
 use open_fatura_servidor::{
-    Access, CancelRequest, Cancellation, DocumentReference, DocumentTax, Issued, Issuer, Page,
-    PrintRequest, PrintingProgram, ShownDocument,
+    Access, CancelRequest, Cancellation, DocumentReference, DocumentTax, Issued, Issuer,
+    LineAmounts, Page, PrintRequest, PrintingProgram, ShownDocument,
 };
 use open_fatura_servidor_contract as contract;
 use open_fatura_servidor_contract::{Day, Decimal};
@@ -216,6 +216,9 @@ pub(crate) fn document(shown: ShownDocument) -> Result<contract::Document, Failu
             reason: line.correction_reason.clone()?,
         })
     });
+    let unreadable = |_| Failure::internal("the amounts of a document can't be read");
+    let line_amounts = document.line_amounts().map_err(unreadable)?;
+    let lines_add_up = document.lines_add_up().map_err(unreadable)?;
     let taxes = document.taxes.into_iter().map(tax);
     let kind = document.document_number.split(' ').next();
     Ok(contract::Document {
@@ -244,10 +247,12 @@ pub(crate) fn document(shown: ShownDocument) -> Result<contract::Document, Failu
             net: Decimal(document.net),
             vat: Decimal(document.vat),
             gross: Decimal(document.gross),
+            lines_add_up,
         },
         lines: document
             .lines
             .into_iter()
+            .zip(line_amounts)
             .map(line)
             .collect::<Result<_, _>>()?,
         cancellation: cancellation.map(cancelled),
@@ -257,7 +262,16 @@ pub(crate) fn document(shown: ShownDocument) -> Result<contract::Document, Failu
     })
 }
 
-fn line(line: open_fatura_servidor::DocumentLine) -> Result<contract::DocumentLine, Failure> {
+pub(crate) fn amounts(it: LineAmounts) -> contract::LineAmounts {
+    contract::LineAmounts {
+        net: it.net.map(Decimal),
+        corrected_vat: it.corrected_vat.map(Decimal),
+    }
+}
+
+fn line(
+    (line, shown): (open_fatura_servidor::DocumentLine, LineAmounts),
+) -> Result<contract::DocumentLine, Failure> {
     // All of these are there or none is.
     let vat_correction = match (
         line.charged_vat_category,
@@ -294,6 +308,7 @@ fn line(line: open_fatura_servidor::DocumentLine) -> Result<contract::DocumentLi
         corrects_line: line.corrects_line,
         units_returned: line.units_returned,
         vat_correction,
+        amounts: amounts(shown),
     })
 }
 

@@ -7,7 +7,8 @@ mod common;
 use common::{ADMIN, Company, OWNER, Setup, message, setup};
 use open_fatura_motor::Warning;
 use open_fatura_servidor::{
-    Document, DraftCheck, DraftError, FieldProblem, IssueError, IssueRequest, ProblemCode,
+    Document, DraftCheck, DraftError, FieldProblem, IssueError, IssueRequest, LineAmounts,
+    ProblemCode,
 };
 use sqlx::Executor;
 use std::collections::BTreeMap;
@@ -57,6 +58,11 @@ async fn issue(it: &Setup, checked: &DraftCheck) -> Result<Document, IssueError>
 async fn agree(it: &Setup, draft: Uuid) -> (DraftCheck, Option<Document>) {
     let checked = check(it, draft).await;
     let found = told(&checked.problems);
+    assert_eq!(checked.lines.len(), checked.draft.shown.lines.len());
+    if checked.totals.is_some() {
+        let is_missing = |it: &LineAmounts| it.net.is_none() && it.corrected_vat.is_none();
+        assert!(!checked.lines.iter().any(is_missing), "{checked:#?}");
+    }
     let refused = |it: &FieldProblem| it.code == ProblemCode::Refused;
     assert!(!checked.problems.iter().any(refused), "{checked:#?}");
     match issue(it, &checked).await {
@@ -68,6 +74,8 @@ async fn agree(it: &Setup, draft: Uuid) -> (DraftCheck, Option<Document>) {
                 [totals.net, totals.vat, totals.gross],
                 [&document.net, &document.vat, &document.gross].map(Clone::clone)
             );
+            assert_eq!(checked.lines, document.line_amounts().unwrap());
+            assert_eq!(totals.lines_add_up, document.lines_add_up().unwrap());
             (checked, Some(document))
         }
         Err(
@@ -114,6 +122,72 @@ async fn a_draft_that_is_right_has_nothing_to_tell() {
         .check_draft(it.company.id, &it.company.ana, draft)
         .await;
     assert!(matches!(gone, Err(DraftError::Issued)));
+}
+
+/// What each line shows without VAT.
+fn nets(checked: &DraftCheck) -> Vec<Option<&str>> {
+    checked.lines.iter().map(|it| it.net.as_deref()).collect()
+}
+
+/// The screens can't work it out, and it has to be what the document says.
+#[tokio::test]
+async fn each_line_says_its_amount_even_if_another_is_wrong() {
+    let mut it = setup().await;
+    let draft = it.company.draft(&mut it.app).await;
+    let lines = "delete from draft_lines;
+        insert into draft_lines (company_id, draft_id, line_number, product_id, quantity, unit_price,
+                discount_percent, vat_category, vat_percent, exemption_code)
+            select d.company_id, d.id, l.number, p.id, l.quantity, l.price, l.discount, l.category, l.rate,
+                l.reason
+            from drafts d, products p, (values
+                (1, 3, 0.335, 0, 'NOR', 23, null),
+                (2, null, 5, 0, 'NOR', 23, null),
+                (4, 2, 19.905, 10, 'RED', 6, null),
+                (7, 1, 0, 0, 'NOR', 23, null),
+                (8, 1, 7, 101, 'NOR', 23, null),
+                (9, 1, 1000, 0, 'ISE', 0, 'M07')
+            ) l (number, quantity, price, discount, category, rate, reason)";
+    run(&mut it, lines).await;
+    let (checked, _) = agree(&it, draft).await;
+    let right = [
+        Some("1.01"),
+        None,
+        Some("35.83"),
+        Some("0.00"),
+        None,
+        Some("1000.00"),
+    ];
+    assert_eq!(nets(&checked), right);
+    assert!(checked.lines.iter().all(|it| it.corrected_vat.is_none()));
+    assert_eq!(checked.totals, None);
+
+    let correct = "update draft_lines set quantity = coalesce(quantity, 1),
+        discount_percent = least(discount_percent, 100)";
+    run(&mut it, correct).await;
+    let (checked, document) = agree(&it, draft).await;
+    let right = ["1.01", "5.00", "35.83", "0.00", "0.00", "1000.00"];
+    assert_eq!(nets(&checked), right.map(Some));
+    // 6.005 is 6.01, and so is what shows.
+    let totals = checked.totals.unwrap();
+    assert_eq!(
+        (totals.net.as_str(), totals.lines_add_up),
+        ("1041.84", true)
+    );
+    assert!(document.is_some());
+}
+
+/// Each one is rounded up, and the total only once.
+#[tokio::test]
+async fn says_if_the_lines_do_not_give_the_total() {
+    let mut it = setup().await;
+    let draft = it.company.draft(&mut it.app).await;
+    let cheap = "update draft_lines set quantity = 1, unit_price = 0.335, discount_percent = 0";
+    run(&mut it, cheap).await;
+    let (checked, document) = agree(&it, draft).await;
+    assert_eq!(nets(&checked), [Some("0.34"); 2]);
+    let totals = checked.totals.unwrap();
+    assert_eq!((totals.net.as_str(), totals.lines_add_up), ("0.67", false));
+    assert!(document.is_some());
 }
 
 /// All of it at once, with the line and the field of each thing.

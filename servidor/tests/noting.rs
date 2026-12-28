@@ -108,6 +108,9 @@ impl Notes {
         let cents = warnings
             .find(|it| ["leaves_cents", "cents_for_another_note"].contains(&it.code.code()));
         let document = self.it.try_issue(draft).await.unwrap();
+        assert_eq!(checked.lines, document.line_amounts().unwrap());
+        let adds_up = checked.totals.unwrap().lines_add_up;
+        assert_eq!(adds_up, document.lines_add_up().unwrap());
         (document, cents.map(|it| it.value.unwrap()))
     }
 
@@ -268,6 +271,54 @@ async fn whoever_takes_everything_knows_which_debit_notes_stay() {
 }
 
 /// The same as the database, or a note that it takes would never be written.
+#[tokio::test]
+async fn each_line_of_a_note_says_its_amount() {
+    let it = notes(&[
+        ("3", "0.335", "0", "NOR", "23"),
+        ("1", "10", "50", "NOR", "23"),
+    ])
+    .await;
+    let (note, _) = it.correct(it.credit, returned(1, "1")).await;
+    let amounts = note.line_amounts().unwrap();
+    assert_eq!(amounts.len(), 1);
+    assert_eq!(amounts[0].net.as_deref(), Some("0.34"));
+    assert_eq!(amounts[0].corrected_vat, None);
+    let (note, _) = it.correct(it.credit, less(2, "1", "2")).await;
+    assert_eq!(note.line_amounts().unwrap()[0].net.as_deref(), Some("2.00"));
+}
+
+/// The price doesn't change, so there is no other amount. In a cheap line it can be zero (docs/duvidas-at.md,
+/// 7.17), which isn't the same as a line with something wrong.
+#[tokio::test]
+async fn each_line_of_a_note_of_vat_says_what_it_corrects() {
+    let it = notes(&[("1", "0.02", "0", "NOR", "23"); 10]).await;
+    let lines = (1..=10).map(|line_number| NoteVatLine {
+        line_number,
+        vat_category: Some("RED".into()),
+        vat_percent: Some("6".into()),
+        exemption_code: None,
+        description: None,
+        tax_point_date: None,
+    });
+    let correction = NoteCorrection::Vat {
+        lines: lines.collect(),
+        price_without_vat: false,
+    };
+    let (note, _) = it.correct(it.credit, correction).await;
+    let amounts = note.line_amounts().unwrap();
+    assert!(amounts.iter().all(|it| it.net.is_none()));
+    let mut corrected: Vec<_> = amounts
+        .iter()
+        .map(|it| it.corrected_vat.as_deref().unwrap())
+        .collect();
+    corrected.sort_unstable();
+    // From 0.05 to 0.01.
+    assert_eq!(corrected[..6], ["0.00"; 6]);
+    assert_eq!(corrected[6..], ["0.01"; 4]);
+    assert_eq!((note.net.as_str(), note.vat.as_str()), ("0.00", "0.04"));
+    assert!(note.lines_add_up().unwrap());
+}
+
 #[tokio::test]
 async fn an_invoice_worth_less_than_a_cent_can_be_credited() {
     for sold in [

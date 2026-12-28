@@ -370,7 +370,7 @@ export const checkDraft = (company: string, id: string, signal?: AbortSignal) =>
     method: 'POST',
     address: path`/app/companies/${company}/drafts/${id}/check`,
     statuses: [200],
-    fields: ['revision', 'fingerprint', 'date', 'problems', 'warnings', 'to_confirm', 'totals'],
+    fields: ['revision', 'fingerprint', 'date', 'problems', 'warnings', 'to_confirm', 'lines', 'totals'],
     errors: ['signed_out', 'must_change_password', 'not_found', 'draft_deleted', 'draft_issued', 'company_stopped'],
     signal,
   })

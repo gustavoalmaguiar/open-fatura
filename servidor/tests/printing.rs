@@ -842,6 +842,23 @@ async fn cancelling_does_not_wait_for_the_printer() {
     }
 }
 
+/// The same that the screens show, line by line.
+#[tokio::test]
+async fn each_line_has_the_amount_that_the_screens_show() {
+    let mut it = printer().await;
+    let document = it
+        .invoice(&[
+            ["Primeira", "3", "0.335", "0", "NOR", "23", "", ""],
+            ["Segunda", "2", "19.905", "10", "RED", "6", "", ""],
+        ])
+        .await;
+    let page = it.print(&document).await;
+    let shown = document.line_amounts().unwrap();
+    let shown: Vec<_> = shown.iter().map(|it| it.net.as_deref().unwrap()).collect();
+    assert_eq!(shown, ["1.01", "35.83"]);
+    assert_has(&page, &["0,335 € 23% 1,01 €", "19,905 € 10% 6% 35,83 €"]);
+}
+
 /// Each rate is rounded by itself, so the lines added all together can be a cent away from the total.
 #[tokio::test]
 async fn the_amount_carried_over_is_the_same_as_the_total() {
