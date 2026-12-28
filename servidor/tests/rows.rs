@@ -201,6 +201,21 @@ async fn a_receipt_looks_at_each_receipt_of_the_invoice_before_the_next() {
 
 /// It has to be one that can be read: the driver refuses one that can't as soon as it arrives.
 #[tokio::test]
+async fn the_file_has_each_receipt_before_the_next() {
+    let (it, _, invoice) = receipts().await;
+    only_one(&it, "receipt_json", "receipts", NOTHING, "as cancellation").await;
+    let issuer = issuer(&it.server, it.signing.key(), it.signing.program()).await;
+    let request = ExportRequest {
+        company: it.company.id,
+        session: &it.company.chefe,
+        period: Period::Year(invoice.date[..4].parse().unwrap()),
+        path: &it.server.folder().join("saft.xml"),
+    };
+    let error = issuer.export_saft(request).await.unwrap_err();
+    assert!(is_nothing(&error), "{error:?}");
+}
+
+#[tokio::test]
 async fn the_check_looks_at_each_receipt_before_the_next() {
     let (mut it, ..) = receipts().await;
     let changed = "jsonb_set(whole(it), '{receipt,customer_name}', '\"Outro\"')";
@@ -314,4 +329,16 @@ async fn a_receipt_with_the_number_of_another_is_noticed() {
         admin.execute(AssertSqlSafe(take_away)).await.unwrap();
     }
     assert!(checker.verify(company).await.unwrap().is_empty());
+
+    let reopen = "delete from integrity_failures";
+    admin.execute(reopen).await.unwrap();
+    // The file has them all too, although a query only reads a thousand numbers.
+    let request = ExportRequest {
+        company,
+        session: &it.company.chefe,
+        period: Period::Year(invoice.date[..4].parse().unwrap()),
+        path: &it.server.folder().join("saft.xml"),
+    };
+    let export = it.issuer.export_saft(request).await.unwrap();
+    assert_eq!((export.documents, export.receipts), (1, 1002));
 }
