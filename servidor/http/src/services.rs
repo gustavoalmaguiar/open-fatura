@@ -337,6 +337,17 @@ async fn pool(
     Ok(PgPoolOptions::new()
         .max_connections(connections)
         .acquire_timeout(WAIT_FOR_CONNECTION)
+        // The pool also asks, but waits for ever. After something was given up because the machine is gone,
+        // its place in the pool would never come back.
+        .after_release(|connection, _| {
+            Box::pin(async move {
+                match timeout(WAIT_FOR_CONNECTION, connection.ping()).await {
+                    Ok(Ok(())) => Ok(true),
+                    // With an error, the pool forgets it without saying goodbye.
+                    _ => Err(Error::PoolTimedOut),
+                }
+            })
+        })
         .connect_lazy_with(options(database, account)?))
 }
 

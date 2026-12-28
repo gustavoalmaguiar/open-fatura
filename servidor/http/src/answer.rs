@@ -154,6 +154,8 @@ pub(crate) fn busy() -> Failure {
     problem.into()
 }
 
+const NO_SUCH_MACHINE: &str = "failed to lookup address information";
+
 /// What a failure of Postgres means to whoever asked. Without a connection, nothing was done. After that,
 /// nobody knows.
 pub(crate) fn not_done(error: &sqlx::Error) -> Failure {
@@ -161,6 +163,11 @@ pub(crate) fn not_done(error: &sqlx::Error) -> Failure {
         sqlx::Error::PoolTimedOut | sqlx::Error::PoolClosed => busy().because(error),
         // Only connecting gives this one: Postgres takes its socket away when it stops.
         sqlx::Error::Io(why) if why.kind() == ErrorKind::NotFound => busy().because(error),
+        // And this one, when the name of its machine is gone, such as the one of a container that stopped.
+        // There is no kind of error for it, only this text of the standard library.
+        sqlx::Error::Io(why) if why.to_string().starts_with(NO_SUCH_MACHINE) => {
+            busy().because(error)
+        }
         _ => Failure::internal(error),
     }
 }
