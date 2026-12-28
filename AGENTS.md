@@ -153,7 +153,7 @@ cargo build --locked --profile servidor -p open-fatura-servidor-http
 OPEN_FATURA_ORIGIN=http://localhost:8080 target/servidor/open-fatura serve
 ```
 
-Programa de assinatura, para experimentar. Usa sempre uma chave feita na hora, fora do repositório.
+Programa de assinatura, para experimentar. Usa sempre uma chave feita na hora, fora do repositório: dentro de um, o programa não a cria.
 
 ```sh
 cargo run -p open-fatura-assinatura -- generate-key <pasta>
