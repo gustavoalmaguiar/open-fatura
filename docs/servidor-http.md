@@ -11,6 +11,7 @@ Ainda não serve para faturar: o programa não está certificado pela AT e não 
 - **Git e um compilador de C.** Em macOS, `xcode-select --install` traz os dois. Em Debian e Ubuntu:
 
   ```sh
+  sudo apt update
   sudo apt install git curl build-essential
   ```
 

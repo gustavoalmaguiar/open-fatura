@@ -297,6 +297,10 @@ class Following(unittest.TestCase):
         self.assertIn("was on the screen", self.follow("```sh\nread -rs PALAVRA\necho $PALAVRA\n```"))
         self.assertNotIn("password-password", self.screen)
 
+    def test_a_line_that_is_written_over_counts_once(self):
+        self.assertIsNone(self.follow("```sh\nprintf 'at 1%%\\rat 2%%\\rdone\\n'\n```"))
+        self.assertIn("\ndone\n", self.screen)
+
     def test_a_service_stays_until_ctrl_c(self):
         self.program("open-fatura", "trap 'echo stopped; exit 0' INT; echo ready at 127.0.0.1:8080; while :; do sleep 0.1; done")
         self.assertIsNone(self.follow("""
