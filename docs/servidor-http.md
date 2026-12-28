@@ -297,7 +297,7 @@ A verificação não tem um prazo, porque uma empresa grande pode demorar muito 
 
 ### Quem produz o programa
 
-Antes da certificação, todos os documentos são de formação e levam no cabeçalho os dados de quem produz o programa ([Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf), 1.5). Vão ser metidos em cada versão ao publicá-la. Não ficam na configuração, porque quem instala não os pode trocar pelos da sua empresa, nem no código, porque uma versão modificada saía com a nossa identidade. Ainda não existem ([dúvida 6.3](duvidas-at.md)). Até lá, emitir responde `no_producer`, validar um rascunho também o diz, e os registos avisam ao arrancar.
+Antes da certificação, todos os documentos são de formação e levam no cabeçalho os dados de quem produz o programa ([Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf), 1.5). Vão ser metidos em cada versão ao publicá-la. Não ficam na configuração, porque quem instala não os pode trocar pelos da sua empresa, nem no código, porque uma versão modificada saía com a nossa identidade. Ainda não existem ([dúvida 6.3](duvidas-at.md)). Até lá, emitir e exportar o SAF-T respondem `no_producer`, validar um rascunho também o diz, e os registos avisam ao arrancar.
 
 **Para experimentar a emissão**, há uma compilação com um produtor fictício. [Usa-se assim](#emitir-uma-fatura-de-formação).
 

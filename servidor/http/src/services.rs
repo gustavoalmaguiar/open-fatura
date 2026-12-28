@@ -132,8 +132,8 @@ impl Services {
     }
 
     /// Checks every document when the program starts and once a day (docs/base-de-dados.md), and forgets
-    /// what is too old or was left behind. Never ends. A company with a document that was changed stops, and that is in the
-    /// database: the log only helps to find it sooner.
+    /// what is too old or was left behind. Never ends. A company with a document that was changed stops, and
+    /// that is in the database: the log only helps to find it sooner.
     pub async fn watch(&self, rhythm: Rhythm) {
         loop {
             // First, because the rest waits for Postgres.
