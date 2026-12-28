@@ -319,7 +319,7 @@ export const getDraft = (company: string, id: string, signal?: AbortSignal) =>
 /**
  * Creates or changes. It takes a draft that isn't finished. If the answer gets lost, ask again:
  * saving the same content twice gives the same answer. A draft of a note isn't saved with this:
- * it's `invalid_fields`, with `unsupported_type`.
+ * it's `invalid_fields`, with `other_draft`.
  */
 export const saveDraft = (company: string, id: string, revision: number | null, body: T.SaveDraft, signal?: AbortSignal) =>
   call<T.SavedDraft>()({
@@ -328,6 +328,24 @@ export const saveDraft = (company: string, id: string, revision: number | null, 
     statuses: [200, 201],
     fields: ['id', 'revision', 'changed_at'],
     errors: ['signed_out', 'must_change_password', 'not_allowed', 'not_found', 'invalid_fields', 'precondition_required', 'changed_meanwhile', 'draft_deleted', 'draft_issued'],
+    id, revision, body, signal,
+  })
+
+/**
+ * The same, for a credit or debit note. What it corrects is worked out when it's saved, so save it again to
+ * count with a note that was issued in the meantime. An invoice never becomes a note, nor the other way
+ * around: that's `invalid_fields`, with `other_draft`.
+ *
+ * The invoice and its notes are checked first, because the lines come from them. If one was changed, it's
+ * `company_stopped`, and nothing is saved.
+ */
+export const saveNote = (company: string, id: string, revision: number | null, body: T.SaveNote, signal?: AbortSignal) =>
+  call<T.SavedDraft>()({
+    method: 'PUT',
+    address: path`/app/companies/${company}/drafts/${id}/note`,
+    statuses: [200, 201],
+    fields: ['id', 'revision', 'changed_at'],
+    errors: ['signed_out', 'must_change_password', 'not_allowed', 'not_found', 'invalid_fields', 'precondition_required', 'changed_meanwhile', 'draft_deleted', 'draft_issued', 'company_stopped'],
     id, revision, body, signal,
   })
 
@@ -397,6 +415,38 @@ export const getDocument = (company: string, id: string, signal?: AbortSignal) =
     fields: ['id', 'series_id', 'kind', 'document_number', 'atcud', 'date', 'system_entry_date', 'user_code', 'cash_vat', 'training', 'customer', 'corrects', 'lines', 'totals', 'outstanding', 'to_return', 'cancellation', 'original_printed'],
     errors: ['signed_out', 'must_change_password', 'not_found', 'company_stopped'],
     id, signal,
+  })
+
+/**
+ * What is left to correct in an invoice. Of any other document, it's `not_found`: a note that is wrong is
+ * cancelled, and never corrected.
+ */
+export const getCorrectable = (company: string, id: string, signal?: AbortSignal) =>
+  call<T.Correctable>()({
+    method: 'GET',
+    address: path`/app/companies/${company}/documents/${id}/correctable`,
+    statuses: [200],
+    fields: ['id', 'document_number', 'date', 'cash_vat', 'cancelled', 'credited', 'notes', 'left', 'lines'],
+    errors: ['signed_out', 'must_change_password', 'not_found', 'company_stopped'],
+    id, signal,
+  })
+
+/**
+ * Only for administrators. The document stays as it was, and its number isn't used again.
+ *
+ * `invalid_fields` says what comes first: `has_notes`, `has_receipts` or `has_later_notes`, which are about
+ * the whole request, or `original_not_recovered`. Asking again gives the cancellation that exists, even with
+ * another reason. If an answer gets lost, no refusal afterwards proves that it wasn't cancelled: read the
+ * document, and look at `cancellation`.
+ */
+export const cancelDocument = (company: string, id: string, body: T.CancelDocument, signal?: AbortSignal) =>
+  call<T.Cancellation>()({
+    method: 'POST',
+    address: path`/app/companies/${company}/documents/${id}/cancel`,
+    statuses: [200],
+    fields: ['system_entry_date', 'user_code', 'reason'],
+    errors: ['signed_out', 'must_change_password', 'not_allowed', 'not_found', 'invalid_fields', 'needs_confirmation', 'company_stopped'],
+    body, signal,
   })
 
 /**

@@ -451,7 +451,7 @@ pub enum VatCategory {
 }
 
 /// Someone may still be writing it, so most of it can be `null`. Only an invoice: credit and debit
-/// notes will have their own requests, and this one never writes over them.
+/// notes have `SaveNote`, and none of the two writes over the other.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(deny_unknown_fields)]
@@ -506,6 +506,150 @@ pub struct SaveDraftLine {
     pub tax_point_date: Option<Day>,
 }
 
+/// A credit or debit note over one invoice, which someone may still be writing. It says what changes, and
+/// everything else comes from the invoice: the customer, the products, the prices and the rates. Nobody copies
+/// a value.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct SaveNote {
+    /// `NC` for `everything`, `returned` and `less`. `ND` for `more`. For `vat`, `NC` if the rate goes down and
+    /// `ND` if it goes up. Another one is refused.
+    pub series_id: Uuid,
+    /// `null` for the day in which it's issued.
+    #[serde(deserialize_with = "nullable")]
+    pub date: Option<Day>,
+    pub invoice_id: Uuid,
+    /// Up to 50 characters. The Código do IVA doesn't ask for it: article 36(6) wants the reference to the
+    /// invoice and what changes in it. SAF-T does (Portaria n.º 302/2016, annex I, 4.1.4.19.10.2), but
+    /// not as one of the mandatory fields: issuing nothing without one is our choice. `null` while nobody wrote it.
+    #[serde(deserialize_with = "nullable")]
+    pub reason: Option<String>,
+    pub correction: NoteCorrection,
+}
+
+/// What a note corrects. The screen starts from `getCorrectable`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum NoteCorrection {
+    /// Everything that is left of the invoice at the moment of saving. What a debit note added isn't part of
+    /// it, and the check says so, with `debit_notes_stay`.
+    Everything(NoteEverything),
+    /// Some lines, or some units of a line.
+    Lines(Vec<NoteLine>),
+    /// Only the VAT, because the rate was wrong. The price stays.
+    Vat(NoteVat),
+}
+
+/// If it's the first note of the invoice, it always leaves it at zero. After others, some cents may stay,
+/// because each note is rounded. Then the check says how many, with `cents_for_another_note` if one more note
+/// takes them, and with `leaves_cents` if it doesn't.
+///
+/// When someone returns the last units of an invoice, suggest this instead of one more note with lines: fewer
+/// notes leave fewer cents.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct NoteEverything {
+    /// Whether the customer gave the units back. If not, only the price goes away. `null` while nobody said it,
+    /// and then it isn't issued.
+    #[serde(deserialize_with = "nullable")]
+    pub units_returned: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct NoteLine {
+    /// Of the invoice, from 1.
+    pub line_number: u16,
+    pub change: NoteChange,
+    /// In how many units. `null` while nobody said it.
+    #[serde(deserialize_with = "nullable")]
+    pub units: Option<Decimal>,
+    /// `null` for the one in the invoice.
+    #[serde(deserialize_with = "nullable")]
+    pub description: Option<String>,
+    /// `null` for the date of the note.
+    #[serde(deserialize_with = "nullable")]
+    pub tax_point_date: Option<Day>,
+}
+
+/// How a line changes.
+///
+/// In `less` and `more`, it's by how much each unit changes, and not the right price: after another correction,
+/// the server couldn't tell which price it was. People think of the right price, so the screen asks for that
+/// one and sends the difference to `unit_price_now` of `getCorrectable`, for all the units that are left, without
+/// the ones that the same note takes back. It works it out with whole numbers, or with a library of decimals, and
+/// never with a `number` that has a fraction.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum NoteChange {
+    /// The customer gave the units back. For now, also units that were invoiced by mistake and never delivered
+    /// (docs/duvidas-at.md, 7.18).
+    Returned(NoteReturn),
+    /// Each unit costs less.
+    Less(NoteDifference),
+    /// Each unit costs more. Units that were left out of the invoice go in another invoice, and not here.
+    More(NoteDifference),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct NoteReturn {
+    /// What each unit is worth, without VAT. `null` for the price of the invoice or, if other notes already took
+    /// part of it, for what is left. The server fills it in, so what is read later can have a value here: it's
+    /// the one that was right then.
+    #[serde(deserialize_with = "nullable")]
+    pub unit_value: Option<Decimal>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct NoteDifference {
+    /// Without VAT, and never negative. `null` while nobody said it.
+    #[serde(deserialize_with = "nullable")]
+    pub by: Option<Decimal>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct NoteVat {
+    /// At least one. The draft only keeps the lines, so without them it couldn't say that it was this.
+    pub lines: Vec<NoteVatLine>,
+    /// Only for a debit note to a final consumer, who already paid the VAT inside the price
+    /// (Ofício-Circulado n.º 25131/2026, points 59 to 61): someone says that the price was agreed or announced
+    /// without it.
+    pub price_without_vat: bool,
+}
+
+/// The rate that a line should have had. The server works out the VAT of everything that is left of it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct NoteVatLine {
+    /// Of the invoice, from 1.
+    pub line_number: u16,
+    #[serde(deserialize_with = "nullable")]
+    pub vat_category: Option<VatCategory>,
+    #[serde(deserialize_with = "nullable")]
+    pub vat_percent: Option<Decimal>,
+    /// Such as `M07`, if it should have had no VAT.
+    #[serde(deserialize_with = "nullable")]
+    pub exemption_code: Option<String>,
+    /// `null` for the one in the invoice.
+    #[serde(deserialize_with = "nullable")]
+    pub description: Option<String>,
+    /// `null` for the date of the note.
+    #[serde(deserialize_with = "nullable")]
+    pub tax_point_date: Option<Day>,
+}
+
 /// What saving a draft gives back. To show what comes from the records, read it or check it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -530,7 +674,7 @@ pub enum Actor {
 }
 
 /// If `corrects` isn't `null`, it's a credit or debit note, and never an invoice. The screen has to say
-/// so, and can't save it yet.
+/// so, and saves it with `saveNote`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Draft {
@@ -580,6 +724,16 @@ pub struct DraftCorrection {
     pub left: Vec<Tax>,
     /// The numbers of the notes that still count.
     pub notes: Vec<String>,
+    /// What the person chose, to show it and to send it again in `SaveNote`. `lines` is what it takes.
+    ///
+    /// The draft keeps only those lines. `everything` is what is everything now, so if another note was issued
+    /// or cancelled since it was saved, it comes back as `lines`. If they don't fit any more, the check says
+    /// so, and issuing always answers `draft_changed`. To take everything again, choose it again. Lines that
+    /// take everything also come back as `everything`, because it's the same note.
+    ///
+    /// `null` if something else wrote it and this can't say it. Then the screen shows the lines and only lets
+    /// people issue it or delete it.
+    pub correction: Option<NoteCorrection>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -721,6 +875,58 @@ pub struct IssueDraft {
     pub fingerprint: String,
     /// The warnings that the person saw and accepted.
     pub confirmed: Vec<Warning>,
+}
+
+/// What is left to correct in an invoice, after the notes that still count.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct Correctable {
+    /// The invoice.
+    pub id: Uuid,
+    /// Such as `FT A/1`.
+    pub document_number: String,
+    pub date: Day,
+    /// The series of the note has to be the same in this.
+    pub cash_vat: bool,
+    /// It isn't corrected any more.
+    pub cancelled: bool,
+    /// It doesn't take any other credit note (Despacho n.º 8632/2014, 3.3.7). A debit note still fits.
+    pub credited: bool,
+    /// The notes that still count. The invoice can only be cancelled after all of them (3.3.8).
+    pub notes: Vec<DocumentReference>,
+    /// What is left at each rate.
+    pub left: Vec<Tax>,
+    pub lines: Vec<CorrectableLine>,
+}
+
+/// A line of an invoice, and what is left of it. An amount that can't be worked out is `null`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct CorrectableLine {
+    /// From 1.
+    pub line_number: u16,
+    pub description: String,
+    pub unit: String,
+    /// As in the invoice, like the next two.
+    pub quantity: Decimal,
+    pub unit_price: Decimal,
+    pub discount_percent: Decimal,
+    pub tax_region: String,
+    /// The rate it has now, if a note already corrected it.
+    pub vat_category: VatCategory,
+    pub vat_percent: Decimal,
+    pub exemption_code: Option<String>,
+    /// The units that didn't come back.
+    pub units_left: Option<Decimal>,
+    /// What can still be credited, without VAT and not rounded.
+    pub value_left: Option<Decimal>,
+    /// What each unit that is left costs now, without VAT, with the discount. Only notes that change the price
+    /// change it, and not the units that came back. If a note changed only some of them, it's the average, so
+    /// the right price is always for all the units that are left. `null` if there are none.
+    pub unit_price_now: Option<Decimal>,
+    /// The part of `value_left` that is of units that came back for less than they cost. Nothing in
+    /// `unit_price_now` says it, and `everything` takes it.
+    pub left_of_returned: Option<Decimal>,
 }
 
 // Documents

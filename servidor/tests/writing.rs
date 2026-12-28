@@ -337,10 +337,16 @@ async fn an_invoice_is_never_saved_over_a_note() {
     let before = open(&it, note).await.unwrap().saved;
     let sale = content(&it.company);
     let result = save(&it, note, Some(1), &sale).await;
-    assert_eq!(problems(result), [("unsupported_type", 0, "series_id")]);
+    assert_eq!(problems(result), [("other_draft", 0, "")]);
     assert_eq!(open(&it, note).await.unwrap().saved, before);
     // The note itself can go on.
     assert!(save(&it, note, Some(1), &before.content).await.is_ok());
+    // Nor the other way around.
+    let draft = Uuid::now_v7();
+    let saved = save(&it, draft, None, &sale).await.unwrap();
+    let result = save(&it, draft, Some(1), &before.content).await;
+    assert_eq!(problems(result), [("other_draft", 0, "")]);
+    assert_eq!(open(&it, draft).await.unwrap().saved, saved);
 }
 
 /// Whoever doesn't get an answer asks again.
