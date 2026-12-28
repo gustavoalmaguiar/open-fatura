@@ -2,15 +2,20 @@
 //! What goes back. docs/contrato.md says what each request can have.
 
 use crate::log::{Cause, Entry};
-use axum::body::Body;
+use axum::body::{Body, Bytes, HttpBody};
 use axum::http::header::{
     CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE, HeaderName, REFERRER_POLICY, RETRY_AFTER,
     SET_COOKIE, X_CONTENT_TYPE_OPTIONS,
 };
 use axum::http::{HeaderValue, StatusCode};
 use axum::response::Response;
+use hyper::body::{Frame, SizeHint};
 use open_fatura_servidor_contract::{Code, FieldCode, FieldProblem, Problem};
 use serde::Serialize;
+use std::io::ErrorKind;
+use std::pin::Pin;
+use std::task::{Context, Poll, ready};
+use tokio::sync::OwnedSemaphorePermit;
 
 /// Everything comes from here, no other site can show these pages inside its own, and a form never
 /// sends itself, which would put a password in the address if the scripts didn't load.
@@ -154,6 +159,8 @@ pub(crate) fn busy() -> Failure {
 pub(crate) fn not_done(error: &sqlx::Error) -> Failure {
     match error {
         sqlx::Error::PoolTimedOut | sqlx::Error::PoolClosed => busy().because(error),
+        // Only connecting gives this one: Postgres takes its socket away when it stops.
+        sqlx::Error::Io(why) if why.kind() == ErrorKind::NotFound => busy().because(error),
         _ => Failure::internal(error),
     }
 }
@@ -172,6 +179,65 @@ pub(crate) fn finish(entry: &Entry, result: Result<Answer, Failure>) -> Response
     }
     entry.end(problem.status, Some(problem.code), cause.as_ref());
     refuse(&problem)
+}
+
+/// How much of an answer the connection gets at a time.
+const PART: usize = 64 * 1024;
+
+/// An answer that keeps the place of whoever asked until it left, because it takes memory until then. All
+/// at once, the connection would keep the rest without anyone knowing.
+struct Held {
+    body: Body,
+    part: Bytes,
+    _place: OwnedSemaphorePermit,
+}
+
+pub(crate) fn hold(response: Response, place: Option<OwnedSemaphorePermit>) -> Response {
+    let Some(place) = place else {
+        return response;
+    };
+    response.map(|body| {
+        Body::new(Held {
+            body,
+            part: Bytes::new(),
+            _place: place,
+        })
+    })
+}
+
+impl HttpBody for Held {
+    type Data = Bytes;
+    type Error = axum::Error;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, axum::Error>>> {
+        if self.part.is_empty() {
+            let frame = match ready!(Pin::new(&mut self.body).poll_frame(cx)) {
+                Some(Ok(frame)) => frame,
+                end => return Poll::Ready(end),
+            };
+            match frame.into_data() {
+                Ok(data) => self.part = data,
+                Err(frame) => return Poll::Ready(Some(Ok(frame))),
+            }
+        }
+        let next = self.part.len().min(PART);
+        Poll::Ready(Some(Ok(Frame::data(self.part.split_to(next)))))
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.part.is_empty() && self.body.is_end_stream()
+    }
+
+    fn size_hint(&self) -> SizeHint {
+        let part = self.part.len() as u64;
+        match self.body.size_hint().exact() {
+            Some(rest) => SizeHint::with_exact(rest + part),
+            None => SizeHint::default(),
+        }
+    }
 }
 
 pub(crate) fn refuse(problem: &Problem) -> Response {

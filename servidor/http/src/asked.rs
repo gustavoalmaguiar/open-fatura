@@ -10,7 +10,7 @@ use axum::body::{Body, HttpBody};
 use axum::http::header::{AsHeaderName, CONTENT_TYPE, IF_MATCH, IF_NONE_MATCH, ORIGIN};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, Method};
-use open_fatura_servidor::{Session, SignedIn};
+use open_fatura_servidor::Session;
 use open_fatura_servidor_contract::{Code, FieldCode, Request, read};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
@@ -94,10 +94,8 @@ pub(crate) struct Asked {
     pub revision: Option<Revision>,
     query: String,
     session: Option<Session>,
-    /// Who the database says that has the session. Only in the requests that need one.
-    person: Option<SignedIn>,
-    /// Held until there is an answer.
-    _place: Option<OwnedSemaphorePermit>,
+    /// Of the person who asks, if the request needs a session. Held until the whole answer left.
+    pub place: Option<OwnedSemaphorePermit>,
     body: Content,
 }
 
@@ -131,19 +129,9 @@ impl Asked {
             },
             query: query.into(),
             session: session::read(headers),
-            person: None,
-            _place: None,
+            place: None,
             body: Content::default(),
         })
-    }
-
-    /// After the database said who it is, and there was a place for one more request of theirs.
-    pub fn with_person(self, person: SignedIn, place: OwnedSemaphorePermit) -> Self {
-        Self {
-            person: Some(person),
-            _place: Some(place),
-            ..self
-        }
     }
 
     pub fn with_body(self, request: Request, body: Content) -> Result<Self, Failure> {
@@ -164,10 +152,6 @@ impl Asked {
     /// The one in the cookie, whether or not it still works.
     pub fn old_session(&self) -> Option<&Session> {
         self.session.as_ref()
-    }
-
-    pub fn person(&self) -> Result<&SignedIn, Failure> {
-        self.person.as_ref().ok_or(Code::SignedOut.into())
     }
 
     /// The one in the address.

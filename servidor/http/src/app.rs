@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The addresses, and what answers each one.
 
-use crate::answer::{Answer, Failure, busy, finish, protect, refuse};
+use crate::answer::{Answer, Failure, busy, finish, hold, protect, refuse};
 use crate::asked::{Asked, Memory, Pace, needs_session, read_body};
 use crate::config::Origin;
 use crate::documents;
@@ -22,7 +22,9 @@ use open_fatura_servidor_contract::{
     ReceiptContent, Request, SaveCustomer, SaveDraft, SaveProduct, Search,
 };
 use std::sync::Arc;
-use tokio::sync::Semaphore;
+use std::time::Instant;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::time::timeout;
 
 struct App {
     origin: Origin,
@@ -31,6 +33,10 @@ struct App {
     /// A place for each draft that is getting here.
     arriving: Semaphore,
     places: Places,
+    /// For the requests without a session, and to find out if a session still works. Whoever signed in
+    /// always has the other places of `work`.
+    strangers: Arc<Semaphore>,
+    checks: Arc<Semaphore>,
     work: Arc<Work>,
     services: Arc<Services>,
 }
@@ -49,6 +55,8 @@ pub(crate) fn router(
         memory: Memory::new(limits.bodies, limits.room),
         arriving: Semaphore::new(limits.arriving),
         places: Places::new(limits.person, limits.room),
+        strangers: Arc::new(Semaphore::new(limits.strangers)),
+        checks: Arc::new(Semaphore::new(limits.checks)),
         limits,
         work,
         services,
@@ -92,11 +100,15 @@ pub(crate) fn router(
 
 async fn handle(app: Arc<App>, request: Request, http: HttpRequest) -> Response {
     let entry = Entry::new(request.spec(), &app.origin);
+    let started = Instant::now();
     let (parts, body) = http.into_parts();
     let mut asked = match Asked::check(request, &parts, &app.origin) {
         Ok(asked) => app.know_who_asks(request, asked).await,
         refused => refused,
     };
+    // Whoever asked waits for this and for the answer, and it's one time for both. It doesn't have the time
+    // that the body takes to get here.
+    let spent = started.elapsed();
     let mut place = None;
     if asked.is_ok() && request == Request::SaveDraft {
         match app.arriving.try_acquire() {
@@ -111,15 +123,25 @@ async fn handle(app: Arc<App>, request: Request, http: HttpRequest) -> Response 
     let body = read_body(body, pace, &app.memory).await;
     drop(place);
     let asked = asked.and_then(|asked| asked.with_body(request, body?));
-    let asked = match asked {
-        Ok(asked) => asked,
+    let kept = match asked {
+        Ok(asked) => app.keep_a_place(request).await.map(|kept| (asked, kept)),
+        Err(failure) => Err(failure),
+    };
+    let (mut asked, kept) = match kept {
+        Ok(kept) => kept,
         Err(failure) => return finish(&entry, Err(failure)),
     };
     // The log is written inside, for when nobody is waiting any more.
     let ending = entry.clone();
     let services = Arc::clone(&app.services);
-    let task = async move { finish(&ending, answer(&services, request, asked).await) };
-    match app.work.run(task).await {
+    let task = async move {
+        let _kept = kept;
+        let place = asked.place.take();
+        let response = finish(&ending, answer(&services, request, asked).await);
+        hold(response, place)
+    };
+    let left = app.limits.answer.saturating_sub(spent);
+    match app.work.run(task, left).await {
         Ok(response) => response,
         Err(why) => finish(&entry, Err(why.into())),
     }
@@ -127,16 +149,52 @@ async fn handle(app: Arc<App>, request: Request, http: HttpRequest) -> Response 
 
 impl App {
     /// Before the body, so that only someone who is signed in can send a draft, and only some at a time.
-    async fn know_who_asks(&self, request: Request, asked: Asked) -> Result<Asked, Failure> {
+    async fn know_who_asks(&self, request: Request, mut asked: Asked) -> Result<Asked, Failure> {
         if !needs_session(request) {
             return Ok(asked);
         }
         let services = Arc::clone(&self.services);
         let session = asked.session()?.clone();
-        let task = async move { people::who_asks(&services.access, &session, request).await };
-        let person = self.work.run(task).await??;
+        let check = self.wait_to_check().await?;
+        let task = async move {
+            let _check = check;
+            people::who_asks(&services.access, &session, request).await
+        };
+        let person = match self.work.run(task, self.limits.answer).await {
+            // Nothing that was asked for started yet.
+            Err(NoResult::TooLong) => return Err(busy().because("the session took too long")),
+            person => person??,
+        };
         let place = self.places.one_for(&person.login).await?;
-        Ok(asked.with_person(person, place))
+        asked.place = Some(place);
+        Ok(asked)
+    }
+
+    /// These take a moment each, so the next ones wait for their turn.
+    async fn wait_to_check(&self) -> Result<OwnedSemaphorePermit, Failure> {
+        let check = Arc::clone(&self.checks).acquire_owned();
+        match timeout(self.limits.room, check).await {
+            Ok(Ok(check)) => Ok(check),
+            _ => Err(busy().because("too many sessions to check")),
+        }
+    }
+
+    /// Before the answer to a request without a session.
+    async fn keep_a_place(
+        &self,
+        request: Request,
+    ) -> Result<Option<OwnedSemaphorePermit>, Failure> {
+        if needs_session(request) {
+            return Ok(None);
+        }
+        // Whoever leaves signed in before, and it's as quick as looking at the session.
+        if request == Request::SignOut {
+            return self.wait_to_check().await.map(Some);
+        }
+        let place = Arc::clone(&self.strangers).try_acquire_owned();
+        place
+            .map(Some)
+            .map_err(|_| busy().because("too many requests without a session"))
     }
 }
 

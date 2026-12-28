@@ -29,7 +29,7 @@ Ainda não serve para faturar: o programa não está certificado pela AT e não 
    \q
    ```
 
-3. Escreve as mesmas num [ficheiro de palavras-passe do Postgres](https://www.postgresql.org/docs/18/libpq-pgpass.html), por exemplo `~/.pgpass`. Cada linha tem a máquina, a porta, a base de dados, a conta e a palavra-passe. A máquina escreve-se como em `OPEN_FATURA_DATABASE`: `localhost` e `127.0.0.1` não são iguais. Se a palavra-passe tiver `:` ou `\`, põe `\` antes:
+3. Escreve as mesmas num [ficheiro de palavras-passe do Postgres](https://www.postgresql.org/docs/18/libpq-pgpass.html), por exemplo `~/.pgpass`. Cada linha tem a máquina, a porta, a base de dados, a conta e a palavra-passe. A máquina escreve-se como em `OPEN_FATURA_DATABASE`: `localhost` e `127.0.0.1` não são iguais. Se usares um socket, escreve `*` no lugar da máquina. Se a palavra-passe tiver `:` ou `\`, põe `\` antes:
 
    ```text
    localhost:5432:open_fatura:open_fatura_owner:<palavra-passe>
@@ -87,7 +87,7 @@ Uma variável começada por `OPEN_FATURA_` que o programa não conheça é recus
 
 **Em `http://localhost`, usa o Chrome, o Edge ou o Firefox.** O Safari [não guarda aí um cookie `Secure`](https://bugs.webkit.org/show_bug.cgi?id=232088), e ninguém consegue entrar. Com HTTPS não há este problema.
 
-**Para parar**, `SIGTERM` ou Ctrl-C. Deixa de aceitar pedidos, espera que acabe tudo o que já tinha começado e só depois sai. Não há limite para essa espera: quem o gere pode ter um, e deve dar-lhe pelo menos um minuto. O Docker, por omissão, só dá [10 segundos](https://docs.docker.com/reference/cli/docker/container/stop/). Mesmo que o matem a meio de uma emissão, a base de dados grava tudo ou nada.
+**Para parar**, `SIGTERM` ou Ctrl-C. Deixa de aceitar pedidos, espera que acabe tudo o que já tinha começado e só depois sai. Quase sempre são segundos. Só se o Postgres desaparecer a meio é que pode esperar 5 minutos. Quem o gere pode ter um limite seu, e deve dar-lhe pelo menos um minuto. O Docker, por omissão, só dá [10 segundos](https://docs.docker.com/reference/cli/docker/container/stop/). Mesmo que o matem a meio de uma emissão, a base de dados grava tudo ou nada.
 
 `GET /health` diz só que o programa está vivo. Não pergunta nada à base de dados, ou quem o vigia reiniciava-o sem razão.
 
@@ -95,13 +95,15 @@ Uma variável começada por `OPEN_FATURA_` que o programa não conheça é recus
 
 Ao arrancar e uma vez por dia, confere os documentos de todas as empresas e apaga as sessões e tentativas antigas. Se um documento foi alterado, a empresa pára e o motivo fica na base de dados, em `integrity_failures`. O mesmo acontece se alguém abrir esse documento antes. Os registos só ajudam a dar por isso mais cedo: `company ... is stopped`. Se a verificação não chegar ao fim, repete passados 15 minutos. O prazo de um dia conta-se desde a última vez, e não depende das horas do relógio.
 
+A verificação não tem um prazo, porque uma empresa grande pode demorar muito e tem de ser conferida até ao fim. Em vez disso, uma segunda ligação pergunta ao Postgres, a cada minuto, se a primeira ainda está a trabalhar. Se ele não responder ou já não a conhecer três vezes seguidas, a verificação desiste e volta a tentar.
+
 **Se uma empresa parar**, não emite nem anula, mas os outros documentos continuam a ver-se. Não apagues nada, guarda uma cópia da base de dados como está e avisa quem produz o programa. A lei só deixa voltar a usá-lo depois de o **produtor** fazer um relato técnico a identificar o que aconteceu ([Decreto-Lei n.º 28/2019](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Decreto_Lei_28_2019.pdf), artigo 11.º, n.º 2, alínea c)): quem instala não o pode fazer por ele. O que é preciso repor está em [Encontrar alterações](base-de-dados.md#encontrar-alterações). Ainda não há um comando para voltar a abrir a empresa.
 
 ## O servidor web à frente
 
 É ele que trata do HTTPS, sem o qual o browser não guarda a sessão. O programa não acredita em nada do que ele acrescenta, como `X-Forwarded-For`, nem usa o `Host`.
 
-O programa tem os seus próprios limites para ligações, pedidos, memória e tempo, e não depende dele para continuar de pé. O que só ele pode fazer é limitar os pedidos **por endereço**, para uma pessoa não gastar os lugares das outras. Experimentámos estas duas configurações, sem a parte do HTTPS, com o nginx 1.30.9 e o Caddy 2.11.9.
+O programa tem os seus próprios limites para ligações, pedidos, memória e tempo, e não depende dele para continuar de pé. Tem lugares para cada pessoa que entrou, e outros para os pedidos sem sessão. O que só ele pode fazer é limitar os pedidos **por endereço**. Experimentámos estas duas configurações, sem a parte do HTTPS, com o nginx 1.30.9 e o Caddy 2.11.9.
 
 ### nginx
 
@@ -128,7 +130,7 @@ server {
 
 - **Tamanho:** por omissão, o nginx recusa [mais de 1 MB](https://nginx.org/en/docs/http/ngx_http_core_module.html#client_max_body_size), e um rascunho com 2000 linhas pode passar disso. Com 16 MB, quem recusa é o programa, que diz porquê.
 - **Tempos:** com o nginx à frente, são os dele que contam para quem está na internet. Recebe o pedido inteiro [antes de o passar](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_request_buffering), sem prazo total, desde que o envio não pare [60 segundos](https://nginx.org/en/docs/http/ngx_http_core_module.html#client_body_timeout). O [`send_timeout`](https://nginx.org/en/docs/http/ngx_http_core_module.html#send_timeout) é o de quem lê devagar: de origem são 60 segundos, e aqui os 3 minutos do programa. Não baixes `proxy_read_timeout` dos 60 segundos: depois de receber o pedido, o programa responde em 55, e assim a pessoa recebe o `support_id`.
-- **Pedidos por endereço:** [`limit_req`](https://nginx.org/en/docs/http/ngx_http_limit_req_module.html). Um escritório inteiro costuma sair pelo mesmo endereço, por isso não apertes muito.
+- **Pedidos por endereço:** [`limit_req`](https://nginx.org/en/docs/http/ngx_http_limit_req_module.html). Um escritório inteiro costuma sair pelo mesmo endereço, por isso não apertes muito. O `burst=100` conta os pedidos que chegam de repente, como os ficheiros dos ecrãs, e não quantos se respondem ao mesmo tempo. Disso tratam [os lugares do programa](#o-que-confere-em-cada-pedido).
 
 ### Caddy
 
@@ -199,6 +201,8 @@ Vem da tabela do contrato, por isso um pedido novo não entra sem isto:
 | Há uma sessão que ainda vale, nos pedidos que podem responder `signed_out`. Pergunta-se à base de dados antes de receber o corpo | `signed_out` |
 | A pessoa não tem de mudar primeiro a palavra-passe | `must_change_password` |
 | A pessoa tem menos de 8 pedidos ao mesmo tempo. O seguinte espera 2 segundos | `try_again` |
+| Há menos de 16 pedidos sem sessão a ser respondidos, de todos os endereços juntos | `try_again` |
+| Há menos de 16 sessões a ser conferidas ou fechadas. A seguinte espera 2 segundos | `try_again` |
 | `If-Match: "3"` ou `If-None-Match: *`, e nunca os dois | `precondition_required` ou `invalid_request` |
 | O corpo não passa de 2 MB num rascunho, que chega para 2000 linhas, e de 64 KB no resto | `too_large` |
 | O corpo é o do contrato, e não há corpo nem parâmetros onde ninguém os lê | `invalid_request` |
@@ -206,9 +210,10 @@ Vem da tabela do contrato, por isso um pedido novo não entra sem isto:
 | O corpo chega em 30 segundos. O de um rascunho tem 2 minutos, e não pode parar mais de 15 segundos | `try_again` |
 | Há menos de 128 rascunhos a chegar e memória para este, e menos de 64 pedidos a ser respondidos | `try_again` |
 
-- **Um pedido que começou acaba sempre**, mesmo que a ligação caia ou que a pessoa desista. Ao fim de 55 segundos sem resultado, a resposta é `internal_error`, mas o trabalho continua.
+- **Um pedido que começou acaba sempre**, mesmo que a ligação caia ou que a pessoa desista. Ao fim de 55 segundos sem resultado, a resposta é `internal_error`, mas o trabalho continua. Esse prazo é um só para conferir a sessão, esperar por um lugar e responder, e não conta a chegada do corpo. O que não acabar em 5 minutos já não acaba, porque o Postgres desapareceu: desiste-se, como quando a ligação cai.
 - **Um corpo recusado lê-se até ao fim**, até 16 MB, sem o guardar. Sem isso, o browser ainda estava a enviar quando a ligação fechava, e a pessoa nunca sabia o motivo.
-- **Os 8 lugares são da pessoa, e não da sessão**, porque qualquer um pode entrar muitas vezes. Contam desde que o pedido começa a chegar até à resposta. Como um rascunho tem no máximo 2 MB, uma pessoa nunca ocupa mais de 16 MB.
+- **Os 8 lugares são da pessoa, e não da sessão**, porque qualquer um pode entrar muitas vezes. Contam desde que a sessão é conferida até a resposta sair toda. Como um rascunho tem no máximo 2 MB, os de uma pessoa nunca ocupam mais de 16 MB. Um PDF pode ter até 64 MB, e quem o lê devagar fica com o lugar ocupado até ao fim.
+- **Quem já entrou tem sempre lugares.** Dos 64, os pedidos sem sessão só usam 16, e conferir as sessões outros 16. Usar um convite conta como pedido sem sessão, mesmo para quem já entrou.
 - **Sem ligação à base de dados**, a resposta é `try_again`, porque nada se fez. Se a ligação cair a meio, é `internal_error`, porque ninguém sabe.
 - **Cada ligação tem memória para um corpo de 64 KB**, que nunca espera pelos outros. O que um rascunho tiver a mais sai de 64 MB que todos partilham.
 - **A velocidade mínima para gravar um rascunho** depende do tamanho. Um normal, com 2000 linhas, tem cerca de 500 KB e passa a 5 KB por segundo. Com 200 letras em cada linha, precisa de 11, e os 2 MB inteiros precisam de 18. O ecrã desiste mais cedo, ao fim de [minuto e meio](contrato.md#quando-a-resposta-se-perde), por isso pede um pouco mais: 6 KB por segundo no rascunho normal.
@@ -263,7 +268,7 @@ O programa compila-se com um perfil próprio, `servidor`. No `release`, um `pani
 | Chega | Corpo sem fim, ou sem dizer o tamanho | `too_large`, sem o guardar |
 | Chega | Cabeçalhos ou corpo a conta-gotas | A ligação fecha, ou `try_again` |
 | Chega | Mais rascunhos grandes ao mesmo tempo do que a memória para eles | `try_again`, e a memória volta quando cada um acaba. Os corpos pequenos passam sempre |
-| Chega | Quem pede e não lê a resposta | A ligação fecha |
+| Chega | Quem pede e não lê a resposta | A ligação fecha. Até lá, ocupa um dos lugares dessa pessoa |
 | Chega | Um rascunho por uma rede lenta | Tem 2 minutos, se não parar. Um que já foi recusado tem 30 segundos |
 | Chega | Rascunhos lentos em muitas ligações | Só 128 ao mesmo tempo, das 512 ligações. O seguinte recebe `try_again` |
 | Chega | Metade de um pedido, e a ligação cai | Nada se faz |
@@ -274,6 +279,7 @@ O programa compila-se com um perfil próprio, `servidor`. No `release`, um `pani
 | Encontra | O Postgres ainda não arrancou | Espera por ele, e só depois aceita pedidos |
 | Encontra | Tabelas de outra versão, conta em falta ou com privilégios a mais, chave trocada | Não arranca, e diz o que fazer |
 | Encontra | O Postgres cai a meio e volta | `try_again` enquanto está em baixo. As sessões continuam |
+| Encontra | A máquina do Postgres desaparece, e as ligações ficam abertas | O pedido responde ao fim de 55 segundos e devolve o lugar ao fim de 5 minutos. A verificação desiste ao fim de 3 |
 | Encontra | Sair com a base de dados em baixo | `try_again`, e o cookie fica, porque a sessão não acabou |
 | Encontra | Dois separadores, com empresas diferentes | A empresa vai no endereço |
 | Encontra | Dois separadores, e um sai ou muda de pessoa | É o mesmo cookie: o outro recebe `signed_out`, ou `not_found` nas empresas que não são da pessoa nova |

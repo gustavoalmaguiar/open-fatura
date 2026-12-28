@@ -1,16 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+use crate::log;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::Semaphore;
 use tokio::time::timeout;
 
 /// What is being done. It never stops halfway: not when whoever asked goes away, or gives up waiting,
-/// and not when the program is asked to stop.
+/// and not when the program is asked to stop. Only something that will never end is given up, such as a
+/// query to a machine that is gone. That is the same as losing the connection: nobody knows if it was done.
 #[derive(Debug)]
 pub(crate) struct Work {
     places: Arc<Semaphore>,
     most: u32,
-    patience: Duration,
+    longest: Duration,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -23,30 +25,37 @@ pub(crate) enum NoResult {
 }
 
 impl Work {
-    pub fn new(most: u32, patience: Duration) -> Self {
+    pub fn new(most: u32, longest: Duration) -> Self {
         Self {
             places: Arc::new(Semaphore::new(most as usize)),
             most,
-            patience,
+            longest,
         }
     }
 
+    /// `patience` is how long whoever asked waits.
     pub async fn run<T: Send + 'static>(
         &self,
         task: impl Future<Output = T> + Send + 'static,
+        patience: Duration,
     ) -> Result<T, NoResult> {
         let Ok(place) = Arc::clone(&self.places).try_acquire_owned() else {
             return Err(NoResult::Busy);
         };
         // The connection can end at any time, and takes with it whatever isn't in a task of its own.
+        let longest = self.longest;
         let task = tokio::spawn(async move {
             let _place = place;
-            task.await
+            let result = timeout(longest, task).await;
+            if result.is_err() {
+                log::note("something never ended, and was given up");
+            }
+            result
         });
-        match timeout(self.patience, task).await {
-            Ok(Ok(result)) => Ok(result),
+        match timeout(patience, task).await {
+            Ok(Ok(Ok(result))) => Ok(result),
             Ok(Err(_)) => Err(NoResult::Panicked),
-            Err(_) => Err(NoResult::TooLong),
+            Ok(Ok(Err(_))) | Err(_) => Err(NoResult::TooLong),
         }
     }
 
@@ -89,13 +98,13 @@ mod tests {
         // Whoever asked goes away.
         let work = Work::new(1, LONG);
         let (task, end, done) = slow();
-        assert!(timeout(SHORT, work.run(task)).await.is_err());
+        assert!(timeout(SHORT, work.run(task, LONG)).await.is_err());
         end.send(()).unwrap();
         timeout(LONG, done).await.unwrap().unwrap();
         // It takes too long.
-        let work = Work::new(1, SHORT);
+        let work = Work::new(1, LONG);
         let (task, end, done) = slow();
-        assert_eq!(work.run(task).await, Err(NoResult::TooLong));
+        assert_eq!(work.run(task, SHORT).await, Err(NoResult::TooLong));
         end.send(()).unwrap();
         timeout(LONG, done).await.unwrap().unwrap();
     }
@@ -111,40 +120,51 @@ mod tests {
                 start.send(()).unwrap();
                 task.await
             };
-            async move { work.run(task).await }
+            async move { work.run(task, LONG).await }
         });
         started.await.unwrap();
-        assert_eq!(work.run(async { 1 }).await, Err(NoResult::Busy));
+        assert_eq!(work.run(async { 1 }, LONG).await, Err(NoResult::Busy));
         end.send(()).unwrap();
         assert_eq!(first.await.unwrap(), Ok(7));
-        assert_eq!(work.run(async { 1 }).await, Ok(1));
+        assert_eq!(work.run(async { 1 }, LONG).await, Ok(1));
     }
 
     #[tokio::test]
     async fn stopping_waits_for_what_started_and_takes_nothing_else() {
-        let work = Arc::new(Work::new(2, SHORT));
+        let work = Arc::new(Work::new(2, LONG));
         let (task, end, mut done) = slow();
         // Nobody is waiting for it any more.
-        assert_eq!(work.run(task).await, Err(NoResult::TooLong));
+        assert_eq!(work.run(task, SHORT).await, Err(NoResult::TooLong));
         let finish = tokio::spawn({
             let work = Arc::clone(&work);
             async move { work.finish().await }
         });
         sleep(SHORT).await;
         assert!(!finish.is_finished());
-        assert_eq!(work.run(async { 1 }).await, Err(NoResult::Busy));
+        assert_eq!(work.run(async { 1 }, LONG).await, Err(NoResult::Busy));
         assert!(done.try_recv().is_err());
         end.send(()).unwrap();
         timeout(LONG, finish).await.unwrap().unwrap();
         assert!(done.try_recv().is_ok());
-        assert_eq!(work.run(async { 1 }).await, Err(NoResult::Busy));
+        assert_eq!(work.run(async { 1 }, LONG).await, Err(NoResult::Busy));
+    }
+
+    /// Such as a query to a machine that is gone. Its place comes back, and the program can stop.
+    #[tokio::test]
+    async fn what_never_ends_is_given_up() {
+        let work = Work::new(1, SHORT);
+        let (task, _end, mut done) = slow();
+        assert_eq!(work.run(task, LONG).await, Err(NoResult::TooLong));
+        assert_eq!(done.try_recv(), Err(oneshot::error::TryRecvError::Closed));
+        assert_eq!(work.run(async { 1 }, LONG).await, Ok(1));
+        timeout(LONG, work.finish()).await.unwrap();
     }
 
     #[tokio::test]
     async fn a_panic_gives_its_place_back() {
         let work = Work::new(1, LONG);
         let task = async { panic!("on purpose") };
-        assert_eq!(work.run::<()>(task).await, Err(NoResult::Panicked));
-        assert_eq!(work.run(async { 1 }).await, Ok(1));
+        assert_eq!(work.run::<()>(task, LONG).await, Err(NoResult::Panicked));
+        assert_eq!(work.run(async { 1 }, LONG).await, Ok(1));
     }
 }

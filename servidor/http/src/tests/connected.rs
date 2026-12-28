@@ -381,15 +381,21 @@ async fn two_tabs_have_one_session() {
 async fn a_company_is_only_for_its_people() {
     let server = Connected::usual().await;
     let elsewhere = Connected::usual().await;
-    let mut ana = Browser::with(&elsewhere, &server.company.ana);
+    let theirs = Issuing::new(&elsewhere).await.issue().await;
     for request in [
         Request::GetCompany,
         Request::ListSeries,
         Request::GetDocument,
         Request::PrintDocument,
     ] {
-        let got = ana.ask(request, Value::Null).await;
-        got.refuses(request, Code::NotFound);
+        // Neither with the company that is theirs, nor with the one of the person who asks.
+        for company in [&elsewhere.company, &server.company] {
+            let ask = asking(company.id, request, theirs.id, &Value::Null);
+            if company.id == elsewhere.company.id || request.spec().path.contains("{id}") {
+                let got = server.send(&ask.signed_in(&server.company.ana)).await;
+                got.refuses(request, Code::NotFound);
+            }
+        }
     }
     let mut ana = Browser::with(&server, &server.company.ana);
     let got = ana.ask(Request::ListSeries, Value::Null).await;
@@ -562,18 +568,141 @@ async fn the_daily_check_stops_the_company() {
         let got = ana.ask(Request::GetCompany, Value::Null).await;
         got.answers(Request::GetCompany)["stopped"] == json!(true)
     };
-    server.services.check_all().await;
+    server.services.check_all(LONG).await;
     assert!(!is_stopped(&mut ana).await);
     it.change(first.id).await;
     // It runs by itself as soon as the program starts.
     let services = Arc::clone(&server.services);
-    let watching = tokio::spawn(async move { services.watch().await });
+    let watching = tokio::spawn(async move { services.watch(Rhythm::default()).await });
     let start = Instant::now();
     while !is_stopped(&mut ana).await {
         assert!(start.elapsed() < LONG);
         sleep(SHORT).await;
     }
     watching.abort();
+}
+
+/// Every day, and what is too old goes away with it.
+#[tokio::test]
+async fn the_check_comes_back() {
+    let day = Rhythm::default();
+    assert_eq!(day.day, Duration::from_secs(86_400));
+    assert!(day.soon < day.day / 24);
+    let server = Connected::start_in(
+        Arc::new(Place::new().await),
+        Limits::default(),
+        Screens::default(),
+    );
+    let server = server.await;
+    let mut it = Issuing::new(&server).await;
+    let (first, _) = (it.issue().await, it.issue().await);
+    let mut admin = server.place.postgres.connect(ADMIN).await;
+    let services = Arc::clone(&server.services);
+    let rhythm = Rhythm {
+        day: SHORT,
+        soon: LONG,
+        ..day
+    };
+    let watching = tokio::spawn(async move { services.watch(rhythm).await });
+    sleep(5 * SHORT).await;
+    // After the first time.
+    it.change(first.id).await;
+    let old = "insert into failed_sign_ins (login_hash, failures, last_at)
+        values (sha256('old'), 1, now() - interval '25 hours')";
+    admin.execute(old).await.unwrap();
+    let is_done = "select (select count(*) from failed_sign_ins) = 0
+        and (select count(*) from integrity_failures) = 1";
+    let start = Instant::now();
+    while !sqlx::query_scalar::<_, bool>(is_done)
+        .fetch_one(&mut admin)
+        .await
+        .unwrap()
+    {
+        assert!(start.elapsed() < LONG);
+        sleep(SHORT).await;
+    }
+    watching.abort();
+}
+
+/// The connection of the check is cut in the middle. No company stops, and it doesn't wait for a day.
+#[tokio::test]
+async fn a_company_that_was_not_checked_is_checked_again_soon() {
+    let place = Arc::new(Place::new().await);
+    let server = Connected::start_in(place, Limits::default(), Screens::default()).await;
+    Issuing::new(&server).await.issue().await;
+    let mut admin = server.place.postgres.connect(ADMIN).await;
+    let lock = "begin; lock table cancellations in access exclusive mode";
+    admin.execute(lock).await.unwrap();
+    let services = Arc::clone(&server.services);
+    let checking = tokio::spawn(async move { services.check_all(LONG).await });
+    sleep(5 * SHORT).await;
+    let cut = "select pg_terminate_backend(pid) from pg_stat_activity
+        where usename = 'open_fatura_checks'";
+    admin.execute(cut).await.unwrap();
+    assert!(!timeout(LONG, checking).await.unwrap().unwrap());
+    admin.execute("rollback").await.unwrap();
+    let mut app = server.place.postgres.connect(APP).await;
+    let stopped = "select count(*) from integrity_failures";
+    assert_eq!(server.company.get::<i64>(&mut app, stopped).await, 0);
+    assert!(server.services.check_all(LONG).await);
+}
+
+/// Between the program and Postgres, as another machine. After `cut`, it disappears: the connections stay
+/// open, and nothing goes through any more.
+async fn another_machine(folder: &std::path::Path) -> (String, tokio::sync::watch::Sender<bool>) {
+    let socket = folder.join(".s.PGSQL.5432");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("postgres://{}/open_fatura", listener.local_addr().unwrap());
+    let (cut, is_cut) = tokio::sync::watch::channel(false);
+    tokio::spawn(async move {
+        loop {
+            let (mut near, _) = listener.accept().await.unwrap();
+            let (socket, mut is_cut) = (socket.clone(), is_cut.clone());
+            tokio::spawn(async move {
+                let mut far = tokio::net::UnixStream::connect(socket).await.unwrap();
+                let is_cut = async { is_cut.wait_for(|it| *it).await.is_ok() };
+                tokio::select! {
+                    _ = tokio::io::copy_bidirectional(&mut near, &mut far) => return,
+                    _ = is_cut => {}
+                }
+                std::future::pending::<()>().await;
+            });
+        }
+    });
+    (address, cut)
+}
+
+/// Checking has no time limit, because a company can have any number of documents.
+#[tokio::test]
+async fn the_check_only_gives_up_if_postgres_is_gone() {
+    let place = Place::new().await;
+    let (address, cut) = another_machine(place.postgres.folder()).await;
+    let variables = [("OPEN_FATURA_DATABASE".into(), address.into())];
+    let outside = Outside {
+        database: crate::config::Database::read(variables).unwrap(),
+        ..place.outside.clone()
+    };
+    let services = Arc::new(Services::open(&outside).await.unwrap());
+    Company::new(&place.postgres, 1).await;
+    let mut admin = place.postgres.connect(ADMIN).await;
+    let lock = "begin; lock table cancellations in access exclusive mode";
+    admin.execute(lock).await.unwrap();
+    let pulse = 10 * SHORT;
+    let check = || {
+        let services = Arc::clone(&services);
+        tokio::spawn(async move { services.check_all(pulse).await })
+    };
+    // Something takes long, and it's still there.
+    let checking = check();
+    sleep(6 * pulse).await;
+    assert!(!checking.is_finished());
+    admin.execute("rollback").await.unwrap();
+    assert!(timeout(LONG, checking).await.unwrap().unwrap());
+    admin.execute(lock).await.unwrap();
+    let checking = check();
+    sleep(pulse).await;
+    cut.send(true).unwrap();
+    assert!(!timeout(LONG, checking).await.unwrap().unwrap());
 }
 
 /// Nobody would be in the header of the document.
@@ -586,46 +715,174 @@ async fn nothing_is_issued_without_who_makes_the_program() {
     assert!(matches!(result, Err(IssueError::Qr(_))), "{result:?}");
 }
 
-/// With its own Postgres, because the others would stop too.
+/// With its own Postgres, because the others would stop too. Killed, or as an administrator stops it.
 #[tokio::test]
 async fn a_database_that_goes_away_comes_back() {
     let place = Arc::new(Place::new().await);
     let limits = Limits::default();
     let mut server = Connected::start_in(place, limits, Screens::default()).await;
     let session = server.company.ana.clone();
-    let get = asking(
-        server.company.id,
-        Request::GetSession,
-        Uuid::nil(),
-        &Value::Null,
-    );
-    let get = get.signed_in(&session);
-    assert_eq!(server.send(&get).await.status, 200);
-    // Nothing else holds it in this test.
-    Arc::get_mut(&mut server.place).unwrap().postgres.crash();
+    let ask = |request, body: &Value| asking(server.company.id, request, Uuid::nil(), body);
+    let get = ask(Request::GetSession, &Value::Null).signed_in(&session);
     let sign_in = json!({"login": "ana", "password": made_up("right")});
-    let sign_in = asking(server.company.id, Request::SignIn, Uuid::nil(), &sign_in);
-    for (request, asking) in [(Request::GetSession, &get), (Request::SignIn, &sign_in)] {
-        let got = server.send(asking).await;
-        let problem = got.refuses(request, Code::TryAgain);
-        assert!(problem.retry_after.is_some());
+    let sign_in = ask(Request::SignIn, &sign_in);
+    let sign_out = ask(Request::SignOut, &Value::Null).signed_in(&session);
+    for go_away in [common::Server::crash, common::Server::stop] {
+        assert_eq!(server.send(&get).await.status, 200);
+        // Nothing else holds it in this test.
+        go_away(&mut Arc::get_mut(&mut server.place).unwrap().postgres);
+        for (request, asking) in [(Request::GetSession, &get), (Request::SignIn, &sign_in)] {
+            let got = server.send(asking).await;
+            let problem = got.refuses(request, Code::TryAgain);
+            assert!(problem.retry_after.is_some());
+        }
+        // And whoever leaves keeps the cookie, because the session didn't end.
+        let got = server.send(&sign_out).await;
+        got.refuses(Request::SignOut, Code::TryAgain);
+        assert_eq!(got.header("set-cookie"), None);
+        // The next check doesn't wait for a whole day.
+        assert!(!server.services.check_all(LONG).await);
+        Arc::get_mut(&mut server.place).unwrap().postgres.restart();
+        server.send_until(&get, 200).await;
+        assert!(server.services.check_all(LONG).await);
     }
-    // And whoever leaves keeps the cookie, because the session didn't end.
-    let sign_out = asking(
-        server.company.id,
-        Request::SignOut,
-        Uuid::nil(),
-        &Value::Null,
-    );
-    let got = server.send(&sign_out.signed_in(&session)).await;
-    got.refuses(Request::SignOut, Code::TryAgain);
-    assert_eq!(got.header("set-cookie"), None);
-    // The next check doesn't wait for a whole day.
-    assert!(!server.services.check_all().await);
-    Arc::get_mut(&mut server.place).unwrap().postgres.restart();
-    server.send_until(&get, 200).await;
+}
+
+/// Another tab leaves after the first look at the session, and before the answer.
+#[tokio::test]
+async fn a_session_that_ends_meanwhile_is_no_answer() {
+    let server = Connected::usual().await;
+    let session = &server.company.ana;
+    let get = server.example(Request::GetSession);
+    let mut slow = server.connect().await;
+    let head = format!("{}Transfer-Encoding: chunked\r\n\r\n", get.head());
+    slow.write_all(head.as_bytes()).await.unwrap();
+    sleep(5 * SHORT).await;
+    server.services.access.sign_out(session).await.unwrap();
+    slow.write_all(b"0\r\n\r\n").await.unwrap();
+    let got = read_all(&mut slow).await.remove(0);
+    got.refuses(Request::GetSession, Code::SignedOut);
+}
+
+/// Looking at the session and answering have one time for both, or a proxy would give up first.
+#[tokio::test]
+async fn nobody_waits_twice() {
+    let place = Arc::new(Place::new().await);
+    let limits = Limits {
+        answer: 20 * SHORT,
+        ..Limits::default()
+    };
+    let server = Connected::start_in(place, limits, Screens::default()).await;
+    let invoice = Issuing::new(&server).await.issue().await;
+    let print = server.place.postgres.folder().join("print");
+    fs::write(&print, "#!/bin/sh\ncat >/dev/null\nsleep 5\n").unwrap();
+    let mut admin = server.place.postgres.connect(ADMIN).await;
+    let lock = "begin; lock table sessions in access exclusive mode";
+    admin.execute(lock).await.unwrap();
+    let request = Request::PrintDocument;
+    let ask = asking(server.company.id, request, invoice.id, &Value::Null);
+    let ask = ask.signed_in(&server.company.ana);
+    let start = Instant::now();
+    let (got, ()) = tokio::join!(server.send(&ask), async {
+        sleep(limits.answer * 3 / 4).await;
+        admin.execute("rollback").await.unwrap();
+    });
+    got.refuses(request, Code::InternalError);
+    assert!(start.elapsed() < limits.answer * 3 / 2);
+    // While nothing that was asked for started, it can be asked again.
+    admin.execute(lock).await.unwrap();
+    server.send(&ask).await.refuses(request, Code::TryAgain);
+    admin.execute("rollback").await.unwrap();
+}
+
+/// Whoever signed in always has the other places.
+#[tokio::test]
+async fn requests_without_a_session_have_places_of_their_own() {
+    let place = Arc::new(Place::new().await);
+    let limits = Limits {
+        requests: 4,
+        strangers: 2,
+        checks: 1,
+        room: 2 * SHORT,
+        ..Limits::default()
+    };
+    let all = Limits::default();
+    assert!(all.strangers + all.checks <= all.requests as usize / 2);
+    let server = Connected::start_in(place, limits, Screens::default()).await;
+    let mut admin = server.place.postgres.connect(ADMIN).await;
+    let lock = async |admin: &mut PgConnection, table: &str| {
+        let lock = format!("begin; lock table {table} in access exclusive mode");
+        admin.execute(AssertSqlSafe(lock)).await.unwrap();
+    };
+    // More than there are places, and none of them ends.
+    lock(&mut admin, "failed_sign_ins").await;
+    let mut waiting = Vec::new();
+    for _ in 0..limits.requests + 1 {
+        let body = json!({"login": name("nobody"), "password": made_up("right")});
+        let ask = asking(server.company.id, Request::SignIn, Uuid::nil(), &body);
+        let mut one = server.connect().await;
+        one.write_all(&ask.bytes()).await.unwrap();
+        waiting.push(one);
+    }
+    sleep(5 * SHORT).await;
+    let get = server.example(Request::GetCompany);
     assert_eq!(server.send(&get).await.status, 200);
-    assert!(server.services.check_all().await);
+    let about = server.example(Request::AboutCode);
+    let got = server.send(&about).await;
+    got.refuses(Request::AboutCode, Code::TryAgain);
+    admin.execute("rollback").await.unwrap();
+    drop(waiting);
+    let mut left = LONG;
+    while server.send(&about).await.status == 503 {
+        left = left.checked_sub(SHORT).unwrap();
+        sleep(SHORT).await;
+    }
+
+    // The sessions that are being looked at also have theirs.
+    lock(&mut admin, "sessions").await;
+    let mut first = server.connect().await;
+    let ask = get
+        .clone()
+        .without("Cookie")
+        .with("Cookie", &made_up_cookie());
+    first.write_all(&ask.bytes()).await.unwrap();
+    sleep(SHORT).await;
+    let got = server.send(&get).await;
+    got.refuses(Request::GetCompany, Code::TryAgain);
+    let got = server.send(&server.example(Request::SignOut)).await;
+    got.refuses(Request::SignOut, Code::TryAgain);
+    admin.execute("rollback").await.unwrap();
+    assert_eq!(server.send_until(&get, 200).await.status, 200);
+}
+
+/// It takes memory until it leaves, so whoever doesn't read it has fewer places.
+#[tokio::test]
+async fn an_answer_keeps_its_place_until_it_leaves() {
+    let place = Arc::new(Place::new().await);
+    let limits = Limits {
+        person: 1,
+        room: SHORT,
+        ..Limits::default()
+    };
+    let server = Connected::start_in(place, limits, Screens::default()).await;
+    let invoice = Issuing::new(&server).await.issue().await;
+    let print = server.place.postgres.folder().join("print");
+    let script = "#!/bin/sh\ncat >/dev/null\nprintf '%%PDF-1.7\\n'\n\
+                  head -c 20000000 /dev/zero\nprintf '%%%%EOF\\n'\n";
+    fs::write(&print, script).unwrap();
+    let request = Request::PrintDocument;
+    let ask = asking(server.company.id, request, invoice.id, &Value::Null);
+    let ask = ask.signed_in(&server.company.ana);
+    let mut reader = server.connect().await;
+    reader.write_all(&ask.bytes()).await.unwrap();
+    timeout(LONG, reader.readable()).await.unwrap().unwrap();
+    let get = server.example(Request::GetCompany);
+    let got = server.send(&get).await;
+    got.refuses(Request::GetCompany, Code::TryAgain);
+    let got = read_all(&mut reader).await.remove(0);
+    let printed = got.answers(request);
+    assert!(printed["pdf"].as_str().unwrap().len() > 20_000_000 * 4 / 3);
+    assert_eq!(server.send_until(&get, 200).await.status, 200);
 }
 
 /// The places are of the person, however many times they signed in.

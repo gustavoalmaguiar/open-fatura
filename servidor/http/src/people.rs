@@ -120,9 +120,8 @@ pub(crate) async fn sign_in(access: &Access, asked: &Asked) -> Result<Answer, Fa
     let contract::SignIn { login, password } = asked.body()?;
     let signed_in = access.sign_in(&login, password.expose()).await;
     let session = signed_in.map_err(refused_here)?;
-    // If one of these fails, nobody gets the new session, and signing in again is always possible.
-    let person = access.session(&session).await.map_err(refused_here)?;
-    let answer = session_of(access, &session, &person).await?;
+    // If this fails, nobody gets the new session, and signing in again is always possible.
+    let answer = session_of(access, &session).await?;
     if let Some(old) = asked.old_session() {
         // The browser is about to forget it, and then nobody could end it. It ends by itself if this fails.
         let _ = access.sign_out(old).await;
@@ -131,15 +130,13 @@ pub(crate) async fn sign_in(access: &Access, asked: &Asked) -> Result<Answer, Fa
 }
 
 pub(crate) async fn get_session(access: &Access, asked: &Asked) -> Result<Answer, Failure> {
-    session_of(access, asked.session()?, asked.person()?).await
+    session_of(access, asked.session()?).await
 }
 
-async fn session_of(
-    access: &Access,
-    session: &Session,
-    person: &SignedIn,
-) -> Result<Answer, Failure> {
+async fn session_of(access: &Access, session: &Session) -> Result<Answer, Failure> {
     let companies = access.companies(session).await.map_err(refused_here)?;
+    // Afterwards, because someone whose session just ended has no companies, and that isn't an answer.
+    let person = access.session(session).await.map_err(refused_here)?;
     let companies = companies.into_iter().map(|it| contract::Membership {
         company_id: it.company,
         company_name: it.company_name,
@@ -147,7 +144,7 @@ async fn session_of(
         role: role(it.role),
     });
     Answer::json(&contract::Session {
-        login: person.login.clone(),
+        login: person.login,
         must_change_password: person.must_change_password,
         companies: companies.collect(),
     })

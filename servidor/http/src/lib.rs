@@ -22,7 +22,7 @@ pub use config::{Config, Database, Origin, Outside};
 
 use screens::Screens;
 use serve::{Limits, serve};
-use services::Services;
+use services::{Rhythm, Services};
 use std::sync::Arc;
 use tokio::select;
 use tokio::signal::unix::{Signal, SignalKind, signal};
@@ -70,10 +70,10 @@ async fn run(config: Config) -> Result<(), String> {
     // The first check can take long, and nobody has to wait for it: issuing checks what it depends on.
     let watching = tokio::spawn({
         let services = Arc::clone(&services);
-        async move { services.watch().await }
+        async move { services.watch(Rhythm::default()).await }
     });
     let limits = Limits::default();
-    let work = Arc::new(Work::new(limits.requests, limits.answer));
+    let work = Arc::new(Work::new(limits.requests, limits.longest));
     let router = app::router(
         config.origin,
         screens,

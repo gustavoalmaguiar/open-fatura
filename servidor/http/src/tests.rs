@@ -14,7 +14,7 @@ use crate::asked::{Asked, Memory, Pace, Revision, read_body};
 use crate::config::{Config, Origin, Outside};
 use crate::screens::Screens;
 use crate::serve::{Limits, serve};
-use crate::services::Services;
+use crate::services::{Rhythm, Services};
 use crate::session;
 use crate::stream::listen;
 use crate::work::Work;
@@ -173,7 +173,7 @@ impl Server {
     async fn with(limits: Limits, router: impl FnOnce(Arc<Work>) -> Router) -> Self {
         let listener = listen("127.0.0.1:0".parse().unwrap()).unwrap();
         let address = listener.local_addr().unwrap();
-        let work = Arc::new(Work::new(limits.requests, limits.answer));
+        let work = Arc::new(Work::new(limits.requests, limits.longest));
         let (stop, asked_to_stop) = oneshot::channel();
         let router = router(Arc::clone(&work));
         let running = tokio::spawn(serve(
@@ -1158,7 +1158,7 @@ async fn only_some_connections_and_requests_at_a_time() {
                 started.send(()).unwrap();
                 end.notified().await;
             };
-            work.run(task).await
+            work.run(task, LONG).await
         }
     });
     has_started.await.unwrap();
@@ -1184,7 +1184,7 @@ async fn slow_server(limits: Limits) -> (Server, Arc<Notify>, oneshot::Receiver<
                 let _ = say.lock().unwrap().take().unwrap().send(());
                 "issued"
             };
-            work.run(task).await.unwrap_or("lost")
+            work.run(task, LONG).await.unwrap_or("lost")
         };
         Router::new().route("/issue", get(issue))
     })

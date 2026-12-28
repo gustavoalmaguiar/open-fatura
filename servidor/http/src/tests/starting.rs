@@ -121,7 +121,7 @@ async fn wrong_keys_stop_no_company() {
     // With another company, the doubt can't keep it from working, and no check stops the first one.
     let another = common::Company::new(postgres, 1).await;
     let services = Services::open(&outside).await.unwrap();
-    assert!(services.check_all().await);
+    assert!(services.check_all(LONG).await);
     assert_eq!(server.company.get::<i64>(&mut app, stopped).await, 0);
     let company = services.access.company(another.id, &another.ana).await;
     assert!(!company.unwrap().stopped);
@@ -136,7 +136,7 @@ async fn wrong_keys_stop_no_company() {
     );
     admin.execute(AssertSqlSafe(change)).await.unwrap();
     let services = Services::open(&outside).await.unwrap();
-    services.check_all().await;
+    services.check_all(LONG).await;
     assert_eq!(server.company.get::<i64>(&mut app, stopped).await, 1);
 }
 

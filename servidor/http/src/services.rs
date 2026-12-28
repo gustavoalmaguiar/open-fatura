@@ -5,6 +5,7 @@
 use crate::config::{Database, Outside};
 use crate::log::{self, Cause};
 use crate::people::cause;
+use crate::serve::Limits;
 use open_fatura_motor::PublicKey;
 use open_fatura_servidor::{
     Access, Checker, IssueError, Issuer, Keys, PrintingProgram, Producer, SessionLimits,
@@ -17,6 +18,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::str::FromStr;
 use std::time::{Duration, Instant};
+use tokio::select;
 use tokio::time::{sleep, timeout};
 
 /// The accounts that `servidor/setup.sql` makes.
@@ -39,11 +41,31 @@ const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 /// After a check that couldn't get to the end. It reads every document, so not all the time.
 const SOON: Duration = Duration::from_secs(15 * 60);
 
+/// When the documents are checked, and how often to see if Postgres is still there meanwhile.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Rhythm {
+    pub day: Duration,
+    pub soon: Duration,
+    pub pulse: Duration,
+}
+
+impl Default for Rhythm {
+    fn default() -> Self {
+        Self {
+            day: DAY,
+            soon: SOON,
+            pulse: Duration::from_secs(60),
+        }
+    }
+}
+
 pub(crate) struct Services {
     pub access: Access,
     pub issuer: Issuer,
     pub printing: PrintingProgram,
     checker: Checker,
+    /// To see if Postgres is still there, without the connection that is checking.
+    pulse: PgConnectOptions,
 }
 
 /// Who makes the program, for the header of training documents (Despacho n.º 8632/2014, 1.5). It isn't in
@@ -79,6 +101,7 @@ impl Services {
             issuer: issuer.map_err(|error| refused(&error, APP))?,
             printing,
             checker: checker.map_err(|error| refused(&error, CHECKS))?,
+            pulse: options(&outside.database, CHECKS)?,
         };
         services.check_keys().await?;
         Ok(services)
@@ -103,19 +126,67 @@ impl Services {
     /// Checks every document when the program starts and once a day (docs/base-de-dados.md), and forgets
     /// what is too old. Never ends. A company with a document that was changed stops, and that is in the
     /// database: the log only helps to find it sooner.
-    pub async fn watch(&self) {
+    pub async fn watch(&self, rhythm: Rhythm) {
         loop {
-            sleep(if self.check_all().await { DAY } else { SOON }).await;
+            let is_whole = self.check_all(rhythm.pulse).await;
+            sleep(if is_whole { rhythm.day } else { rhythm.soon }).await;
         }
     }
 
-    /// Whether everything got to the end.
-    pub async fn check_all(&self) -> bool {
-        let mut is_whole = true;
-        if let Err(error) = self.access.forget_old().await {
-            is_whole = false;
-            log::note_why("the old sessions weren't deleted", &cause(&error));
+    /// Whether everything got to the end. How long that takes depends on how many documents there are, so
+    /// it has no time limit: it only gives up if Postgres is gone.
+    pub async fn check_all(&self, pulse: Duration) -> bool {
+        let has_forgotten = self.forget().await;
+        select! {
+            is_whole = self.check_documents() => is_whole && has_forgotten,
+            () = self.gone(pulse) => {
+                log::note("Postgres is gone, and the documents weren't checked");
+                false
+            }
         }
+    }
+
+    /// Ends if nobody finds the connection that is checking, three times in a row. When a machine
+    /// disappears, or starts again, whoever waits for its answer never hears about it.
+    async fn gone(&self, pulse: Duration) {
+        let mut missed = 0;
+        while missed < 3 {
+            sleep(pulse).await;
+            let is_there = timeout(pulse.min(WAIT_FOR_CONNECTION), self.is_there()).await;
+            missed = match is_there {
+                Ok(Ok(true)) => 0,
+                _ => missed + 1,
+            };
+        }
+    }
+
+    async fn is_there(&self) -> Result<bool, Error> {
+        let mut connection = PgConnection::connect_with(&self.pulse).await?;
+        let is_there = sqlx::query_scalar(
+            "select exists (
+                 select from pg_stat_activity
+                 where usename = current_user and pid <> pg_backend_pid() and state <> 'idle'
+             )",
+        );
+        let is_there = is_there.fetch_one(&mut connection).await?;
+        connection.close().await?;
+        Ok(is_there)
+    }
+
+    async fn forget(&self) -> bool {
+        // It's what one day left, and not everything there is.
+        let forgotten = timeout(Limits::default().longest, self.access.forget_old()).await;
+        let cause = match forgotten {
+            Ok(Ok(())) => return true,
+            Ok(Err(error)) => cause(&error),
+            Err(_) => "it took too long".into(),
+        };
+        log::note_why("the old sessions weren't deleted", &cause);
+        false
+    }
+
+    async fn check_documents(&self) -> bool {
+        let mut is_whole = true;
         let companies = match self.checker.verify_all().await {
             Ok(companies) => companies,
             Err(error) => {
@@ -171,6 +242,13 @@ fn options(database: &Database, account: &str) -> Result<PgConnectOptions, Strin
     // The password comes from the password file of Postgres, which has one for each account.
     let options = PgConnectOptions::from_str(&database.address_for(account));
     let options = options.map_err(|_| Database::WRONG.to_string())?;
+    // If this machine disappears, Postgres ends what it was doing after a minute and a half, instead of two
+    // hours, and gives back what it had locked.
+    let options = options.options([
+        ("tcp_keepalives_idle", "60"),
+        ("tcp_keepalives_interval", "10"),
+        ("tcp_keepalives_count", "3"),
+    ]);
     Ok(options.application_name("open-fatura"))
 }
 
@@ -186,6 +264,9 @@ enum Patience {
 /// Without the address, which can have more than it should.
 const NOBODY_THERE: &str = "Nada responde no endereço em OPEN_FATURA_DATABASE. Confirme se o Postgres está a \
     correr, e se a máquina e a porta são as dele.";
+
+const NOT_READY: &str =
+    "Ele responde, mas não aceita ligações. Pode estar a arrancar, a parar ou cheio.";
 
 async fn connect(
     database: &Database,
@@ -205,17 +286,16 @@ async fn connect(
         if !may_come_back(&error) {
             return Err(refused(&error, account));
         }
-        // One that is starting or stopping answers, and says so with a code.
         let reason = match error {
-            Error::Database(_) => refused(&error, account),
-            _ => NOBODY_THERE.to_string(),
+            Error::Database(_) => NOT_READY,
+            _ => NOBODY_THERE,
         };
         if matches!(patience, Patience::Little) && started.elapsed() > LITTLE {
-            return Err(reason);
+            return Err(reason.into());
         }
         if said.is_none_or(|said| said.elapsed() > SAY_AGAIN) {
             said = Some(Instant::now());
-            log::waiting(&reason);
+            log::waiting(reason);
         }
         sleep(BETWEEN_ATTEMPTS).await;
     }

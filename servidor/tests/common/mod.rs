@@ -122,6 +122,14 @@ impl Server {
         self.process.wait().unwrap();
     }
 
+    /// As an administrator stops it. It takes its socket away, which `crash` leaves there.
+    pub fn stop(&mut self) {
+        let mut stop = Command::new("kill");
+        stop.args(["-INT", &self.process.id().to_string()]);
+        assert!(stop.status().unwrap().success());
+        self.process.wait().unwrap();
+    }
+
     /// Postgres refuses to start while a process of the old server is still dying, so this insists,
     /// like the programs that keep services running.
     pub fn restart(&mut self) {
