@@ -43,6 +43,12 @@ Repete quase todo o [n.º 25120/2026](https://info.portaldasfinancas.gov.pt/pt/i
 | 2769 | O IVA de caixa tem séries próprias, também para as notas |
 | 2772 | A data da fatura e a data da entrega ou do serviço |
 | 2785 | Uma devolução é uma nota de crédito, e nunca uma linha negativa numa fatura |
+| 2790 | Todos os recibos vão no ficheiro, e não só os do IVA de caixa, que têm séries próprias. A numeração é seguida e por ordem de datas. Se não se souber que fatura se recebeu, escreve-se "Omisso" |
+| 2791 | O que se recebe de uma fatura ou nota de débito vai em `CreditAmount` |
+| 2792 | Um recibo que desfaz outro vai em `DebitAmount`. Nós anulamos o recibo errado, e não precisamos dele |
+| 2793 | Os recibos dizem o que se recebeu, e não os movimentos da conta corrente |
+| 2794 e 2795 | Um recibo que não separa os impostos tem imposto zero e os dois totais iguais. A taxa pode faltar. Não é claro se isso vale quando o programa conhece o IVA ([dúvida 5.7](duvidas-at.md)). A que a AT sugere em alternativa (`NS`, `NA` e `0`) não passa no esquema sem um motivo de isenção |
+| 2796 | Um desconto dado no pagamento não muda o IVA, e vai em campos próprios. Ainda não o suportamos |
 | 2797 | Como acertar os cêntimos dos recibos parciais no IVA de caixa, e que o SAF-T só limita as casas decimais do total com impostos |
 | 2798 | Um documento anulado exporta-se inteiro, só com o estado mudado |
 | 2958 | Uma linha só de imposto usa o campo `TaxBase` e preço zero, com a taxa "que deve ser aplicada" |
@@ -64,4 +70,5 @@ Repete quase todo o [n.º 25120/2026](https://info.portaldasfinancas.gov.pt/pt/i
 Os textos deixam algumas coisas em aberto, e este ficheiro mostra como a própria AT as faz:
 - uma nota de débito que corrige uma fatura de outubro leva a data da nota, de dezembro (`1N 8/00001`);
 - o desconto por período não refere nenhuma fatura: o período vai no motivo (`2T A/2`);
-- os totais do ficheiro não são arredondados aos cêntimos.
+- os totais do ficheiro não são arredondados aos cêntimos;
+- os dois recibos, que não são do IVA de caixa, separam o IVA de cada linha (`PGT 1T1/1` e `PGT 1T1/2`). Nós não o fazemos ([dúvida 5.7](duvidas-at.md)).
