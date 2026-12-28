@@ -262,6 +262,7 @@ A assinatura da AT cobre a data, a hora, o número, o total e a assinatura anter
 - **Ao emitir**, confere-se só o último documento da série. Uma nota confere também a fatura e as notas que dizem corrigi-la. Anular uma fatura ou uma nota confere as mesmas.
 - **Ao pedir outra vez uma fatura já emitida**, confere-se essa fatura, porque pode ser para imprimir.
 - **`Checker::verify`** confere todos os documentos da empresa, a cadeia de assinaturas, a hora que cada série guarda do seu último documento e as anulações. Também procura documentos cuja série desapareceu, notas cuja fatura desapareceu e linhas que ficaram sem documento. `Checker::verify_all` faz isso a todas as empresas, e um erro numa não impede a verificação das outras. Tem de correr quando a aplicação arranca e uma vez por dia. Usa uma conta própria, com ligações que os pedidos de fora não alcançam. Exportar o SAF-T faz a mesma verificação, com a sessão de quem exporta. Quem a chama é o [programa que responde aos ecrãs](servidor-http.md#sem-ninguém-pedir).
+- **Os documentos leem-se um a um.** Cada consulta pede até mil, mas o programa só tem um em memória, e o Postgres só faz os seguintes à medida que são lidos (`servidor/src/rows.rs`). Assim, a memória é a do maior documento, e não a de todos juntos. Os outros pedidos têm a sua vez entre dois documentos longos, ou ao fim de um milissegundo de documentos pequenos. O mesmo vale para os recibos, e para o que se confere antes de uma nota ou de um recibo.
 
 Uma anulação também guarda um resumo do seu conteúdo, que inclui a empresa e o documento. O mesmo resumo fica em `audit_log`. Sem isso, bastava apagar uma linha para uma fatura anulada parecer válida. Assim, a verificação encontra uma anulação apagada, mudada, passada para outro documento ou inventada. A aplicação não consegue escrever esse registo sem anular.
 
@@ -306,7 +307,7 @@ Para as que não estão, procura a prova no primeiro e no último documento de c
 
 1. **Tira uma fotografia.** Tudo o que se segue lê a base de dados tal como estava nesse instante, mesmo que alguém emita ou anule entretanto.
 2. **Confere a empresa inteira**, como `Checker::verify`, e não só o período. Se alguma coisa foi alterada, a empresa pára e não há ficheiro. Também não há se o período tiver recibos, que ainda não sabe escrever, ou se não tiver nada: um ficheiro vazio podia passar pelo que a AT pede a quem não faturou, que se diz de outra maneira ([Decreto-Lei n.º 198/2012](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Decreto-Lei%20n%20_198_2012_24_08.pdf), artigo 3.º, n.º 9).
-3. **Escreve ao lado**, num ficheiro que acaba em `.partial` e que só o dono consegue ler. Passa duas vezes pelos documentos, porque os totais vêm antes deles, e nunca tem mais de mil em memória.
+3. **Escreve ao lado**, num ficheiro que acaba em `.partial` e que só o dono consegue ler. Passa duas vezes pelos documentos, porque os totais vêm antes deles, e nunca tem mais de um em memória.
 4. **Regista a exportação** em `audit_log`: quem, que período e quantos documentos.
 5. **Dá o nome final ao ficheiro.** Se alguma coisa falhar antes, o `.partial` é apagado. Se o programa morrer, fica, mas nunca com o nome de um ficheiro completo.
 
@@ -530,6 +531,8 @@ Há um cuidado a ter. Se uma consulta filtrar a empresa com um parâmetro, além
 | Só as assinaturas | 1,0 s por 100 mil documentos |
 | **Assinaturas e conteúdo (`Checker::verify`)** | **6,4 s ± 1% por 100 mil documentos** |
 
+Mediu-se outra vez a 28 de dezembro de 2026, já a ler os documentos um a um e com a máquina muito mais ocupada (carga entre 24 e 48): 8,2 s ± 12% por 100 mil documentos, com 10 MB de memória.
+
 ### Exportar o SAF-T
 
 Mede-se com `scripts/measure-export.py`. Uma empresa com 100 mil documentos num ano, em 20 séries, com 2000 clientes e 5% de anulados. Cada exportação correu num processo só dela, três vezes. O tempo inclui conferir a empresa inteira.
@@ -542,7 +545,13 @@ Mede-se com `scripts/measure-export.py`. Uma empresa com 100 mil documentos num 
 
 O Postgres é o dos testes, com só 16 MB para guardar dados em memória, e a máquina tinha outros programas a gastar três núcleos. Com 128 MB, o ano demorou 16,8 s ± 1%. À mesma proporção, mil documentos demoram cerca de 0,2 s. Isso já não foi medido.
 
-A 28 de dezembro de 2026, com a máquina muito mais ocupada (carga entre 14 e 24), um ano inteiro com 5000 documentos demorou 1,7 s ± 19% e deu 9 MB. Com 50 mil, demorou 15,8 s ± 6% e deu 89 MB. É quase o dobro da proporção de cima: quanto demora depende do que mais estiver a correr.
+**A tabela é de antes de os documentos se lerem um a um.** Agora o processo ocupa 10 MB a conferir e 11 MB a exportar os mesmos 100 mil. Para comparar os tempos, corremos as duas versões à vez sobre os mesmos 20 mil documentos, em quatro conjuntos de seis voltas: com nenhum, 5% e metade anulados, e outra vez com 5% e a versão final, porque as três primeiras davam a vez aos outros pedidos vezes demais.
+
+- **Ao conferir, não se viu diferença.** Demorou em média entre 0,84 e 1,01 vezes o que demorava.
+- **Exportar pode demorar um pouco mais.** Ficou em média entre 1,01 e 1,27 vezes o que demorava, e o programa gasta cerca de 25% mais processador na versão final. Com mais anulados não ficou pior.
+- **Isto não chega para ter a certeza.** A máquina estava muito ocupada (carga entre 19 e 48), e em todos os conjuntos o intervalo inclui o tempo de antes. Falta medir num servidor livre.
+
+Estas medições também são de antes de os documentos se lerem um a um. A 28 de dezembro de 2026, com a máquina muito mais ocupada (carga entre 14 e 24), um ano inteiro com 5000 documentos demorou 1,7 s ± 19% e deu 9 MB. Com 50 mil, demorou 15,8 s ± 6% e deu 89 MB. É quase o dobro da proporção de cima: quanto demora depende do que mais estiver a correr.
 
 **Exportar não faz esperar quem emite.** Mede-se com `scripts/measure-export.py 50000 --issuing`: o mesmo programa exporta um ano com 50 mil documentos enquanto alguém emite, uma fatura a seguir à outra, na mesma empresa. Três voltas, com a máquina também ocupada (carga entre 8 e 17):
 

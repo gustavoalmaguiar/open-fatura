@@ -19,6 +19,7 @@ mod reading;
 mod receipt;
 mod received;
 mod records;
+mod rows;
 mod saft;
 mod signer;
 mod warning;
