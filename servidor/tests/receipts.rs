@@ -1128,7 +1128,7 @@ async fn only_who_works_in_the_company_issues_receipts() {
     let receipt = it.receive(&invoice, "1").await;
     let content = it.content(&[(&invoice, "2")]);
     let reader = it.it.company.invite(&mut it.it.app, "rui", "reader").await;
-    let other = common::Company::new(&it.it.server, 1).await;
+    let other = common::Company::another(&it.it.server, 1).await;
     let request = it.request(Uuid::now_v7(), &content);
     let as_reader = ReceiptRequest {
         session: &reader,
@@ -2023,7 +2023,7 @@ async fn small_companies_do_not_slow_down_a_large_one() {
     let large = it.it.company.clone();
     let invoice = it.it.issue().await;
     it.receive(&invoice, "1").await;
-    let small = common::Company::new(&it.it.server, 1).await;
+    let small = common::Company::another(&it.it.server, 1).await;
     let mut app = it.it.server.connect(APP).await;
     let mut prepared = Vec::new();
     for company in [&small, &large] {

@@ -86,6 +86,8 @@ pub enum AccessError {
     OnlyInstallation,
     LastAdministrator,
     UnknownCompany,
+    /// The database already has one, and each company has a database of its own (docs/duvidas-at.md, 4.4).
+    AnotherCompany,
     /// Another rule of the database, by name, or a character that Postgres doesn't take.
     Invalid(String),
     /// Too many people are signing in at the same time. Try again.
@@ -164,6 +166,9 @@ impl fmt::Display for AccessError {
                 "a empresa tem de ficar com um administrador: escolha outro primeiro"
             }
             Self::UnknownCompany => "essa empresa não existe",
+            Self::AnotherCompany => {
+                "esta base de dados já é de uma empresa, e cada empresa tem a sua"
+            }
             Self::Invalid(_) => "há um campo mal preenchido",
             Self::Busy => "há muitos pedidos ao mesmo tempo: tente outra vez",
             Self::Failed(_) | Self::Database(_) => "ocorreu uma falha no programa: tente outra vez",
@@ -222,6 +227,7 @@ impl From<sqlx::Error> for AccessError {
             ("access_only_here", _) => Self::OnlyInstallation,
             ("access_keeps_an_admin", _) => Self::LastAdministrator,
             ("access_of_a_company", _) => Self::UnknownCompany,
+            ("only_one_company", _) => Self::AnotherCompany,
             // A check, and a character that Postgres doesn't take.
             (rule, Some("23514" | "22021")) => Self::Invalid(rule.to_string()),
             // Serialization failure, deadlock and lock timeout.

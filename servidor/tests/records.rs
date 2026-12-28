@@ -981,7 +981,7 @@ async fn only_one_of_many_changes_at_the_same_time_is_saved() {
 #[tokio::test]
 async fn a_company_only_changes_its_own_records() {
     let it = setup().await;
-    let other = Company::new(&it.server, 1).await;
+    let other = Company::another(&it.server, 1).await;
     let (id, content) = (it.company.customer, customer("C1"));
     let missing = it
         .issuer
@@ -1194,7 +1194,7 @@ async fn a_list_of_records_goes_on_from_where_it_was() {
 #[tokio::test]
 async fn a_company_only_reads_its_own_records() {
     let it = setup().await;
-    let other = Company::new(&it.server, 1).await;
+    let other = Company::another(&it.server, 1).await;
     let ana = &other.ana;
     let result = it.issuer.customer(other.id, ana, it.company.customer).await;
     assert!(matches!(result, Err(IssueError::NotFound)));

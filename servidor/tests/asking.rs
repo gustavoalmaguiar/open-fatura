@@ -163,7 +163,7 @@ async fn ask(
 async fn whoever_cannot_be_there_gets_nothing() {
     let mut it = setup().await;
     let draft = it.company.draft(&mut it.app).await;
-    let empty = Company::new(&it.server, 1).await;
+    let empty = Company::another(&it.server, 1).await;
     let nobody = Session::parse(&"0".repeat(64)).unwrap();
     let gone = it.company.invite(&mut it.app, "gone", "admin").await;
     let ended = it.company.invite(&mut it.app, "ended", "admin").await;

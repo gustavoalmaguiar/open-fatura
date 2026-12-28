@@ -193,7 +193,7 @@ Uma variável começada por `OPEN_FATURA_` que o programa não conheça é recus
 - **Não comuniques nenhuma série à AT.** Antes do certificado não comunicamos nenhuma, nem de formação. É escolha nossa: a AT não respondeu a essa parte ([dúvida 6.2](duvidas-at.md)). O ATCUD leva o código que a AT dá ao comunicar. Em vez dele, o programa põe um que começa por `FORMACAO`, para ninguém o tomar por um da AT, e não aceita outro.
 - **Antes de `reset-access`, confirma por um meio em que confies que é mesmo a pessoa que o pede.** O que ele não resolve está em [base-de-dados.md](base-de-dados.md#entrar).
 
-**Se a resposta se perder, corre o comando outra vez.** `create-company` não cria uma segunda empresa com o mesmo NIF: diz qual já existe, e `invite-administrator`, com o mesmo código de utilizador, dá outro código, e o anterior deixa de servir. `reset-access` também dá um código novo no lugar do anterior. `create-series` diz que a série já existe, e `expire-password` pode repetir-se sem mudar nada.
+**Se a resposta se perder, corre o comando outra vez.** `create-company` não cria uma segunda empresa: diz qual já existe. Cada base de dados só aceita uma ([dúvida 4.4](duvidas-at.md)), e para outra é preciso [outra base](#outra-empresa). Se o que se perdeu foi o código, `invite-administrator`, com o mesmo código de utilizador, dá outro, e o anterior deixa de servir. `reset-access` também dá um código novo no lugar do anterior. `create-series` diz que a série já existe, e `expire-password` pode repetir-se sem mudar nada.
 
 **Como acabam:** com `0` se ficou feito, `1` se falhou, `2` se o comando está mal escrito, `3` se a empresa ou a série já existe, e então não fazem nada, e `4` se ficou feito, mas depois não foi possível guardar o código ou escrever no ecrã. Com `4`, lê o que diz antes de repetir: outro `reset-access` faz o código anterior deixar de servir. `list-companies --json` escreve a lista para outro programa a ler. Os caracteres que não se veem, ou que mudam a direção do texto, vão como `\u202e`.
 
@@ -232,6 +232,18 @@ open-fatura create-company --from empresa.json --yes --code-file codigo
 | Entrega | O ecrã desaparece depois de gravar, como com `\| head` | O código já está no ficheiro. Diz o que ficou feito e, sem ficheiro, como pedir outro código. Acaba com `4` |
 | Entrega | O código perde-se ou passa do prazo | Outro comando dá outro, e o anterior deixa de servir |
 
+### Outra empresa
+
+Cada base de dados só aceita uma empresa, e cada `serve` só se liga a uma base. Para desenvolver com duas:
+
+1. Cria outra base, como no [passo 2 de Experimentar](#experimentar), com outro nome.
+2. Junta ao ficheiro de palavras-passe as três linhas dessa base.
+3. Põe o nome dela em `OPEN_FATURA_DATABASE`, e corre `migrate` e `create-company`.
+4. Arranca outro `serve`, com outra porta em `OPEN_FATURA_LISTEN` e em `OPEN_FATURA_ORIGIN`.
+5. Abre cada uma num browser diferente, ou uma delas numa janela privada. Os cookies não distinguem as portas: no mesmo browser, entrar numa faz sair da outra.
+
+Uma base antiga com mais do que uma empresa não se atualiza. O `migrate` di-lo e não apaga nenhuma.
+
 ### Ligar ao Postgres por um socket
 
 O Postgres também aceita ligações por um socket, com `postgres://%2Fvar%2Frun%2Fpostgresql/open_fatura`. Mas em Debian e Ubuntu, de origem, ele não olha aí para a palavra-passe: só deixa entrar quem tiver no sistema o mesmo nome da conta (`peer`), e recusa sempre as nossas. Por isso, `localhost` é o caminho mais simples.
@@ -248,7 +260,7 @@ local   open_fatura   open_fatura_owner,open_fatura_app,open_fatura_checks   scr
 
 **Uma chave trocada não pára nenhuma empresa**, e um documento alterado numa empresa não impede as outras de trabalhar. [As duas coisas distinguem-se](base-de-dados.md#uma-chave-trocada-ou-um-documento-alterado) pela própria assinatura. A base de dados sabe que chave é cada versão desde o primeiro documento que ela assinou, e com outra o programa não arranca.
 
-Só uma instalação com documentos de antes disso pode ficar em dúvida. Se a dúvida for só de uma empresa e houver outras, o programa arranca, e os registos dizem `company ... wasn't checked`. Essa empresa não pára por inteiro: não mostra o documento em causa nem emite na série dele, se for o último, mas as outras séries continuam. Confirma então que a chave dessa versão, em `OPEN_FATURA_KEYS`, é a certa. **Se for, alguém alterou o documento: trata a empresa como parada**, como se diz [mais à frente](#sem-ninguém-pedir), e não emitas mais nada nela. Se esse for o único documento da chave, nenhuma empresa consegue emitir com ela, e todas recebem `key_not_proved`: faz [uma chave nova, com um número novo](#mudar-de-chave).
+Só uma instalação com documentos de antes disso pode ficar em dúvida. Como cada base só tem uma empresa, o programa não arranca enquanto a dúvida durar. Confirma então que a chave dessa versão, em `OPEN_FATURA_KEYS`, é a certa. **Se for, alguém alterou o documento: trata a empresa como parada**, como se diz [mais à frente](#sem-ninguém-pedir), e não emitas mais nada nela. Se nenhum outro documento provar a chave, a dúvida não acaba, nem com uma chave nova: guarda esta base como está e começa outra. Só há dados inventados, por isso não se perde nada.
 
 ### Recuperar as chaves públicas
 
@@ -504,7 +516,7 @@ Vem da tabela do contrato, por isso um pedido novo não entra sem isto:
   | A ser feitos | 2, e 1 por empresa | Cada um lê todos os documentos da empresa |
   | No disco, desde o início até ao último byte | 8, 2 por empresa e 1 por pessoa | O disco pode ser o do Postgres |
 
-  Oito ligações lentas, de pelo menos quatro empresas, deixam as outras à espera. É no máximo o prazo de cima, que é curto para ficheiros pequenos, mais 3 minutos se quem lê parar mesmo no fim.
+  Os limites por empresa contam com o dia em que o programa servir várias. Hoje só serve uma, que faz um ficheiro de cada vez e tem dois a sair. Com várias, oito ligações lentas de pelo menos quatro empresas deixam as outras à espera. É no máximo o prazo de cima, que é curto para ficheiros pequenos, mais 3 minutos se quem lê parar mesmo no fim.
 - **Uma ligação fecha-se se a resposta não avançar durante 3 minutos.** Quem lê a menos de cerca de 3 KB por segundo pode ser cortado: o sistema de quem lê só diz que tem espaço de tempos a tempos. Medimo-lo em macOS. Com um servidor web à frente, conta [o prazo dele](#o-servidor-web-à-frente).
 - **Os limites estão em `Limits`**, em `serve.rs`, com a razão de cada um.
 - **`405` não existe:** um método errado é `not_found`, porque o contrato não tem outro código.
@@ -673,7 +685,7 @@ O programa compila-se com um perfil próprio, `servidor`. No `release`, um `pani
 
 ## O que isto não resolve
 
-- **As empresas ainda partilham a mesma base de dados.** A AT exige uma para cada uma ([dúvida 4.4](duvidas-at.md)), e está por fazer.
+- **Um `serve` só serve uma empresa.** Cada base de dados só aceita uma, como a AT exige ([dúvida 4.4](duvidas-at.md)), e falta o programa ligar-se a várias.
 - **No Docker, `127.0.0.1` é só o próprio contentor.** Lá dentro é preciso `OPEN_FATURA_LISTEN=0.0.0.0:8080`. Cá fora, publica a porta só para a máquina, com `-p 127.0.0.1:8080:8080`: sem isso, [fica aberta a toda a gente](https://docs.docker.com/engine/network/port-publishing/), e sem HTTPS.
 - **Os 64 lugares são de todas as empresas.** Cada pessoa só ocupa 8, mas uma empresa com muita gente a fazer pedidos lentos ainda pode ocupar os das outras, que recebem `try_again`.
 - **Um só endereço pode ocupar os 16 lugares sem sessão.** Enquanto isso durar, ninguém consegue entrar nem usar um código, e recebe `try_again`. Quem já entrou não é afetado. O limite por endereço do servidor web à frente ajuda, mas não o impede.

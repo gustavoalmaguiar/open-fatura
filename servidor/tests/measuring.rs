@@ -108,7 +108,7 @@ fn said(when: &str, mut times: Vec<Duration>) -> String {
 async fn many_documents() -> (Setup, Company) {
     let each = var("MEASURE_DOCUMENTS").unwrap().parse::<usize>().unwrap() / SERIES;
     let mut it = setup().await;
-    let company = Company::new(&it.server, SERIES).await;
+    let company = Company::another(&it.server, SERIES).await;
     let customers = format!(
         "insert into customers (company_id, code, nif, name, address, city, postal_code, country)
              select id, 'N' || n, '599999993', 'Cliente ' || n, 'Rua ' || n, 'Porto', '4000-001',
