@@ -146,7 +146,8 @@ async fn handle(app: Arc<App>, request: Request, http: HttpRequest) -> Response 
     let ending = entry.clone();
     let services = Arc::clone(&app.services);
     let left = app.limits.answer.saturating_sub(spent);
-    // A little sooner, so that whoever asked hears that it was given up, and the log too.
+    // A little sooner, so that the log says that the file was given up, and not only that nobody waits. If the
+    // machine is too busy for that, whoever gives up first says it, and the other one is silent.
     let until = Instant::now() + left.saturating_sub(SOONER);
     let files = (Arc::clone(&app.exports), until);
     let task = async move {
@@ -218,7 +219,9 @@ impl From<NoResult> for Failure {
     fn from(why: NoResult) -> Self {
         match why {
             NoResult::Busy => busy(),
-            NoResult::TooLong => Self::internal("nobody waits any longer, but it goes on"),
+            NoResult::TooLong => Self::given_up(
+                "nobody waits any longer. If it goes on, another line says how it ends",
+            ),
             NoResult::Panicked => Self::internal("it panicked"),
         }
     }

@@ -177,9 +177,7 @@ pub(crate) async fn export_saft(
         match runtime.block_on(exporting) {
             Ok(Ok(_)) => File::open(&path).map_err(|error| no_file(&error)),
             Ok(Err(error)) => Err(refused(error, company)),
-            Err(_) => Err(Failure::internal(
-                "the file took too long, and was given up",
-            )),
+            Err(_) => Err(took_too_long()),
         }
     });
     let file = made.await.map_err(|_| Failure::internal("it panicked"))??;
@@ -187,6 +185,10 @@ pub(crate) async fn export_saft(
     Answer::file(file, "application/xml; charset=windows-1252", &name)
         .map(|answer| answer.holding(leaving))
         .map_err(|error| no_file(&error))
+}
+
+fn took_too_long() -> Failure {
+    Failure::given_up("the file took too long, and was given up")
 }
 
 /// Whoever has several companies tells the files apart by the NIF, and nobody takes one of a program without a
@@ -202,10 +204,49 @@ fn file_name(training: bool, nif: &str, year: u16, month: Option<u8>) -> String 
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use crate::answer::finish;
+    use crate::config::Origin;
+    use crate::log::Entry;
+    use crate::work::NoResult;
+    use open_fatura_servidor_contract::{Code, Request};
     use std::env;
     use std::os::unix::fs::{PermissionsExt, symlink};
     use std::process::{Command, Stdio};
     use std::time::{Duration, Instant};
+
+    /// In a busy machine, the one who should be second can be the first.
+    #[test]
+    fn only_the_first_to_give_up_is_in_the_log() {
+        let origin = Origin::parse("https://faturas.exemplo.pt").unwrap();
+        let limits = Limits::default();
+        let maker = || Err(took_too_long());
+        let waiter = || Err(NoResult::TooLong.into());
+        let made = || Ok(Answer::nothing());
+        let refused = || Err(Code::TryAgain.into());
+        let (gave_up, nobody_waits) = ("was given up", "says how it ends");
+        type Ending<'a> = &'a dyn Fn() -> Result<Answer, Failure>;
+        let orders: [([Ending; 2], &[&str]); 5] = [
+            ([&maker, &waiter], &[gave_up]),
+            ([&waiter, &maker], &[nobody_waits]),
+            // What really happened is never left out, whoever gave up before.
+            ([&waiter, &made], &[nobody_waits, " 204 "]),
+            ([&waiter, &refused], &[nobody_waits, "TryAgain"]),
+            ([&made, &waiter], &[" 204 ", nobody_waits]),
+        ];
+        for (order, expected) in orders {
+            let entry = Entry::new(Request::ExportSaft.spec(), &origin);
+            let before = log::WRITTEN.with_borrow(Vec::len);
+            for ending in order {
+                // The two have a copy each.
+                finish(&entry.clone(), ending(), &limits);
+            }
+            let written = log::WRITTEN.with_borrow(|it| it[before..].to_vec());
+            assert_eq!(written.len(), expected.len(), "{expected:?}: {written:?}");
+            for (line, expected) in written.iter().zip(expected) {
+                assert!(line.contains(expected), "{expected}: {written:?}");
+            }
+        }
+    }
 
     #[test]
     fn the_name_says_what_the_file_is() {
