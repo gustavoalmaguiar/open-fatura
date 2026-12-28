@@ -15,7 +15,8 @@ use std::collections::VecDeque;
 use std::io::{self, Write};
 use std::net::SocketAddr;
 use std::panic::{self, Location};
-use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 use uuid::Uuid;
@@ -230,6 +231,8 @@ pub(crate) struct Entry {
     here: Origin,
     /// The `support_id` of an internal error.
     pub id: Uuid,
+    /// The same for every copy: whoever does it and whoever waits for it can both give up.
+    given_up: Arc<AtomicBool>,
 }
 
 impl Entry {
@@ -239,7 +242,13 @@ impl Entry {
             started: Instant::now(),
             here: here.clone(),
             id: Uuid::new_v4(),
+            given_up: Arc::default(),
         }
+    }
+
+    /// Whether this is the first one to give up. The other doesn't say it again, whichever clock was late.
+    pub fn is_first_to_give_up(&self) -> bool {
+        !self.given_up.swap(true, Ordering::Relaxed)
     }
 
     /// The address is the one in the table, with the names of the parameters and not their values.
