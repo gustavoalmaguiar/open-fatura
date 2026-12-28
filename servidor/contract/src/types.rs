@@ -1097,8 +1097,8 @@ pub struct ExportSaft {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ExportedFile {
-    /// Such as `FORMACAO-SAFT-599999993-2026-11.xml`, with the NIF of the company. Without a certificate, it
-    /// always starts by saying that it's only for training.
+    /// Such as `TESTE-SAFT-599999993-2026-11.xml`, with the NIF of the company. Without a certificate, it
+    /// always starts by saying that it's only a test.
     pub file_name: String,
 }
 

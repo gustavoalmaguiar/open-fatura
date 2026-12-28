@@ -198,7 +198,7 @@ Se já o usaram, é preciso também falar com quem gere a instalação, que pode
 >
 > O código serve uma só vez, até {dia e hora}. Se já não funcionar, peça outro a quem lho deu. Não o mostre a mais ninguém.
 >
-> *O programa ainda está em formação: os documentos que faz não são faturas.*
+> *Só para desenvolver, com dados inventados. Os documentos não são faturas.*
 
 O nome de quem convida vem de `listPeople`, com o código de utilizador que está na sessão. A última frase só aparece enquanto `training`, em `getCompany`, for `true`.
 
@@ -239,14 +239,14 @@ Um pedido que já tinha começado pode acabar. Quem deixa de ser administrador, 
 
 ### Exportar o SAF-T
 
-`exportSaft` faz o ficheiro de um ano ou de um mês. Podem pedi-lo o `admin` e o `reader`. O `member` não: passar faturas não precisa dele, e o ficheiro leva de uma vez os dados de todos os clientes. O ecrã diz isso a quem o pede, ao lado do botão: *"Leva os dados de todos os seus clientes. Em vez de o enviar por email, convide o contabilista."* A resposta não é JSON, é o próprio ficheiro, e `download`, em `web/src/call.ts`, devolve-o com o nome.
+`exportSaft` faz o ficheiro de um ano ou de um mês. Podem pedi-lo o `admin` e o `reader`. O `member` não: passar faturas não precisa dele, e o ficheiro leva de uma vez os dados de todos os clientes. Quando `training`, em `getCompany`, for `false`, o ecrã diz isso ao lado do botão: *"Leva os dados de todos os seus clientes. Em vez de o enviar por email, convide o contabilista."* Antes disso não há clientes verdadeiros nem nada para o contabilista, e o aviso é [outro](#enquanto-o-programa-não-tem-certificado). A resposta não é JSON, é o próprio ficheiro, e `download`, em `web/src/call.ts`, devolve-o com o nome.
 
 **O que o ecrã pergunta**
 
 | Caso | O que propõe | Porquê |
 |---|---|---|
 | Comunicar as faturas à AT | O mês anterior ao de hoje | Comunica-se um mês de cada vez, no início do seguinte ([Decreto-Lei n.º 198/2012](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Decreto-Lei%20n%20_198_2012_24_08.pdf), artigo 3.º, n.º 2). É o que aparece escolhido ao abrir |
-| O contabilista pediu | O período que ele disser, e antes disso o convite | Com um convite de `reader`, exporta ele, e o ficheiro não anda por email |
+| O contabilista pediu, com `training` a `false` | O período que ele disser, e antes disso o convite | Com um convite de `reader`, exporta ele, e o ficheiro não anda por email |
 | A AT pediu o ficheiro numa inspeção | O ano inteiro | É a regra. Só se divide em meses completos se o tamanho der problemas ([Portaria n.º 302/2016](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Portaria_302_2016.pdf), anexo I, 1, alíneas c) e i), e [pergunta frequente 2740](https://info.portaldasfinancas.gov.pt/pt/apoio_contribuinte/questoes_frequentes/Pages/faqs-00082.aspx)) |
 
 **Até quando se comunica.** O ecrã não escreve o dia numa mensagem fixa, porque a lei o muda. Calcula-o com esta tabela:
@@ -261,23 +261,25 @@ O que se comunica em agosto pode seguir até ao último dia desse mês, sem pena
 
 **A via não se muda a meio do ano**, a partir de 1 de janeiro de 2027: o mesmo artigo 123.º não deixa "alterar a via da comunicação no decurso do ano civil". Quem começou o ano a comunicar por webservice, noutro programa, pode ter de esperar por janeiro para passar a entregar o ficheiro. O ecrã pergunta como comunicou até ali antes de propor o ficheiro para esse fim.
 
-**O que fazer com o ficheiro.** Entrega-se no Portal das Finanças, no e-Fatura, como "ficheiro multidocumento" ([pergunta frequente 4937](https://info.portaldasfinancas.gov.pt/pt/faturas/Pages/faqs-00978.aspx)), e não por email à AT. Depois confere-se em Faturação, Emitente, Consultar Documentos (4954). Nada disto vale para um ficheiro de formação.
+**O que fazer com o ficheiro.** Entrega-se no Portal das Finanças, no e-Fatura, como "ficheiro multidocumento" ([pergunta frequente 4937](https://info.portaldasfinancas.gov.pt/pt/faturas/Pages/faqs-00978.aspx)), e não por email à AT. Depois confere-se em Faturação, Emitente, Consultar Documentos (4954). Nada disto vale para um ficheiro de teste.
 
 Não há outras datas, nem escolha de séries ou tipos de documento: a lei não deixa quem usa o programa escolher o que fica de fora (Despacho n.º 8632/2014, 2.6.4).
 
 **Um mês ou um ano que ainda não acabou** exporta-se até ao dia de hoje. O ecrã diz antes: *"Este mês ainda não acabou. O ficheiro só leva os documentos até hoje. Para o comunicar, espere pelo fim do mês."*
 
-**Enquanto `training`, em `getCompany`, for `true`**, o ecrã mostra isto ao lado do botão, antes de qualquer pedido, e não numa janela que se feche sem ler:
+#### Enquanto o programa não tem certificado
 
-> **Este ficheiro é só para experimentar. Não o entregue à AT.** Os documentos são de formação e não são faturas. O ficheiro leva no cabeçalho os dados de quem produz o programa, e não os da sua empresa.
+Com `training` a `true`, o ecrã mostra isto ao lado do botão, antes de qualquer pedido, e não numa janela que se feche sem ler:
 
-O nome também o diz, porque o ficheiro sai do ecrã e pode chegar a quem nunca viu o aviso: `FORMACAO-SAFT-599999993-2026-11.xml`. Leva o NIF da empresa, para quem trabalha com várias não os confundir. Não sabemos se o portal da AT recusa um ficheiro destes ([dúvida 6.15](duvidas-at.md)), por isso o programa não promete que alguém trave o engano.
+> **Só para desenvolver, com dados inventados.** Não o entregue à AT nem ao contabilista. Os documentos não são faturas.
 
-**Quando não há ficheiro**
+O nome também o diz, porque o ficheiro sai do ecrã e pode chegar a quem nunca viu o aviso: `TESTE-SAFT-599999993-2026-11.xml`. Leva o NIF da empresa, para quem tem várias não os confundir. Lá dentro, o cabeçalho tem os dados de quem produz o programa, e não os da empresa. Não sabemos se o portal da AT recusa um ficheiro destes ([dúvida 6.15](duvidas-at.md)), por isso o programa não promete que alguém trave o engano.
+
+#### Quando não há ficheiro
 
 | Código | O que aconteceu |
 |---|---|
-| `nothing_to_export` | O período não tem documentos. O texto lembra que uma empresa que não passou nenhuma fatura durante um mês tem de o dizer à AT no Portal das Finanças, no prazo da tabela de cima (Decreto-Lei n.º 198/2012, artigo 3.º, n.º 9). Diz "nem noutro programa", porque quem está a experimentar este continua a faturar no outro |
+| `nothing_to_export` | O período não tem documentos. O texto lembra que uma empresa que não passou nenhuma fatura durante um mês tem de o dizer à AT no Portal das Finanças, no prazo da tabela de cima (Decreto-Lei n.º 198/2012, artigo 3.º, n.º 9). Diz "nem noutro programa", porque quem muda de programa a meio do mês tem faturas no outro |
 | `receipts_not_exported` | O período tem recibos, que o programa ainda não sabe pôr no ficheiro. Aparece também se só houver recibos. **Os recibos nos ecrãs e no SAF-T têm de chegar juntos antes de haver uma versão certificada**: sem isso, quem passasse um recibo deixava de conseguir entregar o mês |
 | `invalid_period` | O período não existe ou ainda não começou |
 | `company_stopped` | Um documento foi alterado depois de emitido |

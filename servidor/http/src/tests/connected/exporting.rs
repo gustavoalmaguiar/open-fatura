@@ -123,7 +123,7 @@ async fn the_file_comes_whole_and_nothing_stays() {
         let got = server.send(&export(&server, session, 2026, month)).await;
         let month = month.map_or(String::new(), |month| format!("-{month:02}"));
         // Nobody takes it for the real thing (docs/duvidas-at.md, 6.15).
-        let name = format!("FORMACAO-SAFT-{nif}-2026{month}.xml");
+        let name = format!("TESTE-SAFT-{nif}-2026{month}.xml");
         assert_eq!(got.answers(request), json!({ "file_name": name }));
         assert_eq!(got.header("x-accel-buffering"), Some("no"));
         let length = got.header("content-length").unwrap();

@@ -176,10 +176,10 @@ pub(crate) async fn export_saft(
         .map_err(|error| no_file(&error))
 }
 
-/// Whoever has several companies tells the files apart by the NIF, and nobody takes one that is only for
-/// training for the real thing.
+/// Whoever has several companies tells the files apart by the NIF, and nobody takes one of a program without a
+/// certificate for the real thing.
 fn file_name(training: bool, nif: &str, year: u16, month: Option<u8>) -> String {
-    let start = if training { "FORMACAO-" } else { "" };
+    let start = if training { "TESTE-" } else { "" };
     let nif: String = nif.chars().filter(char::is_ascii_alphanumeric).collect();
     let month = month.map(|month| format!("-{month:02}"));
     format!("{start}SAFT-{nif}-{year}{}.xml", month.unwrap_or_default())
@@ -197,8 +197,8 @@ mod tests {
     #[test]
     fn the_name_says_what_the_file_is() {
         for (training, month, expected) in [
-            (true, Some(3), "FORMACAO-SAFT-599999993-2026-03.xml"),
-            (true, None, "FORMACAO-SAFT-599999993-2026.xml"),
+            (true, Some(3), "TESTE-SAFT-599999993-2026-03.xml"),
+            (true, None, "TESTE-SAFT-599999993-2026.xml"),
             (false, Some(11), "SAFT-599999993-2026-11.xml"),
         ] {
             assert_eq!(file_name(training, "599999993", 2026, month), expected);

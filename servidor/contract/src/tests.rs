@@ -546,7 +546,7 @@ fn asking_for_a_file_is_never_a_get() {
     // Whoever tries the program sees it in the name, before they send it to anyone.
     let answer = example(Request::ExportSaft)["answer"].clone();
     let name = answer["file_name"].as_str().unwrap();
-    assert!(name.starts_with("FORMACAO-SAFT-"));
+    assert!(name.starts_with("TESTE-SAFT-"));
 }
 
 /// Whoever reads that there is nothing to export could think that nothing is left to do. The day isn't here,

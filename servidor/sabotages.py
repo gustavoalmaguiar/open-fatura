@@ -1233,7 +1233,7 @@ SABOTAGES = [
     ("what a dead program left waits for Postgres", "servidor/http/src/lib.rs", "    exports::delete_left_over(&config.outside.temporary);\n", "", ["--test", "program"]),
     ("what a dead program left stays", "servidor/http/src/services.rs", "            exports::delete_left_over(&self.temporary);\n", "            let _ = exports::delete_left_over;\n", ["--lib"]),
     ("a long file has as little time as a short one", "servidor/http/src/answer.rs", "limits.download + Duration::from_secs(length / limits.slowest.max(1))", "limits.download", ["--lib"]),
-    ("the name of a file doesn't say that it's for training", "servidor/http/src/exports.rs", "if training { \"FORMACAO-\" } else { \"\" }", "if training { \"\" } else { \"\" }", ["--lib"]),
+    ("the name of a file doesn't say that it's a test", "servidor/http/src/exports.rs", "if training { \"TESTE-\" } else { \"\" }", "if training { \"\" } else { \"\" }", ["--lib"]),
     ("anything goes in the name of a file", "servidor/http/src/exports.rs", "nif.chars().filter(char::is_ascii_alphanumeric).collect()", "nif.chars().collect()", ["--lib"]),
     ("one person takes many files", "servidor/http/src/app.rs", "Places::new(1, limits.room)", "Places::new(1000, limits.room)", ["--lib"]),
     ("a file takes forever to leave", "servidor/http/src/answer.rs", "if Instant::now() > *until {", "if false && Instant::now() > *until {", ["--lib"]),

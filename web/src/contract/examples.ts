@@ -1054,7 +1054,7 @@ export const examples = {
   } satisfies Example<null, null, T.PrintedDocument>,
   exportSaft: {
     "answer": {
-      "file_name": "FORMACAO-SAFT-599999993-2026-11.xml"
+      "file_name": "TESTE-SAFT-599999993-2026-11.xml"
     },
     "body": {
       "month": 11,

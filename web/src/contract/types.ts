@@ -704,8 +704,8 @@ export type ExportSaft = {
  */
 export type ExportedFile = {
   /**
-   * Such as `FORMACAO-SAFT-599999993-2026-11.xml`, with the NIF of the company. Without a certificate, it
-   * always starts by saying that it's only for training.
+   * Such as `TESTE-SAFT-599999993-2026-11.xml`, with the NIF of the company. Without a certificate, it
+   * always starts by saying that it's only a test.
    */
   file_name: string,
 };

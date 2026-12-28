@@ -189,7 +189,7 @@ Por agora, usamos a conta conhecida, de módulo 11, para todos, e só para avisa
 Por agora, as séries continuam, e os registos avisam. Todos os documentos são ainda de formação. O SAF-T leva no cabeçalho só o produtor da versão que o exporta. Está em `servidor/http/src/producer.rs`.
 
 **6.15. O portal da AT recusa um ficheiro SAF-T de formação, se alguém o entregar por engano?** O ficheiro leva no cabeçalho o NIF de quem produz o programa, e não o da empresa, e `0` no número do certificado (6.2 e 6.6). Os documentos podem estar em séries comunicadas com o tipo F. Não encontrámos nenhum texto que diga o que o e-Fatura faz a um ficheiro assim, nem um campo do SAF-T para dizer que é de formação.
-Por agora, não contamos com isso. O ecrã avisa antes de descarregar, e o nome do ficheiro começa por `FORMACAO`. Falta decidir se o aviso também vai dentro do ficheiro, no campo dos comentários (Portaria n.º 302/2016, anexo I, 1.18). Está em `servidor/http/src/exports.rs`.
+Por agora, não contamos com isso. O ecrã avisa antes de descarregar, e o nome do ficheiro começa por `TESTE`. Falta decidir se o aviso também vai dentro do ficheiro, no campo dos comentários (Portaria n.º 302/2016, anexo I, 1.18). Está em `servidor/http/src/exports.rs`.
 
 ## Pedido 7: notas de crédito e de débito
 

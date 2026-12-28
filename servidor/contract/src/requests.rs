@@ -547,8 +547,8 @@ requests! {
     }
     /// Makes the SAF-T file of a year or of a month. For administrators, and for whoever only reads, such as an
     /// accountant. Asking again is always safe, and makes another file with what there is by then. While
-    /// `training` in `GetCompany` is true, say before asking that the file is only to try the program, and that
-    /// it doesn't go to the AT (docs/contrato.md).
+    /// `training` in `GetCompany` is true, say before asking that the file is only for development, and that it
+    /// goes neither to the AT nor to an accountant (docs/contrato.md).
     ExportSaft: Post "/app/companies/{company}/saft" {
         effect: Writes,
         needs_revision: false,
