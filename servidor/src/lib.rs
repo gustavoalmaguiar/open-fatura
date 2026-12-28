@@ -51,8 +51,8 @@ pub use print::{PrintRequest, Printed, PrintingError, PrintingProgram};
 pub use problem::{FieldProblem, ProblemCode};
 pub use reading::{CompanyCard, OpenSeries, ShownDocument};
 pub use receipt::{
-    CancelReceiptRequest, IssuedReceipt, Receipt, ReceiptCancellation, ReceiptContent,
-    ReceiptContentLine, ReceiptError, ReceiptLine, ReceiptPayment, ReceiptProblem,
+    CancelReceiptRequest, IssuedReceipt, Receipt, ReceiptCancellation, ReceiptCheck,
+    ReceiptContent, ReceiptContentLine, ReceiptError, ReceiptLine, ReceiptPayment, ReceiptProblem,
     ReceiptProblemCode, ReceiptRequest, ReceiptWarning, ReceiptWithholding,
 };
 pub use received::{

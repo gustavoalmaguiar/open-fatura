@@ -1207,7 +1207,7 @@ export const examples = {
       "confirmed": [
         "clock_behind"
       ],
-      "date": null,
+      "date": "2026-12-28",
       "lines": [
         {
           "amount": "100.00",
@@ -1256,6 +1256,7 @@ export const examples = {
           "document_number": "RG FORMACAO/3",
           "id": "01980000-0000-7000-e000-000000000001",
           "is_cancelled": false,
+          "of_document": "591.48",
           "saved_at": 1798474805,
           "series_id": "01980000-0000-7000-9000-000000000003",
           "totals": {
@@ -1272,6 +1273,7 @@ export const examples = {
           "document_number": "RG FORMACAO/2",
           "id": "01980000-0000-7000-e000-000000000002",
           "is_cancelled": true,
+          "of_document": "591.48",
           "saved_at": 1798473000,
           "series_id": "01980000-0000-7000-9000-000000000003",
           "totals": {
@@ -1382,6 +1384,10 @@ export const examples = {
       "items": [
         {
           "cash_vat": false,
+          "corrects": {
+            "document_number": "FT FORMACAO/6",
+            "id": "01980000-0000-7000-a000-000000000009"
+          },
           "credited": "0.00",
           "customer_id": "01980000-0000-7000-b000-000000000001",
           "customer_name": "Cliente de Exemplo, Lda.",
@@ -1396,6 +1402,7 @@ export const examples = {
         },
         {
           "cash_vat": false,
+          "corrects": null,
           "credited": "0.00",
           "customer_id": "01980000-0000-7000-b000-000000000001",
           "customer_name": "Cliente de Exemplo, Lda.",

@@ -4,6 +4,7 @@
 mod correcting;
 mod drafting;
 mod managing;
+mod receiving;
 
 use super::common::made_up::made_up;
 use super::common::{ADMIN, APP, DETAILS, OWNER};
@@ -552,7 +553,7 @@ async fn an_invoice_that_was_paid_is_not_owed() {
     let series = company.add_series(&mut it.app, "RG", "R").await;
     let content = ReceiptContent {
         series_id: series,
-        date: None,
+        date: Some(invoice.date.clone()),
         lines: vec![ReceiptContentLine {
             document_id: invoice.id,
             amount: "129.17".into(),

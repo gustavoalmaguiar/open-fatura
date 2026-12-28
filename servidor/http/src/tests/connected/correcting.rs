@@ -408,14 +408,14 @@ async fn a_note_with_an_unknown_category_still_shows() {
     assert_eq!(shown["lines"][0]["vat_category"], json!("XYZ"));
 }
 
-/// Records in the library that this document was paid, because the screens can't do it yet.
+/// Records that this document was paid. `receiving` does it through the requests.
 async fn receive(server: &Connected, document: Uuid, amount: &str) -> Uuid {
     let series = series(server, "RG").await;
     let mut ana = Browser::with(server, &server.company.ana);
     let shown = ana.gets(Request::GetDocument, document).await;
     let content = ReceiptContent {
         series_id: series,
-        date: None,
+        date: Some(shown["date"].as_str().unwrap().into()),
         lines: vec![ReceiptContentLine {
             document_id: document,
             amount: amount.into(),
