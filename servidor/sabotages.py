@@ -1242,9 +1242,11 @@ SABOTAGES = [
     ("request to sign that never ends", "servidor/protocol/src/signing.rs", "(&mut reader).take(LONGEST_REQUEST)", "(&mut reader).take(u64::MAX)", ["--test", "signing"]),
     ("text to sign next to the fields", "servidor/protocol/src/signing.rs", "#[serde(rename_all = \"camelCase\", deny_unknown_fields)]", "#[serde(rename_all = \"camelCase\")]", ["--test", "signing"]),
     ("signed outside the chain without a warning", "servidor/protocol/src/signing.rs", "    #[serde(deserialize_with = \"Option::deserialize\")]\n", "", ["--test", "signing"]),
-    ("everyone can ask for signatures", "servidor/protocol/src/signing.rs", "from_mode(0o660)", "from_mode(0o666)", ["--lib", "signing::tests"]),
+    ("everyone can ask for signatures", "servidor/protocol/src/signing.rs", "from_mode(0o660)", "from_mode(0o666)", ["--test", "signing"]),
     ("socket of a program that is running", "servidor/protocol/src/signing.rs", "    if is_socket\n        && let Err(error) = UnixStream::connect(socket)\n        && error.kind() == io::ErrorKind::ConnectionRefused\n", "    if is_socket\n", ["--lib", "signing::tests"]),
-    ("file deleted to make a socket", "servidor/protocol/src/signing.rs", ".is_ok_and(|file| file.file_type().is_socket())", ".is_ok()", ["--lib", "signing::tests"]),
+    ("file deleted to make a socket", "servidor/protocol/src/signing.rs", ".is_ok_and(|file| file.file_type().is_socket());\n    if is_socket\n        && let Err(error) = UnixStream::connect(socket)\n        && error.kind() == io::ErrorKind::ConnectionRefused\n", ".is_ok();\n    if is_socket && UnixStream::connect(socket).is_err()\n", ["--lib", "signing::tests"]),
+    ("request to sign longer than any", "servidor/protocol/src/signing.rs", "(&mut reader).take(LONGEST_REQUEST)", "(&mut reader).take(16 * LONGEST_REQUEST)", ["--test", "signing"]),
+    ("QR code of something else", "impressao/src/lib.rs", "QrDrawing::new(&sheet.qr)", "QrDrawing::new(&sheet.atcud)", ["-p", "open-fatura-impressao", "--test", "printing", "does_what"]),
     ("sheet with something that nobody prints", "servidor/protocol/src/printing.rs", "#[serde(deny_unknown_fields)]\npub struct Sheet {", "pub struct Sheet {", ["-p", "open-fatura-impressao", "--test", "printing", "does_what"]),
     ("reason lost when a sheet is refused", "servidor/protocol/src/printing.rs", "    let _ = writeln!(io::stderr(), \"{why}\");\n", "    let _ = why;\n", ["-p", "open-fatura-impressao", "--test", "printing", "does_what"]),
 ]

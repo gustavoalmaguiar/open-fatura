@@ -1,14 +1,28 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use crate::letters::{EMPTY_BOX, can_print};
 use crate::printing::{LONGEST_QR, LONGEST_REASON, REFUSED, Row, Sheet, is_whole};
+use hayro::hayro_interpret::InterpreterSettings;
+use hayro::hayro_syntax::Pdf;
+use hayro::{RenderCache, RenderSettings, render};
+use rqrr::PreparedImage;
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
+/// How a program puts the QR code on the page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QrCode {
+    /// A phone can read it. An invoice needs this one (Portaria n.º 195/2020, article 4).
+    Drawn,
+    /// Only the text inside it, after `QR:`, in what is only for tests.
+    Written,
+}
+
 /// Checks a printing program.
-pub fn printing_program(program: &Path) {
-    let program = Program(program);
+pub fn printing_program(program: &Path, qr: QrCode) {
+    let program = Program { path: program, qr };
     program.prints_every_word();
+    program.the_qr_code_says_what_the_server_sent();
     program.every_page_says_what_the_law_asks();
     program.text_is_only_text();
     program.leaves_out_what_nobody_sees();
@@ -17,7 +31,10 @@ pub fn printing_program(program: &Path) {
     program.the_same_document_gives_the_same_bytes();
 }
 
-struct Program<'a>(&'a Path);
+struct Program<'a> {
+    path: &'a Path,
+    qr: QrCode,
+}
 
 const QR: &str = "A:599999993*B:999999990*C:PT*D:FT*E:N*F:20261227*G:FT FORM/1*H:FORM0001-1*I1:PT*\
                   I7:100.00*I8:23.00*N:23.00*O:123.00*Q:AbCd*R:0";
@@ -75,10 +92,52 @@ fn assert_has(page: &str, expected: &[&str]) {
     }
 }
 
+/// What a phone reads in each page.
+fn drawn_codes(pdf: &[u8]) -> Vec<Option<String>> {
+    // Close to what a printer does: 288 pixels per inch.
+    let settings = RenderSettings {
+        x_scale: 4.0,
+        y_scale: 4.0,
+        ..Default::default()
+    };
+    let (cache, how) = (RenderCache::new(), InterpreterSettings::default());
+    let read = |page| {
+        let image = render(page, &cache, &how, &settings);
+        let (width, height): (usize, usize) = (image.width().into(), image.height().into());
+        let (pixels, _) = image.data_as_u8_slice().as_chunks::<4>();
+        // The watermark is lighter, and doesn't count.
+        let light = |x: usize, y: usize| {
+            let pixel = pixels[y * width + x];
+            if pixel[3] > 128 && pixel[0] < 100 {
+                0
+            } else {
+                255
+            }
+        };
+        let mut image = PreparedImage::prepare_from_greyscale(width, height, light);
+        let grids = image.detect_grids();
+        assert!(grids.len() < 2, "{} QR codes in one page", grids.len());
+        grids.first().map(|it| squeeze(&it.decode().unwrap().1))
+    };
+    let pdf = Pdf::new(pdf.to_vec()).unwrap();
+    pdf.pages().iter().map(read).collect()
+}
+
+/// What each page has after `QR:`. It's the last of its texts, before the last line of the page.
+fn written_codes(pdf: &[u8]) -> Vec<Option<String>> {
+    let pages = pdf_extract::extract_text_from_mem_by_pages(pdf).unwrap();
+    let written = |page: &String| {
+        let page = squeeze(page);
+        let (_, code) = page.split_once("QR:")?;
+        Some(code.rsplit_once("ATCUD:")?.0.into())
+    };
+    pages.iter().map(written).collect()
+}
+
 impl Program<'_> {
     /// As the server runs it.
     fn run(&self, input: &[u8]) -> Output {
-        let mut program = Command::new(self.0)
+        let mut program = Command::new(self.path)
             .env_clear()
             .current_dir("/")
             .stdin(Stdio::piped())
@@ -120,7 +179,27 @@ impl Program<'_> {
         assert!((2..=LONGEST_REASON).contains(&length), "{what}: {why}");
     }
 
-    /// All but the QR code, which only has to have the text inside it.
+    /// On the last page, with the totals.
+    fn the_qr_code_says_what_the_server_sent(&self) {
+        let long = format!(
+            "{QR}*S:{}",
+            "TB;PT50000000000000000000000;1230.00;".repeat(5)
+        );
+        for (content, lines) in [(QR, 1), (QR, 120), (&long, 1)] {
+            let mut sheet = sheet(&vec!["Consultoria"; lines]);
+            sheet.qr = content.into();
+            let pdf = self.print(&sheet);
+            let found: Vec<_> = match self.qr {
+                QrCode::Drawn => drawn_codes(&pdf),
+                QrCode::Written => written_codes(&pdf),
+            };
+            let (last, others) = found.split_last().unwrap();
+            assert_eq!(last.as_deref(), Some(&*squeeze(content)), "{:?}", self.qr);
+            assert!(others.iter().all(Option::is_none), "{others:?}");
+        }
+    }
+
+    /// All but the QR code.
     fn prints_every_word(&self) {
         let page = self.pages(&sheet(&["Consultoria", "Reuniões"])).concat();
         assert_has(
