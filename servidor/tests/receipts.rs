@@ -1521,6 +1521,39 @@ async fn an_unknown_key_does_not_hide_a_changed_receipt() {
     }
 }
 
+/// The same when the receipt goes to a series that is still empty, whose last receipt can't show anything.
+#[tokio::test]
+async fn an_unknown_key_does_not_hide_a_change_from_another_series() {
+    let mut it = receipts().await;
+    let invoice = it.it.issue().await;
+    // More than one, so that some come before the one that was changed, in any order.
+    for amount in ["11", "12", "13", "14"] {
+        it.receive(&invoice, amount).await;
+    }
+    let new = Signing::with_version(&it.it.server, 2);
+    let pool = it.it.server.pool(APP).await;
+    let both = Keys::from([(1, it.it.signing.key()), (2, new.key())]);
+    let issuer = Issuer::new(pool.clone(), both, new.program(), common::producer());
+    let content = it.content(&[(&invoice, "10")]);
+    let request = it.request(Uuid::now_v7(), &content);
+    issuer.await.unwrap().issue_receipt(request).await.unwrap();
+    it.tamper("update receipt_lines set amount = 9.00 where amount = 10")
+        .await;
+    let only_new = Keys::from([(2, new.key())]);
+    let forgot = Issuer::new(pool, only_new, new.program(), common::producer());
+    let other = ReceiptContent {
+        series_id: it.it.company.add_series(&mut it.it.app, "RG", "S").await,
+        ..it.content(&[(&invoice, "1")])
+    };
+    let request = it.request(Uuid::now_v7(), &other);
+    let result = forgot.await.unwrap().issue_receipt(request).await;
+    assert!(
+        matches!(result, Err(ReceiptError::Other(IssueError::Stopped))),
+        "{result:?}"
+    );
+    assert!(it.it.is_stopped().await);
+}
+
 /// Despacho n.º 8632/2014, 3.4.3. Once someone confirms a clock that is behind, the last document of the
 /// company can be older than others, so each thing is compared with its own time.
 #[tokio::test]
