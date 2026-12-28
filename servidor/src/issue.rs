@@ -486,9 +486,16 @@ impl Issuer {
             .await?;
         confirm(&warnings, request.confirmed)?;
 
-        let key = self
-            .sign(&mut document, totals.gross, last.as_ref())
-            .await?;
+        let fields = SignedFields {
+            date: &document.date,
+            system_entry_date: &document.system_entry_date,
+            number: &document.document_number,
+            gross: totals.gross,
+            previous_signature: last.as_ref().map(|last| last.signature.as_str()),
+        };
+        let (signature, version, key) = self.sign(&fields).await?;
+        document.signature = signature;
+        document.key_version = version;
         check_qr(&document, &totals)?;
         document.content_hash = document.hash();
         sqlx::query("select issue_document($1, $2)")
@@ -673,34 +680,21 @@ impl Issuer {
         }
     }
 
-    /// Gives the public key, for the database to see if it's the one of this version.
-    async fn sign(
+    /// The signature, the version of the key and the public key, for the database to see if it's the one of this
+    /// version.
+    pub(crate) async fn sign(
         &self,
-        document: &mut Document,
-        gross: Decimal,
-        last: Option<&Document>,
-    ) -> Result<Vec<u8>, IssueError> {
-        let fields = SignedFields {
-            date: &document.date,
-            system_entry_date: &document.system_entry_date,
-            number: &document.document_number,
-            gross,
-            previous_signature: last.map(|last| last.signature.as_str()),
-        };
-        let (signature, version) = self
-            .signer
-            .sign(&fields)
-            .await
-            .map_err(IssueError::Signer)?;
+        fields: &SignedFields<'_>,
+    ) -> Result<(String, u32, Vec<u8>), IssueError> {
+        let (signature, version) = self.signer.sign(fields).await.map_err(IssueError::Signer)?;
         // A wrong signature would stop the company at the next document.
         let key = self.keys.get(&version);
         let key = key.ok_or(IssueError::Signer(SignerError::UnknownKey(version)))?;
-        key.verify(&fields, &signature)
+        key.verify(fields, &signature)
             .map_err(|_| IssueError::Signer(SignerError::BadAnswer))?;
-        document.signature = signature;
-        document.key_version = version;
-        key.to_der()
-            .map_err(|_| IssueError::Signer(SignerError::UnknownKey(version)))
+        let public = key.to_der();
+        let public = public.map_err(|_| IssueError::Signer(SignerError::UnknownKey(version)))?;
+        Ok((signature, version, public))
     }
 }
 

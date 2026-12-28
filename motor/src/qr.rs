@@ -31,7 +31,8 @@ pub struct QrFields<'a> {
     pub stamp_duty: Decimal,
     /// P.
     pub withheld: Decimal,
-    /// Q takes four characters from here. Receipts (`RC` and `RG`) aren't signed.
+    /// Q takes four characters from here. Receipts (`RC` and `RG`) are signed too since the AT answered so, on
+    /// 28 December 2026 (docs/duvidas-at.md, 5.6). An older one can have none.
     pub signature: Option<&'a str>,
     /// R. The number of the certificate given by the AT.
     pub certificate: u16,

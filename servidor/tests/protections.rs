@@ -931,7 +931,7 @@ async fn functions_with_more_privileges_also_need_a_session() {
         ("select issue_document('{}', null)", false),
         ("select cancel_document('{}')", false),
         ("select from lock_receipt('{C}e')", true),
-        ("select issue_receipt('{}')", false),
+        ("select issue_receipt('{}', null)", false),
         ("select cancel_receipt('{}')", false),
     ] {
         let call = of('a', call);
@@ -986,7 +986,7 @@ async fn the_daily_check_only_reads() {
         "delete from signing_keys",
         "select cancel_document('{}')",
         "insert into receipts select * from receipts",
-        "select issue_receipt('{}')",
+        "select issue_receipt('{}', null)",
         "select cancel_receipt('{}')",
         "select lock_receipt('{C}e')",
         "select lock_document('{C}8')",

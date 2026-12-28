@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Receipts (`RG`): what was received for invoices and debit notes, and what the customer withheld.
 //!
-//! They aren't signed (Despacho n.º 8632/2014, 1.1). Each one has a hash of its content, which is also in
-//! the log. That finds a receipt that was changed, deleted or made up in only one of the two places.
-//! Someone who can write in both, and knows how, can change one without anybody noticing.
+//! They are signed as invoices are, each one with the one before it in the series. Despacho n.º 8632/2014, 1.1,
+//! leaves them out, but the AT answered that the rules are the same (docs/duvidas-at.md, 5.6). The hash of the
+//! content, which is also in the log, finds what the signature doesn't cover.
 
 use crate::access::{Session, begin_for, set_session};
 use crate::cancel::check_in_saft;
 use crate::document::sha256;
-use crate::integrity::{Problem, snapshot};
+use crate::integrity::{self, Keys, Problem, snapshot};
 use crate::issue::{
     FINAL_CONSUMER_NIF, IssueError, Issuer, Series, confirm, log_confirmed, refuse,
 };
@@ -17,8 +17,8 @@ use crate::received::ReceiptTotals;
 use crate::writing::begin_to_write;
 use open_fatura_motor::saft::{self, InvoiceStatus, InvoiceType, SaftError, StatusChange};
 use open_fatura_motor::{
-    Amounts, Decimal, DocumentNumber, LastDocument, NumberingError, QrError, QrFields, Warning,
-    is_date, parse_decimal,
+    Amounts, Decimal, DocumentNumber, LastDocument, NumberingError, QrError, QrFields,
+    SignedFields, Warning, is_date, parse_decimal,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -128,6 +128,17 @@ pub struct Receipt {
     /// SHA-256 of everything above, in hexadecimal.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub content_hash: String,
+    /// Four of its characters are printed. SAF-T has no place for it yet. It isn't in the hash, because the public
+    /// key shows by itself whether it's the one of this receipt, and of this version of the key.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub signature: String,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub key_version: u32,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_zero(version: &u32) -> bool {
+    *version == 0
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -310,9 +321,23 @@ impl Receipt {
     pub(crate) fn hash(&self) -> String {
         let content = Self {
             content_hash: String::new(),
+            signature: String::new(),
+            key_version: 0,
             ..self.clone()
         };
         sha256(&content)
+    }
+
+    /// The same fields as in an invoice. The total also has what was withheld, as `GrossTotal` does (Portaria
+    /// n.º 302/2016, annex I, 4.4.4.15.3). `previous` is the signature of the one before it in the series.
+    fn signed<'a>(&'a self, previous: Option<&'a str>) -> Option<SignedFields<'a>> {
+        Some(SignedFields {
+            date: &self.date,
+            system_entry_date: &self.system_entry_date,
+            number: &self.document_number,
+            gross: parse_decimal(&self.total)?,
+            previous_signature: previous,
+        })
     }
 }
 
@@ -330,6 +355,7 @@ impl ReceiptCancellation {
 #[derive(Deserialize)]
 pub(crate) struct StoredReceipt {
     receipt: Value,
+    previous_signature: Option<String>,
     logged: Option<String>,
     cancellation: Option<Value>,
     logged_cancellation: Option<String>,
@@ -338,7 +364,7 @@ pub(crate) struct StoredReceipt {
 impl StoredReceipt {
     /// Whether the receipt and its cancellation are as they were saved. One that was changed may not even
     /// have the shape of a receipt.
-    pub(crate) fn check(self) -> Result<IssuedReceipt, Problem> {
+    pub(crate) fn check(self, keys: &Keys) -> Result<IssuedReceipt, Problem> {
         let name = self.receipt["document_number"].as_str().unwrap_or_default();
         let changed = |why: &str| Problem::Changed(format!("{name}: {why}"));
         let receipt = Receipt::deserialize(&self.receipt)
@@ -347,6 +373,8 @@ impl StoredReceipt {
                 it.hash() == it.content_hash && self.logged.as_ref() == Some(&it.content_hash)
             })
             .ok_or_else(|| changed("the receipt isn't the one that was issued"))?;
+        let fields = receipt.signed(self.previous_signature.as_deref());
+        keys.check(name, receipt.key_version, fields, &receipt.signature)?;
         let cancellation = match (self.cancellation, self.logged_cancellation) {
             (None, None) => None,
             (None, Some(_)) => return Err(changed("the cancellation is gone")),
@@ -369,6 +397,7 @@ impl StoredReceipt {
 /// Whether the receipts that settle something of these documents, or of the same debts, are intact. What is
 /// outstanding comes from them.
 pub(crate) async fn check_receipts_of(
+    keys: &Keys,
     tx: &mut PgConnection,
     documents: &[Uuid],
 ) -> Result<Result<(), Problem>, sqlx::Error> {
@@ -386,7 +415,7 @@ pub(crate) async fn check_receipts_of(
     for row in receipts {
         let stored: Option<Json<StoredReceipt>> = row.try_get("stored")?;
         let checked = match stored {
-            Some(Json(stored)) => stored.check().map(drop),
+            Some(Json(stored)) => stored.check(keys).map(drop),
             None => {
                 let id: Uuid = row.try_get("receipt_id")?;
                 Err(Problem::Changed(format!("the receipt {id} is gone")))
@@ -402,8 +431,9 @@ pub(crate) async fn check_receipts_of(
 /// Adds what was changed in the receipts of the company: the first problem of each series, and of the rest.
 /// Each one is there as soon as it's found, because the next query can fail.
 pub(crate) async fn changed_receipts(
+    keys: &Keys,
     tx: &mut PgConnection,
-    problems: &mut Vec<String>,
+    found: &mut integrity::Found,
 ) -> Result<(), sqlx::Error> {
     let series = sqlx::query(
         "select id, code, last_number, (
@@ -425,7 +455,7 @@ pub(crate) async fn changed_receipts(
         let last_receipt: i64 = series.try_get("last_receipt")?;
         // Also finds the ones missing from the end, and the ones that nobody counted.
         let problem = if last_receipt == last_number {
-            changed_receipt(tx, id, code, last_number).await?
+            changed_receipt(keys, tx, found, id, code, last_number).await?
         } else {
             Some(format!(
                 "the series {RECEIPT} {code} is at {last_number}, but its last receipt is {last_receipt}"
@@ -433,9 +463,9 @@ pub(crate) async fn changed_receipts(
         };
         // Whoever issues next compares the clock with this time.
         let is_late = problem.is_none() && !series.try_get::<bool, _>("same_time")?;
-        problems.extend(problem);
+        found.problems.extend(problem);
         if is_late {
-            problems.push(format!(
+            found.problems.push(format!(
                 "the series {RECEIPT} {code} doesn't have the time of its last receipt"
             ));
         }
@@ -485,7 +515,7 @@ pub(crate) async fn changed_receipts(
     ] {
         let count: i64 = sqlx::query_scalar(sql).fetch_one(&mut *tx).await?;
         if count > 0 {
-            problems.push(format!("{what}: {count}"));
+            found.problems.push(format!("{what}: {count}"));
         }
     }
     Ok(())
@@ -493,7 +523,9 @@ pub(crate) async fn changed_receipts(
 
 /// The first receipt of a series that was changed, or that is missing.
 async fn changed_receipt(
+    keys: &Keys,
     tx: &mut PgConnection,
+    found: &mut integrity::Found,
     series: Uuid,
     code: &str,
     last_number: i64,
@@ -514,10 +546,14 @@ async fn changed_receipt(
         let mut number = after;
         for Json(stored) in page {
             number += 1;
-            let receipt = match stored.check() {
+            let receipt = match stored.check(keys) {
                 Ok(issued) => issued.receipt,
                 Err(Problem::Changed(what)) => return Ok(Some(what)),
-                Err(Problem::UnknownKey(_)) => continue,
+                // The others can still show that something was changed.
+                Err(Problem::UnknownKey(version)) => {
+                    found.unknown_key = Some(version);
+                    continue;
+                }
             };
             let expected = format!("{RECEIPT} {code}/{number}");
             if receipt.document_number != expected {
@@ -636,6 +672,7 @@ impl Receipt {
             issuer_nif: &self.issuer_nif,
             customer_tax_id: &self.customer_nif,
             customer_country: &self.customer_country,
+            // Any signature fits, so this doesn't need the one that comes later.
             document_type: RECEIPT,
             status: InvoiceStatus::Normal.code(),
             date: &self.date,
@@ -920,7 +957,9 @@ struct Review {
     clock: Vec<Warning>,
     /// The lines, from 1, that another receipt already has.
     repeated: Vec<u16>,
-    /// Without its hash. `None` if there are problems.
+    /// Of the last receipt in the series.
+    previous_signature: Option<String>,
+    /// Without its signature and its hash. `None` if there are problems.
     receipt: Option<Receipt>,
 }
 
@@ -1062,7 +1101,7 @@ impl Issuer {
                 return Ok(Err(problem));
             }
         }
-        if let Err(problem) = check_receipts_of(tx, &documents).await? {
+        if let Err(problem) = check_receipts_of(&self.keys, tx, &documents).await? {
             return Ok(Err(problem));
         }
         let settled = Settled::read(tx, &documents).await?;
@@ -1094,7 +1133,7 @@ impl Issuer {
             None if !exists => found.add(Code::NotFound, "series_id", None),
             None => found.add(Code::WrongSeries, "series_id", None),
             Some(series) => {
-                last = match last_receipt(tx, series, content.series_id).await? {
+                last = match last_receipt(&self.keys, tx, series, content.series_id).await? {
                     Ok(last) => last,
                     Err(problem) => return Ok(Err(problem)),
                 };
@@ -1151,6 +1190,7 @@ impl Issuer {
             _ => None,
         };
         let mut review = Review {
+            previous_signature: last.map(|last| last.signature),
             date: date.map(str::to_string),
             totals,
             clock: next
@@ -1256,6 +1296,9 @@ impl Issuer {
                     ..withheld.clone()
                 })
                 .collect(),
+            // Whoever only asks doesn't sign anything.
+            signature: String::new(),
+            key_version: 0,
             content_hash: String::new(),
         };
         let kinds: Vec<_> = documents.iter().filter_map(|it| it.kind()).collect();
@@ -1313,7 +1356,7 @@ impl Issuer {
                 .fetch_one(&mut *tx)
                 .await?;
         if let Some(Json(stored)) = stored {
-            return match stored.check() {
+            return match stored.check(&self.keys) {
                 Ok(issued) if issued.receipt.is_from(content) => Ok(issued),
                 Ok(_) => Err(ReceiptError::AlreadyIssued),
                 Err(problem) => Err(refuse(tx, company, problem).await?.into()),
@@ -1356,9 +1399,15 @@ impl Issuer {
             });
         }
 
+        let fields = receipt.signed(review.previous_signature.as_deref());
+        let fields = fields.ok_or(SaftError::InvalidField("GrossTotal"))?;
+        let (signature, version, key) = self.sign(&fields).await?;
+        receipt.signature = signature;
+        receipt.key_version = version;
         receipt.content_hash = receipt.hash();
-        let saved = sqlx::query("select issue_receipt($1)")
+        let saved = sqlx::query("select issue_receipt($1, $2)")
             .bind(Json(&receipt))
+            .bind(key)
             .execute(&mut *tx)
             .await;
         // Another request with this identifier, but with other documents and another series, didn't have to
@@ -1426,7 +1475,7 @@ impl Issuer {
         }
         let stored: Option<Json<StoredReceipt>> = row.try_get("issued")?;
         let Json(stored) = stored.ok_or(IssueError::NotFound)?;
-        let issued = match stored.check() {
+        let issued = match stored.check(&self.keys) {
             Ok(issued) => issued,
             Err(problem) => return Err(refuse(tx, company, problem).await?),
         };
@@ -1478,6 +1527,7 @@ impl Issuer {
 
 /// The last receipt of a locked series, if it's the one the series says and is as it was issued.
 async fn last_receipt(
+    keys: &Keys,
     tx: &mut PgConnection,
     series: &Series,
     id: Uuid,
@@ -1490,7 +1540,7 @@ async fn last_receipt(
     .bind(id)
     .fetch_optional(tx)
     .await?;
-    let last = match stored.map(|Json(stored)| stored.check()).transpose() {
+    let last = match stored.map(|Json(stored)| stored.check(keys)).transpose() {
         Ok(last) => last.map(|it| it.receipt),
         Err(problem) => return Ok(Err(problem)),
     };
@@ -1601,6 +1651,8 @@ mod tests {
                 amount: "2.30".into(),
             }],
             content_hash: "isn't part of itself".into(),
+            signature: "shows by itself if it's right".into(),
+            key_version: 7,
         };
         assert_eq!(
             receipt.hash(),

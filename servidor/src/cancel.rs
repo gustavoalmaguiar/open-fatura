@@ -126,7 +126,7 @@ impl Issuer {
             return Err(IssueError::HasCorrections);
         }
         // The same for a receipt that was changed.
-        if let Err(problem) = check_receipts_of(&mut tx, &[document]).await? {
+        if let Err(problem) = check_receipts_of(&self.keys, &mut tx, &[document]).await? {
             return Err(refuse(tx, company, problem).await?);
         }
         if sqlx::query_scalar("select exists (select from active_receipt_lines($1))")
