@@ -9,10 +9,10 @@ use crate::saft::{is_generated, product, with_invoice};
 use crate::signer::{SignerError, SigningProgram};
 use open_fatura_motor::saft::{Address, InvoiceStatus, InvoiceType, SaftError};
 use open_fatura_motor::{
-    Amounts, Clock, Decimal, DocumentNumber, ExemptionReason, LastDocument, NumberingError,
-    QrError, QrFields, SeriesState, SignedFields, Totals, Warning, totals,
+    Amounts, Clock, Decimal, DocumentNumber, ExemptionReason, LastDocument, NextDocument,
+    NumberingError, QrError, QrFields, SeriesState, SignedFields, Totals, Warning, totals,
 };
-use sqlx::postgres::{PgConnection, PgPool};
+use sqlx::postgres::{PgConnection, PgPool, PgRow};
 use sqlx::types::Json;
 use sqlx::{AssertSqlSafe, Postgres, Row, Transaction};
 use std::collections::BTreeSet;
@@ -39,6 +39,8 @@ pub enum IssueError {
     /// 2764).
     OriginalNotRecovered,
     SeriesClosed,
+    /// Nobody chose the customer of the draft, not even a final consumer.
+    CustomerMissing,
     /// Only invoices (`FT`), credit notes (`NC`) and debit notes (`ND`) can be issued for now.
     UnsupportedType(String),
     /// The note doesn't fit in its invoice.
@@ -56,6 +58,9 @@ pub enum IssueError {
     /// The document would be left without a QR code.
     Qr(QrError),
     Signer(SignerError),
+    /// A document that already exists was signed with a key that nobody gave to the program, so nothing
+    /// says whether it's intact. It's a mistake in the settings, and asking again changes nothing.
+    UnknownKey(u32),
     /// A document of the company was changed after it was issued. The company can't issue anything
     /// until there is a technical report (Decreto-Lei n.º 28/2019, article 11(2)(c)).
     Stopped,
@@ -181,6 +186,7 @@ impl fmt::Display for IssueError {
             Self::UnknownUser => f.write_str("the person doesn't work in this company"),
             Self::NotAllowed => f.write_str("the role of the person doesn't allow this"),
             Self::OriginalNotRecovered => f.write_str("the customer may still have the original"),
+            Self::CustomerMissing => f.write_str("nobody chose the customer"),
             Self::SeriesClosed => f.write_str("the series is closed"),
             Self::UnsupportedType(kind) => write!(f, "{kind} can't be issued yet"),
             Self::CannotCorrect(error) => error.fmt(f),
@@ -191,6 +197,7 @@ impl fmt::Display for IssueError {
             Self::Invalid(error) => error.fmt(f),
             Self::Qr(error) => error.fmt(f),
             Self::Signer(error) => error.fmt(f),
+            Self::UnknownKey(version) => SignerError::UnknownKey(*version).fmt(f),
             Self::Stopped => f.write_str("the company is stopped, because its documents changed"),
             Self::Busy => f.write_str("something else is changing the same data, try again"),
             Self::CannotPrint(characters) => {
@@ -246,16 +253,13 @@ impl From<io::Error> for IssueError {
 }
 
 /// The descriptions of the lines of an invoice, which its notes start with.
-async fn descriptions(
-    tx: &mut Transaction<'_, Postgres>,
-    invoice: Uuid,
-) -> Result<Vec<String>, sqlx::Error> {
+async fn descriptions(tx: &mut PgConnection, invoice: Uuid) -> Result<Vec<String>, sqlx::Error> {
     sqlx::query_scalar(
         "select distinct description from document_lines
          where company_id = current_company() and document_id = $1",
     )
     .bind(invoice)
-    .fetch_all(&mut **tx)
+    .fetch_all(tx)
     .await
 }
 
@@ -364,34 +368,18 @@ impl Issuer {
             Ok(last) => last,
             Err(problem) => return Err(refuse(tx, company, problem).await?),
         };
-        let (mut document, warnings) = series.next(
-            last.as_ref(),
-            company,
-            draft,
-            &content,
-            &totals,
-            &self.producer,
-        )?;
-        let invoice_date = content.corrects.as_ref().map(|it| it.date.as_str());
-        check(&document, invoice_date, &lines, &totals)?;
-        let copied = match &content.corrects {
-            Some(invoice) => descriptions(&mut tx, invoice.id).await?,
-            None => Vec::new(),
-        };
-        let missing = unprintable(&document, &copied);
-        if !missing.is_empty() {
-            return Err(IssueError::CannotPrint(missing));
-        }
-        if let Some(field) = blank_field(&document, &copied) {
-            return Err(SaftError::InvalidField(field).into());
-        }
-        if content.corrects.is_some() {
-            // The database checks it again when it's saved, but by then it's already signed.
-            sqlx::query("select check_correction($1)")
-                .bind(Json(&document))
-                .execute(&mut *tx)
-                .await?;
-        }
+        let (mut document, warnings) = self
+            .compose(
+                &mut tx,
+                &series,
+                last.as_ref(),
+                company,
+                draft,
+                &content,
+                &lines,
+                &totals,
+            )
+            .await?;
         confirm(&warnings, request.confirmed)?;
 
         self.sign(&mut document, totals.gross, last.as_ref())
@@ -421,6 +409,44 @@ impl Issuer {
             document,
             cancellation: None,
         })
+    }
+
+    /// The next document of a series, still without a signature, if it can be issued.
+    #[allow(clippy::too_many_arguments)]
+    async fn compose(
+        &self,
+        tx: &mut PgConnection,
+        series: &Series,
+        last: Option<&Document>,
+        company: Uuid,
+        draft: Uuid,
+        content: &Draft,
+        lines: &[MotorLine],
+        totals: &Totals,
+    ) -> Result<(Document, Vec<Warning>), IssueError> {
+        let (document, warnings) =
+            series.next(last, company, draft, content, totals, &self.producer)?;
+        let invoice_date = content.corrects.as_ref().map(|it| it.date.as_str());
+        check(&document, invoice_date, lines, totals)?;
+        let copied = match &content.corrects {
+            Some(invoice) => descriptions(tx, invoice.id).await?,
+            None => Vec::new(),
+        };
+        let missing = unprintable(&document, &copied);
+        if !missing.is_empty() {
+            return Err(IssueError::CannotPrint(missing));
+        }
+        if let Some(field) = blank_field(&document, &copied) {
+            return Err(SaftError::InvalidField(field).into());
+        }
+        if content.corrects.is_some() {
+            // The database checks it again when it's saved, but by then it's already signed.
+            sqlx::query("select check_correction($1)")
+                .bind(Json(&document))
+                .execute(tx)
+                .await?;
+        }
+        Ok((document, warnings))
     }
 
     /// Whether what a draft corrects is intact. It comes before reading the draft, which adds up the
@@ -661,7 +687,7 @@ pub(crate) async fn refuse(
     problem: Problem,
 ) -> Result<IssueError, sqlx::Error> {
     match problem {
-        Problem::UnknownKey(version) => Ok(IssueError::Signer(SignerError::UnknownKey(version))),
+        Problem::UnknownKey(version) => Ok(IssueError::UnknownKey(version)),
         Problem::Changed(what) => {
             stop(&mut tx, company, &what).await?;
             tx.commit().await?;
@@ -715,6 +741,10 @@ impl Series {
             .bind(series)
             .fetch_one(tx)
             .await?;
+        Self::from_row(&row)
+    }
+
+    fn from_row(row: &PgRow) -> Result<Self, sqlx::Error> {
         Ok(Self {
             user_code: row.try_get("user_code")?,
             kind: row.try_get("kind")?,
@@ -729,6 +759,38 @@ impl Series {
             last_document: row.try_get("last_document")?,
             signature_before_last: row.try_get("signature_before_last")?,
         })
+    }
+
+    /// The local day.
+    pub fn today(&self) -> &str {
+        let (today, _) = self.local_time.split_once('T').unwrap_or_default();
+        today
+    }
+
+    /// The number of the next document, if it has the date of this draft.
+    pub fn numbering(
+        &self,
+        last: Option<&Document>,
+        draft: &Draft,
+    ) -> Result<NextDocument, NumberingError> {
+        let today = self.today();
+        // The last document of the company can be older than the invoice, if someone confirmed a clock
+        // that was behind.
+        let invoice_saved_at = draft.corrects.as_ref().map(|it| it.last_saved_at);
+        let state = SeriesState {
+            first: 1,
+            last: last.map(|last| LastDocument {
+                sequence: last.number,
+                date: &last.date,
+                saved_at: last.saved_at,
+            }),
+            latest_saved_at_in_any_series: self.company_saved_at.max(invoice_saved_at),
+        };
+        let clock = Clock {
+            today,
+            now: self.now,
+        };
+        state.next(draft.date.as_deref().unwrap_or(today), clock)
     }
 
     /// The next document of the series, still without a signature.
@@ -753,6 +815,9 @@ impl Series {
         if draft.corrects.is_some() != is_note {
             return Err(SaftError::InvalidField("References").into());
         }
+        if draft.customer_missing {
+            return Err(IssueError::CustomerMissing);
+        }
         // Our rule. An issued document can't be made shorter, and one that is too long to print would
         // never have a PDF.
         if is_too_long(draft, &self.kind) {
@@ -766,25 +831,13 @@ impl Series {
         if self.kind == InvoiceType::CreditNote.code() && unknown {
             return Err(IssueError::CannotCorrect(CorrectionError::ReturnOrDiscount));
         }
-        let (today, _) = self.local_time.split_once('T').unwrap_or_default();
+        let today = self.today();
+        // The day may have changed while waiting for the series.
+        if draft.date.is_none() && draft.today.as_deref() != Some(today) {
+            return Err(IssueError::DraftChanged);
+        }
         let date = draft.date.as_deref().unwrap_or(today);
-        // The last document of the company can be older than the invoice, if someone confirmed a clock
-        // that was behind.
-        let invoice_saved_at = draft.corrects.as_ref().map(|it| it.last_saved_at);
-        let state = SeriesState {
-            first: 1,
-            last: last.map(|last| LastDocument {
-                sequence: last.number,
-                date: &last.date,
-                saved_at: last.saved_at,
-            }),
-            latest_saved_at_in_any_series: self.company_saved_at.max(invoice_saved_at),
-        };
-        let clock = Clock {
-            today,
-            now: self.now,
-        };
-        let next = state.next(date, clock).map_err(IssueError::Numbering)?;
+        let next = self.numbering(last, draft).map_err(IssueError::Numbering)?;
         let sequence = next.sequence.to_string();
         let number = DocumentNumber {
             kind: &self.kind,
@@ -795,13 +848,6 @@ impl Series {
             .atcud(&self.validation_code)
             .map_err(|_| SaftError::InvalidField("ATCUD"))?;
         let lines = draft.document_lines(date)?;
-        let taxes = totals.taxes.iter().map(|tax| DocumentTax {
-            tax_region: tax.tax_region.code().to_string(),
-            vat_category: tax.vat_category.code().to_string(),
-            vat_percent: tax.vat_percent.to_string(),
-            base: tax.base.to_string(),
-            vat: tax.vat.to_string(),
-        });
         let customer = draft.customer.as_ref();
         let unknown = Address::UNKNOWN;
         let copy = |field: fn(&DraftCustomer) -> &String, otherwise: &str| {
@@ -835,7 +881,7 @@ impl Series {
             customer_city: copy(|customer| &customer.city, unknown.city),
             customer_postal_code: copy(|customer| &customer.postal_code, unknown.postal_code),
             customer_country: copy(|customer| &customer.country, unknown.country),
-            taxes: taxes.collect(),
+            taxes: DocumentTax::all(totals),
             net: totals.net.to_string(),
             vat: totals.vat.to_string(),
             gross: totals.gross.to_string(),

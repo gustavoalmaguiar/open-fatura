@@ -9,7 +9,7 @@ use common::made_up::made_up;
 use common::{APP, Company, OWNER, Server, Signing, checker, issuer};
 use open_fatura_assinatura::{SignRequest, Signer};
 use open_fatura_servidor::{
-    Access, AccessError, SessionLimits, invite_administrator, list_companies,
+    Access, AccessError, Document, SessionLimits, invite_administrator, list_companies,
 };
 use sha2::{Digest, Sha256};
 use sqlx::migrate::{Migration, MigrationType, Migrator};
@@ -132,6 +132,89 @@ async fn an_old_company_gets_people_who_can_sign_in() {
 
 /// A credit note as the first version that had them wrote it: one unit of the first line of `FT A/2`.
 const NOTE: &str = r#"{"company_id":"{company}","id":"{id}","series_id":"{series}","number":1,"document_number":"NC V/1","atcud":"NCV000000-1","date":"{date}","system_entry_date":"{time}","saved_at":{saved_at},"user_code":"ana","cash_vat":false,"issuer_nif":"599999993","issuer_name":"Produtor de Exemplo","issuer_address":"Rua do Exemplo","issuer_city":"Lisboa","issuer_postal_code":"1000-001","customer_id":"{customer}","customer_code":"C1","customer_nif":"{nif}","customer_name":"{name}","customer_address":"Rua Um","customer_city":"Porto","customer_postal_code":"4000-001","customer_country":"PT","taxes":[{"tax_region":"PT","vat_category":"NOR","vat_percent":"23","base":"10.01","vat":"2.30"}],"net":"10.01","vat":"2.30","gross":"12.31","signature":"{signature}","key_version":1,"lines":[{"line_number":1,"product_id":"{product}","product_code":"P1","product_kind":"S","product_description":"Consultoria","description":"Consultoria","unit":"hora 😀","quantity":"1","unit_price":"10.01","discount_percent":"0","tax_region":"PT","vat_category":"NOR","vat_percent":"23","exemption_code":null,"exemption_mention":null,"tax_point_date":"{date}","corrects_document_id":"{invoice}","corrects_document_number":"FT A/2","corrects_line":1,"correction_reason":"Devolução","units_returned":true}]}"#;
+
+/// The application still writes the same text, byte by byte, and signs the same.
+#[tokio::test]
+async fn new_documents_have_the_same_bytes() {
+    let server = Server::new().await;
+    let signing = Signing::start(&server);
+    let signer = Signer::load(&signing.private_key(), 1).unwrap();
+    let issuer = issuer(&server, signing.key(), signing.program()).await;
+    let mut app = server.connect(APP).await;
+    let company = Company::new(&server, 1).await;
+    let notes = company.add_series(&mut app, "NC", "V").await;
+    // The engine puts the lines without VAT first.
+    let normal = r#"{"tax_region":"PT","vat_category":"NOR","vat_percent":"23","base":"15.02","vat":"3.45"}"#;
+    let exempt =
+        r#"{"tax_region":"PT","vat_category":"ISE","vat_percent":"0","base":"90.00","vat":"0.00"}"#;
+    let taxes = [format!("{normal},{exempt}"), format!("{exempt},{normal}")];
+    assert!(DOCUMENT.contains(&taxes[0]));
+    let without_odd_letters = |text: &str| {
+        text.replace("{name}", "Cliente de Exemplo")
+            .replace("hora 😀", "h")
+            .replace("Reuniões 🎂", "Reuniões")
+    };
+    let invoice = without_odd_letters(&DOCUMENT.replace(&taxes[0], &taxes[1]));
+    let mut invoices = Vec::new();
+    let mut previous_signature = None;
+    for _ in 1..=2 {
+        let draft = company.draft(&mut app).await;
+        let exempt = "update draft_lines set vat_category = 'ISE', vat_percent = 0,
+                exemption_code = 'M07' where line_number = 3";
+        company.run(&mut app, exempt).await.unwrap();
+        let document = company.issue(&issuer, draft).await.unwrap();
+        same_bytes(&signer, &invoice, &document, &mut previous_signature, "");
+        invoices.push(draft);
+    }
+    let lines = [(1, "1", "10.01")];
+    let note = company.note(&mut app, notes, invoices[1], &lines).await;
+    let note = company.issue(&issuer, note).await.unwrap();
+    let invoice = invoices[1].to_string();
+    same_bytes(
+        &signer,
+        &without_odd_letters(NOTE),
+        &note,
+        &mut None,
+        &invoice,
+    );
+}
+
+/// Whether a document is this text, signed after the one before it.
+fn same_bytes(
+    signer: &Signer,
+    text: &str,
+    document: &Document,
+    previous_signature: &mut Option<String>,
+    invoice: &str,
+) {
+    let signature = signer
+        .sign(&SignRequest {
+            date: document.date.clone(),
+            system_entry_date: document.system_entry_date.clone(),
+            number: document.document_number.clone(),
+            gross: document.gross.clone(),
+            previous_signature: previous_signature.take(),
+        })
+        .unwrap();
+    assert_eq!(document.signature, signature);
+    let text = text
+        .replace("{company}", &document.company_id.to_string())
+        .replace("{id}", &document.id.to_string())
+        .replace("{series}", &document.series_id.to_string())
+        .replace("{customer}", &document.customer_id.unwrap().to_string())
+        .replace("{product}", &document.lines[0].product_id.to_string())
+        .replace("{invoice}", invoice)
+        .replace("{number}", &document.number.to_string())
+        .replace("{date}", &document.date)
+        .replace("{time}", &document.system_entry_date)
+        .replace("{saved_at}", &document.saved_at.to_string())
+        .replace("{signature}", &signature);
+    let mut now = document.clone();
+    now.content_hash.clear();
+    assert_eq!(serde_json::to_string(&now).unwrap(), text);
+    assert_eq!(document.content_hash, sha256(&text));
+    *previous_signature = Some(signature);
+}
 
 fn sha256(text: &str) -> String {
     let hash = Sha256::digest(text);

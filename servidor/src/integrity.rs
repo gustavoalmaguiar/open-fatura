@@ -4,7 +4,6 @@
 use crate::cancel::Cancellation;
 use crate::document::{Document, Issued};
 use crate::issue::{IssueError, Series, begin, begin_as, refuse_privileges, stop};
-use crate::signer::SignerError;
 use open_fatura_motor::{DocumentNumber, Notice, PublicKey, SeriesVerifier, SignedFields};
 use serde::Deserialize;
 use serde_json::Value;
@@ -348,7 +347,7 @@ fn check_next(keys: &Keys, verifier: &mut SeriesVerifier, document: &Value) -> R
 
 fn check_known(unknown_key: Option<u32>) -> Result<(), IssueError> {
     match unknown_key {
-        Some(version) => Err(IssueError::Signer(SignerError::UnknownKey(version))),
+        Some(version) => Err(IssueError::UnknownKey(version)),
         None => Ok(()),
     }
 }
