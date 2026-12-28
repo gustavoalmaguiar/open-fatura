@@ -305,7 +305,7 @@ Para as que não estão, procura a prova no primeiro e no último documento de c
 `Issuer::export_saft` escreve o ficheiro de um ano ou de um mês completo ([Portaria n.º 302/2016](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Portaria_302_2016.pdf), anexo I, 1, alíneas c) e i)). Só exporta um administrador da empresa ou quem tem o papel de só ler, e só escolhe o período: não pode deixar de fora séries nem tipos de documento (Despacho, 2.6.4 e 3.3.1).
 
 1. **Tira uma fotografia.** Tudo o que se segue lê a base de dados tal como estava nesse instante, mesmo que alguém emita ou anule entretanto.
-2. **Confere a empresa inteira**, como `Checker::verify`, e não só o período. Se alguma coisa foi alterada, a empresa pára e não há ficheiro.
+2. **Confere a empresa inteira**, como `Checker::verify`, e não só o período. Se alguma coisa foi alterada, a empresa pára e não há ficheiro. Também não há se o período tiver recibos, que ainda não sabe escrever, ou se não tiver nada: um ficheiro vazio podia passar pelo que a AT pede a quem não faturou, que se diz de outra maneira ([Decreto-Lei n.º 198/2012](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Decreto-Lei%20n%20_198_2012_24_08.pdf), artigo 3.º, n.º 9).
 3. **Escreve ao lado**, num ficheiro que acaba em `.partial` e que só o dono consegue ler. Passa duas vezes pelos documentos, porque os totais vêm antes deles, e nunca tem mais de mil em memória.
 4. **Regista a exportação** em `audit_log`: quem, que período e quantos documentos.
 5. **Dá o nome final ao ficheiro.** Se alguma coisa falhar antes, o `.partial` é apagado. Se o programa morrer, fica, mas nunca com o nome de um ficheiro completo.
@@ -533,6 +533,17 @@ Mede-se com `scripts/measure-export.py`. Uma empresa com 100 mil documentos num 
 | **O ano, com 100 mil documentos** | **18,3 s ± 4%** | **33 MB** | **177 MB** |
 
 O Postgres é o dos testes, com só 16 MB para guardar dados em memória, e a máquina tinha outros programas a gastar três núcleos. Com 128 MB, o ano demorou 16,8 s ± 1%. À mesma proporção, mil documentos demoram cerca de 0,2 s. Isso já não foi medido.
+
+A 28 de dezembro de 2026, com a máquina muito mais ocupada (carga entre 14 e 24), um ano inteiro com 5000 documentos demorou 1,7 s ± 19% e deu 9 MB. Com 50 mil, demorou 15,8 s ± 6% e deu 89 MB. É quase o dobro da proporção de cima: quanto demora depende do que mais estiver a correr.
+
+**Exportar não faz esperar quem emite.** Mede-se com `scripts/measure-export.py 50000 --issuing`: o mesmo programa exporta um ano com 50 mil documentos enquanto alguém emite, uma fatura a seguir à outra, na mesma empresa. Três voltas, com a máquina também ocupada (carga entre 8 e 17):
+
+| | Metade até | 95% até | A pior |
+|---|---|---|---|
+| Emitir, sem mais nada | 5 a 8 ms | 5 a 12 ms | 50 ms |
+| Emitir durante a exportação, que demorou entre 11 e 14 s | 4 a 6 ms | 9 a 13 ms | 39 ms |
+
+A exportação lê uma fotografia da base de dados, e não bloqueia nada do que a emissão precisa. Só medimos uma de cada vez, e antes de cada transação passar a [escolher os seus planos](#muitas-empresas-na-mesma-ligação), o que acrescenta alguns milissegundos a cada emissão. Falta repetir as duas medições com a máquina livre.
 
 ### Listar recibos e o que falta receber
 

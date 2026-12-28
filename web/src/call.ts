@@ -2,7 +2,7 @@
 // How every request in contract/requests.ts is made. docs/contrato.md says which is the oldest browser
 // that this has to work in.
 import { commonCodes, invalidCharacters } from './contract/codes.ts'
-import type { Code, Problem } from './contract/types.ts'
+import type { Code, ExportedFile, Problem } from './contract/types.ts'
 
 type CommonCode = (typeof commonCodes)[number]
 type AnyProblem<Errors extends Code> = Omit<Problem, 'code'> & { code: Errors | CommonCode }
@@ -52,6 +52,9 @@ type Request<Body, Errors extends Code> = {
  * for can still have been the original.
  */
 const PATIENCE = 90_000
+
+/** How long a file can take to get here, after the server made it. The server ends a slow one much sooner. */
+const DOWNLOAD = 3 * 60 * 60_000
 
 /** An address whose parameters can't change the rest of it. */
 export function path(parts: TemplateStringsArray, ...parameters: string[]): string {
@@ -106,67 +109,109 @@ function refuse(field: string): Problem {
   return { ...invalidCharacters, errors }
 }
 
+/** What a success has, or `null` if it isn't one. `wait` gives it this long from now on. */
+type Read<Body> = (
+  response: Response,
+  type: string | undefined,
+  wait: (time: number) => void,
+) => Promise<{ ok: true; body: Body } | { ok: false; problem: null; outdated: boolean } | null>
+
+async function ask<Body, Got, Errors extends Code>(
+  request: Request<Body, Errors>,
+  read: Read<Got>,
+): Promise<Answer<Got, Errors>> {
+  const { method, statuses, errors, query, revision, body, signal } = request
+  // Whoever chose a password would get another one, and never know which.
+  const broken = Object.entries(body ?? {}).find(
+    ([name, value]) => request.secrets?.includes(name) && !String(value).isWellFormed(),
+  )
+  if (broken) return { ok: false, problem: refuse(broken[0]) as AnyProblem<Errors> }
+
+  const headers = new Headers()
+  if (revision === null) headers.set('If-None-Match', '*')
+  else if (revision !== undefined) headers.set('If-Match', `"${revision}"`)
+  // Without a body too, because the server only changes something if it's asked in JSON, which
+  // another site can't do without permission.
+  if (method !== 'GET') headers.set('Content-Type', 'application/json')
+
+  const parameters = new URLSearchParams()
+  for (const [name, value] of Object.entries(query ?? {})) {
+    if (value !== null) parameters.set(name, String(value).toWellFormed())
+  }
+  const search = parameters.toString()
+
+  const giveUp = new AbortController()
+  const stop = () => giveUp.abort()
+  let timer = setTimeout(stop, PATIENCE)
+  const wait = (time: number) => {
+    clearTimeout(timer)
+    timer = setTimeout(stop, time)
+  }
+  if (signal?.aborted) stop()
+  signal?.addEventListener('abort', stop)
+
+  try {
+    const response = await fetch(search === '' ? request.address : `${request.address}?${search}`, {
+      method,
+      headers,
+      body: body === undefined ? null : JSON.stringify(body, wellFormed),
+      cache: 'no-store',
+      signal: giveUp.signal,
+    })
+    const { status } = response
+    const type = response.headers.get('Content-Type')?.split(';')[0]?.trim().toLowerCase()
+    if (statuses.includes(status)) return (await read(response, type, wait)) ?? NO_ANSWER
+
+    const content: unknown = JSON.parse(await response.text())
+    if (type === 'application/problem+json' && isProblem(content, status, errors)) {
+      return { ok: false, problem: content as AnyProblem<Errors> }
+    }
+    return NO_ANSWER
+  } catch {
+    return NO_ANSWER
+  } finally {
+    clearTimeout(timer)
+    signal?.removeEventListener('abort', stop)
+  }
+}
+
 /** The type of the body goes first, and the rest comes from the request. */
 export const call =
   <Body>() =>
-  async <const Errors extends Code = never>(
-    request: Request<Body, Errors>,
-  ): Promise<Answer<Body, Errors>> => {
-    const { method, statuses, fields, errors, id, query, revision, body, signal } = request
-    // Whoever chose a password would get another one, and never know which.
-    const broken = Object.entries(body ?? {}).find(
-      ([name, value]) => request.secrets?.includes(name) && !String(value).isWellFormed(),
-    )
-    if (broken) return { ok: false, problem: refuse(broken[0]) as AnyProblem<Errors> }
-
-    const headers = new Headers()
-    if (revision === null) headers.set('If-None-Match', '*')
-    else if (revision !== undefined) headers.set('If-Match', `"${revision}"`)
-    // Without a body too, because the server only changes something if it's asked in JSON, which
-    // another site can't do without permission.
-    if (method !== 'GET') headers.set('Content-Type', 'application/json')
-
-    const parameters = new URLSearchParams()
-    for (const [name, value] of Object.entries(query ?? {})) {
-      if (value !== null) parameters.set(name, String(value).toWellFormed())
-    }
-    const search = parameters.toString()
-
-    const giveUp = new AbortController()
-    const stop = () => giveUp.abort()
-    const timer = setTimeout(stop, PATIENCE)
-    if (signal?.aborted) stop()
-    signal?.addEventListener('abort', stop)
-
-    try {
-      const response = await fetch(search === '' ? request.address : `${request.address}?${search}`, {
-        method,
-        headers,
-        body: body === undefined ? null : JSON.stringify(body, wellFormed),
-        cache: 'no-store',
-        signal: giveUp.signal,
-      })
-      const { status } = response
+  <const Errors extends Code = never>(request: Request<Body, Errors>): Promise<Answer<Body, Errors>> =>
+    ask<Body, Body, Errors>(request, async (response, type) => {
+      const { fields, id } = request
       const text = await response.text()
-      if (status === 204 && statuses.includes(204)) return { ok: true, body: null as Body }
+      if (response.status === 204) return { ok: true, body: null as Body }
 
-      const type = response.headers.get('Content-Type')?.split(';')[0]?.trim().toLowerCase()
       const content: unknown = JSON.parse(text)
-      if (statuses.includes(status) && type === 'application/json' && isObject(content)) {
-        if (!fields.every((name) => Object.hasOwn(content, name))) {
-          return { ok: false, problem: null, outdated: true }
-        }
-        const isTheSame = id === undefined || String(content.id).toLowerCase() === id.toLowerCase()
-        return isTheSame ? { ok: true, body: content as Body } : NO_ANSWER
+      if (type !== 'application/json' || !isObject(content)) return null
+      if (!fields.every((name) => Object.hasOwn(content, name))) {
+        return { ok: false, problem: null, outdated: true }
       }
-      if (type === 'application/problem+json' && isProblem(content, status, errors)) {
-        return { ok: false, problem: content as AnyProblem<Errors> }
-      }
-      return NO_ANSWER
-    } catch {
-      return NO_ANSWER
-    } finally {
-      clearTimeout(timer)
-      signal?.removeEventListener('abort', stop)
-    }
-  }
+      const isTheSame = id === undefined || String(content.id).toLowerCase() === id.toLowerCase()
+      return isTheSame ? { ok: true, body: content as Body } : null
+    })
+
+/** To save with this name, exactly as it came. */
+export type Download = ExportedFile & { content: Blob }
+
+/**
+ * A file, which can be large. If it doesn't get here whole, it's as if there was no answer, and nothing is
+ * left to save.
+ */
+export const download = <const Errors extends Code = never>(
+  request: Request<ExportedFile, Errors>,
+): Promise<Answer<Download, Errors>> =>
+  ask<ExportedFile, Download, Errors>(request, async (response, type, wait) => {
+    const place = response.headers.get('Content-Disposition') ?? ''
+    const name = /^attachment; filename="([\w.-]+)"$/.exec(place)?.[1]
+    if (type !== 'application/xml' || name === undefined) return null
+    // Making it had the time of any other request. Now it only depends on the network.
+    wait(DOWNLOAD)
+    const content = await response.blob()
+    // Not every browser gives an error if the connection ends before the length that was promised, and something
+    // in between can change it. Half of the invoices would look like all of them.
+    const end = await content.slice(-64).text()
+    return end.trimEnd().endsWith('</AuditFile>') ? { ok: true, body: { file_name: name, content } } : null
+  })

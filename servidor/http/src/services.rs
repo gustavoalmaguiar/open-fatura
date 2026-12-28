@@ -3,6 +3,7 @@
 //! are in Portuguese, with what to do. Nothing that Postgres says goes in them.
 
 use crate::config::{Database, Outside};
+use crate::exports;
 use crate::keys::{NOTHING_TO_COMPARE, TO_CONFIRM};
 use crate::log::{self, Cause};
 use crate::people::cause;
@@ -18,7 +19,7 @@ use sqlx::postgres::{PgConnectOptions, PgConnection, PgPool, PgPoolOptions};
 use sqlx::{Connection, Error};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::time::{Duration, Instant};
 use tokio::select;
@@ -66,6 +67,8 @@ pub(crate) struct Services {
     pub access: Access,
     pub issuer: Issuer,
     pub printing: PrintingProgram,
+    /// Where a file waits until it leaves.
+    pub temporary: PathBuf,
     checker: Checker,
     /// To see if Postgres is still there, without the connection that is checking.
     pulse: PgConnectOptions,
@@ -89,6 +92,7 @@ impl Services {
             access,
             issuer: issuer.map_err(|error| refused(&error, APP))?,
             printing,
+            temporary: outside.temporary.clone(),
             checker: checker.map_err(|error| refused(&error, CHECKS))?,
             pulse: options(&outside.database, CHECKS)?,
         };
@@ -129,12 +133,14 @@ impl Services {
     }
 
     /// Checks every document when the program starts and once a day (docs/base-de-dados.md), and forgets
-    /// what is too old. Never ends. A company with a document that was changed stops, and that is in the
-    /// database: the log only helps to find it sooner.
+    /// what is too old or was left behind. Never ends. A company with a document that was changed stops, and
+    /// that is in the database: the log only helps to find it sooner.
     pub async fn watch(&self, rhythm: Rhythm) {
         loop {
             let is_whole = self.check_all(rhythm.pulse).await;
             sleep(if is_whole { rhythm.day } else { rhythm.soon }).await;
+            // The program before this one could still be running when this one started.
+            exports::delete_left_over(&self.temporary);
         }
     }
 

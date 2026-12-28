@@ -1101,6 +1101,28 @@ pub struct PrintedDocument {
     pub file_name: String,
 }
 
+/// A whole year, or one of its months. Nobody can leave out anything else (Portaria n.º 302/2016, annex I, 1(c)
+/// and 1(i), and Despacho n.º 8632/2014, 2.6.4). A period that isn't over yet goes until today.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[cfg_attr(test, derive(Serialize, ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct ExportSaft {
+    pub year: u16,
+    /// From 1 to 12, or `null` for the whole year.
+    #[serde(deserialize_with = "nullable")]
+    pub month: Option<u8>,
+}
+
+/// A file to save, which isn't JSON: the answer is the file itself, and its name is in
+/// `Content-Disposition`. The screens get both.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct ExportedFile {
+    /// Such as `TESTE-SAFT-599999993-2026-11.xml`, with the NIF of the company. Without a certificate, it
+    /// always starts by saying that it's only a test.
+    pub file_name: String,
+}
+
 /// Why a document or a receipt is cancelled. It never comes back.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]

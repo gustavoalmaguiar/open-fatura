@@ -9,6 +9,7 @@ use common::{APP, Company, Server, Signing};
 use open_fatura_servidor::{Issuer, is_migrated};
 use sqlx::Executor;
 use std::ffi::OsString;
+use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::process::{Child, Command, Stdio};
@@ -423,6 +424,49 @@ async fn it_checks_the_documents_when_it_starts() {
     assert!(line.starts_with(&expected), "{line}");
     let stopped = "select count(*) from integrity_failures where closed_at is null";
     assert_eq!(company.get::<i64>(&mut app, stopped).await, 1);
+}
+
+/// A program that was killed while exporting left everything about the customers of a company there. It can also be
+/// what fills the disk, and then there is no Postgres until it goes away.
+#[test]
+fn a_file_that_was_left_behind_goes_away_before_anything_else() {
+    let temporary = std::env::temp_dir().join(format!("open-fatura-test-{}", uuid::Uuid::new_v4()));
+    fs::create_dir(&temporary).unwrap();
+    let [dead, in_use] = [1, 2].map(|id| {
+        let name = format!("open-fatura-saft-{}", uuid::Uuid::from_u128(id));
+        let folder = temporary.join(name);
+        fs::create_dir(&folder).unwrap();
+        fs::write(folder.join("saft.xml.1.partial"), "<AuditFile>").unwrap();
+        folder
+    });
+    // The version from before, which is still ending.
+    let lock = fs::File::open(&in_use).unwrap();
+    lock.lock().unwrap();
+    let nobody = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = nobody.local_addr().unwrap();
+    drop(nobody);
+    let variables = [
+        ("OPEN_FATURA_ORIGIN", ORIGIN.into()),
+        ("OPEN_FATURA_LISTEN", "127.0.0.1:0".into()),
+        (
+            "OPEN_FATURA_DATABASE",
+            format!("postgres://{address}/open_fatura"),
+        ),
+        ("OPEN_FATURA_SIGNING", "/nowhere".into()),
+        ("OPEN_FATURA_PRINTING", "/bin/cat".into()),
+        ("OPEN_FATURA_KEYS", "/nowhere".into()),
+        ("TMPDIR", temporary.to_str().unwrap().to_string()),
+    ];
+    let mut child = program().arg("serve").envs(variables).spawn().unwrap();
+    let limit = Instant::now() + Duration::from_secs(20);
+    while dead.exists() && Instant::now() < limit {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    let left = (dead.exists(), in_use.join("saft.xml.1.partial").exists());
+    fs::remove_dir_all(temporary).unwrap();
+    assert_eq!(left, (false, true));
 }
 
 /// The company stops because someone opened a document, and not only once a day.

@@ -106,7 +106,7 @@ O programa não sabe o que aconteceu. **O ecrã pergunta-o primeiro**, com as pa
 | Se a taxa estava errada e se cobrou a mais | O IVA recupera-se em quatro anos | Ofício, 27 |
 | Se a taxa estava errada e se cobrou a menos | O imposto que falta entrega-se com uma declaração de substituição do período da fatura | Ofício, exemplo 11 |
 | Depois de anular uma venda que não existiu | Se a declaração do IVA desse período já seguiu, é preciso substituí-la. Num erro só de dados do cliente, não é | Ofício, 4 e 5 |
-| Depois de anular um documento já comunicado à AT | A comunicação também tem de ser corrigida | Ofício, 7 |
+| Depois de anular um documento de um mês já comunicado à AT, como uma fatura de novembro anulada em dezembro | Exporte outra vez o ficheiro **do mês do documento**, e não o do mês em que o anulou, e entregue-o pela mesma via. Não é preciso eliminar o primeiro: a AT só recolhe o que mudou de estado. Enquanto `training` for `true`, este aviso não aparece, porque nada foi comunicado | Ofício, 7; [perguntas frequentes](https://info.portaldasfinancas.gov.pt/pt/faturas/Pages/faqs-00978.aspx) 4954 e 4955 |
 
 ### Notas de crédito e de débito
 
@@ -169,7 +169,7 @@ O ecrã parte de uma fatura e nunca copia valores. `getCorrectable` diz o que re
 |---|---|---|
 | `admin` | Quem manda na empresa | Tudo, incluindo anular e gerir as pessoas. **Pode retirar qualquer outra pessoa, também quem criou a empresa** |
 | `member` | Quem passa faturas | Gravar, emitir e receber. **Vê toda a faturação da empresa**, e não só a sua |
-| `reader` | O contabilista, ou quem só consulta | Ver toda a faturação e pedir os PDF. Quando houver exportação, também exporta |
+| `reader` | O contabilista, ou quem só consulta | Ver toda a faturação, pedir os PDF e exportar o SAF-T |
 
 **Convidar o contabilista é o caso mais comum, e o papel certo é `reader`.** O trabalho dele é ler e exportar. Com `member`, podia emitir um documento em nome da empresa, e isso não se desfaz. Com `admin`, podia também anular documentos e retirar pessoas. O ecrã de convidar pergunta primeiro "É o contabilista?" e, se for, escolhe `reader` e explica porquê. Se um dia for preciso mais, muda-se o papel, e vale logo.
 
@@ -206,7 +206,7 @@ Se já o usaram, é preciso também falar com quem gere a instalação, que pode
 >
 > O código serve uma só vez, até {dia e hora}. Se já não funcionar, peça outro a quem lho deu. Não o mostre a mais ninguém.
 >
-> *O programa ainda está em formação: os documentos que faz não são faturas.*
+> *Só para desenvolver, com dados inventados. Os documentos não são faturas.*
 
 O nome de quem convida vem de `listPeople`, com o código de utilizador que está na sessão. A última frase só aparece enquanto `training`, em `getCompany`, for `true`.
 
@@ -244,6 +244,58 @@ Um pedido que já tinha começado pode acabar. Quem deixa de ser administrador, 
 **Se um administrador se retirar a si próprio** e a resposta se perder, repetir dá `not_found`, porque já não está na empresa. Se deixou de ser administrador, dá `not_allowed`. Nos dois casos, o ecrã lê a sessão e mostra o que ela tiver. Retirar um convite que já não existe é um sucesso, mesmo que nunca tenha existido: o que se queria já é verdade. Mas outro administrador pode tê-lo retirado antes e ter convidado a mesma pessoa de novo, com um código que ainda serve. Por isso, depois de retirar um convite, o ecrã lê a lista outra vez. Se o código de utilizador ainda lá estiver, diz: "Esta pessoa tem outro convite."
 
 **Retirar uma pessoa leva a revisão que se leu**, tal como mudá-la. Se a resposta se perder, repetir com a mesma revisão é um sucesso enquanto ela estiver fora. Se entretanto voltou à empresa, a revisão é outra: a resposta é `changed_meanwhile`, e ninguém a retira sem querer. O mesmo acontece se outro administrador lhe mudou o papel ou o nome. Nesse caso, o ecrã mostra a pessoa como está agora e pergunta outra vez.
+
+### Exportar o SAF-T
+
+`exportSaft` faz o ficheiro de um ano ou de um mês. Podem pedi-lo o `admin` e o `reader`. O `member` não: passar faturas não precisa dele, e o ficheiro leva de uma vez os dados de todos os clientes. Quando `training`, em `getCompany`, for `false`, o ecrã diz isso ao lado do botão: *"Leva os dados de todos os seus clientes. Em vez de o enviar por email, convide o contabilista."* Antes disso não há clientes verdadeiros nem nada para o contabilista, e o aviso é [outro](#enquanto-o-programa-não-tem-certificado). A resposta não é JSON, é o próprio ficheiro, e `download`, em `web/src/call.ts`, devolve-o com o nome.
+
+**O que o ecrã pergunta**
+
+| Caso | O que propõe | Porquê |
+|---|---|---|
+| Comunicar as faturas à AT | O mês anterior ao de hoje | Comunica-se um mês de cada vez, no início do seguinte ([Decreto-Lei n.º 198/2012](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Decreto-Lei%20n%20_198_2012_24_08.pdf), artigo 3.º, n.º 2). É o que aparece escolhido ao abrir |
+| O contabilista pediu, com `training` a `false` | O período que ele disser, e antes disso o convite | Com um convite de `reader`, exporta ele, e o ficheiro não anda por email |
+| A AT pediu o ficheiro numa inspeção | O ano inteiro | É a regra. Só se divide em meses completos se o tamanho der problemas ([Portaria n.º 302/2016](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Portaria_302_2016.pdf), anexo I, 1, alíneas c) e i), e [pergunta frequente 2740](https://info.portaldasfinancas.gov.pt/pt/apoio_contribuinte/questoes_frequentes/Pages/faqs-00082.aspx)) |
+
+**Até quando se comunica.** O ecrã não escreve o dia numa mensagem fixa, porque a lei o muda. Calcula-o com esta tabela:
+
+| Documentos de | Até ao dia | Fonte |
+|---|---|---|
+| Até novembro de 2026 | 5 do mês seguinte | [Decreto-Lei n.º 198/2012](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Decreto-Lei%20n%20_198_2012_24_08.pdf), artigo 3.º, n.º 2, na redação da Lei n.º 12/2022 |
+| Dezembro de 2026, comunicados em janeiro de 2027 | 5, por precaução | A regra nova já está em vigor nesse dia, mas não encontrámos nada que diga se vale para documentos de antes. Não se sabe, por isso usa-se o prazo mais curto |
+| Janeiro de 2027 em diante | 7 do mês seguinte | [Orçamento do Estado para 2027](https://app.parlamento.pt/webutils/docs/doc.pdf?path=c445e5b2-5910-4d64-9897-25d116509b2f&fich=63024757-51ad-4792-a3d2-dc85ccfa198b.docx&Inline=true), artigo 123.º, em vigor a 1 de janeiro de 2027. A 28 de dezembro de 2026 ainda não o encontrámos no Diário da República: confirma-o antes de o pores num ecrã |
+
+O que se comunica em agosto pode seguir até ao último dia desse mês, sem penalidade ([pergunta frequente 4944](https://info.portaldasfinancas.gov.pt/pt/faturas/Pages/faqs-00978.aspx)). O ecrã mostra o prazo normal e diz isto ao lado.
+
+**A via não se muda a meio do ano**, a partir de 1 de janeiro de 2027: o mesmo artigo 123.º não deixa "alterar a via da comunicação no decurso do ano civil". Quem começou o ano a comunicar por webservice, noutro programa, pode ter de esperar por janeiro para passar a entregar o ficheiro. O ecrã pergunta como comunicou até ali antes de propor o ficheiro para esse fim.
+
+**O que fazer com o ficheiro.** Entrega-se no Portal das Finanças, no e-Fatura, como "ficheiro multidocumento" ([pergunta frequente 4937](https://info.portaldasfinancas.gov.pt/pt/faturas/Pages/faqs-00978.aspx)), e não por email à AT. Depois confere-se em Faturação, Emitente, Consultar Documentos (4954). Nada disto vale para um ficheiro de teste.
+
+Não há outras datas, nem escolha de séries ou tipos de documento: a lei não deixa quem usa o programa escolher o que fica de fora (Despacho n.º 8632/2014, 2.6.4).
+
+**Um mês ou um ano que ainda não acabou** exporta-se até ao dia de hoje. O ecrã diz antes: *"Este mês ainda não acabou. O ficheiro só leva os documentos até hoje. Para o comunicar, espere pelo fim do mês."*
+
+#### Enquanto o programa não tem certificado
+
+Com `training` a `true`, o ecrã mostra isto ao lado do botão, antes de qualquer pedido, e não numa janela que se feche sem ler:
+
+> **Só para desenvolver, com dados inventados.** Não o entregue à AT nem ao contabilista. Os documentos não são faturas.
+
+O nome também o diz, porque o ficheiro sai do ecrã e pode chegar a quem nunca viu o aviso: `TESTE-SAFT-599999993-2026-11.xml`. Leva o NIF da empresa, para quem tem várias não os confundir. Lá dentro, o cabeçalho tem os dados de quem produz o programa, e não os da empresa. Não sabemos se o portal da AT recusa um ficheiro destes ([dúvida 6.15](duvidas-at.md)), por isso o programa não promete que alguém trave o engano.
+
+#### Quando não há ficheiro
+
+| Código | O que aconteceu |
+|---|---|
+| `nothing_to_export` | O período não tem documentos. O texto lembra que uma empresa que não passou nenhuma fatura durante um mês tem de o dizer à AT no Portal das Finanças, no prazo da tabela de cima (Decreto-Lei n.º 198/2012, artigo 3.º, n.º 9). Diz "nem noutro programa", porque quem muda de programa a meio do mês tem faturas no outro |
+| `receipts_not_exported` | O período tem recibos, que o programa ainda não sabe pôr no ficheiro. Aparece também se só houver recibos. **Os recibos nos ecrãs e no SAF-T têm de chegar juntos antes de haver uma versão certificada**: sem isso, quem passasse um recibo deixava de conseguir entregar o mês |
+| `invalid_period` | O período não existe ou ainda não começou |
+| `company_stopped` | Um documento foi alterado depois de emitido |
+| `no_producer` | Esta versão não diz quem a produz, e o cabeçalho ficava em branco |
+
+**Pedir outra vez é sempre seguro**, também depois de uma resposta perdida. O ficheiro novo tem o que existir nesse momento: a data em que foi feito, um fim mais tarde se o período ainda corre, e os documentos que entretanto se anularam. Entregar à AT mais do que um ficheiro do mesmo período não repete documentos: ela só junta os que faltam e os que mudaram de estado. É assim que segue uma anulação feita depois da entrega ([pergunta frequente 4954](https://info.portaldasfinancas.gov.pt/pt/faturas/Pages/faqs-00978.aspx)).
+
+**O ficheiro grava-se tal como veio.** Está em Windows-1252, e abri-lo como texto estragava os acentos. O ecrã usa o `Blob` sem lhe tocar.
 
 ### Dados da empresa
 
@@ -353,7 +405,7 @@ Seguem a [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457.html), com `applicati
 - **Não houve resposta** (`outdated: false`): a ligação falhou, passou um minuto e meio, ou respondeu outro programa pelo caminho. O pedido pode repetir-se. O minuto e meio é só paciência: o servidor pode demorar mais, e desistir não o pára.
 - **A página está desatualizada** (`outdated: true`): veio um sucesso em JSON, mas sem os campos que esta página conhece. Não vale a pena repetir, e pode não se ter gravado nada. O ecrã diz para copiar o que se escreveu, recarregar e procurar o que se pediu. Quem recarrega é a pessoa: a página nunca o faz sozinha. Uma rede que responda com o seu próprio JSON também cai aqui.
 
-Um sucesso só conta se vier em `application/json`, com os campos todos. Um erro só conta se vier em `application/problem+json`, com a forma certa e um código que esse pedido possa ter. Ao emitir, o documento ou o recibo tem de ter o identificador que se enviou.
+Um sucesso só conta se vier em `application/json`, com os campos todos. Um ficheiro só conta se vier em `application/xml`, com nome e até ao fim do XML, porque nem todos os browsers dão erro quando a ligação cai a meio: o minuto e meio é para o servidor o fazer, e depois tem um prazo que cresce com o tamanho. Um erro só conta se vier em `application/problem+json`, com a forma certa e um código que esse pedido possa ter. Ao emitir, o documento ou o recibo tem de ter o identificador que se enviou.
 
 ### Emitir sem dar dois documentos ao cliente
 
@@ -420,7 +472,7 @@ O contrato não apanha isto sozinho. O [programa](servidor-http.md) já o faz, e
 
 Dos recibos, falta ligar o PDF (`printReceipt`).
 
-Ficam de fora os recibos em IVA de caixa ou pedidos por clientes desse regime, registar devoluções, exportar o SAF-T e as credenciais de serviços. `/health` não está na tabela, porque nenhum ecrã o usa.
+Ficam de fora os recibos em IVA de caixa ou pedidos por clientes desse regime, registar devoluções e as credenciais de serviços. `/health` não está na tabela, porque nenhum ecrã o usa.
 
 ## Porquê assim
 

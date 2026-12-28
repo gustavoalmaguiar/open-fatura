@@ -306,7 +306,7 @@ O documento seguinte já sai com a chave nova, na mesma série. A chave pública
 
 **Em `http://localhost`, usa o Chrome, o Edge ou o Firefox.** O Safari [não guarda aí um cookie `Secure`](https://bugs.webkit.org/show_bug.cgi?id=232088), e ninguém consegue entrar. Com HTTPS não há este problema.
 
-**Para parar**, `SIGTERM` ou Ctrl-C. Deixa de aceitar pedidos, espera que acabe tudo o que já tinha começado e só depois sai. Uma verificação a meio é interrompida, e o arranque seguinte faz outra. No fim, escreve `stopped` nos registos. Quase sempre são segundos. Só se o Postgres desaparecer a meio é que pode esperar 5 minutos. Quem o gere pode ter um limite seu, e deve dar-lhe pelo menos um minuto. O Docker, por omissão, só dá [10 segundos](https://docs.docker.com/reference/cli/docker/container/stop/).
+**Para parar**, `SIGTERM` ou Ctrl-C. Deixa de aceitar pedidos, espera que acabe tudo o que já tinha começado e só depois sai. Uma verificação a meio é interrompida, e o arranque seguinte faz outra. No fim, escreve `stopped` nos registos. Quase sempre são segundos. Um ficheiro SAF-T de uma empresa grande pode levar até 55. Só se o Postgres desaparecer a meio é que pode esperar 5 minutos. Quem o gere pode ter um limite seu, e deve dar-lhe pelo menos um minuto. O Docker, por omissão, só dá [10 segundos](https://docs.docker.com/reference/cli/docker/container/stop/).
 
 **`stopped` só fala do `open-fatura`.** Antes de desligar a máquina ou de copiar os ficheiros da base de dados, pára também o programa de assinatura e o Postgres, por esta ordem. Uma cópia dos ficheiros com o Postgres a correr [não serve](https://www.postgresql.org/docs/18/backup-file.html). O [`pg_dump`](https://www.postgresql.org/docs/18/backup-dump.html) não precisa de nada parado.
 
@@ -316,7 +316,7 @@ O documento seguinte já sai com a chave nova, na mesma série. A chave pública
 
 ### Sem ninguém pedir
 
-Ao arrancar e uma vez por dia, confere os documentos de todas as empresas e apaga as sessões e tentativas antigas. Se um documento foi alterado, a empresa pára e o motivo fica na base de dados, em `integrity_failures`. O mesmo acontece se alguém abrir esse documento antes. Os registos só ajudam a dar por isso mais cedo: `company ... is stopped`. Se a verificação não chegar ao fim, repete passados 15 minutos. O prazo de um dia conta-se desde a última vez, e não depende das horas do relógio.
+Ao arrancar e uma vez por dia, confere os documentos de todas as empresas, apaga as sessões e tentativas antigas e os [ficheiros SAF-T](#o-ficheiro-saf-t) que ficaram de um programa que morreu. Se um documento foi alterado, a empresa pára e o motivo fica na base de dados, em `integrity_failures`. O mesmo acontece se alguém abrir esse documento antes. Os registos só ajudam a dar por isso mais cedo: `company ... is stopped`. Se a verificação não chegar ao fim, repete passados 15 minutos. O prazo de um dia conta-se desde a última vez, e não depende das horas do relógio.
 
 A verificação não tem um prazo, porque uma empresa grande pode demorar muito e tem de ser conferida até ao fim. Em vez disso, uma segunda ligação pergunta ao Postgres, a cada minuto, se a primeira ainda está a trabalhar. Se ele não responder ou já não a conhecer três vezes seguidas, a verificação desiste e volta a tentar.
 
@@ -324,7 +324,7 @@ A verificação não tem um prazo, porque uma empresa grande pode demorar muito 
 
 ### Quem produz o programa
 
-Antes da certificação, todos os documentos são de formação e levam no cabeçalho os dados de quem produz o programa ([Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf), 1.5). O produtor mete-os na versão que aloja, e essa não se publica. Não ficam na configuração, porque quem instala não os pode trocar, nem no código, porque uma versão modificada saía com a nossa identidade. Ainda não existem ([dúvida 6.3](duvidas-at.md)). Até lá, emitir responde `no_producer`, validar um rascunho também o diz, e os registos avisam ao arrancar.
+Antes da certificação, todos os documentos são de formação e levam no cabeçalho os dados de quem produz o programa ([Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf), 1.5). O produtor mete-os na versão que aloja, e essa não se publica. Não ficam na configuração, porque quem instala não os pode trocar, nem no código, porque uma versão modificada saía com a nossa identidade. Ainda não existem ([dúvida 6.3](duvidas-at.md)). Até lá, emitir e exportar o SAF-T respondem `no_producer`, validar um rascunho também o diz, e os registos avisam ao arrancar.
 
 **Para experimentar a emissão**, há uma compilação com um produtor fictício. [Usa-se assim](#emitir-uma-fatura-de-formação).
 
@@ -499,7 +499,7 @@ Vem da tabela do contrato, por isso um pedido novo não entra sem isto:
 | O corpo chega em 30 segundos. O de um rascunho tem 2 minutos, e não pode parar mais de 15 segundos | `try_again` |
 | Há menos de 128 rascunhos a chegar e memória para este, e menos de 64 pedidos a ser respondidos | `try_again` |
 
-- **Um pedido que começou acaba sempre**, mesmo que a ligação caia ou que a pessoa desista. Ao fim de 55 segundos sem resultado, a resposta é `internal_error`, mas o trabalho continua. Esse prazo é um só para conferir a sessão, esperar por um lugar e responder, e não conta a chegada do corpo. O que não acabar em 5 minutos já não acaba, porque o Postgres desapareceu: desiste-se, como quando a ligação cai.
+- **Um pedido que começou acaba sempre**, mesmo que a ligação caia ou que a pessoa desista. Ao fim de 55 segundos sem resultado, a resposta é `internal_error`, mas o trabalho continua. A exceção é um [ficheiro SAF-T](#o-ficheiro-saf-t), que só serve a quem o espera. Esse prazo é um só para conferir a sessão, esperar por um lugar e responder, e não conta a chegada do corpo. O que não acabar em 5 minutos já não acaba, porque o Postgres desapareceu: desiste-se, como quando a ligação cai.
 - **Um corpo recusado lê-se até ao fim**, até 16 MB, sem o guardar. Sem isso, o browser ainda estava a enviar quando a ligação fechava, e a pessoa nunca sabia o motivo.
 - **Os 8 lugares são da pessoa, e não da sessão**, porque qualquer um pode entrar muitas vezes. Contam desde que a sessão é conferida até a resposta sair toda. Como um rascunho tem no máximo 2 MB, os de uma pessoa nunca ocupam mais de 16 MB. Um PDF pode ter até 64 MB, e quem o lê devagar fica com o lugar ocupado até ao fim.
 - **Quem já entrou tem sempre lugares.** Dos 64, os pedidos sem sessão só usam 16, e conferir as sessões outros 16. Usar um convite conta como pedido sem sessão, mesmo para quem já entrou.
@@ -508,6 +508,15 @@ Vem da tabela do contrato, por isso um pedido novo não entra sem isto:
 - **Sem ligação à base de dados**, a resposta é `try_again`, porque nada se fez. Se a ligação cair a meio, é `internal_error`, porque ninguém sabe.
 - **Cada ligação tem memória para um corpo de 64 KB**, que nunca espera pelos outros. O que um rascunho tiver a mais sai de 64 MB que todos partilham.
 - **A velocidade mínima para gravar um rascunho** depende do tamanho. Um normal, com 2000 linhas, tem cerca de 500 KB e passa a 5 KB por segundo. Com 200 letras em cada linha, precisa de 11, e os 2 MB inteiros precisam de 18. O ecrã desiste mais cedo, ao fim de [minuto e meio](contrato.md#quando-a-resposta-se-perde), por isso pede um pouco mais: 6 KB por segundo no rascunho normal.
+- **Um ficheiro SAF-T tem dois prazos.** Os 55 segundos são para o fazer. Um segundo antes do fim, o programa desiste dele: já ninguém o recebia, e continuava a ocupar o lugar de outro. Depois tem um minuto para sair, mais o tempo que o tamanho levar a 50 KB por segundo. São cerca de 4 minutos para 9 MB, e uma hora para 177.
+- **E tem lugares próprios**, que só ocupa quem trabalha na empresa. O seguinte espera 2 segundos e recebe `try_again`:
+
+  | O quê | Ao mesmo tempo | Porquê |
+  |---|---|---|
+  | A ser feitos | 2, e 1 por empresa | Cada um lê todos os documentos da empresa |
+  | No disco, desde o início até ao último byte | 8, 2 por empresa e 1 por pessoa | O disco pode ser o do Postgres |
+
+  Os limites por empresa contam com o dia em que o programa servir várias. Hoje só serve uma, que faz um ficheiro de cada vez e tem dois a sair. Com várias, oito ligações lentas de pelo menos quatro empresas deixam as outras à espera. É no máximo o prazo de cima, que é curto para ficheiros pequenos, mais 3 minutos se quem lê parar mesmo no fim.
 - **Uma ligação fecha-se se a resposta não avançar durante 3 minutos.** Quem lê a menos de cerca de 3 KB por segundo pode ser cortado: o sistema de quem lê só diz que tem espaço de tempos a tempos. Medimo-lo em macOS. Com um servidor web à frente, conta [o prazo dele](#o-servidor-web-à-frente).
 - **Os limites estão em `Limits`**, em `serve.rs`, com a razão de cada um.
 - **`405` não existe:** um método errado é `not_found`, porque o contrato não tem outro código.
@@ -530,6 +539,19 @@ O primeiro valor é o `support_id` de um erro interno. O endereço é o da tabel
 Se ninguém conseguir usar o programa e os registos tiverem `OtherSite`, o endereço em `OPEN_FATURA_ORIGIN` pode não ser o que as pessoas abrem. A linha acaba com o que o programa esperava: `expected https://faturas.exemplo.pt`.
 
 Os pedidos nunca esperam pelos registos. Se quem os guarda deixar de ler, ficam em fila até 10 000 linhas. As seguintes perdem-se, e uma linha diz quantas foram.
+
+### O ficheiro SAF-T
+
+Leva os dados de todos os clientes de uma empresa, e por isso não fica em lado nenhum:
+
+1. **Enquanto se faz**, está numa pasta só dele, `open-fatura-saft-<identificador>`, que só a conta do programa consegue abrir. Fica na pasta temporária do sistema, ou na que `TMPDIR` disser.
+2. **Assim que está pronto, perde o nome**, e a pasta desaparece. O sistema apaga-o quando a resposta acaba, ou quando o programa acaba, seja como for.
+3. **Se a exportação falhar**, a pasta apaga-se logo. Se quem pediu se for embora, a exportação acaba, e a pasta apaga-se a seguir. Ao fim dos 55 segundos, pára a meio e apaga-se na mesma.
+4. **Se o programa morrer a meio**, a pasta fica. O arranque seguinte apaga-a, ainda antes de procurar o Postgres, que pode não arrancar com o disco cheio. Depois repete-o uma vez por dia. As de um programa que ainda está a correr, como a versão anterior numa atualização, estão bloqueadas, e não se tocam. Se mudares `TMPDIR`, apaga tu as que ficaram na pasta antiga.
+
+**Com o disco cheio não há ficheiro**: apaga-se o que estava escrito, quem pediu recebe `internal_error`, e os registos dizem `the disk with the temporary files (TMPDIR) is full`. Repetir não adianta até alguém arranjar espaço. Experimentámo-lo com um disco de 3 MB. O Postgres também pára de gravar se o disco dele encher, e ninguém emite. **Por isso, se a pasta temporária estiver no mesmo disco, conta com espaço para ela.** Um ano com 100 mil documentos são 177 MB, e podem estar lá oito ficheiros ao mesmo tempo. Em algumas distribuições, como o [Debian 13](https://www.debian.org/releases/trixie/release-notes/issues.en.html), `/tmp` está em memória: aí, aponta `TMPDIR` para uma pasta em disco, que só a conta do programa consiga abrir.
+
+A resposta leva [`X-Accel-Buffering: no`](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_buffering), para o nginx não guardar uma cópia no disco dele.
 
 ## Os ecrãs
 
@@ -640,6 +662,20 @@ O programa compila-se com um perfil próprio, `servidor`. No `release`, um `pani
 | Encontra | Um proxy que muda o `Host` ou aproveita a ligação para outra pessoa | Não muda nada, e nada de um pedido passa para o seguinte |
 | Repete | Mais pedidos do que cabem | `try_again`, e nada se faz |
 | Segue | A ligação cai com a emissão a meio | A emissão acaba, e repetir o pedido dá o mesmo documento |
+| Chega | Quem não é administrador nem só lê pede o SAF-T | `not_allowed`. De outra empresa, `not_found` |
+| Encontra | Um mês sem documentos | `nothing_to_export`, com o que a AT pede nesse caso |
+| Encontra | Um mês só com recibos, de faturas do mês anterior | `receipts_not_exported`, e nunca "não há documentos" |
+| Encontra | Dois ficheiros SAF-T já a ser feitos, ou um da mesma empresa | O seguinte espera 2 segundos, e depois recebe `try_again` |
+| Encontra | Oito ficheiros SAF-T ainda no disco, ou dois da mesma empresa | O mesmo |
+| Chega | Quem não trabalha na empresa pede o SAF-T dela vezes sem conta | `not_found`, sem ocupar nenhum lugar dela |
+| Encontra | Uma versão sem os dados de quem a produz, e documentos de outra que os tinha | `no_producer` ao exportar |
+| Repete | Pedir o SAF-T outra vez, com o primeiro ainda a descarregar | `try_again` |
+| Segue | Uma ligação lenta a descarregar o SAF-T | Tem um prazo que cresce com o ficheiro, e não ocupa os lugares de quem os está a fazer |
+| Segue | O SAF-T demora mais de 55 segundos | `internal_error`, e o programa desiste. O registo da empresa não diz que houve ficheiro |
+| Segue | O ficheiro não chega inteiro | O ecrã confere que chegou até ao fim do XML, e não guarda metade |
+| Segue | O disco enche a meio do SAF-T | `internal_error`, os registos dizem porquê, e nada fica |
+| Acaba | Quem pediu o SAF-T vai-se embora | A exportação acaba, fica no registo da empresa, e o ficheiro apaga-se |
+| Acaba | O programa morre a meio do SAF-T | O arranque seguinte apaga o que ficou, mesmo sem Postgres |
 | Segue | Ninguém lê os registos | Os pedidos continuam, e contam-se as linhas perdidas |
 | Segue | Um pedido faz `panic` | `internal_error` nesse, e os outros continuam |
 | Acaba | Retira-se um convite no momento em que alguém o usa | Espera, e responde `invitation_used` se a pessoa entrou |
@@ -659,6 +695,11 @@ O programa compila-se com um perfil próprio, `servidor`. No `release`, um `pani
 - **Ninguém sai de uma empresa por sua vontade.** Só um administrador retira alguém. Um contabilista que deixou um cliente tem de lho pedir, e continua a ver a faturação até lá. O único administrador nem isso pode fazer.
 - **Um gabinete com vários colegas e muitos clientes convida-os um a um.** Não há grupos: cinco colegas e quarenta clientes são duzentos convites, e outros tantos passos quando um colega sai. Partilhar uma conta não é solução, porque deixa de se saber quem fez o quê, e retirar uma pessoa retirava todas.
 - **A lista de empresas de uma pessoa só tem o nome, o código e o papel.** Não diz o NIF, e duas empresas com nomes parecidos confundem-se. Também não diz quais estão paradas: só se vê ao abrir cada uma.
+- **Uma empresa muito grande pode não conseguir exportar.** Cada exportação confere primeiro todos os documentos da empresa, e não só os do período. Com [cerca de 6,5 segundos por 100 mil](base-de-dados.md#exportar-o-saf-t-1), os 55 segundos chegam ao fim perto dos 800 mil, e antes disso num servidor mais lento ou ocupado. Recebe `internal_error`, mesmo para um só mês, e nunca tem o ficheiro. A saída é separar o pedido em dois, um para preparar o ficheiro e outro para o descarregar.
+- **O contabilista ainda não tem tudo o que precisa no SAF-T.** O ecrã não mostra os totais do período, para os conferir com o ficheiro. Não diz que períodos já foram exportados, embora a empresa o tenha registado, nem o que mudou desde então, como uma fatura anulada depois. E um trimestre são três pedidos.
+- **`training` diz hoje duas coisas que vão deixar de ser a mesma:** que o programa não tem certificado, e que os documentos são para aprender a usá-lo. Um programa certificado também tem um modo de formação ([Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf), 1.5). O nome e os avisos do SAF-T dependem da primeira, por isso têm de se separar antes da certificação.
+- **O SAF-T não leva faturas trazidas de outro programa**, porque ainda não se podem importar. Quando puderem, têm de sair neste ficheiro (Despacho, 2.6.6; [dúvida 6.4](duvidas-at.md)).
+- **Parar o programa corta os ficheiros que estão a sair**, ao fim de 5 segundos. Quem os esperava pede outra vez.
 - **O PDF não explica os cêntimos.** A soma das linhas pode não dar o "Total sem IVA" ao cêntimo, porque cada linha se mostra arredondada. O ecrã [di-lo a quem revê](contrato.md#validar-um-rascunho), mas o cliente e o contabilista só veem o PDF, que não diz nada. Fica para quando se mudarem as casas decimais ([dúvidas 3.3 e 3.4](duvidas-at.md)).
 - **`/health` não vê a base de dados.** Quem o vigia não sabe por ele se é possível emitir.
 
