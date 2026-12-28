@@ -661,6 +661,7 @@ O programa compila-se com um perfil próprio, `servidor`. No `release`, um `pani
 - **Ninguém sai de uma empresa por sua vontade.** Só um administrador retira alguém. Um contabilista que deixou um cliente tem de lho pedir, e continua a ver a faturação até lá. O único administrador nem isso pode fazer.
 - **Um gabinete com vários colegas e muitos clientes convida-os um a um.** Não há grupos: cinco colegas e quarenta clientes são duzentos convites, e outros tantos passos quando um colega sai. Partilhar uma conta não é solução, porque deixa de se saber quem fez o quê, e retirar uma pessoa retirava todas.
 - **A lista de empresas de uma pessoa só tem o nome, o código e o papel.** Não diz o NIF, e duas empresas com nomes parecidos confundem-se. Também não diz quais estão paradas: só se vê ao abrir cada uma.
+- **O PDF não explica os cêntimos.** A soma das linhas pode não dar o "Total sem IVA" ao cêntimo, porque cada linha se mostra arredondada. O ecrã [di-lo a quem revê](contrato.md#validar-um-rascunho), mas o cliente e o contabilista só veem o PDF, que não diz nada. Fica para quando se mudarem as casas decimais ([dúvidas 3.3 e 3.4](duvidas-at.md)).
 - **`/health` não vê a base de dados.** Quem o vigia não sabe por ele se é possível emitir.
 
 ## O que falta ligar

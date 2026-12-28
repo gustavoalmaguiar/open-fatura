@@ -6,7 +6,7 @@
 //! issued, unless something changes in between.
 
 use crate::access::Session;
-use crate::document::DocumentTax;
+use crate::document::{DocumentTax, LineAmounts, MotorLine, lines_add_up};
 use crate::draft::{Draft, DraftCustomer, DraftLine};
 use crate::integrity::Problem;
 use crate::issue::{
@@ -20,7 +20,7 @@ use crate::writing::{DraftContent, DraftError, LineContent, OpenDraft};
 use open_fatura_motor::saft::{InvoiceType, SaftError};
 use open_fatura_motor::{
     Decimal, ExemptionReason, NumberingError, TaxRegion, Totals, TotalsError, VatCategory, Warning,
-    is_date, parse_decimal, totals,
+    is_date, line_net, parse_decimal, totals,
 };
 use serde::Serialize;
 use sqlx::postgres::PgConnection;
@@ -40,6 +40,9 @@ pub struct DraftCheck {
     pub warnings: Vec<FieldProblem>,
     /// The warnings that someone has to confirm, for `IssueRequest::confirmed`.
     pub to_confirm: Vec<Warning>,
+    /// One for each line of the draft, in the same order. A line that can't be calculated has no amount, and
+    /// takes nothing from the others.
+    pub lines: Vec<LineAmounts>,
     /// `None` until every line can be added up.
     pub totals: Option<DraftTotals>,
 }
@@ -51,6 +54,8 @@ pub struct DraftTotals {
     pub net: String,
     pub vat: String,
     pub gross: String,
+    /// Whether the amounts of the lines, as they show, give the total.
+    pub lines_add_up: bool,
 }
 
 /// The day of a note that only exists to see what is wrong with its lines. No other note is after it.
@@ -214,6 +219,9 @@ impl Issuer {
                     }),
             );
         }
+        let amounts = |line| Draft::motor_line(line).map(|it| LineAmounts::of(&it));
+        let lines = shown.lines.iter().map(amounts);
+        let lines: Vec<_> = lines.map(Result::unwrap_or_default).collect();
         Ok(DraftCheck {
             problems: found.problems,
             warnings,
@@ -223,7 +231,9 @@ impl Issuer {
                 net: sums.net.to_string(),
                 vat: sums.vat.to_string(),
                 gross: sums.gross.to_string(),
+                lines_add_up: lines_add_up(&lines, sums.net),
             }),
+            lines,
             draft: open,
         })
     }
@@ -484,7 +494,15 @@ impl Found {
             Err(error) => {
                 // If one line can't be calculated by itself, it already says so.
                 if error == TotalsError::TooPrecise && !self.has(ProblemCode::TooPrecise) {
-                    self.add(ProblemCode::TooPrecise, None, "lines");
+                    for (number, line) in (1..).zip(&lines) {
+                        if totals([line]) == Err(TotalsError::TooPrecise) {
+                            self.add(ProblemCode::TooPrecise, Some(number), "unit_price");
+                        }
+                    }
+                    // Each one is right, and together they aren't.
+                    if !self.has(ProblemCode::TooPrecise) {
+                        self.add(ProblemCode::TooPrecise, None, "lines");
+                    }
                 }
                 return None;
             }
@@ -669,6 +687,16 @@ fn plus(a: impl Into<Option<Decimal>>, b: impl Into<Option<Decimal>>) -> Option<
     a.into()?.checked_add(b.into()?)
 }
 
+/// Whether nothing in the other lines can make up for it. The VAT of a sale alone doesn't count, because
+/// issuing only works out the one of all the lines with the same rate. [`Found::add_up`] says it, if it fails.
+fn is_too_precise(line: &MotorLine) -> bool {
+    let error = match line {
+        MotorLine::Sale(line) => line_net(line).err(),
+        MotorLine::VatOnly(_) => totals([line]).err(),
+    };
+    error == Some(TotalsError::TooPrecise)
+}
+
 /// Everything that is wrong with one line by itself. `copied` has the descriptions of the invoice that a
 /// note corrects.
 fn line_problems(
@@ -784,7 +812,7 @@ fn line_problems(
     }
     if found.is_empty()
         && let Ok(line) = Draft::motor_line(line)
-        && totals([&line]) == Err(TotalsError::TooPrecise)
+        && is_too_precise(&line)
     {
         found.push(problem(ProblemCode::TooPrecise, "unit_price"));
     }
