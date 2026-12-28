@@ -122,7 +122,7 @@ async fn receipts_without_a_signature_stop_the_update() {
     let error = open_fatura_servidor::migrate(&mut owner).await.unwrap_err();
     let error = format!("{error:?}");
     assert!(error.contains("receipts without a signature"), "{error}");
-    assert!(error.contains("start another one"), "{error}");
+    assert!(error.contains("receipts_are_signed"), "{error}");
     assert!(!is_migrated(&mut owner).await.unwrap());
     admin.execute("delete from receipts").await.unwrap();
 }

@@ -47,6 +47,35 @@ async fn an_old_database_with_two_companies_is_explained() {
     assert!(reason.contains("Nada se apagou"), "{reason}");
 }
 
+/// The same for receipts from before they were signed.
+#[tokio::test]
+async fn an_old_database_with_unsigned_receipts_is_explained() {
+    let place = Place::new().await;
+    // As it was before that migration, and without the protections.
+    let mut admin = place.postgres.connect(ADMIN).await;
+    let before = "delete from _sqlx_migrations where version = 17;
+        alter table receipts drop column signature cascade, drop column key_version cascade;
+        set session_replication_role = replica;
+        insert into receipts select (jsonb_populate_record(null::receipts, jsonb_object_agg(
+            attname, case
+                when attname in ('company_id', 'id', 'series_id', 'customer_id') then to_jsonb(uuidv7())
+                when attname = 'content_hash' then to_jsonb('\\x' || repeat('00', 32))
+                when attname = 'document_number' then '\"RG R/1\"'
+                when attname = 'number' then '1'
+                when attname = 'total' then to_jsonb('1.00'::text)
+                when attname = 'waives_withholding' then 'false'
+                when atttypid in ('date'::regtype, 'timestamp'::regtype, 'timestamptz'::regtype)
+                    then '\"2026-12-28\"'
+                else '\"x\"'
+            end
+        ))).* from pg_attribute
+        where attrelid = 'receipts'::regclass and attnum > 0 and not attisdropped";
+    admin.execute(before).await.unwrap();
+    let reason = update(&place.outside.database).await.unwrap_err();
+    assert!(reason.contains("antes de serem assinados"), "{reason}");
+    assert!(reason.contains("rename to antiga"), "{reason}");
+}
+
 /// Each reason says what to do, and has nothing that Postgres said.
 #[tokio::test]
 async fn an_account_that_is_wrong_is_explained() {
