@@ -29,6 +29,7 @@ class Download(unittest.TestCase):
     def serve(self, *answers):
         """Each request gets the next answer, and then always the last one: a status, with what it says in
         `Retry-After` if it does. Without a status, the connection ends."""
+        self.asked = 0
         test = self
         answers = [(it,) if isinstance(it, int) else it for it in answers]
 
@@ -40,6 +41,8 @@ class Download(unittest.TestCase):
                     self.close_connection = True
                     return
                 self.send_response(status)
+                if status in range(300, 400):
+                    self.send_header("Location", "/closed")
                 for value in after:
                     self.send_header("Retry-After", value)
                 self.end_headers()
@@ -85,6 +88,15 @@ class Download(unittest.TestCase):
         self.assertEqual((self.folder / "got").read_text(), "the file")
         self.assertEqual(self.waits(), [5, 10, 20, 40, 60, 60, 60])
 
+    def test_a_page_somewhere_else_is_not_the_file(self):
+        """Such as the one that says that the site is closed for a while."""
+        done = self.download(self.serve(302, 307, 200))
+        self.assertEqual((done.returncode, self.waits()), (0, [5, 10]))
+        done = self.download(self.serve(302), patience="1")
+        self.assertEqual((done.returncode, done.stdout), (1, ""))
+        self.assertIn("The site of the AT answered with 302", done.stderr.splitlines()[-1])
+        self.assertFalse((self.folder / "got").exists())
+
     def test_waits_for_as_long_as_the_site_asks(self):
         date = "Mon, 28 Dec 2026 12:00:00 GMT"
         done = self.download(self.serve((429, "90"), (503, "2"), (429, date), 200))
@@ -100,7 +112,7 @@ class Download(unittest.TestCase):
         with socket.socket() as free:
             free.bind(("127.0.0.1", 0))
             closed = f"http://127.0.0.1:{free.getsockname()[1]}/file"
-        for url, problem in [(closed, "didn't answer"), (self.serve(503), "answered with error 503")]:
+        for url, problem in [(closed, "didn't answer"), (self.serve(503), "answered with 503")]:
             done = self.download(url, patience="1")
             self.assertEqual((done.returncode, done.stdout), (1, ""))
             last = done.stderr.splitlines()[-1]
@@ -114,7 +126,7 @@ class Download(unittest.TestCase):
     def test_github_shows_it_at_the_top(self):
         done = self.download(self.serve(503), patience="0", GITHUB_ACTIONS="true")
         self.assertEqual(done.returncode, 1)
-        self.assertRegex(done.stdout, r"^::error title=Download failed::The site of the AT answered with error 503")
+        self.assertRegex(done.stdout, r"^::error title=Download failed::The site of the AT answered with 503")
 
     def test_an_address_that_is_wrong_is_ours_to_correct(self):
         done = self.download(self.serve(404), patience="2")

@@ -14,15 +14,16 @@ download() {
     code=0
     status="$(curl -sSf --connect-timeout 10 --max-time "$longest" \
       -w '%{http_code} %header{retry-after}' -o "$file" "$url")" || code=$?
-    [ "$code" != 0 ] || return 0
-    rm -f "$file"
     # For how long the site says to wait, if it does. A date also counts there, but not here.
     after="${status#* }" status="${status%% *}"
     [[ "$after" =~ ^[0-9]{1,6}$ ]] || after=0
+    [ "$code:$status" != 0:200 ] || return 0
+    rm -f "$file"
     case "$code:$status" in
       # What curl says when there is no name, no connection, or it ends too soon.
       5:* | 6:* | 7:* | 16:* | 18:* | 28:* | 35:* | 52:* | 55:* | 56:* | 92:*) problem="didn't answer" ;;
-      22:408 | 22:429 | 22:5??) problem="answered with error $status" ;;
+      # None of our addresses redirects, so it's a page that says that the site is closed, or something like it.
+      0:3?? | 22:408 | 22:429 | 22:5??) problem="answered with $status" ;;
       *)
         # Asking again would give the same.
         complain "$url can't be downloaded (curl: $code, HTTP: $status). Check the address in ${0##*/}."
