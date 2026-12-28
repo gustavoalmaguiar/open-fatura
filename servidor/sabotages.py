@@ -489,7 +489,7 @@ SABOTAGES = [
     ("check misses the regions of the QR code", "servidor/src/check.rs", "        if regions.len() > 3 {", "        if regions.len() > 99 {", ["--test", "checking"]),
     ("check misses an exemption that had ended", "servidor/src/check.rs", "is_date(it) && !reason.is_valid_on(it)", "is_date(it) && !reason.is_valid_on(it) && false", ["--test", "checking"]),
     ("check misses the line with too much", "servidor/src/check.rs", "if total.is_some_and(|total| total > sold.quantity) {", "if false && total.is_some_and(|total| total > sold.quantity) {", ["--test", "checking"]),
-    ("check asks for no confirmation", "servidor/src/check.rs", "Ok(next) => to_confirm = next.warnings,", "Ok(_) => to_confirm.clear(),", ["--test", "checking"]),
+    ("check asks for no confirmation", "servidor/src/check.rs", "Ok(next) => to_confirm = next.warnings,", "Ok(next) => to_confirm = next.warnings.into_iter().take(0).collect(),", ["--test", "checking"]),
     ("check says nothing about the VAT rate", "servidor/src/check.rs", "            warnings.extend(unusual_rates(shown, date));\n", "            let _ = unusual_rates(shown, date);\n", ["--test", "checking"]),
     ("issues with an odd VAT rate that nobody confirmed", "servidor/src/issue.rs", "        warnings.extend(unusual_rates(content, &document.date));\n", "        warnings.extend(unusual_rates(content, &document.date).into_iter().take(0));\n", ["--test", "checking"]),
     ("the VAT rate of the day of the sale looks odd", "servidor/src/warning.rs", "        vat_rate(region, category, sold)?,\n", "        vat_rate(region, category, sold.max(date))?,\n", ["--test", "checking"]),
