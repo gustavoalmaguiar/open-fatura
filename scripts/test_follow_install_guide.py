@@ -116,8 +116,9 @@ class TheRealGuide(unittest.TestCase):
             folder = waiting.pop().resolve()
             if folder not in found:
                 found.add(folder)
-                others = re.findall(r'\{ path = "([^"]+)"', (folder / "Cargo.toml").read_text())
-                waiting += [folder / other for other in others]
+                # However it's written. The other paths are of files.
+                others = re.findall(r'\bpath *= *"([^"]+)"', (folder / "Cargo.toml").read_text())
+                waiting += [folder / other for other in others if (folder / other / "Cargo.toml").is_file()]
         self.assertGreater(len(found), 3)
         # Some machines also have the ones that start with `/`, but they aren't ours.
         files = {word for word in text.split() if "/" in word and word[0] != "/" and (root / word).is_file()}
@@ -240,9 +241,9 @@ class Following(unittest.TestCase):
             """))
 
     def test_an_error_of_the_database_fails(self):
-        for line in ["ERROR:  role is missing", "psql:setup.sql:3: ERROR:  role is missing"]:
+        for line in ["ERROR:  role is missing", "psql:setup.sql:3: ERROR:  role is missing", "invalid command \\pasword"]:
             with self.subTest(line=line):
-                self.assertIn("role is missing", self.follow(f"```sh\necho '{line}'\n```"))
+                self.assertIn(f"refused: {line}", self.follow(f"```sh\nprintf '%s\\n' '{line}'\n```"))
 
     def test_what_fails_before_a_pipe_fails(self):
         self.assertIn("ended with 3", self.follow("```sh\n(exit 3) | cat\n```"))

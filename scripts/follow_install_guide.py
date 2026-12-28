@@ -414,8 +414,10 @@ class Walk:
             raise Failed(f"{service} ended with {detail} instead of staying")
         if event == "end" and detail not in ("0", "more"):
             raise Failed(f"this ended with {detail}: {line}")
-        # `curl` succeeds even when the answer is a refusal, and so does `psql` when the database gives an error.
-        refused = re.search(r'(?m)^(?:\{"status":[45]\d\d|(?:psql:\S+ )?ERROR:  ).*', terminal.text(start))
+        # `curl` succeeds even when the answer is a refusal, and so does `psql` when the database gives an error or
+        # it doesn't know a command.
+        refusals = r'(?m)^(?:\{"status":[45]\d\d|(?:psql:\S+ )?(?:ERROR:  |invalid command \\)).*'
+        refused = re.search(refusals, terminal.text(start))
         if refused:
             raise Failed(f"this was refused: {refused[0]}")
         return detail == "more"
