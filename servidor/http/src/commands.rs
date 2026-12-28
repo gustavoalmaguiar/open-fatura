@@ -286,6 +286,18 @@ fn escaped(json: &str) -> String {
     text
 }
 
+/// Why the database takes no other company, and what to do in each case.
+fn already_has(company: &CompanyPeople) -> String {
+    format!(
+        "Esta base de dados já tem uma empresa, e só aceita uma:\n  {} (NIF {}), {}\nSe é esta e o convite do \
+         administrador se perdeu, corra: open-fatura invite-administrator\nPara outra empresa, crie outra base \
+         de dados, ponha-a em OPEN_FATURA_DATABASE e corra primeiro: open-fatura migrate",
+        clean(&company.name),
+        company.nif,
+        company.company
+    )
+}
+
 /// A sentence, from what the library says.
 fn sentence(error: &AccessError) -> String {
     let text = error.to_string();
@@ -552,9 +564,19 @@ impl Terminal<'_> {
         options: &Options,
         owner: &mut PgConnection,
     ) -> Result<Ending, String> {
+        let again = "Se a empresa já existir, o programa di-lo e não cria outra.";
         let company = match &options.from {
             Some(path) => read_file(path)?,
-            None => self.ask_company()?,
+            None => {
+                // Before the questions, so that nobody answers them for nothing.
+                let there = list_companies(owner)
+                    .await
+                    .map_err(|it| failed(&it, again))?;
+                if let Some(there) = there.first() {
+                    return Ok(Ending::AlreadyThere(already_has(there)));
+                }
+                self.ask_company()?
+            }
         };
         wrong(company.problems())?;
         let details = company.details();
@@ -586,7 +608,6 @@ impl Terminal<'_> {
         }
         self.confirm(options)?;
         let kept = options.code_file.as_deref().map(Kept::new).transpose()?;
-        let again = "Se a empresa já existir, o programa di-lo e não cria outra.";
         let created = create_company_once(owner, &company.nif, details, user_code, name).await;
         match undo_kept(kept, created, again)? {
             (kept, Created::New(id, code)) => {
@@ -604,17 +625,15 @@ impl Terminal<'_> {
                 };
                 Ok(self.give(&given, &code, kept))
             }
-            (kept, Created::AlreadyThere(companies)) => {
+            (kept, Created::AlreadyThere(there)) => {
                 forget(kept);
-                let mut reason =
-                    "Já existe uma empresa com este NIF, e não foi criada outra:".to_string();
-                for company in &companies {
-                    reason += &format!("\n  {}, {}", clean(&company.name), company.company);
+                let taken = already_has(&there);
+                if there.nif == company.nif {
+                    Ok(Ending::AlreadyThere(taken))
+                } else {
+                    // Whoever writes a script would take the other ending for this company.
+                    Err(format!("{taken}\n{NOTHING_DONE}"))
                 }
-                Ok(Ending::AlreadyThere(
-                    reason
-                        + "\nSe o convite do administrador se perdeu, corra: open-fatura invite-administrator",
-                ))
             }
         }
     }

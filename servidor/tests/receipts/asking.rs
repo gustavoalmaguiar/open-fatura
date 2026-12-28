@@ -65,7 +65,7 @@ async fn asking_says_what_the_receipt_would_have() {
         );
     }
     // Nobody finds out anything about another company.
-    let other = common::Company::new(&it.it.server, 1).await;
+    let other = common::Company::another(&it.it.server, 1).await;
     let check = it
         .it
         .issuer
