@@ -69,6 +69,14 @@ Ainda não serve para faturar: o programa não está certificado pela AT e não 
    cp ~/open-fatura-dados/assinatura/public-key.txt ~/open-fatura-dados/chaves/1.txt
    ```
 
+   **O programa recusa-se a criar a chave dentro de um repositório Git**, de onde ela podia ir parar a outros. Se for a tua pasta pessoal que está num, por exemplo para guardar configurações, cria outra e usa-a em vez de `~/open-fatura-dados` em todos os passos:
+
+   ```text
+   sudo install -d -m 700 -o "$(id -un)" /srv/open-fatura
+   ```
+
+   Em macOS não se pode criar `/srv`. Usa `/Users/Shared/open-fatura`.
+
    Noutro terminal, também na pasta do código, deixa o programa de assinatura a correr. O último valor é o **socket**: um ficheiro por onde dois programas da mesma máquina falam um com o outro.
 
    ```sh
@@ -141,7 +149,7 @@ Se perderes a pasta em `OPEN_FATURA_KEYS`, por exemplo ao mudar de máquina, o p
    target/servidor/open-fatura recover-keys
    ```
 
-   Usa `OPEN_FATURA_DATABASE`, `OPEN_FATURA_KEYS` e a conta `open_fatura_checks`. Não substitui nenhum ficheiro. As que faltam ficam com o nome `1.por-confirmar`, e o programa não arranca enquanto alguém não as confirmar e lhes mudar o nome para `1.txt`. Quem altere documentos na base de dados também pode trocar lá a chave, por isso compara cada uma com a privada ou com uma cópia que não tenha estado nesse servidor. O comando diz como.
+   Usa `OPEN_FATURA_DATABASE`, `OPEN_FATURA_KEYS` e a conta `open_fatura_checks`. Não substitui nenhum ficheiro. As que faltam ficam com o nome `1.por-confirmar`, e o programa não arranca enquanto alguém não as confirmar e lhes mudar o nome para `1.txt`. Quem altere documentos na base de dados também pode trocar lá a chave, por isso compara cada uma com a privada ou com uma cópia que não tenha estado nesse servidor. O comando diz como. **Se não tiveres nem uma nem outra, não a confirmes:** fala com quem produz o programa.
 
 **Se o programa disser que `1.txt` não é a chave que a base de dados conhece** e não tiveres mexido nas chaves, não a troques. Refaz a pública a partir da privada, noutro ficheiro, e compara. Se for igual a `1.txt`, foi a base de dados que alguém alterou: guarda uma cópia dela como está e trata as empresas como paradas, como se diz [mais à frente](#sem-ninguém-pedir).
 

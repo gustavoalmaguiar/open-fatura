@@ -530,6 +530,19 @@ async fn a_lost_key_comes_back_from_the_database() {
     assert_eq!(std::fs::read(&waiting).unwrap(), made);
     let (is_right, said) = run("serve");
     assert!(!is_right && said.contains("ninguém a confirmou"), "{said}");
+    assert!(
+        said.contains("não a confirme: fale com quem produz"),
+        "{said}"
+    );
+    // With the right one there too, changing the name would lose it.
+    std::fs::write(keys.join("1.txt"), &made).unwrap();
+    let (is_right, said) = run("serve");
+    assert!(
+        !is_right && said.contains("Tire de lá 1.por-confirmar"),
+        "{said}"
+    );
+    assert!(!said.contains("no nome"), "{said}");
+    std::fs::remove_file(keys.join("1.txt")).unwrap();
     std::fs::write(&waiting, "outra coisa").unwrap();
     let (is_right, _) = run("recover-keys");
     assert!(!is_right);

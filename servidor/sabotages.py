@@ -849,6 +849,11 @@ SABOTAGES = [
     # Who made a signature
     ("any key made any signature", "motor/src/signature.rs", ".eq(start.chain(SHA1_START))", ".eq(start.chain(SHA1_START)) || true", ["--test", "unusual_series"]),
     ("a number above the key is a signature", "motor/src/signature.rs", ".filter(|it| it < key.n().as_ref())", ".filter(|_| true)", ["--test", "unusual_series"]),
+    # The private key
+    ("a private key inside a repository", "assinatura/src/key.rs", "            Ok(_) => return Ok(Some(place.into())),", "            Ok(_) => {}", ["--test", "signing"]),
+    ("only the folder itself is looked at", "assinatura/src/key.rs", "folder.ancestors()", "folder.ancestors().take(1)", ["--test", "signing"]),
+    ("a worktree is no repository", "assinatura/src/key.rs", "            Ok(_) => return Ok(Some(place.into())),", "            Ok(it) if it.is_dir() => return Ok(Some(place.into())),\n            Ok(_) => {}", ["--test", "signing"]),
+    ("a link hides the repository", "assinatura/src/key.rs", "let folder = &folder.canonicalize()?;", "let folder = &std::path::absolute(folder)?;", ["--test", "signing"]),
     # Connecting it to the database
     ("one person takes every place", "servidor/http/src/app.rs", "Places::new(limits.person, limits.room)", "Places::new(limits.person + 1000, limits.room)", ["--lib"]),
     ("each request has places of its own", "servidor/http/src/app.rs", "self.places.one_for(&person.login)", "self.places.one_for(&uuid::Uuid::new_v4().to_string())", ["--lib"]),
@@ -953,10 +958,11 @@ SABOTAGES = [
     ("the program starts with another key", "servidor/src/integrity.rs", "                Some(_) => {\n                    wrong.insert(version, WrongKey::Another);\n                }", "                Some(_) => {}", ["--test", "issuing"]),
     ("a key that is known proves nothing", "servidor/src/integrity.rs", "                Some(Ok(ours)) if ours == known => {\n                    self.keys.right().insert(version);\n", "                Some(Ok(ours)) if ours == known => {\n", ["--test", "issuing"]),
     ("a proof is forgotten", "servidor/src/integrity.rs", "WrongKey::Unproved)));\n            self.prove().await?;\n", "WrongKey::Unproved)));\n", ["--test", "migrating"]),
-    ("a key from the database is used without asking", "servidor/http/src/keys.rs", "pub(crate) const TO_CONFIRM: &str = \".por-confirmar\";", "pub(crate) const TO_CONFIRM: &str = \".txt\";", ["--test", "program"]),
+    ("a key from the database is used without asking", "servidor/http/src/keys.rs", "let name = format!(\"{version}{TO_CONFIRM}\");", "let name = format!(\"{version}.txt\");", ["--test", "program"]),
     ("a key that comes back replaces a file", "servidor/http/src/keys.rs", ".create_new(true)", ".create(true).truncate(true)", ["--test", "program"]),
     ("another key looks like the right one", "servidor/http/src/keys.rs", ".is_ok_and(|ours| ours == der)", ".is_ok()", ["--test", "program"]),
-    ("nobody says that a key waits for someone", "servidor/http/src/services.rs", "        if name.ends_with(TO_CONFIRM) {", "        if false && name.ends_with(TO_CONFIRM) {", ["--test", "program"]),
+    ("nobody says that a key waits for someone", "servidor/http/src/services.rs", "        if let Some(version) = name.strip_suffix(TO_CONFIRM) {", "        if let Some(version) = name.strip_suffix(TO_CONFIRM).filter(|_| false) {", ["--test", "program"]),
+    ("a key that waits takes the place of the right one", "servidor/http/src/services.rs", "            if folder.join(format!(\"{version}.txt\")).exists() {", "            if false && folder.join(format!(\"{version}.txt\")).exists() {", ["--test", "program"]),
     ("a missing key blames the documents", "servidor/http/src/services.rs", "\"Falta a versão {version}, que já assinou documentos.", "\"Falta a versão {version}, ou alguém alterou os documentos.", ["--lib"]),
     ("a key of any size comes back", "motor/src/signature.rs", "        rsa::PublicKey::from_public_key_der(der)\n            .ok()\n            .filter(|key| key.size() == KEY_BYTES)", "        rsa::PublicKey::from_public_key_der(der)\n            .ok()", ["--test", "unusual_series"]),
     ("the check of everything proves no key", "servidor/src/integrity.rs", "        // A key may have signed only in the middle of a series.\n        self.prove().await?;\n", "", ["--test", "issuing"]),

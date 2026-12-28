@@ -161,7 +161,7 @@ target/servidor/open-fatura migrate
 target/servidor/open-fatura serve
 ```
 
-Programa de assinatura, para experimentar. Usa sempre uma chave feita na hora, fora do repositório.
+Programa de assinatura, para experimentar. Usa sempre uma chave feita na hora, fora do repositório: dentro de um, o programa não a cria.
 
 ```sh
 mkdir -m 700 ~/open-fatura-dados ~/open-fatura-dados/assinatura
