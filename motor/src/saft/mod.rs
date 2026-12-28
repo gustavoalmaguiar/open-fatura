@@ -219,6 +219,11 @@ impl<W: Write> SaftWriter<W> {
             valid && fits(header.product_id, 255),
         )?;
         xml.text("ProductVersion", header.product_version, 30)?;
+        if let Some(comment) = header.comment {
+            // In one line, or someone could miss the rest.
+            let valid = fits(comment, 255) && !comment.contains(['\n', '\r']);
+            xml.checked("HeaderComment", comment, valid)?;
+        }
         xml.tag("</Header>\n<MasterFiles>\n")?;
         Ok(Self {
             xml,

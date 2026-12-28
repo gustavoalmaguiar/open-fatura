@@ -192,13 +192,15 @@ impl Connected {
         asking.path = asking.path.replace(EXAMPLE, &company);
         if request == Request::SignOut {
             // It would end the session that the other requests use.
-            asking = asking.without("Cookie").with("Cookie", &made_up_cookie());
+            asking = asking.cookie(&made_up_cookie());
         }
         asking
     }
 }
 
 const EXAMPLE: &str = "/companies/01980000-0000-7000-8000-000000000001";
+
+const ENTRY: &str = "Open-Fatura-Entry";
 
 /// Like the ones of the program, but nobody has this session.
 fn made_up_cookie() -> String {
@@ -346,6 +348,7 @@ impl Got {
             "signed_out",
             "try_again",
             "precondition_required",
+            "other_entry",
         ] {
             assert_ne!(content["code"], refusal, "{request:?}");
         }
@@ -389,7 +392,6 @@ impl Asking {
         let mut headers = vec![
             ("Host", "faturas.exemplo.pt".into()),
             ("Sec-Fetch-Site", "same-origin".into()),
-            ("Cookie", made_up_cookie()),
             ("Connection", "close".into()),
         ];
         if method != "GET" {
@@ -401,6 +403,19 @@ impl Asking {
             path: path.into(),
             headers,
             body: vec![],
+        }
+        .cookie(&made_up_cookie())
+    }
+
+    /// From a browser with this cookie, on a page that knows which session it is.
+    fn cookie(self, cookie: &str) -> Self {
+        let session = cookie
+            .strip_prefix("__Host-session=")
+            .and_then(Session::parse);
+        let asking = self.without("Cookie").without(ENTRY).with("Cookie", cookie);
+        match session {
+            Some(session) => asking.with(ENTRY, &session.entry()),
+            None => asking,
         }
     }
 
@@ -443,7 +458,7 @@ impl Asking {
 
     fn signed_in(self, session: &Session) -> Self {
         let cookie = format!("__Host-session={}", session.expose());
-        self.without("Cookie").with("Cookie", &cookie)
+        self.cookie(&cookie)
     }
 
     fn without(mut self, name: &str) -> Self {
@@ -725,8 +740,58 @@ async fn without_a_session_only_some_requests_get_through() {
         .body(r#"{"action": "accept", "code": "a"}"#);
     let got = server.send(&accept).await;
     got.got_through(Request::RedeemCode);
-    let got = server.send(&accept.without("Cookie")).await;
-    got.refuses(Request::RedeemCode, Code::SignedOut);
+    // Without a cookie, or if the screen says that nobody is signed in.
+    for asking in [accept.clone().without("Cookie"), accept.without(ENTRY)] {
+        let got = server.send(&asking).await;
+        got.refuses(Request::RedeemCode, Code::SignedOut);
+    }
+}
+
+/// Every request is refused if the entry isn't the one of the cookie.
+#[tokio::test]
+async fn only_the_session_that_the_screen_says_gets_through() {
+    let server = Connected::usual().await;
+    let entry = |session: &Session| session.entry();
+    let Company { ana, chefe, .. } = &server.company;
+    let mut checked = 0;
+    for &request in Request::ALL {
+        if !request.spec().errors.contains(&Code::OtherEntry) || request == Request::RedeemCode {
+            continue;
+        }
+        checked += 1;
+        let asking = server.example(request).signed_in(ana);
+        let says = |entry: &str| asking.clone().without(ENTRY).with(ENTRY, entry);
+        for wrong in [
+            &entry(chefe),
+            "",
+            "a",
+            &entry(ana).to_uppercase(),
+            &ana.expose(),
+        ] {
+            let got = server.send(&says(wrong)).await;
+            got.refuses(request, Code::OtherEntry);
+            assert_eq!(got.header("set-cookie"), None);
+        }
+        // A page from before this, or one that says it twice.
+        let twice = says(&entry(ana)).with(ENTRY, &entry(chefe));
+        for asking in [asking.clone().without(ENTRY), twice] {
+            let got = server.send(&asking).await;
+            got.refuses(request, Code::InvalidRequest);
+        }
+        // It comes before whatever else is wrong.
+        let mut other = says(&entry(chefe))
+            .without("If-Match")
+            .without("If-None-Match");
+        other.path += "?surprise=1";
+        server.send(&other).await.refuses(request, Code::OtherEntry);
+    }
+    // All but the ones about the session itself, the codes and signing in.
+    assert_eq!(checked, Request::ALL.len() - 4);
+    // Nobody signed out.
+    for session in [ana, chefe] {
+        let get = server.example(Request::GetSession).signed_in(session);
+        assert_eq!(server.send(&get).await.status, 200);
+    }
 }
 
 #[tokio::test]
@@ -786,11 +851,13 @@ async fn a_draft_only_changes_with_its_revision() {
 fn what_is_in_the_request_is_what_arrives() {
     let company = Uuid::from_u128(1);
     let id = Uuid::from_u128(2);
+    let session = Session::parse(&"a".repeat(64)).unwrap();
     let ask = |revision: (&str, &str)| {
         let (parts, ()) = HttpRequest::put(format!("/app/companies/{company}/drafts/{id}"))
             .header("Origin", HERE)
             .header("Content-Type", "application/json")
-            .header("Cookie", format!("__Host-session={}", "a".repeat(64)))
+            .header("Cookie", format!("__Host-session={}", session.expose()))
+            .header(ENTRY, session.entry())
             .header(revision.0, revision.1)
             .body(())
             .unwrap()
@@ -1386,8 +1453,9 @@ async fn a_success_is_what_the_contract_says() {
     assert_eq!(got.answers(Request::SaveDraft)["revision"], json!(1));
     let session = Session::parse(&"a".repeat(64)).unwrap();
     let cookie = session::start(&session).unwrap();
-    let got = respond(Ok(Answer::nothing().with_cookie(cookie))).await;
-    got.answers(Request::ChangePassword);
+    let entry_now = json!({"entry": session.entry()});
+    let got = respond(Answer::json(&entry_now).map(|it| it.with_cookie(cookie))).await;
+    assert_eq!(got.answers(Request::ChangePassword), entry_now);
     assert!(
         got.header("set-cookie")
             .unwrap()

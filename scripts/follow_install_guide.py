@@ -77,6 +77,7 @@ WAITING = {
 }
 # Where the guide tells people to put a value that they saw before, in an answer in JSON.
 PLACES = {
+    "<identificador da entrada>": "entry",
     "<identificador da empresa>": "company_id",
     "<identificador da série>": "id",
     "<fingerprint>": "fingerprint",

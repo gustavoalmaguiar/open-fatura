@@ -24,6 +24,7 @@ export const examples = {
           "user_code": "ana"
         }
       ],
+      "entry": "5c1f0a9be27d4f3886d1b04c7ae95f12",
       "login": "ana",
       "must_change_password": false
     },
@@ -46,6 +47,7 @@ export const examples = {
           "user_code": "ana"
         }
       ],
+      "entry": "5c1f0a9be27d4f3886d1b04c7ae95f12",
       "login": "ana",
       "must_change_password": false
     },
@@ -93,7 +95,9 @@ export const examples = {
     "status": 200
   } satisfies Example<null, T.RedeemCode, T.RedeemedCode>,
   changePassword: {
-    "answer": null,
+    "answer": {
+      "entry": "a07b3c5de9f2418c96d4e01f7b28c653"
+    },
     "body": {
       "current": "uma frase só de exemplo",
       "new": "outra frase só de exemplo"
@@ -101,8 +105,8 @@ export const examples = {
     "path": "/app/password",
     "query": null,
     "revision": null,
-    "status": 204
-  } satisfies Example<null, T.ChangePassword, null>,
+    "status": 200
+  } satisfies Example<null, T.ChangePassword, T.NewEntry>,
   getCompany: {
     "answer": {
       "address": "Avenida Inventada, 2",
@@ -1470,6 +1474,15 @@ export const problems: Record<T.Code, T.Problem> = {
     "errors": [],
     "retry_after": null,
     "status": 401,
+    "support_id": null,
+    "to_confirm": []
+  },
+  other_entry: {
+    "code": "other_entry",
+    "detail": "Entretanto, alguém entrou outra vez neste browser. Isto não foi feito. Veja com que nome está antes de continuar.",
+    "errors": [],
+    "retry_after": null,
+    "status": 409,
     "support_id": null,
     "to_confirm": []
   },
