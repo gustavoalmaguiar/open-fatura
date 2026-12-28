@@ -94,7 +94,7 @@ Está em [`servidor/http`](../servidor/http/src/app.rs) e chama-se `open-fatura`
    target/servidor/open-fatura-assinatura serve ~/open-fatura-dados/assinatura/private-key.pem 1 ~/open-fatura-dados/socket
    ```
 
-   Para experimentar, os dois programas correm com a tua conta. Numa instalação a sério, o de assinatura tem uma conta do sistema só dele. A pasta da chave é dessa conta, com permissões `700`, e o socket fica noutra pasta, onde também entra o grupo do `open-fatura`. Quem conseguir abrir o socket consegue assinar documentos.
+   Para desenvolver, os dois programas correm com a tua conta. Com faturas reais, que [só prevemos no alojamento de quem produz o programa](duvidas-at.md), o de assinatura tem uma conta do sistema só dele. A pasta da chave é dessa conta, com permissões `700`, e o socket fica noutra pasta, onde também entra o grupo do `open-fatura`. Quem conseguir abrir o socket consegue assinar documentos.
 
 5. No primeiro terminal, define as variáveis, cria as tabelas e arranca:
 
@@ -156,7 +156,7 @@ Está em [`servidor/http`](../servidor/http/src/app.rs) e chama-se `open-fatura`
    target/servidor/open-fatura create-series
    ```
 
-   O código da série tem de ser diferente dos que a empresa já usa, também noutros programas, e dos que quiser usar nas faturas a sério: `FORM2026`, por exemplo. Cada série é de um só tipo de documento. Para corrigir faturas é preciso outra, de notas de crédito (`NC`).
+   O código da série, como `FORM2026`, não se pode repetir na mesma empresa para o mesmo tipo de documento. Cada série é de um só tipo de documento. Para corrigir faturas é preciso outra, de notas de crédito (`NC`).
 
 | Variável | O que é |
 |---|---|
@@ -189,7 +189,7 @@ Uma variável começada por `OPEN_FATURA_` que o programa não conheça é recus
 - **Ninguém pede nem mostra uma palavra-passe.** Um código aparece uma só vez, e só num terminal. Nada disto se escreve nos argumentos, que qualquer pessoa na mesma máquina consegue ver.
 - **O NIF não se corrige depois**, nem o código de utilizador. Se o último algarismo do NIF não for o esperado, o comando avisa antes de continuar.
 - **Uma empresa nova fica só em modo de formação.** Os documentos servem para experimentar, e não são faturas.
-- **Todas as séries são de formação**, até o programa estar certificado. Uma série não se apaga nem muda, e o código nunca se repete na mesma empresa para o mesmo tipo de documento, nem noutro programa ([Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf), 1.8). O comando só conhece as séries deste programa, por isso não gastes numa série de formação um código que a empresa use ou venha a usar a sério. Por agora, só há faturas (`FT`), notas de crédito (`NC`), notas de débito (`ND`) e recibos (`RG`). A série de recibos já se pode criar, mas os ecrãs ainda não passam recibos.
+- **Todas as séries são de formação**, até o programa estar certificado. Uma série não se apaga nem muda, e o código nunca se repete na mesma empresa para o mesmo tipo de documento, nem noutro programa ([Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf), 1.8). O comando só conhece as séries deste programa, e não as que uma empresa tenha noutros. Por agora, só há faturas (`FT`), notas de crédito (`NC`), notas de débito (`ND`) e recibos (`RG`). A série de recibos já se pode criar, mas os ecrãs ainda não passam recibos.
 - **O código de validação** é o que a AT dá ao comunicar a série, e vai no ATCUD. Sem ele, a série fica com um que começa por `FORMACAO`, para ninguém o tomar por um da AT. Por isso, o comando recusa um assim escrito à mão. Se é obrigatório comunicar estas séries ainda está em dúvida ([6.2](duvidas-at.md)).
 - **Antes de `reset-access`, confirma por um meio em que confies que é mesmo a pessoa que o pede.** O que ele não resolve está em [base-de-dados.md](base-de-dados.md#entrar).
 
@@ -312,13 +312,13 @@ A verificação não tem um prazo, porque uma empresa grande pode demorar muito 
 
 ### Quem produz o programa
 
-Antes da certificação, todos os documentos são de formação e levam no cabeçalho os dados de quem produz o programa ([Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf), 1.5). Vão ser metidos em cada versão ao publicá-la. Não ficam na configuração, porque quem instala não os pode trocar pelos da sua empresa, nem no código, porque uma versão modificada saía com a nossa identidade. Ainda não existem ([dúvida 6.3](duvidas-at.md)). Até lá, emitir responde `no_producer`, validar um rascunho também o diz, e os registos avisam ao arrancar.
+Antes da certificação, todos os documentos são de formação e levam no cabeçalho os dados de quem produz o programa ([Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf), 1.5). Vão ser metidos em cada versão ao publicá-la. Não ficam na configuração, porque quem instala não os pode trocar, nem no código, porque uma versão modificada saía com a nossa identidade. Ainda não existem ([dúvida 6.3](duvidas-at.md)). Até lá, emitir responde `no_producer`, validar um rascunho também o diz, e os registos avisam ao arrancar.
 
 **Para experimentar a emissão**, há uma compilação com um produtor fictício. [Usa-se assim](#emitir-uma-fatura-de-formação).
 
 - **Os documentos não servem para nada**, e o programa di-lo ao arrancar.
 - **Nunca se publica.** Com otimizações, como em `--profile servidor` ou `--release`, nem compila, e o CI confirma-o.
-- **Usa uma base de dados só para isto.** Um documento não se apaga, por isso uma compilação destas não arranca com documentos de uma versão verdadeira. Uma versão normal também recusa os documentos fictícios, mesmo que ainda não emita: de outra forma, só se descobria quando saísse a primeira que emite, já com os dados de toda a gente lá dentro.
+- **Usa uma base de dados só para isto.** Um documento não se apaga, por isso uma compilação destas não arranca com documentos de uma versão verdadeira. Uma versão normal também recusa os documentos fictícios, mesmo que ainda não emita: de outra forma, só se descobria quando saísse a primeira que emite, já com outros dados lá dentro.
 
 Se dois produtores verdadeiros usarem a mesma base de dados, o programa arranca, continua as séries e avisa nos registos. Um projeto pode mudar de mãos, e quem o usa não podia ficar sem faturas por isso. Não é certo que as séries possam continuar ([dúvida 6.14](duvidas-at.md)). E o SAF-T só leva um produtor no cabeçalho, que é o da versão que o exporta.
 
@@ -375,6 +375,8 @@ Depois dos passos de [Experimentar](#experimentar), com a empresa, a sessão e a
 Está certo se `~/open-fatura-dados/fatura.pdf` abrir com "Documento emitido para fins de Formação", com os dados do produtor fictício no cabeçalho em vez dos da empresa.
 
 ## O servidor web à frente
+
+**Para desenvolver, não precisas dele.** Faz falta a quem alojar o programa para empresas, e isso só está previsto para quem o produz, depois da certificação ([dúvidas 1.1 e 2.2](duvidas-at.md)). O mesmo vale para o que aqui se diz sobre cópias de segurança e atualizações.
 
 É ele que trata do HTTPS, sem o qual o browser não guarda a sessão. O programa não acredita em nada do que ele acrescenta, como `X-Forwarded-For`, nem usa o `Host`.
 
