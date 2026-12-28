@@ -146,7 +146,7 @@ async fn what_changes_half_way_is_read_again() {
         "update customers set nif = null, name = 'Outro'",
         "update products set description = 'Outra'",
     ] {
-        let company = Company::new(&server, 1).await;
+        let company = Company::another(&server, 1).await;
         let draft = company.draft(&mut app).await;
         sender.send((company.clone(), change)).unwrap();
         let result = company.issue(&issuer, draft).await;
@@ -181,7 +181,7 @@ async fn whoever_changes_a_draft_waits_while_it_is_issued() {
         "update draft_lines set quantity = 100",
         "update drafts set date = '2999-01-01'",
     ] {
-        let company = Company::new(&server, 1).await;
+        let company = Company::another(&server, 1).await;
         let draft = company.draft(&mut app).await;
         let mut other = server.connect(APP).await;
         let (done, saved) = tokio::sync::oneshot::channel();
@@ -257,7 +257,10 @@ fn issue_all(issuer: &Arc<Issuer>, work: Vec<(Company, Uuid)>) -> JoinSet<HashMa
 /// Drafts of two companies, most of them in the same series.
 async fn work(server: &Server, drafts: usize) -> Vec<(Company, Uuid)> {
     let mut app = server.connect(APP).await;
-    let companies = [Company::new(server, 1).await, Company::new(server, 2).await];
+    let companies = [
+        Company::new(server, 1).await,
+        Company::another(server, 2).await,
+    ];
     let mut work = Vec::new();
     for number in 0..drafts {
         let (company, series) = match number % 6 {

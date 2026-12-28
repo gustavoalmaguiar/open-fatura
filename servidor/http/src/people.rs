@@ -92,9 +92,10 @@ pub(crate) fn refused(error: AccessError, chosen: &str) -> Failure {
         AccessError::Changed => Code::ChangedMeanwhile.into(),
         AccessError::Fields(problems) => invalid_fields(fields(problems)),
         // Only for whoever runs the installation, and never through a request.
-        AccessError::InvalidNif | AccessError::UnknownLogin | AccessError::UnknownCompany => {
-            Failure::internal("an error of running the installation")
-        }
+        AccessError::InvalidNif
+        | AccessError::UnknownLogin
+        | AccessError::UnknownCompany
+        | AccessError::AnotherCompany => Failure::internal("an error of running the installation"),
         AccessError::Invalid(_) => Failure::internal("a rule of the tables refused it"),
     }
 }

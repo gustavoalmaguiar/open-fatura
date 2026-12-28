@@ -501,7 +501,7 @@ async fn only_prints_what_was_issued() {
     assert!(not_found(&it.try_print(draft).await));
     let document = it.it.issue().await;
     // Someone from another company.
-    let other = common::Company::new(&it.it.server, 1).await;
+    let other = common::Company::another(&it.it.server, 1).await;
     let stranger = PrintRequest {
         session: &other.ana,
         ..it.request(document.id)

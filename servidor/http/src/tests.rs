@@ -75,6 +75,8 @@ impl Place {
 
     async fn with(sign: fn(&common::Server) -> Signing) -> Self {
         let postgres = common::Server::new().await;
+        // The tests share this one, each with its own company.
+        postgres.let_companies_share().await;
         let signing = sign(&postgres);
         Self {
             outside: outside(&postgres, &signing),
