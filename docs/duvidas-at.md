@@ -190,7 +190,7 @@ A AT não respondeu a esta parte, nem à 6.3 e à 6.6: disse que a formação é
 **Antes do certificado, não se comunica nenhuma.** Quem desenvolve cria séries sem o código da AT, e o programa põe um que começa por `FORMACAO`, para ninguém o tomar por um da AT. Depois do certificado, prevemos comunicá-las com o tipo F e tratar os documentos como os outros. Esta escolha é nossa. O ficheiro SAF-T deles leva no cabeçalho os dados de quem produz o programa, como os próprios documentos (Despacho, 1.5), embora a AT diga que esses campos são do sujeito passivo (pergunta frequente 2745).
 
 **6.3. Que dados de quem produz o programa vão no cabeçalho, se for uma pessoa e não uma empresa?**
-Por agora, só está escolhido de onde vêm: são metidos em cada versão ao publicá-la. Não estão na configuração, porque quem instala não os pode trocar pelos da sua empresa, nem no código, para uma versão modificada não sair com a nossa identidade. Uma versão sem eles não emite.
+Por agora, só está escolhido de onde vêm: entram na versão que o produtor compila para o seu alojamento, que não se publica. Não estão na configuração, para ninguém os trocar, nem no código, para uma versão modificada não sair com a nossa identidade. Uma versão sem eles não emite.
 
 **6.4. Faturas antigas importadas só para consulta têm de voltar a sair no SAF-T?** (Despacho, 2.6.6)
 **Resposta: sim.** O programa ainda não importa faturas. Quando o fizer, tem de as exportar.
