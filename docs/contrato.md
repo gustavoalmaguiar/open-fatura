@@ -281,7 +281,7 @@ Com `training` a `true`, o ecrã mostra isto ao lado do botão, antes de qualque
 
 > **Só para desenvolver, com dados inventados.** Não o entregue à AT nem ao contabilista. Os documentos não são faturas.
 
-O nome também o diz, porque o ficheiro sai do ecrã e pode chegar a quem nunca viu o aviso: `TESTE-SAFT-599999993-2026-11.xml`. Leva o NIF da empresa, para quem tem várias não os confundir. Lá dentro, o cabeçalho tem os dados de quem produz o programa, e não os da empresa. Não sabemos se o portal da AT recusa um ficheiro destes ([dúvida 6.15](duvidas-at.md)), por isso o programa não promete que alguém trave o engano.
+O nome também o diz, porque o ficheiro sai do ecrã e pode chegar a quem nunca viu o aviso: `TESTE-SAFT-599999993-2026-11.xml`. Leva o NIF da empresa, para quem tem várias não os confundir. Lá dentro, o cabeçalho tem a mesma frase, e os dados de quem produz o programa em vez dos da empresa. Não sabemos se o portal da AT recusa um ficheiro destes ([dúvida 6.15](duvidas-at.md)), por isso o programa não promete que alguém trave o engano.
 
 #### Quando não há ficheiro
 

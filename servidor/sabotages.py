@@ -1331,4 +1331,8 @@ SABOTAGES = [
     ("QR code of something else", "impressao/src/lib.rs", "QrDrawing::new(&sheet.qr)", "QrDrawing::new(&sheet.atcud)", ["-p", "open-fatura-impressao", "--test", "printing", "does_what"]),
     ("sheet with something that nobody prints", "servidor/protocol/src/printing.rs", "#[serde(deny_unknown_fields)]\npub struct Sheet {", "pub struct Sheet {", ["-p", "open-fatura-impressao", "--test", "printing", "does_what"]),
     ("reason lost when a sheet is refused", "servidor/protocol/src/printing.rs", "    let _ = writeln!(io::stderr(), \"{why}\");\n", "    let _ = why;\n", ["-p", "open-fatura-impressao", "--test", "printing", "does_what"]),
+    ("a file without a certificate doesn't say so", "servidor/src/saft.rs", "comment: comment(CERTIFICATE)", "comment: comment(CERTIFICATE).filter(|_| false)", ["--test", "saft"]),
+    ("a certified program warns too", "servidor/src/saft.rs", "(certificate == 0).then_some(WITHOUT_CERTIFICATE)", "(certificate < 10_000).then_some(WITHOUT_CERTIFICATE)", ["--lib"]),
+    ("a comment in many lines", "motor/src/saft/mod.rs", "fits(comment, 255) && !comment.contains(['\\n', '\\r'])", "fits(comment, 255)", ["-p", "open-fatura-motor", "--test", "saft"]),
+    ("a comment that is too long", "motor/src/saft/mod.rs", "fits(comment, 255) && ", "", ["-p", "open-fatura-motor", "--test", "saft"]),
 ]
