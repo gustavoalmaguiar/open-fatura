@@ -1,0 +1,195 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! What the screens ask about a receipt before issuing it. Every other test that issues one also asks first, and
+//! compares the two answers (`Receipts::issue`).
+
+use super::*;
+use open_fatura_servidor::{ReceiptCheck, ReceiptTotals};
+
+impl Receipts {
+    async fn check(
+        &self,
+        id: Uuid,
+        content: &ReceiptContent,
+    ) -> Result<ReceiptCheck, ReceiptError> {
+        let company = &self.it.company;
+        let check = self
+            .it
+            .issuer
+            .check_receipt(company.id, &company.ana, id, content);
+        check.await
+    }
+}
+
+#[tokio::test]
+async fn asking_says_what_the_receipt_would_have() {
+    let mut it = receipts().await;
+    let invoice = it.it.issue().await;
+    let content = ReceiptContent {
+        payments: vec![it.payment("100"), it.payment("5.02")],
+        withholdings: vec![withheld("24.15")],
+        ..it.content(&[(&invoice, TOTAL)])
+    };
+    let expected = ReceiptCheck {
+        date: Some(it.today.clone()),
+        problems: Vec::new(),
+        to_confirm: Vec::new(),
+        repeated: Vec::new(),
+        totals: Some(ReceiptTotals {
+            total: TOTAL.into(),
+            received: "105.02".into(),
+            withheld: "24.15".into(),
+        }),
+    };
+    // Whoever only reads can ask too.
+    let reader = it.it.company.invite(&mut it.it.app, "rui", "reader").await;
+    let company = it.it.company.clone();
+    for session in [&company.ana, &reader] {
+        let check = it
+            .it
+            .issuer
+            .check_receipt(company.id, session, Uuid::now_v7(), &content);
+        assert_eq!(check.await.unwrap(), expected);
+    }
+    // Nothing was saved, and no number was used.
+    assert_eq!(it.count("receipts").await, 0);
+    assert_eq!(it.count("audit_log where action like '%receipt%'").await, 0);
+    let id = Uuid::now_v7();
+    let issued = it.it.issuer.issue_receipt(it.request(id, &content)).await;
+    assert_eq!(issued.unwrap().receipt.document_number, "RG R/1");
+    // Whatever it has, because there is nothing left to ask.
+    for content in [&content, &it.content(&[(&invoice, "1")])] {
+        let check = it.check(id, content).await;
+        assert!(
+            matches!(check, Err(ReceiptError::AlreadyIssued)),
+            "{check:?}"
+        );
+    }
+    // Nobody finds out anything about another company.
+    let other = common::Company::new(&it.it.server, 1).await;
+    let check = it
+        .it
+        .issuer
+        .check_receipt(other.id, &other.ana, Uuid::now_v7(), &content);
+    let codes: Vec<_> = check
+        .await
+        .unwrap()
+        .problems
+        .iter()
+        .map(|it| (it.code, it.field))
+        .collect();
+    let expected = [
+        (Code::NotFound, "series_id"),
+        (Code::NotFound, "lines.document_id"),
+    ];
+    assert_eq!(codes, expected);
+}
+
+/// The screen asks while someone is still writing.
+#[tokio::test]
+async fn asking_too_early_says_what_is_missing() {
+    let mut it = receipts().await;
+    let invoice = it.it.issue().await;
+    let right = it.content(&[(&invoice, "20")]);
+    let whole = |total: &str, received: &str, withheld: &str| {
+        Some(ReceiptTotals {
+            total: total.into(),
+            received: received.into(),
+            withheld: withheld.into(),
+        })
+    };
+    let cases = [
+        (
+            ReceiptContent {
+                date: Some("2026-02-30".into()),
+                ..right.clone()
+            },
+            None,
+            whole("20.00", "20.00", "0.00"),
+        ),
+        // They can be added up, although they aren't the same.
+        (
+            ReceiptContent {
+                payments: vec![it.payment("5")],
+                ..right.clone()
+            },
+            Some(&it.today),
+            whole("20.00", "5.00", "0.00"),
+        ),
+        (
+            ReceiptContent {
+                payments: vec![it.payment("")],
+                ..right.clone()
+            },
+            Some(&it.today),
+            None,
+        ),
+        (
+            ReceiptContent {
+                lines: vec![right.lines[0].clone(); 2001],
+                ..right.clone()
+            },
+            None,
+            None,
+        ),
+    ];
+    for (content, date, totals) in cases {
+        let check = it.check(Uuid::now_v7(), &content).await.unwrap();
+        assert!(!check.problems.is_empty(), "{check:?}");
+        assert_eq!((check.date.as_ref(), check.totals), (date, totals));
+    }
+}
+
+/// The screen shows it before anyone writes anything.
+#[tokio::test]
+async fn asking_also_says_that_this_version_does_not_issue() {
+    let mut it = receipts().await;
+    let invoice = it.it.issue().await;
+    let content = it.content(&[(&invoice, "20")]);
+    let nobody = Producer {
+        name: String::new(),
+        ..common::producer()
+    };
+    let keys = Keys::from([(1, it.it.signing.key())]);
+    let pool = it.it.server.pool(APP).await;
+    let issuer = Issuer::new(pool, keys, it.it.signing.program(), nobody)
+        .await
+        .unwrap();
+    let company = &it.it.company;
+    let check = issuer.check_receipt(company.id, &company.ana, Uuid::now_v7(), &content);
+    let problems = check.await.unwrap().problems;
+    let codes: Vec<_> = problems.iter().map(|it| (it.code, it.field)).collect();
+    assert_eq!(codes, [(Code::NoProducer, "")]);
+}
+
+/// Half of the answer from before a receipt and half from after would look like a change in the database.
+#[tokio::test(flavor = "multi_thread")]
+async fn asking_while_someone_issues_never_stops_the_company() {
+    let mut it = receipts().await;
+    let invoice = it.it.issue().await;
+    let content = it.content(&[(&invoice, "0.01")]);
+    let issuing = tokio::spawn({
+        let (issuer, company) = (Arc::clone(&it.it.issuer), it.it.company.clone());
+        let content = content.clone();
+        async move {
+            for _ in 0..60 {
+                let request = ReceiptRequest {
+                    company: company.id,
+                    session: &company.ana,
+                    receipt: Uuid::now_v7(),
+                    content: &content,
+                    confirmed: &[ReceiptWarning::RepeatedReceipt],
+                };
+                issuer.issue_receipt(request).await.unwrap();
+            }
+        }
+    });
+    let mut asked = 0;
+    while !issuing.is_finished() {
+        let check = it.check(Uuid::now_v7(), &content).await.unwrap();
+        assert_eq!(check.problems, []);
+        asked += 1;
+    }
+    issuing.await.unwrap();
+    assert!(asked > 10, "{asked}");
+    assert!(!it.it.is_stopped().await);
+}

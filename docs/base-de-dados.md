@@ -235,6 +235,14 @@ O recibo copia os dados do cliente da fatura mais recente que liquida, e dá sem
 
 Anular um recibo segue as mesmas regras de uma fatura, e o que ele liquidou volta a faltar.
 
+### Verificar sem emitir
+
+`Issuer::check_receipt` diz o que está errado num recibo, o que é preciso confirmar, a data que teria e os totais. Não grava nada, não bloqueia ninguém, e quem só lê também pode perguntar.
+
+- **Usa as mesmas regras da emissão** (`examine`), por isso o que passa aqui é emitido, se nada mudar entretanto. Quase todos os testes que emitem um recibo perguntam antes e comparam as duas respostas.
+- **Lê tudo do mesmo instante.** Se alguém emitir outro recibo a meio, metade da resposta de antes e metade de depois parecia uma alteração na base de dados, e parava a empresa sem razão.
+- **Um recibo que já existe** dá sempre `AlreadyIssued`, mesmo com outro conteúdo.
+
 ### Ver os recibos e o que falta receber
 
 - **`Issuer::receipt`** lê um recibo e confere-o. Se foi alterado, não o mostra, e a empresa pára. Os outros continuam a ver-se.
