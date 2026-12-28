@@ -8,7 +8,7 @@ use base64ct::{Base64, Encoding};
 use rsa::BoxedUint;
 use rsa::hazmat::rsa_encrypt;
 use rsa::pkcs1v15::{Signature, VerifyingKey};
-use rsa::pkcs8::DecodePublicKey;
+use rsa::pkcs8::{DecodePublicKey, EncodePublicKey};
 use rsa::signature::{SignatureEncoding, Verifier};
 use rsa::traits::PublicKeyParts;
 use rust_decimal::Decimal;
@@ -128,6 +128,13 @@ impl PublicKey {
             .filter(|key| key.size() == KEY_BYTES)
             .map(|key| Self(VerifyingKey::new(key)))
             .ok_or(SignatureError::InvalidKey)
+    }
+
+    /// The key as it's in `openssl pkey -pubin -outform der`, which is always the same for the same key.
+    pub fn to_der(&self) -> Result<Vec<u8>, SignatureError> {
+        let der = self.0.to_public_key_der();
+        der.map(|it| it.into_vec())
+            .map_err(|_| SignatureError::InvalidKey)
     }
 
     /// Checks the signature of one document. To check a series, pass each signature on as the
