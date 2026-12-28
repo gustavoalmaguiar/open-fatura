@@ -180,6 +180,31 @@ async fn asking_without_a_series_still_says_the_day() {
     }
 }
 
+/// Nobody fills in the rest only to find out at the end that nothing can be issued.
+#[tokio::test]
+async fn a_stopped_company_says_it_even_without_a_series() {
+    let mut it = receipts().await;
+    let (changed, invoice) = (it.it.issue().await, it.it.issue().await);
+    it.tamper(&format!(
+        "update documents set customer_name = 'Outro' where id = '{}'",
+        changed.id
+    ))
+    .await;
+    assert!(!it.verify().await.is_empty());
+    let right = it.content(&[(&invoice, "20")]);
+    for series_id in [right.series_id, Uuid::now_v7(), it.it.company.series[0]] {
+        let content = ReceiptContent {
+            series_id,
+            ..right.clone()
+        };
+        let result = it.issue(&content).await;
+        assert!(
+            matches!(result, Err(ReceiptError::Other(IssueError::Stopped))),
+            "{result:?}"
+        );
+    }
+}
+
 /// An invoice from before the rules of today has something that a receipt can't have. Someone has to know it, and
 /// it isn't a failure of the program.
 #[tokio::test]
