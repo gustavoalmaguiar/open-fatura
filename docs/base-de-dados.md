@@ -417,7 +417,7 @@ Uma lista não confere se os documentos foram alterados. Antes de mostrar ou imp
 
 `Issuer::print` devolve o PDF de um documento emitido. Usa só o que ficou gravado, e confere-o antes: um documento alterado não se imprime, e a empresa pára. Se o cliente mudar de morada, a 2.ª via mantém a antiga. Qualquer pessoa da empresa o pode pedir.
 
-**Quem escreve e quem desenha.** O servidor decide todas as palavras, em `servidor/src/print.rs`. Um programa à parte, em `impressao/`, só as põe na página. Corre uma vez por documento, recebe texto e devolve o PDF. Assim, uma falha a desenhar nunca pára quem emite faturas, e o servidor não fica com as 290 bibliotecas de que o desenho precisa.
+**Quem escreve e quem desenha.** O servidor decide todas as palavras, em `servidor/src/print.rs`. Um programa à parte, em `impressao/`, só as põe na página. Corre uma vez por documento, recebe texto e devolve o PDF. Assim, uma falha a desenhar nunca pára quem emite faturas, e o servidor não fica com as 290 bibliotecas de que o desenho precisa. O que um diz ao outro está em [assinar-e-imprimir.md](assinar-e-imprimir.md).
 
 | O que aparece | De onde vem |
 |---|---|

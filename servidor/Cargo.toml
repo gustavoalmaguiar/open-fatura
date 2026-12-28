@@ -13,6 +13,7 @@ workspace = true
 
 [dependencies]
 open-fatura-motor = { path = "../motor" }
+open-fatura-servidor-protocol = { path = "protocol" }
 argon2 = { version = "=0.6.0", default-features = false, features = ["alloc", "zeroize"] }
 getrandom = "=0.4.4"
 serde = { version = "=1.0.230", features = ["derive"] }
