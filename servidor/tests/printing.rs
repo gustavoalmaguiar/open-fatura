@@ -752,8 +752,8 @@ async fn letters_that_cannot_be_printed_are_not_issued() {
         .execute("set session_replication_role = replica")
         .await
         .unwrap();
-    for nif in ["\\u200b\\u00ad", "599999993\\u200b", "599999993\\u00a0"] {
-        let sql = format!("update customers set country = 'ES', nif = E'{nif}'");
+    for text in ["\\u200b\\u00ad", "599999993\\u200b", "599999993\\u00a0"] {
+        let sql = format!("update customers set country = 'ES', nif = E'{text}'");
         admin
             .execute(sqlx::raw_sql(AssertSqlSafe(sql)))
             .await
@@ -767,7 +767,7 @@ async fn letters_that_cannot_be_printed_are_not_issued() {
                     "CustomerTaxID"
                 )))
             ),
-            "{nif}: {result:?}"
+            "{text}: {result:?}"
         );
     }
     it.run("update customers set name = 'Cliente de Exemplo', nif = '599999993', country = 'PT'")

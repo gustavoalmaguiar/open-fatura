@@ -1094,8 +1094,9 @@ async fn customers_with_documents_keep_their_identity() {
         let change = name.replace("set", &format!("set nif = '{blank}',"));
         refused(&mut app, &change, "customers_nif_check").await;
     }
-    // Nor one that nobody sees. It could never be corrected, and this customer never invoiced again.
-    let unseen = "the NIF has a letter that nobody sees";
+    // Nor one that nobody sees or that the PDF can't write. It could never be corrected, and this customer
+    // never invoiced again.
+    let unseen = "the NIF has a letter that an invoice could not show";
     for blank in [
         " ",
         "\t",
@@ -1103,6 +1104,8 @@ async fn customers_with_documents_keep_their_identity() {
         "\u{200b}",
         "599999993\u{200b}",
         "\u{a0}599999993",
+        "599999993\u{80}",
+        "５９９９９９９９３",
     ] {
         let change = name.replace("set", &format!("set nif = '{blank}',"));
         refused(&mut app, &change, unseen).await;
@@ -1140,20 +1143,28 @@ async fn customers_with_documents_keep_their_identity() {
     .await;
 }
 
-/// The same letters that the printing program leaves out, and the spaces.
+/// Whatever the table takes, an invoice has to be able to show. If the font loses a letter, this fails.
 #[tokio::test]
-async fn the_table_knows_every_letter_that_nobody_sees() {
+async fn a_nif_only_has_letters_that_can_be_printed() {
     let server = two_companies().await;
     let mut app = server.connect(APP).await;
     let sql = "select n from generate_series(1, 1114111) n
-        where n not between 55296 and 57343 and has_unseen_letter(chr(n)) order by n";
+        where n not between 55296 and 57343 and nif_can_be_printed(chr(n)) order by n";
     let found: Vec<i32> = sqlx::query_scalar(sql).fetch_all(&mut app).await.unwrap();
-    let unseen = |it: &char| it.is_whitespace() || open_fatura_impressao::is_invisible(*it);
-    let expected: Vec<i32> = ('\u{1}'..=char::MAX)
-        .filter(unseen)
-        .map(|it| u32::from(it).try_into().unwrap())
+    let found: Vec<char> = found
+        .into_iter()
+        .map(|it| char::from_u32(it.try_into().unwrap()).unwrap())
         .collect();
-    assert_eq!(found, expected);
+    for it in &found {
+        let shows = open_fatura_impressao::can_print(*it)
+            && !open_fatura_impressao::is_invisible(*it)
+            && !it.is_whitespace();
+        assert!(shows, "{:#06x}", u32::from(*it));
+    }
+    // The ones of other countries too: a Mexican one can have these two.
+    for it in ('!'..='~').chain(['Ñ', '&', 'É', 'Ω', 'Б']) {
+        assert!(found.contains(&it), "{it}");
+    }
 }
 
 /// Despacho n.º 8632/2014, 3.3.5.

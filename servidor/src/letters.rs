@@ -81,7 +81,8 @@ fn is_blank(text: &str) -> bool {
     !text.is_empty() && text.chars().all(is_unseen)
 }
 
-/// Whether nobody would see it. The table of the customers has the same list, in `has_unseen_letter`.
+/// Whether nobody would see it. The table of the customers refuses these and more, in
+/// `nif_can_be_printed`.
 fn is_unseen(character: char) -> bool {
     character.is_whitespace() || is_in(&INVISIBLE, character)
 }

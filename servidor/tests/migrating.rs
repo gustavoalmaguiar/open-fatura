@@ -151,6 +151,7 @@ async fn new_documents_have_the_same_bytes() {
     assert!(DOCUMENT.contains(&taxes[0]));
     let without_odd_letters = |text: &str| {
         text.replace("{name}", "Cliente de Exemplo")
+            .replace("{nif}", "599999993")
             .replace("hora 😀", "h")
             .replace("Reuniões 🎂", "Reuniões")
     };
