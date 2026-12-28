@@ -165,13 +165,16 @@ class Night(unittest.TestCase):
 class Caught(unittest.TestCase):
     """The file with the test that noticed each one the last time."""
 
-    # Says which tests it was asked for. Only `slow` notices.
+    # Says which tests it was asked for. Only `slow` notices, and `tests::always` fails even when all is well.
     CARGO = """#!/bin/sh
 case "$*" in *--no-run*) exit 0;; esac
 echo "$*" >> asked.txt
+case "$*" in *"--exact tests::always"*) echo "test tests::always ... FAILED"; exit 101;; esac
 [ "$(cat servidor/src/code.rs)" = good ] || case "$*" in
     *"--exact slow"*|*--lib) echo "test slow ... FAILED"; exit 101;;
 esac
+echo "test slow ... ok"
+echo "test other ... ok"
 echo "test result: ok. 2 passed; 0 failed"
 """
 
@@ -220,7 +223,6 @@ echo "test result: ok. 2 passed; 0 failed"
         # One that isn't in the list, and what says nothing about who notices.
         found["gone"] = {"result": "caught by slow", "seconds": 1}
         results.write_text(json.dumps(found))
-        self.learn_everything()
         self.assertEqual(self.run_it("--learn", str(results))[0], 0)
         self.assertEqual(json.loads(self.file.read_text()), {"one": "slow"})
         other = "caught by elsewhere. But it isn't noticed by what the entry says: --lib"
@@ -241,27 +243,26 @@ echo "test result: ok. 2 passed; 0 failed"
         self.run_it("--learn", str(results), str(more))
         self.assertEqual(json.loads(self.file.read_text()), {"one": "slow", "two": "other"})
 
-    def learn_everything(self):
-        """Without leaving any out, to see what each one learns."""
-        program = self.folder / "scripts" / "sabotage.py"
-        text = program.read_text()
-        self.assertEqual(text.count("extra = len(known) - "), 1)
-        program.write_text(text.replace("extra = len(known) - ", "extra = 0 * "))
-
-    def test_what_is_missing_says_nothing(self):
-        entries = [(str(number), "servidor/src/code.rs", "good", "bad", ["--lib"]) for number in range(60)]
+    def test_what_the_file_has_does_not_say_which_ones_escape(self):
+        entries = [(str(number), "servidor/src/code.rs", "good", "bad", ["--lib"]) for number in range(6)]
         file = self.folder / "servidor" / "sabotages.py"
         file.write_text(f"PACKAGES = []\nSABOTAGES = {entries!r}\n")
-        results = self.folder / "results.json"
-        results.write_text(json.dumps({entry[0]: {"result": "caught by slow", "seconds": 1} for entry in entries}))
-        missing = []
-        for _ in range(4):
-            self.assertEqual(self.run_it("--learn", str(results))[0], 0)
-            known = json.loads(self.file.read_text())
-            self.assertEqual(len(known), 57)
-            missing.append(frozenset({entry[0] for entry in entries} - known.keys()))
-        # Not always the same ones.
-        self.assertGreater(len(set(missing)), 1)
+        noticed = {"0": "slow", "1": "slow", "2": "other"}
+        results = {name: {"result": f"caught by {test}", "seconds": 1} for name, test in noticed.items()}
+        results["3"] = {"result": "*** NOT CAUGHT ***", "seconds": 1}
+        results["4"] = {"result": "HUNG for 300 s", "seconds": 1}
+        (self.folder / "results.json").write_text(json.dumps(results))
+        self.assertEqual(self.run_it("--learn", str(self.folder / "results.json"))[0], 0)
+        # Every one that ran is there. The last one never did.
+        expected = {"0": "slow", "1": "slow", "2": "other", "3": "slow", "4": "slow"}
+        self.assertEqual(json.loads(self.file.read_text()), expected)
+
+    def test_one_that_already_fails_proves_nothing(self):
+        # It isn't among the tests of the entry, so those don't say it.
+        self.file.write_text('{"one": "tests::always"}')
+        code, said, _ = self.run_it()
+        self.assertEqual(code, 0, said)
+        self.assertIn("one: caught by slow. But the one in sabotages-caught.json already fails without it", said)
 
     def test_the_check_notices_what_can_no_longer_be_true(self):
         for text, reason in (
@@ -274,6 +275,16 @@ echo "test result: ok. 2 passed; 0 failed"
                 code, said, _ = self.run_it("--check")
                 self.assertEqual(code == 0, reason is None, said)
                 self.assertIn(reason or "all of them apply", said)
+
+
+    def test_the_check_says_what_to_do(self):
+        code = self.folder / "servidor" / "src" / "code.rs"
+        code.write_text("good good")
+        _, said, _ = self.run_it("--check")
+        self.assertIn("one: its text is 2 times in servidor/src/code.rs. Say where that protection is now", said)
+        code.unlink()
+        _, said, _ = self.run_it("--check")
+        self.assertIn("one: servidor/src/code.rs doesn't exist. Say where that protection is now", said)
 
 
 class OnRequest(unittest.TestCase):

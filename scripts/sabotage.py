@@ -29,8 +29,9 @@ it was. An entry stays in its part when others come and go.
 
 Next to the list, sabotages-caught.json has the test that noticed each one the last time. It runs before the
 tests of the entry, and when it still notices, nothing else has to run. --learn writes there what the files
-of --results say. Nobody has to do it for a new entry: without it, it only takes longer. Some are always
-left out, whatever happened with them, or the ones that are missing would be the ones that nothing notices.
+of --results say. Nobody has to do it for a new entry: without it, it only takes longer. For one that nothing
+noticed, it writes a test that notices others like it. Everyone can read that file, and neither what it has
+nor what is missing says where a protection may be.
 
 --discreet is for a log that everyone can read. One that isn't caught says where a protection may be missing,
 so it only counts them. It doesn't name the caught ones either, or the one left out would be the other. And
@@ -44,11 +45,9 @@ take a few GB each. They make the next run faster, and can be deleted.
 import argparse
 import fcntl
 import json
-import math
 import os
 import platform
 import queue
-import random
 import re
 import runpy
 import shutil
@@ -94,18 +93,17 @@ PROBLEMS = {
 }
 
 NOT_CAUGHT = "*** NOT CAUGHT ***"
+MOVED = "Say where that protection is now. Only take the entry out if the protection no longer exists"
 
 running = set()
 stopping = False
 # The signal can arrive while this same thread has it.
 starting = threading.RLock()
-# One in how many is always missing from the file with the tests, chosen by chance.
-LEFT_OUT = 20
 # How long each group of tests takes when nothing is broken, by its arguments. Only one copy finds out.
 times = {}
 timing = defaultdict(threading.Lock)
-# The ones that have no tests, such as when someone gives another name to one.
-empty = set()
+# The ones that passed in each group.
+passed = {}
 # The names of the functions in each group of files, to look for a test there.
 functions = {}
 
@@ -223,9 +221,8 @@ def patience(copy, arguments):
                 said = (copy / "target" / "tests.log").read_text().partition("\nfailures:\n")[2][:1500]
                 return None, f"THE TESTS ALREADY FAIL WITHOUT IT: {problem or ', '.join(failed)}\n{said}"
             times[tuple(arguments)] = time.monotonic() - start
-            ran = re.findall(r"^test result: ok\. (\d+) passed", (copy / "target" / "tests.log").read_text(), re.M)
-            if not any(map(int, ran)):
-                empty.add(tuple(arguments))
+            said = (copy / "target" / "tests.log").read_text()
+            passed[tuple(arguments)] = set(re.findall(r"^test (\S+) \.\.\. ok$", said, re.MULTILINE))
         return max(SHORTEST_WAIT, PATIENCE * times[tuple(arguments)]), None
 
 
@@ -239,14 +236,19 @@ def sabotage(entry, copies):
         if original.count(old) != 1:
             return "DOES NOT APPLY, the code changed after the run started"
         note = ""
-        # First the test that noticed the last time, then the ones in the list, and then all of them. The first
-        # one is among the ones in the list, so those say whether it can be trusted.
+        # First the test that noticed the last time, then the ones in the list, and then all of them.
         attempts = [([*arguments, "--", "--exact", CAUGHT[name]], arguments)] if name in CAUGHT else []
         for attempt, group in [*attempts, *([(arguments, arguments)] if arguments else []), ([], [])]:
             path.write_text(original)
             limit, problem = patience(copy, group)
             if problem:
                 return problem
+            if attempt != group and CAUGHT[name] not in passed[tuple(group)]:
+                # It isn't one of those, so nobody knows yet if it passes without anything broken.
+                limit, problem = patience(copy, attempt)
+                if problem:
+                    note = f". But the one in {CAUGHT_FILE.name} already fails without it: {CAUGHT[name]}"
+                    continue
             path.write_text(original.replace(old, new))
             failed, problem = failures(copy, attempt, limit)
             if failed:
@@ -259,7 +261,7 @@ def sabotage(entry, copies):
             if attempt != group:
                 note = f". But not by the one in {CAUGHT_FILE.name}: {CAUGHT[name]}"
             else:
-                missing = "there is no such test as" if tuple(attempt) in empty else "it isn't noticed by"
+                missing = "it isn't noticed by" if passed[tuple(attempt)] else "there is no such test as"
                 note = f". But {missing} what the entry says: {' '.join(attempt)}"
         return NOT_CAUGHT
     finally:
@@ -302,11 +304,14 @@ def stale():
 def learn(files):
     """Keeps the test that noticed each entry, from files of --results."""
     entries = {entry[0]: entry for entry in LIST["SABOTAGES"]}
-    noticed = {}
+    noticed, tried = {}, set()
     for file in files:
         for name, found in json.loads(file.read_text()).items():
             is_caught, _, tests = found["result"].partition("caught by ")
-            if name in entries and tests and not is_caught:
+            if name not in entries:
+                continue
+            tried.add(name)
+            if tests and not is_caught:
                 tests = tests.partition(". But ")[0].split(", ")
                 noticed[name] = [test for test in tests if has_test(entries[name][4], test)]
     others = Counter(test for tests in noticed.values() for test in tests)
@@ -315,10 +320,13 @@ def learn(files):
         if tests and known.get(name) not in tests:
             # The one that notices the fewest others says more about this one.
             known[name] = min(tests, key=lambda test: (others[test], test))
-    # By chance and not by a rule, because anyone could apply a rule and see who else is missing.
-    extra = len(known) - (len(entries) - math.ceil(len(entries) / LEFT_OUT))
-    for name in random.sample(sorted(known), max(0, extra)):
-        del known[name]
+    for name in sorted(tried - known.keys()):
+        # The one that notices the most of the same file, or of the same tests. If it's wrong, the others follow.
+        _, file, _, _, arguments = entries[name]
+        same = [other for other in known if entries[other][4] == arguments]
+        like = [known[other] for other in same if entries[other][1] == file] or [known[other] for other in same]
+        if like:
+            known[name] = Counter(sorted(like)).most_common(1)[0][0]
     CAUGHT_FILE.write_text(json.dumps(dict(sorted(known.items())), indent=0, ensure_ascii=False) + "\n")
     print(f"{len(known)} of {len(entries)} have the test that notices them")
 
@@ -383,9 +391,11 @@ def main():
     wrong = [f"{name}: repeated" for name in sorted(set(names)) if names.count(name) > 1]
     for name, file, old, _, _ in entries:
         # In two places, breaking both could hide that nothing tests one of them.
-        times = (ROOT / file).read_text().count(old)
-        if times != 1:
-            wrong.append(f"{name}: its text is {times} times in {file}")
+        times = (ROOT / file).read_text().count(old) if (ROOT / file).exists() else None
+        if times is None:
+            wrong.append(f"{name}: {file} doesn't exist. {MOVED}")
+        elif times != 1:
+            wrong.append(f"{name}: its text is {times} times in {file}. {MOVED}")
     if options.check:
         # In a run it's only slower, because the tests of the entry come next.
         wrong += stale()
