@@ -145,7 +145,7 @@ Ainda não serve para faturar: o programa não está certificado pela AT e não 
    target/servidor/open-fatura create-series
    ```
 
-   O código da série tem de ser diferente dos que a empresa já usa, também noutros programas, e dos que quiser usar nas faturas a sério: `FORM2026`, por exemplo. Cada série é de um só tipo de documento. Para corrigir faturas é preciso outra, de notas de crédito (`NC`).
+   O código da série tem de ser diferente dos que a empresa já usa, também noutros programas, e dos que quiser usar nas faturas a sério: `FORM2026`, por exemplo. Cada série é de um só tipo de documento. Para corrigir faturas é preciso outra, de notas de crédito (`NC`), e para passar recibos uma de recibos (`RG`).
 
 | Variável | O que é |
 |---|---|
@@ -178,7 +178,7 @@ Uma variável começada por `OPEN_FATURA_` que o programa não conheça é recus
 - **Ninguém pede nem mostra uma palavra-passe.** Um código aparece uma só vez, e só num terminal. Nada disto se escreve nos argumentos, que qualquer pessoa na mesma máquina consegue ver.
 - **O NIF não se corrige depois**, nem o código de utilizador. Se o último algarismo do NIF não for o esperado, o comando avisa antes de continuar.
 - **Uma empresa nova fica só em modo de formação.** Os documentos servem para experimentar, e não são faturas.
-- **Todas as séries são de formação**, até o programa estar certificado. Uma série não se apaga nem muda, e o código nunca se repete na mesma empresa para o mesmo tipo de documento, nem noutro programa ([Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf), 1.8). O comando só conhece as séries deste programa, por isso não gastes numa série de formação um código que a empresa use ou venha a usar a sério. Por agora, só há faturas (`FT`), notas de crédito (`NC`), notas de débito (`ND`) e recibos (`RG`). A série de recibos já se pode criar, mas os ecrãs ainda não passam recibos.
+- **Todas as séries são de formação**, até o programa estar certificado. Uma série não se apaga nem muda, e o código nunca se repete na mesma empresa para o mesmo tipo de documento, nem noutro programa ([Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf), 1.8). O comando só conhece as séries deste programa, por isso não gastes numa série de formação um código que a empresa use ou venha a usar a sério. Por agora, só há faturas (`FT`), notas de crédito (`NC`), notas de débito (`ND`) e recibos (`RG`). Para passar recibos é preciso uma série `RG`, que só se cria com este comando. Os recibos ainda não têm PDF, e um período que os tenha ainda não se exporta.
 - **O código de validação** é o que a AT dá ao comunicar a série, e vai no ATCUD. Sem ele, a série fica com um que começa por `FORMACAO`, para ninguém o tomar por um da AT. Por isso, o comando recusa um assim escrito à mão. Se é obrigatório comunicar estas séries ainda está em dúvida ([6.2](duvidas-at.md)).
 - **Antes de `reset-access`, confirma por um meio em que confies que é mesmo a pessoa que o pede.** O que ele não resolve está em [base-de-dados.md](base-de-dados.md#entrar).
 
@@ -497,7 +497,7 @@ Entrar e mudar a palavra-passe dão um cookie novo, e sair apaga-o. Se o browser
 Vão para a saída de erros, uma linha por pedido, sem a hora, que quem os guarda acrescenta:
 
 ```text
-292aa19f-fa77-4cf2-8748-33c394cbf9e0 GET /app/companies/{company}/receipts 500 InternalError 1 ms: not connected yet: receipts
+292aa19f-fa77-4cf2-8748-33c394cbf9e0 POST /app/companies/{company}/receipts/{id}/pdf 500 InternalError 1 ms: not connected yet: the PDF of receipts
 ```
 
 O primeiro valor é o `support_id` de um erro interno. O endereço é o da tabela, com `{company}` e `{id}` em vez dos valores. **Nada do que veio num pedido vai para os registos.** As funções de `log.rs` só aceitam textos do próprio programa ou da configuração, por isso uma mensagem do Postgres, que pode trazer a linha recusada com os dados de um cliente, não passa. De um `panic` fica só o ficheiro e a linha.
