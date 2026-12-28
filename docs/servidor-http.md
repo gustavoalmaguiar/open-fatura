@@ -1,35 +1,146 @@
 # O programa que responde aos ecrãs
 
-Está em [`servidor/http`](../servidor/http/src/app.rs) e chama-se `open-fatura`. Recebe os pedidos do [contrato](contrato.md) e serve os ficheiros dos ecrãs. **Ainda não faz nada do que lhe pedem:** lê e confere cada pedido e depois responde `internal_error`, porque as pessoas, os rascunhos e os documentos ainda não estão ligados. O que falta está [no fim](#o-que-falta-ligar).
+Está em [`servidor/http`](../servidor/http/src/app.rs) e chama-se `open-fatura`. Recebe os pedidos do [contrato](contrato.md) e serve os ficheiros dos ecrãs. Já deixa entrar as pessoas, mostra a empresa, as séries e os documentos emitidos, e faz os PDF. **Ainda não emite nem grava rascunhos:** lê e confere esses pedidos e responde `internal_error`. O que falta está [no fim](#o-que-falta-ligar).
 
 ## Experimentar
 
-Ainda não serve para faturar: o programa não está certificado pela AT e não emite nada.
+Ainda não serve para faturar: o programa não está certificado pela AT e não emite nada. **Com estes passos chegas a um programa a correr e pronto a receber pedidos, e não mais longe:** não há ecrãs, nem um comando para criar a primeira empresa. Para a criar é preciso escrever código em Rust, com `open_fatura_servidor::create_company`, como diz o [AGENTS.md](../AGENTS.md#comandos). Sem ela, ninguém consegue entrar.
 
-```sh
-cargo build --locked --profile servidor -p open-fatura-servidor-http
-OPEN_FATURA_ORIGIN=http://localhost:8080 target/servidor/open-fatura serve
-```
+**Antes de começar**, precisas de Linux ou macOS e disto:
+
+- **Git e um compilador de C.** Em Debian e Ubuntu, `sudo apt install git curl build-essential`. Em macOS, `xcode-select --install` traz os dois.
+- **[Rust](https://rustup.rs)**, pelo `rustup`, que descarrega sozinho a versão certa.
+- **Postgres 18.** O Debian e o Ubuntu podem trazer outra versão. O [repositório oficial](https://www.postgresql.org/download/linux/debian/) tem a 18:
+
+  ```text
+  sudo apt install postgresql-common
+  sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh
+  sudo apt install postgresql-18
+  ```
+
+  Em macOS, `brew install postgresql@18` e `brew services start postgresql@18`. Os programas dele ficam em `$(brew --prefix postgresql@18)/bin`, que tens de juntar ao `PATH`.
+
+**Todos os comandos correm na pasta do código.** O que é teu, como a chave privada, fica fora dela, em `~/open-fatura-dados`. Uma chave privada nunca pode ir parar a um repositório.
+
+1. Obtém o código e compila os três programas. Da primeira vez, demora alguns minutos:
+
+   ```sh
+   git clone https://github.com/gustavoalmaguiar/open-fatura
+   cd open-fatura
+   cargo build --locked --profile servidor -p open-fatura-servidor-http -p open-fatura-assinatura -p open-fatura-impressao
+   ```
+
+2. Cria as contas e a base de dados, como administrador do Postgres 18. Em Debian e Ubuntu, põe `sudo -u postgres` antes do `psql` e do `createdb`:
+
+   ```sh
+   psql -d postgres < servidor/setup.sql
+   createdb -O open_fatura_owner open_fatura
+   psql -d postgres
+   ```
+
+   As contas nascem sem palavra-passe, e o Postgres costuma exigir uma. No `psql` que ficou aberto, escolhe uma para cada conta. Ele pergunta-as sem as mostrar:
+
+   ```text
+   \password open_fatura_owner
+   \password open_fatura_app
+   \password open_fatura_checks
+   \q
+   ```
+
+3. Escreve as mesmas num [ficheiro de palavras-passe do Postgres](https://www.postgresql.org/docs/18/libpq-pgpass.html), por exemplo `~/.pgpass`. Cada linha tem a máquina, a porta, a base de dados, a conta e a palavra-passe. A máquina escreve-se como em `OPEN_FATURA_DATABASE`: `localhost` e `127.0.0.1` não são iguais. Se a palavra-passe tiver `:` ou `\`, põe `\` antes:
+
+   ```text
+   localhost:5432:open_fatura:open_fatura_owner:<palavra-passe>
+   localhost:5432:open_fatura:open_fatura_app:<palavra-passe>
+   localhost:5432:open_fatura:open_fatura_checks:<palavra-passe>
+   ```
+
+   Só o dono o pode ler. De outra forma, em Linux, o programa ignora-o:
+
+   ```sh
+   chmod 600 ~/.pgpass
+   ```
+
+4. Faz uma chave e copia a parte pública para uma pasta à parte. Só tu entras nestas pastas, e o programa cria a chave privada sem deixar mais ninguém lê-la:
+
+   ```sh
+   mkdir -m 700 ~/open-fatura-dados ~/open-fatura-dados/assinatura ~/open-fatura-dados/chaves
+   target/servidor/open-fatura-assinatura generate-key ~/open-fatura-dados/assinatura
+   cp ~/open-fatura-dados/assinatura/public-key.txt ~/open-fatura-dados/chaves/1.txt
+   ```
+
+   Noutro terminal, também na pasta do código, deixa o programa de assinatura a correr. O último valor é o **socket**: um ficheiro por onde dois programas da mesma máquina falam um com o outro.
+
+   ```sh
+   target/servidor/open-fatura-assinatura serve ~/open-fatura-dados/assinatura/private-key.pem 1 ~/open-fatura-dados/socket
+   ```
+
+   Para experimentar, os dois programas correm com a tua conta. Numa instalação a sério, o de assinatura tem uma conta do sistema só dele. A pasta da chave é dessa conta, com permissões `700`, e o socket fica noutra pasta, onde também entra o grupo do `open-fatura`. Quem conseguir abrir o socket consegue assinar documentos.
+
+5. No primeiro terminal, define as variáveis, cria as tabelas e arranca:
+
+   ```sh
+   export PGPASSFILE=~/.pgpass
+   export OPEN_FATURA_ORIGIN=http://localhost:8080
+   export OPEN_FATURA_DATABASE=postgres://localhost/open_fatura
+   export OPEN_FATURA_SIGNING=~/open-fatura-dados/socket
+   export OPEN_FATURA_PRINTING=target/servidor/open-fatura-impressao
+   export OPEN_FATURA_KEYS=~/open-fatura-dados/chaves
+   target/servidor/open-fatura migrate
+   target/servidor/open-fatura serve
+   ```
+
+   Está pronto quando escrever `ready at 127.0.0.1:8080`, e `curl -i http://localhost:8080/health` responde `200`.
 
 | Variável | O que é |
 |---|---|
 | `OPEN_FATURA_ORIGIN` | O endereço que as pessoas abrem, como `https://faturas.exemplo.pt`. Obrigatório. Sem HTTPS, só aceita `http://localhost` |
 | `OPEN_FATURA_LISTEN` | Onde espera pelos pedidos. Se faltar, `127.0.0.1:8080` |
 | `OPEN_FATURA_SCREENS` | A pasta com os ecrãs. Se faltar, não os serve |
+| `OPEN_FATURA_DATABASE` | A base de dados, como `postgres://localhost/open_fatura`. Obrigatória. É a única de que o `migrate` precisa. Usa `localhost`, mesmo que o Postgres esteja na mesma máquina: [a razão](#ligar-ao-postgres-por-um-socket) |
+| `OPEN_FATURA_SIGNING` | O socket do programa de assinatura. Obrigatória |
+| `OPEN_FATURA_PRINTING` | O programa que faz os PDF, `open-fatura-impressao`. Obrigatória |
+| `OPEN_FATURA_KEYS` | A pasta com as chaves públicas, cada uma com o número da versão, como `1.txt`. Obrigatória. Guarda também as antigas, que ainda conferem os documentos que assinaram. **O número de uma versão nunca se volta a usar**, nem que a chave se tenha perdido: uma chave nova tem sempre um número novo |
 
 Uma variável começada por `OPEN_FATURA_` que o programa não conheça é recusada, para um engano no nome não passar em silêncio. Só não contam as que o [Kubernetes cria](https://kubernetes.io/docs/concepts/services-networking/service/#environment-variables) para um serviço chamado `open-fatura`, como `OPEN_FATURA_PORT=tcp://10.0.0.11:80`. Se houver outros serviços com nomes começados por `open-fatura-`, põe [`enableServiceLinks: false`](https://kubernetes.io/docs/tutorials/services/connect-applications-service/#accessing-the-service) no pod, e ele deixa de as criar.
 
+**As palavras-passe da base de dados** não entram na configuração. Ficam no ficheiro do passo 3, e `PGPASSFILE` diz onde está. A de `open_fatura_owner` só serve para o `migrate`: no dia a dia, tira essa linha do ficheiro que o `serve` lê. **A ligação não é cifrada:** se o Postgres estiver noutra máquina, usa uma rede privada ou um túnel.
+
+### Ligar ao Postgres por um socket
+
+O Postgres também aceita ligações por um socket, com `postgres://%2Fvar%2Frun%2Fpostgresql/open_fatura`. Mas em Debian e Ubuntu, de origem, ele não olha aí para a palavra-passe: só deixa entrar quem tiver no sistema o mesmo nome da conta (`peer`), e recusa sempre as nossas. Por isso, `localhost` é o caminho mais simples.
+
+Se quiseres mesmo o socket, junta estas linhas ao [`pg_hba.conf`](https://www.postgresql.org/docs/18/auth-pg-hba-conf.html), antes das que começam por `local`, e corre `select pg_reload_conf()` como administrador. No ficheiro de palavras-passe, escreve `*` no lugar da máquina.
+
+```text
+local   open_fatura   open_fatura_owner,open_fatura_app,open_fatura_checks   scram-sha-256
+```
+
+### Arrancar e parar
+
+**Ao arrancar**, o `serve` espera pelo Postgres enquanto ele não responder, e escreve-o nos registos logo ao início e depois a cada minuto. O `migrate` desiste ao fim de 10 segundos. Recusa-se a arrancar, e diz o que fazer, se faltar uma conta, se as tabelas forem de outra versão, se uma conta contornar as proteções ou se as chaves não forem as que assinaram os documentos.
+
+**Uma chave trocada não pára nenhuma empresa**, e um documento alterado numa empresa não impede as outras de trabalhar. [As duas coisas distinguem-se](base-de-dados.md#uma-chave-trocada-ou-um-documento-alterado) pela própria assinatura. Se a dúvida for só de uma empresa e houver outras, o programa arranca, e os registos dizem `company ... wasn't checked`. Essa empresa não pára por inteiro: não mostra o documento em causa nem emite na série dele, se for o último, mas as outras séries continuam. Confirma então que a chave dessa versão, em `OPEN_FATURA_KEYS`, é a certa. **Se for, alguém alterou o documento: trata a empresa como parada**, como se diz [mais à frente](#sem-ninguém-pedir), e não emitas mais nada nela.
+
 **Em `http://localhost`, usa o Chrome, o Edge ou o Firefox.** O Safari [não guarda aí um cookie `Secure`](https://bugs.webkit.org/show_bug.cgi?id=232088), e ninguém consegue entrar. Com HTTPS não há este problema.
 
-**Para parar**, `SIGTERM` ou Ctrl-C. Deixa de aceitar pedidos, espera que acabe tudo o que já tinha começado e só depois sai. Não há limite para essa espera: quem o gere pode ter um, e deve dar-lhe pelo menos um minuto. O Docker, por omissão, só dá [10 segundos](https://docs.docker.com/reference/cli/docker/container/stop/). Mesmo que o matem a meio de uma emissão, a base de dados grava tudo ou nada.
+**Para parar**, `SIGTERM` ou Ctrl-C. Deixa de aceitar pedidos, espera que acabe tudo o que já tinha começado e só depois sai. Quase sempre são segundos. Só se o Postgres desaparecer a meio é que pode esperar 5 minutos. Quem o gere pode ter um limite seu, e deve dar-lhe pelo menos um minuto. O Docker, por omissão, só dá [10 segundos](https://docs.docker.com/reference/cli/docker/container/stop/). Mesmo que o matem a meio de uma emissão, a base de dados grava tudo ou nada.
 
 `GET /health` diz só que o programa está vivo. Não pergunta nada à base de dados, ou quem o vigia reiniciava-o sem razão.
+
+### Sem ninguém pedir
+
+Ao arrancar e uma vez por dia, confere os documentos de todas as empresas e apaga as sessões e tentativas antigas. Se um documento foi alterado, a empresa pára e o motivo fica na base de dados, em `integrity_failures`. O mesmo acontece se alguém abrir esse documento antes. Os registos só ajudam a dar por isso mais cedo: `company ... is stopped`. Se a verificação não chegar ao fim, repete passados 15 minutos. O prazo de um dia conta-se desde a última vez, e não depende das horas do relógio.
+
+A verificação não tem um prazo, porque uma empresa grande pode demorar muito e tem de ser conferida até ao fim. Em vez disso, uma segunda ligação pergunta ao Postgres, a cada minuto, se a primeira ainda está a trabalhar. Se ele não responder ou já não a conhecer três vezes seguidas, a verificação desiste e volta a tentar.
+
+**Se uma empresa parar**, não emite nem anula, mas os outros documentos continuam a ver-se. Não apagues nada, guarda uma cópia da base de dados como está e avisa quem produz o programa. A lei só deixa voltar a usá-lo depois de o **produtor** fazer um relato técnico a identificar o que aconteceu ([Decreto-Lei n.º 28/2019](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Decreto_Lei_28_2019.pdf), artigo 11.º, n.º 2, alínea c)): quem instala não o pode fazer por ele. O que é preciso repor está em [Encontrar alterações](base-de-dados.md#encontrar-alterações). Ainda não há um comando para voltar a abrir a empresa.
 
 ## O servidor web à frente
 
 É ele que trata do HTTPS, sem o qual o browser não guarda a sessão. O programa não acredita em nada do que ele acrescenta, como `X-Forwarded-For`, nem usa o `Host`.
 
-O programa tem os seus próprios limites para ligações, pedidos, memória e tempo, e não depende dele para continuar de pé. O que só ele pode fazer é limitar os pedidos **por endereço**, para uma pessoa não gastar os lugares das outras. Experimentámos estas duas configurações, sem a parte do HTTPS, com o nginx 1.30.9 e o Caddy 2.11.9.
+O programa tem os seus próprios limites para ligações, pedidos, memória e tempo, e não depende dele para continuar de pé. Tem lugares para cada pessoa que entrou, e outros para os pedidos sem sessão. O que só ele pode fazer é limitar os pedidos **por endereço**. Experimentámos estas duas configurações, sem a parte do HTTPS, com o nginx 1.30.9 e o Caddy 2.11.9.
 
 ### nginx
 
@@ -56,7 +167,7 @@ server {
 
 - **Tamanho:** por omissão, o nginx recusa [mais de 1 MB](https://nginx.org/en/docs/http/ngx_http_core_module.html#client_max_body_size), e um rascunho com 2000 linhas pode passar disso. Com 16 MB, quem recusa é o programa, que diz porquê.
 - **Tempos:** com o nginx à frente, são os dele que contam para quem está na internet. Recebe o pedido inteiro [antes de o passar](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_request_buffering), sem prazo total, desde que o envio não pare [60 segundos](https://nginx.org/en/docs/http/ngx_http_core_module.html#client_body_timeout). O [`send_timeout`](https://nginx.org/en/docs/http/ngx_http_core_module.html#send_timeout) é o de quem lê devagar: de origem são 60 segundos, e aqui os 3 minutos do programa. Não baixes `proxy_read_timeout` dos 60 segundos: depois de receber o pedido, o programa responde em 55, e assim a pessoa recebe o `support_id`.
-- **Pedidos por endereço:** [`limit_req`](https://nginx.org/en/docs/http/ngx_http_limit_req_module.html). Um escritório inteiro costuma sair pelo mesmo endereço, por isso não apertes muito.
+- **Pedidos por endereço:** [`limit_req`](https://nginx.org/en/docs/http/ngx_http_limit_req_module.html). Um escritório inteiro costuma sair pelo mesmo endereço, por isso não apertes muito. O `burst=100` conta os pedidos que chegam de repente, como os ficheiros dos ecrãs, e não quantos se respondem ao mesmo tempo. Disso tratam [os lugares do programa](#o-que-confere-em-cada-pedido).
 
 ### Caddy
 
@@ -124,7 +235,11 @@ Vem da tabela do contrato, por isso um pedido novo não entra sem isto:
 | O endereço existe, com identificadores válidos | `not_found` |
 | `Sec-Fetch-Site` e `Origin` dizem que vem dos ecrãs. Para mudar dados, pelo menos um tem de vir | `other_site` |
 | Tudo o que não seja `GET` vem em `application/json` | `invalid_request` |
-| Há um cookie de sessão com a forma certa, nos pedidos que podem responder `signed_out` | `signed_out` |
+| Há uma sessão que ainda vale, nos pedidos que podem responder `signed_out`. Pergunta-se à base de dados antes de receber o corpo | `signed_out` |
+| A pessoa não tem de mudar primeiro a palavra-passe | `must_change_password` |
+| A pessoa tem menos de 8 pedidos ao mesmo tempo. O seguinte espera 2 segundos | `try_again` |
+| Há menos de 16 pedidos sem sessão a ser respondidos, de todos os endereços juntos | `try_again` |
+| Há menos de 16 sessões a ser conferidas ou fechadas. A seguinte espera 2 segundos | `try_again` |
 | `If-Match: "3"` ou `If-None-Match: *`, e nunca os dois | `precondition_required` ou `invalid_request` |
 | O corpo não passa de 2 MB num rascunho, que chega para 2000 linhas, e de 64 KB no resto | `too_large` |
 | O corpo é o do contrato, e não há corpo nem parâmetros onde ninguém os lê | `invalid_request` |
@@ -132,8 +247,11 @@ Vem da tabela do contrato, por isso um pedido novo não entra sem isto:
 | O corpo chega em 30 segundos. O de um rascunho tem 2 minutos, e não pode parar mais de 15 segundos | `try_again` |
 | Há menos de 128 rascunhos a chegar e memória para este, e menos de 64 pedidos a ser respondidos | `try_again` |
 
-- **Um pedido que começou acaba sempre**, mesmo que a ligação caia ou que a pessoa desista. Ao fim de 55 segundos sem resultado, a resposta é `internal_error`, mas o trabalho continua.
+- **Um pedido que começou acaba sempre**, mesmo que a ligação caia ou que a pessoa desista. Ao fim de 55 segundos sem resultado, a resposta é `internal_error`, mas o trabalho continua. Esse prazo é um só para conferir a sessão, esperar por um lugar e responder, e não conta a chegada do corpo. O que não acabar em 5 minutos já não acaba, porque o Postgres desapareceu: desiste-se, como quando a ligação cai.
 - **Um corpo recusado lê-se até ao fim**, até 16 MB, sem o guardar. Sem isso, o browser ainda estava a enviar quando a ligação fechava, e a pessoa nunca sabia o motivo.
+- **Os 8 lugares são da pessoa, e não da sessão**, porque qualquer um pode entrar muitas vezes. Contam desde que a sessão é conferida até a resposta sair toda. Como um rascunho tem no máximo 2 MB, os de uma pessoa nunca ocupam mais de 16 MB. Um PDF pode ter até 64 MB, e quem o lê devagar fica com o lugar ocupado até ao fim.
+- **Quem já entrou tem sempre lugares.** Dos 64, os pedidos sem sessão só usam 16, e conferir as sessões outros 16. Usar um convite conta como pedido sem sessão, mesmo para quem já entrou.
+- **Sem ligação à base de dados**, a resposta é `try_again`, porque nada se fez. Se a ligação cair a meio, é `internal_error`, porque ninguém sabe.
 - **Cada ligação tem memória para um corpo de 64 KB**, que nunca espera pelos outros. O que um rascunho tiver a mais sai de 64 MB que todos partilham.
 - **A velocidade mínima para gravar um rascunho** depende do tamanho. Um normal, com 2000 linhas, tem cerca de 500 KB e passa a 5 KB por segundo. Com 200 letras em cada linha, precisa de 11, e os 2 MB inteiros precisam de 18. O ecrã desiste mais cedo, ao fim de [minuto e meio](contrato.md#quando-a-resposta-se-perde), por isso pede um pouco mais: 6 KB por segundo no rascunho normal.
 - **Uma ligação fecha-se se a resposta não avançar durante 3 minutos.** Quem lê a menos de cerca de 3 KB por segundo pode ser cortado: o sistema de quem lê só diz que tem espaço de tempos a tempos. Medimo-lo em macOS. Com um servidor web à frente, conta [o prazo dele](#o-servidor-web-à-frente).
@@ -143,14 +261,14 @@ Vem da tabela do contrato, por isso um pedido novo não entra sem isto:
 
 ### Sessão
 
-O cookie chama-se `__Host-session` e leva `Secure`, `HttpOnly`, `SameSite=Lax` e `Path=/`. Com [este prefixo](https://developer.mozilla.org/docs/Web/HTTP/Reference/Headers/Set-Cookie), o browser recusa um que venha de outro nome do mesmo domínio. Com `Strict`, quem abrisse uma ligação recebida por email parecia não ter entrado. A proteção contra outros sites é a de cima, que segue a [OWASP](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html): compara com o endereço configurado e recusa quando os dois cabeçalhos faltam.
+Entrar e mudar a palavra-passe dão um cookie novo, e sair apaga-o. Se o browser já tinha uma sessão, entrar acaba com ela, ou ficava aberta sem ninguém a poder fechar. O cookie chama-se `__Host-session` e leva `Secure`, `HttpOnly`, `SameSite=Lax` e `Path=/`. Com [este prefixo](https://developer.mozilla.org/docs/Web/HTTP/Reference/Headers/Set-Cookie), o browser recusa um que venha de outro nome do mesmo domínio. Com `Strict`, quem abrisse uma ligação recebida por email parecia não ter entrado. A proteção contra outros sites é a de cima, que segue a [OWASP](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html): compara com o endereço configurado e recusa quando os dois cabeçalhos faltam.
 
 ### Registos
 
 Vão para a saída de erros, uma linha por pedido, sem a hora, que quem os guarda acrescenta:
 
 ```text
-292aa19f-fa77-4cf2-8748-33c394cbf9e0 POST /app/session 500 InternalError 0 ms: not connected yet: people and sessions
+292aa19f-fa77-4cf2-8748-33c394cbf9e0 GET /app/companies/{company}/drafts 500 InternalError 1 ms: not connected yet: drafts, records and lists
 ```
 
 O primeiro valor é o `support_id` de um erro interno. O endereço é o da tabela, com `{company}` e `{id}` em vez dos valores. **Nada do que veio num pedido vai para os registos.** As funções de `log.rs` só aceitam textos do próprio programa ou da configuração, por isso uma mensagem do Postgres, que pode trazer a linha recusada com os dados de um cliente, não passa. De um `panic` fica só o ficheiro e a linha.
@@ -172,6 +290,7 @@ A política de segurança (`Content-Security-Policy`) só deixa correr ficheiros
 | `axum` 0.8.9 | MIT | Os endereços |
 | `hyper` 1.13.1 e `hyper-util` 0.1.22 | MIT | Já vêm com o axum. O `axum::serve` não limita as ligações nem o tempo dos cabeçalhos |
 | `form_urlencoded` 1.2.3 | MIT ou Apache-2.0 | Lê as pesquisas. Já vinha com o `sqlx` |
+| `base64ct` 1.8.3 | MIT ou Apache-2.0 | Escreve o PDF na resposta. Já era do programa de assinatura |
 
 Contando as indiretas, entram 18 crates novas, todas permissivas e sem falhas conhecidas no [OSV](https://osv.dev) a 27 de dezembro de 2026. Não precisámos do `tower-http`: a verificação da origem dele deixa passar quando os dois cabeçalhos faltam.
 
@@ -186,12 +305,28 @@ O programa compila-se com um perfil próprio, `servidor`. No `release`, um `pani
 | Chega | Corpo sem fim, ou sem dizer o tamanho | `too_large`, sem o guardar |
 | Chega | Cabeçalhos ou corpo a conta-gotas | A ligação fecha, ou `try_again` |
 | Chega | Mais rascunhos grandes ao mesmo tempo do que a memória para eles | `try_again`, e a memória volta quando cada um acaba. Os corpos pequenos passam sempre |
-| Chega | Quem pede e não lê a resposta | A ligação fecha |
+| Chega | Quem pede e não lê a resposta | A ligação fecha. Até lá, ocupa um dos lugares dessa pessoa |
 | Chega | Um rascunho por uma rede lenta | Tem 2 minutos, se não parar. Um que já foi recusado tem 30 segundos |
 | Chega | Rascunhos lentos em muitas ligações | Só 128 ao mesmo tempo, das 512 ligações. O seguinte recebe `try_again` |
 | Chega | Metade de um pedido, e a ligação cai | Nada se faz |
 | Chega | `../`, ficheiros escondidos e ligações simbólicas na pasta dos ecrãs | Nunca se servem |
+| Chega | Uma sessão inventada, com a forma certa | `signed_out`, antes de receber o corpo |
+| Chega | Um nome de entrada que não existe | A mesma resposta, o mesmo tempo de cálculo e a mesma contagem de um que existe |
+| Chega | Dois campos errados ao usar um convite | Os dois na mesma resposta |
+| Encontra | O Postgres ainda não arrancou | Espera por ele, e só depois aceita pedidos |
+| Encontra | Tabelas de outra versão, conta em falta ou com privilégios a mais, chave trocada | Não arranca, e diz o que fazer |
+| Encontra | O Postgres cai a meio e volta | `try_again` enquanto está em baixo. As sessões continuam |
+| Encontra | A máquina do Postgres desaparece, e as ligações ficam abertas | O pedido responde ao fim de 55 segundos e devolve o lugar ao fim de 5 minutos. A verificação desiste ao fim de 3 |
+| Encontra | Sair com a base de dados em baixo | `try_again`, e o cookie fica, porque a sessão não acabou |
 | Encontra | Dois separadores, com empresas diferentes | A empresa vai no endereço |
+| Encontra | Dois separadores, e um sai ou muda de pessoa | É o mesmo cookie: o outro recebe `signed_out`, ou `not_found` nas empresas que não são da pessoa nova |
+| Repete | Usar um código, e a resposta perde-se | Repetir dá `invalid_code`. Entrar com o que se escolheu funciona |
+| Repete | Mudar a palavra-passe, e a resposta perde-se | A sessão antiga acabou. Entra-se com a nova |
+| Repete | Cinco palavras-passe erradas seguidas | `too_many_attempts`, com o tempo de espera |
+| Repete | Pedir o PDF outra vez | Já não é o original |
+| Segue | A sessão acaba entre a chegada do pedido e a resposta | A base de dados confere-a outra vez, e responde `signed_out` |
+| Segue | O relógio do servidor muda | As sessões e as tentativas usam a hora da base de dados. A verificação diária conta o tempo que passou |
+| Acaba | Um documento foi alterado | Quem o pede recebe `company_stopped`, e a empresa pára. Os outros documentos continuam a ver-se |
 | Encontra | Dois separadores no mesmo rascunho | A revisão diz qual está atrasado |
 | Encontra | Separador de antes de uma atualização | Um script que já não existe dá `not_found`, e nunca `index.html` |
 | Encontra | Um proxy que muda o `Host` ou aproveita a ligação para outra pessoa | Não muda nada, e nada de um pedido passa para o seguinte |
@@ -205,7 +340,10 @@ O programa compila-se com um perfil próprio, `servidor`. No `release`, um `pani
 ## O que isto não resolve
 
 - **No Docker, `127.0.0.1` é só o próprio contentor.** Lá dentro é preciso `OPEN_FATURA_LISTEN=0.0.0.0:8080`. Cá fora, publica a porta só para a máquina, com `-p 127.0.0.1:8080:8080`: sem isso, [fica aberta a toda a gente](https://docs.docker.com/engine/network/port-publishing/), e sem HTTPS.
-- **Os 64 lugares são de todas as empresas.** Uma que faça muitos pedidos lentos pode ocupar os das outras, que recebem `try_again`. O limite por endereço ajuda, mas não separa empresas.
+- **Os 64 lugares são de todas as empresas.** Cada pessoa só ocupa 8, mas uma empresa com muita gente a fazer pedidos lentos ainda pode ocupar os das outras, que recebem `try_again`.
+- **Um só endereço pode ocupar os 16 lugares sem sessão.** Enquanto isso durar, ninguém consegue entrar nem usar um código, e recebe `try_again`. Quem já entrou não é afetado. O limite por endereço do servidor web à frente ajuda, mas não o impede.
+- **Uma base de dados de uma versão mais nova** não é recusada. Não voltes a uma versão antiga depois do `migrate`: repõe a cópia de segurança.
+- **Quem repõe uma cópia tem de encerrar as séries em uso e criar outras** antes de voltar a emitir ([Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf), 2.5.1). Os documentos emitidos depois da cópia já não estão nela, e a série repetia os números deles. O programa não sabe que a base de dados foi reposta, por isso não o faz sozinho nem avisa.
 - **Atualizar tem alguns segundos sem programa.** O que já começou acaba, mas os pedidos novos não têm quem os receba. Com `lb_try_duration`, o Caddy fica com eles e volta a tentar. O nginx responde `502`. Para o evitar, arranca a versão nova noutra porta, muda o `proxy_pass`, [recarrega a configuração](https://nginx.org/en/docs/control.html) e só depois pára a antiga.
 - **`/health` não vê a base de dados.** Quem o vigia não sabe por ele se é possível emitir.
 
@@ -215,23 +353,16 @@ Cada pedido tem o seu lugar em `answer`, em `app.rs`. Um que falte não compila.
 
 | Pedidos | O que falta |
 |---|---|
-| Entrar, sair, sessão, palavra-passe e códigos | Chamar `Access`, que já faz tudo isto. O cookie já se escreve com `Session::start` e `Session::end` |
-| Tudo dos recibos, e `listOutstanding` | Os recibos, que o servidor ainda não tem |
-| `getCompany`, `listSeries` | Funções que os leiam para quem tem sessão |
 | `listCustomers`, `getCustomer`, `listProducts`, `getProduct` | Funções que procurem e leiam as fichas |
 | `saveCustomer`, `saveProduct` | Chamar `Issuer::change_customer` e, se a ficha não existir, `create_customer`, como diz o [contrato](contrato.md#regras). Nos artigos é igual. Já pedem a sessão |
 | `listDrafts`, `getDraft`, `saveDraft`, `deleteDraft` | Chamar `list_drafts`, `open_draft`, `save_draft` e `delete_draft`, do `Issuer`. Já pedem a sessão |
 | `checkDraft` | Chamar `Issuer::check_draft`, que já pede a sessão |
 | `listDocuments` | Chamar `Issuer::list_documents`, que já pede a sessão. Falta calcular `outstanding` e `to_return` de cada um |
-| `getDocument` | Uma função que leia e confira um documento, sem ser preciso emiti-lo outra vez, e que calcule `outstanding` e `to_return` |
 | `issueDraft` | Chamar `Issuer::issue`, que já pede a sessão e já diz se o rascunho foi apagado. A resposta também leva `outstanding` e `to_return`: ao repetir o pedido, a fatura já pode ter recibos ou notas |
-| `printDocument` | O programa que faz o PDF, na configuração. `Issuer::print` já pede a sessão |
+| Tudo dos recibos, e `listOutstanding` | Os recibos, que o servidor ainda não tem. Quando existirem, `outstanding` e `to_return` de `getDocument` têm de os contar (`servidor/src/reading.rs`): por agora, só contam as notas de crédito |
 
 E também:
 
-- a ligação à base de dados, o programa de assinatura e as chaves, na configuração;
-- os dados do produtor, que são os de quem faz o programa. Quem o instala não os pode trocar pelos da sua empresa, por isso não são uma variável como as outras;
-- conferir todos os documentos ao arrancar e uma vez por dia, e apagar as entradas antigas;
-- um máximo de memória e de lugares por sessão, quando as sessões forem conferidas;
-- dizer nos registos porque falhou a base de dados, só com o código do erro (`SQLSTATE`) e o nome da regra. Nunca com o `Debug` do erro, que traz a linha recusada;
-- fechar as ligações à base de dados depois de `serve`.
+- os dados do produtor, que são os de quem faz o programa (`producer`, em `services.rs`). Vão ser metidos em cada versão ao publicá-la. Não ficam na configuração, porque quem instala não os pode trocar pelos da sua empresa, nem no código, porque uma versão modificada saía com a nossa identidade. Ainda não existem ([dúvida 6.3](duvidas-at.md)). Enquanto estiverem em branco, a emissão recusa-se;
+- os comandos de quem instala. O código já existe em `servidor/src/access.rs`, mas só se chama a partir de Rust: criar a primeira empresa (`create_company`), convidar um administrador (`invite_administrator`), repor o acesso de quem o perdeu (`reset_access`), obrigar alguém a mudar a palavra-passe (`expire_password`) e ver as empresas e as pessoas (`list_companies`);
+- voltar a abrir uma empresa que parou, com o relato técnico. Para isto ainda não há código.

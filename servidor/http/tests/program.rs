@@ -2,9 +2,17 @@
 //! The program itself, as whoever installs it runs it.
 #![allow(clippy::unwrap_used)]
 
+#[path = "../../tests/common/mod.rs"]
+mod common;
+
+use common::{APP, Company, Server, Signing};
+use open_fatura_servidor::is_migrated;
+use sqlx::Executor;
+use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::process::{Child, Command, Stdio};
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 const ORIGIN: &str = "https://faturas.exemplo.pt";
@@ -18,6 +26,31 @@ fn program() -> Command {
     program
 }
 
+/// What the program needs. Nothing here prints.
+struct Place {
+    postgres: Server,
+    signing: Signing,
+}
+
+impl Place {
+    async fn new() -> Self {
+        let postgres = Server::new().await;
+        let signing = Signing::start(&postgres);
+        Self { postgres, signing }
+    }
+
+    fn variables(&self) -> Vec<(&'static str, OsString)> {
+        vec![
+            ("OPEN_FATURA_ORIGIN", ORIGIN.into()),
+            ("OPEN_FATURA_LISTEN", "127.0.0.1:0".into()),
+            ("OPEN_FATURA_DATABASE", self.postgres.address().into()),
+            ("OPEN_FATURA_SIGNING", self.signing.socket().into()),
+            ("OPEN_FATURA_PRINTING", "/bin/cat".into()),
+            ("OPEN_FATURA_KEYS", self.signing.keys().into()),
+        ]
+    }
+}
+
 struct Running {
     child: Child,
     address: String,
@@ -25,13 +58,10 @@ struct Running {
 }
 
 impl Running {
-    fn start() -> Self {
-        let mut child = program()
-            .arg("serve")
-            .env("OPEN_FATURA_ORIGIN", ORIGIN)
-            .env("OPEN_FATURA_LISTEN", "127.0.0.1:0")
-            .spawn()
-            .unwrap();
+    fn start(place: &Place) -> Self {
+        let mut program = program();
+        program.arg("serve").envs(place.variables());
+        let mut child = program.spawn().unwrap();
         let mut log = BufReader::new(child.stderr.take().unwrap());
         let mut line = String::new();
         log.read_line(&mut line).unwrap();
@@ -57,6 +87,21 @@ impl Running {
         let mut answer = String::new();
         connection.read_to_string(&mut answer).unwrap();
         answer
+    }
+
+    /// What it writes next. If it takes too long the program ends, and there is nothing to read.
+    fn next_line(&mut self) -> String {
+        let id = self.child.id().to_string();
+        let (done, wait) = mpsc::channel::<()>();
+        std::thread::spawn(move || {
+            if wait.recv_timeout(Duration::from_secs(20)) == Err(RecvTimeoutError::Timeout) {
+                let _ = Command::new("kill").args(["-KILL", &id]).status();
+            }
+        });
+        let mut line = String::new();
+        self.log.read_line(&mut line).unwrap();
+        drop(done);
+        line
     }
 
     /// Asks it to stop, and gives everything that it wrote.
@@ -88,11 +133,12 @@ impl Drop for Running {
 }
 
 /// Puts something that nobody else can know in every place where a request can have it.
-#[test]
-fn nothing_of_a_request_gets_to_the_log() {
-    let running = Running::start();
-    let company = "01980000-0000-7000-8000-000000000001";
-    let cookie = "c00c1e".repeat(11)[..64].to_string();
+#[tokio::test]
+async fn nothing_of_a_request_gets_to_the_log() {
+    let place = Place::new().await;
+    let running = Running::start(&place);
+    let ours = Company::new(&place.postgres, 1).await;
+    let (company, cookie) = (&*ours.id.to_string(), ours.ana.expose());
     let common = format!(
         "Host: segredo-host\r\nOrigin: {ORIGIN}\r\nSec-Fetch-Site: same-origin\r\n\
          User-Agent: segredo-agent\r\nX-Segredo-Header: segredo\r\nAuthorization: Bearer segredo\r\n\
@@ -159,6 +205,15 @@ fn nothing_of_a_request_gets_to_the_log() {
             "{line} HTTP/1.1\r\n{common}Content-Type: {kind}\r\nContent-Length: {length}\r\n\r\n{body}"
         )));
     }
+    // What Postgres says when something is wrong there can have a whole row.
+    let mut admin = place.postgres.connect(common::ADMIN).await;
+    let fail = "create or replace function my_companies(p_session bytea)
+            returns table (company_id uuid, name text, code text, role text) language plpgsql as $$
+        begin
+            raise exception 'segredo' using detail = 'segredo', constraint = 'o segredo';
+        end $$";
+    admin.execute(fail).await.unwrap();
+    let failed = running.send(&format!("GET /app/session HTTP/1.1\r\n{common}\r\n"));
     // From another site.
     let other = common.replace(ORIGIN, "https://segredo.exemplo.pt");
     running.send(&format!("GET /app/session HTTP/1.1\r\n{other}\r\n"));
@@ -172,17 +227,24 @@ fn nothing_of_a_request_gets_to_the_log() {
 
     let log = running.stop("-TERM");
     let lower = log.to_lowercase();
-    for secret in ["segredo", "599999993", &cookie, company] {
+    for secret in [
+        "segredo",
+        "599999993",
+        &cookie,
+        company,
+        "empresa de exemplo",
+    ] {
         assert!(!lower.contains(secret), "part of a request is in the log");
         assert!(answers.iter().all(|it| !it.to_lowercase().contains(secret)));
     }
     // It has what is needed to find what happened.
-    let (_, id) = answers[0].split_once(r#""support_id":""#).unwrap();
+    let (_, id) = failed.split_once(r#""support_id":""#).unwrap();
     let line = log
         .lines()
         .find(|line| line.starts_with(&id[..36]))
         .unwrap();
-    assert!(line.contains(" POST /app/session 500 InternalError "));
+    assert!(line.contains(" GET /app/session 500 InternalError "));
+    assert!(line.ends_with(": Postgres P0001, ?"));
     // Whoever wrote the wrong address in the configuration finds it here.
     let expected = log
         .lines()
@@ -193,10 +255,11 @@ fn nothing_of_a_request_gets_to_the_log() {
     assert!(log.contains(customers));
 }
 
-#[test]
-fn it_stops_when_asked() {
+#[tokio::test]
+async fn it_stops_when_asked() {
+    let place = Place::new().await;
     for signal in ["-TERM", "-INT"] {
-        let running = Running::start();
+        let running = Running::start(&place);
         // Someone is connected, and may have more to ask.
         let mut connection = running.connect();
         let ask = b"GET /health HTTP/1.1\r\nHost: a\r\n\r\n";
@@ -209,9 +272,10 @@ fn it_stops_when_asked() {
 }
 
 /// Whoever keeps the log can stop reading it.
-#[test]
-fn a_log_that_nobody_reads_stops_nothing() {
-    let running = Running::start();
+#[tokio::test]
+async fn a_log_that_nobody_reads_stops_nothing() {
+    let place = Place::new().await;
+    let running = Running::start(&place);
     let ask = "GET /app/session HTTP/1.1\r\nHost: a\r\n";
     let asks = format!(
         "{}{ask}Connection: close\r\n\r\n",
@@ -225,8 +289,8 @@ fn a_log_that_nobody_reads_stops_nothing() {
     running.stop("-TERM");
 }
 
-#[test]
-fn a_wrong_start_says_why() {
+#[tokio::test]
+async fn a_wrong_start_says_why() {
     let output = program().output().unwrap();
     assert_eq!(output.status.code(), Some(2));
     assert!(
@@ -235,7 +299,9 @@ fn a_wrong_start_says_why() {
             .contains("open-fatura serve")
     );
 
-    let running = Running::start();
+    let place = Place::new().await;
+    let running = Running::start(&place);
+    let elsewhere = place.postgres.address().replace("open_fatura", "other");
     for (name, value, reason) in [
         ("OPEN_FATURA_ORIGIN", "http://192.168.1.10", "HTTPS"),
         (
@@ -245,12 +311,151 @@ fn a_wrong_start_says_why() {
         ),
         ("OPEN_FATURA_SCREENS", "/nowhere", "index.html"),
         ("OPEN_FATURA_SCREEN", "/nowhere", "não existe"),
+        ("OPEN_FATURA_KEYS", "/nowhere", "ler a pasta"),
+        ("OPEN_FATURA_DATABASE", &elsewhere, "createdb"),
     ] {
         let mut program = program();
-        program.arg("serve").env("OPEN_FATURA_ORIGIN", ORIGIN);
+        program.arg("serve").envs(place.variables());
+        // Where a password would be.
+        program.env("PGPASSWORD", "segredo");
         let output = program.env(name, value).output().unwrap();
         assert_eq!(output.status.code(), Some(1));
         let said = String::from_utf8(output.stderr).unwrap();
         assert!(said.contains(reason), "{said}");
+        assert!(!said.contains("segredo"), "{said}");
     }
+}
+
+/// Without anyone asking, and it never stays only in the log.
+#[tokio::test]
+async fn it_checks_the_documents_when_it_starts() {
+    let place = Place::new().await;
+    let Place { postgres, signing } = &place;
+    let company = Company::new(postgres, 1).await;
+    let issuer = common::issuer(postgres, signing.key(), signing.program()).await;
+    let mut app = postgres.connect(APP).await;
+    for _ in 0..2 {
+        let draft = company.draft(&mut app).await;
+        company.issue(&issuer, draft).await.unwrap();
+    }
+    let mut admin = postgres.connect(common::ADMIN).await;
+    let change = "set session_replication_role = replica;
+        update documents set customer_name = 'Outro' where number = 1";
+    admin.execute(change).await.unwrap();
+    let running = Running::start(&place);
+    let stopped = "select count(*) from integrity_failures where closed_at is null";
+    let limit = Instant::now() + Duration::from_secs(20);
+    while company.get::<i64>(&mut app, stopped).await == 0 {
+        assert!(Instant::now() < limit, "nobody checked them");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let log = running.stop("-TERM");
+    let expected = format!("company {} is stopped: 1 problems", company.id);
+    assert!(log.contains(&expected), "{log}");
+}
+
+/// The company stops because someone opened a document, and not only once a day.
+#[tokio::test]
+async fn the_log_says_which_company_stopped() {
+    let place = Place::new().await;
+    let Place { postgres, signing } = &place;
+    let company = Company::new(postgres, 1).await;
+    let issuer = common::issuer(postgres, signing.key(), signing.program()).await;
+    let mut app = postgres.connect(APP).await;
+    let mut admin = postgres.connect(common::ADMIN).await;
+    let mut running = Running::start(&place);
+    // The first check has nothing to find.
+    assert_eq!(
+        running.next_line(),
+        "checked the documents of 1 companies\n"
+    );
+    let mut documents = Vec::new();
+    for _ in 0..2 {
+        let draft = company.draft(&mut app).await;
+        documents.push(company.issue(&issuer, draft).await.unwrap().id);
+    }
+    let change = "set session_replication_role = replica;
+        update documents set customer_name = 'Outro'";
+    admin.execute(change).await.unwrap();
+    let common = format!(
+        "Host: here\r\nOrigin: {ORIGIN}\r\nContent-Type: application/json\r\n\
+         Cookie: __Host-session={}\r\nConnection: close\r\n",
+        company.ana.expose()
+    );
+    let path = format!("/app/companies/{}/documents", company.id);
+    let [first, second] = documents[..] else {
+        unreachable!()
+    };
+    for line in [
+        format!("GET {path}/{first}"),
+        format!("POST {path}/{second}/pdf"),
+    ] {
+        let answer = running.send(&format!("{line} HTTP/1.1\r\n{common}\r\n"));
+        assert!(answer.contains("company_stopped"), "{line}");
+    }
+    let log = running.stop("-TERM");
+    let expected = format!("company {} is stopped: 1 problems", company.id);
+    assert_eq!(log.matches(&expected).count(), 2, "{log}");
+}
+
+/// Nobody has to guess that the machine or the port are wrong.
+#[tokio::test]
+async fn nobody_waits_for_postgres_without_knowing() {
+    let place = Place::new().await;
+    // Nothing answers in a port that was just closed.
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = port.local_addr().unwrap().to_string();
+    drop(port);
+    let database = format!("postgres://{address}/segredo");
+    let expected = "Nada responde no endereço em OPEN_FATURA_DATABASE.";
+
+    let mut serve = program();
+    serve.arg("serve").envs(place.variables());
+    let mut child = serve
+        .env("OPEN_FATURA_DATABASE", &database)
+        .spawn()
+        .unwrap();
+    let mut said = String::new();
+    let mut log = BufReader::new(child.stderr.take().unwrap());
+    log.read_line(&mut said).unwrap();
+    // It goes on waiting, and still stops when asked.
+    assert!(child.try_wait().unwrap().is_none());
+    let id = child.id().to_string();
+    let sent = Command::new("kill").args(["-TERM", &id]).status();
+    assert!(sent.unwrap().success());
+    assert!(child.wait().unwrap().success());
+
+    let mut migrate = program();
+    migrate
+        .arg("migrate")
+        .env("OPEN_FATURA_DATABASE", &database);
+    let output = migrate.output().unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    for said in [said, String::from_utf8(output.stderr).unwrap()] {
+        assert!(said.contains(expected), "{said}");
+        assert!(
+            !said.contains(&address) && !said.contains("segredo"),
+            "{said}"
+        );
+    }
+}
+
+/// The two commands of a new installation, one after the other.
+#[tokio::test]
+async fn the_tables_are_made_with_a_command() {
+    let postgres = Server::empty().await;
+    let migrate = || {
+        let mut program = program();
+        program.arg("migrate");
+        program.env("OPEN_FATURA_DATABASE", postgres.address());
+        program.output().unwrap()
+    };
+    let mut app = postgres.connect(APP).await;
+    assert!(!is_migrated(&mut app).await.unwrap());
+    for _ in 0..2 {
+        let output = migrate();
+        assert!(output.status.success());
+        assert!(output.stderr.is_empty());
+    }
+    assert!(is_migrated(&mut app).await.unwrap());
 }

@@ -3,35 +3,45 @@
 //! to a request of the contract goes through [`Got::answers`].
 #![allow(clippy::unwrap_used)]
 
+#[path = "../../tests/common/mod.rs"]
+mod common;
+mod connected;
+mod starting;
+
 use crate::answer::{Answer, Failure};
 use crate::app::router;
 use crate::asked::{Asked, Memory, Pace, Revision, read_body};
-use crate::config::Origin;
+use crate::config::{Config, Origin, Outside};
 use crate::screens::Screens;
 use crate::serve::{Limits, serve};
-use crate::session::Session;
+use crate::services::{Rhythm, Services};
+use crate::session;
 use crate::stream::listen;
 use crate::work::Work;
 use axum::Router;
 use axum::body::{Body, Bytes, HttpBody, to_bytes};
 use axum::http::{Request as HttpRequest, StatusCode};
 use axum::routing::get;
+use common::{Company, Signing};
 use hyper::body::Frame;
+use open_fatura_servidor::Session;
 use open_fatura_servidor_contract::{COMMON_ERRORS, Code, Method, Problem, Request, SavedDraft};
 use serde_json::{Value, json};
 use std::collections::{HashMap, VecDeque};
 use std::fmt::Write;
 use std::fs;
 use std::net::SocketAddr;
+use std::ops::Deref;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::process::Command;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpSocket, TcpStream};
-use tokio::sync::{Notify, oneshot};
+use tokio::sync::{Mutex, Notify, oneshot};
 use tokio::task::JoinHandle;
 use tokio::time::{sleep, timeout};
 use uuid::Uuid;
@@ -41,6 +51,55 @@ const HERE: &str = "https://faturas.exemplo.pt";
 const LONG: Duration = Duration::from_secs(20);
 const SHORT: Duration = Duration::from_millis(100);
 
+/// What the program needs. The tests that run at the same time share it, because each Postgres takes some
+/// time to start. The last one to end takes it away.
+struct Place {
+    postgres: common::Server,
+    signing: Signing,
+    outside: Outside,
+}
+
+impl Place {
+    async fn new() -> Self {
+        let postgres = common::Server::new().await;
+        let signing = Signing::start(&postgres);
+        Self {
+            outside: outside(&postgres, &signing),
+            postgres,
+            signing,
+        }
+    }
+
+    async fn shared() -> Arc<Self> {
+        static SHARED: Mutex<Weak<Place>> = Mutex::const_new(Weak::new());
+        let mut shared = SHARED.lock().await;
+        if let Some(place) = shared.upgrade() {
+            return place;
+        }
+        let place = Arc::new(Self::new().await);
+        *shared = Arc::downgrade(&place);
+        place
+    }
+}
+
+/// The configuration, as whoever installs the program writes it.
+fn outside(postgres: &common::Server, signing: &Signing) -> Outside {
+    let print = postgres.folder().join("print");
+    // Not what a PDF looks like inside, which is only for the tests of the server.
+    let script = "#!/bin/sh\ncat >/dev/null\nprintf '%%PDF-1.7\\n%%%%EOF\\n'\n";
+    fs::write(&print, script).unwrap();
+    fs::set_permissions(&print, fs::Permissions::from_mode(0o700)).unwrap();
+    let variables = [
+        ("ORIGIN", HERE.into()),
+        ("DATABASE", postgres.address().into()),
+        ("SIGNING", signing.socket().into_os_string()),
+        ("PRINTING", print.into_os_string()),
+        ("KEYS", signing.keys().into_os_string()),
+    ];
+    let variables = variables.map(|(name, value)| (format!("OPEN_FATURA_{name}").into(), value));
+    Config::read(variables).unwrap().outside
+}
+
 /// The program, in a port of its own.
 struct Server {
     address: SocketAddr,
@@ -49,16 +108,72 @@ struct Server {
     running: JoinHandle<()>,
 }
 
-impl Server {
+/// The same, with a company that nobody else uses.
+struct Connected {
+    server: Server,
+    services: Arc<Services>,
+    company: Company,
+    // After everything that uses it.
+    place: Arc<Place>,
+}
+
+impl Deref for Connected {
+    type Target = Server;
+
+    fn deref(&self) -> &Server {
+        &self.server
+    }
+}
+
+impl Connected {
     async fn start(limits: Limits, screens: Screens) -> Self {
-        let origin = Origin::parse(HERE).unwrap();
-        Self::with(limits, |work| router(origin, screens, limits, work)).await
+        Self::start_in(Place::shared().await, limits, screens).await
     }
 
+    async fn start_in(place: Arc<Place>, limits: Limits, screens: Screens) -> Self {
+        let services = Arc::new(Services::open(&place.outside).await.unwrap());
+        let company = Company::new(&place.postgres, 2).await;
+        let origin = Origin::parse(HERE).unwrap();
+        let server = Server::with(limits, |work| {
+            router(origin, screens, limits, work, Arc::clone(&services))
+        });
+        Self {
+            server: server.await,
+            services,
+            company,
+            place,
+        }
+    }
+
+    async fn usual() -> Self {
+        Self::start(Limits::default(), Screens::default()).await
+    }
+
+    /// The example of the contract, from someone who works in this company.
+    fn example(&self, request: Request) -> Asking {
+        let mut asking = Asking::example(request).signed_in(&self.company.ana);
+        let company = format!("/companies/{}", self.company.id);
+        asking.path = asking.path.replace(EXAMPLE, &company);
+        if request == Request::SignOut {
+            // It would end the session that the other requests use.
+            asking = asking.without("Cookie").with("Cookie", &made_up_cookie());
+        }
+        asking
+    }
+}
+
+const EXAMPLE: &str = "/companies/01980000-0000-7000-8000-000000000001";
+
+/// Like the ones of the program, but nobody has this session.
+fn made_up_cookie() -> String {
+    format!("__Host-session={}", "a".repeat(64))
+}
+
+impl Server {
     async fn with(limits: Limits, router: impl FnOnce(Arc<Work>) -> Router) -> Self {
         let listener = listen("127.0.0.1:0".parse().unwrap()).unwrap();
         let address = listener.local_addr().unwrap();
-        let work = Arc::new(Work::new(limits.requests, limits.answer));
+        let work = Arc::new(Work::new(limits.requests, limits.longest));
         let (stop, asked_to_stop) = oneshot::channel();
         let router = router(Arc::clone(&work));
         let running = tokio::spawn(serve(
@@ -76,10 +191,6 @@ impl Server {
             stop,
             running,
         }
-    }
-
-    async fn usual() -> Self {
-        Self::start(Limits::default(), Screens::default()).await
     }
 
     async fn connect(&self) -> TcpStream {
@@ -158,11 +269,8 @@ impl Got {
             true => Value::Null,
             false => serde_json::from_slice(&self.body).unwrap(),
         };
-        assert!(
-            request.is_answer(self.status, &content),
-            "{request:?} can't answer {} {content}",
-            self.status
-        );
+        // Without what it was, because some answers have a cookie or a name.
+        assert!(request.is_answer(self.status, &content), "{request:?}");
         let kind = match self.status {
             204 => None,
             200..300 => Some("application/json"),
@@ -184,9 +292,19 @@ impl Got {
         problem
     }
 
-    /// Everything about the request was right. Until something is connected, this is as far as it gets.
+    /// Everything about the request was right, whatever it answers.
     fn got_through(&self, request: Request) {
-        self.refuses(request, Code::InternalError);
+        let content = self.answers(request);
+        for refusal in [
+            "invalid_request",
+            "other_site",
+            "too_large",
+            "signed_out",
+            "try_again",
+            "precondition_required",
+        ] {
+            assert_ne!(content["code"], refusal, "{request:?}");
+        }
     }
 
     fn is_protected(&self) {
@@ -227,7 +345,7 @@ impl Asking {
         let mut headers = vec![
             ("Host", "faturas.exemplo.pt".into()),
             ("Sec-Fetch-Site", "same-origin".into()),
-            ("Cookie", format!("__Host-session={}", "a".repeat(64))),
+            ("Cookie", made_up_cookie()),
             ("Connection", "close".into()),
         ];
         if method != "GET" {
@@ -279,6 +397,11 @@ impl Asking {
         asking
     }
 
+    fn signed_in(self, session: &Session) -> Self {
+        let cookie = format!("__Host-session={}", session.expose());
+        self.without("Cookie").with("Cookie", &cookie)
+    }
+
     fn without(mut self, name: &str) -> Self {
         self.headers.retain(|(other, _)| *other != name);
         self
@@ -328,22 +451,57 @@ fn changing() -> impl Iterator<Item = Request> {
 /// Each one gets to its own place, with what the contract says that it takes.
 #[tokio::test]
 async fn every_request_of_the_contract_has_an_answer() {
-    let server = Server::usual().await;
+    let server = Connected::usual().await;
     for &request in Request::ALL {
-        server
-            .send(&Asking::example(request))
-            .await
-            .got_through(request);
+        let got = server.send(&server.example(request)).await;
+        let content = got.answers(request);
+        // The names, the codes and the identifiers of the examples don't exist here.
+        let expected = match request {
+            Request::SignIn => "wrong_credentials",
+            Request::AboutCode | Request::RedeemCode => "invalid_code",
+            Request::ChangePassword => "wrong_password",
+            Request::GetDocument | Request::PrintDocument => "not_found",
+            Request::GetSession | Request::GetCompany | Request::ListSeries => {
+                assert_eq!(got.status, 200);
+                continue;
+            }
+            Request::SignOut => {
+                assert_eq!(got.status, 204);
+                continue;
+            }
+            // Not connected yet.
+            Request::ListCustomers
+            | Request::GetCustomer
+            | Request::SaveCustomer
+            | Request::ListProducts
+            | Request::GetProduct
+            | Request::SaveProduct
+            | Request::ListDrafts
+            | Request::GetDraft
+            | Request::SaveDraft
+            | Request::DeleteDraft
+            | Request::CheckDraft
+            | Request::IssueDraft
+            | Request::ListDocuments
+            | Request::CheckReceipt
+            | Request::IssueReceipt
+            | Request::ListReceipts
+            | Request::GetReceipt
+            | Request::PrintReceipt
+            | Request::CancelReceipt
+            | Request::ListOutstanding => "internal_error",
+        };
+        assert_eq!(content["code"], expected, "{request:?}");
     }
 }
 
 #[tokio::test]
 async fn a_body_that_is_not_the_one_of_the_contract_is_refused() {
-    let server = Server::usual().await;
+    let server = Connected::usual().await;
     for request in changing() {
         // One that has no body can't have one either.
         for wrong in ["{}", "[", r#"{"password": 1, "surprise": "segredo"}"#] {
-            let asking = Asking::example(request).body(wrong);
+            let asking = server.example(request).body(wrong);
             let got = server.send(&asking).await;
             let problem = got.refuses(request, Code::InvalidRequest);
             assert_eq!(problem.errors.len(), 1);
@@ -355,9 +513,9 @@ async fn a_body_that_is_not_the_one_of_the_contract_is_refused() {
 /// Another site can make a browser send a form, but not JSON.
 #[tokio::test]
 async fn what_changes_something_only_comes_in_json() {
-    let server = Server::usual().await;
+    let server = Connected::usual().await;
     for request in changing() {
-        let asking = Asking::example(request).without("Content-Type");
+        let asking = server.example(request).without("Content-Type");
         for wrong in [
             None,
             Some("text/plain"),
@@ -385,10 +543,11 @@ async fn what_changes_something_only_comes_in_json() {
 
 #[tokio::test]
 async fn other_sites_are_refused() {
-    let server = Server::usual().await;
+    let server = Connected::usual().await;
     for &request in Request::ALL {
         let reads = request.spec().method == Method::Get;
-        let asking = Asking::example(request)
+        let asking = server
+            .example(request)
             .without("Sec-Fetch-Site")
             .without("Origin");
         let other = "https://outro.exemplo.pt";
@@ -436,9 +595,10 @@ async fn other_sites_are_refused() {
 /// What a proxy adds or changes is never used, because anyone can write it.
 #[tokio::test]
 async fn a_proxy_changes_nothing() {
-    let server = Server::usual().await;
+    let server = Connected::usual().await;
     let request = Request::SaveCustomer;
-    let asking = Asking::example(request)
+    let asking = server
+        .example(request)
         .without("Host")
         .with("Host", "127.0.0.1:8080")
         .with("X-Forwarded-For", "192.0.2.1")
@@ -457,10 +617,11 @@ async fn a_proxy_changes_nothing() {
 /// next one.
 #[tokio::test]
 async fn a_refused_request_leaves_the_connection_clean() {
-    let server = Server::usual().await;
-    let next = Asking::example(Request::GetCompany);
+    let server = Connected::usual().await;
+    let next = server.example(Request::GetCompany);
     let mut inside = next.bytes();
-    let refused = Asking::example(Request::SaveCustomer)
+    let refused = server
+        .example(Request::SaveCustomer)
         .without("Connection")
         .without("Cookie");
     let sizes = [inside.len(), 70_000];
@@ -478,7 +639,7 @@ async fn a_refused_request_leaves_the_connection_clean() {
 
 #[tokio::test]
 async fn without_a_session_only_some_requests_get_through() {
-    let server = Server::usual().await;
+    let server = Connected::usual().await;
     let open = [
         Request::SignIn,
         Request::SignOut,
@@ -486,7 +647,7 @@ async fn without_a_session_only_some_requests_get_through() {
         Request::RedeemCode,
     ];
     for &request in Request::ALL {
-        let mut asking = Asking::example(request).without("Cookie");
+        let mut asking = server.example(request).without("Cookie");
         if request == Request::RedeemCode {
             asking = asking.body(r#"{"action": "recover", "code": "a", "password": "b"}"#);
         }
@@ -499,7 +660,9 @@ async fn without_a_session_only_some_requests_get_through() {
         }
     }
     // Only whoever is signed in accepts an invitation.
-    let accept = Asking::example(Request::RedeemCode).body(r#"{"action": "accept", "code": "a"}"#);
+    let accept = server
+        .example(Request::RedeemCode)
+        .body(r#"{"action": "accept", "code": "a"}"#);
     let got = server.send(&accept).await;
     got.got_through(Request::RedeemCode);
     let got = server.send(&accept.without("Cookie")).await;
@@ -508,12 +671,13 @@ async fn without_a_session_only_some_requests_get_through() {
 
 #[tokio::test]
 async fn a_draft_only_changes_with_its_revision() {
-    let server = Server::usual().await;
+    let server = Connected::usual().await;
     for request in Request::ALL.iter().copied() {
         if !request.spec().needs_revision {
             continue;
         }
-        let asking = Asking::example(request)
+        let asking = server
+            .example(request)
             .without("If-Match")
             .without("If-None-Match");
         let got = server.send(&asking).await;
@@ -575,7 +739,8 @@ fn what_is_in_the_request_is_what_arrives() {
         let Ok(asked) = Asked::check(Request::SaveDraft, &parts, &origin) else {
             panic!("it should be right");
         };
-        assert_eq!(asked.ids, [company, id]);
+        assert_eq!(asked.company().ok(), Some(company));
+        assert_eq!(asked.id().ok(), Some(id));
         assert_eq!(
             asked.session().ok(),
             Session::parse(&"a".repeat(64)).as_ref()
@@ -588,8 +753,8 @@ fn what_is_in_the_request_is_what_arrives() {
 
 #[tokio::test]
 async fn what_someone_looks_for_has_limits() {
-    let server = Server::usual().await;
-    let customers = Asking::example(Request::ListCustomers);
+    let server = Connected::usual().await;
+    let customers = server.example(Request::ListCustomers);
     for right in [
         "",
         "limit=1",
@@ -617,17 +782,19 @@ async fn what_someone_looks_for_has_limits() {
         assert_eq!(problem.errors[0].pointer, pointer, "{wrong}");
         assert!(!String::from_utf8_lossy(&got.body).contains("surprise"));
     }
-    let documents = Asking::example(Request::ListDocuments).query("customer_id=1");
+    let documents = server
+        .example(Request::ListDocuments)
+        .query("customer_id=1");
     let got = server.send(&documents).await;
     got.refuses(Request::ListDocuments, Code::InvalidRequest);
-    let company = Asking::example(Request::GetCompany).query("limit=1");
+    let company = server.example(Request::GetCompany).query("limit=1");
     let got = server.send(&company).await;
     got.refuses(Request::GetCompany, Code::InvalidRequest);
 }
 
 #[tokio::test]
 async fn an_address_that_does_not_exist_is_a_problem_too() {
-    let server = Server::usual().await;
+    let server = Connected::usual().await;
     let company = "/app/companies/01980000-0000-7000-8000-000000000001";
     let get = Request::GetCustomer;
     for wrong in ["1", "..", "%00", "01980000-0000-7000-8000-00000000000g"] {
@@ -655,7 +822,7 @@ async fn an_address_that_does_not_exist_is_a_problem_too() {
 
 #[tokio::test]
 async fn whoever_watches_the_program_knows_that_it_runs() {
-    let server = Server::usual().await;
+    let server = Connected::usual().await;
     let got = server.send_bytes(b"GET /health HTTP/1.0\r\n\r\n").await;
     assert_eq!((got.status, &got.body[..]), (200, &b"ok"[..]));
     got.is_protected();
@@ -673,10 +840,10 @@ fn longest_draft() -> Vec<u8> {
 
 #[tokio::test]
 async fn a_body_can_not_be_too_long() {
-    let server = Server::usual().await;
+    let server = Connected::usual().await;
     let request = Request::SaveDraft;
     let mut draft = longest_draft();
-    let asking = Asking::example(request).body(draft.clone());
+    let asking = server.example(request).body(draft.clone());
     server.send(&asking).await.got_through(request);
     // The space after it is part of the JSON, so only the length is wrong. Whoever sent it all still
     // reads the answer.
@@ -687,7 +854,7 @@ async fn a_body_can_not_be_too_long() {
     }
     // The others are small.
     let request = Request::SignIn;
-    let asking = Asking::example(request);
+    let asking = server.example(request);
     for (size, is_right) in [(64 * 1024, true), (64 * 1024 + 1, false)] {
         let mut body = asking.body.clone();
         body.resize(size, b' ');
@@ -706,8 +873,8 @@ async fn a_body_can_not_be_too_long() {
 /// Someone whose session ended still gets to know it, however long the draft.
 #[tokio::test]
 async fn a_long_body_does_not_hide_why_it_was_refused() {
-    let server = Server::usual().await;
-    let asking = Asking::example(Request::SaveDraft).without("Cookie");
+    let server = Connected::usual().await;
+    let asking = server.example(Request::SaveDraft).without("Cookie");
     let got = server.send(&asking.body(longest_draft())).await;
     got.refuses(Request::SaveDraft, Code::SignedOut);
 }
@@ -735,8 +902,8 @@ async fn half_a_request_is_never_done() {
     let cut = Body::new(Cut(["{\"code\":", "\"a\"}"].into()));
     assert!(read_body(cut, pace, &Memory::new(100, LONG)).await.is_err());
     // The same, through a connection.
-    let server = Server::usual().await;
-    let asking = Asking::example(Request::AboutCode);
+    let server = Connected::usual().await;
+    let asking = server.example(Request::AboutCode);
     let head = format!("{}Content-Length: 1000\r\n\r\n", asking.head());
     let mut connection = server.connect().await;
     connection.write_all(head.as_bytes()).await.unwrap();
@@ -754,9 +921,9 @@ async fn nobody_holds_a_connection_by_being_slow() {
         idle: 3 * SHORT,
         ..Limits::default()
     };
-    let server = Server::start(limits, Screens::default()).await;
+    let server = Connected::start(limits, Screens::default()).await;
     // The body never gets here in full.
-    let asking = Asking::example(Request::SignIn);
+    let asking = server.example(Request::SignIn);
     let head = format!("{}Content-Length: 1000\r\n\r\n{{", asking.head());
     let got = server.send_bytes(head.as_bytes()).await;
     let problem = got.refuses(Request::SignIn, Code::TryAgain);
@@ -790,7 +957,7 @@ async fn nobody_holds_a_connection_by_not_reading() {
         unread: 10 * SHORT,
         ..Limits::default()
     };
-    let server = Server::start(limits, Screens::load(&folder.0).unwrap()).await;
+    let server = Connected::start(limits, Screens::load(&folder.0).unwrap()).await;
     // Slowly, in small parts: 512 KB in the time that an answer can stay without anyone reading it. The
     // system of whoever reads can wait until 256 KB are gone before it says that there is room for more.
     let mut slow = ask_for_a_large_file(server.address).await;
@@ -806,7 +973,7 @@ async fn nobody_holds_a_connection_by_not_reading() {
     // This one never reads, and the next one is waiting for the place.
     let _unread = ask_for_a_large_file(server.address).await;
     let request = Request::GetCompany;
-    let got = server.send(&Asking::example(request)).await;
+    let got = server.send(&server.example(request)).await;
     got.got_through(request);
 }
 
@@ -826,9 +993,9 @@ async fn a_draft_can_take_longer_than_the_others() {
         pause: 5 * SHORT,
         ..Limits::default()
     };
-    let server = Server::start(limits, Screens::default()).await;
+    let server = Connected::start(limits, Screens::default()).await;
     let request = Request::SaveDraft;
-    let draft = Asking::example(request);
+    let draft = server.example(request);
     let start = async |length: usize| {
         let mut connection = server.connect().await;
         let head = format!("{}Content-Length: {length}\r\n\r\n", draft.head());
@@ -874,9 +1041,9 @@ async fn a_refused_draft_has_as_little_time_as_the_others() {
         pause: 10 * LONG,
         ..Limits::default()
     };
-    let server = Server::start(limits, Screens::default()).await;
+    let server = Connected::start(limits, Screens::default()).await;
     let request = Request::SaveDraft;
-    let refused = Asking::example(request).without("Cookie");
+    let refused = server.example(request).without("Cookie");
     let head = format!("{}Content-Length: 1000\r\n\r\n{{", refused.head());
     let got = server.send_bytes(head.as_bytes()).await;
     got.refuses(request, Code::SignedOut);
@@ -890,9 +1057,9 @@ async fn drafts_never_take_all_the_connections() {
         ..Limits::default()
     };
     assert!(Limits::default().arriving < Limits::default().connections);
-    let server = Server::start(limits, Screens::default()).await;
+    let server = Connected::start(limits, Screens::default()).await;
     let request = Request::SaveDraft;
-    let draft = Asking::example(request);
+    let draft = server.example(request);
     let unfinished = format!("{}Content-Length: 1000\r\n\r\n{{", draft.head());
     // One that is still getting here.
     let mut first = server.connect().await;
@@ -901,7 +1068,7 @@ async fn drafts_never_take_all_the_connections() {
     let problem = got.refuses(request, Code::TryAgain);
     assert!(problem.retry_after.is_some());
     for request in [Request::SignIn, Request::IssueDraft, Request::GetDraft] {
-        let got = server.send(&Asking::example(request)).await;
+        let got = server.send(&server.example(request)).await;
         got.got_through(request);
     }
     // The place is free again, however it ended.
@@ -927,10 +1094,10 @@ async fn all_the_drafts_share_the_same_memory() {
         room: SHORT,
         ..Limits::default()
     };
-    let server = Server::start(limits, Screens::default()).await;
+    let server = Connected::start(limits, Screens::default()).await;
     let request = Request::SaveDraft;
     let with_length = |request, length| {
-        let mut asking = Asking::example(request);
+        let mut asking = server.example(request);
         asking.body.resize(length, b' ');
         asking
     };
@@ -970,11 +1137,11 @@ async fn only_some_connections_and_requests_at_a_time() {
         requests: 1,
         ..Limits::default()
     };
-    let server = Server::start(limits, Screens::default()).await;
+    let server = Connected::start(limits, Screens::default()).await;
     // The second one waits for the first one to end.
     let first = server.connect().await;
     let request = Request::GetCompany;
-    let asking = Asking::example(request);
+    let asking = server.example(request);
     let mut second = server.connect().await;
     second.write_all(&asking.bytes()).await.unwrap();
     let mut byte = [0];
@@ -991,7 +1158,7 @@ async fn only_some_connections_and_requests_at_a_time() {
                 started.send(()).unwrap();
                 end.notified().await;
             };
-            work.run(task).await
+            work.run(task, LONG).await
         }
     });
     has_started.await.unwrap();
@@ -1017,7 +1184,7 @@ async fn slow_server(limits: Limits) -> (Server, Arc<Notify>, oneshot::Receiver<
                 let _ = say.lock().unwrap().take().unwrap().send(());
                 "issued"
             };
-            work.run(task).await.unwrap_or("lost")
+            work.run(task, LONG).await.unwrap_or("lost")
         };
         Router::new().route("/issue", get(issue))
     })
@@ -1078,19 +1245,20 @@ async fn stopping_does_not_wait_for_a_body_that_never_comes() {
         goodbye: SHORT,
         ..Limits::default()
     };
-    let server = Server::start(limits, Screens::default()).await;
+    let server = Connected::start(limits, Screens::default()).await;
     let mut connection = server.connect().await;
-    let head = Asking::example(Request::SignIn).head();
+    let head = server.example(Request::SignIn).head();
     let head = format!("{head}Content-Length: 1000\r\n\r\n{{");
     connection.write_all(head.as_bytes()).await.unwrap();
     sleep(SHORT).await;
+    let Connected { server, .. } = server;
     server.stop.send(()).unwrap();
     // Less than what a body can take.
     let most = limits.body / 3;
     timeout(most, server.running).await.unwrap().unwrap();
 }
 
-/// The success of a request. None is connected yet, so this is what they will use.
+/// The success of a request that isn't connected yet, and what a failure always has.
 #[tokio::test]
 async fn a_success_is_what_the_contract_says() {
     let saved = SavedDraft {
@@ -1115,10 +1283,11 @@ async fn a_success_is_what_the_contract_says() {
             body: body.into(),
         }
     };
-    let got = respond(Answer::json(StatusCode::CREATED, &saved)).await;
+    let got = respond(Answer::json_with(StatusCode::CREATED, &saved)).await;
     assert_eq!(got.answers(Request::SaveDraft)["revision"], json!(1));
     let session = Session::parse(&"a".repeat(64)).unwrap();
-    let got = respond(Ok(Answer::nothing().with_cookie(session.start()))).await;
+    let cookie = session::start(&session).unwrap();
+    let got = respond(Ok(Answer::nothing().with_cookie(cookie))).await;
     got.answers(Request::ChangePassword);
     assert!(
         got.header("set-cookie")
@@ -1126,7 +1295,7 @@ async fn a_success_is_what_the_contract_says() {
             .starts_with("__Host-session=a")
     );
     // However someone gets to it, an internal error can always be found in the log.
-    for failure in [Failure::Internal("on purpose"), Code::InternalError.into()] {
+    for failure in [Failure::internal("on purpose"), Code::InternalError.into()] {
         let problem = respond(Err(failure)).await;
         let problem = problem.refuses(Request::SaveDraft, Code::InternalError);
         assert_eq!(problem.support_id, Some(entry.id.to_string()));
@@ -1190,7 +1359,7 @@ async fn the_screens_are_served() {
         ("private.txt", "segredo"),
     ]);
     let screens = Screens::load(&folder.0.join("screens")).unwrap();
-    let server = Server::start(Limits::default(), screens).await;
+    let server = Connected::start(Limits::default(), screens).await;
     let page = "text/html; charset=utf-8";
     let forever = "public, max-age=31536000, immutable";
     for (path, kind, cache, body) in [

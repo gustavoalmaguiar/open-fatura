@@ -47,11 +47,21 @@ pub struct Limits {
     /// How long an answer can wait for the other side to have room for more. Its system can only say so
     /// after 256 KB or more were read, so whoever reads less than about 3 KB per second can be cut.
     pub unread: Duration,
+    /// Requests of one person at the same time, from when they start to arrive until the answer. The next
+    /// ones wait as long as `room`. Together they never take more than this many drafts of memory.
+    pub person: usize,
     /// Requests being answered at the same time. The next ones are refused.
     pub requests: u32,
-    /// How long someone waits for an answer. It's shorter than the 60 seconds that nginx waits, so that
-    /// people get the `support_id`.
+    /// How many of those can be without a session. Together with `checks`, much less than all of them.
+    pub strangers: usize,
+    /// Sessions being looked at, or ending, at the same time. The next ones wait as long as `room`. Together
+    /// with `strangers`, it's below what `requests` allows.
+    pub checks: usize,
+    /// How long someone waits for an answer, without the time of the body. It's shorter than the 60 seconds
+    /// that nginx waits, so that people get the `support_id`. A draft can also wait as long as `room`.
     pub answer: Duration,
+    /// After this, something that didn't end never will. Nothing here takes a minute.
+    pub longest: Duration,
     /// How long the last answers can take to leave when the program stops.
     pub goodbye: Duration,
 }
@@ -69,8 +79,12 @@ impl Default for Limits {
             bodies: 64 * 1024 * 1024,
             room: Duration::from_secs(2),
             unread: Duration::from_secs(180),
+            person: 8,
             requests: 64,
+            strangers: 16,
+            checks: 16,
             answer: Duration::from_secs(55),
+            longest: Duration::from_secs(5 * 60),
             goodbye: Duration::from_secs(5),
         }
     }

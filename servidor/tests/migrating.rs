@@ -10,7 +10,7 @@ use common::{APP, Company, OWNER, Server, Signing, checker, issuer};
 use open_fatura_assinatura::{SignRequest, Signer};
 use open_fatura_servidor::{
     Access, AccessError, Actor, Document, DraftError, DraftSummary, IssueError, SaveDraft,
-    SessionLimits, invite_administrator, list_companies,
+    SessionLimits, invite_administrator, is_migrated, list_companies,
 };
 use sha2::{Digest, Sha256};
 use sqlx::migrate::{Migration, MigrationType, Migrator};
@@ -81,6 +81,30 @@ async fn first_tables(server: &Server, count: usize) {
     let mut owner = server.connect(OWNER).await;
     let migrator = Migrator::with_migrations(migrations[..count].to_vec());
     migrator.run(&mut owner).await.unwrap();
+}
+
+/// The program asks this before it starts. The folder has every migration, so a new one that forgets to
+/// change what `is_migrated` looks for fails here.
+#[tokio::test]
+async fn only_the_last_migration_makes_the_tables_ready() {
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/migrations");
+    let files = std::fs::read_dir(folder).unwrap();
+    let mut files: Vec<_> = files.map(|file| file.unwrap().path()).collect();
+    files.sort();
+    let server = Server::empty().await;
+    let mut owner = server.connect(OWNER).await;
+    let mut app = server.connect(APP).await;
+    let mut migrations = Vec::new();
+    for (version, file) in (1..).zip(&files) {
+        assert!(!is_migrated(&mut app).await.unwrap(), "{}", file.display());
+        let sql = std::fs::read_to_string(file).unwrap();
+        let sql = AssertSqlSafe(sql).into_sql_str();
+        let migration = Migration::new(version, "".into(), MigrationType::Simple, sql, false);
+        migrations.push(migration);
+        let migrator = Migrator::with_migrations(migrations.clone());
+        migrator.run(&mut owner).await.unwrap();
+    }
+    assert!(is_migrated(&mut app).await.unwrap());
 }
 
 #[tokio::test]

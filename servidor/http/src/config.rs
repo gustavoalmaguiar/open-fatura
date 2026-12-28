@@ -14,13 +14,134 @@ pub struct Config {
     pub listen: SocketAddr,
     /// The folder with the screens.
     pub screens: Option<PathBuf>,
+    pub outside: Outside,
+}
+
+/// What the program needs and isn't in it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Outside {
+    pub database: Database,
+    /// The socket of the signing program.
+    pub signing: PathBuf,
+    /// The printing program.
+    pub printing: PathBuf,
+    /// The folder with the public keys.
+    pub keys: PathBuf,
+}
+
+/// Where Postgres is. The accounts are always the ones of `servidor/setup.sql`, and their passwords are in
+/// the password file of Postgres, so there are none here.
+/// <https://www.postgresql.org/docs/18/libpq-pgpass.html>
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Database(String);
+
+impl Database {
+    pub(crate) const WRONG: &str = "OPEN_FATURA_DATABASE tem de ser como \
+        postgres://localhost/open_fatura, sem conta nem palavra-passe. As palavras-passe ficam no ficheiro \
+        do Postgres (PGPASSFILE).";
+
+    fn parse(text: &str) -> Result<Self, String> {
+        let rest = text.strip_prefix("postgres://");
+        let rest = rest
+            .filter(|rest| !rest.contains(['@', '?', '#']) && !rest.contains(char::is_whitespace));
+        // Without the name, Postgres would choose the one of the account.
+        let has_name = |rest: &&str| {
+            rest.split_once('/')
+                .is_some_and(|(_, name)| !name.is_empty())
+        };
+        let rest = rest.filter(has_name).ok_or(Self::WRONG)?;
+        Ok(Self(rest.into()))
+    }
+
+    pub(crate) fn address_for(&self, account: &str) -> String {
+        format!("postgres://{account}@{}", self.0)
+    }
+}
+
+/// The variables that are there, before knowing which ones are needed.
+#[derive(Debug, Default)]
+struct Variables {
+    origin: Option<Origin>,
+    listen: Option<SocketAddr>,
+    screens: Option<PathBuf>,
+    database: Option<Database>,
+    signing: Option<PathBuf>,
+    printing: Option<PathBuf>,
+    keys: Option<PathBuf>,
 }
 
 impl Config {
     /// Reads the variables of the environment. The reasons are in Portuguese and never repeat a value,
     /// because someone can paste a password in the wrong place.
     pub fn read(variables: impl IntoIterator<Item = (OsString, OsString)>) -> Result<Self, String> {
-        let (mut origin, mut listen, mut screens) = (None, None, None);
+        let variables = Variables::read(variables)?;
+        // All that is missing at once.
+        let mut missing = Vec::new();
+        for (is_there, what) in [
+            (
+                variables.origin.is_some(),
+                "OPEN_FATURA_ORIGIN, o endereço que as pessoas abrem, como https://faturas.exemplo.pt",
+            ),
+            (
+                variables.database.is_some(),
+                "OPEN_FATURA_DATABASE, a base de dados, como postgres://localhost/open_fatura",
+            ),
+            (
+                variables.signing.is_some(),
+                "OPEN_FATURA_SIGNING, o socket do programa de assinatura",
+            ),
+            (
+                variables.printing.is_some(),
+                "OPEN_FATURA_PRINTING, o programa que faz os PDF",
+            ),
+            (
+                variables.keys.is_some(),
+                "OPEN_FATURA_KEYS, a pasta com as chaves públicas",
+            ),
+        ] {
+            if !is_there {
+                missing.push(what);
+            }
+        }
+        let Variables {
+            origin: Some(origin),
+            listen,
+            screens,
+            database: Some(database),
+            signing: Some(signing),
+            printing: Some(printing),
+            keys: Some(keys),
+        } = variables
+        else {
+            return Err(format!("Falta:\n  {}.", missing.join(";\n  ")));
+        };
+        Ok(Self {
+            origin,
+            listen: listen.unwrap_or(SocketAddr::from(([127, 0, 0, 1], 8080))),
+            screens,
+            outside: Outside {
+                database,
+                signing,
+                printing,
+                keys,
+            },
+        })
+    }
+}
+
+impl Database {
+    /// The only one that is needed to update the tables.
+    pub fn read(variables: impl IntoIterator<Item = (OsString, OsString)>) -> Result<Self, String> {
+        let database = Variables::read(variables)?.database;
+        database.ok_or_else(|| {
+            "Falta OPEN_FATURA_DATABASE, a base de dados, como postgres://localhost/open_fatura.".into()
+        })
+    }
+}
+
+impl Variables {
+    fn read(variables: impl IntoIterator<Item = (OsString, OsString)>) -> Result<Self, String> {
+        let mut read = Self::default();
         let mut others = Vec::new();
         for (name, value) in variables {
             let Some(name) = name.to_str().filter(|name| name.starts_with(PREFIX)) else {
@@ -30,14 +151,18 @@ impl Config {
                 .into_string()
                 .map_err(|_| format!("{name} tem caracteres que não são UTF-8."))?;
             match &name[PREFIX.len()..] {
-                "ORIGIN" => origin = Some(Origin::parse(&value)?),
+                "ORIGIN" => read.origin = Some(Origin::parse(&value)?),
                 "LISTEN" => {
                     let address = value.parse().map_err(|_| {
                         "OPEN_FATURA_LISTEN tem de ser um endereço IP e uma porta, como 127.0.0.1:8080."
                     })?;
-                    listen = Some(address);
+                    read.listen = Some(address);
                 }
-                "SCREENS" => screens = Some(PathBuf::from(value)),
+                "SCREENS" => read.screens = Some(value.into()),
+                "DATABASE" => read.database = Some(Database::parse(&value)?),
+                "SIGNING" => read.signing = Some(value.into()),
+                "PRINTING" => read.printing = Some(value.into()),
+                "KEYS" => read.keys = Some(value.into()),
                 _ => others.push((name.to_string(), value)),
             }
         }
@@ -52,17 +177,10 @@ impl Config {
         let host = others
             .iter()
             .find(|(name, _)| name.ends_with("_SERVICE_HOST"));
-        if let Some((name, _)) = host.or(others.first()) {
-            return Err(unknown(name));
+        match host.or(others.first()) {
+            Some((name, _)) => Err(unknown(name)),
+            None => Ok(read),
         }
-        Ok(Self {
-            origin: origin.ok_or(
-                "Falta OPEN_FATURA_ORIGIN, o endereço que as pessoas abrem, como \
-                 https://faturas.exemplo.pt.",
-            )?,
-            listen: listen.unwrap_or(SocketAddr::from(([127, 0, 0, 1], 8080))),
-            screens,
-        })
     }
 }
 
@@ -167,7 +285,19 @@ impl Origin {
 mod tests {
     use super::*;
 
+    /// The ones that are always needed, for the tests that are about others.
+    const NEEDED: [(&str, &str); 4] = [
+        ("OPEN_FATURA_DATABASE", "postgres://localhost/open_fatura"),
+        ("OPEN_FATURA_SIGNING", "/run/open-fatura/signing"),
+        ("OPEN_FATURA_PRINTING", "/usr/bin/open-fatura-impressao"),
+        ("OPEN_FATURA_KEYS", "/etc/open-fatura/keys"),
+    ];
+
     fn read(variables: &[(&str, &str)]) -> Result<Config, String> {
+        read_only(&[&NEEDED, variables].concat())
+    }
+
+    fn read_only(variables: &[(&str, &str)]) -> Result<Config, String> {
         Config::read(
             variables
                 .iter()
@@ -186,7 +316,11 @@ mod tests {
         // Only a proxy in the same machine gets to it, unless someone says otherwise.
         assert_eq!(config.listen, "127.0.0.1:8080".parse().unwrap());
         assert_eq!(config.screens, None);
-        assert!(read(&[]).unwrap_err().contains("OPEN_FATURA_ORIGIN"));
+        // All that is missing at once.
+        let reason = read_only(&[]).unwrap_err();
+        for (name, _) in [NEEDED.as_slice(), &[("OPEN_FATURA_ORIGIN", "")]].concat() {
+            assert!(reason.contains(name), "{reason}");
+        }
     }
 
     const HOST: (&str, &str) = ("OPEN_FATURA_SERVICE_HOST", "10.0.0.11");
@@ -264,6 +398,35 @@ mod tests {
         assert!(reason.contains("enableServiceLinks: false"), "{reason}");
         let reason = read(&[origin, ("OPEN_FATURA_LISTEM", "1")]).unwrap_err();
         assert!(!reason.contains("enableServiceLinks"), "{reason}");
+    }
+
+    /// The accounts are always the same, and their passwords have a file of their own.
+    #[test]
+    fn there_are_no_passwords_here() {
+        let read = |address: &str| {
+            let variables = [("OPEN_FATURA_DATABASE".into(), address.into())];
+            Database::read(variables)
+        };
+        let database = read("postgres://%2Frun%2Fpostgresql/open_fatura").unwrap();
+        assert_eq!(
+            database.address_for("open_fatura_app"),
+            "postgres://open_fatura_app@%2Frun%2Fpostgresql/open_fatura"
+        );
+        for wrong in [
+            "",
+            "localhost/open_fatura",
+            "mysql://localhost/open_fatura",
+            "postgres://localhost",
+            "postgres://localhost/",
+            "postgres://open_fatura_app@localhost/open_fatura",
+            "postgres://open_fatura_app:segredo@localhost/open_fatura",
+            "postgres://localhost/open_fatura?password=segredo",
+            "postgres://localhost/open_fatura #",
+        ] {
+            let reason = read(wrong).unwrap_err();
+            assert!(reason.contains("PGPASSFILE"), "{reason}");
+            assert!(!reason.contains("segredo"), "{reason}");
+        }
     }
 
     #[test]
