@@ -7,6 +7,7 @@ use crate::access::{
 };
 use crate::letters::is_blank;
 use crate::problem::{FieldProblem, ProblemCode, check_letters, text_in, text_problem};
+use crate::receipt::RECEIPT;
 use open_fatura_motor::{is_likely_nif, is_series_identifier};
 use sqlx::postgres::PgConnection;
 use sqlx::{Connection, Postgres, Transaction};
@@ -153,7 +154,7 @@ pub async fn open_failures(
 }
 
 /// The types that can be issued for now.
-pub const SERIES_KINDS: [&str; 3] = ["FT", "NC", "ND"];
+pub const SERIES_KINDS: [&str; 4] = ["FT", "NC", "ND", RECEIPT];
 
 /// How the validation code starts when the AT gave none. Nobody can write one like this, or it would look like
 /// one that the program made, and could take the place of the next one.
@@ -163,7 +164,7 @@ const FOR_TRAINING: &str = "FORMACAO";
 /// 8632/2014, 1.5), and the tables refuse any other.
 #[derive(Debug, Clone, Copy)]
 pub struct NewSeries<'a> {
-    /// `InvoiceType` in SAF-T.
+    /// `InvoiceType` in SAF-T, or `RG` for receipts.
     pub kind: &'a str,
     pub code: &'a str,
     /// What the AT gave when the series was communicated, for the ATCUD. Without it, the series gets one
@@ -192,6 +193,10 @@ pub fn check_series(series: NewSeries<'_>) -> Vec<FieldProblem> {
         if !is_right {
             problems.push(FieldProblem::new(ProblemCode::Invalid, "validation_code"));
         }
+    }
+    // The tables refuse it too. A receipt in that scheme is of another type, and has the VAT apart.
+    if series.kind == RECEIPT && series.cash_vat {
+        problems.push(FieldProblem::new(ProblemCode::Invalid, "cash_vat"));
     }
     problems
 }

@@ -235,7 +235,15 @@ O recibo copia os dados do cliente da fatura mais recente que liquida, e dá sem
 
 Anular um recibo segue as mesmas regras de uma fatura, e o que ele liquidou volta a faltar.
 
-**Por agora**, um período com recibos não se exporta, porque o ficheiro sairia sem eles. Também ainda não há PDF de um recibo, nem como o ler ou listar, nem recibos no regime de IVA de caixa. Um desconto dado no pagamento, ou uns cêntimos que faltem, só se resolvem com uma nota de crédito.
+### Ver os recibos e o que falta receber
+
+- **`Issuer::receipt`** lê um recibo e confere-o. Se foi alterado, não o mostra, e a empresa pára. Os outros continuam a ver-se.
+- **`Issuer::list_receipts`** lista-os do mais recente para o mais antigo, incluindo os anulados, que dizem que o são. Pode ser só os de um cliente ou os que liquidam um documento, e nesse caso diz também quanto desse documento cada recibo liquidou.
+- **`Issuer::list_outstanding`** lista o que falta receber ou, em separado, o que há a devolver, do mais antigo para o mais recente. A página seguinte continua no mesmo sítio, mesmo que a última fatura tenha sido paga entretanto. Uma fatura em IVA de caixa também aparece, embora ainda não se possa receber. **Falta receber quer dizer que não há recibo:** o programa não sabe do dinheiro que entrou sem se ter passado um.
+
+Calcular `document_balance` para cada fatura demorava segundos numa empresa grande. Por isso, a lista escolhe primeiro com uma só conta para a empresa toda, e só calcula ao pormenor as que mostra e as que têm o IVA corrigido por uma nota de débito. O teste `the_list_says_the_same_as_each_document` compara as duas contas.
+
+**Por agora**, um período com recibos não se exporta, porque o ficheiro sairia sem eles. Também ainda não há PDF de um recibo, nem recibos no regime de IVA de caixa. Um desconto dado no pagamento, ou uns cêntimos que faltem, só se resolvem com uma nota de crédito.
 
 ## Encontrar alterações
 
@@ -526,6 +534,29 @@ A 28 de dezembro de 2026, com a máquina muito mais ocupada (carga entre 14 e 24
 | Emitir durante a exportação, que demorou entre 11 e 14 s | 4 a 6 ms | 9 a 13 ms | 39 ms |
 
 A exportação lê uma fotografia da base de dados, e não bloqueia nada do que a emissão precisa. Só medimos uma de cada vez.
+
+### Listar recibos e o que falta receber
+
+Uma empresa com 100 mil faturas, das quais 90 mil têm um recibo, metidas diretamente na base de dados. Páginas de 50, três vezes cada, com a máquina ocupada por outros testes.
+
+| Lista | Tempo |
+|---|---|
+| O que falta receber | 0,14 a 0,26 s |
+| O que há a devolver | 0,11 a 0,15 s |
+| Todos os recibos, ou os de um cliente | 0,04 a 0,10 s |
+| Os recibos de uma fatura | cerca de 1 ms |
+
+Estas listas leem a empresa inteira, menos a dos recibos de uma fatura, e por isso crescem com ela.
+
+### Passar e conferir recibos
+
+Uma empresa com 4000 faturas e um recibo em cada duas, com a máquina ocupada. Um recibo de um documento levou quase sempre entre 6 e 36 ms, um de 100 levou 0,15 a 0,27 s, e um de 700 levou 1,1 s. Conferir a empresa inteira levou cerca de 0,5 s.
+
+### Muitas empresas na mesma ligação
+
+O Postgres guarda em cada ligação a maneira de fazer cada consulta. Feita para uma empresa com poucos documentos, lia vezes sem conta os de uma grande. Por isso, cada transação começa sem os planos das anteriores. O teste `small_companies_do_not_slow_down_a_large_one` passa por uma empresa pequena e depois emite uma fatura e uma nota, recebe, lista e anula tudo numa com 5000 documentos. Ler 527 milhões de linhas passou a cerca de 3 mil.
+
+Tem um preço, porque cada transação volta a escolher os seus planos. Com 4000 faturas e uma só empresa, emitir uma fatura passou de 3 para 11 ms, um recibo de 5 para 10 ms, e a verificação diária de 0,33 para 0,37 s.
 
 ### Imprimir um documento
 

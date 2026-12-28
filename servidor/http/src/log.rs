@@ -98,10 +98,19 @@ impl Queue {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// By this thread, which is all of a test with only one.
+    pub(crate) static WRITTEN: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 fn write(line: String) {
     // Only shows if the test fails.
     #[cfg(test)]
-    eprintln!("{line}");
+    {
+        eprintln!("{line}");
+        WRITTEN.with_borrow_mut(|it| it.push(line));
+    }
     #[cfg(not(test))]
     LOG.add(line);
 }

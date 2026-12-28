@@ -32,7 +32,7 @@ PACKAGES = {
 }
 # Files of tests that leave the job of their package for one of their own. Whatever isn't here stays,
 # so a new file is never forgotten.
-APART = {"server-long": ("open-fatura-servidor", ["checking", "correcting", "failures", "issuing"])}
+APART = {"server-long": ("open-fatura-servidor", ["checking", "correcting", "failures", "issuing", "receipts"])}
 # The ones that run no tests of the workspace.
 OTHERS = ["style"]
 JOBS = [*OTHERS, *PACKAGES, *APART]
