@@ -6,16 +6,17 @@ use common::{APP, Setup, setup};
 use open_fatura_impressao::Sheet;
 use open_fatura_motor::saft::SaftError;
 use open_fatura_servidor::{
-    Document, IssueError, Issuer, Keys, PrintRequest, PrintingError, PrintingProgram,
+    Access, Document, IssueError, Issuer, Keys, PrintRequest, Printed, PrintingError,
+    PrintingProgram, Session, SessionLimits,
 };
-use sqlx::{AssertSqlSafe, Connection, Executor};
+use sqlx::{AssertSqlSafe, Connection, Executor, Row};
 use std::fs::{self, File};
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tokio::task::JoinSet;
+use tokio::task::{JoinHandle, JoinSet};
 use uuid::Uuid;
 
 /// Not a test. A script of [`Printer`] runs it, to have the printing program in another process.
@@ -64,12 +65,31 @@ fn text(pdf: &[u8]) -> String {
 }
 
 impl Printer {
-    fn request(&self, document: Uuid) -> PrintRequest {
+    fn request(&self, document: Uuid) -> PrintRequest<'_> {
         PrintRequest {
             company: self.it.company.id,
-            user: self.it.company.user,
+            session: &self.it.company.ana,
             document,
         }
+    }
+
+    /// In the background, for whoever has this session.
+    fn start(
+        &self,
+        program: PrintingProgram,
+        session: &Session,
+        document: Uuid,
+    ) -> JoinHandle<Result<Printed, IssueError>> {
+        let (issuer, company) = (Arc::clone(&self.it.issuer), self.it.company.id);
+        let session = session.clone();
+        tokio::spawn(async move {
+            let request = PrintRequest {
+                company,
+                session: &session,
+                document,
+            };
+            issuer.print(&program, request).await
+        })
     }
 
     async fn try_print(&self, document: Uuid) -> Result<(String, bool), IssueError> {
@@ -91,6 +111,13 @@ impl Printer {
 
     async fn run(&mut self, sql: &str) {
         self.it.company.run(&mut self.it.app, sql).await.unwrap();
+    }
+
+    async fn count(&self, rows: &str) -> i64 {
+        let mut admin = self.it.server.connect(common::ADMIN).await;
+        let count = format!("select count(*) from {rows}");
+        let row = admin.fetch_one(AssertSqlSafe(count)).await.unwrap();
+        row.get(0)
     }
 
     /// Issues an invoice with these lines: description, quantity, price, discount, category, rate,
@@ -396,14 +423,14 @@ async fn only_the_first_one_is_the_original() {
     assert_ne!(one.unwrap().1, two.unwrap().1);
     // Nor if someone else is about to get it. Whoever comes next waits, and gets a copy.
     let document = it.it.issue().await;
-    let request = it.request(document.id);
     let mut other = it.it.server.connect(APP).await;
     let gets_it = format!(
-        "begin; set local open_fatura.company_id = '{0}';
-         select from lock_document('{1}', '{2}');
+        "{}; select from lock_document('{1}');
          insert into audit_log (company_id, user_code, action, details)
-         values ('{0}', 'ana', 'printed the original', jsonb_build_object('document_id', '{1}'))",
-        request.company, request.document, request.user
+         values ('{2}', 'ana', 'printed the original', jsonb_build_object('document_id', '{1}'))",
+        it.it.company.begin(),
+        document.id,
+        it.it.company.id
     );
     other
         .execute(sqlx::raw_sql(AssertSqlSafe(gets_it)))
@@ -448,17 +475,17 @@ async fn only_prints_what_was_issued() {
     let not_found = |result: &Result<_, _>| matches!(result, Err(IssueError::NotFound));
     assert!(not_found(&it.try_print(draft).await));
     let document = it.it.issue().await;
+    // Someone from another company.
+    let other = common::Company::new(&it.it.server, 1).await;
     let stranger = PrintRequest {
-        user: Uuid::now_v7(),
+        session: &other.ana,
         ..it.request(document.id)
     };
     let result = it.it.issuer.print(&it.program, stranger).await;
-    assert!(matches!(result, Err(IssueError::UnknownUser)));
-    // Someone from another company.
-    let other = common::Company::new(&mut it.it.app, 1).await;
+    assert!(matches!(result, Err(IssueError::UnknownUser)), "{result:?}");
     let request = PrintRequest {
         company: other.id,
-        user: other.user,
+        session: &other.ana,
         document: document.id,
     };
     let result = it.it.issuer.print(&it.program, request).await;
@@ -470,6 +497,82 @@ async fn only_prints_what_was_issued() {
         it.try_print(document.id).await,
         Err(IssueError::Stopped)
     ));
+}
+
+/// Nothing is printed without a session, and it has to last until the PDF is given.
+#[tokio::test(flavor = "multi_thread")]
+async fn only_prints_for_who_is_signed_in() {
+    let mut it = printer().await;
+    let document = it.it.issue().await;
+    let pool = it.it.server.pool(APP).await;
+    let access = Access::new(pool, SessionLimits::default()).await.unwrap();
+    let nobody = Session::parse(&"0".repeat(64)).unwrap();
+    let ended = it.it.company.invite(&mut it.it.app, "eva", "member").await;
+    access.sign_out(&ended).await.unwrap();
+    // It doesn't even get to the program.
+    let never = PrintingProgram::new("/nonexistent/print");
+    for session in [&nobody, &ended] {
+        let request = PrintRequest {
+            session,
+            ..it.request(document.id)
+        };
+        let result = it.it.issuer.print(&never, request).await;
+        assert!(matches!(result, Err(IssueError::SignedOut)), "{result:?}");
+    }
+
+    let started = it.it.server.folder().join("started");
+    let slow = format!(
+        "touch '{}'; sleep 1; exec '{}'",
+        started.display(),
+        it.it.server.folder().join("print").display()
+    );
+    let slow = script(&it.it, "slow", &slow);
+    let printed = "audit_log where action = 'printed the original'";
+    // The original, and then a copy.
+    for was_printed in [false, true] {
+        if was_printed {
+            assert!(it.try_print(document.id).await.unwrap().1);
+        }
+        let logged = it.count(printed).await;
+        let bia = if was_printed { "bia2" } else { "bia" };
+        let session = it.it.company.invite(&mut it.it.app, bia, "member").await;
+        let printing = it.start(PrintingProgram::new(&slow), &session, document.id);
+        while !started.exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        access.sign_out(&session).await.unwrap();
+        let result = printing.await.unwrap();
+        assert!(matches!(result, Err(IssueError::SignedOut)), "{result:?}");
+        assert_eq!(it.count(printed).await, logged);
+        fs::remove_file(&started).unwrap();
+    }
+}
+
+/// An accountant also needs the documents (docs/base-de-dados.md). The log says who got the original.
+#[tokio::test]
+async fn someone_who_only_reads_can_print() {
+    let mut it = printer().await;
+    let document = it.it.issue().await;
+    let session = it
+        .it
+        .company
+        .invite(&mut it.it.app, "contas", "reader")
+        .await;
+    for is_original in [true, false] {
+        let request = PrintRequest {
+            session: &session,
+            ..it.request(document.id)
+        };
+        let printed = it.it.issuer.print(&it.program, request).await.unwrap();
+        assert_eq!(printed.is_original, is_original);
+    }
+    let log = format!(
+        "audit_log l join sessions s on s.id = l.session_id
+         where l.action = 'printed the original' and l.user_code = 'contas'
+             and s.token_hash = '\\x{}'",
+        common::hash_of(&session.expose())
+    );
+    assert_eq!(it.count(&log).await, 1);
 }
 
 /// The document is issued either way, and can be printed later.
@@ -675,8 +778,7 @@ async fn cancelling_does_not_wait_for_the_printer() {
             it.print(&document).await;
         }
         let program = PrintingProgram::new(&slow);
-        let (issuer, request) = (Arc::clone(&it.it.issuer), it.request(document.id));
-        let printing = tokio::spawn(async move { issuer.print(&program, request).await });
+        let printing = it.start(program, &it.it.company.ana, document.id);
         tokio::time::sleep(Duration::from_millis(500)).await;
         let start = Instant::now();
         let company = it.it.company.clone();
@@ -794,8 +896,8 @@ async fn printing_does_not_read_the_whole_log() {
     assert!((1..1000).contains(&rows), "{rows} rows");
     // The database keeps it too, whoever asks.
     let again = format!(
-        "insert into audit_log (company_id, action, details)
-             values ('{}', 'printed the original', jsonb_build_object('document_id', '{}'))",
+        "insert into audit_log (company_id, user_code, action, details)
+             values ('{}', 'ana', 'printed the original', jsonb_build_object('document_id', '{}'))",
         it.it.company.id, document.id
     );
     let result = it.it.company.run(&mut it.it.app, &again).await;
@@ -809,17 +911,25 @@ async fn a_stuck_printer_does_not_stop_the_invoices() {
     let stuck = script(&it.it, "stuck", "exec sleep 60");
     let stuck = PrintingProgram::new(stuck).with_patience(Duration::from_secs(4));
     let stuck = Arc::new(stuck);
-    let mut requests = Vec::new();
+    let company = it.it.company.clone();
+    let mut documents = Vec::new();
     // More than all the connections.
     for _ in 0..12 {
-        let document = it.it.issue().await;
-        requests.push(it.request(document.id));
+        documents.push(it.it.issue().await.id);
     }
     let draft = it.it.company.draft(&mut it.it.app).await;
     let mut printing = JoinSet::new();
-    for request in requests {
+    for document in documents {
         let (issuer, stuck) = (Arc::clone(&it.it.issuer), Arc::clone(&stuck));
-        printing.spawn(async move { issuer.print(&stuck, request).await });
+        let (company, session) = (company.id, company.ana.clone());
+        printing.spawn(async move {
+            let request = PrintRequest {
+                company,
+                session: &session,
+                document,
+            };
+            issuer.print(&stuck, request).await
+        });
     }
     tokio::time::sleep(Duration::from_millis(300)).await;
     let start = Instant::now();

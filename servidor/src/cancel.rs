@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+use crate::access::{Session, begin_for};
 use crate::document::sha256;
 use crate::integrity::Stored;
-use crate::issue::{IssueError, Issuer, begin, confirm, log_confirmed, refuse};
+use crate::issue::{IssueError, Issuer, confirm, log_confirmed, refuse};
 use open_fatura_motor::saft::{
     Invoice, InvoiceLine, InvoiceStatus, InvoiceType, SaftError, StatusChange,
 };
@@ -36,8 +37,8 @@ pub struct Cancellation {
 #[derive(Debug, Clone, Copy)]
 pub struct CancelRequest<'a> {
     pub company: Uuid,
-    /// Has to be an administrator of the company.
-    pub user: Uuid,
+    /// Of an administrator of the company.
+    pub session: &'a Session,
     pub document: Uuid,
     /// Up to 50 characters. It goes in SAF-T.
     pub reason: &'a str,
@@ -69,7 +70,7 @@ impl Issuer {
         let CancelRequest {
             company, document, ..
         } = request;
-        let mut tx = begin(&self.pool, company).await?;
+        let mut tx = begin_for(&self.pool, company, request.session).await?;
         // Cancelling a note changes what's left of its invoice, so it waits for whoever is correcting
         // or cancelling that one. The invoice always comes first.
         sqlx::query(
@@ -82,13 +83,11 @@ impl Issuer {
         .bind(document)
         .execute(&mut *tx)
         .await?;
-        let row = sqlx::query("select * from lock_document($1, $2)")
+        let row = sqlx::query("select * from lock_document($1)")
             .bind(document)
-            .bind(request.user)
             .fetch_one(&mut *tx)
             .await?;
-        let user_code: Option<String> = row.try_get("user_code")?;
-        let user_code = user_code.ok_or(IssueError::UnknownUser)?;
+        let user_code: String = row.try_get("user_code")?;
         if !row.try_get::<bool, _>("is_admin")? {
             return Err(IssueError::NotAllowed);
         }

@@ -5,18 +5,22 @@
 
 mod common;
 
-use common::{ADMIN, APP, OWNER, Server};
+use common::{ADMIN, APP, CHECKS, OWNER, Server};
 use open_fatura_motor::is_series_identifier;
 use sqlx::postgres::PgConnection;
 use sqlx::{AssertSqlSafe, Executor, Row};
 
-/// Two companies with one row in each table. Company 1 is `A` and company 2 is `B`.
-const COMPANY: &str = "
+/// Two companies with one row in each table. Company 1 is `A` and company 2 is `B`. The application
+/// can't write these directly.
+const PEOPLE: &str = "
     insert into companies (id, nif, name, address, city, postal_code)
         values ('{C}1', '599999993', 'Empresa', 'Rua', 'Lisboa', '1000-001');
     insert into users (id) values ('{C}2');
     insert into memberships (company_id, user_id, code, name, role)
-        values ('{C}1', '{C}2', 'u1', 'Pessoa', 'admin');
+        values ('{C}1', '{C}2', 'u1', 'Pessoa', 'admin');";
+
+/// The rest, as the application writes it.
+const COMPANY: &str = "
     insert into series (company_id, id, kind, code, validation_code) values
         ('{C}1', '{C}3', 'FT', 'A', 'AAAA1111'), ('{C}1', '{C}4', 'NC', 'A', 'AAAA2222');
     insert into customers (company_id, id, code, nif, name, address, city, postal_code, country)
@@ -28,7 +32,7 @@ const COMPANY: &str = "
     insert into draft_lines (company_id, draft_id, line_number, product_id, quantity, unit_price,
             vat_category, vat_percent)
         values ('{C}1', '{C}7', 1, '{C}6', 1, 10, 'NOR', 23);
-    insert into audit_log (company_id, action) values ('{C}1', 'test');
+    insert into audit_log (company_id, user_code, action) values ('{C}1', 'u1', 'exported SAF-T');
     insert into integrity_failures (company_id, problem) values ('{C}1', 'test');";
 
 /// A document with one line. Only the owner of the tables can write it like this.
@@ -77,12 +81,27 @@ const TABLES: [&str; 13] = [
     "integrity_failures",
 ];
 
+/// The ones about how people sign in, which only the functions of `0007_access.sql` can see.
+const ACCESS_TABLES: [&str; 6] = [
+    "sign_ins",
+    "failed_sign_ins",
+    "sessions",
+    "access_codes",
+    "taken_names",
+    "made_up_salts",
+];
+
 /// Replaces `{C}` with the start of the identifiers of a company.
 fn of(company: char, sql: &str) -> String {
     sql.replace(
         "{C}",
         &format!("{company}0000000-0000-7000-8000-00000000000"),
     )
+}
+
+/// Opens the session of the only person of a company, which [`two_companies`] made.
+fn session_of(company: char) -> String {
+    format!("select set_config('open_fatura.session', encode(sha256('{company}'), 'hex'), true);")
 }
 
 /// Runs statements in one transaction, for one company. Gives the number of rows of the last one,
@@ -93,7 +112,7 @@ async fn run(
     sql: &str,
 ) -> Result<u64, String> {
     let set = company.map_or(String::new(), |company| {
-        of(company, "set local open_fatura.company_id = '{C}1';")
+        of(company, "set local open_fatura.company_id = '{C}1';") + &session_of(company)
     });
     connection.execute("begin").await.unwrap();
     let mut result = connection.execute(AssertSqlSafe(set)).await;
@@ -119,7 +138,16 @@ async fn two_companies() -> Server {
     let server = Server::new().await;
     let mut app = server.connect(APP).await;
     let mut owner = server.connect(OWNER).await;
+    let mut admin = server.connect(ADMIN).await;
     for company in ['a', 'b'] {
+        run(&mut owner, Some(company), &of(company, PEOPLE))
+            .await
+            .unwrap();
+        let sign_in = "insert into sign_ins values
+                ('{C}2', 'pessoa-{c}', sha256('pessoa-{c}'), substring(sha256('') for 16), 19456, 2, 1, sha256(''));
+            select add_session('{C}2', sha256('{c}'), '12 hours', '1 hour')";
+        let sign_in = of(company, sign_in).replace("{c}", &company.to_string());
+        admin.execute(AssertSqlSafe(sign_in)).await.unwrap();
         run(&mut app, Some(company), &of(company, COMPANY))
             .await
             .unwrap();
@@ -150,6 +178,8 @@ async fn accepted(connection: &mut PgConnection, sql: &str) {
 
 const IMMUTABLE: &str = "never change or go away";
 const DENIED: &str = "permission denied";
+const NO_SESSION: &str = "the session ended";
+const STRANGER: &str = "the person doesn't work in this company";
 
 #[tokio::test]
 async fn only_training_series_exist() {
@@ -219,24 +249,47 @@ async fn a_stopped_company_takes_no_documents() {
 async fn the_application_cannot_make_up_a_cancellation() {
     let server = two_companies().await;
     let mut app = server.connect(APP).await;
-    let log = "insert into audit_log (company_id, action, details)
-        values ('{C}1', '{action}', '{\"document_id\": \"{C}8\"}')";
+    let log = "insert into audit_log (company_id, user_code, action, details)
+        values ('{C}1', 'u1', '{action}', '{\"document_id\": \"{C}8\"}')";
     let cancelled = log.replace("{action}", "cancelled a document");
     refused(&mut app, &cancelled, "row-level security").await;
-    accepted(&mut app, &log.replace("{action}", "saw a document")).await;
+    accepted(&mut app, &log.replace("{action}", "exported SAF-T")).await;
     // Neither does another account with the same privileges.
     let mut admin = server.connect(ADMIN).await;
     admin
         .execute(
             "create role other_app login;
              grant select on all tables in schema public to other_app;
-             grant insert (company_id, action, details) on audit_log to other_app",
+             grant insert (company_id, user_code, action, details) on audit_log to other_app",
         )
         .await
         .unwrap();
     let mut other = server.connect("other_app").await;
     refused(&mut other, &cancelled, "row-level security").await;
-    accepted(&mut other, &log.replace("{action}", "saw a document")).await;
+    accepted(&mut other, &log.replace("{action}", "exported SAF-T")).await;
+    // Two rules refuse it. Each one is enough, for every account.
+    for (first, second) in [
+        ("only_cancelling_logs_it", "only_functions_log_the_rest"),
+        ("only_functions_log_the_rest", "only_cancelling_logs_it"),
+    ] {
+        let server = two_companies().await;
+        let mut admin = server.connect(ADMIN).await;
+        admin
+            .execute(
+                "create role other_app login;
+                 grant select on all tables in schema public to other_app;
+                 grant insert (company_id, user_code, action, details) on audit_log to other_app",
+            )
+            .await
+            .unwrap();
+        let drop = format!("drop policy {first} on audit_log");
+        admin.execute(AssertSqlSafe(drop)).await.unwrap();
+        for role in [APP, "other_app"] {
+            let mut connection = server.connect(role).await;
+            let reason = format!("\"{second}\"");
+            refused(&mut connection, &cancelled, &reason).await;
+        }
+    }
     // And only once for each document.
     let mut owner = server.connect(OWNER).await;
     accepted(&mut owner, &cancelled).await;
@@ -526,9 +579,15 @@ async fn the_application_cannot_write_documents_or_numbers() {
             values ('{C}1', 'FT', 'B', 'AAAA3333', 5)",
         "update customers set has_documents = true",
         "update products set has_documents = true",
-        "update companies set nif = '599999993'",
+        "insert into companies (nif, name, address, city, postal_code)
+            values ('599999993', '', '', '', '')",
+        "update companies set name = 'Outra'",
+        "insert into users values ('{C}9')",
+        "insert into memberships values ('{C}1', '{C}2', 'u2', 'Outra', 'admin')",
+        "update memberships set role = 'admin'",
+        "update memberships set removed_at = null",
         "update integrity_failures set closed_at = now(), report = 'ok'",
-        "insert into audit_log (company_id, at, action) values ('{C}1', '2020-01-01', 'x')",
+        "insert into audit_log (company_id, at, action) values ('{C}1', '2020-01-01', 'exported SAF-T')",
         "delete from integrity_failures",
         "delete from memberships",
         "delete from series",
@@ -551,7 +610,8 @@ async fn a_company_only_sees_its_own_rows() {
                     _ => "company_id",
                 };
                 connection.execute("begin").await.unwrap();
-                let set = of(company, "set local open_fatura.company_id = '{C}1'");
+                let set = of(company, "set local open_fatura.company_id = '{C}1';")
+                    + &session_of(company);
                 connection.execute(AssertSqlSafe(set)).await.unwrap();
                 let select =
                     format!("select distinct left({column}::text, 2) as start from {table}");
@@ -573,12 +633,21 @@ async fn without_a_company_nothing_is_seen_or_written() {
         for _ in 0..2 {
             for table in TABLES {
                 let select = format!("select * from {table}");
-                assert_eq!(run(&mut connection, None, &select).await, Ok(0), "{table}");
+                match run(&mut connection, None, &select).await {
+                    Ok(rows) => assert_eq!(rows, 0, "{table}"),
+                    // Of `users` it only knows that there is no company after looking at them.
+                    Err(why) => assert_eq!((role, why.as_str()), (APP, NO_SESSION), "{table}"),
+                }
             }
             // The first one inserts a company, and the second one a person.
-            for write in of('c', COMPANY).split(';').take(2) {
+            let reason = if role == APP {
+                DENIED
+            } else {
+                "row-level security"
+            };
+            for write in of('c', PEOPLE).split(';').take(2) {
                 let result = run(&mut connection, None, write).await;
-                assert!(result.unwrap_err().contains("row-level security"));
+                assert!(result.unwrap_err().contains(reason));
             }
             accepted(&mut connection, "select * from companies").await;
         }
@@ -601,8 +670,6 @@ async fn a_company_never_writes_in_another() {
         refused(&mut app, &insert, "row-level security").await;
     }
     for change in [
-        "update companies set name = 'Outra' where id = '{C}1'",
-        "update memberships set name = 'Outra' where company_id = '{C}1'",
         "update series set closed_at = now() where company_id = '{C}1' and kind = 'FT'",
         "update customers set name = 'Outro' where company_id = '{C}1'",
         "update products set unit = 'd' where company_id = '{C}1'",
@@ -618,6 +685,239 @@ async fn a_company_never_writes_in_another() {
             "{change}"
         );
     }
+}
+
+/// Every table of the catalog, so that a new one can't be forgotten: either the application can't use
+/// it at all, or it needs the session of someone who works in the company.
+#[tokio::test]
+async fn every_table_needs_a_session_of_the_company() {
+    let server = two_companies().await;
+    let mut admin = server.connect(ADMIN).await;
+    let tables = admin
+        .fetch_all(
+            "select c.relname::text as name,
+                 has_table_privilege('open_fatura_app', c.oid, 'select, insert, update, delete')
+                     or has_any_column_privilege('open_fatura_app', c.oid, 'select, insert, update')
+                     as used,
+                 exists (
+                     select from pg_policy p
+                     where p.polrelid = c.oid and p.polname = 'needs_a_session'
+                         and not p.polpermissive and p.polcmd = '*' and p.polwithcheck is null
+                         and p.polroles = array['open_fatura_app'::regrole::oid]
+                 ) as protected
+             from pg_class c
+             where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'p', 'v', 'm', 'f')",
+        )
+        .await
+        .unwrap();
+    let mut app = server.connect(APP).await;
+    let set = of('a', "set local open_fatura.company_id = '{C}1';");
+    let mut used = 0;
+    for table in &tables {
+        let name: &str = table.get("name");
+        assert_eq!(
+            table.get::<bool, _>("used"),
+            table.get::<bool, _>("protected"),
+            "{name}"
+        );
+        // Without a session, with one that doesn't exist, and with the one of another company.
+        for (session, expected) in [
+            (String::new(), NO_SESSION),
+            (session_of('x'), NO_SESSION),
+            (session_of('b'), STRANGER),
+            (
+                "select set_config('open_fatura.session', '', true);".into(),
+                NO_SESSION,
+            ),
+        ] {
+            let sql = format!("{set} {session} select from {name}");
+            let error = run(&mut app, None, &sql).await.unwrap_err();
+            if table.get("used") {
+                assert_eq!(error, expected, "{name} {session}");
+            } else {
+                assert!(error.contains(DENIED), "{name} {session}: {error}");
+            }
+        }
+        if table.get("used") {
+            used += 1;
+            // Company A has a row in all of them.
+            let seen = run(&mut app, Some('a'), &format!("select from {name}")).await;
+            assert!(seen.unwrap() > 0, "{name}");
+        }
+    }
+    assert_eq!(used, TABLES.len());
+}
+
+/// Also from the catalog. Whoever adds a table that readers can write in has to say it here.
+#[tokio::test]
+async fn whoever_only_reads_changes_no_table() {
+    let server = Server::new().await;
+    let mut admin = server.connect(ADMIN).await;
+    let open: String = admin
+        .fetch_one(
+            "select string_agg(c.relname, ' ' order by c.relname) from pg_class c
+             where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'p')
+                 and (has_table_privilege('open_fatura_app', c.oid, 'insert, update, delete')
+                     or has_any_column_privilege('open_fatura_app', c.oid, 'insert, update'))
+                 and 3 <> (
+                     select count(distinct p.polcmd) from pg_policy p
+                     where p.polrelid = c.oid and not p.polpermissive
+                         and p.polroles = array['open_fatura_app'::regrole::oid]
+                         and pg_get_expr(coalesce(p.polqual, p.polwithcheck), c.oid)
+                             like '%may_write()%'
+                 )",
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(open, "audit_log integrity_failures");
+}
+
+/// An empty answer would look like documents that went away, and stop the company.
+#[tokio::test]
+async fn a_session_that_ends_is_an_error_and_not_an_empty_company() {
+    let server = two_companies().await;
+    let mut admin = server.connect(ADMIN).await;
+    let mut app = server.connect(APP).await;
+    for (end, undo, expected) in [
+        (
+            "update sessions set ended_at = now()",
+            "update sessions set ended_at = null",
+            NO_SESSION,
+        ),
+        (
+            "update sessions set ends_at = now() - interval '1 minute'",
+            "update sessions set ends_at = limit_at",
+            NO_SESSION,
+        ),
+        (
+            "update sign_ins set must_change = true",
+            "update sign_ins set must_change = false",
+            "the person has to change the password first",
+        ),
+        (
+            "update memberships set removed_at = now()",
+            "update memberships set removed_at = null",
+            STRANGER,
+        ),
+    ] {
+        let begin = of('a', "begin; set local open_fatura.company_id = '{C}1';") + &session_of('a');
+        app.execute(AssertSqlSafe(begin)).await.unwrap();
+        let documents = "select from documents";
+        assert_eq!(app.fetch_all(documents).await.unwrap().len(), 1);
+        admin.execute(end).await.unwrap();
+        let error = app.fetch_all(documents).await.unwrap_err();
+        assert_eq!(common::message(error), expected, "{end}");
+        app.execute("rollback").await.unwrap();
+        admin.execute(undo).await.unwrap();
+    }
+}
+
+/// Whatever the account, because another one can get the right to call the functions by mistake.
+#[tokio::test]
+async fn only_whoever_is_signed_in_writes_documents() {
+    let server = two_companies().await;
+    let (_, cancellation) = DOCUMENT.split_once("insert into cancellations").unwrap();
+    let cancellation = format!("insert into cancellations {cancellation}");
+    let next = next_document();
+    let (next, _) = next.split_once("insert into cancellations").unwrap();
+    let set = of('a', "set local open_fatura.company_id = '{C}1';");
+    for role in [OWNER, ADMIN] {
+        let mut connection = server.connect(role).await;
+        for write in [next, &cancellation] {
+            for (session, expected) in [(String::new(), NO_SESSION), (session_of('b'), STRANGER)] {
+                let sql = format!("{set} {session} {}", of('a', write));
+                let error = run(&mut connection, None, &sql).await.unwrap_err();
+                assert_eq!(error, expected);
+            }
+            let someone_else = write.replace("'u1'", "'u2'");
+            let person = "only a person who is signed in can do this";
+            refused(&mut connection, &someone_else, person).await;
+        }
+    }
+    accepted(&mut server.connect(OWNER).await, next).await;
+}
+
+/// These have the privileges of the owner of the tables, so the rules of each table don't apply.
+#[tokio::test]
+async fn functions_with_more_privileges_also_need_a_session() {
+    let server = two_companies().await;
+    let mut admin = server.connect(ADMIN).await;
+    let names: String = admin
+        .fetch_one(
+            "select string_agg(proname, ' ' order by proname) from pg_proc
+             where pronamespace = 'public'::regnamespace and prosecdef
+                 and proowner <> 'open_fatura_access'::regrole
+                 and has_function_privilege('open_fatura_app', oid, 'execute')",
+        )
+        .await
+        .unwrap()
+        .get(0);
+    // Whoever adds one has to try it here.
+    assert_eq!(
+        names,
+        "cancel_document hold_document issue_document lock_document"
+    );
+    let mut app = server.connect(APP).await;
+    let set = of('a', "set local open_fatura.company_id = '{C}1';");
+    for (call, works) in [
+        ("select hold_document('{C}8')", true),
+        ("select from lock_document('{C}8')", true),
+        // Before looking at anything that they get.
+        ("select issue_document('{}')", false),
+        ("select cancel_document('{}')", false),
+    ] {
+        let call = of('a', call);
+        for (session, expected) in [(String::new(), NO_SESSION), (session_of('b'), STRANGER)] {
+            let sql = format!("{set} {session} {call}");
+            let error = run(&mut app, None, &sql).await.unwrap_err();
+            assert_eq!(error, expected, "{call}");
+        }
+        if works {
+            accepted(&mut app, &call).await;
+        }
+    }
+}
+
+/// Despacho n.º 8632/2014, 3.1.3. It reads what it needs of one company at a time, and nothing else.
+#[tokio::test]
+async fn the_daily_check_only_reads() {
+    let server = two_companies().await;
+    let mut checks = server.connect(CHECKS).await;
+    for (table, column) in [
+        ("series", "company_id"),
+        ("documents", "company_id"),
+        ("document_lines", "company_id"),
+        ("cancellations", "company_id"),
+        ("integrity_failures", "company_id"),
+        ("audit_log", "company_id"),
+    ] {
+        let select = format!("select distinct {column} from {table}");
+        accepted(&mut checks, &select).await;
+        assert_eq!(run(&mut checks, None, &select).await, Ok(0), "{table}");
+    }
+    for denied in [
+        "select from customers",
+        "select from drafts",
+        "select from companies",
+        "select from memberships",
+        "select user_code from audit_log",
+        "insert into documents select * from documents",
+        "insert into cancellations select * from cancellations",
+        "insert into audit_log (company_id, action) values ('{C}1', 'x')",
+        "update integrity_failures set closed_at = now(), report = 'ok'",
+        "update series set closed_at = now()",
+        "select issue_document('{}')",
+        "select cancel_document('{}')",
+        "select lock_document('{C}8')",
+        "select hold_document('{C}8')",
+        "select current_session()",
+        "select sign_in_parameters('x')",
+    ] {
+        refused(&mut checks, denied, DENIED).await;
+    }
+    let stop = "insert into integrity_failures (company_id, problem) values ('{C}1', 'x')";
+    accepted(&mut checks, stop).await;
 }
 
 /// The checks of foreign keys don't follow the separation between companies.
@@ -649,7 +949,7 @@ async fn every_table_separates_companies() {
         .unwrap();
     let mut names: Vec<&str> = rows.iter().map(|row| row.get("name")).collect();
     names.sort_unstable();
-    let mut expected = TABLES;
+    let mut expected = [&TABLES[..], &ACCESS_TABLES].concat();
     expected.sort_unstable();
     assert_eq!(names, expected);
     for row in &rows {

@@ -17,6 +17,8 @@ A regra geral é esta: o que nunca pode falhar está na própria base de dados. 
 | `cancellations` | Quem anulou, quando e porquê. Uma por documento, no máximo | Nunca. Só se acrescenta |
 | `audit_log` | Ações sensíveis | Nunca. Só se acrescenta |
 | `integrity_failures` | Alterações encontradas em documentos emitidos | Só para fechar, com um relatório |
+| `sign_ins` | Nome de entrada de cada pessoa e um resumo da palavra-passe | Sim |
+| `sessions`, `access_codes`, `failed_sign_ins` | Sessões, códigos de uso único e tentativas falhadas, só com resumos | Sim, e apagam-se depois de acabarem |
 
 O estado de uma fatura calcula-se: está anulada se houver uma linha em `cancellations`. `Issuer::issue` e `Issuer::cancel` são as únicas formas de a aplicação criar documentos e anulações.
 
@@ -27,9 +29,23 @@ O documento fica com o identificador do rascunho de onde veio. É isso que imped
 | Conta | Para quê | O que não consegue fazer |
 |---|---|---|
 | `open_fatura_owner` | Criar e mudar as tabelas | Alterar ou apagar documentos, ver linhas sem dizer a empresa |
-| `open_fatura_app` | A aplicação | O mesmo, e também escrever diretamente em documentos ou mudar o último número de uma série |
+| `open_fatura_app` | A aplicação | O mesmo, e também ver uma empresa sem a sessão de alguém que lá trabalhe, escrever diretamente em documentos ou em pessoas e empresas, ou mudar o último número de uma série |
+| `open_fatura_access` | Ser dona das funções que sabem quem trabalha em que empresa. Ninguém se liga com ela | Ler documentos, clientes, artigos ou rascunhos |
+| `open_fatura_checks` | A verificação diária: listar as empresas e ler os documentos de uma de cada vez | Emitir, anular, ler clientes, rascunhos ou pessoas. Só escreve em `integrity_failures`, para parar uma empresa |
 
-Nenhuma das duas pode ser superutilizador nem ter `BYPASSRLS`. A separação entre empresas não se aplica a essas contas, e a primeira migração recusa-as.
+Nenhuma pode ser superutilizador nem ter `BYPASSRLS`. A separação entre empresas não se aplica a essas contas, e as migrações recusam-nas.
+
+A dona das tabelas pode passar a `open_fatura_access` para criar as funções, mas não herda dela (`with inherit false`). Mais nenhuma conta pode pertencer a `open_fatura_access`. No Postgres, quem herda de uma conta fica também com as regras dela, e a dona das tabelas passaria a ver as pessoas de todas as empresas sem dar por isso. A migração recusa uma instalação sem isto, e diz para correr outra vez o `servidor/setup.sql`.
+
+### Atualizar uma instalação que já tinha pessoas
+
+1. Corre `servidor/setup.sql` outra vez, como administrador do Postgres: `psql -d postgres -f servidor/setup.sql`. Cria as contas que faltam.
+2. Corre as migrações com `migrate`, ligado com a conta `open_fatura_owner`.
+3. Com a mesma conta, `list_companies` dá o identificador de cada empresa.
+4. `invite_administrator(empresa, código de utilizador, nome)` devolve um código. O código de utilizador tem de ser novo, mesmo que seja para a mesma pessoa, porque os antigos nunca se voltam a usar.
+5. O administrador usa o código, entra, convida os outros e retira as pessoas antigas.
+
+Os documentos antigos ficam com o código de quem os emitiu.
 
 ## Proteções
 
@@ -40,7 +56,58 @@ Nenhuma das duas pode ser superutilizador nem ter `BYPASSRLS`. A separação ent
 - **Fichas bloqueadas pelo uso.** O primeiro documento marca o cliente e os artigos. A partir daí, a base de dados aplica os bloqueios do Despacho.
 - **Empresa parada.** Enquanto houver uma falha aberta em `integrity_failures`, a empresa não recebe documentos nem anulações. Só a conta que cria as tabelas a pode fechar.
 - **Uma empresa de cada vez.** Cada transação diz de que empresa é, com `open_fatura.company_id`. Sem isso, não aparece nada e não se escreve nada. O valor de `open_fatura.company_id` define-se com um parâmetro, nunca no texto da consulta. Os filtros continuam a usar `current_company()`. As ligações entre tabelas incluem sempre a empresa, porque as chaves estrangeiras não obedecem a esta separação.
+- **Só com a sessão de alguém da empresa.** A transação diz também que sessão é, em `open_fatura.session`, com o SHA-256 do seu valor. Em cada consulta da aplicação, a base de dados confere se a sessão está aberta e se a pessoa trabalha nessa empresa. Um pedido que se esqueça de o verificar é recusado. Os identificadores das empresas aparecem em endereços, e a separação não pode depender de ninguém os conhecer.
+- **Só uma pessoa emite e anula.** Um gatilho em `documents` e em `cancellations` exige uma sessão, e que o código no documento seja o da pessoa que a abriu. Nem a dona das tabelas escapa a isto.
+- **Três papéis.** Quem é `admin` faz tudo, incluindo anular e gerir as pessoas. Quem é `member` emite. Quem é `reader` só vê, exporta e pede o PDF, como um contabilista. Se para exportar fosse preciso ser administrador, o contabilista podia ficar com a conta do cliente. A base de dados recusa qualquer alteração de quem só lê.
 - **Valores exatos.** Dinheiro e quantidades estão em `numeric` sem casas fixas. Um `numeric(12,2)` arredondaria sem avisar.
+
+## Entrar
+
+As regras estão em [`0007_access.sql`](../servidor/migrations/0007_access.sql), e `servidor/src/access.rs` trata do que tem de ser aleatório e do Argon2id.
+
+**Quem decide é a base de dados.** A aplicação pede o sal de um nome, calcula o Argon2id (19 MiB, 2 passagens, 1 via, o mínimo da [OWASP](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html)) e envia um resumo do resultado. A base de dados diz se está certo e abre a sessão. Assim, os resumos das palavras-passe nunca saem de lá, e a aplicação não consegue abrir sessões em nome de ninguém sem a palavra-passe certa.
+
+- **Palavra-passe:** entre 15 e 128 caracteres, sem obrigar a símbolos ([NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b.html), 3.1.1.2). Os acentos podem vir escritos de duas maneiras, conforme o aparelho, e contam como iguais.
+- **Tentativas:** contam por nome de entrada. À quinta falha seguida espera-se 1 minuto, depois 2, 4, 8 e, no máximo, 15. Nunca há um bloqueio permanente, ou qualquer pessoa podia trancar outra. Um nome que não existe tem a mesma resposta, o mesmo cálculo e a mesma contagem.
+- **Sessão:** 32 bytes aleatórios que só o browser guarda. Dura até 12 horas, ou 60 minutos sem uso. Uma instalação só pode encurtar estes prazos. Mudar a palavra-passe termina todas as sessões.
+- **Segredos fora do Postgres.** Os parâmetros de uma consulta podem ir parar aos registos do servidor. Por isso, a base de dados só recebe o SHA-256 da sessão e dos códigos, e nunca os próprios. O mesmo vale para o nome de entrada ao entrar, porque há quem escreva lá a palavra-passe por engano. Ao aceitar um convite, o nome tem de seguir como é. Por isso, `setup.sql` tira os parâmetros da aplicação dos registos, o que só um superutilizador consegue fazer.
+
+**Códigos de uso único.** É assim que se entra pela primeira vez e que se recupera o acesso. Quem entrega o código nunca escolhe nem vê a palavra-passe (Despacho, 3.1.1, [dúvida 5.8](duvidas-at.md)). Um convite dura 72 horas e uma recuperação 24.
+
+- **A primeira pessoa** de uma empresa recebe o código de quem gere a instalação, com `create_company` e a conta `open_fatura_owner`. De propósito, não se pode fazer isto por um ecrã: a empresa ficava para quem o abrisse antes dos outros.
+- **Convidar** é escolher o nome, o papel e o código de utilizador (`SourceID`). O nome de entrada é sempre a pessoa que o escolhe. Se já tiver conta, entra e aceita. À quinta vez que escolher um nome que já existe, o convite deixa de valer. Ao fim de 20 desses nomes num dia, ninguém entra nessa empresa com um convite até ao dia seguinte. Senão, os convites serviam para descobrir quem usa o programa. Quem volta a uma empresa fica com o código que tinha.
+- **Repor o acesso** tem três comandos. Cada um faz uma coisa inteira, e a ordem em que se usam não estraga nada:
+
+  | Situação | Comando | O que faz |
+  |---|---|---|
+  | Outra pessoa pode conhecer a palavra-passe | `reset_access`, por quem gere a instalação | Termina as sessões e dá um código novo. A palavra-passe antiga deixa de servir. Acabam os códigos por usar, tanto os da pessoa como os que ela deu a outros |
+  | A pessoa esqueceu-se dela | `offer_recovery`, por um administrador | Dá um código. **Não termina nada:** a palavra-passe antiga e as sessões continuam até o código ser usado |
+  | É altura de a mudar | `require_new_password`, por um administrador, ou `expire_password`, por quem gere a instalação | Termina as sessões e os códigos por usar que a pessoa deu a outros, de convite ou de recuperação. A palavra-passe antiga só serve para escolher outra |
+
+  `reset_access` não faz tudo:
+
+  1. Se a pessoa a afastar é administradora da mesma empresa, retire-a primeiro, na aplicação. Um administrador pode sempre gerar outro código.
+  2. Se a conta reposta era de um administrador, veja em `audit_log` quem entrou com códigos dela.
+
+  Um administrador só o faz a quem trabalha apenas na empresa dele. Senão, podia entrar nas outras ([dúvida 5.9](duvidas-at.md)). Nesse caso, é com quem gere a instalação. A aplicação não consegue chamar as funções dessa pessoa. Ninguém gera um código para si próprio: para mudar a sua palavra-passe, é preciso saber a atual.
+- **Quem gere a instalação** encontra as empresas e as pessoas com `list_companies`, que diz também com que nome cada uma entra.
+- **Quem aceita um convite** perde os códigos de recuperação que tinha por usar. Um administrador que sai, ou que deixa de o ser, leva consigo os convites que fez. O mesmo acontece quando alguém muda ou recupera a palavra-passe.
+- **Uma empresa fica sempre com um administrador** que consiga entrar. Depois de `reset_access`, um administrador só volta a contar quando usar o código.
+
+Quem espera por um bloqueio volta a ler a sessão depois dele. Senão, um pedido feito antes de alguém sair ainda contava. A ordem dos bloqueios é sempre a mesma, e está escrita na migração.
+
+As mudanças de permissões ficam em `audit_log`, com o código de quem as pediu, e não se apagam. A aplicação só lá escreve por si uma lista fechada de ações, como a de ter exportado. Para os registos de entrada não encontrámos prazo na lei, embora haja quem a possa ler de outra maneira ([dúvida 5.11](duvidas-at.md)). Os prazos são escolha nossa: as tentativas apagam-se ao fim de 1 dia, e as sessões e os códigos 90 dias depois de acabarem. `Access::forget_old` faz isso, e tem de correr todos os dias.
+
+### Uma sessão que acaba a meio
+
+Sem sessão, a base de dados nunca esconde linhas: dá um erro. Só responde vazio se não houver mesmo nenhuma linha para mostrar. Para isso não parecer que alguma coisa desapareceu, cada operação começa por conferir a sessão à parte. A diferença é importante. Numa transação normal, cada consulta vê o que foi gravado até esse momento. Se alguém saísse noutro separador durante uma emissão, uma resposta vazia faria parecer que os documentos da empresa tinham desaparecido, e a empresa parava.
+
+- **A meio de uma emissão**, nada se grava e o número não se gasta.
+- **A meio de uma exportação**, a leitura continua, porque é de uma fotografia tirada antes. No fim, antes de registar quem exportou, a sessão e o papel conferem-se outra vez. Se já não servirem, não há ficheiro.
+
+Conferir a sessão custa mais uma leitura por consulta, e uma nota de crédito faz muitas. As medições mais abaixo são de antes disto.
+
+Cada linha de `audit_log` guarda o identificador da sessão, que não é o seu valor e não abre nada. É a base de dados que o escreve. Cada emissão também lá fica.
 
 ## Emitir uma fatura
 
@@ -116,7 +183,7 @@ Nos cêntimos, cada linha leva a diferença que faz no total da sua taxa, e não
 
 **O que a pessoa viu.** O rascunho de uma nota mostra a fatura, o que já foi creditado e que notas existem, e isso entra na impressão digital. Se entretanto sair outra nota, ou se a fatura for anulada, a emissão é recusada e mostra-se tudo outra vez.
 
-**O que se confere.** Antes de mostrar ou emitir a nota, conferem-se a fatura e as notas que dizem corrigi-la, porque é daí que sai o que falta creditar. Se alguma foi alterada, a empresa pára. Uma nota que alguém passe para outra fatura, diretamente na base de dados, só se encontra em `Issuer::verify`. Procurá-la em cada emissão obrigava a ler a empresa inteira.
+**O que se confere.** Antes de mostrar ou emitir a nota, conferem-se a fatura e as notas que dizem corrigi-la, porque é daí que sai o que falta creditar. Se alguma foi alterada, a empresa pára. Uma nota que alguém passe para outra fatura, diretamente na base de dados, só se encontra em `Checker::verify`. Procurá-la em cada emissão obrigava a ler a empresa inteira.
 
 **Os cêntimos.** Cada nota arredonda a sua base e o seu IVA. Creditar uma fatura às partes pode somar mais do que ela tem, e aí a última nota é recusada até se baixar o preço. O que falta fica por creditar, e quanto mais notas, mais pode faltar. Numa fatura de 10 unidades a 1,33 euros, nove devoluções de uma unidade deixam a décima em 1,20 euros, e ficam 0,13 euros por creditar. Creditar tudo numa só nota dá sempre o valor certo.
 
@@ -139,7 +206,7 @@ A assinatura da AT cobre a data, a hora, o número, o total e a assinatura anter
 
 - **Ao emitir**, confere-se só o último documento da série. Uma nota confere também a fatura e as notas que dizem corrigi-la. Anular uma fatura ou uma nota confere as mesmas.
 - **Ao pedir outra vez uma fatura já emitida**, confere-se essa fatura, porque pode ser para imprimir.
-- **`Issuer::verify`** confere todos os documentos da empresa, a cadeia de assinaturas, a hora que cada série guarda do seu último documento e as anulações. Também procura documentos cuja série desapareceu, notas cuja fatura desapareceu e linhas que ficaram sem documento. Tem de correr quando a aplicação arranca, uma vez por dia e antes de exportar o SAF-T. Ainda não há aplicação que a chame.
+- **`Checker::verify`** confere todos os documentos da empresa, a cadeia de assinaturas, a hora que cada série guarda do seu último documento e as anulações. Também procura documentos cuja série desapareceu, notas cuja fatura desapareceu e linhas que ficaram sem documento. `Checker::verify_all` faz isso a todas as empresas, e um erro numa não impede a verificação das outras. Tem de correr quando a aplicação arranca e uma vez por dia. Usa uma conta própria, com ligações que os pedidos de fora não alcançam. Exportar o SAF-T faz a mesma verificação, com a sessão de quem exporta. Ainda não há aplicação que a chame.
 
 Uma anulação também guarda um resumo do seu conteúdo, que inclui a empresa e o documento. O mesmo resumo fica em `audit_log`. Sem isso, bastava apagar uma linha para uma fatura anulada parecer válida. Assim, a verificação encontra uma anulação apagada, mudada, passada para outro documento ou inventada. A aplicação não consegue escrever esse registo sem anular.
 
@@ -149,10 +216,10 @@ Para voltar a emitir depois de uma falha, é preciso repor o documento original 
 
 ## Exportar o SAF-T
 
-`Issuer::export_saft` escreve o ficheiro de um ano ou de um mês completo ([Portaria n.º 302/2016](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Portaria_302_2016.pdf), anexo I, 1, alíneas c) e i)). Só um administrador da empresa exporta, e só escolhe o período: não pode deixar de fora séries nem tipos de documento (Despacho, 2.6.4 e 3.3.1).
+`Issuer::export_saft` escreve o ficheiro de um ano ou de um mês completo ([Portaria n.º 302/2016](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Portaria_302_2016.pdf), anexo I, 1, alíneas c) e i)). Só exporta um administrador da empresa ou quem tem o papel de só ler, e só escolhe o período: não pode deixar de fora séries nem tipos de documento (Despacho, 2.6.4 e 3.3.1).
 
 1. **Tira uma fotografia.** Tudo o que se segue lê a base de dados tal como estava nesse instante, mesmo que alguém emita ou anule entretanto.
-2. **Confere a empresa inteira**, como `Issuer::verify`, e não só o período. Se alguma coisa foi alterada, a empresa pára e não há ficheiro.
+2. **Confere a empresa inteira**, como `Checker::verify`, e não só o período. Se alguma coisa foi alterada, a empresa pára e não há ficheiro.
 3. **Escreve ao lado**, num ficheiro que acaba em `.partial` e que só o dono consegue ler. Passa duas vezes pelos documentos, porque os totais vêm antes deles, e nunca tem mais de mil em memória.
 4. **Regista a exportação** em `audit_log`: quem, que período e quantos documentos.
 5. **Dá o nome final ao ficheiro.** Se alguma coisa falhar antes, o `.partial` é apagado. Se o programa morrer, fica, mas nunca com o nome de um ficheiro completo.
@@ -178,7 +245,7 @@ Um rascunho que já foi emitido não volta a existir, mesmo que um separador esq
 
 ## Imprimir um documento
 
-`Issuer::print` devolve o PDF de um documento emitido. Usa só o que ficou gravado, e confere-o antes: um documento alterado não se imprime, e a empresa pára. Se o cliente mudar de morada, a 2.ª via mantém a antiga.
+`Issuer::print` devolve o PDF de um documento emitido. Usa só o que ficou gravado, e confere-o antes: um documento alterado não se imprime, e a empresa pára. Se o cliente mudar de morada, a 2.ª via mantém a antiga. Qualquer pessoa da empresa o pode pedir.
 
 **Quem escreve e quem desenha.** O servidor decide todas as palavras, em `servidor/src/print.rs`. Um programa à parte, em `impressao/`, só as põe na página. Corre uma vez por documento, recebe texto e devolve o PDF. Assim, uma falha a desenhar nunca pára quem emite faturas, e o servidor não fica com as 290 bibliotecas de que o desenho precisa.
 
@@ -205,7 +272,7 @@ Um rascunho que já foi emitido não volta a existir, mesmo que um separador esq
 
 O primeiro PDF fica em `audit_log`, e um índice da base de dados recusa um segundo original. Se a resposta se perder no caminho, o seguinte já diz que é 2.ª via, porque ninguém sabe se o cliente recebeu o outro.
 
-**Fazer o PDF não prende nada.** Enquanto o programa trabalha, não há ligação à base de dados nem bloqueio, e o documento pode ser anulado ou corrigido. Antes de o entregar, volta a ver-se se ainda diz a verdade. Se o documento foi anulado, ou se outra pessoa já levou o original, esse PDF deita-se fora e faz-se outro. Se o programa encravar, ao fim de 20 segundos diz-se que demorou demais, e o original continua por fazer.
+**Fazer o PDF não prende nada.** Enquanto o programa trabalha, não há ligação à base de dados nem bloqueio, e o documento pode ser anulado ou corrigido. Antes de o entregar, volta a ver-se se a sessão continua aberta e se o PDF ainda diz a verdade. Se o documento foi anulado, ou se outra pessoa já levou o original, esse PDF deita-se fora e faz-se outro. Se o programa encravar, ao fim de 20 segundos diz-se que demorou demais, e o original continua por fazer.
 
 **Só se emite o que se consegue imprimir.** A Inter tem os alfabetos latino, grego e cirílico. Um nome em chinês, ou com um emoji, recusa-se antes de assinar, e o programa diz que letras são. O mesmo acontece a letras lidas da maneira errada, a ícones copiados de páginas web e a textos que não mostravam nada: nome, morada, descrição, unidade ou motivo. Um documento de antes desta regra continua a ter PDF, com um quadrado vazio (□) no lugar de cada letra que falta, e continua a poder corrigir-se: a nota só verifica o que ela própria acrescenta, porque o cliente e a unidade vêm da fatura, e a descrição também, se ninguém a mudar. A lista está em `servidor/src/letters.rs`, e um teste compara-a com a do programa que faz o PDF. É uma regra nossa: quem se chamar assim tem de usar o nome em letras latinas. Se já tiver documentos e não tiver NIF, o nome da ficha não pode mudar (Despacho, 3.3.4), e cria-se outra ficha.
 
@@ -283,7 +350,7 @@ Há um cuidado a ter. Se uma consulta filtrar a empresa com um parâmetro, além
 |---|---|
 | Só o último documento, ao emitir | incluído nos tempos de cima |
 | Só as assinaturas | 1,0 s por 100 mil documentos |
-| **Assinaturas e conteúdo (`Issuer::verify`)** | **6,4 s ± 1% por 100 mil documentos** |
+| **Assinaturas e conteúdo (`Checker::verify`)** | **6,4 s ± 1% por 100 mil documentos** |
 
 ### Exportar o SAF-T
 
@@ -291,7 +358,7 @@ Mede-se com `scripts/measure-export.py`. Uma empresa com 100 mil documentos num 
 
 | | Tempo | Memória do processo | Ficheiro |
 |---|---|---|---|
-| Só conferir (`Issuer::verify`) | 6,6 s ± 1% | 22 MB | |
+| Só conferir (`Checker::verify`) | 6,6 s ± 1% | 22 MB | |
 | Um mês, com 8320 documentos | 7,6 s ± 1% | 26 MB | 15 MB |
 | **O ano, com 100 mil documentos** | **18,3 s ± 4%** | **33 MB** | **177 MB** |
 
@@ -314,6 +381,9 @@ A primeira vez que o programa correu demorou 358 ms, porque ainda não estava em
 
 ## O que rejeitei
 
+- **Uma regra que esconde as linhas a quem não tem sessão**, em vez de dar erro. É o mais habitual, e fazia parar empresas sem haver nada de errado.
+- **Dizer à base de dados quem é a pessoa**, com um identificador que a aplicação escreve. A base de dados acreditava em qualquer um.
+- **`BYPASSRLS` para listar as empresas.** Essa conta via tudo, incluindo as tabelas que ainda não existem.
 - **Desenhar o PDF linha a linha, com a biblioteca krilla.** Gasta 7 MB de memória em vez de 56 MB, e o programa é dez vezes mais pequeno. Mas a paginação, as quebras de linha e as etiquetas para leitores de ecrã seriam código nosso. No protótipo, o texto extraído saía com as descrições separadas dos valores. O Typst usa a krilla por dentro e faz isso tudo.
 - **Reservar o número com `update … returning`.** É igualmente rápido, mas gasta o número antes de se ler a hora e o último documento. Bloquear primeiro é mais fácil de seguir.
 - **Bloqueio consultivo.** Não é mais rápido e só protege contra quem também o pedir. O bloqueio da linha protege contra qualquer escrita.
@@ -327,6 +397,15 @@ A primeira vez que o programa correu demorou 358 ms, porque ainda não estava em
 
 ## O que isto não resolve
 
+- **Programas que entram como se fossem alguém** conseguem emitir, se tiverem a palavra-passe. A base de dados não vê a diferença ([dúvida 5.10](duvidas-at.md)).
+- **Quem tomar conta do programa do servidor** pode usar as sessões de quem estiver a trabalhar, e ler os documentos de todas as empresas com a conta da verificação.
+- **Palavras-passe comuns.** O programa não recusa as que toda a gente usa, como o NIST pede. As listas que encontrámos vêm de fugas de dados. A coleção mais usada, a [SecLists](https://github.com/danielmiessler/SecLists), tem licença MIT, mas junta listas de outros autores sem dizer em que condições. O mínimo de 15 caracteres já afasta quase todas: das cem mil da lista do NCSC que lá está, só 331 chegam a esse tamanho.
+- **Um administrador que usa ele próprio o código** que gerou para um colega. O colega nota, porque a palavra-passe dele deixa de funcionar, e `audit_log` diz quem gerou o código.
+- **Impedir alguém de entrar.** Quem errar de propósito o nome de outra pessoa obriga-a a esperar até 15 minutos de cada vez. As sessões abertas continuam. O limite por endereço fica para o servidor web.
+- **Muitos nomes inventados** enchem a tabela das tentativas até à limpeza do dia seguinte. Também é o servidor web que os tem de travar.
+- **Mudar ou apagar um nome de entrada.** Não há como o fazer. O nome pode ser um email, que é um dado pessoal, e fica guardado mesmo depois de a pessoa sair de todas as empresas.
+- **Pessoas de antes da migração das contas** não têm nome de entrada. Quem gere a instalação convida um administrador, e ele convida as outras, sempre com outro código de utilizador. Os passos estão a seguir às [contas](#atualizar-uma-instalação-que-já-tinha-pessoas).
+- **Emitir notas e exportar com a mesma pessoa** obriga-a a ser `admin`. Um `member` emite, mas não exporta, e um `reader` exporta, mas não emite.
 - **Anos fiscais que não começam em janeiro.** A exportação conta sempre com o ano civil.
 - **Mudar a região do imposto.** Uma nota só de IVA fica na região da fatura, mesmo quando o motor aceitaria outra ([dúvida 7.9](duvidas-at.md)). Resta creditar tudo e faturar de novo.
 - **Corrigir a taxa do que uma nota de débito acrescentou.** Anula-se a nota de débito, corrige-se a fatura e emite-se outra.

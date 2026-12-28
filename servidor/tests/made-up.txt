@@ -1,0 +1,16 @@
+SPDX-License-Identifier: AGPL-3.0-or-later
+
+What people type in the tests. Nobody uses these passwords. See common/made_up.rs.
+
+right = uma palavra-passe comprida
+other = outra palavra-passe comprida
+third = mais uma palavra-passe
+wrong = errada
+same as the name = o-mesmo.que-o-nome
+without spaces = Segredo-Sem-Espacos
+could be a name = outra-palavra.passe
+with accents = coração
+without accents = coracao
+
+With the first one, the test of Argon2id needs exactly this:
+salt = 0123456789abcdef

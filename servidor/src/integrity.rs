@@ -3,7 +3,7 @@
 
 use crate::cancel::Cancellation;
 use crate::document::{Document, Issued};
-use crate::issue::{IssueError, Issuer, Series, begin, begin_as, stop};
+use crate::issue::{IssueError, Series, begin, begin_as, refuse_privileges, stop};
 use crate::signer::SignerError;
 use open_fatura_motor::{DocumentNumber, Notice, PublicKey, SeriesVerifier, SignedFields};
 use serde::Deserialize;
@@ -141,158 +141,209 @@ fn changed(document: &Document, why: &str) -> Problem {
 
 /// What was found so far in a company.
 #[derive(Default)]
-struct Found {
+pub(crate) struct Found {
     problems: Vec<String>,
     unknown_key: Option<u32>,
+    /// What kept the rest from being checked.
+    ended: Option<sqlx::Error>,
 }
 
-impl Issuer {
+impl Found {
+    /// Stops the company and gives the problems. `tx` can't be the one that found them, because it
+    /// only reads.
+    pub async fn stop(
+        self,
+        mut tx: Transaction<'static, Postgres>,
+        company: Uuid,
+    ) -> Result<Vec<String>, IssueError> {
+        for problem in &self.problems {
+            stop(&mut tx, company, problem).await?;
+        }
+        tx.commit().await?;
+        // Only now, so that an error half way doesn't hide what was already found.
+        if let Some(error) = self.ended {
+            return Err(error.into());
+        }
+        check_known(self.unknown_key)?;
+        Ok(self.problems)
+    }
+}
+
+/// A company that was checked, and what [`Checker::verify`] said.
+#[derive(Debug)]
+pub struct Checked {
+    pub company: Uuid,
+    pub result: Result<Vec<String>, IssueError>,
+}
+
+/// Checks the companies, without anyone being signed in. It can't issue anything.
+#[derive(Debug)]
+pub struct Checker {
+    pool: PgPool,
+    keys: Keys,
+}
+
+impl Checker {
+    /// The pool has to use the account `open_fatura_checks`, with connections that no request from
+    /// outside can use: it reads the documents of every company. The keys are the ones of
+    /// [`Issuer::new`](crate::Issuer::new).
+    pub async fn new(pool: PgPool, keys: Keys) -> Result<Self, sqlx::Error> {
+        refuse_privileges(&pool).await?;
+        Ok(Self { pool, keys })
+    }
+
+    /// Checks every company, as [`Self::verify`] does. This has to run when the application starts and
+    /// once a day. An error in a company doesn't keep the next ones from being checked.
+    pub async fn verify_all(&self) -> Result<Vec<Checked>, sqlx::Error> {
+        let companies: Vec<Uuid> = sqlx::query_scalar("select companies_to_check()")
+            .fetch_all(&self.pool)
+            .await?;
+        let mut checked = Vec::new();
+        for company in companies {
+            let result = self.verify(company).await;
+            checked.push(Checked { company, result });
+        }
+        Ok(checked)
+    }
+
     /// Checks every document and every cancellation of a company, and stops the company if one was
-    /// changed. Issuing only checks the last one of the series, and what a note corrects, so this
-    /// has to run when the application starts, once a day and before exporting SAF-T.
+    /// changed. Issuing only checks the last one of the series, and what a note corrects. Exporting
+    /// SAF-T also does this.
     ///
     /// Gives the first problem of each series, and the first one of the cancellations. It's empty if
     /// everything is intact.
     pub async fn verify(&self, company: Uuid) -> Result<Vec<String>, IssueError> {
         let tx = snapshot(&self.pool, company).await?;
-        let result = self.check_snapshot(tx, company).await?;
-        Ok(result.err().unwrap_or_default())
-    }
-
-    /// Checks the company as this transaction sees it. If it's intact, gives the transaction back, to
-    /// go on reading the same. If not, stops the company and gives the problems.
-    pub(crate) async fn check_snapshot(
-        &self,
-        mut tx: Transaction<'static, Postgres>,
-        company: Uuid,
-    ) -> Result<Result<Transaction<'static, Postgres>, Vec<String>>, IssueError> {
-        let mut found = Found::default();
-        let ended = self.check_everything(&mut tx, &mut found).await;
-        if !found.problems.is_empty() {
-            // Nothing was written, and the connection may be gone.
-            drop(tx);
-            let mut tx = begin(&self.pool, company).await?;
-            for problem in &found.problems {
-                stop(&mut tx, company, problem).await?;
-            }
-            tx.commit().await?;
-            // Only now, so that an error half way doesn't hide what was already found.
-            ended?;
-            check_known(found.unknown_key)?;
-            return Ok(Err(found.problems));
+        match check_snapshot(&self.keys, tx).await? {
+            Ok(_) => Ok(Vec::new()),
+            Err(found) => found.stop(begin(&self.pool, company).await?, company).await,
         }
-        ended?;
-        check_known(found.unknown_key)?;
-        Ok(Ok(tx))
     }
+}
 
-    async fn check_everything(
-        &self,
-        tx: &mut PgConnection,
-        found: &mut Found,
-    ) -> Result<(), sqlx::Error> {
-        let series = sqlx::query(
-            "select id, kind, code, last_number, (
-                 select coalesce(max(number), 0) from documents
-                 where company_id = current_company() and series_id = series.id
-             ) as last_document, last_saved_at is not distinct from (
-                 select saved_at from documents
-                 where company_id = current_company() and series_id = series.id
-                     and number = series.last_number
-             ) as same_time
-             from series where company_id = current_company() order by id",
-        )
-        .fetch_all(&mut *tx)
-        .await?;
-        let without_series: i64 = sqlx::query_scalar(
-            "select count(*) from documents d
-             where d.company_id = current_company() and not exists (
-                 select from series s
-                 where s.company_id = current_company() and s.id = d.series_id
-             )",
-        )
-        .fetch_one(&mut *tx)
-        .await?;
-        if without_series > 0 {
-            let problem = format!("documents without a series: {without_series}");
-            found.problems.push(problem);
-        }
-        for series in &series {
-            let id: Uuid = series.try_get("id")?;
-            let kind: &str = series.try_get("kind")?;
-            let code: &str = series.try_get("code")?;
-            let last_number: i64 = series.try_get("last_number")?;
-            let mut verifier = SeriesVerifier::new(kind, code, 1);
-            let last_document: i64 = series.try_get("last_document")?;
-            // This also finds documents missing from the end, which leave no trace in the chain.
-            let mut result = if last_document == last_number {
-                Ok(())
-            } else {
-                Err(Problem::Changed(format!(
-                    "the series {kind} {code} is at {last_number}, but its last document is \
-                     {last_document}"
-                )))
-            };
-            let mut after = 0;
-            while after < last_number && result.is_ok() {
-                // By number instead of `limit`, which would sort the rest of the series each time.
-                let page: Vec<Json<Value>> = sqlx::query_scalar(
-                    "select document_json(d) from documents d
-                     where d.company_id = current_company() and d.series_id = $1
-                         and d.number > $2 and d.number <= $2 + $3
-                     order by d.number",
-                )
-                .bind(id)
-                .bind(after)
-                .bind(PAGE)
-                .fetch_all(&mut *tx)
-                .await?;
-                if page.is_empty() {
-                    result = Err(Problem::Changed(format!(
-                        "the series {kind} {code} has documents missing after {after}"
-                    )));
-                    break;
-                }
-                after += PAGE;
-                result = page
-                    .iter()
-                    .try_for_each(|Json(document)| self.check_next(&mut verifier, document));
-            }
-            // Whoever issues next compares the clock with this time.
-            if result.is_ok() && !series.try_get::<bool, _>("same_time")? {
+/// Checks the company as this transaction sees it. If it's intact, gives the transaction back, to go
+/// on reading the same. If not, gives what [`Found::stop`] needs.
+pub(crate) async fn check_snapshot(
+    keys: &Keys,
+    mut tx: Transaction<'static, Postgres>,
+) -> Result<Result<Transaction<'static, Postgres>, Found>, IssueError> {
+    let mut found = Found::default();
+    let ended = check_everything(keys, &mut tx, &mut found).await;
+    if !found.problems.is_empty() {
+        // Nothing was written, and the connection may be gone.
+        found.ended = ended.err();
+        return Ok(Err(found));
+    }
+    ended?;
+    check_known(found.unknown_key)?;
+    Ok(Ok(tx))
+}
+
+async fn check_everything(
+    keys: &Keys,
+    tx: &mut PgConnection,
+    found: &mut Found,
+) -> Result<(), sqlx::Error> {
+    let series = sqlx::query(
+        "select id, kind, code, last_number, (
+             select coalesce(max(number), 0) from documents
+             where company_id = current_company() and series_id = series.id
+         ) as last_document, last_saved_at is not distinct from (
+             select saved_at from documents
+             where company_id = current_company() and series_id = series.id
+                 and number = series.last_number
+         ) as same_time
+         from series where company_id = current_company() order by id",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    let without_series: i64 = sqlx::query_scalar(
+        "select count(*) from documents d
+         where d.company_id = current_company() and not exists (
+             select from series s
+             where s.company_id = current_company() and s.id = d.series_id
+         )",
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    if without_series > 0 {
+        let problem = format!("documents without a series: {without_series}");
+        found.problems.push(problem);
+    }
+    for series in &series {
+        let id: Uuid = series.try_get("id")?;
+        let kind: &str = series.try_get("kind")?;
+        let code: &str = series.try_get("code")?;
+        let last_number: i64 = series.try_get("last_number")?;
+        let mut verifier = SeriesVerifier::new(kind, code, 1);
+        let last_document: i64 = series.try_get("last_document")?;
+        // This also finds documents missing from the end, which leave no trace in the chain.
+        let mut result = if last_document == last_number {
+            Ok(())
+        } else {
+            Err(Problem::Changed(format!(
+                "the series {kind} {code} is at {last_number}, but its last document is \
+                 {last_document}"
+            )))
+        };
+        let mut after = 0;
+        while after < last_number && result.is_ok() {
+            // By number instead of `limit`, which would sort the rest of the series each time.
+            let page: Vec<Json<Value>> = sqlx::query_scalar(
+                "select document_json(d) from documents d
+                 where d.company_id = current_company() and d.series_id = $1
+                     and d.number > $2 and d.number <= $2 + $3
+                 order by d.number",
+            )
+            .bind(id)
+            .bind(after)
+            .bind(PAGE)
+            .fetch_all(&mut *tx)
+            .await?;
+            if page.is_empty() {
                 result = Err(Problem::Changed(format!(
-                    "the series {kind} {code} doesn't have the time of its last document"
+                    "the series {kind} {code} has documents missing after {after}"
                 )));
+                break;
             }
-            match result {
-                Ok(()) => {}
-                Err(Problem::Changed(what)) => found.problems.push(what),
-                Err(Problem::UnknownKey(version)) => found.unknown_key = Some(version),
-            }
+            after += PAGE;
+            result = page
+                .iter()
+                .try_for_each(|Json(document)| check_next(keys, &mut verifier, document));
         }
-        found.problems.extend(first_changed_cancellation(tx).await?);
-        found.problems.extend(first_line_left_behind(tx).await?);
-        Ok(())
+        // Whoever issues next compares the clock with this time.
+        if result.is_ok() && !series.try_get::<bool, _>("same_time")? {
+            result = Err(Problem::Changed(format!(
+                "the series {kind} {code} doesn't have the time of its last document"
+            )));
+        }
+        match result {
+            Ok(()) => {}
+            Err(Problem::Changed(what)) => found.problems.push(what),
+            Err(Problem::UnknownKey(version)) => found.unknown_key = Some(version),
+        }
     }
+    found.problems.extend(first_changed_cancellation(tx).await?);
+    found.problems.extend(first_line_left_behind(tx).await?);
+    Ok(())
+}
 
-    fn check_next(&self, verifier: &mut SeriesVerifier, document: &Value) -> Result<(), Problem> {
-        let document = &read(document).map_err(Problem::Changed)?;
-        let key = self
-            .keys
-            .get(&document.key_version)
-            .ok_or(Problem::UnknownKey(document.key_version))?;
-        let signed = document
-            .signed()
-            .ok_or_else(|| changed(document, "the total isn't a number"))?;
-        let notices = verifier
-            .check(&signed, key)
-            .map_err(|problem| changed(document, &problem.to_string()))?;
-        // The other notices are normal, but nothing here starts a chain again.
-        if notices.contains(&Notice::ChainRestarted) {
-            return Err(changed(document, "the chain of signatures is broken"));
-        }
-        Ok(())
+fn check_next(keys: &Keys, verifier: &mut SeriesVerifier, document: &Value) -> Result<(), Problem> {
+    let document = &read(document).map_err(Problem::Changed)?;
+    let key = keys
+        .get(&document.key_version)
+        .ok_or(Problem::UnknownKey(document.key_version))?;
+    let signed = document
+        .signed()
+        .ok_or_else(|| changed(document, "the total isn't a number"))?;
+    let notices = verifier
+        .check(&signed, key)
+        .map_err(|problem| changed(document, &problem.to_string()))?;
+    // The other notices are normal, but nothing here starts a chain again.
+    if notices.contains(&Notice::ChainRestarted) {
+        return Err(changed(document, "the chain of signatures is broken"));
     }
+    Ok(())
 }
 
 fn check_known(unknown_key: Option<u32>) -> Result<(), IssueError> {
