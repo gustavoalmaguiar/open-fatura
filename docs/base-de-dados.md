@@ -271,13 +271,34 @@ Os ecrãs gravam o rascunho enquanto a pessoa escreve, mesmo com linhas por acab
 
 **Quem o escreveu.** Fica o código de quem o criou e o do último que o mudou. Vêm da sessão: a base de dados escreve-os, diga o pedido o que disser. Depois de emitido ou apagado, continuam em `deleted_drafts`, com o de quem o emitiu ou apagou. O nome de um serviço virá da sua credencial, que ainda não existe. Até lá, só pessoas escrevem rascunhos. Sem sessão, só a dona das tabelas os escreve, seja qual for a conta.
 
-**Quem só lê** abre e lista rascunhos. Ao gravar ou apagar, fica a saber que não pode antes de qualquer outro erro. Se alguém passar a só ler enquanto o seu pedido espera por outro, nada se grava.
+**Quem só lê** abre, lista e valida rascunhos. Ao gravar ou apagar, fica a saber que não pode antes de qualquer outro erro. Se alguém passar a só ler enquanto o seu pedido espera por outro, nada se grava.
 
 **Os rascunhos de antes desta migração** não dizem quem os criou, nem quem os mudou pela última vez, nem quando. Quem os criou fica `null` para sempre. O resto fica `null` até alguém os gravar: nunca se inventa um nome nem uma data.
 
 **Cliente por escolher.** Não é o mesmo que consumidor final, que também tem de ser escolhido. Enquanto ninguém escolher, o rascunho grava-se mas não se emite. Os rascunhos sem cliente que já existiam ficaram por escolher, porque não há como saber qual dos dois eram.
 
 **O dia da fatura.** Sem data, a fatura leva a do dia em que é emitida. Quem a revisse às 23:59 e a emitisse às 00:01 ficava com outra data sem dar por isso. Por isso, a impressão digital de um rascunho sem data inclui o dia de hoje, no fuso da empresa. À meia-noite deixa de servir, e mostra-se tudo outra vez. O dia volta a comparar-se depois de esperar pela série. Preferimos isto a gravar a data ao rever, porque um rascunho guardado para amanhã deve sair com a data de amanhã, e a pedir o dia à parte, porque alguém se podia esquecer de o enviar. Os rascunhos com data mantêm a impressão digital que sempre tiveram.
+
+### Validar sem emitir
+
+`Issuer::check_draft` diz de uma vez tudo o que impede a emissão. Cada problema tem um código que não muda, a linha e o campo. Devolve também os avisos, à parte, e os totais. Não bloqueia nada, por isso não espera por quem está a emitir.
+
+No fim, o rascunho passa pelo mesmo caminho da emissão, até antes de assinar. A emissão mantém as suas próprias verificações, e centenas de rascunhos ao acaso confirmam que as duas concordam.
+
+Numa nota, a base de dados pára no primeiro problema. Por isso, a validação compara cada linha com o que resta da linha da fatura, com os mesmos limites. Só fica sem linha o que vem de arredondar o total. A primeira nota sobre uma fatura valida-se depressa, mas as seguintes e as correções de IVA demoram muito mais ([o que isto não resolve](#o-que-isto-não-resolve)).
+
+| Aviso | Fonte |
+|---|---|
+| A data é futura. Depois deste documento, a série recusa qualquer outro com uma data anterior à dele. Pede confirmação ao emitir | Despacho, 3.4.2 |
+| O relógio está atrasado. Pede confirmação ao emitir | Despacho, 3.4.3 |
+| O cliente não tem NIF, ou não se conhece a morada. São obrigatórios se for sujeito passivo de IVA, o que inclui quem tem atividade aberta por conta própria. Se a ficha disser que não é, não há aviso | [Código do IVA](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/codigos_tributarios/civa_rep/Pages/iva36.aspx), artigo 36.º, n.º 5, alínea a) |
+| O último dígito de um NIF português não bate certo com a conta conhecida. Pode ser um engano a escrever | Sem fonte oficial para a conta ([dúvida 6.13](duvidas-at.md)) |
+
+As letras que o PDF não sabe escrever são um problema do campo onde estão, e a validação diz quais. Um nome, uma morada, uma descrição, uma unidade ou um motivo só com espaços ou letras invisíveis conta como vazio. Um rascunho grava-se na mesma. A ficha de um cliente ou de um artigo é que não. Uma letra invisível ou um espaço em qualquer sítio do NIF é recusado na ficha, na validação e na emissão. Na ficha, o NIF só pode ter as letras que a tabela aceita, que são menos do que as que o PDF sabe escrever. A validação segue a emissão, e não a tabela: uma ficha antiga com outra letra que o PDF escreva, como um travessão no lugar do hífen, continua a poder ser usada. Se o NIF ou o nome já estiverem [bloqueados por documentos](#fichas-de-clientes-e-artigos), a validação usa um código próprio, `locked_nif` ou `locked_name`, que diz o que fazer. `has_documents` fica para quem tenta mudar a ficha.
+
+Uma linha sem IVA tem de dizer porquê (Despacho, 3.2.6), e a validação diz se falta. Não o preencher sozinha é escolha nossa.
+
+Nada disto serve para mostrar ao cliente. Um rascunho não tem número e não pode ser impresso (Despacho, 1.10).
 
 ## Fichas de clientes e artigos
 
@@ -471,6 +492,7 @@ A primeira vez que o programa correu demorou 358 ms, porque ainda não estava em
 ## O que isto não resolve
 
 - **Os códigos de quem criou, mudou e apagou um rascunho ficam em `deleted_drafts` sem prazo**, mesmo depois de a pessoa sair da empresa. Ainda não decidimos quando se podem apagar.
+- **Uma nota com muitas linhas sobre uma fatura já corrigida pode prender a série mais de 10 s.** Enquanto isso, ninguém emite nessa série. Para cada linha, a base de dados volta a ler todas as notas da fatura, por isso o dobro das linhas demora mais do dobro. Já era assim antes de haver validação, e abrir ou validar o rascunho dessa nota também demora. Falta tornar esses cálculos mais rápidos, sem mudar nenhum valor.
 - **Programas que entram como se fossem alguém** conseguem emitir, se tiverem a palavra-passe. A base de dados não vê a diferença ([dúvida 5.10](duvidas-at.md)).
 - **Quem tomar conta do programa do servidor** pode usar as sessões de quem estiver a trabalhar, e ler os documentos de todas as empresas com a conta da verificação.
 - **Palavras-passe comuns.** O programa não recusa as que toda a gente usa, como o NIST pede. As listas que encontrámos vêm de fugas de dados. A coleção mais usada, a [SecLists](https://github.com/danielmiessler/SecLists), tem licença MIT, mas junta listas de outros autores sem dizer em que condições. O mínimo de 15 caracteres já afasta quase todas: das cem mil da lista do NCSC que lá está, só 331 chegam a esse tamanho.

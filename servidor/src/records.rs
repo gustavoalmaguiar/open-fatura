@@ -418,6 +418,7 @@ impl CustomerContent {
             postal_code: or_unknown(&self.postal_code),
             country: or_unknown(&self.country),
             is_taxable_person: self.is_taxable_person.flatten(),
+            has_documents: false,
         }
     }
 }
