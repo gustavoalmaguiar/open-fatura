@@ -47,7 +47,11 @@
         "tax_point_date": "2026-12-28",
         "corrects_line": null,
         "units_returned": null,
-        "vat_correction": null
+        "vat_correction": null,
+        "amounts": {
+          "net": "450.00",
+          "corrected_vat": null
+        }
       },
       {
         "product_id": "01980000-0000-7000-c000-000000000002",
@@ -65,7 +69,11 @@
         "tax_point_date": "2026-12-20",
         "corrects_line": null,
         "units_returned": null,
-        "vat_correction": null
+        "vat_correction": null,
+        "amounts": {
+          "net": "35.83",
+          "corrected_vat": null
+        }
       }
     ],
     "totals": {
@@ -87,7 +95,8 @@
       ],
       "net": "485.83",
       "vat": "105.65",
-      "gross": "591.48"
+      "gross": "591.48",
+      "lines_add_up": true
     },
     "outstanding": "591.48",
     "to_return": "0.00",

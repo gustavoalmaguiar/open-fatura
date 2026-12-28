@@ -46,7 +46,11 @@
         "tax_point_date": "2026-12-28",
         "corrects_line": 1,
         "units_returned": true,
-        "vat_correction": null
+        "vat_correction": null,
+        "amounts": {
+          "net": "45.00",
+          "corrected_vat": null
+        }
       }
     ],
     "totals": {
@@ -61,7 +65,8 @@
       ],
       "net": "45.00",
       "vat": "10.35",
-      "gross": "55.35"
+      "gross": "55.35",
+      "lines_add_up": true
     },
     "outstanding": null,
     "to_return": null,
