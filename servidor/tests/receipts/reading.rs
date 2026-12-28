@@ -167,6 +167,7 @@ async fn receipts_are_listed_from_the_newest() {
         loop {
             let page = list(filter, after, 1).await;
             found.extend(page.items.iter().map(|it| it.document_number.clone()));
+            assert!(found.len() <= made.len(), "{found:?}");
             after = page.next;
             if after.is_none() {
                 break;
@@ -174,6 +175,28 @@ async fn receipts_are_listed_from_the_newest() {
         }
         let expected: Vec<_> = expected.iter().map(|it| format!("RG R/{it}")).collect();
         assert_eq!(found, expected, "{filter:?}");
+    }
+
+    // How much of the document each one settles, which can be less than the receipt.
+    for (document, expected) in [
+        (
+            Some(first.id),
+            vec![Some("4.00"), Some("3.00"), Some("1.00")],
+        ),
+        (Some(second.id), vec![Some("6.00"), Some("5.00")]),
+        (None, vec![None; 4]),
+    ] {
+        let filter = ReceiptFilter {
+            document,
+            customer: None,
+        };
+        let page = list(filter, None, 50).await;
+        let found: Vec<_> = page
+            .items
+            .iter()
+            .map(|it| it.of_document.as_deref())
+            .collect();
+        assert_eq!(found, expected);
     }
 
     // Nobody goes on from something that isn't a receipt of the company.
@@ -240,6 +263,7 @@ async fn lists_what_is_still_to_be_received() {
     assert_eq!(amounts(part), [TOTAL, "0.00", "29.17", "100.00", "0.00"]);
     let credited = &page.items[1];
     assert_eq!(credited.credited, note.gross);
+    assert_eq!(part.corrects, None);
 
     // Only the ones of a customer.
     for (customer, expected) in [(made[0].customer_id, 4), (Some(Uuid::now_v7()), 0)] {
@@ -259,6 +283,34 @@ async fn lists_what_is_still_to_be_received() {
     assert_eq!(numbers(&page), ["FT A/5"]);
     let back = &*after_paid.gross;
     assert_eq!(amounts(&page.items[0]), [TOTAL, back, TOTAL, "0.00", back]);
+}
+
+/// A debit note is owed by itself, and says of which invoice it is.
+#[tokio::test]
+async fn a_debit_note_that_is_owed_says_what_it_corrects() {
+    let mut it = receipts().await;
+    let company = it.it.company.clone();
+    let debit = company.add_series(&mut it.it.app, "ND", "D").await;
+    let invoice = it.it.issue().await;
+    let lines = [(1, "1", "2")];
+    let draft = company
+        .note(&mut it.it.app, debit, invoice.id, &lines)
+        .await;
+    let note = it.it.try_issue(draft).await.unwrap();
+    it.receive(&invoice, TOTAL).await;
+    let page = it.owed(Owed::Outstanding, None, 9).await;
+    let [owed] = &page.items[..] else {
+        panic!("{page:?}");
+    };
+    assert_eq!((owed.id, owed.kind.as_str()), (note.id, "ND"));
+    let corrects = owed.corrects.as_ref().unwrap();
+    assert_eq!(
+        (corrects.id, &*corrects.document_number),
+        (invoice.id, "FT A/1")
+    );
+    // Whatever is paid as it's issued isn't owed, although nothing issues one of these yet.
+    it.tamper("update series set kind = 'FR' where kind = 'ND'; update documents set document_number = 'FR D/1' where document_number like 'ND %'").await;
+    assert_eq!(it.owed(Owed::Outstanding, None, 9).await.items, []);
 }
 
 /// The place, and not the document: it can be paid in the meantime.
@@ -289,6 +341,7 @@ async fn the_next_page_goes_on_after_something_was_paid() {
             panic!("{page:?}");
         };
         found.push(one.document_number.clone());
+        assert!(found.len() <= made.len(), "{found:?}");
         let paid = made.iter().find(|it| it.id == one.id).unwrap();
         it.receive(paid, TOTAL).await;
         after = page.next;
@@ -306,6 +359,8 @@ async fn the_next_page_goes_on_after_something_was_paid() {
         format!("{today}.1"),
         format!("{today}.x.{id}"),
         format!("2026-02-30.1.{id}"),
+        // Postgres has no such year.
+        format!("0000-01-01.1.{id}"),
         format!("{today}.1.{id}.1"),
     ] {
         let result = it.it.issuer.list_outstanding(

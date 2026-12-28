@@ -233,8 +233,8 @@ Anular um recibo segue as mesmas regras de uma fatura, e o que ele liquidou volt
 ### Ver os recibos e o que falta receber
 
 - **`Issuer::receipt`** lê um recibo e confere-o. Se foi alterado, não o mostra, e a empresa pára. Os outros continuam a ver-se.
-- **`Issuer::list_receipts`** lista-os do mais recente para o mais antigo, incluindo os anulados, que dizem que o são. Pode ser só os de um cliente ou os que liquidam um documento.
-- **`Issuer::list_outstanding`** lista o que falta receber ou, em separado, o que há a devolver, do mais antigo para o mais recente. A página seguinte continua no mesmo sítio, mesmo que a última fatura tenha sido paga entretanto. Uma fatura em IVA de caixa também aparece, embora ainda não se possa receber.
+- **`Issuer::list_receipts`** lista-os do mais recente para o mais antigo, incluindo os anulados, que dizem que o são. Pode ser só os de um cliente ou os que liquidam um documento, e nesse caso diz também quanto desse documento cada recibo liquidou.
+- **`Issuer::list_outstanding`** lista o que falta receber ou, em separado, o que há a devolver, do mais antigo para o mais recente. A página seguinte continua no mesmo sítio, mesmo que a última fatura tenha sido paga entretanto. Uma fatura em IVA de caixa também aparece, embora ainda não se possa receber. **Falta receber quer dizer que não há recibo:** o programa não sabe do dinheiro que entrou sem se ter passado um.
 
 Calcular `document_balance` para cada fatura demorava segundos numa empresa grande. Por isso, a lista escolhe primeiro com uma só conta para a empresa toda, e só calcula ao pormenor as que mostra e as que têm o IVA corrigido por uma nota de débito. O teste `the_list_says_the_same_as_each_document` compara as duas contas.
 

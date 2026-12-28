@@ -4,7 +4,7 @@
 
 use crate::access::{Session, begin_for};
 use crate::issue::{IssueError, Issuer, refuse};
-use crate::list::{LONGEST_PAGE, Page};
+use crate::list::{DocumentReference, LONGEST_PAGE, Page};
 use crate::receipt::{IssuedReceipt, StoredReceipt};
 use open_fatura_motor::is_date;
 use serde::{Deserialize, Serialize};
@@ -53,6 +53,8 @@ pub struct ReceiptSummary {
     pub customer_name: String,
     pub customer_nif: String,
     pub totals: ReceiptTotals,
+    /// How much of it is of the document in the filter. A receipt can settle several.
+    pub of_document: Option<String>,
     /// Whoever shows it has to say so.
     pub is_cancelled: bool,
 }
@@ -79,6 +81,8 @@ pub struct OutstandingDocument {
     /// `None` for a final consumer.
     pub customer_id: Option<Uuid>,
     pub customer_name: String,
+    /// The invoice, in a debit note.
+    pub corrects: Option<DocumentReference>,
     /// It's in the cash accounting scheme, whose receipts aren't supported yet.
     pub cash_vat: bool,
     pub total: String,
@@ -193,6 +197,11 @@ impl Issuer {
                          where w.company_id = current_company() and w.receipt_id = r.id
                      )
                  ),
+                 'of_document', (
+                     select l.amount::text from receipt_lines l
+                     where l.company_id = current_company() and l.receipt_id = r.id
+                         and l.document_id = $6
+                 ),
                  'is_cancelled', (
                      select c.receipt_id from receipt_cancellations c
                      where c.company_id = current_company() and c.receipt_id = r.id
@@ -216,7 +225,9 @@ impl Issuer {
         Ok(page(rows, limit, |last| last.id.to_string()))
     }
 
-    /// What is still to be received, or to be given back, from the oldest: by date, and then by number.
+    /// What is still to be received, or to be given back, from the oldest: by date, and then by number. Only
+    /// invoices and debit notes, which someone pays afterwards. What was received without a receipt still
+    /// counts as missing.
     /// Without a customer, the ones of everybody, which is the only way to find the ones of final consumers.
     ///
     /// It looks at every document of the company, because any of them can still be owed.
@@ -278,7 +289,7 @@ impl Issuer {
                  select d.id, d.date, d.number from documents d
                      left join credits c on c.id = d.id
                      left join receipts_of r on r.id = d.id
-                 where d.company_id = current_company() and not is_credit_note(d.document_number)
+                 where d.company_id = current_company() and d.document_number ~ '^(FT|ND) '
                      and ($5::uuid is null or d.customer_id = $5)
                      and (d.date, d.number, d.id) > ($1::text::date, $2, $3)
                      and not exists (
@@ -305,6 +316,14 @@ impl Issuer {
                  'date', d.date,
                  'customer_id', d.customer_id,
                  'customer_name', d.customer_name,
+                 'corrects', (
+                     select jsonb_build_object('id', l.corrects_document_id,
+                         'document_number', l.corrects_document_number)
+                     from document_lines l
+                     where l.company_id = current_company() and l.document_id = d.id
+                         and l.corrects_document_id is not null
+                     limit 1
+                 ),
                  'cash_vat', d.cash_vat,
                  'total', b.total::text,
                  'credited', b.credited::text,
@@ -347,7 +366,10 @@ fn page<T>(mut rows: Vec<T>, limit: u16, cursor: impl Fn(&T) -> String) -> Page<
 /// The date, the number and the identifier of the last document of a page.
 fn place(cursor: &str) -> Option<(&str, i64, Uuid)> {
     let mut parts = cursor.splitn(3, '.');
-    let date = parts.next().filter(|it| is_date(it))?;
+    // Postgres has no year 0.
+    let date = parts
+        .next()
+        .filter(|it| is_date(it) && !it.starts_with("0000"))?;
     let number = parts.next()?.parse().ok()?;
     let id = parts.next()?.parse().ok()?;
     Some((date, number, id))
