@@ -66,7 +66,7 @@ fn signing_does_what_the_server_needs() {
 #[test]
 fn printing_does_what_the_server_needs() {
     let program = env!("CARGO_BIN_EXE_open-fatura-impressao-de-teste");
-    checks::printing_program(Path::new(program));
+    checks::printing_program(Path::new(program), checks::QrCode::Written);
 }
 
 /// One with the exponent that everyone else uses. If this program took it, someone could put the real key

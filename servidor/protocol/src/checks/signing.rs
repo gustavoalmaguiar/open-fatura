@@ -3,7 +3,9 @@ use crate::signing::{
     CONNECTIONS, LONGEST_ANSWER, LONGEST_REQUEST, PATIENCE, SignRequest, SignResponse,
 };
 use open_fatura_motor::{PublicKey, SignedFields, parse_decimal};
+use std::fs;
 use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
+use std::os::unix::fs::{FileTypeExt, PermissionsExt};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 
@@ -14,6 +16,7 @@ pub fn signing_program(socket: &Path, key: &PublicKey, key_version: u32) {
         key,
         key_version,
     };
+    program.is_only_open_to_the_owner_and_the_group();
     program.signs_a_chain();
     program.refuses_what_is_not_a_document();
     program.closes_the_connection_if_a_request_is_too_long();
@@ -62,6 +65,14 @@ impl Program<'_> {
         };
         assert_eq!(self.key.verify(&fields, signature), Ok(()), "{request:?}");
         signature.clone()
+    }
+
+    /// Whoever can open it can sign.
+    fn is_only_open_to_the_owner_and_the_group(&self) {
+        let socket = fs::metadata(self.socket).unwrap();
+        assert!(socket.file_type().is_socket());
+        let mode = socket.permissions().mode();
+        assert_eq!(mode & 0o007, 0, "everyone can ask for signatures: {mode:o}");
     }
 
     /// Several documents on one connection, each one with the signature of the one before.
@@ -126,9 +137,13 @@ impl Program<'_> {
     }
 
     fn closes_the_connection_if_a_request_is_too_long(&self) {
+        // The longest one, without the end of the line. Spaces mean nothing in JSON.
+        let longest = usize::try_from(LONGEST_REQUEST).unwrap() - 1;
+        let line = format!("{:longest$}", json(&request()));
+        self.check(&request(), &ask(&self.connect(), &line));
+
         let mut stream = self.connect();
-        // The program may close it before everything is written.
-        let _ = stream.write_all(&vec![b'a'; 25 * usize::try_from(LONGEST_REQUEST).unwrap()]);
+        stream.write_all(&vec![b' '; longest + 2]).unwrap();
         let mut answer = Vec::new();
         if let Err(error) = stream.read_to_end(&mut answer) {
             // What was left to read also ends it with an error. This one is that it's still open.

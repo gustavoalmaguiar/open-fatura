@@ -2464,8 +2464,10 @@ dependencies = [
 name = "open-fatura-servidor-protocol"
 version = "0.0.0"
 dependencies = [
+ "hayro",
  "open-fatura-motor",
  "pdf-extract",
+ "rqrr",
  "serde",
  "serde_json",
 ]

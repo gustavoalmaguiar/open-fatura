@@ -4,7 +4,8 @@ use hayro::hayro_interpret::InterpreterSettings;
 use hayro::hayro_syntax::Pdf;
 use hayro::{RenderCache, RenderSettings, render};
 use open_fatura_impressao::{PrintError, Row, Sheet, print};
-use open_fatura_servidor_protocol::{checks::printing_program, printing::LONGEST_QR};
+use open_fatura_servidor_protocol::checks::{QrCode, printing_program};
+use open_fatura_servidor_protocol::printing::LONGEST_QR;
 use sha2::{Digest, Sha256};
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -205,7 +206,8 @@ impl Drawn {
 
 #[test]
 fn does_what_the_server_needs() {
-    printing_program(Path::new(env!("CARGO_BIN_EXE_open-fatura-impressao")));
+    let program = Path::new(env!("CARGO_BIN_EXE_open-fatura-impressao"));
+    printing_program(program, QrCode::Drawn);
 }
 
 #[test]

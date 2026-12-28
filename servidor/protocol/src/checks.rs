@@ -10,5 +10,5 @@
 mod printing;
 mod signing;
 
-pub use printing::printing_program;
+pub use printing::{QrCode, printing_program};
 pub use signing::signing_program;

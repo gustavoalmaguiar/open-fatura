@@ -22,7 +22,7 @@ O servidor abre o socket em `OPEN_FATURA_SIGNING`, escreve uma linha de JSON e r
 
 - **O programa recebe os campos e nunca um texto.** É ele que escreve o que se assina, com o motor (Portaria n.º 363/2010, artigo 6.º). Qualquer outro campo é recusado.
 - **`previousSignature` vem sempre**, com `null` no primeiro documento da série. Se faltasse sem ninguém dar por isso, o documento ficava fora da cadeia.
-- **Uma ligação por documento**, e no máximo 16 ao mesmo tempo. Uma linha tem até 4096 bytes. Se passar disso, a ligação fecha-se sem resposta.
+- **Uma ligação por documento**, e no máximo 16 ao mesmo tempo. O programa tem de aceitar mais algumas, porque pode demorar a dar por uma que acabou: o de assinatura aceita 32. Uma linha tem até 4096 bytes. Se passar disso, a ligação fecha-se sem resposta.
 - **Tem 5 segundos para responder**, porque a série fica à espera.
 - **O servidor não acredita na resposta.** Confere a assinatura com a chave pública dessa versão antes de gravar, por isso um programa errado não gasta números.
 - **Quem abre o socket consegue assinar.** O programa cria-o só para o dono e o grupo, e a pasta onde está tem de estar fechada aos outros.
@@ -69,7 +69,7 @@ OPEN_FATURA_TEST_PRINTING=<programa> cargo test --locked -p open-fatura-servidor
 
 ## Escrever outro programa, ou mudar o protocolo
 
-As verificações estão em [`checks`](../servidor/protocol/src/checks.rs). Falam com o programa por fora, como o servidor, e **todos os programas correm as mesmas** nos seus testes, com `signing_program` ou `printing_program`. Assim, nenhum pode afastar-se dos outros sem um teste falhar. Precisam da funcionalidade `checks`, que o servidor não leva.
+As verificações estão em [`checks`](../servidor/protocol/src/checks.rs). Falam com o programa por fora, como o servidor, e **todos os programas correm as mesmas** nos seus testes, com `signing_program` ou `printing_program`. Também leem o código QR, como um telemóvel. Assim, nenhum pode afastar-se dos outros sem um teste falhar. Precisam da funcionalidade `checks`, que o servidor não leva.
 
 O que é só de um programa, como a maneira de guardar a chave ou o desenho da página, testa-se ao lado dele, e não aqui.
 

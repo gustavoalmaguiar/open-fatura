@@ -17,7 +17,8 @@ use std::time::Duration;
 pub const LONGEST_REQUEST: u64 = 4096;
 /// Longer than any valid answer, with the end of the line.
 pub const LONGEST_ANSWER: u64 = 4096;
-/// How many the server opens at once, each one for a single document.
+/// How many the server opens at once, each one for a single document. The program has to take some more,
+/// because it may take a moment to notice that one has ended. The one that signs real documents takes 32.
 pub const CONNECTIONS: usize = 16;
 /// How long the server waits for a signature. The series stays locked during this time, so everyone who
 /// issues in it waits too.
