@@ -14,6 +14,7 @@ use crate::issue::{
 };
 use crate::letters::{is_blank, missing_from_font};
 use crate::received::ReceiptTotals;
+use crate::rows::Rows;
 use crate::writing::begin_to_write;
 use open_fatura_motor::saft::{self, InvoiceStatus, InvoiceType, SaftError, StatusChange};
 use open_fatura_motor::{
@@ -39,7 +40,7 @@ const MECHANISMS: [&str; 14] = [
 const WITHHOLDINGS: [&str; 3] = ["IRS", "IRC", "IS"];
 /// As in the documents (docs/base-de-dados.md).
 const LONGEST: usize = 2000;
-/// How many receipts are in memory at a time.
+/// How many receipts each query reads. Only one is in memory at a time.
 const PAGE: i64 = 1000;
 
 /// What someone writes in a receipt. There are no drafts of receipts.
@@ -381,9 +382,9 @@ pub(crate) async fn check_receipts_of(
          ) as related",
     )
     .bind(documents)
-    .fetch_all(tx)
-    .await?;
-    for row in receipts {
+    .fetch(tx);
+    let mut receipts = Rows::new(receipts);
+    while let Some(row) = receipts.next().await? {
         let stored: Option<Json<StoredReceipt>> = row.try_get("stored")?;
         let checked = match stored {
             Some(Json(stored)) => stored.check().map(drop),
@@ -500,19 +501,20 @@ async fn changed_receipt(
 ) -> Result<Option<String>, sqlx::Error> {
     let mut after = 0;
     while after < last_number {
-        let page: Vec<Json<StoredReceipt>> = sqlx::query_scalar(
+        let page = sqlx::query_scalar(
             "select issued_receipt_json(id) from receipts
              where company_id = current_company() and series_id = $1
                  and number > $2 and number <= $2 + $3
-             order by number",
+             order by number limit all",
         )
         .bind(series)
         .bind(after)
         .bind(PAGE)
-        .fetch_all(&mut *tx)
-        .await?;
+        .fetch(&mut *tx);
+        let mut page = Rows::new(page);
         let mut number = after;
-        for Json(stored) in page {
+        while let Some(Json(stored)) = page.next().await? {
+            let stored: StoredReceipt = stored;
             number += 1;
             let receipt = match stored.check() {
                 Ok(issued) => issued.receipt,
