@@ -8,7 +8,7 @@ use crate::commands::{Command as Name, Ending, Options, Terminal};
 use open_fatura_servidor::{Access, AccessError, Code as OneTime, SessionLimits, list_companies};
 use sqlx::postgres::PgConnection;
 use sqlx::{AssertSqlSafe, Executor};
-use std::io::Cursor;
+use std::io::{self, Cursor, Write};
 use std::path::Path;
 
 /// Each one with its own Postgres, because these see every company.
@@ -36,16 +36,26 @@ impl Desk {
         options: &[&str],
         answers: &str,
     ) -> (Result<Ending, String>, String) {
-        let options = Options::parse(command, options).unwrap();
         let mut output = Vec::new();
+        let result = self.run_to(&mut output, command, options, answers).await;
+        (result, String::from_utf8(output).unwrap())
+    }
+
+    async fn run_to(
+        &mut self,
+        output: &mut dyn Write,
+        command: Name,
+        options: &[&str],
+        answers: &str,
+    ) -> Result<Ending, String> {
+        let options = Options::parse(command, options).unwrap();
         let mut terminal = Terminal {
             input: &mut Cursor::new(answers),
-            output: &mut output,
+            output,
             answers: true,
             is_screen: true,
         };
-        let result = terminal.run(command, &options, &mut self.owner).await;
-        (result, String::from_utf8(output).unwrap())
+        terminal.run(command, &options, &mut self.owner).await
     }
 
     async fn companies(&mut self) -> usize {
@@ -277,6 +287,86 @@ async fn a_code_can_go_to_a_file() {
     assert!(!Path::new(&file("code")).exists());
 }
 
+/// A screen that goes away after this many texts, such as with `| head`.
+struct Gone(usize);
+
+impl Write for Gone {
+    fn write(&mut self, text: &[u8]) -> io::Result<usize> {
+        match self.0 {
+            0 => Err(io::ErrorKind::BrokenPipe.into()),
+            _ => Ok(text.len()),
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.0 -= 1;
+        Ok(())
+    }
+}
+
+/// It was already done, and with `reset-access` the old password is gone too.
+#[tokio::test]
+async fn a_screen_that_is_gone_never_takes_the_code() {
+    let mut desk = Desk::new().await;
+    let folder = Folder::new(&[
+        ("company.json", FILE),
+        ("rita.json", r#"{"login": "rita"}"#),
+        (
+            "series.json",
+            r#"{"company": "599999993", "kind": "FT", "code": "A"}"#,
+        ),
+    ]);
+    let file = |name: &str| folder.0.join(name).to_str().unwrap().to_string();
+    let (company, login, code) = (file("company.json"), file("rita.json"), file("code"));
+    let create = ["--from", &company, "--yes", "--code-file", &code];
+    let gone = &mut Gone(0);
+    let result = desk.run_to(gone, Name::CreateCompany, &create, "").await;
+    assert!(result.unwrap_err().ends_with("Nada foi feito."));
+    assert_eq!(desk.companies().await, 0);
+    assert!(!Path::new(&code).exists());
+
+    // Only the summary comes out.
+    let gone = &mut Gone(1);
+    let result = desk.run_to(gone, Name::CreateCompany, &create, "").await;
+    let reason = result.unwrap_err();
+    assert!(reason.starts_with("A empresa está criada."), "{reason}");
+    assert!(reason.contains(&code) && !reason.contains("Nada foi feito"));
+    let kept = fs::read_to_string(&code).unwrap();
+    assert!(!reason.contains(kept.trim()));
+    desk.join(&OneTime::parse(&kept).unwrap(), "rita")
+        .await
+        .unwrap();
+    fs::remove_file(&code).unwrap();
+
+    let reset = ["--from", &login, "--yes", "--code-file", &code];
+    let gone = &mut Gone(2);
+    let result = desk.run_to(gone, Name::ResetAccess, &reset, "").await;
+    let reason = result.unwrap_err();
+    assert!(reason.starts_with("O acesso está reposto"), "{reason}");
+    let kept = OneTime::parse(&fs::read_to_string(&code).unwrap()).unwrap();
+    let recovered = desk.access.recover(&kept, made_up("other")).await;
+    recovered.unwrap();
+
+    // Without a file there is no code, and it says how to have another one.
+    let gone = &mut Gone(2);
+    let result = desk.run_to(gone, Name::ResetAccess, &reset[..3], "").await;
+    let reason = result.unwrap_err();
+    assert!(
+        reason.contains("não foi possível mostrar o código"),
+        "{reason}"
+    );
+    assert!(reason.ends_with("open-fatura reset-access"), "{reason}");
+    let series = file("series.json");
+    for (command, from, texts, done) in [
+        (Name::CreateSeries, &series, 1, "A série está criada."),
+        (Name::ExpirePassword, &login, 2, "Está feito."),
+    ] {
+        let options = ["--from", from, "--yes"];
+        let result = desk.run_to(&mut Gone(texts), command, &options, "").await;
+        assert!(result.unwrap_err().starts_with(done), "{command:?}");
+    }
+}
+
 /// What is written there can stay in a log for ever.
 #[test]
 fn a_code_is_only_shown_in_a_terminal() {
@@ -497,6 +587,9 @@ async fn a_series_for_training_is_created() {
         desk.run(Name::CreateSeries, &options, "").await.0
     };
     run(&mut desk, "series.json").await.unwrap();
+    // Asking again sends the same validation code too, and what is there is the series.
+    let again = already(run(&mut desk, "series.json").await);
+    assert!(again.contains("já tem, ou já teve, uma série NC 2026A"));
     let reason = run(&mut desk, "same.json").await.unwrap_err();
     assert!(reason.contains("já tem esse código de validação"));
     let reason = run(&mut desk, "bad.json").await.unwrap_err();

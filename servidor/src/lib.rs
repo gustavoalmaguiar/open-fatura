@@ -37,6 +37,7 @@ pub use installing::{
 };
 pub use integrity::{Checked, Checker, Keys, WrongKey, registered_keys};
 pub use issue::{CorrectionError, IssueError, IssueRequest, Issuer, Producer};
+pub use letters::is_hidden;
 pub use list::{DocumentReference, DocumentSummary, DraftSummary, Page};
 pub use print::{PrintRequest, Printed, PrintingError, PrintingProgram};
 pub use problem::{FieldProblem, ProblemCode};

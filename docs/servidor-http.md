@@ -179,7 +179,7 @@ Uma variável começada por `OPEN_FATURA_` que o programa não conheça é recus
 - **O NIF não se corrige depois**, nem o código de utilizador. Se o último algarismo do NIF não for o esperado, o comando avisa antes de continuar.
 - **Uma empresa nova fica só em modo de formação.** Os documentos servem para experimentar, e não são faturas.
 - **Todas as séries são de formação**, até o programa estar certificado. Uma série não se apaga nem muda, e o código nunca se repete na mesma empresa para o mesmo tipo de documento, nem noutro programa ([Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf), 1.8). O comando só conhece as séries deste programa, por isso não gastes numa série de formação um código que a empresa use ou venha a usar a sério. Por agora, só há faturas (`FT`), notas de crédito (`NC`) e notas de débito (`ND`).
-- **O código de validação** é o que a AT dá ao comunicar a série, e vai no ATCUD. Sem ele, a série fica com um que começa por `FORMACAO`, para ninguém o tomar por um da AT. Se é obrigatório comunicar estas séries ainda está em dúvida ([6.2](duvidas-at.md)).
+- **O código de validação** é o que a AT dá ao comunicar a série, e vai no ATCUD. Sem ele, a série fica com um que começa por `FORMACAO`, para ninguém o tomar por um da AT. Por isso, o comando recusa um assim escrito à mão. Se é obrigatório comunicar estas séries ainda está em dúvida ([6.2](duvidas-at.md)).
 - **Antes de `reset-access`, confirma por um meio em que confies que é mesmo a pessoa que o pede.** O que ele não resolve está em [base-de-dados.md](base-de-dados.md#entrar).
 
 **Se a resposta se perder, corre o comando outra vez.** `create-company` não cria uma segunda empresa com o mesmo NIF: diz qual já existe, e `invite-administrator`, com o mesmo código de utilizador, dá outro código, e o anterior deixa de servir. `reset-access` também dá um código novo no lugar do anterior. `create-series` diz que a série já existe, e `expire-password` pode repetir-se sem mudar nada.
@@ -214,10 +214,11 @@ open-fatura create-company --from empresa.json --yes --code-file codigo
 | Pergunta | Uma resposta errada | Diz porquê e pergunta outra vez |
 | Lê o ficheiro | Vários campos errados | Diz todos de uma vez, sem repetir o que lá estava |
 | Confirma | Outra coisa que não `sim`, ou Ctrl-C | Nada foi feito |
-| Grava | O ficheiro para o código já existe, ou não se consegue criar | Nada foi feito |
+| Grava | O ficheiro para o código já existe, ou não se consegue criar | Nada foi feito. Se estiver vazio, de um Ctrl-C depois de confirmar, diz que se pode apagar |
 | Grava | Duas pessoas criam a mesma empresa ao mesmo tempo | Só fica uma |
 | Grava | A série já existe, aberta ou fechada, mesmo com maiúsculas diferentes | Não cria outra |
 | Grava | A ligação cai a meio | Diz que não se sabe, e o que fazer |
+| Entrega | O ecrã desaparece depois de gravar, como com `\| head` | O código já está no ficheiro. Diz o que ficou feito e, sem ficheiro, como pedir outro código |
 | Entrega | O código perde-se ou passa do prazo | Outro comando dá outro, e o anterior deixa de servir |
 
 ### Ligar ao Postgres por um socket

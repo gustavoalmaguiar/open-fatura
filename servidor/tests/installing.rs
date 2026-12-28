@@ -9,6 +9,10 @@ use open_fatura_servidor::{
     CompanyDetails, Created, NewSeries, ProblemCode, check_administrator, check_company,
     check_series, create_company, create_company_once, create_series,
 };
+use sqlx::Executor;
+
+/// An installation can have another default. Then whoever waited would only see what was there before.
+const OTHER_DEFAULT: &str = "set default_transaction_isolation = 'repeatable read'";
 
 /// Both ask at the same time, such as when the first one seems to have stopped.
 #[tokio::test]
@@ -18,6 +22,9 @@ async fn a_company_is_created_once() {
     for last in 0..5 {
         let (mut one, mut two) = (server.connect(OWNER).await, server.connect(OWNER).await);
         let nif = &format!("59999999{last}");
+        for connection in [&mut one, &mut two] {
+            connection.execute(OTHER_DEFAULT).await.unwrap();
+        }
         let (one, two) = tokio::join!(
             create_company_once(&mut one, nif, DETAILS, "chefe", "Chefe"),
             create_company_once(&mut two, nif, DETAILS, "chefe", "Chefe"),
@@ -68,6 +75,32 @@ async fn what_the_tables_refuse_is_refused_before() {
         problems.extend(check_administrator(user_code, name));
         let created = create_company(&mut owner, nif, details, user_code, name).await;
         assert_eq!(problems.is_empty(), created.is_ok(), "{problems:?}");
+    }
+}
+
+/// Without a code of the AT, each one gets the next number.
+#[tokio::test]
+async fn two_series_at_once_are_both_created() {
+    let server = Server::new().await;
+    let (mut one, mut two) = (server.connect(OWNER).await, server.connect(OWNER).await);
+    let created = create_company(&mut one, "599999993", DETAILS, "chefe", "Chefe").await;
+    let (company, _) = created.unwrap();
+    for connection in [&mut one, &mut two] {
+        connection.execute(OTHER_DEFAULT).await.unwrap();
+    }
+    for time in 0..5 {
+        let codes = [format!("A{time}"), format!("B{time}")];
+        let series = codes.each_ref().map(|code| NewSeries {
+            kind: "FT",
+            code,
+            validation_code: None,
+            cash_vat: false,
+        });
+        let (first, second) = tokio::join!(
+            create_series(&mut one, company, series[0]),
+            create_series(&mut two, company, series[1]),
+        );
+        assert!(first.is_ok() && second.is_ok(), "{first:?} {second:?}");
     }
 }
 
@@ -125,7 +158,7 @@ async fn a_wrong_series_is_refused_before() {
     let mut owner = server.connect(OWNER).await;
     let created = create_company(&mut owner, "599999993", DETAILS, "chefe", "Chefe").await;
     let (company, _) = created.unwrap();
-    let long = "a".repeat(36);
+    let (long, longest) = ("a".repeat(36), "Z".repeat(51));
     for (kind, code, validation_code) in [
         ("FT", "A", None),
         ("NC", "2026.A-b_1", Some("ABCD1234")),
@@ -143,6 +176,8 @@ async fn a_wrong_series_is_refused_before() {
         ("FT", "C", Some("ABCD123")),
         ("FT", "C", Some("ABCD-1234")),
         ("FT", "C", Some("")),
+        ("FT", "D", Some(&longest[..50])),
+        ("FT", "E", Some(&longest)),
     ] {
         let series = NewSeries {
             kind,
@@ -153,6 +188,17 @@ async fn a_wrong_series_is_refused_before() {
         let problems = check_series(series);
         let created = create_series(&mut owner, company, series).await;
         assert_eq!(problems.is_empty(), created.is_ok(), "{series:?}");
+    }
+    // The tables take these, which would look like the ones that the program makes.
+    for given in ["FORMACAO", "FORMACAOFT2", "formacao1234"] {
+        let series = NewSeries {
+            kind: "FT",
+            code: "A",
+            validation_code: Some(given),
+            cash_vat: false,
+        };
+        let problems = check_series(series).into_iter().map(|it| it.field);
+        assert_eq!(problems.collect::<Vec<_>>(), [Some("validation_code")]);
     }
     // The tables take these types, and nobody can issue in them yet.
     for kind in ["FS", "FR"] {

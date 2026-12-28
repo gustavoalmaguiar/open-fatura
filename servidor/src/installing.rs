@@ -7,8 +7,8 @@ use crate::access::{
 };
 use crate::problem::{FieldProblem, ProblemCode, check_letters, text_in, text_problem};
 use open_fatura_motor::{is_likely_nif, is_series_identifier};
-use sqlx::Connection;
 use sqlx::postgres::PgConnection;
+use sqlx::{Connection, Postgres, Transaction};
 use uuid::Uuid;
 
 /// The ones of the tables, which are the ones of Portugal.
@@ -67,6 +67,14 @@ pub fn check_administrator(user_code: &str, name: &str) -> Vec<FieldProblem> {
     problems
 }
 
+/// Whoever waits for another one has to see what that one did. In an installation where Postgres starts
+/// transactions in another way, it would only see what was there before.
+async fn begin(owner: &mut PgConnection) -> Result<Transaction<'_, Postgres>, sqlx::Error> {
+    owner
+        .begin_with("begin isolation level read committed")
+        .await
+}
+
 /// What [`create_company_once`] did.
 #[derive(Debug)]
 pub enum Created {
@@ -84,7 +92,7 @@ pub async fn create_company_once(
     user_code: &str,
     name: &str,
 ) -> Result<Created, AccessError> {
-    let mut tx = owner.begin().await?;
+    let mut tx = begin(owner).await?;
     // Until the end of the transaction. No other thing here uses this kind of lock.
     sqlx::query("select pg_advisory_xact_lock(hashtext('open-fatura create-company'))")
         .execute(&mut *tx)
@@ -134,6 +142,10 @@ pub async fn open_failures(
 /// The types that can be issued for now.
 pub const SERIES_KINDS: [&str; 3] = ["FT", "NC", "ND"];
 
+/// How the validation code starts when the AT gave none. Nobody can write one like this, or it would look like
+/// one that the program made, and could take the place of the next one.
+const FOR_TRAINING: &str = "FORMACAO";
+
 /// A series to be created. Every series is for training until the AT certifies the program (Despacho n.º
 /// 8632/2014, 1.5), and the tables refuse any other.
 #[derive(Debug, Clone, Copy)]
@@ -160,9 +172,10 @@ pub fn check_series(series: NewSeries<'_>) -> Vec<FieldProblem> {
         problems.push(FieldProblem::new(ProblemCode::Invalid, "code"));
     }
     if let Some(given) = series.validation_code {
-        // ATCUD takes 100 characters in SAF-T, and the number and a hyphen go in it too.
-        let is_right = (8..=70).contains(&given.len())
-            && given.bytes().all(|byte| byte.is_ascii_alphanumeric());
+        // The most that the tables take, or the QR code would have no room for the ATCUD.
+        let is_right = (8..=50).contains(&given.len())
+            && given.bytes().all(|byte| byte.is_ascii_alphanumeric())
+            && !given.to_ascii_uppercase().starts_with(FOR_TRAINING);
         if !is_right {
             problems.push(FieldProblem::new(ProblemCode::Invalid, "validation_code"));
         }
@@ -198,7 +211,7 @@ pub async fn create_series(
     company: Uuid,
     series: NewSeries<'_>,
 ) -> Result<Uuid, SeriesError> {
-    let mut tx = owner.begin().await?;
+    let mut tx = begin(owner).await?;
     sqlx::query("select set_config('open_fatura.company_id', $1, true)")
         .bind(company.to_string())
         .execute(&mut *tx)
@@ -207,11 +220,26 @@ pub async fn create_series(
     sqlx::query("select from companies where id = current_company() for no key update")
         .execute(&mut *tx)
         .await?;
+    // First, because whoever asks again sends the same validation code too. The index would only say one of
+    // the two.
+    let is_taken: bool = sqlx::query_scalar(
+        "select exists (
+             select from series
+             where company_id = current_company() and kind = $1 and lower(code) = lower($2)
+         )",
+    )
+    .bind(series.kind)
+    .bind(series.code)
+    .fetch_one(&mut *tx)
+    .await?;
+    if is_taken {
+        return Err(SeriesError::CodeTaken);
+    }
     let id: Uuid = sqlx::query_scalar(
         "insert into series (company_id, kind, code, validation_code, cash_vat)
          values (current_company(), $1, $2, coalesce($3, (
              -- No series ever goes away, so this is never used again.
-             select 'FORMACAO' || $1 || count(*) + 1 from series
+             select $5 || $1 || count(*) + 1 from series
              where company_id = current_company()
          )), $4)
          returning id",
@@ -220,6 +248,7 @@ pub async fn create_series(
     .bind(series.code)
     .bind(series.validation_code)
     .bind(series.cash_vat)
+    .bind(FOR_TRAINING)
     .fetch_one(&mut *tx)
     .await?;
     sqlx::query(
