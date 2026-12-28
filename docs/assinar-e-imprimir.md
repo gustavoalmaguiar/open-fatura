@@ -74,8 +74,11 @@ As verificações estão em [`checks`](../servidor/protocol/src/checks.rs). Fala
 
 O que é só de um programa, como a maneira de guardar a chave ou o desenho da página, testa-se ao lado dele, e não aqui.
 
+**O servidor e os programas só se servem do mesmo commit deste pacote.** Um campo novo na folha chega para um programa mais antigo acabar com `1`, sem PDF. É de propósito: é melhor uma fatura por imprimir do que uma sem a informação que falta.
+
 Se mudares o protocolo:
 
 1. Muda os tipos ou os limites, e junta a verificação que falha a quem não os cumprir.
-2. Corre os testes de todos os programas. Um campo novo é recusado por quem não o conhece, de propósito: é melhor uma fatura por imprimir do que uma sem a informação que falta.
-3. Quem tiver um programa noutro repositório só dá pela mudança quando atualizar a versão deste pacote. Diz no pull request o que tem de mudar.
+2. Muda os dois programas de `testes/` no mesmo pull request, e corre os testes deles e do servidor.
+3. Diz no pull request o que muda para quem tem um programa noutro repositório. **O CI daqui não vê esses programas falhar**, e entre eles estão os que vão tratar de faturas verdadeiras, que não são públicos.
+4. Com a mudança na `main`, e antes de se instalar um servidor com ela, passa cada um desses programas para o mesmo commit e corre os testes dele com esse servidor. O servidor e os programas trocam-se ao mesmo tempo, com tudo parado.
