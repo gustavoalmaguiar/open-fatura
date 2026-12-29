@@ -64,6 +64,8 @@ export type Pending = {
   readonly stuck: Stuck | null
   /** Someone asked to issue something here, and nobody knows if it went out. */
   readonly isUnsure: boolean
+  /** Someone asked to cancel something or to issue a note, and left before the answer. */
+  readonly hasAsked: boolean
   /** What isn't saved, to copy it by hand if there is nowhere else to take it. */
   readonly unsavedText: string
   /** `false` if something couldn't be saved. */
@@ -170,6 +172,10 @@ export class Keeper {
 
   get isUnsure(): boolean {
     return this.#pending?.isUnsure ?? false
+  }
+
+  get hasAsked(): boolean {
+    return this.#pending?.hasAsked ?? false
   }
 
   /** Someone is here, and the server does what they ask. */

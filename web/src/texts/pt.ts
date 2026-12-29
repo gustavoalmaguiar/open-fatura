@@ -2,15 +2,21 @@
 // Every text of the screens, in Portuguese of Portugal. Another language is another file with the same type, and
 // nothing else changes. What the server says already comes written in `detail`, and `problems` only has what the
 // screens can say better.
+import type { Effect } from '../correct/change.ts'
+import type { Why } from '../route.ts'
 import type { Code, Day, Decimal, FieldProblem, Problem, Role } from '../contract/types.ts'
 import type { Doubt, LineField } from '../draft/compare.ts'
 import type { Field } from '../draft/content.ts'
+import type { AskedCode } from '../draft/issuing.ts'
 import { formats } from './format.ts'
 
 const f = formats('pt-PT')
 
 const count = (many: number, one: string, more: string) => `${many} ${many === 1 ? one : more}`
 const list = (items: string[]) => new Intl.ListFormat('pt-PT', { type: 'conjunction' }).format(items)
+
+/** Nothing can be saved until someone puts the other machine right, and everything can still be seen. */
+const SECOND_COPY = 'Agora não se consegue gravar, porque a cópia de segurança noutra máquina parou. Avise quem gere este programa.'
 
 /** "Oficina Exemplo, Lda." already ends with one. */
 const stop = (text: string) => (text.endsWith('.') ? text : `${text}.`)
@@ -79,6 +85,57 @@ export const pt = {
   problem: {
     silent: 'O servidor não respondeu. Confirme a ligação à internet e tente outra vez.',
     unavailable: 'Esta empresa não abre, e tentar outra vez não resolve. Avise quem gere este programa.',
+    /**
+     * When it was only to show something. Nobody asked for anything to be done, and whoever has just issued an invoice would read that
+     * it wasn't. Also when the same thing was asked before and got no answer. `null` is what is said anywhere else with that code,
+     * which can't speak of it either. A new code doesn't compile until someone chooses.
+     */
+    reading: {
+      try_again: 'O servidor está ocupado. Tente outra vez daqui a pouco.',
+      internal_error: 'Algo falhou no servidor. Tente outra vez. Se continuar, fale com quem gere este programa.',
+      signed_out: 'A sessão tinha acabado. Já entrou outra vez: tente outra vez.',
+      must_change_password: 'Tinha de mudar a palavra-passe. Já a mudou: tente outra vez.',
+      other_entry: 'Entretanto, alguém entrou outra vez neste browser. Confirme o seu nome no topo e tente outra vez.',
+      signing_unavailable: 'O programa que assina os documentos não respondeu. Tente outra vez.',
+      changed_meanwhile: 'Isto mudou entretanto. Tente outra vez.',
+      receipt_changed: 'Alguma coisa mudou nestes documentos. Tente outra vez.',
+      second_copy_stopped: SECOND_COPY,
+      invalid_request: null,
+      wrong_credentials: null,
+      wrong_password: null,
+      not_allowed: null,
+      other_site: null,
+      not_found: null,
+      draft_changed: null,
+      needs_confirmation: null,
+      series_closed: null,
+      company_stopped: null,
+      company_unavailable: null,
+      key_reused: null,
+      key_not_proved: null,
+      no_producer: null,
+      login_taken: null,
+      user_code_taken: null,
+      already_invited: null,
+      invitation_used: null,
+      last_administrator: null,
+      code_for_oneself: null,
+      needs_invitation: null,
+      already_issued: null,
+      draft_deleted: null,
+      draft_issued: null,
+      too_large: null,
+      invalid_draft: null,
+      invalid_receipt: null,
+      invalid_fields: null,
+      invalid_code: null,
+      invalid_period: null,
+      nothing_to_export: null,
+      precondition_required: null,
+      too_many_attempts: null,
+    } satisfies Record<Code, string | null> as Record<Code, string | null>,
+    /** After any of those, when something that was asked before got no answer. */
+    before: 'A tentativa anterior ficou sem resposta, e pode ter ficado feita.',
     outdated: 'Esta página está desatualizada. Copie o que escreveu, recarregue-a e procure o que pediu.',
     support: 'Código para quem gere este programa:',
     wait: (seconds: number) =>
@@ -118,6 +175,7 @@ export const pt = {
     other_entry: () => 'Entretanto, alguém entrou outra vez neste browser, e este pedido não foi feito. Confirme o seu nome no topo e repita-o.',
     signing_unavailable: () => 'Não foi possível assinar o documento, e nada foi emitido. O rascunho está gravado. Tente outra vez e, se continuar, fale com quem gere este programa.',
     not_allowed: () => 'O seu acesso não permite isto. Peça a um administrador da empresa.',
+    second_copy_stopped: () => SECOND_COPY,
   } satisfies Partial<Record<Code, (problem: Problem) => string>> as Partial<Record<Code, (problem: Problem) => string>>,
 
   signIn: {
@@ -176,12 +234,14 @@ export const pt = {
     comesBack: 'Se já trabalhou nesta empresa, use o nome e a palavra-passe que tinha.',
     signInInstead: 'Já tenho acesso: entrar',
     wasChanged: 'A palavra-passe mudou. Falta só usar o código, que ainda está aqui.',
-    unsure: 'O programa não conseguiu conferir o código, que não se gastou. Tente outra vez daqui a pouco.',
+    unsure: 'O programa não conseguiu conferir o código. Tente outra vez daqui a pouco.',
+    /** The code works once, and with the same ones the page signs in if it already did. */
+    mayBeUsed: (isInvitation: boolean) => `O servidor está ocupado. O código pode já ter servido. Tente outra vez daqui a pouco, com ${isInvitation ? 'o mesmo nome e ' : ''}a mesma palavra-passe.`,
     recovery: 'Escolha outra palavra-passe',
     recoveryText: (login: string) => `O seu nome de entrada é ${login}. Ao mudar a palavra-passe, as outras sessões acabam.`,
     recover: 'Mudar e entrar',
     working: 'Um momento…',
-    silent: 'O servidor não respondeu, e não conseguimos entrar com o que escolheu. O código pode já ter sido usado. Tente outra vez.',
+    silent: (isInvitation: boolean) => `O servidor não respondeu, e não conseguimos entrar com o que escolheu. O código pode já ter servido. Tente outra vez, com ${isInvitation ? 'o mesmo nome e ' : ''}a mesma palavra-passe.`,
     signIn: 'Ficou feito. Entre agora com o que escolheu.',
   },
 
@@ -226,9 +286,15 @@ export const pt = {
     gone: (company: string | null) => `Já não tem acesso a ${company ?? 'esta empresa'}`,
     goneText: 'Um administrador retirou-lhe o acesso. Se foi engano, peça-lhe um convite novo.',
     stuck: (company: string | null) => `Falta gravar o que escreveu${company === null ? '' : ` em ${company}`}`,
-    unsure: (company: string | null) => `Não sabemos se uma fatura foi emitida${company === null ? '' : ` em ${company}`}`,
-    seeUnsure: 'Ver os rascunhos',
-    unsureText: 'Pediu para a emitir e mudou de página antes da resposta. Pode ter sido emitida. Abra o rascunho dela para ver, e não faça outra antes disso.',
+    unsure: {
+      invoice: (company: string | null) => `Não sabemos se uma fatura foi emitida${company === null ? '' : ` em ${company}`}`,
+      other: (company: string | null) => `Há um pedido sem resposta${company === null ? '' : ` em ${company}`}`,
+    },
+    unsureText: {
+      invoice: 'Pediu para a emitir e mudou de página antes da resposta. Pode ter sido emitida. Abra o rascunho dela para ver, e não faça outra antes disso.',
+      other: 'Pediu para anular um documento ou para emitir uma nota, e mudou de página antes da resposta. Abra esse documento para ver o que aconteceu, antes de fazer outra coisa.',
+    },
+    seeUnsure: 'Ver os rascunhos e documentos',
     stuckText: {
       waiting: 'Continuamos a tentar enquanto esta página estiver aberta. Se a fechar agora, perde-se.',
       person: 'Precisa de uma decisão sua: abra o rascunho para ver porquê. Se fechar esta página agora, perde-se.',
@@ -271,6 +337,8 @@ export const pt = {
     maybeIssued: 'Não sabemos se foi emitido',
     documents: 'Últimos documentos',
     noDocuments: 'Ainda não há documentos emitidos.',
+    draftsLate: 'Os rascunhos estão a demorar. Quando chegarem, ficam por baixo dos documentos.',
+    draftsBelow: 'Os rascunhos demoraram, e desta vez estão por baixo dos documentos.',
     cancelled: 'Anulado',
     creditedInPart: 'Com nota de crédito',
     kinds: {
@@ -287,7 +355,9 @@ export const pt = {
     notStarted: 'Grava-se sozinho',
     saving: 'A gravar…',
     unsaved: 'Por gravar',
-    waiting: 'Sem ligação. O que escreveu está nesta página, e tentamos gravar outra vez.',
+    /** It tries by itself. Whoever is writing hears why it isn't saved. */
+    waiting: (code: Code | null) =>
+      `${code === 'second_copy_stopped' ? SECOND_COPY : code === 'try_again' ? 'O servidor está ocupado.' : code === 'internal_error' ? 'Algo falhou no servidor.' : 'Sem ligação.'} O que escreveu está nesta página, e tentamos gravar outra vez.`,
     delete: 'Apagar o rascunho',
     deleteSure: 'Apagar este rascunho? Não se pode recuperar.',
     deleteChanged: 'Este rascunho mudou entretanto, e está aqui como ficou. Apagá-lo à mesma? Não se pode recuperar.',
@@ -328,6 +398,7 @@ export const pt = {
       noAddress: 'sem morada',
       noCity: 'sem localidade',
       mayExist: (name: string) => `A ficha de «${name}» pode ter ficado criada. Se a fizer outra vez, vemos primeiro se já existe.`,
+      mayChange: (name: string) => `Já tinha mandado gravar a ficha de «${name}», e o pedido não se chama de volta. A fatura mostra o que lá ficar.`,
       private: 'particular',
       isPrivate: 'Compra como particular',
       lastOne: (number: string, day: Day) => `${number}, ${f.dayAndMonth(day)}`,
@@ -380,6 +451,8 @@ export const pt = {
       silent: 'O servidor não respondeu, e não sabemos se ficou gravado. Tente outra vez: não cria dois clientes.',
       unseen: 'Não conseguimos ver se já há um cliente com este NIF ou este nome. Uma ficha não se apaga: se puder, tente outra vez antes de gravar.',
       saveAnyway: 'Gravar à mesma',
+      /** What they changed after asking to save it isn't there. */
+      behind: 'A ficha já ficou gravada, mas sem o que escreveu depois. Grave outra vez.',
       conflict: 'Alguém mudou esta ficha entretanto. O que quer deixar?',
       mine: 'O que escrevi',
       theirs: 'O que lá está',
@@ -428,6 +501,8 @@ export const pt = {
       many: 'Há mais do que um com este texto. Escolha um da lista.',
       foundSimilar: (many: number) => `Nada com este texto. ${count(many, 'parecido', 'parecidos')}.`,
       mayExist: (name: string) => `«${name}» pode ter ficado criado. Se o criar outra vez, igual, fica só um.`,
+      wasBefore: ({ description, unit }: { description: string; unit: string }, { name, hasMore }: { name: string | null; hasMore: boolean }) =>
+        `Foi criado como estava quando carregou no botão: «${description}», em ${unit}.${name === null ? '' : ' O nome que escreveu depois está só na linha nova.'}${hasMore ? ' O resto do que mudou depois não ficou.' : ''}`,
       onlySimilar: 'Nada tem este texto. Os da lista são só parecidos. Crie um novo só se não for nenhum destes.',
       none: 'Ainda não há serviços nem artigos. Escreva o nome do primeiro.',
       nothing: (text: string) => `Nada com «${text}».`,
@@ -456,6 +531,9 @@ export const pt = {
       unit: 'Unidade',
       units: ['un', 'h', 'dia', 'mês'],
       create: 'Criar e juntar à fatura',
+      same: (name: string, unit: string) => `Já há um chamado «${name}», em ${unit}.`,
+      use: 'Usar esse',
+      createAnyway: 'Criar outro à mesma',
       working: 'A gravar…',
       silent: 'O servidor não respondeu, e não sabemos se ficou gravado. Tente outra vez: não cria dois.',
     },
@@ -483,6 +561,17 @@ export const pt = {
       incomplete: 'O total aparece quando as linhas estiverem completas.',
       failed: 'Não conseguimos calcular o total.',
       same: (number: string) => `O mesmo total da ${number}`,
+      /**
+       * Why the totals of a credit note aren't the ones of its lines. It says it in the words of the PDF (servidor/src/print.rs), and
+       * which way in words, never with a sign.
+       */
+      settled: ({ net, vat }: { net: Decimal; vat: Decimal }) => {
+        const settles = 'Esta nota acerta os cêntimos que as notas anteriores da mesma fatura arredondaram'
+        const cents = [[net, 'valor sem IVA'], [vat, 'IVA']].filter(([it]) => /[1-9]/.test(it!))
+        // One rate can have a cent more, and another one a cent less.
+        if (cents.length === 0) return `${settles}, entre taxas de IVA.`
+        return `${settles}: ${cents.map(([it, of]) => `${f.euros(it!.replace('-', ''))} ${it!.startsWith('-') ? 'a menos' : 'a mais'} no ${of}`).join(' e ')}.`
+      },
       dontAddUp: 'Calculado com os valores exatos. Pode diferir em cêntimos da soma das linhas, que estão arredondadas.',
       last: (total: Decimal) => `A última foi de ${f.euros(total)}`,
       say: (total: Decimal) => `Total ${f.euros(total)}.`,
@@ -515,12 +604,22 @@ export const pt = {
     },
     dismiss: 'Está bem',
 
+    /** It couldn't be read, and whoever loads the page again may have asked to issue it. */
+    unread: {
+      /** The address doesn't say what it is, and nobody knows whether it's still to be issued. */
+      page: 'Documento',
+      title: 'Não conseguimos abrir este rascunho agora',
+      // It can be a note, and nobody could read which.
+      text: 'Se já carregou em «Emitir», pode ter saído: não faça outra fatura nem outra nota desta venda.',
+    },
     /** Someone comes back to write in what they had asked to issue. */
     unsure: {
       title: 'A ver se este documento já saiu',
       asking: 'Pediu para o emitir, e o pedido ainda vai a caminho. Não escreva nada até sabermos.',
-      looking: 'Pediu para o emitir e mudou de página antes da resposta. Estamos a ver o que aconteceu.',
-      failed: 'Pode ter sido emitido, como estava quando o reviu. Enquanto não o soubermos, não se escreve aqui: o que escrevesse agora podia perder-se. Não faça outra fatura desta venda.',
+      /** `isMine` if it was asked from this page. If not, it can have been someone else. */
+      looking: (isMine: boolean) => (isMine ? 'Pediu para o emitir e mudou de página antes da resposta. Estamos a ver o que aconteceu.' : 'Alguém já carregou em «Emitir» neste documento. Estamos a ver o que aconteceu.'),
+      failed: (isMine: boolean) =>
+        `${isMine ? 'Pode ter sido emitido, como estava quando o reviu.' : 'Alguém já carregou em «Emitir» neste documento, e pode ter saído.'} Enquanto não o soubermos, não se escreve aqui: o que escrevesse agora podia perder-se. Não faça outra fatura desta venda. «Tentar outra vez» só procura, e não emite.`,
     },
     /** It went out while someone was writing, from somewhere else. */
     wentOut: {
@@ -548,7 +647,6 @@ export const pt = {
     readOnly: {
       title: 'Fatura por emitir',
       reader: 'O seu acesso é só de consulta. Quem pode mudar ou emitir é quem passa faturas nesta empresa.',
-      note: 'Este rascunho é de uma nota de crédito ou de débito. Estes ecrãs ainda não as mudam nem emitem.',
       noteTitle: 'Nota por emitir',
     },
   },
@@ -600,6 +698,10 @@ export const pt = {
     },
     unknownUnavailable: 'Esta empresa não abre, e por isso não o conseguimos saber agora. Avise quem gere este programa.',
     checks: {
+      /** What to say in the box of the ones that come with the words of the server, by their code. */
+      others: { from_a_copy: 'Procurei no e-mail e nos PDF, e não o encontrei.' } as Readonly<Record<string, string>>,
+      /** The same, for the ones that these screens don't know. */
+      read: 'Li este aviso, e quero continuar.',
       /** For all of them at once: the server takes one answer. */
       unusual_vat_rate: (lines: number) => `Confirmei ${lines === 1 ? 'nesta linha' : `nestas ${lines} linhas`} a região, o tipo de IVA e a taxa`,
       future_date: (day: Day) => `A data está certa: ${f.day(day)}`,
@@ -621,17 +723,322 @@ export const pt = {
     },
     unknown: 'Não sabemos se o documento foi emitido',
     /** Asking again is the only way to know, and it's always safe. The text and the button say the same words. */
-    unknownText: (login: string) =>
-      `Carregue outra vez em «Emitir». Se já saiu, aparece o mesmo documento, e nunca um segundo. Se não, sai em nome de ${login}. Não crie outro rascunho.`,
+    unknownText: (login: string, isLater: boolean) =>
+      `${isLater ? 'Depois de resolvido, carregue' : 'Carregue'} outra vez em «Emitir». Se já saiu, aparece o mesmo documento, e nunca um segundo. ${isLater ? '' : `Se não, sai em nome de ${login}. `}Não faça outra fatura desta venda.`,
     issueAgain: 'Emitir',
     /** For whoever opens the address later, who can be someone else. It says what is known, and asks for nothing. */
-    wasTried: (login: string) => `Alguém já tentou emitir este documento, e ele ainda não saiu. Se for emitido agora, sai em nome de ${login}.`,
+    wasTried: (login: string, isOver: boolean, button: string) =>
+      `Alguém já carregou em «Emitir» neste documento. ${isOver ? `Se carregar em «${button}», aparece o mesmo documento, e nunca um segundo. Se ainda não existir, sai em nome de ${login}.` : 'Pode estar a sair agora.'}`,
+    /** For whoever doesn't see the page change. */
+    cameOut: 'Já saiu, e está aberto.',
     /** Someone asked again, and still nobody knows. The hour says that something happened. */
     stillUnknown: (hour: string) => `Às ${hour} voltámos a perguntar, e ainda não o encontrámos.`,
     unknownInDraft:
-      'Carregue em «Rever» e emita este mesmo rascunho outra vez. Se já saiu, aparece o mesmo documento, e nunca um segundo. Não crie outro rascunho.',
-    unknownOutdated: 'Esta página está desatualizada. Recarregue-a, e procuramos logo o documento. Não crie outro rascunho.',
-    unknownBefore: 'O servidor respondeu por último:',
+      'Carregue em «Rever» e emita este mesmo rascunho outra vez. Se já saiu, aparece o mesmo documento, e nunca um segundo. Não faça outra fatura desta venda.',
+    unknownOutdated: 'Esta página está desatualizada. Recarregue-a, e procuramos logo o documento. Não faça outra fatura desta venda.',
+    /** Of what someone asked for and nobody heard back about. */
+    noAnswer: 'A resposta do servidor não chegou. Pode ser da rede.',
+    /**
+     * Why the last request wasn't enough to know, while nobody does. Each one is only about that request, and never says whether
+     * anything was issued or cancelled: one before it may have done it.
+     */
+    lastTry: {
+      try_again: 'O servidor está ocupado. Espere um pouco antes de perguntar outra vez.',
+      internal_error: 'Algo falhou no servidor. Se voltar a acontecer, fale com quem gere este programa.',
+      signing_unavailable: 'O programa que assina os documentos não respondeu. Se voltar a acontecer, fale com quem gere este programa.',
+      company_unavailable: 'Esta empresa não abre. Avise quem gere este programa.',
+      second_copy_stopped: SECOND_COPY,
+      signed_out: 'A sessão acabou a meio. Já entrou outra vez.',
+      must_change_password: 'Teve de mudar a palavra-passe a meio. Já a mudou.',
+      other_entry: 'Alguém entrou outra vez neste browser a meio. Confirme o seu nome no topo.',
+      not_allowed: 'O seu acesso não permite isto. Peça a um administrador da empresa.',
+      not_found: 'Pode já não ter acesso a esta empresa. Fale com um administrador.',
+      company_stopped: 'A emissão está parada nesta empresa. Avise quem gere este programa.',
+      key_reused: 'Há um problema com a chave que assina os documentos. Avise quem gere este programa.',
+      key_not_proved: 'Há um problema com a chave que assina os documentos. Avise quem gere este programa.',
+      no_producer: 'Esta versão do programa é só para desenvolver.',
+      series_closed: 'A série está fechada.',
+      needs_confirmation: 'Falta confirmar os avisos que estão em baixo.',
+      draft_changed: 'Alguma coisa mudou. Veja-a em baixo antes de carregar.',
+      draft_deleted: 'O rascunho foi apagado.',
+      invalid_draft: 'O rascunho tem campos por corrigir.',
+      invalid_receipt: 'O recibo tem campos por corrigir.',
+      receipt_changed: 'Alguma coisa mudou nestes documentos. Veja-a em baixo antes de carregar.',
+      invalid_fields: 'Há campos por corrigir.',
+      already_issued: 'Este recibo já existe.',
+      invalid_request: 'Esta página está desatualizada. Recarregue-a para continuar.',
+      other_site: 'Abra o programa no endereço habitual para continuar.',
+      too_large: 'O pedido é demasiado grande.',
+    } satisfies Record<AskedCode, string>,
+  },
+
+  correct: {
+    start: 'Corrigir ou anular',
+    title: (number: string) => `Corrigir ou anular ${number}`,
+    of: (number: string) => `Documento de teste ${number}.`,
+    what: 'O que aconteceu?',
+    toDocument: 'Voltar ao documento',
+    pending: 'Tem uma nota desta fatura por emitir. Se escolher agora outra resposta, o rascunho dela apaga-se.',
+    goOn: 'Continuar',
+    reader: 'O seu acesso é só de consulta. Para corrigir este documento, fale com a empresa.',
+    alreadyCancelled: 'Este documento já está anulado. Não há mais nada a corrigir nele.',
+    allCredited: 'Esta fatura já está toda creditada. Não leva outra nota de crédito, e só o preço ainda pode subir.',
+    nothingLeft: 'Esta fatura já está toda creditada, e o cliente já não tem nada dela. Não há mais nada a corrigir.',
+    whys: {
+      returned: { name: 'O cliente devolveu, ou desistiu depois de receber', more: 'De tudo ou só de uma parte. Faz-se uma nota de crédito.' },
+      price: { name: 'O preço mudou, ou há um desconto', more: 'Diz qual é o preço certo, e a nota leva a diferença.' },
+      units: { name: 'As quantidades estão erradas', more: 'Faturou a mais, ou faltou alguma coisa.' },
+      vat: { name: 'A taxa de IVA está errada', more: 'O preço sem IVA fica igual, e só se corrige o imposto.' },
+      exemption: { name: 'O motivo da isenção está errado', more: 'Não havia IVA, e só a razão escrita é que é outra. Anula-se e faz-se outra.' },
+      data: { name: 'Os dados estão errados', more: 'O NIF ou o nome do cliente, a data ou o serviço. Os valores estão certos.' },
+      mistake: { name: 'Está repetida, ou a venda não existiu', more: 'Também se o cliente desistiu antes de receber, ou se saiu pela empresa errada. Anula-se.' },
+      unpaid: { name: 'O cliente nunca pagou', more: 'A fatura não se corrige por isso. Veja o que fazer.' },
+      note: { name: 'Esta nota foi um engano', more: 'Não houve devolução, desconto nem erro. Anula-se.' },
+    } satisfies Record<Why | 'note', { name: string; more: string }>,
+    unpaid: {
+      title: 'O cliente nunca pagou',
+      text: (number: string) => `${number} está certo, e não se anula nem se credita por não ter sido pago: a venda existiu.`,
+      vat: 'O IVA de uma dívida que não se consegue cobrar tem regras próprias, no artigo 78.º-A do Código do IVA. Fale com o seu contabilista.',
+    },
+    units: {
+      label: 'O que aconteceu às quantidades?',
+      options: {
+        more: 'Faturei unidades a mais, que nunca foram entregues',
+        less: 'Ficaram unidades por faturar',
+        back: 'Estavam certas, e o cliente devolveu depois',
+      },
+      less: (number: string) => `${number} fica como está. O que faltou vai noutra fatura, só com essas unidades.`,
+      /** Código do IVA, article 36(1)(a), read on 28 December 2026. */
+      lessDeadline: 'Essa fatura sai, o mais tardar, no 5.º dia útil depois da entrega. Se já passou, faça-a na mesma, e diga-o ao seu contabilista.',
+    },
+    when: {
+      label: 'A fatura já saiu com o preço errado?',
+      wrong: 'Sim, saiu errado',
+      later: 'Não. Mudou depois, por um desconto ou por acordo',
+    },
+    linesTitle: {
+      returned: 'O que sai da fatura?',
+      units: 'Quantas foram a mais?',
+      price: 'Qual é o preço certo, sem IVA?',
+      vat: 'Qual é o IVA certo?',
+    },
+    all: 'Sai tudo',
+    allWrong: 'Foi tudo a mais',
+    everything: 'É tudo o que resta da fatura, por isso vai numa só nota.',
+    onlyPrice: 'Ficou com tudo, e só paga menos?',
+    fewer: (line: string) => `Menos uma unidade: ${line}`,
+    more: (line: string) => `Mais uma unidade: ${line}`,
+    unitsOf: (line: string) => `Unidades: ${line}`,
+    leftOf: (count: Decimal, unit: string) => `Restam ${f.number(count)} ${unit}`,
+    rightPrice: 'Preço certo',
+    priceNow: (price: Decimal) => `Agora é ${f.euros(price)}. Deixe em branco se está certo.`,
+    changes: (way: 'less' | 'more', by: Decimal, count: Decimal, unit: string) =>
+      `Cada unidade ${way === 'less' ? 'baixa' : 'sobe'} ${f.euros(by)}, em ${f.number(count)} ${unit}.`,
+    rightRate: 'IVA certo',
+    rateNow: (rate: string) => `Na fatura: ${rate}.`,
+    exemption: 'Porque não leva IVA?',
+    onlyExemption: 'O IVA está certo, e só o motivo é outro?',
+    wrong: {
+      moreThanLeft: (count: Decimal, unit: string) => `Só restam ${f.number(count)} ${unit}.`,
+      noReason: 'Escolha o motivo.',
+    },
+    nothing: {
+      returned: 'Diga quantas unidades saem da fatura.',
+      units: 'Diga quantas unidades foram a mais.',
+      price: 'Escreva o preço certo de pelo menos uma linha.',
+      vat: 'Escolha o IVA certo de pelo menos uma linha.',
+    },
+    bothPrices: 'Uma nota só pode baixar ou só pode subir preços. Faça primeiro uma, e depois a outra.',
+    bothRates: 'Uma nota só pode baixar ou só pode subir o IVA. Faça primeiro uma, e depois a outra.',
+    private: {
+      label: 'O cliente é um particular?',
+      yes: 'Sim, é um particular',
+      no: 'Não, é uma empresa ou tem atividade',
+      title: 'Em regra, não se emite nada',
+      text: 'Um particular já pagou o IVA dentro do preço, e cobrar-lho agora não é o normal. O imposto que falta continua a ser devido por si. Antes de fazer alguma coisa, fale com o seu contabilista.',
+      noNif: 'Sem NIF na fatura, o cliente conta como particular. Se é uma empresa, diga-o ao contabilista.',
+    },
+    changed: {
+      title: (number: string) => `Alguém mudou ${number} entretanto`,
+      text: 'A correção que estava a fazer não foi gravada. Veja se o que lhe falta corrigir já está feito. Se não estiver, escreva outra vez só o que falta.',
+      /** They come back to what they had written before the other person did it. */
+      wasOld: 'O que tinha escrito sobre esta fatura era de antes disso, e já não conta. Veja se já está corrigido. Se não estiver, escreva só o que falta.',
+      notes: 'As notas que já contam:',
+      left: 'O que ainda se pode corrigir:',
+      leftOf: (description: string, count: Decimal, unit: string, value: Decimal | null) =>
+        `${description}: ${f.number(count)} ${unit}${value === null ? '' : `, ${f.euros(value)} sem IVA`}.`,
+      seen: 'Já vi o que mudou, e quero corrigir mais do que isso.',
+    },
+    /** One note goes one way, and the values say by how much. */
+    noteBy: (kind: 'NC' | 'ND', gross: Decimal, user: string) => `${kind === 'NC' ? 'tirou' : 'acrescentou'} ${f.euros(gross)}. Emitida por ${user}.`,
+    reason: 'Motivo',
+    reasonHint: 'Vai escrito na nota.',
+    noReason: 'Escreva o motivo.',
+    suggestions: 'Motivos frequentes',
+    left: (count: number) => `Pode ter mais ${count === 1 ? '1 caráter' : `${count} carateres`}.`,
+    reasons: {
+      returned: ['Devolução', 'O cliente desistiu'],
+      units: ['Unidades faturadas a mais'],
+      priceWrong: ['Preço errado na fatura'],
+      priceLater: ['Desconto', 'Preço acordado depois'],
+      vat: ['Taxa de IVA errada'],
+      exemption: ['Motivo da isenção errado'],
+      data: ['Dados do cliente errados', 'Data errada', 'Descrição errada'],
+      mistake: ['Fatura repetida', 'A venda não existiu', 'Emitida pela empresa errada'],
+      note: ['Nota emitida por engano'],
+    },
+    deadline: {
+      title: 'Até quando',
+      later: 'O IVA recupera-se até ao fim do período de imposto seguinte àquele em que isto aconteceu.',
+      goods: 'Se foram bens, o documento da devolução sai até ao 5.º dia útil seguinte.',
+      debit: 'O IVA que a nota acrescenta é para entregar, como o de uma fatura. Confirme em que declaração.',
+      tooMuch: 'Corrigir um valor a mais é facultativo, e o IVA recupera-se em dois anos.',
+      tooLittle: 'Corrigir um valor a menos é obrigatório. Não tem penalidade até ao fim do período seguinte ao da fatura.',
+      vatTooMuch: 'O IVA cobrado a mais recupera-se em quatro anos.',
+      vatTooLittle: 'O imposto que falta entrega-se com uma declaração de substituição do período da fatura.',
+      confirm: 'Confirme com o seu contabilista.',
+    },
+    noSeries: (kind: 'NC' | 'ND') => `Falta uma série de ${kind === 'NC' ? 'notas de crédito' : 'notas de débito'}`,
+    noSeriesText: 'Sem ela não se pode fazer esta nota. Quem a cria é quem gere este programa.',
+    review: 'Rever a nota',
+    /** A test document goes to nobody and takes no VAT, so what follows is about a real one. */
+    whatHappens: (isTest: boolean) => (isTest ? 'O que aconteceria, se não fosse um teste' : 'O que acontece'),
+
+    note: {
+      title: (kind: string) => `Emitir esta ${kind.toLowerCase()} de teste?`,
+      issue: (kind: string) => `Emitir ${kind.toLowerCase()} de teste`,
+      corrects: 'Corrige a',
+      reason: (reason: string) => `Motivo: ${reason}`,
+      startAgain: 'Apagar e voltar a escolher',
+      cannot: 'Esta nota ainda não se pode emitir',
+      changed: 'Esta nota foi escrita antes disso. Se era para corrigir a mesma coisa, apague-a. Se não, confira outra vez os valores antes de emitir.',
+      seen: 'Já vi o que mudou, e quero emitir mais esta nota.',
+      already: (number: string) => `${number} já tem notas`,
+      sameThing: 'Confirme que esta não é para corrigir a mesma coisa.',
+      unknown: 'Não sabemos se a nota foi emitida',
+      unknownText: (login: string, isLater: boolean) =>
+        `${isLater ? 'Depois de resolvido, carregue' : 'Carregue'} outra vez em «Emitir». Se já saiu, aparece a mesma nota, e nunca uma segunda. ${isLater ? '' : `Se não, sai em nome de ${login}. `}Não faça outra nota desta venda.`,
+      /** What happens to the invoice, to the customer and to the VAT. */
+      effects: {
+        returned: (number: string, gross: Decimal) => [
+          `${number} fica, e a nota tira-lhe ${f.euros(gross)}.`,
+          `A dívida do cliente baixa ${f.euros(gross)}. Se ele já pagou, tem de lhos devolver.`,
+          'Só recupera o IVA com uma prova de que a nota, ou o dinheiro, lhe chegou. Guarde-a.',
+        ],
+        less: (number: string, gross: Decimal) => [
+          `${number} fica, e a nota tira-lhe ${f.euros(gross)}.`,
+          'Envie a nota ao cliente. Se já pagou, devolva-lhe a diferença.',
+          'Guarde a resposta dele, ou a prova do reembolso. Sem uma delas, não recupera o IVA.',
+        ],
+        more: (number: string, gross: Decimal) => [
+          `${number} fica, e a nota acrescenta-lhe ${f.euros(gross)}.`,
+          `O cliente passa a dever mais ${f.euros(gross)}. Envie-lhe a nota.`,
+          'O IVA da nota é para entregar, como o de uma fatura. Confirme em que declaração.',
+        ],
+        vat_less: (number: string, gross: Decimal) => [
+          `O preço sem IVA de ${number} não muda. A nota tira-lhe ${f.euros(gross)} de IVA.`,
+          'O cliente paga menos essa diferença. Se já pagou, devolva-lha.',
+          'Só recupera o IVA com uma prova de que a nota, ou o dinheiro, lhe chegou. Guarde-a.',
+        ],
+        vat_more: (number: string, gross: Decimal) => [
+          `O preço sem IVA de ${number} não muda. A nota acrescenta-lhe ${f.euros(gross)} de IVA.`,
+          'O cliente passa a dever essa diferença. Envie-lhe a nota.',
+          'O imposto que falta entrega-se com uma declaração de substituição do período da fatura.',
+        ],
+        replaced: (number: string, gross: Decimal) => [
+          `${number} fica creditada por inteiro. A nota tira-lhe ${f.euros(gross)}.`,
+          'Se é para a trocar por outra, pare aqui. Este programa ainda não faz a fatura que substitui esta. Fale com o contabilista.',
+          'Se não é, e o cliente já pagou, devolva-lhe o dinheiro.',
+          'Envie a nota ao cliente. Se já declarou o IVA, fale com o contabilista.',
+        ],
+      } satisfies Record<Effect, (number: string, gross: Decimal) => string[]>,
+    },
+
+    /** The page couldn't be read, and whoever loads it again may have asked to cancel. */
+    unread: 'Se já carregou em «Anular», pode ter ficado anulado. Veja como está antes de escolher outra coisa.',
+    /** Someone asked for it and left before knowing. */
+    attempted: {
+      see: 'Ver o que aconteceu',
+      look: 'Ver agora',
+      other: 'Escolher outra coisa',
+      cancel: {
+        going: { title: 'Ainda estamos a anular', text: (number: string) => `Pediu para anular ${number} e mudou de página. O pedido já tinha seguido, e ainda não teve resposta. Espere aqui um momento.` },
+        done: { title: 'Ficou anulado', text: (number: string) => `O servidor anulou ${number}, como pediu, já depois de mudar de página.` },
+        nothing: { title: 'Nada foi anulado', text: (number: string) => `O servidor recusou o pedido para anular ${number}. Pode escolher outra vez o que aconteceu.` },
+        unknown: { title: 'Não sabemos se ficou anulado', text: (number: string) => `Pediu para anular ${number} e mudou de página antes da resposta. Pode ter ficado anulado. Veja como está antes de escolher outra coisa.` },
+        seen: (hour: string) => `Às ${hour} ainda não estava anulado. Se escolher outra coisa, confirme no fim que continua assim.`,
+        again: 'Voltar a anular',
+        show: 'Ver o documento anulado',
+      },
+      note: {
+        going: { title: 'Ainda estamos a emitir a nota', text: (number: string) => `Pediu uma nota sobre ${number} e mudou de página. O pedido já tinha seguido, e ainda não teve resposta. Espere aqui um momento.` },
+        done: { title: 'A nota foi emitida', text: (number: string) => `A nota sobre ${number} foi emitida, como pediu, já depois de mudar de página.` },
+        nothing: { title: 'A nota não foi emitida', text: (number: string) => `O servidor recusou a nota sobre ${number}. Se escolher outra coisa, apagamos o rascunho dela.` },
+        unknown: { title: 'Não sabemos se a nota foi emitida', text: (number: string) => `Pediu uma nota sobre ${number} e mudou de página antes da resposta. Pode ter sido emitida. Veja como está antes de escolher outra coisa.` },
+        seen: (hour: string) => `Às ${hour} ainda não tinha sido emitida. Se escolher outra coisa, apagamos o rascunho dela, e já não pode sair.`,
+        again: 'Voltar à nota',
+        show: 'Ver a nota',
+      },
+    },
+    cancel: {
+      button: (number: string) => `Anular ${number}`,
+      working: 'A anular…',
+      silence: 'A resposta está a demorar. Estamos a perguntar outra vez. Não feche a página.',
+      unavailable: 'Esta empresa não abre, e nada foi anulado. Tentar outra vez não resolve: avise quem gere este programa.',
+      unknown: 'Não sabemos se ficou anulado',
+      unknownText: (number: string, isLater: boolean) => `${isLater ? 'Depois de resolvido, carregue' : 'Carregue'} outra vez em «Anular ${number}». Se já estiver anulado, fica como está. Até saber, não faça outra fatura nem uma nota.`,
+      trueNote: 'Se a devolução, o desconto ou o erro existiram, a nota está certa e não se anula, nem para acertar contas.',
+      blocked: (number: string) => `${number} ainda não se pode anular`,
+      /** What is in the way, by what happened. With wrong data the sale is true, and so are its notes. */
+      blockedBy: {
+        mistake: {
+          notes: 'Se estas notas também foram um engano, anule-as primeiro:',
+          receipts: 'Se estes recibos também foram um engano, anule-os primeiro:',
+          end: 'Se a venda existiu, isto não se anula: volte atrás e diga o que aconteceu.',
+        },
+        data: {
+          notes: 'A venda existiu, e estas notas corrigem-na. Não foram um engano, por isso não se anulam, e enquanto contarem a fatura também não:',
+          receipts: 'Os recibos podem anular-se primeiro, e depois a fatura. São estes:',
+          end: 'Por isso, os dados errados não se corrigem aqui. Fale com o seu contabilista.',
+        },
+      },
+      noReceiptScreen: 'Este programa ainda não tem o ecrã para anular recibos.',
+      original: {
+        label: 'O original ficou com o cliente?',
+        never: 'Não, nunca lhe chegou',
+        back: 'Já o devolveu ou apagou',
+        kept: 'Sim, ainda o tem',
+      },
+      neverLeft: 'Não há registo de alguém ter descarregado o original.',
+      itLeft: 'O cliente recebeu-o. Se não marcar, diz que nunca o teve.',
+      left: {
+        title: 'O original foi descarregado entretanto',
+        text: 'Alguém o descarregou depois de abrir este ecrã, e pode já o ter enviado ao cliente. Nada foi anulado. Pergunte primeiro, e responda outra vez.',
+      },
+      kept: {
+        title: 'Enquanto o cliente o tiver, não se pode anular',
+        data: 'Peça-lhe que o devolva ou apague, e anule só depois. Este programa ainda não faz a fatura que toma o lugar de uma que o cliente guardou. Uma nota de crédito, sozinha, deixava a venda sem fatura nenhuma. Se não der, fale com o contabilista. Pergunte se pode creditar tudo e faturar de novo.',
+        /** There is no sale to invoice again. */
+        mistake: 'Peça-lhe que o devolva ou apague, e depois anule. Se não der, fale com o contabilista antes de fazer outra coisa. Pergunte se pode creditar tudo.',
+        exemption: 'Peça-lhe que o devolva ou apague. Depois anule, e faça outra com o motivo certo. Se não der, fale com o contabilista antes de fazer outra coisa. Pergunte se pode creditar tudo e faturar de novo.',
+      },
+      reasonHint: 'Fica guardado com a anulação.',
+      effects: {
+        ends: (number: string) => `${number} deixa de valer. Não se pode voltar atrás.`,
+        noteEnds: 'Esta nota deixa de contar. Não se pode voltar atrás.',
+        customer: 'O cliente não pode ficar com ele.',
+        customerNote: 'O cliente não pode ficar com ela.',
+        data: 'O IVA fica igual. Só falta a fatura certa: faça-a a seguir.',
+        exemption: 'Anule e faça outra. Se já declarou o IVA, fale com o contabilista.',
+        vat: 'Se a declaração do IVA desse período já seguiu, é preciso substituí-la. Fale com o contabilista.',
+        note: 'Se já declarou o IVA dela, fale com o contabilista.',
+        saft: 'Se já comunicou o mês deste documento à AT, exporte e entregue outra vez o ficheiro desse mês.',
+      },
+      administrator: {
+        title: 'Só um administrador pode anular',
+        text: 'Envie-lhe este endereço. Ele só tem de responder às mesmas perguntas.',
+      },
+    },
   },
 
   document: {
@@ -663,7 +1070,16 @@ export const pt = {
     repeat: 'Repetir',
     toList: 'Rascunhos e documentos',
     cancelled: (day: string, reason: string) => `Foi anulado a ${day}. Motivo: ${reason}`,
-    corrects: (number: string, reason: string) => `Corrige a ${number}. Motivo: ${reason}`,
+    corrects: 'Corrige a',
+    reason: (reason: string) => `Motivo: ${reason}`,
+    correct: 'Corrigir ou anular',
+    hasNotes: 'Esta fatura já foi corrigida por',
+    allCredited: 'Esta fatura está toda creditada, por',
+    /** The new one says when the sale really was (docs/contrato.md). */
+    afterCancelled:
+      'Se esta venda não tem outra fatura e é desta empresa, falta a fatura certa. O rascunho copia o cliente e a data da entrega desta, que podem ser o que estava errado: confira-os.',
+    afterCredited: 'Se a creditou para a trocar por outra, a venda está sem fatura. Este programa ainda não faz a fatura que substitui esta. Fale com o contabilista.',
+    sameSale: 'Fazer a fatura certa',
     gone: 'Este documento não existe',
     goneText: 'O endereço pode ter um engano.',
   },

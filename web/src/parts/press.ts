@@ -23,10 +23,13 @@ export function useAfterPress(): (what: () => void) => void {
     addEventListener('pointerdown', down, true)
     addEventListener('pointerup', up, true)
     addEventListener('pointercancel', up, true)
+    // On a Mac, the menu of the right button takes the finger that comes up, and nobody hears it.
+    addEventListener('contextmenu', up, true)
     return () => {
       removeEventListener('pointerdown', down, true)
       removeEventListener('pointerup', up, true)
       removeEventListener('pointercancel', up, true)
+      removeEventListener('contextmenu', up, true)
     }
   }, [])
   return useCallback((what) => {

@@ -45,7 +45,10 @@ export class Creations<Content, Made> {
   async #ask(key: string, creation: Creation<Made>, { create, read }: Requests<Made>): Promise<AnyAnswer<Made>> {
     let answer = await create(creation.id)
     // It arrived after all, the time that nobody heard the answer. It's this same content, so there is nothing to write.
-    if (!answer.ok && answer.problem?.code === 'changed_meanwhile') answer = await read(creation.id)
+    if (!answer.ok && answer.problem?.code === 'changed_meanwhile') {
+      creation.isLost = true
+      answer = await read(creation.id)
+    }
     creation.going = null
     if (answer.ok) creation.made = answer.body
     // After `internal_error` the server may go on (docs/servidor-http.md). A refusal is only about its own request.

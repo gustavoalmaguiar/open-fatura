@@ -6,14 +6,20 @@ import * as requests from '../contract/requests.ts'
 import type { Product, SaveProduct } from '../contract/types.ts'
 import { Button } from '../parts/button.tsx'
 import { Field, Radios } from '../parts/field.tsx'
+import { cursorAfter } from '../parts/focus.ts'
 import { Notice, Refused, type Refusal } from '../parts/problem.tsx'
 import { useTurn } from '../parts/turn.ts'
 import { t } from '../texts/index.ts'
+import { plain } from './content.ts'
 
+export type Changed = { name: string | null; hasMore: boolean }
 type Props = {
   start: string
-  /** The other one is what it was called before they changed it, if nobody knows whether that one was created. */
-  onSaved: (product: Product, mayExist: string | null) => void
+  /**
+   * `mayExist` is what it was called before they changed it, if nobody knows whether that one was created. `changed` is what they
+   * did to it after asking for it: another name, and something else.
+   */
+  onSaved: (product: Product, also: { mayExist: string | null; changed: Changed | null }) => void
   /** With what it's called, if it was being created and may exist by now. */
   onCancel: (mayExist: string | null) => void
 }
@@ -26,16 +32,38 @@ export function ProductForm({ start, onSaved, onCancel }: Props) {
   /** What had no answer. If they create something else after that, there may be two. */
   const lost = useRef<SaveProduct | null>(null)
   const form = useRef<HTMLFormElement>(null)
+  /** There is already one with this name, and they decide which one it is. */
+  const [same, setSame] = useState<Product | null>(null)
+  const latest = useRef(body)
+  latest.current = body
   const turn = useTurn()
   const text = t.draft.productForm
 
-  const submit = async (event: FormEvent) => {
-    event.preventDefault()
+  const write = (change: Partial<SaveProduct>) => {
+    setSame(null)
+    setBody({ ...body, ...change })
+  }
+  /** From another page, or from someone else, since they looked for it. The one that they gave up on here is this same one. */
+  const findTheSame = async (content: SaveProduct): Promise<Product | null> => {
+    if (content.description === '' || shelf.products.mayExist(content)) return null
+    const answer = await ask((entry) => requests.listProducts(entry, company, { q: content.description, after: null, limit: 20 }))
+    return (answer.ok && answer.body.items.find((it) => plain(it.description) === plain(content.description))) || null
+  }
+  const submit = async (event?: FormEvent, isSure = false) => {
+    event?.preventDefault()
     if (isWorking) return
     setWorking(true)
     setRefusal(null)
+    setSame(null)
     const still = turn.begin()
+    const cursor = cursorAfter()
     const content = { ...body, description: body.description.trim(), unit: body.unit.trim() }
+    const found = isSure ? null : await findTheSame(content)
+    if (!still()) return
+    if (found) {
+      setSame(found)
+      return setWorking(false)
+    }
     const answer = await shelf.products.create(content, {
       create: (id) => ask((entry) => requests.saveProduct(entry, company, id, null, content)),
       read: (id) => ask((entry) => requests.getProduct(entry, company, id)),
@@ -46,12 +74,16 @@ export function ProductForm({ start, onSaved, onCancel }: Props) {
       return void still(() => {
         shelf.products.taken(content)
         const { current: before } = lost
-        onSaved(answer.body.product, before && shelf.products.mayExist(before) ? before.description : null)
+        const { description, ...rest } = latest.current
+        const name = description === body.description ? null : description.trim() || null
+        const hasMore = rest.unit !== body.unit || rest.kind !== body.kind
+        const changed = name !== null || hasMore ? { name, hasMore } : null
+        onSaved(answer.body.product, { mayExist: before && shelf.products.mayExist(before) ? before.description : null, changed })
       })
     }
     if (shelf.products.mayExist(content)) lost.current = content
     setRefusal(answer)
-    requestAnimationFrame(() => form.current?.querySelector<HTMLInputElement>('[aria-invalid=true]')?.focus())
+    cursor(() => form.current?.querySelector<HTMLInputElement>('[aria-invalid=true]'))
   }
   const problem = refusal?.problem ?? null
   const errorOf = (field: string) => problem?.errors.find((it) => it.field === field)?.detail
@@ -71,7 +103,7 @@ export function ProductForm({ start, onSaved, onCancel }: Props) {
       <Field
         label={text.description}
         value={body.description}
-        onChange={(description) => setBody({ ...body, description })}
+        onChange={(description) => write({ description })}
         hint={text.descriptionHint}
         error={errorOf('description')}
         autoComplete="off"
@@ -80,7 +112,7 @@ export function ProductForm({ start, onSaved, onCancel }: Props) {
       <Field
         label={text.unit}
         value={body.unit}
-        onChange={(unit) => setBody({ ...body, unit })}
+        onChange={(unit) => write({ unit })}
         error={errorOf('unit')}
         autoComplete="off"
         autoCapitalize="none"
@@ -90,7 +122,7 @@ export function ProductForm({ start, onSaved, onCancel }: Props) {
         hint={
           <span className="quick">
             {text.units.map((unit) => (
-              <Button key={unit} aria-pressed={body.unit === unit} onClick={() => setBody({ ...body, unit })}>
+              <Button key={unit} aria-pressed={body.unit === unit} onClick={() => write({ unit })}>
                 {unit}
               </Button>
             ))}
@@ -100,13 +132,22 @@ export function ProductForm({ start, onSaved, onCancel }: Props) {
       <Radios
         label={text.kind}
         value={body.kind}
-        onChange={(kind) => setBody({ ...body, kind })}
+        onChange={(kind) => write({ kind })}
         options={[
           { value: 'S', label: text.service },
           { value: 'P', label: text.product },
         ]}
         error={errorOf('kind')}
       />
+      {same && (
+        <Notice isUrgent>
+          <p>{text.same(same.description, same.unit)}</p>
+          <p className="actions">
+            <Button onClick={() => onSaved(same, { mayExist: null, changed: null })}>{text.use}</Button>
+            <Button onClick={() => void submit(undefined, true)}>{text.createAnyway}</Button>
+          </p>
+        </Notice>
+      )}
       <p className="actions">
         <Button type="submit" look="main" working={isWorking && text.working}>
           {text.create}

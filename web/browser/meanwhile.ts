@@ -4,7 +4,8 @@
 import assert from 'node:assert/strict'
 import { after, test } from 'node:test'
 import type { Locator, Route } from 'playwright-core'
-import type { Draft, People } from '../src/contract/types.ts'
+import type { Draft, DraftCheck, People } from '../src/contract/types.ts'
+import { claims, refusal, unissued } from './claims.ts'
 import { another, close, hasPrice, issuedWith, lineOf, losesASale, password, SECRET, signsInElsewhere, Someone } from './place.ts'
 
 after(close)
@@ -204,6 +205,279 @@ test('a lost answer says so where it can be seen, and a draft that changed since
   await someone.leaves()
 })
 
+/** What the page says now that only someone who knows what happened could say. */
+const saidOf = async ({ page }: Someone) => {
+  const said = await page.locator('main').innerText()
+  return claims.filter((it) => said.includes(it))
+}
+
+// The first request issued it, and its answer got lost. What the server says of the ones after it is only of them.
+for (const { code, own, amount, gross } of [
+  { code: 'try_again', own: 'O servidor está ocupado.', amount: '23.01', gross: '28.30' },
+  { code: 'other_entry', own: 'Alguém entrou outra vez neste browser a meio.', amount: '23.02', gross: '28.31' },
+  { code: 'signing_unavailable', own: 'O programa que assina os documentos não respondeu.', amount: '23.03', gross: '28.33' },
+  { code: 'signed_out', own: 'A sessão acabou a meio. Já entrou outra vez.', amount: '23.06', gross: '28.36' },
+  // Pressing again does nothing until someone solves it, so nobody is told that it goes out.
+  { code: 'company_unavailable', own: 'Depois de resolvido, carregue outra vez em «Emitir».', amount: '23.07', gross: '28.38' },
+  { code: 'second_copy_stopped', own: 'a cópia de segurança noutra máquina parou', amount: '23.16', gross: '28.49' },
+]) {
+  test(`after a lost answer, a refusal says nothing of the request before it: ${code}`, async () => {
+    const someone = await Someone.signedIn()
+    const { page } = someone
+    const id = await someone.makes(await lineOf(someone, amount))
+    await opens(someone, id, '/rever')
+    await someone.title(REVIEW)
+    let asked = 0
+    await page.route('**/issue', async (route) => {
+      asked += 1
+      if (code === 'signed_out' && asked > 1) await someone.context.clearCookies()
+      if (asked > 1) return route.fulfill(refusal(code))
+      await route.fetch()
+      await route.abort()
+    })
+    await page.route(`**/documents/${id}`, (route) => route.abort())
+    await page.waitForTimeout(1_600)
+    await page.getByRole('button', { name: ISSUE }).click()
+    if (code === 'signed_out') {
+      await someone.title('A sua sessão acabou')
+      await page.getByLabel('Palavra-passe', { exact: true }).fill(password)
+      await page.keyboard.press('Enter')
+    }
+    await page.getByRole('heading', { level: 1, name: 'Não sabemos se o documento foi emitido' }).waitFor({ timeout: 30_000 })
+    assert.deepEqual(await saidOf(someone), [])
+    // What helps to know what to do is still there, in words that say nothing of the result.
+    await page.getByText(own).waitFor()
+    assert.equal(await page.getByText('sai em nome de').count(), code === 'company_unavailable' || code === 'second_copy_stopped' ? 0 : 1)
+    await someone.looksRight(`46-nao-sabemos-${code}`)
+    await page.unroute(`**/documents/${id}`)
+    assert.equal(await issuedWith(someone, gross), 1)
+    await page.unroute('**/issue')
+    await page.waitForTimeout(1_600)
+    await page.getByRole('button', { name: 'Emitir', exact: true }).click()
+    await someone.title(ISSUED)
+    assert.equal(await issuedWith(someone, gross), 1)
+    await someone.leaves()
+  })
+}
+
+test('whoever comes back to write is not told that nothing went out either', async () => {
+  const someone = await Someone.signedIn()
+  const { page } = someone
+  const { id, place } = await asksInVain(someone, '23.05')
+  // The server is busy when the page looks for the document, and that says nothing of whether there is one.
+  await page.route(`**/documents/${id}`, (route) => route.fulfill(refusal('try_again')))
+  await page.getByRole('link', { name: 'Atelier Modelo, Lda.' }).click()
+  await someone.title('Rascunhos')
+  await goesInside(someone, place)
+  await someone.title('Não sabemos se o documento foi emitido')
+  await page.getByText('O servidor está ocupado.').waitFor()
+  assert.deepEqual(await saidOf(someone), [])
+  await page.getByText('Pode ter sido emitido, como estava quando o reviu.').waitFor()
+  await someone.looksRight('46-nao-sabemos-ao-voltar')
+  await page.unroute(`**/documents/${id}`)
+  await page.getByRole('button', { name: 'Tentar outra vez' }).click()
+  await someone.title('Fatura por emitir')
+  await someone.leaves()
+})
+
+test('while a request is on its way, nothing from before it says that the document did not go out', async () => {
+  const someone = await Someone.signedIn()
+  const { page } = someone
+  const id = await someone.makes(await lineOf(someone, '23.04'))
+  // As whoever opens the address that another page left.
+  await someone.goes(`${new URL(page.url()).pathname}/rascunhos/${id}/rever?sem-resposta`)
+  await someone.title(REVIEW)
+  const before = page.getByText('Alguém já carregou em «Emitir» neste documento.')
+  await before.waitFor()
+  // It issues, and the answer takes its time.
+  let arrives = () => {}
+  const held = new Promise<void>((resolve) => { arrives = resolve })
+  await page.route('**/issue', async (route) => {
+    const response = await route.fetch()
+    await held
+    await route.fulfill({ response })
+  })
+  await page.waitForTimeout(1_600)
+  await page.getByRole('button', { name: ISSUE }).click()
+  await page.getByRole('button', { name: 'A emitir…' }).waitFor()
+  await page.waitForTimeout(500)
+  assert.deepEqual([await issuedWith(someone, '28.34'), await saidOf(someone), await before.count()], [1, [], 0])
+  arrives()
+  await someone.title(ISSUED)
+  await someone.leaves()
+})
+
+// Loading the page again forgets that it asked, and what the server says of reading isn't of what was asked before.
+const BUSY = 'O servidor está ocupado. Tente outra vez daqui a pouco.'
+// When it's busy, what comes first fails first.
+const READINGS = [
+  ['who is there', /\/session$/, 'Não conseguimos saber se já entrou'],
+  ['the company', /\/app\/companies\/[^/]+$/, null],
+  ['the draft', /\/drafts\/[^/]+$/, 'Não conseguimos abrir este rascunho agora'],
+  ['what the server thinks of it', /\/check$/, 'Não conseguimos abrir este rascunho agora'],
+] as const
+for (const [what, path, heading] of READINGS) {
+  test(`whoever loads the page again, and can't read ${what}, hears that it may be out`, async () => {
+    const someone = await Someone.signedIn()
+    const { page } = someone
+    const id = await someone.makes(await lineOf(someone, '23.08'))
+    await opens(someone, id, '/rever')
+    await someone.title(REVIEW)
+    // Once it's out there is no draft to check, so there the request is the one that got lost.
+    if (what === 'what the server thinks of it') await page.route('**/issue', (route) => route.abort())
+    else await someone.loses('**/issue', 9)
+    await page.route(`**/documents/${id}`, (route) => route.abort())
+    await page.waitForTimeout(1_600)
+    await page.getByRole('button', { name: ISSUE }).click()
+    await page.getByText('Estamos a perguntar outra vez').waitFor()
+    await page.route(path, (route) => route.fulfill(refusal('try_again')))
+    await page.reload()
+    await page.getByText('Se já carregou em «Emitir», pode ter saído: não faça outra fatura nem outra nota desta venda.').waitFor()
+    if (heading) await page.getByRole('heading', { name: heading }).waitFor()
+    // The name of the page, the one of the tab, and what a screen reader says are the same.
+    if (heading?.includes('rascunho')) {
+      await someone.title('Documento')
+      assert.match(await page.title(), /· Documento$/)
+    }
+    for (const it of unissued) assert.ok(!(await page.title()).includes(it) && !(await page.locator('body').innerText()).includes(it), it)
+    assert.deepEqual(await saidOf(someone), [])
+    if (what !== 'what the server thinks of it') {
+      await someone.looksRight(`46-nao-se-le-${READINGS.findIndex(([it]) => it === what)}`)
+      await page.unrouteAll()
+      await page.getByRole('button', { name: 'Tentar outra vez' }).click()
+      await page.getByText('Este rascunho já tinha sido emitido.').waitFor()
+    }
+    await someone.leaves()
+  })
+}
+
+// The invoice is out, whether or not the page heard it, and these pages can't be read.
+for (const isLost of [true, false]) {
+  test(`right after an invoice goes out, a page that can't be read says nothing of it${isLost ? ', and the answer got lost' : ''}`, async () => {
+    const someone = await Someone.signedIn()
+    const { page } = someone
+    const amount = isLost ? '23.11' : '23.12'
+    const id = await someone.makes(await lineOf(someone, amount))
+    const place = new URL(page.url()).pathname
+    await opens(someone, id, '/rever')
+    await someone.title(REVIEW)
+    if (isLost) await someone.loses('**/issue', 9)
+    await page.route(`**/documents/${id}`, (route) => (isLost ? route.abort() : route.fulfill(refusal('try_again'))))
+    await page.waitForTimeout(1_600)
+    await page.getByRole('button', { name: ISSUE }).click()
+    if (isLost) await page.getByText('Estamos a perguntar outra vez').waitFor()
+    else await page.getByText(BUSY).waitFor()
+    assert.deepEqual(await saidOf(someone), [])
+    await page.unroute(`**/documents/${id}`)
+    await page.route(/\/(documents|drafts)(\/[^/]+)?(\?.*)?$/, (route) => (route.request().method() === 'GET' ? route.fulfill(refusal('try_again')) : route.fallback()))
+    if (!isLost) {
+      // A button that only goes to another page begins nothing else.
+      await page.getByRole('button', { name: 'Rascunhos e documentos' }).click()
+      await page.getByText(BUSY).first().waitFor()
+      assert.deepEqual(await saidOf(someone), [])
+    }
+    for (const address of [place, `${place}/documentos/${id}`]) {
+      await someone.goes(address)
+      await page.getByText(BUSY).first().waitFor()
+      assert.deepEqual(await saidOf(someone), [], address)
+    }
+    await page.unrouteAll()
+    await page.getByRole('button', { name: 'Tentar outra vez' }).click()
+    await someone.title(/^Documento de teste FT FORM2026\/\d+/)
+    await someone.leaves()
+  })
+}
+
+test('nobody goes back to write in what may be out, before the page looks', async () => {
+  const someone = await Someone.signedIn()
+  const { page } = someone
+  // Someone else had asked, and it only went out after this page was open.
+  const id = await someone.makes(await lineOf(someone, '23.13'))
+  const place = new URL(page.url()).pathname
+  await someone.goes(`${place}/rascunhos/${id}/rever?sem-resposta`)
+  await page.getByText('Pode estar a sair agora.').waitFor()
+  await page.route(`**/documents/${id}`, (route) => route.fulfill(refusal('try_again')))
+  await page.getByRole('button', { name: 'Voltar a editar' }).click()
+  await someone.title('Não sabemos se o documento foi emitido')
+  // Whoever reads it may not be who asked.
+  await page.getByText('Alguém já carregou em «Emitir» neste documento, e pode ter saído.').waitFor()
+  assert.equal(await page.getByText('quando o reviu').count(), 0)
+  for (const it of unissued) assert.ok(!(await page.title()).includes(it) && !(await page.locator('body').innerText()).includes(it), it)
+  assert.deepEqual(await saidOf(someone), [])
+  await page.unrouteAll()
+  await page.getByRole('button', { name: 'Tentar outra vez' }).click()
+  await someone.title('Fatura por emitir')
+
+  // Nobody had asked, and someone else issued it while it was being reviewed.
+  const other = await someone.makes(await lineOf(someone, '23.14'))
+  await someone.goes(`${place}/rascunhos/${other}/rever`)
+  await someone.title(REVIEW)
+  const { body: check } = await someone.ask<DraftCheck>('POST', `${someone.company}/drafts/${other}/check`)
+  assert.equal((await someone.ask('POST', `${someone.company}/drafts/${other}/issue`, { fingerprint: check.fingerprint, confirmed: check.to_confirm })).status, 200)
+  await page.getByRole('button', { name: 'Voltar a editar' }).click()
+  await page.getByText('Este rascunho já tinha sido emitido.').waitFor()
+  await someone.leaves()
+})
+
+test('whoever loads the page again while the request is slow gets there by themselves', async () => {
+  const someone = await Someone.signedIn()
+  const { page } = someone
+  const id = await someone.makes(await lineOf(someone, '23.09'))
+  await opens(someone, id, '/rever')
+  await someone.title(REVIEW)
+  // The server only gets to it after the page that asked is gone.
+  let sent: object | null = null
+  await page.route('**/issue', (route) => {
+    sent = route.request().postDataJSON() as object
+  }, { times: 1 })
+  await page.waitForTimeout(1_600)
+  // The button changes before anything leaves, because the page asks first who is there.
+  const leaves = page.waitForRequest('**/issue')
+  await page.getByRole('button', { name: ISSUE }).click()
+  await leaves
+  await page.reload()
+  await page.getByText('Alguém já carregou em «Emitir» neste documento. Pode estar a sair agora.').waitFor()
+  await someone.looksRight('46-pode-estar-a-sair')
+  assert.equal((await someone.ask('POST', `${someone.company}/drafts/${id}/issue`, sent ?? assert.fail('nothing was asked'))).status, 200)
+  await someone.title(/^Documento de teste FT FORM2026\/\d+$/)
+  // Nobody was at the page when it changed, so it's also said.
+  await page.locator('.only-read[role=status]').getByText('Já saiu, e está aberto.').waitFor({ state: 'attached' })
+  assert.equal(await issuedWith(someone, '28.40'), 1)
+  await someone.leaves()
+})
+
+test('after the time that a request can take, the page says what happens to whoever asks', async () => {
+  const someone = await Someone.signedIn()
+  const { page } = someone
+  const id = await someone.makes(await lineOf(someone, '23.10'))
+  await page.clock.install()
+  await someone.goes(`${new URL(page.url()).pathname}/rascunhos/${id}/rever?sem-resposta`)
+  await page.getByText('Pode estar a sair agora.').waitFor()
+  /** Everything that a screen reader was told. */
+  await page.evaluate(() => {
+    const all: string[] = []
+    Object.assign(globalThis, { told: all })
+    const place = document.querySelector('.only-read[role=status]')
+    if (place) new MutationObserver(() => all.push(place.textContent ?? '')).observe(place, { childList: true, characterData: true, subtree: true })
+  })
+  const said = () => page.evaluate(() => (globalThis as unknown as { told: string[] }).told.join(' '))
+  const looked: string[] = []
+  page.on('request', (request) => void (request.url().endsWith(`/documents/${id}`) && looked.push(request.url())))
+  for (let i = 0; i < 20; i += 1) {
+    await page.clock.runFor(5_100)
+    await page.waitForTimeout(60)
+  }
+  await page.getByText('Se carregar em «Emitir documento de teste», aparece o mesmo documento, e nunca um segundo. Se ainda não existir, sai em nome de rita.').waitFor()
+  assert.equal(await page.getByText('Pode estar a sair agora.').count(), 0)
+  assert.ok((await said()).includes('Se ainda não existir, sai em nome de rita.'))
+  // Slowly, and not forever.
+  assert.ok(looked.length >= 10 && looked.length <= 20, `${looked.length} times`)
+  const { length } = looked
+  await page.clock.runFor(30_000)
+  assert.equal(looked.length, length)
+  await someone.leaves()
+})
+
 test('a draft that was deleted after a lost answer is not asked for again, and what it had can go on', async () => {
   const someone = await Someone.signedIn()
   const { page } = someone
@@ -313,6 +587,32 @@ test('a late answer never takes the place of what someone chose after it', async
   await someone.leaves()
 })
 
+test('while a draft can not be saved it says why, and it is saved by itself when it can', async () => {
+  const someone = await Someone.signedIn()
+  const { page } = someone
+  const id = await someone.makes(await lineOf(someone, '10.00'))
+  await opens(someone, id)
+  const path = new RegExp(`/drafts/${id}$`)
+  const price = page.getByRole('textbox', { name: 'Preço sem IVA' }).first()
+  for (const [code, why, value] of [
+    ['second_copy_stopped', 'Agora não se consegue gravar, porque a cópia de segurança noutra máquina parou. Avise quem gere este programa.', '12'],
+    ['try_again', 'O servidor está ocupado.', '13'],
+    ['internal_error', 'Algo falhou no servidor.', '14'],
+    [null, 'Sem ligação.', '15'],
+  ] as const) {
+    await page.route(path, (route) => (route.request().method() !== 'PUT' ? route.fallback() : code ? route.fulfill(refusal(code)) : route.abort()))
+    await price.fill(value)
+    await page.getByText(`${why} O que escreveu está nesta página, e tentamos gravar outra vez.`, { exact: true }).waitFor()
+    if (code) assert.equal(await page.getByText('Sem ligação').count(), 0, code)
+    await someone.looksRight(`47-por-gravar-${code ?? 'sem-ligacao'}`)
+    // Nobody presses anything.
+    await page.unroute(path)
+    await someone.saved()
+    assert.equal(Number((await read(someone, id)).lines[0]?.unit_price), Number(value), code ?? 'no answer')
+  }
+  await someone.leaves()
+})
+
 test('giving up while a customer is created chooses nobody later', async () => {
   const someone = await Someone.signedIn()
   const { page } = someone
@@ -329,6 +629,51 @@ test('giving up while a customer is created chooses nobody later', async () => {
   await page.getByRole('option', { name: /^Consumidor final/ }).click()
   await page.waitForTimeout(2_500)
   assert.equal(await customer.inputValue(), 'Consumidor final')
+  await someone.leaves()
+})
+
+test('after a save got no answer, a refusal of the next one says that the first may have been done', async () => {
+  const someone = await Someone.signedIn()
+  const { page } = someone
+  const id = await someone.makes({ customer: 'missing', ...(await lineOf(someone, '10.00')) })
+  await opens(someone, id)
+  const BEFORE = 'A tentativa anterior ficou sem resposta, e pode ter ficado feita.'
+  /** It gets there and nobody hears it, and from then on the server is busy. */
+  const loses = async (path: RegExp, method: string) => {
+    let asked = 0
+    await page.route(path, async (route) => {
+      if (route.request().method() !== method) return asked > 0 ? route.fulfill(refusal('not_found')) : route.fallback()
+      asked += 1
+      if (asked > 1) return route.fulfill(refusal('try_again'))
+      await route.fetch()
+      await route.abort()
+    })
+  }
+  const twice = async (button: string, first: string, again = button) => {
+    await page.getByRole('button', { name: button, exact: true }).click()
+    await page.getByText(first).waitFor()
+    await page.getByRole('button', { name: again, exact: true }).click()
+    await page.getByText(BEFORE).waitFor()
+    assert.deepEqual(await saidOf(someone), [], button)
+  }
+  await loses(/\/customers\/[^/?]+$/, 'PUT')
+  await page.getByRole('combobox', { name: 'Para quem?' }).fill('Cliente Sem Resposta')
+  await page.getByRole('option', { name: /Cliente novo: «Cliente Sem Resposta»/ }).click()
+  await twice('Criar o cliente', 'O servidor não respondeu, e não sabemos se ficou gravado.')
+  await someone.looksRight('47-gravacao-repetida')
+  await page.getByRole('button', { name: 'Cancelar' }).click()
+
+  await loses(/\/products\/[^/?]+$/, 'PUT')
+  await page.getByRole('combobox', { name: 'Nova linha' }).fill('Artigo sem resposta')
+  await page.getByRole('option', { name: /Artigo sem resposta/ }).click()
+  await page.getByRole('button', { name: 'h', exact: true }).click()
+  await twice('Criar e juntar à fatura', 'O servidor não respondeu, e não sabemos se ficou gravado.')
+  await page.getByRole('button', { name: 'Cancelar' }).click()
+
+  await someone.saved()
+  await loses(/\/drafts\/[^/?]+$/, 'DELETE')
+  await page.getByRole('button', { name: 'Apagar o rascunho' }).click()
+  await twice('Apagar', 'O servidor não respondeu.', 'Tentar outra vez')
   await someone.leaves()
 })
 
@@ -439,6 +784,134 @@ test('a service that was refused never writes over another one', async () => {
   await creates.click()
   await lines.nth(3).waitFor()
   await page.getByText('«Madeixas» pode ter ficado criado. Se o criar outra vez, igual, fica só um.').waitFor()
+  await someone.leaves()
+})
+
+test('a refusal never takes the cursor from whoever is already writing somewhere else', async () => {
+  const someone = await Someone.signedIn()
+  const { page } = someone
+  await opens(someone, await someone.makes(await lineOf(someone, '10.00')))
+  const form = page.locator('.record')
+  const wrong = form.locator('[aria-invalid=true]')
+  const here = () => page.evaluate(() => (document.activeElement as HTMLInputElement).value)
+  // A service without its unit, which is what the server asks for.
+  await slow(someone, /\/(products|customers)\/[^/?]+$/, 'PUT', 1_000)
+  const line = page.getByRole('combobox', { name: 'Nova linha' })
+  await line.fill('Pintura de portas')
+  await page.getByRole('option', { name: 'Criar «Pintura de portas»' }).click()
+  await page.getByRole('button', { name: 'Criar e juntar à fatura' }).click()
+  const name = form.getByLabel('Nome', { exact: true })
+  await name.click()
+  await name.press('End')
+  await page.keyboard.type(' e janelas de madeira', { delay: 90 })
+  await wrong.waitFor()
+  assert.equal(await here(), 'Pintura de portas e janelas de madeira')
+  assert.equal(await form.getByLabel('Unidade', { exact: true }).inputValue(), '')
+  // Whoever is waiting for it is taken there.
+  await page.getByRole('button', { name: 'Criar e juntar à fatura' }).click()
+  await form.locator('[aria-invalid=true]:focus').waitFor()
+  await page.getByRole('button', { name: 'Cancelar' }).click()
+
+  // The same with a customer.
+  await page.getByRole('combobox', { name: 'Para quem?' }).fill('Porta Aberta')
+  await page.getByRole('option', { name: 'Cliente novo: «Porta Aberta»' }).click()
+  await form.getByLabel('Nome', { exact: true }).fill('')
+  await form.getByRole('button', { name: 'Criar o cliente' }).click()
+  await form.getByLabel('Localidade').click()
+  await page.keyboard.type('Vila Nova de Exemplo', { delay: 90 })
+  await wrong.first().waitFor()
+  assert.equal(await here(), 'Vila Nova de Exemplo')
+  assert.equal(await form.getByLabel('Nome', { exact: true }).inputValue(), '')
+  await someone.leaves()
+})
+
+test('what someone goes on writing in a record after asking to save it is not lost', async () => {
+  const someone = await Someone.signedIn()
+  const { page } = someone
+  const id = await someone.makes({ customer: 'missing', ...(await lineOf(someone, '10.00')) })
+  await opens(someone, id)
+  const form = page.locator('.record')
+  const lines = page.getByRole('textbox', { name: 'Descrição' })
+  await slow(someone, /\/(products|customers)\/[^/?]+$/, 'PUT', 1_000)
+  await page.getByRole('combobox', { name: 'Para quem?' }).fill('Continua a Escrever')
+  await page.getByRole('option', { name: 'Cliente novo: «Continua a Escrever»' }).click()
+  await form.getByRole('button', { name: 'Criar o cliente' }).click()
+  await form.getByLabel('Localidade').click()
+  await page.keyboard.type('Vila Nova de Exemplo', { delay: 90 })
+  // It's already saved, without the place, and the form is still there with it.
+  await page.getByText('A ficha já ficou gravada, mas sem o que escreveu depois.').waitFor()
+  assert.equal(await form.getByLabel('Localidade').inputValue(), 'Vila Nova de Exemplo')
+  assert.equal(await page.getByRole('combobox', { name: 'Nova linha' }).inputValue(), '')
+  await form.getByRole('button', { name: 'Gravar os dados' }).click()
+  await page.locator('#customer-details').waitFor()
+  await page.getByText('Vila Nova de Exemplo').first().waitFor()
+  await someone.saved()
+  const { items } = (await someone.ask<{ items: { name: string; city: string }[] }>('GET', `${someone.company}/customers?q=continua%20a%20escrever`)).body
+  assert.deepEqual(items.map((it) => [it.name, it.city]), [['Continua a Escrever', 'Vila Nova de Exemplo']])
+
+  // A service goes in the invoice as it was asked for, and what came after that stays in the line.
+  await page.getByRole('combobox', { name: 'Nova linha' }).fill('Montagem')
+  await page.getByRole('option', { name: 'Criar «Montagem»' }).click()
+  await form.getByLabel('Unidade', { exact: true }).fill('un')
+  await form.getByRole('button', { name: 'Criar e juntar à fatura' }).click()
+  const name = form.getByLabel('Nome', { exact: true })
+  await name.click()
+  await name.press('End')
+  await page.keyboard.type(' de duas estantes novas', { delay: 90 })
+  await lines.nth(1).waitFor()
+  const line = await lines.nth(1).inputValue()
+  assert.match(line, /^Montagem de d/)
+  await page.getByText('Foi criado como estava quando carregou no botão: «Montagem», em un.').waitFor()
+  // None of it went to another field.
+  assert.deepEqual([await page.getByRole('textbox', { name: 'Quantidade' }).nth(1).inputValue(), await page.getByRole('combobox', { name: 'Nova linha' }).inputValue()], ['', ''])
+  await someone.leaves()
+})
+
+test('giving up on a record that is already being saved says so, and the invoice shows what stayed', async () => {
+  const someone = await Someone.signedIn()
+  const { page, company } = someone
+  const made = await someone.ask('PUT', `${company}/customers/${crypto.randomUUID()}`, {
+    code: null, name: 'Morada Antiga, Lda.', nif: null, address: 'Rua de Antes, 1', postal_code: '4000-001', city: 'Porto', country: 'PT', is_taxable_person: false,
+  }, { 'If-None-Match': '*' })
+  assert.equal(made.status, 201, JSON.stringify(made.body))
+  await opens(someone, await someone.makes({ customer: 'missing', ...(await lineOf(someone, '10.00')) }))
+  await page.getByRole('combobox', { name: 'Para quem?' }).fill('Morada Antiga')
+  await page.getByRole('option', { name: /^Morada Antiga, Lda\./ }).click()
+  await page.getByText('Rua de Antes, 1').waitFor()
+  await page.getByRole('button', { name: /^(Corrigir|Completar) os dados$/ }).click()
+  await page.locator('.record').getByLabel('Morada', { exact: true }).fill('Rua de Agora, 2')
+  await slow(someone, /\/customers\/[^/?]+$/, 'PUT', 1_500)
+  await page.getByRole('button', { name: 'Gravar os dados' }).click()
+  await page.waitForTimeout(500)
+  await page.getByRole('button', { name: 'Cancelar' }).click()
+  await page.getByText('Já tinha mandado gravar a ficha de «Morada Antiga, Lda.»').waitFor()
+  await page.getByText('Rua de Agora, 2').waitFor()
+  await someone.leaves()
+})
+
+test('a service that already exists is not created again without asking', async () => {
+  const someone = await Someone.signedIn()
+  const { page, company } = someone
+  await opens(someone, await someone.makes(await lineOf(someone, '10.00')))
+  const form = page.locator('.record')
+  const lines = page.getByRole('textbox', { name: 'Descrição' })
+  const begins = async () => {
+    await page.getByRole('combobox', { name: 'Nova linha' }).fill('Afinação de portas')
+    await page.getByRole('option', { name: 'Criar «Afinação de portas»' }).click()
+    await form.getByLabel('Unidade', { exact: true }).fill('un')
+  }
+  const many = async () => (await someone.ask<{ items: { description: string }[] }>('GET', `${company}/products?q=afinacao%20de%20portas`)).body.items.length
+  await begins()
+  // From another tab, after this one looked for it.
+  const made = await someone.ask('PUT', `${company}/products/${crypto.randomUUID()}`, { code: null, kind: 'S', description: 'Afinação de Portas', unit: 'h', usual: null }, { 'If-None-Match': '*' })
+  assert.equal(made.status, 201, JSON.stringify(made.body))
+  assert.equal(await many(), 1)
+  await form.getByRole('button', { name: 'Criar e juntar à fatura' }).click()
+  await page.getByText('Já há um chamado «Afinação de Portas», em h.').waitFor()
+  assert.equal(await many(), 1)
+  await page.getByRole('button', { name: 'Usar esse' }).click()
+  await lines.nth(1).waitFor()
+  assert.deepEqual([await lines.nth(1).inputValue(), await many()], ['Afinação de Portas', 1])
   await someone.leaves()
 })
 
@@ -800,6 +1273,23 @@ test('a list with more pages open stays as it is when something is saved behind 
   await page.waitForTimeout(500)
   assert.equal(await rows.count(), many)
   assert.deepEqual(await where(), before)
+  await someone.leaves()
+})
+
+test('drafts that take too long let the documents come, and move nothing when they arrive', async () => {
+  const someone = await Someone.signedIn({ size: 'phone' })
+  const { page } = someone
+  await someone.makes()
+  const home = page.url()
+  await slow(someone, /\/drafts\?/, 'GET', 7_000)
+  await page.goto(home)
+  const documents = page.getByRole('list', { name: 'Últimos documentos' })
+  await documents.waitFor({ timeout: 6_000 })
+  await page.getByText('Os rascunhos estão a demorar.').waitFor()
+  const before = await documents.boundingBox()
+  await page.getByRole('list', { name: 'Rascunhos' }).waitFor()
+  assert.deepEqual(await documents.boundingBox(), before)
+  await someone.looksRight('26-rascunhos-tarde')
   await someone.leaves()
 })
 
@@ -1169,7 +1659,8 @@ test('the total comes back by itself, however many times it failed', async () =>
     return route.abort()
   })
   await page.getByRole('textbox', { name: 'Preço sem IVA' }).fill('20')
-  for (let i = 0; i < 4; i += 1) {
+  // As long as it takes, because a machine that is busy takes more to hear each refusal.
+  for (let i = 0; i < 40 && checks.failed < 3; i += 1) {
     await page.clock.runFor(5_500)
     await page.waitForTimeout(150)
   }
@@ -1278,7 +1769,7 @@ test('nothing goes out for whoever closed the page, and the next one asks again'
   const other = await context.newPage()
   await page.close({ runBeforeUnload: false })
   await other.goto(address)
-  await other.getByText('Alguém já tentou emitir este documento, e ele ainda não saiu.').waitFor()
+  await other.getByText('Alguém já carregou em «Emitir» neste documento. Pode estar a sair agora.').waitFor()
   await other.waitForTimeout(9_000)
   const status = await other.evaluate(async (path) => (await fetch(path)).status, `${company}/drafts/${id}`)
   assert.notEqual(status, 409)
@@ -1458,6 +1949,23 @@ test('what is only half written says what is left to do, and moves nothing under
   await page.getByText('Não percebemos esta data. Um exemplo: 27/01/2027.').first().waitFor()
   await someone.title('Fatura por emitir')
   await someone.looksRight('41-meio-escrito')
+  await someone.leaves()
+})
+
+test('the menu of the right button does not silence what a field has to say', async () => {
+  const someone = await Someone.signedIn()
+  const { page } = someone
+  await opens(someone, await someone.makes(await lineOf(someone, '13.13')))
+  const line = page.getByRole('combobox', { name: 'Nova linha' })
+  await line.fill('consul')
+  await page.waitForTimeout(500)
+  // It goes down and never comes up, as with the menu of the system open.
+  const box = await page.getByRole('textbox', { name: 'Preço sem IVA' }).boundingBox()
+  assert.ok(box)
+  await page.mouse.move(box.x + 10, box.y + 10)
+  await page.mouse.down({ button: 'right' })
+  await page.getByText('Falta juntar «consul» à fatura.').first().waitFor({ timeout: 3_000 })
+  await page.mouse.up({ button: 'right' })
   await someone.leaves()
 })
 

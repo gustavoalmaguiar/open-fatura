@@ -127,11 +127,11 @@ export function useActions(draft: OpenDraft, screen: Screen) {
       focusOn(next ? at.line('quantity', next.key) : at.newLine)
     },
   }
-  const addLine = (line: Line) => {
+  const addLine = (line: Line, isWriting = false) => {
     const next = addLines(now(), [line])
     write(next, t.draft.did.added(next.lines.length))
     setNewText('')
-    goOnAt(at.line('quantity', line.key))
+    if (!isWriting) goOnAt(at.line('quantity', line.key))
   }
   const repeat = (lines: Line[], number: string) => {
     const written = now()

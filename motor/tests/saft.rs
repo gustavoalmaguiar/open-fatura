@@ -143,6 +143,7 @@ fn invoice<'a>(number: &'a str, lines: &'a [InvoiceLine<'a>], totals: &'a Totals
         signature: None,
         date: "2026-03-10",
         kind: InvoiceType::Invoice,
+        recovers: None,
         cash_vat: false,
         user: "ana",
         system_entry_date: "2026-03-10T15:00:00",
@@ -887,6 +888,276 @@ fn signatures_and_certificate_go_together() {
                 }
             }
         }
+    });
+}
+
+/// It keeps the date of the one that was lost, and has a number of its own (Despacho n.º 8632/2014, 2.5).
+#[test]
+fn a_recovered_document_says_which_one_it_was() {
+    with_invoice(|good, _| {
+        let signature = "A".repeat(171) + "=";
+        let now = "2026-04-02T09:30:00";
+        let recovered = Invoice {
+            number: "FT R2026/1",
+            recovers: Some("FT A/6"),
+            system_entry_date: now,
+            status: StatusChange {
+                date: now,
+                ..good.status
+            },
+            ..good
+        };
+        let signed = Invoice {
+            signature: Some((&signature, 1)),
+            ..recovered
+        };
+        let receipt = Invoice {
+            number: "FR R2026/1",
+            kind: InvoiceType::InvoiceReceipt,
+            recovers: Some("FR A/6"),
+            ..signed
+        };
+        let cancelled = Invoice {
+            status: StatusChange {
+                status: InvoiceStatus::Cancelled,
+                date: "2026-04-03T10:00:00",
+                reason: Some("Engano"),
+                user: "chefe",
+            },
+            ..signed
+        };
+        for (header, invoice, control) in [
+            (CERTIFIED, signed, "1-FTD FT A/6"),
+            (CERTIFIED, cancelled, "1-FTD FT A/6"),
+            (CERTIFIED, receipt, "1-FRD FR A/6"),
+            (HEADER, recovered, "0"),
+        ] {
+            let file = write_with(&header, &[invoice]).unwrap();
+            assert_eq!(problems(&file), Vec::<String>::new());
+            let xml = windows_1252(&file);
+            assert_eq!(values(&xml, "HashControl"), [control]);
+            assert_eq!(values(&xml, "SourceBilling"), ["M"]);
+            assert_eq!(values(&xml, "InvoiceNo"), [invoice.number]);
+            assert_eq!(values(&xml, "InvoiceDate"), ["2026-03-10"]);
+            assert_eq!(values(&xml, "SystemEntryDate"), [now]);
+        }
+    });
+}
+
+#[test]
+fn a_recovered_note_says_which_one_it_was() {
+    let line = line("1", "10", "0", VatCategory::Normal);
+    let note_totals = totals(std::slice::from_ref(&line)).unwrap();
+    // Whatever refers to a recovered invoice uses the number of the original (2.5.7).
+    let references = [Reference::Invoice {
+        number: "FT A/6",
+        reason: Some("Devolução"),
+    }];
+    let lines = [InvoiceLine {
+        references: &references,
+        ..invoice_line(&line)
+    }];
+    let signature = "A".repeat(171) + "=";
+    let note = Invoice {
+        kind: InvoiceType::CreditNote,
+        recovers: Some("NC A/2"),
+        signature: Some((&signature, 1)),
+        ..invoice("NC R2026/1", &lines, &note_totals)
+    };
+    let file = write_with(&CERTIFIED, &[note]).unwrap();
+    assert_eq!(problems(&file), Vec::<String>::new());
+    let xml = windows_1252(&file);
+    assert_eq!(values(&xml, "HashControl"), ["1-NCD NC A/2"]);
+
+    // Next to an invoice that was never lost, its note, and the invoice that this one is about.
+    let plain = [invoice_line(&line)];
+    let kept = Invoice {
+        signature: note.signature,
+        ..invoice("FT B/1", &plain, &note_totals)
+    };
+    let references = [Reference::Invoice {
+        number: "FT B/1",
+        reason: Some("Devolução"),
+    }];
+    let lines = [InvoiceLine {
+        references: &references,
+        ..invoice_line(&line)
+    }];
+    let kept_note = Invoice {
+        kind: InvoiceType::CreditNote,
+        signature: note.signature,
+        ..invoice("NC B/1", &lines, &note_totals)
+    };
+    let recovered = Invoice {
+        recovers: Some("FT A/6"),
+        signature: note.signature,
+        ..invoice("FT R2026/1", &plain, &note_totals)
+    };
+    let file = write_with(&CERTIFIED, &[kept, kept_note, recovered, note]).unwrap();
+    assert_eq!(problems(&file), Vec::<String>::new());
+    let xml = windows_1252(&file);
+    assert_eq!(values(&xml, "SourceBilling"), ["P", "P", "M", "M"]);
+    let controls = ["1", "1", "1-FTD FT A/6", "1-NCD NC A/2"];
+    assert_eq!(values(&xml, "HashControl"), controls);
+    assert_eq!(values(&xml, "Reference"), ["FT B/1", "FT A/6"]);
+}
+
+#[test]
+fn refuses_to_recover_what_can_not_be_the_original() {
+    with_invoice(|good, _| {
+        let signature = "A".repeat(171) + "=";
+        let longest = format!("FT {}/6", "A".repeat(55));
+        for (original, version, is_good) in [
+            ("FT A/6", 1, true),
+            // The examples of the law and of the demo file, where the code isn't the one of the AT.
+            ("XY 2013A/00099", 1, true),
+            ("1T 1/7", 1, true),
+            // Whatever it was, the new one is of the same type (2.5.3).
+            ("NC A/6", 1, false),
+            ("RG A/6", 1, false),
+            // Itself, and another one of its series.
+            ("FT R2026/1", 1, false),
+            ("FT R2026/01", 1, false),
+            ("FT R2026/6", 1, false),
+            ("FT A", 1, false),
+            ("", 1, false),
+            ("FT A\u{fffe}/6", 1, false),
+            // The schema takes 70 characters.
+            (&longest, 99_999, true),
+            (&longest, 100_000, false),
+        ] {
+            let invoice = Invoice {
+                number: "FT R2026/1",
+                recovers: Some(original),
+                signature: Some((&signature, version)),
+                ..good
+            };
+            let result = write_with(&CERTIFIED, &[invoice]);
+            if is_good {
+                assert_eq!(
+                    problems(&result.unwrap()),
+                    Vec::<String>::new(),
+                    "{original}"
+                );
+            } else {
+                let field = matches!(result, Err(SaftError::InvalidField("HashControl")));
+                assert!(field, "{original}");
+            }
+            // Also before signing, and in training.
+            let invoice = Invoice {
+                signature: None,
+                ..invoice
+            };
+            let fits = is_good || version > 1;
+            assert_eq!(invoice.check().is_ok(), fits, "{original}");
+        }
+    });
+}
+
+/// Someone finds the duplicate of another month later. The numbers are in the order in which they were found.
+#[test]
+fn a_month_with_recovered_documents_of_others() {
+    enum Of<'a> {
+        File(Box<Invoice<'a>>),
+        Another(&'a str, &'a str),
+    }
+    with_invoice(|good, _| {
+        let march = Header {
+            start_date: "2026-03-01",
+            end_date: "2026-03-31",
+            ..HEADER
+        };
+        let recovered = |number, atcud, date| {
+            Of::File(Box::new(Invoice {
+                number,
+                atcud,
+                date,
+                recovers: Some("FT A/6"),
+                ..good
+            }))
+        };
+        let first = || recovered("FT R/1", "CSDF7T5H-1", "2026-03-30");
+        let third = || recovered("FT R/3", "CSDF7T5H-3", "2026-03-10");
+        let write = |documents: &[Of<'_>]| {
+            let mut summary = SalesSummary::default();
+            for document in documents {
+                if let Of::File(invoice) = document {
+                    summary.add(invoice)?;
+                }
+            }
+            let mut file = Vec::new();
+            let mut saft = SaftWriter::new(&mut file, &march)?;
+            saft.customer(&CUSTOMER)?;
+            saft.product(&PRODUCT)?;
+            saft.tax(&TaxTableEntry {
+                tax_region: TaxRegion::MAINLAND,
+                vat_category: VatCategory::Normal,
+                vat_percent: dec("23"),
+                description: "Taxa normal",
+            })?;
+            saft.start_invoices(&summary)?;
+            for document in documents {
+                match document {
+                    Of::File(invoice) => saft.invoice(invoice)?,
+                    Of::Another(number, date) => saft.recovered_outside(number, date)?,
+                }
+            }
+            saft.finish()?;
+            Ok::<_, SaftError>(file)
+        };
+        let february = || Of::Another("FT R/2", "2026-02-27");
+        let file = write(&[first(), february(), third()]).unwrap();
+        assert_eq!(problems(&file), Vec::<String>::new());
+        let xml = windows_1252(&file);
+        assert_eq!(values(&xml, "InvoiceNo"), ["FT R/1", "FT R/3"]);
+
+        let error = |documents: &[Of<'_>]| write(documents).unwrap_err().to_string();
+        // One that is really missing is still noticed, also if it's declared with a date of this month.
+        let missing = "FT R/2 is missing";
+        assert_eq!(error(&[first(), third()]), missing);
+        for in_march in ["2026-03-01", "2026-03-31"] {
+            let declared = Of::Another("FT R/2", in_march);
+            assert_eq!(error(&[first(), declared, third()]), missing);
+        }
+        let later = || Of::Another("FT R/4", "2026-04-01");
+        assert_eq!(error(&[first(), february(), later()]), "FT R/3 is missing");
+        // Theirs always starts at 1, so the first one can also be missing.
+        assert_eq!(error(&[third()]), "FT R/1 is missing");
+        assert_eq!(error(&[february()]), "FT R/1 is missing");
+        let repeated = "InvoiceNo is repeated or out of order";
+        assert_eq!(error(&[first(), february(), february()]), repeated);
+        let no_date = Of::Another("FT R/2", "2026-02-30");
+        assert_eq!(
+            error(&[first(), no_date]),
+            "InvoiceDate isn't valid in SAF-T"
+        );
+        // Their series is only for them.
+        let other = Of::File(Box::new(Invoice {
+            number: "FT R/3",
+            atcud: "CSDF7T5H-3",
+            ..good
+        }));
+        let mixed = "SourceBilling isn't valid in SAF-T";
+        assert_eq!(error(&[first(), february(), other]), mixed);
+        let ours = Of::File(Box::new(Invoice {
+            number: "FT R/1",
+            ..good
+        }));
+        assert_eq!(error(&[ours, february()]), mixed);
+
+        // It's one more step of the file.
+        let outside = |saft: &mut SaftWriter<Vec<u8>>| {
+            let result = saft.recovered_outside("FT R/1", "2026-02-27");
+            result.map_err(|error| error.to_string())
+        };
+        let mut early = SaftWriter::new(Vec::new(), &march).unwrap();
+        let out_of_order = "the parts of the SAF-T file are out of order";
+        assert_eq!(outside(&mut early).unwrap_err(), out_of_order);
+        let mut twice = ready(&SalesSummary::default());
+        let year = "2025-12-31";
+        twice.recovered_outside("FT R/1", year).unwrap();
+        assert!(twice.recovered_outside("FT R/1", year).is_err());
+        assert!(matches!(twice.finish(), Err(SaftError::Incomplete)));
     });
 }
 

@@ -34,7 +34,7 @@ export function Notices({ draft, state, refusal, cannotReview, shown, onReview, 
       )}
       {saving.is === 'waiting' && (
         <Notice look="bad">
-          <p>{t.draft.waiting}</p>
+          <p>{t.draft.waiting(saving.problem?.code ?? null)}</p>
           <p className="actions">
             <Button onClick={() => void draft.saver.retry()}>{t.common.retry}</Button>
           </p>

@@ -783,6 +783,7 @@ pub(crate) fn with_invoice<T>(
         signature: None,
         date: &document.date,
         kind: kind.ok_or(SaftError::InvalidField("InvoiceType"))?,
+        recovers: None,
         cash_vat: document.cash_vat,
         user: &document.user_code,
         system_entry_date: &document.system_entry_date,

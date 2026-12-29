@@ -118,6 +118,7 @@ export function Paper(props: Props) {
               <dd>{t.euros(totals.gross)}</dd>
             </div>
           </dl>
+          {totals.settled && <p className="soft">{t.draft.totals.settled(totals.settled)}</p>}
           {props.afterTotal}
         </div>
       )}

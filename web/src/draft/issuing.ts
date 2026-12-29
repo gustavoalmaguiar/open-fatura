@@ -2,9 +2,14 @@
 // Issues a draft without ever giving two documents to the customer. A sale is always the same draft, so asking
 // again is safe. No refusal proves that a request whose answer got lost issued nothing: only the document
 // proves that it did (docs/contrato.md).
+import type * as requests from '../contract/requests.ts'
 import type { Document, Problem } from '../contract/types.ts'
 import type { Presence } from '../session/keeper.ts'
 import type { AnyAnswer } from './saver.ts'
+
+export type CodeOf<Ask extends (...given: never[]) => Promise<unknown>> = Extract<Awaited<ReturnType<Ask>>, { problem: { code: unknown } }>['problem']['code']
+/** Every refusal of what can't be undone. */
+export type AskedCode = CodeOf<typeof requests.issueDraft> | CodeOf<typeof requests.cancelDocument> | CodeOf<typeof requests.issueReceipt> | CodeOf<typeof requests.cancelReceipt>
 
 export type Outcome =
   | { is: 'issued'; document: Document }

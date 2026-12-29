@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { CompanyGate } from './company/place.tsx'
 import { Home } from './company/home.tsx'
+import { CorrectScreen } from './correct/correct.tsx'
 import { DocumentScreen } from './document/document.tsx'
 import { DraftScreen } from './draft/draft.tsx'
 import { Saying } from './parts/say.tsx'
@@ -35,6 +36,8 @@ function Inside() {
       return <DraftScreen key={route.id} id={route.id} step="review" isNew={false} wasLost={route.wasLost} />
     case 'document':
       return <DocumentScreen key={route.id} id={route.id} />
+    case 'correct':
+      return <CorrectScreen key={route.id} id={route.id} why={route.why} />
     default:
       return null
   }

@@ -3,7 +3,7 @@ import { useId, useState, type ComponentProps, type ReactNode } from 'react'
 import { t } from '../texts/index.ts'
 
 type Props = Omit<ComponentProps<'input'>, 'onChange' | 'value'> & {
-  label: string
+  label: ReactNode
   value: string
   onChange: (value: string) => void
   hint?: ReactNode

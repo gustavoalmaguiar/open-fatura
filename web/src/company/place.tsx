@@ -6,6 +6,7 @@ import * as requests from '../contract/requests.ts'
 import type { Company, Series } from '../contract/types.ts'
 import type { OpenDraft, OpenState } from '../draft/open.ts'
 import { useLoaded } from '../parts/loaded.ts'
+import { MayBeOut } from '../parts/may-be-out.tsx'
 import { Refused } from '../parts/problem.tsx'
 import { Loading } from '../parts/title.tsx'
 import { useMember, type Member } from '../session/session.tsx'
@@ -16,6 +17,8 @@ export type Place = Member & {
   details: Company
   /** The series of invoices that are open. */
   series: Series[]
+  /** Also the ones of notes and receipts. */
+  allSeries: Series[]
   canWrite: boolean
   shelf: Shelf
   reload: () => void
@@ -50,6 +53,7 @@ export function CompanyGate({ children }: { children: ReactNode }) {
         ...member,
         details: body.details,
         series: body.series.filter((it) => it.kind === 'FT'),
+        allSeries: body.series,
         canWrite: role !== 'reader',
         shelf,
         reload,
@@ -64,7 +68,7 @@ export function CompanyGate({ children }: { children: ReactNode }) {
     )
   }
   return (
-    <main className="page">{loaded.is === 'failed' ? <Refused {...loaded.refusal} onRetry={reload} /> : <Loading />}</main>
+    <main className="page">{loaded.is === 'failed' ? <Refused {...loaded.refusal} onRetry={reload}><MayBeOut /></Refused> : <Loading />}</main>
   )
 }
 
