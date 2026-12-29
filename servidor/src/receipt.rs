@@ -54,18 +54,27 @@ pub struct ReceiptContent {
     pub date: Option<String>,
     pub lines: Vec<ReceiptContentLine>,
     /// Empty if it's only for what was withheld (docs/duvidas-at.md, 5.14).
-    pub payments: Vec<ReceiptPayment>,
+    pub payments: Vec<ReceiptContentPayment>,
     pub withholdings: Vec<ReceiptWithholding>,
     /// Whether it says that there was no withholding, as whoever makes use of the waiver has to do (Código
     /// do IRS, article 101-B(2)).
     pub waives_withholding: bool,
 }
 
-/// What was settled of an invoice or a debit note, with the VAT and with what was withheld.
+/// What came in for an invoice or a debit note, with the VAT. What was withheld is apart.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReceiptContentLine {
     pub document_id: Uuid,
-    pub amount: String,
+    pub received: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReceiptContentPayment {
+    /// The SAF-T code, such as `TB` for a bank transfer.
+    pub mechanism: String,
+    /// `None` for all that was received, but only to ask, and only if it's the only payment.
+    pub amount: Option<String>,
+    pub date: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -80,6 +89,8 @@ pub struct ReceiptPayment {
 /// when the invoice is issued (Código do IRS, article 101(8)).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReceiptWithholding {
+    /// One of the lines.
+    pub document_id: Uuid,
     /// `IRS`, `IRC` or `IS`.
     pub kind: String,
     /// The law it's based on.
@@ -150,6 +161,7 @@ pub struct ReceiptLine {
     /// As it was printed, such as `FT A/1`.
     pub document_number: String,
     pub document_date: String,
+    /// What was received and what was withheld.
     pub amount: String,
 }
 
@@ -187,6 +199,8 @@ pub struct ReceiptRequest<'a> {
     /// It's always the same for what was received once, so that asking twice doesn't give two receipts.
     pub receipt: Uuid,
     pub content: &'a ReceiptContent,
+    /// [`ReceiptCheck::fingerprint`] of what they saw.
+    pub seen: Option<&'a str>,
     /// The warnings that the user saw and accepted.
     pub confirmed: &'a [ReceiptWarning],
 }
@@ -198,7 +212,7 @@ pub enum ReceiptWarning {
     FutureDate,
     /// The clock is behind the last document (3.4.3).
     ClockBehind,
-    /// Another receipt that still counts has the same document, amount and day of payment. Our choice.
+    /// Another receipt that still counts received the same for the same document, on the same day. Our choice.
     RepeatedReceipt,
 }
 
@@ -210,7 +224,7 @@ pub struct ReceiptProblem {
     pub field: &'static str,
     /// Which one of the list, from 1.
     pub line: Option<u16>,
-    /// The sum of the lines in `DoesNotAddUp`, what is outstanding in `MoreThanOutstanding`, the first day
+    /// What was received in the lines in `DoesNotAddUp`, what is outstanding in `MoreThanOutstanding`, the first day
     /// possible in `DateBeforeLast` and `BeforeDocument`, and the characters in `CannotPrint`.
     pub value: Option<String>,
 }
@@ -233,6 +247,8 @@ pub enum ReceiptProblemCode {
     /// Such as the end of a line, when it's pasted.
     InvalidCharacters,
     DoesNotAddUp,
+    /// Something was withheld of a document that isn't in the lines.
+    NotInReceipt,
     RepeatedDocument,
     /// Only invoices and debit notes. An invoice-receipt was paid when it was issued.
     NotReceivable,
@@ -264,6 +280,8 @@ pub enum ReceiptProblemCode {
 pub enum ReceiptError {
     /// There is already another one with this identifier, and it has something else.
     AlreadyIssued,
+    /// What was outstanding isn't what someone saw. Two people may be writing down the same money.
+    Changed,
     /// All that is wrong.
     Invalid(Vec<ReceiptProblem>),
     /// Someone has to confirm all of these. Ask again with them in `confirmed`.
@@ -279,6 +297,7 @@ impl fmt::Display for ReceiptError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::AlreadyIssued => f.write_str("there is another receipt with this identifier"),
+            Self::Changed => f.write_str("what is outstanding changed"),
             Self::Invalid(_) => f.write_str("the receipt has something wrong"),
             Self::NeedsConfirmation { .. } => f.write_str("the receipt needs confirmation"),
             Self::Other(error) => error.fmt(f),
@@ -605,7 +624,24 @@ impl Receipt {
         let lines = sum(self.lines.iter().map(|it| &it.amount));
         let payments = self.payments.iter().map(|it| &it.amount);
         let settled = sum(payments.chain(self.withholdings.iter().map(|it| &it.amount)));
-        lines.is_some() && lines == settled && lines == parse_decimal(&self.total)
+        // `None` if one of them is more than its line, or of none.
+        let received = self.lines.iter().map(|it| self.received(it));
+        lines.is_some()
+            && lines == settled
+            && lines == parse_decimal(&self.total)
+            && received.into_iter().all(|it| it.is_some())
+            && self.withholdings.iter().all(|it| {
+                self.lines
+                    .iter()
+                    .any(|line| line.document_id == it.document_id)
+            })
+    }
+
+    /// What came in for the document of a line, without what was withheld.
+    fn received(&self, line: &ReceiptLine) -> Option<Decimal> {
+        let received = parse_decimal(&line.amount)?
+            .checked_sub(withheld_of(&self.withholdings, line.document_id)?)?;
+        (received >= Decimal::ZERO).then_some(received)
     }
 
     /// Whether this is what was asked for. Without a date, it's the one that the receipt has, even on
@@ -621,7 +657,10 @@ impl Receipt {
             && self.payments.len() == content.payments.len()
             && self.withholdings.len() == content.withholdings.len()
             && self.lines.iter().zip(&content.lines).all(|(one, other)| {
-                one.document_id == other.document_id && same(&one.amount, &other.amount)
+                one.document_id == other.document_id
+                    && self
+                        .received(one)
+                        .is_some_and(|it| Some(it) == parse_decimal(&other.received))
             })
             && self
                 .payments
@@ -630,14 +669,18 @@ impl Receipt {
                 .all(|(one, other)| {
                     one.mechanism == other.mechanism
                         && one.date == other.date
-                        && same(&one.amount, &other.amount)
+                        && other
+                            .amount
+                            .as_ref()
+                            .is_none_or(|other| same(&one.amount, other))
                 })
             && self
                 .withholdings
                 .iter()
                 .zip(&content.withholdings)
                 .all(|(one, other)| {
-                    one.kind == other.kind
+                    one.document_id == other.document_id
+                        && one.kind == other.kind
                         && one.description == other.description
                         && same(&one.amount, &other.amount)
                 })
@@ -675,7 +718,8 @@ impl Receipt {
                 amount: decimal(&line.amount, "CreditAmount")?,
             });
         }
-        let (payments, withholdings) = received(&self.payments, &self.withholdings)?;
+        let payments = payments_in_saft(&self.payments)?;
+        let withholdings = self.withholdings_in_saft()?;
         then(&saft::Receipt {
             number: &self.document_number,
             atcud: &self.atcud,
@@ -703,6 +747,31 @@ impl Receipt {
             payments: &payments,
             withholdings: &withholdings,
         })
+    }
+
+    /// SAF-T only has the tax, the law and the amount (Portaria n.º 302/2016, annex I, 4.4.4.16), and not which
+    /// document each one is of. So there is one for each law.
+    fn withholdings_in_saft(&self) -> Result<Vec<saft::Withholding<'_>>, SaftError> {
+        const FIELD: &str = "WithholdingTaxAmount";
+        let mut all: Vec<saft::Withholding<'_>> = Vec::new();
+        for it in &self.withholdings {
+            let amount = decimal(&it.amount, FIELD)?;
+            let same = all
+                .iter_mut()
+                .find(|other| (other.kind, other.description) == (&*it.kind, &*it.description));
+            match same {
+                Some(same) => {
+                    let sum = same.amount.checked_add(amount);
+                    same.amount = sum.ok_or(SaftError::InvalidField(FIELD))?;
+                }
+                None => all.push(saft::Withholding {
+                    kind: &it.kind,
+                    description: &it.description,
+                    amount,
+                }),
+            }
+        }
+        Ok(all)
     }
 
     /// Whether SAF-T and the QR code can have it. Afterwards it can't be corrected.
@@ -736,28 +805,25 @@ impl Receipt {
     }
 }
 
-/// The payments and the withholdings, as SAF-T takes them.
-pub(crate) fn received<'a>(
-    payments: &'a [ReceiptPayment],
-    withholdings: &'a [ReceiptWithholding],
-) -> Result<(Vec<saft::Payment<'a>>, Vec<saft::Withholding<'a>>), SaftError> {
-    let payment = |it: &'a ReceiptPayment| {
-        Ok(saft::Payment {
+/// The payments, as SAF-T takes them.
+pub(crate) fn payments_in_saft(
+    payments: &[ReceiptPayment],
+) -> Result<Vec<saft::Payment<'_>>, SaftError> {
+    let mut all = Vec::with_capacity(payments.len());
+    for it in payments {
+        all.push(saft::Payment {
             mechanism: &it.mechanism,
             amount: decimal(&it.amount, "PaymentAmount")?,
             date: &it.date,
-        })
-    };
-    let withholding = |it: &'a ReceiptWithholding| {
-        Ok(saft::Withholding {
-            kind: &it.kind,
-            description: &it.description,
-            amount: decimal(&it.amount, "WithholdingTaxAmount")?,
-        })
-    };
-    let payments: Result<_, SaftError> = payments.iter().map(payment).collect();
-    let withholdings: Result<_, SaftError> = withholdings.iter().map(withholding).collect();
-    Ok((payments?, withholdings?))
+        });
+    }
+    Ok(all)
+}
+
+/// What was withheld of one document. `None` if one of the amounts isn't a number.
+fn withheld_of(withholdings: &[ReceiptWithholding], document: Uuid) -> Option<Decimal> {
+    let of_this = withholdings.iter().filter(|it| it.document_id == document);
+    sum(of_this.map(|it| &it.amount))
 }
 
 /// `None` if one of them isn't a number, or if it's too much for one.
@@ -769,12 +835,17 @@ fn sum<'a>(amounts: impl Iterator<Item = &'a String>) -> Option<Decimal> {
 
 /// An amount in euros and cents, always written in the same way.
 fn cents(text: &str) -> Result<Decimal, ReceiptProblemCode> {
+    match cents_or_none(text) {
+        Ok(amount) if amount.is_zero() => Err(ReceiptProblemCode::Zero),
+        result => result,
+    }
+}
+
+/// The same, or zero.
+fn cents_or_none(text: &str) -> Result<Decimal, ReceiptProblemCode> {
     let amount = parse_decimal(text).ok_or(ReceiptProblemCode::Invalid)?;
     if amount < Decimal::ZERO {
         return Err(ReceiptProblemCode::Negative);
-    }
-    if amount.is_zero() {
-        return Err(ReceiptProblemCode::Zero);
     }
     let mut amount = amount.normalize();
     if amount.scale() > 2 {
@@ -862,6 +933,34 @@ impl Settled {
     }
 }
 
+/// What was outstanding in each document of a receipt, and when something last changed it. The time is for when
+/// something was cancelled and another one took its place.
+fn fingerprint(content: &ReceiptContent, documents: &[Settled]) -> String {
+    let seen = |line: &ReceiptContentLine| {
+        let document = documents.iter().find(|it| it.id == line.document_id);
+        (
+            line.document_id,
+            document.map(|it| (&*it.outstanding, it.saved_at)),
+        )
+    };
+    sha256(&content.lines.iter().map(seen).collect::<Vec<_>>())
+}
+
+/// What a line settles, as far as it's known.
+#[derive(Default)]
+struct Line {
+    received: Option<Decimal>,
+    settled: Option<Decimal>,
+    /// After this receipt.
+    outstanding: Option<Decimal>,
+}
+
+/// What was received and what was withheld, only the amounts that are right.
+struct Money {
+    payments: Vec<Decimal>,
+    withheld: Vec<Decimal>,
+}
+
 /// What was found so far.
 #[derive(Default)]
 struct Found(Vec<ReceiptProblem>);
@@ -893,18 +992,18 @@ impl Found {
             .ok()
     }
 
-    /// What was settled. `date` is the one of the receipt, if it has one that exists.
+    /// What each line settles. `date` is the one of the receipt, if it has one that exists.
     fn lines(
         &mut self,
         content: &ReceiptContent,
         documents: &[Settled],
         date: Option<&str>,
-    ) -> Vec<Decimal> {
+    ) -> Vec<Line> {
         use ReceiptProblemCode as Code;
         if content.lines.is_empty() {
             self.add(Code::Required, "lines", None);
         }
-        let mut amounts = Vec::new();
+        let mut lines = Vec::with_capacity(content.lines.len());
         let mut seen = HashSet::new();
         let mut first: Option<&Settled> = None;
         for (number, line) in (1..).zip(&content.lines) {
@@ -943,32 +1042,66 @@ impl Found {
             } else {
                 self.add(Code::NotFound, field, Some(number));
             }
-            let Some(amount) = self.amount(&line.amount, "lines.amount", number) else {
-                continue;
-            };
-            if let Some(left) = outstanding.filter(|left| amount > *left) {
-                let value = Some(left.to_string());
-                self.with(
-                    Code::MoreThanOutstanding,
-                    "lines.amount",
-                    Some(number),
-                    value,
-                );
+            let field = "lines.received";
+            let received = cents_or_none(&line.received);
+            let received = received.map_err(|code| self.add(code, field, Some(number)));
+            let received = received.ok();
+            // If one of these is wrong, it's told next to it.
+            let of_this = content.withholdings.iter();
+            let mut of_this = of_this.filter(|it| it.document_id == line.document_id);
+            let withheld = of_this.try_fold(Decimal::ZERO, |sum, it| {
+                sum.checked_add(cents(&it.amount).ok()?)
+            });
+            let settled = received.zip(withheld);
+            let settled = settled.and_then(|(received, withheld)| received.checked_add(withheld));
+            if settled.is_some_and(|it| it.is_zero()) {
+                self.add(Code::Zero, field, Some(number));
             }
-            amounts.push(amount);
+            let settled = settled.filter(|it| !it.is_zero());
+            let left = outstanding
+                .zip(settled)
+                .map(|(before, settled): (Decimal, Decimal)| before - settled);
+            if left.is_some_and(|left| left < Decimal::ZERO) {
+                let value = outstanding.map(|it| it.to_string());
+                self.with(Code::MoreThanOutstanding, field, Some(number), value);
+            }
+            lines.push(Line {
+                received,
+                settled,
+                outstanding: left.filter(|left| *left >= Decimal::ZERO),
+            });
         }
-        amounts
+        lines
     }
 
-    /// What was received and what was withheld.
-    fn money(&mut self, content: &ReceiptContent, date: Option<&str>, today: &str) -> Vec<Decimal> {
+    /// What was received and what was withheld. `received` is what the lines add up to, if they are right.
+    fn money(
+        &mut self,
+        content: &ReceiptContent,
+        received: Option<Decimal>,
+        date: Option<&str>,
+        today: &str,
+    ) -> Money {
         use ReceiptProblemCode as Code;
-        let mut amounts = Vec::new();
+        let (mut payments, mut withheld_amounts) = (Vec::new(), Vec::new());
         for (number, payment) in (1..).zip(&content.payments) {
             if !MECHANISMS.contains(&&*payment.mechanism) {
                 self.add(Code::Invalid, "payments.mechanism", Some(number));
             }
-            amounts.extend(self.amount(&payment.amount, "payments.amount", number));
+            let field = "payments.amount";
+            payments.extend(match (&payment.amount, received) {
+                (Some(amount), _) => self.amount(amount, field, number),
+                // Nobody knows how much is of each one.
+                (None, _) if content.payments.len() > 1 => {
+                    self.add(Code::Required, field, Some(number));
+                    None
+                }
+                (None, Some(received)) if received.is_zero() => {
+                    self.add(Code::Zero, field, Some(number));
+                    None
+                }
+                (None, received) => received,
+            });
             if let Some(code) = wrong_date(&payment.date) {
                 self.add(code, "payments.date", Some(number));
             } else if &*payment.date > today {
@@ -978,6 +1111,10 @@ impl Found {
             }
         }
         for (number, withheld) in (1..).zip(&content.withholdings) {
+            let mut lines = content.lines.iter();
+            if !lines.any(|it| it.document_id == withheld.document_id) {
+                self.add(Code::NotInReceipt, "withholdings.document_id", Some(number));
+            }
             if !WITHHOLDINGS.contains(&&*withheld.kind) {
                 self.add(Code::Invalid, "withholdings.kind", Some(number));
             }
@@ -993,9 +1130,12 @@ impl Found {
             } else if text.chars().count() > 60 {
                 self.add(Code::TooLong, field, Some(number));
             }
-            amounts.extend(self.amount(&withheld.amount, "withholdings.amount", number));
+            withheld_amounts.extend(self.amount(&withheld.amount, "withholdings.amount", number));
         }
-        amounts
+        Money {
+            payments,
+            withheld: withheld_amounts,
+        }
     }
 }
 
@@ -1018,6 +1158,9 @@ fn total(amounts: &[Decimal]) -> Option<Decimal> {
 
 /// What a receipt would have, and everything that keeps it from being issued.
 struct Review {
+    fingerprint: String,
+    /// What each line settles, and what would still be outstanding.
+    lines: Vec<Line>,
     /// `None` while the one that was asked for isn't a date.
     date: Option<String>,
     /// `None` while they can't be added up.
@@ -1071,6 +1214,8 @@ impl ReceiptContent {
 /// What would happen if a receipt was issued now.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReceiptCheck {
+    /// Of what was outstanding in each document, for [`ReceiptRequest::seen`].
+    pub fingerprint: String,
     /// The date that it would have. `None` while the one that was asked for isn't valid.
     pub date: Option<String>,
     /// Everything that keeps it from being issued. If it's empty, issuing only needs what is in `to_confirm`.
@@ -1078,8 +1223,19 @@ pub struct ReceiptCheck {
     pub to_confirm: Vec<ReceiptWarning>,
     /// The lines of `RepeatedReceipt`, from 1.
     pub repeated: Vec<u16>,
+    /// The ones that were asked for, in the same order.
+    pub lines: Vec<ReceiptCheckLine>,
     /// `None` while they can't be calculated.
     pub totals: Option<ReceiptTotals>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReceiptCheckLine {
+    pub document_id: Uuid,
+    /// What was received and what was withheld. `None` while it can't be calculated.
+    pub settled: Option<String>,
+    /// What would still be outstanding. `None` also if it's more than there is.
+    pub outstanding_after: Option<String>,
 }
 
 impl Issuer {
@@ -1102,10 +1258,12 @@ impl Issuer {
         set_session(&mut tx, session).await?;
         if let Some(problem) = content.too_long() {
             return Ok(ReceiptCheck {
+                fingerprint: String::new(),
                 date: None,
                 problems: vec![problem],
                 to_confirm: Vec::new(),
                 repeated: Vec::new(),
+                lines: Vec::new(),
                 totals: None,
             });
         }
@@ -1134,7 +1292,14 @@ impl Issuer {
                 return Err(refuse_to_save(tx, company, problem).await?.into());
             }
         };
+        let line = |(asked, line): (&ReceiptContentLine, &Line)| ReceiptCheckLine {
+            document_id: asked.document_id,
+            settled: line.settled.map(euros),
+            outstanding_after: line.outstanding.map(euros),
+        };
         Ok(ReceiptCheck {
+            lines: content.lines.iter().zip(&review.lines).map(line).collect(),
+            fingerprint: review.fingerprint.clone(),
             to_confirm: review.warnings(),
             date: review.date,
             problems: review.problems,
@@ -1247,16 +1412,22 @@ impl Issuer {
             }
         }
         let lines = found.lines(content, &settled, date);
-        let money = found.money(content, date, &today);
-        let sum = total(&lines);
-        let is_complete = lines.len() == content.lines.len()
-            && money.len() == content.payments.len() + content.withholdings.len();
-        if is_complete && !lines.is_empty() && (sum.is_none() || sum != total(&money)) {
-            let value = sum.map(|sum| sum.to_string());
+        let received: Option<Vec<_>> = lines.iter().map(|it| it.received).collect();
+        let received = received.and_then(|it| total(&it));
+        let money = found.money(content, received, date, &today);
+        let amounts: Option<Vec<_>> = lines.iter().map(|it| it.settled).collect();
+        let amounts = amounts.unwrap_or_default();
+        let sum = total(&amounts);
+        let is_complete = amounts.len() == content.lines.len()
+            && money.payments.len() == content.payments.len()
+            && money.withheld.len() == content.withholdings.len();
+        let paid = total(&money.payments);
+        if is_complete && !lines.is_empty() && (sum.is_none() || paid.is_none() || paid != received)
+        {
+            let value = received.map(euros);
             found.with(Code::DoesNotAddUp, "payments", None, value);
         }
-        let (received, withheld) = money.split_at(content.payments.len().min(money.len()));
-        let totals = match (sum, total(received), total(withheld)) {
+        let totals = match (sum, paid, total(&money.withheld)) {
             (Some(sum), Some(received), Some(withheld)) if is_complete => Some(ReceiptTotals {
                 total: euros(sum),
                 received: euros(received),
@@ -1265,6 +1436,7 @@ impl Issuer {
             _ => None,
         };
         let mut review = Review {
+            fingerprint: fingerprint(content, &settled),
             previous_signature: last.map(|last| last.signature),
             date: date.map(str::to_string),
             totals,
@@ -1275,10 +1447,11 @@ impl Issuer {
             repeated: match date {
                 // Postgres only takes days that exist, and someone may not have chosen one yet.
                 Some(date) if is_complete && content.has_days() => {
-                    repeated_lines(tx, content, date).await?
+                    repeated_lines(tx, content, &lines, date).await?
                 }
                 _ => Vec::new(),
             },
+            lines,
             problems: found.0,
             receipt: None,
         };
@@ -1345,7 +1518,7 @@ impl Issuer {
             total: total.to_string(),
             lines: documents
                 .iter()
-                .zip(&lines)
+                .zip(&amounts)
                 .map(|(document, amount)| ReceiptLine {
                     document_id: document.id,
                     document_number: document.document_number.clone(),
@@ -1356,16 +1529,17 @@ impl Issuer {
             payments: content
                 .payments
                 .iter()
-                .zip(&money)
+                .zip(&money.payments)
                 .map(|(payment, amount)| ReceiptPayment {
-                    amount: amount.to_string(),
-                    ..payment.clone()
+                    mechanism: payment.mechanism.clone(),
+                    amount: euros(*amount),
+                    date: payment.date.clone(),
                 })
                 .collect(),
             withholdings: content
                 .withholdings
                 .iter()
-                .zip(&money[content.payments.len()..])
+                .zip(&money.withheld)
                 .map(|(withheld, amount)| ReceiptWithholding {
                     amount: amount.to_string(),
                     ..withheld.clone()
@@ -1406,6 +1580,7 @@ impl Issuer {
             session,
             receipt: id,
             content,
+            seen,
             confirmed,
         } = request;
         let (mut tx, _) = begin_to_write(&self.pool, company, session).await?;
@@ -1446,13 +1621,29 @@ impl Issuer {
             Ok(review) => review,
             Err(problem) => return Err(refuse_to_save(tx, company, problem).await?.into()),
         };
-        // Midnight may have come since someone saw it, and it would have a day that nobody saw.
-        if content.date.is_none() {
+        // Before what is wrong with it, because that may be the change.
+        if seen.is_some_and(|seen| seen != review.fingerprint) {
+            return Err(ReceiptError::Changed);
+        }
+        // Midnight may have come since someone saw it, and it would have a day that nobody saw. The same for the rest:
+        // nobody issues what they didn't see.
+        let without_amount = |it: &ReceiptContentPayment| it.amount.is_none();
+        let missing = [
+            (content.date.is_none(), "date", None),
+            (seen.is_none(), "seen", None),
+            // With more than one, it was already told.
+            (
+                matches!(&*content.payments, [it] if without_amount(it)),
+                "payments.amount",
+                Some(1),
+            ),
+        ];
+        for (_, field, line) in missing.into_iter().filter(|(is_missing, ..)| *is_missing) {
             review.receipt = None;
             review.problems.push(ReceiptProblem {
                 code: ReceiptProblemCode::Required,
-                field: "date",
-                line: None,
+                field,
+                line,
                 value: None,
             });
         }
@@ -1635,38 +1826,45 @@ async fn last_receipt(
     Ok(checked.map(|()| Some(last)))
 }
 
-/// The lines, from 1, whose document is already in another receipt that still counts, with the same amount
-/// and the same day in some payment. Without payments, it's the day of the receipt.
+/// The lines, from 1, whose document already has another receipt that still counts, which received the same and has the
+/// same day in some payment. With and without a withholding, it can be the same money. If nothing was received, what
+/// was withheld is compared, and the day of the receipt.
 async fn repeated_lines(
     tx: &mut PgConnection,
     content: &ReceiptContent,
+    lines: &[Line],
     date: &str,
 ) -> Result<Vec<u16>, sqlx::Error> {
     let documents: Vec<Uuid> = content.lines.iter().map(|it| it.document_id).collect();
-    let amounts: Vec<&str> = content.lines.iter().map(|it| &*it.amount).collect();
+    let texts = |it: fn(&Line) -> Option<Decimal>| -> Vec<Option<String>> {
+        lines.iter().map(|line| it(line).map(euros)).collect()
+    };
     let days: Vec<&str> = content.payments.iter().map(|it| &*it.date).collect();
     let lines: Vec<i64> = sqlx::query_scalar(
-        "select line.place from unnest($1::uuid[], $2::text[])
-             with ordinality as line(document_id, amount, place)
+        "select line.place from unnest($1::uuid[], $2::text[], $3::text[])
+             with ordinality as line(document_id, received, settled, place)
          where exists (
              select from active_receipt_lines(line.document_id) l
                  join receipts r on r.company_id = current_company() and r.id = l.receipt_id
-             where l.amount = line.amount::numeric and case
-                 when cardinality($3::text[]) = 0 then r.date = $4::date and not exists (
-                     select from receipt_payments p
-                     where p.company_id = current_company() and p.receipt_id = r.id
-                 )
+                 cross join lateral (
+                     select l.amount - coalesce(sum(w.amount), 0) as received from receipt_withholdings w
+                     where w.company_id = current_company() and w.receipt_id = l.receipt_id
+                         and w.document_id = l.document_id
+                 ) o
+             where o.received = line.received::numeric and case
+                 when o.received = 0 then l.amount = line.settled::numeric and r.date = $5::date
                  else exists (
                      select from receipt_payments p
                      where p.company_id = current_company() and p.receipt_id = r.id
-                         and p.date = any($3::text[]::date[])
+                         and p.date = any($4::text[]::date[])
                  )
              end
          )
          order by line.place",
     )
     .bind(documents)
-    .bind(amounts)
+    .bind(texts(|it| it.received))
+    .bind(texts(|it| it.settled))
     .bind(days)
     .bind(date)
     .fetch_all(tx)
@@ -1724,6 +1922,7 @@ mod tests {
                 date: "2026-03-10".into(),
             }],
             withholdings: vec![ReceiptWithholding {
+                document_id: Uuid::from_u128(3),
                 kind: "IRS".into(),
                 description: "Artigo 101.º".into(),
                 amount: "2.30".into(),
@@ -1735,7 +1934,29 @@ mod tests {
         };
         assert_eq!(
             receipt.hash(),
-            "927753f8ab0cdf7975ccc3852fff23ff177ab4b8786479225a8e69c43c0a5f77"
+            "302dd8ac37bbe48e8e2fb02e2b3658ed15ba37298e0d63ea97fb0e26c859aee2"
+        );
+        // These are from before the withholdings said which document they are of.
+        let without = Receipt {
+            payments: vec![ReceiptPayment {
+                amount: "12.30".into(),
+                ..receipt.payments[0].clone()
+            }],
+            withholdings: Vec::new(),
+            ..receipt.clone()
+        };
+        assert_eq!(
+            without.hash(),
+            "bc793e90b32bccee903b73886e8c89fdb6e34ddce685cd0945b7ea5541cfdc54"
+        );
+        let signed = Receipt {
+            signature: "a".repeat(172),
+            key_version: 7,
+            ..without
+        };
+        assert_eq!(
+            signed.hash(),
+            "e5f8319542050884d944de553bc94e95cda0d03f4f165175826a2143a0d55d68"
         );
         let signed = Receipt {
             signature: "a".repeat(172),
@@ -1744,7 +1965,7 @@ mod tests {
         };
         assert_eq!(
             signed.hash(),
-            "c495a8512125a9144e2e6059bb4a58fe791cd0691ffe01f2a68a2e924e72c06b"
+            "13f722ed8b75c7a17541ab9252daddfc22e8577f3193c6cc21cf0393be7c5593"
         );
         let cancellation = ReceiptCancellation {
             company_id: Uuid::from_u128(4),

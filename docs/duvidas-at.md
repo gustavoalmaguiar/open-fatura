@@ -217,6 +217,15 @@ Por agora, a fatura só leva o que se sabe: tudo, se o recibo for só dela, ou o
 **5.17. Uma fatura que saiu sem retenção leva no SAF-T a que o cliente fez ao pagar?** Os campos que se sabem preenchem-se (Portaria n.º 302/2016, anexo I, 1, alínea d)), e o 4.1.4.21.3 pede o "montante retido de imposto". Mas o campo P do código QR é o "campo WithholdingTaxAmount do SAF-T", e o código da fatura já saiu impresso sem ele: os dois diziam coisas diferentes do mesmo documento. A pergunta frequente 2784 fala da retenção que deva "constar numa fatura". No ficheiro de demonstração, uma fatura diz 150,00 e o recibo dela diz 135,00, por isso um não vem do outro.
 Por agora, não: a retenção vai só no recibo, e a fatura diz o que saiu nela. Está em `servidor/src/saft.rs`.
 
+**5.18. Que taxa se retém na renda de um imóvel recebida numa atividade?** O artigo 101.º, n.º 9, do Código do IRS sujeita os rendimentos prediais de uma atividade a retenção "nos termos do n.º 1". Mas a alínea e) do n.º 1, de 25%, só fala dos rendimentos da categoria F, e estes são da categoria B.
+Por agora, a lista propõe essa alínea e o n.º 9, com 25%. A pessoa pode escrever outra lei, e o programa nunca calcula a retenção. Está em `servidor/contract/src/types.rs`.
+
+**5.19. Retém-se IRC nos serviços que uma sociedade presta?** O Código do IRC sujeita-os a retenção (artigo 94.º, n.º 1, alínea g)) e dispensa-a quando são obtidos por entidades "sujeitas, relativamente aos mesmos, a IRC, embora dele isentas" ([artigo 97.º](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/codigos_tributarios/CIRC_2R/Pages/irc97.aspx), n.º 1, alínea d)). Lida à letra, a dispensa podia ser só das entidades isentas.
+Por agora, lemos que é de todas as que estão sujeitas a IRC. A lista não propõe nenhuma lei para estes serviços, e o ecrã explica porquê. Está em `servidor/contract/src/types.rs`.
+
+**5.20. Os 25 euros abaixo dos quais não se retém contam por fatura, por recibo ou por pagamento?** A lei fala de cada retenção (Código do IRS, artigo 101.º-B, n.º 1, alínea d), e Código do IRC, artigo 97.º, n.º 1, alínea j)). Um pagamento pode ser de várias faturas, e um recibo de vários pagamentos.
+Por agora, o ecrã explica a regra, e quem passa o recibo escreve o que o cliente reteve. O programa não confere este limite.
+
 ## Pedido 6: modo de formação e ficheiros da AT
 
 **6.1. O programa pode ser aberto ao público antes da certificação, só em modo de formação?** (Despacho, 1.5)

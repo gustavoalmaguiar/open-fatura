@@ -418,11 +418,11 @@ async fn receive(server: &Connected, document: Uuid, amount: &str) -> Uuid {
         date: Some(shown["date"].as_str().unwrap().into()),
         lines: vec![ReceiptContentLine {
             document_id: document,
-            amount: amount.into(),
+            received: amount.into(),
         }],
-        payments: vec![ReceiptPayment {
+        payments: vec![ReceiptContentPayment {
             mechanism: "TB".into(),
-            amount: amount.into(),
+            amount: Some(amount.into()),
             date: shown["date"].as_str().unwrap().into(),
         }],
         withholdings: Vec::new(),
@@ -433,9 +433,10 @@ async fn receive(server: &Connected, document: Uuid, amount: &str) -> Uuid {
         session: &server.company.ana,
         receipt: Uuid::now_v7(),
         content: &content,
+        seen: None,
         confirmed: &[],
     };
-    let issued = server.services.issuer.issue_receipt(request).await;
+    let issued = server.services.issuer.issue_as_seen(request).await;
     issued.unwrap();
     request.receipt
 }

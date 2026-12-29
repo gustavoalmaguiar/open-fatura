@@ -8,7 +8,7 @@ use crate::cancel::Cancellation;
 use crate::document::{Document, MotorLine, sha256};
 use crate::integrity::{check_snapshot, snapshot};
 use crate::issue::{FINAL_CONSUMER_NIF, IssueError, Issuer};
-use crate::receipt::{Receipt, ReceiptCancellation, ReceiptPayment, received};
+use crate::receipt::{Receipt, ReceiptCancellation, ReceiptPayment, payments_in_saft};
 use crate::rows::Rows;
 use open_fatura_motor::saft::{self, ReceiptsSummary};
 use open_fatura_motor::saft::{
@@ -620,7 +620,7 @@ async fn for_each_document(
                 let totals = document.motor_totals()?;
                 let payments: Option<Json<Vec<Vec<ReceiptPayment>>>> = row.try_get("payments")?;
                 let payments = payments.map_or_else(Vec::new, |Json(it)| it.concat());
-                let (payments, _) = received(&payments, &[])?;
+                let payments = payments_in_saft(&payments)?;
                 let invoice = |invoice: &Invoice<'_>| {
                     then(&Invoice {
                         payments: &payments,

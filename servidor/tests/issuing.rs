@@ -5,15 +5,15 @@
 mod common;
 
 use common::{
-    ADMIN, APP, CHECKS, Company, OWNER, Server, Setup, Signing, assert_intact, hash_of, message,
-    producer, real_producer, saving, setup,
+    ADMIN, APP, CHECKS, Company, IssueAsSeen, OWNER, Server, Setup, Signing, assert_intact,
+    hash_of, message, producer, real_producer, saving, setup,
 };
 use open_fatura_motor::NumberingError;
 use open_fatura_servidor::{
     Access, CancelReceiptRequest, Checker, Document, DocumentWarning as Warning, Draft,
     ExportRequest, IssueError, IssueRequest, Issuer, Keys, Period, ProblemCode, Producer,
-    ReceiptContent, ReceiptContentLine, ReceiptPayment, ReceiptRequest, Session, SessionLimits,
-    SignerError, WrongKey,
+    ReceiptContent, ReceiptContentLine, ReceiptContentPayment, ReceiptRequest, Session,
+    SessionLimits, SignerError, WrongKey,
 };
 use open_fatura_servidor_protocol::signing::SignRequest;
 use sqlx::postgres::PgConnection;
@@ -1266,11 +1266,11 @@ async fn issuing_reads_the_same_in_a_company_with_thousands_of_rows() {
         date: Some(paid.date.clone()),
         lines: vec![ReceiptContentLine {
             document_id: paid.id,
-            amount: amount.into(),
+            received: amount.into(),
         }],
-        payments: vec![ReceiptPayment {
+        payments: vec![ReceiptContentPayment {
             mechanism: "TB".into(),
-            amount: amount.into(),
+            amount: Some(amount.into()),
             date: paid.date.clone(),
         }],
         withholdings: Vec::new(),
@@ -1282,6 +1282,7 @@ async fn issuing_reads_the_same_in_a_company_with_thousands_of_rows() {
         session: &it.company.ana,
         receipt: Uuid::now_v7(),
         content,
+        seen: None,
         confirmed: &[],
     };
     let cancel = |receipt| CancelReceiptRequest {
@@ -1292,7 +1293,7 @@ async fn issuing_reads_the_same_in_a_company_with_thousands_of_rows() {
         original_recovered: true,
         confirmed: &[],
     };
-    let issued = it.issuer.issue_receipt(receipt(&one)).await.unwrap();
+    let issued = it.issuer.issue_as_seen(receipt(&one)).await.unwrap();
     let request = cancel(issued.receipt.id);
     it.issuer.cancel_receipt(request).await.unwrap();
     for (table, id) in [
@@ -1327,8 +1328,8 @@ async fn issuing_reads_the_same_in_a_company_with_thousands_of_rows() {
     it.company.cancel(&issuer, draft, "x").await.unwrap();
     it.company.issue(&issuer, draft).await.unwrap();
     let request = receipt(&two);
-    issuer.issue_receipt(request).await.unwrap();
-    issuer.issue_receipt(request).await.unwrap();
+    issuer.issue_as_seen(request).await.unwrap();
+    issuer.issue_as_seen(request).await.unwrap();
     issuer
         .cancel_receipt(cancel(request.receipt))
         .await

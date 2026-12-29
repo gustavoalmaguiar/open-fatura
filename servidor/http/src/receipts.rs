@@ -8,7 +8,7 @@ use crate::records::{USUAL_PAGE, name_of};
 use crate::refusals::{confirmed, refused, refused_cancellation};
 use open_fatura_servidor::{
     CancelReceiptRequest, IssuedReceipt, Issuer, Owed, Page, ReceiptContent, ReceiptContentLine,
-    ReceiptError, ReceiptFilter, ReceiptPayment, ReceiptProblem, ReceiptProblemCode,
+    ReceiptContentPayment, ReceiptError, ReceiptFilter, ReceiptProblem, ReceiptProblemCode,
     ReceiptRequest, ReceiptTotals, ReceiptWarning, ReceiptWithholding, ShownReceipt,
 };
 use open_fatura_servidor_contract as contract;
@@ -17,8 +17,10 @@ use open_fatura_servidor_contract::{
 };
 use uuid::Uuid;
 
-/// What someone wrote, and what they already confirmed.
-fn content(asked: &Asked) -> Result<(ReceiptContent, Vec<ReceiptWarning>), Failure> {
+/// What someone wrote, what they saw and what they already confirmed.
+type Written = (ReceiptContent, Option<String>, Vec<ReceiptWarning>);
+
+fn content(asked: &Asked) -> Result<Written, Failure> {
     let contract::ReceiptContent {
         series_id,
         date,
@@ -26,21 +28,23 @@ fn content(asked: &Asked) -> Result<(ReceiptContent, Vec<ReceiptWarning>), Failu
         payments,
         withholdings,
         waives_withholding,
+        seen,
         confirmed,
     } = asked.body()?;
     let lines = lines.into_iter().map(|it| ReceiptContentLine {
         document_id: it.document_id,
-        amount: it.amount.0,
+        received: it.received.0,
     });
     let payments = payments.into_iter().map(|it| {
-        Ok(ReceiptPayment {
+        Ok(ReceiptContentPayment {
             mechanism: name_of(&it.mechanism)?,
-            amount: it.amount.0,
+            amount: it.amount.map(|it| it.0),
             date: it.date.0,
         })
     });
     let withholdings = withholdings.into_iter().map(|it| {
         Ok(ReceiptWithholding {
+            document_id: it.document_id,
             kind: name_of(&it.kind)?,
             description: it.description,
             amount: it.amount.0,
@@ -61,17 +65,27 @@ fn content(asked: &Asked) -> Result<(ReceiptContent, Vec<ReceiptWarning>), Failu
         // Only invoices have it.
         Warning::UnusualVatRate => None,
     });
-    Ok((content, confirmed.collect()))
+    Ok((content, seen, confirmed.collect()))
 }
 
 pub(crate) async fn check_receipt(issuer: &Issuer, asked: &Asked) -> Result<Answer, Failure> {
-    let (content, _) = content(asked)?;
+    let (content, ..) = content(asked)?;
     let company = asked.company()?;
     let check = issuer
         .check_receipt(company, asked.session()?, asked.id()?, &content)
         .await
         .map_err(|error| refused_receipt(error, company))?;
+    let lines = check
+        .lines
+        .into_iter()
+        .map(|it| contract::ReceiptCheckLine {
+            document_id: it.document_id,
+            settled: it.settled.map(Decimal),
+            outstanding_after: it.outstanding_after.map(Decimal),
+        });
     Answer::json(&contract::ReceiptCheck {
+        fingerprint: check.fingerprint,
+        lines: lines.collect(),
         date: check.date.map(Day),
         problems: check.problems.into_iter().map(field).collect(),
         warnings: warnings(&check.to_confirm, &check.repeated),
@@ -82,13 +96,14 @@ pub(crate) async fn check_receipt(issuer: &Issuer, asked: &Asked) -> Result<Answ
 
 /// Asking again gives the receipt that exists. No refusal says that an earlier request issued nothing.
 pub(crate) async fn issue_receipt(issuer: &Issuer, asked: &Asked) -> Result<Answer, Failure> {
-    let (content, confirmed) = content(asked)?;
+    let (content, seen, confirmed) = content(asked)?;
     let (company, session, id) = (asked.company()?, asked.session()?, asked.id()?);
     let request = ReceiptRequest {
         company,
         session,
         receipt: id,
         content: &content,
+        seen: seen.as_deref(),
         confirmed: &confirmed,
     };
     let issued = issuer.issue_receipt(request).await;
@@ -256,6 +271,7 @@ fn receipt(shown: ShownReceipt) -> Result<contract::Receipt, Failure> {
     });
     let withholdings = receipt.withholdings.into_iter().map(|it| {
         Ok(contract::Withholding {
+            document_id: it.document_id,
             kind: named(&it.kind)?,
             description: it.description,
             amount: Decimal(it.amount),
@@ -296,6 +312,7 @@ fn receipt(shown: ShownReceipt) -> Result<contract::Receipt, Failure> {
 fn refused_receipt(error: ReceiptError, company: Uuid) -> Failure {
     let problem = match error {
         ReceiptError::AlreadyIssued => Code::AlreadyIssued.into(),
+        ReceiptError::Changed => Code::ReceiptChanged.into(),
         ReceiptError::Invalid(problems) => Problem {
             errors: problems.into_iter().map(field).collect(),
             ..Code::InvalidReceipt.into()
@@ -377,6 +394,7 @@ fn field_code(code: ReceiptProblemCode) -> FieldCode {
         Is::DateTooOld => FieldCode::DateTooOld,
         Is::InvalidCharacters => FieldCode::InvalidCharacters,
         Is::DoesNotAddUp => FieldCode::DoesNotAddUp,
+        Is::NotInReceipt => FieldCode::NotInReceipt,
         Is::RepeatedDocument => FieldCode::RepeatedDocument,
         Is::NotReceivable => FieldCode::NotReceivable,
         Is::DocumentCancelled => FieldCode::DocumentCancelled,

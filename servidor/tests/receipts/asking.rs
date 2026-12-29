@@ -3,10 +3,10 @@
 //! compares the two answers (`Receipts::issue`).
 
 use super::*;
-use open_fatura_servidor::{ReceiptCheck, ReceiptTotals};
+use open_fatura_servidor::{ReceiptCheck, ReceiptCheckLine, ReceiptTotals};
 
 impl Receipts {
-    async fn check(
+    pub(super) async fn check(
         &self,
         id: Uuid,
         content: &ReceiptContent,
@@ -26,10 +26,20 @@ async fn asking_says_what_the_receipt_would_have() {
     let invoice = it.it.issue().await;
     let content = ReceiptContent {
         payments: vec![it.payment("100"), it.payment("5.02")],
-        withholdings: vec![withheld("24.15")],
-        ..it.content(&[(&invoice, TOTAL)])
+        ..withhold(it.content(&[(&invoice, TOTAL)]), "24.15")
+    };
+    let line = ReceiptCheckLine {
+        document_id: invoice.id,
+        settled: Some(TOTAL.into()),
+        outstanding_after: Some("0.00".into()),
     };
     let expected = ReceiptCheck {
+        fingerprint: it
+            .check(Uuid::now_v7(), &content)
+            .await
+            .unwrap()
+            .fingerprint,
+        lines: vec![line],
         date: Some(it.today.clone()),
         problems: Vec::new(),
         to_confirm: Vec::new(),
@@ -54,7 +64,7 @@ async fn asking_says_what_the_receipt_would_have() {
     assert_eq!(it.count("receipts").await, 0);
     assert_eq!(it.count("audit_log where action like '%receipt%'").await, 0);
     let id = Uuid::now_v7();
-    let issued = it.it.issuer.issue_receipt(it.request(id, &content)).await;
+    let issued = it.it.issuer.issue_as_seen(it.request(id, &content)).await;
     assert_eq!(issued.unwrap().receipt.document_number, "RG R/1");
     // Whatever it has, because there is nothing left to ask.
     for content in [&content, &it.content(&[(&invoice, "1")])] {
@@ -270,9 +280,10 @@ async fn asking_while_someone_issues_never_stops_the_company() {
                     session: &company.ana,
                     receipt: Uuid::now_v7(),
                     content: &content,
+                    seen: None,
                     confirmed: &[ReceiptWarning::RepeatedReceipt],
                 };
-                issuer.issue_receipt(request).await.unwrap();
+                issuer.issue_as_seen(request).await.unwrap();
             }
         }
     });
@@ -300,14 +311,14 @@ async fn issuing_needs_the_day_that_someone_saw() {
     let id = Uuid::now_v7();
     let check = it.check(id, &content).await.unwrap();
     assert_eq!(check.problems, []);
-    let result = it.it.issuer.issue_receipt(it.request(id, &content)).await;
+    let result = it.it.issuer.issue_as_seen(it.request(id, &content)).await;
     assert_eq!(codes(result), [(Code::Required, "date", None)]);
     assert_eq!(it.count("receipts").await, 0);
     content.date = check.date;
-    let issued = it.it.issuer.issue_receipt(it.request(id, &content)).await;
+    let issued = it.it.issuer.issue_as_seen(it.request(id, &content)).await;
     let issued = issued.unwrap();
     // Once there is one, asking again without the day still gives it.
     content.date = None;
-    let again = it.it.issuer.issue_receipt(it.request(id, &content)).await;
+    let again = it.it.issuer.issue_as_seen(it.request(id, &content)).await;
     assert_eq!(again.unwrap(), issued);
 }

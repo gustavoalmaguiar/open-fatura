@@ -392,10 +392,27 @@ fn receipt_sheet(receipt: &Receipt, notices: Vec<String>) -> Result<Sheet, Issue
             .collect();
         let name = format!("Retenção na fonte de {tax}");
         let mut sum = Decimal::ZERO;
+        let mut laws: Vec<(&str, Vec<&str>)> = Vec::new();
         for withheld in &of_this {
             sum = add(sum, decimal(&withheld.amount, "WithholdingTaxAmount")?)?;
-            // Without its amount, which can't be before the total, and these can.
-            reasons.push(format!("{name}: {}", withheld.description));
+            let mut lines = receipt.lines.iter();
+            let line = lines.find(|it| it.document_id == withheld.document_id);
+            let line = line.ok_or(SaftError::InvalidField("OriginatingON"))?;
+            let (law, number) = (&*withheld.description, &*line.document_number);
+            match laws.iter_mut().find(|(it, _)| *it == law) {
+                Some((_, numbers)) if numbers.contains(&number) => {}
+                Some((_, numbers)) => numbers.push(number),
+                None => laws.push((law, vec![number])),
+            }
+        }
+        // Without the amounts, which can't be before the total (2.2.7), and these can. So there is no column for them
+        // next to each document.
+        for (law, numbers) in laws {
+            let of = match receipt.lines.len() {
+                1 => String::new(),
+                _ => format!(" ({})", numbers.join(", ")),
+            };
+            reasons.push(format!("{name}: {law}{of}"));
         }
         if !of_this.is_empty() {
             after_total.push((name, money(sum)));

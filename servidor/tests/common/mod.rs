@@ -9,8 +9,8 @@ mod producer;
 use open_fatura_motor::{IssuedDocument, PublicKey, SeriesVerifier, parse_decimal};
 use open_fatura_servidor::{
     CancelRequest, Cancellation, Checker, Code, CompanyDetails, Document,
-    DocumentWarning as Warning, IssueError, IssueRequest, Issuer, Keys, Producer, Session,
-    SigningProgram, create_company,
+    DocumentWarning as Warning, IssueError, IssueRequest, IssuedReceipt, Issuer, Keys, Producer,
+    ReceiptError, ReceiptRequest, Session, SigningProgram, create_company,
 };
 use open_fatura_servidor_protocol::signing::{SignRequest, listen};
 use open_fatura_testes::{Signer, key_to_keep, serve};
@@ -1266,4 +1266,35 @@ pub fn cancellation_hash(cancellation: &Cancellation) -> String {
     };
     let hash = Sha256::digest(serde_json::to_vec(&content).unwrap());
     hash.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// Whoever issues a receipt always saw it before.
+pub trait IssueAsSeen {
+    /// Asks, and issues what the answer showed. If there is no answer, there is nothing to issue either.
+    async fn issue_as_seen(
+        &self,
+        request: ReceiptRequest<'_>,
+    ) -> Result<IssuedReceipt, ReceiptError>;
+}
+
+impl IssueAsSeen for Issuer {
+    async fn issue_as_seen(
+        &self,
+        request: ReceiptRequest<'_>,
+    ) -> Result<IssuedReceipt, ReceiptError> {
+        let ReceiptRequest {
+            company,
+            session,
+            receipt,
+            content,
+            ..
+        } = request;
+        let check = self.check_receipt(company, session, receipt, content).await;
+        let seen = check.map(|it| it.fingerprint).unwrap_or_default();
+        self.issue_receipt(ReceiptRequest {
+            seen: Some(&seen),
+            ..request
+        })
+        .await
+    }
 }

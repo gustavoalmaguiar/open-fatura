@@ -663,13 +663,14 @@ O programa compila-se com um perfil próprio, `servidor`. No `release`, um `pani
 | Encontra | Outra nota saiu depois de alguém escolher creditar tudo | Emitir dá `draft_changed`, e a verificação diz o que já não cabe |
 | Encontra | Uma nota numa série do sentido contrário | `invalid_fields` ao gravar, porque o rascunho não guarda o sentido |
 | Chega | Recibo com vários erros: valor a mais, documento que não existe, pagamento que ainda não aconteceu | `invalid_receipt`, com todos e o lugar de cada um. `checkReceipt` diz os mesmos |
-| Encontra | O que falta receber mudou depois de `checkReceipt` | `issueReceipt` volta a conferir tudo, e recusa |
+| Encontra | O que falta receber mudou depois de `checkReceipt` | `receipt_changed`, antes de qualquer outra recusa do conteúdo, e nada se emite |
 | Encontra | A meia-noite passou entre `checkReceipt` e `issueReceipt` | sai com a data que a pessoa viu. Sem data, `required` em `date`, e nada se emite |
 | Encontra | Fatura antiga com um cliente que hoje o código QR não aceita | `refused` em `problems`, na linha dessa fatura, e não um erro do servidor |
 | Encontra | Quem ainda não escolheu a série | `not_found` ou `wrong_series`, com os problemas das datas e os avisos do dia de hoje |
 | Repete | O mesmo recibo outra vez, ou duas vezes ao mesmo tempo | dá o mesmo recibo, e só há um |
 | Repete | `checkReceipt` de um recibo que já foi emitido, porque a página se perdeu | `already_issued`, mesmo com o mesmo conteúdo. O ecrã lê-o com `getReceipt` |
-| Repete | O mesmo documento, valor e dia noutro recibo | pede confirmação, com cada linha repetida |
+| Encontra | Uma retenção de um documento que não está no recibo | `not_in_receipt`, na linha dela |
+| Repete | O mesmo documento, valor recebido e dia noutro recibo | pede confirmação, com cada linha repetida |
 | Acaba | Anular um recibo sem motivo e sem confirmar o original | os dois erros de uma vez, como numa fatura |
 | Encontra | Anular uma fatura com notas ou com recibos, ou uma nota com que outras contam | `has_notes`, `has_receipts` ou `has_later_notes`, e nada se anula |
 | Encontra | Quem não é administrador tenta anular | `not_allowed` |

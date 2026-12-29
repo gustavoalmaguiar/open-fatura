@@ -2,12 +2,13 @@
 #![allow(clippy::unwrap_used)]
 mod common;
 
-use common::{ADMIN, APP, Setup, setup};
+use common::{ADMIN, APP, IssueAsSeen, Setup, setup};
 use open_fatura_motor::saft::SaftError;
 use open_fatura_servidor::{
     Access, CancelReceiptRequest, Document, IssueError, Issuer, Keys, PrintRequest, Printed,
-    PrintingError, PrintingProgram, Receipt, ReceiptContent, ReceiptContentLine, ReceiptPayment,
-    ReceiptRequest, ReceiptWarning, ReceiptWithholding, Session, SessionLimits,
+    PrintingError, PrintingProgram, Receipt, ReceiptContent, ReceiptContentLine,
+    ReceiptContentPayment, ReceiptRequest, ReceiptWarning, ReceiptWithholding, Session,
+    SessionLimits,
 };
 use open_fatura_servidor_protocol::printing::Sheet;
 use sqlx::{AssertSqlSafe, Connection, Executor, Row};
@@ -84,6 +85,19 @@ fn text(pdf: &[u8]) -> String {
 
 type Change = fn(&mut ReceiptContent);
 
+/// The customer kept this part of what a line settles.
+fn withhold(it: &mut ReceiptContent, line: usize, kind: &str, law: &str, amount: &str) {
+    let line = &mut it.lines[line];
+    let number = |text: &str| open_fatura_motor::parse_decimal(text).unwrap();
+    line.received = (number(&line.received) - number(amount)).to_string();
+    it.withholdings.push(ReceiptWithholding {
+        document_id: line.document_id,
+        kind: kind.into(),
+        description: law.into(),
+        amount: amount.into(),
+    });
+}
+
 impl Printer {
     fn request(&self, document: Uuid) -> PrintRequest<'_> {
         PrintRequest {
@@ -156,15 +170,15 @@ impl Printer {
         let total: f64 = lines.iter().map(|it| it.1.parse::<f64>().unwrap()).sum();
         let line = |(document, amount): &(&Document, &str)| ReceiptContentLine {
             document_id: document.id,
-            amount: (*amount).into(),
+            received: (*amount).into(),
         };
         let mut content = ReceiptContent {
             series_id: series,
             date: Some(lines[0].0.date.clone()),
             lines: lines.iter().map(line).collect(),
-            payments: vec![ReceiptPayment {
+            payments: vec![ReceiptContentPayment {
                 mechanism: "TB".into(),
-                amount: format!("{total:.2}"),
+                amount: Some(format!("{total:.2}")),
                 date: lines[0].0.date.clone(),
             }],
             withholdings: Vec::new(),
@@ -176,9 +190,10 @@ impl Printer {
             session: &company.ana,
             receipt,
             content: &content,
+            seen: None,
             confirmed: &[ReceiptWarning::RepeatedReceipt, ReceiptWarning::ClockBehind],
         };
-        let issued = self.it.issuer.issue_receipt(request).await;
+        let issued = self.it.issuer.issue_as_seen(request).await;
         issued.unwrap().receipt
     }
 
@@ -1098,17 +1113,13 @@ async fn a_receipt_has_all_that_the_law_asks() {
     let lines = [(&first, "100.00"), (&second, "25.50")];
     let receipt = it
         .receive(&lines, |it| {
-            it.payments[0].amount = "50.00".into();
-            it.payments.push(ReceiptPayment {
+            it.payments[0].amount = Some("50.00".into());
+            it.payments.push(ReceiptContentPayment {
                 mechanism: "NU".into(),
-                amount: "50.50".into(),
+                amount: Some("50.50".into()),
                 ..it.payments[0].clone()
             });
-            it.withholdings.push(ReceiptWithholding {
-                kind: "IRS".into(),
-                description: "Artigo 101.º do CIRS".into(),
-                amount: "25.00".into(),
-            });
+            withhold(it, 0, "IRS", "Artigo 101.º do CIRS", "25.00");
         })
         .await;
     let (page, is_original) = it.try_print_receipt(receipt.id).await.unwrap();
@@ -1132,7 +1143,7 @@ async fn a_receipt_has_all_that_the_law_asks() {
             "Documento Data Pago neste recibo",
             &format!("Fatura FT A/1 {date} 100,00 €"),
             &format!("Fatura FT A/2 {date} 25,50 €"),
-            "Retenção na fonte de IRS: Artigo 101.º do CIRS",
+            "Retenção na fonte de IRS: Artigo 101.º do CIRS (FT A/1)",
             &printed,
             &format!("ATCUD:{}", receipt.atcud),
             "Página 1 de 1",
@@ -1176,11 +1187,7 @@ async fn a_receipt_of_only_the_tax_says_that_nothing_came_in() {
     let receipt = it
         .receive(&lines, |it| {
             it.payments.clear();
-            it.withholdings.push(ReceiptWithholding {
-                kind: "IRC".into(),
-                description: "Artigo 94.º do CIRC".into(),
-                amount: "25.00".into(),
-            });
+            withhold(it, 0, "IRC", "Artigo 94.º do CIRC", "25.00");
         })
         .await;
     let (page, _) = it.try_print_receipt(receipt.id).await.unwrap();
@@ -1195,19 +1202,15 @@ async fn a_receipt_of_only_the_tax_says_that_nothing_came_in() {
 #[tokio::test]
 async fn a_receipt_adds_up_what_each_tax_withheld() {
     let mut it = printer().await;
-    let invoice = it.it.issue().await;
-    let lines = [(&invoice, "100.00")];
+    let (first, second) = (it.it.issue().await, it.it.issue().await);
+    let lines = [(&first, "60.00"), (&second, "40.00")];
     let receipt = it
         .receive(&lines, |it| {
-            it.payments[0].amount = "64.50".into();
-            let withheld = [("IRS", "20.00"), ("IS", "5.00"), ("IRS", "10.50")];
-            for ((kind, amount), law) in withheld.into_iter().zip(1..) {
-                it.withholdings.push(ReceiptWithholding {
-                    kind: kind.into(),
-                    description: format!("Lei {law}"),
-                    amount: amount.into(),
-                });
-            }
+            it.payments[0].amount = Some("64.50".into());
+            withhold(it, 0, "IRS", "Lei 1", "13.00");
+            withhold(it, 0, "IS", "Lei 2", "5.00");
+            withhold(it, 1, "IRS", "Lei 1", "7.00");
+            withhold(it, 1, "IRS", "Lei 3", "10.50");
         })
         .await;
     let (page, _) = it.try_print_receipt(receipt.id).await.unwrap();
@@ -1215,9 +1218,14 @@ async fn a_receipt_adds_up_what_each_tax_withheld() {
     let sums = ["IRS 30,50 €", "Imposto do Selo 5,00 €", "Recebido 64,50 €"];
     assert_has(after, &sums);
     assert_eq!(after.matches("Retenção na fonte de IRS 30,50 €").count(), 1);
-    let laws = ["IRS: Lei 1", "Imposto do Selo: Lei 2", "IRS: Lei 3"];
+    // Each law once, with the invoices that it's for.
+    let laws = [
+        "IRS: Lei 1 (FT A/1, FT A/2)",
+        "Imposto do Selo: Lei 2 (FT A/1)",
+        "IRS: Lei 3 (FT A/2)",
+    ];
     assert_has(&page, &laws);
-    for amount in ["20,00 €", "10,50 €"] {
+    for amount in ["13,00 €", "7,00 €", "20,00 €", "10,50 €"] {
         assert!(!page.contains(amount), "{amount}: {page}");
     }
 }

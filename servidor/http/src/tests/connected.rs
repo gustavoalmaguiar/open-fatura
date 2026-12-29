@@ -10,11 +10,11 @@ mod proposing;
 mod receiving;
 
 use super::common::made_up::made_up;
-use super::common::{ADMIN, APP, DETAILS, OWNER};
+use super::common::{ADMIN, APP, DETAILS, IssueAsSeen, OWNER};
 use super::*;
 use open_fatura_servidor::{
-    CancelReceiptRequest, Document, Issuer, ReceiptContent, ReceiptContentLine, ReceiptPayment,
-    ReceiptRequest, create_company,
+    CancelReceiptRequest, Document, Issuer, ReceiptContent, ReceiptContentLine,
+    ReceiptContentPayment, ReceiptRequest, create_company,
 };
 use sqlx::postgres::PgConnection;
 use sqlx::{AssertSqlSafe, Executor};
@@ -640,11 +640,11 @@ async fn an_invoice_that_was_paid_is_not_owed() {
         date: Some(invoice.date.clone()),
         lines: vec![ReceiptContentLine {
             document_id: invoice.id,
-            amount: "129.17".into(),
+            received: "129.17".into(),
         }],
-        payments: vec![ReceiptPayment {
+        payments: vec![ReceiptContentPayment {
             mechanism: "TB".into(),
-            amount: "129.17".into(),
+            amount: Some("129.17".into()),
             date: invoice.date.clone(),
         }],
         withholdings: Vec::new(),
@@ -655,9 +655,10 @@ async fn an_invoice_that_was_paid_is_not_owed() {
         session: &company.ana,
         receipt: Uuid::now_v7(),
         content: &content,
+        seen: None,
         confirmed: &[],
     };
-    it.issuer.issue_receipt(request).await.unwrap();
+    it.issuer.issue_as_seen(request).await.unwrap();
     assert_eq!(owed(&mut ana, invoice.id).await, json!(["0.00", "0.00"]));
     // The screens also know the series of the receipts.
     let got = ana.ask(Request::ListSeries, Value::Null).await;
