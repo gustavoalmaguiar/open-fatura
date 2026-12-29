@@ -8,14 +8,13 @@
 use crate::config::{Database, Outside};
 use crate::databases::{self, NONE};
 use crate::exports;
-use crate::listed;
+use crate::listed::List;
 use crate::log;
 use crate::services::{
     Check, Common, Patience, Rhythm, Services, TOO_SLOW, connect_to_all, glance,
 };
 use open_fatura_servidor::{Access, AccessError, Passwords, Producer};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 use tokio::select;
@@ -109,6 +108,16 @@ pub(crate) enum Glance<T> {
     Silent,
 }
 
+/// Databases that nobody could ever read. One could be of a company that seems lost.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Unread {
+    #[default]
+    None,
+    /// All of them can still be read soon, such as when Postgres has too many connections.
+    ForNow,
+    Some,
+}
+
 /// What the file that says which companies there should be shows about the ones that were found.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Count {
@@ -118,8 +127,39 @@ pub(crate) struct Count {
     pub not_listed: BTreeSet<Uuid>,
     /// Why nobody counted.
     pub not_counted: Option<String>,
-    /// The ones that nobody could ever read, and one could be of a company that seems lost.
-    unread: bool,
+    unread: Unread,
+}
+
+/// A line for the log.
+#[derive(Debug, PartialEq, Eq)]
+enum News {
+    Back(Uuid),
+    Lost(Uuid),
+    NotListed(Uuid),
+    NotCounted(String),
+}
+
+impl Count {
+    /// What the log doesn't have yet, or everything that is wrong if `all`.
+    fn news(&self, before: &Self, there: &BTreeSet<Uuid>, all: bool) -> Vec<News> {
+        let mut news = Vec::new();
+        // Nobody heard about the ones that could still be in a database that was only busy.
+        if before.unread != Unread::ForNow {
+            news.extend(before.lost.intersection(there).map(|it| News::Back(*it)));
+        }
+        if self.unread != Unread::ForNow {
+            let is_new = |it: &&Uuid| !before.lost.contains(it) || before.unread != self.unread;
+            let lost = self.lost.iter().filter(|it| all || is_new(it));
+            news.extend(lost.map(|it| News::Lost(*it)));
+        }
+        let is_new = |it: &&Uuid| !before.not_listed.contains(it);
+        let not_listed = self.not_listed.iter().filter(|it| all || is_new(it));
+        news.extend(not_listed.map(|it| News::NotListed(*it)));
+        if all || before.not_counted != self.not_counted {
+            news.extend(self.not_counted.clone().map(News::NotCounted));
+        }
+        news
+    }
 }
 
 #[derive(Default)]
@@ -129,7 +169,7 @@ struct Found {
     wrong: BTreeMap<String, Wrong>,
     /// If the last look failed, nobody knows which ones there are.
     looked: Option<(Instant, bool)>,
-    /// The last time that it went to the log.
+    /// With the last time that all of it went to the log.
     counted: Option<(Instant, Count)>,
 }
 
@@ -158,7 +198,7 @@ pub(crate) struct Companies {
     /// How the names of the databases start.
     prefix: Database,
     /// The file that says which companies there should be.
-    list: Option<PathBuf>,
+    list: Option<List>,
     common: Arc<Common>,
     found: Arc<Mutex<Found>>,
     /// By the name of the database. Nobody waits for anything with this locked.
@@ -186,7 +226,7 @@ impl Companies {
     pub async fn open(outside: &Outside, producer: Producer) -> Result<Self, String> {
         let companies = Self {
             prefix: outside.database.clone(),
-            list: outside.companies.clone(),
+            list: outside.companies.clone().map(List::new),
             common: Arc::new(Common::new(outside, producer)?),
             found: Arc::default(),
             open: Arc::default(),
@@ -202,7 +242,18 @@ impl Companies {
         if companies.places().is_empty() {
             let found = locked(&companies.found);
             let reasons: BTreeSet<_> = found.wrong.values().map(|it| it.reason.clone()).collect();
+            let lost = found.counted.iter().flat_map(|(_, it)| &it.lost);
+            let lost: Vec<_> = lost.map(|it| format!("  {it}")).collect();
             return Err(match reasons.is_empty() {
+                // Whoever creates it again has two with the same NIF when the old one comes back.
+                true if !lost.is_empty() => format!(
+                    "Faltam as bases de dados destas empresas, que estão no ficheiro de OPEN_FATURA_COMPANIES:\n{}\n\
+                     Confirme que OPEN_FATURA_DATABASE é o Postgres certo. Se for, traga-as de onde estão, ou reponha-as de \
+                     uma cópia como diz docs/servidor-http.md, em Uma empresa que desaparece. Não as crie \
+                     outra vez, ou o mesmo NIF ficava em duas bases de dados. Só se foram apagadas de propósito, tire as \
+                     linhas delas do ficheiro.",
+                    lost.join("\n")
+                ),
                 true => NONE.into(),
                 false => Vec::from_iter(reasons).join("\n\n"),
             });
@@ -252,6 +303,9 @@ impl Companies {
 
     /// Each one is written down as soon as it's read, so one that takes long doesn't hide the others.
     async fn look_now(&self, patience: Patience, everywhere: bool) -> Result<(), String> {
+        // Before the databases. Each company is written down after it has one, so one that is created meanwhile never
+        // looks lost.
+        let listed = self.listed().await;
         let databases = databases::names(&self.prefix, patience).await?;
         let mut new = {
             let mut found = locked(&self.found);
@@ -354,58 +408,82 @@ impl Companies {
             }
         }
         self.compare(&mut locked(&self.found));
-        self.count();
+        self.count(listed).await;
         Ok(())
     }
 
-    /// Compares the companies that were found with the ones that there should be. What changed goes in the log, and
-    /// what is still wrong once a day. It never keeps anyone from working.
-    fn count(&self) {
-        let listed = match &self.list {
-            Some(path) => listed::read(path),
-            None => Err("Falta OPEN_FATURA_COMPANIES.".into()),
+    async fn listed(&self) -> Result<BTreeSet<Uuid>, String> {
+        match &self.list {
+            Some(list) => list.read().await,
+            None => Err(
+                "Falta OPEN_FATURA_COMPANIES, o ficheiro com as empresas que deve haver.".into(),
+            ),
+        }
+    }
+
+    /// Compares the companies that were found with the ones that there should be. What is new goes in the log, and
+    /// all that is still wrong once a day. It never keeps anyone from working.
+    async fn count(&self, listed: Result<BTreeSet<Uuid>, String>) {
+        let (there, unread) = {
+            let found = locked(&self.found);
+            let said = found.places.iter().flat_map(|it| &it.said);
+            let there = said.flat_map(|it| &it.companies);
+            let there: BTreeSet<Uuid> = there.map(|(company, _)| *company).collect();
+            let mut unread = found
+                .places
+                .iter()
+                .filter(|it| it.said.is_none())
+                .peekable();
+            let passes = |it: &Place| it.wrong.as_ref().is_some_and(|it| it.passes);
+            let unread = match unread.peek().is_some() {
+                false => Unread::None,
+                true if unread.all(passes) => Unread::ForNow,
+                true => Unread::Some,
+            };
+            (there, unread)
+        };
+        // Again, for the ones that were written down while this looked.
+        let not_listed = match &listed {
+            Ok(listed) if !there.is_subset(listed) => {
+                self.listed().await.map(|now| &(&there - listed) - &now)
+            }
+            _ => Ok(BTreeSet::new()),
         };
         let mut found = locked(&self.found);
-        let count = match listed {
-            Ok(listed) => {
-                let said = found.places.iter().flat_map(|it| &it.said);
-                let there = said.flat_map(|it| &it.companies);
-                let there: BTreeSet<Uuid> = there.map(|(company, _)| *company).collect();
-                Count {
-                    lost: &listed - &there,
-                    not_listed: &there - &listed,
-                    not_counted: None,
-                    unread: found.places.iter().any(|it| it.said.is_none()),
-                }
-            }
-            Err(reason) => Count {
-                not_counted: Some(reason),
-                // Nobody forgets one that was already missing.
-                lost: found
-                    .counted
-                    .iter()
-                    .flat_map(|it| it.1.lost.clone())
-                    .collect(),
-                ..Count::default()
-            },
+        let before = found.counted.take();
+        let (at, before) = match before {
+            Some((at, count)) if at.elapsed() < COUNT_AGAIN => (Some(at), count),
+            // Nobody forgets one that was already missing.
+            Some((_, count)) => (None, count),
+            None => (None, Count::default()),
         };
-        let before = found
-            .counted
-            .as_ref()
-            .filter(|(at, _)| at.elapsed() < COUNT_AGAIN);
-        if before.is_some_and(|(_, it)| *it == count) {
-            return;
+        let all = at.is_none();
+        let (lost, not_listed, not_counted) = match (listed, not_listed) {
+            (Ok(listed), Ok(not_listed)) => (&listed - &there, not_listed, None),
+            (Ok(listed), Err(reason)) => (&listed - &there, BTreeSet::new(), Some(reason)),
+            (Err(reason), _) => (&before.lost - &there, BTreeSet::new(), Some(reason)),
+        };
+        let count = Count {
+            lost,
+            not_listed,
+            not_counted,
+            unread,
+        };
+        for news in count.news(&before, &there, all) {
+            match news {
+                News::Back(company) => log::company_back(company),
+                News::Lost(company) => log::company_lost(company, unread == Unread::Some),
+                News::NotListed(company) => log::company_not_listed(company),
+                News::NotCounted(reason) => log::nobody_counts(&reason),
+            }
         }
-        for company in &count.lost {
-            log::company_lost(*company, count.unread);
-        }
-        for company in &count.not_listed {
-            log::company_not_listed(*company);
-        }
-        if let Some(reason) = &count.not_counted {
-            log::nobody_counts(reason);
-        }
-        found.counted = Some((Instant::now(), count));
+        found.counted = Some((at.unwrap_or_else(Instant::now), count));
+    }
+
+    /// Whether its database should be there, and wasn't found.
+    fn is_lost(found: &Found, company: Uuid) -> bool {
+        let counted = found.counted.as_ref();
+        counted.is_some_and(|(_, it)| it.lost.contains(&company))
     }
 
     #[cfg(test)]
@@ -562,8 +640,7 @@ impl Companies {
             .filter(|it| it.said.is_none())
             .peekable();
         let passes = |it: &Place| it.wrong.as_ref().is_some_and(|it| it.passes);
-        let counted = found.counted.as_ref();
-        let is_lost = counted.is_some_and(|(_, it)| it.lost.contains(&company));
+        let is_lost = Self::is_lost(&found, company);
         match found.looked {
             Some((_, false)) => Err(NoCompany::Unavailable),
             // Its database is missing, and nobody should hear that their password is wrong because of that.
@@ -609,7 +686,7 @@ impl Companies {
     ) -> Glance<T> {
         let place = match self.known(company) {
             Ok(place) => place,
-            Err(NoCompany::Unknown) if !self.has_mysteries() => return Glance::Unknown,
+            Err(NoCompany::Unknown) if !self.has_mysteries(company) => return Glance::Unknown,
             Err(_) => return Glance::Silent,
         };
         let glancing = async {
@@ -626,10 +703,12 @@ impl Companies {
         }
     }
 
-    fn has_mysteries(&self) -> bool {
+    /// Whether nobody can say that there is no such company.
+    fn has_mysteries(&self, company: Uuid) -> bool {
         let found = locked(&self.found);
         let is_right = found.looked.is_some_and(|(_, is_right)| is_right);
-        !is_right || found.places.iter().any(|it| it.said.is_none())
+        let is_unread = found.places.iter().any(|it| it.said.is_none());
+        !is_right || is_unread || Self::is_lost(&found, company)
     }
 
     /// The connections of the company, which stay open while someone has them. Don't keep them while waiting for
@@ -821,5 +900,51 @@ fn look_again(found: &Mutex<Found>, place: &Database) {
     let mut found = locked(found);
     if let Some(it) = found.places.iter_mut().find(|it| it.database == *place) {
         it.look_again = true;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn count(lost: &[u128], unread: Unread) -> Count {
+        Count {
+            lost: lost.iter().map(|it| Uuid::from_u128(*it)).collect(),
+            unread,
+            ..Count::default()
+        }
+    }
+
+    #[test]
+    fn the_log_only_has_what_is_new() {
+        let lost = |it: u128| News::Lost(Uuid::from_u128(it));
+        let none = BTreeSet::new();
+        let (nothing, two) = (Count::default(), count(&[1, 2], Unread::None));
+        assert_eq!(two.news(&nothing, &none, false), [lost(1), lost(2)]);
+        assert_eq!(two.news(&two, &none, false), []);
+        assert_eq!(two.news(&two, &none, true), [lost(1), lost(2)]);
+        // One came back, and nobody repeats the other.
+        let back = BTreeSet::from([Uuid::from_u128(1)]);
+        let one = count(&[2], Unread::None);
+        assert_eq!(
+            one.news(&two, &back, false),
+            [News::Back(Uuid::from_u128(1))]
+        );
+        // A database that is only busy could be theirs. Until it can be read, nobody tells anyone to do something.
+        let busy = count(&[1, 2], Unread::ForNow);
+        assert_eq!(busy.news(&nothing, &none, true), []);
+        assert_eq!(one.news(&busy, &back, false), [lost(2)]);
+        // What to do is another thing when some can't be read.
+        let unread = count(&[1, 2], Unread::Some);
+        assert_eq!(two.news(&unread, &none, false), [lost(1), lost(2)]);
+        let broken = Count {
+            not_counted: Some("x".into()),
+            ..Count::default()
+        };
+        assert_eq!(
+            broken.news(&nothing, &none, false),
+            [News::NotCounted("x".into())]
+        );
+        assert_eq!(broken.news(&broken, &none, false), []);
     }
 }

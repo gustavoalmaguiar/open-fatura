@@ -16,6 +16,7 @@ use open_fatura_servidor::{
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use sqlx::postgres::PgConnection;
+use std::collections::BTreeSet;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, IsTerminal, Write};
 use std::os::unix::fs::OpenOptionsExt;
@@ -329,6 +330,35 @@ fn unread(found: &Installation) -> String {
     lines.join("\n")
 }
 
+/// One that should be there and isn't could have the same NIF, and nobody would know until it comes back. `listed` has
+/// to be read before looking for them, or one that someone is creating would seem to be missing.
+fn none_missing(found: &Installation, listed: &BTreeSet<Uuid>) -> Result<(), String> {
+    let missing = missing(found, listed);
+    if missing.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "{MISSING}, e uma delas pode já ter este NIF:\n{missing}\n{BRING_THEM}\n{NOTHING_DONE}"
+    ))
+}
+
+const MISSING: &str =
+    "Faltam as bases de dados destas empresas, que estão no ficheiro de OPEN_FATURA_COMPANIES";
+const BRING_THEM: &str = "Se ficaram noutro servidor, traga-as primeiro. Se são de outra instalação, use outro \
+                          ficheiro para esta. Só se foram apagadas ou postas de lado de propósito, tire as linhas \
+                          delas do ficheiro.";
+
+/// One in each line.
+fn missing(found: &Installation, listed: &BTreeSet<Uuid>) -> String {
+    // One of those could be any of them, and that is already said.
+    if !found.unread.is_empty() {
+        return String::new();
+    }
+    let there: BTreeSet<Uuid> = found.companies.iter().map(|it| it.company).collect();
+    let missing = (listed - &there).into_iter().map(|it| format!("  {it}"));
+    Vec::from_iter(missing).join("\n")
+}
+
 /// A database for this company, and what keeps anyone else from creating one until it's done. Or what to say
 /// if the company already exists.
 async fn room_for(
@@ -626,6 +656,14 @@ impl Terminal<'_> {
         }
     }
 
+    /// The companies that there should be. None if nobody chose a file for them.
+    fn listed(&self) -> Result<BTreeSet<Uuid>, String> {
+        let Some(path) = &self.companies else {
+            return Ok(BTreeSet::new());
+        };
+        listed::read(path).map_err(|reason| format!("{reason} {NOTHING_DONE}"))
+    }
+
     async fn create_company(
         &mut self,
         options: &Options,
@@ -637,6 +675,7 @@ impl Terminal<'_> {
         if let Some(path) = &self.companies {
             listed::can_add(path).map_err(|reason| format!("{reason} {NOTHING_DONE}"))?;
         }
+        let listed = self.listed()?;
         let found = databases::find(database).await?;
         let company = match &options.from {
             Some(path) => read_file(path)?,
@@ -647,6 +686,7 @@ impl Terminal<'_> {
         if let Some(there) = has_nif(&found, &company.nif)? {
             return Ok(Ending::AlreadyThere(there));
         }
+        none_missing(&found, &listed)?;
         let details = company.details();
         let Administrator { user_code, name } = &company.administrator;
         self.say(&format!(
@@ -1090,7 +1130,10 @@ impl Terminal<'_> {
         options: &Options,
         database: &Database,
     ) -> Result<(), String> {
+        // An installation from before this file has to see its companies, to write them there.
+        let should_be = self.listed().unwrap_or_default();
         let found = databases::find(database).await?;
+        let missing = missing(&found, &should_be);
         let companies = &found.companies;
         let mut listed = Vec::new();
         for company in companies {
@@ -1110,6 +1153,11 @@ impl Terminal<'_> {
                     unread(&found)
                 ));
             }
+            if !missing.is_empty() {
+                return Err(format!(
+                    "{MISSING}, por isso a lista não está completa:\n{missing}"
+                ));
+            }
             return self.say(&escaped(&text));
         }
         if !found.unread.is_empty() {
@@ -1118,7 +1166,10 @@ impl Terminal<'_> {
                 unread(&found)
             ))?;
         }
-        if listed.is_empty() && found.unread.is_empty() {
+        if !missing.is_empty() {
+            self.say(&format!("{MISSING}:\n{missing}\n{BRING_THEM}"))?;
+        }
+        if listed.is_empty() && found.unread.is_empty() && missing.is_empty() {
             return self.say("Ainda não há empresas. Para criar uma: open-fatura create-company");
         }
         for company in &listed {

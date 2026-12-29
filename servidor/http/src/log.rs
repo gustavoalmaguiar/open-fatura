@@ -230,15 +230,26 @@ pub(crate) fn nobody_counts(reason: &str) {
 }
 
 /// It should be there, and it was not found. Someone deleted its database, gave it another name or didn't bring it
-/// from another server.
-pub(crate) fn company_lost(company: Uuid, unread: bool) {
-    let maybe = match unread {
-        true => " Pode ser uma das que não se conseguem ler.",
-        false => "",
+/// from another server. Or it's one that can't be read, and then an old copy would only make it worse.
+pub(crate) fn company_lost(company: Uuid, is_there_unread: bool) {
+    let what_to_do = match is_there_unread {
+        true => {
+            "Pode ser uma das que não se conseguem ler: veja primeiro essas, e não reponha nenhuma cópia até saber."
+        }
+        false => {
+            "Se mudou de nome ou ficou noutro servidor, traga essa. Se só houver uma cópia, reponha-a e encerre as séries \
+             antes de emitir. Só se foi apagada ou posta de lado de propósito, tire a linha dela do ficheiro. Está em \
+             docs/servidor-http.md, em Uma empresa que desaparece."
+        }
     };
     write(format!(
-        "Falta a base de dados da empresa {company}, que está no ficheiro de OPEN_FATURA_COMPANIES.{maybe} Reponha-a \
-         de uma cópia. Só se foi apagada de propósito, tire a linha dela do ficheiro."
+        "Falta a base de dados da empresa {company}, que está no ficheiro de OPEN_FATURA_COMPANIES. {what_to_do}"
+    ));
+}
+
+pub(crate) fn company_back(company: Uuid) {
+    write(format!(
+        "A base de dados da empresa {company} já não falta."
     ));
 }
 

@@ -1104,3 +1104,34 @@ async fn a_company_that_was_not_written_down_says_so() {
     );
     desk.join(&code_in(&said), "rita").await.unwrap();
 }
+
+/// One that is missing could have this NIF, and then neither would open when it comes back.
+#[tokio::test]
+async fn no_company_is_created_while_one_is_missing() {
+    let mut desk = Desk::new().await;
+    desk.create().await;
+    let lost = Uuid::from_u128(7);
+    crate::listed::add(&desk.list(), lost).unwrap();
+    let (result, _) = desk.run(Name::CreateCompany, &[], &other(OTHER_NIF)).await;
+    let reason = result.unwrap_err();
+    assert!(
+        reason.contains(&lost.to_string()) && reason.contains("Nada foi feito"),
+        "{reason}"
+    );
+    assert_eq!(desk.databases().await.len(), 1);
+    // Nobody takes the list for whole.
+    let (result, said) = desk.run(Name::ListCompanies, &[], "").await;
+    result.unwrap();
+    assert!(
+        said.contains(&lost.to_string()) && said.contains("599999993"),
+        "{said}"
+    );
+    let (result, said) = desk.run(Name::ListCompanies, &["--json"], "").await;
+    assert!(result.unwrap_err().contains(&lost.to_string()) && said.is_empty());
+    // An installation from before the file still sees its companies.
+    fs::remove_file(desk.list()).unwrap();
+    desk.run(Name::ListCompanies, &["--json"], "")
+        .await
+        .0
+        .unwrap();
+}

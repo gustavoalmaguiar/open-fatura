@@ -86,7 +86,7 @@ impl Running {
         );
         // Everyone works without the list of companies, and whoever reads this knows that nobody counts them.
         let line = running.next_line();
-        assert!(line.contains("Não foi possível ler o ficheiro"), "{line}");
+        assert!(line.contains("OPEN_FATURA_COMPANIES não existe"), "{line}");
         let line = running.next_line();
         running.address = line.trim().strip_prefix("ready at ").unwrap().into();
         running

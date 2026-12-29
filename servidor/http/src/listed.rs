@@ -5,20 +5,74 @@
 
 use std::collections::BTreeSet;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Seek, SeekFrom, Write};
-use std::path::Path;
+use std::io::{self, ErrorKind, Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
+use std::time::Duration;
+use tokio::sync::oneshot;
+use tokio::time::timeout;
 use uuid::Uuid;
+
+/// It's a small file. One that takes longer is in a disk that stopped.
+const READING_TAKES: Duration = Duration::from_secs(5);
+const STUCK: &str = "O ficheiro de OPEN_FATURA_COMPANIES não responde.";
+
+/// The file, for whoever can't wait for it. Nobody can give up a read of a disk that stopped, so it has a thread of its
+/// own, which doesn't keep the program from ending. There is never more than one.
+#[derive(Debug, Clone)]
+pub(crate) struct List {
+    path: PathBuf,
+    is_reading: Arc<AtomicBool>,
+}
+
+impl List {
+    pub fn new(path: PathBuf) -> Self {
+        let is_reading = Arc::default();
+        Self { path, is_reading }
+    }
+
+    pub async fn read(&self) -> Result<BTreeSet<Uuid>, String> {
+        if self.is_reading.swap(true, Ordering::AcqRel) {
+            return Err(STUCK.into());
+        }
+        let (done, wait) = oneshot::channel();
+        let (path, is_reading) = (self.path.clone(), Arc::clone(&self.is_reading));
+        let started = thread::Builder::new().spawn(move || {
+            let read = read(&path);
+            is_reading.store(false, Ordering::Release);
+            let _ = done.send(read);
+        });
+        if started.is_err() {
+            self.is_reading.store(false, Ordering::Release);
+        }
+        match timeout(READING_TAKES, wait).await {
+            Ok(Ok(read)) => read,
+            _ => Err(STUCK.into()),
+        }
+    }
+}
 
 /// The reason why it can't be read is in Portuguese, for the log.
 pub(crate) fn read(path: &Path) -> Result<BTreeSet<Uuid>, String> {
-    let text = fs::read_to_string(path)
-        .map_err(|error| format!("Não foi possível ler o ficheiro: {}.", error.kind()))?;
+    let text = fs::read_to_string(path).map_err(|error| match error.kind() {
+        ErrorKind::NotFound => "O ficheiro de OPEN_FATURA_COMPANIES não existe. Crie-o vazio, por exemplo com touch, e o \
+                                serve diz nos registos que linhas lhe faltam."
+            .into(),
+        ErrorKind::PermissionDenied => {
+            "Esta conta do sistema não pode ler o ficheiro de OPEN_FATURA_COMPANIES.".into()
+        }
+        other => format!("Não foi possível ler o ficheiro de OPEN_FATURA_COMPANIES: {other}."),
+    })?;
     let lines = text.lines().enumerate();
     let lines = lines.filter(|(_, line)| !line.trim().is_empty());
     let read = |(number, line): (usize, &str)| {
-        // Without half of a line, nobody would know that a company is missing.
-        Uuid::try_parse(line.trim())
-            .map_err(|_| format!("A linha {} não é um identificador de empresa.", number + 1))
+        // Whatever comes after the identifier is for another version. But with half of one, nobody would know that a
+        // company is missing.
+        let id = line.split_whitespace().next().unwrap_or_default();
+        Uuid::try_parse(id)
+            .map_err(|_| format!("No ficheiro de OPEN_FATURA_COMPANIES, a linha {} não é um identificador de empresa. Corrija-a.", number + 1))
     };
     lines.map(read).collect()
 }
@@ -76,6 +130,8 @@ mod tests {
         add(&path, all[1]).unwrap();
         add(&path, all[2]).unwrap();
         assert_eq!(read(&path).unwrap(), BTreeSet::from(all));
+        fs::write(&path, format!("{} something else\n", all[0])).unwrap();
+        assert_eq!(read(&path).unwrap(), BTreeSet::from([all[0]]));
         fs::write(&path, format!("{}\n{}", all[0], &text[..20])).unwrap();
         assert!(read(&path).unwrap_err().contains("linha 2"));
         assert!(can_add(&folder).is_err());

@@ -768,9 +768,9 @@ pub(crate) async fn begin(
 ///
 /// Postgres keeps the plan of each query in the connection. One made when the company had a few documents reads all
 /// of them over and over after it grows, until Postgres counts them again. So no transaction uses the plans of
-/// another one. They are still kept until the end of it, for what it asks many times. `plan_cache_mode = force_custom_plan` isn't enough:
-/// a query without parameters still uses the plan that was kept, and the company comes from a function. It
-/// would also plan again for each document.
+/// another one. They are still kept until the end of it, for what it asks many times.
+/// `plan_cache_mode = force_custom_plan` isn't enough: a query without parameters still uses the plan that was kept,
+/// and the company comes from a function. It would also plan again for each document.
 pub(crate) async fn begin_as(
     pool: &PgPool,
     kind: &'static str,
