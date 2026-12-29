@@ -76,6 +76,12 @@ O que é só de um programa, como a maneira de guardar a chave ou o desenho da p
 
 **O servidor e os programas só se servem do mesmo commit deste pacote.** Um campo novo na folha chega para um programa mais antigo acabar com `1`, sem PDF. É de propósito: é melhor uma fatura por imprimir do que uma sem a informação que falta.
 
+**A exceção é `lists`, e só nos originais.** São as listas compridas que vão por baixo do que está depois do total: num recibo, quanto se reteve de cada fatura.
+
+- **Quem imprime mede, e desenha tudo ou recusa.** Se com as listas o total não ficar na última página (Despacho n.º 8632/2014, 2.2.11), o programa acaba com `1`, sem PDF, e a razão é exatamente `no room for the lists`. Nunca tira uma parte. É assim que o servidor sabe o que está no papel.
+- **No original**, se for essa a razão, o servidor pede outra folha só com as somas, que diz a quem se pede o resto. Faz o mesmo com um programa mais antigo, que recusa a folha porque não conhece o campo. Por qualquer outra razão, o original não sai: uma avaria não pode passar por falta de espaço, porque as 2.ªs vias ficavam assim para sempre. E um servidor mais antigo não manda as listas. Por isso, **para tirar originais, estes dois podem mudar em dias diferentes**.
+- **Numa 2.ª via, não.** Tem de ter o mesmo que o original (2.2.15), por isso o servidor guarda se ele levou a lista, e pede sempre a mesma versão. Se o programa não a conseguir desenhar, a 2.ª via não sai, e o registo do servidor diz `the printing program can't draw the lists that the original has`. **Nunca voltes a um programa anterior às listas** depois de tirar originais com elas. E um programa novo que tenha menos espaço na página não consegue repetir as maiores.
+
 Se mudares o protocolo:
 
 1. Muda os tipos ou os limites, e junta a verificação que falha a quem não os cumprir.

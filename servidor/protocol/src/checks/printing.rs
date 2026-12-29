@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use crate::letters::{EMPTY_BOX, can_print};
-use crate::printing::{LONGEST_QR, LONGEST_REASON, REFUSED, Row, Sheet, is_whole};
+use crate::printing::{LONGEST_QR, LONGEST_REASON, List, NO_ROOM, REFUSED, Row, Sheet, is_whole};
 use hayro::hayro_interpret::InterpreterSettings;
 use hayro::hayro_syntax::Pdf;
 use hayro::{RenderCache, RenderSettings, render};
@@ -25,6 +25,7 @@ pub fn printing_program(program: &Path, qr: QrCode) {
     program.the_qr_code_says_what_the_server_sent();
     program.every_page_says_what_the_law_asks();
     program.the_total_is_on_the_last_page_after_long_lists();
+    program.prints_a_whole_list_or_refuses_it();
     program.text_is_only_text();
     program.leaves_out_what_nobody_sees();
     program.prints_every_letter_of_the_list();
@@ -78,6 +79,7 @@ fn sheet(descriptions: &[&str]) -> Sheet {
         ],
         after_total: vec![("Retenção de IRS".into(), "25,00 €".into())],
         payments: vec![("Cheque".into(), "98,00 €".into())],
+        lists: vec![],
         signature: "AbCd".into(),
         atcud: "ATCUD:FORM0001-1".into(),
         qr: QR.into(),
@@ -173,13 +175,14 @@ impl Program<'_> {
         pages.iter().map(|it| squeeze(it)).collect()
     }
 
-    fn assert_refuses(&self, input: &[u8], what: &str) {
+    fn assert_refuses(&self, input: &[u8], what: &str) -> String {
         let output = self.run(input);
         assert_eq!(output.status.code(), Some(REFUSED.into()), "{what}");
         assert!(output.stdout.is_empty(), "{what}");
         let why = String::from_utf8(output.stderr).unwrap();
         let length = u64::try_from(why.len()).unwrap();
         assert!((2..=LONGEST_REASON).contains(&length), "{what}: {why}");
+        why
     }
 
     /// On the last page, with the totals.
@@ -309,6 +312,56 @@ impl Program<'_> {
         }
     }
 
+    /// The same place of the law, and 2.2.15: the server has to know what is on the paper.
+    fn prints_a_whole_list_or_refuses_it(&self) {
+        for (lines, payments, invoices) in [
+            (1, 1, 5),
+            (25, 1, 5),
+            (25, 150, 5),
+            (1, 1, 400),
+            (25, 1, 400),
+        ] {
+            let mut sheet = sheet(&vec!["Consultoria"; lines]);
+            let payment = |it| (format!("Cheque n.º {it}."), format!("{it},07 €"));
+            sheet.payments = (1..=payments).map(payment).collect();
+            sheet
+                .after_total
+                .push(("Recebido".into(), "98,00 €".into()));
+            let items = |from: usize| {
+                let item = |it| (format!("Da fatura n.º {it}."), format!("{it},03 €"));
+                (from..from + invoices).map(item).collect()
+            };
+            let list = |name: &str, from| List {
+                under: 0,
+                name: name.into(),
+                items: items(from),
+            };
+            sheet.lists = vec![list("Pela lei um", 1), list("", 1001)];
+            if invoices > 100 {
+                let sheet = serde_json::to_vec(&sheet).unwrap();
+                // The server only prints it without them if it's for this.
+                let why = self.assert_refuses(&sheet, "a list too long");
+                assert_eq!(why.trim_end(), NO_ROOM);
+                continue;
+            }
+            let pages = self.pages(&sheet);
+            let (last, before) = pages.split_last().unwrap();
+            let total = squeeze("Total 123,00 €");
+            assert!(before.iter().all(|it| !it.contains(&total)), "{before:?}");
+            // Under what they are of, and before what comes next.
+            let (_, after) = last.split_once(&total).unwrap();
+            let (_, after) = after
+                .split_once(&squeeze("Retenção de IRS 25,00 €"))
+                .unwrap();
+            let (lists, _) = after.split_once(&squeeze("Recebido 98,00 €")).unwrap();
+            assert_has(lists, &["Pela lei um"]);
+            for (name, amount) in sheet.lists.iter().flat_map(|it| &it.items) {
+                let item = squeeze(&format!("{name} {amount}"));
+                assert_eq!(lists.matches(&item).count(), 1, "{item}: {last}");
+            }
+        }
+    }
+
     /// It comes from customers, and from files of other programs.
     fn text_is_only_text(&self) {
         let hostile = [
@@ -373,6 +426,15 @@ impl Program<'_> {
         refuses("nobody", &|it| it.issuer.clear());
         refuses("for nobody", &|it| it.customer.clear());
         refuses("no total", &|it| it.totals.clear());
+        let list = |under, items: &[(&str, &str)]| {
+            let items = items.iter().map(|it| (it.0.into(), it.1.into()));
+            let (name, items) = (String::new(), items.collect());
+            vec![List { under, name, items }]
+        };
+        refuses("a list of nothing", &|it| it.lists = list(0, &[]));
+        refuses("a list under nothing", &|it| {
+            it.lists = list(1, &[("A", "1")])
+        });
         refuses("no QR code", &|it| it.qr.clear());
         refuses("long QR code", &|it| it.qr = "x".repeat(LONGEST_QR + 1));
         let good = serde_json::to_string(&sheet(&["Consultoria"])).unwrap();
