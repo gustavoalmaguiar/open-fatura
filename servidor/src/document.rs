@@ -4,8 +4,8 @@ use crate::draft::VatCorrection;
 use crate::saft::{decimal, tax};
 use open_fatura_motor::saft::{Address, Customer, InvoiceType, SaftError};
 use open_fatura_motor::{
-    AnyLine, Decimal, DocumentNumber, IssuedDocument, Line, LineTax, TaxSummary, Totals,
-    VatOnlyLine, line_net, parse_decimal, to_cents, totals,
+    AnyLine, Credited, Decimal, DocumentNumber, IssuedDocument, Line, LineTax, TaxSummary, Totals,
+    VatOnlyLine, credit_note_totals, line_net, parse_decimal, to_cents, totals,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -226,6 +226,43 @@ pub(crate) fn lines_add_up(lines: &[LineAmounts], net: Decimal) -> bool {
     sum == Some(net)
 }
 
+/// In euros. The largest total has 13 digits before the cents.
+const FAR_MORE: i64 = 1_000_000_000_000_000;
+
+/// The cents of a credit note that come from the ones before it, and not from its lines (docs/duvidas-at.md, 7.1).
+/// Below zero if it has less than its lines. If both are zero, they only go from one rate to another.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Settled {
+    pub net: String,
+    pub vat: String,
+}
+
+/// `None` if the totals are what the lines give by themselves.
+pub(crate) fn settled(lines: &[MotorLine], sums: &Totals) -> Option<Settled> {
+    // The lines of a note can need more digits together than there are. Then they count as in the note, with
+    // nothing before it and far more left than any document has.
+    let first = |tax: &TaxSummary| Credited {
+        tax: LineTax {
+            tax_region: tax.tax_region,
+            vat_category: tax.vat_category,
+            vat_percent: tax.vat_percent,
+        },
+        net: Decimal::ZERO,
+        base: Decimal::ZERO,
+        vat: Decimal::ZERO,
+        net_left: Decimal::from(FAR_MORE),
+        base_left: Decimal::from(FAR_MORE),
+        vat_left: Decimal::from(FAR_MORE),
+    };
+    let shortened = || credit_note_totals(lines, &sums.taxes.iter().map(first).collect::<Vec<_>>());
+    let alone = totals(lines).or_else(|_| shortened()).ok();
+    let alone = alone.filter(|alone| alone != sums)?;
+    Some(Settled {
+        net: sums.net.checked_sub(alone.net)?.to_string(),
+        vat: sums.vat.checked_sub(alone.vat)?.to_string(),
+    })
+}
+
 /// A line that corrects only the VAT. `quantity` and the other amounts are the ones of
 /// `vat_to_correct`, in the database.
 pub(crate) fn vat_only_line(
@@ -348,6 +385,13 @@ impl Document {
         parse_decimal(&self.net).is_some_and(|net| lines_add_up(&self.line_amounts(), net))
     }
 
+    /// What this note settles. No other kind of document does.
+    pub fn settled(&self) -> Option<Settled> {
+        let is_credit = self.kind() == Some(InvoiceType::CreditNote);
+        let lines = is_credit.then(|| self.motor_lines().ok()).flatten()?;
+        settled(&lines, &self.motor_totals().ok()?)
+    }
+
     /// The totals that were signed. They aren't worked out again (Despacho n.º 8632/2014, 2.6.7).
     pub(crate) fn motor_totals(&self) -> Result<Totals, SaftError> {
         let taxes = self.taxes.iter().map(|it| {
@@ -396,7 +440,7 @@ impl Document {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
-    use open_fatura_motor::{TaxRegion, VatCategory};
+    use open_fatura_motor::{TaxRegion, TotalsError, VatCategory};
 
     /// A document that was issued always shows, even with a line that the engine would now refuse.
     #[test]
@@ -519,5 +563,47 @@ mod tests {
             note.hash(),
             "48b42846dc2785ae6ca7d9a42c4e1fecf8a9011979800851ee723ca9b4e8068b"
         );
+    }
+    /// Together, these lines need 30 digits. The PDF still has to say which cent isn't theirs.
+    #[test]
+    fn a_note_with_too_many_digits_says_what_it_settles() {
+        let dec = |text: &str| parse_decimal(text).unwrap();
+        let tax = LineTax {
+            tax_region: TaxRegion::MAINLAND,
+            vat_category: VatCategory::Normal,
+            vat_percent: dec("23"),
+        };
+        let line = |quantity: &str, unit_price: &str| {
+            MotorLine::Sale(Line {
+                quantity: dec(quantity),
+                unit_price: dec(unit_price),
+                discount_percent: Decimal::ZERO,
+                tax_region: tax.tax_region,
+                vat_category: tax.vat_category,
+                vat_percent: tax.vat_percent,
+            })
+        };
+        // 100000.0202..., with 23000.0046... of VAT.
+        let lines = [
+            line("1", "100000.005"),
+            line("0.1234567890123", "0.12345678901"),
+        ];
+        assert_eq!(totals(&lines), Err(TotalsError::TooPrecise));
+        for (base_left, expected) in [("100000.01", Some("-0.01")), ("100000.02", None)] {
+            let before = Credited {
+                tax,
+                net: Decimal::ZERO,
+                base: Decimal::ZERO,
+                vat: Decimal::ZERO,
+                net_left: dec("100000.0202415787"),
+                base_left: dec(base_left),
+                vat_left: dec("23000.00"),
+            };
+            let sums = credit_note_totals(&lines, &[before]).unwrap();
+            assert_eq!(sums.net, dec(base_left));
+            let found = settled(&lines, &sums);
+            assert_eq!(found.as_ref().map(|it| &*it.net), expected);
+            assert!(found.is_none_or(|it| it.vat == "0.00"));
+        }
     }
 }

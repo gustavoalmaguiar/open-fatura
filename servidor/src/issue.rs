@@ -14,7 +14,7 @@ use crate::writing::begin_to_write;
 use open_fatura_motor::saft::{Address, InvoiceStatus, InvoiceType, SaftError};
 use open_fatura_motor::{
     Amounts, Clock, Decimal, DocumentNumber, ExemptionReason, LastDocument, NextDocument,
-    NumberingError, PublicKey, QrError, QrFields, SeriesState, SignedFields, Totals, totals,
+    NumberingError, PublicKey, QrError, QrFields, SeriesState, SignedFields, Totals,
 };
 use sqlx::postgres::{PgConnection, PgPool, PgRow};
 use sqlx::types::Json;
@@ -492,7 +492,7 @@ impl Issuer {
         }
         content.check_corrections()?;
         let lines = content.motor_lines()?;
-        let totals = totals(&lines).map_err(SaftError::from)?;
+        let totals = content.totals(&lines).map_err(SaftError::from)?;
 
         let series = Series::lock(&mut tx, content.series_id).await?;
         if series.stopped {

@@ -2,9 +2,13 @@
 use crate::document::{DocumentLine, DocumentTax, MotorLine, sha256, vat_only_line};
 use crate::issue::{CorrectionError, FINAL_CONSUMER_NIF, IssueError};
 use open_fatura_motor::saft::{InvoiceType, SaftError};
-use open_fatura_motor::{ExemptionReason, Line, LineTax, TaxRegion, VatCategory, parse_decimal};
+use open_fatura_motor::{
+    Credited, Decimal, ExemptionReason, Line, LineTax, TaxRegion, Totals, TotalsError, VatCategory,
+    credit_note_totals, parse_decimal,
+};
 use serde::{Deserialize, Serialize};
-use sqlx::postgres::PgConnection;
+use sqlx::Row;
+use sqlx::postgres::{PgConnection, PgRow};
 use sqlx::types::Json;
 use uuid::Uuid;
 
@@ -53,6 +57,10 @@ pub struct DraftCorrection {
     pub left: Vec<DocumentTax>,
     /// The numbers of all the notes that still count. One that adds something doesn't show above.
     pub notes: Vec<String>,
+    /// What the engine needs to give this note the cents of the ones before it. Empty in a debit note. It
+    /// isn't in the fingerprint, which already changes with the notes above.
+    #[serde(skip)]
+    pub(crate) so_far: Vec<Credited>,
 }
 
 /// The line of the invoice that a line of a note corrects.
@@ -134,6 +142,61 @@ pub struct DraftProduct {
     pub unit: String,
 }
 
+/// An amount that the database worked out. It can have more digits than a `Decimal`, and then the last ones go.
+/// They are zeros, or far below a cent.
+pub(crate) fn added_up(text: &str) -> Option<Decimal> {
+    parse_decimal(text).or_else(|| {
+        let (whole, fraction) = text.split_once('.')?;
+        let shorter = (1..fraction.len())
+            .rev()
+            .filter_map(|end| fraction.get(..end));
+        shorter
+            .map(|fraction| format!("{whole}.{fraction}"))
+            .find_map(|text| parse_decimal(&text))
+    })
+}
+
+/// What the credit notes that count took from an invoice at each rate, and what they left.
+pub(crate) async fn so_far(
+    tx: &mut PgConnection,
+    invoice: Uuid,
+) -> Result<Vec<Credited>, sqlx::Error> {
+    let rows = sqlx::query(
+        "select c.tax_region, c.vat_category, array[
+             c.vat_percent, c.net, c.base, c.vat, c.net_left, c.base_left, c.vat_left
+         ]::text[] as amounts
+         from credited_so_far($1, null) c",
+    )
+    .bind(invoice)
+    .fetch_all(tx)
+    .await?;
+    let read = |row: PgRow| {
+        let invalid = |what: &str| sqlx::Error::Decode(format!("not {what}").into());
+        let region: String = row.try_get("tax_region")?;
+        let category: String = row.try_get("vat_category")?;
+        let amounts: Vec<String> = row.try_get("amounts")?;
+        let amounts: Option<Vec<_>> = amounts.iter().map(|it| parse_decimal(it)).collect();
+        let amounts = amounts.and_then(|it| <[_; 7]>::try_from(it).ok());
+        let [vat_percent, net, base, vat, net_left, base_left, vat_left] =
+            amounts.ok_or_else(|| invalid("an amount"))?;
+        Ok(Credited {
+            tax: LineTax {
+                tax_region: TaxRegion::from_code(&region).ok_or_else(|| invalid("a region"))?,
+                vat_category: VatCategory::from_code(&category)
+                    .ok_or_else(|| invalid("a kind of VAT"))?,
+                vat_percent,
+            },
+            net,
+            base,
+            vat,
+            net_left,
+            base_left,
+            vat_left,
+        })
+    };
+    rows.into_iter().map(read).collect()
+}
+
 impl Draft {
     /// Changes if anything above does. Whoever issues sends the one of the draft they saw, so that
     /// nobody issues something else that was saved in the meantime.
@@ -148,9 +211,39 @@ impl Draft {
     ) -> Result<Option<Self>, sqlx::Error> {
         let draft: Option<Json<Self>> = sqlx::query_scalar("select shown_draft_json($1)")
             .bind(draft)
-            .fetch_one(tx)
+            .fetch_one(&mut *tx)
             .await?;
-        Ok(draft.map(|Json(draft)| draft))
+        let Some(Json(mut draft)) = draft else {
+            return Ok(None);
+        };
+        draft.read_so_far(tx).await?;
+        Ok(Some(draft))
+    }
+
+    /// Reads what the other credit notes took from the invoice, if this is a credit note.
+    pub(crate) async fn read_so_far(&mut self, tx: &mut PgConnection) -> Result<(), sqlx::Error> {
+        let Some(invoice) = &mut self.corrects else {
+            return Ok(());
+        };
+        // A debit note takes nothing.
+        let is_credit: bool = sqlx::query_scalar(
+            "select coalesce((
+                 select kind = 'NC' from series where company_id = current_company() and id = $1
+             ), false)",
+        )
+        .bind(self.series_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if is_credit {
+            invoice.so_far = so_far(tx, invoice.id).await?;
+        }
+        Ok(())
+    }
+
+    /// What the document would charge.
+    pub(crate) fn totals(&self, lines: &[MotorLine]) -> Result<Totals, TotalsError> {
+        let so_far = self.corrects.as_ref().map(|it| &it.so_far[..]);
+        credit_note_totals(lines, so_far.unwrap_or_default())
     }
 
     /// If this is a note, every line has to correct one of the invoice (Despacho n.º 8632/2014, 1.4),
