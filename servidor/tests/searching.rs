@@ -361,6 +361,122 @@ async fn a_number_in_another_writing_is_never_guessed() {
     }
 }
 
+/// The pieces of a number are together, and two numbers are apart. A right one is found by itself.
+#[tokio::test]
+async fn numbers_that_are_side_by_side_are_not_one() {
+    let it = setup().await;
+    add_with(
+        &it,
+        &[
+            ("Canalizador 912345678 - 913456789", "A", None),
+            ("Pintor 912345678 913456789", "B", None),
+            ("Eletricista 912345678/913456789", "D", None),
+            ("Vidraceiro 912 345 678 913 456 789", "E", None),
+            ("Jardineiro 912 345 678 – 913 456 789", "F", None),
+            ("Obra 123 - 25/11/2026", "G", None),
+            ("Reforma 1 - 25/11/2026", "H", None),
+            ("Armazém 1000 - 20000", "I", None),
+            ("Pedreiro 15 912 345 678 25-11-2026", "J", None),
+            ("Marceneiro 2026 – 21-345-67-89 – 4", "K", None),
+            ("Estofador 2026 – 912 – 345 – 678", "L", None),
+            // By chance, some of these make nine digits.
+            ("Telhado 1234 - 56 789 - 30", "M", None),
+            ("Alpendre 1 25-11-2026", "N", None),
+            ("Caixilho 123, 456789", "O", None),
+            ("Latoeiro 912345678-79", "P", None),
+            ("Garagem 52", "Q", Some("521234565")),
+            ("Mercearia", "50", Some("501234560")),
+            ("Tabacaria", "51-A", Some("511234562")),
+        ],
+    )
+    .await;
+    for (right, name) in [
+        ("canalizdor 912345678", "Canalizador 912345678 - 913456789"),
+        (
+            "canalizdor 913 456 789",
+            "Canalizador 912345678 - 913456789",
+        ),
+        (
+            "canalizdor 912 – 345 – 678",
+            "Canalizador 912345678 - 913456789",
+        ),
+        (
+            "canalizdor +351 912 – 345 – 678",
+            "Canalizador 912345678 - 913456789",
+        ),
+        (
+            "canalizdor 912345678 - 913456789",
+            "Canalizador 912345678 - 913456789",
+        ),
+        (
+            "canalizdor 913456789 912345678",
+            "Canalizador 912345678 - 913456789",
+        ),
+        ("pintro 913456789", "Pintor 912345678 913456789"),
+        ("eletrcista 913456789", "Eletricista 912345678/913456789"),
+        ("vidraciro 913456789", "Vidraceiro 912 345 678 913 456 789"),
+        (
+            "jardneiro 912345678",
+            "Jardineiro 912 345 678 – 913 456 789",
+        ),
+        ("obar 123", "Obra 123 - 25/11/2026"),
+        ("obar 25/11/2026", "Obra 123 - 25/11/2026"),
+        // With the date it has nine digits, and it isn't a NIF.
+        ("refroma 1", "Reforma 1 - 25/11/2026"),
+        ("armzaém 1000 – 20000", "Armazém 1000 - 20000"),
+        (
+            "canalizdor 912 – 345 678",
+            "Canalizador 912345678 - 913456789",
+        ),
+        ("pedrero 912345678", "Pedreiro 15 912 345 678 25-11-2026"),
+        (
+            "pedrero 25-11-2026 15",
+            "Pedreiro 15 912 345 678 25-11-2026",
+        ),
+        ("marcneiro 213456789", "Marceneiro 2026 – 21-345-67-89 – 4"),
+        ("marcneiro 4", "Marceneiro 2026 – 21-345-67-89 – 4"),
+        ("estofadro 912345678", "Estofador 2026 – 912 – 345 – 678"),
+        ("tehlado 1234", "Telhado 1234 - 56 789 - 30"),
+        ("alpnedre 1", "Alpendre 1 25-11-2026"),
+        ("caixliho 123", "Caixilho 123, 456789"),
+        ("latoiero 912345678", "Latoeiro 912345678-79"),
+        ("garagme 52 521", "Garagem 52"),
+        // Each one is the beginning of something else.
+        ("mercaria 50 501", "Mercearia"),
+        ("mercaria 501 50", "Mercearia"),
+        ("tabcaria 51 511", "Tabacaria"),
+    ] {
+        assert_eq!(
+            names(&it, right).await,
+            (vec![name.into()], true),
+            "{right}"
+        );
+    }
+    for wrong in [
+        "canalizdor 912345679",
+        "canalizdor 912345678 - 913456780",
+        "canalizdor 912 – 345 – 679",
+        "canalizdor 345678913",
+        "vidraciro 345678913",
+        "vidraciro 912 345 678 913 456 780",
+        "pedrero 912",
+        "pedrero 15 912 345 679",
+        "pedrero 15912345678",
+        "obar 12",
+        "obar 124",
+        "obar 123 - 25/11/2025",
+        "obar 25",
+        "mercaria 501 5012",
+        "mercaria 50 502",
+        "mercaria 50 501 5012",
+        "tabcaria 511 5112",
+        "tabcaria 5 51 511",
+        "tabcaria 5 5 5",
+    ] {
+        assert_eq!(names(&it, wrong).await, (vec![], false), "{wrong}");
+    }
+}
+
 /// The list in the migration is the one of Unicode. If this fails after an update of Rust, there are new numbers, and
 /// they need a new migration. A letter that this Postgres doesn't know yet is still a letter.
 #[tokio::test]

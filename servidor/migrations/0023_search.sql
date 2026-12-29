@@ -65,7 +65,7 @@ create function one_writing(p_text text) returns text language sql immutable par
 create function without_country(p_text text) returns text language sql immutable parallel safe
     return regexp_replace(
         public.one_writing(p_text) collate pg_c_utf8,
-        '(\mpt|\(?(\+|\m00)351\)?)[ .-]*(?=([0-9][ .-]?){9}($|[^0-9]))', ' , ', 'g'
+        '(\mpt|\(?(\+|\m00)351\)?)[ .-]*(?=([0-9][ .-]{0,3}){9}($|[^0-9]))', ' , ', 'g'
     );
 
 -- Everything that has no numbers. A letter that is too new for this Postgres is still something that someone wrote.
@@ -75,17 +75,60 @@ create function without_numbers(p_text text) returns text language sql immutable
         from regexp_split_to_table(without_country(p_text) collate pg_c_utf8, '\s+')
             with ordinality as parts(part, place)
         where part !~ '[0-9\uE000]'
-            and (part collate pg_c_utf8 ~ '[[:alpha:]]' or not unicode_assigned(part))
+            and (part ~ '[[:alpha:]]' or not unicode_assigned(part))
     );
 
--- Everything that has digits, whole. The groups of a long number are one, whether they have spaces, dots or dashes
--- between them, as in a NIF or in a telephone, and a comma ends it. Shorter ones stay as they are: 1.5 isn't 15.
+-- The numbers in some pieces that come one after the other. Pieces that make exactly nine digits are one, as in a NIF or
+-- in a telephone. The others stay as they are, because 1.5 isn't 15, and each one still counts. Neither a date nor a
+-- size is a piece.
+--
+-- A dash with spaces around it is `-` here, and it's between two things: `912345678 - 913456789`. It's only inside a
+-- number if it's between all of its pieces, or if there is nothing else.
+create function read_pieces(p_pieces text[]) returns text[]
+    language plpgsql immutable parallel safe as $$
+declare
+    first integer := 1;
+    last integer;
+    nine text;
+    dashes boolean;
+    spaces boolean;
+    found text[] := '{}';
+begin
+    while first <= cardinality(p_pieces) loop
+        nine := '';
+        dashes := false;
+        spaces := false;
+        last := first;
+        while length(nine) < 9 and p_pieces[last] ~ '^(-|[0-9]+|[0-9]{2,3}([.-][0-9]{3})+)$' loop
+            dashes := dashes or p_pieces[last] = '-';
+            spaces := spaces or (last > first and '-' <> all(p_pieces[last - 1:last]));
+            nine := nine || regexp_replace(p_pieces[last], '[^0-9]', '', 'g');
+            last := last + 1;
+        end loop;
+        if p_pieces[first] = '-' then
+            first := first + 1;
+        elsif length(nine) = 9 and (
+            not dashes or not spaces
+            or array_remove(p_pieces[:first - 1] || p_pieces[last:], '-') = '{}'
+        ) then
+            found := found || nine;
+            first := last;
+        else
+            nine := regexp_replace(p_pieces[first], '[^0-9]', '', 'g');
+            found := found || case when length(nine) >= 9 then nine else p_pieces[first] end;
+            first := first + 1;
+        end if;
+    end loop;
+    return found;
+end $$;
+
+-- Everything that has digits, whole. A comma ends a number, and one that is already whole, or a date, has no more
+-- pieces.
 create function only_numbers(p_text text) returns text[] language plpgsql immutable parallel safe as $$
 declare
     part text;
-    digits text;
     ends boolean;
-    run text[] := '{}';
+    pieces text[] := '{}';
     found text[] := '{}';
 begin
     foreach part in array
@@ -93,17 +136,22 @@ begin
     loop
         ends := part ~ '[,;]$';
         part := btrim(part, ',;:."''()');
-        -- A dash between two pieces, with spaces around it.
-        continue when part ~ '^-+$' and not ends;
-        if part ~ '^[+]?[0-9][0-9./()-]*$' then
-            run := run || part;
+        if part ~ '^-+$' then
+            part := '-';
+        end if;
+        if part = '-' or (part ~ '^[+]?[0-9][0-9.()-]*$' and part !~ '[0-9]{9}') then
+            pieces := pieces || part;
             continue when not ends;
             part := '';
         end if;
-        digits := regexp_replace(array_to_string(run, ''), '[^0-9]', '', 'g');
-        found := found || case when length(digits) >= 9 then array[digits] else run end;
-        run := '{}';
-        if part ~ '[0-9\uE000]' then
+        found := found || public.read_pieces(pieces);
+        pieces := '{}';
+        if part ~ '^[+]?[0-9][0-9./()-]*$' then
+            found := found || case
+                when part ~ '[0-9]{9}' then array_remove(regexp_split_to_array(part, '[^0-9]+'), '')
+                else public.read_pieces(array[part])
+            end;
+        elsif part ~ '[0-9\uE000]' then
             found := found || part;
         end if;
     end loop;

@@ -92,7 +92,7 @@ fn swaps(word: &str) -> Vec<String> {
 /// that has no digits, as in any other search, or one mistake would hide what the other words find.
 ///
 /// A number can be the beginning of a code or of a NIF, but two can't be the beginning of the same one: `599 599` isn't
-/// 599999993.
+/// 599999993. With the code 50 and the NIF 501234560, `50 501` is right, because each one has its own.
 ///
 /// The distance is only worked out for the few that are near.
 pub(crate) fn query(table: &str, words: usize) -> String {
@@ -137,9 +137,16 @@ pub(crate) fn query(table: &str, words: usize) -> String {
              and not exists (
                  select from unnest(t.codes) as code where (
                      select count(*) from unnest($2) as it
-                     where code ^@ it and it <> code and it <> all(t.numbers)
+                     where code ^@ it and it <> all(t.numbers) and it <> all(t.codes)
+                         and not exists (
+                             select from unnest(t.codes) as other where other <> code and other ^@ it
+                         )
                  ) > 1
              )
+             and (
+                 select count(*) from unnest($2) as it
+                 where it <> all(t.numbers) and it <> all(t.codes)
+             ) <= cardinality(t.codes)
              and (cardinality($3) = 0 or (
                  select bool_and(position(it in t.letters) > 0) from unnest($3) as it
              )){near}
