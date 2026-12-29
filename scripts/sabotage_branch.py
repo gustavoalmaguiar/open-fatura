@@ -4,7 +4,7 @@
 
 For .github/workflows/sabotage-branch.yml, which runs each of these in a job:
 
-    BRANCH=... NAMES=... scripts/sabotage_branch.py plan      which ones, and in which job
+    BRANCH=... NAMES=... WHOLE_FILES=... scripts/sabotage_branch.py plan      which ones, and in which job
     JOB=... scripts/sabotage_branch.py run FILE               the ones of a job, with sabotage.py
     COMMIT=... JOBS=... scripts/sabotage_branch.py report FOLDER     one table with all of them
 
@@ -14,22 +14,44 @@ What whoever asks writes only comes in variables, never in a command.
 import html
 import json
 import os
+import posixpath
+import re
 import sys
 from pathlib import Path
 from subprocess import PIPE, run as execute
 
 SCRIPTS = Path(__file__).resolve().parent
 LIST = "servidor/sabotages.py"
+CAUGHT = "servidor/sabotages-caught.json"
 # GitHub gives the account 20 machines at a time, and a pull request takes more than ten.
 JOBS = 8
 # With less than this in a job, it takes longer to build than to run them.
 LEAST = 5
 # More would leave everyone else waiting for hours.
 MOST = 200
+# How many lines away from a change a sabotage is still about it.
+NEAR = 20
+TEST = re.compile(r"\s*#\[(?:\w+::)*test\b")
+USE = re.compile(r"^[ \t]*(?:pub )?(?:use|mod) [^;{]*(?:\{[^;]*\})?;", re.MULTILINE)
+INSIDE = "\nmod tests {"
+# What scripts/sabotage.py says when it may go well another time.
+PASSING = (
+    "POSTGRES DID NOT START",
+    "POSTGRES STOPPED HALF WAY",
+    "THE TESTS ALREADY FAIL WITHOUT IT",
+    "ERROR\n",
+)
+FUNCTION = re.compile(r"(\s*)(?:pub\S* )?(?:async )?fn (\w+)")
+
+
+def raw(*arguments):
+    """What git says. A file of a branch can have any bytes."""
+    command = ["git", *arguments]
+    return execute(command, cwd=SCRIPTS.parent, check=True, stdout=PIPE, encoding="utf-8", errors="replace").stdout
 
 
 def git(*arguments):
-    return execute(["git", *arguments], cwd=SCRIPTS.parent, check=True, stdout=PIPE, text=True).stdout.strip()
+    return raw(*arguments).strip()
 
 
 def entries_of(commit):
@@ -39,11 +61,125 @@ def entries_of(commit):
     return values.get("SABOTAGES", [])
 
 
-def choose(commit, names):
+def hunks(base, commit, file):
+    """What changes in a file: where it starts and how many lines it has, before and after."""
+    found = git("diff", "--unified=0", "--no-renames", base, commit, "--", file)
+    for parts in re.findall(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", found, re.MULTILINE):
+        before, lines_before, after, lines_after = (int(it or 1) for it in parts)
+        yield (before, lines_before), (after, lines_after)
+
+
+def changes(base, commit, file):
+    """The first and the last line of each change, in the new file. Where something was taken out, the one before."""
+    return [(first, first + max(count, 1) - 1) for _, (first, count) in hunks(base, commit, file)]
+
+
+def is_near(entry, text, changed):
+    """Whether what the entry breaks is at a few lines from one of the changes."""
+    first = text.partition(entry[2])[0].count("\n") + 1
+    last = first + entry[2].count("\n")
+    return any(start - NEAR <= last and first <= end + NEAR for start, end in changed)
+
+
+def text_of(commit, file):
+    """What a file has in a commit, which is nothing if it isn't there."""
+    if not git("ls-tree", "--name-only", commit, "--", file):
+        return ""
+    # As it is, because the lines are counted from the first one.
+    return raw("show", f"{commit}:{file}")
+
+
+def suite(file):
+    """What comes after --test to run the tests of a file, or nothing if they are inside of the program."""
+    found = re.search(r"(?:^|/)tests/([^/]+?)(?:\.rs$|/)", file)
+    return found[1] if found and "/src/" not in file else None
+
+
+def functions(text):
+    """The name of each function, its first and last line, and whether it's a test, in code that is formatted."""
+    lines = text.split("\n")
+    for number, line in enumerate(lines):
+        found = FUNCTION.match(line)
+        if found:
+            first, last = number, number
+            while first and re.match(r"\s*(?:#\[|//)", lines[first - 1]):
+                first -= 1
+            while not line.endswith(("}", ";")) and last + 1 < len(lines) and lines[last] != found[1] + "}":
+                last += 1
+            yield found[2], first + 1, last + 1, any(map(TEST.match, lines[first:number]))
+
+
+def touched(base, commit, file):
+    """The functions of a file that a branch changes or takes out."""
+    before, after = (list(functions(text_of(it, file))) for it in (base, commit))
+    changed = changes(base, commit, file)
+    names = {it[0] for it in after if any(it[1] <= end and start <= it[2] for start, end in changed)}
+    return names | ({it[0] for it in before} - {it[0] for it in after})
+
+
+def shared(file, text):
+    """The lines that the tests of a file share. A comment or a `use` isn't one."""
+    lines, first = text.split("\n"), 1
+    if not re.search(r"(?:^|/)tests(?:/|\.rs$)", file):
+        # Tests in the same file as the code come at its end.
+        first = text.partition(INSIDE)[0].count("\n") + 3
+    alone = {at for _, start, end, is_test in functions(text) if is_test for at in range(start, end + 1)}
+    for used in USE.finditer(text):
+        start = text.count("\n", 0, used.start()) + 1
+        alone.update(range(start, start + used[0].count("\n") + 1))
+    kept = {at for at, line in enumerate(lines, 1) if line.strip() and not line.lstrip().startswith("//")}
+    return {at for at in kept - alone if at >= first}
+
+
+def changes_a_helper(base, commit, file):
+    """Whether a branch changes something that the tests of a file share, and not only the tests."""
+    for place, side in enumerate((base, commit)):
+        # What it takes out is only in the old one, and what it adds only in the new one.
+        ranges = [hunk[place] for hunk in hunks(base, commit, file)]
+        lines = {at for start, count in ranges for at in range(start, start + count)}
+        if lines & shared(file, text_of(side, file)):
+            return True
+    return False
+
+
+def suites_with(commit, file):
+    """The suites that use a helper of this file. None is for the tests that are inside of the programs."""
+    found = {None}
+    if suite(file):
+        folder = re.match(r"(?:.*/)?tests/", file)[0]
+        files = git("ls-tree", "--name-only", commit, "--", folder).splitlines()
+        own = f"{folder}{suite(file)}.rs"
+        # One that isn't of any, such as common/mod.rs, is of all of them.
+        found = {suite(file)} if own in (file, *files) else {Path(it).stem for it in files if it.endswith(".rs")}
+    # Another package can also take it, by its path. This ends with 1 when there is none.
+    command = ["git", "grep", "-E", '^[[:space:]]*#\\[path = "', commit, "--", "*.rs"]
+    said = execute(command, cwd=SCRIPTS.parent, stdout=PIPE, encoding="utf-8", errors="replace").stdout
+    for user, path in re.findall(r'^[^:]+:(.+?):\s*#\[path = "([^"]*)', said, re.MULTILINE):
+        taken = posixpath.normpath(posixpath.join(posixpath.dirname(user), path))
+        if posixpath.dirname(taken) == posixpath.dirname(file):
+            found.add(suite(user))
+    return found
+
+
+def suite_of(entry):
+    """The suite that an entry runs, or nothing if its tests are inside of the program."""
+    return entry[4][entry[4].index("--test") + 1] if "--test" in entry[4] else None
+
+
+def may_lose_its_test(entry, test, changed):
+    """Whether a branch changes the test that noticed this one. Nobody knows which it is for some."""
+    names = [names for file, names in changed.items() if suite(file) == suite_of(entry)]
+    return bool(test) and any(test.split("::")[-1] in some for some in names)
+
+
+def choose(commit, names, whole_files=False):
     """The entries of a commit with any of these in the name.
 
-    Without names, the ones that the branch adds or changes, and then the ones about the files that it changes:
-    those still apply, but may no longer build, or no longer break anything.
+    Without names, the ones that the branch adds or changes. Then the ones near something that it changes: those
+    still apply, but may no longer build, or no longer break anything. And then the ones whose test it changes: it
+    may go on passing, and no longer notice them. The others about the same files, or that use a helper that it
+    changes, can be hundreds, and only come if someone asks. It also says how many are there because of a test, how
+    many of the others there are, and whether it changes a helper.
     """
     entries = entries_of(commit)
     parts = [part.strip() for line in names.splitlines() for part in line.split(";") if part.strip()]
@@ -51,12 +187,29 @@ def choose(commit, names):
         if not any(part in entry[0] for entry in entries):
             sys.exit(f"ERROR: no sabotage of the branch has this in its name: {part}")
     if parts:
-        return [entry for entry in entries if any(part in entry[0] for part in parts)]
+        return [entry for entry in entries if any(part in entry[0] for part in parts)], 0, 0, False
     base = git("merge-base", "origin/main", commit)
     before = {entry[0]: entry for entry in entries_of(base)}
     files = git("diff", "--name-only", "--no-renames", base, commit).splitlines()
     own = [entry for entry in entries if before.get(entry[0]) != entry]
-    return own + [entry for entry in entries if before.get(entry[0]) == entry and entry[1] in files]
+    others = [entry for entry in entries if before.get(entry[0]) == entry]
+    broken = {entry[1] for entry in others}.intersection(files)
+    texts = {file: text_of(commit, file) for file in broken}
+    changed = {file: changes(base, commit, file) for file in broken}
+    near = [it for it in others if it[1] in broken and is_near(it, texts[it[1]], changed[it[1]])]
+    # An older branch doesn't have the file with the tests.
+    known = json.loads(text_of(commit, CAUGHT) or text_of("origin/main", CAUGHT) or "{}")
+    tests = {file: touched(base, commit, file) for file in files if file.endswith(".rs")}
+    weaker = [it for it in others if it not in near and may_lose_its_test(it, known.get(it[0]), tests)]
+    helpers = {file for file in tests if changes_a_helper(base, commit, file)}
+    suites = {suite(file) for file in tests if suite(file)}
+    for file in helpers:
+        suites |= suites_with(commit, file)
+    rest = [entry for entry in others if entry not in near + weaker]
+    far = [entry for entry in rest if entry[1] in broken or suite_of(entry) in suites]
+    if whole_files:
+        return own + near + weaker + far, len(weaker), 0, False
+    return own + near + weaker, len(weaker), len(far), bool(helpers and far)
 
 
 def divide(entries):
@@ -75,27 +228,50 @@ def write(variable, text):
         file.write(text)
 
 
-def plan(branch, names):
+def plan(branch, names, whole_files):
     # Only one of the branches of this repository, with its whole name. A commit could be of anyone's copy.
     if branch not in git("for-each-ref", "--format=%(refname:lstrip=3)", "refs/remotes/origin").splitlines():
         sys.exit(f"ERROR: this repository has no branch called {branch}")
     commit = git("rev-parse", f"refs/remotes/origin/{branch}")
-    entries = choose(commit, names)
+    entries, weaker, far, helper = choose(commit, names, whole_files)
+    also = ", and the branch changes a helper that many tests use" if helper else ""
     if not entries:
-        sys.exit("ERROR: this branch changes no sabotage, and nothing that one breaks. Say which ones to run")
+        more = f" There are {far} about the same files or tests{also}: ask for whole_files" if far else ""
+        nothing = "this branch changes no sabotage, nothing near one, and no test that noticed one"
+        write("GITHUB_STEP_SUMMARY", f"**Nothing was run:** {nothing}. Say which ones to run.{more}\n")
+        sys.exit(f"ERROR: {nothing}. Say which ones to run.{more}")
     jobs = divide(entries[:MOST])
-    says = f"{min(len(entries), MOST)} sabotages of {commit}, in {len(jobs)} jobs"
+    says, left = f"{min(len(entries), MOST)} sabotages of {commit}, in {len(jobs)} jobs", ""
+    if weaker:
+        says += f". {weaker} are there because the branch changes their tests"
     if len(entries) > MOST:
-        says += f". {len(entries) - MOST} were left out, because the most is {MOST}. Ask for them by their names"
-    print(says)
-    write("GITHUB_STEP_SUMMARY", f"{says}\n\n")
-    write("GITHUB_OUTPUT", f"commit={commit}\njobs={json.dumps(jobs)}\n")
+        left += f". {len(entries) - MOST} were left out, because the most is {MOST}. Ask for them by their names"
+    if far:
+        left += f". Another {far} are about the same files or tests, but nothing says that they changed"
+        left += f"{also}: ask for whole_files"
+    print(says + left)
+    write("GITHUB_STEP_SUMMARY", f"{says}{left}\n\n")
+    # The last job says it again, because it's the one that people read.
+    write("GITHUB_OUTPUT", f"commit={commit}\njobs={json.dumps(jobs)}\nleft={left}\n")
+
+
+def says_something(found):
+    """Whether a result is about the protection, and not about a machine that was too busy or stopped half way."""
+    return found is not None and not found["result"].startswith(PASSING)
 
 
 def run(file):
+    """Runs the ones of a job, which only fails when it has to be repeated.
+
+    The last job is the one that fails when something isn't caught. So whoever asks GitHub for the failed jobs again
+    repeats what is missing, and nothing else.
+    """
     names = json.loads(os.environ["JOB"])["names"]
     options = ["--workers", "1", "--results", file, "--exactly"]
-    return execute([SCRIPTS / "sabotage.py", *options, "--", *names]).returncode
+    execute([SCRIPTS / "sabotage.py", *options, "--", *names])
+    found = json.loads(Path(file).read_text()) if Path(file).exists() else {}
+    missing = [name for name in names if not says_something(found.get(name))]
+    return f"ERROR: {len(missing)} of {len(names)} have to run again" if missing else 0
 
 
 def cell(text):
@@ -106,13 +282,20 @@ def is_caught(found):
     return found["result"].startswith("caught by ")
 
 
+def weight(found):
+    """Which result counts when there are many. One that escaped once is never forgotten, whatever comes later."""
+    if not says_something(found):
+        return 0
+    return 1 if is_caught(found) else 3 if found["result"].startswith("*** NOT CAUGHT") else 2
+
+
 def report(folder):
     results, unread = {}, []
-    for file in sorted(Path(folder).glob("**/*.json")):
+    # Someone can repeat everything after the branch goes on, and what was found in the old code isn't about this.
+    for file in sorted(Path(folder).glob(f"**/{os.environ['COMMIT']}-*.json")):
         try:
             for name, found in json.loads(file.read_text()).items():
-                # If there are two, the one that says that something is wrong counts.
-                if name not in results or not is_caught(found):
+                if name not in results or weight(found) > weight(results[name]):
                     results[name] = found
         except (ValueError, AttributeError, KeyError, TypeError) as error:
             unread.append(f"{file.name}: {type(error).__name__}")
@@ -126,9 +309,13 @@ def report(folder):
         what, by = ("caught", first[len("caught by ") :]) if caught else (f"**{cell(first)}**", "")
         rows.append((caught, f"| {cell(name)} | {what} | {cell(by)} | {found['seconds']} |"))
         print("\n    ".join([f"{name}: {first}", *others]))
-    total = f"{len(names) - missed} of {len(names)} caught, in {os.environ['COMMIT']}"
+    total = f"{len(names) - missed} of {len(names)} caught, in {os.environ['COMMIT']}{os.environ['LEFT']}"
     for file in unread:
         total += f". Could not read {file}"
+    missing = sum(not says_something(results.get(name)) for name in names)
+    if missing:
+        again = f"gh run rerun {os.environ['GITHUB_RUN_ID']} --failed"
+        total += f". {missing} have to run again. To repeat only their jobs, and keep the others: {again}"
     print(total)
     # The ones to look at come first.
     lines = [row for _, row in sorted(rows, key=lambda row: row[0])]
@@ -139,7 +326,7 @@ def report(folder):
 
 def main(arguments):
     if arguments == ["plan"]:
-        return plan(os.environ["BRANCH"], os.environ["NAMES"])
+        return plan(os.environ["BRANCH"], os.environ["NAMES"], os.environ["WHOLE_FILES"] == "true")
     if len(arguments) == 2 and arguments[0] in ("run", "report"):
         return {"run": run, "report": report}[arguments[0]](arguments[1])
     return __doc__

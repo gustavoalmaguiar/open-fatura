@@ -774,14 +774,9 @@ async fn a_file_with_many_documents_and_customers() {
         );
         let show = "drop policy hidden on documents; drop policy hidden on document_lines";
         admin.execute(show).await.unwrap();
-        let found = it.checker.verify(it.company.id).await;
-        if number == documents.len() {
-            // Nobody can say which one is the last of the series, so there is an error instead.
-            assert!(matches!(found, Err(IssueError::Database(_))), "{found:?}");
-        } else {
-            let twice = format!("FT A/{number}: ");
-            assert!(found.unwrap()[0].starts_with(&twice), "{number}");
-        }
+        let problems = it.checker.verify(it.company.id).await.unwrap();
+        let twice = format!("FT A/{number}: ");
+        assert!(problems[0].starts_with(&twice), "{number}: {problems:?}");
         let take_away = format!(
             "delete from document_lines where document_id = '{id}';
              delete from documents where id = '{id}';

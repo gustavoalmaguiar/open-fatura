@@ -4,12 +4,14 @@
 
 mod common;
 
-use common::{APP, Company, OWNER, Setup, assert_intact, cancellation_hash, message, setup};
+use common::{
+    APP, Company, OWNER, Setup, Signing, assert_intact, cancellation_hash, message, producer, setup,
+};
 use open_fatura_motor::saft::SaftError;
 use open_fatura_motor::{Decimal, parse_decimal};
 use open_fatura_servidor::{
     CancelRequest, Cancellation, CorrectionError, Document, DocumentWarning as Warning, IssueError,
-    Issuer,
+    Issuer, Keys,
 };
 use std::sync::Arc;
 use std::time::Duration;
@@ -895,7 +897,9 @@ async fn a_note_shows_that_its_invoice_is_gone() {
     );
     it.it.tamper(&back).await;
     let gone = "the invoice FT A/2, which NC N/1 corrects, is gone";
-    assert_eq!(it.verify().await, [gone]);
+    let was_issued = |id| format!("the document {id} was issued, and is gone. In all: 1");
+    let expected = [gone.into(), was_issued(it.invoice.id)];
+    assert_eq!(it.verify().await, expected);
     assert!(it.it.is_stopped().await);
 
     // Or only its lines stay.
@@ -910,8 +914,8 @@ async fn a_note_shows_that_its_invoice_is_gone() {
              update series set last_number = 0, last_saved_at = null where code = '{code}'"
         );
         it.it.tamper(&back).await;
-        let gone = format!("the document {gone} is gone, but not its lines");
-        assert_eq!(it.verify().await, [gone], "{code}");
+        let lines = format!("the document {gone} is gone, but not its lines");
+        assert_eq!(it.verify().await, [lines, was_issued(gone)], "{code}");
     }
 }
 
@@ -919,28 +923,33 @@ async fn a_note_shows_that_its_invoice_is_gone() {
 #[tokio::test]
 async fn an_unknown_key_does_not_hide_a_changed_note() {
     let mut it = notes().await;
-    for changed in [0, 1] {
-        it.it.company = Company::another(&it.it.server, 2).await;
-        it.credit = it.it.company.add_series(&mut it.it.app, "NC", "N").await;
-        it.invoice = it.it.issue().await;
-        let mut notes = Vec::new();
-        for _ in 0..2 {
-            notes.push(it.credit(&[(1, "0.5", "10.01")]).await.unwrap());
-        }
-        let mut unknown = Document {
-            key_version: 2,
-            ..notes[1 - changed].clone()
-        };
-        it.it.replace(&mut unknown).await;
-        let changed = notes[changed].id;
-        it.it
-            .tamper(&format!(
-                "update documents set customer_name = 'Outro' where id = '{changed}'"
-            ))
-            .await;
-        let result = it.cancel(it.invoice.id).await;
-        assert!(matches!(result, Err(IssueError::Stopped)));
+    let (old, new) = (it.it.signing.key(), Signing::with_version(&it.it.server, 2));
+    let mut notes = Vec::new();
+    // In the middle, so that a note without its key comes first, whichever way they are read.
+    for program in [new.program(), it.it.signing.program(), new.program()] {
+        let both = Keys::from([(1, old.clone()), (2, new.key())]);
+        let pool = it.it.server.pool(APP).await;
+        it.it.issuer = Arc::new(Issuer::new(pool, both, program, producer()).await.unwrap());
+        notes.push(it.credit(&[(1, "0.5", "10.01")]).await.unwrap());
     }
+    // The signature of a key that isn't here. One of a key that is here would be a change.
+    let pool = it.it.server.pool(APP).await;
+    let only_old = Keys::from([(1, old)]);
+    let issuer = Issuer::new(pool, only_old, it.it.signing.program(), producer()).await;
+    it.it.issuer = Arc::new(issuer.unwrap());
+    let result = it.cancel(it.invoice.id).await;
+    assert!(
+        matches!(result, Err(IssueError::UnknownKey(2))),
+        "{result:?}"
+    );
+    let changed = notes[1].id;
+    it.it
+        .tamper(&format!(
+            "update documents set customer_name = 'Outro' where id = '{changed}'"
+        ))
+        .await;
+    let result = it.cancel(it.invoice.id).await;
+    assert!(matches!(result, Err(IssueError::Stopped)), "{result:?}");
 }
 
 /// Despacho n.º 8632/2014, 3.4.3. Once someone confirms a clock that is behind, the last document of

@@ -110,10 +110,7 @@ impl Issuer {
             "select issued_receipt_json(r.id) as issued,
                  (select training from series s
                   where s.company_id = current_company() and s.id = r.series_id) as training,
-                 exists (
-                     select from audit_log where company_id = current_company()
-                         and document_id = r.id and action = 'printed the original'
-                 ) as original_printed
+                 is_receipt_printed(r.id) as original_printed
              from receipts r where r.company_id = current_company() and r.id = $1",
         )
         .bind(receipt)

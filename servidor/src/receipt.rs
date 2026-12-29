@@ -8,7 +8,7 @@
 use crate::access::{Session, begin_for, set_session};
 use crate::cancel::check_in_saft;
 use crate::document::{kind_of, sha256};
-use crate::integrity::{self, Keys, Problem, snapshot, unless_changed};
+use crate::integrity::{self, Keys, Problem, name_of, snapshot, unless_changed};
 use crate::issue::{
     FINAL_CONSUMER_NIF, IssueError, Issuer, Series, confirm, log_confirmed, refuse, refuse_to_save,
 };
@@ -27,7 +27,7 @@ use open_fatura_motor::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::Row;
-use sqlx::postgres::PgConnection;
+use sqlx::postgres::{PgConnection, PgRow};
 use sqlx::types::Json;
 use std::collections::{BTreeSet, HashSet};
 use std::{error, fmt};
@@ -452,41 +452,8 @@ pub(crate) async fn changed_receipts(
     tx: &mut PgConnection,
     found: &mut integrity::Found,
 ) -> Result<(), sqlx::Error> {
-    let series = sqlx::query(
-        "select id, code, last_number, (
-             select coalesce(max(number), 0) from receipts
-             where company_id = current_company() and series_id = series.id
-         ) as last_receipt, last_saved_at is not distinct from (
-             select saved_at from receipts
-             where company_id = current_company() and series_id = series.id
-                 and number = series.last_number
-         ) as same_time
-         from series where company_id = current_company() and kind = 'RG' order by id",
-    )
-    .fetch_all(&mut *tx)
-    .await?;
-    for series in &series {
-        let id: Uuid = series.try_get("id")?;
-        let code: &str = series.try_get("code")?;
-        let last_number: i64 = series.try_get("last_number")?;
-        let last_receipt: i64 = series.try_get("last_receipt")?;
-        // Also finds the ones missing from the end, and the ones that nobody counted.
-        let problem = if last_receipt == last_number {
-            changed_receipt(keys, tx, found, id, code, last_number).await?
-        } else {
-            Some(format!(
-                "the series {RECEIPT} {code} is at {last_number}, but its last receipt is {last_receipt}"
-            ))
-        };
-        // Whoever issues next compares the clock with this time.
-        let is_late = problem.is_none() && !series.try_get::<bool, _>("same_time")?;
-        found.problems.extend(problem);
-        if is_late {
-            found.problems.push(format!(
-                "the series {RECEIPT} {code} doesn't have the time of its last receipt"
-            ));
-        }
-    }
+    let read = check_series(keys, tx, found).await;
+    found.go_on(tx, "the series of receipts", read).await?;
     // What the sequence of a series doesn't show. The notes don't count, or giving something back after it
     // was paid would stop the company.
     for (what, sql) in [
@@ -530,10 +497,40 @@ pub(crate) async fn changed_receipts(
              )",
         ),
     ] {
-        let count: i64 = sqlx::query_scalar(sql).fetch_one(&mut *tx).await?;
-        if count > 0 {
-            found.problems.push(format!("{what}: {count}"));
-        }
+        let count = sqlx::query_scalar(sql).fetch_one(&mut *tx).await;
+        let looked = count.map(|count: i64| (count > 0).then(|| format!("{what}: {count}")));
+        found.add(tx, what, looked).await?;
+    }
+    Ok(())
+}
+
+/// Goes through every receipt of every series.
+async fn check_series(
+    keys: &Keys,
+    tx: &mut PgConnection,
+    found: &mut integrity::Found,
+) -> Result<(), sqlx::Error> {
+    // The code of the AT isn't signed, but every receipt has it.
+    let series = sqlx::query(
+        "select s.id, s.kind, s.code, s.last_number, r.last_receipt, r.receipts, r.of_another,
+             s.last_saved_at is not distinct from r.last_saved_at as same_time
+         from series s cross join lateral (
+             select coalesce(max(number), 0) as last_receipt, count(*) as receipts,
+                 max(saved_at) filter (where number = s.last_number) as last_saved_at,
+                 count(*) filter (
+                     where atcud is distinct from s.validation_code || '-' || number
+                 ) as of_another
+             from receipts where company_id = current_company() and series_id = s.id
+         ) r
+         where s.company_id = current_company() and s.kind = 'RG'
+         order by s.id",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    for series in &series {
+        let name = name_of(series);
+        let looked = changed_receipt(keys, tx, found, series).await;
+        found.add(tx, &name, looked).await?;
     }
     Ok(())
 }
@@ -543,10 +540,18 @@ async fn changed_receipt(
     keys: &Keys,
     tx: &mut PgConnection,
     found: &mut integrity::Found,
-    series: Uuid,
-    code: &str,
-    last_number: i64,
+    series: &PgRow,
 ) -> Result<Option<String>, sqlx::Error> {
+    let id: Uuid = series.try_get("id")?;
+    let code: &str = series.try_get("code")?;
+    let last_number: i64 = series.try_get("last_number")?;
+    let last_receipt: i64 = series.try_get("last_receipt")?;
+    // Also finds the ones missing from the end, and the ones that nobody counted.
+    if last_receipt != last_number {
+        return Ok(Some(format!(
+            "the series {RECEIPT} {code} is at {last_number}, but its last receipt is {last_receipt}"
+        )));
+    }
     let (mut after, mut unknown) = (0, BTreeSet::new());
     while after < last_number {
         let page = sqlx::query_scalar(
@@ -555,7 +560,7 @@ async fn changed_receipt(
                  and number > $2 and number <= $2 + $3
              order by number limit all",
         )
-        .bind(series)
+        .bind(id)
         .bind(after)
         .bind(PAGE)
         .fetch(&mut *tx);
@@ -597,7 +602,23 @@ async fn changed_receipt(
             )));
         }
     }
-    Ok(None)
+    // As many as the last number, so the series has nothing besides the ones that were read.
+    let receipts: i64 = series.try_get("receipts")?;
+    if receipts != last_number {
+        return Ok(Some(format!(
+            "the series {RECEIPT} {code} is at {last_number}, but it has {receipts} receipts"
+        )));
+    }
+    let of_another: i64 = series.try_get("of_another")?;
+    if of_another > 0 {
+        return Ok(Some(format!(
+            "{of_another} receipts of the series {RECEIPT} {code} don't have its code from the AT"
+        )));
+    }
+    // Whoever issues next compares the clock with this time.
+    let same_time: bool = series.try_get("same_time")?;
+    Ok((!same_time)
+        .then(|| format!("the series {RECEIPT} {code} doesn't have the time of its last receipt")))
 }
 
 impl Receipt {
@@ -708,6 +729,11 @@ impl Receipt {
     /// Whether SAF-T and the QR code can have it. Afterwards it can't be corrected.
     fn check(&self) -> Result<(), IssueError> {
         self.with_saft(None, |receipt| receipt.check())?;
+        self.qr_message().map(drop)
+    }
+
+    /// The text inside its QR code. Before it's signed, it only says whether it can have one.
+    pub(crate) fn qr_message(&self) -> Result<String, IssueError> {
         let withheld = self.withholdings.iter().map(|it| &it.amount);
         QrFields {
             issuer_nif: &self.issuer_nif,
@@ -722,12 +748,11 @@ impl Receipt {
             amounts: Amounts::WithoutVat(decimal(&self.total, "GrossTotal")?),
             stamp_duty: Decimal::ZERO,
             withheld: sum(withheld).ok_or(SaftError::InvalidField("WithholdingTaxAmount"))?,
-            signature: None,
+            signature: (!self.signature.is_empty()).then_some(&*self.signature),
             certificate: 0,
             other: None,
         }
         .message()
-        .map(drop)
         .map_err(IssueError::Qr)
     }
 }

@@ -89,7 +89,6 @@ pub(crate) fn refused(error: AccessError, chosen: &str) -> Failure {
         AccessError::AlreadyInvited => Code::AlreadyInvited.into(),
         AccessError::InvitationUsed => Code::InvitationUsed.into(),
         AccessError::LastAdministrator => Code::LastAdministrator.into(),
-        AccessError::OnlyInstallation => Code::OnlyInstallation.into(),
         AccessError::CodeForOneself => Code::CodeForOneself.into(),
         AccessError::NeedsInvitation => Code::NeedsInvitation.into(),
         AccessError::Changed => Code::ChangedMeanwhile.into(),
@@ -97,6 +96,7 @@ pub(crate) fn refused(error: AccessError, chosen: &str) -> Failure {
         // Only for whoever runs the installation, and never through a request. Nobody works in two companies of a
         // database any more.
         AccessError::AlreadyMember
+        | AccessError::OnlyInstallation
         | AccessError::InvalidNif
         | AccessError::UnknownLogin
         | AccessError::UnknownCompany
