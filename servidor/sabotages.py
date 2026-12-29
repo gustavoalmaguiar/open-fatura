@@ -1396,7 +1396,7 @@ SABOTAGES = [
     ("page from a date that does not exist", "servidor/src/received.rs", "is_date(it) && !it.starts_with(\"0000\")", "true", ["--test", "receipts", "reading::"]),
     ("no series of receipts", "servidor/src/installing.rs", "[\"FT\", \"NC\", \"ND\", RECEIPT]", "[\"FT\", \"NC\", \"ND\", \"RC\"]", ["--test", "installing"]),
     ("series of receipts in the cash accounting scheme", "servidor/src/installing.rs", "series.kind == RECEIPT && series.cash_vat", "false && series.kind == RECEIPT && series.cash_vat", ["--test", "installing"]),
-    ("plans of another company", "servidor/src/issue.rs", ";\n         discard plans\"", "\"", ["--test", "receipts", "small_companies"]),
+    ("plans of when the company was small", "servidor/src/issue.rs", ";\n         discard plans\"", "\"", ["--test", "receipts", "a_company_that_grows"]),
     ("stopped company hides a missing key from whoever reads", "servidor/src/received.rs", "Err(problem) => Err(refuse(tx, company, problem).await?),", "Err(problem) => Err(crate::issue::refuse_to_save(tx, company, problem).await?),", ["--test", "receipts"]),
     ("stopped company blames the keys", "servidor/src/issue.rs", "    if matches!(problem, Problem::UnknownKey(_))\n", "    if false && matches!(problem, Problem::UnknownKey(_))\n", ["--test", "receipts"]),
     ("a second company in the same database", "servidor/migrations/0016_one_company.sql", "create unique index only_one_company", "create index only_one_company", ["--test", "installing", "company"]),
