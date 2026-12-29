@@ -889,8 +889,8 @@ fn cents_or_none(text: &str) -> Result<Decimal, ReceiptProblemCode> {
 }
 
 /// Whether it's written as the items of the table of stamp duty, such as `22.2`. It doesn't say if there is one, because
-/// the table changes. The longest one has four parts, and each has one or two digits.
-fn is_item(text: &str) -> bool {
+/// the table changes. The longest ones have three parts, as `17.3.4`. It takes four, because there was one until 2010.
+pub(crate) fn is_item(text: &str) -> bool {
     let is_part = |part: &str| {
         (1..=2).contains(&part.len())
             && !part.starts_with('0')
@@ -1936,7 +1936,7 @@ async fn repeated_lines(
 mod tests {
     use super::*;
 
-    /// The ones of the table on 29 December 2026 that show each way of writing them.
+    /// Of the table on 29 December 2026, with the ones that were revoked, such as `15.4.1.1`.
     #[test]
     fn an_item_is_only_its_code() {
         for item in ["1", "2", "30", "1.1", "11.2.1", "15.4.1.1", "22.2", "17.10"] {

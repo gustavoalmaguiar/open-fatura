@@ -1341,7 +1341,11 @@ async fn a_receipt_adds_up_what_each_tax_withheld() {
         "Recebido 64,50 €",
     ];
     assert_has(after, &sums);
-    let laws = ["IRS: Primeira", "IRS: Terceira", "Imposto do Selo: 22.2"];
+    let laws = [
+        "IRS: Primeira",
+        "IRS: Terceira",
+        "Imposto do Selo: verba 22.2",
+    ];
     assert_has(&page, &laws);
     for amount in ["20,00 €", "13,00 €", " 7,00 €", "10,50 €"] {
         assert!(!page.contains(amount), "{amount}: {page}");
