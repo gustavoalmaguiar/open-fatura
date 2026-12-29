@@ -1302,6 +1302,30 @@ async fn a_receipt_adds_up_what_each_tax_withheld() {
     let lines = [(&first, "60.00"), (&second, "40.00")];
     let receipt = it
         .receive(&lines, |it| {
+            it.payments[0].amount = Some("69.50".into());
+            withhold(it, 0, "IRS", "Primeira", "13.00");
+            withhold(it, 1, "IRS", "Primeira", "7.00");
+            withhold(it, 1, "IRS", "Terceira", "10.50");
+        })
+        .await;
+    let (page, _) = it.try_print_receipt(receipt.id).await.unwrap();
+    let (_, after) = page.split_once("Total 100,00 €").unwrap();
+    let sums = [
+        "Retenção na fonte de IRS 30,50 € Lei 1: 20,00 € (FT A/1: 13,00 €; FT A/2: 7,00 €) Lei 2: 10,50 € (FT A/2)",
+        "Recebido 69,50 €",
+    ];
+    assert_has(after, &sums);
+    assert_has(&page, &["IRS, lei 1: Primeira", "IRS, lei 2: Terceira"]);
+    // Only after the total, and not next to the laws, which can be before it.
+    for amount in ["30,50 €", "20,00 €", "13,00 €", " 7,00 €", "10,50 €"] {
+        assert_eq!(page.matches(amount).count(), 1, "{amount}: {page}");
+        assert!(after.contains(amount), "{amount}: {page}");
+    }
+
+    // With one more, only the sums, and whom to ask for the rest.
+    let lines = [(&first, "61.00"), (&second, "39.00")];
+    let receipt = it
+        .receive(&lines, |it| {
             it.payments[0].amount = Some("64.50".into());
             withhold(it, 0, "IRS", "Primeira", "13.00");
             withhold(it, 0, "IS", "Segunda", "5.00");
@@ -1312,28 +1336,15 @@ async fn a_receipt_adds_up_what_each_tax_withheld() {
     let (page, _) = it.try_print_receipt(receipt.id).await.unwrap();
     let (_, after) = page.split_once("Total 100,00 €").unwrap();
     let sums = [
-        "Retenção na fonte de IRS 30,50 € Lei 1: 20,00 € (FT A/1: 13,00 €; FT A/2: 7,00 €) Lei 2: 10,50 € (FT A/2)",
-        "Retenção na fonte de Imposto do Selo 5,00 € FT A/1",
+        "Retenção na fonte de IRS 30,50 €",
+        "Retenção na fonte de Imposto do Selo 5,00 € A retenção de cada fatura pode ser pedida a quem emitiu este recibo.",
         "Recebido 64,50 €",
     ];
     assert_has(after, &sums);
-    let laws = [
-        "IRS, lei 1: Primeira",
-        "IRS, lei 2: Terceira",
-        "Imposto do Selo: Segunda",
-    ];
+    let laws = ["IRS: Primeira", "IRS: Terceira", "Imposto do Selo: Segunda"];
     assert_has(&page, &laws);
-    // Only after the total, and not next to the laws, which can be before it.
-    for amount in [
-        "30,50 €",
-        " 5,00 €",
-        "20,00 €",
-        "13,00 €",
-        " 7,00 €",
-        "10,50 €",
-    ] {
-        assert_eq!(page.matches(amount).count(), 1, "{amount}: {page}");
-        assert!(after.contains(amount), "{amount}: {page}");
+    for amount in ["20,00 €", "13,00 €", " 7,00 €", "10,50 €"] {
+        assert!(!page.contains(amount), "{amount}: {page}");
     }
 }
 
