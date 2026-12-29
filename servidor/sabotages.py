@@ -1448,7 +1448,7 @@ SABOTAGES = [
     ("nobody says that a request had no result", "servidor/http/src/app.rs", "app.work.run(task, left, never_ended(entry.clone())).await", "app.work.run(task, left, |_| {}).await", ["--lib"]),
     ("a process is made while Postgres is being killed", "servidor/tests/common/mod.rs", "        signal(\"-STOP\", [&id]);\n        // The signal only counts after what it was doing, which can be making a process.\n        let is_stopped = || output(\"ps\", &[\"-o\", \"state=\", \"-p\", &id]).starts_with('T');", "        let is_stopped = || true;", ["--test", "failures"]),
     ("a stopped Postgres is never told to quit", "servidor/tests/common/mod.rs", "for which in [\"-QUIT\", \"-CONT\"] {", "for which in [\"-QUIT\"] {", ["--test", "failures"]),
-    ("a Postgres that a test stopped looks like a fault", "servidor/tests/common/mod.rs", "        !self.was_stopped && matches!", "        matches!", ["--test", "failures"]),
+    ("nobody says that a Postgres ended by itself", "servidor/tests/common/mod.rs", "        !self.was_stopped && matches!", "        false && matches!", ["--test", "failures"]),
     ("nobody says why Postgres did not start", "servidor/tests/common/mod.rs", "what.join(\" / \")", "\"\"", ["--test", "failures"]),
     ("nobody says which processes of Postgres are left", "servidor/tests/common/mod.rs", "                let left = self.processes();\n                return", "                let left = Vec::<String>::new();\n                return", ["--test", "failures"]),
     ("a file that nobody waits for goes on", "servidor/http/src/exports.rs", "timeout_at(until.into(),", "timeout_at((until + Duration::from_secs(600)).into(),", ["--lib"]),
