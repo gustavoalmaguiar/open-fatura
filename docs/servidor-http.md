@@ -399,13 +399,19 @@ Depois dos passos de [Experimentar](#experimentar), com a empresa, a sessão e a
    pede -X PUT -H 'If-None-Match: *' $EMPRESA/drafts/$FATURA --data '{"series_id": "'$SERIE'", "date": null, "customer": {"record": "'$CLIENTE'"}, "lines": [{"product_id": "'$ARTIGO'", "description": null, "quantity": "2", "unit_price": "10.00", "discount_percent": "0", "tax_region": "PT", "vat_category": "NOR", "vat_percent": "23", "exemption_code": null, "tax_point_date": null}]}'
    ```
 
-4. Confere o rascunho. A resposta traz os totais, o que falta corrigir em `problems` e o `fingerprint`, que diz que versão do rascunho foi vista:
+4. Procura o artigo com um erro de escrita. Se não aparecer nada, falta a extensão `fuzzystrmatch` ao Postgres ([o que instalar](#procurar-com-erros-de-escrita)):
+
+   ```sh
+   pede "$EMPRESA/products?q=trablho" | grep '"approximate":true'
+   ```
+
+5. Confere o rascunho. A resposta traz os totais, o que falta corrigir em `problems` e o `fingerprint`, que diz que versão do rascunho foi vista:
 
    ```sh
    pede -X POST $EMPRESA/drafts/$FATURA/check
    ```
 
-5. Emite-o com esse `fingerprint` e guarda o PDF. Se a resposta se perder, repete o pedido: dá a mesma fatura, e nunca outra.
+6. Emite-o com esse `fingerprint` e guarda o PDF. Se a resposta se perder, repete o pedido: dá a mesma fatura, e nunca outra.
 
    ```sh
    pede $EMPRESA/drafts/$FATURA/issue --data '{"fingerprint": "<fingerprint>", "confirmed": []}'
@@ -413,6 +419,16 @@ Depois dos passos de [Experimentar](#experimentar), com a empresa, a sessão e a
    ```
 
 Está certo se `~/open-fatura-dados/fatura.pdf` abrir com "Impressor de testes: este documento não tem valor" e "Documento emitido para fins de Formação", com os dados do produtor fictício no cabeçalho em vez dos da empresa. Só tem texto: o desenho das faturas verdadeiras é de [outro programa](assinar-e-imprimir.md).
+
+### Procurar com erros de escrita
+
+"Oficna" encontra "Oficina" com a extensão [`fuzzystrmatch`](https://www.postgresql.org/docs/18/fuzzystrmatch.html), que faz parte do Postgres. O `open-fatura create-company` e o `open-fatura migrate` criam-na sozinhos, porque a dona da base de dados o pode fazer sem ser administradora. Em Debian e Ubuntu, vem no próprio pacote `postgresql-18`, e no Homebrew também. Noutros sistemas pode estar num pacote à parte, que costuma chamar-se `postgresql-contrib`.
+
+**Sem ela, tudo o resto funciona.** A pesquisa só não encontra o que tenha erros, e o `migrate` e o `serve` escrevem-no nos registos, uma só vez, com o nome da primeira base de dados onde falta. Não é preciso reiniciar o programa depois de o resolver:
+
+- **Não está instalada:** instala o pacote e corre outra vez `open-fatura migrate`.
+- **O Postgres recusa-a**, porque quem o gere não deixa criar extensões: um administrador corre, em cada base de dados, `create extension fuzzystrmatch schema public`.
+- **Está noutro esquema:** o programa só a procura no `public`. Um administrador muda-a com `alter extension fuzzystrmatch set schema public`.
 
 ## O servidor web à frente
 
