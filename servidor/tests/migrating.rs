@@ -85,24 +85,30 @@ async fn first_tables(server: &Server, count: usize) {
     migrator.run(&mut owner).await.unwrap();
 }
 
-/// A build made for trying it out could issue receipts without a signature. A series can't have both kinds, so the
-/// update stops before changing anything, and says what to do.
-#[tokio::test]
-async fn receipts_without_a_signature_stop_the_update() {
+/// An empty server, with the migrations before this one.
+async fn before_migration(name: &str) -> Server {
     let server = Server::empty().await;
     let mut owner = server.connect(OWNER).await;
     let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/migrations");
     let files = std::fs::read_dir(folder).unwrap();
     let mut files: Vec<_> = files.map(|file| file.unwrap().path()).collect();
     files.sort();
-    let is_new = |file: &std::path::PathBuf| file.ends_with("0017_signed_receipts.sql");
-    let before = files.iter().position(is_new).unwrap();
+    let before = files.iter().position(|file| file.ends_with(name)).unwrap();
     let migrations = (1..).zip(&files[..before]).map(|(version, file)| {
         let sql = AssertSqlSafe(std::fs::read_to_string(file).unwrap()).into_sql_str();
         Migration::new(version, "".into(), MigrationType::Simple, sql, false)
     });
     let migrator = Migrator::with_migrations(migrations.collect());
     migrator.run(&mut owner).await.unwrap();
+    server
+}
+
+/// A build made for trying it out could issue receipts without a signature. A series can't have both kinds, so the
+/// update stops before changing anything, and says what to do.
+#[tokio::test]
+async fn receipts_without_a_signature_stop_the_update() {
+    let server = before_migration("0017_signed_receipts.sql").await;
+    let mut owner = server.connect(OWNER).await;
     // Without the protections, because the application of that time isn't here.
     let mut admin = server.connect(ADMIN).await;
     let receipt = "set session_replication_role = replica;
@@ -126,6 +132,22 @@ async fn receipts_without_a_signature_stop_the_update() {
     assert!(error.contains("receipts_are_signed"), "{error}");
     assert!(!is_migrated(&mut owner).await.unwrap());
     admin.execute("delete from receipts").await.unwrap();
+}
+
+/// The same for one that has what was withheld and doesn't say of which document. Nobody can add it later, because it's
+/// in the hash.
+#[tokio::test]
+async fn withholdings_without_a_document_stop_the_update() {
+    let server = before_migration("0028_withheld_lines.sql").await;
+    let mut admin = server.connect(ADMIN).await;
+    let withheld = "set session_replication_role = replica;
+        insert into receipt_withholdings (company_id, receipt_id, line_number, kind, description, amount)
+            values (uuidv7(), uuidv7(), 1, 'IRS', 'x', 1.00)";
+    admin.execute(withheld).await.unwrap();
+    let mut owner = server.connect(OWNER).await;
+    let error = open_fatura_servidor::migrate(&mut owner).await.unwrap_err();
+    let error = format!("{error:?}");
+    assert!(error.contains("withholdings_have_a_document"), "{error}");
 }
 
 /// The program asks this before it starts. The folder has every migration, so a new one that forgets to

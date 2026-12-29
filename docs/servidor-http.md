@@ -169,7 +169,7 @@ Está em [`servidor/http`](../servidor/http/src/app.rs) e chama-se `open-fatura`
 
 Uma variável começada por `OPEN_FATURA_` que o programa não conheça é recusada, para um engano no nome não passar em silêncio. Só não contam as que o [Kubernetes cria](https://kubernetes.io/docs/concepts/services-networking/service/#environment-variables) para um serviço chamado `open-fatura`, como `OPEN_FATURA_PORT=tcp://10.0.0.11:80`. Se houver outros serviços com nomes começados por `open-fatura-`, põe [`enableServiceLinks: false`](https://kubernetes.io/docs/tutorials/services/connect-applications-service/#accessing-the-service) no pod, e ele deixa de as criar.
 
-**As palavras-passe da base de dados** não entram na configuração. Ficam no ficheiro do passo 3, e `PGPASSFILE` diz onde está. [Cada comando usa a sua conta](#os-comandos-de-quem-instala). A de `open_fatura_owner` não serve ao `serve`: tira essa linha do ficheiro que ele lê, e guarda-a noutro, só para quem gere a instalação. **A ligação não é cifrada:** se o Postgres estiver noutra máquina, usa uma rede privada ou um túnel.
+**As palavras-passe da base de dados** não entram na configuração. Ficam no ficheiro do passo 3, e `PGPASSFILE` diz onde está. [Cada comando usa a sua conta](#os-comandos-de-quem-instala). A de `open_fatura_owner` não serve ao `serve`: tira essa linha do ficheiro que ele lê, e guarda-a noutro, só para quem gere a instalação. **A ligação não é cifrada:** se o Postgres estiver noutra máquina, usa uma rede privada ou um túnel. Essa máquina também tem de ser Linux ou macOS: o Postgres em Windows recusa [uma opção](https://www.postgresql.org/docs/18/runtime-config-connection.html#GUC-CLIENT-CONNECTION-CHECK-INTERVAL) de que o programa precisa.
 
 ### Os comandos de quem instala
 
@@ -237,9 +237,18 @@ open-fatura create-company --from empresa.json --yes --code-file codigo
 `create-company` cria outra base de dados, com `open_fatura_` e 32 algarismos ao acaso por nome. O programa só conhece as que têm esse nome ou exatamente `open_fatura`, e que são da conta `open_fatura_owner`. Está em `list-companies`. O `serve` serve todas, e encontra uma nova em cerca de um minuto, sem reiniciar. Pode demorar dois, se houver outra base que não responde. Não há um limite de empresas, mas cada uma tem:
 
 - **A sua entrada.** O mesmo nome em duas empresas são duas contas, com duas palavras-passe. A AT exige autenticação em cada empresa, e [é assim que a lemos](duvidas-at.md) (4.4). Quem não souber o endereço da empresa entra com o NIF dela.
-- **As suas ligações:** até 4, que se fecham ao fim de um minuto sem uso. Só 9 empresas têm ligações ao mesmo tempo. Se for preciso, fecham-se as da que está parada há mais tempo. No total, com o que serve para ver várias empresas de uma vez e com a verificação diária, o `serve` usa até 52 ligações, e mais 24 enquanto confere bases novas ou avariadas, até oito de cada vez. O Postgres aceita 100. Se arrancares uma versão nova com a antiga ainda a correr e muitas empresas em uso, sobe o [`max_connections`](https://www.postgresql.org/docs/18/runtime-config-connection.html#GUC-MAX-CONNECTIONS) para 200.
+- **As suas ligações:** até 4, que se fecham ao fim de um minuto sem uso. Só 9 empresas têm ligações ao mesmo tempo. Se for preciso, fecham-se as da que está parada há mais tempo. No total, com o que serve para ver várias empresas de uma vez e com a verificação diária, o `serve` usa até 52 ligações, e mais 24 enquanto confere bases novas ou avariadas, até oito de cada vez. O Postgres aceita 100. Se uma tabela estiver bloqueada, as ligações de que o programa desistiu fecham-se em poucos segundos, e não tiram o lugar às outras empresas. Se for a rede a falhar, pode levar minuto e meio. Se arrancares uma versão nova com a antiga ainda a correr e muitas empresas em uso, sobe o [`max_connections`](https://www.postgresql.org/docs/18/runtime-config-connection.html#GUC-MAX-CONNECTIONS) para 200.
 - **Os seus problemas.** Uma base que não se consiga usar só pára a sua empresa. Os registos dizem qual é e porquê, e o programa volta a tentar a cada minuto. Só não arranca se nenhuma servir. As chaves públicas só se leem ao arrancar: depois de mexer nelas, reinicia o programa.
 - **O seu tempo no arranque.** O `serve` confere todas antes de aceitar pedidos. Num MacBook com M5 Pro, ocupado com outras coisas, 100 empresas sem documentos demoraram 1 segundo e 1000 demoraram 22.
+
+**Uma empresa que só responde `try_again`**, com as outras a trabalhar, pode ter uma tabela bloqueada por alguém ligado ao Postgres. Os registos falam de dados a mudar ou de demasiadas pessoas ao mesmo tempo. Como administrador, na base de dados dela, vê quem é:
+
+```sql
+select a.pid, a.usename, a.state, a.query from pg_stat_activity a
+    where a.pid in (select unnest(pg_blocking_pids(b.pid)) from pg_stat_activity b);
+```
+
+Se não for um `migrate` a correr, `select pg_terminate_backend(<pid>);` desbloqueia-a. O que essa ligação não tinha gravado perde-se.
 
 **A mesma empresa em duas bases não abre em nenhuma**, com o mesmo identificador ou com o mesmo NIF. Uma delas é uma cópia, e com a errada os números repetiam-se. Muda o nome à cópia, para um que não comece por `open_fatura`, e a outra volta a abrir em menos de um minuto. Enquanto uma das bases nunca se conseguir ler, o programa não sabe de quem é, e por isso não consegue avisar que é uma cópia.
 
@@ -800,13 +809,14 @@ O programa compila-se com um perfil próprio, `servidor`. No `release`, um `pani
 | Encontra | Outra nota saiu depois de alguém escolher creditar tudo | Emitir dá `draft_changed`, e a verificação diz o que já não cabe |
 | Encontra | Uma nota numa série do sentido contrário | `invalid_fields` ao gravar, porque o rascunho não guarda o sentido |
 | Chega | Recibo com vários erros: valor a mais, documento que não existe, pagamento que ainda não aconteceu | `invalid_receipt`, com todos e o lugar de cada um. `checkReceipt` diz os mesmos |
-| Encontra | O que falta receber mudou depois de `checkReceipt` | `issueReceipt` volta a conferir tudo, e recusa |
+| Encontra | O que falta receber mudou depois de `checkReceipt` | `receipt_changed`, antes de qualquer outra recusa do conteúdo, e nada se emite |
 | Encontra | A meia-noite passou entre `checkReceipt` e `issueReceipt` | sai com a data que a pessoa viu. Sem data, `required` em `date`, e nada se emite |
 | Encontra | Fatura antiga com um cliente que hoje o código QR não aceita | `refused` em `problems`, na linha dessa fatura, e não um erro do servidor |
 | Encontra | Quem ainda não escolheu a série | `not_found` ou `wrong_series`, com os problemas das datas e os avisos do dia de hoje |
 | Repete | O mesmo recibo outra vez, ou duas vezes ao mesmo tempo | dá o mesmo recibo, e só há um |
 | Repete | `checkReceipt` de um recibo que já foi emitido, porque a página se perdeu | `already_issued`, mesmo com o mesmo conteúdo. O ecrã lê-o com `getReceipt` |
-| Repete | O mesmo documento, valor e dia noutro recibo | pede confirmação, com cada linha repetida |
+| Encontra | Uma retenção de um documento que não está no recibo | `not_in_receipt`, na linha dela |
+| Repete | O mesmo documento, valor recebido e dia noutro recibo | pede confirmação, com cada linha repetida |
 | Encontra | Alguém descarrega o original com a página de anular aberta | `original_was_printed`, e nada se anula |
 | Acaba | Anular um recibo sem motivo e sem confirmar o original | os dois erros de uma vez, como numa fatura |
 | Encontra | Anular uma fatura com notas ou com recibos, ou uma nota com que outras contam | `has_notes`, `has_receipts` ou `has_later_notes`, e nada se anula |

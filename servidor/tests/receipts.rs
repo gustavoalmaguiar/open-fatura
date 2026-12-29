@@ -7,14 +7,16 @@ mod asking;
 mod common;
 #[path = "receipts/reading.rs"]
 mod reading;
+#[path = "receipts/withholding.rs"]
+mod withholding;
 
-use common::{ADMIN, APP, CHECKS, OWNER, Setup, Signing, issuer, message, setup};
+use common::{ADMIN, APP, CHECKS, IssueAsSeen, OWNER, Setup, Signing, issuer, message, setup};
 use open_fatura_motor::saft::SaftError;
 use open_fatura_servidor::{
     CancelReceiptRequest, Checker, Document, DocumentWarning as Warning, IssueError, IssuedReceipt,
     Issuer, Keys, Producer, Receipt, ReceiptCancellation, ReceiptContent, ReceiptContentLine,
-    ReceiptError, ReceiptPayment, ReceiptProblem, ReceiptProblemCode as Code, ReceiptRequest,
-    ReceiptWarning, ReceiptWithholding, Session, SigningProgram, registered_keys,
+    ReceiptContentPayment, ReceiptError, ReceiptProblem, ReceiptProblemCode as Code,
+    ReceiptRequest, ReceiptWarning, ReceiptWithholding, Session, SigningProgram, registered_keys,
 };
 use open_fatura_servidor_protocol::signing::SignRequest;
 use sha2::{Digest, Sha256};
@@ -53,12 +55,24 @@ fn codes(result: Result<IssuedReceipt, ReceiptError>) -> Vec<(Code, &'static str
     problems.map(|it| (it.code, it.field, it.line)).collect()
 }
 
-fn withheld(amount: &str) -> ReceiptWithholding {
+fn withheld(document: Uuid, amount: &str) -> ReceiptWithholding {
     ReceiptWithholding {
+        document_id: document,
         kind: "IRS".into(),
         description: "Artigo 101.º do Código do IRS".into(),
         amount: amount.into(),
     }
+}
+
+/// The customer kept this part of what the first line settles.
+fn withhold(mut content: ReceiptContent, amount: &str) -> ReceiptContent {
+    let line = &mut content.lines[0];
+    let [settled, kept] = [&line.received, amount].map(open_fatura_motor::parse_decimal);
+    line.received = (settled.unwrap() - kept.unwrap()).to_string();
+    content
+        .withholdings
+        .push(withheld(line.document_id, amount));
+    content
 }
 
 impl Receipts {
@@ -75,7 +89,7 @@ impl Receipts {
                 .iter()
                 .map(|(document, amount)| ReceiptContentLine {
                     document_id: document.id,
-                    amount: (*amount).to_string(),
+                    received: (*amount).to_string(),
                 })
                 .collect(),
             payments: vec![self.payment(&sum.to_string())],
@@ -84,10 +98,10 @@ impl Receipts {
         }
     }
 
-    fn payment(&self, amount: &str) -> ReceiptPayment {
-        ReceiptPayment {
+    fn payment(&self, amount: &str) -> ReceiptContentPayment {
+        ReceiptContentPayment {
             mechanism: "TB".into(),
-            amount: amount.into(),
+            amount: Some(amount.into()),
             date: self.today.clone(),
         }
     }
@@ -98,6 +112,7 @@ impl Receipts {
             session: &self.it.company.ana,
             receipt,
             content,
+            seen: None,
             confirmed: &[],
         }
     }
@@ -108,12 +123,19 @@ impl Receipts {
         let (company, issuer) = (&self.it.company, &self.it.issuer);
         let checked = issuer.check_receipt(company.id, &company.ana, id, content);
         let checked = checked.await;
-        let result = issuer.issue_receipt(self.request(id, content)).await;
+        let request = ReceiptRequest {
+            seen: Some(checked.as_ref().map_or("", |it| &it.fingerprint)),
+            ..self.request(id, content)
+        };
+        let result = issuer.issue_receipt(request).await;
         match (checked, &result) {
             (Ok(check), Ok(issued)) => {
                 assert_eq!((check.problems, check.to_confirm), (vec![], vec![]));
                 assert_eq!(check.date.as_ref(), Some(&issued.receipt.date));
                 assert_eq!(check.totals.unwrap().total, issued.receipt.total);
+                let settled = check.lines.iter().map(|it| it.settled.as_ref());
+                assert!(settled.eq(issued.receipt.lines.iter().map(|it| Some(&it.amount))));
+                assert!(check.lines.iter().all(|it| it.outstanding_after.is_some()));
             }
             (Ok(check), Err(ReceiptError::Invalid(problems))) => {
                 assert_eq!(&check.problems, problems);
@@ -145,7 +167,7 @@ impl Receipts {
     ) -> Result<IssuedReceipt, ReceiptError> {
         let content = self.content(&[(document, amount)]);
         let request = self.request(Uuid::now_v7(), &content);
-        self.it.issuer.issue_receipt(request).await
+        self.it.issuer.issue_as_seen(request).await
     }
 
     async fn receive(&self, document: &Document, amount: &str) -> Receipt {
@@ -155,7 +177,7 @@ impl Receipts {
             confirmed: &[ReceiptWarning::RepeatedReceipt, ReceiptWarning::ClockBehind],
             ..self.request(id, &content)
         };
-        self.it.issuer.issue_receipt(request).await.unwrap().receipt
+        self.it.issuer.issue_as_seen(request).await.unwrap().receipt
     }
 
     fn cancel_request<'a>(
@@ -318,9 +340,8 @@ async fn what_was_withheld_also_settles_the_invoice() {
     assert_eq!(it.balance(&invoice).await, "0.00 0.00 129.17 0.00");
     let content = ReceiptContent {
         payments: vec![it.payment("100"), it.payment("5.02")],
-        withholdings: vec![withheld("24.15")],
         waives_withholding: true,
-        ..it.content(&[(&invoice, TOTAL)])
+        ..withhold(it.content(&[(&invoice, TOTAL)]), "24.15")
     };
     let IssuedReceipt {
         receipt,
@@ -361,8 +382,7 @@ async fn a_receipt_can_have_only_what_was_withheld() {
     it.receive(&invoice, "105.02").await;
     let content = ReceiptContent {
         payments: Vec::new(),
-        withholdings: vec![withheld("24.15")],
-        ..it.content(&[(&invoice, "24.15")])
+        ..withhold(it.content(&[(&invoice, "24.15")]), "24.15")
     };
     it.issue(&content).await.unwrap();
     assert_eq!(it.balance(&invoice).await, "0.00 129.17 0.00 0.00");
@@ -380,7 +400,7 @@ async fn nobody_receives_more_than_what_is_outstanding() {
         more,
         [ReceiptProblem {
             code: Code::MoreThanOutstanding,
-            field: "lines.amount",
+            field: "lines.received",
             line: Some(1),
             value: Some("29.17".into()),
         }]
@@ -459,12 +479,13 @@ async fn says_all_that_is_wrong_and_uses_no_number() {
         lines: it
             .content(&[(&invoice, "0"), (&other, "1.005"), (&other, "-1")])
             .lines,
-        payments: vec![ReceiptPayment {
+        payments: vec![ReceiptContentPayment {
             mechanism: "XX".into(),
-            amount: "NaN".into(),
+            amount: Some("NaN".into()),
             date: "2026-02-30".into(),
         }],
         withholdings: vec![ReceiptWithholding {
+            document_id: Uuid::now_v7(),
             kind: "IVA".into(),
             description: "\u{200b}".into(),
             amount: "0.00".into(),
@@ -472,13 +493,14 @@ async fn says_all_that_is_wrong_and_uses_no_number() {
         ..right.clone()
     };
     let expected = [
-        (Code::Zero, "lines.amount", Some(1)),
-        (Code::TooPrecise, "lines.amount", Some(2)),
+        (Code::Zero, "lines.received", Some(1)),
+        (Code::TooPrecise, "lines.received", Some(2)),
         (Code::RepeatedDocument, "lines.document_id", Some(3)),
-        (Code::Negative, "lines.amount", Some(3)),
+        (Code::Negative, "lines.received", Some(3)),
         (Code::Invalid, "payments.mechanism", Some(1)),
         (Code::Invalid, "payments.amount", Some(1)),
         (Code::Invalid, "payments.date", Some(1)),
+        (Code::NotInReceipt, "withholdings.document_id", Some(1)),
         (Code::Invalid, "withholdings.kind", Some(1)),
         (Code::Required, "withholdings.description", Some(1)),
         (Code::Zero, "withholdings.amount", Some(1)),
@@ -491,11 +513,9 @@ async fn says_all_that_is_wrong_and_uses_no_number() {
         content
     };
     let long = |it: &mut ReceiptContent, letter: &str, times: usize| {
-        it.payments[0].amount = "10".into();
-        it.withholdings = vec![ReceiptWithholding {
-            description: letter.repeat(times),
-            ..withheld("10")
-        }];
+        it.payments[0].amount = Some("10".into());
+        *it = withhold(it.clone(), "10");
+        it.withholdings[0].description = letter.repeat(times);
     };
     for (content, code, field, line, value) in [
         (
@@ -506,7 +526,7 @@ async fn says_all_that_is_wrong_and_uses_no_number() {
             None,
         ),
         (
-            change(|it, _| it.payments[0].amount = "19.99".into()),
+            change(|it, _| it.payments[0].amount = Some("19.99".into())),
             Code::DoesNotAddUp,
             "payments",
             None,
@@ -730,35 +750,35 @@ async fn asking_again_gives_the_same_receipt() {
     let id = Uuid::now_v7();
     let content = ReceiptContent {
         payments: vec![it.payment("30.5")],
-        withholdings: vec![withheld("10")],
-        ..it.content(&[(&invoice, "40.5")])
+        ..withhold(it.content(&[(&invoice, "40.5")]), "10")
     };
     let first = it
         .it
         .issuer
-        .issue_receipt(it.request(id, &content))
+        .issue_as_seen(it.request(id, &content))
         .await
         .unwrap();
     let mut same = content.clone();
     same.date = None;
-    same.lines[0].amount = "40.50".into();
-    same.payments[0].amount = "030.500".into();
+    same.lines[0].received = "30.50".into();
+    same.payments[0].amount = Some("030.500".into());
     for content in [&content, &same] {
-        let again = it.it.issuer.issue_receipt(it.request(id, content)).await;
+        let again = it.it.issuer.issue_as_seen(it.request(id, content)).await;
         assert_eq!(again.unwrap(), first);
     }
-    let changes: [fn(&mut ReceiptContent); 6] = [
+    let changes: [fn(&mut ReceiptContent); 7] = [
         |it| it.date = Some("2026-01-01".into()),
-        |it| it.lines[0].amount = "40.51".into(),
+        |it| it.lines[0].received = "30.51".into(),
         |it| it.payments[0].mechanism = "NU".into(),
         |it| it.withholdings[0].description = "Outro".into(),
+        |it| it.withholdings[0].document_id = Uuid::now_v7(),
         |it| it.waives_withholding = true,
         |it| it.series_id = Uuid::now_v7(),
     ];
     for change in changes {
         let mut other = content.clone();
         change(&mut other);
-        let result = it.it.issuer.issue_receipt(it.request(id, &other)).await;
+        let result = it.it.issuer.issue_as_seen(it.request(id, &other)).await;
         assert!(
             matches!(result, Err(ReceiptError::AlreadyIssued)),
             "{result:?}"
@@ -769,7 +789,7 @@ async fn asking_again_gives_the_same_receipt() {
     let again = it
         .it
         .issuer
-        .issue_receipt(it.request(id, &content))
+        .issue_as_seen(it.request(id, &content))
         .await
         .unwrap();
     assert_eq!(again.cancellation, Some(cancellation));
@@ -811,8 +831,8 @@ async fn an_identifier_is_only_of_one_receipt() {
         admin.execute("commit").await.unwrap();
     };
     let (one, other, ()) = tokio::join!(
-        it.it.issuer.issue_receipt(it.request(id, &one)),
-        it.it.issuer.issue_receipt(it.request(id, &other)),
+        it.it.issuer.issue_as_seen(it.request(id, &one)),
+        it.it.issuer.issue_as_seen(it.request(id, &other)),
         release
     );
     assert!(
@@ -856,8 +876,7 @@ async fn the_same_money_twice_needs_confirmation() {
     // Without payments, it's the day of the receipt.
     let only_withheld = ReceiptContent {
         payments: Vec::new(),
-        withholdings: vec![withheld("12")],
-        ..it.content(&[(&invoice, "12")])
+        ..withhold(it.content(&[(&invoice, "12")]), "12")
     };
     it.issue(&only_withheld).await.unwrap();
     let result = it.issue(&only_withheld).await;
@@ -870,7 +889,7 @@ async fn the_same_money_twice_needs_confirmation() {
         confirmed: &[ReceiptWarning::RepeatedReceipt],
         ..it.request(Uuid::now_v7(), &content)
     };
-    it.it.issuer.issue_receipt(request).await.unwrap();
+    it.it.issuer.issue_as_seen(request).await.unwrap();
     let logged = "audit_log where action = 'confirmed a repeated receipt'";
     assert_eq!(it.count(logged).await, 1);
     // One that was cancelled doesn't count.
@@ -909,15 +928,18 @@ async fn at_the_same_time_nobody_receives_too_much() {
                 session: &company.ana,
                 receipt,
                 content: &content,
+                seen: None,
                 confirmed: &[ReceiptWarning::RepeatedReceipt],
             };
-            issuer.issue_receipt(request).await
+            issuer.issue_as_seen(request).await
         });
     }
     let mut issued = Vec::new();
     while let Some(result) = tasks.join_next().await {
         match result.unwrap() {
             Ok(it) => issued.push(it.receipt.id),
+            // Whoever saw it before the first one, or after.
+            Err(ReceiptError::Changed) => {}
             Err(ReceiptError::Invalid(problems)) => {
                 assert!(
                     problems
@@ -953,7 +975,7 @@ async fn a_date_in_the_future_needs_confirmation() {
         confirmed: &[ReceiptWarning::FutureDate],
         ..it.request(Uuid::now_v7(), &not_yet)
     };
-    let result = codes(it.it.issuer.issue_receipt(request).await);
+    let result = codes(it.it.issuer.issue_as_seen(request).await);
     assert_eq!(result, [(Code::PaymentInFuture, "payments.date", Some(1))]);
     let result = it.issue(&content).await;
     let Err(ReceiptError::NeedsConfirmation { warnings, repeated }) = result else {
@@ -965,7 +987,7 @@ async fn a_date_in_the_future_needs_confirmation() {
         confirmed: &warnings,
         ..it.request(Uuid::now_v7(), &content)
     };
-    it.it.issuer.issue_receipt(request).await.unwrap();
+    it.it.issuer.issue_as_seen(request).await.unwrap();
     let logged = "audit_log where action = 'confirmed a date in the future'";
     assert_eq!(it.count(logged).await, 1);
     let problems = invalid(it.issue(&it.content(&[(&invoice, "11")])).await);
@@ -1194,7 +1216,7 @@ async fn only_who_works_in_the_company_issues_receipts() {
         session: &reader,
         ..request
     };
-    let result = it.it.issuer.issue_receipt(as_reader).await;
+    let result = it.it.issuer.issue_as_seen(as_reader).await;
     assert!(
         matches!(result, Err(ReceiptError::Other(IssueError::NotAllowed))),
         "{result:?}"
@@ -1212,8 +1234,9 @@ async fn only_who_works_in_the_company_issues_receipts() {
         let result = it
             .it
             .issuer
-            .issue_receipt(ReceiptRequest {
+            .issue_as_seen(ReceiptRequest {
                 content,
+                seen: None,
                 ..as_reader
             })
             .await;
@@ -1228,7 +1251,7 @@ async fn only_who_works_in_the_company_issues_receipts() {
         session: &other.ana,
         ..request
     };
-    let result = it.it.issuer.issue_receipt(from_outside).await;
+    let result = it.it.issuer.issue_as_seen(from_outside).await;
     assert!(
         matches!(result, Err(ReceiptError::Other(IssueError::UnknownUser))),
         "{result:?}"
@@ -1238,7 +1261,7 @@ async fn only_who_works_in_the_company_issues_receipts() {
         session: &other.ana,
         ..request
     };
-    let result = it.it.issuer.issue_receipt(theirs).await;
+    let result = it.it.issuer.issue_as_seen(theirs).await;
     let expected = [
         (Code::NotFound, "series_id", None),
         (Code::NotFound, "lines.document_id", Some(1)),
@@ -1292,9 +1315,8 @@ async fn a_receipt_that_was_changed_stops_the_company() {
         let invoice = it.it.issue().await;
         it.receive(&invoice, "10").await;
         let content = ReceiptContent {
-            payments: vec![it.payment("10")],
-            withholdings: vec![withheld("10")],
-            ..it.content(&[(&invoice, "20")])
+            payments: vec![it.payment("11")],
+            ..withhold(it.content(&[(&invoice, "20")]), "9")
         };
         let second = it.issue(&content).await.unwrap().receipt;
         it.cancel(&second).await.unwrap();
@@ -1368,8 +1390,7 @@ async fn each_receipt_is_signed_with_the_one_before_it() {
     // The total has what was withheld too (Portaria n.º 302/2016, annex I, 4.4.4.15.3).
     let content = ReceiptContent {
         payments: vec![it.payment("15")],
-        withholdings: vec![withheld("5")],
-        ..it.content(&[(&invoice, "20")])
+        ..withhold(it.content(&[(&invoice, "20")]), "5")
     };
     let second = it.issue(&content).await.unwrap().receipt;
     // One that is cancelled is still in the chain.
@@ -1435,7 +1456,7 @@ async fn without_a_signature_no_number_is_used() {
     let (company, session) = (it.it.company.id, &it.it.company.ana);
     let check = nobody.check_receipt(company, session, id, &content).await;
     assert_eq!(check.unwrap().problems, []);
-    let result = nobody.issue_receipt(it.request(id, &content)).await;
+    let result = nobody.issue_as_seen(it.request(id, &content)).await;
     assert!(
         matches!(result, Err(ReceiptError::Other(IssueError::Signer(_)))),
         "{result:?}"
@@ -1443,13 +1464,13 @@ async fn without_a_signature_no_number_is_used() {
     // Another key that says it's the same version.
     let other = Signing::in_folder(&it.it.server, "other", 1);
     let wrong = issuer(&it.it.server, it.it.signing.key(), other.program()).await;
-    let result = wrong.issue_receipt(it.request(id, &content)).await;
+    let result = wrong.issue_as_seen(it.request(id, &content)).await;
     assert!(
         matches!(result, Err(ReceiptError::Other(IssueError::Signer(_)))),
         "{result:?}"
     );
     assert_eq!(it.count("receipts").await, 0);
-    let issued = it.it.issuer.issue_receipt(it.request(id, &content)).await;
+    let issued = it.it.issuer.issue_as_seen(it.request(id, &content)).await;
     assert_eq!(issued.unwrap().receipt.document_number, "RG R/1");
 }
 
@@ -1479,7 +1500,7 @@ async fn receipts_go_on_with_a_new_key() {
     let issuer = issuer.await.unwrap();
     let content = it.content(&[(&invoice, "11")]);
     // The first thing that the new key signs is a receipt, and the database gets to know it.
-    let issued = issuer.issue_receipt(it.request(Uuid::now_v7(), &content));
+    let issued = issuer.issue_as_seen(it.request(Uuid::now_v7(), &content));
     let second = issued.await.unwrap().receipt;
     assert_eq!((second.number, second.key_version), (2, 2));
     let checks = it.it.server.pool(CHECKS).await;
@@ -1515,7 +1536,7 @@ async fn receipts_go_on_with_a_new_key() {
         "{cancelled:?}"
     );
     let result = forgot
-        .issue_receipt(it.request(Uuid::now_v7(), &content))
+        .issue_as_seen(it.request(Uuid::now_v7(), &content))
         .await;
     assert!(
         matches!(result, Err(ReceiptError::Other(IssueError::Stopped))),
@@ -1552,7 +1573,7 @@ async fn an_unknown_key_does_not_hide_a_changed_receipt() {
         let issuer = Issuer::new(pool.clone(), both, new.program(), common::producer());
         let content = it.content(&[(&invoice, "10")]);
         let request = it.request(Uuid::now_v7(), &content);
-        issuer.await.unwrap().issue_receipt(request).await.unwrap();
+        issuer.await.unwrap().issue_as_seen(request).await.unwrap();
         it.tamper(change).await;
         if checks {
             let checker = Checker::new(it.it.server.pool(CHECKS).await, only_new);
@@ -1565,7 +1586,7 @@ async fn an_unknown_key_does_not_hide_a_changed_receipt() {
             let forgot = Issuer::new(pool, only_new, new.program(), common::producer());
             let content = it.content(&[(&invoice, "1")]);
             let request = it.request(Uuid::now_v7(), &content);
-            let result = forgot.await.unwrap().issue_receipt(request).await;
+            let result = forgot.await.unwrap().issue_as_seen(request).await;
             assert!(
                 matches!(result, Err(ReceiptError::Other(IssueError::Stopped))),
                 "{change}: {result:?}"
@@ -1623,7 +1644,7 @@ async fn an_unknown_key_does_not_hide_a_change_from_a_cancellation() {
     let issuer = Issuer::new(pool.clone(), both, new.program(), common::producer());
     let content = it.content(&[(&invoice, "1")]);
     let request = it.request(Uuid::now_v7(), &content);
-    issuer.await.unwrap().issue_receipt(request).await.unwrap();
+    issuer.await.unwrap().issue_as_seen(request).await.unwrap();
     it.tamper(&format!(
         "update documents set customer_name = 'Outro' where id = '{}'",
         invoice.id
@@ -1653,7 +1674,7 @@ async fn an_unknown_key_does_not_hide_a_change_from_another_series() {
     let issuer = Issuer::new(pool.clone(), both, new.program(), common::producer());
     let content = it.content(&[(&invoice, "10")]);
     let request = it.request(Uuid::now_v7(), &content);
-    issuer.await.unwrap().issue_receipt(request).await.unwrap();
+    issuer.await.unwrap().issue_as_seen(request).await.unwrap();
     it.tamper("update receipt_lines set amount = 9.00 where amount = 10")
         .await;
     let only_new = Keys::from([(2, new.key())]);
@@ -1663,7 +1684,7 @@ async fn an_unknown_key_does_not_hide_a_change_from_another_series() {
         ..it.content(&[(&invoice, "1")])
     };
     let request = it.request(Uuid::now_v7(), &other);
-    let result = forgot.await.unwrap().issue_receipt(request).await;
+    let result = forgot.await.unwrap().issue_as_seen(request).await;
     assert!(
         matches!(result, Err(ReceiptError::Other(IssueError::Stopped))),
         "{result:?}"
@@ -1697,7 +1718,7 @@ async fn nothing_comes_before_what_it_depends_on() {
         confirmed: &behind,
         ..it.request(Uuid::now_v7(), &content)
     };
-    it.it.issuer.issue_receipt(request).await.unwrap();
+    it.it.issuer.issue_as_seen(request).await.unwrap();
     let logged = "audit_log where action = 'confirmed a clock that is behind'";
     assert_eq!(it.count(logged).await, 1);
 
@@ -1896,7 +1917,7 @@ async fn what_a_receipt_counts_with_has_to_be_intact() {
         // Without asking first, because that also stops the company.
         let content = it.content(&[(&invoice, "20")]);
         let request = it.request(Uuid::now_v7(), &content);
-        let result = it.it.issuer.issue_receipt(request).await;
+        let result = it.it.issuer.issue_as_seen(request).await;
         assert!(
             matches!(result, Err(ReceiptError::Other(IssueError::Stopped))),
             "{change}: {result:?}"
@@ -1973,7 +1994,7 @@ async fn a_key_that_signed_nothing_hides_nothing_else() {
     let issuer = Issuer::new(pool, both.clone(), new.program(), common::producer());
     let content = it.content(&[(&other, "1")]);
     let request = it.request(Uuid::now_v7(), &content);
-    issuer.await.unwrap().issue_receipt(request).await.unwrap();
+    issuer.await.unwrap().issue_as_seen(request).await.unwrap();
     let mut signed = Vec::new();
     for code in ["S", "T", "U"] {
         it.series = it.it.company.add_series(&mut it.it.app, "RG", code).await;
@@ -2245,7 +2266,7 @@ async fn the_customer_is_the_one_of_the_last_invoice() {
             confirmed: &[ReceiptWarning::ClockBehind],
             ..it.request(Uuid::now_v7(), &content)
         };
-        let issued = it.it.issuer.issue_receipt(request).await.unwrap();
+        let issued = it.it.issuer.issue_as_seen(request).await.unwrap();
         assert_eq!(issued.receipt.customer_nif, "599999993");
     }
     // One with an earlier date can be issued later, in another series.
@@ -2270,7 +2291,7 @@ async fn the_customer_is_the_one_of_the_last_invoice() {
         confirmed: &[ReceiptWarning::ClockBehind],
         ..it.request(Uuid::now_v7(), &content)
     };
-    let issued = it.it.issuer.issue_receipt(request).await.unwrap();
+    let issued = it.it.issuer.issue_as_seen(request).await.unwrap();
     let receipt = issued.receipt;
     assert_eq!(receipt.customer_address, "Rua Nova");
 }
@@ -2314,7 +2335,7 @@ async fn no_receipt_without_who_makes_the_program() {
     let invoice = it.it.issue().await;
     let content = it.content(&[(&invoice, "10.00")]);
     let id = Uuid::now_v7();
-    let issued = it.it.issuer.issue_receipt(it.request(id, &content)).await;
+    let issued = it.it.issuer.issue_as_seen(it.request(id, &content)).await;
     let issued = issued.unwrap();
     for (nif, name) in [("", "x"), ("599999993", " ")] {
         let missing = Producer {
@@ -2329,14 +2350,14 @@ async fn no_receipt_without_who_makes_the_program() {
             .unwrap();
         let other = it.content(&[(&invoice, "20.00")]);
         let result = issuer
-            .issue_receipt(it.request(Uuid::now_v7(), &other))
+            .issue_as_seen(it.request(Uuid::now_v7(), &other))
             .await;
         assert!(
             matches!(result, Err(ReceiptError::Other(IssueError::NoProducer))),
             "{result:?}"
         );
         // What already exists is still given.
-        let again = issuer.issue_receipt(it.request(id, &content)).await;
+        let again = issuer.issue_as_seen(it.request(id, &content)).await;
         assert_eq!(again.unwrap(), issued);
     }
 }
@@ -2354,14 +2375,16 @@ async fn a_receipt_and_a_credit_note_wait_for_each_other() {
             .note(&mut it.it.app, notes, invoice.id, &lines)
             .await;
         let content = it.content(&[(&invoice, TOTAL)]);
-        // Without asking before, because the note can come in between.
+        // The note can come in between.
         let request = it.request(Uuid::now_v7(), &content);
-        let receiving = it.it.issuer.issue_receipt(request);
+        let receiving = it.it.issuer.issue_as_seen(request);
         let (note, receipt) = tokio::join!(it.it.try_issue(draft), receiving);
         note.unwrap();
         let expected = match receipt {
             // The money came first, and a part has to be given back.
             Ok(_) => "18.47 129.17 0.00 18.47",
+            // Whoever saw it before the note, or after.
+            Err(ReceiptError::Changed) => "18.47 0.00 110.70 0.00",
             Err(ReceiptError::Invalid(problems)) => {
                 assert_eq!(problems[0].code, Code::MoreThanOutstanding);
                 "18.47 0.00 110.70 0.00"
@@ -2380,8 +2403,7 @@ async fn receipts_never_change() {
     let invoice = it.it.issue().await;
     let content = ReceiptContent {
         payments: vec![it.payment("10")],
-        withholdings: vec![withheld("10")],
-        ..it.content(&[(&invoice, "20")])
+        ..withhold(it.content(&[(&invoice, "20")]), "10")
     };
     let receipt = it.issue(&content).await.unwrap().receipt;
     it.cancel(&receipt).await.unwrap();
@@ -2515,9 +2537,10 @@ async fn a_company_that_grows_does_not_slow_down() {
             session: &company.ana,
             receipt: Uuid::now_v7(),
             content: &content,
+            seen: None,
             confirmed: &[],
         };
-        let receipt = issuer.issue_receipt(request).await.unwrap().receipt;
+        let receipt = issuer.issue_as_seen(request).await.unwrap().receipt;
         issuer
             .document(company.id, &company.ana, first.id)
             .await

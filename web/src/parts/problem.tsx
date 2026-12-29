@@ -26,6 +26,7 @@ export const whoActs: Record<Code, Who> = {
   other_site: 'installation',
   not_found: 'person',
   draft_changed: 'person',
+  receipt_changed: 'person',
   needs_confirmation: 'person',
   series_closed: 'person',
   company_stopped: 'installation',

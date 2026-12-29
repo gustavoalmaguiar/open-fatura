@@ -310,10 +310,14 @@ pub(crate) async fn put_aside(
 /// parentheses after a copy, so they don't count. What comes from an extension is of the server, and can be missing.
 const SHAPE: &str = "
     select 'a tabela ' || c.relname || ': ' || concat_ws(' ', pg_get_userbyid(c.relowner), c.relkind,
-            c.relrowsecurity, c.relforcerowsecurity, (
+            c.relpersistence, c.relrowsecurity, c.relforcerowsecurity, (
                 select string_agg(concat_ws(' ', x.grantee, x.privilege_type), ',' order by x.grantee, x.privilege_type)
                 from aclexplode(coalesce(c.relacl, acldefault('r', c.relowner))) x))
         from pg_class c where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'v')
+    union all
+    select 'a tabela ' || inhparent::regclass::text || ', com as linhas de ' || inhrelid::regclass::text
+        from pg_inherits i join pg_class p on p.oid = i.inhparent join pg_class c on c.oid = i.inhrelid
+        where 'public'::regnamespace in (p.relnamespace, c.relnamespace)
     union all
     select 'a coluna ' || c.relname || '.' || a.attname || ': ' || concat_ws(' ',
             format_type(a.atttypid, a.atttypmod), a.attnotnull, a.attgenerated, pg_get_expr(d.adbin, d.adrelid), (

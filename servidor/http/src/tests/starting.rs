@@ -79,6 +79,30 @@ async fn an_old_database_with_unsigned_receipts_is_explained() {
     assert!(reason.contains("rename to antiga"), "{reason}");
 }
 
+/// The same for what was withheld before the program kept of which document it is.
+#[tokio::test]
+async fn an_old_database_with_tax_of_no_document_is_explained() {
+    let place = Place::new().await;
+    // As it was before that migration, and without the protections.
+    let mut admin = place.postgres.connect(ADMIN).await;
+    let before = "delete from _sqlx_migrations where description = 'withheld lines';
+        alter table receipt_withholdings drop column document_id cascade;
+        drop function check_withheld_lines cascade;
+        set session_replication_role = replica;
+        insert into receipt_withholdings (company_id, receipt_id, line_number, kind, description, amount)
+            values (uuidv7(), uuidv7(), 1, 'IRS', 'x', 1.00)";
+    admin.execute(before).await.unwrap();
+    let reason = update(&place.outside.database).await.unwrap_err();
+    for part in [
+        "não dizem de que fatura",
+        "Nada se apagou",
+        "rename to antiga",
+        "create-company",
+    ] {
+        assert!(reason.contains(part), "{part}: {reason}");
+    }
+}
+
 /// Each reason says what to do, and has nothing that Postgres said.
 #[tokio::test]
 async fn an_account_that_is_wrong_is_explained() {

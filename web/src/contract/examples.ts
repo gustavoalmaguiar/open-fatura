@@ -1259,6 +1259,19 @@ export const examples = {
   checkReceipt: {
     "answer": {
       "date": "2026-12-28",
+      "fingerprint": "6b1f0c0de2a94d7c8f35a1b26e7094d3c5a8e1f70b924d6385c7e0a91f2b3d46",
+      "lines": [
+        {
+          "document_id": "01980000-0000-7000-a000-000000000005",
+          "outstanding_after": "23.00",
+          "settled": "100.00"
+        },
+        {
+          "document_id": "01980000-0000-7000-a000-000000000001",
+          "outstanding_after": "0.00",
+          "settled": "591.48"
+        }
+      ],
       "problems": [],
       "to_confirm": [
         "clock_behind",
@@ -1280,7 +1293,7 @@ export const examples = {
         },
         {
           "code": "repeated_receipt",
-          "detail": "Já há um recibo deste documento com o mesmo valor e a mesma data. Confirme que recebeu duas vezes antes de passar outro.",
+          "detail": "Já há um recibo deste documento com o mesmo valor e a mesma data. Confirme que não é o mesmo dinheiro antes de passar outro.",
           "field": "document_id",
           "line": 1,
           "pointer": "/lines/0/document_id",
@@ -1293,12 +1306,12 @@ export const examples = {
       "date": null,
       "lines": [
         {
-          "amount": "100.00",
-          "document_id": "01980000-0000-7000-a000-000000000005"
+          "document_id": "01980000-0000-7000-a000-000000000005",
+          "received": "100.00"
         },
         {
-          "amount": "591.48",
-          "document_id": "01980000-0000-7000-a000-000000000001"
+          "document_id": "01980000-0000-7000-a000-000000000001",
+          "received": "479.74"
         }
       ],
       "payments": [
@@ -1313,12 +1326,14 @@ export const examples = {
           "mechanism": "NU"
         }
       ],
+      "seen": null,
       "series_id": "01980000-0000-7000-9000-000000000003",
       "waives_withholding": false,
       "withholdings": [
         {
           "amount": "111.74",
-          "description": "Artigo 101.º do Código do IRS",
+          "description": "Artigo 101.º, n.º 1, alínea b), do Código do IRS",
+          "document_id": "01980000-0000-7000-a000-000000000001",
           "kind": "IRS"
         }
       ]
@@ -1386,7 +1401,8 @@ export const examples = {
       "withholdings": [
         {
           "amount": "111.74",
-          "description": "Artigo 101.º do Código do IRS",
+          "description": "Artigo 101.º, n.º 1, alínea b), do Código do IRS",
+          "document_id": "01980000-0000-7000-a000-000000000001",
           "kind": "IRS"
         }
       ]
@@ -1399,12 +1415,12 @@ export const examples = {
       "date": "2026-12-28",
       "lines": [
         {
-          "amount": "100.00",
-          "document_id": "01980000-0000-7000-a000-000000000005"
+          "document_id": "01980000-0000-7000-a000-000000000005",
+          "received": "100.00"
         },
         {
-          "amount": "591.48",
-          "document_id": "01980000-0000-7000-a000-000000000001"
+          "document_id": "01980000-0000-7000-a000-000000000001",
+          "received": "479.74"
         }
       ],
       "payments": [
@@ -1419,12 +1435,14 @@ export const examples = {
           "mechanism": "NU"
         }
       ],
+      "seen": "6b1f0c0de2a94d7c8f35a1b26e7094d3c5a8e1f70b924d6385c7e0a91f2b3d46",
       "series_id": "01980000-0000-7000-9000-000000000003",
       "waives_withholding": false,
       "withholdings": [
         {
           "amount": "111.74",
-          "description": "Artigo 101.º do Código do IRS",
+          "description": "Artigo 101.º, n.º 1, alínea b), do Código do IRS",
+          "document_id": "01980000-0000-7000-a000-000000000001",
           "kind": "IRS"
         }
       ]
@@ -1868,6 +1886,15 @@ export const problems: Record<T.Code, T.Problem> = {
     "support_id": null,
     "to_confirm": []
   },
+  receipt_changed: {
+    "code": "receipt_changed",
+    "detail": "Alguma coisa mudou nestes documentos desde que reviu o recibo: outro recibo, uma nota ou uma anulação. Nada foi emitido. Veja o que falta receber antes de continuar.",
+    "errors": [],
+    "retry_after": null,
+    "status": 409,
+    "support_id": null,
+    "to_confirm": []
+  },
   nothing_to_export: {
     "code": "nothing_to_export",
     "detail": "Não há documentos neste período, por isso não há ficheiro. Se a empresa não passou mesmo nenhuma fatura durante um mês, nem noutro programa, tem de o dizer à AT no Portal das Finanças, no prazo da comunicação mensal.",
@@ -1953,18 +1980,18 @@ export const problems: Record<T.Code, T.Problem> = {
     "errors": [
       {
         "code": "does_not_add_up",
-        "detail": "As linhas somam 691,48 euros, e o que recebeu, com o que o cliente reteve, tem de dar o mesmo. Se recebeu só uma parte, baixe o valor das linhas. Se recebeu a mais, registe só a parte que paga estes documentos.",
+        "detail": "O que recebeu destes documentos soma 579,74 euros, e os pagamentos têm de dar o mesmo. Se recebeu só uma parte, baixe o valor dos documentos. Se recebeu a mais, registe só a parte que paga estes documentos.",
         "field": "payments",
         "line": null,
         "pointer": "/payments",
-        "value": "691.48"
+        "value": "579.74"
       },
       {
         "code": "more_than_outstanding",
-        "detail": "Neste documento só falta receber 591,48 euros. Baixe o valor.",
-        "field": "amount",
+        "detail": "Neste documento só falta receber 591,48 euros, já com o que o cliente reteve. Baixe o valor.",
+        "field": "received",
         "line": 2,
-        "pointer": "/lines/1/amount",
+        "pointer": "/lines/1/received",
         "value": "591.48"
       },
       {

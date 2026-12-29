@@ -5,13 +5,13 @@
 
 mod common;
 
-use common::{ADMIN, APP, Company, OWNER, Setup, producer, setup};
+use common::{ADMIN, APP, Company, IssueAsSeen, OWNER, Setup, producer, setup};
 use open_fatura_motor::saft::SaftError;
 use open_fatura_servidor::{
     Access, AccessError, CancelReceiptRequest, CustomerContent, Document,
     DocumentWarning as Warning, Export, ExportRequest, Invitation, IssueError, Issuer, Keys,
-    Period, Producer, Receipt, ReceiptContent, ReceiptContentLine, ReceiptPayment, ReceiptRequest,
-    ReceiptWarning, ReceiptWithholding, Role, Session, SessionLimits,
+    Period, Producer, Receipt, ReceiptContent, ReceiptContentLine, ReceiptContentPayment,
+    ReceiptRequest, ReceiptWarning, ReceiptWithholding, Role, Session, SessionLimits,
 };
 use sqlx::{AssertSqlSafe, Executor, PgConnection, Row};
 use std::fs;
@@ -1232,27 +1232,34 @@ async fn receive(
 ) -> Receipt {
     let money = money.iter().map(|it| it.split_once(' ').unwrap());
     let (withheld, paid): (Vec<_>, Vec<_>) = money.partition(|(kind, _)| *kind == "IRS");
-    let line = |(document, amount): &(&Document, &str)| ReceiptContentLine {
-        document_id: document.id,
-        amount: (*amount).into(),
+    let number = |text: &str| open_fatura_motor::parse_decimal(text).unwrap();
+    // What was withheld is of the first one.
+    let kept = |id| withheld.iter().filter(move |_| id == lines[0].0.id);
+    let line = |(document, amount): &(&Document, &str)| {
+        let kept: open_fatura_motor::Decimal = kept(document.id).map(|it| number(it.1)).sum();
+        ReceiptContentLine {
+            document_id: document.id,
+            received: (number(amount) - kept).to_string(),
+        }
     };
-    let payment = |(mechanism, amount): (&str, &str)| ReceiptPayment {
+    let payment = |(mechanism, amount): (&str, &str)| ReceiptContentPayment {
         mechanism: mechanism.into(),
-        amount: amount.into(),
+        amount: Some(amount.into()),
         // Nobody received it yet on a date ahead.
         date: lines[0].0.date.clone(),
     };
-    let withholding = |(kind, amount): (&str, &str)| ReceiptWithholding {
-        kind: kind.into(),
+    let withholding = |(kind, amount): &(&str, &str)| ReceiptWithholding {
+        document_id: lines[0].0.id,
+        kind: (*kind).into(),
         description: "Artigo 101.º do CIRS".into(),
-        amount: amount.into(),
+        amount: (*amount).into(),
     };
     let content = ReceiptContent {
         series_id: series,
         date: Some(date.into()),
         lines: lines.iter().map(line).collect(),
         payments: paid.into_iter().map(payment).collect(),
-        withholdings: withheld.into_iter().map(withholding).collect(),
+        withholdings: withheld.iter().map(withholding).collect(),
         waives_withholding: false,
     };
     let request = ReceiptRequest {
@@ -1260,13 +1267,14 @@ async fn receive(
         session: &it.company.ana,
         receipt: Uuid::now_v7(),
         content: &content,
+        seen: None,
         confirmed: &[
             ReceiptWarning::RepeatedReceipt,
             ReceiptWarning::ClockBehind,
             ReceiptWarning::FutureDate,
         ],
     };
-    it.issuer.issue_receipt(request).await.unwrap().receipt
+    it.issuer.issue_as_seen(request).await.unwrap().receipt
 }
 
 async fn cancel_receipt(it: &Setup, receipt: &Receipt) {
@@ -1334,6 +1342,63 @@ async fn the_file_has_the_receipts() {
     assert_eq!(all(table, "WithholdingTaxAmount"), ["2.00"]);
     // One customer, who is also the one of the invoices.
     assert_eq!(all(&text, "Customer").len(), 1);
+}
+
+/// The file has the tax, the law and the amount of what was withheld, and not of which invoice (Portaria n.º 302/2016,
+/// annex I, 4.4.4.16). Two of the same law are one.
+#[tokio::test]
+async fn the_file_adds_up_what_each_law_withheld() {
+    let mut it = setup().await;
+    let series = it.company.add_series(&mut it.app, "RG", "R").await;
+    let first = issue(&mut it, "2026-01-10", "").await;
+    let second = issue(&mut it, "2026-01-11", "").await;
+    let withheld = [
+        (&first, "IRS", "Lei 1", "2.00"),
+        (&second, "IRS", "Lei 1", "3.50"),
+        (&second, "IRS", "Lei 2", "1.00"),
+        (&second, "IRC", "Lei 1", "4.00"),
+    ];
+    let withheld = withheld.map(|(invoice, kind, law, amount)| ReceiptWithholding {
+        document_id: invoice.id,
+        kind: kind.into(),
+        description: law.into(),
+        amount: amount.into(),
+    });
+    let line = |invoice: &Document| ReceiptContentLine {
+        document_id: invoice.id,
+        received: "10".into(),
+    };
+    let content = ReceiptContent {
+        series_id: series,
+        date: Some("2026-02-01".into()),
+        lines: vec![line(&first), line(&second)],
+        payments: vec![ReceiptContentPayment {
+            mechanism: "TB".into(),
+            amount: Some("20".into()),
+            date: "2026-02-01".into(),
+        }],
+        withholdings: withheld.into(),
+        waives_withholding: false,
+    };
+    let request = ReceiptRequest {
+        company: it.company.id,
+        session: &it.company.ana,
+        receipt: Uuid::now_v7(),
+        content: &content,
+        seen: None,
+        confirmed: &[ReceiptWarning::ClockBehind],
+    };
+    it.issuer.issue_as_seen(request).await.unwrap();
+    let (_, text) = export(&it, month(2)).await.unwrap();
+    let table = all(&text, "Payments")[0];
+    assert_eq!(all(table, "CreditAmount"), ["12.00", "18.50"]);
+    assert_eq!(all(table, "GrossTotal"), ["30.50"]);
+    assert_eq!(all(table, "WithholdingTaxType"), ["IRS", "IRS", "IRC"]);
+    assert_eq!(
+        all(table, "WithholdingTaxDescription"),
+        ["Lei 1", "Lei 2", "Lei 1"]
+    );
+    assert_eq!(all(table, "WithholdingTaxAmount"), ["5.50", "1.00", "4.00"]);
 }
 
 /// What was received goes in the invoice too, whenever the database knows it and only then, even if it was later

@@ -24,14 +24,31 @@ impl<'a> Receiving<'a> {
     fn body(&self, lines: &[(Uuid, &str)], received: &str) -> Value {
         let lines: Vec<_> = lines
             .iter()
-            .map(|(id, amount)| json!({"document_id": id, "amount": amount}))
+            .map(|(id, amount)| json!({"document_id": id, "received": amount}))
             .collect();
         json!({
             "series_id": self.series, "date": self.today, "lines": lines,
             "payments": [{"mechanism": "TB", "amount": received, "date": self.today}],
-            "withholdings": [], "waives_withholding": false, "confirmed": [],
+            "withholdings": [], "waives_withholding": false, "seen": null, "confirmed": [],
         })
     }
+}
+
+/// What someone wrote, with the fingerprint of what they saw.
+async fn as_seen(browser: &mut Browser<'_>, id: Uuid, mut body: Value) -> Value {
+    let got = browser
+        .ask_about(Request::CheckReceipt, id, body.clone())
+        .await;
+    let answer = got.answers(Request::CheckReceipt);
+    // Without an answer, there is nothing to issue either.
+    body["seen"] = answer.get("fingerprint").cloned().unwrap_or(json!("x"));
+    body
+}
+
+/// Asks before issuing, as the screen does.
+async fn issue(browser: &mut Browser<'_>, id: Uuid, body: Value) -> Got {
+    let body = as_seen(browser, id, body).await;
+    browser.ask_about(Request::IssueReceipt, id, body).await
 }
 
 /// The items of a list, with this search.
@@ -58,9 +75,10 @@ async fn an_invoice_is_received_in_two_receipts() {
 
     // The customer kept a part.
     let first = Uuid::now_v7();
-    let mut body = it.body(&[(invoice.id, "100.00")], "75.00");
-    body["withholdings"] =
-        json!([{"kind": "IRS", "description": "Artigo 101.º do CIRS", "amount": "25"}]);
+    let mut body = it.body(&[(invoice.id, "75.00")], "75.00");
+    body["withholdings"] = json!([{
+        "document_id": invoice.id, "kind": "IRS", "description": "Artigo 101.º do CIRS", "amount": "25",
+    }]);
     let got = ana
         .ask_about(Request::CheckReceipt, first, body.clone())
         .await;
@@ -68,12 +86,12 @@ async fn an_invoice_is_received_in_two_receipts() {
     let sums = json!({"total": "100.00", "received": "75.00", "withheld": "25.00"});
     let expected = json!({
         "date": it.today, "problems": [], "warnings": [], "to_confirm": [], "totals": sums,
+        "lines": [{"document_id": invoice.id, "settled": "100.00", "outstanding_after": "29.17"}],
+        "fingerprint": check["fingerprint"],
     });
     assert_eq!((got.status, check), (200, expected));
 
-    let got = ana
-        .ask_about(Request::IssueReceipt, first, body.clone())
-        .await;
+    let got = issue(&mut ana, first, body.clone()).await;
     let issued = got.answers(Request::IssueReceipt);
     assert_eq!((got.status, &issued["id"]), (200, &json!(first)));
     assert_eq!(issued["document_number"], json!("RG R/1"));
@@ -81,9 +99,10 @@ async fn an_invoice_is_received_in_two_receipts() {
     assert_eq!(issued["lines"][0]["kind"], json!("FT"));
     assert_eq!(issued["customer"]["nif"], json!(invoice.customer_nif));
     assert_eq!(issued["withholdings"][0]["amount"], json!("25.00"));
+    assert_eq!(issued["withholdings"][0]["document_id"], json!(invoice.id));
     assert_eq!(issued["cancellation"], Value::Null);
     // The answer got lost, and asking again gives the same one.
-    let again = ana.ask_about(Request::IssueReceipt, first, body).await;
+    let again = issue(&mut ana, first, body).await;
     assert_eq!(again.answers(Request::IssueReceipt), issued);
     let shown = ana.ask_about(Request::GetReceipt, first, Value::Null).await;
     assert_eq!(shown.answers(Request::GetReceipt), issued);
@@ -100,7 +119,7 @@ async fn an_invoice_is_received_in_two_receipts() {
     let other = it.it.issue().await;
     let second = Uuid::now_v7();
     let body = it.body(&[(invoice.id, "29.17"), (other.id, "0.83")], "30.00");
-    let got = ana.ask_about(Request::IssueReceipt, second, body).await;
+    let got = issue(&mut ana, second, body).await;
     assert_eq!(got.status, 200);
     assert_eq!(owed(&mut ana, invoice.id).await, json!(["0.00", "0.00"]));
     let of_invoice = format!("document_id={}", invoice.id);
@@ -165,9 +184,7 @@ async fn the_two_lists_of_what_is_owed() {
     let (paid, open) = (it.it.issue().await, it.it.issue().await);
     let body = it.body(&[(paid.id, "129.17")], "129.17");
     let mut asker = Browser::with(&server, &company.ana);
-    let got = asker
-        .ask_about(Request::IssueReceipt, Uuid::now_v7(), body)
-        .await;
+    let got = issue(&mut asker, Uuid::now_v7(), body).await;
     assert_eq!(got.status, 200);
     for (kind, invoice) in [("NC", &paid), ("ND", &open)] {
         let series = company.add_series(&mut it.it.app, kind, kind).await;
@@ -205,12 +222,16 @@ async fn a_wrong_receipt_says_all_that_is_wrong() {
     let mut ana = Browser::with(&server, &server.company.ana);
     let mut body = it.body(&[(invoice.id, "200"), (Uuid::now_v7(), "1")], "1");
     body["payments"][0]["date"] = json!("2999-01-01");
-    body["withholdings"] = json!([{"kind": "IRC", "description": "", "amount": "1"}]);
+    body["withholdings"] = json!([
+        {"document_id": invoice.id, "kind": "IRC", "description": "", "amount": "1"},
+        {"document_id": Uuid::now_v7(), "kind": "IRC", "description": "x", "amount": "1"},
+    ]);
     let expected = [
-        ("more_than_outstanding", "/lines/0/amount"),
+        ("more_than_outstanding", "/lines/0/received"),
         ("not_found", "/lines/1/document_id"),
         ("payment_in_future", "/payments/0/date"),
         ("required", "/withholdings/0/description"),
+        ("not_in_receipt", "/withholdings/1/document_id"),
         ("does_not_add_up", "/payments"),
     ];
     let id = Uuid::now_v7();
@@ -218,27 +239,19 @@ async fn a_wrong_receipt_says_all_that_is_wrong() {
     let check = got.answers(Request::CheckReceipt);
     assert_eq!(told(&check["problems"]), expected);
     assert_eq!(check["problems"][0]["value"], json!("129.17"));
-    let got = ana.ask_about(Request::IssueReceipt, id, body).await;
+    let got = issue(&mut ana, id, body).await;
     let problem = got.refuses(Request::IssueReceipt, Code::InvalidReceipt);
     assert_eq!(told(&errors(&problem)), expected);
 
-    // Something else can be received in the meantime, so issuing looks at everything again.
-    let right = it.body(&[(invoice.id, "100")], "100");
-    let got = ana
-        .ask_about(Request::CheckReceipt, id, right.clone())
-        .await;
-    assert_eq!(got.answers(Request::CheckReceipt)["problems"], json!([]));
-    let faster = it.body(&[(invoice.id, "129.17")], "129.17");
-    let got = ana
-        .ask_about(Request::IssueReceipt, Uuid::now_v7(), faster)
-        .await;
+    // Someone else writes down the same money in the meantime, and this one only saw what was there before.
+    let part = it.body(&[(invoice.id, "100")], "100");
+    let part = as_seen(&mut ana, id, part).await;
+    let faster = it.body(&[(invoice.id, "20")], "20");
+    let got = issue(&mut ana, Uuid::now_v7(), faster).await;
     assert_eq!(got.status, 200);
-    let got = ana.ask_about(Request::IssueReceipt, id, right).await;
-    let problem = got.refuses(Request::IssueReceipt, Code::InvalidReceipt);
-    assert_eq!(
-        told(&errors(&problem)),
-        [("nothing_outstanding", "/lines/0/document_id")]
-    );
+    let got = ana.ask_about(Request::IssueReceipt, id, part).await;
+    got.refuses(Request::IssueReceipt, Code::ReceiptChanged);
+    assert_eq!(owed(&mut ana, invoice.id).await, json!(["109.17", "0.00"]));
 }
 
 #[tokio::test]
@@ -249,9 +262,7 @@ async fn the_same_money_again_needs_confirmation() {
     let mut ana = Browser::with(&server, &server.company.ana);
     let mut body = it.body(&[(invoice.id, "10")], "10");
     let first = Uuid::now_v7();
-    let got = ana
-        .ask_about(Request::IssueReceipt, first, body.clone())
-        .await;
+    let got = issue(&mut ana, first, body.clone()).await;
     assert_eq!(got.status, 200);
     // The same identifier, after the page was lost: there is nothing left to ask about.
     let got = ana
@@ -259,7 +270,7 @@ async fn the_same_money_again_needs_confirmation() {
         .await;
     got.refuses(Request::CheckReceipt, Code::AlreadyIssued);
     let other = it.body(&[(invoice.id, "11")], "11");
-    let got = ana.ask_about(Request::IssueReceipt, first, other).await;
+    let got = issue(&mut ana, first, other).await;
     got.refuses(Request::IssueReceipt, Code::AlreadyIssued);
 
     let second = Uuid::now_v7();
@@ -269,14 +280,12 @@ async fn the_same_money_again_needs_confirmation() {
     let check = got.answers(Request::CheckReceipt);
     assert_eq!(told(&check["warnings"]), [("repeated_receipt", "/lines/0")]);
     assert_eq!(check["to_confirm"], json!(["repeated_receipt"]));
-    let got = ana
-        .ask_about(Request::IssueReceipt, second, body.clone())
-        .await;
+    let got = issue(&mut ana, second, body.clone()).await;
     let problem = got.refuses(Request::IssueReceipt, Code::NeedsConfirmation);
     assert_eq!(told(&errors(&problem)), [("repeated_receipt", "/lines/0")]);
     assert_eq!(json!(problem.to_confirm), json!(["repeated_receipt"]));
     body["confirmed"] = json!(["repeated_receipt"]);
-    let got = ana.ask_about(Request::IssueReceipt, second, body).await;
+    let got = issue(&mut ana, second, body).await;
     assert_eq!(
         got.answers(Request::IssueReceipt)["document_number"],
         json!("RG R/2")
@@ -289,9 +298,11 @@ async fn two_requests_at_once_give_one_receipt() {
     let server = Connected::usual().await;
     let mut it = Receiving::new(&server).await;
     let invoice = it.it.issue().await;
-    let ana = Browser::with(&server, &server.company.ana);
+    let mut ana = Browser::with(&server, &server.company.ana);
     let body = it.body(&[(invoice.id, "10")], "10");
-    let asking = ana.asking(Request::IssueReceipt, Uuid::now_v7(), &body);
+    let id = Uuid::now_v7();
+    let body = as_seen(&mut ana, id, body).await;
+    let asking = ana.asking(Request::IssueReceipt, id, &body);
     let (one, other) = tokio::join!(server.send(&asking), server.send(&asking));
     assert_eq!((one.status, other.status), (200, 200));
     assert_eq!(
@@ -311,7 +322,7 @@ async fn cancelling_a_receipt_says_all_that_is_missing() {
     let mut chefe = Browser::with(&server, &server.company.chefe);
     let id = Uuid::now_v7();
     let body = it.body(&[(invoice.id, "10")], "10");
-    let got = chefe.ask_about(Request::IssueReceipt, id, body).await;
+    let got = issue(&mut chefe, id, body).await;
     assert_eq!(got.status, 200);
     let both = [
         ("required", "/reason"),
@@ -354,14 +365,9 @@ async fn whoever_only_reads_passes_no_receipts() {
         .ask_about(Request::CheckReceipt, id, body.clone())
         .await;
     assert_eq!(got.status, 200);
-    let got = conta
-        .ask_about(Request::IssueReceipt, id, body.clone())
-        .await;
+    let got = issue(&mut conta, id, body.clone()).await;
     got.refuses(Request::IssueReceipt, Code::NotAllowed);
-    assert_eq!(
-        ana.ask_about(Request::IssueReceipt, id, body).await.status,
-        200
-    );
+    assert_eq!(issue(&mut ana, id, body).await.status, 200);
     let got = conta.ask_about(Request::GetReceipt, id, Value::Null).await;
     assert_eq!(got.status, 200);
     for request in [Request::ListReceipts, Request::ListOutstanding] {
@@ -403,11 +409,11 @@ async fn issuing_needs_the_day_that_checking_showed() {
         (&check["problems"], &check["date"]),
         (&json!([]), &json!(it.today))
     );
-    let got = ana.ask_about(Request::IssueReceipt, id, body.clone()).await;
+    let got = issue(&mut ana, id, body.clone()).await;
     let problem = got.refuses(Request::IssueReceipt, Code::InvalidReceipt);
     assert_eq!(told(&errors(&problem)), [("required", "/date")]);
     body["date"] = check["date"].clone();
-    let got = ana.ask_about(Request::IssueReceipt, id, body).await;
+    let got = issue(&mut ana, id, body).await;
     assert_eq!(got.answers(Request::IssueReceipt)["date"], json!(it.today));
 }
 
@@ -432,17 +438,17 @@ async fn a_receipt_that_can_not_be_signed_says_why() {
     ] {
         know_key(&server, key).await;
         let mut ana = Browser::with(&server, &session);
-        let got = ana.ask_about(Request::IssueReceipt, id, body.clone()).await;
+        let got = issue(&mut ana, id, body.clone()).await;
         got.refuses(Request::IssueReceipt, code);
     }
     know_key(&server, Some(&right)).await;
     Arc::get_mut(&mut server.place).unwrap().signing.kill();
     let mut ana = Browser::with(&server, &session);
-    let got = ana.ask_about(Request::IssueReceipt, id, body.clone()).await;
+    let got = issue(&mut ana, id, body.clone()).await;
     got.refuses(Request::IssueReceipt, Code::SigningUnavailable);
     Arc::get_mut(&mut server.place).unwrap().signing.restart();
     let mut ana = Browser::with(&server, &session);
-    let got = ana.ask_about(Request::IssueReceipt, id, body).await;
+    let got = issue(&mut ana, id, body).await;
     let issued = got.answers(Request::IssueReceipt);
     assert_eq!(issued["document_number"], json!("RG R/1"));
 }

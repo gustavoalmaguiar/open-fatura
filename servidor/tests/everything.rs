@@ -5,10 +5,10 @@
 
 mod common;
 
-use common::{ADMIN, Company, OWNER, Server, Setup, Signing, setup};
+use common::{ADMIN, Company, IssueAsSeen, OWNER, Server, Setup, Signing, setup};
 use open_fatura_servidor::{
     CancelReceiptRequest, CheckError, Document, IssueError, NewSeries, ReceiptContent,
-    ReceiptContentLine, ReceiptPayment, ReceiptRequest, ReceiptWarning, create_series,
+    ReceiptContentLine, ReceiptContentPayment, ReceiptRequest, ReceiptWarning, create_series,
 };
 use sqlx::{AssertSqlSafe, Executor, PgConnection};
 use uuid::Uuid;
@@ -289,11 +289,11 @@ async fn receipts() -> (Setup, Uuid) {
             date: Some(invoice.date.clone()),
             lines: vec![ReceiptContentLine {
                 document_id: invoice.id,
-                amount: amount.into(),
+                received: amount.into(),
             }],
-            payments: vec![ReceiptPayment {
+            payments: vec![ReceiptContentPayment {
                 mechanism: "TB".into(),
-                amount: amount.into(),
+                amount: Some(amount.into()),
                 date: invoice.date.clone(),
             }],
             withholdings: Vec::new(),
@@ -304,9 +304,10 @@ async fn receipts() -> (Setup, Uuid) {
             session: &it.company.ana,
             receipt: Uuid::now_v7(),
             content: &content,
+            seen: None,
             confirmed: &[ReceiptWarning::ClockBehind],
         };
-        let issued = it.issuer.issue_receipt(request).await.unwrap();
+        let issued = it.issuer.issue_as_seen(request).await.unwrap();
         last = Some(issued.receipt.id);
     }
     (it, last.unwrap())
