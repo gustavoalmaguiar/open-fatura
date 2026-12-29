@@ -6,7 +6,7 @@ mod common;
 
 use common::{ADMIN, APP, Company, OWNER, Setup, setup};
 use open_fatura_servidor::{
-    CustomerContent, FieldProblem, IssueError, ProductContent, RecordError, SavedCustomer,
+    CustomerContent, FieldProblem, Found, IssueError, ProductContent, RecordError, SavedCustomer,
     SavedProduct, UsualTerms,
 };
 use sqlx::{AssertSqlSafe, Executor};
@@ -1157,9 +1157,7 @@ async fn a_list_of_records_goes_on_from_where_it_was() {
             .list_products(company, ana, Some("artigo"), after, 2);
         page.await.unwrap()
     };
-    let found = |page: &open_fatura_servidor::Page<SavedProduct>| {
-        page.items.iter().map(|it| it.id).collect::<Vec<_>>()
-    };
+    let found = |page: &Found<SavedProduct>| page.items.iter().map(|it| it.id).collect::<Vec<_>>();
     let first = list(None).await;
     assert_eq!(found(&first), ids[..2]);
     assert_eq!(first.next, Some(ids[1].to_string()));

@@ -325,7 +325,8 @@ pub enum DocumentKind {
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(deny_unknown_fields)]
 pub struct Search {
-    /// Each word is part of the name, the code or the NIF, with or without accents.
+    /// Each word is part of the name, the code or the NIF, with or without accents. If nothing has them, the answer
+    /// has the names that look like it.
     pub q: Option<String>,
     /// The `next` of the page before.
     pub after: Option<String>,
@@ -364,6 +365,18 @@ pub struct Page<T> {
     pub items: Vec<T>,
     /// Goes in `after` to get the next page. What it has inside can change. `null` in the last page.
     pub next: Option<String>,
+}
+
+/// Customers or products, one page at a time.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct Found<T> {
+    pub items: Vec<T>,
+    /// As in `Page`.
+    pub next: Option<String>,
+    /// Nothing has what was written, and these only look like it, as if there was a mistake in it. The nearest
+    /// comes first, and there are 10 at the most. The screen has to say so, and never chooses one by itself.
+    pub approximate: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

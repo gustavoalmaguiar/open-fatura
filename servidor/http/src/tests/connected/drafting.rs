@@ -169,9 +169,11 @@ async fn an_invoice_from_signing_in_to_the_pdf() {
     let body = json!({"code": "H", "kind": "S", "description": "Hora de trabalho", "unit": "h", "usual": null});
     let got = rita.save_as(Request::SaveProduct, thing, None, &body).await;
     assert_eq!(got.status, 201);
-    for (request, search) in [
-        (Request::ListCustomers, "q=joana&limit=1"),
-        (Request::ListProducts, "q=TRABALHO"),
+    for (request, search, approximate) in [
+        (Request::ListCustomers, "q=joana&limit=1", false),
+        (Request::ListProducts, "q=TRABALHO", false),
+        (Request::ListCustomers, "q=jaona", true),
+        (Request::ListProducts, "q=trablho", true),
     ] {
         let found = rita
             .asking(request, Uuid::nil(), &Value::Null)
@@ -179,6 +181,15 @@ async fn an_invoice_from_signing_in_to_the_pdf() {
         let found = server.send(&found).await.answers(request);
         assert_eq!(found["items"].as_array().unwrap().len(), 1);
         assert_eq!(found["next"], Value::Null);
+        assert_eq!(found["approximate"], json!(approximate), "{search}");
+        if request == Request::ListCustomers {
+            // What tells apart two people with the same name, or almost.
+            let one = &found["items"][0];
+            assert_eq!(
+                (&one["nif"], &one["city"]),
+                (&json!("599999993"), &json!("Porto"))
+            );
+        }
     }
     let series = rita.gets(Request::ListSeries, Uuid::nil()).await;
 
