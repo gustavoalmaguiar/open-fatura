@@ -4,6 +4,7 @@ import * as requests from '../contract/requests.ts'
 import type { Problem, Session } from '../contract/types.ts'
 import { Button } from '../parts/button.tsx'
 import { PasswordField } from '../parts/field.tsx'
+import { cursorAfter } from '../parts/focus.ts'
 import { Notice, Refused } from '../parts/problem.tsx'
 import { Title } from '../parts/title.tsx'
 import { useTurn, type Still } from '../parts/turn.ts'
@@ -48,6 +49,7 @@ export function NewPassword({ session, onSession, onAway, onSignOut, onChanged }
     setWorking(true)
     setResult(null)
     const still = turn.begin()
+    const cursor = cursorAfter()
     const done = await changePassword(requests, session, { current, new: next })
     if (onChanged && (done.is === 'done' || done.is === 'sign_in')) return void still(() => onChanged(next))
     if (done.is === 'done') return onSession(done.session, still)
@@ -58,7 +60,7 @@ export function NewPassword({ session, onSession, onAway, onSignOut, onChanged }
     if (isAway || done.is === 'sign_in') still(onAway)
     setResult(done.is === 'refused' ? done.problem : done.is)
     const isCurrent = done.is === 'refused' && done.problem.code === 'wrong_password'
-    form.current?.querySelector<HTMLInputElement>(`input[name=${isCurrent ? 'current' : 'new'}]`)?.focus()
+    cursor(() => form.current?.querySelector<HTMLInputElement>(`input[name=${isCurrent ? 'current' : 'new'}]`))
   }
   const isInField = problem?.code === 'wrong_password' || problem?.code === 'invalid_fields'
 

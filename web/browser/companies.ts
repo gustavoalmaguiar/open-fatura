@@ -2,25 +2,17 @@
 // More than one company in the same browser. Each one has its own accounts and its own session, so the same name in
 // two of them is two accounts. Run it with: scripts/try-screens.py -- pnpm --dir web journey
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { after, test } from 'node:test'
 import type { Document, Draft, People } from '../src/contract/types.ts'
 import type { Locator } from 'playwright-core'
-import { address, another, close, first, folder, hasPrice, home, lineOf, losesASale, others, password, SECRET, signsInElsewhere, Someone, type Company } from './place.ts'
+import { address, another, close, databaseOf, first, hasPrice, home, lineOf, losesASale, others, password, psql, SECRET, signsInElsewhere, Someone, type Company } from './place.ts'
 
 after(close)
 
 const [second = assert.fail(), third = assert.fail()] = others
 const LIST = 'Escolher a empresa'
 const app = (company: Company) => `/app/companies/${company.id}`
-
-const psql = (database: string, command: string) =>
-  execFileSync('psql', ['-X', '-A', '-t', '-h', folder, '-U', 'postgres', '-d', database, '-c', command], { encoding: 'utf8' }).trim()
-
-const databaseOf = ({ nif }: Company): string =>
-  psql('postgres', "select datname from pg_database where datname like 'open_fatura_%'").split('\n')
-    .find((it) => psql(it, 'select nif from companies') === nif) ?? assert.fail(nif)
 
 /** Its database takes no connections, as if it was broken. */
 function closes(company: Company): { comesBack: () => void } {
@@ -316,6 +308,25 @@ const WAYS_IN: Record<string, (someone: Someone) => Promise<unknown>> = {
     await page.getByRole('button', { name: 'Continuar como olivia' }).click()
   },
 }
+test('a wrong password never takes the cursor from whoever is already correcting the name', async () => {
+  const someone = await Someone.arrives()
+  const { page } = someone
+  await someone.title('Entrar')
+  await slow(someone, /\/session$/, 'POST')
+  await someone.signIn('rit', 'isto não é a palavra-passe')
+  const name = page.getByLabel('Nome de entrada')
+  await name.click()
+  await name.press('End')
+  await page.keyboard.type('a da silva exemplo', { delay: 120 })
+  await page.locator('.notice.bad').waitFor()
+  assert.deepEqual([await name.inputValue(), await page.getByLabel('Palavra-passe', { exact: true }).inputValue()], ['rita da silva exemplo', 'isto não é a palavra-passe'])
+  // Whoever waits for it finds the password ready to be written again.
+  await page.keyboard.press('Enter')
+  await page.waitForTimeout(2_000)
+  assert.equal(await page.evaluate(() => (document.activeElement as HTMLInputElement).name), 'password')
+  await someone.leaves()
+})
+
 for (const [way, comesIn] of Object.entries(WAYS_IN)) {
   test(`whoever comes in with ${way} and goes to another company stays there`, async () => {
     const someone = await Someone.arrives({ path: '/entrar' })

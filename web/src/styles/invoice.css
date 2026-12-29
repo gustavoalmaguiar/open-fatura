@@ -348,6 +348,10 @@ kbd {
   border-radius: 8px;
   text-align: left;
 }
+.looks li > p {
+  padding: 8px 10px;
+  overflow-wrap: anywhere;
+}
 .looks button > span {
   flex: 1;
   min-width: 0;

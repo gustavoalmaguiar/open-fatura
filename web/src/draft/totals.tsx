@@ -24,7 +24,8 @@ export function NetRow({ totals, isCurrent = true }: { totals: Totals | null; is
     <div>
       <dt>{t.draft.totals.net}</dt>
       <dd>{totals && isCurrent ? t.euros(totals.net) : t.draft.totals.none}</dd>
-      {totals && !totals.lines_add_up && <dd className="why">{t.draft.totals.dontAddUp}</dd>}
+      {/* In a note that takes the cents of the ones before it the reason is another one, and it's said below. */}
+      {totals && !totals.lines_add_up && !totals.settled && <dd className="why">{t.draft.totals.dontAddUp}</dd>}
     </div>
   )
 }

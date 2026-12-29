@@ -15,7 +15,22 @@ export type Route =
   /** `wasLost` after the answer to issuing got lost, so that whoever loads the page again knows that someone tried. */
   | { at: 'review'; company: string; id: string; wasLost: boolean }
   | { at: 'document'; company: string; id: string }
+  /** `why` is what happened, in the words of `WHY`, once the person said it. */
+  | { at: 'correct'; company: string; id: string; why: Why | null }
   | { at: 'nowhere' }
+
+/** What happened to a document, as it goes in the address. */
+export const WHY = {
+  returned: 'devolucao',
+  price: 'preco',
+  units: 'quantidade',
+  vat: 'iva',
+  exemption: 'isencao',
+  data: 'dados',
+  mistake: 'engano',
+  unpaid: 'por-pagar',
+} as const
+export type Why = keyof typeof WHY
 
 const UUID = '([0-9a-fA-F-]{36})'
 const pattern = (path: string) => new RegExp(`^${path.replaceAll(':id', UUID)}/?$`)
@@ -24,6 +39,7 @@ const CODE = pattern('/empresas/:id/codigo')
 const DRAFT = pattern('/empresas/:id/rascunhos/:id')
 const REVIEW = pattern('/empresas/:id/rascunhos/:id/rever')
 const DOCUMENT = pattern('/empresas/:id/documentos/:id')
+const CORRECT = pattern('/empresas/:id/documentos/:id/corrigir')
 
 export function readRoute(address: string): Route {
   const [path = '', search = ''] = address.split('?')
@@ -40,6 +56,12 @@ export function readRoute(address: string): Route {
   if (draft) return { at: 'draft', company: draft[0], id: draft[1], isNew: marks.has('novo') }
   const review = of(REVIEW)
   if (review) return { at: 'review', company: review[0], id: review[1], wasLost: marks.has('sem-resposta') }
+  const correct = of(CORRECT)
+  if (correct) {
+    const word = marks.get('porque')
+    const why = (Object.keys(WHY) as Why[]).find((it) => WHY[it] === word) ?? null
+    return { at: 'correct', company: correct[0], id: correct[1], why }
+  }
   const document = of(DOCUMENT)
   return document ? { at: 'document', company: document[0], id: document[1] } : { at: 'nowhere' }
 }
@@ -59,6 +81,8 @@ export function addressOf(route: Exclude<Route, { at: 'nowhere' }>): string {
       return `${company}/rascunhos/${route.id}/rever${route.wasLost ? '?sem-resposta' : ''}`
     case 'document':
       return `${company}/documentos/${route.id}`
+    case 'correct':
+      return `${company}/documentos/${route.id}/corrigir${route.why ? `?porque=${WHY[route.why]}` : ''}`
   }
 }
 
@@ -107,6 +131,10 @@ export function goBackTo(route: Exclude<Route, { at: 'nowhere' }>): void {
   if (from === addressOf(route)) history.back()
   else go(route, 'replace')
 }
+
+/** Which draft this page writes, for when the person comes back to it with the Back button. It goes away with the tab. */
+export const writes = (draft: string): void => history.replaceState({ ...history.state, draft }, '')
+export const wasWriting = (): string | null => ((history.state ?? {}) as { draft?: string }).draft ?? null
 
 function subscribe(listener: () => void): () => void {
   addEventListener('popstate', listener)

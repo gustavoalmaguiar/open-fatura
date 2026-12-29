@@ -124,8 +124,8 @@ export function Companies({ goesOn }: { goesOn: RefObject<boolean> }) {
       {isNowhere && <p>{t.common.nowhereText}</p>}
       {loaded.is === 'failed' && <Refused {...loaded.refusal} onRetry={reload} />}
       {unsure.map((it) => (
-        <Notice key={`unsure ${it.company}`} title={t.companies.unsure(it.name)} isUrgent>
-          <p>{t.companies.unsureText}</p>
+        <Notice key={`${it.what} ${it.company}`} title={t.companies.unsure[it.what](it.name)} isUrgent>
+          <p>{t.companies.unsureText[it.what]}</p>
           <p>
             <Link className="link" to={addressOf({ at: 'company', company: it.company })}>
               {t.companies.seeUnsure}

@@ -178,7 +178,7 @@ O programa não sabe o que aconteceu. **O ecrã pergunta-o primeiro**, com as pa
 | Faturaram-se unidades a mais, que nunca foram entregues | "Faturei unidades a mais" | `saveNote`, com `returned`, por agora ([dúvida 7.18](duvidas-at.md)). A pessoa escreve no motivo que foram faturadas a mais |
 | Ficaram unidades por faturar | "Faltaram unidades": fazer outra fatura | `saveDraft` ([dúvida 7.6](duvidas-at.md)) |
 | A taxa de IVA está errada, e o preço certo | "Corrigir o IVA" | `saveNote`, com `vat` (ofício, 23 e 25) |
-| Era para anular, mas o original ficou com o cliente | "Creditar tudo e faturar de novo" | `saveNote`, com `everything`, e uma fatura nova. A AT aceita-o por agora (ofício, 65 e 66), mas a fatura nova tem de dizer qual corrige, e o programa ainda não o sabe pôr ([dúvida 7.16](duvidas-at.md)) |
+| Era para anular, mas o original ficou com o cliente | Que o recupere ou, se não der, que fale com o contabilista e pergunte se pode creditar tudo e faturar de novo | Nada, por agora. A AT aceita-o (ofício, 65 e 66), mas a fatura nova tem de dizer qual corrige, e o programa ainda não o sabe pôr ([dúvida 7.16](duvidas-at.md)). Quando o servidor tiver a fatura que substitui outra, o ecrã passa a fazê-lo: `saveNote`, com `everything`, e essa fatura |
 
 **Uma nota verdadeira também não se anula.** Só se anula o que foi "invalidamente emitido" ([pergunta frequente 2764](https://info.portaldasfinancas.gov.pt/pt/apoio_contribuinte/questoes_frequentes/Pages/faqs-00082.aspx) da AT), e a nota de uma devolução que aconteceu não o foi. O ecrã nunca propõe anular notas para arrumar contas.
 

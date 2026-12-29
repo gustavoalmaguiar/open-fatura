@@ -15,7 +15,7 @@ import { emptyLine } from './edit.ts'
 import { at } from './found.ts'
 import { homeRegion } from './lines.tsx'
 import { nextMonth } from './months.ts'
-import { ProductForm } from './product-form.tsx'
+import { ProductForm, type Changed } from './product-form.tsx'
 import { changesOf, repeatedLines } from './repeat.ts'
 
 type Props = {
@@ -29,7 +29,8 @@ type Props = {
   text: string
   onText: (text: string) => void
   onRepeat: (lines: Line[], number: string) => void
-  onAdd: (line: Line) => void
+  /** Whoever is writing in the middle of it keeps the cursor. */
+  onAdd: (line: Line, isWriting?: boolean) => void
   onForm: (isOpen: boolean) => void
   error: string | null
 }
@@ -40,6 +41,8 @@ export function NewLine(props: Props) {
   const [creates, setCreates] = useState<string | null>(null)
   /** The one that they gave up on while it was being created. */
   const [mayExist, setMayExist] = useState<string | null>(null)
+  /** Created as it was asked for, and they changed it after that. */
+  const [wasBefore, setWasBefore] = useState<{ product: Product; changed: Changed } | null>(null)
   const focusNext = useFocusNext()
   const query = useDebounced(text).trim()
   const written = text.trim()
@@ -54,18 +57,19 @@ export function NewLine(props: Props) {
   )
 
   const openForm = (name: string | null) => {
-    if (name !== null) setMayExist(null)
+    if (name !== null) {
+      setMayExist(null)
+      setWasBefore(null)
+    }
     setCreates(name)
     onForm(name !== null)
   }
-  const add = (product: Product) => {
+  /** `called` is what they wrote for this line after asking for the product. */
+  const add = (product: Product, called: string | null = null, isWriting = false) => {
     // The price and the VAT are the ones that this customer had. The program doesn't know any others.
     const was = last?.lines.find((it) => it.product_id === product.id)
-    onAdd(
-      was
-        ? { ...repeated(was, product.description), quantity: '', product }
-        : emptyLine(product, homeRegion(details.time_zone)),
-    )
+    const line = was ? { ...repeated(was, product.description), quantity: '', product } : emptyLine(product, homeRegion(details.time_zone))
+    onAdd({ ...line, ...(called && { description: called }) }, isWriting)
   }
   if (creates !== null) {
     return (
@@ -73,10 +77,11 @@ export function NewLine(props: Props) {
         {error && <p className="error">{error}</p>}
         <ProductForm
           start={creates}
-          onSaved={(product, mayExist) => {
+          onSaved={(product, { mayExist, changed }) => {
             setMayExist(mayExist)
+            setWasBefore(changed && { product, changed })
             openForm(null)
-            add(product)
+            add(product, changed?.name ?? null, changed !== null)
           }}
           onCancel={(mayExist) => {
             setMayExist(mayExist)
@@ -155,6 +160,7 @@ export function NewLine(props: Props) {
         text={text}
         onText={(it) => {
           setMayExist(null)
+          setWasBefore(null)
           onText(it)
         }}
         options={options}
@@ -169,6 +175,7 @@ export function NewLine(props: Props) {
         {...(written !== '' && { onEscape: () => onText('') })}
       />
       {mayExist && <p role="status">{t.draft.line.mayExist(mayExist)}</p>}
+      {wasBefore && <p role="status">{t.draft.line.wasBefore(wasBefore.product, wasBefore.changed)}</p>}
     </>
   )
 }

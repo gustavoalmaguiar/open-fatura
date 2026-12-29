@@ -3,6 +3,7 @@
 // scripts/try-screens.py started. Nothing here pretends to be the server. To lose an answer, the request goes
 // there, and only the answer is thrown away.
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -19,7 +20,15 @@ const { address, folder, password, companies, login: known } = JSON.parse(given)
 export const [first = assert.fail('no company'), ...others] = companies
 /** With `--empty` nobody is there yet, and there is a code for the first one. */
 export const login = known ?? 'rita'
-export { address, folder, password }
+export { address, password }
+
+/** What no person can do from a screen, such as a copy that was put back or a database that doesn't answer. */
+export const psql = (database: string, command: string) =>
+  execFileSync('psql', ['-X', '-A', '-t', '-h', folder, '-U', 'postgres', '-d', database, '-c', command], { encoding: 'utf8' }).trim()
+
+export const databaseOf = ({ nif }: Company): string =>
+  psql('postgres', "select datname from pg_database where datname like 'open_fatura_%'").split('\n')
+    .find((it) => psql(it, 'select nif from companies') === nif) ?? assert.fail(nif)
 export const home = (company: Company): string => `/empresas/${company.id}`
 
 /** Where to leave a picture of each screen. Without it, there are none. */

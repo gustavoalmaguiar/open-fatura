@@ -442,6 +442,134 @@ test('a service that was refused never writes over another one', async () => {
   await someone.leaves()
 })
 
+test('a refusal never takes the cursor from whoever is already writing somewhere else', async () => {
+  const someone = await Someone.signedIn()
+  const { page } = someone
+  await opens(someone, await someone.makes(await lineOf(someone, '10.00')))
+  const form = page.locator('.record')
+  const wrong = form.locator('[aria-invalid=true]')
+  const here = () => page.evaluate(() => (document.activeElement as HTMLInputElement).value)
+  // A service without its unit, which is what the server asks for.
+  await slow(someone, /\/(products|customers)\/[^/?]+$/, 'PUT', 1_000)
+  const line = page.getByRole('combobox', { name: 'Nova linha' })
+  await line.fill('Pintura de portas')
+  await page.getByRole('option', { name: 'Criar «Pintura de portas»' }).click()
+  await page.getByRole('button', { name: 'Criar e juntar à fatura' }).click()
+  const name = form.getByLabel('Nome', { exact: true })
+  await name.click()
+  await name.press('End')
+  await page.keyboard.type(' e janelas de madeira', { delay: 90 })
+  await wrong.waitFor()
+  assert.equal(await here(), 'Pintura de portas e janelas de madeira')
+  assert.equal(await form.getByLabel('Unidade', { exact: true }).inputValue(), '')
+  // Whoever is waiting for it is taken there.
+  await page.getByRole('button', { name: 'Criar e juntar à fatura' }).click()
+  await form.locator('[aria-invalid=true]:focus').waitFor()
+  await page.getByRole('button', { name: 'Cancelar' }).click()
+
+  // The same with a customer.
+  await page.getByRole('combobox', { name: 'Para quem?' }).fill('Porta Aberta')
+  await page.getByRole('option', { name: 'Cliente novo: «Porta Aberta»' }).click()
+  await form.getByLabel('Nome', { exact: true }).fill('')
+  await form.getByRole('button', { name: 'Criar o cliente' }).click()
+  await form.getByLabel('Localidade').click()
+  await page.keyboard.type('Vila Nova de Exemplo', { delay: 90 })
+  await wrong.first().waitFor()
+  assert.equal(await here(), 'Vila Nova de Exemplo')
+  assert.equal(await form.getByLabel('Nome', { exact: true }).inputValue(), '')
+  await someone.leaves()
+})
+
+test('what someone goes on writing in a record after asking to save it is not lost', async () => {
+  const someone = await Someone.signedIn()
+  const { page } = someone
+  const id = await someone.makes({ customer: 'missing', ...(await lineOf(someone, '10.00')) })
+  await opens(someone, id)
+  const form = page.locator('.record')
+  const lines = page.getByRole('textbox', { name: 'Descrição' })
+  await slow(someone, /\/(products|customers)\/[^/?]+$/, 'PUT', 1_000)
+  await page.getByRole('combobox', { name: 'Para quem?' }).fill('Continua a Escrever')
+  await page.getByRole('option', { name: 'Cliente novo: «Continua a Escrever»' }).click()
+  await form.getByRole('button', { name: 'Criar o cliente' }).click()
+  await form.getByLabel('Localidade').click()
+  await page.keyboard.type('Vila Nova de Exemplo', { delay: 90 })
+  // It's already saved, without the place, and the form is still there with it.
+  await page.getByText('A ficha já ficou gravada, mas sem o que escreveu depois.').waitFor()
+  assert.equal(await form.getByLabel('Localidade').inputValue(), 'Vila Nova de Exemplo')
+  assert.equal(await page.getByRole('combobox', { name: 'Nova linha' }).inputValue(), '')
+  await form.getByRole('button', { name: 'Gravar os dados' }).click()
+  await page.locator('#customer-details').waitFor()
+  await page.getByText('Vila Nova de Exemplo').first().waitFor()
+  await someone.saved()
+  const { items } = (await someone.ask<{ items: { name: string; city: string }[] }>('GET', `${someone.company}/customers?q=continua%20a%20escrever`)).body
+  assert.deepEqual(items.map((it) => [it.name, it.city]), [['Continua a Escrever', 'Vila Nova de Exemplo']])
+
+  // A service goes in the invoice as it was asked for, and what came after that stays in the line.
+  await page.getByRole('combobox', { name: 'Nova linha' }).fill('Montagem')
+  await page.getByRole('option', { name: 'Criar «Montagem»' }).click()
+  await form.getByLabel('Unidade', { exact: true }).fill('un')
+  await form.getByRole('button', { name: 'Criar e juntar à fatura' }).click()
+  const name = form.getByLabel('Nome', { exact: true })
+  await name.click()
+  await name.press('End')
+  await page.keyboard.type(' de duas estantes novas', { delay: 90 })
+  await lines.nth(1).waitFor()
+  const line = await lines.nth(1).inputValue()
+  assert.match(line, /^Montagem de d/)
+  await page.getByText('Foi criado como estava quando carregou no botão: «Montagem», em un.').waitFor()
+  // None of it went to another field.
+  assert.deepEqual([await page.getByRole('textbox', { name: 'Quantidade' }).nth(1).inputValue(), await page.getByRole('combobox', { name: 'Nova linha' }).inputValue()], ['', ''])
+  await someone.leaves()
+})
+
+test('giving up on a record that is already being saved says so, and the invoice shows what stayed', async () => {
+  const someone = await Someone.signedIn()
+  const { page, company } = someone
+  const made = await someone.ask('PUT', `${company}/customers/${crypto.randomUUID()}`, {
+    code: null, name: 'Morada Antiga, Lda.', nif: null, address: 'Rua de Antes, 1', postal_code: '4000-001', city: 'Porto', country: 'PT', is_taxable_person: false,
+  }, { 'If-None-Match': '*' })
+  assert.equal(made.status, 201, JSON.stringify(made.body))
+  await opens(someone, await someone.makes({ customer: 'missing', ...(await lineOf(someone, '10.00')) }))
+  await page.getByRole('combobox', { name: 'Para quem?' }).fill('Morada Antiga')
+  await page.getByRole('option', { name: /^Morada Antiga, Lda\./ }).click()
+  await page.getByText('Rua de Antes, 1').waitFor()
+  await page.getByRole('button', { name: /^(Corrigir|Completar) os dados$/ }).click()
+  await page.locator('.record').getByLabel('Morada', { exact: true }).fill('Rua de Agora, 2')
+  await slow(someone, /\/customers\/[^/?]+$/, 'PUT', 1_500)
+  await page.getByRole('button', { name: 'Gravar os dados' }).click()
+  await page.waitForTimeout(500)
+  await page.getByRole('button', { name: 'Cancelar' }).click()
+  await page.getByText('Já tinha mandado gravar a ficha de «Morada Antiga, Lda.»').waitFor()
+  await page.getByText('Rua de Agora, 2').waitFor()
+  await someone.leaves()
+})
+
+test('a service that already exists is not created again without asking', async () => {
+  const someone = await Someone.signedIn()
+  const { page, company } = someone
+  await opens(someone, await someone.makes(await lineOf(someone, '10.00')))
+  const form = page.locator('.record')
+  const lines = page.getByRole('textbox', { name: 'Descrição' })
+  const begins = async () => {
+    await page.getByRole('combobox', { name: 'Nova linha' }).fill('Afinação de portas')
+    await page.getByRole('option', { name: 'Criar «Afinação de portas»' }).click()
+    await form.getByLabel('Unidade', { exact: true }).fill('un')
+  }
+  const many = async () => (await someone.ask<{ items: { description: string }[] }>('GET', `${company}/products?q=afinacao%20de%20portas`)).body.items.length
+  await begins()
+  // From another tab, after this one looked for it.
+  const made = await someone.ask('PUT', `${company}/products/${crypto.randomUUID()}`, { code: null, kind: 'S', description: 'Afinação de Portas', unit: 'h', usual: null }, { 'If-None-Match': '*' })
+  assert.equal(made.status, 201, JSON.stringify(made.body))
+  assert.equal(await many(), 1)
+  await form.getByRole('button', { name: 'Criar e juntar à fatura' }).click()
+  await page.getByText('Já há um chamado «Afinação de Portas», em h.').waitFor()
+  assert.equal(await many(), 1)
+  await page.getByRole('button', { name: 'Usar esse' }).click()
+  await lines.nth(1).waitFor()
+  assert.deepEqual([await lines.nth(1).inputValue(), await many()], ['Afinação de Portas', 1])
+  await someone.leaves()
+})
+
 test('giving up while a service is created adds nothing later', async () => {
   const someone = await Someone.signedIn()
   const { page } = someone
@@ -800,6 +928,23 @@ test('a list with more pages open stays as it is when something is saved behind 
   await page.waitForTimeout(500)
   assert.equal(await rows.count(), many)
   assert.deepEqual(await where(), before)
+  await someone.leaves()
+})
+
+test('drafts that take too long let the documents come, and move nothing when they arrive', async () => {
+  const someone = await Someone.signedIn({ size: 'phone' })
+  const { page } = someone
+  await someone.makes()
+  const home = page.url()
+  await slow(someone, /\/drafts\?/, 'GET', 7_000)
+  await page.goto(home)
+  const documents = page.getByRole('list', { name: 'Últimos documentos' })
+  await documents.waitFor({ timeout: 6_000 })
+  await page.getByText('Os rascunhos estão a demorar.').waitFor()
+  const before = await documents.boundingBox()
+  await page.getByRole('list', { name: 'Rascunhos' }).waitFor()
+  assert.deepEqual(await documents.boundingBox(), before)
+  await someone.looksRight('26-rascunhos-tarde')
   await someone.leaves()
 })
 
@@ -1169,7 +1314,8 @@ test('the total comes back by itself, however many times it failed', async () =>
     return route.abort()
   })
   await page.getByRole('textbox', { name: 'Preço sem IVA' }).fill('20')
-  for (let i = 0; i < 4; i += 1) {
+  // As long as it takes, because a machine that is busy takes more to hear each refusal.
+  for (let i = 0; i < 40 && checks.failed < 3; i += 1) {
     await page.clock.runFor(5_500)
     await page.waitForTimeout(150)
   }
@@ -1458,6 +1604,23 @@ test('what is only half written says what is left to do, and moves nothing under
   await page.getByText('Não percebemos esta data. Um exemplo: 27/01/2027.').first().waitFor()
   await someone.title('Fatura por emitir')
   await someone.looksRight('41-meio-escrito')
+  await someone.leaves()
+})
+
+test('the menu of the right button does not silence what a field has to say', async () => {
+  const someone = await Someone.signedIn()
+  const { page } = someone
+  await opens(someone, await someone.makes(await lineOf(someone, '13.13')))
+  const line = page.getByRole('combobox', { name: 'Nova linha' })
+  await line.fill('consul')
+  await page.waitForTimeout(500)
+  // It goes down and never comes up, as with the menu of the system open.
+  const box = await page.getByRole('textbox', { name: 'Preço sem IVA' }).boundingBox()
+  assert.ok(box)
+  await page.mouse.move(box.x + 10, box.y + 10)
+  await page.mouse.down({ button: 'right' })
+  await page.getByText('Falta juntar «consul» à fatura.').first().waitFor({ timeout: 3_000 })
+  await page.mouse.up({ button: 'right' })
   await someone.leaves()
 })
 

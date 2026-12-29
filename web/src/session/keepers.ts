@@ -41,9 +41,12 @@ export const keepers = {
     return [...all].flatMap(([company, { stuck, name }]) => (stuck ? [{ ...stuck, company, name }] : []))
   },
 
-  /** Where something may have been issued, and nobody knows. */
-  get unsure(): { company: string; name: string | null }[] {
-    return [...all].flatMap(([company, { isUnsure, name }]) => (isUnsure ? [{ company, name }] : []))
+  /** Where something may have been issued or cancelled, and whoever asked for it still didn't see what came of it. */
+  get unsure(): { company: string; name: string | null; what: 'invoice' | 'other' }[] {
+    return [...all].flatMap(([company, { isUnsure, hasAsked, name }]) => [
+      ...(isUnsure ? [{ company, name, what: 'invoice' as const }] : []),
+      ...(hasAsked ? [{ company, name, what: 'other' as const }] : []),
+    ])
   },
 
   /** `false` if something couldn't be saved. */

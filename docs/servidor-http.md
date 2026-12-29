@@ -668,7 +668,7 @@ A resposta leva [`X-Accel-Buffering: no`](https://nginx.org/en/docs/http/ngx_htt
 
 ## Os ecrãs
 
-Estão em [`web/`](../web/src/app.tsx). Por agora servem para uma coisa só: entrar, escolher a empresa, escrever uma fatura, emiti-la e descarregar o PDF. Notas, recibos, anulações e gestão de pessoas ainda só se fazem por pedidos. **Este comando compila o que falta, cria três empresas inventadas e diz o endereço e a palavra-passe:**
+Estão em [`web/`](../web/src/app.tsx). Por agora servem para entrar, escolher a empresa, escrever uma fatura, emiti-la, descarregar o PDF, e corrigi-la ou anulá-la. Recibos e gestão de pessoas ainda só se fazem por pedidos. **Este comando compila o que falta, cria três empresas inventadas e diz o endereço e a palavra-passe:**
 
 ```sh
 scripts/try-screens.py
@@ -697,6 +697,11 @@ Com `--empty`, há uma só empresa, sem clientes nem faturas, e o comando dá o 
 | Ao sair de uma empresa, dizem onde ainda há sessão aberta neste browser, e deixam sair de todas | Quem se levanta depois de sair pode pensar que saiu das outras |
 | Ao sair de todas, dizem se alguma não respondeu | A sessão dela continua no browser, e quem se levanta de um computador partilhado tem de o saber |
 | A quem foi retirado da empresa, dizem isso, e deixam copiar o que não se gravou | Pedir-lhe que entre outra vez era mandá-lo tentar o que nunca funciona |
+| Para corrigir, perguntam o que aconteceu, e nunca se é para anular, creditar ou debitar | Quem se engana na fatura não sabe os nomes. A tabela está no [contrato](contrato.md#anular-ou-corrigir) |
+| Antes de emitir uma nota ou de anular, dizem o que acontece à fatura, ao cliente e ao IVA, e até quando | Não se desfaz, e o prazo e a prova são de quem emite |
+| Relêem a fatura antes de gravar uma nota. Se alguém a corrigiu entretanto, param e mostram as notas que já contam, com o valor e quem as emitiu. Não refazem a conta sozinhos | Duas pessoas davam o mesmo desconto, ou creditavam duas vezes a mesma devolução, e o servidor não sabe que é a mesma |
+| Ao anular, perguntam se o original ficou com o cliente, se já saiu, e nunca respondem pela pessoa. Se não houver registo de ter saído, deixam-na dizer que o cliente o recebeu, porque uma cópia de segurança reposta pode não o saber. Se ele for descarregado entretanto, nada se anula e perguntam | Um documento anulado não pode ficar com o cliente, e só ela sabe onde está |
+| A quem não pode anular, dizem-no no fim, com o endereço para enviar a um administrador. Nunca propõem uma nota no lugar disso | Uma nota de crédito para desfazer um engano deixa a contabilidade errada |
 | Se algo mudar depois da revisão, dizem o quê, e só emitem depois de a pessoa marcar que viu a versão nova | Um segundo toque no mesmo botão não é uma revisão |
 | Só mostram contas feitas pelo servidor. Enquanto não chegam, dizem "A calcular…" | Um total antigo ao lado de um preço novo é um engano à espera de acontecer |
 | Comparam com a última fatura do mesmo cliente, e avisam do que for muito diferente | É onde se vê um preço com um zero a mais. Nunca impede de emitir |

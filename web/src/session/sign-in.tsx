@@ -4,6 +4,7 @@ import * as requests from '../contract/requests.ts'
 import type { Session } from '../contract/types.ts'
 import { Button } from '../parts/button.tsx'
 import { Field, PasswordField } from '../parts/field.tsx'
+import { cursorAfter } from '../parts/focus.ts'
 import { Notice, Refused, unsure, type Refusal } from '../parts/problem.tsx'
 import { hasKeyboard, Title } from '../parts/title.tsx'
 import { useTurn, type Still } from '../parts/turn.ts'
@@ -43,9 +44,9 @@ export function SignIn({ company, before, onSession, onLeave, onBack, onList, on
     password: wasTried && !password ? t.signIn.missing.password : null,
   }
 
-  const focus = (name: string) => form.current?.querySelector<HTMLInputElement>(`input[name=${name}]`)?.focus()
+  const field = (name: string) => form.current?.querySelector<HTMLInputElement>(`input[name=${name}]`)
   useEffect(() => {
-    if (hasKeyboard()) focus(before ? 'password' : company ? 'login' : 'nif')
+    if (hasKeyboard()) field(before ? 'password' : company ? 'login' : 'nif')?.focus()
   }, [before, company])
 
   const submit = async (event: FormEvent) => {
@@ -54,11 +55,12 @@ export function SignIn({ company, before, onSession, onLeave, onBack, onList, on
     const isNifMissing = !company && !nif.trim()
     if (isNifMissing || !login.trim() || !password) {
       setTried(true)
-      return focus(isNifMissing ? 'nif' : login.trim() ? 'password' : 'login')
+      return field(isNifMissing ? 'nif' : login.trim() ? 'password' : 'login')?.focus()
     }
     setWorking(true)
     setRefusal(null)
     const still = turn.begin()
+    const cursor = cursorAfter()
     const body = { login: login.trim(), password }
     const answer = await (company ? requests.signIn(company, body) : requests.signInByNif({ ...body, nif: nif.trim() }))
     if (answer.ok) {
@@ -71,11 +73,8 @@ export function SignIn({ company, before, onSession, onLeave, onBack, onList, on
       // With a NIF, the server never says that it's time to wait, because that would say that the company exists.
       setRefusal(isWrong && !company ? { problem: answer.problem, text: t.signIn.wrongWithNif } : unsure(answer, t.signIn.unsure))
       // What they wrote stays, to correct one letter.
-      if (answer.problem?.code === 'invalid_fields' && !company) focus('nif')
-      if (isWrong) {
-        focus('password')
-        form.current?.querySelector<HTMLInputElement>('input[name=password]')?.select()
-      }
+      if (answer.problem?.code === 'invalid_fields' && !company) cursor(() => field('nif'))
+      if (isWrong) cursor(() => field('password'), true)
     }
     setWorking(false)
   }

@@ -7,8 +7,25 @@ import { Creations } from '../draft/creations.ts'
 import { draftText } from '../draft/line-text.ts'
 import { OpenDraft } from '../draft/open.ts'
 import type { HowItWentOut } from '../draft/reviewed.ts'
+import type { Why } from '../route.ts'
 import type { Pending, Stuck } from '../session/keeper.ts'
 import type { Member } from '../session/session.tsx'
+
+/**
+ * Something that can't be undone, that someone asked for here. It's of the invoice, and not of the screen where it was
+ * asked for: whoever leaves and comes back has to see what happened before choosing anything else.
+ */
+export type Attempt = {
+  /** To cancel it, or the draft of the note that corrects it. */
+  what: { is: 'cancel'; why: Why } | { is: 'note'; draft: string }
+  /** `going` until the last request ends. `nothing` is when the server said no, and nothing before that got lost. */
+  state: 'going' | 'done' | 'nothing' | 'unknown'
+  /** The screen that asked for it is still open, and it's the one that says it. */
+  isThere: boolean
+}
+
+/** What someone wrote to correct an invoice, for when they come back from the review. */
+export type Answers = Record<string, unknown>
 
 /** The drafts that were opened, while whoever opened them is here, and the documents that don't change. */
 export class Shelf implements Pending {
@@ -25,7 +42,20 @@ export class Shelf implements Pending {
   /** The products that were asked for and that nobody has yet, because the answer got lost or because they gave up. */
   readonly products = new Creations<SaveProduct, SavedProduct>()
   /** What the page of a document has to say when someone arrives there. */
-  arrival: { id: string; how: HowItWentOut | 'already_issued' } | null = null
+  arrival: { id: string; how: HowItWentOut | 'already_issued' | 'cancelled' } | null = null
+
+  /** The notes that an invoice had when someone wrote one more, by the draft of that one. */
+  readonly counted = new Map<string, readonly string[]>()
+  /** By the invoice and what happened to it. */
+  readonly answers = new Map<string, Answers>()
+  /**
+   * What there was of an invoice when someone last wrote about it, whatever the answer. If somebody else corrected it since
+   * then, they have to say that they saw it, also in another answer.
+   */
+  readonly known = new Map<string, { about: string; mustSee: boolean }>()
+  /** The note that an answer made and that still didn't go out, by its invoice. With another answer it isn't what they want. */
+  readonly noteOf = new Map<string, { draft: string; why: Why }>()
+  #attempts = new Map<string, Attempt>()
 
   constructor(member: Member) {
     this.#member = member
@@ -58,6 +88,23 @@ export class Shelf implements Pending {
     this.#markUnsure(id, false)
   }
 
+  attemptOf(id: string): Attempt | null {
+    return this.#attempts.get(id) ?? null
+  }
+
+  setAttempt(id: string, attempt: Attempt | null): void {
+    if (attempt) this.#attempts.set(id, attempt)
+    else this.#attempts.delete(id)
+    for (const listener of this.#listeners) listener()
+  }
+
+  /** It was corrected or cancelled, so what was written about it is of the past. */
+  forget(id: string): void {
+    for (const key of [...this.answers.keys()]) if (key.startsWith(id)) this.answers.delete(key)
+    this.noteOf.delete(id)
+    this.known.delete(id)
+  }
+
   subscribe = (listener: () => void): (() => void) => {
     this.#listeners.add(listener)
     return () => this.#listeners.delete(listener)
@@ -86,6 +133,10 @@ export class Shelf implements Pending {
 
   get isUnsure(): boolean {
     return this.#unsure.size > 0
+  }
+
+  get hasAsked(): boolean {
+    return [...this.#attempts.values()].some((it) => !it.isThere)
   }
 
   #markUnsure(id: string, isUnsure: boolean): void {

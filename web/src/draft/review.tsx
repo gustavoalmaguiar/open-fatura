@@ -16,6 +16,7 @@ import { useTurn, type Still } from '../parts/turn.ts'
 import { go, goBackTo } from '../route.ts'
 import { t } from '../texts/index.ts'
 import { pairs } from './compare.ts'
+import { Confirm, withIt } from './confirm.tsx'
 import { contentOf } from './content.ts'
 import { customerDetails } from './customer.tsx'
 import { at, oddsOf } from './found.ts'
@@ -297,6 +298,8 @@ export function Review({ draft, wasLost: isInAddress }: Props) {
   const odds = oddsOf({ checked, written: state.written }, doubts)
   /** One tick is for all of them, so they are all next to it. */
   const rates = odds.filter((it) => it.code === 'unusual_vat_rate').map((it) => it.text)
+  /** With the line that each one is about. */
+  const textsOf = (code: Warning) => odds.filter((it) => it.code === code).map((it) => it.text)
   const isOdd = (place: string) => odds.some((it) => it.at === place)
   const before = pairs(written, last?.lines ?? [])
   const used = [...before.values()]
@@ -381,12 +384,17 @@ export function Review({ draft, wasLost: isInAddress }: Props) {
           <ul>
             {odds.map((it) => (
               <li key={it.at + it.text}>
-                <button type="button" onClick={() => !isBusy && (it.doubt?.is === 'repeated' ? open(it.doubt.id) : edit(it.at))}>
-                  <span>
-                    {it.text}
-                    <span className="only-read"> {it.doubt?.is === 'repeated' ? t.review.open : t.review.correct}</span>
-                  </span>
-                </button>
+                {it.code !== null && it.at === at.newLine ? (
+                  // It's about the whole document, so there is no place to go to.
+                  <p>{it.text}</p>
+                ) : (
+                  <button type="button" onClick={() => !isBusy && (it.doubt?.is === 'repeated' ? open(it.doubt.id) : edit(it.at))}>
+                    <span>
+                      {it.text}
+                      <span className="only-read"> {it.doubt?.is === 'repeated' ? t.review.open : t.review.correct}</span>
+                    </span>
+                  </button>
+                )}
               </li>
             ))}
           </ul>
@@ -457,30 +465,17 @@ export function Review({ draft, wasLost: isInAddress }: Props) {
           </div>
         )}
         {toConfirm.map((it) => (
-          <label key={it} className="check">
-            <input
-              type="checkbox"
-              id={`confirm-${it}`}
-              checked={confirmed.has(it)}
-              aria-describedby={[it === 'unusual_vat_rate' && 'rates', mustConfirm && 'must-confirm'].filter(Boolean).join(' ') || undefined}
-              onChange={(event) => {
-                const next = new Set(confirmed)
-                if (event.target.checked) next.add(it)
-                else next.delete(it)
-                setConfirmed(next)
-                setMustConfirm(false)
-              }}
-            />
-            <span>
-              {it === 'future_date'
-                ? t.review.checks.future_date(check.date)
-                : it === 'clock_behind'
-                  ? t.review.checks.clock_behind(reviewed.draft.today)
-                  : it === 'unusual_vat_rate'
-                    ? t.review.checks.unusual_vat_rate(rates.length)
-                    : warnings.find((warning) => warning.code === it)?.detail}
-            </span>
-          </label>
+          <Confirm
+            key={it}
+            code={it}
+            about={{ date: check.date, today: reviewed.draft.today, rates: rates.length, details: textsOf(it) }}
+            isChecked={confirmed.has(it)}
+            describedBy={[it === 'unusual_vat_rate' && 'rates', mustConfirm && 'must-confirm'].filter(Boolean).join(' ')}
+            onChange={(isChecked) => {
+              setConfirmed(withIt(confirmed, it, isChecked))
+              setMustConfirm(false)
+            }}
+          />
         ))}
         {mustConfirm && left.length > 0 && (
           <p id="must-confirm" className="error" role="alert">

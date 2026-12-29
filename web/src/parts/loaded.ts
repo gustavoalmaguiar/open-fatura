@@ -28,8 +28,9 @@ export function useLoaded<Body>(key: string | null, request: () => Promise<AnyAn
   }, [key, read])
   const isOld = loaded.key !== key
   const now: Loaded<Body> = isOld ? { is: 'loading', body: keepsOld ? loaded.body : null } : loaded
-  const reload = useCallback(() => {
-    if (latest.current.key !== null) void read(latest.current.key)
+  /** It ends when there is an answer. */
+  const reload = useCallback(async () => {
+    if (latest.current.key !== null) await read(latest.current.key)
   }, [read])
   return [now, reload] as const
 }

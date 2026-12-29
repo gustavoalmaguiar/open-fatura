@@ -49,6 +49,19 @@ test('a lost answer never makes two customers, even if they went on writing', as
   assert.deepEqual([again.saved.customer.city, again.saved.customer.code], ['Porto', 'C9'])
 })
 
+test('what was saved from here is not of someone else when it is changed again', async () => {
+  const { put, requests } = server(null)
+  const saver = new RecordSaver(requests, null)
+  const mine = { ...read, code: null }
+  assert.equal((await saver.save(mine)).is, 'saved')
+  const again = await saver.save({ ...mine, city: 'Porto' })
+  assert.ok(again.is === 'saved')
+  assert.equal(again.saved.customer.city, 'Porto')
+  // Someone else did change it now, so they decide.
+  put({ ...read, city: 'Braga' })
+  assert.equal((await saver.save({ ...mine, city: 'Aveiro' })).is, 'conflict')
+})
+
 test('keeps what someone else corrected in another part', async () => {
   const { put, requests } = server(start)
   const saver = new RecordSaver(requests, start)

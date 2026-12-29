@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Opens the draft of the address, to write it, to review it, or only to read it.
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState, type ComponentProps } from 'react'
 import { useOpen, usePlaceOf } from '../company/place.tsx'
+import { Attempted, useAttempt } from '../correct/attempted.tsx'
+import { NoteScreen } from '../correct/note.tsx'
+import { readKnown, type Known } from '../correct/notes.tsx'
 import * as requests from '../contract/requests.ts'
 import type { Draft, DraftCheck } from '../contract/types.ts'
 import { ofDraft, Paper } from '../document/paper.tsx'
@@ -24,7 +27,7 @@ import type { AnyAnswer } from './saver.ts'
 type Opened =
   | { is: 'open'; draft: OpenDraft }
   /** A note, or an invoice for someone who can only read. */
-  | { is: 'read'; draft: Draft; check: DraftCheck | null }
+  | { is: 'read'; draft: Draft; check: DraftCheck | null; note: { known: Known; kind: 'NC' | 'ND' } | null }
   | { is: 'issued' }
   | { is: 'gone'; code: 'draft_deleted' | 'not_found' }
 
@@ -40,7 +43,23 @@ export function DraftScreen({ id, step, isNew, wasLost }: Props) {
       const draft = answer.body
       if (canWrite && draft.corrects === null) return { ok: true, body: { is: 'open', draft: shelf.put(id, draft) } }
       const check = await ask((entry) => requests.checkDraft(entry, company, id))
-      return { ok: true, body: { is: 'read', draft, check: check.ok ? check.body : null } }
+      if (!canWrite || !draft.corrects) return { ok: true, body: { is: 'read', draft, check: check.ok ? check.body : null, note: null } }
+      if (!check.ok) return check
+      // After the check, whose fingerprint has the notes of the invoice: one that comes in between can't be missed.
+      const [known, all] = await Promise.all([readKnown({ ask, company }, draft.corrects.id), ask((entry) => requests.listSeries(entry, company))])
+      if (!known.ok) return known
+      if (!all.ok) return all
+      // Read now, because the page can be older than the series. Without it nobody knows what this is, and nothing goes out.
+      const kind = all.body.items.find((it) => it.id === draft.series_id)?.kind
+      if (kind !== 'NC' && kind !== 'ND') return { ok: false, problem: null, outdated: false }
+      const note = { known: known.body, kind }
+      // What shows is never older than what would be issued.
+      if (check.body.fingerprint !== draft.fingerprint) {
+        const again = await ask((entry) => requests.getDraft(entry, company, id))
+        if (!again.ok) return again
+        return { ok: true, body: { is: 'read', draft: again.body, check: check.body, note } }
+      }
+      return { ok: true, body: { is: 'read', draft, check: check.body, note } }
     }
     const code = answer.problem?.code
     if (code === 'draft_issued') return { ok: true, body: { is: 'issued' } }
@@ -72,8 +91,28 @@ export function DraftScreen({ id, step, isNew, wasLost }: Props) {
   }
   if (body.is === 'issued') return <AlreadyIssued id={id} />
   if (body.is === 'gone') return <Gone code={body.code} />
-  if (body.is === 'read') return <ReadOnly draft={body.draft} check={body.check} />
+  if (body.is === 'read') {
+    if (!body.check || !body.note) return <ReadOnly draft={body.draft} check={body.check} />
+    return <NoteHere draft={body.draft} check={body.check} {...body.note} wasLost={wasLost} onReload={reload} />
+  }
   return <Opened draft={body.draft} step={step} isNew={isNew} wasLost={wasLost} />
+}
+
+/**
+ * A note, or what someone asked about its invoice and still has no answer. Only this same note can be asked for again, and
+ * never while it's on its way.
+ */
+function NoteHere(props: ComponentProps<typeof NoteScreen>) {
+  const { shelf } = usePlaceOf()
+  const { id, corrects } = props.draft
+  const attempt = useAttempt(corrects?.id ?? id)
+  const isThis = attempt?.what.is === 'note' && attempt.what.draft === id
+  const isRefused = isThis && attempt.state === 'nothing'
+  useEffect(() => {
+    if (isRefused && corrects) shelf.setAttempt(corrects.id, null)
+  }, [isRefused, corrects, shelf])
+  if (!attempt || !corrects || isRefused || (isThis && attempt.state === 'unknown')) return <NoteScreen {...props} />
+  return <Attempted id={corrects.id} number={corrects.document_number} attempt={attempt} onReload={props.onReload} />
 }
 
 function Opened({ draft, step, isNew, wasLost }: Omit<Props, 'id'> & { draft: OpenDraft }) {
@@ -235,7 +274,7 @@ function Gone({ code, draft }: { code: 'draft_deleted' | 'not_found'; draft?: Op
 }
 
 function ReadOnly({ draft, check }: { draft: Draft; check: DraftCheck | null }) {
-  const { company, canWrite } = usePlaceOf()
+  const { company } = usePlaceOf()
   const text = t.draft.readOnly
   const { customer } = draft
   const day = check?.date ?? draft.date ?? draft.today
@@ -243,7 +282,7 @@ function ReadOnly({ draft, check }: { draft: Draft; check: DraftCheck | null }) 
     <main className="page narrow">
       <Title>{draft.corrects ? text.noteTitle : text.title}</Title>
       <Notice look="plain">
-        <p>{canWrite ? text.note : text.reader}</p>
+        <p>{text.reader}</p>
       </Notice>
       {day && (
         <Paper

@@ -6,6 +6,7 @@ import * as requests from '../contract/requests.ts'
 import type { CodeUse, Problem, RedeemCode, Session } from '../contract/types.ts'
 import { Button } from '../parts/button.tsx'
 import { Field, PasswordField } from '../parts/field.tsx'
+import { cursorAfter } from '../parts/focus.ts'
 import { Notice, Refused, unsure, type Refusal } from '../parts/problem.tsx'
 import { Title } from '../parts/title.tsx'
 import { useTurn, type Still } from '../parts/turn.ts'
@@ -103,6 +104,7 @@ function Redeem({ company, code, use, onSession, onBack }: RedeemProps) {
     setWorking(true)
     setResult(null)
     const still = turn.begin()
+    const cursor = cursorAfter()
     const done = await redeemCode(requests, company, body, use.for === 'recovery' ? use.login : login.trim())
     if (done.is === 'done') return onSession(done.session, still)
     // It was done. Signing in with what they chose is the next step, and the code has no more use.
@@ -114,7 +116,7 @@ function Redeem({ company, code, use, onSession, onBack }: RedeemProps) {
     }
     setWorking(false)
     setResult(done.is === 'refused' ? done.problem : 'silent')
-    form.current?.querySelector<HTMLInputElement>('input[aria-invalid=true]')?.focus()
+    cursor(() => form.current?.querySelector<HTMLInputElement>('input[aria-invalid=true]'))
   }
   if (mustChange) {
     return (
