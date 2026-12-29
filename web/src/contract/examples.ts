@@ -340,6 +340,7 @@ export const examples = {
   } satisfies Example<null, null, T.SeriesList>,
   listCustomers: {
     "answer": {
+      "approximate": false,
       "items": [
         {
           "address": "Rua Inventada, 1",
@@ -364,7 +365,7 @@ export const examples = {
     },
     "revision": null,
     "status": 200
-  } satisfies Example<T.Search, null, T.Page<T.Customer>>,
+  } satisfies Example<T.Search, null, T.Found<T.Customer>>,
   getCustomer: {
     "answer": {
       "customer": {
@@ -439,6 +440,7 @@ export const examples = {
   } satisfies Example<null, T.SaveCustomer, T.SavedCustomer>,
   listProducts: {
     "answer": {
+      "approximate": false,
       "items": [
         {
           "code": "HORA",
@@ -464,7 +466,7 @@ export const examples = {
     },
     "revision": null,
     "status": 200
-  } satisfies Example<T.Search, null, T.Page<T.ListedProduct>>,
+  } satisfies Example<T.Search, null, T.Found<T.ListedProduct>>,
   getProduct: {
     "answer": {
       "dropped_price": null,
@@ -1217,6 +1219,7 @@ export const examples = {
     },
     "body": {
       "confirmed": [],
+      "original_printed": true,
       "original_recovered": true,
       "reason": "Cliente errado"
     },
@@ -1572,6 +1575,7 @@ export const examples = {
     },
     "body": {
       "confirmed": [],
+      "original_printed": true,
       "original_recovered": true,
       "reason": "Passado ao cliente errado"
     },

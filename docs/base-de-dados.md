@@ -204,15 +204,23 @@ Nos cêntimos, cada linha leva a diferença que faz no total da sua taxa, e não
 
 Anula-se um documento que foi "invalidamente emitido". O original não pode ficar com o cliente, e uma 2.ª via tirada depois tem de dizer que está anulado ([perguntas frequentes da AT](https://info.portaldasfinancas.gov.pt/pt/apoio_contribuinte/questoes_frequentes/Pages/faqs-00082.aspx), 2764). O documento não muda e o número não volta a ser usado.
 
+A mesma pergunta manda guardar o original no arquivo de quem o emitiu. O programa não guarda o PDF: quem o recuperar, em papel ou em ficheiro, é que o arquiva. Que ele não pode ficar com o cliente só o encontrámos aí. O Despacho n.º 8632/2014 não o diz, nem os artigos do Código do IVA sobre faturas e regularizações. O [Ofício-Circulado n.º 25131/2026](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/instrucoes_administrativas/Documents/Oficio-circulado-25131-2026.pdf) manda anular sem falar do original, e só nas faturas de tipografia quer todos os exemplares em arquivo.
+
 1. **Bloqueia o documento**, e antes dele a fatura, se for uma nota. Quem quiser anular o mesmo espera. A hora lê-se depois disso.
 2. **Confirma quem pede.** Só um administrador da empresa anula.
 3. **Confere o documento.** Se foi alterado, a empresa pára e nada se anula. Se já estava anulado, devolve a anulação que existe, mesmo que o motivo agora seja outro. Se tiver notas ou recibos por anular, recusa. A lei só o diz das notas ([dúvida 5.12](duvidas-at.md)).
-4. **Pede confirmação de que o original não ficou com o cliente**, que fica em `audit_log`.
+4. **Pede confirmação de que o original não ficou com o cliente**, se alguém o descarregou, e isso fica em `audit_log`. Se quem anula viu que ninguém o tinha e entretanto alguém o tirou, recusa, porque não lhe perguntaram por ele. Se ninguém o tirou, não exige nada, e o registo diz isso mesmo.
 5. **Confirma que o motivo cabe no SAF-T:** entre 1 e 50 caracteres, e não só espaços.
 6. **Se o relógio estiver atrasado, pede confirmação** de que a hora está certa, que também fica em `audit_log`. Vem depois do que a pessoa tem de corrigir, para ninguém confirmar e ser recusado a seguir.
 7. **Grava** a anulação e o seu registo em `audit_log`, na mesma transação, através de uma função da base de dados.
 
 `Issuer::issue` devolve sempre o documento juntamente com a anulação, se houver. Assim, quem voltar a pedir uma fatura anulada fica a saber.
+
+**O que o registo do original não garante:**
+
+- **Depois de repor uma cópia de segurança, "nunca saiu" pode não ser verdade.** O que se registou depois da cópia perdeu-se. Um original que saiu nesse intervalo parece que nunca saiu: ninguém pergunta por ele ao anular, e o PDF seguinte volta a dizer que é o original. Antes de anular, quem repôs a cópia tem de perguntar ao cliente. Se ele o tinha e já o devolveu ou apagou, a anulação aceita que a pessoa o diga, e o registo guarda-o com `not in this log`.
+- **Nas anulações anteriores à migração `0024_cancelled_original.sql`, a confirmação pode ser falsa.** O registo dizia sempre que o cliente não tinha o original, mesmo que ninguém o tivesse descarregado. Essas linhas não mudam, porque `audit_log` não se altera. Para saber se havia original, procura-se `printed the original` do mesmo documento, ou `printed the original receipt` do mesmo recibo. Antes da `0021_receipt_originals.sql`, os recibos não tinham PDF, por isso nenhum tinha original.
+- **Não distingue "nunca lhe chegou" de "devolveu".** Nos dois casos diz só que o cliente não tem o original.
 
 ## Passar um recibo
 
@@ -257,7 +265,7 @@ Anular um recibo segue as mesmas regras de uma fatura, e o que ele liquidou volt
 
 Calcular `document_balance` para cada fatura demorava segundos numa empresa grande. Por isso, a lista escolhe primeiro com uma só conta para a empresa toda, e só calcula ao pormenor as que mostra e as que têm o IVA corrigido por uma nota de débito. O teste `the_list_says_the_same_as_each_document` compara as duas contas.
 
-**Cada retenção diz de que documento é** (`receipt_withholdings.document_id`), porque isso já não se pode acrescentar depois de emitido. A linha guarda o que se liquida, com o retido, e o que entrou é a diferença. Um documento pode ter várias retenções, de leis diferentes. A base de dados recusa uma de um documento que não está no recibo, ou que passe o que ele liquida. A `0023_withheld_lines.sql` recusa uma base de dados que já tenha retenções sem isto: só as pode haver em formação, e o resumo do recibo não deixa acrescentar nada. `open-fatura migrate` diz então o que fazer. Os recibos sem retenção ficam com o mesmo resumo, e uma base de dados que só tenha desses atualiza-se.
+**Cada retenção diz de que documento é** (`receipt_withholdings.document_id`), porque isso já não se pode acrescentar depois de emitido. A linha guarda o que se liquida, com o retido, e o que entrou é a diferença. Um documento pode ter várias retenções, de leis diferentes. A base de dados recusa uma de um documento que não está no recibo, ou que passe o que ele liquida. A `0025_withheld_lines.sql` recusa uma base de dados que já tenha retenções sem isto: só as pode haver em formação, e o resumo do recibo não deixa acrescentar nada. `open-fatura migrate` diz então o que fazer. Os recibos sem retenção ficam com o mesmo resumo, e uma base de dados que só tenha desses atualiza-se.
 
 **Por agora**, não há recibos no regime de IVA de caixa. Um desconto dado no pagamento, ou uns cêntimos que faltem, só se resolvem com uma nota de crédito.
 
@@ -430,7 +438,35 @@ A revisão conta o que as pessoas mudam. Não sobe quando o primeiro documento b
 
 **Repetir um pedido.** Com uma revisão antiga, mas o mesmo conteúdo que lá está, é um sucesso: ou a resposta se perdeu, ou outra pessoa gravou o mesmo, e nenhum trabalho se perde. Ao criar é igual. As fichas de antes desta migração começam na revisão 1.
 
-**Procurar.** `list_customers` procura no nome, no código e no NIF, e `list_products` na descrição e no código. Cada palavra pode estar em qualquer um deles e por qualquer ordem: `joao silva` encontra `João Manuel Silva`, e `599 999 993` encontra o NIF. A partir da oitava palavra, o resto procura-se junto, tal como foi escrito. Um texto com mais de 300 letras não encontra nada, porque nenhuma ficha tem tantas. Os acentos e as maiúsculas não contam: `joao` encontra `João`, e `Álvaro` aparece no `A`. Não depende da língua com que a base de dados foi criada. Cada pesquisa lê todas as fichas da empresa. São milhares, e não milhões, por isso não há um índice: com 20 mil clientes, uma pesquisa levou entre 60 e 145 milissegundos num MacBook com M5 Pro, só na base de dados.
+**Procurar.** `list_customers` procura no nome, no código e no NIF, e `list_products` na descrição e no código. Cada palavra pode estar em qualquer um deles e por qualquer ordem: `joao silva` encontra `João Manuel Silva`, e `599 999 993` encontra o NIF. A partir da oitava palavra, o resto procura-se junto, tal como foi escrito. Um texto com mais de 300 letras não encontra nada, porque nenhuma ficha tem tantas. Os acentos e as maiúsculas não contam: `joao` encontra `João`, e `Álvaro` aparece no `A`. Não depende da língua com que a base de dados foi criada. Cada pesquisa lê todas as fichas da empresa. São milhares, e não milhões, por isso não há um índice.
+
+O texto onde se procura já está guardado sem acentos e em minúsculas, em colunas que o Postgres calcula sozinho quando a ficha muda (`0023_search.sql`). Não contam para a revisão.
+
+**Com um erro de escrita.** Se nada tiver o que se escreveu, procuram-se os nomes parecidos: `oficna` encontra `Oficina`. São 10 no máximo, os mais próximos primeiro, e a resposta diz que são só parecidos.
+
+- Uma palavra pode ter uma letra a mais, a menos, trocada por outra, ou duas pela ordem errada. A partir de 8 letras, pode ter dois erros. Também pode estar por acabar, e nesse caso só pode ter um.
+- Uma palavra certa pode estar em qualquer sítio do nome ou do código, como na pesquisa normal. `hora consutloria` encontra o artigo `Consultoria` com o código `HORA`.
+- **O que tem algarismos nunca se adivinha.** Um NIF, um código ou uma medida parecidos são de outra pessoa ou de outro artigo. Têm de estar no nome inteiros e iguais, ou ser o princípio do código ou do NIF. Se um não bater certo, não há parecidos: `parafsuo M6` não encontra `Parafuso M8`. Uma palavra sem algarismos também nunca se compara com uma que os tenha: `xpta` não encontra `XPT0`. Isto vale para tudo a que o Unicode chama número: `５９９`, de um teclado japonês, é 599, mas `²`, `½`, `Ⅷ`, `①` ou `٥` só são iguais a si próprios. `10²` não é 102, e um número que o programa não sabe ler nunca se ignora. As letras também não, sejam de que alfabeto forem e seja qual for a língua da base de dados.
+- **Os pedaços que fazem exatamente 9 algarismos leem-se juntos**, sem espaços, pontos nem traços, como num NIF ou num telefone. O `PT` de um NIF e o `+351` de um telefone não contam. Os outros números ficam como se escreveram, porque 1.5 não é 15, e nenhum se ignora. Dois números seguidos são dois, e uma data nunca é um pedaço de outro. Quando somam 9 por acaso, há um [limite conhecido](contrato.md#procurar-um-cliente-ou-um-artigo).
+- **Qualquer traço conta como um hífen.** Com espaços à volta, separa duas coisas, como em `912345678 - 913456789` ou `Obra 123 - 25/11/2026`. Só faz parte de um número se estiver entre todos os pedaços dele, como em `599 – 999 – 993`, ou se não houver mais nada.
+- **Dois pedaços nunca são os dois o princípio do mesmo NIF:** `599 599` não encontra o 599999993. Mas `50 501` encontra quem tem o código 50 e o NIF 501234560, porque cada um é o princípio de uma coisa diferente.
+- Uma palavra com menos de quatro letras tem de estar certa. Com mais de seis palavras e números, não se procuram parecidos.
+- Só se procura nas fichas da empresa, com as mesmas regras de separação. Não há uma lista de palavras comum.
+
+O mesmo código lê a ficha e o que se procura (`without_numbers` e `only_numbers`), para os dois ficarem sempre cortados nos mesmos sítios.
+
+Usa a função `levenshtein` da extensão `fuzzystrmatch`, que vem com o Postgres. É das que [a dona da base de dados pode criar sem ser administradora](https://www.postgresql.org/docs/18/contrib.html). Não faz parte da migração: o `migrate` cria-a no fim, se puder, e nem a falta dela nem uma recusa do Postgres impedem nada. Só deixa de haver parecidos. [O que fazer nesse caso](servidor-http.md#procurar-com-erros-de-escrita) está no guia.
+
+Medido a 28 de dezembro de 2026, com 50 mil clientes inventados, num MacBook com M5 Pro ocupado com outros trabalhos (carga de 24 a 33). Os tempos de antes são só da base de dados. Os de agora são da biblioteca inteira, com a sessão, por isso a diferença verdadeira é maior:
+
+| Pesquisa | Antes | Agora |
+|---|---|---|
+| Com o nome certo | 94 a 151 ms | 22 a 55 ms |
+| Com um erro, incluindo a pesquisa certa que não encontra nada | não encontrava | 103 a 227 ms |
+
+Calcular as colunas novas levou 5,8 s, uma só vez, ao migrar.
+
+De 160 palavras com um erro ao acaso, 158 apareceram entre os 10 resultados. As outras duas tinham ficado com três letras. Os nomes saíram de uma lista de 110 palavras, por isso com nomes verdadeiros serão menos. A alternativa era a extensão `pg_trgm`: na mesma máquina, encontrou 133 das mesmas 160, e o índice dela não se usa com as regras de separação.
 
 ### O preço e o IVA habituais
 
@@ -622,7 +658,7 @@ Estas medições também são de antes de os documentos se lerem um a um. A 28 d
 | Emitir, sem mais nada | 5 a 8 ms | 5 a 12 ms | 50 ms |
 | Emitir durante a exportação, que demorou entre 11 e 14 s | 4 a 6 ms | 9 a 13 ms | 39 ms |
 
-A exportação lê uma fotografia da base de dados, e não bloqueia nada do que a emissão precisa. Só medimos uma de cada vez, e antes de cada transação passar a [escolher os seus planos](#muitas-empresas-na-mesma-ligação), o que acrescenta alguns milissegundos a cada emissão. Falta repetir as duas medições com a máquina livre.
+A exportação lê uma fotografia da base de dados, e não bloqueia nada do que a emissão precisa. Só medimos uma de cada vez, e antes de cada transação passar a [escolher os seus planos](#uma-empresa-que-cresce-depressa), o que acrescenta alguns milissegundos a cada emissão. Falta repetir as duas medições com a máquina livre.
 
 ### Listar recibos e o que falta receber
 
@@ -641,9 +677,9 @@ Estas listas leem a empresa inteira, menos a dos recibos de uma fatura, e por is
 
 Uma empresa com 4000 faturas e um recibo em cada duas, com a máquina ocupada. Um recibo de um documento levou quase sempre entre 6 e 36 ms, um de 100 levou 0,15 a 0,27 s, e um de 700 levou 1,1 s. Conferir a empresa inteira levou cerca de 0,5 s. Foi antes de os recibos se assinarem.
 
-### Muitas empresas na mesma ligação
+### Uma empresa que cresce depressa
 
-O Postgres guarda em cada ligação a maneira de fazer cada consulta. Feita para uma empresa com poucos documentos, lia vezes sem conta os de uma grande. Por isso, cada transação começa sem os planos das anteriores. O teste `small_companies_do_not_slow_down_a_large_one` passa por uma empresa pequena e depois emite uma fatura e uma nota, recebe, lista e anula tudo numa com 5000 documentos. Ler 527 milhões de linhas passou a cerca de 3 mil.
+O Postgres guarda em cada ligação a maneira de fazer cada consulta. Feita quando a empresa tinha poucos documentos, lê-os todos vezes sem conta quando já tem muitos, até o Postgres os voltar a contar, o que faz de tempos a tempos. Por isso, cada transação começa sem os planos das anteriores. O teste `a_company_that_grows_does_not_slow_down` emite sete faturas, junta 5000 documentos sem o Postgres os contar, e depois emite uma fatura e uma nota, recebe, lista e anula tudo, sempre na mesma ligação. Medido a 29 de dezembro de 2026: 530 milhões de linhas lidas com os planos antigos, e cerca de 6 mil sem eles. Se o Postgres já os tiver contado, dá igual.
 
 Tem um preço, porque cada transação volta a escolher os seus planos. Com 4000 faturas e uma só empresa, emitir uma fatura passou de 3 para 11 ms, um recibo de 5 para 10 ms, e a verificação diária de 0,33 para 0,37 s.
 

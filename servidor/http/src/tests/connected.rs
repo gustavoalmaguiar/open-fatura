@@ -13,7 +13,7 @@ use super::common::made_up::made_up;
 use super::common::{ADMIN, APP, DETAILS, IssueAsSeen, OWNER};
 use super::*;
 use open_fatura_servidor::{
-    CancelReceiptRequest, Document, Issuer, ReceiptContent, ReceiptContentLine,
+    CancelReceiptRequest, CancelRequest, Document, Issuer, ReceiptContent, ReceiptContentLine,
     ReceiptContentPayment, ReceiptRequest, create_company,
 };
 use sqlx::postgres::PgConnection;
@@ -620,8 +620,13 @@ async fn a_document_is_shown_as_it_was_issued() {
     let shown = got.answers(Request::GetDocument);
     assert_eq!(shown["cancellation"]["reason"], json!("Não é este"));
     assert_eq!(shown["cancellation"]["user_code"], json!("chefe"));
-    let cancelled = company.cancel(&it.issuer, invoice.id, "Não é este").await;
-    cancelled.unwrap();
+    // Someone took this one before, and saw it.
+    let request = CancelRequest {
+        original_printed: true,
+        original_recovered: true,
+        ..company.cancel_request(invoice.id, "Não é este")
+    };
+    it.issuer.cancel(request).await.unwrap();
     assert_eq!(owed(&mut ana, invoice.id).await, json!([null, null]));
 }
 
@@ -669,7 +674,8 @@ async fn an_invoice_that_was_paid_is_not_owed() {
         session: &company.chefe,
         receipt: request.receipt,
         reason: "Engano",
-        original_recovered: true,
+        original_printed: false,
+        original_recovered: false,
         confirmed: &[],
     };
     it.issuer.cancel_receipt(request).await.unwrap();

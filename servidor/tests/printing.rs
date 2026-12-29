@@ -5,8 +5,8 @@ mod common;
 use common::{ADMIN, APP, IssueAsSeen, Setup, setup};
 use open_fatura_motor::saft::SaftError;
 use open_fatura_servidor::{
-    Access, CancelReceiptRequest, Document, IssueError, Issuer, Keys, PrintRequest, Printed,
-    PrintingError, PrintingProgram, Receipt, ReceiptContent, ReceiptContentLine,
+    Access, CancelReceiptRequest, CancelRequest, Document, IssueError, Issuer, Keys, PrintRequest,
+    Printed, PrintingError, PrintingProgram, Receipt, ReceiptContent, ReceiptContentLine,
     ReceiptContentPayment, ReceiptRequest, ReceiptWarning, ReceiptWithholding, Session,
     SessionLimits,
 };
@@ -913,10 +913,12 @@ async fn cancelling_does_not_wait_for_the_printer() {
         let printing = it.start(program, &it.it.company.ana, document.id);
         wait_until_it_starts(&started, &printing).await;
         let company = it.it.company.clone();
-        company
-            .cancel(&it.it.issuer, document.id, "Engano")
-            .await
-            .unwrap();
+        let request = CancelRequest {
+            original_printed: was_printed,
+            original_recovered: was_printed,
+            ..company.cancel_request(document.id, "Engano")
+        };
+        it.it.issuer.cancel(request).await.unwrap();
         assert!(!printing.is_finished());
         File::create(&go).unwrap();
         let printed = printing.await.unwrap().unwrap();
@@ -1280,7 +1282,8 @@ async fn only_the_first_receipt_is_the_original() {
         session: &company.chefe,
         receipt: other.id,
         reason: "Engano",
-        original_recovered: true,
+        original_printed: false,
+        original_recovered: false,
         confirmed: &[],
     };
     it.it.issuer.cancel_receipt(request).await.unwrap();
@@ -1293,6 +1296,54 @@ async fn only_the_first_receipt_is_the_original() {
         it.try_print(receipt.id).await,
     ] {
         assert!(matches!(result, Err(IssueError::NotFound)), "{result:?}");
+    }
+}
+
+/// AT, frequently asked question 2764. The receipt has the identifier of its invoice, and each original is apart.
+#[tokio::test]
+async fn whoever_cancels_a_receipt_hears_about_its_original() {
+    let mut it = printer().await;
+    let company = it.it.company.clone();
+    let log = "select coalesce(details ->> 'confirmed', '') || '/' || coalesce(details ->> 'original', '')
+        from audit_log where action = 'cancelled a receipt'
+        order by at desc limit 1";
+    for (prints_receipt, expected) in [
+        (true, "the customer doesn't have the original/"),
+        (false, "/nobody took it"),
+    ] {
+        let invoice = it.it.issue().await;
+        let lines = [(&invoice, "10.00")];
+        let receipt = it.receive_as(invoice.id, &lines, |_| ()).await;
+        let unseen = CancelReceiptRequest {
+            company: company.id,
+            session: &company.chefe,
+            receipt: receipt.id,
+            reason: "Engano",
+            original_printed: false,
+            original_recovered: false,
+            confirmed: &[],
+        };
+        let mut request = unseen;
+        if prints_receipt {
+            assert!(it.try_print_receipt(receipt.id).await.unwrap().1);
+            let result = it.it.issuer.cancel_receipt(unseen).await;
+            assert!(
+                matches!(result, Err(IssueError::OriginalWasPrinted)),
+                "{result:?}"
+            );
+            request.original_printed = true;
+            let result = it.it.issuer.cancel_receipt(request).await;
+            assert!(
+                matches!(result, Err(IssueError::OriginalNotRecovered)),
+                "{result:?}"
+            );
+            request.original_recovered = true;
+        } else {
+            assert!(it.try_print(invoice.id).await.unwrap().1);
+        }
+        it.it.issuer.cancel_receipt(request).await.unwrap();
+        let logged: String = company.get(&mut it.it.app, log).await;
+        assert_eq!(logged, expected);
     }
 }
 

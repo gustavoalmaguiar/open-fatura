@@ -269,11 +269,11 @@ export const listSeries = (entry: string, company: string, signal?: AbortSignal)
  * By name.
  */
 export const listCustomers = (entry: string, company: string, query: T.Search, signal?: AbortSignal) =>
-  call<T.Page<T.Customer>>()({
+  call<T.Found<T.Customer>>()({
     method: 'GET',
     address: path`/app/companies/${company}/customers`,
     statuses: [200],
-    fields: ['items', 'next'],
+    fields: ['items', 'next', 'approximate'],
     errors: ['signed_out', 'other_entry', 'must_change_password', 'not_found'],
     entry, query, signal,
   })
@@ -307,11 +307,11 @@ export const saveCustomer = (entry: string, company: string, id: string, revisio
  * By description.
  */
 export const listProducts = (entry: string, company: string, query: T.Search, signal?: AbortSignal) =>
-  call<T.Page<T.ListedProduct>>()({
+  call<T.Found<T.ListedProduct>>()({
     method: 'GET',
     address: path`/app/companies/${company}/products`,
     statuses: [200],
-    fields: ['items', 'next'],
+    fields: ['items', 'next', 'approximate'],
     errors: ['signed_out', 'other_entry', 'must_change_password', 'not_found'],
     entry, query, signal,
   })
@@ -494,7 +494,8 @@ export const getCorrectable = (entry: string, company: string, id: string, signa
  * Only for administrators. The document stays as it was, and its number isn't used again.
  *
  * `invalid_fields` says one of `has_notes`, `has_receipts` and `has_later_notes`, which are about the whole
- * request, or what is wrong with the reason and `original_not_recovered`, these two together. Asking again gives the cancellation that exists, even with
+ * request, or what is wrong with the reason and with the original (`original_not_recovered` or
+ * `original_was_printed`), these two together. Asking again gives the cancellation that exists, even with
  * another reason. If an answer gets lost, no refusal afterwards proves that it wasn't cancelled: read the
  * document, and look at `cancellation`.
  */

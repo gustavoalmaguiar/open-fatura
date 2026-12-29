@@ -190,7 +190,8 @@ impl Receipts {
             session,
             receipt,
             reason: "Valor errado",
-            original_recovered: true,
+            original_printed: false,
+            original_recovered: false,
             confirmed: &[],
         }
     }
@@ -1053,15 +1054,26 @@ async fn only_an_administrator_cancels_a_receipt() {
         .await;
     assert!(matches!(result, Err(IssueError::NotAllowed)), "{result:?}");
     let request = it.cancel_request(receipt.id, &company.chefe);
-    let kept = CancelReceiptRequest {
-        original_recovered: false,
+    let mut app = it.it.server.connect(APP).await;
+    let takes = company.takes_receipt(receipt.id);
+    company.run(&mut app, &takes).await.unwrap();
+    let seen = CancelReceiptRequest {
+        original_printed: true,
+        original_recovered: true,
         ..request
     };
-    let result = it.it.issuer.cancel_receipt(kept).await;
-    assert!(
-        matches!(result, Err(IssueError::OriginalNotRecovered)),
-        "{result:?}"
-    );
+    let kept = CancelReceiptRequest {
+        original_recovered: false,
+        ..seen
+    };
+    for (request, expected) in [
+        (request, "someone took the original in the meantime"),
+        (kept, "the customer may still have the original"),
+    ] {
+        let result = it.it.issuer.cancel_receipt(request).await;
+        assert_eq!(result.unwrap_err().to_string(), expected);
+    }
+    let request = seen;
     for reason in ["", " \t", &"é".repeat(51)] {
         let request = CancelReceiptRequest { reason, ..request };
         let result = it.it.issuer.cancel_receipt(request).await;
@@ -1079,12 +1091,23 @@ async fn only_an_administrator_cancels_a_receipt() {
     assert!(matches!(result, Err(IssueError::NotFound)), "{result:?}");
     assert_eq!(it.balance(&invoice).await, "0.00 129.17 0.00 0.00");
 
-    let cancellation = it.cancel(&receipt).await.unwrap();
+    let request = CancelReceiptRequest {
+        original_printed: true,
+        original_recovered: true,
+        ..it.cancel_request(receipt.id, &company.chefe)
+    };
+    let cancellation = it.it.issuer.cancel_receipt(request).await.unwrap();
     assert_eq!(cancellation.user_code, "chefe");
     assert_eq!(cancellation.reason, "Valor errado");
     assert_eq!(it.cancel(&receipt).await.unwrap(), cancellation);
     assert_eq!(it.balance(&invoice).await, "0.00 0.00 129.17 0.00");
     assert_eq!(it.receive(&invoice, "1").await.document_number, "RG R/2");
+    let logged = format!(
+        "select count(*) from audit_log where action = 'cancelled a receipt'
+             and details ->> 'document_id' = '{}' and details ? 'confirmed'",
+        receipt.id
+    );
+    assert_eq!(company.get::<i64>(&mut app, &logged).await, 1);
     assert_eq!(it.verify().await, Vec::<String>::new());
 }
 
@@ -1112,7 +1135,8 @@ async fn cancelling_a_receipt_waits_for_whoever_holds_it_or_its_invoice() {
                 session: &company.chefe,
                 receipt: receipt.id,
                 reason: "Engano",
-                original_recovered: true,
+                original_printed: false,
+                original_recovered: false,
                 confirmed: &[],
             };
             issuer.cancel_receipt(request).await
@@ -1807,6 +1831,40 @@ async fn the_database_only_takes_a_receipt_of_now() {
         .unwrap();
 }
 
+/// Whoever cancels without the application may not have locked the receipt. Someone else is taking the original.
+#[tokio::test]
+async fn the_database_waits_for_whoever_takes_the_original() {
+    let mut it = receipts().await;
+    let invoice = it.it.issue().await;
+    let receipt = it.receive(&invoice, "1").await;
+    let company = it.it.company.clone();
+    let mut other = it.it.server.connect(APP).await;
+    let takes = format!(
+        "{}; select from lock_receipt('{}'); {}",
+        company.begin(),
+        receipt.id,
+        company.takes_receipt(receipt.id)
+    );
+    let takes = sqlx::raw_sql(AssertSqlSafe(takes));
+    other.execute(takes).await.unwrap();
+    let cancel = format!(
+        "select cancel_receipt(jsonb_build_object('receipt_id', '{}', 'user_code', 'chefe',
+             'system_entry_date', '2026-12-28T10:00:00', 'reason', 'x',
+             'saved_at', floor(extract(epoch from clock_timestamp()))::bigint,
+             'content_hash', encode(sha256(''), 'hex')))",
+        receipt.id
+    );
+    let ends = async {
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        other.execute("commit").await.unwrap();
+    };
+    let cancelling = company.run_as(&company.chefe, &mut it.it.app, &cancel);
+    let (result, ()) = tokio::join!(cancelling, ends);
+    let why = message(result.unwrap_err());
+    assert!(why.contains("nobody said where the original is"), "{why}");
+    assert_eq!(it.count("receipt_cancellations").await, 0);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn cancelling_twice_at_the_same_time_cancels_once() {
     let mut it = receipts().await;
@@ -1822,7 +1880,8 @@ async fn cancelling_twice_at_the_same_time_cancels_once() {
                 session: &company.chefe,
                 receipt: id,
                 reason: "Engano",
-                original_recovered: true,
+                original_printed: false,
+                original_recovered: false,
                 confirmed: &[],
             };
             issuer.cancel_receipt(request).await
@@ -2391,35 +2450,43 @@ async fn receipts_never_change() {
     assert!(message(error).contains("permission denied"));
 }
 
-/// Postgres keeps plans in each connection. The ones of a company with a few documents read the ones of a large
-/// company millions of times.
+/// Postgres keeps plans in each connection. The ones made when the company had a few documents read every document
+/// millions of times later, until Postgres counts them again.
 #[tokio::test]
-async fn small_companies_do_not_slow_down_a_large_one() {
+async fn a_company_that_grows_does_not_slow_down() {
     let mut it = receipts().await;
-    let large = it.it.company.clone();
+    let company = it.it.company.clone();
     let invoice = it.it.issue().await;
     it.receive(&invoice, "1").await;
-    let small = common::Company::another(&it.it.server, 1).await;
     let mut app = it.it.server.connect(APP).await;
-    let mut prepared = Vec::new();
-    for company in [&small, &large] {
-        let notes = company.add_series(&mut app, "NC", "N").await;
-        let receipts = company.add_series(&mut app, "RG", "Q").await;
-        let invoices = company.add_series(&mut app, "FT", "Q").await;
-        let mut drafts = Vec::new();
-        for _ in 0..7 {
-            let draft = company.draft(&mut app).await;
-            let sql = format!("update drafts set series_id = '{invoices}' where id = '{draft}'");
-            company.run(&mut app, &sql).await.unwrap();
-            drafts.push(draft);
-        }
-        prepared.push((company, notes, receipts, drafts));
+    let notes = company.add_series(&mut app, "NC", "N").await;
+    let receipts = company.add_series(&mut app, "RG", "Q").await;
+    let invoices = company.add_series(&mut app, "FT", "Q").await;
+    let mut drafts = Vec::new();
+    for _ in 0..8 {
+        let draft = company.draft(&mut app).await;
+        let sql = format!("update drafts set series_id = '{invoices}' where id = '{draft}'");
+        company.run(&mut app, &sql).await.unwrap();
+        drafts.push(draft);
     }
     let mut admin = it.it.server.connect(ADMIN).await;
     let without_triggers = "set session_replication_role = replica";
     admin.execute(without_triggers).await.unwrap();
-    // Each document is corrected by another one and has its receipt.
-    for (table, change) in [
+    let pool = it.it.server.pool_of(APP, 1).await;
+    let keys = Keys::from([(1, it.it.signing.key())]);
+    let issuer = Issuer::new(
+        pool.clone(),
+        keys,
+        it.it.signing.program(),
+        common::producer(),
+    );
+    let issuer = issuer.await.unwrap();
+    let mut before = 0;
+    for (turn, draft) in drafts.into_iter().enumerate() {
+        // After some calls, Postgres can plan without looking at the parameters.
+        if turn == 7 {
+            // Each document is corrected by another one and has its receipt.
+            for (table, change) in [
         (
             "documents",
             "'id', {d}, 'number', n + 2, 'document_number', 'FT A/' || n + 2,
@@ -2448,74 +2515,56 @@ async fn small_companies_do_not_slow_down_a_large_one() {
                      null::{table}, to_jsonb(one) || jsonb_build_object({change})
                  ) as copy"
         );
-        large.run(&mut admin, &copies).await.unwrap();
+        company.run(&mut admin, &copies).await.unwrap();
     }
-    admin.execute("vacuum analyze").await.unwrap();
-
-    let pool = it.it.server.pool_of(APP, 1).await;
-    let keys = Keys::from([(1, it.it.signing.key())]);
-    let issuer = Issuer::new(
-        pool.clone(),
-        keys,
-        it.it.signing.program(),
-        common::producer(),
-    );
-    let issuer = issuer.await.unwrap();
-    let mut before = 0;
-    for (company, notes, receipts, drafts) in prepared {
-        let is_large = company.id == large.id;
-        // After some calls, Postgres can plan without looking at the parameters.
-        let times = if is_large { 1 } else { drafts.len() };
-        if is_large {
             // Otherwise, what it read until here is only counted later.
             pool.execute("select pg_stat_force_next_flush()")
                 .await
                 .unwrap();
             before = it.it.rows_read().await;
         }
-        for draft in drafts.into_iter().take(times) {
-            let first = company.issue(&issuer, draft).await.unwrap();
-            let note = company
-                .note(&mut app, notes, first.id, &[(1, "1", "1")])
-                .await;
-            let note = company.issue(&issuer, note).await.unwrap();
-            let content = ReceiptContent {
-                series_id: receipts,
-                ..it.content(&[(&first, "5")])
-            };
-            let request = ReceiptRequest {
-                company: company.id,
-                session: &company.ana,
-                receipt: Uuid::now_v7(),
-                content: &content,
-                seen: None,
-                confirmed: &[],
-            };
-            let receipt = issuer.issue_as_seen(request).await.unwrap().receipt;
-            issuer
-                .document(company.id, &company.ana, first.id)
-                .await
-                .unwrap();
-            issuer
-                .list_documents(company.id, &company.ana, None, None, 20)
-                .await
-                .unwrap();
-            let cancel = CancelReceiptRequest {
-                company: company.id,
-                session: &company.chefe,
-                receipt: receipt.id,
-                reason: "Engano",
-                original_recovered: true,
-                confirmed: &[],
-            };
-            issuer.cancel_receipt(cancel).await.unwrap();
-            company.cancel(&issuer, note.id, "Engano").await.unwrap();
-            company.cancel(&issuer, first.id, "Engano").await.unwrap();
-        }
+        let first = company.issue(&issuer, draft).await.unwrap();
+        let note = company
+            .note(&mut app, notes, first.id, &[(1, "1", "1")])
+            .await;
+        let note = company.issue(&issuer, note).await.unwrap();
+        let content = ReceiptContent {
+            series_id: receipts,
+            ..it.content(&[(&first, "5")])
+        };
+        let request = ReceiptRequest {
+            company: company.id,
+            session: &company.ana,
+            receipt: Uuid::now_v7(),
+            content: &content,
+            seen: None,
+            confirmed: &[],
+        };
+        let receipt = issuer.issue_as_seen(request).await.unwrap().receipt;
+        issuer
+            .document(company.id, &company.ana, first.id)
+            .await
+            .unwrap();
+        issuer
+            .list_documents(company.id, &company.ana, None, None, 20)
+            .await
+            .unwrap();
+        let cancel = CancelReceiptRequest {
+            company: company.id,
+            session: &company.chefe,
+            receipt: receipt.id,
+            reason: "Engano",
+            original_printed: false,
+            original_recovered: false,
+            confirmed: &[],
+        };
+        issuer.cancel_receipt(cancel).await.unwrap();
+        company.cancel(&issuer, note.id, "Engano").await.unwrap();
+        company.cancel(&issuer, first.id, "Engano").await.unwrap();
     }
     // The server counts what each connection read when it closes.
     pool.close().await;
     let rows = it.it.rows_read().await - before;
-    // Fewer than the documents, so nothing looked at all of them.
-    assert!((1..5000).contains(&rows), "{rows} rows");
+    // Without the plans of before, about as many as the documents. With them, hundreds of millions.
+    assert!((1..50_000).contains(&rows), "{rows} rows");
 }

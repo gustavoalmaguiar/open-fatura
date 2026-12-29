@@ -167,6 +167,7 @@ pub(crate) async fn list_receipts(issuer: &Issuer, asked: &Asked) -> Result<Answ
 pub(crate) async fn cancel_receipt(issuer: &Issuer, asked: &Asked) -> Result<Answer, Failure> {
     let contract::CancelDocument {
         reason,
+        original_printed,
         original_recovered,
         confirmed: warnings,
     } = asked.body()?;
@@ -176,12 +177,12 @@ pub(crate) async fn cancel_receipt(issuer: &Issuer, asked: &Asked) -> Result<Ans
         session: asked.session()?,
         receipt: asked.id()?,
         reason: &reason,
+        original_printed,
         original_recovered,
         confirmed: &confirmed(&warnings),
     };
     let it = issuer.cancel_receipt(request).await;
-    let it =
-        it.map_err(|error| refused_cancellation(error, company, &reason, original_recovered))?;
+    let it = it.map_err(|error| refused_cancellation(error, company, &reason))?;
     Answer::json(&contract::Cancellation {
         system_entry_date: it.system_entry_date,
         user_code: it.user_code,

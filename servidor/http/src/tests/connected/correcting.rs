@@ -176,6 +176,36 @@ async fn a_document_that_can_not_be_cancelled_says_why() {
     let invoice = four_units(&mut chefe).await;
     let cancel = Request::CancelDocument;
     let too_long = "é".repeat(51);
+    // Nobody has the original yet, so nobody is asked where it is. Then someone takes it.
+    let mut unseen = cancelling();
+    let mut app = server.place.postgres.connect(APP).await;
+    let takes = server.company.takes_original(invoice);
+    server.company.run(&mut app, &takes).await.unwrap();
+    for (reason, expected) in [
+        (
+            "Engano",
+            &[("original_was_printed", "/original_printed")][..],
+        ),
+        (
+            "",
+            &[
+                ("required", "/reason"),
+                ("original_was_printed", "/original_printed"),
+            ],
+        ),
+    ] {
+        unseen["reason"] = json!(reason);
+        let got = chefe.ask_about(cancel, invoice, unseen.clone()).await;
+        let problem = got.refuses(cancel, Code::InvalidFields);
+        assert_eq!(told(&json!(problem.errors)), expected);
+    }
+    // From here on, they saw it, and it came back.
+    let cancelling = || {
+        let mut body = cancelling();
+        body["original_printed"] = json!(true);
+        body["original_recovered"] = json!(true);
+        body
+    };
     for (name, value, code) in [
         ("original_recovered", json!(false), "original_not_recovered"),
         ("reason", json!(""), "required"),
@@ -263,7 +293,8 @@ async fn a_lost_answer_is_asked_again_here_too() {
     let shown = chefe.gets(Request::GetDocument, invoice).await;
     let mut other = cancelling();
     other["reason"] = json!("Outro motivo");
-    other["original_recovered"] = json!(false);
+    // Nobody took it, so this would be refused if it hadn't been cancelled yet.
+    other["original_printed"] = json!(true);
     for body in [cancelling(), other] {
         let again = chefe.ask_about(cancel, invoice, body).await;
         assert_eq!(again.answers(cancel), shown["cancellation"]);
@@ -447,7 +478,8 @@ async fn cancel_receipt(server: &Connected, receipt: Uuid) {
         session: &server.company.chefe,
         receipt,
         reason: "Engano",
-        original_recovered: true,
+        original_printed: false,
+        original_recovered: false,
         confirmed: &[],
     };
     let cancelled = server.services.issuer.cancel_receipt(request).await;

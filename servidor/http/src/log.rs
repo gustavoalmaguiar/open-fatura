@@ -217,9 +217,59 @@ pub(crate) fn company_wrong(database: &str, reason: &str) {
     ));
 }
 
+/// The name of the database says nothing about whose it is. The others can be missing it too.
+pub(crate) fn mistakes_not_found(database: &str) {
+    write(format!(
+        "a search with a spelling mistake finds nothing in the database {database}, because fuzzystrmatch isn't in its \
+         schema public. If it isn't installed, install the package with the extensions of Postgres \
+         (postgresql-contrib, in some systems) and run open-fatura migrate again. If Postgres still refuses it, an \
+         administrator can run in the database {database}, and in the one of each other company: create extension \
+         fuzzystrmatch schema public. If it's in another schema: alter extension fuzzystrmatch set schema public"
+    ));
+}
+
 /// Nobody deletes the database of a company by accident without this.
 pub(crate) fn company_gone(company: Uuid) {
     write(format!("company {company} has no database any more"));
+}
+
+/// The file that says which companies there should be can't be used, or there is none.
+pub(crate) fn nobody_counts(reason: &str) {
+    write(format!(
+        "Se a base de dados de uma empresa desaparecer com o programa parado, ninguém dá por isso. {reason}"
+    ));
+}
+
+/// It should be there, and it was not found. Someone deleted its database, gave it another name or didn't bring it
+/// from another server. Or it's one that can't be read, and then an old copy would only make it worse.
+pub(crate) fn company_lost(company: Uuid, is_there_unread: bool) {
+    let what_to_do = match is_there_unread {
+        true => {
+            "Pode ser uma das que não se conseguem ler: veja primeiro essas, e não reponha nenhuma cópia até saber."
+        }
+        false => {
+            "Se mudou de nome ou ficou noutro servidor, traga essa. Se só houver uma cópia, não emita nada nela antes \
+             de ler o que lhe falta. Só se foi apagada ou posta de lado de propósito, tire a linha dela do ficheiro. Está em \
+             docs/servidor-http.md, em Uma empresa que desaparece."
+        }
+    };
+    write(format!(
+        "Falta a base de dados da empresa {company}, que está no ficheiro de OPEN_FATURA_COMPANIES. {what_to_do}"
+    ));
+}
+
+pub(crate) fn company_back(company: Uuid) {
+    write(format!(
+        "A base de dados da empresa {company} já não falta."
+    ));
+}
+
+/// It works as the others, but nobody would notice if it disappeared.
+pub(crate) fn company_not_listed(company: Uuid) {
+    write(format!(
+        "A empresa {company} não está no ficheiro de OPEN_FATURA_COMPANIES. Acrescente-lhe uma linha com este \
+         identificador, ou ninguém dá por ela se a base de dados desaparecer."
+    ));
 }
 
 pub(crate) fn not_checked(company: Uuid, cause: &Cause) {

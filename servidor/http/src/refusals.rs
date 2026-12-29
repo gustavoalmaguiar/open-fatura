@@ -35,6 +35,7 @@ pub(crate) fn refused(error: IssueError, company: Uuid) -> Failure {
             needs_confirmation(&warnings, details)
         }
         IssueError::InvalidCursor => invalid("after", FieldCode::Invalid),
+        IssueError::InvalidSearch => invalid("q", FieldCode::InvalidCharacters),
         IssueError::InvalidDay(field) => invalid(field, FieldCode::Invalid),
         // Of what was asked for. The other documents can still be seen in a company that already stopped.
         IssueError::Stopped => {
@@ -80,6 +81,9 @@ pub(crate) fn refused(error: IssueError, company: Uuid) -> Failure {
         IssueError::OriginalNotRecovered => {
             invalid_field("original_recovered", FieldCode::OriginalNotRecovered)
         }
+        IssueError::OriginalWasPrinted => {
+            invalid_field("original_printed", FieldCode::OriginalWasPrinted)
+        }
         IssueError::HasCorrections => invalid_field("", FieldCode::HasNotes),
         IssueError::HasReceipts => invalid_field("", FieldCode::HasReceipts),
         IssueError::HasLaterNotes => invalid_field("", FieldCode::HasLaterNotes),
@@ -103,22 +107,19 @@ pub(crate) fn no_file(error: &io::Error) -> Failure {
 
 /// The reason can't be corrected after the document is cancelled, so whoever asks has to know what is wrong. With
 /// everything at once: the library says one thing at a time.
-pub(crate) fn refused_cancellation(
-    error: IssueError,
-    company: Uuid,
-    reason: &str,
-    original_recovered: bool,
-) -> Failure {
-    if !matches!(
-        error,
-        IssueError::Invalid(_) | IssueError::OriginalNotRecovered
-    ) {
-        return refused(error, company);
-    }
-    let name = "original_recovered";
-    let original = contract::FieldProblem::in_field(name, FieldCode::OriginalNotRecovered);
+pub(crate) fn refused_cancellation(error: IssueError, company: Uuid, reason: &str) -> Failure {
+    // The original comes before the reason, so whoever is refused for the reason has nothing else wrong.
+    let original = match error {
+        IssueError::OriginalNotRecovered => {
+            Some(("original_recovered", FieldCode::OriginalNotRecovered))
+        }
+        IssueError::OriginalWasPrinted => Some(("original_printed", FieldCode::OriginalWasPrinted)),
+        IssueError::Invalid(_) => None,
+        _ => return refused(error, company),
+    };
+    let original = original.map(|(name, code)| contract::FieldProblem::in_field(name, code));
     let mut errors = fields(check_reason(reason).into_iter().collect());
-    errors.extend((!original_recovered).then_some(original));
+    errors.extend(original);
     if errors.is_empty() {
         return refused(error, company);
     }
@@ -521,8 +522,7 @@ mod tests {
     #[test]
     fn a_refused_cancellation_says_what_to_do() {
         let of = |error, reason: &str| {
-            let is_back = !matches!(error, IssueError::OriginalNotRecovered);
-            let failure = refused_cancellation(error, Uuid::nil(), reason, is_back);
+            let failure = refused_cancellation(error, Uuid::nil(), reason);
             let error = failure.problem.errors[0].clone();
             (failure.problem.code, error.code, error.pointer)
         };
@@ -537,6 +537,12 @@ mod tests {
                 "x",
                 FieldCode::OriginalNotRecovered,
                 "/original_recovered",
+            ),
+            (
+                IssueError::OriginalWasPrinted,
+                "x",
+                FieldCode::OriginalWasPrinted,
+                "/original_printed",
             ),
             (invalid(), " ", FieldCode::Required, "/reason"),
             (invalid(), &"é".repeat(51), FieldCode::TooLong, "/reason"),

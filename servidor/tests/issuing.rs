@@ -1227,9 +1227,19 @@ async fn issuing_reads_the_same_in_a_company_with_thousands_of_rows() {
         let change = change
             .replace("{id}", "lpad(to_hex(n), 32, '0')")
             .replace("{other}", &other.to_string());
+        // Postgres works out the others by itself.
+        let columns = "select string_agg('copy.' || quote_ident(column_name), ', ')
+            from information_schema.columns
+            where table_schema = 'public' and table_name = $1 and is_generated = 'NEVER'";
+        let columns: String = sqlx::query_scalar(columns)
+            .bind(table)
+            .fetch_one(&mut admin)
+            .await
+            .unwrap();
+        let names = columns.replace("copy.", "");
         let copies = format!(
-            "insert into {table}
-             select copy.* from (select * from {table} limit 1) as one, generate_series(1, 5000) n,
+            "insert into {table} ({names})
+             select {columns} from (select * from {table} limit 1) as one, generate_series(1, 5000) n,
                  jsonb_populate_record(
                      null::{table}, to_jsonb(one) || jsonb_build_object({change})
                  ) as copy"
@@ -1285,7 +1295,8 @@ async fn issuing_reads_the_same_in_a_company_with_thousands_of_rows() {
         session: &it.company.chefe,
         receipt,
         reason: "x",
-        original_recovered: true,
+        original_printed: false,
+        original_recovered: false,
         confirmed: &[],
     };
     let issued = it.issuer.issue_as_seen(receipt(&one)).await.unwrap();

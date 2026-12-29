@@ -273,7 +273,9 @@ field_codes! {
     HasReceipts "Este documento tem recibos. Anule primeiro os recibos. Se foi uma devolução ou um desconto, não o anule: faça uma nota de crédito.",
     /// Someone has to say that the customer doesn't have it (AT, frequently asked question 2764). What to
     /// do with a file is our choice (docs/duvidas-at.md, 5.13).
-    OriginalNotRecovered "Confirme que o cliente não ficou com o original. Se o tem em papel, peça-lho. Se o recebeu por email, peça-lhe que o apague. Se for uma fatura e não o conseguir, a alternativa é uma nota de crédito com tudo.",
+    OriginalNotRecovered "Confirme que o cliente não ficou com o original. Se o tem em papel, peça-lho. Se o recebeu por email, peça-lhe que o apague. Se não conseguir, fale com o contabilista antes de fazer outra coisa.",
+    /// The person saw that nobody had it. Read the document again, and ask where the original is.
+    OriginalWasPrinted "Nada foi anulado. Entretanto, alguém descarregou o original. Confirme que o cliente não ficou com ele antes de anular.",
     /// Of an invoice, before its credit and debit notes (Despacho n.º 8632/2014, 3.3.8).
     HasNotes "Este documento tem notas de crédito ou de débito. Só se anula depois delas, e só se também foram um engano. Se a venda existiu, corrija o resto com outra nota.",
     /// Of a note, before the ones after it that count with it. Our choice (docs/duvidas-at.md, 7.15).

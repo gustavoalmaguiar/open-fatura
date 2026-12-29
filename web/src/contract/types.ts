@@ -29,9 +29,16 @@ export type CancelDocument = {
    */
   reason: string,
   /**
+   * The `original_printed` that the person saw, or `true` if they say that it left: after restoring a backup, the
+   * server may not know. If someone took the original in the meantime, nothing is cancelled
+   * (`original_was_printed`): this person was never asked where it is.
+   */
+  original_printed: boolean,
+  /**
    * The person says that the original never got to the customer, or came back. It can't stay with
    * them (AT, frequently asked question 2764). Asking the same of a receipt is our choice
-   * (docs/duvidas-at.md, 5.13).
+   * (docs/duvidas-at.md, 5.13). It's only asked for if `original_printed`. Otherwise it's `false`: nobody
+   * has to say that something came back if it never left.
    */
   original_recovered: boolean,
   /**
@@ -787,6 +794,7 @@ export type FieldCode = "required"
   | "before_document"
   | "has_receipts"
   | "original_not_recovered"
+  | "original_was_printed"
   | "has_notes"
   | "has_later_notes"
   | "leaves_cents"
@@ -845,6 +853,22 @@ export type FieldProblem = {
    * In Portuguese.
    */
   detail: string,
+};
+
+/**
+ * Customers or products, one page at a time.
+ */
+export type Found<T> = {
+  items: Array<T>,
+  /**
+   * As in `Page`.
+   */
+  next: string | null,
+  /**
+   * Nothing has what was written, and these only look like it, as if there was a mistake in it. The nearest
+   * comes first, and there are 10 at the most. The screen has to say so, and never chooses one by itself.
+   */
+  approximate: boolean,
 };
 
 /**
@@ -1901,7 +1925,8 @@ export type SavedProduct = {
  */
 export type Search = {
   /**
-   * Each word is part of the name, the code or the NIF, with or without accents.
+   * Each word is part of the name, the code or the NIF, with or without accents. If nothing has them, the answer
+   * has the names that look like it.
    */
   q: string | null,
   /**

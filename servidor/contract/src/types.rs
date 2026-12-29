@@ -324,7 +324,8 @@ pub enum DocumentKind {
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(deny_unknown_fields)]
 pub struct Search {
-    /// Each word is part of the name, the code or the NIF, with or without accents.
+    /// Each word is part of the name, the code or the NIF, with or without accents. If nothing has them, the answer
+    /// has the names that look like it.
     pub q: Option<String>,
     /// The `next` of the page before.
     pub after: Option<String>,
@@ -363,6 +364,18 @@ pub struct Page<T> {
     pub items: Vec<T>,
     /// Goes in `after` to get the next page. What it has inside can change. `null` in the last page.
     pub next: Option<String>,
+}
+
+/// Customers or products, one page at a time.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct Found<T> {
+    pub items: Vec<T>,
+    /// As in `Page`.
+    pub next: Option<String>,
+    /// Nothing has what was written, and these only look like it, as if there was a mistake in it. The nearest
+    /// comes first, and there are 10 at the most. The screen has to say so, and never chooses one by itself.
+    pub approximate: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1308,9 +1321,14 @@ pub struct ExportedFile {
 pub struct CancelDocument {
     /// Up to 50 characters, for SAF-T (Portaria n.º 302/2016, annex I, 4.1.4.3.3 and 4.4.4.9.3).
     pub reason: String,
+    /// The `original_printed` that the person saw, or `true` if they say that it left: after restoring a backup, the
+    /// server may not know. If someone took the original in the meantime, nothing is cancelled
+    /// (`original_was_printed`): this person was never asked where it is.
+    pub original_printed: bool,
     /// The person says that the original never got to the customer, or came back. It can't stay with
     /// them (AT, frequently asked question 2764). Asking the same of a receipt is our choice
-    /// (docs/duvidas-at.md, 5.13).
+    /// (docs/duvidas-at.md, 5.13). It's only asked for if `original_printed`. Otherwise it's `false`: nobody
+    /// has to say that something came back if it never left.
     pub original_recovered: bool,
     /// The warnings that the person saw and accepted.
     pub confirmed: Vec<Warning>,

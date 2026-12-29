@@ -12,7 +12,8 @@ use crate::serve::Limits;
 use open_fatura_motor::{PublicKey, SignatureError};
 use open_fatura_servidor::{
     Access, CheckError, Checker, IssueError, Issuer, Keys, Passwords, PrintingProgram, Producer,
-    SessionLimits, SigningProgram, WrongKey, has_signed, is_migrated, migrate, registered_keys,
+    SessionLimits, SigningProgram, WrongKey, finds_mistakes, has_signed, is_migrated, migrate,
+    registered_keys,
 };
 use sqlx::migrate::MigrateError;
 use sqlx::postgres::{PgConnectOptions, PgConnection, PgPool, PgPoolOptions};
@@ -22,7 +23,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
-use std::sync::Arc;
+use std::sync::{Arc, Once};
 use std::time::{Duration, Instant};
 use tokio::select;
 use tokio::time::{sleep, timeout};
@@ -141,6 +142,7 @@ impl Common {
     async fn try_out(&self, place: &Database, patience: Patience) -> Result<(), String> {
         let mut app = connect(place, APP, patience).await?;
         are_ready(&mut app, APP).await?;
+        say_what_is_missing(&mut app, place).await;
         let _ = app.close().await;
         Services::open(self, place).await?.close().await;
         let check = Check::open(self, place, CHECK_TAKES).await?;
@@ -516,7 +518,17 @@ pub(crate) async fn update(database: &Database) -> Result<(), String> {
         }
         // What a migration says is written in it, and nobody is using the program yet.
         format!("Não foi possível atualizar a base de dados: {error}")
-    })
+    })?;
+    say_what_is_missing(&mut owner, database).await;
+    Ok(())
+}
+
+/// Everything else works without it, so it's only said, and once: it names the first database where it's missing.
+async fn say_what_is_missing(connection: &mut PgConnection, database: &Database) {
+    static SAID: Once = Once::new();
+    if let Ok(false) = finds_mistakes(connection).await {
+        SAID.call_once(|| log::mistakes_not_found(database.name()));
+    }
 }
 
 fn options(database: &Database, account: &str) -> Result<PgConnectOptions, String> {

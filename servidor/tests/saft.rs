@@ -1222,7 +1222,8 @@ async fn cancel_receipt(it: &Setup, receipt: &Receipt) {
         session: &it.company.chefe,
         receipt: receipt.id,
         reason: "Valor errado",
-        original_recovered: true,
+        original_printed: false,
+        original_recovered: false,
         confirmed: &[],
     };
     it.issuer.cancel_receipt(request).await.unwrap();

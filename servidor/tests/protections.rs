@@ -1567,6 +1567,8 @@ async fn the_revision_of_a_record_counts_what_someone_writes() {
             and attname not in ('company_id', 'id', 'has_documents', 'revision')
             -- When someone changed another column. The application can't write these.
             and attname not in ('usual_price_since', 'usual_vat_since', 'dropped_price')
+            -- Nor these, which Postgres works out.
+            and attgenerated = ''
         order by 1";
     let columns: Vec<String> = sqlx::query_scalar(columns)
         .fetch_all(&mut admin)

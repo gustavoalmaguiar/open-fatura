@@ -200,7 +200,8 @@ async fn what_can_only_be_there_once_is_found_if_it_is_there_twice() {
         session: &it.company.chefe,
         receipt: last,
         reason: "x",
-        original_recovered: true,
+        original_printed: false,
+        original_recovered: false,
         confirmed: &[],
     };
     it.issuer.cancel_receipt(cancel).await.unwrap();

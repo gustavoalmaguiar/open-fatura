@@ -7,7 +7,7 @@ use crate::documents::named;
 use crate::refusals::{fields, refused, refused_record};
 use axum::http::StatusCode;
 use open_fatura_servidor::{
-    CustomerContent, Issuer, Page, ProductContent, SavedCustomer, SavedProduct, UsualTerms,
+    CustomerContent, Found, Issuer, ProductContent, SavedCustomer, SavedProduct, UsualTerms,
 };
 use open_fatura_servidor_contract as contract;
 use open_fatura_servidor_contract::{Code, Decimal, Search};
@@ -23,9 +23,16 @@ pub(crate) async fn list_customers(issuer: &Issuer, asked: &Asked) -> Result<Ans
     let page = issuer
         .list_customers(company, session, search, after, limit)
         .await;
-    let Page { items, next } = page.map_err(|error| refused(error, company))?;
-    let items = items.into_iter().map(customer).collect();
-    Answer::json(&contract::Page { items, next })
+    let Found {
+        items,
+        next,
+        approximate,
+    } = page.map_err(|error| refused(error, company))?;
+    Answer::json(&contract::Found {
+        items: items.into_iter().map(customer).collect(),
+        next,
+        approximate,
+    })
 }
 
 pub(crate) async fn get_customer(issuer: &Issuer, asked: &Asked) -> Result<Answer, Failure> {
@@ -117,10 +124,17 @@ pub(crate) async fn list_products(issuer: &Issuer, asked: &Asked) -> Result<Answ
     let page = issuer
         .list_products(company, session, search, after, limit)
         .await;
-    let Page { items, next } = page.map_err(|error| refused(error, company))?;
+    let Found {
+        items,
+        next,
+        approximate,
+    } = page.map_err(|error| refused(error, company))?;
     let items = items.into_iter().map(listed_product);
-    let items = items.collect::<Result<_, _>>()?;
-    Answer::json(&contract::Page { items, next })
+    Answer::json(&contract::Found {
+        items: items.collect::<Result<_, _>>()?,
+        next,
+        approximate,
+    })
 }
 
 pub(crate) async fn get_product(issuer: &Issuer, asked: &Asked) -> Result<Answer, Failure> {
