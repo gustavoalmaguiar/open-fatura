@@ -45,11 +45,14 @@ export function refusal(code: string): { status: number; contentType: string; bo
 }
 
 /** What someone reads as "it wasn't done": something that didn't happen, or a refusal. `não foi possível` and `não ficou com o original` aren't it. */
-const NOTHING_DONE = /(^|[^\p{L}])(nada|não|nenhuma?)\s+(se\s+)?(foi|foram|saiu|saíram|ficou|ficaram|gravou|emitiu|anulou|registou|creditou)(?!\p{L}|\s+(possível|com)\b)|servidor recusou/iu
+const NOTHING_DONE = /(^|[^\p{L}])(nada|não|nenhuma?)\s+(se\s+)?(foi|foram|saiu|saíram|ficou|ficaram|gravou|emitiu|anulou|registou|creditou|gastou)(?!\p{L}|\s+(possível|com)\b)|servidor recusou/iu
+
+/** It says of the notes that they weren't a mistake, and nothing of what was asked for. By its name, so that no other one gets through. */
+export const OF_THE_NOTES = 'correct.cancel.blockedBy.data.notes'
 
 export const claims: readonly string[] = [
   ...new Set(
-    [...texts.map(([, text]) => text), ...ofServer, ...ofExamples]
+    [...texts.filter(([name]) => name !== OF_THE_NOTES).map(([, text]) => text), ...ofServer, ...ofExamples]
       .flatMap((text) => text.split(/(?<=[.!?:])\s+/))
       .map((it) => it.trim())
       .filter((it) => NOTHING_DONE.test(it)),
@@ -71,7 +74,7 @@ export type Memory = { askedBefore: () => Promise<string[]>; stillAsked: (all: s
  * Runs in the page before anything else, and looks in each frame that it draws. It follows the requests on its own, without
  * believing what the page says of them: from when one leaves, while there is no answer, and after an answer that got lost. Until
  * the server gives what was asked for, no page of the same browser may say that it wasn't done. Nor right after it, when it's false: only
- * after they ask for something else, which can be refused. And no page of a draft may say that it's still to be issued, also in the name
+ * after they begin something else, which can be refused. And no page of a draft may say that it's still to be issued, also in the name
  * of the tab, before reading it.
  */
 export function watch({ claims, unissued, nobodyKnows }: { claims: readonly string[]; unissued: readonly string[]; nobodyKnows: string }): void {
@@ -85,9 +88,13 @@ export function watch({ claims, unissued, nobodyKnows }: { claims: readonly stri
   /** It was done, and nothing else was asked for since then. It goes with the others, for the next page. */
   const DONE = 'done'
   void askedBefore().then((all) => all.forEach((it) => asked.add(it)))
+  // What they write from here on is something else, and that one may not be done. A button can only go to another page.
+  addEventListener('input', () => asked.has(DONE) && change(() => asked.delete(DONE)), true)
   /** The drafts that the server said something about, to this page. */
   const known = new Set<string>()
   const send = globalThis.fetch
+  // For what a journey asks by itself, as if it was someone else. The page doesn't know of it.
+  Object.assign(globalThis, { unwatched: send })
   globalThis.fetch = async (to, how) => {
     const { pathname } = new URL(to instanceof Request ? to.url : to, location.href)
     const [, of, id] = /\/(drafts|documents|receipts)\/([^/]+)\/(?:issue|cancel)$/.exec(pathname) ?? []
@@ -102,6 +109,9 @@ export function watch({ claims, unissued, nobodyKnows }: { claims: readonly stri
     if (draft && (answer.ok || answer.status === 404 || answer.status === 410)) known.add(draft)
     if (proof && answer.ok) change(() => asked.add(DONE))
     if (proof && (answer.ok || (answer.status !== 500 && !wasAsked))) change(() => asked.delete(proof))
+    // Nothing can issue what was deleted, not even a request that is still on its way.
+    const gone = how?.method === 'DELETE' && answer.ok && /\/drafts\/([^/]+)$/.exec(pathname)?.[1]
+    if (gone && asked.has(`documents/${gone}`)) change(() => asked.delete(`documents/${gone}`))
     const read = /\/((?:documents|receipts)\/[^/]+)$/.exec(pathname)?.[1]
     if (read && asked.has(read) && answer.ok) change(() => asked.delete(read) && asked.add(DONE))
     return answer

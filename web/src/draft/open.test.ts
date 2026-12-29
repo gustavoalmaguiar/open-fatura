@@ -29,7 +29,7 @@ function server() {
       await later(null)
       if (state.silent) return { ok: false, problem: null, outdated: false } as const
       if (!state.draft) return { ok: false, problem: problems.not_found } as const
-      const totals = { taxes: [], net: '0.00', vat: '0.00', gross: `${lines}.00`, lines_add_up: true }
+      const totals = { taxes: [], net: '0.00', vat: '0.00', gross: `${lines}.00`, lines_add_up: true, settled: null }
       return { ok: true, body: { ...examples.checkDraft.answer, revision, totals } as DraftCheck } as const
     },
   }

@@ -7,10 +7,12 @@ import * as requests from '../contract/requests.ts'
 import type { Customer, Problem, SaveCustomer, SavedCustomer } from '../contract/types.ts'
 import { Button } from '../parts/button.tsx'
 import { Field, Radios } from '../parts/field.tsx'
+import { cursorAfter } from '../parts/focus.ts'
 import { Notice, Refused, type Refusal } from '../parts/problem.tsx'
 import { Loading } from '../parts/title.tsx'
 import { useTurn, type Still } from '../parts/turn.ts'
 import { t } from '../texts/index.ts'
+import { plain } from './content.ts'
 import { contentOfRecord, RecordSaver, type SavedRecord } from './record.ts'
 
 type Values = Record<'nif' | 'name' | 'address' | 'postal_code' | 'city' | 'country', string> & {
@@ -48,17 +50,20 @@ function bodyOf(values: Values, code: string | null): SaveCustomer {
   }
 }
 
-const plain = (text: string) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
 
+/** What someone gave up on after asking for it: another record, or a change in one. */
+export type Sent = { is: 'new' | 'changed'; name: string }
 type Props = {
   /** Whoever exists, or what was already written of someone new. */
   start: Customer | { name: string; nif: string }
   onSaved: (customer: Customer, isOther: boolean) => void
-  /** With the name of the one that may exist by now, if it was being created. */
-  onCancel: (mayExist: string | null) => void
+  /** What the record has now, also after they gave up on changing it: what was already asked for is still saved. */
+  onRecord: (customer: Customer) => void
+  /** With what had already been asked for by then, if anything had. */
+  onCancel: (sent: Sent | null) => void
 }
 
-export function CustomerForm({ start, onSaved, onCancel }: Props) {
+export function CustomerForm({ start, onSaved, onRecord, onCancel }: Props) {
   const { company, ask } = usePlaceOf()
   const known = 'id' in start ? start : null
   const [values, setValues] = useState<Values>('id' in start ? valuesOf(start) : { ...NEW, ...start })
@@ -99,6 +104,7 @@ export function CustomerForm({ start, onSaved, onCancel }: Props) {
       values={values}
       onValues={setValues}
       onSaved={(it) => onSaved(it, known !== null && it.id !== known.id)}
+      onRecord={onRecord}
       onCancel={onCancel}
       onAnother={() => setRecord('new')}
     />
@@ -110,11 +116,12 @@ type FieldsProps = {
   values: Values
   onValues: (values: Values) => void
   onSaved: (customer: Customer) => void
-  onCancel: (mayExist: string | null) => void
+  onRecord: Props['onRecord']
+  onCancel: Props['onCancel']
   onAnother: () => void
 }
 
-function Fields({ record, values, onValues, onSaved, onCancel, onAnother }: FieldsProps) {
+function Fields({ record, values, onValues, onSaved, onRecord, onCancel, onAnother }: FieldsProps) {
   const { company, ask, shelf } = usePlaceOf()
   const [id] = useState(() => record?.customer.id ?? crypto.randomUUID())
   const [saver] = useState(
@@ -128,8 +135,14 @@ function Fields({ record, values, onValues, onSaved, onCancel, onAnother }: Fiel
       ),
   )
   const [isWorking, setWorking] = useState(false)
-  /** It was already asked for, so giving up doesn't mean that it won't exist. */
-  const [isCreating, setCreating] = useState(false)
+  /** It was already asked for, so giving up doesn't call it back. */
+  const [wasSent, setSent] = useState(false)
+  /** An answer got lost, and what comes after it doesn't say what happened to that one. */
+  const wasLost = useRef(false)
+  /** It was saved, and they had already changed something else in it. */
+  const [isBehind, setBehind] = useState(false)
+  const latest = useRef(values)
+  latest.current = values
   const [result, setResult] = useState<Exclude<SavedRecord, { is: 'saved' }> | null>(null)
   const [same, setSame] = useState<{ customer: Customer; by: 'nif' | 'name' } | null>(null)
   /** Nobody knows if this customer already exists. */
@@ -175,11 +188,18 @@ function Fields({ record, values, onValues, onSaved, onCancel, onAnother }: Fiel
 
   // Whoever gave up, or went somewhere else, may have chosen another one by now.
   const turn = useTurn()
-  const finish = (saved: SavedRecord, still: Still) => {
+  const finish = (saved: SavedRecord, asked: Values, still: Still, cursor: ReturnType<typeof cursorAfter>) => {
     setWorking(false)
-    if (saved.is === 'saved') return void still(() => onSaved(saved.saved.customer))
+    if (saved.is === 'silent') wasLost.current = true
+    setSent(saved.is === 'saved' || wasLost.current)
+    if (saved.is === 'saved') {
+      if (record) onRecord(saved.saved.customer)
+      // Closing it now would lose what they are writing, and the next letters would go somewhere else.
+      if (JSON.stringify(latest.current) !== JSON.stringify(asked)) return setBehind(true)
+      return void still(() => onSaved(saved.saved.customer))
+    }
     setResult(saved)
-    if (saved.is === 'refused') requestAnimationFrame(() => form.current?.querySelector<HTMLInputElement>('[aria-invalid=true]')?.focus())
+    if (saved.is === 'refused') cursor(() => form.current?.querySelector<HTMLInputElement>('[aria-invalid=true]'))
   }
   const submit = async (event?: FormEvent, isSure = false) => {
     event?.preventDefault()
@@ -189,7 +209,9 @@ function Fields({ record, values, onValues, onSaved, onCancel, onAnother }: Fiel
     setWorking(true)
     setResult(null)
     setUnseen(false)
+    setBehind(false)
     const still = turn.begin()
+    const cursor = cursorAfter()
     // One that they gave up on is still on its way, and it can be this same one.
     await Promise.all(shelf.creating)
     const found = isSure ? null : await findTheSame(body)
@@ -200,15 +222,11 @@ function Fields({ record, values, onValues, onSaved, onCancel, onAnother }: Fiel
       return setWorking(false)
     }
     const saving = saver.save(body)
-    const isNew = record === null
-    if (isNew) {
-      shelf.creating.add(saving)
-      setCreating(true)
-    }
+    setSent(true)
+    if (record === null) shelf.creating.add(saving)
     const saved = await saving
     shelf.creating.delete(saving)
-    setCreating(false)
-    finish(saved, still)
+    finish(saved, values, still, cursor)
   }
   const createAnyway = () => {
     if (same) sawTheSame.current.add(same.customer.id)
@@ -221,7 +239,10 @@ function Fields({ record, values, onValues, onSaved, onCancel, onAnother }: Fiel
     const conflict = result
     setResult(null)
     const still = turn.begin()
-    finish(await saver.choose(bodyOf(values, record?.customer.code ?? null), conflict, choice), still)
+    const cursor = cursorAfter()
+    setSent(true)
+    const saved = await saver.choose(bodyOf(values, record?.customer.code ?? null), conflict, choice)
+    finish(saved, values, still, cursor)
   }
 
   const country = values.country.trim().toUpperCase()
@@ -304,6 +325,11 @@ function Fields({ record, values, onValues, onSaved, onCancel, onAnother }: Fiel
           </p>
         </Notice>
       )}
+      {isBehind && (
+        <Notice>
+          <p role="status">{text.behind}</p>
+        </Notice>
+      )}
       {isUnseen && (
         <Notice isUrgent>
           <p>{text.unseen}</p>
@@ -315,9 +341,9 @@ function Fields({ record, values, onValues, onSaved, onCancel, onAnother }: Fiel
       )}
       <p className="actions">
         <Button type="submit" look="main" working={isWorking && text.working}>
-          {record ? text.save : text.create}
+          {record || isBehind ? text.save : text.create}
         </Button>
-        <Button onClick={() => onCancel(isCreating ? values.name.trim() : null)}>{t.common.cancel}</Button>
+        <Button onClick={() => onCancel(wasSent ? { is: record ? 'changed' : 'new', name: record?.customer.name ?? values.name.trim() } : null)}>{t.common.cancel}</Button>
         {locksNif && (
           <Button look="link" onClick={onAnother}>
             {text.another}

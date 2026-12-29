@@ -30,6 +30,18 @@ test('every refusal has a text that is a whole sentence', () => {
   }
 })
 
+test('a note says the cents that it settles in the words of the PDF', () => {
+  // The same cases as in servidor/tests/printing.rs, and the sentence of servidor/src/print.rs.
+  const printed = readFileSync(join(root, '../../servidor/src/print.rs'), 'utf8')
+  const settles = 'Esta nota acerta os cêntimos que as notas anteriores da mesma fatura arredondaram'
+  for (const words of [`"${settles}"`, '{settles}, entre taxas de IVA.', '"a mais"', '"a menos"', '"valor sem IVA"', '{way} no {of}', '" e "']) assert.ok(printed.includes(words), words)
+  const said = (net: string, vat: string) => t.draft.totals.settled({ net, vat }).replaceAll('\u00a0', ' ')
+  assert.equal(said('0.01', '-0.01'), `${settles}: 0,01 € a mais no valor sem IVA e 0,01 € a menos no IVA.`)
+  assert.equal(said('0.00', '0.01'), `${settles}: 0,01 € a mais no IVA.`)
+  assert.equal(said('-0.02', '0'), `${settles}: 0,02 € a menos no valor sem IVA.`)
+  assert.equal(said('0.00', '0.00'), `${settles}, entre taxas de IVA.`)
+})
+
 test('writes amounts, days and the rest as people do here', () => {
   const space = '\u00a0'
   assert.equal(t.euros('1234567.8'), `1${space}234${space}567,80${space}€`)

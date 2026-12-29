@@ -88,11 +88,11 @@ export function Support({ id }: { id: string }) {
 
 type RefusedProps = Refusal & { title?: string; onRetry?: (() => void) | undefined; children?: ReactNode }
 
-export function Refused({ problem, outdated, text, title, onRetry, children }: RefusedProps) {
+export function Refused({ problem, outdated, text, title, isAside, onRetry, children }: RefusedProps) {
   const who = problem ? whoActs[problem.code] : outdated ? 'reload' : 'again'
   return (
     <Notice look="bad" isUrgent {...(title && { title })}>
-      <p>{problemText({ problem, ...(outdated !== undefined && { outdated }), ...(text && { text }) })}</p>
+      <p>{problemText({ problem, ...(outdated !== undefined && { outdated }), ...(text && { text }), ...(isAside && { isAside }) })}</p>
       {problem?.errors.filter((it) => problem.code !== 'invalid_request' && it.detail).map((it, i) => <p key={i}>{it.detail}</p>)}
       {problem?.support_id && <Support id={problem.support_id} />}
       {children}

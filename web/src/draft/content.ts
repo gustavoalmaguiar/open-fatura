@@ -186,3 +186,5 @@ export function joined(mine: Written, theirs: Written, choice: Record<Field, 'mi
     lines: from('lines').lines,
   }
 }
+
+export const plain = (text: string) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()

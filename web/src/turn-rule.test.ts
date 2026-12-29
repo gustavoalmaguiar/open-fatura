@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Reads all the code of the screens, and fails if an answer that took its time can take someone to another screen, or choose
-// something for them, without going through `parts/turn.ts`. Meanwhile they may have gone somewhere else, or chosen another one.
+// something for them, or move the cursor, without going through `parts/turn.ts`. Meanwhile they may have gone somewhere else, chosen
+// another one, or be writing in another field.
 //
 // It follows the functions by their names, also from one file to another and through the ones that a hook gives. What it doesn't
 // see: a function that is kept in an object or in a list and called from there, and an effect that looks at what was read.
@@ -36,7 +37,7 @@ type Module = {
 }
 
 /** They run what they are given later, when an answer comes. */
-const LATER = new Set(['then', 'catch', 'finally', 'setTimeout', 'goOn'])
+const LATER = new Set(['then', 'catch', 'finally', 'setTimeout', 'setInterval', 'goOn'])
 /** They run what they are given at another time, or never, so it's like any other function. */
 const APART = new Set(['useEffect', 'useLayoutEffect', 'useCallback', 'useMemo', 'useSyncExternalStore', 'useLoaded', 'subscribe', 'addEventListener', 'afterPress'])
 /** They read again or say something, and nobody goes anywhere. */
@@ -45,6 +46,7 @@ const HARMLESS = new Set(['onReload', 'onRetry', 'onSilence'])
 /** Each one was seen by a person, and says why it's right as it is. */
 const EXCEPTIONS: { file: string; name: string; why: string }[] = [
   { file: 'draft/actions.ts', name: 'customerChanged', why: 'It only brings what the record of the same customer has now, and looks first if it is still the one of the invoice.' },
+  { file: 'draft/customer-form.tsx', name: 'onRecord', why: 'What was already asked for is saved, also after they gave up on it. The invoice shows what the record has, and nothing is chosen.' },
   { file: 'session/keeper.ts', name: 'starts', why: 'Whoever calls `goOn` begins the turn, and what is of the other person has to go even if nobody is there.' },
 ]
 
@@ -95,6 +97,8 @@ function read(file: string, source: string, files: Files): Module {
       const callee = init.type === 'CallExpression' ? calleeOf(init) : null
       if (callee && !APART.has(callee.name)) for (const name of namesIn(node.id)) module.given.set(name, callee.name)
       if (node.id.name === 'still') module.turns.push({ fn, node })
+      // `const { close } = props` is another way of getting `close`.
+      if (fn && init.type === 'Identifier' && fn.params.has(init.name)) for (const name of namesIn(node.id)) fn.params.add(name)
     }
     if (isFunction(node)) {
       const call = [...above].reverse().find((it) => !/^(TS|Parenthesized)/.test(it.type))
@@ -137,6 +141,8 @@ function* inPlace(fn: Fn): Generator<Fn> {
 
 /** Something was waited for before this call. In a loop, the wait of the last time around also counts. */
 function isLate({ fn, node }: Call): boolean {
+  // `go(await ask())` waits before going.
+  if (fn.awaits.some((wait) => node.start < wait.start && wait.end <= node.end)) return true
   for (const it of inPlace(fn)) {
     if (it.given && LATER.has(it.given)) return true
     if (it.awaits.some((wait) => wait.end <= node.start && !(wait.type === 'AwaitExpression' && wait.start <= node.start && node.end <= wait.end))) return true
@@ -172,6 +178,9 @@ export function lateAnswers(files: Files): string[] {
     if (of === 'history') return true
     if (of !== null) {
       if (name === 'write') return true
+      if (name === 'focus' || (of === 'location' && ['assign', 'replace', 'reload'].includes(name))) return true
+      // `props.onSaved()` is as much of whoever gave it as `onSaved()`.
+      if (/^on[A-Z]/.test(name)) return true
       const module = modules.get(fn.file)
       const maker = module?.given.get(of)
       const file = maker && module?.imports.get(maker)?.file
@@ -204,13 +213,11 @@ export function lateAnswers(files: Files): string[] {
   for (const [file, { calls, turns }] of modules) {
     for (const call of calls) {
       if (!isAct(call) || isGuarded(call)) continue
-      if (!isLate(call)) {
-        if ([...inPlace(call.fn)].some((it) => it.params.has('still'))) say({ file, node: call.node }, `${call.name}() is in a function that was given the turn, and doesn't use it`)
-        continue
-      }
+      const wasGiven = [...inPlace(call.fn)].some((it) => it.params.has('still'))
+      if (!isLate(call) && !wasGiven) continue
       const exception = EXCEPTIONS.find((it) => it.file === file && it.name === call.name)
       if (exception) used.add(exception)
-      else say({ file, node: call.node }, `${call.name}() comes after waiting for an answer, and not through a turn`)
+      else say({ file, node: call.node }, `${call.name}() ${isLate(call) ? 'comes after waiting for an answer, and not through a turn' : "is in a function that was given the turn, and doesn't use it"}`)
     }
     for (const { fn, node } of turns) {
       if (fn?.awaits.some((it) => it.end <= node.start)) say({ file, node }, 'the turn begins after waiting, when the person may already be doing something else')
@@ -248,6 +255,26 @@ test('what a component was given to choose something counts too', () => {
   // Another request isn't a choice, and neither is reading again.
   assert.deepEqual(linesOf('const twice = async (request, onReload) => {\n  await request()\n  await request()\n  onReload()\n}'), [])
   assert.deepEqual(linesOf('const save = async () => {\n  await ask()\n  draft.write(1)\n}'), ['4 write'])
+})
+
+test('it is the same however it is written', () => {
+  const after = (what: string, props = '{ onSaved }') => linesOf(`function Form(${props}) {\n  const save = async () => {\n    await ask()\n    ${what}\n  }\n}`)
+  assert.deepEqual(after('props.onSaved(1)', 'props'), ['5 onSaved'])
+  assert.deepEqual(linesOf('function Form(props) {\n  const { close } = props\n  const save = async () => {\n    await ask()\n    close()\n  }\n}'), ['6 close'])
+  assert.deepEqual(after('location.assign("/")'), ['5 assign'])
+  assert.deepEqual(linesOf('const save = async () => {\n  go(await ask())\n}'), ['3 go'])
+  assert.deepEqual(linesOf('const watch = () => {\n  setInterval(() => go("/"), 1000)\n}'), ['3 go'])
+  // Before waiting, or inside the turn, they are like any other.
+  assert.deepEqual(linesOf('function Form(props) {\n  const { close } = props\n  const save = async () => {\n    close()\n    await ask()\n  }\n}'), [])
+  assert.deepEqual(linesOf('const save = async () => {\n  const still = turn.begin()\n  const to = await ask()\n  still(() => location.assign(to))\n}'), [])
+})
+
+test('the cursor only moves for whoever did nothing meanwhile', () => {
+  assert.deepEqual(linesOf('const save = async () => {\n  await ask()\n  field.current?.focus()\n}'), ['4 focus'])
+  assert.deepEqual(linesOf('const save = async () => {\n  await ask()\n  requestAnimationFrame(() => form.current?.querySelector("input")?.focus())\n}'), ['4 focus'])
+  assert.deepEqual(linesOf('const save = async () => {\n  const cursor = cursorAfter()\n  await ask()\n  cursor(() => field.current)\n}'), [])
+  // Saying at once what is missing isn't an answer.
+  assert.deepEqual(linesOf('const save = async () => {\n  if (!name) return field.current?.focus()\n  await ask()\n}'), [])
 })
 
 test('in a loop, the wait of the last time around counts', () => {

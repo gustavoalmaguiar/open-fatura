@@ -44,8 +44,8 @@ export class RecordSaver {
   readonly #read: SaveCustomer | null
   /** The last version of the server that this page knows. */
   #there: SavedCustomer | null
-  /** What went without an answer, and which parts of it were of this person. */
-  #lost: { body: SaveCustomer; parts: Part[] }[] = []
+  /** What this person already sent from here, saved or without an answer, and which parts of it were theirs. */
+  #sent: { body: SaveCustomer; parts: Part[] }[] = []
   #decisions: Decision[] = []
 
   constructor(requests: RecordRequests, start: SavedCustomer | null) {
@@ -60,7 +60,7 @@ export class RecordSaver {
     if (!there || isSame(part, mine, there)) return 'mine'
     // The server chose the code, if nobody did.
     if (part === 'code' && mine.code === null) return 'theirs'
-    if (this.#lost.some((it) => it.parts.includes(part) && isSame(part, it.body, there))) return 'mine'
+    if (this.#sent.some((it) => it.parts.includes(part) && isSame(part, it.body, there))) return 'mine'
     if (this.#read && isSame(part, this.#read, mine)) return 'theirs'
     if (this.#read && isSame(part, this.#read, there)) return 'mine'
     const decided = this.#decisions.filter((it) => it.part === part && isSame(part, it.theirs, there)).at(-1)
@@ -80,10 +80,11 @@ export class RecordSaver {
 
       const answer = await this.#requests.save(there?.revision ?? null, body)
       if (answer.ok) {
+        this.#sent.push({ body, parts: isMine })
         this.#there = answer.body
         return { is: 'saved', saved: answer.body }
       }
-      if (!answer.problem || answer.problem.code === 'internal_error') this.#lost.push({ body, parts: isMine })
+      if (!answer.problem || answer.problem.code === 'internal_error') this.#sent.push({ body, parts: isMine })
       if (!answer.problem) return { is: 'silent', outdated: answer.outdated }
       if (answer.problem.code !== 'changed_meanwhile') return { is: 'refused', problem: answer.problem }
 

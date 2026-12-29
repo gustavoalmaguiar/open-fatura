@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import type { Code, Problem } from '../src/contract/types.ts'
 import { problemText } from '../src/parts/refusal.ts'
 import { pt } from '../src/texts/pt.ts'
-import { claims, NOBODY_KNOWS, refusal, titles, unissued } from './claims.ts'
+import { claims, NOBODY_KNOWS, OF_THE_NOTES, refusal, titles, unissued } from './claims.ts'
 
 test('every sentence that says that nothing happened is watched, also the ones of the server', () => {
   for (const said of [
@@ -17,6 +17,13 @@ test('every sentence that says that nothing happened is watched, also the ones o
 
 test('what the screens say of the last request never says what came of the one before it', () => {
   for (const [code, text] of Object.entries(pt.review.lastTry)) for (const said of claims) assert.ok(!text.includes(said), `${code}: ${said}`)
+})
+
+test('only one sentence is left out, and it is about the notes', () => {
+  const { notes } = pt.correct.cancel.blockedBy.data
+  assert.equal(OF_THE_NOTES.split('.').reduce<unknown>((at, name) => (at as Record<string, unknown>)[name], pt), notes)
+  assert.match(notes, /^A venda existiu, e estas notas corrigem-na\. Não foram um engano/)
+  assert.ok(!claims.some((it) => notes.includes(it)))
 })
 
 test('what says that a draft is still to be issued is watched', () => {

@@ -152,7 +152,7 @@ class Place:
         """The address where its first administrator uses the code, its identifier, and the code."""
         code = self.folder / f"code-{company['nif']}"
         said = self.command("create-company", company, "--code-file", code)
-        for kind in ["FT", "NC"]:
+        for kind in ["FT", "NC", "ND", "RG"]:
             series = {"company": company["nif"], "kind": kind, "code": "FORM2026"}
             self.command("create-series", series)
         where = re.search(r"http\S+/empresas/(\S+)/codigo", said)

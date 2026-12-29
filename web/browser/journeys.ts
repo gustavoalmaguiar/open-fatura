@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { after, test } from 'node:test'
-import { address, another, close, issuedWith, lineOf, login, password, signsInElsewhere, Someone } from './place.ts'
+import { address, another, close, databaseOf, first, issuedWith, lineOf, login, password, psql, signsInElsewhere, Someone } from './place.ts'
 
 after(close)
 
@@ -338,6 +338,83 @@ test('whoever confirms the hour of the server sees which day it thinks it is', a
   await someone.leaves()
 })
 
+type Said = { code: string; pointer: string; field: null; line: number | null; value: null; detail: string }
+/** The server asks to confirm something that this one doesn't know how to ask, so it's said for it. */
+async function asksAbout({ page }: Someone, ...said: Said[]): Promise<{ confirmed: string[][] }> {
+  const codes = [...new Set(said.map((it) => it.code))]
+  const seen: { confirmed: string[][] } = { confirmed: [] }
+  await page.route('**/check', async (route) => {
+    const response = await route.fetch()
+    const check = await response.json()
+    await route.fulfill({ response, json: { ...check, to_confirm: [...check.to_confirm, ...codes], warnings: [...check.warnings, ...said] } })
+  })
+  await page.route('**/issue', async (route) => {
+    const body = route.request().postDataJSON() as { confirmed: string[] }
+    seen.confirmed.push(body.confirmed)
+    await route.continue({ postData: JSON.stringify({ ...body, confirmed: body.confirmed.filter((it) => !codes.includes(it)) }) })
+  })
+  return seen
+}
+
+test('a draft that came from a copy is looked for before it goes out', async () => {
+  const someone = await Someone.signedIn({ size: 'phone' })
+  const { page } = someone
+  const id = await someone.makes(await lineOf(someone, '76.54'))
+  const asked: string[][] = []
+  page.on('request', (request) => {
+    if (request.url().endsWith('/issue')) asked.push((request.postDataJSON() as { confirmed: string[] }).confirmed)
+  })
+  // As `use-restored-copy` marks every draft of a copy that was put back, and with the account that it uses.
+  const marks = `set session authorization open_fatura_owner; set open_fatura.company_id = '${first.id}'; update drafts set is_from_a_copy = true where id = '${id}'`
+  assert.match(psql(databaseOf(first), marks), /UPDATE 1$/)
+  await someone.goes(`${new URL(page.url()).pathname}/rascunhos/${id}/rever`)
+  await someone.title(REVIEW)
+  // At the top with the others, and where it's confirmed. There is no field to go to.
+  const { warnings: [warning = assert.fail()] } = (await someone.ask<{ warnings: { code: string; detail: string }[] }>('POST', `${someone.company}/drafts/${id}/check`)).body
+  assert.equal(warning.code, 'from_a_copy')
+  await page.getByText(warning.detail).first().waitFor()
+  assert.equal(await page.getByText(warning.detail).count(), 2)
+  assert.equal(await page.getByRole('button', { name: warning.detail }).count(), 0)
+  const box = page.getByRole('checkbox', { name: 'Procurei no e-mail e nos PDF, e não o encontrei.' })
+  await box.waitFor()
+  await someone.looksRight('14-rascunho-de-uma-copia')
+  await page.waitForTimeout(1_600)
+  await page.getByRole('button', { name: ISSUE }).click()
+  await page.getByText('Marque primeiro o que tem de confirmar.').waitFor()
+  assert.deepEqual(asked, [])
+  await box.check()
+  await page.getByRole('button', { name: ISSUE }).click()
+  await someone.title(ISSUED)
+  assert.deepEqual(asked, [['from_a_copy']])
+  await someone.leaves()
+})
+
+test('a warning of two lines that the screens do not know says both next to its box', async () => {
+  const someone = await Someone.signedIn()
+  const { page } = someone
+  const { lines: [line] } = await lineOf(someone, '21.21')
+  const about = (number: number, detail: string): Said => ({ code: 'something_new', pointer: `/lines/${number - 1}`, field: null, line: number, value: null, detail })
+  const seen = await asksAbout(someone, about(1, 'A primeira tem uma regra nova.'), about(2, 'A segunda tem outra.'))
+  const id = await someone.makes({ lines: [line, { ...line, description: 'Outra', unit_price: '12.12' }] })
+  await someone.goes(`${new URL(page.url()).pathname}/rascunhos/${id}/rever`)
+  await someone.title(REVIEW)
+  const box = page.getByRole('checkbox', { name: 'Li este aviso, e quero continuar.' })
+  await box.waitFor()
+  const said = page.locator('#about-something_new li')
+  // Each one says which line it's about.
+  const texts = await said.allInnerTexts()
+  assert.equal(texts.length, 2)
+  assert.match(texts[0]!, /^Linha 1.*a primeira tem uma regra nova\.$/)
+  assert.match(texts[1]!, /^Linha 2.*a segunda tem outra\.$/)
+  assert.equal(await box.getAttribute('aria-describedby'), 'about-something_new')
+  await box.check()
+  await page.waitForTimeout(1_600)
+  await page.getByRole('button', { name: ISSUE }).click()
+  await someone.title(ISSUED)
+  assert.deepEqual(seen.confirmed, [['something_new']])
+  await someone.leaves()
+})
+
 test('issues on a phone, and two taps in the same place never issue nor take the original', async () => {
   const someone = await Someone.signedIn({ size: 'phone' })
   const { page } = someone
@@ -560,7 +637,7 @@ test('a credit note never looks like an invoice', async () => {
   assert.equal(saved.status, 201, JSON.stringify(saved.body))
   await someone.goes(home)
   await page.getByText(`Nota sobre a ${number}`).click()
-  await someone.title('Nota por emitir')
+  await someone.title('Emitir esta nota de crédito de teste?')
   assert.equal(await page.getByRole('button', { name: ISSUE }).count(), 0)
   await issue(note)
   await someone.goes(home)

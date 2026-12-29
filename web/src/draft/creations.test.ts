@@ -58,6 +58,20 @@ test('without an answer the identifier stays, and only for the same content', as
   assert.deepEqual(slow.asked, ['id 1: Corte', 'id 1: Corte'])
 })
 
+test('a server that is busy says nothing about the request that got lost before', async () => {
+  const { create, creations, has, asked } = server(LOST, refused('try_again'), refused('invalid_fields'))
+  for (const _ of [1, 2, 3]) {
+    assert.equal((await create('Corte')).ok, false)
+    assert.equal(creations.mayExist('Corte'), true)
+  }
+  assert.deepEqual(await create('Corte'), { ok: true, body: 'Corte' })
+  assert.deepEqual([new Set(asked).size, has.size], [1, 1])
+  // Busy the first time, nothing was created, and there is nothing to say.
+  const busy = server(refused('try_again'))
+  await busy.create('Corte')
+  assert.equal(busy.creations.mayExist('Corte'), false)
+})
+
 test('what was created and nobody took is the same one, and is not asked for again', async () => {
   const { create, creations, has, asked } = server()
   await create('Corte')

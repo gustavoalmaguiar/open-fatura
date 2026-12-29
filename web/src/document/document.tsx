@@ -3,17 +3,21 @@
 // itself, and never twice.
 import { useEffect, useRef, useState } from 'react'
 import { usePlaceOf } from '../company/place.tsx'
+import type { Shelf } from '../company/shelf.ts'
 import * as requests from '../contract/requests.ts'
 import type { Day, Document, PrintedDocument } from '../contract/types.ts'
+import { useAttempt } from '../correct/attempted.tsx'
+import { isInvoice, leftOf } from '../correct/change.ts'
+import { References } from '../correct/correct.tsx'
 import { Button } from '../parts/button.tsx'
+import { Link } from '../parts/link.tsx'
 import { useAskBeforeLeaving } from '../parts/leaving.ts'
 import { useLoaded } from '../parts/loaded.ts'
 import { Notice, Refused, type Refusal } from '../parts/problem.tsx'
 import { Loading, Title } from '../parts/title.tsx'
-import { go } from '../route.ts'
+import { addressOf, go } from '../route.ts'
 import { t } from '../texts/index.ts'
-import { useRepeat } from '../draft/repeat.ts'
-import type { HowItWentOut } from '../draft/reviewed.ts'
+import { sameSale, useRepeat } from '../draft/repeat.ts'
 import { ofDocument, Paper } from './paper.tsx'
 import { addressOfPdf, saveFile } from './pdf.ts'
 
@@ -22,7 +26,7 @@ const moment = (it: string) => t.document.at(it.slice(0, 10), it.slice(11, 16))
 
 export function DocumentScreen({ id }: { id: string }) {
   const { company, ask, shelf } = usePlaceOf()
-  const [arrival] = useState(() => (shelf.arrival?.id === id ? shelf.arrival.how : null))
+  const [arrival] = useState(() => (shelf.arrival?.id === id ? shelf.arrival : null))
   useEffect(() => {
     shelf.arrival = null
   }, [shelf])
@@ -48,10 +52,14 @@ export function DocumentScreen({ id }: { id: string }) {
       </main>
     )
   }
-  return <Shown document={document} arrival={arrival} onReload={reload} />
+  return <Shown document={document} arrival={arrival?.how ?? null} onReload={reload} />
 }
 
-type ShownProps = { document: Document; arrival: HowItWentOut | 'already_issued' | null; onReload: () => void }
+type ShownProps = {
+  document: Document
+  arrival: NonNullable<Shelf['arrival']>['how'] | null
+  onReload: () => void
+}
 
 function Shown({ document, arrival, onReload }: ShownProps) {
   const { company, details, canWrite, userCode } = usePlaceOf()
@@ -59,8 +67,11 @@ function Shown({ document, arrival, onReload }: ShownProps) {
   const text = t.document
   const place = [customer.postal_code, customer.city].filter(Boolean).join(' ')
   const address = [customer.address, place].filter(Boolean).join(', ')
-  const isNew = arrival !== null && arrival !== 'already_issued'
-  const { repeat, isRepeating, refusal } = useRepeat(document)
+  const isNew = arrival !== null && arrival !== 'already_issued' && arrival !== 'cancelled'
+  // What was cancelled for a mistake needs another one, of the same day. The others are repeated for the next month.
+  const { repeat, isRepeating, refusal } = useRepeat(document, cancellation ? sameSale : undefined)
+  const canCorrect = canWrite && !details.stopped && !cancellation
+  const attempt = useAttempt(document.id)
   const note = kind === 'NC' || kind === 'ND' ? t.company.kinds[kind] : null
   return (
     <main className="page narrow">
@@ -83,9 +94,26 @@ function Shown({ document, arrival, onReload }: ShownProps) {
       {cancellation && (
         <Notice look="bad" title={t.company.cancelled}>
           <p>{text.cancelled(t.day(cancellation.system_entry_date.slice(0, 10) as Day), cancellation.reason)}</p>
+          {repeat && <p>{text.afterCancelled}</p>}
         </Notice>
       )}
-      {corrects && <p>{text.corrects(corrects.document_number, corrects.reason)}</p>}
+      {corrects && (
+        <p>
+          {text.corrects}{' '}
+          <Link className="link" to={addressOf({ at: 'document', company, id: corrects.id })}>
+            {corrects.document_number}
+          </Link>
+          . {text.reason(corrects.reason)}
+        </p>
+      )}
+      {attempt && (
+        <Notice title={t.correct.attempted[attempt.what.is][attempt.state].title} isUrgent>
+          <p className="actions">
+            <Button onClick={() => go({ at: 'correct', company, id: document.id, why: null })}>{t.correct.attempted.see}</Button>
+          </p>
+        </Notice>
+      )}
+      {isInvoice(document) && !cancellation && <Notes id={document.id} />}
 
       <Download document={document} onReload={onReload} />
 
@@ -107,14 +135,31 @@ function Shown({ document, arrival, onReload }: ShownProps) {
         <Button onClick={() => go({ at: 'company', company })}>{text.toList}</Button>
         {repeat && (
           <Button working={isRepeating && t.common.loading} onClick={() => void repeat()}>
-            {text.repeat}
+            {cancellation ? text.sameSale : text.repeat}
           </Button>
         )}
+        {canCorrect && <Button onClick={() => go({ at: 'correct', company, id: document.id, why: null })}>{text.correct}</Button>}
         {canWrite && (
           <Button onClick={() => go({ at: 'draft', company, id: crypto.randomUUID(), isNew: true })}>{text.new}</Button>
         )}
       </p>
     </main>
+  )
+}
+
+/** What already changed this invoice, and whether anything is left. */
+function Notes({ id }: { id: string }) {
+  const { company, ask } = usePlaceOf()
+  const [loaded] = useLoaded(`notes ${id}`, () => ask((entry) => requests.getCorrectable(entry, company, id)))
+  const it = loaded.body
+  if (!it || it.notes.length === 0) return null
+  return (
+    <Notice title={it.credited ? t.document.allCredited : t.document.hasNotes}>
+      <References items={it.notes} haveScreen />
+      {/* Everything was credited and nothing came back. The new invoice has to say which one it replaces (Ofício-Circulado n.º
+          25131/2026, 66), and the server can't do it yet (docs/duvidas-at.md, 7.16). When it can, the button to make it goes here. */}
+      {it.credited && it.lines.some((line) => leftOf(line) !== null) && <p>{t.document.afterCredited}</p>}
+    </Notice>
   )
 }
 

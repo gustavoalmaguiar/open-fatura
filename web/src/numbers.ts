@@ -42,6 +42,13 @@ export function units(amount: Decimal | null): bigint | null {
   return sign ? -value : value
 }
 
+/** The amount of a whole number that came from `units`. */
+export function amountOf(value: bigint): Decimal {
+  const digits = `${value < 0n ? -value : value}`.padStart(PLACES + 1, '0')
+  const fraction = digits.slice(-PLACES).replace(/0+$/, '')
+  return `${value < 0n ? '-' : ''}${digits.slice(0, -PLACES)}${fraction && `.${fraction}`}`
+}
+
 /** `10.50` is `10.5`. What isn't an amount is only the same as itself. */
 export function isSameAmount(one: Decimal | null, other: Decimal | null): boolean {
   if (one === other) return true

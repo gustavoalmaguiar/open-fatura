@@ -14,7 +14,7 @@ import { Search, type Option } from '../parts/search.tsx'
 import { useTurn } from '../parts/turn.ts'
 import { t } from '../texts/index.ts'
 import { NO_NIF, type WrittenCustomer } from './content.ts'
-import { CustomerForm } from './customer-form.tsx'
+import { CustomerForm, type Sent } from './customer-form.tsx'
 import { at } from './found.ts'
 
 export const customerName = (customer: WrittenCustomer): string =>
@@ -98,11 +98,11 @@ export function CustomerPart({ customer, onChoose, onChange, search, onSearch, e
   /** One of the last ones that were invoiced, that didn't open. */
   const [failure, setFailure] = useState<Refusal | null>(null)
   /** The one that they gave up on while it was being created. */
-  const [mayExist, setMayExist] = useState<string | null>(null)
+  const [sent, setSent] = useState<Sent | null>(null)
   const acts = () => {
     turn.end()
     setFailure(null)
-    setMayExist(null)
+    setSent(null)
   }
   const chooses = (it: WrittenCustomer) => {
     acts()
@@ -123,16 +123,16 @@ export function CustomerPart({ customer, onChoose, onChange, search, onSearch, e
         {error && <p className="error">{error}</p>}
         <CustomerForm
           start={form.is === 'edit' ? form.customer : form.start}
-          onCancel={(mayExist) => {
+          onCancel={(it) => {
             openForm(null)
-            setMayExist(mayExist)
+            setSent(it)
             focusNext(at.customer)
           }}
           onSaved={(saved, isOther) => {
             openForm(null)
-            if (form.is === 'edit' && !isOther) onChange(saved)
-            else chooses({ is: 'record', customer: saved })
+            if (form.is === 'new' || isOther) chooses({ is: 'record', customer: saved })
           }}
+          onRecord={onChange}
         />
       </section>
     )
@@ -239,7 +239,7 @@ export function CustomerPart({ customer, onChoose, onChange, search, onSearch, e
         onEscape={search === null ? undefined : cancelSearch}
       />
       {failure && <Refused {...failure} />}
-      {mayExist && <p role="status">{t.draft.customer.mayExist(mayExist)}</p>}
+      {sent && <p role="status">{(sent.is === 'new' ? t.draft.customer.mayExist : t.draft.customer.mayChange)(sent.name)}</p>}
       {isChosen && search === null && (
         <p className="details soft" id="customer-details">
           <span>{record ? customerDetails(record) : t.draft.customer.noNif}</span>

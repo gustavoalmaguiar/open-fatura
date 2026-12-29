@@ -10,6 +10,7 @@ import type { Code } from '../contract/types.ts'
 import { Button } from '../parts/button.tsx'
 import { MayBeOut } from '../parts/may-be-out.tsx'
 import { Notice, Support, type Refusal } from '../parts/problem.tsx'
+import { say } from '../parts/say.tsx'
 import { useTurn } from '../parts/turn.ts'
 import { t } from '../texts/index.ts'
 import type { AskedCode, CodeOf, Outcome } from './issuing.ts'
@@ -60,8 +61,11 @@ type Props = {
   children?: ReactNode
 }
 
+/** The same, for what was said somewhere else on the page. */
+export const OnceKnown = ({ isGoing, unknown, children }: Omit<Props, 'how'>) => (isGoing || unknown ? null : children)
+
 export function Doubt({ isGoing, unknown, how, children }: Props) {
-  if (!unknown) return isGoing ? null : children
+  if (!unknown) return <OnceKnown {...{ isGoing, unknown }}>{children}</OnceKnown>
   const { problem, outdated, isUnavailable } = unknown
   const lastTry = isUnavailable ? t.review.unknownUnavailable : problem ? (t.review.lastTry as Partial<Record<Code, string>>)[problem.code] : t.review.noAnswer
   const isLater = isUnavailable === true || (problem !== null && !((isEnough as Partial<Record<Code, boolean>>)[problem.code] ?? true))
@@ -112,17 +116,26 @@ const PAUSE = 5_000
 export function Tried({ find, onFound, text }: { find: () => Promise<{ ok: boolean }>; onFound: () => void; text: (isOver: boolean) => string }) {
   const [isOver, setOver] = useState(false)
   const turn = useTurn()
-  const latest = useRef({ find, onFound })
-  latest.current = { find, onFound }
+  const latest = useRef({ find, onFound, text })
+  latest.current = { find, onFound, text }
   useEffect(() => {
     const still = turn.begin()
     const end = Date.now() + PATIENCE
     let timer = setTimeout(look, PAUSE)
     async function look() {
       const { ok } = await latest.current.find()
-      if (ok) return void still(() => latest.current.onFound())
+      if (ok) {
+        return void still(() => {
+          latest.current.onFound()
+          say(t.review.cameOut)
+        })
+      }
       if (!still()) return
-      if (Date.now() >= end) return setOver(true)
+      if (Date.now() >= end) {
+        // Nobody is at this sentence when it changes.
+        say(latest.current.text(true))
+        return setOver(true)
+      }
       timer = setTimeout(look, PAUSE)
     }
     return () => {

@@ -58,6 +58,9 @@ function usePages<Item>(key: string, read: (after: string | null) => Promise<Any
   return { items, failed: first.is === 'failed' ? first.refusal : null, reload, next, isWorking, readMore, refusal }
 }
 
+/** How long the documents wait for the drafts, which decide where they are. */
+const PATIENCE = 4_000
+
 export function Home() {
   const { company, details, series, canWrite, ask, shelf } = usePlaceOf()
   const drafts = usePages<DraftSummary>(`drafts ${company}`, async (after) => {
@@ -80,8 +83,46 @@ export function Home() {
   const documents = usePages<DocumentSummary>(`documents ${company}`, (after) =>
     ask((entry) => requests.listDocuments(entry, company, { customer_id: null, after, limit: 5 })),
   )
+  /** They didn't come in time, so they go below the documents, where they move nothing when they do. */
+  const [isLate, setLate] = useState(false)
+  useEffect(() => {
+    if (isRead) return
+    const timer = setTimeout(() => setLate(true), PATIENCE)
+    return () => clearTimeout(timer)
+  }, [isRead])
   const canBegin = canWrite && series.length > 0
   const begin = () => go({ at: 'draft', company, id: crypto.randomUUID(), isNew: true })
+
+  const own = (
+    <>
+      {stranded.length > 0 && (
+        <ul className="panel rows">
+          {stranded.map((it) => (
+            <li key={it.id}>
+              <Link className="row" to={addressOf({ at: 'draft', company, id: it.id, isNew: it.state.revision === null })}>
+                <b>{customerName(it.state.written.customer) || t.company.noCustomer}</b>
+                <span className="side">
+                  <span className="tag warning">{t.company.unsaved}</span>
+                </span>
+                <span className="soft">{t.company.lines(it.state.written.lines.length)}</span>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
+      <List of={drafts} label={t.company.title} empty={<Empty canWrite={canWrite} />}>
+        {(it) => <DraftRow key={it.id} draft={it} isUnsaved={shelf.get(it.id)?.hasUnsaved ?? false} />}
+      </List>
+    </>
+  )
+  const issued = (
+    <>
+      <h2 className="second">{t.company.documents}</h2>
+      <List of={documents} label={t.company.documents} empty={<p className="soft">{t.company.noDocuments}</p>}>
+        {(it) => <DocumentRow key={it.id} document={it} />}
+      </List>
+    </>
+  )
 
   return (
     <main className="page">
@@ -103,31 +144,20 @@ export function Home() {
           <p>{t.company.noSeriesText}</p>
         </Notice>
       )}
-      {stranded.length > 0 && (
-        <ul className="panel rows">
-          {stranded.map((it) => (
-            <li key={it.id}>
-              <Link className="row" to={addressOf({ at: 'draft', company, id: it.id, isNew: it.state.revision === null })}>
-                <b>{customerName(it.state.written.customer) || t.company.noCustomer}</b>
-                <span className="side">
-                  <span className="tag warning">{t.company.unsaved}</span>
-                </span>
-                <span className="soft">{t.company.lines(it.state.written.lines.length)}</span>
-              </Link>
-            </li>
-          ))}
-        </ul>
-      )}
-      <List of={drafts} label={t.company.title} empty={<Empty canWrite={canWrite} />}>
-        {(it) => <DraftRow key={it.id} draft={it} isUnsaved={shelf.get(it.id)?.hasUnsaved ?? false} />}
-      </List>
-      {/* What is above decides where these are, so before it comes they would move under someone's finger. */}
-      {isRead && (
+      {isLate ? (
         <>
-          <h2 className="second">{t.company.documents}</h2>
-          <List of={documents} label={t.company.documents} empty={<p className="soft">{t.company.noDocuments}</p>}>
-            {(it) => <DocumentRow key={it.id} document={it} />}
-          </List>
+          <p className="soft" role="status">
+            {isRead ? t.company.draftsBelow : t.company.draftsLate}
+          </p>
+          {issued}
+          <h2 className="second">{t.company.title}</h2>
+          {own}
+        </>
+      ) : (
+        <>
+          {own}
+          {/* What is above decides where these are, so before it comes they would move under someone's finger. */}
+          {isRead && issued}
         </>
       )}
     </main>

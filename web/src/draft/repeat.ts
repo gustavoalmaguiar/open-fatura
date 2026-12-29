@@ -29,8 +29,16 @@ export function changesOf(last: Document, day: Day): string {
   return said.filter(Boolean).join(' ') || t.draft.repeat.nothing
 }
 
+/**
+ * The same sale again, after an invoice with a mistake was cancelled. It was delivered when it was, and it's always written:
+ * without it, the delivery would be on the day of the new invoice, whichever someone gives it.
+ */
+export function sameSale(wrong: Document): Line[] {
+  return wrong.lines.map((it) => ({ ...repeated(it), exemption_code: it.exemption_code, tax_point_date: it.tax_point_date }))
+}
+
 /** Begins another invoice from this one. `repeat` is `null` if this person or this document can't. */
-export function useRepeat(document: Document) {
+export function useRepeat(document: Document, linesOf = repeatedLines) {
   const { company, ask, shelf, series, canWrite, details } = usePlaceOf()
   const [isRepeating, setRepeating] = useState(false)
   const [refusal, setRefusal] = useState<Refusal | null>(null)
@@ -56,7 +64,7 @@ export function useRepeat(document: Document) {
       customer = { is: 'record', customer: answer.body.customer }
     }
     const id = crypto.randomUUID()
-    const lines = repeatedLines(document, dayOf(Date.now() / 1000, details.time_zone))
+    const lines = linesOf(document, dayOf(Date.now() / 1000, details.time_zone))
     const empty = emptyDraft(place.id)
     still(() => {
       shelf.put(id, empty).write({ ...empty, customer, lines })

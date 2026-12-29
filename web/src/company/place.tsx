@@ -17,6 +17,8 @@ export type Place = Member & {
   details: Company
   /** The series of invoices that are open. */
   series: Series[]
+  /** Also the ones of notes and receipts. */
+  allSeries: Series[]
   canWrite: boolean
   shelf: Shelf
   reload: () => void
@@ -51,6 +53,7 @@ export function CompanyGate({ children }: { children: ReactNode }) {
         ...member,
         details: body.details,
         series: body.series.filter((it) => it.kind === 'FT'),
+        allSeries: body.series,
         canWrite: role !== 'reader',
         shelf,
         reload,
