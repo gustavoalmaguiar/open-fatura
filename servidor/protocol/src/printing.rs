@@ -57,6 +57,12 @@ pub struct Sheet {
     pub reasons: Vec<String>,
     /// The last one is the largest.
     pub totals: Vec<(String, String)>,
+    /// What goes after the total and isn't a part of it: the tax that the customer withheld, which the law wants
+    /// there (Despacho n.º 8632/2014, 2.2.7), and in a receipt also how much came in.
+    pub after_total: Vec<(String, String)>,
+    /// In a receipt, how it came in. There can be more than fit in a page, and then they go before the total,
+    /// which has to be on the last one (2.2.11).
+    pub payments: Vec<(String, String)>,
     /// The four characters of the signature.
     pub signature: String,
     pub atcud: String,

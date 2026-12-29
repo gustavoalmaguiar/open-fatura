@@ -405,7 +405,6 @@ async fn answer(
         Request::GetReceipt => receipts::get_receipt(issuer, &asked).await,
         Request::CancelReceipt => receipts::cancel_receipt(issuer, &asked).await,
         Request::ListOutstanding => receipts::list_outstanding(issuer, &asked).await,
-        // docs/servidor-http.md has what is missing.
-        Request::PrintReceipt => Err(Failure::internal("not connected yet: the PDF of receipts")),
+        Request::PrintReceipt => documents::print_receipt(issuer, printing, &asked).await,
     }
 }

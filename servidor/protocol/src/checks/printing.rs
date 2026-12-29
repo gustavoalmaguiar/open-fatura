@@ -24,6 +24,7 @@ pub fn printing_program(program: &Path, qr: QrCode) {
     program.prints_every_word();
     program.the_qr_code_says_what_the_server_sent();
     program.every_page_says_what_the_law_asks();
+    program.the_total_is_on_the_last_page_after_long_lists();
     program.text_is_only_text();
     program.leaves_out_what_nobody_sees();
     program.prints_every_letter_of_the_list();
@@ -75,6 +76,8 @@ fn sheet(descriptions: &[&str]) -> Sheet {
             ("Total sem IVA".into(), "100,00 €".into()),
             ("Total".into(), "123,00 €".into()),
         ],
+        after_total: vec![("Retenção de IRS".into(), "25,00 €".into())],
+        payments: vec![("Cheque".into(), "98,00 €".into())],
         signature: "AbCd".into(),
         atcud: "ATCUD:FORM0001-1".into(),
         qr: QR.into(),
@@ -267,8 +270,43 @@ impl Program<'_> {
             // Only on the last page.
             let totals = squeeze("Total sem IVA 100,00 €");
             assert_eq!(page.contains(&totals), is_last, "{number}: {page}");
+            // After the total, or it would look like a part of it (2.2.7).
+            let after = page.split_once(&squeeze("Total 123,00 €")).map(|it| it.1);
+            let withheld = squeeze("Retenção de IRS 25,00 €");
+            assert_eq!(
+                after.is_some_and(|it| it.contains(&withheld)),
+                is_last,
+                "{page}"
+            );
         }
         assert_eq!(lines, 120);
+    }
+
+    /// The same places of the law. They don't fit in one page, and nobody can read what goes over its end, even
+    /// if it's in the text of the file.
+    fn the_total_is_on_the_last_page_after_long_lists(&self) {
+        for lines in [1, 25] {
+            let mut sheet = sheet(&vec!["Consultoria"; lines]);
+            let payment = |it| (format!("Cheque n.º {it}."), format!("{it},07 €"));
+            sheet.payments = (1..=150).map(payment).collect();
+            sheet.reasons = (1..=150).map(|it| format!("Motivo n.º {it}.")).collect();
+            let pages = self.pages(&sheet);
+            let (last, before) = pages.split_last().unwrap();
+            assert!(before.len() > 1, "{} pages", pages.len());
+            let total = squeeze("Total 123,00 €");
+            assert!(before.iter().all(|it| !it.contains(&total)), "{before:?}");
+            assert_has(last, &["Total 123,00 €", "Retenção de IRS 25,00 €", "AbCd"]);
+            for page in &pages {
+                assert_has(page, &["ATCUD:FORM0001-1"]);
+                let shown = page.matches("Cheque").count() + page.matches("Motivo").count();
+                assert!(shown < 100, "{page}");
+            }
+            let payments = sheet.payments.iter().map(|it| format!("{} {}", it.0, it.1));
+            for text in payments.chain(sheet.reasons.iter().cloned()) {
+                let count = |it: &String| it.matches(&squeeze(&text)).count();
+                assert_eq!(pages.iter().map(count).sum::<usize>(), 1, "{text}");
+            }
+        }
     }
 
     /// It comes from customers, and from files of other programs.
@@ -337,7 +375,7 @@ impl Program<'_> {
         let good = serde_json::to_string(&sheet(&["Consultoria"])).unwrap();
         for (what, input) in [
             ("nothing", String::new()),
-            ("half of it", good[..good.len() / 2].into()),
+            ("half of it", good.chars().take(good.len() / 3).collect()),
             ("not JSON", "nonsense".into()),
             // Someone on the other side thinks that it's printed.
             ("unknown field", good.replacen('{', r#"{"new": "","#, 1)),

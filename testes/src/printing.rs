@@ -92,11 +92,11 @@ fn pages(sheet: &Sheet) -> Vec<Vec<String>> {
     start.extend([String::new(), sheet.columns.join(" "), String::new()]);
 
     let mut end: Vec<_> = sheet.taxes.iter().map(|it| it.join(" ")).collect();
-    end.extend(sheet.reasons.iter().cloned());
     end.extend(sheet.totals.iter().map(named));
     if let Some(total) = end.last_mut() {
         *total = format!("{total} {WITHOUT_VALUE}");
     }
+    end.extend(sheet.after_total.iter().map(named));
     end.push(format!("Assinatura {}", sheet.signature));
     end.push(format!("QR: {}", sheet.qr));
     let end = lines(&end);
@@ -110,6 +110,15 @@ fn pages(sheet: &Sheet) -> Vec<Vec<String>> {
     for row in &sheet.rows {
         pages.add(lines(&[row.cells.join(" "), String::new()]));
         pages.carried = &row.carried;
+    }
+    // Always before the total, so that it's on the last page however many there are.
+    for text in sheet
+        .payments
+        .iter()
+        .map(named)
+        .chain(sheet.reasons.iter().cloned())
+    {
+        pages.add(lines(&[text]));
     }
     if !pages.full.is_empty() || !pages.has_room(end.len()) {
         pages.turn();

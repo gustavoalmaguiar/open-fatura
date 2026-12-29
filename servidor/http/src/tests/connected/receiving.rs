@@ -364,6 +364,15 @@ async fn whoever_only_reads_passes_no_receipts() {
             1
         );
     }
+    // An accountant can print it too, and only the first one is the original.
+    for is_original in [true, false] {
+        let shown = conta.gets(Request::GetReceipt, id).await;
+        assert_eq!(shown["original_printed"], json!(!is_original));
+        let printed = conta.gets(Request::PrintReceipt, id).await;
+        assert_eq!(printed["is_original"], json!(is_original));
+        assert_eq!(printed["file_name"], json!("RG-R-1.pdf"));
+        assert!(printed["pdf"].as_str().unwrap().starts_with("JVBERi0"));
+    }
     let cancel = json!({"reason": "x", "original_recovered": true, "confirmed": []});
     let got = conta.ask_about(Request::CancelReceipt, id, cancel).await;
     got.refuses(Request::CancelReceipt, Code::NotAllowed);
