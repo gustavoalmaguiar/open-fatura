@@ -5,7 +5,8 @@
 mod common;
 
 use common::{
-    APP, Company, Server, Signing, assert_intact, checker, children_of, issuer, may_pass, signal,
+    ADMIN, APP, Company, GUARDED, Receiver, Server, Signing, assert_intact, checker, children_of,
+    issuer, may_pass, signal,
 };
 use open_fatura_servidor::{
     Cancellation, CorrectionError, Document, IssueError, Issuer, SignerError, SigningProgram,
@@ -856,6 +857,102 @@ async fn a_restart_only_listens_to_the_new_postgres() {
     let first = format!("[{}] LOG:  starting", server.id());
     assert!(said.contains(&first), "{said}");
     server.stop();
+}
+
+const WAITS: &str = "OPEN_FATURA_TEST_WAITS";
+
+/// Not a test. The next one runs it, to kill it.
+#[tokio::test]
+#[ignore = "only runs inside other tests"]
+async fn starts_everything_and_waits() {
+    if std::env::var_os(WAITS).is_none() {
+        return;
+    }
+    let server = Server::empty().await;
+    let _signing = Signing::start(&server);
+    let _receiver = Receiver::start(&server).await;
+    println!("everything started");
+    sleep(Duration::from_secs(100)).await;
+}
+
+/// As when someone stops a run half way. The program has no time to end what it started.
+#[tokio::test]
+async fn tests_that_are_killed_leave_nothing_running() {
+    // Of other tests, that go on.
+    let other = Server::empty().await;
+    let mut tests = std::process::Command::new(std::env::current_exe().unwrap());
+    tests.args(["--ignored", "--exact", "starts_everything_and_waits"]);
+    tests.arg("--nocapture").env(WAITS, "1");
+    let mut tests = tests.stdout(std::process::Stdio::piped()).spawn().unwrap();
+    let mut lines = BufReader::new(tests.stdout.take().unwrap()).lines();
+    assert!(lines.any(|line| line.unwrap().contains("everything started")));
+    let folder = format!("/tmp/ofs-{}-0", tests.id());
+    let left = || {
+        let mut all = std::process::Command::new("ps");
+        let all = all.args(["-axww", "-o", "pid=,command="]).output().unwrap();
+        let all = String::from_utf8_lossy(&all.stdout).into_owned();
+        let of_it = all.lines().filter(|line| line.contains(&folder));
+        of_it.map(str::to_owned).collect::<Vec<_>>()
+    };
+    for program in ["postgres -D ", "pg_receivewal ", "signing_program "] {
+        assert!(left().iter().any(|it| it.contains(program)), "{program}");
+    }
+    tests.kill().unwrap();
+    tests.wait().unwrap();
+    let start = Instant::now();
+    while !left().is_empty() || std::path::Path::new(&folder).exists() {
+        let left = left();
+        if start.elapsed().as_secs() >= 20 {
+            // Or this one would leave them.
+            let ids = left.iter().filter_map(|it| it.split_whitespace().next());
+            signal("-QUIT", ids);
+            sleep(Duration::from_secs(2)).await;
+            let _ = std::fs::remove_dir_all(&folder);
+            panic!("still there: {left:#?}");
+        }
+        sleep(Duration::from_millis(50)).await;
+    }
+    let mut admin = other.connect(ADMIN).await;
+    admin.execute("select 1").await.unwrap();
+    assert!(other.folder().join("data/PG_VERSION").exists());
+}
+
+/// It deletes folders in a place that everyone shares. The number of a process can be the start of another one.
+#[test]
+fn what_ends_killed_tests_only_takes_their_folders() {
+    // No system gives a number like this to a process.
+    let maker = 1_000_000_000 + std::process::id();
+    let theirs = [format!("ofs-{maker}-0"), format!("ofs-{maker}-12")];
+    let others = [
+        format!("ofs-{maker}44-0"),
+        format!("ofs-{maker}"),
+        format!("ofs-{maker}-"),
+        format!("ofs-{maker}-0-mine"),
+        format!("ofs-1{maker}-0"),
+        format!("my-ofs-{maker}-0"),
+    ];
+    let folder = |name: &String| std::path::Path::new("/tmp").join(name);
+    for name in theirs.iter().chain(&others) {
+        std::fs::create_dir_all(folder(name).join("data")).unwrap();
+    }
+    let mut guardian = std::process::Command::new(std::env::current_exe().unwrap());
+    guardian.args(["--ignored", "--exact", "common::guardian"]);
+    // The one that it waits for is already gone.
+    let guardian = guardian.env(GUARDED, maker.to_string());
+    let done = guardian.stdin(std::process::Stdio::null()).output();
+    let there = |names: &[String]| {
+        names
+            .iter()
+            .map(|it| folder(it).exists())
+            .collect::<Vec<_>>()
+    };
+    let (left, kept) = (there(&theirs), there(&others));
+    for name in &others {
+        let _ = std::fs::remove_dir_all(folder(name));
+    }
+    assert!(done.unwrap().status.success());
+    assert_eq!(left, [false; 2]);
+    assert_eq!(kept, [true; 6], "{others:?}");
 }
 
 /// scripts/sabotage.py runs a sabotage again when Postgres ended by itself. One that a test stops isn't that.

@@ -23,10 +23,11 @@ use std::fs;
 use std::io::{self, Read, Write};
 use std::os::unix::fs::DirBuilderExt;
 use std::os::unix::net::UnixStream;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 use uuid::Uuid;
 
@@ -50,6 +51,7 @@ pub struct Server {
 impl Server {
     /// A server with the accounts and an empty database.
     pub async fn empty() -> Self {
+        guard();
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let number = NEXT.fetch_add(1, Ordering::Relaxed);
         // Socket paths have to be short, about 100 characters.
@@ -480,6 +482,78 @@ pub fn signal(which: &str, processes: impl IntoIterator<Item = impl AsRef<OsStr>
     kill.status().unwrap();
 }
 
+/// Starts what ends everything if these tests are killed, once for all of them. `Drop` doesn't run then, and what they
+/// started would go on for ever: a server takes one of the few places that a Mac has.
+///
+/// It knows what is theirs by the folder, which is in each command. The program that `servidor/http/tests/program.rs`
+/// runs doesn't say it there, so that one still goes on.
+fn guard() {
+    static GUARDIAN: OnceLock<Child> = OnceLock::new();
+    GUARDIAN.get_or_init(|| {
+        this_program("guardian")
+            .env(GUARDED, std::process::id().to_string())
+            // Only this process has the other end. The system closes it, however this one ends.
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            // Whoever stops the tests in a terminal stops everything that is in their group.
+            .process_group(0)
+            .spawn()
+            .unwrap()
+    });
+}
+
+/// The number of the process that [`guardian`] waits for.
+pub const GUARDED: &str = "OPEN_FATURA_TEST_GUARDED";
+
+/// This same program, to run only something of this file that isn't a test.
+fn this_program(what: &str) -> Command {
+    // In the tests of servidor/http, this file is inside another module.
+    let (_, here) = module_path!().split_once("::").unwrap();
+    let mut program = Command::new(std::env::current_exe().unwrap());
+    program.args(["--ignored", "--exact"]);
+    program.arg(format!("{here}::{what}"));
+    program
+}
+
+/// Not a test. [`guard`] runs it, and it waits for the end of the one that did.
+#[test]
+#[ignore = "only runs inside other tests"]
+fn guardian() {
+    let Ok(maker) = std::env::var(GUARDED) else {
+        return;
+    };
+    let maker: u32 = maker.parse().unwrap();
+    let _ = io::stdin().read_to_end(&mut Vec::new());
+    // With the last `-`, or 984 would also take what is of 98444.
+    let folders = format!("/tmp/ofs-{maker}-");
+    let itself = std::env::current_exe().unwrap().display().to_string();
+    let left = |programs: &[&str]| -> Vec<String> {
+        let all = output("ps", &["-axww", "-o", "pid=,command="]);
+        let lines = all.lines().filter_map(|it| it.trim().split_once(' '));
+        let of_it = lines.filter(|(_, command)| {
+            command.contains(&folders) && programs.iter().any(|it| command.starts_with(it))
+        });
+        of_it.map(|(id, _)| id.into()).collect()
+    };
+    signal("-KILL", left(&["pg_receivewal ", &itself]));
+    // As `quit` does, so that they give back their memory. One that was stopped only hears it after going on.
+    let servers = left(&["postgres -D "]);
+    signal("-QUIT", &servers);
+    signal("-CONT", &servers);
+    let start = Instant::now();
+    while !left(&["postgres -D "]).is_empty() && start.elapsed().as_secs() < 20 {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    for folder in fs::read_dir("/tmp").unwrap().flatten() {
+        let path = folder.path().to_string_lossy().into_owned();
+        let number = path.strip_prefix(&folders);
+        if number.is_some_and(|it| !it.is_empty() && it.bytes().all(|it| it.is_ascii_digit())) {
+            let _ = fs::remove_dir_all(path);
+        }
+    }
+}
+
 fn run(folder: &Path) -> io::Result<Child> {
     let log = folder.join("log");
     // A new one each time. After `kill_alone`, a process of the old server can still be writing in its own, and
@@ -684,11 +758,9 @@ fn sign_in(folder: &Path) -> Child {
         program.arg(folder.join("s"));
         program
     } else {
-        // In the tests of servidor/http, this file is inside another module.
-        let (_, here) = module_path!().split_once("::").unwrap();
-        let mut program = Command::new(std::env::current_exe().unwrap());
-        program.args(["--ignored", "--exact"]);
-        program.arg(format!("{here}::signing_program"));
+        let mut program = this_program("signing_program");
+        // No test has this name. It's for `guardian` to know whose it is.
+        program.arg(folder);
         program
     };
     let process = program
