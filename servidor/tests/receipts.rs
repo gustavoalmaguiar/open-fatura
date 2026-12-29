@@ -13,10 +13,11 @@ mod withholding;
 use common::{ADMIN, APP, CHECKS, IssueAsSeen, OWNER, Setup, Signing, issuer, message, setup};
 use open_fatura_motor::saft::SaftError;
 use open_fatura_servidor::{
-    CancelReceiptRequest, Checker, Document, DocumentWarning as Warning, IssueError, IssuedReceipt,
-    Issuer, Keys, Producer, Receipt, ReceiptCancellation, ReceiptContent, ReceiptContentLine,
-    ReceiptContentPayment, ReceiptError, ReceiptProblem, ReceiptProblemCode as Code,
-    ReceiptRequest, ReceiptWarning, ReceiptWithholding, Session, SigningProgram, registered_keys,
+    CancelReceiptRequest, Checker, Document, DocumentWarning as Warning, ExportRequest, IssueError,
+    IssuedReceipt, Issuer, Keys, Period, Producer, Receipt, ReceiptCancellation, ReceiptContent,
+    ReceiptContentLine, ReceiptContentPayment, ReceiptError, ReceiptProblem,
+    ReceiptProblemCode as Code, ReceiptRequest, ReceiptWarning, ReceiptWithholding, Session,
+    SigningProgram, registered_keys,
 };
 use open_fatura_servidor_protocol::signing::SignRequest;
 use sha2::{Digest, Sha256};

@@ -248,6 +248,8 @@ field_codes! {
     DoesNotAddUp "O que recebeu destes documentos soma {} euros, e os pagamentos têm de dar o mesmo. Se recebeu só uma parte, baixe o valor dos documentos. Se recebeu a mais, registe só a parte que paga estes documentos.",
     /// Of something withheld. Our choice: the receipt says what each document settles.
     NotInReceipt "Esta retenção é de um documento que não está no recibo. Junte o documento ou retire a retenção.",
+    /// Of stamp duty that was withheld (Portaria n.º 302/2016, annex I, 4.4.4.16.2).
+    NotAnItem "No imposto do selo, escreva só o código da verba, como 22.2. É o número que ela tem na Tabela Geral do Imposto do Selo.",
     /// Another line of the receipt has the same document. Our choice.
     RepeatedDocument "Este documento está repetido. Junte os valores numa só linha.",
     /// It was paid, or credit notes took it all.

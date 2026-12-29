@@ -40,7 +40,9 @@ const MECHANISMS: [&str; 14] = [
     "CC", "CD", "CH", "CI", "CO", "CS", "DE", "LC", "MB", "NU", "OU", "PR", "TB", "TR",
 ];
 /// `WithholdingTaxType` (4.4.4.16.1).
-const WITHHOLDINGS: [&str; 3] = ["IRS", "IRC", "IS"];
+const WITHHOLDINGS: [&str; 3] = ["IRS", "IRC", STAMP_DUTY];
+
+const STAMP_DUTY: &str = "IS";
 /// As in the documents (docs/base-de-dados.md).
 const LONGEST: usize = 2000;
 /// How many receipts each query reads. Only one is in memory at a time.
@@ -249,6 +251,8 @@ pub enum ReceiptProblemCode {
     DoesNotAddUp,
     /// Something was withheld of a document that isn't in the lines.
     NotInReceipt,
+    /// In stamp duty, SAF-T only takes the code of the item (Portaria n.º 302/2016, annex I, 4.4.4.16.2).
+    NotAnItem,
     RepeatedDocument,
     /// Only invoices and debit notes. An invoice-receipt was paid when it was issued.
     NotReceivable,
@@ -884,6 +888,17 @@ fn cents_or_none(text: &str) -> Result<Decimal, ReceiptProblemCode> {
     }
 }
 
+/// Whether it's written as the items of the table of stamp duty, such as `22.2`. It doesn't say if there is one, because
+/// the table changes. The longest ones have three parts, as `17.3.4`. It takes four, because there was one until 2010.
+pub(crate) fn is_item(text: &str) -> bool {
+    let is_part = |part: &str| {
+        (1..=2).contains(&part.len())
+            && !part.starts_with('0')
+            && part.bytes().all(|byte| byte.is_ascii_digit())
+    };
+    text.split('.').count() <= 4 && text.split('.').all(is_part)
+}
+
 /// What is wrong with a date, by itself.
 fn wrong_date(text: &str) -> Option<ReceiptProblemCode> {
     if !is_date(text) {
@@ -1162,6 +1177,8 @@ impl Found {
                 self.with(Code::CannotPrint, field, Some(number), Some(missing));
             } else if text.chars().count() > 60 {
                 self.add(Code::TooLong, field, Some(number));
+            } else if withheld.kind == STAMP_DUTY && !is_item(text) {
+                self.add(Code::NotAnItem, field, Some(number));
             }
             withheld_amounts.extend(self.amount(&withheld.amount, "withholdings.amount", number));
         }
@@ -1918,6 +1935,36 @@ async fn repeated_lines(
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    /// Of the table on 29 December 2026, with the ones that were revoked, such as `15.4.1.1`.
+    #[test]
+    fn an_item_is_only_its_code() {
+        for item in ["1", "2", "30", "1.1", "11.2.1", "15.4.1.1", "22.2", "17.10"] {
+            assert!(is_item(item), "{item}");
+        }
+        for other in [
+            "",
+            " ",
+            "22.2 ",
+            "Verba 22.2",
+            "22,2",
+            "22.",
+            ".2",
+            "22..2",
+            "0.2",
+            "22.02",
+            "022.2",
+            "22.2.a",
+            "222",
+            "1.2.3.4.5",
+            "٢٢",
+            "-1",
+            "22.2/22.1",
+            "22.2\u{a0}",
+        ] {
+            assert!(!is_item(other), "{other}");
+        }
+    }
 
     /// If one of these fails, no receipt saved before the change matches its hash any more, and every
     /// company stops. Fix the code, not the test.

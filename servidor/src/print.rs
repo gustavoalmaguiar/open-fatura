@@ -3,7 +3,7 @@ use crate::access::{Session, begin_for};
 use crate::document::{Document, DocumentLine, Issued, kind_of};
 use crate::integrity::Stored;
 use crate::issue::{FINAL_CONSUMER, FINAL_CONSUMER_NIF, IssueError, Issuer, qr_message, refuse};
-use crate::receipt::{IssuedReceipt, Receipt, StoredReceipt};
+use crate::receipt::{IssuedReceipt, Receipt, StoredReceipt, is_item};
 use crate::saft::decimal;
 use open_fatura_motor::saft::{Address, Customer, InvoiceType, SaftError};
 use open_fatura_motor::{Decimal, parse_decimal, printed_characters, to_cents};
@@ -472,16 +472,21 @@ fn withheld(receipt: &Receipt) -> Result<(AfterTotal, Vec<String>), IssueError> 
         }
         if !laws.is_empty() {
             let each = of_each_document(&laws, receipt.lines.len());
-            taxes.push((format!("Retenção na fonte de {tax}"), sum, laws, each));
+            taxes.push((kind, format!("Retenção na fonte de {tax}"), sum, laws, each));
         }
     }
     let with_each = taxes.iter().filter(|(.., each)| !each.is_empty());
     let count =
-        with_each.flat_map(|(_, _, laws, _)| laws.iter().map(|(.., documents)| documents.len()));
+        with_each.flat_map(|(_, _, _, laws, _)| laws.iter().map(|(.., documents)| documents.len()));
     let fits = count.sum::<usize>() <= MOST_EACH;
     let (mut after_total, mut reasons) = (Vec::new(), Vec::new());
-    for (name, sum, laws, each) in taxes {
+    for (kind, name, sum, laws, each) in taxes {
         for (place, (law, ..)) in (1..).zip(&laws) {
+            let law = match kind == "IS" && is_item(law) {
+                true => format!("verba {law}"),
+                // An older receipt can have another text, and comes out as it did the first time.
+                false => law.to_string(),
+            };
             reasons.push(match laws.len() > 1 && fits {
                 true => format!("{name}, lei {place}: {law}"),
                 false => format!("{name}: {law}"),
@@ -1043,14 +1048,28 @@ mod tests {
         let mut several = receipt(2);
         withhold(&mut several, 1, "IRS", "Lei B", "20");
         withhold(&mut several, 2, "IRS", "Lei B", "1019");
-        withhold(&mut several, 2, "IS", "Lei S", "4");
+        // As in a receipt from before stamp duty only had the code of the item.
+        withhold(&mut several, 2, "IS", "Lei do selo", "4");
         let expected = [
             named("Retenção na fonte de IRS", "1\u{a0}039,00 €"),
             named("FT_A/1:_20,00_€; FT_A/2:_1_019,00_€", ""),
             named("Retenção na fonte de Imposto do Selo", "4,00 €"),
             named("FT_A/2", ""),
         ];
-        assert_eq!(sheet(&several).after_total[..4], expected);
+        let several = sheet(&several);
+        assert_eq!(several.after_total[..4], expected);
+        let duty = "Retenção na fonte de Imposto do Selo: Lei do selo";
+        assert_eq!(several.reasons[1], duty);
+
+        // Only stamp duty has items.
+        let mut duty = receipt(1);
+        withhold(&mut duty, 1, "IS", "22.2", "4");
+        withhold(&mut duty, 1, "IRC", "94", "5");
+        let expected = [
+            "Retenção na fonte de IRC: 94",
+            "Retenção na fonte de Imposto do Selo: verba 22.2",
+        ];
+        assert_eq!(sheet(&duty).reasons, expected);
 
         // Several laws of the same tax, and the same one twice.
         let mut laws = receipt(2);
@@ -1121,7 +1140,7 @@ mod tests {
             for law in 1..=laws {
                 withhold(&mut one, 1, "IRS", &format!("Lei {law}"), "10");
             }
-            withhold(&mut one, 1, "IS", "Lei S", "1");
+            withhold(&mut one, 1, "IS", "22.2", "1");
             let all = names(&sheet(&one));
             assert_eq!(all.iter().any(|it| it == "Lei 1: 10,00 € (FT A/1)"), fits);
             assert_eq!(all.iter().any(|it| it == ASK_FOR_EACH), !fits);
