@@ -2209,6 +2209,7 @@ async fn the_application_only_logs_what_it_does() {
         "confirmed a repeated receipt",
         "exported SAF-T",
         "printed the original",
+        "printed the original receipt",
     ] {
         company.run(&mut app, &log(action)).await.unwrap();
     }

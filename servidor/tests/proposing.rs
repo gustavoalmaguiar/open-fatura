@@ -323,6 +323,58 @@ async fn the_price_and_the_vat_change_apart() {
     assert_eq!(vats(&propose(&it).await), expected);
 }
 
+/// Whoever has to choose sees since when the record says it. Nobody keeps when it was first filled in, so then
+/// there is no day, instead of one that isn't true.
+#[tokio::test]
+async fn a_proposal_of_the_record_says_when_it_changed() {
+    let mut it = setup().await;
+    let days = async |it: &Setup| {
+        let proposal = propose(it).await;
+        let price = proposal
+            .prices
+            .iter()
+            .map(|it| (it.source, it.changed_on.clone()));
+        let vat = proposal
+            .vat
+            .iter()
+            .map(|it| (it.source, it.changed_on.clone()));
+        (price.collect::<Vec<_>>(), vat.collect::<Vec<_>>())
+    };
+    set_usual(&it, terms("50", "NOR", "")).await;
+    assert_eq!(
+        days(&it).await,
+        (vec![(Record, None)], vec![(Record, None)])
+    );
+    sell(&mut it, "unit_price = 50").await;
+    assert_eq!(
+        days(&it).await,
+        (vec![(LastSale, None)], vec![(LastSale, None)])
+    );
+
+    // Only the price, and then the VAT. In the Azores, half past midnight in Lisbon is still the day before.
+    set_usual(&it, terms("60", "NOR", "")).await;
+    let next = "2099-06-12 23:30+00";
+    it.tamper(&format!("update products set usual_price_since = '{next}'"))
+        .await;
+    let june = |day: &str| Some(format!("2099-06-{day}"));
+    let both = |day: Option<String>| vec![(LastSale, None), (Record, day)];
+    assert_eq!(days(&it).await, (both(june("13")), vec![(LastSale, None)]));
+    set_usual(&it, terms("60", "INT", "")).await;
+    it.tamper("update products set usual_vat_since = '2099-06-20 23:30+00'")
+        .await;
+    assert_eq!(days(&it).await, (both(june("13")), both(june("21"))));
+    it.as_owner("update companies set time_zone = 'Atlantic/Azores'")
+        .await;
+    assert_eq!(days(&it).await, (both(june("12")), both(june("20"))));
+
+    // If someone erases it first, it's the day when it stopped saying the other one.
+    set_usual(&it, UsualTerms::default()).await;
+    it.tamper("update products set usual_price_since = '2099-07-01 12:00+00'")
+        .await;
+    set_usual(&it, terms("70", "", "")).await;
+    assert_eq!(days(&it).await.0, both(Some("2099-07-01".into())));
+}
+
 /// The rate is always the one of the table of the engine for that day, and never one that was kept.
 #[tokio::test]
 async fn the_rate_is_the_one_of_the_day_and_of_the_region() {

@@ -1,6 +1,6 @@
 # O contrato entre o servidor e os ecrãs
 
-O que os ecrãs podem pedir, o que o servidor responde e como diz que não. Está escrito uma só vez, em Rust, em [`servidor/contract`](../servidor/contract/src/requests.rs). Os ficheiros de `web/src/contract/` são gerados a partir daí e ficam no Git, para que uma mudança se leia no pull request. O [programa que responde](servidor-http.md) já liga todos os pedidos, menos o PDF dos recibos, mas [nenhuma versão emite ainda](servidor-http.md#quem-produz-o-programa). Ainda não há ecrãs.
+O que os ecrãs podem pedir, o que o servidor responde e como diz que não. Está escrito uma só vez, em Rust, em [`servidor/contract`](../servidor/contract/src/requests.rs). Os ficheiros de `web/src/contract/` são gerados a partir daí e ficam no Git, para que uma mudança se leia no pull request. O [programa que responde](servidor-http.md) já liga todos os pedidos, mas [nenhuma versão emite ainda](servidor-http.md#quem-produz-o-programa). Ainda não há ecrãs.
 
 | Ficheiro | O que tem |
 |---|---|
@@ -83,10 +83,22 @@ Sem o passo 3, o teste `the_files_of_the_screens_are_up_to_date` falha.
 | Um | Preenche-o, e diz de onde veio |
 | Dois | **Não escolhe.** Mostra os dois, com a origem de cada um, e a pessoa escolhe com um toque |
 
-- **De onde vem.** `source` é `last_sale`, a última venda desse artigo a esse cliente, ou `record`, a ficha do artigo. A venda está em `sale`, e o ecrã mostra o número e a data da fatura. A do preço pode ser mais antiga do que a do IVA: uma oferta, ou uma venda cujo preço uma nota corrigiu, não serve de preço, mas diz o IVA do cliente.
+- **De onde vem.** `source` é `last_sale`, a última venda desse artigo a esse cliente, ou `record`, a ficha do artigo. A venda está em `sale`, e o ecrã mostra o número e a data da fatura. Da ficha, mostra o dia em que mudou, em `changed_on`, e o preço e o IVA têm cada um o seu. Diz só a origem e a data: "mudou depois" fazia parecer que essa é a certa. `changed_on` vem `null` se a ficha nunca disse outra coisa, porque não se guarda quando foi preenchida pela primeira vez. Se alguém apagou o valor e escreveu outro mais tarde, é o dia em que o apagou. A venda do preço pode ser mais antiga do que a do IVA: uma oferta, ou uma venda cujo preço uma nota corrigiu, não serve de preço, mas diz o IVA do cliente.
 - **As duas datas.** `date` é a do rascunho, e decide se um motivo de isenção ainda se aplica, como ao validar. `tax_point_date` é a da linha, e decide a taxa. Ambas podem ir a `null`.
 - **Vêm dois** quando alguém mudou a ficha depois da última venda, e ela diz outra coisa. Preencher uma ficha vazia não é mudá-la. O preço dessa venda pode ter sido combinado com o cliente, e só uma pessoa sabe se o aumento também é para ele. A taxa também nunca muda em silêncio. A venda seguinte passa a ser a mais recente, e já não se pergunta outra vez.
-- **Sem IVA, a pessoa confirma sempre.** O ecrã diz: "Sem IVA, como na fatura {número}: {motivo}. Confirme que ainda se aplica." Se vier da ficha, "como na ficha do artigo". O motivo está em `exemption_mention`. O programa só sabe até quando a lei teve cada motivo. Não sabe se a empresa saiu do regime de isenção (Código do IVA, artigo 53.º), nem se a autoliquidação ainda serve para este cliente e esta operação.
+- **Sem IVA, a pessoa confirma sempre.** O ecrã escreve a menção completa, de `exemption_mention`, e a origem dela, que é a fatura ou a ficha. Um código como `M10` não diz nada a quem está a faturar. O programa só sabe até quando a lei teve cada motivo, e o resto pergunta-o:
+  - **Artigo 53.º (`M10`).** Quem está neste regime é a empresa, em tudo o que vende, por isso basta uma pergunta em cada fatura. O programa não sabe quanto ela já vendeu, e uma pergunta sozinha convida a dizer que sim. O limite aparece ao pé dela, com o ano da data da fatura e o anterior:
+
+    > **Continua isento pelo artigo 53.º?** Já não está se vendeu mais de 15 000 € em 2025, ou se, com esta fatura, passa os 18 750 € em 2026.
+
+    | Vendas em Portugal | Quando passa a haver IVA | Código do IVA |
+    |---|---|---|
+    | Mais de 15 000 € no ano anterior | Desde 1 de janeiro deste ano | [53.º](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/codigos_tributarios/civa_rep/Pages/artigo-53-o-do-civa.aspx), n.º 1, e [58.º](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/codigos_tributarios/civa_rep/Pages/iva58.aspx), n.º 2 a) e n.º 4 a) |
+    | Mais de 18 750 € neste ano, que são os 15 000 € e mais 25% | Desde esse momento, e a fatura que passa o limite já o leva ([Ofício-Circulado n.º 25062/2025](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/instrucoes_administrativas/Documents/Oficio_circulado_25062_2025.pdf), secção C.1) | 58.º, n.º 2 b) e n.º 4 b) |
+
+    Quem exporta também sai do regime (53.º, n.º 1, e 58.º, n.º 2 c)). Lemos os dois artigos a 29 de dezembro de 2026, com a redação do Decreto-Lei n.º 35/2025, e o Orçamento do Estado para 2027 não lhes toca. **Se um destes valores mudar, muda-se aqui e na frase do ecrã.**
+  - **Qualquer outro motivo.** Pode servir para uma linha e não para a seguinte, como na autoliquidação. Cada motivo tem a sua pergunta, que mostra as linhas abrangidas. Se entrar mais uma linha com esse motivo, falta confirmar essa.
+  - **Mudar o cliente ou uma data apaga todas as respostas**, incluindo a do artigo 53.º: o ano pode ser outro.
 - **O desconto da última venda** está em `sale.discount_percent`, à parte. Se não for zero e o preço for o dessa venda, o ecrã oferece "Aplicar também o desconto de 10%". Nunca o aplica sozinho.
 - **A quantidade** também vem em `sale`, para a pessoa perceber um preço fora do normal, como o de mil unidades.
 - **`vat_percent` a `null`** é uma venda para outro país, cuja taxa o programa não conhece. O ecrã pede-a.
@@ -520,7 +532,7 @@ Ficam de fora por serem mais recentes, segundo a MDN:
 
 ## O que o servidor HTTP tem de garantir
 
-O contrato não apanha isto sozinho. O [programa](servidor-http.md) já o faz, e os testes dele conferem cada resposta com `Request::is_answer`, exceto o PDF dos recibos:
+O contrato não apanha isto sozinho. O [programa](servidor-http.md) já o faz, e os testes dele conferem cada resposta com `Request::is_answer`:
 
 - que cada pedido responde com o tipo, o código HTTP e os erros da tabela. `Request` obriga a tratar todos os pedidos;
 - que os valores são conferidos depois de `read`, incluindo o carácter U+0000;
@@ -533,8 +545,6 @@ O contrato não apanha isto sozinho. O [programa](servidor-http.md) já o faz, e
 - que os problemas de `saveNote` dizem o lugar no que a pessoa enviou, e não no rascunho que o servidor faz com isso;
 - que dois pedidos com o mesmo identificador de recibo, ao mesmo tempo, dão um só recibo;
 - que `issueReceipt` volta a conferir tudo o que `checkReceipt` disse, porque o que falta receber pode ter mudado entretanto.
-
-Dos recibos, falta ligar o PDF (`printReceipt`).
 
 Ficam de fora os recibos em IVA de caixa ou pedidos por clientes desse regime, registar devoluções e as credenciais de serviços. `/health` não está na tabela, porque nenhum ecrã o usa.
 

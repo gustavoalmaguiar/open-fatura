@@ -162,6 +162,8 @@ fn sheet(lines: usize) -> Sheet {
         taxes: vec![],
         reasons: vec![],
         totals: vec![("Total".into(), "10,00 €".into())],
+        after_total: vec![],
+        payments: vec![],
         signature: "AbCd".into(),
         atcud: "ATCUD:FORM0001-1".into(),
         qr: "A:599999993*B:999999990".into(),

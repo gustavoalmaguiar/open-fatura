@@ -708,6 +708,11 @@ impl Receipt {
     /// Whether SAF-T and the QR code can have it. Afterwards it can't be corrected.
     fn check(&self) -> Result<(), IssueError> {
         self.with_saft(None, |receipt| receipt.check())?;
+        self.qr_message().map(drop)
+    }
+
+    /// The text inside its QR code. Before it's signed, it only says whether it can have one.
+    pub(crate) fn qr_message(&self) -> Result<String, IssueError> {
         let withheld = self.withholdings.iter().map(|it| &it.amount);
         QrFields {
             issuer_nif: &self.issuer_nif,
@@ -722,12 +727,11 @@ impl Receipt {
             amounts: Amounts::WithoutVat(decimal(&self.total, "GrossTotal")?),
             stamp_duty: Decimal::ZERO,
             withheld: sum(withheld).ok_or(SaftError::InvalidField("WithholdingTaxAmount"))?,
-            signature: None,
+            signature: (!self.signature.is_empty()).then_some(&*self.signature),
             certificate: 0,
             other: None,
         }
         .message()
-        .map(drop)
         .map_err(IssueError::Qr)
     }
 }
