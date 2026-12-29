@@ -13,6 +13,12 @@
       "unit": "h"
     },
     "revision": 2,
-    "has_documents": true
+    "has_documents": true,
+    "usual": {
+      "unit_price": "50",
+      "vat_category": "NOR",
+      "exemption_code": null
+    },
+    "dropped_price": null
   }
 }

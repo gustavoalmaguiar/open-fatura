@@ -208,6 +208,8 @@ field_codes! {
     OnlyWithoutVat "Só uma linha sem IVA tem motivo de isenção. Retire-o ou mude o tipo de IVA.",
     NotValidOnDate "Este motivo de isenção não vale nesta data. Escolha outro.",
     MarginScheme "Os regimes da margem de lucro ainda não são suportados.",
+    /// Only in the record of a product.
+    DependsOnCustomer "Este motivo depende de quem compra, e não do artigo. Escolha-o na linha da fatura.",
     /// The QR code only has room for three.
     TooManyRegions "O documento tem mais de três regiões de IVA. Divida-o.",
     TooLarge "O total é demasiado alto para um só documento. Divida-o.",

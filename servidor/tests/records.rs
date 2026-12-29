@@ -7,7 +7,7 @@ mod common;
 use common::{ADMIN, APP, Company, OWNER, Setup, setup};
 use open_fatura_servidor::{
     CustomerContent, FieldProblem, IssueError, ProductContent, RecordError, SavedCustomer,
-    SavedProduct,
+    SavedProduct, UsualTerms,
 };
 use sqlx::{AssertSqlSafe, Executor};
 use std::sync::Arc;
@@ -36,6 +36,7 @@ fn product(code: &str) -> ProductContent {
         kind: "S".into(),
         description: "Consultoria".into(),
         unit: "h".into(),
+        usual: Some(UsualTerms::default()),
     }
 }
 
@@ -162,6 +163,7 @@ async fn creates_and_changes_a_product() {
         kind: "X".into(),
         description: "A".into(),
         unit: "a".repeat(21),
+        usual: None,
     };
     assert_eq!(
         problems(create(other, &nothing).await),

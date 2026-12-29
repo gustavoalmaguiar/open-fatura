@@ -1074,14 +1074,14 @@ fn whoever_has_to_change_the_password_does_nothing_else() {
     }
 }
 
-/// Printing also writes, but someone who only reads can ask for the PDF. The people of the company are the only
-/// thing that not everybody can read.
+/// Printing also writes, but someone who only reads can ask for the PDF. Not everybody can read the people of the
+/// company, or what an invoice that they can't write would have.
 #[test]
 fn whoever_only_reads_changes_nothing() {
     for request in Request::ALL {
         let spec = request.spec();
         let changes = spec.effect != Effect::Reads && spec.answer != "PrintedDocument";
-        let is_about_people = *request == Request::ListPeople;
+        let is_not_for_all = matches!(request, Request::ListPeople | Request::ProposeLine);
         // About how someone signs in, which each person does for themselves.
         let is_about_oneself = [
             Request::SignIn,
@@ -1091,7 +1091,7 @@ fn whoever_only_reads_changes_nothing() {
         ]
         .contains(request);
         let expected =
-            (changes || is_about_people) && spec.path.contains("{company}") && !is_about_oneself;
+            (changes || is_not_for_all) && spec.path.contains("{company}") && !is_about_oneself;
         assert_eq!(
             spec.errors.contains(&Code::NotAllowed),
             expected,
