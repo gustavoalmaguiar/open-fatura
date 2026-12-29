@@ -105,6 +105,14 @@ pub enum InvoiceType {
 }
 
 impl InvoiceType {
+    pub const ALL: [Self; 5] = [
+        Self::Invoice,
+        Self::SimplifiedInvoice,
+        Self::InvoiceReceipt,
+        Self::DebitNote,
+        Self::CreditNote,
+    ];
+
     pub fn code(self) -> &'static str {
         match self {
             Self::Invoice => "FT",
@@ -150,6 +158,13 @@ pub struct Invoice<'a> {
     pub signature: Option<(&'a str, u32)>,
     pub date: &'a str,
     pub kind: InvoiceType,
+    /// The number of the document that this one takes the place of. It was issued after the last backup, and only the
+    /// duplicate was left (Despacho n.º 8632/2014, 2.5). This one has the date of the duplicate, and the time when it
+    /// was recovered (Portaria n.º 302/2016, 4.1.4.12).
+    ///
+    /// Whatever refers to it uses this number, and not the new one (2.5.7). Only one that counts can recover each
+    /// original (3.2.2), and whoever issues it has to see to that.
+    pub recovers: Option<&'a str>,
     /// Whether it follows the cash accounting scheme for VAT.
     pub cash_vat: bool,
     pub user: &'a str,
@@ -220,7 +235,8 @@ pub struct Receipt<'a> {
 /// What was received for an invoice or a debit note, with the VAT and with what was withheld.
 #[derive(Debug, Clone, Copy)]
 pub struct ReceiptLine<'a> {
-    /// Its number, as it is in the file if it's there. The AT suggests `Omisso` for one that nobody knows,
+    /// Its number, as it is in the file if it's there. For a recovered one, the number of the original (Despacho n.º
+    /// 8632/2014, 2.5.7). The AT suggests `Omisso` for one that nobody knows,
     /// with 1900-01-01 or the date of the receipt (frequently asked question 2790).
     pub document: &'a str,
     /// `None` for a document of another program, or one that nobody knows. A credit note or an

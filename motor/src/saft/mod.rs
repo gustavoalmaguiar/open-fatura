@@ -170,7 +170,8 @@ pub struct SaftWriter<W> {
     /// First and last day.
     period: (String, String),
     /// By type and series, as in `FT A`.
-    last_numbers: HashMap<String, u64>,
+    /// And whether the documents of that series are recovered ones.
+    last_numbers: HashMap<String, (u64, bool)>,
     /// By the internal code of the type, which doesn't have to be the one of the AT.
     kinds: HashMap<String, &'static str>,
     expected: SalesSummary,
@@ -324,6 +325,7 @@ impl<W: Write> SaftWriter<W> {
             date: invoice.date,
             kind: invoice.kind.code(),
             fields: ("InvoiceNo", "InvoiceType"),
+            recovers: invoice.recovers.is_some(),
         })?;
         self.check_tables(invoice)?;
         // Without a certificate, SAF-T has 0 in place of the signature (4.1.4.4 and 4.1.4.5).
@@ -376,6 +378,7 @@ impl<W: Write> SaftWriter<W> {
             date: receipt.date,
             kind: RECEIPT,
             fields: ("PaymentRefNo", "PaymentType"),
+            recovers: false,
         })?;
         // The documents it pays may be from before this file (4.4.4.14.2.1).
         if !self.customers.contains(receipt.customer_id) {
@@ -437,16 +440,62 @@ impl<W: Write> SaftWriter<W> {
         if kind != place.kind {
             return Err(SaftError::InvalidField(kind_field));
         }
+        self.check_sequence(&number, sequence, place.recovers, number_field)
+    }
+
+    fn check_sequence(
+        &mut self,
+        number: &DocumentNumber<'_>,
+        sequence: u64,
+        recovers: bool,
+        field: &'static str,
+    ) -> Result<(), SaftError> {
         let series = format!("{} {}", number.kind, number.series);
         match self.last_numbers.get(&series) {
-            Some(last) if sequence <= *last => return Err(SaftError::Repeated(number_field)),
-            Some(last) if sequence - last > 1 => {
+            // Recovered ones have a series only for them (Despacho n.º 8632/2014, 2.5.2).
+            Some((_, others)) if *others != recovers => {
+                return Err(SaftError::InvalidField("SourceBilling"));
+            }
+            // It always starts at 1. In the other series, what isn't in the file is from before the period.
+            None if recovers && sequence != 1 => {
+                return Err(SaftError::MissingDocument(format!("{series}/1")));
+            }
+            Some((last, _)) if sequence <= *last => return Err(SaftError::Repeated(field)),
+            Some((last, _)) if sequence - last > 1 => {
                 return Err(SaftError::MissingDocument(format!("{series}/{}", last + 1)));
             }
             _ => {}
         }
-        self.last_numbers.insert(series, sequence);
+        self.last_numbers.insert(series, (sequence, recovers));
         Ok(())
+    }
+
+    /// A recovered document that isn't in the file, because its date isn't in the period. The numbers of their series
+    /// go by when each one was found, and the dates are the ones of the originals. Without this, the next one in the
+    /// file would look like there was one missing. Call it in the order of the numbers.
+    pub fn recovered_outside(&mut self, number: &str, date: &str) -> Result<(), SaftError> {
+        self.step(|saft| saft.skip_recovered(number, date))
+    }
+
+    fn skip_recovered(&mut self, number: &str, date: &str) -> Result<(), SaftError> {
+        if self.part != Part::Invoices {
+            return Err(SaftError::OutOfOrder);
+        }
+        if !is_date(date) {
+            return Err(SaftError::InvalidField("InvoiceDate"));
+        }
+        let (start, end) = &self.period;
+        if (start.as_str()..=end.as_str()).contains(&date) {
+            return Err(SaftError::MissingDocument(number.into()));
+        }
+        let invalid = SaftError::InvalidField("InvoiceNo");
+        let Ok(parsed) = DocumentNumber::parse(number) else {
+            return Err(invalid);
+        };
+        let Ok(sequence) = parsed.sequence.parse() else {
+            return Err(invalid);
+        };
+        self.check_sequence(&parsed, sequence, true, "InvoiceNo")
     }
 
     /// Everything in an invoice has to be in the tables (Despacho n.º 8632/2014, 2.6.3).
@@ -485,6 +534,7 @@ struct Place<'a> {
     kind: &'static str,
     /// The SAF-T names of the number and of the type.
     fields: (&'static str, &'static str),
+    recovers: bool,
 }
 
 impl Customer<'_> {
@@ -545,11 +595,27 @@ fn write_product<W: Write>(xml: &mut Xml<W>, product: &Product<'_>) -> Result<()
 fn write_invoice<W: Write>(xml: &mut Xml<W>, invoice: &Invoice<'_>) -> Result<(), SaftError> {
     xml.tag("<Invoice>\n")?;
     write_number(xml, "InvoiceNo", invoice.number, invoice.atcud)?;
-    write_status(xml, &invoice.status, &STATUS_OF_INVOICE)?;
+    let origin = match invoice.recovers {
+        None => MADE_HERE,
+        Some(original) => {
+            check_original(invoice, original)?;
+            MADE_FROM_A_DUPLICATE
+        }
+    };
+    write_status(xml, &invoice.status, &STATUS_OF_INVOICE, origin)?;
     match invoice.signature {
         Some((signature, key_version)) => {
             xml.checked("Hash", signature, printed_characters(signature).is_some())?;
-            xml.checked("HashControl", &key_version.to_string(), key_version > 0)?;
+            // Such as `1-FTD FT A/6` (Despacho n.º 8632/2014, 2.5.5).
+            let control = match invoice.recovers {
+                None => key_version.to_string(),
+                Some(original) => format!("{key_version}-{}D {original}", invoice.kind.code()),
+            };
+            xml.checked(
+                "HashControl",
+                &control,
+                key_version > 0 && fits(&control, 70),
+            )?;
         }
         None => {
             xml.text("Hash", "0", 1)?;
@@ -593,7 +659,7 @@ fn write_receipt<W: Write>(xml: &mut Xml<W>, receipt: &Receipt<'_>) -> Result<()
     write_number(xml, "PaymentRefNo", receipt.number, receipt.atcud)?;
     write_date(xml, "TransactionDate", receipt.date)?;
     xml.text("PaymentType", RECEIPT, 2)?;
-    write_status(xml, &receipt.status, &STATUS_OF_RECEIPT)?;
+    write_status(xml, &receipt.status, &STATUS_OF_RECEIPT, MADE_HERE)?;
     write_payments(xml, "PaymentMethod", receipt.payments)?;
     xml.text("SourceID", receipt.user, 30)?;
     write_date_time(xml, "SystemEntryDate", receipt.system_entry_date)?;
@@ -693,6 +759,33 @@ const PAYMENT_MECHANISMS: [&str; 14] = [
     "CC", "CD", "CH", "CI", "CO", "CS", "DE", "LC", "MB", "NU", "OU", "PR", "TB", "TR",
 ];
 
+const MADE_HERE: &str = "P";
+/// Despacho n.º 8632/2014, 2.5.4.
+const MADE_FROM_A_DUPLICATE: &str = "M";
+
+/// A recovered document is of the same type as the one that was lost, and in a series only for recovered ones (Despacho
+/// n.º 8632/2014, 2.5.2 and 2.5.3).
+///
+/// An internal code can be anything, as in the example of the law, `XY 2013A/00099`. So another type is only noticed when
+/// the code is one of the AT.
+fn check_original(invoice: &Invoice<'_>, original: &str) -> Result<(), SaftError> {
+    let invalid = Err(SaftError::InvalidField("HashControl"));
+    let (Ok(lost), Ok(new)) = (
+        DocumentNumber::parse(original),
+        DocumentNumber::parse(invoice.number),
+    ) else {
+        return invalid;
+    };
+    let is_another = InvoiceType::ALL
+        .iter()
+        .any(|kind| kind.code() == lost.kind && *kind != invoice.kind);
+    if is_another || lost.kind == RECEIPT || (lost.kind, lost.series) == (new.kind, new.series) {
+        return invalid;
+    }
+    // Also before signing, or it would only fail when it can't change any more.
+    Xml::new(io::sink())?.text("HashControl", original, 60)
+}
+
 /// The names of the status, of its date and of the origin, which are the only difference.
 const STATUS_OF_INVOICE: [&str; 3] = ["InvoiceStatus", "InvoiceStatusDate", "SourceBilling"];
 const STATUS_OF_RECEIPT: [&str; 3] = ["PaymentStatus", "PaymentStatusDate", "SourcePayment"];
@@ -701,6 +794,7 @@ fn write_status<W: Write>(
     xml: &mut Xml<W>,
     status: &StatusChange<'_>,
     [name, date, origin]: &[&'static str; 3],
+    source: &str,
 ) -> Result<(), SaftError> {
     xml.tag("<DocumentStatus>\n")?;
     xml.text(name, status.status.code(), 1)?;
@@ -709,8 +803,7 @@ fn write_status<W: Write>(
         xml.text("Reason", reason, 50)?;
     }
     xml.text("SourceID", status.user, 30)?;
-    // P: made in this program.
-    xml.text(origin, "P", 1)?;
+    xml.text(origin, source, 1)?;
     xml.tag("</DocumentStatus>\n")
 }
 
