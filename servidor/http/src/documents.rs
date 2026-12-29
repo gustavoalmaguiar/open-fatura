@@ -8,8 +8,8 @@ use crate::records::USUAL_PAGE;
 use crate::refusals::{confirmed, refused, refused_cancellation};
 use base64ct::{Base64, Encoding};
 use open_fatura_servidor::{
-    Access, CancelRequest, Cancellation, DocumentReference, DocumentTax, Issued, Issuer,
-    LineAmounts, Page, PrintRequest, PrintingProgram, ShownDocument,
+    Access, CancelRequest, Cancellation, DocumentReference, DocumentTax, IssueError, Issued,
+    Issuer, LineAmounts, Page, PrintRequest, Printed, PrintingProgram, ShownDocument,
 };
 use open_fatura_servidor_contract as contract;
 use open_fatura_servidor_contract::{Day, Decimal};
@@ -318,13 +318,30 @@ pub(crate) async fn print_document(
     program: &PrintingProgram,
     asked: &Asked,
 ) -> Result<Answer, Failure> {
-    let company = asked.company()?;
-    let request = PrintRequest {
-        company,
+    let printed = issuer.print(program, to_print(asked)?).await;
+    file(printed, asked)
+}
+
+/// The same for a receipt.
+pub(crate) async fn print_receipt(
+    issuer: &Issuer,
+    program: &PrintingProgram,
+    asked: &Asked,
+) -> Result<Answer, Failure> {
+    let printed = issuer.print_receipt(program, to_print(asked)?).await;
+    file(printed, asked)
+}
+
+fn to_print(asked: &Asked) -> Result<PrintRequest<'_>, Failure> {
+    Ok(PrintRequest {
+        company: asked.company()?,
         session: asked.session()?,
         document: asked.id()?,
-    };
-    let printed = issuer.print(program, request).await;
+    })
+}
+
+fn file(printed: Result<Printed, IssueError>, asked: &Asked) -> Result<Answer, Failure> {
+    let company = asked.company()?;
     let printed = printed.map_err(|error| refused(error, company))?;
     // The number only has letters, digits and a few signs, and `/` can't be in the name of a file.
     let name = printed.document_number.replace([' ', '/'], "-");

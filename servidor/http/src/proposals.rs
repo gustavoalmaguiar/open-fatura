@@ -48,6 +48,7 @@ fn price(it: ProposedPrice) -> Result<contract::ProposedPrice, Failure> {
         source: source(it.source),
         unit_price: Decimal(it.unit_price),
         sale: it.sale.map(last_sale).transpose()?,
+        changed_on: it.changed_on.map(Day),
     })
 }
 
@@ -67,6 +68,7 @@ fn vat(it: ProposedVat) -> Result<contract::ProposedVat, Failure> {
         exemption_code: it.exemption_code,
         exemption_mention: it.exemption_mention,
         sale: it.sale.map(last_sale).transpose()?,
+        changed_on: it.changed_on.map(Day),
     })
 }
 

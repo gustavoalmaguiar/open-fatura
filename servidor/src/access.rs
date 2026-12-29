@@ -80,9 +80,8 @@ pub enum AccessError {
     NeedsInvitation,
     /// A code would let whoever has the session choose a password without knowing the old one.
     CodeForOneself,
-    /// Only whoever runs the installation can touch the password of this person. The message doesn't say
-    /// why. But only someone who works in another company gets it, so whoever asks finds out
-    /// (docs/duvidas-at.md, 5.9).
+    /// The person also works in another company of the same database. Each database only takes one, so nobody gets
+    /// this: it's a second protection, for the day when the first one fails.
     OnlyInstallation,
     LastAdministrator,
     UnknownCompany,
@@ -448,8 +447,8 @@ pub struct Staff {
     pub invitations: Vec<PendingInvitation>,
 }
 
-/// Someone of a company, for its administrators. Their name to sign in with isn't here, because it also works in
-/// other companies.
+/// Someone of a company, for its administrators. Their name to sign in with isn't here, because it's half of what
+/// someone needs to come in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Colleague {
     pub user: Uuid,

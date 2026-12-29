@@ -11,9 +11,9 @@ use open_fatura_motor::{
 };
 use serde::Deserialize;
 use serde_json::Value;
-use sqlx::postgres::{PgConnection, PgPool};
+use sqlx::postgres::{PgConnection, PgPool, PgRow};
 use sqlx::types::Json;
-use sqlx::{AssertSqlSafe, Connection, PgExecutor, Postgres, Row, Transaction};
+use sqlx::{AssertSqlSafe, Connection, Executor, PgExecutor, Postgres, Row, Transaction};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use uuid::Uuid;
@@ -158,8 +158,9 @@ pub async fn has_signed(
 pub async fn registered_keys(
     checks: impl PgExecutor<'_>,
 ) -> Result<BTreeMap<u32, Option<Vec<u8>>>, sqlx::Error> {
+    // Any other, which the tables don't take, is of no key. It can't keep the others from being compared.
     let versions: Vec<(i32, Option<Vec<u8>>)> =
-        sqlx::query_as("select version, public_key from signing_keys")
+        sqlx::query_as("select version, public_key from signing_keys where version > 0")
             .fetch_all(checks)
             .await?;
     let versions = versions.into_iter();
@@ -324,11 +325,55 @@ pub(crate) struct Found {
 }
 
 impl Found {
+    /// After each part of the check. One that can't get to the end because of what is in the tables is one more
+    /// problem, and the next ones are still checked.
+    pub async fn go_on(
+        &mut self,
+        tx: &mut PgConnection,
+        what: &str,
+        read: Result<(), sqlx::Error>,
+    ) -> Result<(), sqlx::Error> {
+        let Err(error) = read else {
+            return Ok(());
+        };
+        self.note(what, error)?;
+        // After an error, Postgres only goes on from here.
+        tx.execute("rollback to savepoint checking").await?;
+        Ok(())
+    }
+
+    /// An error that only what is in the tables can give is a problem. Gives back any other.
+    fn note(&mut self, what: &str, error: sqlx::Error) -> Result<(), sqlx::Error> {
+        if !comes_from_the_tables(&error) {
+            return Err(error);
+        }
+        // Nothing else of the error, which can have what is in the row.
+        let why = match &error {
+            sqlx::Error::ColumnDecode { index, .. } => index.trim_matches('"'),
+            sqlx::Error::Database(error) => &error.code().unwrap_or_default(),
+            _ => "?",
+        };
+        let problem = format!("{what}: can't be read to the end ({why})");
+        self.problems.push(problem);
+        Ok(())
+    }
+
+    /// The same as [`Self::go_on`], for what gives the first problem that it finds.
+    pub async fn add(
+        &mut self,
+        tx: &mut PgConnection,
+        what: &str,
+        looked: Result<Option<String>, sqlx::Error>,
+    ) -> Result<(), sqlx::Error> {
+        let read = looked.map(|problem| self.problems.extend(problem));
+        self.go_on(tx, what, read).await
+    }
+
     /// Whatever has a version that isn't one of these is a problem, and no key is missing here because of it. The
     /// first document of a version registers it, in the same transaction.
-    fn blame_unregistered(&mut self, registered: &[i32]) {
+    fn blame_unregistered(&mut self, registered: &[Option<i32>]) {
         for (version, name) in std::mem::take(&mut self.unknown_keys) {
-            if i32::try_from(version).is_ok_and(|it| registered.contains(&it)) {
+            if i32::try_from(version).is_ok_and(|it| registered.contains(&Some(it))) {
                 self.unknown_keys.push((version, name));
             } else {
                 let problem = format!("{name}: its key never signed anything");
@@ -369,6 +414,20 @@ impl Found {
 pub struct Checked {
     pub company: Uuid,
     pub result: Result<Vec<String>, IssueError>,
+}
+
+/// Why nothing was checked.
+#[derive(Debug)]
+pub enum CheckError {
+    Database(sqlx::Error),
+    /// There is something in the tables, and no company that it could be of. Nobody can sign in either.
+    NoCompany,
+}
+
+impl From<sqlx::Error> for CheckError {
+    fn from(error: sqlx::Error) -> Self {
+        Self::Database(error)
+    }
 }
 
 /// Checks the companies, without anyone being signed in. It can't issue anything.
@@ -523,15 +582,25 @@ impl Checker {
     }
 
     async fn companies(&self) -> Result<Vec<Uuid>, sqlx::Error> {
-        sqlx::query_scalar("select companies_to_check()")
+        let companies: Vec<Option<Uuid>> = sqlx::query_scalar("select companies_to_check()")
             .fetch_all(&self.pool)
-            .await
+            .await?;
+        Ok(companies.into_iter().flatten().collect())
+    }
+
+    /// Whether there is something in the tables, and not the company that it is of.
+    pub async fn has_lost_its_company(&self) -> Result<bool, sqlx::Error> {
+        let companies = self.companies().await?;
+        Ok(companies.is_empty() && !others(&mut *self.pool.acquire().await?).await?.is_empty())
     }
 
     /// Checks every company, as [`Self::verify`] does. This has to run when the application starts and
     /// once a day. An error in a company doesn't keep the next ones from being checked.
-    pub async fn verify_all(&self) -> Result<Vec<Checked>, sqlx::Error> {
+    pub async fn verify_all(&self) -> Result<Vec<Checked>, CheckError> {
         let mut checked = Vec::new();
+        if self.has_lost_its_company().await? {
+            return Err(CheckError::NoCompany);
+        }
         for company in self.companies().await? {
             let result = self.verify(company).await;
             checked.push(Checked { company, result });
@@ -547,16 +616,15 @@ impl Checker {
         Ok(checked)
     }
 
-    /// Checks every document and every cancellation of a company, and stops the company if one was
-    /// changed. Issuing only checks the last one of the series, and what a note corrects. Exporting
-    /// SAF-T also does this, except for what needs `signing_keys`.
+    /// Checks everything that a company issued and cancelled, and stops the company if something was changed.
+    /// Issuing only checks the last one of the series, and what a note corrects. Exporting SAF-T also does
+    /// this, except for the rows of other companies and for what needs `signing_keys`.
     ///
-    /// Gives the first problem of each series, the keys that never signed anything, and the first problem of the
-    /// cancellations. It's empty if
-    /// everything is intact.
+    /// Gives the first problem of each series, the keys that never signed anything, and the first problem of each
+    /// of the other things that are checked. It's empty if everything is intact.
     pub async fn verify(&self, company: Uuid) -> Result<Vec<String>, IssueError> {
         let tx = snapshot(&self.pool, company).await?;
-        let Err(mut found) = check_snapshot(&self.keys, tx).await else {
+        let Err(mut found) = check_snapshot(&self.keys, tx, Reach::Database).await else {
             return Ok(Vec::new());
         };
         // Apart from that transaction, because after an error Postgres answers nothing more in it.
@@ -565,7 +633,11 @@ impl Checker {
             .await;
         match registered {
             Ok(registered) => found.blame_unregistered(&registered),
-            Err(error) => found.ended = found.ended.or(Some(error)),
+            Err(error) => {
+                if let Err(error) = found.note("the registered keys", error) {
+                    found.ended = found.ended.or(Some(error));
+                }
+            }
         }
         if found.problems.is_empty() {
             return found.answer();
@@ -574,14 +646,30 @@ impl Checker {
     }
 }
 
-/// Checks the company as this transaction sees it. If it's intact, gives the transaction back, to go
-/// on reading the same. If not, gives what [`Found::stop`] needs.
+/// What is in the tables and isn't of this company. Each one has a database of its own.
+async fn others(tx: &mut PgConnection) -> Result<Vec<String>, sqlx::Error> {
+    let sql = "select table_name || ': ' || how_many || ' rows aren''t of this company'
+        from rows_of_other_companies()";
+    sqlx::query_scalar(sql).fetch_all(tx).await
+}
+
+/// What to look at. Whoever exports only sees their own company.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Reach {
+    Company,
+    Database,
+}
+
+/// Checks everything in `tx`, and gives it back if nothing was changed.
 pub(crate) async fn check_snapshot(
     keys: &Keys,
     mut tx: Transaction<'static, Postgres>,
+    reach: Reach,
 ) -> Result<Transaction<'static, Postgres>, Found> {
     let mut found = Found::default();
-    found.ended = check_everything(keys, &mut tx, &mut found).await.err();
+    found.ended = check_everything(keys, &mut tx, &mut found, reach)
+        .await
+        .err();
     let is_intact = found.problems.is_empty() && found.unknown_keys.is_empty();
     match is_intact && found.ended.is_none() {
         true => Ok(tx),
@@ -590,21 +678,104 @@ pub(crate) async fn check_snapshot(
     }
 }
 
+/// Whether only what is in the tables can give this error. The program never writes it, and the tables don't take
+/// it, so someone changed them. The other errors come from the connection, from the machine, or from a query that
+/// can't run, and say nothing about the documents.
+fn comes_from_the_tables(error: &sqlx::Error) -> bool {
+    match error {
+        // It isn't of the type that it has to be, such as null in a column that never is.
+        sqlx::Error::ColumnDecode { .. } | sqlx::Error::Decode(_) => true,
+        sqlx::Error::Database(error) => error.code().is_some_and(|code| {
+            // Two rows where there is only one (`cardinality_violation`), and a value that can't be read
+            // (`data_exception`), that is too big (`program_limit_exceeded`), or that the disk doesn't have as it
+            // was written (`data_corrupted` and `index_corrupted`).
+            let code = &*code;
+            code.starts_with("21")
+                || code.starts_with("22")
+                || matches!(code, "54000" | "XX001" | "XX002")
+        }),
+        _ => false,
+    }
+}
+
 async fn check_everything(
     keys: &Keys,
     tx: &mut PgConnection,
     found: &mut Found,
+    reach: Reach,
 ) -> Result<(), sqlx::Error> {
+    tx.execute("savepoint checking").await?;
+    let read = check_series(keys, tx, found).await;
+    found.go_on(tx, "the series", read).await?;
+    let looked = first_changed_cancellation(tx).await;
+    found.add(tx, "the cancellations", looked).await?;
+    let looked = first_line_left_behind(tx).await;
+    found.add(tx, "the lines", looked).await?;
+    let looked = first_there_twice(tx).await;
+    found.add(tx, "what is there twice", looked).await?;
+    for (what, sql) in LOGGED {
+        let looked = sqlx::query_scalar(sql).fetch_optional(&mut *tx).await;
+        found.add(tx, what, looked).await?;
+    }
+    changed_receipts(keys, tx, found).await?;
+    if reach == Reach::Database {
+        let read = others(tx).await.map(|it| found.problems.extend(it));
+        found.go_on(tx, "every table", read).await?;
+    }
+    Ok(())
+}
+
+/// What the log says that there is, and isn't there. It's the only place that knows about the last document of a
+/// series, if the series also forgot it.
+const LOGGED: [(&str, &str); 2] = [
+    (
+        "the log of the documents",
+        "select 'the document ' || coalesce(min(a.document_id::text), '?')
+             || ' was issued, and is gone. In all: ' || count(*)
+         from audit_log a
+         where a.company_id = current_company() and a.action = 'issued a document'
+             and not exists (
+                 select from documents d
+                 where d.company_id = current_company() and d.id = a.document_id
+             )
+         having count(*) > 0",
+    ),
+    (
+        "the log of the series",
+        "select 'the series ' || coalesce(a.details ->> 'kind', '?') || ' '
+             || coalesce(a.details ->> 'code', '?') || ' isn''t as it was created'
+         from audit_log a
+         where a.company_id = current_company() and a.action = 'created a series'
+             and not exists (
+                 select from series s
+                 where s.company_id = current_company() and s.id::text = a.details ->> 'series_id'
+                     and to_jsonb(s) @> (a.details - 'series_id')
+             )
+         order by 1 limit 1",
+    ),
+];
+
+/// Goes through every document of every series.
+async fn check_series(
+    keys: &Keys,
+    tx: &mut PgConnection,
+    found: &mut Found,
+) -> Result<(), sqlx::Error> {
+    // Neither the code of the AT nor the scheme for VAT is signed, but every document has them.
     let series = sqlx::query(
-        "select id, kind, code, last_number, (
-             select coalesce(max(number), 0) from documents
-             where company_id = current_company() and series_id = series.id
-         ) as last_document, last_saved_at is not distinct from (
-             select saved_at from documents
-             where company_id = current_company() and series_id = series.id
-                 and number = series.last_number
-         ) as same_time
-         from series where company_id = current_company() and kind <> 'RG' order by id",
+        "select s.id, s.kind, s.code, s.last_number, d.last_document, d.documents, d.of_another,
+             s.last_saved_at is not distinct from d.last_saved_at as same_time
+         from series s cross join lateral (
+             select coalesce(max(number), 0) as last_document, count(*) as documents,
+                 max(saved_at) filter (where number = s.last_number) as last_saved_at,
+                 count(*) filter (
+                     where atcud is distinct from s.validation_code || '-' || number
+                         or cash_vat is distinct from s.cash_vat
+                 ) as of_another
+             from documents where company_id = current_company() and series_id = s.id
+         ) d
+         where s.company_id = current_company() and s.kind is distinct from 'RG'
+         order by s.id",
     )
     .fetch_all(&mut *tx)
     .await?;
@@ -622,83 +793,98 @@ async fn check_everything(
         found.problems.push(problem);
     }
     for series in &series {
-        let id: Uuid = series.try_get("id")?;
-        let kind: &str = series.try_get("kind")?;
-        let code: &str = series.try_get("code")?;
-        let last_number: i64 = series.try_get("last_number")?;
-        let mut verifier = SeriesVerifier::new(kind, code, 1);
-        let last_document: i64 = series.try_get("last_document")?;
-        // This also finds documents missing from the end, which leave no trace in the chain.
-        let mut result = if last_document == last_number {
-            Ok(())
-        } else {
-            Err(Problem::Changed(format!(
-                "the series {kind} {code} is at {last_number}, but its last document is \
-                 {last_document}"
-            )))
-        };
-        let (mut after, mut unknown, mut previous) = (0, BTreeSet::new(), None);
-        while after < last_number && result.is_ok() {
-            // By number and not by how many, which would sort the rest of the series each time and leave out what
-            // is there twice. For `limit all`, see `Rows`.
-            let page = sqlx::query_scalar(
-                "select document_json(d) from documents d
-                 where d.company_id = current_company() and d.series_id = $1
-                     and d.number > $2 and d.number <= $2 + $3
-                 order by d.number limit all",
-            )
-            .bind(id)
-            .bind(after)
-            .bind(PAGE)
-            .fetch(&mut *tx);
-            let mut page = Rows::new(page);
-            let mut is_empty = true;
-            while let Some(Json(document)) = page.next().await? {
-                is_empty = false;
-                let checked = match unknown.is_empty() {
-                    true => check_next(keys, &mut verifier, &document),
-                    // The chain can't go on, but each one still says if the one before was changed.
-                    false => check(&document, previous.as_deref(), keys).map(drop),
-                };
-                previous = document["signature"].as_str().map(str::to_string);
-                match checked {
-                    Ok(()) => {}
-                    Err(Problem::UnknownKey(version)) => {
-                        if unknown.insert(version) {
-                            let name = document["document_number"].as_str().unwrap_or_default();
-                            found.unknown_keys.push((version, name.into()));
-                        }
-                    }
-                    Err(changed) => {
-                        result = Err(changed);
-                        break;
+        let name = name_of(series);
+        let looked = changed_document(keys, tx, found, series).await;
+        found.add(tx, &name, looked).await?;
+    }
+    Ok(())
+}
+
+/// Such as `the series FT A`, whatever it has there.
+pub(crate) fn name_of(series: &PgRow) -> String {
+    let text = |column| series.try_get(column).ok().flatten().unwrap_or("?");
+    format!("the series {} {}", text("kind"), text("code"))
+}
+
+/// The first document of a series that was changed, or that is missing.
+async fn changed_document(
+    keys: &Keys,
+    tx: &mut PgConnection,
+    found: &mut Found,
+    series: &PgRow,
+) -> Result<Option<String>, sqlx::Error> {
+    let id: Uuid = series.try_get("id")?;
+    let kind: &str = series.try_get("kind")?;
+    let code: &str = series.try_get("code")?;
+    let last_number: i64 = series.try_get("last_number")?;
+    let last_document: i64 = series.try_get("last_document")?;
+    // This also finds documents missing from the end, which leave no trace in the chain.
+    if last_document != last_number {
+        return Ok(Some(format!(
+            "the series {kind} {code} is at {last_number}, but its last document is {last_document}"
+        )));
+    }
+    let mut verifier = SeriesVerifier::new(kind, code, 1);
+    let (mut after, mut unknown, mut previous) = (0, BTreeSet::new(), None);
+    while after < last_number {
+        // By number and not by how many, which would sort the rest of the series each time and leave out what
+        // is there twice. For `limit all`, see `Rows`.
+        let page = sqlx::query_scalar(
+            "select document_json(d) from documents d
+             where d.company_id = current_company() and d.series_id = $1
+                 and d.number > $2 and d.number <= $2 + $3
+             order by d.number limit all",
+        )
+        .bind(id)
+        .bind(after)
+        .bind(PAGE)
+        .fetch(&mut *tx);
+        let mut page = Rows::new(page);
+        let mut is_empty = true;
+        while let Some(Json(document)) = page.next().await? {
+            is_empty = false;
+            let checked = match unknown.is_empty() {
+                true => check_next(keys, &mut verifier, &document),
+                // The chain can't go on, but each one still says if the one before was changed.
+                false => check(&document, previous.as_deref(), keys).map(drop),
+            };
+            previous = document["signature"].as_str().map(str::to_string);
+            match checked {
+                Ok(()) => {}
+                Err(Problem::UnknownKey(version)) => {
+                    if unknown.insert(version) {
+                        let name = document["document_number"].as_str().unwrap_or_default();
+                        found.unknown_keys.push((version, name.into()));
                     }
                 }
+                Err(Problem::Changed(what)) => return Ok(Some(what)),
             }
-            if is_empty {
-                result = Err(Problem::Changed(format!(
-                    "the series {kind} {code} has documents missing after {after}"
-                )));
-            }
-            after += PAGE;
         }
-        // Whoever issues next compares the clock with this time.
-        if result.is_ok() && !series.try_get::<bool, _>("same_time")? {
-            result = Err(Problem::Changed(format!(
-                "the series {kind} {code} doesn't have the time of its last document"
+        if is_empty {
+            return Ok(Some(format!(
+                "the series {kind} {code} has documents missing after {after}"
             )));
         }
-        match result {
-            Ok(()) => {}
-            Err(Problem::Changed(what)) => found.problems.push(what),
-            // It was noted above.
-            Err(Problem::UnknownKey(_)) => {}
-        }
+        after += PAGE;
     }
-    found.problems.extend(first_changed_cancellation(tx).await?);
-    found.problems.extend(first_line_left_behind(tx).await?);
-    changed_receipts(keys, tx, found).await?;
-    Ok(())
+    // As many as the last number, so the series has nothing besides the ones that were read.
+    let documents: i64 = series.try_get("documents")?;
+    if documents != last_number {
+        return Ok(Some(format!(
+            "the series {kind} {code} is at {last_number}, but it has {documents} documents"
+        )));
+    }
+    let of_another: i64 = series.try_get("of_another")?;
+    if of_another > 0 {
+        return Ok(Some(format!(
+            "{of_another} documents of the series {kind} {code} don't have its code from the AT, or its scheme \
+             for VAT"
+        )));
+    }
+    // Whoever issues next compares the clock with this time.
+    let same_time: bool = series.try_get("same_time")?;
+    Ok((!same_time)
+        .then(|| format!("the series {kind} {code} doesn't have the time of its last document")))
 }
 
 fn check_next(keys: &Keys, verifier: &mut SeriesVerifier, document: &Value) -> Result<(), Problem> {
@@ -751,7 +937,8 @@ async fn first_line_left_behind(tx: &mut PgConnection) -> Result<Option<String>,
     let Some(row) = row else {
         return Ok(None);
     };
-    let document: Uuid = row.try_get("document_id")?;
+    let document: Option<Uuid> = row.try_get("document_id")?;
+    let document = document.unwrap_or_default();
     let note: Option<String> = row.try_get("note")?;
     let invoice: Option<String> = row.try_get("invoice")?;
     Ok(Some(match note {
@@ -761,6 +948,51 @@ async fn first_line_left_behind(tx: &mut PgConnection) -> Result<Option<String>,
         }
         None => format!("the document {document} is gone, but not its lines"),
     }))
+}
+
+/// Looks for what each document or receipt can only have once, and for one that is there twice, or a series.
+async fn first_there_twice(tx: &mut PgConnection) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar(
+        "select coalesce(
+             (select min(document_number) from documents where company_id = current_company() and id = of),
+             (select min(document_number) from receipts where company_id = current_company() and id = of),
+             (select min('the series ' || kind || ' ' || code) from series
+              where company_id = current_company() and id = of),
+             of::text
+         ) || ': ' || what
+         from (
+             select document_id as of, 'its cancellation is there twice' as what
+             from cancellations where company_id = current_company()
+             group by document_id having count(*) > 1
+             union all
+             select receipt_id, 'its cancellation is there twice'
+             from receipt_cancellations where company_id = current_company()
+             group by receipt_id having count(*) > 1
+             union all
+             select id, 'it is there twice'
+             from series where company_id = current_company()
+             group by id having count(*) > 1
+             union all
+             select id, 'it is there twice'
+             from documents where company_id = current_company()
+             group by id having count(*) > 1
+             union all
+             select id, 'it is there twice'
+             from receipts where company_id = current_company()
+             group by id having count(*) > 1
+             union all
+             select document_id, 'the log has twice that somebody ' || action
+             from audit_log
+             where company_id = current_company() and document_id is not null
+                 and action in (
+                     'issued a document', 'cancelled a document', 'issued a receipt', 'cancelled a receipt'
+                 )
+             group by document_id, action having count(*) > 1
+         ) as twice
+         order by 1 limit 1",
+    )
+    .fetch_optional(tx)
+    .await
 }
 
 /// Goes through everything that was cancelled, according to the cancellations or to the log.

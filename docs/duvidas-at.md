@@ -12,7 +12,7 @@ Os textos oficiais não respondem a estas perguntas ou deixam mais do que uma le
 | 6 | Modo de formação e ficheiros da AT | Respondido a 28 de dezembro de 2026, em parte. Da 6.7 à 6.13 e a 6.15, por enviar |
 | 7 | Notas de crédito e de débito | Por enviar |
 
-**O que as respostas mudam, e ainda não está feito:** a assinatura dos recibos no papel (5.6), mais casas decimais e o arredondamento por taxa revisto (3.3 e 3.4), e séries novas se mudar quem produz o programa (6.14). E nada se abre ao público antes da certificação (6.1).
+**O que as respostas mudam, e ainda não está feito:** mais casas decimais e o arredondamento por taxa revisto (3.3 e 3.4), e séries novas se mudar quem produz o programa (6.14). E nada se abre ao público antes da certificação (6.1).
 
 **Por enviar não quer dizer que se vá enviar.** A AT respondeu que cabe ao produtor interpretar as normas, com competências próprias ou apoio especializado. As dúvidas que restam vão primeiro a um especialista.
 
@@ -181,7 +181,7 @@ A AT não respondeu: disse que cabe ao produtor interpretar. Fica a palavra-pass
 **Resposta, de 28 de dezembro de 2026:** "Com a publicação do DL n.º 28/2019, os recibos de qualquer tipo são DFR pelo que se lhes aplicam as mesmas regras de emissão. A assinatura (Hash) deverá ser mantida em base de dados e, quando a estrutura do SAF-T PT for alterada, será exportada para o campo correspondente. Entretanto, deverá constar da impressão e do código QR previsto na Portaria n.º 195/2020." DFR são os documentos fiscalmente relevantes.
 O Despacho (1.1) ainda diz que os recibos não se assinam. Seguimos a resposta, que é mais recente e mais estrita.
 A resposta não diz que campos se assinam. A Portaria n.º 363/2010 só os define para as tabelas 4.1 a 4.3 do SAF-T (artigos 6.º e 7.º), e os recibos estão na 4.4. Lemos "as mesmas regras" como os mesmos campos: a data (`TransactionDate`), a data e a hora de gravação (`SystemEntryDate`), o número (`PaymentRefNo`), o total (`GrossTotal`), que não desconta a retenção (Portaria n.º 302/2016, anexo I, 4.4.4.15.3), e a assinatura do recibo anterior da mesma série. Está em `servidor/src/receipt.rs`.
-**Por fazer:** o PDF do recibo, com os quatro caracteres e o código QR, e exportar a assinatura quando o SAF-T tiver um campo para ela. Falta também saber que frase leva: o Despacho pede "Emitido por programa certificado" nos documentos que não se assinam, "nomeadamente os recibos" (2.2.3), e "Processado por programa certificado" nos assinados (2.2.2). Lemos a segunda.
+O papel do recibo já leva os quatro caracteres e o código QR (`servidor/src/print.rs`). **Por fazer:** exportar a assinatura quando o SAF-T tiver um campo para ela. Falta também saber que frase leva, quando houver certificado: o Despacho pede "Emitido por programa certificado" nos documentos que não se assinam, "nomeadamente os recibos" (2.2.3), e "Processado por programa certificado" nos assinados (2.2.2). Lemos a segunda.
 
 **5.7. Um recibo fora do IVA de caixa pode juntar o IVA ao valor recebido, quando o programa sabe qual ele é?** A Portaria n.º 302/2016 define `CreditAmount` e `NetTotal` como valores sem impostos (4.4.4.14.5 e 4.4.4.15.2), mas só pede a taxa nos recibos que discriminem impostos (4.4.4.14.6). A pergunta frequente 2795 admite recibos que não os discriminam. Mas a 2794 manda pôr o valor recebido, com imposto zero, "nas situações em que não seja possível determinar os impostos". E os dois recibos `RG` do ficheiro de demonstração separam o IVA.
 Por agora, o valor é o que se recebeu, com o IVA lá dentro, e o imposto é zero. Os recibos que têm mesmo de separar o IVA, por causa do regime de IVA de caixa, recusam-se (Decreto-Lei n.º 71/2013, anexo, artigo 6.º, n.º 3). O campo L do código QR também existe para "recibos gerais sem discriminação de imposto". Está em `motor/src/saft/mod.rs`.
@@ -243,8 +243,12 @@ Por agora, sem certificado vai sempre `0`, e com certificado todos os documentos
 **6.7. O ficheiro de faturação de um só mês leva `F` ou `P` no campo do sistema contabilístico?** A Portaria n.º 302/2016 pede `P` nos ficheiros mensais das aplicações integradas, e diz que os das aplicações só de faturação têm "todas as tabelas anteriores" (anexo I, 1, alínea i)). Não é claro se isso inclui o `P`.
 Por agora, vai `F`. Está em `motor/src/saft/mod.rs`.
 
-**6.8. Um cliente com NIF que mudou de morada a meio do período tem um registo ou dois?** Só pode haver um registo por `CustomerID` (anexo I, 2.2.1). Para quem não deu o NIF, a AT pede um por cada identificação, "por exemplo nome ou morada" (pergunta frequente 2753). Não diz o que fazer quando há NIF.
-Por agora, tem um, com os dados da última venda. Está em `servidor/src/saft.rs`.
+**6.8. Um cliente com NIF que mudou de morada tem um registo ou dois, e com que dados?** Só pode haver um registo por `CustomerID` (anexo I, 2.2.1). Para quem não deu o NIF, a AT pede um por cada identificação, "por exemplo nome ou morada" (pergunta frequente 2753). Não diz o que fazer quando há NIF.
+A Portaria n.º 302/2016 quer na tabela os registos "movimentados no período" do "ficheiro de clientes", e os que só estão nos documentos (anexo I, 2.2). A pergunta frequente 2747 repete-o: "respetivas fichas acrescidas dos dados provenientes" da "documentação emitida". Lidas à letra, a base é a ficha, e os documentos juntam o que lhe falta. Nenhuma diz qual vale quando a ficha e a fatura não dizem o mesmo, nem se a ficha é a de hoje ou a do período.
+1. Se a ficha mudou depois da última fatura, o ficheiro leva a morada da ficha ou a da fatura?
+2. Se for a da ficha, o ficheiro de um período antigo muda quando ela muda?
+
+Por agora, tem um, com os dados da fatura mais recente que conta, entre as do período, as que as notas dele corrigem e as que os recibos dele liquidam. As fichas não entram, nem as dos artigos. Assim, o ficheiro de um período não muda porque alguém corrigiu uma ficha, e diz o mesmo que as faturas, que no SAF-T só levam o `CustomerID`. Está em `servidor/src/saft.rs`.
 
 **6.9. Um documento de formação de um programa sem certificado leva impressos os quatro caracteres da assinatura?** A Portaria n.º 363/2010 pede-os nos "documentos assinados", com o número do certificado (artigo 6.º, n.º 3), e o Despacho junta-os a "Processado por programa certificado" (2.2.2). Um programa sem certificado não pode escrever essa frase.
 Por agora, vão só os quatro caracteres, sem mais nada. Está em `servidor/src/print.rs`.

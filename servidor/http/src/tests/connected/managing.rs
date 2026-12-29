@@ -458,7 +458,6 @@ async fn only_administrators_manage_a_company() {
 #[tokio::test]
 async fn each_refusal_about_people_has_its_code() {
     let server = Connected::usual().await;
-    let elsewhere = Connected::usual().await;
     let mut chefe = Browser::with(&server, &server.company.chefe);
     let (me, ana) = (server.company.admin, server.company.user);
 
@@ -474,20 +473,9 @@ async fn each_refusal_about_people_has_its_code() {
     let body = invited("rita", "Outra", "member");
     let got = chefe.ask(Request::InvitePerson, body).await;
     got.refuses(Request::InvitePerson, Code::AlreadyInvited);
-    let (rita, _, id) = comes_in(&server, &code, "rita").await;
+    comes_in(&server, &code, "rita").await;
     let got = chefe.about(Request::WithdrawInvitation, invitation).await;
     got.refuses(Request::WithdrawInvitation, Code::InvitationUsed);
-
-    // She also works somewhere else, and an administrator here could get in there.
-    let code = invite(&elsewhere, "rita").await;
-    let code = open_fatura_servidor::Code::parse(&code).unwrap();
-    let session = session_in(rita.cookie.as_ref().unwrap()).unwrap();
-    let access = &server.services.access;
-    access.accept(&session, &code).await.unwrap();
-    for request in [Request::OfferRecovery, Request::RequireNewPassword] {
-        let got = chefe.about(request, id).await;
-        got.refuses(request, Code::OnlyInstallation);
-    }
 
     // From before there were names to sign in with.
     let old = Uuid::now_v7();

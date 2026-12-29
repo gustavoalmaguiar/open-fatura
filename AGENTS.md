@@ -163,6 +163,12 @@ gh run list --workflow sabotage-branch.yml
 gh run watch <número> --interval 60 --exit-status
 ```
 
+Se uma das máquinas falhar, por exemplo porque o site da AT não lhe respondeu, não peças tudo outra vez. O resumo diz quantas têm de voltar a correr, e este comando repete só essas partes e guarda os resultados das outras:
+
+```sh
+gh run rerun <número> --failed
+```
+
 Medir a exportação do SAF-T, com 100 mil documentos inventados. Leva alguns minutos e não deve haver mais nada a compilar.
 
 ```sh

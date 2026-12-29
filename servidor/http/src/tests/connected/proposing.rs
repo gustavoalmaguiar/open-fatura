@@ -39,14 +39,14 @@ async fn a_new_line_starts_with_what_is_known() {
 
     let got = ana.proposes(id, "date=2026-12-28").await;
     let first = got.answers(Request::ProposeLine);
-    let price = json!({"source": "record", "unit_price": "60", "sale": null});
+    let price = json!({"source": "record", "unit_price": "60", "sale": null, "changed_on": null});
     assert_eq!(
         (&first["price_options"], &first["ended_exemption"]),
         (&json!([price]), &Value::Null)
     );
     let vat = json!({"source": "record", "tax_region": "PT", "vat_category": "ISE",
         "vat_percent": "0", "exemption_code": "M07",
-        "exemption_mention": "Isento artigo 9.º do CIVA", "sale": null});
+        "exemption_mention": "Isento artigo 9.º do CIVA", "sale": null, "changed_on": null});
     assert_eq!(
         (&first["vat_options"][0], &first["date"]),
         (&vat, &json!("2026-12-28"))

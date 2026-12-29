@@ -495,6 +495,7 @@ export const examples = {
       "ended_exemption": null,
       "price_options": [
         {
+          "changed_on": null,
           "sale": {
             "date": "2026-12-28",
             "discount_percent": "10",
@@ -514,6 +515,7 @@ export const examples = {
           "unit_price": "45.00"
         },
         {
+          "changed_on": "2026-12-28",
           "sale": null,
           "source": "record",
           "unit_price": "50"
@@ -527,6 +529,7 @@ export const examples = {
       },
       "vat_options": [
         {
+          "changed_on": null,
           "exemption_code": null,
           "exemption_mention": null,
           "sale": {
@@ -1679,15 +1682,6 @@ export const problems: Record<T.Code, T.Problem> = {
   not_allowed: {
     "code": "not_allowed",
     "detail": "Não tem permissão para isto. Peça a um administrador da empresa.",
-    "errors": [],
-    "retry_after": null,
-    "status": 403,
-    "support_id": null,
-    "to_confirm": []
-  },
-  only_installation: {
-    "code": "only_installation",
-    "detail": "Não é possível mudar daqui o acesso desta pessoa. Peça-o a quem gere esta instalação do programa.",
     "errors": [],
     "retry_after": null,
     "status": 403,

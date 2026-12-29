@@ -36,7 +36,7 @@ O documento fica com o identificador do rascunho de onde veio. É isso que imped
 |---|---|---|
 | `open_fatura_owner` | Criar a base de dados de cada empresa, e criar e mudar as tabelas | Alterar ou apagar documentos, ver linhas sem dizer a empresa |
 | `open_fatura_app` | A aplicação | O mesmo, e também ver uma empresa sem a sessão de alguém que lá trabalhe, escrever diretamente em documentos ou em pessoas e empresas, ou mudar o último número de uma série |
-| `open_fatura_access` | Ser dona das funções que sabem quem trabalha em que empresa. Ninguém se liga com ela | Ler documentos, clientes, artigos ou rascunhos |
+| `open_fatura_access` | Ser dona das funções que sabem quem trabalha em que empresa. Ninguém se liga com ela | Ler documentos, clientes, artigos ou rascunhos. Dos documentos, só sabe de que empresa é cada linha, para a verificação contar as que são de outra |
 | `open_fatura_checks` | A verificação diária: listar as empresas e ler os documentos de uma de cada vez | Emitir, anular, ler clientes, rascunhos ou pessoas. Só escreve em `integrity_failures`, para parar uma empresa, e em `signing_keys`, para dizer uma vez que chave é uma versão antiga |
 
 **O programa confia em tudo o que está dentro de uma base da `open_fatura_owner`**, e corre o que lá encontrar com os direitos dela. Não restaures em nome dela uma cópia de origem duvidosa, nem dês a outra conta o direito de passar por ela.
@@ -256,7 +256,9 @@ Anular um recibo segue as mesmas regras de uma fatura, e o que ele liquidou volt
 
 Calcular `document_balance` para cada fatura demorava segundos numa empresa grande. Por isso, a lista escolhe primeiro com uma só conta para a empresa toda, e só calcula ao pormenor as que mostra e as que têm o IVA corrigido por uma nota de débito. O teste `the_list_says_the_same_as_each_document` compara as duas contas.
 
-**Por agora**, um recibo só diz a retenção no total. Se liquidar duas faturas, não fica escrito quanto foi retido em cada uma, e isso já não se pode acrescentar depois de emitido. Também ainda não há PDF de um recibo, nem recibos no regime de IVA de caixa. Um desconto dado no pagamento, ou uns cêntimos que faltem, só se resolvem com uma nota de crédito.
+**Por agora**, um recibo só diz a retenção no total. Se liquidar duas faturas, não fica escrito quanto foi retido em cada uma, e isso já não se pode acrescentar depois de emitido. Também ainda não há recibos no regime de IVA de caixa. Um desconto dado no pagamento, ou uns cêntimos que faltem, só se resolvem com uma nota de crédito.
+
+**O papel de um recibo** diz que não serve de fatura (Despacho, 1.2), que documentos se pagaram e quanto de cada um neste recibo, que pode ser só uma parte. Depois do total, e sem o mudar, vem o que o cliente reteve, com um nome que ninguém altera (2.2.7), e quanto entrou. Cada meio de pagamento, com o seu dia, vai à parte: se forem tantos que não caibam na página do total, vêm antes dele, porque o total só pode estar na última (2.2.11). A lei em que a retenção se apoia é a pessoa quem a escreve, e vai à parte. Se ficou tudo retido, o papel diz que se receberam 0,00 €. Quem dispensa a retenção tem lá a frase que a lei manda escrever (Código do IRS, artigo 101.º-B, n.º 2). O resto é como nas faturas: só a primeira impressão é o original, e as outras dizem que não são.
 
 ## Encontrar alterações
 
@@ -264,14 +266,22 @@ A assinatura da AT cobre a data, a hora, o número, o total e a assinatura anter
 
 - **Ao emitir**, confere-se só o último documento da série. Uma nota confere também a fatura e as notas que dizem corrigi-la. Anular uma fatura ou uma nota confere as mesmas.
 - **Ao pedir outra vez uma fatura já emitida**, confere-se essa fatura, porque pode ser para imprimir.
-- **`Checker::verify`** confere todos os documentos da empresa, a cadeia de assinaturas, a hora que cada série guarda do seu último documento e as anulações. Também procura documentos cuja série desapareceu, notas cuja fatura desapareceu e linhas que ficaram sem documento. `Checker::verify_all` faz isso a todas as empresas, e um erro numa não impede a verificação das outras. Tem de correr quando a aplicação arranca e uma vez por dia. Usa uma conta própria, com ligações que os pedidos de fora não alcançam. Exportar o SAF-T faz a mesma verificação, com a sessão de quem exporta, menos [o que depende de `signing_keys`](#uma-chave-trocada-ou-um-documento-alterado), que essa conta não lê. Quem a chama é o [programa que responde aos ecrãs](servidor-http.md#sem-ninguém-pedir).
+- **`Checker::verify`** confere tudo o que a empresa emitiu e anulou:
+  - cada documento e cada recibo, a cadeia de assinaturas de cada série e as anulações;
+  - que cada série tem tantos documentos como o seu último número, a hora do último, e o código da AT e o regime de IVA que eles levam;
+  - que tudo o que `audit_log` diz que foi emitido, e cada série que diz que foi criada, está nas tabelas e só uma vez;
+  - que nenhuma linha ficou sem documento, nenhuma nota sem fatura e nenhum documento sem série;
+  - que na base de dados não há nada de outra empresa.
+- **`Checker::verify_all`** faz isso às empresas da base de dados. Um erro numa não impede a verificação das outras, e uma base com documentos e sem a empresa deles deixa de abrir. Tem de correr quando a aplicação arranca e uma vez por dia. Usa uma conta própria, com ligações que os pedidos de fora não alcançam. Quem a chama é o [programa que responde aos ecrãs](servidor-http.md#sem-ninguém-pedir). Exportar o SAF-T também confere tudo, com a sessão de quem exporta, menos as linhas de outra empresa e [o que depende de `signing_keys`](#uma-chave-trocada-ou-um-documento-alterado), que essa conta não lê.
+- **Cada problema fica em `integrity_failures`**, com o documento ou a série a que diz respeito, para quem aloja saber onde olhar. A verificação diz o primeiro de cada série, e continua nas outras.
+- **Nem todos os erros param uma empresa** (`comes_from_the_tables`, em `integrity.rs`). Um valor que o programa nunca escreve e que as tabelas recusam só pode vir de uma alteração, ou de um disco estragado: a empresa pára, e o resto confere-se na mesma. Uma ligação que cai, uma máquina sem memória ou uma conta sem direitos não dizem nada sobre os documentos: a verificação dá erro e repete-se.
 - **Os documentos leem-se um a um.** Cada consulta pede até mil, mas o programa só tem um em memória, e o Postgres só faz os seguintes à medida que são lidos (`servidor/src/rows.rs`). Assim, a memória é a do maior documento, e não a de todos juntos. Os outros pedidos têm a sua vez entre dois documentos longos, ou ao fim de um milissegundo de documentos pequenos. O mesmo vale para os recibos, e para o que se confere antes de uma nota ou de um recibo.
 
 Uma anulação também guarda um resumo do seu conteúdo, que inclui a empresa e o documento. O mesmo resumo fica em `audit_log`. Sem isso, bastava apagar uma linha para uma fatura anulada parecer válida. Assim, a verificação encontra uma anulação apagada, mudada, passada para outro documento ou inventada. A aplicação não consegue escrever esse registo sem anular.
 
 Com os recibos é igual: cada um é assinado com o anterior da mesma série, e o resumo de cada um, e o de cada anulação, ficam também em `audit_log`. A verificação confere as assinaturas e ainda que não falta nenhum na série, que cada um está certo nas suas contas e que nenhum documento recebeu mais do que o seu total. As notas de crédito não entram nessa conta, porque uma devolução depois de paga não é um erro.
 
-O resumo não tem segredo. Quem conhecer o código e tiver acesso total ao servidor consegue mudar o nome de um cliente e refazer o resumo. O que a assinatura cobre, não consegue.
+O resumo não tem segredo, e por isso protege menos do que a assinatura: o que ela cobre, ninguém o muda sem a chave. O que falta está em [O que isto não resolve](#o-que-isto-não-resolve).
 
 Para voltar a emitir depois de uma falha, é preciso repor o documento original a partir de uma cópia e fechar a falha com o relatório técnico. Se só se fechar a falha, a verificação seguinte volta a parar a empresa.
 
@@ -285,7 +295,7 @@ Nos dois casos, a assinatura não bate certo com o documento. Mas uma chave troc
 | Outra chave, que já deu provas, fez a assinatura | A versão da chave foi alterada |
 | A chave dessa versão não está na configuração, e o número também não está em `signing_keys`, nem sequer sem chave. Nunca assinou nada | O documento foi alterado. Quem pára a empresa é a verificação que corre ao arrancar e todos os dias. Até lá, o documento não se mostra nem se exporta |
 | Nenhuma chave a fez, e a dessa versão já deu provas noutro documento | A assinatura foi alterada |
-| Nenhuma chave a fez, e a dessa versão ainda não deu provas. Só numa instalação antiga | Não se sabe. Se for ao arrancar, a empresa não abre até alguém [confirmar a chave](servidor-http.md#arrancar-e-parar). Se for com ele a correr, a empresa não pára, mas o documento não se mostra nem se emite a seguir a ele |
+| Nenhuma chave a fez, e a dessa versão ainda não deu provas. Só numa instalação antiga | Não se sabe. A empresa não abre, ou deixa de abrir no fim da verificação diária, até alguém [confirmar a chave](servidor-http.md#arrancar-e-parar). Não fica marcada como parada, mas o documento não se mostra nem se emite a seguir a ele |
 
 **Um número de versão é de uma só chave, para sempre.** As empresas usam as mesmas chaves, e cada base de dados compara-se com a mesma pasta em `OPEN_FATURA_KEYS`: a que tiver outra chave numa versão não abre. Se nessa base houver um documento assinado com a outra chave, e nenhuma empresa confirmar a que está na pasta, também não abrem as que ainda a podiam estrear, para não ficar com o número de outra. Sem esse documento, é só uma linha que alguém escreveu, e fecha apenas a empresa dela. Ainda pode acontecer em dois casos, e não se desfaz: se as bases que a desmentem não se conseguirem ler, ou entre duas procuras, que são de minuto a minuto. Se uma chave nova ficasse com o número de uma antiga, os documentos da antiga passavam a parecer alterados. Isto é uma conclusão nossa: o [Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf) só pede que as versões sejam números inteiros seguidos (2.1.3) e que o produtor comunique a mudança (2.1.4). Por isso, a base de dados guarda em `signing_keys` que chave é cada versão:
 
@@ -301,7 +311,7 @@ Uma chave dá provas quando é a que está registada ou, se ainda não houver ne
 
 Só a última linha deixa dúvidas, e só enquanto a versão estiver em `signing_keys` sem chave. É preciso que alguém tenha inventado uma assinatura, refeito o resumo, e que nenhum outro documento use essa chave. O documento seguinte da série tira a dúvida, porque a assinatura dele cobre a anterior.
 
-`Checker::wrong_keys` corre ao arrancar. Se faltar uma chave registada, ou se for outra, essa empresa não abre, e o programa só não arranca se nenhuma abrir. Se todas tiverem chave, não lê nenhum documento.
+`Checker::wrong_keys` corre ao arrancar e no fim de cada verificação diária. Se faltar uma chave registada, ou se for outra, essa empresa não abre, ou deixa de abrir, e as outras continuam. O programa só não arranca se nenhuma abrir. Se todas tiverem chave, não lê nenhum documento.
 
 Para as que não têm, procura a prova no primeiro e no último documento de cada série, para não atrasar quem está à espera: com 1000 empresas e 10 mil séries, demora 0,9 s na máquina das [medições](#medições). Se não a encontrar, a empresa não abre. Uma chave antiga que só apareça a meio das séries encontra-se na verificação de todos os documentos, que também não pára ninguém por isso.
 
@@ -319,8 +329,8 @@ Para as que não têm, procura a prova no primeiro e no último documento de cad
 - Todos os documentos com data no período. Os anulados também, com o estado `A`: contam no número de documentos, mas não nos totais (4.1.1 a 4.1.3). Um documento anulado depois de exportado aparece como anulado na exportação seguinte ([perguntas frequentes da AT](https://info.portaldasfinancas.gov.pt/pt/apoio_contribuinte/questoes_frequentes/Pages/faqs-00082.aspx), 2763).
 - Os recibos com data no período, na tabela `Payments` (4.4), anulados também. O valor é o que ficou pago, com o que o cliente reteve: 1000 € recebidos e 230 € retidos dão 1230 € (4.4.4.15.3). O imposto vai a zero, porque o recibo não o separa (2794 e [dúvida 5.7](duvidas-at.md)). Um mês pode só ter recibos, de faturas de meses anteriores.
 - **Em cada fatura, como foi paga** (`Payment`), pelos recibos que contam, mesmo os de depois do período: a AT pede o pagamento sempre que o programa o saiba, e só então (2783). O que o cliente reteve fica só no recibo ([dúvida 5.17](duvidas-at.md)). Por isso, o mesmo mês exportado mais tarde pode dizer mais. Se um recibo tiver várias faturas e o dinheiro tiver chegado de mais do que uma maneira, ou com retenção, ninguém sabe que parte foi de cada uma, e a fatura não diz nada ([dúvida 5.16](duvidas-at.md)). O recibo diz sempre tudo. Por isso, o que falta receber não se lê nas faturas, e quem somar as duas tabelas conta o mesmo dinheiro duas vezes.
-- Só os clientes, artigos e taxas que aparecem nesses documentos e recibos (2747), com os dados que lá estão, e não os das fichas de hoje.
-- **Um registo por cliente com NIF** (2.2.1), com os dados da fatura mais recente, entre as do período e as que as notas e os recibos dele repetem. Uma fatura anulada só conta se não houver outra, porque pode ter sido anulada por causa desses dados. Anular um recibo não muda nada aqui.
+- Só os clientes, artigos e taxas que aparecem nesses documentos e recibos (2747). Levam os dados que lá estão, e não os das fichas de hoje. Isto é leitura nossa: a Portaria e a mesma pergunta falam das fichas, a que se junta o que só está nos documentos ([dúvida 6.8](duvidas-at.md)).
+- **Um registo por cliente com NIF.** A Portaria não deixa haver dois com o mesmo `CustomerID` (2.2.1). É leitura nossa ([dúvida 6.8](duvidas-at.md)) que o nome e a morada são os da fatura mais recente, entre as do período, as que as notas dele corrigem e as que os recibos dele liquidam. Uma fatura anulada só conta se não houver outra, porque pode ter sido anulada por causa desses dados. Anular um recibo não muda nada aqui.
 - **Um registo por cada identificação sem NIF** (2753): se o nome ou a morada mudaram, são dois. O código junta o do cliente a um resumo desses dados, como `C2-9f3a12bc45de6789`. Assim, uma fatura de antes de o cliente ter NIF não parece ter sido emitida com ele, e leva sempre o mesmo código, seja qual for o período. Não se emite nada a um cliente que tenha um código com esta forma, porque os dois não caberiam no mesmo ficheiro.
 - **O tipo de um artigo** pode mudar entre documentos. Fica o da última venda.
 - **O cabeçalho leva os dados de quem produz o programa**, como os documentos de formação. Assim, o ficheiro nunca parece a faturação verdadeira da empresa ([dúvida 6.2](duvidas-at.md)). Quando houver faturas reais, tem de passar a levar os da empresa.
@@ -439,7 +449,7 @@ Um artigo pode ter um preço, uma categoria de IVA e um motivo de isenção habi
 | A lei já não tem o motivo de isenção na data da fatura | Esse não, e diz que motivo era. Fica o da ficha, se houver |
 | Ninguém sabe | Nada |
 
-**O preço e o IVA têm datas separadas na ficha.** Subir um preço em janeiro não pode pôr em dúvida o IVA de um cliente que nunca o teve. A venda seguinte fica a ser a mais recente, e por isso só se pergunta uma vez.
+**O preço e o IVA têm datas separadas na ficha.** Subir um preço em janeiro não pode pôr em dúvida o IVA de um cliente que nunca o teve. A venda seguinte fica a ser a mais recente, e por isso só se pergunta uma vez. A proposta traz o dia de cada uma, no fuso da empresa, para a pessoa saber desde quando a ficha diz aquilo. Uma ficha que nunca disse outra coisa não tem dia: preenchê-la pela primeira vez não fica registado.
 
 **Um motivo de isenção confirma-se sempre.** O motor só sabe em que datas a lei teve cada um, e compara-as com a data da fatura, como a validação. Se a empresa saiu do regime de isenção, ou se a autoliquidação ainda serve para aquela venda, só a pessoa sabe, e [o ecrã pergunta-lho](contrato.md#escrever-uma-linha).
 
@@ -689,10 +699,7 @@ A primeira vez que o programa correu demorou 358 ms, porque ainda não estava em
 - **Devolver pelo preço antigo.** Depois de um desconto, ainda se aceita a devolução de uma unidade pelo preço da fatura. O programa não segue o desconto de cada unidade, só garante que a soma nunca passa o valor da linha.
 - **Uma nota de crédito não alcança o que uma nota de débito acrescentou.** Para o corrigir, anula-se a nota de débito (7.3).
 - **Descontos por período sem fatura, faturas em papel e faturas de outros programas** ainda não se podem corrigir.
-- **Quem administra o servidor pode desligar as proteções.** Também pode apagar os últimos documentos de uma série e acertar o último número, e isso não deixa rasto na cadeia. São precisas cópias fora do servidor.
+- **Quem administra o servidor pode mudar tudo o que lá está**, incluindo as proteções e os registos com que a verificação compara. O que só existe nesse servidor não chega para dar por isso. Mostra-o o que já foi comunicado à AT, ou uma cópia guardada fora dele, e o programa ainda não compara com nenhum dos dois. É também assim com as anulações, que não são assinadas porque a lei só prevê assinar documentos, com o que a assinatura de uma fatura ou de um recibo não cobre, como o nome do cliente ou a forma de pagamento, e com a data em que se fecha uma série, que ainda nada no programa escreve.
 - **Falta de corrente.** Os testes matam todos os processos do Postgres a meio de emissões, mas não desligam a máquina. A gravação segura no disco depende do Postgres e do disco.
-- **Uma chave pública errada na configuração** faz com que todos os documentos pareçam alterados, e as empresas param. Nenhum documento se estraga, mas é preciso corrigir a chave e fechar cada falha à mão.
-- **Apagar uma anulação e o seu registo em `audit_log`** faz a fatura parecer válida outra vez, sem deixar rasto. As anulações não são assinadas: a lei só prevê assinar documentos. São precisas cópias fora do servidor.
-- **O que a assinatura de um recibo não cobre**, como a forma de pagamento ou o nome do cliente, só está protegido pelo resumo, como nas faturas. Quem puder escrever nas tabelas e em `audit_log`, e conhecer o código, pode mudá-lo sem se notar. São precisas cópias fora do servidor.
 - **Registar o que se devolveu ao cliente.** O programa diz quanto há a devolver, mas não sabe se já foi devolvido.
 - **Cópias de segurança e recuperação** (Despacho, 2.5 e 3.1.2) ficam para um pull request próprio.

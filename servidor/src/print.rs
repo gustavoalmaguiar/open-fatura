@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use crate::access::{Session, begin_for};
-use crate::document::{Document, DocumentLine, Issued};
+use crate::document::{Document, DocumentLine, Issued, kind_of};
 use crate::integrity::Stored;
 use crate::issue::{FINAL_CONSUMER, FINAL_CONSUMER_NIF, IssueError, Issuer, qr_message, refuse};
+use crate::receipt::{IssuedReceipt, Receipt, StoredReceipt};
 use crate::saft::decimal;
-use open_fatura_motor::saft::{Address, InvoiceType, SaftError};
+use open_fatura_motor::saft::{Address, Customer, InvoiceType, SaftError};
 use open_fatura_motor::{Decimal, printed_characters, to_cents};
 use open_fatura_servidor_protocol::printing::{
     LARGEST_PDF, LONGEST_REASON, PATIENCE, PROGRAMS, REFUSED, Row as SheetRow, Sheet, is_whole,
@@ -76,7 +77,14 @@ pub struct PrintRequest<'a> {
     pub company: Uuid,
     /// Of anyone in the company, even someone who only reads.
     pub session: &'a Session,
+    /// Or the receipt.
     pub document: Uuid,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Kind {
+    Document,
+    Receipt,
 }
 
 /// The PDF of a document.
@@ -171,16 +179,34 @@ impl Issuer {
         program: &PrintingProgram,
         request: PrintRequest<'_>,
     ) -> Result<Printed, IssueError> {
+        self.print_one(program, request, Kind::Document).await
+    }
+
+    /// The same for a receipt.
+    pub async fn print_receipt(
+        &self,
+        program: &PrintingProgram,
+        request: PrintRequest<'_>,
+    ) -> Result<Printed, IssueError> {
+        self.print_one(program, request, Kind::Receipt).await
+    }
+
+    async fn print_one(
+        &self,
+        program: &PrintingProgram,
+        request: PrintRequest<'_>,
+        kind: Kind,
+    ) -> Result<Printed, IssueError> {
         loop {
             // Nothing is locked while the program runs. It can take seconds, and someone may want to
             // cancel the document or correct it.
-            let (tx, seen) = self.look(request).await?;
+            let (tx, seen) = self.look(request, kind).await?;
             tx.commit().await?;
             let pdf = program
-                .run(&sheet(&seen.issued, seen.is_original)?)
+                .run(&seen.sheet()?)
                 .await
                 .map_err(IssueError::Printing)?;
-            let (mut tx, now) = self.look(request).await?;
+            let (mut tx, now) = self.look(request, kind).await?;
             if !now.is_like(&seen) {
                 // In the meantime someone else got the original, or cancelled the document. This PDF
                 // doesn't say so, and is never given to anyone. Each of them happens only once.
@@ -189,17 +215,21 @@ impl Issuer {
             if now.is_original {
                 sqlx::query(
                     "insert into audit_log (company_id, user_code, action, details)
-                     values ($1, $2, 'printed the original', jsonb_build_object('document_id', $3))",
+                     values ($1, $2, $4, jsonb_build_object('document_id', $3))",
                 )
                 .bind(request.company)
-                .bind(now.user_code)
+                .bind(&now.user_code)
                 .bind(request.document)
+                .bind(match kind {
+                    Kind::Document => "printed the original",
+                    Kind::Receipt => "printed the original receipt",
+                })
                 .execute(&mut *tx)
                 .await?;
             }
             tx.commit().await?;
             return Ok(Printed {
-                document_number: now.issued.document.document_number,
+                document_number: now.number().into(),
                 pdf,
                 is_original: now.is_original,
             });
@@ -211,46 +241,77 @@ impl Issuer {
     async fn look(
         &self,
         request: PrintRequest<'_>,
+        kind: Kind,
     ) -> Result<(Transaction<'static, Postgres>, Seen), IssueError> {
         let PrintRequest {
             company, document, ..
         } = request;
         let mut tx = begin_for(&self.pool, company, request.session).await?;
         // Whoever cancels it, or prints it too, waits.
-        let row = sqlx::query("select * from lock_document($1)")
+        let lock = match kind {
+            Kind::Document => "select * from lock_document($1)",
+            Kind::Receipt => "select * from lock_receipt($1)",
+        };
+        let row = sqlx::query(lock).bind(document).fetch_one(&mut *tx).await?;
+        let user_code = row.try_get("user_code")?;
+        let checked = match kind {
+            Kind::Document => {
+                let stored: Option<Json<Stored>> = row.try_get("issued")?;
+                let Json(stored) = stored.ok_or(IssueError::NotFound)?;
+                stored.check(&self.keys).map(Paper::Document)
+            }
+            Kind::Receipt => {
+                let stored: Option<Json<StoredReceipt>> = row.try_get("issued")?;
+                let Json(stored) = stored.ok_or(IssueError::NotFound)?;
+                stored.check(&self.keys).map(Paper::Receipt)
+            }
+        };
+        let paper = match checked {
+            Ok(paper) => paper,
+            Err(problem) => return Err(refuse(tx, company, problem).await?),
+        };
+        // A receipt and a document can have the same identifier.
+        let printed = match kind {
+            Kind::Document => {
+                "select exists (
+                     select from audit_log where company_id = current_company() and document_id = $1
+                         and action = 'printed the original'
+                 )"
+            }
+            Kind::Receipt => "select is_receipt_printed($1)",
+        };
+        let was_printed: bool = sqlx::query_scalar(printed)
             .bind(document)
             .fetch_one(&mut *tx)
             .await?;
-        let user_code = row.try_get("user_code")?;
-        let stored: Option<Json<Stored>> = row.try_get("issued")?;
-        let Json(stored) = stored.ok_or(IssueError::NotFound)?;
-        let issued = match stored.check(&self.keys) {
-            Ok(issued) => issued,
-            Err(problem) => return Err(refuse(tx, company, problem).await?),
-        };
-        let was_printed: bool = sqlx::query_scalar(
-            "select exists (
-                 select from audit_log where company_id = current_company() and document_id = $1
-                     and action = 'printed the original'
-             )",
-        )
-        .bind(document)
-        .fetch_one(&mut *tx)
-        .await?;
-        let is_original = !was_printed && issued.cancellation.is_none();
+        let is_original = !was_printed && !paper.is_cancelled();
         let seen = Seen {
             user_code,
-            issued,
+            paper,
             is_original,
         };
         Ok((tx, seen))
     }
 }
 
-/// A document as it is in the database, and who wants to print it.
+enum Paper {
+    Document(Issued),
+    Receipt(IssuedReceipt),
+}
+
+impl Paper {
+    fn is_cancelled(&self) -> bool {
+        match self {
+            Self::Document(issued) => issued.cancellation.is_some(),
+            Self::Receipt(issued) => issued.cancellation.is_some(),
+        }
+    }
+}
+
+/// A document or a receipt as it is in the database, and who wants to print it.
 struct Seen {
     user_code: String,
-    issued: Issued,
+    paper: Paper,
     /// Nobody has the original yet, and it isn't cancelled.
     is_original: bool,
 }
@@ -258,29 +319,170 @@ struct Seen {
 impl Seen {
     /// Whether a PDF of the other one still says the truth. The rest of a document never changes.
     fn is_like(&self, other: &Self) -> bool {
-        let is_cancelled = |it: &Self| it.issued.cancellation.is_some();
-        self.is_original == other.is_original && is_cancelled(self) == is_cancelled(other)
+        self.is_original == other.is_original
+            && self.paper.is_cancelled() == other.paper.is_cancelled()
+    }
+
+    fn number(&self) -> &str {
+        match &self.paper {
+            Paper::Document(issued) => &issued.document.document_number,
+            Paper::Receipt(issued) => &issued.receipt.document_number,
+        }
+    }
+
+    fn sheet(&self) -> Result<Sheet, IssueError> {
+        // Every series is for training (1.5). The certificate is never mentioned, because there is none.
+        let mut notices = vec!["Documento emitido para fins de Formação"];
+        if matches!(self.paper, Paper::Receipt(_)) {
+            // For everything in table 4.4 of SAF-T (1.2).
+            notices.push("Este documento não serve de fatura");
+        }
+        if self.paper.is_cancelled() {
+            notices.push("DOCUMENTO ANULADO");
+        }
+        if !self.is_original {
+            notices.push("2.ª via, não é o original");
+        }
+        let notices = notices.into_iter().map(Into::into).collect();
+        match &self.paper {
+            Paper::Document(issued) => sheet(&issued.document, notices),
+            Paper::Receipt(issued) => receipt_sheet(&issued.receipt, notices),
+        }
+    }
+}
+
+const WATERMARK: &str = "FORMAÇÃO";
+
+/// The four characters say nothing by themselves. Whether they go in a document of a program with no
+/// certificate is an open question (docs/duvidas-at.md, 6.9).
+fn printed(signature: &str) -> Result<String, IssueError> {
+    let hash = IssueError::Invalid(SaftError::InvalidField("Hash"));
+    printed_characters(signature).ok_or(hash)
+}
+
+/// Every word of a receipt. No law has a list of them, as the Código do IVA has for invoices. There are the ones
+/// for every document of the program (Despacho n.º 8632/2014, 1.2 and 2.2, and Portaria n.º 195/2020), the ones that
+/// waive the tax (Código do IRS, article 101-B(2)), and what makes it a receipt: who received what, and for what.
+fn receipt_sheet(receipt: &Receipt, notices: Vec<String>) -> Result<Sheet, IssueError> {
+    let mut carried = Decimal::ZERO;
+    let mut rows = Vec::with_capacity(receipt.lines.len());
+    for line in &receipt.lines {
+        let kind = kind_of(&line.document_number).and_then(title);
+        let kind = kind.ok_or(SaftError::InvalidField("OriginatingON"))?;
+        carried = add(carried, decimal(&line.amount, "CreditAmount")?)?;
+        rows.push(SheetRow {
+            cells: vec![
+                format!("{kind} {}", line.document_number),
+                line.document_date.clone(),
+                euros(&line.amount)?,
+            ],
+            carried: money(carried),
+        });
+    }
+    // The tax is after the total, and doesn't change it. Nobody can change what the field is called (2.2.7), so the
+    // law that the user wrote goes apart. There is one field for each tax, or a long list would push the total away
+    // from the last page.
+    let mut after_total = Vec::new();
+    let mut reasons = Vec::new();
+    for (kind, tax) in [("IRS", "IRS"), ("IRC", "IRC"), ("IS", "Imposto do Selo")] {
+        let of_this: Vec<_> = receipt
+            .withholdings
+            .iter()
+            .filter(|it| it.kind == kind)
+            .collect();
+        let name = format!("Retenção na fonte de {tax}");
+        let mut sum = Decimal::ZERO;
+        for withheld in &of_this {
+            sum = add(sum, decimal(&withheld.amount, "WithholdingTaxAmount")?)?;
+            // Without its amount, which can't be before the total, and these can.
+            reasons.push(format!("{name}: {}", withheld.description));
+        }
+        if !of_this.is_empty() {
+            after_total.push((name, money(sum)));
+        }
+    }
+    reasons.extend(receipt.waives_withholding.then(|| WAIVER.to_string()));
+    // Also when nothing did, because the total alone looks like what came in.
+    after_total.push(("Recebido".into(), euros(&receipt.totals().received)?));
+    let mut payments = Vec::with_capacity(receipt.payments.len());
+    for payment in &receipt.payments {
+        // They can go under the documents, and can't look like some more of them.
+        let name = format!(
+            "Recebido {}, {}",
+            mechanism(&payment.mechanism)?,
+            payment.date
+        );
+        payments.push((name, euros(&payment.amount)?));
+    }
+    Ok(Sheet {
+        title: "Recibo".into(),
+        number: receipt.document_number.clone(),
+        date: receipt.date.clone(),
+        issuer: vec![
+            receipt.issuer_name.clone(),
+            receipt.issuer_address.clone(),
+            format!("{} {}", receipt.issuer_postal_code, receipt.issuer_city),
+            format!("NIF {}", receipt.issuer_nif),
+        ],
+        notices,
+        watermark: WATERMARK.into(),
+        customer: customer(&receipt.customer()),
+        details: Vec::new(),
+        columns: ["Documento", "Data", "Pago neste recibo"]
+            .map(Into::into)
+            .into(),
+        rows,
+        nothing_carried: euros("0")?,
+        // It doesn't separate the VAT (docs/duvidas-at.md, 5.7).
+        taxes: Vec::new(),
+        reasons,
+        totals: vec![("Total".into(), euros(&receipt.total)?)],
+        after_total,
+        payments,
+        signature: printed(&receipt.signature)?,
+        atcud: format!("ATCUD:{}", receipt.atcud),
+        qr: receipt.qr_message()?,
+    })
+}
+
+/// Whoever doesn't want the tax withheld has to write exactly this (Código do IRS, article 101-B(2)).
+const WAIVER: &str = "Sem retenção, nos termos do n.º 1 do artigo 101.º-B do Código do IRS.";
+
+/// As in Portaria n.º 302/2016, annex I, 4.4.4.10.1, but shorter.
+fn mechanism(code: &str) -> Result<&'static str, SaftError> {
+    Ok(match code {
+        "CC" => "por cartão de crédito",
+        "CD" => "por cartão de débito",
+        "CH" => "por cheque",
+        "CI" => "por crédito documentário internacional",
+        "CO" => "por cheque ou cartão oferta",
+        "CS" => "por compensação de saldos",
+        "DE" => "em dinheiro eletrónico",
+        "LC" => "por letra comercial",
+        "MB" => "por referência Multibanco",
+        "NU" => "em numerário",
+        "OU" => "por outro meio",
+        "PR" => "por permuta de bens",
+        "TB" => "por transferência bancária ou débito direto",
+        "TR" => "em títulos de compensação extrassalarial",
+        _ => return Err(SaftError::InvalidField("PaymentMechanism")),
+    })
+}
+
+fn title(kind: InvoiceType) -> Option<&'static str> {
+    match kind {
+        InvoiceType::Invoice => Some("Fatura"),
+        InvoiceType::CreditNote => Some("Nota de crédito"),
+        InvoiceType::DebitNote => Some("Nota de débito"),
+        _ => None,
     }
 }
 
 /// Every word of a document. The law asks for them in the Código do IVA, article 36, and in the
 /// Despacho n.º 8632/2014, 2.2. How the page looks isn't here (docs/duvidas-at.md, 2.7).
-fn sheet(issued: &Issued, is_original: bool) -> Result<Sheet, IssueError> {
-    let document = &issued.document;
-    let title = match document.kind() {
-        Some(InvoiceType::Invoice) => "Fatura",
-        Some(InvoiceType::CreditNote) => "Nota de crédito",
-        Some(InvoiceType::DebitNote) => "Nota de débito",
-        _ => return Err(SaftError::InvalidField("InvoiceType").into()),
-    };
-    // Every series is for training (1.5). The certificate is never mentioned, because there is none.
-    let mut notices = vec!["Documento emitido para fins de Formação"];
-    if issued.cancellation.is_some() {
-        notices.push("DOCUMENTO ANULADO");
-    }
-    if !is_original {
-        notices.push("2.ª via, não é o original");
-    }
+fn sheet(document: &Document, notices: Vec<String>) -> Result<Sheet, IssueError> {
+    let title = document.kind().and_then(title);
+    let title = title.ok_or(SaftError::InvalidField("InvoiceType"))?;
     let mut reasons = Vec::new();
     let (columns, rows) = if document.lines.iter().any(|it| it.charged_vat.is_some()) {
         vat_rows(document, &mut reasons)?
@@ -296,10 +498,6 @@ fn sheet(issued: &Issued, is_original: bool) -> Result<Sheet, IssueError> {
         let rate = rate(&tax.vat_percent, &tax.tax_region)?;
         taxes.push(vec![rate, euros(&tax.base)?, euros(&tax.vat)?]);
     }
-    // The four characters say nothing by themselves. Whether they go in a document of a program with
-    // no certificate is an open question (docs/duvidas-at.md, 6.9).
-    let signature = printed_characters(&document.signature)
-        .ok_or(IssueError::Invalid(SaftError::InvalidField("Hash")))?;
     let texts = |it: Vec<&str>| it.into_iter().map(Into::into).collect();
     Ok(Sheet {
         title: title.into(),
@@ -311,9 +509,9 @@ fn sheet(issued: &Issued, is_original: bool) -> Result<Sheet, IssueError> {
             format!("{} {}", document.issuer_postal_code, document.issuer_city),
             format!("NIF {}", document.issuer_nif),
         ],
-        notices: texts(notices),
-        watermark: "FORMAÇÃO".into(),
-        customer: customer(document),
+        notices,
+        watermark: WATERMARK.into(),
+        customer: customer(&document.customer()),
         details: details(document),
         columns: texts(columns),
         rows,
@@ -325,37 +523,39 @@ fn sheet(issued: &Issued, is_original: bool) -> Result<Sheet, IssueError> {
             ("IVA".into(), euros(&document.vat)?),
             ("Total".into(), euros(&document.gross)?),
         ],
-        signature,
+        after_total: Vec::new(),
+        payments: Vec::new(),
+        signature: printed(&document.signature)?,
         atcud: format!("ATCUD:{}", document.atcud),
         qr: qr_message(document, &document.motor_totals()?)?,
     })
 }
 
 /// Without the words that only SAF-T needs for what isn't known.
-fn customer(document: &Document) -> Vec<String> {
+fn customer(customer: &Customer<'_>) -> Vec<String> {
     let unknown = Address::UNKNOWN;
     let known = |text: &str, unknown: &str| (text != unknown).then(|| text.to_string());
     let place = [
-        known(&document.customer_postal_code, unknown.postal_code),
-        known(&document.customer_city, unknown.city),
-        known(&document.customer_country, unknown.country)
+        known(customer.address.postal_code, unknown.postal_code),
+        known(customer.address.city, unknown.city),
+        known(customer.address.country, unknown.country)
             .filter(|country| country != "PT")
             .map(|country| format!("({country})")),
     ];
     let place = place.into_iter().flatten().collect::<Vec<_>>().join(" ");
     let mut lines: Vec<_> = [
-        known(&document.customer_name, FINAL_CONSUMER),
-        known(&document.customer_address, unknown.detail),
+        known(customer.name, FINAL_CONSUMER),
+        known(customer.address.detail, unknown.detail),
         Some(place).filter(|it| !it.is_empty()),
     ]
     .into_iter()
     .flatten()
     .collect();
-    lines.push(if document.customer_nif == FINAL_CONSUMER_NIF {
+    lines.push(if customer.tax_id == FINAL_CONSUMER_NIF {
         // Despacho n.º 8632/2014, 2.2.5.
         FINAL_CONSUMER.to_string()
     } else {
-        format!("NIF {}", document.customer_nif)
+        format!("NIF {}", customer.tax_id)
     });
     lines
 }
