@@ -702,12 +702,16 @@ async fn only_public_counts() {
         "drop schema open_fatura_owner cascade; alter table documents enable row level security;
         create aggregate newest(text) (sfunc = textcat, stype = text);
         create operator === (leftarg = uuid, rightarg = uuid, function = uuid_eq);
-        create rule quiet as on update to series do instead nothing";
+        create rule quiet as on update to series do instead nothing;
+        create schema more; create table more.series () inherits (public.series);
+        alter table deleted_drafts set unlogged";
     admin.execute(more).await.unwrap();
     let found = crate::databases::differences(database, &database.named("outra")).await;
     let expected = [
         "a função public.newest(text)",
         "a regra quiet de series",
+        "a tabela deleted_drafts",
+        "a tabela public.series, com as linhas de more.series",
         "o operador public.===(uuid,uuid)",
     ];
     assert_eq!(Vec::from_iter(found.unwrap()), expected);
