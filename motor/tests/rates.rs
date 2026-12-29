@@ -104,6 +104,19 @@ fn finds_a_reason_by_its_code() {
 }
 
 #[test]
+fn a_reverse_charge_depends_on_the_customer() {
+    for reason in ExemptionReason::all() {
+        let depends = reason.depends_on_customer();
+        if reason.mention() == "IVA - autoliquidação" {
+            assert!(depends, "{}", reason.code());
+        } else {
+            let about_the_sale = ["M05", "M16", "M44", "M46"].contains(&reason.code());
+            assert_eq!(depends, about_the_sale, "{}", reason.code());
+        }
+    }
+}
+
+#[test]
 fn the_saft_text_fits_the_official_schema() {
     for reason in ExemptionReason::all() {
         let length = reason.saft_text().chars().count();

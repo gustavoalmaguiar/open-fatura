@@ -48,9 +48,6 @@ codes! {
     MustChangePassword 403 "Antes de continuar, tem de mudar a palavra-passe.",
     /// The role of the person doesn't allow it.
     NotAllowed 403 "Não tem permissão para isto. Peça a um administrador da empresa.",
-    /// The person also works in another company. The text doesn't say why, but whoever asks can find out
-    /// (docs/duvidas-at.md, 5.9).
-    OnlyInstallation 403 "Não é possível mudar daqui o acesso desta pessoa. Peça-o a quem gere esta instalação do programa.",
     /// The request came from another site.
     OtherSite 403 "O pedido veio de outro endereço. Abra o programa no endereço habitual e tente outra vez.",
     /// Also a company that the person isn't in, so that nobody can find out which ones exist.
@@ -208,6 +205,8 @@ field_codes! {
     OnlyWithoutVat "Só uma linha sem IVA tem motivo de isenção. Retire-o ou mude o tipo de IVA.",
     NotValidOnDate "Este motivo de isenção não vale nesta data. Escolha outro.",
     MarginScheme "Os regimes da margem de lucro ainda não são suportados.",
+    /// Only in the record of a product.
+    DependsOnCustomer "Este motivo depende de quem compra, e não do artigo. Escolha-o na linha da fatura.",
     /// The QR code only has room for three.
     TooManyRegions "O documento tem mais de três regiões de IVA. Divida-o.",
     TooLarge "O total é demasiado alto para um só documento. Divida-o.",

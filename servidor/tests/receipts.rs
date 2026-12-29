@@ -1033,7 +1033,7 @@ async fn only_an_administrator_cancels_a_receipt() {
     assert!(matches!(result, Err(IssueError::NotAllowed)), "{result:?}");
     let request = it.cancel_request(receipt.id, &company.chefe);
     let mut app = it.it.server.connect(APP).await;
-    let takes = company.takes_original(receipt.id);
+    let takes = company.takes_receipt(receipt.id);
     company.run(&mut app, &takes).await.unwrap();
     let seen = CancelReceiptRequest {
         original_printed: true,

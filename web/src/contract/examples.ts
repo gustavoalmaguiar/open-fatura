@@ -445,7 +445,12 @@ export const examples = {
           "description": "Hora de consultoria",
           "id": "01980000-0000-7000-c000-000000000001",
           "kind": "S",
-          "unit": "h"
+          "unit": "h",
+          "usual": {
+            "exemption_code": null,
+            "unit_price": "50",
+            "vat_category": "NOR"
+          }
         }
       ],
       "next": null
@@ -459,9 +464,10 @@ export const examples = {
     },
     "revision": null,
     "status": 200
-  } satisfies Example<T.Search, null, T.Page<T.Product>>,
+  } satisfies Example<T.Search, null, T.Page<T.ListedProduct>>,
   getProduct: {
     "answer": {
+      "dropped_price": null,
       "has_documents": true,
       "product": {
         "code": "HORA",
@@ -470,7 +476,12 @@ export const examples = {
         "kind": "S",
         "unit": "h"
       },
-      "revision": 2
+      "revision": 2,
+      "usual": {
+        "exemption_code": null,
+        "unit_price": "50",
+        "vat_category": "NOR"
+      }
     },
     "body": null,
     "path": "/app/companies/01980000-0000-7000-8000-000000000001/products/01980000-0000-7000-c000-000000000001",
@@ -478,8 +489,81 @@ export const examples = {
     "revision": null,
     "status": 200
   } satisfies Example<null, null, T.SavedProduct>,
+  proposeLine: {
+    "answer": {
+      "date": "2026-12-28",
+      "ended_exemption": null,
+      "price_options": [
+        {
+          "sale": {
+            "date": "2026-12-28",
+            "discount_percent": "10",
+            "document": {
+              "document_number": "FT FORMACAO/7",
+              "id": "01980000-0000-7000-a000-000000000001"
+            },
+            "exemption_code": null,
+            "quantity": "10",
+            "tax_region": "PT",
+            "unit": "h",
+            "unit_price": "45.00",
+            "vat_category": "NOR",
+            "vat_percent": "23"
+          },
+          "source": "last_sale",
+          "unit_price": "45.00"
+        },
+        {
+          "sale": null,
+          "source": "record",
+          "unit_price": "50"
+        }
+      ],
+      "tax_point_date": "2026-12-28",
+      "usual": {
+        "exemption_code": null,
+        "unit_price": "50",
+        "vat_category": "NOR"
+      },
+      "vat_options": [
+        {
+          "exemption_code": null,
+          "exemption_mention": null,
+          "sale": {
+            "date": "2026-12-28",
+            "discount_percent": "10",
+            "document": {
+              "document_number": "FT FORMACAO/7",
+              "id": "01980000-0000-7000-a000-000000000001"
+            },
+            "exemption_code": null,
+            "quantity": "10",
+            "tax_region": "PT",
+            "unit": "h",
+            "unit_price": "45.00",
+            "vat_category": "NOR",
+            "vat_percent": "23"
+          },
+          "source": "last_sale",
+          "tax_region": "PT",
+          "vat_category": "NOR",
+          "vat_percent": "23"
+        }
+      ]
+    },
+    "body": null,
+    "path": "/app/companies/01980000-0000-7000-8000-000000000001/products/01980000-0000-7000-c000-000000000001/proposal",
+    "query": {
+      "customer_id": "01980000-0000-7000-b000-000000000001",
+      "date": "2026-12-28",
+      "tax_point_date": null
+    },
+    "revision": null,
+    "status": 200
+  } satisfies Example<T.ProposeLine, null, T.LineProposal>,
   saveProduct: {
     "answer": {
+      "dropped_price": null,
       "has_documents": true,
       "product": {
         "code": "HORA",
@@ -488,13 +572,23 @@ export const examples = {
         "kind": "S",
         "unit": "hora"
       },
-      "revision": 3
+      "revision": 3,
+      "usual": {
+        "exemption_code": null,
+        "unit_price": "55",
+        "vat_category": "NOR"
+      }
     },
     "body": {
       "code": null,
       "description": "Hora de consultoria",
       "kind": "S",
-      "unit": "hora"
+      "unit": "hora",
+      "usual": {
+        "exemption_code": null,
+        "unit_price": "55",
+        "vat_category": "NOR"
+      }
     },
     "path": "/app/companies/01980000-0000-7000-8000-000000000001/products/01980000-0000-7000-c000-000000000001",
     "query": null,
@@ -1587,15 +1681,6 @@ export const problems: Record<T.Code, T.Problem> = {
   not_allowed: {
     "code": "not_allowed",
     "detail": "Não tem permissão para isto. Peça a um administrador da empresa.",
-    "errors": [],
-    "retry_after": null,
-    "status": 403,
-    "support_id": null,
-    "to_confirm": []
-  },
-  only_installation: {
-    "code": "only_installation",
-    "detail": "Não é possível mudar daqui o acesso desta pessoa. Peça-o a quem gere esta instalação do programa.",
     "errors": [],
     "retry_after": null,
     "status": 403,

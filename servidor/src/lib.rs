@@ -15,6 +15,7 @@ mod list;
 mod note;
 mod print;
 mod problem;
+mod proposal;
 mod reading;
 mod receipt;
 mod received;
@@ -51,6 +52,9 @@ pub use note::{
 };
 pub use print::{PrintRequest, Printed, PrintingError, PrintingProgram};
 pub use problem::{FieldProblem, ProblemCode};
+pub use proposal::{
+    LastSale, LineProposal, ProposalRequest, ProposalSource, ProposedPrice, ProposedVat, UsualTerms,
+};
 pub use reading::{CompanyCard, OpenSeries, ShownDocument};
 pub use receipt::{
     CancelReceiptRequest, IssuedReceipt, Receipt, ReceiptCancellation, ReceiptCheck,
@@ -73,7 +77,7 @@ use sqlx::migrate::{MigrateError, Migration, MigrationType, Migrator};
 use sqlx::{PgConnection, SqlSafeStr};
 
 /// Never change a migration that is already in `main`. Add another one.
-const MIGRATIONS: [(i64, &str, &str); 20] = [
+const MIGRATIONS: [(i64, &str, &str); 22] = [
     (1, "tables", include_str!("../migrations/0001_tables.sql")),
     (2, "issue", include_str!("../migrations/0002_issue.sql")),
     (3, "cancel", include_str!("../migrations/0003_cancel.sql")),
@@ -122,9 +126,19 @@ const MIGRATIONS: [(i64, &str, &str); 20] = [
         include_str!("../migrations/0019_which_company.sql"),
     ),
     (
-        24,
+        20,
+        "usual terms",
+        include_str!("../migrations/0020_usual_terms.sql"),
+    ),
+    (
+        21,
+        "receipt originals",
+        include_str!("../migrations/0021_receipt_originals.sql"),
+    ),
+    (
+        22,
         "cancelled original",
-        include_str!("../migrations/0024_cancelled_original.sql"),
+        include_str!("../migrations/0022_cancelled_original.sql"),
     ),
 ];
 

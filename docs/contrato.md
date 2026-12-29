@@ -1,6 +1,6 @@
 # O contrato entre o servidor e os ecrãs
 
-O que os ecrãs podem pedir, o que o servidor responde e como diz que não. Está escrito uma só vez, em Rust, em [`servidor/contract`](../servidor/contract/src/requests.rs). Os ficheiros de `web/src/contract/` são gerados a partir daí e ficam no Git, para que uma mudança se leia no pull request. O [programa que responde](servidor-http.md) já liga todos os pedidos, menos o PDF dos recibos, mas [nenhuma versão emite ainda](servidor-http.md#quem-produz-o-programa). Ainda não há ecrãs.
+O que os ecrãs podem pedir, o que o servidor responde e como diz que não. Está escrito uma só vez, em Rust, em [`servidor/contract`](../servidor/contract/src/requests.rs). Os ficheiros de `web/src/contract/` são gerados a partir daí e ficam no Git, para que uma mudança se leia no pull request. O [programa que responde](servidor-http.md) já liga todos os pedidos, mas [nenhuma versão emite ainda](servidor-http.md#quem-produz-o-programa). Ainda não há ecrãs.
 
 | Ficheiro | O que tem |
 |---|---|
@@ -65,11 +65,38 @@ Sem o passo 3, o teste `the_files_of_the_screens_are_up_to_date` falha.
   - **Pedir o PDF:** o segundo já não é o original, mesmo que o primeiro nunca tenha chegado.
 - **Nada pode falhar depois de o que se pediu estar feito.** Por isso, gravar um rascunho devolve só o identificador, a revisão e a hora, que saem da mesma transação. Usar um código devolve só o nome de entrada, e mudar a palavra-passe só a entrada nova: o ecrã pede a seguir o que lhe faltar. Mudar uma pessoa ou a empresa devolve só a revisão nova.
 - **Uma ficha só sobe de revisão quando alguém muda alguma coisa nela.** Um documento bloqueia parte da ficha sem a mudar, por isso não estraga o trabalho de quem a tem aberta. Gravar o que já lá está também não a sobe. Se a resposta se perder, o mesmo pedido volta a resultar, desde que ninguém tenha mudado a ficha entretanto. O mesmo identificador com outro conteúdo, ao criar, é 412. Um identificador que só exista noutra empresa conta como se não existisse. O código pode ir a `null`, e o servidor escolhe um. A morada que não se conhece também vai a `null`. O mesmo com `is_taxable_person`, que diz se o cliente é sujeito passivo de IVA: `null` é "não se sabe". Como o pedido leva os campos todos, o ecrã envia o que leu, para não apagar o que outra pessoa escreveu.
-- **Quem só lê** (`reader`) recebe `not_allowed` em tudo o que grava ou emite. Pode pedir o PDF e validar um rascunho.
+- **Quem só lê** (`reader`) recebe `not_allowed` em tudo o que grava ou emite, e ao pedir a proposta de uma linha. Pode pedir o PDF e validar um rascunho. Vê a ficha inteira de um artigo, com `usual`: um contabilista é quem pode dar por um IVA errado.
 - **Só um administrador vê e gere as pessoas** e muda os dados da empresa. Os outros recebem `not_allowed`, também ao ler a lista. O seu próprio papel e o seu código estão na sessão, e o código de quem emitiu está em cada documento.
 - **Quem escreveu um rascunho vem da sessão**, e nenhum pedido o pode dizer. Nos rascunhos antigos, `created_by`, `changed_by` e `changed_at` são `null`, e o ecrã diz "não se sabe quando". Nunca mostra outra data no lugar dessa.
 - **Quem tem de mudar a palavra-passe** recebe `must_change_password` em tudo, menos ao ler a sessão, ao mudá-la e ao sair.
 - **Códigos de acesso e palavras-passe vão no corpo**, nunca no endereço, e não aparecem nos registos. A sessão só existe no cookie. Um código novo só está na resposta a quem o pediu (`NewCode`), e nenhum outro pedido o volta a mostrar.
+
+### Escrever uma linha
+
+`proposeLine` diz o que uma linha nova com um artigo provavelmente leva, para quem fatura não escrever outra vez o que já escreveu. Não grava nada. O ecrã preenche a linha com a proposta, à vista, e a pessoa muda o que quiser.
+
+`price_options` e `vat_options` são listas:
+
+| Quantos vêm | O que o ecrã faz |
+|---|---|
+| Nenhum | Deixa o campo vazio. Pode oferecer-se para gravar na ficha o que a pessoa escrever, e só o faz se ela o disser |
+| Um | Preenche-o, e diz de onde veio |
+| Dois | **Não escolhe.** Mostra os dois, com a origem de cada um, e a pessoa escolhe com um toque |
+
+- **De onde vem.** `source` é `last_sale`, a última venda desse artigo a esse cliente, ou `record`, a ficha do artigo. A venda está em `sale`, e o ecrã mostra o número e a data da fatura. A do preço pode ser mais antiga do que a do IVA: uma oferta, ou uma venda cujo preço uma nota corrigiu, não serve de preço, mas diz o IVA do cliente.
+- **As duas datas.** `date` é a do rascunho, e decide se um motivo de isenção ainda se aplica, como ao validar. `tax_point_date` é a da linha, e decide a taxa. Ambas podem ir a `null`.
+- **Vêm dois** quando alguém mudou a ficha depois da última venda, e ela diz outra coisa. Preencher uma ficha vazia não é mudá-la. O preço dessa venda pode ter sido combinado com o cliente, e só uma pessoa sabe se o aumento também é para ele. A taxa também nunca muda em silêncio. A venda seguinte passa a ser a mais recente, e já não se pergunta outra vez.
+- **Sem IVA, a pessoa confirma sempre.** O ecrã diz: "Sem IVA, como na fatura {número}: {motivo}. Confirme que ainda se aplica." Se vier da ficha, "como na ficha do artigo". O motivo está em `exemption_mention`. O programa só sabe até quando a lei teve cada motivo. Não sabe se a empresa saiu do regime de isenção (Código do IVA, artigo 53.º), nem se a autoliquidação ainda serve para este cliente e esta operação.
+- **O desconto da última venda** está em `sale.discount_percent`, à parte. Se não for zero e o preço for o dessa venda, o ecrã oferece "Aplicar também o desconto de 10%". Nunca o aplica sozinho.
+- **A quantidade** também vem em `sale`, para a pessoa perceber um preço fora do normal, como o de mil unidades.
+- **`vat_percent` a `null`** é uma venda para outro país, cuja taxa o programa não conhece. O ecrã pede-a.
+- **`ended_exemption`** é um motivo de isenção que a lei já não tem na data do rascunho. Só vem quando é por causa dele que a proposta muda, ou que não há nenhuma. Não vem em `vat_options`, onde só pode ficar o que diz a outra origem. O ecrã diz qual era.
+- **Se a unidade do artigo mudar**, o preço da venda anterior não se propõe, porque uma hora não é um dia. O da ficha apaga-se ao gravar, a não ser que a pessoa escreva outro ao mesmo tempo. A resposta traz o que saiu em `dropped_price`, e o ecrã diz: "O preço de 60 € era por hora, e foi retirado. Escreva o novo."
+- **A ficha recusa os motivos que dependem de quem compra** (`depends_on_customer`): a autoliquidação, as vendas para fora do país e as regras do artigo 6.º do Código do IVA. Senão, propunham-se também a um consumidor final. Escolhem-se na linha, e a partir daí vêm da última venda.
+- **Se o dia mudar depois**, a taxa também pode mudar. O ecrã pede outra vez a proposta, ou calcula a taxa com a mesma tabela. O que a pessoa já escreveu fica como está.
+- **Em `saveProduct`, `usual` a `null` deixa tudo como está**, para um ecrã que não o mostre. Para apagar, cada campo vai a `null`.
+
+De onde vem cada valor, e que vendas não contam, está em [base-de-dados.md](base-de-dados.md#o-preço-e-o-iva-habituais).
 
 ### Validar um rascunho
 
@@ -278,7 +305,6 @@ Um pedido que já tinha começado pode acabar. Quem deixa de ser administrador, 
 | `already_invited` | Há um convite dentro do prazo com esse código, para outro nome ou outro papel | Escolha nossa: o primeiro convidado ficava com um código que não funciona, sem ninguém saber |
 | `invitation_used` | Quis-se retirar um convite que já foi aceite | Escolha nossa |
 | `last_administrator` | Mais ninguém que consiga entrar é administrador. Vale também para dois que saiam ao mesmo tempo: só um consegue | Escolha nossa |
-| `only_installation` | Já não acontece, porque cada empresa tem as suas contas. Vai sair | |
 | `code_for_oneself` | Um administrador pediu um código para si próprio | Escolha nossa: quem apanhasse a sessão aberta ficava com a conta |
 | `needs_invitation` | A pessoa vem de antes de haver nomes de entrada | Escolha nossa |
 
@@ -346,7 +372,7 @@ O nome também o diz, porque o ficheiro sai do ecrã e pode chegar a quem nunca 
 - **Em formação, os dados novos não aparecem em nenhum documento**, nem nos próximos. O ecrã diz isso ao gravar, para ninguém os procurar no PDF e pensar que falhou.
 - **Quando houver documentos a sério, isto muda.** Os dados da empresa passam a ir em cada um. Têm então de entrar na impressão digital do rascunho, para ninguém emitir com uma morada que não viu.
 - **Só o fuso horário já conta.** Os Açores têm uma hora a menos. Perto da meia-noite, o dia pode passar a ser outro: um rascunho sem data dá `draft_changed`, e uma série com um documento do dia seguinte só volta a emitir com esse dia ou um posterior. **A qualquer hora, a hora escrita nos documentos anda para trás na mesma série:** depois de um das 10:15 em Lisboa, pode sair um das 9:20 nos Açores. O programa não avisa nem pede confirmação, porque compara as horas em UTC e a ordem está certa. É escolha nossa ([dúvida 4.1](duvidas-at.md)). O ecrã pede uma confirmação antes de mudar o fuso, e diz isto.
-- **Mudar o fuso não muda as taxas de IVA.** A região escolhe-se em cada linha, com `tax_region`. O ecrã di-lo ao lado do fuso, porque quem muda a empresa para os Açores ou para a Madeira pode pensar que as taxas vão atrás.
+- **Mudar o fuso não muda o IVA do que já está escrito.** A região está em cada linha, em `tax_region`. O que muda é a [proposta](#escrever-uma-linha) para um cliente que ainda não comprou o artigo, que passa a ter a região nova. Quem já comprou continua com a da última venda. O ecrã di-lo ao lado do fuso.
 
 **Mudar aqui não avisa as Finanças.** Depois de gravar um nome ou uma morada, o ecrã diz: "Esta mudança só fica no programa. Pode ter de a comunicar também às Finanças, e há prazos. Confirme com o seu contabilista." O ecrã não diz se é preciso, porque depende da empresa:
 
@@ -497,7 +523,7 @@ Ficam de fora por serem mais recentes, segundo a MDN:
 
 ## O que o servidor HTTP tem de garantir
 
-O contrato não apanha isto sozinho. O [programa](servidor-http.md) já o faz, e os testes dele conferem cada resposta com `Request::is_answer`, exceto o PDF dos recibos:
+O contrato não apanha isto sozinho. O [programa](servidor-http.md) já o faz, e os testes dele conferem cada resposta com `Request::is_answer`:
 
 - que cada pedido responde com o tipo, o código HTTP e os erros da tabela. `Request` obriga a tratar todos os pedidos;
 - que os valores são conferidos depois de `read`, incluindo o carácter U+0000;
@@ -510,8 +536,6 @@ O contrato não apanha isto sozinho. O [programa](servidor-http.md) já o faz, e
 - que os problemas de `saveNote` dizem o lugar no que a pessoa enviou, e não no rascunho que o servidor faz com isso;
 - que dois pedidos com o mesmo identificador de recibo, ao mesmo tempo, dão um só recibo;
 - que `issueReceipt` volta a conferir tudo o que `checkReceipt` disse, porque o que falta receber pode ter mudado entretanto.
-
-Dos recibos, falta ligar o PDF (`printReceipt`).
 
 Ficam de fora os recibos em IVA de caixa ou pedidos por clientes desse regime, registar devoluções e as credenciais de serviços. `/health` não está na tabela, porque nenhum ecrã o usa.
 

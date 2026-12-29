@@ -1,0 +1,72 @@
+{
+  "path": "/app/companies/01980000-0000-7000-8000-000000000001/products/01980000-0000-7000-c000-000000000001/proposal",
+  "revision": null,
+  "query": {
+    "customer_id": "01980000-0000-7000-b000-000000000001",
+    "date": "2026-12-28",
+    "tax_point_date": null
+  },
+  "body": null,
+  "status": 200,
+  "answer": {
+    "date": "2026-12-28",
+    "tax_point_date": "2026-12-28",
+    "price_options": [
+      {
+        "source": "last_sale",
+        "unit_price": "45.00",
+        "sale": {
+          "document": {
+            "id": "01980000-0000-7000-a000-000000000001",
+            "document_number": "FT FORMACAO/7"
+          },
+          "date": "2026-12-28",
+          "quantity": "10",
+          "unit": "h",
+          "unit_price": "45.00",
+          "discount_percent": "10",
+          "tax_region": "PT",
+          "vat_category": "NOR",
+          "vat_percent": "23",
+          "exemption_code": null
+        }
+      },
+      {
+        "source": "record",
+        "unit_price": "50",
+        "sale": null
+      }
+    ],
+    "vat_options": [
+      {
+        "source": "last_sale",
+        "tax_region": "PT",
+        "vat_category": "NOR",
+        "vat_percent": "23",
+        "exemption_code": null,
+        "exemption_mention": null,
+        "sale": {
+          "document": {
+            "id": "01980000-0000-7000-a000-000000000001",
+            "document_number": "FT FORMACAO/7"
+          },
+          "date": "2026-12-28",
+          "quantity": "10",
+          "unit": "h",
+          "unit_price": "45.00",
+          "discount_percent": "10",
+          "tax_region": "PT",
+          "vat_category": "NOR",
+          "vat_percent": "23",
+          "exemption_code": null
+        }
+      }
+    ],
+    "ended_exemption": null,
+    "usual": {
+      "unit_price": "50",
+      "vat_category": "NOR",
+      "exemption_code": null
+    }
+  }
+}

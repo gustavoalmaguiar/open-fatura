@@ -824,11 +824,20 @@ impl Company {
         before.is_some() && now.is_ok_and(|now| now.today.is_some() && now.today != *before)
     }
 
-    /// Someone takes the original of a document or of a receipt.
+    /// Someone takes the original of a document.
     pub fn takes_original(&self, id: Uuid) -> String {
+        self.takes("printed the original", id)
+    }
+
+    /// The same, of a receipt.
+    pub fn takes_receipt(&self, id: Uuid) -> String {
+        self.takes("printed the original receipt", id)
+    }
+
+    fn takes(&self, action: &str, id: Uuid) -> String {
         format!(
             "insert into audit_log (company_id, user_code, action, details)
-             values ('{}', 'ana', 'printed the original', jsonb_build_object('document_id', '{id}'))",
+             values ('{}', 'ana', '{action}', jsonb_build_object('document_id', '{id}'))",
             self.id
         )
     }

@@ -35,6 +35,7 @@ pub(crate) fn refused(error: IssueError, company: Uuid) -> Failure {
             needs_confirmation(&warnings, details)
         }
         IssueError::InvalidCursor => invalid("after", FieldCode::Invalid),
+        IssueError::InvalidDay(field) => invalid(field, FieldCode::Invalid),
         // Of what was asked for. The other documents can still be seen in a company that already stopped.
         IssueError::Stopped => {
             log::stopped(company, 1);
@@ -308,6 +309,7 @@ fn field_code(code: ProblemCode) -> FieldCode {
         ProblemCode::OnlyWithoutVat => FieldCode::OnlyWithoutVat,
         ProblemCode::NotValidOnDate => FieldCode::NotValidOnDate,
         ProblemCode::MarginScheme => FieldCode::MarginScheme,
+        ProblemCode::DependsOnCustomer => FieldCode::DependsOnCustomer,
         ProblemCode::TooManyRegions => FieldCode::TooManyRegions,
         ProblemCode::TooLarge => FieldCode::TooLarge,
         ProblemCode::CannotPrint => FieldCode::CannotPrint,
@@ -426,6 +428,7 @@ mod tests {
             Is::OnlyWithoutVat,
             Is::NotValidOnDate,
             Is::MarginScheme,
+            Is::DependsOnCustomer,
             Is::TooManyRegions,
             Is::TooLarge,
             Is::CannotPrint,

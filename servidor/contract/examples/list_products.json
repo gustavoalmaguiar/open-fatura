@@ -15,7 +15,12 @@
         "code": "HORA",
         "kind": "S",
         "description": "Hora de consultoria",
-        "unit": "h"
+        "unit": "h",
+        "usual": {
+          "unit_price": "50",
+          "vat_category": "NOR",
+          "exemption_code": null
+        }
       }
     ],
     "next": null

@@ -237,7 +237,7 @@ export const offerRecovery = (entry: string, company: string, id: string, signal
     address: path`/app/companies/${company}/people/${id}/recovery`,
     statuses: [200],
     fields: ['code', 'ends_at'],
-    errors: ['signed_out', 'other_entry', 'must_change_password', 'not_allowed', 'not_found', 'only_installation', 'code_for_oneself', 'needs_invitation'],
+    errors: ['signed_out', 'other_entry', 'must_change_password', 'not_allowed', 'not_found', 'code_for_oneself', 'needs_invitation'],
     entry, signal,
   })
 
@@ -251,7 +251,7 @@ export const requireNewPassword = (entry: string, company: string, id: string, s
     address: path`/app/companies/${company}/people/${id}/new-password`,
     statuses: [204],
     fields: [],
-    errors: ['signed_out', 'other_entry', 'must_change_password', 'not_allowed', 'not_found', 'only_installation', 'needs_invitation'],
+    errors: ['signed_out', 'other_entry', 'must_change_password', 'not_allowed', 'not_found', 'needs_invitation'],
     entry, signal,
   })
 
@@ -307,7 +307,7 @@ export const saveCustomer = (entry: string, company: string, id: string, revisio
  * By description.
  */
 export const listProducts = (entry: string, company: string, query: T.Search, signal?: AbortSignal) =>
-  call<T.Page<T.Product>>()({
+  call<T.Page<T.ListedProduct>>()({
     method: 'GET',
     address: path`/app/companies/${company}/products`,
     statuses: [200],
@@ -321,9 +321,22 @@ export const getProduct = (entry: string, company: string, id: string, signal?: 
     method: 'GET',
     address: path`/app/companies/${company}/products/${id}`,
     statuses: [200],
-    fields: ['product', 'revision', 'has_documents'],
+    fields: ['product', 'revision', 'has_documents', 'usual', 'dropped_price'],
     errors: ['signed_out', 'other_entry', 'must_change_password', 'not_found'],
     entry, signal,
+  })
+
+/**
+ * What a new line with a product probably has. Only for whoever can write it.
+ */
+export const proposeLine = (entry: string, company: string, id: string, query: T.ProposeLine, signal?: AbortSignal) =>
+  call<T.LineProposal>()({
+    method: 'GET',
+    address: path`/app/companies/${company}/products/${id}/proposal`,
+    statuses: [200],
+    fields: ['date', 'tax_point_date', 'price_options', 'vat_options', 'ended_exemption', 'usual'],
+    errors: ['signed_out', 'other_entry', 'must_change_password', 'not_allowed', 'not_found'],
+    entry, query, signal,
   })
 
 /**
@@ -334,7 +347,7 @@ export const saveProduct = (entry: string, company: string, id: string, revision
     method: 'PUT',
     address: path`/app/companies/${company}/products/${id}`,
     statuses: [200, 201],
-    fields: ['product', 'revision', 'has_documents'],
+    fields: ['product', 'revision', 'has_documents', 'usual', 'dropped_price'],
     errors: ['signed_out', 'other_entry', 'must_change_password', 'not_allowed', 'not_found', 'invalid_fields', 'precondition_required', 'changed_meanwhile'],
     entry, revision, body, signal,
   })

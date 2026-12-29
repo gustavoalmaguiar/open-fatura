@@ -565,6 +565,7 @@ async fn every_request_of_the_contract_has_an_answer() {
             | Request::SaveCustomer
             | Request::GetProduct
             | Request::SaveProduct
+            | Request::ProposeLine
             | Request::GetDraft
             | Request::SaveDraft
             | Request::SaveNote
@@ -573,6 +574,7 @@ async fn every_request_of_the_contract_has_an_answer() {
             | Request::IssueDraft
             | Request::GetDocument
             | Request::PrintDocument
+            | Request::PrintReceipt
             | Request::GetCorrectable
             | Request::CancelDocument
             | Request::GetReceipt => "not_found",
@@ -596,8 +598,6 @@ async fn every_request_of_the_contract_has_an_answer() {
                 assert_eq!(got.status, 204);
                 continue;
             }
-            // Not connected yet.
-            Request::PrintReceipt => "internal_error",
         };
         assert_eq!(content["code"], expected, "{request:?}");
     }

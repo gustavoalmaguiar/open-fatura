@@ -6,7 +6,7 @@
 //! content, which is also in the log, finds what the signature doesn't cover.
 
 use crate::access::{Session, begin_for, set_session};
-use crate::cancel::{IS_PRINTED, check_in_saft, check_original};
+use crate::cancel::{check_in_saft, check_original};
 use crate::document::{kind_of, sha256};
 use crate::integrity::{self, Keys, Problem, snapshot, unless_changed};
 use crate::issue::{
@@ -711,6 +711,11 @@ impl Receipt {
     /// Whether SAF-T and the QR code can have it. Afterwards it can't be corrected.
     fn check(&self) -> Result<(), IssueError> {
         self.with_saft(None, |receipt| receipt.check())?;
+        self.qr_message().map(drop)
+    }
+
+    /// The text inside its QR code. Before it's signed, it only says whether it can have one.
+    pub(crate) fn qr_message(&self) -> Result<String, IssueError> {
         let withheld = self.withholdings.iter().map(|it| &it.amount);
         QrFields {
             issuer_nif: &self.issuer_nif,
@@ -725,12 +730,11 @@ impl Receipt {
             amounts: Amounts::WithoutVat(decimal(&self.total, "GrossTotal")?),
             stamp_duty: Decimal::ZERO,
             withheld: sum(withheld).ok_or(SaftError::InvalidField("WithholdingTaxAmount"))?,
-            signature: None,
+            signature: (!self.signature.is_empty()).then_some(&*self.signature),
             certificate: 0,
             other: None,
         }
         .message()
-        .map(drop)
         .map_err(IssueError::Qr)
     }
 }
@@ -1559,7 +1563,7 @@ impl Issuer {
         if row.try_get("stopped")? {
             return Err(IssueError::Stopped);
         }
-        let was_printed = sqlx::query_scalar(IS_PRINTED)
+        let was_printed = sqlx::query_scalar("select is_receipt_printed($1)")
             .bind(receipt)
             .fetch_one(&mut *tx)
             .await?;

@@ -318,8 +318,10 @@ async fn cancelling_a_receipt_says_all_that_is_missing() {
         ("original_not_recovered", "/original_recovered"),
     ];
     let other = it.it.issue().await;
-    for id in [id, other.id] {
-        let takes = server.company.takes_original(id);
+    for takes in [
+        server.company.takes_receipt(id),
+        server.company.takes_original(other.id),
+    ] {
         server.company.run(&mut it.it.app, &takes).await.unwrap();
     }
     for (request, id, reason, recovered, expected) in [
@@ -368,7 +370,16 @@ async fn whoever_only_reads_passes_no_receipts() {
             1
         );
     }
-    let cancel = json!({"reason": "x", "original_printed": false, "original_recovered": false, "confirmed": []});
+    // An accountant can print it too, and only the first one is the original.
+    for is_original in [true, false] {
+        let shown = conta.gets(Request::GetReceipt, id).await;
+        assert_eq!(shown["original_printed"], json!(!is_original));
+        let printed = conta.gets(Request::PrintReceipt, id).await;
+        assert_eq!(printed["is_original"], json!(is_original));
+        assert_eq!(printed["file_name"], json!("RG-R-1.pdf"));
+        assert!(printed["pdf"].as_str().unwrap().starts_with("JVBERi0"));
+    }
+    let cancel = json!({"reason": "x", "original_printed": true, "original_recovered": true, "confirmed": []});
     let got = conta.ask_about(Request::CancelReceipt, id, cancel).await;
     got.refuses(Request::CancelReceipt, Code::NotAllowed);
     let got = conta

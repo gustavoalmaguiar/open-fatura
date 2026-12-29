@@ -166,7 +166,7 @@ async fn an_invoice_from_signing_in_to_the_pdf() {
         (&saved["warnings"], &saved["has_documents"]),
         (&json!([]), &json!(false))
     );
-    let body = json!({"code": "H", "kind": "S", "description": "Hora de trabalho", "unit": "h"});
+    let body = json!({"code": "H", "kind": "S", "description": "Hora de trabalho", "unit": "h", "usual": null});
     let got = rita.save_as(Request::SaveProduct, thing, None, &body).await;
     assert_eq!(got.status, 201);
     for (request, search) in [
@@ -273,7 +273,8 @@ async fn an_answer_that_was_lost_is_asked_again() {
     let server = Connected::usual().await;
     let mut ana = Browser::with(&server, &server.company.ana);
     let (id, thing) = (Uuid::now_v7(), Uuid::now_v7());
-    let product = json!({"code": null, "kind": "S", "description": "Outra", "unit": "h"});
+    let product =
+        json!({"code": null, "kind": "S", "description": "Outra", "unit": "h", "usual": null});
     for (request, id, body) in [
         (Request::SaveCustomer, id, customer("Rui")),
         (Request::SaveProduct, thing, product),
@@ -407,7 +408,7 @@ async fn two_tabs_with_the_same_record() {
     }
 
     // One corrects the address, and the other one had already read the old one.
-    let mut unit = json!({"code": null, "kind": "S", "description": "Consultoria", "unit": "dia"});
+    let mut unit = json!({"code": null, "kind": "S", "description": "Consultoria", "unit": "dia", "usual": null});
     let mut address = customer("Cliente");
     address["address"] = json!("Rua Certa");
     let mut late = customer("Cliente");
@@ -529,7 +530,7 @@ async fn whoever_only_reads_changes_nothing() {
     );
     let got = server.send(&note).await;
     got.refuses(Request::SaveNote, Code::NotAllowed);
-    let product = json!({"code": null, "kind": "S", "description": "", "unit": ""});
+    let product = json!({"code": null, "kind": "S", "description": "", "unit": "", "usual": null});
     for (request, id, body) in [
         (
             Request::SaveCustomer,
@@ -565,7 +566,8 @@ async fn nothing_of_another_company_shows() {
     let (issued, draft) = (theirs.draft().await, theirs.draft().await);
     let seen = theirs.seen(issued).await;
     theirs.issue(issued, &seen).await;
-    let product = json!({"code": null, "kind": "S", "description": "Outra", "unit": "h"});
+    let product =
+        json!({"code": null, "kind": "S", "description": "Outra", "unit": "h", "usual": null});
     for (request, id, body) in [
         (Request::ListCustomers, draft, Value::Null),
         (
@@ -580,6 +582,7 @@ async fn nothing_of_another_company_shows() {
         ),
         (Request::ListProducts, draft, Value::Null),
         (Request::GetProduct, elsewhere.company.product, Value::Null),
+        (Request::ProposeLine, elsewhere.company.product, Value::Null),
         (Request::SaveProduct, elsewhere.company.product, product),
         (Request::ListDrafts, draft, Value::Null),
         (Request::GetDraft, draft, Value::Null),
@@ -1220,7 +1223,8 @@ async fn two_people_create_the_same_record() {
     let mut ana = Browser::with(&server, &server.company.ana);
     let company = server.company.id;
     let (one, other) = (Uuid::now_v7(), Uuid::now_v7());
-    let product = json!({"code": "X", "kind": "S", "description": "Deste", "unit": "h"});
+    let product =
+        json!({"code": "X", "kind": "S", "description": "Deste", "unit": "h", "usual": null});
     let mut client = customer("Deste");
     client["code"] = json!("X");
     for (request, read, id, body, insert, place) in [

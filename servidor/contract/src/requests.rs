@@ -344,7 +344,7 @@ requests! {
         body: (),
         answer: [200] NewCode,
         errors: [
-            SignedOut, OtherEntry, MustChangePassword, NotAllowed, NotFound, OnlyInstallation, CodeForOneself,
+            SignedOut, OtherEntry, MustChangePassword, NotAllowed, NotFound, CodeForOneself,
             NeedsInvitation
         ],
     }
@@ -357,7 +357,7 @@ requests! {
         body: (),
         answer: [204] (),
         errors: [
-            SignedOut, OtherEntry, MustChangePassword, NotAllowed, NotFound, OnlyInstallation, NeedsInvitation
+            SignedOut, OtherEntry, MustChangePassword, NotAllowed, NotFound, NeedsInvitation
         ],
     }
     ListSeries: Get "/app/companies/{company}/series" {
@@ -405,7 +405,7 @@ requests! {
         needs_revision: false,
         query: Search,
         body: (),
-        answer: [200] Page<Product>,
+        answer: [200] Page<ListedProduct>,
         errors: [SignedOut, OtherEntry, MustChangePassword, NotFound],
     }
     GetProduct: Get "/app/companies/{company}/products/{id}" {
@@ -415,6 +415,15 @@ requests! {
         body: (),
         answer: [200] SavedProduct,
         errors: [SignedOut, OtherEntry, MustChangePassword, NotFound],
+    }
+    /// What a new line with a product probably has. Only for whoever can write it.
+    ProposeLine: Get "/app/companies/{company}/products/{id}/proposal" {
+        effect: Reads,
+        needs_revision: false,
+        query: ProposeLine,
+        body: (),
+        answer: [200] LineProposal,
+        errors: [SignedOut, OtherEntry, MustChangePassword, NotAllowed, NotFound],
     }
     /// The same as with customers.
     SaveProduct: Put "/app/companies/{company}/products/{id}" {

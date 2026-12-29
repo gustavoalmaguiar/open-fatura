@@ -1074,14 +1074,14 @@ fn whoever_has_to_change_the_password_does_nothing_else() {
     }
 }
 
-/// Printing also writes, but someone who only reads can ask for the PDF. The people of the company are the only
-/// thing that not everybody can read.
+/// Printing also writes, but someone who only reads can ask for the PDF. Not everybody can read the people of the
+/// company, or what an invoice that they can't write would have.
 #[test]
 fn whoever_only_reads_changes_nothing() {
     for request in Request::ALL {
         let spec = request.spec();
         let changes = spec.effect != Effect::Reads && spec.answer != "PrintedDocument";
-        let is_about_people = *request == Request::ListPeople;
+        let is_not_for_all = matches!(request, Request::ListPeople | Request::ProposeLine);
         // About how someone signs in, which each person does for themselves.
         let is_about_oneself = [
             Request::SignIn,
@@ -1091,7 +1091,7 @@ fn whoever_only_reads_changes_nothing() {
         ]
         .contains(request);
         let expected =
-            (changes || is_about_people) && spec.path.contains("{company}") && !is_about_oneself;
+            (changes || is_not_for_all) && spec.path.contains("{company}") && !is_about_oneself;
         assert_eq!(
             spec.errors.contains(&Code::NotAllowed),
             expected,
@@ -1299,7 +1299,7 @@ fn a_new_code_is_only_in_the_answer_to_whoever_asked_for_it() {
     assert!(!format!("{new:?}").contains("0123"));
 }
 
-/// The name to sign in with also works in other companies. Only a code to recover the access says it.
+/// It's half of what someone needs to come in. Only a code to recover the access says it.
 #[test]
 fn the_list_of_people_does_not_say_how_they_sign_in() {
     let people = &example(Request::ListPeople)["answer"];
@@ -1312,12 +1312,8 @@ fn the_list_of_people_does_not_say_how_they_sign_in() {
 /// Whoever is refused needs to know who can do it, because asking again changes nothing.
 #[test]
 fn what_nobody_in_the_company_can_do_says_who_can() {
-    for code in [Code::OnlyInstallation, Code::CodeForOneself] {
-        assert!(
-            code.detail().contains("quem gere esta instalação"),
-            "{code:?}"
-        );
-    }
+    let text = Code::CodeForOneself.detail();
+    assert!(text.contains("quem gere esta instalação"), "{text}");
 }
 
 /// The company still has to invoice while it's stopped (Decreto-Lei n.º 28/2019, articles 4-A(1) and 4(4)).
