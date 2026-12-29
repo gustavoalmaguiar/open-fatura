@@ -530,11 +530,15 @@ class OnRequest(unittest.TestCase):
             + "fn helper() {\n    1;\n}\n\n"
             + test.format("first"),
             "servidor/tests/b.rs": "mod common;\n\n" + test.format("second"),
-            "servidor/tests/common/mod.rs": "pub fn one() {\n    1;\n}\n",
+            "servidor/tests/common/mod.rs": "pub fn one() {\n    // Why.\n    1;\n    3;\n}\n",
+            # Another package takes them by their path, in both kinds of tests.
+            "servidor/http/src/tests.rs": '#[path = "../../tests/common/mod.rs"]\nmod common;\n',
+            "servidor/http/tests/program.rs": '#[path = "../../tests/common/mod.rs"]\nmod common;\n',
             "servidor/src/more.rs": inside,
             "servidor/src/tests/some.rs": "fn helper() {\n    1;\n}\n",
         }
         ways = {"a": ["--test", "a"], "b": ["--test", "b"], "lib": ["--lib"], "lib too": ["-p", "x", "--lib"]}
+        ways["another package"] = ["--test", "program"]
         entries = [(name, "code.txt", "good", "noticed", way) for name, way in ways.items()]
 
         def write(branch, changed):
@@ -554,8 +558,11 @@ class OnRequest(unittest.TestCase):
         write("main", files)
         a, common = files["servidor/tests/a.rs"], files["servidor/tests/common/mod.rs"]
         cases = [
-            ("of every suite", {"servidor/tests/common/mod.rs": common.replace("1", "2")}, 2, True),
-            ("taken out", {"servidor/tests/common/mod.rs": "\n"}, 2, True),
+            ("of every suite", {"servidor/tests/common/mod.rs": common.replace("1", "2")}, 5, True),
+            ("taken out", {"servidor/tests/common/mod.rs": "\n"}, 5, True),
+            ("one line more", {"servidor/tests/common/mod.rs": common.replace("1;", "1;\n    2;")}, 5, True),
+            ("a line after a comment", {"servidor/tests/common/mod.rs": common.replace("    1;\n", "")}, 5, True),
+            ("a comment", {"servidor/tests/common/mod.rs": common.replace("    // Why.\n", "")}, 0, False),
             ("of one suite", {"servidor/tests/a.rs": a.replace("1;", "2;", 1)}, 1, True),
             ("inside of a file", {"servidor/src/more.rs": inside.replace("helper() {}", "helper() { 1; }")}, 2, True),
             ("in their own file", {"servidor/src/tests/some.rs": "fn helper() {\n    2;\n}\n"}, 2, True),
@@ -564,7 +571,7 @@ class OnRequest(unittest.TestCase):
             ("a test", {"servidor/tests/a.rs": a + test.format("third")}, 1, False),
             ("the code", {"servidor/src/more.rs": inside.replace("code() {}", "code() { 1; }")}, 0, False),
             # Any bytes, which git still shows as text.
-            ("not UTF-8", {"servidor/tests/common/mod.rs": b"// \xe9\n" + common[:-2].encode() + b"2;}\n"}, 2, True),
+            ("not UTF-8", {"servidor/tests/common/mod.rs": b"// \xe9\n" + common[:-2].encode() + b"2;}\n"}, 5, True),
         ]
         for number, (title, changed, count, helper) in enumerate(cases):
             with self.subTest(title):
@@ -582,11 +589,12 @@ class OnRequest(unittest.TestCase):
         changed = {"servidor/tests/common/mod.rs": common.replace("1", "2"), name: list_of}
         code, said, _, jobs = write("both", changed)
         self.assertEqual((code, jobs), (0, [{"number": 1, "names": [self.new[0]]}]), said)
-        self.assertIn("Another 2 are about the same files or tests", said)
+        self.assertIn("Another 5 are about the same files or tests", said)
         written = dict(line.split("=", 1) for line in (self.folder / "GITHUB_OUTPUT").read_text().splitlines())
         self.assertIn("changes a helper that many tests use", self.report(jobs, written["left"])[1].splitlines()[-1])
         _, said, _, jobs = self.plan("both", whole_files="true")
-        self.assertEqual(sorted(jobs[0]["names"]), sorted(["a", "b", self.new[0]]), said)
+        everyone = [name for job in jobs for name in job["names"]]
+        self.assertEqual(sorted(everyone), sorted([*ways, self.new[0]]), said)
 
     def test_a_branch_can_take_a_file_out(self):
         self.commit("main", [("old 1", "gone.txt", "good", "noticed", ["--lib"])], {"gone.txt": "good"})
@@ -648,7 +656,9 @@ class OnRequest(unittest.TestCase):
         entries = [(name, "code.txt", "good", "not noticed", ["--lib"]) for name in ["old 1", "old 10"]]
         make(work / "code", [*entries, self.new])
         code, said = self.step("sabotage_branch.py run", work, JOB=json.dumps(jobs[0]), NUMBER="1")
-        self.assertNotEqual(code, 0, said)
+        # One isn't caught, and that is for the last job to say: this one has nothing to repeat.
+        self.assertEqual(code, 0, said)
+        self.assertIn("old 1: *** NOT CAUGHT ***", said)
         self.assertFalse(list(self.folder.glob("**/hacked")))
         # Not the other one, whose name starts in the same way.
         self.assertEqual(set(json.loads((work / "results" / "1.json").read_text())), set(jobs[0]["names"]))
@@ -658,7 +668,8 @@ class OnRequest(unittest.TestCase):
         jobs.append({"number": 2, "names": ["the last"]})
         code, said = self.report(jobs)
         self.assertNotEqual(code, 0)
-        self.assertIn(f"1 of 3 caught, in {self.wanted}", said)
+        self.assertIn(f"1 of 3 caught, in {self.wanted}. 1 have to run again. To repeat only", said)
+        self.assertIn("gh run rerun 123 --failed", said.splitlines()[-1])
         table = (self.folder / "GITHUB_STEP_SUMMARY").read_text()
         self.assertRegex(table, r"\| old 1 \| \*\*\*\*\* NOT CAUGHT")
         self.assertRegex(table, r"\| the last \| \*\*NO RESULT")
@@ -666,6 +677,7 @@ class OnRequest(unittest.TestCase):
         only_one = [{"names": [self.new[0]]}]
         code, said = self.report(only_one)
         self.assertEqual(code, 0, said)
+        self.assertNotIn("run again", said)
         # Twice, in any order, and in a file that ends too soon.
         for name in ["0.json", "2.json"]:
             other = self.repository / "results" / name
@@ -678,8 +690,26 @@ class OnRequest(unittest.TestCase):
             other.unlink()
 
     def report(self, jobs, left=""):
-        asked = {"JOBS": json.dumps(jobs), "COMMIT": self.wanted, "LEFT": left}
+        asked = {"JOBS": json.dumps(jobs), "COMMIT": self.wanted, "LEFT": left, "GITHUB_RUN_ID": "123"}
         return self.step("sabotage_branch.py report", self.repository, **asked)
+
+    def test_a_job_fails_when_it_has_to_be_repeated(self):
+        work = self.folder / "work"
+        shutil.copytree(self.repository, work / "tools")
+        # The second one doesn't apply, and then none of them runs.
+        entries = [("old 1", "code.txt", "good", "noticed", []), ("old 2", "code.txt", "nowhere", "noticed", [])]
+        make(work / "code", entries)
+        job = json.dumps({"names": ["old 1", "old 2"]})
+        code, said = self.step("sabotage_branch.py run", work, JOB=job, NUMBER="1")
+        self.assertNotEqual(code, 0)
+        self.assertIn("2 of 2 have to run again", said)
+        # What the other program says when the machine was the problem, or when it was the protection.
+        program = (SCRIPTS / "sabotage.py").read_text()
+        for start in sabotage_branch.PASSING:
+            self.assertIn(json.dumps(start)[1:-1], program)
+            self.assertFalse(sabotage_branch.says_something({"result": f"{start} and more"}))
+        for result in ["caught by it", "*** NOT CAUGHT ***", "DOES NOT COMPILE", "HUNG for 300 s"]:
+            self.assertTrue(sabotage_branch.says_something({"result": result}))
 
     def test_says_when_the_tests_of_an_entry_are_not_the_ones_that_notice(self):
         entries = [(name, "code.txt", "good", "noticed", [name]) for name in ["no_such_test", "another_test"]]

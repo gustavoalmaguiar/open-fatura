@@ -14,6 +14,7 @@ What whoever asks writes only comes in variables, never in a command.
 import html
 import json
 import os
+import posixpath
 import re
 import sys
 from pathlib import Path
@@ -33,6 +34,13 @@ NEAR = 20
 TEST = re.compile(r"\s*#\[(?:\w+::)*test\b")
 USE = re.compile(r"^[ \t]*(?:pub )?(?:use|mod) [^;{]*(?:\{[^;]*\})?;", re.MULTILINE)
 INSIDE = "\nmod tests {"
+# What scripts/sabotage.py says when it may go well another time.
+PASSING = (
+    "POSTGRES DID NOT START",
+    "POSTGRES STOPPED HALF WAY",
+    "THE TESTS ALREADY FAIL WITHOUT IT",
+    "ERROR\n",
+)
 FUNCTION = re.compile(r"(\s*)(?:pub\S* )?(?:async )?fn (\w+)")
 
 
@@ -53,11 +61,17 @@ def entries_of(commit):
     return values.get("SABOTAGES", [])
 
 
-def changes(base, commit, file):
-    """The lines of a file that are new or changed in a commit, as pairs of the first and the last one."""
+def hunks(base, commit, file):
+    """What changes in a file: where it starts and how many lines it has, before and after."""
     found = git("diff", "--unified=0", "--no-renames", base, commit, "--", file)
-    hunks = re.findall(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@", found, re.MULTILINE)
-    return [(int(first), int(first) + max(int(count or 1), 1) - 1) for first, count in hunks]
+    for parts in re.findall(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", found, re.MULTILINE):
+        before, lines_before, after, lines_after = (int(it or 1) for it in parts)
+        yield (before, lines_before), (after, lines_after)
+
+
+def changes(base, commit, file):
+    """The first and the last line of each change, in the new file. Where something was taken out, the one before."""
+    return [(first, first + max(count, 1) - 1) for _, (first, count) in hunks(base, commit, file)]
 
 
 def is_near(entry, text, changed):
@@ -103,39 +117,48 @@ def touched(base, commit, file):
     return names | ({it[0] for it in before} - {it[0] for it in after})
 
 
-def shared(text):
-    """The lines that the tests of a file share, and the names of the functions there. A `use` isn't one."""
-    lines, tests = text.split("\n"), list(functions(text))
-    alone = {line for _, first, last, is_test in tests if is_test for line in range(first, last + 1)}
+def shared(file, text):
+    """The lines that the tests of a file share. A comment or a `use` isn't one."""
+    lines, first = text.split("\n"), 1
+    if not re.search(r"(?:^|/)tests(?:/|\.rs$)", file):
+        # Tests in the same file as the code come at its end.
+        first = text.partition(INSIDE)[0].count("\n") + 3
+    alone = {at for _, start, end, is_test in functions(text) if is_test for at in range(start, end + 1)}
     for used in USE.finditer(text):
-        first = text.count("\n", 0, used.start()) + 1
-        alone.update(range(first, first + used[0].count("\n") + 1))
+        start = text.count("\n", 0, used.start()) + 1
+        alone.update(range(start, start + used[0].count("\n") + 1))
     kept = {at for at, line in enumerate(lines, 1) if line.strip() and not line.lstrip().startswith("//")}
-    return kept - alone, {name for name, *_, is_test in tests if not is_test}
+    return {at for at in kept - alone if at >= first}
 
 
 def changes_a_helper(base, commit, file):
     """Whether a branch changes something that the tests of a file share, and not only the tests."""
-    before, after = text_of(base, file), text_of(commit, file)
-    first = 1
-    if not re.search(r"(?:^|/)tests(?:/|\.rs$)", file):
-        # Tests in the same file as the code come at its end.
-        inside = after if INSIDE in after else before
-        if INSIDE not in inside:
-            return False
-        first = after.partition(INSIDE)[0].count("\n") + 3
-        before = before.partition(INSIDE)[2]
-    lines, names = shared(after)
-    changed = {it for start, end in changes(base, commit, file) for it in range(max(start, first), end + 1)}
-    return bool(changed & lines or shared(before)[1] - names)
+    for place, side in enumerate((base, commit)):
+        # What it takes out is only in the old one, and what it adds only in the new one.
+        ranges = [hunk[place] for hunk in hunks(base, commit, file)]
+        lines = {at for start, count in ranges for at in range(start, start + count)}
+        if lines & shared(file, text_of(side, file)):
+            return True
+    return False
 
 
 def suites_with(commit, file):
-    """The suites that use a file of tests. One that isn't of any, such as common/mod.rs, is of all of them."""
-    folder = re.match(r"(?:.*/)?tests/", file)[0]
-    files = git("ls-tree", "--name-only", commit, "--", folder).splitlines()
-    own = f"{folder}{suite(file)}.rs"
-    return {suite(file)} if own in (file, *files) else {Path(it).stem for it in files if it.endswith(".rs")}
+    """The suites that use a helper of this file. None is for the tests that are inside of the programs."""
+    found = {None}
+    if suite(file):
+        folder = re.match(r"(?:.*/)?tests/", file)[0]
+        files = git("ls-tree", "--name-only", commit, "--", folder).splitlines()
+        own = f"{folder}{suite(file)}.rs"
+        # One that isn't of any, such as common/mod.rs, is of all of them.
+        found = {suite(file)} if own in (file, *files) else {Path(it).stem for it in files if it.endswith(".rs")}
+    # Another package can also take it, by its path. This ends with 1 when there is none.
+    command = ["git", "grep", "-E", '^[[:space:]]*#\\[path = "', commit, "--", "*.rs"]
+    said = execute(command, cwd=SCRIPTS.parent, stdout=PIPE, encoding="utf-8", errors="replace").stdout
+    for user, path in re.findall(r'^[^:]+:(.+?):\s*#\[path = "([^"]*)', said, re.MULTILINE):
+        taken = posixpath.normpath(posixpath.join(posixpath.dirname(user), path))
+        if posixpath.dirname(taken) == posixpath.dirname(file):
+            found.add(suite(user))
+    return found
 
 
 def suite_of(entry):
@@ -181,8 +204,7 @@ def choose(commit, names, whole_files=False):
     helpers = {file for file in tests if changes_a_helper(base, commit, file)}
     suites = {suite(file) for file in tests if suite(file)}
     for file in helpers:
-        # The tests inside of the program are all in one.
-        suites |= suites_with(commit, file) if suite(file) else {None}
+        suites |= suites_with(commit, file)
     rest = [entry for entry in others if entry not in near + weaker]
     far = [entry for entry in rest if entry[1] in broken or suite_of(entry) in suites]
     if whole_files:
@@ -233,10 +255,23 @@ def plan(branch, names, whole_files):
     write("GITHUB_OUTPUT", f"commit={commit}\njobs={json.dumps(jobs)}\nleft={left}\n")
 
 
+def says_something(found):
+    """Whether a result is about the protection, and not about a machine that was too busy or stopped half way."""
+    return found is not None and not found["result"].startswith(PASSING)
+
+
 def run(file):
+    """Runs the ones of a job, which only fails when it has to be repeated.
+
+    The last job is the one that fails when something isn't caught. So whoever asks GitHub for the failed jobs again
+    repeats what is missing, and nothing else.
+    """
     names = json.loads(os.environ["JOB"])["names"]
     options = ["--workers", "1", "--results", file, "--exactly"]
-    return execute([SCRIPTS / "sabotage.py", *options, "--", *names]).returncode
+    execute([SCRIPTS / "sabotage.py", *options, "--", *names])
+    found = json.loads(Path(file).read_text()) if Path(file).exists() else {}
+    missing = [name for name in names if not says_something(found.get(name))]
+    return f"ERROR: {len(missing)} of {len(names)} have to run again" if missing else 0
 
 
 def cell(text):
@@ -270,6 +305,10 @@ def report(folder):
     total = f"{len(names) - missed} of {len(names)} caught, in {os.environ['COMMIT']}{os.environ['LEFT']}"
     for file in unread:
         total += f". Could not read {file}"
+    missing = sum(not says_something(results.get(name)) for name in names)
+    if missing:
+        again = f"gh run rerun {os.environ['GITHUB_RUN_ID']} --failed"
+        total += f". {missing} have to run again. To repeat only their jobs, and keep the others: {again}"
     print(total)
     # The ones to look at come first.
     lines = [row for _, row in sorted(rows, key=lambda row: row[0])]
