@@ -548,7 +548,7 @@ class OnRequest(unittest.TestCase):
         code, said, commit, jobs = self.plan("many")
         chosen = [name for job in jobs for name in job["names"]]
         self.assertEqual((code, commit), (0, wanted), said)
-        near = [*range(1, 21), *range(80, 121)]
+        near = [*range(1, 41), *range(60, 141)]
         self.assertEqual(sorted(chosen), sorted([self.new[0], *(f"code.txt {at}" for at in near)]))
         self.assertIn(f"Another {200 - len(near)} are about the same files", said)
         # All of them, first the ones that matter most, and as many as fit.
@@ -612,6 +612,47 @@ class OnRequest(unittest.TestCase):
         self.assertEqual((code != 0, names), (True, []))
         for text in [said, (self.folder / "GITHUB_STEP_SUMMARY").read_text()]:
             self.assertIn("no test that noticed one", text)
+
+    def test_chooses_the_others_that_the_same_test_notices(self):
+        def text(change=""):
+            return "\n".join(f"line {number}." + (change if number == 100 else "") for number in range(1, 201))
+
+        ways = {
+            "near": ("code.txt", "line 100.", ["--test", "a"]),
+            "far, the same test": ("code.txt", "line 1.", ["--test", "a", "part"]),
+            "another file, the same test": ("more.txt", "line 1.", ["--test", "a"]),
+            "the same name in another suite": ("more.txt", "line 2.", ["--test", "b"]),
+            "another test": ("more.txt", "line 3.", ["--test", "a"]),
+            "nobody knows": ("more.txt", "line 4.", ["--test", "a"]),
+            "the test of the new one": ("more.txt", "line 5.", ["--test", "c"]),
+        }
+        entries = [(name, file, line, "x", way) for name, (file, line, way) in ways.items()]
+        caught = {name: "it_notices" for name in ways if name not in ("another test", "nobody knows")}
+        caught.update({"another test": "another", "new": "it_notices"})
+
+        def write(branch, entries, change=""):
+            self.commit(branch, entries, {"code.txt": text(change), "more.txt": text()})
+            # The one above takes this file out.
+            (self.repository / "servidor" / "sabotages-caught.json").write_text(json.dumps(caught))
+            self.git("add", "servidor")
+            self.git("commit", "-q", "-m", "test: change")
+            self.git("update-ref", f"refs/remotes/origin/{branch}", "HEAD")
+
+        write("main", entries)
+
+        def chosen(branch, more, change):
+            write(branch, [*entries, *more], change)
+            code, said, _, jobs = self.plan(branch)
+            self.git("checkout", "-q", "main")
+            self.assertEqual(code, 0, said)
+            return said, sorted(name for job in jobs for name in job["names"])
+
+        said, names = chosen("code", [], " changed")
+        self.assertEqual(names, sorted(["near", "far, the same test", "another file, the same test"]))
+        self.assertIn("2 are there because their test also notices one about the code that changes", said)
+        # Also from one that the branch adds, and that is already in the file.
+        said, names = chosen("entry", [("new", "more.txt", "line 6.", "x", ["--test", "c"])], "")
+        self.assertEqual(names, ["new", "the test of the new one"])
 
     def test_counts_the_ones_that_use_a_helper_that_the_branch_changes(self):
         test = "#[test]\nfn {}() {{\n    1;\n}}\n"

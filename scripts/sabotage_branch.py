@@ -29,8 +29,10 @@ JOBS = 8
 LEAST = 5
 # More would leave everyone else waiting for hours.
 MOST = 200
-# How many lines away from a change a sabotage is still about it.
-NEAR = 20
+# How many lines away from a change a sabotage is still about it. Measured on 29 December 2026, on the last ten pull
+# requests and on the changes that had left some test without effect. With 20 it missed one of those, and 60 found
+# no more. This and `beside`, in `choose`, take 449 sabotages in those ten, and not 318.
+NEAR = 40
 TEST = re.compile(r"\s*#\[(?:\w+::)*test\b")
 USE = re.compile(r"^[ \t]*(?:pub )?(?:use|mod) [^;{]*(?:\{[^;]*\})?;", re.MULTILINE)
 INSIDE = "\nmod tests {"
@@ -179,9 +181,10 @@ def choose(commit, names, whole_files=False):
 
     Without names, the ones that the branch adds or changes. Then the ones near something that it changes: those
     still apply, but may no longer build, or no longer break anything. And then the ones whose test it changes: it
-    may go on passing, and no longer notice them. The others about the same files, or that use a helper that it
-    changes, can be hundreds, and only come if someone asks. It also says how many are there because of a test, how
-    many of the others there are, and whether it changes a helper.
+    may go on passing, and no longer notice them. That can also happen to a test that stays as it was, when the code
+    changes, so the others that a test of the first ones notices come too. The rest about the same files, or that use
+    a helper that it changes, can be hundreds, and only come if someone asks. It also says how many are there because
+    of a test that changed and of one that didn't, how many of the rest there are, and whether it changes a helper.
     """
     entries = entries_of(commit)
     parts = [part.strip() for line in names.splitlines() for part in line.split(";") if part.strip()]
@@ -189,7 +192,7 @@ def choose(commit, names, whole_files=False):
         if not any(part in entry[0] for entry in entries):
             sys.exit(f"ERROR: no sabotage of the branch has this in its name: {part}")
     if parts:
-        return [entry for entry in entries if any(part in entry[0] for part in parts)], 0, 0, False
+        return [entry for entry in entries if any(part in entry[0] for part in parts)], 0, 0, 0, False
     base = git("merge-base", "origin/main", commit)
     before = {entry[0]: entry for entry in entries_of(base)}
     files = git("diff", "--name-only", "--no-renames", base, commit).splitlines()
@@ -203,15 +206,18 @@ def choose(commit, names, whole_files=False):
     known = json.loads(text_of(commit, CAUGHT) or text_of("origin/main", CAUGHT) or "{}")
     tests = {file: touched(base, commit, file) for file in files if file.endswith(".rs")}
     weaker = [it for it in others if it not in near and may_lose_its_test(it, known.get(it[0]), tests)]
+    same = {(suite_of(it), known[it[0]]) for it in own + near if it[0] in known}
+    beside = [it for it in others if (suite_of(it), known.get(it[0])) in same and it not in near + weaker]
     helpers = {file for file in tests if changes_a_helper(base, commit, file)}
     suites = {suite(file) for file in tests if suite(file)}
     for file in helpers:
         suites |= suites_with(commit, file)
-    rest = [entry for entry in others if entry not in near + weaker]
+    chosen = own + near + weaker + beside
+    rest = [entry for entry in others if entry not in chosen]
     far = [entry for entry in rest if entry[1] in broken or suite_of(entry) in suites]
     if whole_files:
-        return own + near + weaker + far, len(weaker), 0, False
-    return own + near + weaker, len(weaker), len(far), bool(helpers and far)
+        return chosen + far, len(weaker), len(beside), 0, False
+    return chosen, len(weaker), len(beside), len(far), bool(helpers and far)
 
 
 def divide(entries):
@@ -235,7 +241,7 @@ def plan(branch, names, whole_files):
     if branch not in git("for-each-ref", "--format=%(refname:lstrip=3)", "refs/remotes/origin").splitlines():
         sys.exit(f"ERROR: this repository has no branch called {branch}")
     commit = git("rev-parse", f"refs/remotes/origin/{branch}")
-    entries, weaker, far, helper = choose(commit, names, whole_files)
+    entries, weaker, beside, far, helper = choose(commit, names, whole_files)
     also = ", and the branch changes a helper that many tests use" if helper else ""
     if not entries:
         more = f" There are {far} about the same files or tests{also}: ask for whole_files" if far else ""
@@ -246,6 +252,8 @@ def plan(branch, names, whole_files):
     says, left = f"{min(len(entries), MOST)} sabotages of {commit}, in {len(jobs)} jobs", ""
     if weaker:
         says += f". {weaker} are there because the branch changes their tests"
+    if beside:
+        says += f". {beside} are there because their test also notices one about the code that changes"
     if len(entries) > MOST:
         left += f". {len(entries) - MOST} were left out, because the most is {MOST}. Ask for them by their names"
     if far:
