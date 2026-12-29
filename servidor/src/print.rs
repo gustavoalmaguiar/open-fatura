@@ -8,8 +8,8 @@ use crate::saft::decimal;
 use open_fatura_motor::saft::{Address, Customer, InvoiceType, SaftError};
 use open_fatura_motor::{Decimal, parse_decimal, printed_characters, to_cents};
 use open_fatura_servidor_protocol::printing::{
-    InFull, LARGEST_PDF, LONGEST_REASON, PATIENCE, PROGRAMS, REFUSED, Row as SheetRow, Sheet,
-    is_whole,
+    LARGEST_PDF, LONGEST_REASON, List, PATIENCE, PROGRAMS, REFUSED, Row as SheetRow, Sheet,
+    is_whole, only_refuses_lists,
 };
 use sqlx::types::Json;
 use sqlx::{Postgres, Row, Transaction};
@@ -31,6 +31,14 @@ pub enum PrintingError {
     TimedOut,
     /// The program says why it can't print it, such as characters that the font doesn't have.
     Refused(String),
+}
+
+impl PrintingError {
+    /// Whether it's a second copy of a paper with lists, and the program can't draw them. An original comes out without
+    /// them instead.
+    pub fn is_about_lists(&self) -> bool {
+        matches!(self, Self::Refused(why) if only_refuses_lists(why))
+    }
 }
 
 impl fmt::Display for PrintingError {
@@ -99,23 +107,8 @@ pub struct Printed {
 }
 
 impl PrintingProgram {
-    /// The server and the program aren't always changed at the same time. One that doesn't know `in_full` prints the
-    /// rest, which says what is missing.
-    async fn run(&self, sheet: &Sheet) -> Result<Vec<u8>, PrintingError> {
-        match self.run_once(sheet).await {
-            Err(PrintingError::Refused(_)) if sheet.in_full.is_some() => {
-                let shorter = Sheet {
-                    in_full: None,
-                    ..sheet.clone()
-                };
-                self.run_once(&shorter).await
-            }
-            answer => answer,
-        }
-    }
-
     /// Waits for its turn, and then for the program.
-    async fn run_once(&self, sheet: &Sheet) -> Result<Vec<u8>, PrintingError> {
+    async fn run(&self, sheet: &Sheet) -> Result<Vec<u8>, PrintingError> {
         // Nothing closes the semaphore, so it only fails if it takes too long.
         let Ok(Ok(_turn)) = timeout(self.patience, self.running.acquire()).await else {
             return Err(PrintingError::TimedOut);
@@ -179,6 +172,40 @@ impl PrintingProgram {
         }
         Ok(pdf)
     }
+
+    /// The PDF, and whether it has the lists. The program draws a sheet as it is or refuses it, so this always knows what
+    /// is on the paper.
+    async fn draw(&self, seen: &Seen) -> Result<(Vec<u8>, bool), IssueError> {
+        let run = async |sheet: &Sheet| self.run(sheet).await.map_err(IssueError::Printing);
+        if seen.had_lists {
+            // Never with the sums instead, even if this program can't draw it.
+            let notices = seen.notices(seen.paper.is_cancelled(), true);
+            if let Some(sheet) = seen.with_lists(notices)? {
+                return Ok((run(&sheet).await?, true));
+            }
+        }
+        if seen.is_original
+            && let Some(sheet) = seen.with_lists(seen.notices(false, false))?
+        {
+            // The copies say more, and have less room. If it didn't fit there, nobody could print it again.
+            let copy = Sheet {
+                notices: seen.notices(true, true),
+                ..sheet.clone()
+            };
+            let drawn = match run(&copy).await {
+                Ok(_) => run(&sheet).await,
+                refused => refused,
+            };
+            match drawn {
+                Ok(pdf) => return Ok((pdf, true)),
+                // The sums say what is missing. For any other reason nobody gets a shorter original, or it would look
+                // like there was no room, and all the copies would be like that.
+                Err(IssueError::Printing(why)) if why.is_about_lists() => {}
+                Err(other) => return Err(other),
+            }
+        }
+        Ok((run(&seen.sheet()?).await?, false))
+    }
 }
 
 impl Issuer {
@@ -218,10 +245,7 @@ impl Issuer {
             // cancel the document or correct it.
             let (tx, seen) = self.look(request, kind).await?;
             tx.commit().await?;
-            let pdf = program
-                .run(&seen.sheet()?)
-                .await
-                .map_err(IssueError::Printing)?;
+            let (pdf, has_lists) = program.draw(&seen).await?;
             let (mut tx, now) = self.look(request, kind).await?;
             if !now.is_like(&seen) {
                 // In the meantime someone else got the original, or cancelled the document. This PDF
@@ -231,7 +255,8 @@ impl Issuer {
             if now.is_original {
                 sqlx::query(
                     "insert into audit_log (company_id, user_code, action, details)
-                     values ($1, $2, $4, jsonb_build_object('document_id', $3))",
+                     values ($1, $2, $4, jsonb_build_object('document_id', $3)
+                         || case when $5 then '{\"lists\": true}' else '{}' end::jsonb)",
                 )
                 .bind(request.company)
                 .bind(&now.user_code)
@@ -240,6 +265,7 @@ impl Issuer {
                     Kind::Document => "printed the original",
                     Kind::Receipt => "printed the original receipt",
                 })
+                .bind(has_lists)
                 .execute(&mut *tx)
                 .await?;
             }
@@ -301,10 +327,23 @@ impl Issuer {
             .fetch_one(&mut *tx)
             .await?;
         let is_original = !was_printed && !paper.is_cancelled();
+        // Without it, the original came out without them, also if it's from before there were any.
+        let had_lists = "select exists (
+                select from audit_log where company_id = current_company() and document_id = $1
+                    and action = 'printed the original receipt' and details @> '{\"lists\": true}'
+            )";
+        let had_lists = match kind {
+            Kind::Receipt if was_printed => {
+                let had_lists = sqlx::query_scalar(had_lists).bind(document);
+                had_lists.fetch_one(&mut *tx).await?
+            }
+            _ => false,
+        };
         let seen = Seen {
             user_code,
             paper,
             is_original,
+            had_lists,
         };
         Ok((tx, seen))
     }
@@ -330,6 +369,8 @@ struct Seen {
     paper: Paper,
     /// Nobody has the original yet, and it isn't cancelled.
     is_original: bool,
+    /// The original has everything that was withheld of each document, and not only the sums.
+    had_lists: bool,
 }
 
 impl Seen {
@@ -346,24 +387,38 @@ impl Seen {
         }
     }
 
+    /// The whole sheet, that any program can draw. A second copy has the same as the original (Despacho n.º 8632/2014,
+    /// 2.2.15).
     fn sheet(&self) -> Result<Sheet, IssueError> {
+        let notices = self.notices(self.paper.is_cancelled(), !self.is_original);
+        match &self.paper {
+            Paper::Document(issued) => sheet(&issued.document, notices),
+            Paper::Receipt(issued) => receipt_sheet(&issued.receipt, notices),
+        }
+    }
+
+    /// The same with all that was withheld of each document, if [`Self::sheet`] only has the sums.
+    fn with_lists(&self, notices: Vec<String>) -> Result<Option<Sheet>, IssueError> {
+        match &self.paper {
+            Paper::Document(_) => Ok(None),
+            Paper::Receipt(issued) => receipt_sheet_with_lists(&issued.receipt, notices),
+        }
+    }
+
+    fn notices(&self, is_cancelled: bool, is_copy: bool) -> Vec<String> {
         // Every series is for training (1.5). The certificate is never mentioned, because there is none.
         let mut notices = vec!["Documento emitido para fins de Formação"];
         if matches!(self.paper, Paper::Receipt(_)) {
             // For everything in table 4.4 of SAF-T (1.2).
             notices.push("Este documento não serve de fatura");
         }
-        if self.paper.is_cancelled() {
+        if is_cancelled {
             notices.push("DOCUMENTO ANULADO");
         }
-        if !self.is_original {
+        if is_copy {
             notices.push("2.ª via, não é o original");
         }
-        let notices = notices.into_iter().map(Into::into).collect();
-        match &self.paper {
-            Paper::Document(issued) => sheet(&issued.document, notices),
-            Paper::Receipt(issued) => receipt_sheet(&issued.receipt, notices),
-        }
+        notices.into_iter().map(Into::into).collect()
     }
 }
 
@@ -380,6 +435,28 @@ fn printed(signature: &str) -> Result<String, IssueError> {
 /// for every document of the program (Despacho n.º 8632/2014, 1.2 and 2.2, and Portaria n.º 195/2020), the ones that
 /// waive the tax (Código do IRS, article 101-B(2)), and what makes it a receipt: who received what, and for what.
 fn receipt_sheet(receipt: &Receipt, notices: Vec<String>) -> Result<Sheet, IssueError> {
+    let taxes = by_tax(receipt)?;
+    let withheld = in_words(&taxes, receipt.lines.len());
+    sheet_with(receipt, notices, withheld)
+}
+
+/// The same with lists. `None` if the other already says it all.
+fn receipt_sheet_with_lists(
+    receipt: &Receipt,
+    notices: Vec<String>,
+) -> Result<Option<Sheet>, IssueError> {
+    let taxes = by_tax(receipt)?;
+    if always_fits(&taxes, receipt.lines.len()) {
+        return Ok(None);
+    }
+    sheet_with(receipt, notices, in_lists(&taxes)).map(Some)
+}
+
+fn sheet_with(
+    receipt: &Receipt,
+    notices: Vec<String>,
+    mut withheld: Withheld,
+) -> Result<Sheet, IssueError> {
     let mut carried = Decimal::ZERO;
     let mut rows = Vec::with_capacity(receipt.lines.len());
     for line in &receipt.lines {
@@ -395,16 +472,11 @@ fn receipt_sheet(receipt: &Receipt, notices: Vec<String>) -> Result<Sheet, Issue
             carried: money(carried),
         });
     }
-    let (mut texts, mut in_full) = withheld(receipt)?;
+    let waiver = receipt.waives_withholding.then(|| WAIVER.to_string());
+    withheld.reasons.extend(waiver);
+    // Also when nothing did, because the total alone looks like what came in.
     let received = euros(&receipt.totals().received)?;
-    for texts in in_full.iter_mut().chain([&mut texts]) {
-        let waiver = receipt.waives_withholding.then(|| WAIVER.to_string());
-        texts.reasons.extend(waiver);
-        // Also when nothing did, because the total alone looks like what came in.
-        texts
-            .after_total
-            .push(("Recebido".into(), received.clone()));
-    }
+    withheld.after_total.push(("Recebido".into(), received));
     let mut payments = Vec::with_capacity(receipt.payments.len());
     for payment in &receipt.payments {
         // They can go under the documents, and can't look like some more of them.
@@ -439,11 +511,11 @@ fn receipt_sheet(receipt: &Receipt, notices: Vec<String>) -> Result<Sheet, Issue
         nothing_carried: euros("0")?,
         // It doesn't separate the VAT (docs/duvidas-at.md, 5.7).
         taxes: Vec::new(),
-        reasons: texts.reasons,
+        reasons: withheld.reasons,
         totals: vec![("Total".into(), euros(&receipt.total)?)],
-        after_total: texts.after_total,
+        after_total: withheld.after_total,
         payments,
-        in_full,
+        lists: withheld.lists,
         signature: printed(&receipt.signature)?,
         atcud: format!("ATCUD:{}", receipt.atcud),
         qr: receipt.qr_message()?,
@@ -454,26 +526,61 @@ fn receipt_sheet(receipt: &Receipt, notices: Vec<String>) -> Result<Sheet, Issue
 /// With more, they could need another page after the one of the total, which has to be the last one (Despacho n.º
 /// 8632/2014, 2.2.11), and it's the program that prints it that finds out. Measured with the longest numbers, amounts and
 /// addresses that there can be (docs/base-de-dados.md).
+///
+/// It can't change: the second copies of the receipts that were already printed would have something else (2.2.15).
 const MOST_EACH: usize = 3;
 
 /// Whoever has the paper doesn't have the program.
 const ASK_FOR_EACH: &str = "A retenção de cada fatura pode ser pedida a quem emitiu este recibo.";
 
-/// A law, with what was withheld by it, in all and of each document.
-type ByLaw<'a> = (&'a str, Decimal, Vec<(String, Decimal)>);
+/// What was withheld by a law: what the receipt has of it, what the paper says, the sum, and how much of each document.
+struct ByLaw<'a> {
+    law: &'a str,
+    text: String,
+    sum: Decimal,
+    documents: Vec<(String, Decimal)>,
+}
 
-/// What was withheld of one tax: its code, its name on the paper, the sum, the laws, and what is of each document.
-type ByTax<'a> = (&'a str, String, Decimal, Vec<ByLaw<'a>>, Vec<String>);
+/// What was withheld of one tax, and what it's called on the paper.
+struct ByTax<'a> {
+    name: String,
+    sum: Decimal,
+    laws: Vec<ByLaw<'a>>,
+}
+
+impl ByTax<'_> {
+    /// Whether the sum already says how much is of each document.
+    fn says_it_all(&self, documents: usize) -> bool {
+        self.laws.len() == 1 && documents == 1
+    }
+
+    /// With their numbers if what is under the sum also has them.
+    fn reasons(&self, has_numbers: bool) -> impl Iterator<Item = String> {
+        let has_numbers = has_numbers && self.laws.len() > 1;
+        (1..).zip(&self.laws).map(move |(place, law)| {
+            let (name, text) = (&self.name, &law.text);
+            match has_numbers {
+                true => format!("{name}, lei {place}: {text}"),
+                false => format!("{name}: {text}"),
+            }
+        })
+    }
+}
 
 /// What the paper says of what was withheld, after the total and next to the reasons.
 ///
 /// It doesn't change the total, and comes after it. Nobody can change what the field is called (Despacho n.º 8632/2014,
 /// 2.2.7), so the law that the user wrote goes with the reasons. Those can be before the total, and so have no
 /// amounts. For the same reason, there is no column with them next to each document.
-///
-/// The second one is only there when it says more than the first.
-fn withheld(receipt: &Receipt) -> Result<(InFull, Option<InFull>), IssueError> {
-    let mut taxes: Vec<ByTax<'_>> = Vec::new();
+#[derive(Default)]
+struct Withheld {
+    reasons: Vec<String>,
+    after_total: Vec<(String, String)>,
+    lists: Vec<List>,
+}
+
+fn by_tax(receipt: &Receipt) -> Result<Vec<ByTax<'_>>, IssueError> {
+    let mut taxes = Vec::new();
     for (kind, tax) in [("IRS", "IRS"), ("IRC", "IRC"), ("IS", "Imposto do Selo")] {
         let mut sum = Decimal::ZERO;
         let mut laws: Vec<ByLaw<'_>> = Vec::new();
@@ -485,69 +592,92 @@ fn withheld(receipt: &Receipt) -> Result<(InFull, Option<InFull>), IssueError> {
             let line = line.ok_or(SaftError::InvalidField("OriginatingON"))?;
             let number = line.document_number.replace(' ', "\u{a0}");
             let law = &*withheld.description;
-            let place = laws.iter().position(|it| it.0 == law).unwrap_or(laws.len());
-            if place == laws.len() {
-                laws.push((law, Decimal::ZERO, Vec::new()));
-            }
-            let (_, of_law, documents) = &mut laws[place];
-            *of_law = add(*of_law, amount)?;
-            match documents.iter_mut().find(|it| it.0 == number) {
-                Some((_, of_document)) => *of_document = add(*of_document, amount)?,
-                None => documents.push((number, amount)),
-            }
-        }
-        if !laws.is_empty() {
-            let each = of_each_document(&laws, receipt.lines.len());
-            taxes.push((kind, format!("Retenção na fonte de {tax}"), sum, laws, each));
-        }
-    }
-    let with_each = taxes.iter().filter(|(.., each)| !each.is_empty());
-    let count =
-        with_each.flat_map(|(_, _, _, laws, _)| laws.iter().map(|(.., documents)| documents.len()));
-    Ok(match count.sum::<usize>() <= MOST_EACH {
-        true => (listed(&taxes, true), None),
-        false => (listed(&taxes, false), Some(listed(&taxes, true))),
-    })
-}
-
-/// With what is of each document, or with whom to ask for it.
-fn listed(taxes: &[ByTax<'_>], with_each: bool) -> InFull {
-    let (mut after_total, mut reasons) = (Vec::new(), Vec::new());
-    for (kind, name, sum, laws, each) in taxes {
-        for (place, (law, ..)) in (1..).zip(laws) {
-            let law = match *kind == "IS" && is_item(law) {
+            let text = match kind == "IS" && is_item(law) {
                 true => format!("verba {law}"),
                 // An older receipt can have another text, and comes out as it did the first time.
                 false => law.to_string(),
             };
-            reasons.push(match laws.len() > 1 && with_each {
-                true => format!("{name}, lei {place}: {law}"),
-                false => format!("{name}: {law}"),
-            });
+            let place = laws.iter().position(|it| it.law == law);
+            let place = place.unwrap_or(laws.len());
+            if place == laws.len() {
+                laws.push(ByLaw {
+                    law,
+                    text,
+                    sum: Decimal::ZERO,
+                    documents: Vec::new(),
+                });
+            }
+            let law = &mut laws[place];
+            law.sum = add(law.sum, amount)?;
+            match law.documents.iter_mut().find(|it| it.0 == number) {
+                Some((_, of_document)) => *of_document = add(*of_document, amount)?,
+                None => law.documents.push((number, amount)),
+            }
         }
-        after_total.push((name.clone(), money(*sum)));
-        if with_each {
-            after_total.extend(each.iter().map(|it| (it.clone(), String::new())));
+        if !laws.is_empty() {
+            let name = format!("Retenção na fonte de {tax}");
+            taxes.push(ByTax { name, sum, laws });
         }
     }
-    if !with_each {
-        after_total.push((ASK_FOR_EACH.into(), String::new()));
-    }
-    InFull {
-        reasons,
-        after_total,
-    }
+    Ok(taxes)
 }
 
-/// Under the sum of a tax: `FT A/1: 20,00 €; FT A/2: 19,00 €`, or one of these for each law. Nothing if the sum says it
-/// all.
-fn of_each_document(laws: &[ByLaw<'_>], documents: usize) -> Vec<String> {
-    let has_several = laws.len() > 1;
-    if !has_several && documents == 1 {
-        return Vec::new();
+/// Whether there is room for what was withheld of each document in any page.
+fn always_fits(taxes: &[ByTax<'_>], documents: usize) -> bool {
+    let taxes = taxes.iter().filter(|it| !it.says_it_all(documents));
+    let each = taxes.flat_map(|it| it.laws.iter().map(|it| it.documents.len()));
+    each.sum::<usize>() <= MOST_EACH
+}
+
+/// For any program: what is of each document if there is always room for it, and whom to ask if not.
+fn in_words(taxes: &[ByTax<'_>], documents: usize) -> Withheld {
+    let has_each = always_fits(taxes, documents);
+    let mut withheld = Withheld::default();
+    for tax in taxes {
+        withheld.reasons.extend(tax.reasons(has_each));
+        let after_total = &mut withheld.after_total;
+        after_total.push((tax.name.clone(), money(tax.sum)));
+        if has_each && !tax.says_it_all(documents) {
+            let each = of_each_document(&tax.laws);
+            after_total.extend(each.into_iter().map(|it| (it, String::new())));
+        }
     }
-    let of_law = |(place, (_, sum, documents)): (usize, &ByLaw<'_>)| {
-        let each = match &documents[..] {
+    if !has_each {
+        let ask = (ASK_FOR_EACH.into(), String::new());
+        withheld.after_total.push(ask);
+    }
+    withheld
+}
+
+/// For a program that finds out if there is room. It only has them if [`in_words`] has the sums alone.
+fn in_lists(taxes: &[ByTax<'_>]) -> Withheld {
+    let mut withheld = Withheld::default();
+    for (under, tax) in taxes.iter().enumerate() {
+        withheld.reasons.extend(tax.reasons(true));
+        let sum = (tax.name.clone(), money(tax.sum));
+        withheld.after_total.push(sum);
+        let lists = (1..).zip(&tax.laws).map(|(place, law)| List {
+            under,
+            name: match tax.laws.len() > 1 {
+                true => format!("Lei {place}: {}", unbroken(law.sum)),
+                false => String::new(),
+            },
+            items: law
+                .documents
+                .iter()
+                .map(|(number, amount)| (number.clone(), unbroken(*amount)))
+                .collect(),
+        });
+        withheld.lists.extend(lists);
+    }
+    withheld
+}
+
+/// Under the sum of a tax: `FT A/1: 20,00 €; FT A/2: 19,00 €`, or one of these for each law.
+fn of_each_document(laws: &[ByLaw<'_>]) -> Vec<String> {
+    let has_several = laws.len() > 1;
+    let of_law = |(place, law): (usize, &ByLaw<'_>)| {
+        let each = match &law.documents[..] {
             [(number, _)] => number.clone(),
             all => {
                 let each = |(number, amount): &(String, Decimal)| {
@@ -557,7 +687,7 @@ fn of_each_document(laws: &[ByLaw<'_>], documents: usize) -> Vec<String> {
             }
         };
         match has_several {
-            true => format!("Lei {place}: {} ({each})", unbroken(*sum)),
+            true => format!("Lei {place}: {} ({each})", unbroken(law.sum)),
             false => each,
         }
     };
@@ -650,7 +780,7 @@ fn sheet(document: &Document, notices: Vec<String>) -> Result<Sheet, IssueError>
         ],
         after_total: Vec::new(),
         payments: Vec::new(),
-        in_full: None,
+        lists: Vec::new(),
         signature: printed(&document.signature)?,
         atcud: format!("ATCUD:{}", document.atcud),
         qr: qr_message(document, &document.motor_totals()?)?,
@@ -1059,6 +1189,10 @@ mod tests {
         receipt_sheet(receipt, vec!["Este documento não serve de fatura".into()]).unwrap()
     }
 
+    fn with_lists(receipt: &Receipt) -> Option<Sheet> {
+        receipt_sheet_with_lists(receipt, sheet(receipt).notices).unwrap()
+    }
+
     /// Word by word, because the second copy has to be like the first one.
     #[test]
     fn a_receipt_without_tax_is_as_it_always_was() {
@@ -1133,7 +1267,7 @@ mod tests {
 
     /// With more, the total could be left out of the last page. The paper says that it's not all there.
     #[test]
-    fn a_long_list_of_what_was_withheld_is_not_printed() {
+    fn a_long_list_of_what_was_withheld_is_only_for_who_measures_it() {
         assert_eq!(MOST_EACH, 3);
         let of = |invoices: u128, laws: usize| {
             let mut receipt = receipt(invoices);
@@ -1143,7 +1277,8 @@ mod tests {
                 let law = format!("Lei {}", invoice as usize % laws);
                 withhold(&mut receipt, invoice, kind, &law, "23");
             }
-            sheet(&receipt)
+            receipt.waives_withholding = true;
+            receipt
         };
         let names = |it: &Sheet| {
             let names = it.after_total.iter().map(|it| it.0.replace('\u{a0}', " "));
@@ -1156,36 +1291,50 @@ mod tests {
             "FT A/3",
             "Recebido",
         ];
-        assert_eq!(names(&of(3, 1)), expected);
-        assert_eq!(of(3, 1).in_full, None);
+        assert_eq!(names(&sheet(&of(3, 1))), expected);
+        assert_eq!(with_lists(&of(3, 1)), None);
         for laws in [1, 2] {
-            let cut = of(4, laws);
-            // The one who prints it can have room for all of it. Neither has what only the other should.
-            let all = cut.in_full.clone().unwrap();
-            let count = |it: &[(String, String)]| {
-                it.iter().filter(|it| it.0.contains("FT\u{a0}A/")).count()
-            };
-            assert_eq!(
-                [count(&all.after_total), count(&cut.after_total)],
-                [laws * 2, 0]
-            );
-            assert!(all.after_total.iter().all(|it| it.0 != ASK_FOR_EACH));
-            assert_eq!(all.after_total.last(), cut.after_total.last());
-            let numbered = all.reasons.iter().filter(|it| it.contains(", lei"));
-            assert_eq!(
-                (numbered.count(), all.reasons.len()),
-                ((laws - 1) * 4, laws * 2)
-            );
+            let sums = sheet(&of(4, laws));
             let expected = [
                 "Retenção na fonte de IRS",
                 "Retenção na fonte de IRC",
                 "A retenção de cada fatura pode ser pedida a quem emitiu este recibo.",
                 "Recebido",
             ];
-            assert_eq!(names(&cut), expected);
+            assert_eq!(names(&sums), expected);
+            assert_eq!(sums.lists, []);
             // Nothing has the number of a law, so the reasons don't either.
-            assert!(cut.reasons.iter().all(|it| !it.contains(", lei")));
-            assert_eq!(cut.reasons.len(), laws * 2);
+            assert!(sums.reasons.iter().all(|it| !it.contains(", lei")));
+            assert_eq!(sums.reasons.len(), laws * 2 + 1);
+
+            let mut all = with_lists(&of(4, laws)).unwrap();
+            let list = |under, name: &str, invoices: &[u32]| List {
+                under,
+                name: name.replace('_', "\u{a0}"),
+                items: invoices
+                    .iter()
+                    .map(|it| (format!("FT\u{a0}A/{it}"), "23,00\u{a0}€".into()))
+                    .collect(),
+            };
+            let (one, two) = ("Lei 1: 23,00_€", "Lei 2: 23,00_€");
+            let expected = match laws {
+                1 => vec![list(0, "", &[1, 2]), list(1, "", &[3, 4])],
+                _ => vec![
+                    list(0, one, &[1]),
+                    list(0, two, &[2]),
+                    list(1, one, &[3]),
+                    list(1, two, &[4]),
+                ],
+            };
+            assert_eq!(all.lists, expected);
+            let numbered = all.reasons.iter().filter(|it| it.contains(", lei"));
+            assert_eq!(numbered.count(), (laws - 1) * 4);
+            assert_eq!(all.reasons.len(), sums.reasons.len());
+            // The rest is the same.
+            let mut same = sums;
+            same.after_total.remove(2);
+            (all.lists, all.reasons) = (Vec::new(), same.reasons.clone());
+            assert_eq!(all, same);
         }
 
         // The same invoice counts once for each law, and the sum of an only one says it all.

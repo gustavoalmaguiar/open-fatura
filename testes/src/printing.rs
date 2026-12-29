@@ -3,7 +3,7 @@
 //! real invoice looks isn't here.
 
 use open_fatura_servidor_protocol::letters::{can_print, on_paper};
-use open_fatura_servidor_protocol::printing::Sheet;
+use open_fatura_servidor_protocol::printing::{NO_ROOM, Sheet};
 use std::fmt::Write;
 
 /// The first line of every page.
@@ -21,7 +21,7 @@ pub fn print(sheet: &Sheet) -> Result<Vec<u8>, String> {
     sheet
         .check()
         .map_err(|field| format!("the field {field} isn't valid"))?;
-    let pages = pages(sheet);
+    let pages = pages(sheet)?;
     let count = pages.len();
     let numbered = pages.iter().zip(1..).map(|(lines, number)| {
         let mut page = String::new();
@@ -77,7 +77,7 @@ impl Pages<'_> {
 
 /// The lines of each page. A row is never divided. If there is more than one page, the last one only has the
 /// totals.
-fn pages(sheet: &Sheet) -> Vec<Vec<String>> {
+fn pages(sheet: &Sheet) -> Result<Vec<Vec<String>>, String> {
     let named = |(name, value): &(String, String)| format!("{name} {value}");
     let mut top = sheet.issuer.clone();
     top.extend(sheet.notices.iter().cloned());
@@ -91,25 +91,25 @@ fn pages(sheet: &Sheet) -> Vec<Vec<String>> {
     start.extend(sheet.customer.iter().cloned());
     start.extend([String::new(), sheet.columns.join(" "), String::new()]);
 
-    let end = |after_total: &[(String, String)]| {
-        let mut end: Vec<_> = sheet.taxes.iter().map(|it| it.join(" ")).collect();
-        end.extend(sheet.totals.iter().map(named));
-        if let Some(total) = end.last_mut() {
-            *total = format!("{total} {WITHOUT_VALUE}");
+    let mut end: Vec<_> = sheet.taxes.iter().map(|it| it.join(" ")).collect();
+    end.extend(sheet.totals.iter().map(named));
+    if let Some(total) = end.last_mut() {
+        *total = format!("{total} {WITHOUT_VALUE}");
+    }
+    for (place, text) in sheet.after_total.iter().map(named).enumerate() {
+        end.push(text);
+        for list in sheet.lists.iter().filter(|it| it.under == place) {
+            let items: Vec<_> = list.items.iter().map(named).collect();
+            end.push(format!("{} {}", list.name, items.join(" ")));
         }
-        end.extend(after_total.iter().map(named));
-        end.push(format!("Assinatura {}", sheet.signature));
-        end.push(format!("QR: {}", sheet.qr));
-        lines(&end)
-    };
+    }
+    end.push(format!("Assinatura {}", sheet.signature));
+    end.push(format!("QR: {}", sheet.qr));
+    let end = lines(&end);
     // Two more for what comes from the page before, and two for the next one, as in `has_room`.
-    let in_full = sheet.in_full.as_ref();
-    let in_full = in_full.filter(|it| top.len() + 4 + end(&it.after_total).len() <= LINES);
-    let (reasons, after_total) = match in_full {
-        Some(it) => (&it.reasons, &it.after_total),
-        None => (&sheet.reasons, &sheet.after_total),
-    };
-    let end = end(after_total);
+    if !sheet.lists.is_empty() && top.len() + 4 + end.len() > LINES {
+        return Err(NO_ROOM.into());
+    }
 
     let mut pages = Pages {
         full: Vec::new(),
@@ -126,7 +126,7 @@ fn pages(sheet: &Sheet) -> Vec<Vec<String>> {
         .payments
         .iter()
         .map(named)
-        .chain(reasons.iter().cloned())
+        .chain(sheet.reasons.iter().cloned())
     {
         pages.add(lines(&[text]));
     }
@@ -137,7 +137,7 @@ fn pages(sheet: &Sheet) -> Vec<Vec<String>> {
         pages.add(vec![line]);
     }
     pages.full.push(pages.page);
-    pages.full
+    Ok(pages.full)
 }
 
 /// Divides each text into lines that fit, at a space if there is one.
