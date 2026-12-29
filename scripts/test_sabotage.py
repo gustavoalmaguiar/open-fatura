@@ -522,6 +522,72 @@ class OnRequest(unittest.TestCase):
         for text in [said, (self.folder / "GITHUB_STEP_SUMMARY").read_text()]:
             self.assertIn("no test that noticed one", text)
 
+    def test_counts_the_ones_that_use_a_helper_that_the_branch_changes(self):
+        test = "#[test]\nfn {}() {{\n    1;\n}}\n"
+        inside = "struct One;\n\nstruct Two;\n\nfn code() {}\n\n#[cfg(test)]\nmod tests {\n    fn helper() {}\n\n    #[test]\n    fn it() {}\n}\n"
+        files = {
+            "servidor/tests/a.rs": "mod common;\nuse common::{one};\n\n"
+            + "fn helper() {\n    1;\n}\n\n"
+            + test.format("first"),
+            "servidor/tests/b.rs": "mod common;\n\n" + test.format("second"),
+            "servidor/tests/common/mod.rs": "pub fn one() {\n    1;\n}\n",
+            "servidor/src/more.rs": inside,
+            "servidor/src/tests/some.rs": "fn helper() {\n    1;\n}\n",
+        }
+        ways = {"a": ["--test", "a"], "b": ["--test", "b"], "lib": ["--lib"], "lib too": ["-p", "x", "--lib"]}
+        entries = [(name, "code.txt", "good", "noticed", way) for name, way in ways.items()]
+
+        def write(branch, changed):
+            self.git("checkout", "-q", "main")
+            if branch != "main":
+                self.git("checkout", "-q", "-b", branch)
+            for name, text in changed.items():
+                file = self.repository / name
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_bytes(text if isinstance(text, bytes) else text.encode())
+            self.git("add", "servidor")
+            self.git("commit", "-q", "-m", "test: change")
+            self.git("update-ref", f"refs/remotes/origin/{branch}", "HEAD")
+            return self.plan(branch) if branch != "main" else None
+
+        self.commit("main", entries)
+        write("main", files)
+        a, common = files["servidor/tests/a.rs"], files["servidor/tests/common/mod.rs"]
+        cases = [
+            ("of every suite", {"servidor/tests/common/mod.rs": common.replace("1", "2")}, 2, True),
+            ("taken out", {"servidor/tests/common/mod.rs": "\n"}, 2, True),
+            ("of one suite", {"servidor/tests/a.rs": a.replace("1;", "2;", 1)}, 1, True),
+            ("inside of a file", {"servidor/src/more.rs": inside.replace("helper() {}", "helper() { 1; }")}, 2, True),
+            ("in their own file", {"servidor/src/tests/some.rs": "fn helper() {\n    2;\n}\n"}, 2, True),
+            # Only what it brings, or a test, or the code.
+            ("a use", {"servidor/tests/a.rs": a.replace("{one}", "{\n    one,\n    two,\n}")}, 1, False),
+            ("a test", {"servidor/tests/a.rs": a + test.format("third")}, 1, False),
+            ("the code", {"servidor/src/more.rs": inside.replace("code() {}", "code() { 1; }")}, 0, False),
+            # Any bytes, which git still shows as text.
+            ("not UTF-8", {"servidor/tests/common/mod.rs": b"// \xe9\n" + common[:-2].encode() + b"2;}\n"}, 2, True),
+        ]
+        for number, (title, changed, count, helper) in enumerate(cases):
+            with self.subTest(title):
+                code, said, _, jobs = write(f"helper-{number}", changed)
+                self.assertNotIn("Traceback", said)
+                self.assertEqual((code != 0, jobs), (True, []), said)
+                for text in [said, (self.folder / "GITHUB_STEP_SUMMARY").read_text()]:
+                    self.assertEqual(f"There are {count} about the same files or tests" in text, count > 0, text)
+                    self.assertEqual("a helper that many tests use: ask for whole_files" in text, helper, text)
+        # The same when there is something to run, up to the last job.
+        entries.append(self.new)
+        file = self.repository / "servidor" / "sabotages.py"
+        list_of = f"PACKAGES = []\nSABOTAGES = {entries!r}\n"
+        name = str(file.relative_to(self.repository))
+        changed = {"servidor/tests/common/mod.rs": common.replace("1", "2"), name: list_of}
+        code, said, _, jobs = write("both", changed)
+        self.assertEqual((code, jobs), (0, [{"number": 1, "names": [self.new[0]]}]), said)
+        self.assertIn("Another 2 are about the same files or tests", said)
+        written = dict(line.split("=", 1) for line in (self.folder / "GITHUB_OUTPUT").read_text().splitlines())
+        self.assertIn("changes a helper that many tests use", self.report(jobs, written["left"])[1].splitlines()[-1])
+        _, said, _, jobs = self.plan("both", whole_files="true")
+        self.assertEqual(sorted(jobs[0]["names"]), sorted(["a", "b", self.new[0]]), said)
+
     def test_a_branch_can_take_a_file_out(self):
         self.commit("main", [("old 1", "gone.txt", "good", "noticed", ["--lib"])], {"gone.txt": "good"})
         self.git("checkout", "-q", "-b", "without")

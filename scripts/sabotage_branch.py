@@ -30,11 +30,20 @@ LEAST = 5
 MOST = 200
 # How many lines away from a change a sabotage is still about it.
 NEAR = 20
+TEST = re.compile(r"\s*#\[(?:\w+::)*test\b")
+USE = re.compile(r"^[ \t]*(?:pub )?(?:use|mod) [^;{]*(?:\{[^;]*\})?;", re.MULTILINE)
+INSIDE = "\nmod tests {"
 FUNCTION = re.compile(r"(\s*)(?:pub\S* )?(?:async )?fn (\w+)")
 
 
+def raw(*arguments):
+    """What git says. A file of a branch can have any bytes."""
+    command = ["git", *arguments]
+    return execute(command, cwd=SCRIPTS.parent, check=True, stdout=PIPE, encoding="utf-8", errors="replace").stdout
+
+
 def git(*arguments):
-    return execute(["git", *arguments], cwd=SCRIPTS.parent, check=True, stdout=PIPE, text=True).stdout.strip()
+    return raw(*arguments).strip()
 
 
 def entries_of(commit):
@@ -63,8 +72,7 @@ def text_of(commit, file):
     if not git("ls-tree", "--name-only", commit, "--", file):
         return ""
     # As it is, because the lines are counted from the first one.
-    command = ["git", "show", f"{commit}:{file}"]
-    return execute(command, cwd=SCRIPTS.parent, check=True, stdout=PIPE, text=True).stdout
+    return raw("show", f"{commit}:{file}")
 
 
 def suite(file):
@@ -74,8 +82,8 @@ def suite(file):
 
 
 def functions(text):
-    """The name of each function, and its first and last line. It counts on the code being formatted."""
-    lines = text.splitlines()
+    """The name of each function, its first and last line, and whether it's a test, in code that is formatted."""
+    lines = text.split("\n")
     for number, line in enumerate(lines):
         found = FUNCTION.match(line)
         if found:
@@ -84,22 +92,60 @@ def functions(text):
                 first -= 1
             while not line.endswith(("}", ";")) and last + 1 < len(lines) and lines[last] != found[1] + "}":
                 last += 1
-            yield found[2], first + 1, last + 1
+            yield found[2], first + 1, last + 1, any(map(TEST.match, lines[first:number]))
 
 
 def touched(base, commit, file):
     """The functions of a file that a branch changes or takes out."""
     before, after = (list(functions(text_of(it, file))) for it in (base, commit))
     changed = changes(base, commit, file)
-    names = {name for name, first, last in after if any(first <= end and start <= last for start, end in changed)}
-    return names | ({name for name, *_ in before} - {name for name, *_ in after})
+    names = {it[0] for it in after if any(it[1] <= end and start <= it[2] for start, end in changed)}
+    return names | ({it[0] for it in before} - {it[0] for it in after})
+
+
+def shared(text):
+    """The lines that the tests of a file share, and the names of the functions there. A `use` isn't one."""
+    lines, tests = text.split("\n"), list(functions(text))
+    alone = {line for _, first, last, is_test in tests if is_test for line in range(first, last + 1)}
+    for used in USE.finditer(text):
+        first = text.count("\n", 0, used.start()) + 1
+        alone.update(range(first, first + used[0].count("\n") + 1))
+    kept = {at for at, line in enumerate(lines, 1) if line.strip() and not line.lstrip().startswith("//")}
+    return kept - alone, {name for name, *_, is_test in tests if not is_test}
+
+
+def changes_a_helper(base, commit, file):
+    """Whether a branch changes something that the tests of a file share, and not only the tests."""
+    before, after = text_of(base, file), text_of(commit, file)
+    first = 1
+    if not re.search(r"(?:^|/)tests(?:/|\.rs$)", file):
+        # Tests in the same file as the code come at its end.
+        inside = after if INSIDE in after else before
+        if INSIDE not in inside:
+            return False
+        first = after.partition(INSIDE)[0].count("\n") + 3
+        before = before.partition(INSIDE)[2]
+    lines, names = shared(after)
+    changed = {it for start, end in changes(base, commit, file) for it in range(max(start, first), end + 1)}
+    return bool(changed & lines or shared(before)[1] - names)
+
+
+def suites_with(commit, file):
+    """The suites that use a file of tests. One that isn't of any, such as common/mod.rs, is of all of them."""
+    folder = re.match(r"(?:.*/)?tests/", file)[0]
+    files = git("ls-tree", "--name-only", commit, "--", folder).splitlines()
+    own = f"{folder}{suite(file)}.rs"
+    return {suite(file)} if own in (file, *files) else {Path(it).stem for it in files if it.endswith(".rs")}
+
+
+def suite_of(entry):
+    """The suite that an entry runs, or nothing if its tests are inside of the program."""
+    return entry[4][entry[4].index("--test") + 1] if "--test" in entry[4] else None
 
 
 def may_lose_its_test(entry, test, changed):
     """Whether a branch changes the test that noticed this one. Nobody knows which it is for some."""
-    arguments = entry[4]
-    wanted = arguments[arguments.index("--test") + 1] if "--test" in arguments else None
-    names = [names for file, names in changed.items() if suite(file) == wanted]
+    names = [names for file, names in changed.items() if suite(file) == suite_of(entry)]
     return bool(test) and any(test.split("::")[-1] in some for some in names)
 
 
@@ -108,8 +154,9 @@ def choose(commit, names, whole_files=False):
 
     Without names, the ones that the branch adds or changes. Then the ones near something that it changes: those
     still apply, but may no longer build, or no longer break anything. And then the ones whose test it changes: it
-    may go on passing, and no longer notice them. The others about the same files can be hundreds, and only come
-    if someone asks. It also says how many are there because of a test, and how many of the others there are.
+    may go on passing, and no longer notice them. The others about the same files, or that use a helper that it
+    changes, can be hundreds, and only come if someone asks. It also says how many are there because of a test, how
+    many of the others there are, and whether it changes a helper.
     """
     entries = entries_of(commit)
     parts = [part.strip() for line in names.splitlines() for part in line.split(";") if part.strip()]
@@ -117,7 +164,7 @@ def choose(commit, names, whole_files=False):
         if not any(part in entry[0] for entry in entries):
             sys.exit(f"ERROR: no sabotage of the branch has this in its name: {part}")
     if parts:
-        return [entry for entry in entries if any(part in entry[0] for part in parts)], 0, 0
+        return [entry for entry in entries if any(part in entry[0] for part in parts)], 0, 0, False
     base = git("merge-base", "origin/main", commit)
     before = {entry[0]: entry for entry in entries_of(base)}
     files = git("diff", "--name-only", "--no-renames", base, commit).splitlines()
@@ -131,15 +178,16 @@ def choose(commit, names, whole_files=False):
     known = json.loads(text_of(commit, CAUGHT) or text_of("origin/main", CAUGHT) or "{}")
     tests = {file: touched(base, commit, file) for file in files if file.endswith(".rs")}
     weaker = [it for it in others if it not in near and may_lose_its_test(it, known.get(it[0]), tests)]
-    suites = {suite(file) for file in tests} - {None}
-    far = [
-        entry
-        for entry in others
-        if entry not in near + weaker and (entry[1] in broken or suites.intersection(entry[4]))
-    ]
+    helpers = {file for file in tests if changes_a_helper(base, commit, file)}
+    suites = {suite(file) for file in tests if suite(file)}
+    for file in helpers:
+        # The tests inside of the program are all in one.
+        suites |= suites_with(commit, file) if suite(file) else {None}
+    rest = [entry for entry in others if entry not in near + weaker]
+    far = [entry for entry in rest if entry[1] in broken or suite_of(entry) in suites]
     if whole_files:
-        return own + near + weaker + far, len(weaker), 0
-    return own + near + weaker, len(weaker), len(far)
+        return own + near + weaker + far, len(weaker), 0, False
+    return own + near + weaker, len(weaker), len(far), bool(helpers and far)
 
 
 def divide(entries):
@@ -163,9 +211,10 @@ def plan(branch, names, whole_files):
     if branch not in git("for-each-ref", "--format=%(refname:lstrip=3)", "refs/remotes/origin").splitlines():
         sys.exit(f"ERROR: this repository has no branch called {branch}")
     commit = git("rev-parse", f"refs/remotes/origin/{branch}")
-    entries, weaker, far = choose(commit, names, whole_files)
+    entries, weaker, far, helper = choose(commit, names, whole_files)
+    also = ", and the branch changes a helper that many tests use" if helper else ""
     if not entries:
-        more = f" There are {far} about the files that it changes: ask for whole_files" if far else ""
+        more = f" There are {far} about the same files or tests{also}: ask for whole_files" if far else ""
         nothing = "this branch changes no sabotage, nothing near one, and no test that noticed one"
         write("GITHUB_STEP_SUMMARY", f"**Nothing was run:** {nothing}. Say which ones to run.{more}\n")
         sys.exit(f"ERROR: {nothing}. Say which ones to run.{more}")
@@ -177,7 +226,7 @@ def plan(branch, names, whole_files):
         left += f". {len(entries) - MOST} were left out, because the most is {MOST}. Ask for them by their names"
     if far:
         left += f". Another {far} are about the same files or tests, but nothing says that they changed"
-        left += ": ask for whole_files"
+        left += f"{also}: ask for whole_files"
     print(says + left)
     write("GITHUB_STEP_SUMMARY", f"{says}{left}\n\n")
     # The last job says it again, because it's the one that people read.
