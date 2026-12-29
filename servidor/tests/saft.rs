@@ -13,7 +13,6 @@ use open_fatura_servidor::{
     Period, Producer, Receipt, ReceiptContent, ReceiptContentLine, ReceiptContentPayment,
     ReceiptRequest, ReceiptWarning, ReceiptWithholding, Role, Session, SessionLimits,
 };
-use sha2::{Digest, Sha256};
 use sqlx::{AssertSqlSafe, Executor, PgConnection, Row};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -1458,8 +1457,8 @@ async fn an_invoice_says_how_it_was_paid() {
     assert_eq!(paid(&text), expected);
 }
 
-/// Someone may export the same month again. The hash is of what the file had before it could say what was withheld of each
-/// document: the totals of the two invoices, and then the table of the receipts.
+/// Someone may export the same month again. This is what the file had before it could say what was withheld of each
+/// document. The names of the fields aren't here, because the official schema already checks them.
 #[tokio::test]
 async fn a_receipt_without_tax_is_in_the_file_as_it_always_was() {
     let mut it = setup().await;
@@ -1469,19 +1468,28 @@ async fn a_receipt_without_tax_is_in_the_file_as_it_always_was() {
     let lines = [(&first, "10.00"), (&second, "20.50")];
     let receipt = receive(&it, series, "2026-01-12", &lines, &["TB 30.50"]).await;
     let (_, text) = export(&it, month(1)).await.unwrap();
-    let mut parts = all(all(&text, "SalesInvoices")[0], "DocumentTotals");
-    parts.push(all(&text, "Payments")[0]);
-    // These are never the same.
-    let parts = parts
-        .join("\0")
-        .replace(&receipt.system_entry_date, "{time}")
-        .replace(all(&text, "CustomerID")[0], "{customer}");
-    let hash: String = Sha256::digest(&parts)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
-    let expected = "b43e0d1312ed14cb9499cdbf9960ca88961afd7ce03f2c1246e8857c28711312";
-    assert_eq!(hash, expected, "{parts}");
+    let values = |text: &str| {
+        let values = text.split('<').filter_map(|it| it.split_once('>'));
+        let values = values.map(|(_, value)| value.trim());
+        let values: Vec<_> = values.filter(|it| !it.is_empty()).collect();
+        values.join(" ")
+    };
+    let invoices = all(all(&text, "SalesInvoices")[0], "Payment");
+    assert_eq!(
+        invoices.into_iter().map(values).collect::<Vec<_>>(),
+        ["TB 10.00 2026-01-10", "TB 20.50 2026-01-10"]
+    );
+    let (time, customer) = (&receipt.system_entry_date, all(&text, "CustomerID")[0]);
+    let expected = [
+        "1 0.00 30.50",
+        &format!("RG R/1 RGR000000-1 2026-01-12 RG N {time} ana P"),
+        "TB 30.50 2026-01-10",
+        &format!("ana {time} {customer}"),
+        "1 FT A/1 2026-01-10 10.00",
+        "2 FT A/2 2026-01-11 20.50",
+        "0.00 30.50 30.50",
+    ];
+    assert_eq!(values(all(&text, "Payments")[0]), expected.join(" "));
 }
 
 /// The invoice is of the month before (4.4.4.14.2.1). The customer still has to be in the file (2747).
