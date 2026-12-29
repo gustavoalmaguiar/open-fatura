@@ -10,9 +10,9 @@ name: Sabotages
 on:
   # By hand it also runs the next part.
   workflow_dispatch:
-  # Off until we know how many parts fit in a night.
-  # schedule:
-  #   - cron: "37 1 * * *"
+  schedule:
+    # In UTC, and not at the start of an hour, when GitHub has the most to run and may skip some.
+    - cron: "37 1 * * *"
 
 permissions:
   contents: read

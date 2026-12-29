@@ -156,6 +156,14 @@ class Night(unittest.TestCase):
         self.assertIn("no sabotage is in that part", said)
         self.assertNotEqual(process.returncode, 0)
 
+    def test_runs_by_itself_every_night(self):
+        self.assertRegex(WORKFLOW, r'(?m)^  schedule:\n(?:    #.*\n)*    - cron: "\d+ \d+ \* \* \*"$')
+        # With time for the step to end before the job does.
+        [job] = re.findall(r"^    timeout-minutes: (\d+)$", WORKFLOW, re.MULTILINE)
+        [step] = re.findall(r"^      - timeout-minutes: (\d+)$", WORKFLOW, re.MULTILINE)
+        self.assertLess(int(step), int(job))
+        self.assertLessEqual(int(job), 360, "GitHub stops a job after six hours")
+
     def test_nothing_in_the_workflow_hides_a_failure(self):
         for text in ["continue-on-error", " if:", "|| "]:
             self.assertNotIn(text, WORKFLOW)

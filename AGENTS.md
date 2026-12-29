@@ -142,6 +142,13 @@ scripts/test_sabotage.py
 
 Num Mac só cabem 32 Postgres ao mesmo tempo, e com várias pessoas ou agentes a trabalhar esperam uns pelos outros. **No GitHub não esperam:** corre lá as sabotagens de um ramo que já tenhas enviado. Sem `names`, são as que ele acrescentou ou mudou em relação à `main`, as que estragam alguma coisa a menos de 20 linhas do que ele mudou, e aquelas cujo teste ele mudou ou tirou, segundo `sabotages-caught.json`. Quando muda o código de que um teste depende, ele também pode deixar de dar por elas, e um pedido destes não o descobre. Com `-f whole_files=true`, vão também as outras dos mesmos ficheiros e testes, que podem ser centenas e deixam os outros à espera. O resumo diz quantas são, e avisa quando o ramo mexe numa ajuda que muitos testes usam, como `servidor/tests/common/`. No fim, o resumo da corrida tem uma tabela com cada uma, e o registo do último job diz o mesmo. São até 200 de cada vez, e um pedido espera pelo anterior. Se houver mais, o resumo diz quantas ficaram de fora. Só quem mantém o projeto as pode pedir. Quem contribui corre as suas no computador.
 
+Todas as noites, o GitHub corre na `main` uma de 7 partes da lista (`.github/workflows/sabotages.yml`), por isso uma volta leva uma semana. É assim que se descobre um teste que deixou de dar por uma sabotagem sem ninguém lhe mexer. O registo é público e não diz qual escapou, só quantas. Para o saber, corre a mesma parte no computador. O `<número>` é o que aparece a seguir ao # na página da corrida. Depois de corrigir na `main`, repete essa noite, que corre a mesma parte com o código novo:
+
+```sh
+scripts/sabotage.py --part <número>/7
+gh run rerun <id da corrida>
+```
+
 **Um ramo que corrige uma falha de segurança não se corre lá.** Os resultados são públicos, e uma que não seja apanhada aponta a proteção que falta. Corre-as no computador e segue o [SECURITY.md](SECURITY.md).
 
 ```sh
