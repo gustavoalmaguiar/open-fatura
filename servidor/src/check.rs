@@ -6,14 +6,14 @@
 //! issued, unless something changes in between.
 
 use crate::access::Session;
-use crate::document::{DocumentTax, LineAmounts, MotorLine, lines_add_up};
-use crate::draft::{Draft, DraftCustomer, DraftLine};
+use crate::document::{DocumentTax, LineAmounts, MotorLine, Settled, lines_add_up, settled};
+use crate::draft::{Draft, DraftCustomer, DraftLine, added_up};
 use crate::integrity::Problem;
 use crate::issue::{
     CorrectionError, FINAL_CONSUMER_NIF, IssueError, Issuer, Series, check_qr, descriptions,
     is_recent, refuse,
 };
-use crate::note::{Correctable, NoteCorrection, debit_notes, left_behind};
+use crate::note::{NoteCorrection, debit_notes};
 use crate::problem::{FieldProblem, ProblemCode, check_letters, decimal, text_in};
 use crate::records::{customer_problems, customer_warnings, product_problems};
 use crate::warning::{DocumentWarning, free_lines, unusual_rates};
@@ -44,7 +44,7 @@ pub struct DraftCheck {
     /// One for each line of the draft, in the same order. A line that can't be calculated has no amount, and
     /// takes nothing from the others.
     pub lines: Vec<LineAmounts>,
-    /// `None` until every line can be added up.
+    /// `None` until every line can be added up, and while a note asks for more than what is left.
     pub totals: Option<DraftTotals>,
 }
 
@@ -57,23 +57,20 @@ pub struct DraftTotals {
     pub gross: String,
     /// Whether the amounts of the lines, as they show, give the total.
     pub lines_add_up: bool,
+    /// What a credit note settles.
+    pub settled: Option<Settled>,
 }
 
-/// The day of a note that only exists to see what is wrong with its lines. No other note is after it.
-const LAST_DAY: &str = "9999-12-31";
 /// What was found so far, each thing once.
 #[derive(Default)]
 struct Found {
     problems: Vec<FieldProblem>,
     seen: HashSet<FieldProblem>,
-    /// The lines that have something.
-    lines: HashSet<u16>,
 }
 
 impl Found {
     fn push(&mut self, problem: FieldProblem) {
         if self.seen.insert(problem.clone()) {
-            self.lines.extend(problem.line);
             self.problems.push(problem);
         }
     }
@@ -94,8 +91,7 @@ impl Issuer {
     /// Everything that is wrong with a draft, all at once. Nothing is issued, and nobody waits for it.
     ///
     /// The database says one thing at a time about what a note can correct. Here each line is compared
-    /// with what's left of its line in the invoice, so only what comes from rounding the total has no
-    /// line.
+    /// with what's left of its line in the invoice.
     pub async fn check_draft(
         &self,
         company: Uuid,
@@ -103,7 +99,7 @@ impl Issuer {
         draft: Uuid,
     ) -> Result<DraftCheck, DraftError> {
         let mut again = true;
-        let (mut tx, open, mut series) = loop {
+        let (mut tx, open, series) = loop {
             let (mut tx, open) = self.review(company, session, draft).await?;
             let series = Series::read(&mut tx, open.shown.series_id).await?;
             let today = open.shown.today.as_deref();
@@ -167,23 +163,6 @@ impl Issuer {
             if let Err(error) = result {
                 found.push(explain(error)?);
             }
-        } else if series.kind == InvoiceType::CreditNote.code()
-            // Only what credits the price has that limit.
-            && !shown.corrects_vat()
-            && let Some(rest) = found.the_rest_of_the_note(&mut tx, shown).await?
-        {
-            series.closed = false;
-            let mut attempt = tx.begin().await?;
-            let result = self
-                .rehearse(&mut attempt, &series, None, company, id, &rest)
-                .await;
-            attempt.rollback().await?;
-            // Anything else could be true only for these lines without the others.
-            let problem = result.err().map(explain).transpose()?;
-            let total = ProblemCode::Correction(CorrectionError::TooMuchInTotal);
-            if let Some(problem) = problem.filter(|it| it.code == total) {
-                found.push(problem);
-            }
         }
 
         let mut warnings: Vec<_> = to_confirm.into_iter().map(FieldProblem::from).collect();
@@ -198,33 +177,14 @@ impl Issuer {
             warnings.extend(customer_warnings(customer));
         }
         // Whoever asked for everything has to know what stays.
-        if let (Some(NoteCorrection::Everything { units_returned }), Some(invoice)) =
+        if let (Some(NoteCorrection::Everything { .. }), Some(invoice)) =
             (&open.correction, &shown.corrects)
         {
-            let cents = sums.as_ref();
-            let cents = cents.and_then(|sums| left_behind(&invoice.left, sums.gross));
-            let closes = match cents {
-                Some(_) => Correctable::read(&mut tx, invoice.id).await?,
-                None => None,
-            };
-            let closes =
-                closes.and_then(|it| it.closes_with_another(&written.lines, *units_returned));
-            let code = match closes {
-                Some(true) => ProblemCode::CentsForAnotherNote,
-                _ => ProblemCode::LeavesCents,
-            };
-            let cents = cents.map(|cents| (code, cents.to_string()));
             let debited = debit_notes(&mut tx, invoice.id).await?;
-            let debited = debited.map(|numbers| (ProblemCode::DebitNotesStay, numbers));
-            warnings.extend(
-                cents
-                    .into_iter()
-                    .chain(debited)
-                    .map(|(code, value)| FieldProblem {
-                        value: Some(value),
-                        ..FieldProblem::anywhere(code)
-                    }),
-            );
+            warnings.extend(debited.map(|numbers| FieldProblem {
+                value: Some(numbers),
+                ..FieldProblem::anywhere(ProblemCode::DebitNotesStay)
+            }));
         }
         let amounts = |line| Draft::motor_line(line).map(|it| LineAmounts::of(&it));
         let lines = shown.lines.iter().map(amounts);
@@ -239,6 +199,7 @@ impl Issuer {
                 vat: sums.vat.to_string(),
                 gross: sums.gross.to_string(),
                 lines_add_up: lines_add_up(&lines, sums.net),
+                settled: settled(&shown.motor_lines().unwrap_or_default(), &sums),
             }),
             lines,
             draft: open,
@@ -257,7 +218,7 @@ impl Issuer {
     ) -> Result<(), IssueError> {
         draft.check_corrections()?;
         let lines = draft.motor_lines()?;
-        let totals = totals(&lines).map_err(SaftError::from)?;
+        let totals = draft.totals(&lines).map_err(SaftError::from)?;
         let (mut document, _) = self
             .compose(tx, series, last, company, id, draft, &lines, &totals)
             .await?;
@@ -419,6 +380,9 @@ impl Found {
              select d.cash_vat = $2 as same_scheme,
                  d.net > 0 and (
                      d.net = coalesce((select sum(t.base) from credited_taxes(d.id, null) t), 0)
+                         and not exists (
+                             select from remaining_taxes(d.id, null) r where r.vat <> 0
+                         )
                      or not exists (
                          select from document_lines o left join credits c on c.line = o.line_number
                          where o.company_id = current_company() and o.document_id = d.id
@@ -496,7 +460,7 @@ impl Found {
     fn add_up(&mut self, draft: &Draft) -> Option<Totals> {
         use CorrectionError as Why;
         let lines = draft.motor_lines().ok()?;
-        let sums = match totals(&lines) {
+        let sums = match draft.totals(&lines) {
             Ok(sums) => sums,
             Err(error) => {
                 // If one line can't be calculated by itself, it already says so.
@@ -517,6 +481,14 @@ impl Found {
                 return None;
             }
         };
+        // The engine never gives a note more than what is left. For one that asks for more, that isn't the total.
+        let asks_too_much = [Why::TooMuchQuantity, Why::PriceTooHigh, Why::TooMuchValue];
+        if asks_too_much
+            .into_iter()
+            .any(|why| self.has(ProblemCode::Correction(why)))
+        {
+            return None;
+        }
         // The QR code has room for this (sections 3 and 4 of its specification).
         let taxed = sums
             .taxes
@@ -543,8 +515,16 @@ impl Found {
             && !is_unfinished
             && !draft.lines.iter().any(returned)
         {
-            for (number, _) in (1..).zip(&draft.lines) {
-                let code = ProblemCode::Correction(Why::ChangesNothing);
+            for (number, line) in (1..).zip(&lines) {
+                let is_empty = match line {
+                    MotorLine::Sale(line) => line_net(line).is_ok_and(|net| net.is_zero()),
+                    MotorLine::VatOnly(_) => true,
+                };
+                let code = if is_empty {
+                    ProblemCode::Correction(Why::ChangesNothing)
+                } else {
+                    ProblemCode::TooLittle
+                };
                 self.add(code, Some(number), "unit_price");
             }
         }
@@ -568,7 +548,7 @@ impl Found {
                 Some(&original.unit_price),
                 &original.discount_percent,
             );
-            let credited = parse_decimal(&original.credited_net).and_then(|it| exact(it, HUNDRED));
+            let credited = added_up(&original.credited_net).and_then(|it| exact(it, HUNDRED));
             let (Some(sold), Some(credited)) = (sold, credited) else {
                 continue;
             };
@@ -582,7 +562,7 @@ impl Found {
             let quantity = line.quantity.as_deref().and_then(parse_decimal);
             let quantity = quantity.filter(|it| *it >= Decimal::ZERO);
             let (Some(quantity), Some(returned)) =
-                (quantity, parse_decimal(&original.returned_quantity))
+                (quantity, added_up(&original.returned_quantity))
             else {
                 continue;
             };
@@ -626,34 +606,6 @@ impl Found {
             }
         }
     }
-
-    /// The lines of a note that have no problem, in a note that has nothing else wrong. `None` if there
-    /// are none.
-    async fn the_rest_of_the_note(
-        &self,
-        tx: &mut PgConnection,
-        draft: &Draft,
-    ) -> Result<Option<Draft>, sqlx::Error> {
-        let mut rest = draft.clone();
-        let lines = (1..).zip(&draft.lines);
-        rest.lines = lines
-            .filter(|(number, _)| !self.lines.contains(number))
-            .map(|(_, line)| line.clone())
-            .collect();
-        let Some(invoice) = rest.corrects.as_mut().filter(|_| !rest.lines.is_empty()) else {
-            return Ok(None);
-        };
-        invoice.reason = Some("x".to_string());
-        invoice.price_without_vat = true;
-        rest.date = Some(LAST_DAY.to_string());
-        rest.cash_vat = sqlx::query_scalar(
-            "select cash_vat from documents where company_id = current_company() and id = $1",
-        )
-        .bind(invoice.id)
-        .fetch_one(tx)
-        .await?;
-        Ok(Some(rest))
-    }
 }
 
 const HUNDRED: Decimal = Decimal::ONE_HUNDRED;
@@ -685,12 +637,22 @@ impl Amounts {
     }
 }
 
-/// Multiplies without losing digits, as the engine does. `Decimal` rounds without saying so.
+/// Multiplies without losing digits. `Decimal` rounds without saying so. `None` only if the result doesn't fit: a 2 in
+/// one of them and a 5 in the other make a zero at the end, which would take the place of a digit.
 pub(crate) fn exact(a: Decimal, b: Decimal) -> Option<Decimal> {
     let (a, b) = (a.normalize(), b.normalize());
-    let product = a.checked_mul(b)?;
-    let is_exact = product.scale() == a.scale() + b.scale() || product.is_zero();
-    is_exact.then_some(product)
+    let (mut one, mut other) = (a.mantissa(), b.mantissa());
+    let mut scale = a.scale() + b.scale();
+    if one == 0 || other == 0 {
+        return Some(Decimal::ZERO);
+    }
+    for (first, second) in [(2, 5), (5, 2)] {
+        while scale > 0 && one % first == 0 && other % second == 0 {
+            (one, other) = (one / first, other / second);
+            scale -= 1;
+        }
+    }
+    Decimal::try_from_i128_with_scale(one.checked_mul(other)?, scale).ok()
 }
 
 fn plus(a: impl Into<Option<Decimal>>, b: impl Into<Option<Decimal>>) -> Option<Decimal> {

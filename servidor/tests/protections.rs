@@ -1703,6 +1703,25 @@ async fn amounts_keep_every_digit() {
     }
 }
 
+/// One over everything in this document, which is the second one of [`next_document`].
+fn note_over(invoice: &str) -> String {
+    invoice
+        .replace(
+            "'{C}9', '{C}3', 2, 'FT A/2', 'AAAA1111-2'",
+            "'{C}a', '{C}4', 1, 'NC A/1', 'AAAA2222-1'",
+        )
+        .replace("'{C}9'", "'{C}a'")
+        .replace(
+            "tax_point_date)",
+            "tax_point_date, corrects_document_id, corrects_document_number, corrects_line,
+             correction_reason, units_returned)",
+        )
+        .replace(
+            "23, '2026-03-10')",
+            "23, '2026-03-10', '{C}9', 'FT A/2', 1, 'Engano', true)",
+        )
+}
+
 /// What corrects a document is always something else.
 #[tokio::test]
 async fn a_credit_note_does_not_change_the_invoice() {
@@ -1712,29 +1731,29 @@ async fn a_credit_note_does_not_change_the_invoice() {
         like 'a%' and series_id::text like '%3'";
     let mut admin = server.connect(ADMIN).await;
     let before: String = admin.fetch_one(invoice).await.unwrap().get(0);
-    // One that wasn't cancelled.
-    let next = next_document();
+    // One that wasn't cancelled, with its rate: a note has the cents that are left at each one.
+    let taxes = r#"'[{"tax_region": "PT", "vat_category": "NOR", "vat_percent": "23", "base": "10.00", "vat": "2.30"}]'"#;
+    let next = next_document().replace("'[]', 10.00", &format!("{taxes}, 10.00"));
     let (next, _) = next.split_once("insert into cancellations").unwrap();
     accepted(&mut owner, next).await;
-    let correction = next
-        .replace(
-            "'{C}9', '{C}3', 2, 'FT A/2', 'AAAA1111-2'",
-            "'{C}a', '{C}4', 1, 'NC A/1', 'AAAA2222-1'",
-        )
-        .replace("'{C}9'", "'{C}a'")
-        .replace("'[]', 10.00, 2.30, 12.30", "'[]', 0.00, 0.00, 0.00")
-        .replace(
-            "tax_point_date)",
-            "tax_point_date, corrects_document_id, corrects_document_number, corrects_line,
-             correction_reason, units_returned)",
-        )
-        .replace(
-            "23, '2026-03-10')",
-            "23, '2026-03-10', '{C}9', 'FT A/2', 1, 'Engano', true)",
-        );
+    let correction = note_over(next);
     accepted(&mut owner, &correction).await;
     let after: String = admin.fetch_one(invoice).await.unwrap().get(0);
     assert!(before == after);
+}
+
+/// No program issues an invoice like this one: it has a value, and doesn't say at which rate. Nothing was credited yet,
+/// so that can't be why a note is refused.
+#[tokio::test]
+async fn an_invoice_without_its_rates_was_not_credited() {
+    let server = two_companies().await;
+    let mut owner = server.connect(OWNER).await;
+    let next = next_document();
+    let (next, _) = next.split_once("insert into cancellations").unwrap();
+    accepted(&mut owner, next).await;
+    let nothing = "'[]', 0.00, 0.00, 0.00";
+    let note = note_over(next).replace("'[]', 10.00, 2.30, 12.30", nothing);
+    refused(&mut owner, &note, "doesn't take the cents").await;
 }
 
 #[tokio::test]

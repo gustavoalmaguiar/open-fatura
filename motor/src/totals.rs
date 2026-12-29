@@ -114,6 +114,70 @@ pub struct Totals {
     pub gross: Decimal,
 }
 
+/// What the credit notes before this one took from an invoice at one rate, and what they left.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Credited {
+    pub tax: LineTax,
+    /// What the lines of those notes add up to, without VAT and not rounded.
+    pub net: Decimal,
+    /// What those notes charged back, in cents.
+    pub base: Decimal,
+    pub vat: Decimal,
+    /// What is left in the lines of the invoice, not rounded.
+    pub net_left: Decimal,
+    /// What is left of the totals of the invoice, in cents.
+    pub base_left: Decimal,
+    pub vat_left: Decimal,
+}
+
+/// A ten-thousandth of a cent. Some prices never end, such as a third, so a note for everything that is left can
+/// miss this much of it.
+const NOTHING: Decimal = Decimal::from_parts(1, 0, 0, false, 6);
+
+/// How many decimal places these sums keep, one hundred-millionth of a cent.
+const PLACES: u32 = 10;
+
+/// What a line of a credit note counts for in the sums. Notes that credit the same lines in different ways can add up
+/// to more digits than a `Decimal` has, and then nobody could credit the rest.
+pub fn shortened(net: Decimal) -> Decimal {
+    net.round_dp_with_strategy(PLACES, RoundingStrategy::MidpointAwayFromZero)
+}
+
+impl Credited {
+    /// The base and the VAT of a note that credits `net` more at this rate.
+    ///
+    /// Together with the notes before it, they are what one note for all of it would have. So the cents that
+    /// those notes rounded away come back here, and a note for everything leaves nothing. If this was done
+    /// after a note in the middle was cancelled, it could be below zero, which no document can have. Then
+    /// it's zero, and the next note takes the rest.
+    ///
+    /// The AT does it in the receipts of an invoice in the cash VAT scheme (frequently asked question 2797).
+    /// Doing the same with credit notes is our reading (docs/duvidas-at.md, 7.1). `check_correction`, in the
+    /// database, checks that each note has these amounts.
+    pub fn settle(&self, net: Decimal) -> Result<(Decimal, Decimal), TotalsError> {
+        let net = shortened(net);
+        if add(shortened(self.net_left), -net)? < NOTHING {
+            return Ok((self.base_left, self.vat_left));
+        }
+        let all = add(shortened(self.net), net)?;
+        let vat = percent_of(all, self.tax.vat_percent)?;
+        let part = |all, before, left: Decimal| {
+            let part = add(to_cents(all), -before)?;
+            // `max` would keep the sign of a negative zero.
+            let is_something = part > Decimal::ZERO;
+            Ok(to_cents(if is_something {
+                part.min(left)
+            } else {
+                Decimal::ZERO
+            }))
+        };
+        Ok((
+            part(all, self.base, self.base_left)?,
+            part(vat, self.vat, self.vat_left)?,
+        ))
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TotalsError {
     NegativeValue,
@@ -184,25 +248,41 @@ impl std::error::Error for TotalsError {}
 pub fn totals<'a, L: Into<AnyLine<'a>>>(
     lines: impl IntoIterator<Item = L>,
 ) -> Result<Totals, TotalsError> {
-    /// What the lines of a group add up to: the base, and the VAT that comes without one.
-    type Sums = (Decimal, Decimal);
+    credit_note_totals(lines, &[])
+}
+
+/// The same for a credit note, which takes the cents that the ones before it rounded away. See
+/// [`Credited::settle`]. The rates that aren't in `before` are rounded as in any other document, and so are
+/// the lines that correct only the VAT.
+pub fn credit_note_totals<'a, L: Into<AnyLine<'a>>>(
+    lines: impl IntoIterator<Item = L>,
+    before: &[Credited],
+) -> Result<Totals, TotalsError> {
+    /// What the lines of a group add up to: the base, if one of them has it, and the VAT that comes without
+    /// one.
+    type Sums = (Option<Decimal>, Decimal);
     let mut groups = BTreeMap::<(TaxRegion, VatCategory, Decimal), Sums>::new();
     let lines: Vec<AnyLine<'a>> = lines.into_iter().map(Into::into).collect();
     for line in &lines {
         let (net, corrected) = match *line {
-            AnyLine::Sale(line) => (line_amounts(line)?.net, Decimal::ZERO),
+            AnyLine::Sale(line) => (Some(line_amounts(line)?.net), Decimal::ZERO),
             AnyLine::VatOnly(line) => {
                 unit_tax_base(line)?;
                 // Without the sign of a negative zero.
-                (Decimal::ZERO, line.vat.normalize())
+                (None, line.vat.normalize())
             }
         };
         let tax = line.tax();
         let percent = tax.vat_percent.normalize();
+        let settles = before.iter().any(|it| it.tax == tax);
+        let net = net.map(|net| if settles { shortened(net) } else { net });
         let sums = groups
             .entry((tax.tax_region, tax.vat_category, percent))
             .or_default();
-        *sums = (add(sums.0, net)?, add(sums.1, corrected)?);
+        if let Some(net) = net {
+            sums.0 = Some(add(sums.0.unwrap_or_default(), net)?);
+        }
+        sums.1 = add(sums.1, corrected)?;
     }
 
     // None of the corrections is negative, so one is enough.
@@ -220,12 +300,23 @@ pub fn totals<'a, L: Into<AnyLine<'a>>>(
     let mut taxes = Vec::with_capacity(groups.len());
     let (mut net, mut vat) = (Decimal::ZERO, Decimal::ZERO);
     for ((tax_region, vat_category, vat_percent), (base, corrected)) in groups {
-        let charged = to_cents(percent_of(base, vat_percent)?);
+        let has_sales = base.is_some();
+        let base = base.unwrap_or_default();
+        let tax = LineTax {
+            tax_region,
+            vat_category,
+            vat_percent,
+        };
+        let before = before.iter().find(|it| has_sales && it.tax == tax);
+        let (base, charged) = match before {
+            Some(before) => before.settle(base)?,
+            None => (to_cents(base), to_cents(percent_of(base, vat_percent)?)),
+        };
         let tax = TaxSummary {
             tax_region,
             vat_category,
             vat_percent,
-            base: to_cents(base),
+            base,
             vat: to_cents(add(charged, corrected)?),
         };
         net = add(net, tax.base)?;
@@ -331,8 +422,15 @@ fn check_rate(category: VatCategory, percent: Decimal) -> Result<(), TotalsError
     Ok(())
 }
 
+/// Both orders are exact, but each one fits where the other doesn't. The first one keeps the size of an amount
+/// without a discount. The second one can lose a zero at the end before it needs the last two decimal places.
+///
+/// What one version issued, all the next ones have to work out again: SAF-T has the amounts of the lines, and an
+/// invoice that no longer fits would leave its company without a file. So this can take more, and never less.
 fn percent_of(value: Decimal, percent: Decimal) -> Result<Decimal, TotalsError> {
-    multiply(multiply(value, percent)?, PERCENT)
+    multiply(percent, PERCENT)
+        .and_then(|factor| multiply(value, factor))
+        .or_else(|_| multiply(multiply(value, percent)?, PERCENT))
 }
 
 /// Rounds as in the totals of a document. Only for what shows: nothing else is rounded before adding up.

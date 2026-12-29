@@ -459,6 +459,80 @@ async fn a_credit_note_says_if_the_units_came_back() {
     }
 }
 
+/// Whoever adds up the lines of the note gets another amount, so it says why, and which way in words. Never with a
+/// sign (Despacho n.º 8632/2014, 2.2.6).
+#[tokio::test]
+async fn a_note_says_which_cents_it_settles() {
+    let mut it = printer().await;
+    let company = it.it.company.clone();
+    let series = company.add_series(&mut it.it.app, "NC", "N").await;
+    let settles =
+        "Esta nota acerta os cêntimos que as notas anteriores da mesma fatura arredondaram";
+    for (units, price, returned, shown) in [
+        (
+            "3",
+            "0.333",
+            ["1", "1"],
+            "0,01 € a mais no valor sem IVA e 0,01 € a menos no IVA.",
+        ),
+        ("55", "0.002", ["54", "1"], "0,01 € a mais no IVA."),
+    ] {
+        let draft = company.draft(&mut it.it.app).await;
+        it.run(&format!(
+            "update draft_lines set quantity = {units}, unit_price = {price} where line_number = 1;
+             update draft_lines set vat_category = 'RED', vat_percent = 6 where line_number = 3"
+        ))
+        .await;
+        let invoice = it.it.try_issue(draft).await.unwrap();
+        assert!(!it.print(&invoice).await.contains("acerta"));
+        for (units, is_last) in returned.into_iter().zip([false, true]) {
+            let lines = [(1, units, price)];
+            let note = company
+                .note(&mut it.it.app, series, invoice.id, &lines)
+                .await;
+            let note = it.it.try_issue(note).await.unwrap();
+            let page = it.print(&note).await;
+            assert_eq!(page.contains(settles), is_last, "{page}");
+            if is_last {
+                let total = note.gross.replace('.', ",");
+                assert_has(
+                    &page,
+                    &[&format!("{settles}: {shown}"), &format!("Total {total} €")],
+                );
+            }
+        }
+    }
+}
+
+/// One rate has a cent more and the other a cent less, so the totals are the ones of the lines, and the table of
+/// the rates isn't.
+#[tokio::test]
+async fn a_note_says_that_cents_go_from_one_rate_to_another() {
+    let mut it = printer().await;
+    let company = it.it.company.clone();
+    let series = company.add_series(&mut it.it.app, "NC", "N").await;
+    let draft = company.draft(&mut it.it.app).await;
+    it.run(
+        "update draft_lines set quantity = 3, unit_price = 0.333 where line_number = 1;
+         update draft_lines set quantity = 3, unit_price = 0.335, discount_percent = 0,
+             vat_category = 'INT', vat_percent = 13 where line_number = 3",
+    )
+    .await;
+    let invoice = it.it.try_issue(draft).await.unwrap();
+    let settles = "Esta nota acerta os cêntimos que as notas anteriores da mesma fatura \
+                   arredondaram, entre taxas de IVA.";
+    for is_second in [false, true] {
+        let lines = [(1, "1", "0.333"), (2, "1", "0.335")];
+        let note = company
+            .note(&mut it.it.app, series, invoice.id, &lines)
+            .await;
+        let note = it.it.try_issue(note).await.unwrap();
+        assert_eq!([&note.net, &note.vat], ["0.67", "0.12"]);
+        let page = it.print(&note).await;
+        assert_eq!(page.contains(settles), is_second, "{page}");
+    }
+}
+
 /// Ofício-Circulado n.º 25131/2026, example 9: "evidenciando a referência à fatura original e a taxa
 /// corrigida".
 #[tokio::test]

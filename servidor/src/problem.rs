@@ -17,9 +17,8 @@ pub struct FieldProblem {
     pub field: Option<&'static str>,
     /// What whoever explains it has to mention: the least number of characters in
     /// [`ProblemCode::TooShort`], the first day in [`ProblemCode::DateBeforeLast`], and the characters
-    /// in [`ProblemCode::CannotPrint`], what is left in [`ProblemCode::LeavesCents`] or
-    /// [`ProblemCode::CentsForAnotherNote`], the notes in [`ProblemCode::DebitNotesStay`], and what
-    /// would go in that field in [`ProblemCode::UnusualVatRate`].
+    /// in [`ProblemCode::CannotPrint`], the notes in [`ProblemCode::DebitNotesStay`], and what would go in that
+    /// field in [`ProblemCode::UnusualVatRate`].
     pub value: Option<String>,
 }
 
@@ -130,12 +129,11 @@ pub enum ProblemCode {
     UnusualVatRate,
     /// Only a warning: the line costs nothing. A gift can also have VAT (Código do IVA, article 3(3)(f)).
     FreeLine,
-    /// Only a warning, in a note for everything that is left of an invoice: the rounding of the notes before it
-    /// doesn't let it take the last cents (docs/duvidas-at.md, 7.1).
-    LeavesCents,
-    /// The same, if one more note for everything would take them.
-    CentsForAnotherNote,
-    /// Only a warning, in the same note: it doesn't take what these debit notes added.
+    /// A lower price that takes less than a cent, or a cent that the notes before it already took
+    /// (docs/duvidas-at.md, 7.1). The note would have no value at all.
+    TooLittle,
+    /// Only a warning, in a note for everything that is left of an invoice: it doesn't take what these debit
+    /// notes added (docs/duvidas-at.md, 7.3).
     DebitNotesStay,
     /// The note doesn't fit in its invoice.
     Correction(CorrectionError),
@@ -189,8 +187,7 @@ impl ProblemCode {
             Self::ClockBehind => "clock_behind",
             Self::UnusualVatRate => "unusual_vat_rate",
             Self::FreeLine => "free_line",
-            Self::LeavesCents => "leaves_cents",
-            Self::CentsForAnotherNote => "cents_for_another_note",
+            Self::TooLittle => "too_little",
             Self::DebitNotesStay => "debit_notes_stay",
             Self::Correction(why) => why.code(),
         }
@@ -253,8 +250,7 @@ impl fmt::Display for ProblemCode {
             Self::ClockBehind => "the clock is behind the last document of the company",
             Self::UnusualVatRate => "it isn't the usual VAT rate in this region and on this date",
             Self::FreeLine => "the line costs nothing, and a gift may have VAT",
-            Self::LeavesCents => "after the notes before it, this one can't take the last cents",
-            Self::CentsForAnotherNote => "another note would take the last cents",
+            Self::TooLittle => "it's less than a cent, or the notes before it already took it",
             Self::DebitNotesStay => "it doesn't take what the debit notes added",
             Self::Correction(why) => return why.fmt(f),
         })
