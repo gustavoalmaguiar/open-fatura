@@ -47,8 +47,20 @@ case "$code" in
     "not noticed") echo "test it_works ... ok";;
     hangs) sleep 60;;
     "bad template") echo "the template is wrong"; echo "test it_works ... FAILED"; exit 101;;
-    "Postgres dies") echo "Io(Os { code: 111, kind: ConnectionRefused })"; echo "test it_works ... FAILED"; exit 101;;
-    "no Postgres") echo "Postgres doesn't answer"; echo "test it_works ... FAILED"; exit 101;;
+    "bad migration"|"Postgres dies") echo "test it_works ... FAILED"
+        echo "thread 'it_works' (42) panicked at servidor/tests/common/mod.rs:92:58:"
+        echo "called \\`Result::unwrap()\\` on an \\`Err\\` value: ExecuteMigration(Io(Os { code: 54 }), 7)"
+        [ "$code" = "bad migration" ] || echo "the Postgres of this test ended by itself"
+        exit 101;;
+    "no Postgres") echo "test it_works ... FAILED"
+        echo "thread 'it_works' (42) panicked at servidor/http/src/../../tests/common/mod.rs:327:9:"
+        echo "Postgres doesn't answer"; exit 101;;
+    "says it in its log") echo "test it_works ... FAILED"
+        echo "4b1d POST /app/sign-in 503 TryAgain: Postgres doesn't answer"
+        echo "Postgres doesn't answer"
+        echo "could not compile: Os { code: 111, kind: ConnectionRefused }, ExecuteMigration(12), made.success()"
+        echo "thread 'it_works' (42) panicked at servidor/http/src/tests.rs:337:9:"
+        echo "Postgres doesn't answer"; exit 101;;
     "says nothing") exit 101;;
 esac
 """
@@ -126,11 +138,14 @@ class Night(unittest.TestCase):
     def test_fails_unless_a_test_notices_each_one(self):
         expected = {
             "noticed": "2 of 2 caught",
+            # The program can write the same words, and that isn't the machine.
+            "says it in its log": "2 of 2 caught",
             "not noticed": "1 NOT CAUGHT. A test is missing for this. The program did not change. To know which",
             "does not compile": "DOES NOT COMPILE",
             "hangs": "HUNG",
             "no Postgres": "POSTGRES DID NOT START",
             "Postgres dies": "POSTGRES STOPPED HALF WAY",
+            "bad migration": "POSTGRES REFUSES THE MIGRATION",
             "says nothing": "ERROR",
             "bad template": "IT DOES NOT DRAW",
         }
@@ -140,20 +155,21 @@ class Night(unittest.TestCase):
             with self.subTest(code):
                 said, _ = process.communicate(timeout=60)
                 self.assertIn(expected[code], said)
-                self.assertEqual(process.returncode == 0, code == "noticed", said)
+                caught = code in ("noticed", "says it in its log")
+                self.assertEqual(process.returncode == 0, caught, said)
                 # The log is public. It only names the ones that didn't run, and never the ones left out. Before
                 # the end it says nothing, or the time of each line would say which one took longer.
                 named = re.findall(r"^\d+: .*", said, re.MULTILINE)
-                self.assertEqual(len(named), 0 if code in ("noticed", "not noticed") else 1, said)
+                self.assertEqual(len(named), 0 if caught or code == "not noticed" else 1, said)
                 self.assertNotIn("caught by", said)
                 self.assertRegex(said, r"\Abuilding\n\d of 2 caught, in ")
                 log, page = self.summary(process)
                 self.assertIn(f"Part 1 of {PARTS} (`--part {PARTS}/{PARTS}`), with 2 sabotages.", page)
                 self.assertIn("2 ran, and 0 didn't.", page)
-                self.assertIn("2 caught." if code == "noticed" else "1 caught.", page)
+                self.assertIn("2 caught." if caught else "1 caught.", page)
                 missing = "1 NOT CAUGHT. A test is missing for this. The program did not change.\n"
                 self.assertEqual(missing in page, code == "not noticed", page)
-                self.assertEqual("1 had another problem" in page, code not in ("noticed", "not noticed"), page)
+                self.assertEqual("1 had another problem" in page, not caught and code != "not noticed", page)
                 self.assertNotIn("again", page)
                 # It names the same ones as the other step.
                 self.assertEqual(len(re.findall(r"^\d+: .*", log, re.MULTILINE)), len(named), log)
@@ -176,6 +192,16 @@ class Night(unittest.TestCase):
         file.unlink()
         (process.options["cwd"] / "code.txt").write_text("other")
         self.assertIn("with 2 sabotages. 0 ran, and 2 didn't.", self.summary(process)[0])
+
+    def test_what_it_looks_for_is_what_the_tests_say(self):
+        repository = SCRIPTS.parent
+        common = (repository / "servidor" / "tests" / "common" / "mod.rs").read_text()
+        ended = "the Postgres of this test ended by itself"
+        for text in ['panic!("Postgres doesn\'t answer")', "assert!(made.success())", "programs must be in PATH", ended]:
+            self.assertEqual(common.count(text), 1, text)
+        # And the program never says that one, not even in a comment.
+        for file in [*repository.glob("servidor/**/src/**/*.rs"), *repository.glob("motor/src/**/*.rs")]:
+            self.assertNotIn(ended, file.read_text(), file)
 
     def test_tests_that_already_fail_prove_nothing(self):
         process = self.start(PARTS, "good", before="noticed")

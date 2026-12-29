@@ -89,16 +89,20 @@ PATIENCE = 3
 SHORTEST_WAIT = 300
 # The same for the tests that hang without anything broken, when nobody knows yet how long they take.
 FIRST_WAIT = 1800
+# Where the tests start their Postgres. Rust says it before the reason, so nothing that the program writes in its
+# log looks like this, even with the same words.
+STARTING = r"^thread '.*' (?:\(\d+\) )?panicked at \S*tests/common/mod\.rs:\d+:\d+:\n"
 # What the output has when the tests didn't get to say anything about the protection. A list can have more of
 # its own, in PROBLEMS, for what only breaks when the program runs, such as a template.
 PROBLEMS = {
-    "could not compile": "DOES NOT COMPILE",
-    "ExecuteMigration(": "POSTGRES REFUSES THE MIGRATION",
-    "must be in PATH": "THE POSTGRES 18 PROGRAMS ARE NOT IN THE PATH",
-    "made.success()": "POSTGRES DID NOT START, try fewer workers",
-    "Postgres doesn't answer": "POSTGRES DID NOT START, try fewer workers",
-    "kind: ConnectionRefused": "POSTGRES STOPPED HALF WAY, try fewer workers",
-    **LIST.get("PROBLEMS", {}),
+    STARTING + r"the Postgres 18 programs must be in PATH\b": "THE POSTGRES 18 PROGRAMS ARE NOT IN THE PATH",
+    STARTING + r"assertion failed: made\.success\(\)": "POSTGRES DID NOT START, try fewer workers",
+    STARTING + r"Postgres doesn't answer$": "POSTGRES DID NOT START, try fewer workers",
+    # The tests say this one, in servidor/tests/common/mod.rs, when they didn't stop it themselves. Before the next
+    # one, because a migration also fails when it ends in the middle.
+    r"^the Postgres of this test ended by itself$": "POSTGRES STOPPED HALF WAY, try fewer workers",
+    STARTING + r".*\bExecuteMigration\(": "POSTGRES REFUSES THE MIGRATION",
+    **{re.escape(text): problem for text, problem in LIST.get("PROBLEMS", {}).items()},
 }
 
 NOT_CAUGHT = "*** NOT CAUGHT ***"
@@ -206,6 +210,7 @@ def failures(copy, arguments, limit=None):
     """The tests that failed, and why that says nothing about the protection, if it doesn't."""
     # Building doesn't count for the limit, because in a busy computer it can take longer.
     code, output = cargo_test(copy, "--no-run", *arguments)
+    compiles = "could not compile" not in output
     if not code:
         # Without this option, a test that has nothing to do with it could hide the ones after it.
         code, output = cargo_test(copy, "--no-fail-fast", *arguments, limit=limit)
@@ -213,8 +218,10 @@ def failures(copy, arguments, limit=None):
     (copy / "target" / "tests.log").write_text(output)
     if code is None:
         return [], f"HUNG for {limit:.0f} s"
+    if not compiles:
+        return [], "DOES NOT COMPILE"
     for sign, problem in PROBLEMS.items():
-        if sign in output:
+        if re.search(sign, output, re.MULTILINE):
             return [], problem
     failed = sorted(set(re.findall(r"^test (\S+) \.\.\. FAILED", output, re.MULTILINE)))
     if code and not failed:
