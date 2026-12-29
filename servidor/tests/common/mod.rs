@@ -1256,13 +1256,16 @@ impl Setup {
         let Document {
             id,
             net,
+            vat,
             gross,
+            taxes,
             exact_amounts,
             signature,
             key_version,
             content_hash,
             ..
         } = document;
+        let taxes = serde_json::to_string(taxes).unwrap();
         let exact = match exact_amounts {
             Some(exact) => exact.to_string(),
             // As one from before this existed. A new one can't be like that.
@@ -1274,7 +1277,8 @@ impl Setup {
             }
         };
         self.tamper(&format!(
-            "update documents set net = {net}, gross = {gross}, exact_amounts = {exact},
+            "update documents set net = {net}, vat = {vat}, gross = {gross}, taxes = '{taxes}',
+                 exact_amounts = {exact},
                  signature = '{signature}',
                  key_version = {key_version},
                  content_hash = '\\x{content_hash}'

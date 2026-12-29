@@ -1146,6 +1146,66 @@ async fn the_amount_carried_over_is_the_same_as_the_total() {
     assert_has(&page, &["Os totais são calculados com os valores exatos."]);
 }
 
+/// 2.2.15. A 2.ª via has what the original had. Before the ten decimal places, each rate was rounded by itself, and a
+/// note took the cents that the ones before it had rounded away.
+#[tokio::test]
+async fn an_older_page_keeps_its_cents_and_its_words() {
+    let mut it = printer().await;
+    // 13 lines at each rate are 3.965 and 4.225, and had 3.97 and 4.23. The total is the same by both rules, or its
+    // signature would be another one.
+    let rates = [("0.305", "NOR", "23"), ("0.325", "RED", "6")];
+    let lines: Vec<_> = (0..26)
+        .map(|it| rates[it % 2])
+        .map(|(price, category, rate)| ["Consultoria", "1", price, "0", category, rate, "", ""])
+        .collect();
+    let mut invoice = it.invoice(&lines).await;
+    assert_eq!([&*invoice.net, &*invoice.gross], ["8.19", "9.36"]);
+    for tax in &mut invoice.taxes {
+        let is_first = tax.vat_percent == "23";
+        let (base, vat) = if is_first {
+            ("3.97", "0.91")
+        } else {
+            ("4.23", "0.25")
+        };
+        (tax.base, tax.vat) = (base.into(), vat.into());
+    }
+    (invoice.net, invoice.vat) = ("8.20".into(), "1.16".into());
+    invoice.exact_amounts = None;
+    it.it.replace(&mut invoice).await;
+    let page = it.print(&invoice).await;
+    let (_, last) = page.rsplit_once("Transportado").unwrap();
+    assert!(!last.contains("Consultoria"), "{last}");
+    // The amount that comes from the page before, and not only the total.
+    assert!(last.trim_start().starts_with("8,20 €"), "{last}");
+    assert_has(last, &["Total sem IVA 8,20 €"]);
+}
+
+#[tokio::test]
+async fn an_older_note_says_what_it_settles_as_it_did() {
+    let mut it = printer().await;
+    let company = it.it.company.clone();
+    let invoice = it
+        .invoice(&[["Consultoria", "3", "10.01", "0", "NOR", "23", "", ""]])
+        .await;
+    let series = company.add_series(&mut it.it.app, "NC", "N").await;
+    let unit = [(1, "1", "10.01")];
+    let note = company
+        .note(&mut it.it.app, series, invoice.id, &unit)
+        .await;
+    let mut note = it.it.try_issue(note).await.unwrap();
+    assert_eq!(note.gross, "12.32");
+    // Alone, it had 2.30 of VAT, and 12.31 in all.
+    (note.net, note.vat) = ("10.01".into(), "2.31".into());
+    (note.taxes[0].base, note.taxes[0].vat) = ("10.01".into(), "2.31".into());
+    note.exact_amounts = None;
+    it.it.replace(&mut note).await;
+    let page = it.print(&note).await;
+    let words = "Esta nota acerta os cêntimos que as notas anteriores da mesma fatura arredondaram: 0,01 € a mais no \
+                 IVA.";
+    assert_has(&page, &[words]);
+    assert!(!page.contains("somem"), "{page}");
+}
+
 /// Someone can write where it is from the folder of the server.
 #[tokio::test]
 async fn the_program_can_have_a_relative_path() {

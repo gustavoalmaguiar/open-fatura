@@ -2461,6 +2461,31 @@ async fn the_lines_of_an_older_invoice_share_its_cents_of_vat() {
     }
 }
 
+/// And its base. 0.334 and 1 were 1.33, and the line that stays needs its 1.00.
+#[tokio::test]
+async fn the_lines_of_an_older_invoice_share_its_base() {
+    let mut it = notes().await;
+    let mut admin = it.it.server.connect(ADMIN).await;
+    let without_triggers = "set session_replication_role = replica;
+        alter table documents drop constraint documents_are_exact";
+    admin.execute(without_triggers).await.unwrap();
+    it.invoice_of(&["0.334", "1"].map(|price| ("1", price, "NOR", "23")))
+        .await;
+    let (company, invoice) = (it.it.company.clone(), it.invoice.id);
+    let older = format!(
+        "update documents set net = 1.33, vat = 0.31, gross = 1.64, exact_amounts = null,
+             taxes = jsonb_build_array(taxes -> 0 || '{{\"base\": \"1.33\", \"vat\": \"0.31\"}}')
+         where id = '{invoice}'"
+    );
+    assert_eq!(company.run(&mut admin, &older).await.unwrap(), 1);
+    let base = format!(
+        "select as_money(vat_base)::text
+         from vat_to_correct('{invoice}', null, '[{{\"line\": 1, \"vat_category\": \"RED\", \"vat_percent\": 6}}]')"
+    );
+    let base: String = company.get(&mut it.it.app, &base).await;
+    assert_eq!(base, "0.33");
+}
+
 /// Ofício-Circulado n.º 25131/2026, point 25. Together they are 11 cents short, but the rounding leaves
 /// one of the lines without any.
 #[tokio::test]
