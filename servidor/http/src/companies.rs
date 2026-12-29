@@ -11,7 +11,8 @@ use crate::exports;
 use crate::listed::{List, Listed};
 use crate::log;
 use crate::services::{
-    Check, Common, Done, Patience, Rhythm, Services, TOO_SLOW, connect_to_all, glance,
+    Check, Common, Done, GLANCE_IS_GONE, Patience, Rhythm, Services, TOO_SLOW, connect_to_all,
+    glance,
 };
 use open_fatura_servidor::{Access, AccessError, Passwords, Producer};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -266,7 +267,7 @@ pub(crate) struct Companies {
     open: Arc<Open>,
     rooms: Arc<Semaphore>,
     /// For whoever asks many companies at once, which never takes the connections of anyone.
-    glances: Semaphore,
+    glances: Arc<Semaphore>,
     /// Whoever asks for a company that nobody knows.
     strangers: Semaphore,
     /// To see if Postgres is there, which has nothing to do with how the companies are.
@@ -292,7 +293,7 @@ impl Companies {
             found: Arc::default(),
             open: Arc::default(),
             rooms: Arc::new(Semaphore::new(MOST_OPEN)),
-            glances: Semaphore::new(GLANCES),
+            glances: Arc::new(Semaphore::new(GLANCES)),
             strangers: Semaphore::new(STRANGERS),
             pings: Semaphore::new(PINGS),
             looking: Turn::default(),
@@ -769,18 +770,27 @@ impl Companies {
             Err(NoCompany::Unknown) if !self.has_mysteries(company) => return Glance::Unknown,
             Err(_) => return Glance::Silent,
         };
+        let until = tokio::time::Instant::now() + WAIT_FOR_ROOM;
+        let room = timeout_at(until, Arc::clone(&self.glances).acquire_owned()).await;
         let glancing = async {
-            let _place = self.glances.acquire().await.ok()?;
             let access = glance(&place).await.ok()?;
             Some(ask(access).await)
         };
-        match timeout(WAIT_FOR_ROOM, glancing).await {
-            Ok(Some(said)) => Glance::Said(said),
-            _ => {
-                self.doubt(company);
-                Glance::Silent
+        if let Ok(Ok(room)) = room {
+            match timeout_at(until, glancing).await {
+                Ok(Some(said)) => return Glance::Said(said),
+                Ok(None) => {}
+                // Its connection is still there for a moment, and the next one would be one too many.
+                Err(_) => {
+                    tokio::spawn(async move {
+                        sleep(GLANCE_IS_GONE).await;
+                        drop(room);
+                    });
+                }
             }
         }
+        self.doubt(company);
+        Glance::Silent
     }
 
     /// Whether nobody can say that there is no such company.

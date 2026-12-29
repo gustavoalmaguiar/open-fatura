@@ -2,17 +2,19 @@
 #![allow(clippy::unwrap_used)]
 mod common;
 
-use common::{ADMIN, APP, Setup, setup};
+use common::{ADMIN, APP, IssueAsSeen, Setup, setup};
 use open_fatura_motor::saft::SaftError;
 use open_fatura_servidor::{
     Access, CancelReceiptRequest, CancelRequest, Document, IssueError, Issuer, Keys, PrintRequest,
     Printed, PrintingError, PrintingProgram, Receipt, ReceiptContent, ReceiptContentLine,
-    ReceiptPayment, ReceiptRequest, ReceiptWarning, ReceiptWithholding, Session, SessionLimits,
+    ReceiptContentPayment, ReceiptRequest, ReceiptWarning, ReceiptWithholding, Session,
+    SessionLimits,
 };
 use open_fatura_servidor_protocol::printing::Sheet;
 use sqlx::{AssertSqlSafe, Connection, Executor, Row};
 use std::fs::{self, File};
 use std::io::Write;
+use std::mem::swap;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -83,6 +85,19 @@ fn text(pdf: &[u8]) -> String {
 }
 
 type Change = fn(&mut ReceiptContent);
+
+/// The customer kept this part of what a line settles.
+fn withhold(it: &mut ReceiptContent, line: usize, kind: &str, law: &str, amount: &str) {
+    let line = &mut it.lines[line];
+    let number = |text: &str| open_fatura_motor::parse_decimal(text).unwrap();
+    line.received = (number(&line.received) - number(amount)).to_string();
+    it.withholdings.push(ReceiptWithholding {
+        document_id: line.document_id,
+        kind: kind.into(),
+        description: law.into(),
+        amount: amount.into(),
+    });
+}
 
 impl Printer {
     fn request(&self, document: Uuid) -> PrintRequest<'_> {
@@ -173,15 +188,15 @@ impl Printer {
         let total: f64 = lines.iter().map(|it| it.1.parse::<f64>().unwrap()).sum();
         let line = |(document, amount): &(&Document, &str)| ReceiptContentLine {
             document_id: document.id,
-            amount: (*amount).into(),
+            received: (*amount).into(),
         };
         let mut content = ReceiptContent {
             series_id: series,
             date: Some(lines[0].0.date.clone()),
             lines: lines.iter().map(line).collect(),
-            payments: vec![ReceiptPayment {
+            payments: vec![ReceiptContentPayment {
                 mechanism: "TB".into(),
-                amount: format!("{total:.2}"),
+                amount: Some(format!("{total:.2}")),
                 date: lines[0].0.date.clone(),
             }],
             withholdings: Vec::new(),
@@ -193,9 +208,10 @@ impl Printer {
             session: &company.ana,
             receipt,
             content: &content,
+            seen: None,
             confirmed: &[ReceiptWarning::RepeatedReceipt, ReceiptWarning::ClockBehind],
         };
-        let issued = self.it.issuer.issue_receipt(request).await;
+        let issued = self.it.issuer.issue_as_seen(request).await;
         issued.unwrap().receipt
     }
 
@@ -1112,13 +1128,14 @@ async fn printing_does_not_read_the_whole_log() {
     it.print(&document).await;
     // The one that isn't there yet is the one that takes the longest to look for.
     let new = it.it.issue().await;
+    let receipt = it.receive(&[(&document, "10.00")], |_| ()).await;
     let mut admin = it.it.server.connect(common::ADMIN).await;
     let log = "insert into audit_log (company_id, action, details)
-        select company_id, action,
+        select company_id, action || of,
             details || jsonb_build_object('document_id', lpad(to_hex(n), 32, '0'))
         from (select * from audit_log where action = 'printed the original') as one,
-            generate_series(1, 5000) n";
-    assert_eq!(it.it.company.run(&mut admin, log).await.unwrap(), 5000);
+            generate_series(1, 5000) n, (values (''), (' receipt')) as each(of)";
+    assert_eq!(it.it.company.run(&mut admin, log).await.unwrap(), 10_000);
     admin.execute("vacuum analyze").await.unwrap();
     admin.close().await.unwrap();
     let before = it.it.rows_read().await;
@@ -1130,6 +1147,10 @@ async fn printing_does_not_read_the_whole_log() {
     let request = it.request(new.id);
     let printed = issuer.print(&it.program, request).await.unwrap();
     assert!(printed.is_original);
+    for is_original in [true, false] {
+        let printed = issuer.print_receipt(&it.program, it.request(receipt.id));
+        assert_eq!(printed.await.unwrap().is_original, is_original);
+    }
     pool.close().await;
     let rows = it.it.rows_read().await - before;
     assert!((1..1000).contains(&rows), "{rows} rows");
@@ -1191,17 +1212,13 @@ async fn a_receipt_has_all_that_the_law_asks() {
     let lines = [(&first, "100.00"), (&second, "25.50")];
     let receipt = it
         .receive(&lines, |it| {
-            it.payments[0].amount = "50.00".into();
-            it.payments.push(ReceiptPayment {
+            it.payments[0].amount = Some("50.00".into());
+            it.payments.push(ReceiptContentPayment {
                 mechanism: "NU".into(),
-                amount: "50.50".into(),
+                amount: Some("50.50".into()),
                 ..it.payments[0].clone()
             });
-            it.withholdings.push(ReceiptWithholding {
-                kind: "IRS".into(),
-                description: "Artigo 101.º do CIRS".into(),
-                amount: "25.00".into(),
-            });
+            withhold(it, 0, "IRS", "Artigo 101.º do CIRS", "25.00");
         })
         .await;
     let (page, is_original) = it.try_print_receipt(receipt.id).await.unwrap();
@@ -1221,8 +1238,8 @@ async fn a_receipt_has_all_that_the_law_asks() {
             "Produtor de Exemplo",
             "NIF 599999993",
             "Cliente de Exemplo",
-            // The invoice is of more than that.
-            "Documento Data Pago neste recibo",
+            // The invoice is of more than that, and not all of it was paid.
+            "Documento Data Liquidado neste recibo",
             &format!("Fatura FT A/1 {date} 100,00 €"),
             &format!("Fatura FT A/2 {date} 25,50 €"),
             "Retenção na fonte de IRS: Artigo 101.º do CIRS",
@@ -1235,7 +1252,10 @@ async fn a_receipt_has_all_that_the_law_asks() {
     let (_, after) = page.split_once("Total 125,50 €").unwrap();
     assert_has(
         after,
-        &["Retenção na fonte de IRS 25,00 €", "Recebido 100,50 €"],
+        &[
+            "Retenção na fonte de IRS 25,00 € FT A/1",
+            "Recebido 100,50 €",
+        ],
     );
     // How it came in goes where it fits.
     assert_has(
@@ -1269,11 +1289,7 @@ async fn a_receipt_of_only_the_tax_says_that_nothing_came_in() {
     let receipt = it
         .receive(&lines, |it| {
             it.payments.clear();
-            it.withholdings.push(ReceiptWithholding {
-                kind: "IRC".into(),
-                description: "Artigo 94.º do CIRC".into(),
-                amount: "25.00".into(),
-            });
+            withhold(it, 0, "IRC", "Artigo 94.º do CIRC", "25.00");
         })
         .await;
     let (page, _) = it.try_print_receipt(receipt.id).await.unwrap();
@@ -1284,35 +1300,168 @@ async fn a_receipt_of_only_the_tax_says_that_nothing_came_in() {
     );
 }
 
-/// One field for each tax, and no amount before the total (Despacho n.º 8632/2014, 2.2.7).
+/// One field for each tax, with what is of each invoice, and nothing before the total (Despacho n.º 8632/2014, 2.2.7).
 #[tokio::test]
 async fn a_receipt_adds_up_what_each_tax_withheld() {
     let mut it = printer().await;
-    let invoice = it.it.issue().await;
-    let lines = [(&invoice, "100.00")];
+    let (first, second) = (it.it.issue().await, it.it.issue().await);
+    let lines = [(&first, "60.00"), (&second, "40.00")];
     let receipt = it
         .receive(&lines, |it| {
-            it.payments[0].amount = "64.50".into();
-            let withheld = [("IRS", "20.00"), ("IS", "5.00"), ("IRS", "10.50")];
-            for ((kind, amount), law) in withheld.into_iter().zip(1..) {
-                it.withholdings.push(ReceiptWithholding {
-                    kind: kind.into(),
-                    description: format!("Lei {law}"),
-                    amount: amount.into(),
-                });
-            }
+            it.payments[0].amount = Some("69.50".into());
+            withhold(it, 0, "IRS", "Primeira", "13.00");
+            withhold(it, 1, "IRS", "Primeira", "7.00");
+            withhold(it, 1, "IRS", "Terceira", "10.50");
         })
         .await;
     let (page, _) = it.try_print_receipt(receipt.id).await.unwrap();
     let (_, after) = page.split_once("Total 100,00 €").unwrap();
-    let sums = ["IRS 30,50 €", "Imposto do Selo 5,00 €", "Recebido 64,50 €"];
+    let sums = [
+        "Retenção na fonte de IRS 30,50 € Lei 1: 20,00 € (FT A/1: 13,00 €; FT A/2: 7,00 €) Lei 2: 10,50 € (FT A/2)",
+        "Recebido 69,50 €",
+    ];
     assert_has(after, &sums);
-    assert_eq!(after.matches("Retenção na fonte de IRS 30,50 €").count(), 1);
-    let laws = ["IRS: Lei 1", "Imposto do Selo: Lei 2", "IRS: Lei 3"];
-    assert_has(&page, &laws);
-    for amount in ["20,00 €", "10,50 €"] {
-        assert!(!page.contains(amount), "{amount}: {page}");
+    assert_has(&page, &["IRS, lei 1: Primeira", "IRS, lei 2: Terceira"]);
+    // Only after the total, and not next to the laws, which can be before it.
+    for amount in ["30,50 €", "20,00 €", "13,00 €", " 7,00 €", "10,50 €"] {
+        assert_eq!(page.matches(amount).count(), 1, "{amount}: {page}");
+        assert!(after.contains(amount), "{amount}: {page}");
     }
+}
+
+/// Despacho n.º 8632/2014, 2.2.11 and 2.2.15. The one who prints it says if there is room, and a second copy never changes
+/// what the first one had, even if someone changes the program.
+#[tokio::test]
+async fn a_second_copy_has_the_list_only_if_the_original_did() {
+    let mut it = printer().await;
+    let withheld: Change = |it| {
+        it.payments[0].amount = Some("64.50".into());
+        withhold(it, 0, "IRS", "Primeira", "13.00");
+        withhold(it, 0, "IS", "22.2", "5.00");
+        withhold(it, 1, "IRS", "Primeira", "7.00");
+        withhold(it, 1, "IRS", "Terceira", "10.50");
+    };
+    let mut receipts = Vec::new();
+    for _ in 0..4 {
+        let (first, second) = (it.it.issue().await, it.it.issue().await);
+        let lines = [(&first, "61.00"), (&second, "39.00")];
+        let receipt = it.receive(&lines, withheld).await;
+        receipts.push((receipt.id, first.document_number, second.document_number));
+    }
+    let duty = "Imposto do Selo: verba 22.2";
+    let ask = "A retenção de cada fatura pode ser pedida a quem emitiu este recibo.";
+    let assert_has_list = |page: &str, (_, first, second): &(Uuid, String, String)| {
+        let (_, after) = page.split_once("Total 100,00 €").unwrap();
+        let sums = [
+            "Retenção na fonte de IRS 30,50 € Lei 1: 20,00 €",
+            &format!("{first} 13,00 €"),
+            &format!("{second} 7,00 €"),
+            "Lei 2: 10,50 €",
+            &format!("{second} 10,50 €"),
+            &format!("Retenção na fonte de Imposto do Selo 5,00 € {first} 5,00 €"),
+            "Recebido 64,50 €",
+        ];
+        assert_has(after, &sums);
+        assert_has(
+            page,
+            &["IRS, lei 1: Primeira", "IRS, lei 2: Terceira", duty],
+        );
+        assert!(!page.contains(ask), "{page}");
+    };
+    let assert_has_sums = |page: &str| {
+        let (_, after) = page.split_once("Total 100,00 €").unwrap();
+        let sums = [
+            "Retenção na fonte de IRS 30,50 €",
+            &format!("Retenção na fonte de Imposto do Selo 5,00 € {ask}"),
+            "Recebido 64,50 €",
+        ];
+        assert_has(after, &sums);
+        assert_has(page, &["IRS: Primeira", "IRS: Terceira", duty]);
+        for amount in ["20,00 €", "13,00 €", " 7,00 €", "10,50 €"] {
+            assert!(!page.contains(amount), "{amount}: {page}");
+        }
+    };
+    let folder = it.it.server.folder();
+    let refusing = |name: &str, sheets: &str, why: &str| {
+        let program = format!(
+            "sheet=$(/bin/cat)
+            case $sheet in {sheets}) echo '{why}' >&2; exit 1;; esac
+            printf %s \"$sheet\" | '{}'",
+            folder.join("print").display()
+        );
+        PrintingProgram::new(script(&it.it, name, &program))
+    };
+    // One from before there were lists, and one where they only fit without what the copies say.
+    let mut old = refusing(
+        "old",
+        "*'\"lists\"'*",
+        "unknown field `lists`, expected one of",
+    );
+    let mut tight = refusing("tight", "*ANULADO*'\"lists\"'*", "no room for the lists");
+    let mut never = refusing("never", "*", "no paper");
+    let mut broken = refusing("broken", "*'\"lists\"'*", "not enough memory");
+    let assert_refused = |result: Result<_, IssueError>, expected: &str| {
+        assert!(
+            matches!(&result, Err(IssueError::Printing(PrintingError::Refused(why))) if why == expected),
+            "{result:?}"
+        );
+    };
+
+    let with_list = &receipts[0];
+    let (page, is_original) = it.try_print_receipt(with_list.0).await.unwrap();
+    assert!(is_original);
+    assert_has_list(&page, with_list);
+    // The other one can't say the same, and says nothing.
+    swap(&mut it.program, &mut old);
+    assert_refused(
+        it.try_print_receipt(with_list.0).await,
+        "unknown field `lists`, expected one of",
+    );
+    swap(&mut it.program, &mut old);
+
+    // Without the list in the original, no copy has it.
+    let (by_old, by_tight) = (&receipts[1], &receipts[2]);
+    for (program, receipt) in [(&mut old, by_old), (&mut tight, by_tight)] {
+        swap(&mut it.program, program);
+        let (page, is_original) = it.try_print_receipt(receipt.0).await.unwrap();
+        assert!(is_original);
+        assert_has_sums(&page);
+        swap(&mut it.program, program);
+    }
+    let company = it.it.company.clone();
+    for is_cancelled in [false, true] {
+        for receipt in [with_list, by_old, by_tight] {
+            if is_cancelled {
+                let request = CancelReceiptRequest {
+                    company: company.id,
+                    session: &company.chefe,
+                    receipt: receipt.0,
+                    reason: "Engano",
+                    original_printed: true,
+                    original_recovered: true,
+                    confirmed: &[],
+                };
+                it.it.issuer.cancel_receipt(request).await.unwrap();
+            }
+            let (page, is_original) = it.try_print_receipt(receipt.0).await.unwrap();
+            assert!(!is_original);
+            assert_eq!(page.contains("DOCUMENTO ANULADO"), is_cancelled, "{page}");
+            match receipt.0 == with_list.0 {
+                true => assert_has_list(&page, receipt),
+                false => assert_has_sums(&page),
+            }
+        }
+    }
+
+    // For any other reason, nobody gets an original that is shorter, or one that looks like there was no room.
+    let last = &receipts[3];
+    swap(&mut it.program, &mut never);
+    assert_refused(it.try_print_receipt(last.0).await, "no paper");
+    swap(&mut it.program, &mut never);
+    swap(&mut it.program, &mut broken);
+    assert_refused(it.try_print_receipt(last.0).await, "not enough memory");
+    swap(&mut it.program, &mut broken);
+    assert!(it.try_print_receipt(last.0).await.unwrap().1);
 }
 
 /// Código do IRS, article 101-B(2). It has to be these words, in the receipt.

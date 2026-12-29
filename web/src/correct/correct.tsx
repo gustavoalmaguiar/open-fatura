@@ -9,6 +9,7 @@ import type { AnyAnswer } from '../draft/saver.ts'
 import { Button } from '../parts/button.tsx'
 import { Link } from '../parts/link.tsx'
 import { useLoaded } from '../parts/loaded.ts'
+import { MayBeOut } from '../parts/may-be-out.tsx'
 import { Refused } from '../parts/problem.tsx'
 import { Loading, Title } from '../parts/title.tsx'
 import { addressOf, go, goBackTo, type Why } from '../route.ts'
@@ -61,7 +62,9 @@ export function CorrectScreen({ id, why }: { id: string; why: Why | null }) {
         {loaded.is === 'failed' ? (
           <>
             <Title>{t.correct.start}</Title>
-            <Refused {...loaded.refusal} onRetry={reload} />
+            <Refused {...loaded.refusal} onRetry={reload}>
+              <MayBeOut />
+            </Refused>
             <p className="actions">
               <Button onClick={back}>{t.common.back}</Button>
             </p>

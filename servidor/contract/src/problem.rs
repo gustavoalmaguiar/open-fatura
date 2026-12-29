@@ -89,6 +89,10 @@ codes! {
     /// There is already a receipt with this identifier. Asking to issue it, that's only a refusal if what
     /// was sent isn't the same. Read the receipt and show it.
     AlreadyIssued 409 "Este recibo já foi emitido. Se estiver errado, anule-o antes de passar outro.",
+    /// What is outstanding in some document isn't what the person saw: there is another receipt, a note, or something was
+    /// cancelled. Check again, and show it with the receipts of the document. The person may have been about to write
+    /// down the same money.
+    ReceiptChanged 409 "Alguma coisa mudou nestes documentos desde que reviu o recibo: outro recibo, uma nota ou uma anulação. Nada foi emitido. Veja o que falta receber antes de continuar.",
     /// There is no empty file, or someone could send it to the AT. A company that issued nothing says so in another
     /// way (Decreto-Lei n.º 198/2012, article 3(9)).
     NothingToExport 409 "Não há documentos neste período, por isso não há ficheiro. Se a empresa não passou mesmo nenhuma fatura durante um mês, nem noutro programa, tem de o dizer à AT no Portal das Finanças, no prazo da comunicação mensal.",
@@ -123,6 +127,9 @@ codes! {
     /// Its database can't be used, and the ones of the others can. Asking again doesn't help: someone has to look at
     /// it. With a NIF this is never said (`SignInByNif`).
     CompanyUnavailable 503 "Esta empresa não está disponível, e tentar outra vez não resolve. Avise quem gere este programa: o motivo está nos registos.",
+    /// Postgres waits for another machine to also have each document, and that machine stopped. Nothing is saved until
+    /// it comes back, and everything can still be seen. Like `TryAgain`, it says nothing about an earlier request.
+    SecondCopyStopped 503 "Este pedido não foi feito. Enquanto a cópia noutra máquina estiver parada, nada se grava, para não se perderem documentos. Avise quem gere este programa e, depois, repita-o tal como estava.",
     /// Only a new signature can fail like this. This request used no number, and can be made again.
     SigningUnavailable 503 "Não foi possível assinar o documento. Tente outra vez.",
 }
@@ -231,7 +238,7 @@ field_codes! {
     /// it's a sample or a small gift (Código do IVA, articles 3(3)(f) and 3(7)).
     FreeLine "O preço desta linha fica a zero. Uma oferta pode pagar IVA: confirme com o contabilista.",
     /// Someone has to confirm it.
-    RepeatedReceipt "Já há um recibo deste documento com o mesmo valor e a mesma data. Confirme que recebeu duas vezes antes de passar outro.",
+    RepeatedReceipt "Já há um recibo deste documento com o mesmo valor e a mesma data. Confirme que não é o mesmo dinheiro antes de passar outro.",
     SamePassword "Escolha uma palavra-passe diferente da atual.",
     /// Whoever knows the name would know the password.
     PasswordIsLogin "A palavra-passe não pode ser igual ao nome de entrada.",
@@ -240,14 +247,18 @@ field_codes! {
     InvalidCompanyNif "O NIF de uma empresa tem 9 algarismos. Confirme se não falta nenhum.",
     InvalidLogin "Use entre 3 e 100 caracteres: letras sem acentos, algarismos e ._@+-.",
     // Only in receipts.
-    /// `value` is what the lines add up to.
-    DoesNotAddUp "As linhas somam {} euros, e o que recebeu, com o que o cliente reteve, tem de dar o mesmo. Se recebeu só uma parte, baixe o valor das linhas. Se recebeu a mais, registe só a parte que paga estes documentos.",
+    /// `value` is what was received in the lines.
+    DoesNotAddUp "O que recebeu destes documentos soma {} euros, e os pagamentos têm de dar o mesmo. Se recebeu só uma parte, baixe o valor dos documentos. Se recebeu a mais, registe só a parte que paga estes documentos.",
+    /// Of something withheld. Our choice: the receipt says what each document settles.
+    NotInReceipt "Esta retenção é de um documento que não está no recibo. Junte o documento ou retire a retenção.",
+    /// Of stamp duty that was withheld (Portaria n.º 302/2016, annex I, 4.4.4.16.2).
+    NotAnItem "No imposto do selo, escreva só o código da verba, como 22.2. É o número que ela tem na Tabela Geral do Imposto do Selo.",
     /// Another line of the receipt has the same document. Our choice.
     RepeatedDocument "Este documento está repetido. Junte os valores numa só linha.",
     /// It was paid, or credit notes took it all.
     NothingOutstanding "Neste documento já não falta receber nada. Retire-o do recibo.",
     /// `value` is what is outstanding, after the credit notes and the other receipts. Never zero.
-    MoreThanOutstanding "Neste documento só falta receber {} euros. Baixe o valor.",
+    MoreThanOutstanding "Neste documento só falta receber {} euros, já com o que o cliente reteve. Baixe o valor.",
     Zero "Tem de ser mais do que zero. Corrija o valor ou retire a linha.",
     /// Only invoices and debit notes. An invoice-receipt was paid when it was issued.
     NotReceivable "Só se passam recibos de faturas e de notas de débito. Retire este documento.",

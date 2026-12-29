@@ -6,6 +6,7 @@ import { usePlaceOf } from '../company/place.tsx'
 import * as requests from '../contract/requests.ts'
 import type { Document, Warning } from '../contract/types.ts'
 import { Confirm, withIt } from '../draft/confirm.tsx'
+import { Doubt, OnceKnown } from '../draft/doubt.tsx'
 import { Button } from '../parts/button.tsx'
 import { Copy } from '../parts/copy.tsx'
 import { isSecondHalf } from '../parts/echo.ts'
@@ -107,13 +108,14 @@ export function Cancel({ subject: { document, known, receipts }, why, onBack, on
       if (outcome.why === 'unavailable') setRefusal({ problem: null, text: text.unavailable })
       return
     }
-    if (outcome.is === 'unknown') return
     const { problem } = outcome
-    if (problem.code === 'needs_confirmation') {
+    // Also while nobody knows: asking again without it would be refused forever.
+    if (problem?.code === 'needs_confirmation') {
       // Nobody was asked before, so nothing is wrong with what they did.
       setTried(false)
-      return setAsked(problem.errors.map(({ code, detail }) => ({ code: code as Warning, detail })))
+      setAsked(problem.errors.map(({ code, detail }) => ({ code: code as Warning, detail })))
     }
+    if (outcome.is === 'unknown' || problem === null || problem.code === 'needs_confirmation') return
     if (problem.errors.some((it) => it.code === 'original_was_printed')) {
       // They were never asked, so there is nothing to forget. What they wrote stays.
       setTried(false)
@@ -138,18 +140,13 @@ export function Cancel({ subject: { document, known, receipts }, why, onBack, on
         {unknown ? text.unknown : title}
       </Title>
       <News count={timesLeft}>
-        {unknown && (
-          <Notice isUrgent>
-            <p>{text.unknownText(number)}</p>
-            {unknown.isUnavailable && <p>{t.review.unknownUnavailable}</p>}
-            {unknown.problem && <p>{unknown.problem.detail}</p>}
-          </Notice>
-        )}
-        {timesLeft > 0 && (
-          <Notice title={text.left.title} isUrgent>
-            <p>{text.left.text}</p>
-          </Notice>
-        )}
+        <Doubt isGoing={phase !== 'ready'} unknown={unknown} how={(isLater) => text.unknownText(number, isLater)}>
+          {timesLeft > 0 && (
+            <Notice title={text.left.title} isUrgent>
+              <p>{text.left.text}</p>
+            </Notice>
+          )}
+        </Doubt>
       </News>
       <p>{t.correct.of(number)}</p>
       {isNote && <p>{text.trueNote}</p>}
@@ -231,7 +228,7 @@ export function Cancel({ subject: { document, known, receipts }, why, onBack, on
         </>
       )}
       {phase === 'silence' && <p role="status">{text.silence}</p>}
-      {refusal && !isBlocked && <Refused {...refusal} />}
+      <OnceKnown isGoing={phase !== 'ready'} unknown={unknown}>{refusal && !isBlocked && <Refused {...refusal} />}</OnceKnown>
       {stillUnknown && <p role="status">{stillUnknown}</p>}
       {!isBlocked && original !== null && original !== 'kept' && !isAdmin && <ForAdministrator document={document} why={why} />}
       <p className="actions">

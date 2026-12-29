@@ -19,6 +19,7 @@ import { pairs } from './compare.ts'
 import { Confirm, withIt } from './confirm.tsx'
 import { contentOf } from './content.ts'
 import { customerDetails } from './customer.tsx'
+import { Doubt, Tried, Unreadable, type Unknown } from './doubt.tsx'
 import { at, oddsOf } from './found.ts'
 import { issueForSure, type IssueRequests, type Outcome } from './issuing.ts'
 import { useDoubts, useHistory } from './last.ts'
@@ -63,7 +64,7 @@ export function Review({ draft, wasLost: isInAddress }: Props) {
   const [hasSeen, setSeen] = useState(false)
   const [failure, setFailure] = useState<Refusal | null>(null)
   const [refusal, setRefusal] = useState<Refusal | null>(null)
-  const [unknown, setUnknown] = useState<Extract<Outcome, { is: 'unknown' }> | null>(
+  const [unknown, setUnknown] = useState<Unknown | null>(
     state.wasLost ? { is: 'unknown', problem: null, outdated: false } : null,
   )
   /** What to say when someone asked again and nothing changed. */
@@ -84,6 +85,12 @@ export function Review({ draft, wasLost: isInAddress }: Props) {
     },
     [draft],
   )
+
+  // This page didn't ask, so nothing else remembers it when they go back to write.
+  const [wasAskedBefore] = useState(isInAddress && !state.wasLost)
+  useEffect(() => {
+    if (wasAskedBefore) draft.setAskedBefore()
+  }, [wasAskedBefore, draft])
 
   const edit = useCallback(
     (field: string | null = null) => {
@@ -340,33 +347,20 @@ export function Review({ draft, wasLost: isInAddress }: Props) {
 
       {(unknown || refusal || changes || wasTried) && (
         <div ref={notices} className="notices" tabIndex={-1}>
-          {unknown && (
-            <Notice isUrgent>
-              <p>{unknown.outdated ? t.review.unknownOutdated : t.review.unknownText(login)}</p>
-              {unknown.isUnavailable && <p>{t.review.unknownUnavailable}</p>}
-              {unknown.problem && (
-                <p>
-                  {t.review.unknownBefore} {unknown.problem.detail}
-                </p>
-              )}
-              {unknown.problem?.support_id && (
-                <p className="support">
-                  {t.problem.support} <code>{unknown.problem.support_id}</code>
-                </p>
-              )}
-              {unknown.outdated && (
-                <p className="actions">
-                  <Button onClick={() => location.reload()}>{t.common.reload}</Button>
-                </p>
-              )}
-            </Notice>
-          )}
-          {wasTried && (
-            <Notice>
-              <p>{t.review.wasTried(login)}</p>
-            </Notice>
-          )}
-          {refusal && !unknown && <Refused {...refusal} />}
+          <Doubt isGoing={isBusy} unknown={unknown} how={(isLater) => t.review.unknownText(login, isLater)}>
+            {wasTried && (
+              <Tried
+                find={() => ask((entry) => requests.getDocument(entry, company, id))}
+                onFound={() => {
+                  shelf.drop(id)
+                  shelf.arrival = { id, how: 'already_issued' }
+                  go({ at: 'document', company, id }, 'replace')
+                }}
+                text={(isOver) => t.review.wasTried(login, isOver, t.review.issue)}
+              />
+            )}
+            {refusal && <Refused {...refusal} />}
+          </Doubt>
           {changes && (
             <Notice title={t.review.changed}>
               <ul>
@@ -518,8 +512,8 @@ function Failed({ draft, failure, onRetry }: { draft: OpenDraft; failure: Refusa
   }, [isDeleted, shelf, draft.id])
   return (
     <main className="page narrow">
-      <Title>{isDeleted ? gone.draft_deleted.title : t.review.title}</Title>
-      {isDeleted ? <p>{gone.draft_deleted.textOnly}</p> : <Refused {...failure} onRetry={onRetry} />}
+      <Title>{isDeleted ? gone.draft_deleted.title : t.draft.unread.page}</Title>
+      {isDeleted ? <p>{gone.draft_deleted.textOnly}</p> : <Unreadable failure={failure} onRetry={onRetry} />}
       <p className="actions">
         <Button onClick={() => go({ at: 'company', company })}>{gone.toList}</Button>
       </p>

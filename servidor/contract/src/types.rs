@@ -3,8 +3,7 @@
 //! mistake doesn't get lost in silence. Only `null` means empty: every `Option` in a body needs
 //! [`nullable`]. Whoever reads an answer ignores what they don't know, so that a field can be added.
 //!
-//! [`Payment`] and [`Withholding`] are the exception: a receipt says back what the request said, with the
-//! same types. A program in Rust that reads receipts refuses a field that is new in them, so it has to be
+//! [`Withholding`] is the exception: a receipt says back what the request said, with the same type. A program in Rust that reads receipts refuses a field that is new in them, so it has to be
 //! updated first. The screens don't.
 
 use crate::problem::FieldProblem;
@@ -1354,8 +1353,8 @@ pub struct CancelDocument {
 
 /// What someone writes in a receipt, to check it and to issue it. There are no drafts of receipts.
 ///
-/// What was received and what was withheld have to add up to the lines. All the documents are of the
-/// same customer.
+/// The server adds up what each document settles: what was received, and what the customer withheld. All the
+/// documents are of the same customer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(deny_unknown_fields)]
@@ -1366,8 +1365,9 @@ pub struct ReceiptContent {
     #[serde(deserialize_with = "nullable")]
     pub date: Option<Day>,
     pub lines: Vec<ReceiptContentLine>,
-    /// Empty if it's only for what was withheld, such as when someone forgot it in the last receipt.
-    pub payments: Vec<Payment>,
+    /// They add up to what was received in the lines. Empty if it's only for what was withheld, such as when someone
+    /// forgot it in the last receipt.
+    pub payments: Vec<ReceiptContentPayment>,
     pub withholdings: Vec<Withholding>,
     /// The person makes use of the waiver of the Código do IRS, article 101-B(1)(a) or (b): who expects to
     /// earn little in the year, except in commissions for brokering contracts, and the reimbursement of
@@ -1378,23 +1378,39 @@ pub struct ReceiptContent {
     /// is below 25 euros, whatever the receipt adds up to, nobody withholds it and the receipt says nothing
     /// (101-B(1)(d)). The program doesn't work out the tax, so the screen can't know when not to ask.
     pub waives_withholding: bool,
+    /// The `fingerprint` of the `ReceiptCheck` that the person saw. `null` only to check, which doesn't look at it.
+    #[serde(deserialize_with = "nullable")]
+    pub seen: Option<String>,
     /// The warnings that the person saw and accepted. Checking doesn't look at them.
     pub confirmed: Vec<Warning>,
 }
 
-/// What was settled of an invoice or a debit note, with the VAT and with what was withheld.
+/// What came in for an invoice or a debit note.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(deny_unknown_fields)]
 pub struct ReceiptContentLine {
     pub document_id: Uuid,
-    /// Never more than what is outstanding.
-    pub amount: Decimal,
+    /// With the VAT, and without what the customer withheld. Zero if it's only for what was withheld. The two
+    /// together are never more than what is outstanding.
+    pub received: Decimal,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(deny_unknown_fields)]
+pub struct ReceiptContentPayment {
+    pub mechanism: PaymentMechanism,
+    /// `null` for all that was received, but only to check, and only if it's the only payment. Issuing needs what
+    /// `totals.received` showed.
+    #[serde(deserialize_with = "nullable")]
+    pub amount: Option<Decimal>,
+    /// When it was paid.
+    pub date: Day,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Payment {
     pub mechanism: PaymentMechanism,
     pub amount: Decimal,
@@ -1443,15 +1459,18 @@ pub enum PaymentMechanism {
     ExtraSalary,
 }
 
-/// Tax that the customer kept, to hand it over to the state.
+/// Tax that the customer kept, to hand it over to the state. One document can have several, such as when it has two
+/// kinds of income.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(deny_unknown_fields)]
 pub struct Withholding {
+    /// One of the lines of the receipt.
+    pub document_id: Uuid,
     pub kind: WithholdingKind,
-    /// The law it's based on or, in stamp duty, the code of the item in its table. Up to 60 characters
-    /// (Portaria n.º 302/2016, annex I, 4.4.4.16.2). It can't be empty, which is our choice. The screen
-    /// suggests it.
+    /// The law it's based on. In stamp duty, only the code of the item in its table, such as `22.2`. Up to 60
+    /// characters (Portaria n.º 302/2016, annex I, 4.4.4.16.2). It can't be empty, which is our choice. The screen
+    /// suggests the ones of [`WITHHOLDING_LAWS`].
     pub description: String,
     pub amount: Decimal,
 }
@@ -1469,10 +1488,96 @@ pub enum WithholdingKind {
     StampDuty,
 }
 
+/// A law that a customer withholds tax by. The screen says in plain words what each `name` is, and a person can also
+/// write another law.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct WithholdingLaw {
+    pub name: &'static str,
+    pub kind: WithholdingKind,
+    /// As in [`Withholding`].
+    pub description: &'static str,
+    /// Only to help, over the amount without VAT (Código do IRS, article 101(4)). Nothing is worked out nor refused by
+    /// it. It's the one of the mainland on 28 December 2026: Madeira and the Azores have lower ones. `None` if we
+    /// don't show it.
+    pub percent: Option<&'static str>,
+}
+
+/// Código do IRS, article 101, and Código do IRC, article 94.
+pub const WITHHOLDING_LAWS: [WithholdingLaw; 7] = {
+    use WithholdingKind::{Corporate, Personal};
+    const fn law(
+        name: &'static str,
+        kind: WithholdingKind,
+        description: &'static str,
+        percent: Option<&'static str>,
+    ) -> WithholdingLaw {
+        WithholdingLaw {
+            name,
+            kind,
+            description,
+            percent,
+        }
+    }
+    [
+        // A profession with a name in the table of article 151, whatever the CAE is. Without the rate, because the
+        // state budget for 2027 lets it depend on the income.
+        law(
+            "profession",
+            Personal,
+            "Artigo 101.º, n.º 1, alínea b), do Código do IRS",
+            None,
+        ),
+        // Also the ones with the code 1519 of that table, which is for the others.
+        law(
+            "services",
+            Personal,
+            "Artigo 101.º, n.º 1, alínea c), do Código do IRS",
+            Some("11.5"),
+        ),
+        // Only of whoever made it.
+        law(
+            "authorship",
+            Personal,
+            "Artigo 101.º, n.º 1, alínea a), do Código do IRS",
+            Some("16.5"),
+        ),
+        // Point (e) is about the rents of category F. Paragraph 9 brings in the ones of a business, and doesn't say the
+        // rate: it's our reading (docs/contrato.md).
+        law(
+            "rent",
+            Personal,
+            "Artigo 101.º, n.º 1, alínea e), e n.º 9, do Código do IRS",
+            Some("25"),
+        ),
+        law(
+            "company_rent",
+            Corporate,
+            "Artigo 94.º, n.º 1, alínea c), do Código do IRC",
+            Some("25"),
+        ),
+        law(
+            "company_authorship",
+            Corporate,
+            "Artigo 94.º, n.º 1, alínea a), do Código do IRC",
+            Some("25"),
+        ),
+        // A company that belongs to the bodies of another.
+        law(
+            "company_board",
+            Corporate,
+            "Artigo 94.º, n.º 1, alínea d), do Código do IRC",
+            Some("21.5"),
+        ),
+    ]
+};
+
 /// What would happen if the receipt was issued now. Nothing is saved.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ReceiptCheck {
+    /// Of what was outstanding in each document, and of the receipts and notes that count for it. Issuing takes it
+    /// in `seen`, or two people could write down the same money. It doesn't have the date nor the amounts of the request.
+    pub fingerprint: String,
     /// The date the receipt would have. `null` while the one in the request isn't valid, and then
     /// `problems` says it.
     pub date: Option<Day>,
@@ -1482,8 +1587,21 @@ pub struct ReceiptCheck {
     pub warnings: Vec<FieldProblem>,
     /// The ones that whoever issues has to confirm.
     pub to_confirm: Vec<Warning>,
+    /// The ones of the request, in the same order.
+    pub lines: Vec<ReceiptCheckLine>,
     /// `null` while they can't be calculated.
     pub totals: Option<ReceiptTotals>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct ReceiptCheckLine {
+    pub document_id: Uuid,
+    /// What was received and what was withheld. `null` while it can't be calculated.
+    pub settled: Option<Decimal>,
+    /// What would still be outstanding after this receipt. Never below zero. `null` while it can't be calculated,
+    /// also if the line has more than there is.
+    pub outstanding_after: Option<Decimal>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

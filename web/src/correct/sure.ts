@@ -4,11 +4,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { usePlaceOf } from '../company/place.tsx'
 import type { Attempt } from '../company/shelf.ts'
+import type { Unknown } from '../draft/doubt.tsx'
 import { issueForSure, type IssueRequests, type Outcome } from '../draft/issuing.ts'
 import type { Still } from '../parts/turn.ts'
 import { t } from '../texts/index.ts'
 
-type Unknown = Extract<Outcome, { is: 'unknown' }>
 type Tries = Pick<IssueRequests, 'find'> & {
   /** What can't be undone goes inside `send`, right before it leaves: before that it may still wait for someone to sign in. */
   issue: (send: Send) => ReturnType<IssueRequests['issue']>

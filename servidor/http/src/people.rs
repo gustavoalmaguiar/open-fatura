@@ -394,29 +394,32 @@ pub(crate) async fn redeem_code(companies: &Companies, asked: &Asked) -> Result<
     let content = asked.body()?;
     let services = with_code(companies, asked).await?;
     let access = &services.access;
-    let login = match content {
-        contract::RedeemCode::Join {
-            code: text,
-            login,
-            password,
-        } => {
-            let problems = check_choices(&login, password.expose());
-            if !problems.is_empty() {
-                return Err(all_of(problems));
+    let joining = async {
+        let login = match content {
+            contract::RedeemCode::Join {
+                code: text,
+                login,
+                password,
+            } => {
+                let problems = check_choices(&login, password.expose());
+                if !problems.is_empty() {
+                    return Err(all_of(problems));
+                }
+                let (code, password) = (code(&text)?, password.expose());
+                // First, because `join` counts a name that is taken against the code.
+                match come_back(access, &code, &login, password).await {
+                    Some(back) => back,
+                    None => access.join(&code, &login, password).await,
+                }
             }
-            let (code, password) = (code(&text)?, password.expose());
-            // First, because `join` counts a name that is taken against the code.
-            match come_back(access, &code, &login, password).await {
-                Some(back) => back,
-                None => access.join(&code, &login, password).await,
-            }
-        }
-        contract::RedeemCode::Recover {
-            code: text,
-            password,
-        } => access.recover(&code(&text)?, password.expose()).await,
+            contract::RedeemCode::Recover {
+                code: text,
+                password,
+            } => access.recover(&code(&text)?, password.expose()).await,
+        };
+        login.map_err(|error| refused(error, "password"))
     };
-    let login = login.map_err(|error| refused(error, "password"))?;
+    let login = services.save(true, joining).await?;
     Answer::json(&contract::RedeemedCode { login })
 }
 

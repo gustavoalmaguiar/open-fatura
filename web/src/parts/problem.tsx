@@ -2,10 +2,13 @@
 // What went wrong, and what to do. Each code of the contract says who can do something about it, so that nobody is
 // told to try again when that changes nothing.
 import { useState, type ReactNode } from 'react'
-import type { Code, Problem } from '../contract/types.ts'
+import type { Code } from '../contract/types.ts'
 import { t } from '../texts/index.ts'
 import { Button } from './button.tsx'
 import { Copy } from './copy.tsx'
+import { problemText, type Refusal } from './refusal.ts'
+
+export { problemText, unsure, type Refusal } from './refusal.ts'
 
 /**
  * - `person`: something here has to change first.
@@ -26,6 +29,7 @@ export const whoActs: Record<Code, Who> = {
   other_site: 'installation',
   not_found: 'person',
   draft_changed: 'person',
+  receipt_changed: 'person',
   needs_confirmation: 'person',
   series_closed: 'person',
   company_stopped: 'installation',
@@ -57,24 +61,7 @@ export const whoActs: Record<Code, Who> = {
   invalid_period: 'person',
   nothing_to_export: 'person',
   company_unavailable: 'installation',
-}
-
-/** What `call.ts` gives when it isn't a success. */
-export type Refusal = {
-  problem: Problem | null
-  outdated?: boolean
-  /** Where the screen knows more than the code says. */
-  text?: string
-}
-
-/** Where the server only says that it couldn't, and the person could think that what they wrote is wrong. */
-export const unsure = (refusal: Refusal, text: string): Refusal => ({ ...refusal, ...(refusal.problem?.code === 'try_again' && { text }) })
-
-export function problemText({ problem, outdated, text: known }: Refusal): string {
-  if (known) return known
-  if (!problem) return outdated ? t.problem.outdated : t.problem.silent
-  const text = t.problems[problem.code]?.(problem) ?? problem.detail
-  return problem.retry_after && problem.code !== 'try_again' ? `${text} ${t.problem.wait(problem.retry_after)}` : text
+  second_copy_stopped: 'installation',
 }
 
 type NoticeProps = { look?: 'warning' | 'bad' | 'plain'; title?: string; children?: ReactNode; isUrgent?: boolean }
@@ -90,7 +77,7 @@ export function Notice({ look = 'warning', title, children, isUrgent }: NoticePr
 }
 
 /** The identifier of an error, to say to whoever runs the server. */
-function Support({ id }: { id: string }) {
+export function Support({ id }: { id: string }) {
   return (
     <p className="support">
       {t.problem.support} <code>{id}</code>{' '}
@@ -101,11 +88,11 @@ function Support({ id }: { id: string }) {
 
 type RefusedProps = Refusal & { title?: string; onRetry?: (() => void) | undefined; children?: ReactNode }
 
-export function Refused({ problem, outdated, text, title, onRetry, children }: RefusedProps) {
+export function Refused({ problem, outdated, text, title, isAside, onRetry, children }: RefusedProps) {
   const who = problem ? whoActs[problem.code] : outdated ? 'reload' : 'again'
   return (
     <Notice look="bad" isUrgent {...(title && { title })}>
-      <p>{problemText({ problem, ...(outdated !== undefined && { outdated }), ...(text && { text }) })}</p>
+      <p>{problemText({ problem, ...(outdated !== undefined && { outdated }), ...(text && { text }), ...(isAside && { isAside }) })}</p>
       {problem?.errors.filter((it) => problem.code !== 'invalid_request' && it.detail).map((it, i) => <p key={i}>{it.detail}</p>)}
       {problem?.support_id && <Support id={problem.support_id} />}
       {children}

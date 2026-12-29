@@ -6,6 +6,7 @@ import * as requests from '../contract/requests.ts'
 import type { Company, Series } from '../contract/types.ts'
 import type { OpenDraft, OpenState } from '../draft/open.ts'
 import { useLoaded } from '../parts/loaded.ts'
+import { MayBeOut } from '../parts/may-be-out.tsx'
 import { Refused } from '../parts/problem.tsx'
 import { Loading } from '../parts/title.tsx'
 import { useMember, type Member } from '../session/session.tsx'
@@ -67,7 +68,7 @@ export function CompanyGate({ children }: { children: ReactNode }) {
     )
   }
   return (
-    <main className="page">{loaded.is === 'failed' ? <Refused {...loaded.refusal} onRetry={reload} /> : <Loading />}</main>
+    <main className="page">{loaded.is === 'failed' ? <Refused {...loaded.refusal} onRetry={reload}><MayBeOut /></Refused> : <Loading />}</main>
   )
 }
 

@@ -206,11 +206,11 @@ async fn what_can_not_be_exported_says_why() {
         date: Some("2026-02-01".into()),
         lines: vec![ReceiptContentLine {
             document_id: first.id,
-            amount: "1".into(),
+            received: "1".into(),
         }],
-        payments: vec![ReceiptPayment {
+        payments: vec![ReceiptContentPayment {
             mechanism: "TB".into(),
-            amount: "1".into(),
+            amount: Some("1".into()),
             date: "2026-02-01".into(),
         }],
         withholdings: vec![],
@@ -221,9 +221,10 @@ async fn what_can_not_be_exported_says_why() {
         session: &server.company.ana,
         receipt: Uuid::now_v7(),
         content: &content,
+        seen: None,
         confirmed: &[],
     };
-    it.issuer.issue_receipt(receipt).await.unwrap();
+    it.issuer.issue_as_seen(receipt).await.unwrap();
     assert_eq!(exports_in_log(&server).await, 0);
     // The second one only has the receipt.
     for month in [Some(1), Some(2), None] {

@@ -6,6 +6,7 @@ import assert from 'node:assert/strict'
 import { after, test } from 'node:test'
 import type { Locator, Route } from 'playwright-core'
 import type { Correctable, Document, Draft } from '../src/contract/types.ts'
+import { claims, refusal } from './claims.ts'
 import { another, close, lineOf, SECRET, Someone } from './place.ts'
 
 after(close)
@@ -328,7 +329,7 @@ test('a note whose answer got lost is still one note, and never of whoever opens
   await page.unroute('**/issue')
   await page.reload()
   await someone.title('Emitir esta nota de crédito de teste?')
-  await page.getByText('Alguém já tentou emitir este documento, e ele ainda não saiu.').waitFor()
+  await page.getByText('Alguém já carregou em «Emitir» neste documento. Pode estar a sair agora.').waitFor()
   assert.equal(await page.getByText('Carregue outra vez').count(), 0)
   await someone.loses('**/issue')
   await issues(someone, 'Emitir nota de crédito de teste')
@@ -369,17 +370,12 @@ test('an invoice with a receipt says which one, and that a true sale is not canc
   const someone = await Someone.signedIn()
   const { page } = someone
   const it = await invoice(someone, [{ description: 'Paga' }])
-  const { body: series } = await someone.ask<{ items: { id: string; kind: string }[] }>('GET', `${someone.company}/series`)
-  const receipt = await someone.ask<{ document_number: string }>('POST', `${someone.company}/receipts/${crypto.randomUUID()}/issue`, {
-    series_id: series.items.find(({ kind }) => kind === 'RG')?.id, date: it.date, lines: [{ document_id: it.id, amount: it.totals.gross }],
-    payments: [{ mechanism: 'NU', amount: it.totals.gross, date: it.date }], withholdings: [], waives_withholding: false, confirmed: [],
-  })
-  assert.equal(receipt.status, 200, JSON.stringify(receipt.body))
+  const receipt = await someone.pays([it])
   await opens(someone, it)
   await says(someone, 'Os dados estão errados')
   // The sale is true, so telling her to go back would only bring her here again.
   await page.getByText('Os recibos podem anular-se primeiro, e depois a fatura.').waitFor()
-  await page.getByText(receipt.body.document_number).waitFor()
+  await page.getByText(receipt.document_number).waitFor()
   assert.equal(await page.getByText('volte atrás').count(), 0)
   assert.equal(await page.getByRole('button', { name: /^Anular/ }).count(), 0)
   await page.getByRole('button', { name: 'Voltar' }).click()
@@ -742,6 +738,210 @@ test('after a lost answer, what the server says next is dealt with', async () =>
   assert.equal((await reads(rita, other.id)).cancellation, null)
   await igor.leaves()
   await rita.leaves()
+})
+
+test('while nobody knows if it was cancelled, nothing on the page says that it was not', async () => {
+  const someone = await Someone.signedIn({ size: 'phone' })
+  const { page } = someone
+  const it = await invoice(someone, [{ description: 'Candeeiro' }])
+  await opens(someone, it)
+  await says(someone, 'Está repetida, ou a venda não existiu')
+  await page.getByRole('button', { name: 'Fatura repetida' }).click()
+  // Someone takes the original while they read, so the server cancels nothing, and says it.
+  await takes(someone, it)
+  await issues(someone, `Anular ${it.document_number}`)
+  const wasRefused = page.getByRole('heading', { name: 'O original foi descarregado entretanto' })
+  await wasRefused.waitFor()
+  await page.getByLabel('Já o devolveu ou apagou').check()
+  // Now it does, and the answer gets lost, and so does reading the invoice.
+  await someone.loses('**/cancel', 9)
+  const one = /documents\/[0-9a-f-]+$/
+  await page.route(one, (route) => route.abort())
+  await issues(someone, `Anular ${it.document_number}`)
+  await page.getByRole('heading', { level: 1, name: 'Não sabemos se ficou anulado' }).waitFor({ timeout: 30_000 })
+  assert.equal(await wasRefused.count(), 0)
+  await someone.looksRight('54-nao-sabemos-se-anulou')
+  await page.unroute(one)
+  assert.notEqual((await reads(someone, it.id)).cancellation, null)
+  await page.unroute('**/cancel')
+  await issues(someone, `Anular ${it.document_number}`)
+  await someone.title(`Documento de teste ${it.document_number}`)
+  await someone.leaves()
+})
+
+/** What the page says now that only someone who knows what happened could say. */
+const saidOf = async ({ page }: Someone) => {
+  const said = await page.locator('main').innerText()
+  return claims.filter((it) => said.includes(it))
+}
+
+// The first request did it, and its answer got lost. What the server says of the ones after it is only of them.
+for (const { code, own } of [
+  { code: 'try_again', own: 'O servidor está ocupado.' },
+  { code: 'other_entry', own: 'Alguém entrou outra vez neste browser a meio.' },
+  // Pressing does nothing until someone solves it.
+  { code: 'company_unavailable', own: 'Depois de resolvido, carregue outra vez em «' },
+]) {
+  test(`after a lost answer, a refusal says nothing of the request before it, for a cancellation and for a note: ${code}`, async () => {
+    const someone = await Someone.signedIn()
+    const { page } = someone
+    /** The first one gets there, and nothing of what comes back is of it. */
+    const loses = async (path: string, proof: RegExp) => {
+      let asked = 0
+      await page.route(path, async (route) => {
+        asked += 1
+        if (asked > 1) return route.fulfill(refusal(code))
+        await route.fetch()
+        await route.abort()
+      })
+      await page.route(proof, (route) => route.abort())
+    }
+    const it = await invoice(someone, [{ description: 'Persiana', quantity: '2' }])
+    await returns(someone, it, 'Persiana')
+    const draft = /rascunhos\/([^/?]+)/.exec(page.url())?.[1] ?? assert.fail(page.url())
+    await loses('**/issue', new RegExp(`/documents/${draft}$`))
+    await issues(someone, ISSUE)
+    await page.getByRole('heading', { level: 1, name: 'Não sabemos se a nota foi emitida' }).waitFor({ timeout: 30_000 })
+    assert.deepEqual(await saidOf(someone), [])
+    await page.getByText(own).waitFor()
+    await someone.looksRight(`55-nota-${code}`)
+    await page.unroute(new RegExp(`/documents/${draft}$`))
+    assert.equal((await reads(someone, draft)).kind, 'NC')
+    await page.unrouteAll()
+
+    const other = await invoice(someone, [{ description: 'Estore' }])
+    await opens(someone, other)
+    await says(someone, 'Está repetida, ou a venda não existiu')
+    await page.getByRole('button', { name: 'Fatura repetida' }).click()
+    await loses('**/cancel', new RegExp(`/documents/${other.id}$`))
+    await issues(someone, `Anular ${other.document_number}`)
+    await page.getByRole('heading', { level: 1, name: 'Não sabemos se ficou anulado' }).waitFor({ timeout: 30_000 })
+    assert.deepEqual(await saidOf(someone), [])
+    await page.getByText(own).waitFor()
+    await someone.looksRight(`55-anular-${code}`)
+    await page.unrouteAll()
+    assert.notEqual((await reads(someone, other.id)).cancellation, null)
+    await issues(someone, `Anular ${other.document_number}`)
+    await someone.title(`Documento de teste ${other.document_number}`)
+    await someone.leaves()
+  })
+}
+
+const BUSY = 'O servidor está ocupado. Tente outra vez daqui a pouco.'
+
+test('whoever comes back and looks while the server is busy hears nothing of what they asked before', async () => {
+  const someone = await Someone.signedIn()
+  const { page } = someone
+  const it = await invoice(someone, [{ description: 'Biombo', quantity: '2' }])
+  const away = async () => {
+    await page.getByText('Estamos a perguntar outra vez').waitFor()
+    await page.getByRole('link', { name: 'Atelier Modelo, Lda.' }).click()
+    await someone.title('Rascunhos')
+    await goesInside(someone, `${home(someone)}/documentos/${it.id}/corrigir`)
+  }
+  // The note first, which stays in the way of cancelling until its draft is gone.
+  await returns(someone, it, 'Biombo')
+  const draft = /rascunhos\/([^/?]+)/.exec(page.url())?.[1] ?? assert.fail(page.url())
+  await neverArrives(someone, '**/issue')
+  await issues(someone, ISSUE)
+  await away()
+  await someone.title('Não sabemos se a nota foi emitida')
+  await page.waitForTimeout(1_600)
+  await page.route(new RegExp(`/documents/${draft}$`), (route) => route.fulfill(refusal('try_again')))
+  await page.getByRole('button', { name: 'Ver agora' }).click()
+  await page.getByText(BUSY).waitFor()
+  assert.deepEqual(await saidOf(someone), [])
+  // Deleting its draft is another request, and what is refused is only that.
+  await page.route(new RegExp(`/drafts/${draft}$`), (route) => (route.request().method() === 'DELETE' ? route.fulfill(refusal('try_again')) : route.continue()))
+  await page.unroute(new RegExp(`/documents/${draft}$`))
+  await page.getByRole('button', { name: 'Ver agora' }).click()
+  await page.getByText('já não pode sair').waitFor()
+  await page.getByRole('button', { name: 'Escolher outra coisa' }).click()
+  await page.getByText(BUSY).waitFor()
+  assert.deepEqual(await saidOf(someone), [])
+  await page.unrouteAll()
+  await page.getByRole('button', { name: 'Escolher outra coisa' }).click()
+  await someone.title(`Corrigir ou anular ${it.document_number}`)
+
+  // Cancelled, and nobody heard it.
+  await says(someone, 'Está repetida, ou a venda não existiu')
+  await page.getByRole('button', { name: 'Fatura repetida' }).click()
+  await someone.loses('**/cancel', 9)
+  const own = new RegExp(`/documents/${it.id}$`)
+  await page.route(own, (route) => route.abort())
+  await issues(someone, `Anular ${it.document_number}`)
+  await page.getByText('Estamos a perguntar outra vez').waitFor()
+  await page.unroute(own)
+  await page.getByRole('link', { name: 'Atelier Modelo, Lda.' }).click()
+  await someone.title('Rascunhos')
+  await goesInside(someone, `${home(someone)}/documentos/${it.id}/corrigir`)
+  await someone.title('Não sabemos se ficou anulado')
+  await page.waitForTimeout(1_600)
+  await page.route(own, (route) => route.fulfill(refusal('try_again')))
+  await page.getByRole('button', { name: 'Ver agora' }).click()
+  await page.getByText(BUSY).waitFor()
+  assert.deepEqual(await saidOf(someone), [])
+  await someone.looksRight('55-ver-agora-ocupado')
+  // Loading it again forgets what was asked.
+  await page.reload()
+  await page.getByText('Se já carregou em «Anular», pode ter ficado anulado.').waitFor()
+  assert.deepEqual(await saidOf(someone), [])
+  await page.unrouteAll()
+  await page.getByRole('button', { name: 'Tentar outra vez' }).click()
+  await page.getByText(BUSY).waitFor({ state: 'detached' })
+  assert.notEqual((await reads(someone, it.id)).cancellation, null)
+  await someone.leaves()
+})
+
+test('whoever loads the page of a note again while the request is slow gets there by themselves', async () => {
+  const someone = await Someone.signedIn()
+  const { page } = someone
+  const it = await invoice(someone, [{ description: 'Cabide', quantity: '2' }])
+  await returns(someone, it, 'Cabide')
+  const draft = /rascunhos\/([^/?]+)/.exec(page.url())?.[1] ?? assert.fail(page.url())
+  let sent: object | null = null
+  await page.route('**/issue', (route) => {
+    sent = route.request().postDataJSON() as object
+  }, { times: 1 })
+  const leaves = page.waitForRequest('**/issue')
+  await issues(someone, ISSUE)
+  await leaves
+  await page.reload()
+  await page.getByText('Alguém já carregou em «Emitir» neste documento. Pode estar a sair agora.').waitFor()
+  assert.deepEqual(await saidOf(someone), [])
+  assert.equal((await someone.ask('POST', `${someone.company}/drafts/${draft}/issue`, sent ?? assert.fail('nothing was asked'))).status, 200)
+  await someone.title(/^Nota de crédito de teste NC FORM2026\/\d+$/)
+  const { body } = await someone.ask<Correctable>('GET', `${someone.company}/documents/${it.id}/correctable`)
+  assert.equal(body.notes.length, 1)
+  await someone.leaves()
+})
+
+test('while a cancellation is on its way, the refusal before it is no longer there', async () => {
+  const someone = await Someone.signedIn()
+  const { page } = someone
+  const it = await invoice(someone, [{ description: 'Tapete' }])
+  await opens(someone, it)
+  await says(someone, 'Está repetida, ou a venda não existiu')
+  await page.getByRole('button', { name: 'Fatura repetida' }).click()
+  await takes(someone, it)
+  await issues(someone, `Anular ${it.document_number}`)
+  await page.getByText('Nada foi anulado.').waitFor()
+  await page.getByLabel('Já o devolveu ou apagou').check()
+  let arrives = () => {}
+  const held = new Promise<void>((resolve) => { arrives = resolve })
+  await page.route('**/cancel', async (route) => {
+    const response = await route.fetch()
+    await held
+    await route.fulfill({ response })
+  })
+  await issues(someone, `Anular ${it.document_number}`)
+  await page.getByRole('button', { name: 'A anular…' }).waitFor()
+  await page.waitForTimeout(500)
+  assert.notEqual((await reads(someone, it.id)).cancellation, null)
+  assert.deepEqual(await saidOf(someone), [])
+  arrives()
+  await someone.title(`Documento de teste ${it.document_number}`)
+  await someone.leaves()
 })
 
 /** Says that one unit came back, until the review. */
@@ -1493,17 +1693,11 @@ test('receipts that were cancelled keep nothing from being cancelled', async () 
   const someone = await Someone.signedIn()
   const { page } = someone
   const it = await invoice(someone, [{ description: 'Recebida' }])
-  const { body: series } = await someone.ask<{ items: { id: string; kind: string }[] }>('GET', `${someone.company}/series`)
-  const receipt = `${someone.company}/receipts/${crypto.randomUUID()}`
-  const issued = await someone.ask('POST', `${receipt}/issue`, {
-    series_id: series.items.find(({ kind }) => kind === 'RG')?.id, date: it.date, lines: [{ document_id: it.id, amount: it.totals.gross }],
-    payments: [{ mechanism: 'NU', amount: it.totals.gross, date: it.date }], withholdings: [], waives_withholding: false, confirmed: [],
-  })
-  assert.equal(issued.status, 200, JSON.stringify(issued.body))
+  const receipt = await someone.pays([it])
   await opens(someone, it)
   await says(someone, 'Está repetida, ou a venda não existiu')
   await page.getByRole('heading', { name: `${it.document_number} ainda não se pode anular` }).waitFor()
-  const cancelled = await someone.ask('POST', `${receipt}/cancel`, { reason: 'Engano', original_printed: false, original_recovered: false, confirmed: [] })
+  const cancelled = await someone.ask('POST', `${someone.company}/receipts/${receipt.id}/cancel`, { reason: 'Engano', original_printed: false, original_recovered: false, confirmed: [] })
   assert.equal(cancelled.status, 200, JSON.stringify(cancelled.body))
   await opens(someone, it)
   await says(someone, 'Está repetida, ou a venda não existiu')

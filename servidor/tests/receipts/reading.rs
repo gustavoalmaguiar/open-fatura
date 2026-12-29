@@ -38,8 +38,7 @@ async fn a_receipt_is_shown_as_it_was_issued() {
     let invoice = it.it.issue().await;
     let content = ReceiptContent {
         payments: vec![it.payment("100"), it.payment("5.02")],
-        withholdings: vec![withheld("24.15")],
-        ..it.content(&[(&invoice, TOTAL)])
+        ..withhold(it.content(&[(&invoice, TOTAL)]), "24.15")
     };
     let issued = it.issue(&content).await.unwrap();
     let id = issued.receipt.id;
@@ -94,8 +93,7 @@ async fn receipts_are_listed_from_the_newest() {
     let (first, second) = (it.it.issue().await, it.it.issue().await);
     let only_withheld = ReceiptContent {
         payments: Vec::new(),
-        withholdings: vec![withheld("3.00")],
-        ..it.content(&[(&first, "3.00")])
+        ..withhold(it.content(&[(&first, "3.00")]), "3.00")
     };
     let made = [
         it.receive(&first, "1").await,

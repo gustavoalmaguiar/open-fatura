@@ -149,10 +149,10 @@ function Redeem({ company, code, use, onSession, onBack }: RedeemProps) {
           <p>{t.code.wasChanged}</p>
         </Notice>
       )}
-      {problem && !isInField && <Refused {...unsure({ problem }, t.code.unsure)} />}
+      {problem && !isInField && <Refused {...unsure({ problem }, 'isRepeat' in problem ? t.code.mayBeUsed(isInvitation) : t.code.unsure)} />}
       {result === 'silent' && (
         <Notice isUrgent>
-          <p>{t.code.silent}</p>
+          <p>{t.code.silent(isInvitation)}</p>
         </Notice>
       )}
       <form ref={form} onSubmit={submit} noValidate>

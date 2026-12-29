@@ -8,7 +8,7 @@ use crate::cancel::Cancellation;
 use crate::document::{Document, MotorLine, sha256};
 use crate::integrity::{Reach, check_snapshot, snapshot};
 use crate::issue::{FINAL_CONSUMER_NIF, IssueError, Issuer};
-use crate::receipt::{Receipt, ReceiptCancellation, ReceiptPayment, received};
+use crate::receipt::{Receipt, ReceiptCancellation, ReceiptPayment, payments_in_saft};
 use crate::rows::Rows;
 use open_fatura_motor::saft::{self, ReceiptsSummary};
 use open_fatura_motor::saft::{
@@ -572,8 +572,9 @@ async fn for_each_document(
                      -- What the receipts that count say that was received for this one, even after the period:
                      -- `Payment` goes whenever, and only when, the database knows it (2783). With several
                      -- documents and several ways of paying, nobody knows which money was for each one
-                     -- (docs/duvidas-at.md, 5.16). What was withheld stays in the receipt: in the invoice it has
-                     -- to be what its QR code says, which was printed without it (5.17).
+                     -- (docs/duvidas-at.md, 5.16). What was withheld of this one isn't a payment, and stays in the
+                     -- receipt: in the invoice it has to be what its QR code says, which was printed without it
+                     -- (5.17).
                      cross join lateral (
                          select jsonb_agg(p.payments order by r.saved_at, r.id) as payments
                          from receipt_lines l
@@ -586,12 +587,18 @@ async fn for_each_document(
                                  ) as is_alone
                              ) a
                              cross join lateral (
+                                 select l.amount - coalesce(sum(w.amount), 0.00) as amount
+                                 from receipt_withholdings w
+                                 where w.company_id = current_company() and w.receipt_id = r.id
+                                     and w.document_id = d.id
+                             ) of_this
+                             cross join lateral (
                                  select coalesce(jsonb_agg(jsonb_build_object(
                                          'mechanism', p.mechanism, 'amount', p.amount::text,
                                          'date', to_char(p.date, 'YYYY-MM-DD')
                                      ) order by p.line_number), '[]') as payments,
                                      jsonb_agg(distinct jsonb_build_object(
-                                         'mechanism', p.mechanism, 'amount', l.amount::text,
+                                         'mechanism', p.mechanism, 'amount', of_this.amount::text,
                                          'date', to_char(p.date, 'YYYY-MM-DD')
                                      )) as ways
                                  from receipt_payments p
@@ -600,10 +607,7 @@ async fn for_each_document(
                              cross join lateral (
                                  select case when a.is_alone then paid.payments else paid.ways end
                                          as payments
-                                 where a.is_alone or jsonb_array_length(paid.ways) = 1 and not exists (
-                                     select from receipt_withholdings w
-                                     where w.company_id = current_company() and w.receipt_id = r.id
-                                 )
+                                 where a.is_alone or jsonb_array_length(paid.ways) = 1 and of_this.amount > 0
                              ) p
                          where l.company_id = current_company() and l.document_id = d.id and not exists (
                              select from receipt_cancellations rc
@@ -630,7 +634,7 @@ async fn for_each_document(
                 let totals = document.motor_totals()?;
                 let payments: Option<Json<Vec<Vec<ReceiptPayment>>>> = row.try_get("payments")?;
                 let payments = payments.map_or_else(Vec::new, |Json(it)| it.concat());
-                let (payments, _) = received(&payments, &[])?;
+                let payments = payments_in_saft(&payments)?;
                 let invoice = |invoice: &Invoice<'_>| {
                     then(&Invoice {
                         payments: &payments,

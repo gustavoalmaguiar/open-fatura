@@ -11,13 +11,14 @@ import { ofDraft, Paper } from '../document/paper.tsx'
 import { Button } from '../parts/button.tsx'
 import { Copy } from '../parts/copy.tsx'
 import { useLoaded } from '../parts/loaded.ts'
-import { Notice, Refused, type Refusal } from '../parts/problem.tsx'
+import { Notice, type Refusal } from '../parts/problem.tsx'
 import { Loading, Title } from '../parts/title.tsx'
 import { useTurn } from '../parts/turn.ts'
 import { go } from '../route.ts'
 import { t } from '../texts/index.ts'
 import { emptyDraft } from './content.ts'
 import { customerDetails } from './customer.tsx'
+import { Doubt, Unreadable } from './doubt.tsx'
 import { Editor } from './editor.tsx'
 import { draftText } from './line-text.ts'
 import type { OpenDraft } from './open.ts'
@@ -74,8 +75,8 @@ export function DraftScreen({ id, step, isNew, wasLost }: Props) {
   if (loaded.is === 'failed') {
     return (
       <main className="page">
-        <Title>{t.draft.title}</Title>
-        <Refused {...loaded.refusal} onRetry={reload} />
+        <Title>{t.draft.unread.page}</Title>
+        <Unreadable failure={loaded.refusal} onRetry={reload} />
       </main>
     )
   }
@@ -117,14 +118,14 @@ function NoteHere(props: ComponentProps<typeof NoteScreen>) {
 
 function Opened({ draft, step, isNew, wasLost }: Omit<Props, 'id'> & { draft: OpenDraft }) {
   const { company } = usePlaceOf()
-  const { saving, revision, isAsking, isIssued, hasAsker, wasLost: isUnsure, wasLooked } = useOpen(draft)
+  const { saving, revision, isAsking, isIssued, hasAsker, wasLost: isUnsure, wasLooked, wasAskedBefore } = useOpen(draft)
   const exists = revision !== null
 
   // Once it's saved, the address stops saying that it's new.
   useEffect(() => {
     if (isNew && exists) go({ at: 'draft', company, id: draft.id, isNew: false }, 'replace')
   }, [isNew, exists, company, draft.id])
-  // Someone else may have changed it while this was in the back.
+  // Someone else may have changed it while this was in the back, or issued it while it was being reviewed.
   useEffect(() => {
     const look = () => {
       if (document.visibilityState === 'visible') void draft.saver.refresh()
@@ -132,7 +133,7 @@ function Opened({ draft, step, isNew, wasLost }: Omit<Props, 'id'> & { draft: Op
     look()
     document.addEventListener('visibilitychange', look)
     return () => document.removeEventListener('visibilitychange', look)
-  }, [draft])
+  }, [draft, step])
 
   const code = saving.is === 'refused' ? saving.problem.code : null
   // It went out while they were writing, from another tab or from someone else.
@@ -141,7 +142,7 @@ function Opened({ draft, step, isNew, wasLost }: Omit<Props, 'id'> & { draft: Op
   }
   if (code === 'draft_deleted' || code === 'not_found') return <Gone code={code} draft={draft} />
   // Nobody writes nor asks again before knowing of the one that is on its way. The screen that asked says it by itself.
-  if ((isAsking && !hasAsker) || (step === 'write' && isUnsure && !wasLooked)) return <Unsure draft={draft} isAsking={isAsking} />
+  if ((isAsking && !hasAsker) || (step === 'write' && ((isUnsure && !wasLooked) || wasAskedBefore))) return <Unsure draft={draft} isAsking={isAsking} isMine={isAsking || isUnsure} />
   // A draft that was never saved has nothing to review.
   return step === 'review' && exists ? <Review key={draft.id} draft={draft} wasLost={wasLost} /> : <Editor key={draft.id} draft={draft} />
 }
@@ -160,7 +161,7 @@ function AlreadyIssued({ id }: { id: string }) {
  * Someone asked to issue it, left, and came back to write in it. The invoice may be out, as it was when they reviewed it, so
  * they see that first. Without an answer nobody writes here: it could be lost with the draft.
  */
-function Unsure({ draft, isAsking }: { draft: OpenDraft; isAsking: boolean }) {
+function Unsure({ draft, isAsking, isMine }: { draft: OpenDraft; isAsking: boolean; /** It was asked from this page. */ isMine: boolean }) {
   const { company, ask, shelf } = usePlaceOf()
   const { id } = draft
   const [failure, setFailure] = useState<Refusal | null>(null)
@@ -187,8 +188,8 @@ function Unsure({ draft, isAsking }: { draft: OpenDraft; isAsking: boolean }) {
   return (
     <main className="page narrow">
       <Title key={failure ? 'failed' : 'looking'}>{failure ? t.review.unknown : text.title}</Title>
-      <p role="status">{failure ? text.failed : isAsking ? text.asking : text.looking}</p>
-      {failure && <Refused {...failure} />}
+      {!failure && <p role="status">{isAsking ? text.asking : text.looking(isMine)}</p>}
+      <Doubt isGoing={!failure} unknown={failure && { is: 'unknown', problem: failure.problem, outdated: failure.outdated ?? false }} how={() => text.failed(isMine)} />
       <p className="actions">
         <Button onClick={() => go({ at: 'company', company })}>{t.draft.gone.toList}</Button>
         {failure && (

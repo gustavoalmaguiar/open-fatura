@@ -7,6 +7,7 @@ import * as requests from '../contract/requests.ts'
 import type { Role, Session } from '../contract/types.ts'
 import { Button } from '../parts/button.tsx'
 import { useAskBeforeLeaving } from '../parts/leaving.ts'
+import { MayBeOut } from '../parts/may-be-out.tsx'
 import { Refused } from '../parts/problem.tsx'
 import { Loading, Title } from '../parts/title.tsx'
 import { beginTurn, type Still } from '../parts/turn.ts'
@@ -124,7 +125,9 @@ function Door({ company, children }: { company: string; children: ReactNode }) {
     return (
       <Entrance>
         <Title>{t.signIn.silent}</Title>
-        <Refused problem={state.problem} onRetry={() => void keeper.open()} />
+        <Refused problem={state.problem} onRetry={() => void keeper.open()}>
+          <MayBeOut />
+        </Refused>
         <p className="actions">
           <Button onClick={onList}>{t.account.change}</Button>
         </p>

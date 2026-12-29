@@ -29,7 +29,9 @@ use axum::routing::get;
 use common::{Company, Signing};
 use hyper::body::Frame;
 use open_fatura_servidor::{Producer, Session};
-use open_fatura_servidor_contract::{COMMON_ERRORS, Code, Method, Problem, Request, SavedDraft};
+use open_fatura_servidor_contract::{
+    COMMON_ERRORS, Code, Method, Problem, Request, SavedDraft, WITHHOLDING_LAWS,
+};
 use serde_json::{Value, json};
 use std::collections::{HashMap, VecDeque};
 use std::fmt::Write;
@@ -578,7 +580,8 @@ async fn every_request_of_the_contract_has_an_answer() {
             | Request::GetCorrectable
             | Request::CancelDocument
             | Request::GetReceipt => "not_found",
-            Request::IssueReceipt => "invalid_receipt",
+            // What the person saw comes before what is wrong with it.
+            Request::IssueReceipt => "receipt_changed",
             Request::GetSession
             | Request::ListSessions
             | Request::SignOutOfAll
@@ -1017,7 +1020,47 @@ async fn a_body_can_not_be_too_long() {
         let got = server.send_bytes(&bytes).await;
         match is_right {
             true => got.got_through(request),
-            false => drop(got.refuses(request, Code::TooLarge)),
+            false => {
+                let problem = got.refuses(request, Code::TooLarge);
+                assert_eq!(problem.detail, Code::TooLarge.detail());
+            }
+        }
+    }
+}
+
+/// A company can pay many invoices at once, and whoever writes it down has to know in how many receipts.
+#[tokio::test]
+async fn a_receipt_with_too_many_documents_says_how_many_fit() {
+    let server = Connected::usual().await;
+    let longest = WITHHOLDING_LAWS
+        .iter()
+        .max_by_key(|it| it.description.len());
+    for request in [Request::CheckReceipt, Request::IssueReceipt] {
+        let example = server.example(request);
+        let of = |documents: usize, laws: usize| {
+            let mut body: Value = serde_json::from_slice(&example.body).unwrap();
+            let mut line = body["lines"][0].clone();
+            line["received"] = "99999.99".into();
+            let mut withheld = body["withholdings"][0].clone();
+            withheld["description"] = longest.unwrap().description.into();
+            withheld["amount"] = "99999.99".into();
+            body["lines"] = vec![line; documents].into();
+            body["withholdings"] = vec![withheld; laws].into();
+            example.clone().body(body.to_string().into_bytes())
+        };
+        for asking in [of(260, 260), of(800, 0)] {
+            server.send(&asking).await.got_through(request);
+        }
+        for asking in [of(300, 300), of(1000, 0)] {
+            let problem = server.send(&asking).await.refuses(request, Code::TooLarge);
+            for part in [
+                "260 com uma só retenção",
+                "800 sem retenções",
+                "Com mais retenções, cabem menos",
+                "vários recibos",
+            ] {
+                assert!(problem.detail.contains(part), "{part}: {}", problem.detail);
+            }
         }
     }
 }

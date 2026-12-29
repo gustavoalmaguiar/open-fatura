@@ -91,7 +91,7 @@ export function Attempted({ id, number, attempt, onReload }: Props) {
       <p>{t.correct.of(number)}</p>
       <p role="status">{text[state].text(number)}</p>
       {seenAt && <p role="status">{text.seen(seenAt)}</p>}
-      {refusal && <Refused {...refusal} />}
+      {refusal && <Refused {...refusal} isAside={state === 'unknown'} />}
       <p className="actions">
         <Button onClick={() => go({ at: 'company', company })}>{t.document.toList}</Button>
         {state === 'done' && (

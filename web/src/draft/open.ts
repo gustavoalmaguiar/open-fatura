@@ -34,6 +34,8 @@ export type OpenState = Snapshot & {
   hasAsker: boolean
   /** After it was lost, someone looked, and it was still a draft. Before that nobody writes in it. */
   wasLooked: boolean
+  /** The address said that someone had asked to issue it, and since then nobody looked. */
+  wasAskedBefore: boolean
   /** The descriptions that a person already said are right. */
   kept: ReadonlySet<string>
 }
@@ -65,6 +67,7 @@ export class OpenDraft {
   #isIssued = false
   #hasAsker = false
   #wasLooked = false
+  #wasAskedBefore = false
   /** What is still in a field, and in no line. The editor says it, because it's the only one that knows. */
   loose: readonly string[] = []
   #kept: ReadonlySet<string> = new Set()
@@ -113,6 +116,7 @@ export class OpenDraft {
       isIssued: this.#isIssued,
       hasAsker: this.#hasAsker,
       wasLooked: this.#wasLooked,
+      wasAskedBefore: this.#wasAskedBefore,
       kept: this.#kept,
     }
   }
@@ -253,8 +257,16 @@ export class OpenDraft {
     return this.#wasSent
   }
 
+  /** Someone asked to issue it from another page, and the request can still be on its way. */
+  setAskedBefore(): void {
+    if (this.#wasAskedBefore) return
+    this.#wasAskedBefore = true
+    this.#emit()
+  }
+
   setLooked(): void {
     this.#wasLooked = true
+    this.#wasAskedBefore = false
     this.#emit()
   }
 

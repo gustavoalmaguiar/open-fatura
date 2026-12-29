@@ -11,7 +11,7 @@ use axum::http::header::{AsHeaderName, CONTENT_TYPE, IF_MATCH, IF_NONE_MATCH, OR
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, Method};
 use open_fatura_servidor::Session;
-use open_fatura_servidor_contract::{Code, FieldCode, Request, read};
+use open_fatura_servidor_contract::{Code, FieldCode, Problem, Request, read};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 use std::future::poll_fn;
@@ -220,7 +220,13 @@ pub(crate) struct Pace {
     pub whole: Duration,
     /// How long it can go without any part of it getting here.
     pub pause: Duration,
+    /// What to say if it's too long, for whoever can do something about it.
+    pub too_long: &'static str,
 }
+
+/// With the longest law of the ones that the screens suggest, and amounts of less than 100 000 euros.
+const LONG_RECEIPT: &str = "O recibo tem demasiados documentos. Cabem pelo menos 260 com uma só retenção em cada um, \
+    ou 800 sem retenções. Com mais retenções, cabem menos. Divida-o em vários recibos.";
 
 impl Pace {
     /// Nobody will use the body, so it only has the time that is needed to give an answer.
@@ -229,6 +235,7 @@ impl Pace {
             longest: 0,
             whole: limits.body,
             pause: limits.body,
+            too_long: Code::TooLarge.detail(),
         }
     }
 
@@ -238,11 +245,16 @@ impl Pace {
                 longest: LONGEST_DRAFT,
                 whole: limits.draft,
                 pause: limits.pause,
+                too_long: Code::TooLarge.detail(),
             },
             _ => Self {
                 longest: LONGEST_BODY,
                 whole: limits.body,
                 pause: limits.body,
+                too_long: match request {
+                    Request::CheckReceipt | Request::IssueReceipt => LONG_RECEIPT,
+                    _ => Code::TooLarge.detail(),
+                },
             },
         }
     }
@@ -270,7 +282,9 @@ async fn read_parts(mut body: Body, pace: Pace, memory: &Memory) -> Result<Conte
         };
         length += data.len();
         if length > longest {
-            content = Err(Code::TooLarge.into());
+            let mut problem = Problem::from(Code::TooLarge);
+            problem.detail = pace.too_long.into();
+            content = Err(problem.into());
         }
         if length > MOST_IGNORED {
             break;

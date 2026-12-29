@@ -7,12 +7,16 @@ import type { Why } from '../route.ts'
 import type { Code, Day, Decimal, FieldProblem, Problem, Role } from '../contract/types.ts'
 import type { Doubt, LineField } from '../draft/compare.ts'
 import type { Field } from '../draft/content.ts'
+import type { AskedCode } from '../draft/issuing.ts'
 import { formats } from './format.ts'
 
 const f = formats('pt-PT')
 
 const count = (many: number, one: string, more: string) => `${many} ${many === 1 ? one : more}`
 const list = (items: string[]) => new Intl.ListFormat('pt-PT', { type: 'conjunction' }).format(items)
+
+/** Nothing can be saved until someone puts the other machine right, and everything can still be seen. */
+const SECOND_COPY = 'Agora não se consegue gravar, porque a cópia de segurança noutra máquina parou. Avise quem gere este programa.'
 
 /** "Oficina Exemplo, Lda." already ends with one. */
 const stop = (text: string) => (text.endsWith('.') ? text : `${text}.`)
@@ -81,6 +85,57 @@ export const pt = {
   problem: {
     silent: 'O servidor não respondeu. Confirme a ligação à internet e tente outra vez.',
     unavailable: 'Esta empresa não abre, e tentar outra vez não resolve. Avise quem gere este programa.',
+    /**
+     * When it was only to show something. Nobody asked for anything to be done, and whoever has just issued an invoice would read that
+     * it wasn't. Also when the same thing was asked before and got no answer. `null` is what is said anywhere else with that code,
+     * which can't speak of it either. A new code doesn't compile until someone chooses.
+     */
+    reading: {
+      try_again: 'O servidor está ocupado. Tente outra vez daqui a pouco.',
+      internal_error: 'Algo falhou no servidor. Tente outra vez. Se continuar, fale com quem gere este programa.',
+      signed_out: 'A sessão tinha acabado. Já entrou outra vez: tente outra vez.',
+      must_change_password: 'Tinha de mudar a palavra-passe. Já a mudou: tente outra vez.',
+      other_entry: 'Entretanto, alguém entrou outra vez neste browser. Confirme o seu nome no topo e tente outra vez.',
+      signing_unavailable: 'O programa que assina os documentos não respondeu. Tente outra vez.',
+      changed_meanwhile: 'Isto mudou entretanto. Tente outra vez.',
+      receipt_changed: 'Alguma coisa mudou nestes documentos. Tente outra vez.',
+      second_copy_stopped: SECOND_COPY,
+      invalid_request: null,
+      wrong_credentials: null,
+      wrong_password: null,
+      not_allowed: null,
+      other_site: null,
+      not_found: null,
+      draft_changed: null,
+      needs_confirmation: null,
+      series_closed: null,
+      company_stopped: null,
+      company_unavailable: null,
+      key_reused: null,
+      key_not_proved: null,
+      no_producer: null,
+      login_taken: null,
+      user_code_taken: null,
+      already_invited: null,
+      invitation_used: null,
+      last_administrator: null,
+      code_for_oneself: null,
+      needs_invitation: null,
+      already_issued: null,
+      draft_deleted: null,
+      draft_issued: null,
+      too_large: null,
+      invalid_draft: null,
+      invalid_receipt: null,
+      invalid_fields: null,
+      invalid_code: null,
+      invalid_period: null,
+      nothing_to_export: null,
+      precondition_required: null,
+      too_many_attempts: null,
+    } satisfies Record<Code, string | null> as Record<Code, string | null>,
+    /** After any of those, when something that was asked before got no answer. */
+    before: 'A tentativa anterior ficou sem resposta, e pode ter ficado feita.',
     outdated: 'Esta página está desatualizada. Copie o que escreveu, recarregue-a e procure o que pediu.',
     support: 'Código para quem gere este programa:',
     wait: (seconds: number) =>
@@ -120,6 +175,7 @@ export const pt = {
     other_entry: () => 'Entretanto, alguém entrou outra vez neste browser, e este pedido não foi feito. Confirme o seu nome no topo e repita-o.',
     signing_unavailable: () => 'Não foi possível assinar o documento, e nada foi emitido. O rascunho está gravado. Tente outra vez e, se continuar, fale com quem gere este programa.',
     not_allowed: () => 'O seu acesso não permite isto. Peça a um administrador da empresa.',
+    second_copy_stopped: () => SECOND_COPY,
   } satisfies Partial<Record<Code, (problem: Problem) => string>> as Partial<Record<Code, (problem: Problem) => string>>,
 
   signIn: {
@@ -178,12 +234,14 @@ export const pt = {
     comesBack: 'Se já trabalhou nesta empresa, use o nome e a palavra-passe que tinha.',
     signInInstead: 'Já tenho acesso: entrar',
     wasChanged: 'A palavra-passe mudou. Falta só usar o código, que ainda está aqui.',
-    unsure: 'O programa não conseguiu conferir o código, que não se gastou. Tente outra vez daqui a pouco.',
+    unsure: 'O programa não conseguiu conferir o código. Tente outra vez daqui a pouco.',
+    /** The code works once, and with the same ones the page signs in if it already did. */
+    mayBeUsed: (isInvitation: boolean) => `O servidor está ocupado. O código pode já ter servido. Tente outra vez daqui a pouco, com ${isInvitation ? 'o mesmo nome e ' : ''}a mesma palavra-passe.`,
     recovery: 'Escolha outra palavra-passe',
     recoveryText: (login: string) => `O seu nome de entrada é ${login}. Ao mudar a palavra-passe, as outras sessões acabam.`,
     recover: 'Mudar e entrar',
     working: 'Um momento…',
-    silent: 'O servidor não respondeu, e não conseguimos entrar com o que escolheu. O código pode já ter sido usado. Tente outra vez.',
+    silent: (isInvitation: boolean) => `O servidor não respondeu, e não conseguimos entrar com o que escolheu. O código pode já ter servido. Tente outra vez, com ${isInvitation ? 'o mesmo nome e ' : ''}a mesma palavra-passe.`,
     signIn: 'Ficou feito. Entre agora com o que escolheu.',
   },
 
@@ -297,7 +355,9 @@ export const pt = {
     notStarted: 'Grava-se sozinho',
     saving: 'A gravar…',
     unsaved: 'Por gravar',
-    waiting: 'Sem ligação. O que escreveu está nesta página, e tentamos gravar outra vez.',
+    /** It tries by itself. Whoever is writing hears why it isn't saved. */
+    waiting: (code: Code | null) =>
+      `${code === 'second_copy_stopped' ? SECOND_COPY : code === 'try_again' ? 'O servidor está ocupado.' : code === 'internal_error' ? 'Algo falhou no servidor.' : 'Sem ligação.'} O que escreveu está nesta página, e tentamos gravar outra vez.`,
     delete: 'Apagar o rascunho',
     deleteSure: 'Apagar este rascunho? Não se pode recuperar.',
     deleteChanged: 'Este rascunho mudou entretanto, e está aqui como ficou. Apagá-lo à mesma? Não se pode recuperar.',
@@ -544,12 +604,22 @@ export const pt = {
     },
     dismiss: 'Está bem',
 
+    /** It couldn't be read, and whoever loads the page again may have asked to issue it. */
+    unread: {
+      /** The address doesn't say what it is, and nobody knows whether it's still to be issued. */
+      page: 'Documento',
+      title: 'Não conseguimos abrir este rascunho agora',
+      // It can be a note, and nobody could read which.
+      text: 'Se já carregou em «Emitir», pode ter saído: não faça outra fatura nem outra nota desta venda.',
+    },
     /** Someone comes back to write in what they had asked to issue. */
     unsure: {
       title: 'A ver se este documento já saiu',
       asking: 'Pediu para o emitir, e o pedido ainda vai a caminho. Não escreva nada até sabermos.',
-      looking: 'Pediu para o emitir e mudou de página antes da resposta. Estamos a ver o que aconteceu.',
-      failed: 'Pode ter sido emitido, como estava quando o reviu. Enquanto não o soubermos, não se escreve aqui: o que escrevesse agora podia perder-se. Não faça outra fatura desta venda.',
+      /** `isMine` if it was asked from this page. If not, it can have been someone else. */
+      looking: (isMine: boolean) => (isMine ? 'Pediu para o emitir e mudou de página antes da resposta. Estamos a ver o que aconteceu.' : 'Alguém já carregou em «Emitir» neste documento. Estamos a ver o que aconteceu.'),
+      failed: (isMine: boolean) =>
+        `${isMine ? 'Pode ter sido emitido, como estava quando o reviu.' : 'Alguém já carregou em «Emitir» neste documento, e pode ter saído.'} Enquanto não o soubermos, não se escreve aqui: o que escrevesse agora podia perder-se. Não faça outra fatura desta venda. «Tentar outra vez» só procura, e não emite.`,
     },
     /** It went out while someone was writing, from somewhere else. */
     wentOut: {
@@ -653,17 +723,53 @@ export const pt = {
     },
     unknown: 'Não sabemos se o documento foi emitido',
     /** Asking again is the only way to know, and it's always safe. The text and the button say the same words. */
-    unknownText: (login: string) =>
-      `Carregue outra vez em «Emitir». Se já saiu, aparece o mesmo documento, e nunca um segundo. Se não, sai em nome de ${login}. Não crie outro rascunho.`,
+    unknownText: (login: string, isLater: boolean) =>
+      `${isLater ? 'Depois de resolvido, carregue' : 'Carregue'} outra vez em «Emitir». Se já saiu, aparece o mesmo documento, e nunca um segundo. ${isLater ? '' : `Se não, sai em nome de ${login}. `}Não faça outra fatura desta venda.`,
     issueAgain: 'Emitir',
     /** For whoever opens the address later, who can be someone else. It says what is known, and asks for nothing. */
-    wasTried: (login: string) => `Alguém já tentou emitir este documento, e ele ainda não saiu. Se for emitido agora, sai em nome de ${login}.`,
+    wasTried: (login: string, isOver: boolean, button: string) =>
+      `Alguém já carregou em «Emitir» neste documento. ${isOver ? `Se carregar em «${button}», aparece o mesmo documento, e nunca um segundo. Se ainda não existir, sai em nome de ${login}.` : 'Pode estar a sair agora.'}`,
+    /** For whoever doesn't see the page change. */
+    cameOut: 'Já saiu, e está aberto.',
     /** Someone asked again, and still nobody knows. The hour says that something happened. */
     stillUnknown: (hour: string) => `Às ${hour} voltámos a perguntar, e ainda não o encontrámos.`,
     unknownInDraft:
-      'Carregue em «Rever» e emita este mesmo rascunho outra vez. Se já saiu, aparece o mesmo documento, e nunca um segundo. Não crie outro rascunho.',
-    unknownOutdated: 'Esta página está desatualizada. Recarregue-a, e procuramos logo o documento. Não crie outro rascunho.',
-    unknownBefore: 'O servidor respondeu por último:',
+      'Carregue em «Rever» e emita este mesmo rascunho outra vez. Se já saiu, aparece o mesmo documento, e nunca um segundo. Não faça outra fatura desta venda.',
+    unknownOutdated: 'Esta página está desatualizada. Recarregue-a, e procuramos logo o documento. Não faça outra fatura desta venda.',
+    /** Of what someone asked for and nobody heard back about. */
+    noAnswer: 'A resposta do servidor não chegou. Pode ser da rede.',
+    /**
+     * Why the last request wasn't enough to know, while nobody does. Each one is only about that request, and never says whether
+     * anything was issued or cancelled: one before it may have done it.
+     */
+    lastTry: {
+      try_again: 'O servidor está ocupado. Espere um pouco antes de perguntar outra vez.',
+      internal_error: 'Algo falhou no servidor. Se voltar a acontecer, fale com quem gere este programa.',
+      signing_unavailable: 'O programa que assina os documentos não respondeu. Se voltar a acontecer, fale com quem gere este programa.',
+      company_unavailable: 'Esta empresa não abre. Avise quem gere este programa.',
+      second_copy_stopped: SECOND_COPY,
+      signed_out: 'A sessão acabou a meio. Já entrou outra vez.',
+      must_change_password: 'Teve de mudar a palavra-passe a meio. Já a mudou.',
+      other_entry: 'Alguém entrou outra vez neste browser a meio. Confirme o seu nome no topo.',
+      not_allowed: 'O seu acesso não permite isto. Peça a um administrador da empresa.',
+      not_found: 'Pode já não ter acesso a esta empresa. Fale com um administrador.',
+      company_stopped: 'A emissão está parada nesta empresa. Avise quem gere este programa.',
+      key_reused: 'Há um problema com a chave que assina os documentos. Avise quem gere este programa.',
+      key_not_proved: 'Há um problema com a chave que assina os documentos. Avise quem gere este programa.',
+      no_producer: 'Esta versão do programa é só para desenvolver.',
+      series_closed: 'A série está fechada.',
+      needs_confirmation: 'Falta confirmar os avisos que estão em baixo.',
+      draft_changed: 'Alguma coisa mudou. Veja-a em baixo antes de carregar.',
+      draft_deleted: 'O rascunho foi apagado.',
+      invalid_draft: 'O rascunho tem campos por corrigir.',
+      invalid_receipt: 'O recibo tem campos por corrigir.',
+      receipt_changed: 'Alguma coisa mudou nestes documentos. Veja-a em baixo antes de carregar.',
+      invalid_fields: 'Há campos por corrigir.',
+      already_issued: 'Este recibo já existe.',
+      invalid_request: 'Esta página está desatualizada. Recarregue-a para continuar.',
+      other_site: 'Abra o programa no endereço habitual para continuar.',
+      too_large: 'O pedido é demasiado grande.',
+    } satisfies Record<AskedCode, string>,
   },
 
   correct: {
@@ -810,7 +916,8 @@ export const pt = {
       already: (number: string) => `${number} já tem notas`,
       sameThing: 'Confirme que esta não é para corrigir a mesma coisa.',
       unknown: 'Não sabemos se a nota foi emitida',
-      unknownText: (login: string) => `Carregue outra vez em «Emitir». Se já saiu, aparece a mesma nota, e nunca uma segunda. Se não, sai em nome de ${login}.`,
+      unknownText: (login: string, isLater: boolean) =>
+        `${isLater ? 'Depois de resolvido, carregue' : 'Carregue'} outra vez em «Emitir». Se já saiu, aparece a mesma nota, e nunca uma segunda. ${isLater ? '' : `Se não, sai em nome de ${login}. `}Não faça outra nota desta venda.`,
       /** What happens to the invoice, to the customer and to the VAT. */
       effects: {
         returned: (number: string, gross: Decimal) => [
@@ -847,6 +954,8 @@ export const pt = {
       } satisfies Record<Effect, (number: string, gross: Decimal) => string[]>,
     },
 
+    /** The page couldn't be read, and whoever loads it again may have asked to cancel. */
+    unread: 'Se já carregou em «Anular», pode ter ficado anulado. Veja como está antes de escolher outra coisa.',
     /** Someone asked for it and left before knowing. */
     attempted: {
       see: 'Ver o que aconteceu',
@@ -877,7 +986,7 @@ export const pt = {
       silence: 'A resposta está a demorar. Estamos a perguntar outra vez. Não feche a página.',
       unavailable: 'Esta empresa não abre, e nada foi anulado. Tentar outra vez não resolve: avise quem gere este programa.',
       unknown: 'Não sabemos se ficou anulado',
-      unknownText: (number: string) => `Carregue outra vez em «Anular ${number}». Se já estiver anulado, fica como está.`,
+      unknownText: (number: string, isLater: boolean) => `${isLater ? 'Depois de resolvido, carregue' : 'Carregue'} outra vez em «Anular ${number}». Se já estiver anulado, fica como está. Até saber, não faça outra fatura nem uma nota.`,
       trueNote: 'Se a devolução, o desconto ou o erro existiram, a nota está certa e não se anula, nem para acertar contas.',
       blocked: (number: string) => `${number} ainda não se pode anular`,
       /** What is in the way, by what happened. With wrong data the sale is true, and so are its notes. */

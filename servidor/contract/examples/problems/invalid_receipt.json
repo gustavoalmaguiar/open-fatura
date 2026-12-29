@@ -8,16 +8,16 @@
       "pointer": "/payments",
       "line": null,
       "field": "payments",
-      "value": "691.48",
-      "detail": "As linhas somam 691,48 euros, e o que recebeu, com o que o cliente reteve, tem de dar o mesmo. Se recebeu só uma parte, baixe o valor das linhas. Se recebeu a mais, registe só a parte que paga estes documentos."
+      "value": "579.74",
+      "detail": "O que recebeu destes documentos soma 579,74 euros, e os pagamentos têm de dar o mesmo. Se recebeu só uma parte, baixe o valor dos documentos. Se recebeu a mais, registe só a parte que paga estes documentos."
     },
     {
       "code": "more_than_outstanding",
-      "pointer": "/lines/1/amount",
+      "pointer": "/lines/1/received",
       "line": 2,
-      "field": "amount",
+      "field": "received",
       "value": "591.48",
-      "detail": "Neste documento só falta receber 591,48 euros. Baixe o valor."
+      "detail": "Neste documento só falta receber 591,48 euros, já com o que o cliente reteve. Baixe o valor."
     },
     {
       "code": "repeated_document",

@@ -8,8 +8,9 @@ import { randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
-import type { Draft } from '../src/contract/types.ts'
+import type { Document, Draft, Receipt, ReceiptCheck } from '../src/contract/types.ts'
 import { chromium, type Browser, type BrowserContext, type Page, type Route } from 'playwright-core'
+import { claims, NOBODY_KNOWS, unissued, watch, type Memory } from './claims.ts'
 
 const given = process.env.OPEN_FATURA_TRY
 if (!given) throw new Error('run it with: scripts/try-screens.py -- pnpm --dir web journey')
@@ -92,6 +93,11 @@ export class Someone {
       }
       requestAnimationFrame(look)
     })
+    // Here, and not in the browser, where nothing can stay.
+    let asked: string[] = []
+    const memory: Memory = { askedBefore: async () => asked, stillAsked: async (all) => void (asked = all) }
+    for (const [name, act] of Object.entries(memory)) await context.exposeFunction(name, act)
+    await context.addInitScript(watch, { claims, unissued, nobodyKnows: NOBODY_KNOWS })
     const someone = new Someone(context, await context.newPage())
     await someone.page.goto(address + path)
     return someone
@@ -122,6 +128,7 @@ export class Someone {
   ask<Body = unknown>(method: string, path: string, body?: unknown, headers: Record<string, string> = {}) {
     return this.page.evaluate(
       async ({ method, path, body, headers }) => {
+        const { unwatched: fetch } = globalThis as unknown as { unwatched: typeof globalThis.fetch }
         const session = await fetch(`${/^\/app\/companies\/[^/]+/.exec(path)?.[0]}/session`)
         const { entry } = session.ok ? await session.json() : { entry: null }
         const answer = await fetch(path, {
@@ -148,6 +155,22 @@ export class Someone {
   async series(kind: 'FT' | 'NC'): Promise<string> {
     const { items } = (await this.ask<{ items: { id: string; kind: string }[] }>('GET', `${this.company}/series`)).body
     return items.find((it) => it.kind === kind)?.id ?? assert.fail(`no ${kind} series`)
+  }
+
+  /** A receipt of everything in these documents, or of `received` in each one, as if someone else had already registered it. */
+  async pays(documents: Document[], received?: string): Promise<Receipt> {
+    const id = randomUUID()
+    const payment = { mechanism: 'TB', date: documents[0]?.date }
+    const body = {
+      series_id: await this.series('RG'), date: null, lines: documents.map((it) => ({ document_id: it.id, received: received ?? it.totals.gross })),
+      payments: [{ ...payment, amount: null }], withholdings: [], waives_withholding: false, seen: null, confirmed: [],
+    }
+    const { body: check } = await this.ask<ReceiptCheck>('POST', `${this.company}/receipts/${id}/check`, body)
+    const issued = await this.ask<Receipt>('POST', `${this.company}/receipts/${id}/issue`, {
+      ...body, date: check.date, payments: [{ ...payment, amount: check.totals?.received }], seen: check.fingerprint,
+    })
+    assert.equal(issued.status, 200, JSON.stringify(issued.body))
+    return issued.body
   }
 
   /** A draft made by another program, to start from. */

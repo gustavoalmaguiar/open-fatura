@@ -107,6 +107,7 @@ export type Code = "invalid_request"
   | "code_for_oneself"
   | "needs_invitation"
   | "already_issued"
+  | "receipt_changed"
   | "nothing_to_export"
   | "draft_deleted"
   | "draft_issued"
@@ -122,6 +123,7 @@ export type Code = "invalid_request"
   | "internal_error"
   | "try_again"
   | "company_unavailable"
+  | "second_copy_stopped"
   | "signing_unavailable";
 
 /**
@@ -779,6 +781,8 @@ export type FieldCode = "required"
   | "invalid_company_nif"
   | "invalid_login"
   | "does_not_add_up"
+  | "not_in_receipt"
+  | "not_an_item"
   | "repeated_document"
   | "nothing_outstanding"
   | "more_than_outstanding"
@@ -1552,6 +1556,11 @@ export type Receipt = {
  */
 export type ReceiptCheck = {
   /**
+   * Of what was outstanding in each document, and of the receipts and notes that count for it. Issuing takes it
+   * in `seen`, or two people could write down the same money. It doesn't have the date nor the amounts of the request.
+   */
+  fingerprint: string,
+  /**
    * The date the receipt would have. `null` while the one in the request isn't valid, and then
    * `problems` says it.
    */
@@ -1569,16 +1578,33 @@ export type ReceiptCheck = {
    */
   to_confirm: Array<Warning>,
   /**
+   * The ones of the request, in the same order.
+   */
+  lines: Array<ReceiptCheckLine>,
+  /**
    * `null` while they can't be calculated.
    */
   totals: ReceiptTotals | null,
 };
 
+export type ReceiptCheckLine = {
+  document_id: string,
+  /**
+   * What was received and what was withheld. `null` while it can't be calculated.
+   */
+  settled: Decimal | null,
+  /**
+   * What would still be outstanding after this receipt. Never below zero. `null` while it can't be calculated,
+   * also if the line has more than there is.
+   */
+  outstanding_after: Decimal | null,
+};
+
 /**
  * What someone writes in a receipt, to check it and to issue it. There are no drafts of receipts.
  *
- * What was received and what was withheld have to add up to the lines. All the documents are of the
- * same customer.
+ * The server adds up what each document settles: what was received, and what the customer withheld. All the
+ * documents are of the same customer.
  */
 export type ReceiptContent = {
   series_id: string,
@@ -1589,9 +1615,10 @@ export type ReceiptContent = {
   date: Day | null,
   lines: Array<ReceiptContentLine>,
   /**
-   * Empty if it's only for what was withheld, such as when someone forgot it in the last receipt.
+   * They add up to what was received in the lines. Empty if it's only for what was withheld, such as when someone
+   * forgot it in the last receipt.
    */
-  payments: Array<Payment>,
+  payments: Array<ReceiptContentPayment>,
   withholdings: Array<Withholding>,
   /**
    * The person makes use of the waiver of the Código do IRS, article 101-B(1)(a) or (b): who expects to
@@ -1605,20 +1632,38 @@ export type ReceiptContent = {
    */
   waives_withholding: boolean,
   /**
+   * The `fingerprint` of the `ReceiptCheck` that the person saw. `null` only to check, which doesn't look at it.
+   */
+  seen: string | null,
+  /**
    * The warnings that the person saw and accepted. Checking doesn't look at them.
    */
   confirmed: Array<Warning>,
 };
 
 /**
- * What was settled of an invoice or a debit note, with the VAT and with what was withheld.
+ * What came in for an invoice or a debit note.
  */
 export type ReceiptContentLine = {
   document_id: string,
   /**
-   * Never more than what is outstanding.
+   * With the VAT, and without what the customer withheld. Zero if it's only for what was withheld. The two
+   * together are never more than what is outstanding.
    */
-  amount: Decimal,
+  received: Decimal,
+};
+
+export type ReceiptContentPayment = {
+  mechanism: PaymentMechanism,
+  /**
+   * `null` for all that was received, but only to check, and only if it's the only payment. Issuing needs what
+   * `totals.received` showed.
+   */
+  amount: Decimal | null,
+  /**
+   * When it was paid.
+   */
+  date: Day,
 };
 
 export type ReceiptLine = {
@@ -2095,14 +2140,19 @@ export type Warning = "future_date"
   | "repeated_receipt";
 
 /**
- * Tax that the customer kept, to hand it over to the state.
+ * Tax that the customer kept, to hand it over to the state. One document can have several, such as when it has two
+ * kinds of income.
  */
 export type Withholding = {
+  /**
+   * One of the lines of the receipt.
+   */
+  document_id: string,
   kind: WithholdingKind,
   /**
-   * The law it's based on or, in stamp duty, the code of the item in its table. Up to 60 characters
-   * (Portaria n.º 302/2016, annex I, 4.4.4.16.2). It can't be empty, which is our choice. The screen
-   * suggests it.
+   * The law it's based on. In stamp duty, only the code of the item in its table, such as `22.2`. Up to 60
+   * characters (Portaria n.º 302/2016, annex I, 4.4.4.16.2). It can't be empty, which is our choice. The screen
+   * suggests the ones of [`WITHHOLDING_LAWS`].
    */
   description: string,
   amount: Decimal,

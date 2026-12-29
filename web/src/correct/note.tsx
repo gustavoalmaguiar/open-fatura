@@ -9,6 +9,7 @@ import type { Draft, DraftCheck, FieldProblem, Problem, Warning } from '../contr
 import { ofDraft, Paper } from '../document/paper.tsx'
 import { Confirm, withIt } from '../draft/confirm.tsx'
 import { customerDetails } from '../draft/customer.tsx'
+import { Doubt, OnceKnown, Tried } from '../draft/doubt.tsx'
 import { howItWentOut } from '../draft/reviewed.ts'
 import { Button } from '../parts/button.tsx'
 import { isSecondHalf } from '../parts/echo.ts'
@@ -147,32 +148,19 @@ export function NoteScreen({ draft, check, known, kind, wasLost, onReload }: Pro
         {unknown ? text.unknown : text.title(t.company.kinds[kind])}
       </Title>
       <News count={news}>
-        {unknown && (
-          <Notice isUrgent>
-            <p>{unknown.outdated ? t.review.unknownOutdated : text.unknownText(login)}</p>
-            {unknown.isUnavailable && <p>{t.review.unknownUnavailable}</p>}
-            {unknown.problem && (
-              <p>
-                {t.review.unknownBefore} {unknown.problem.detail}
-              </p>
-            )}
-            {unknown.problem?.support_id && (
-              <p className="support">
-                {t.problem.support} <code>{unknown.problem.support_id}</code>
-              </p>
-            )}
-            {unknown.outdated && (
-              <p className="actions">
-                <Button onClick={() => location.reload()}>{t.common.reload}</Button>
-              </p>
-            )}
-          </Notice>
-        )}
-        {wasLost && !unknown && !isBusy && (
-          <Notice>
-            <p>{t.review.wasTried(login)}</p>
-          </Notice>
-        )}
+        <Doubt isGoing={isBusy} unknown={unknown} how={(isLater) => text.unknownText(login, isLater)}>
+          {wasLost && (
+            <Tried
+              find={() => ask((entry) => requests.getDocument(entry, company, id))}
+              onFound={() => {
+                shelf.forget(corrects.id)
+                shelf.arrival = { id, how: 'already_issued' }
+                go({ at: 'document', company, id }, 'replace')
+              }}
+              text={(isOver) => t.review.wasTried(login, isOver, text.issue(t.company.kinds[kind]))}
+            />
+          )}
+        </Doubt>
         {isChanged ? (
           <Changed
             number={corrects.document_number}
@@ -242,7 +230,7 @@ export function NoteScreen({ draft, check, known, kind, wasLost, onReload }: Pro
       ))}
       {mustConfirm && !mustSee && toConfirm.some((it) => !confirmed.has(it)) && <p className="error">{t.review.confirmFirst}</p>}
       {phase === 'silence' && <p role="status">{t.review.silence}</p>}
-      {refusal && !unknown && <Refused {...refusal} />}
+      <OnceKnown isGoing={isBusy} unknown={unknown}>{refusal && <Refused {...refusal} isAside={wasLost} />}</OnceKnown>
       {stillUnknown && <p role="status">{stillUnknown}</p>}
       {canIssue && (
         <p>

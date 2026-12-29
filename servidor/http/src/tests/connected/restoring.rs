@@ -461,7 +461,8 @@ async fn a_good_company_is_not_closed_by_its_name() {
         drop table restorations; drop function start_access_again; drop function know_this_database;
         drop function keep_lower_timeline; drop function current_timeline; drop function has_first_rows;
         drop function refuse_in_a_copy cascade; alter table drafts drop column is_from_a_copy;
-        delete from _sqlx_migrations where description = 'restored copies'";
+        drop function is_still_same_database;
+        delete from _sqlx_migrations where description in ('restored copies', 'ask once')";
     admin.execute(before).await.unwrap();
     let was: String = sqlx::query_scalar(shape)
         .fetch_one(&mut admin)
@@ -697,16 +698,25 @@ async fn only_public_counts() {
     let found = crate::databases::differences(database, &database.named("outra")).await;
     let expected = ["a tabela documents", "o esquema open_fatura_owner"];
     assert_eq!(Vec::from_iter(found.unwrap()), expected);
-    let more =
-        "drop schema open_fatura_owner cascade; alter table documents enable row level security;
-        create aggregate newest(text) (sfunc = textcat, stype = text);
+    // Someone else's tables, such as the ones that watch the server.
+    let theirs = "drop schema open_fatura_owner cascade; alter table documents enable row level security;
+        create schema monitor; create table monitor.days (day date primary key) partition by range (day);
+        create table monitor.today partition of monitor.days default";
+    admin.execute(theirs).await.unwrap();
+    let found = crate::databases::differences(database, &database.named("outra")).await;
+    assert_eq!(found, Ok(BTreeSet::new()));
+    let more = "create aggregate newest(text) (sfunc = textcat, stype = text);
         create operator === (leftarg = uuid, rightarg = uuid, function = uuid_eq);
-        create rule quiet as on update to series do instead nothing";
+        create rule quiet as on update to series do instead nothing;
+        create schema more; create table more.series () inherits (public.series);
+        alter table deleted_drafts set unlogged";
     admin.execute(more).await.unwrap();
     let found = crate::databases::differences(database, &database.named("outra")).await;
     let expected = [
         "a função public.newest(text)",
         "a regra quiet de series",
+        "a tabela deleted_drafts",
+        "a tabela public.series, com as linhas de more.series",
         "o operador public.===(uuid,uuid)",
     ];
     assert_eq!(Vec::from_iter(found.unwrap()), expected);

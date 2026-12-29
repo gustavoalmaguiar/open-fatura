@@ -30,9 +30,9 @@ mod writing;
 
 pub use access::{
     AboutSession, Access, AccessError, Code, CodeUse, Colleague, CompanyDetails, CompanyPeople,
-    Invitation, Membership, NewCode, Passwords, PendingInvitation, Person, Role, Session,
-    SessionLimits, SignedIn, Staff, check_choices, create_company, expire_password,
-    invite_administrator, list_companies, reset_access,
+    Invitation, Membership, NewCode, Passwords, PendingInvitation, Person, Role, SecondCopy,
+    Session, SessionLimits, SignedIn, Staff, check_choices, create_company, expire_password,
+    invite_administrator, list_companies, reset_access, second_copy,
 };
 pub use cancel::{CancelRequest, Cancellation, check_reason};
 pub use check::{DraftCheck, DraftTotals};
@@ -60,8 +60,9 @@ pub use proposal::{
 pub use reading::{CompanyCard, OpenSeries, ShownDocument};
 pub use receipt::{
     CancelReceiptRequest, IssuedReceipt, Receipt, ReceiptCancellation, ReceiptCheck,
-    ReceiptContent, ReceiptContentLine, ReceiptError, ReceiptLine, ReceiptPayment, ReceiptProblem,
-    ReceiptProblemCode, ReceiptRequest, ReceiptWarning, ReceiptWithholding,
+    ReceiptCheckLine, ReceiptContent, ReceiptContentLine, ReceiptContentPayment, ReceiptError,
+    ReceiptLine, ReceiptPayment, ReceiptProblem, ReceiptProblemCode, ReceiptRequest,
+    ReceiptWarning, ReceiptWithholding,
 };
 pub use received::{
     OutstandingDocument, Owed, ReceiptFilter, ReceiptSummary, ReceiptTotals, ShownReceipt,
@@ -86,7 +87,7 @@ use sqlx::migrate::{MigrateError, Migration, MigrationType, Migrator};
 use sqlx::{PgConnection, SqlSafeStr};
 
 /// Never change a migration that is already in `main`. Add another one.
-const MIGRATIONS: [(i64, &str, &str); 26] = [
+const MIGRATIONS: [(i64, &str, &str); 28] = [
     (1, "tables", include_str!("../migrations/0001_tables.sql")),
     (2, "issue", include_str!("../migrations/0002_issue.sql")),
     (3, "cancel", include_str!("../migrations/0003_cancel.sql")),
@@ -165,11 +166,21 @@ const MIGRATIONS: [(i64, &str, &str); 26] = [
         "restored copies",
         include_str!("../migrations/0026_restored_copies.sql"),
     ),
+    (
+        27,
+        "ask once",
+        include_str!("../migrations/0027_ask_once.sql"),
+    ),
+    (
+        28,
+        "withheld lines",
+        include_str!("../migrations/0028_withheld_lines.sql"),
+    ),
 ];
 
 /// Something that only the last migration makes. Whoever adds a migration changes this too, and
 /// `only_the_last_migration_makes_the_tables_ready` in `tests/migrating.rs` fails until then.
-const LAST_MADE: &str = "is_same_database()";
+const LAST_MADE: &str = "check_withheld_lines()";
 
 /// Whether [`migrate`] already ran with this version. Any account can ask, because the ones that the
 /// application uses can't read which migrations ran.

@@ -8,11 +8,11 @@
     "lines": [
       {
         "document_id": "01980000-0000-7000-a000-000000000005",
-        "amount": "100.00"
+        "received": "100.00"
       },
       {
         "document_id": "01980000-0000-7000-a000-000000000001",
-        "amount": "591.48"
+        "received": "479.74"
       }
     ],
     "payments": [
@@ -29,16 +29,19 @@
     ],
     "withholdings": [
       {
+        "document_id": "01980000-0000-7000-a000-000000000001",
         "kind": "IRS",
-        "description": "Artigo 101.º do Código do IRS",
+        "description": "Artigo 101.º, n.º 1, alínea b), do Código do IRS",
         "amount": "111.74"
       }
     ],
     "waives_withholding": false,
+    "seen": null,
     "confirmed": []
   },
   "status": 200,
   "answer": {
+    "fingerprint": "6b1f0c0de2a94d7c8f35a1b26e7094d3c5a8e1f70b924d6385c7e0a91f2b3d46",
     "date": "2026-12-28",
     "problems": [],
     "warnings": [
@@ -56,12 +59,24 @@
         "line": 1,
         "field": "document_id",
         "value": null,
-        "detail": "Já há um recibo deste documento com o mesmo valor e a mesma data. Confirme que recebeu duas vezes antes de passar outro."
+        "detail": "Já há um recibo deste documento com o mesmo valor e a mesma data. Confirme que não é o mesmo dinheiro antes de passar outro."
       }
     ],
     "to_confirm": [
       "clock_behind",
       "repeated_receipt"
+    ],
+    "lines": [
+      {
+        "document_id": "01980000-0000-7000-a000-000000000005",
+        "settled": "100.00",
+        "outstanding_after": "23.00"
+      },
+      {
+        "document_id": "01980000-0000-7000-a000-000000000001",
+        "settled": "591.48",
+        "outstanding_after": "0.00"
+      }
     ],
     "totals": {
       "total": "691.48",
