@@ -12,7 +12,7 @@ Os textos oficiais não respondem a estas perguntas ou deixam mais do que uma le
 | 6 | Modo de formação e ficheiros da AT | Respondido a 28 de dezembro de 2026, em parte. Da 6.7 à 6.13 e a 6.15, por enviar |
 | 7 | Notas de crédito e de débito | Por enviar |
 
-**O que as respostas mudam, e ainda não está feito:** mais casas decimais e o arredondamento por taxa revisto (3.3 e 3.4), e séries novas se mudar quem produz o programa (6.14). E nada se abre ao público antes da certificação (6.1).
+**O que as respostas mudam, e ainda não está feito:** séries novas se mudar quem produz o programa (6.14). E nada se abre ao público antes da certificação (6.1).
 
 **Por enviar não quer dizer que se vá enviar.** A AT respondeu que cabe ao produtor interpretar as normas, com competências próprias ou apoio especializado. As dúvidas que restam vão primeiro a um especialista.
 
@@ -87,11 +87,11 @@ Uma só vez, como se diz na 3.1. Está em `motor/src/totals.rs`.
 
 **3.3. Com várias taxas de IVA, arredonda-se cada taxa ou só o total?**
 **Resposta:** "Ambas são admissíveis, no entanto, vide resposta à questão seguinte", que é a 3.4.
-Por agora, cada grupo do resumo (região, tipo de taxa e percentagem), para o resumo somar o mesmo que o total. Está em `motor/src/totals.rs`.
+Só o total. A base e o IVA de cada grupo do resumo (região, tipo de taxa e percentagem) guardam-se com até dez casas. Está em `motor/src/totals.rs`.
 
 **3.4. Com preços com IVA incluído, onde se acerta o cêntimo que sobra?** Um artigo de 3,51 euros com IVA a 4% tem uma base de 3,375 e um imposto de 0,135. Arredondados, dão 3,38 e 0,14, que somam 3,52. Só acontece quando os dois valores caem em meio cêntimo. O Despacho prevê estes preços (3.2.3), mas não este caso.
 **Resposta:** "Em qualquer campos decimal ou monetário com exceção do GrossTotal deve utilizar-se mais do que 2 casas decimais para evitar erros de arredondamento", também com IVA incluído. Assim, 3,375 e 0,135 somam 3,51, e não há cêntimo a acertar.
-**Por fazer, junto com a 3.3:** não basta mudar o SAF-T. Uma linha isenta e outra não sujeita, de 0,335 cada, dão hoje 0,68, porque cada grupo se arredonda. Com mais casas só no `NetTotal`, ficava 0,67 com um `GrossTotal` de 0,68. É preciso rever o arredondamento (`motor/src/totals.rs`), o SAF-T das faturas e dos recibos (`motor/src/saft/mod.rs`), a base de dados, que só aceita totais ao cêntimo (`servidor/migrations/0001_tables.sql`), e os cêntimos das notas (7.1). O motor também só aceita preços sem IVA.
+A base e o IVA têm hoje até dez casas, no documento e no SAF-T, e o total arredonda-se uma só vez. Uma linha isenta e outra não sujeita, de 0,335 cada, dão 0,67. A AT não diz quantas casas: dez é escolha nossa. O PDF e o código QR mostram cada valor ao cêntimo. Os documentos emitidos antes ficam como estavam. Os recibos continuam ao cêntimo: dizem o que se recebeu, e o programa não calcula neles nem base nem IVA. O motor ainda só aceita preços sem IVA.
 
 **3.5. Depois de alguém confirmar um relógio atrasado, o documento pode ficar na mesma série?** O Despacho manda pedir a confirmação (3.4.3), mas também que a numeração siga a data e a hora (3.2.1).
 **Resposta:** "Ambas as situações são admissíveis". Fica na mesma série, com confirmação. Está em `motor/src/series.rs`.
@@ -289,15 +289,38 @@ Por agora, não contamos com isso. O ecrã avisa antes de descarregar, e o nome 
 
 ## Pedido 7: notas de crédito e de débito
 
-**7.1. O que se faz ao cêntimo que sobra, ou que falta, quando se credita uma fatura às partes?** Três unidades a 0,335 euros dão 1,01. Se cada nota arredondasse só o seu total, três notas de uma unidade davam 1,02. O Despacho manda controlar as notas parciais "face às quantidades e valores" da fatura (3.2.7), mas não fala do arredondamento.
-O mais próximo que a AT nos respondeu é a [3.4](#pedido-3-arredondamento-e-ordem-dos-documentos): mais do que duas casas em todos os valores, menos no total com IVA (`GrossTotal`). Evita erros a somar linhas, mas esse total vai sempre ao cêntimo em cada nota, e a resposta não fala de notas parciais.
-Nos recibos parciais do IVA de caixa, a AT deixa acertar a diferença no último, com um IVA um cêntimo ao lado da conta (pergunta frequente 2797). **Usar o mesmo nas notas de crédito é leitura nossa:** nenhuma fonte o diz.
-Não encontrámos na Portaria n.º 302/2016 uma regra que ligue os totais de um documento à soma das suas linhas, e o esquema oficial aceita a diferença. Isso não prova que a AT aceite o cêntimo.
-Por agora, em cada taxa, a nota leva o arredondado de tudo o que fica creditado, menos o que as notas anteriores que ainda contam já levaram. O mesmo para o IVA. O preço e as quantidades ficam os da fatura. A nota pode por isso ter um cêntimo a mais ou a menos do que as suas linhas, e o PDF explica-o. Nunca fica abaixo de zero, porque os documentos não têm valores negativos (2.2.6). Com preços abaixo do cêntimo, a base pode acabar antes do IVA: em três unidades a 0,008 euros, com IVA a 23%, as duas primeiras levam os 0,02 da base, e a terceira só os 0,01 de IVA. Está em `motor/src/totals.rs`.
-Medimo-lo a 28 de dezembro de 2026 com faturas inventadas, 8000 por caso, com notas anuladas pelo meio. Quando uma nota leva o que resta das linhas, a soma de todas dá a fatura, na base, no IVA e no total. Se alguma for anulada depois, só volta a dar com a nota seguinte. Em cada taxa, a nota fica a menos de um cêntimo da conta das suas linhas, e até 2,3 cêntimos se houve anulações.
-A leitura contrária é cada nota arredondar só as suas linhas. Foi o que fizemos antes: a última nota era recusada até se baixar o preço, e numa fatura de 10 unidades a 1,33 euros, creditada uma a uma, ficavam 0,13 euros por creditar.
-Medimos também o que acontece com mais casas na base e no IVA, como a 3.4 pede: o total de 12% a 22% das notas continua a precisar de um cêntimo de acerto.
-Se a AT responder que cada nota se arredonda sozinha, falta saber o que fazer quando a última passa o total da fatura.
+**7.1. O que se faz ao cêntimo que sobra, ou que falta, quando se credita uma fatura às partes?** Três unidades a 10,01 euros, com IVA a 23%, dão um total de 36,94. Uma nota por cada unidade daria três vezes 12,31, que são 36,93. O Despacho manda controlar as notas parciais "face às quantidades e valores" da fatura (3.2.7), mas não fala do arredondamento.
+A [3.4](#pedido-3-arredondamento-e-ordem-dos-documentos) manda usar mais do que duas casas em todos os valores, menos no total com IVA (`GrossTotal`). Mas esse vai ao cêntimo em cada nota, e a resposta não fala de notas parciais.
+Nos recibos parciais do IVA de caixa, a AT deixa acertar a diferença no último, com um IVA um cêntimo ao lado da conta (pergunta frequente 2797). Lá, no fim, as somas acabam iguais. **Usar o mesmo nas notas de crédito é leitura nossa**, e deixar a soma das bases diferente também: nenhuma fonte o diz.
+**As perguntas:**
+1. Em notas de crédito parciais, a soma dos `GrossTotal` arredondados pode não dar o da fatura. Podemos acertar a base de uma nota, sem mexer no IVA, mesmo que a soma das bases passe a da fatura, ou lhe falte (Despacho n.º 8632/2014, 3.2.7), quase sempre até um cêntimo? No pior caso que provocámos, uma só nota ficou a 1,93 euros das suas linhas, e a soma das bases 1,92 euros abaixo da fatura. Era uma fatura de 35,69 euros sem IVA, com 499 notas que só corrigiam a taxa e 52 notas anuladas.
+2. Se o IVA que falta não couber no total que resta, pode a última nota levar só o que couber? O pior que provocámos foram 8 cêntimos.
+
+**No SAF-T**, o `NetTotal` de uma nota acertada deixa de ser a soma das suas linhas. Em três unidades a 10,01 euros, a nota da primeira sai com uma linha de 10,01, `NetTotal` 10,0127, `TaxPayable` 2,3023 e `GrossTotal` 12,32. No segundo caso, se restarem 0,01 euros de total e 0,0285 de IVA, a nota sai com base 0,00, IVA 0,0149999999 e total 0,01, e já nenhuma nota leva os 0,0135 de IVA que faltam.
+
+Por agora, fazemos as duas coisas, e a segunda também é leitura nossa. Com tudo devolvido, a soma dos totais dá a da fatura. A base de cada nota mexe-se o mínimo para isso, primeiro nas taxas que ainda têm unidades por devolver. O preço e as quantidades ficam os da fatura, e o PDF explica o acerto quando se vê. O programa avisa quem escreve a nota se a base se afastar dois cêntimos ou mais das linhas, ou se o IVA não couber, e não o impede. Está em `motor/src/totals.rs`.
+**A soma das bases é que pode não dar a da fatura, e pode passá-la.** É o que mais pode chocar com a 3.2.7, embora o total nunca a passe. Às vezes não há outra saída: uma linha isenta e outra não sujeita, de 0,335 cada, dão 0,67, e uma nota para cada uma arredondava a 0,34. Medimo-lo a 29 de dezembro de 2026 com 45 mil faturas inventadas por caso. Diz em quantas a base de alguma taxa acaba diferente, com tudo creditado:
+
+| Como se credita | 1 taxa | 2 taxas | 3 taxas | Maior diferença |
+|---|---|---|---|---|
+| Numa só nota | 0 | 0 | 0 | 0 |
+| Em duas notas | 0 | 0,9% | 0,8% | 0,48 cêntimos |
+| Em três notas | 0 | 2,5% | 3,3% | 0,48 cêntimos |
+| Ao acaso, com 35% das notas anuladas | 4,4% | 9,3% | 12,1% | 1,28 cêntimos |
+
+Nestas 540 mil faturas, com preços de 1 cêntimo a 200 euros, o IVA coube sempre.
+
+Procurámos também os piores casos de propósito, em faturas de até quatro linhas com 60 unidades cada. São os maiores que encontrámos, e não um limite demonstrado: dependem de quantas notas se emitem e anulam.
+
+| O que se fez à mesma fatura | Quanto a base de uma nota se afastou do valor das suas linhas | O IVA que nenhuma nota levou |
+|---|---|---|
+| Devolver as unidades uma a uma e anular notas, centenas de vezes | 0,93 euros, numa fatura de 1224,20 sem IVA com 521 notas anuladas | 8 cêntimos, numa fatura de 1,40 euros com artigos de 0,2 a 1,4 cêntimos. Se todos custarem 1 cêntimo ou mais, não encontrámos nenhum |
+| O mesmo, com descontos | 0,88 euros, numa fatura de 140,99 sem IVA com 474 notas anuladas | Menos de 0,1 cêntimos |
+| Emitir muitas notas que só corrigem a taxa das mesmas linhas | 1,93 euros, numa fatura de 35,69 sem IVA com 499 dessas notas e 52 notas anuladas | 8 cêntimos, numa fatura de 0,48 euros com 149 dessas notas. Se todos os artigos custarem 1 euro ou mais, não encontrámos nenhum |
+| Só em formação: ter notas de uma versão anterior, que arredondava o IVA de cada uma | 1,66 euros, numa fatura de 225,56 sem IVA com 226 notas anuladas | 0,82 euros, com 178 dessas notas. É menos de meio cêntimo por nota |
+
+Não encontrámos na Portaria n.º 302/2016 uma regra que ligue os totais de um documento à soma das suas linhas, e o esquema oficial aceita a diferença. Isso não prova que a AT a aceite. Nem o Código do IVA (artigo 78.º, n.os 2 e 3) nem o Despacho (3.2.7) preveem uma tolerância. Recusar essas notas deixava o cliente sem o crédito, e recusar a anulação deixava válida uma nota errada. Por isso saem. O IVA a menos fica a favor do Estado: quem emite deixa de o recuperar.
+A leitura contrária é cada nota arredondar só as suas linhas. A última podia passar o total da fatura, e era recusada, ou deixava cêntimos por creditar.
 
 **7.2. Um abatimento no preço conta para a quantidade creditada?** O Código do IVA separa a devolução de mercadorias dos abatimentos e descontos (artigo 78.º, n.º 2). O Despacho manda controlar as quantidades e os valores (3.2.7), mas não diz como em cada caso, e o SAF-T não tem um campo que os distinga.
 Por agora, não conta. Cada linha de uma nota de crédito diz se as unidades foram devolvidas. Só essas gastam quantidade, e as duas gastam valor. No SAF-T, um desconto sai com as unidades a que se aplica e o que se tirou ao preço de cada uma.
@@ -315,7 +338,7 @@ Por agora, uma nota está sempre no regime da fatura, e essa nota especial não 
 Por agora, não. Uma nota de débito só aumenta o preço das unidades que estão na fatura. As que faltaram vão noutra fatura.
 
 **7.7. Uma fatura está "totalmente retificada" quando já não tem valor, ou só quando também não há unidades por devolver?** O Despacho proíbe notas de crédito sobre documentos "já totalmente retificados" (3.3.7), sem dizer o que isso é. Muda o que se faz quando o cliente devolve uma oferta depois de creditado o resto.
-Por agora, basta não ter valor nem IVA. Um cêntimo de IVA que falte ainda se pode creditar, mesmo que a base já esteja a zero ([7.1](#pedido-7-notas-de-crédito-e-de-débito)). Numa fatura toda gratuita, contam as unidades. Se só o IVA foi todo creditado, a fatura ainda tem valor, e aceita outras notas.
+Por agora, basta as linhas já não terem valor ([7.1](#pedido-7-notas-de-crédito-e-de-débito)). Uma oferta que o cliente devolva depois já não tem nota. Se o total chegar a zero com unidades de menos de um cêntimo por devolver, elas ainda voltam. Numa fatura toda gratuita, contam as unidades. Se só o IVA foi todo creditado, a fatura ainda tem valor, e aceita outras notas.
 
 **7.8. Com que taxa sai no SAF-T uma nota só de IVA, quando a venda não devia ter imposto?** A AT manda pôr a taxa "que deve ser aplicada" e tirar daí a base: `TaxBase = imposto / (taxa × quantidade)` (pergunta frequente 2958). Se 1000 euros saíram a 23% e deviam ser isentos, há 230 euros a devolver, e nenhuma base vezes 0% dá 230. O esquema também não deixa pôr o motivo de isenção ao lado de uma taxa que não seja zero, e o Ofício-Circulado n.º 25131/2026 pede a menção "IVA - autoliquidação" na nota (exemplo 8), mas não fala do SAF-T.
 Por agora, neste caso vai a taxa que foi cobrada: 23%, com uma base de 1000. O motivo é obrigatório e fica para o documento impresso. Nos outros casos vai a taxa certa, como a AT pede, mesmo que a base não seja a da venda: de 23% para 6%, os 170 euros a devolver dão uma base de 2833,33. Está em `motor/src/totals.rs`, em `filed_under`.
@@ -344,8 +367,8 @@ Por agora, não: anulam-se da última para a primeira. Uma nota de débito sobre
 **7.16. Em que campo do SAF-T é que uma fatura nova diz qual é a que corrige?** O ofício manda referi-la "expressamente", quando se credita tudo e se fatura de novo (ponto 66), mas não diz como. O campo `References` é para documentos retificativos (Despacho, 1.4), e o `OrderReferences` é para documentos de origem (1.3).
 Por agora, o programa ainda não emite essas faturas com a referência.
 
-**7.17. Uma nota só de IVA pode ter uma linha em que o imposto não muda?** Em dez linhas de 1,10 euros a 22%, que deviam ser a 23%, faltam 0,11 euros, e com o arredondamento há uma que fica com zero. O Ofício-Circulado n.º 25131/2026 manda corrigir a taxa (pontos 23 e 25), mas não fala do arredondamento.
-Por agora, sim, se a nota, no total, corrigir pelo menos um cêntimo. No SAF-T, essa linha sai com `TaxBase` zero, que o esquema aceita. Está em `motor/src/totals.rs`. Nenhuma linha vai no sentido contrário ao da nota. Por isso, numa fatura com várias taxas e linhas de poucos cêntimos, o IVA que fica pode estar a um ou dois cêntimos do certo: 0,04 euros a 6%, ao lado de 0,12 euros a 4%, passam para 4% e o imposto teria de subir um cêntimo numa nota de crédito.
+**7.17. Uma nota só de IVA pode ter uma linha que corrige menos de um cêntimo?** Em dez linhas de 1,10 euros a 22%, que deviam ser a 23%, faltam 0,11 euros, e cada linha corrige 0,011. O Ofício-Circulado n.º 25131/2026 manda corrigir a taxa (pontos 23 e 25), mas não fala do arredondamento.
+Por agora, sim, se a nota, no total, corrigir pelo menos um cêntimo. O SAF-T leva o valor exato de cada linha, e o PDF mostra-o ao cêntimo, por isso pode mostrar zero. Está em `motor/src/totals.rs`.
 
 **7.18. Que diz uma nota de crédito sobre unidades faturadas a mais, que nunca foram entregues?** Faturaram-se 10 e entregaram-se 8. Não é uma devolução nem um abatimento no preço, que são as causas do artigo 78.º, n.º 2, do Código do IVA. É uma fatura inexata, do n.º 3, com outro prazo. A nota deve mencionar o que altera na fatura (artigo 36.º, n.º 6), e aqui é a quantidade. Nenhum texto que lemos diz com que palavras, e o SAF-T não tem um campo para isso.
 Por agora, a nota sai como devolução, porque as unidades deixam de se poder devolver outra vez, e quem a escreve diz no motivo que foram faturadas a mais. O PDF mostra as duas coisas, e a palavra "devolução" não é verdade. Está em `servidor/src/print.rs`.
