@@ -2260,8 +2260,8 @@ async fn only_these_functions_see_how_people_sign_in() {
         ),
         (
             OWNER,
-            "create_company current_session current_session_id expire_password \
-             installation_people invite_administrator reset_access",
+            "create_company current_session current_session_id expire_password has_first_rows \
+             installation_people invite_administrator reset_access start_access_again",
         ),
         (
             CHECKS,

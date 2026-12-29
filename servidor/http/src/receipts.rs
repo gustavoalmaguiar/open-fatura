@@ -59,7 +59,7 @@ fn content(asked: &Asked) -> Result<(ReceiptContent, Vec<ReceiptWarning>), Failu
         Warning::ClockBehind => Some(ReceiptWarning::ClockBehind),
         Warning::RepeatedReceipt => Some(ReceiptWarning::RepeatedReceipt),
         // Only invoices have it.
-        Warning::UnusualVatRate => None,
+        Warning::UnusualVatRate | Warning::FromACopy => None,
     });
     Ok((content, confirmed.collect()))
 }

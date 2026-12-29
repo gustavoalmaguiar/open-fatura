@@ -12,6 +12,7 @@ use crate::services::{
 use open_fatura_servidor::{AccessError, CompanyPeople, list_companies};
 use sqlx::postgres::PgConnection;
 use sqlx::{AssertSqlSafe, Connection, Executor};
+use std::collections::BTreeSet;
 use tokio::time::timeout;
 use uuid::Uuid;
 
@@ -64,6 +65,17 @@ pub(crate) async fn names_for(
     account: &'static str,
     patience: Patience,
 ) -> Result<Vec<Database>, String> {
+    let mut places = of_the_owner(database, account, patience).await?;
+    places.retain(|it| is_one_of_ours(database, it));
+    Ok(places)
+}
+
+/// Whatever their name.
+async fn of_the_owner(
+    database: &Database,
+    account: &'static str,
+    patience: Patience,
+) -> Result<Vec<Database>, String> {
     let mut common = connect(&database.named(COMMON), account, patience).await?;
     let names = sqlx::query_scalar(
         "select d.datname::text from pg_database d join pg_roles r on r.oid = d.datdba
@@ -75,8 +87,7 @@ pub(crate) async fn names_for(
     let names: Result<Vec<String>, _> = names;
     let names = names.map_err(|error| refused(&error, account))?;
     let _ = common.close().await;
-    let ours = names.iter().filter(|name| is_ours(database.name(), name));
-    Ok(ours.map(|name| database.named(name)).collect())
+    Ok(names.iter().map(|name| database.named(name)).collect())
 }
 
 /// The same, for the program that answers the requests.
@@ -188,6 +199,319 @@ pub(crate) async fn alone(database: &Database) -> Result<Alone, String> {
     Ok(Alone(owner))
 }
 
+/// By default, any account of the server could connect.
+async fn give_rights(owner: &mut PgConnection, place: &Database) -> Result<(), String> {
+    // `Database` refuses any name with something else than letters, digits and `_`.
+    let name = place.name();
+    let rights = format!(
+        "revoke connect, temporary on database {name} from public;
+         grant connect, temporary on database {name} to open_fatura_app, open_fatura_checks"
+    );
+    let given = owner.execute(AssertSqlSafe(rights)).await;
+    given.map(drop).map_err(|error| refused(&error, OWNER))
+}
+
+/// The same, for a copy that someone put back: no copy of one database has its rights.
+pub(crate) async fn let_in(copy: &Database) -> Result<(), String> {
+    let mut owner = connect(&copy.named(COMMON), OWNER, Patience::Little).await?;
+    give_rights(&mut owner, copy).await
+}
+
+pub(crate) fn is_one_of_ours(database: &Database, place: &Database) -> bool {
+    is_ours(database.name(), place.name())
+}
+
+/// Seen from outside, as in [`names_for`].
+pub(crate) async fn is_of_the_owner(copy: &Database) -> Result<(), String> {
+    let mut common = connect(&copy.named(COMMON), OWNER, Patience::Little).await?;
+    let whose = "select pg_get_userbyid(datdba) = current_user from pg_database where datname = $1";
+    let whose = sqlx::query_scalar(whose).bind(copy.name());
+    let whose: Option<bool> = whose
+        .fetch_optional(&mut common)
+        .await
+        .map_err(|error| refused(&error, OWNER))?;
+    match whose {
+        Some(true) => Ok(()),
+        Some(false) => Err(format!(
+            "A base de dados {name} é de outra conta. Se foi mesmo quem gere a máquina que a repôs, corra como \
+             administrador: alter database {name} owner to {OWNER}",
+            name = copy.name()
+        )),
+        None => Err(format!(
+            "Não há nenhuma base de dados com o nome {}.",
+            copy.name()
+        )),
+    }
+}
+
+/// The same company, or the same NIF, can't be in two databases.
+pub(crate) async fn is_alone(
+    database: &Database,
+    copy: &Database,
+    company: &CompanyPeople,
+) -> Result<(), String> {
+    let found = find(database).await?;
+    let mut unread = found.unread.iter().filter(|(name, _)| name != copy.name());
+    if let Some((name, reason)) = unread.next() {
+        return Err(format!(
+            "A base de dados {name} não se consegue ler, e pode já ser desta empresa. Resolva isso primeiro: {reason}"
+        ));
+    }
+    let mut places = found.companies.iter().zip(&found.places);
+    let other = places.find(|(it, place)| {
+        place.name() != copy.name() && (it.company == company.company || it.nif == company.nif)
+    });
+    match other {
+        None => Ok(()),
+        Some((_, place)) => Err(format!(
+            "Esta empresa também está em {}, com o mesmo identificador ou o mesmo NIF. Se é essa que está estragada, \
+             guarde-a como está e mude-lhe o nome, para um que não comece igual aos outros.",
+            place.name()
+        )),
+    }
+}
+
+/// The databases of the same account that this installation doesn't look at, and that have this company or can't be
+/// read. It's the broken one that was put aside, or the one of another installation, where people may be working.
+pub(crate) async fn put_aside(
+    database: &Database,
+    copy: &Database,
+    company: &CompanyPeople,
+) -> Result<Vec<(Database, bool)>, String> {
+    let mut found = Vec::new();
+    for place in of_the_owner(database, OWNER, Patience::Little).await? {
+        if place.name() == copy.name() || is_one_of_ours(database, &place) {
+            continue;
+        }
+        let companies = async {
+            let mut owner = connect(&place, OWNER, Patience::Little).await.ok()?;
+            let companies = list_companies(&mut owner).await.ok();
+            let _ = owner.close().await;
+            companies
+        };
+        match companies.await {
+            Some(companies) => {
+                let is_same =
+                    |it: &CompanyPeople| it.company == company.company || it.nif == company.nif;
+                if companies.iter().any(is_same) {
+                    found.push((place, true));
+                }
+            }
+            // It has nothing of ours.
+            None if is_halfway(&place).await => {}
+            None => found.push((place, false)),
+        }
+    }
+    Ok(found)
+}
+
+/// Everything in the tables that isn't a row, as text. Whoever puts back a copy can leave a part of it out, and without
+/// the triggers or the rules nothing would keep the documents from changing. Postgres writes some rules with other
+/// parentheses after a copy, so they don't count. What comes from an extension is of the server, and can be missing.
+const SHAPE: &str = "
+    select 'a tabela ' || c.relname || ': ' || concat_ws(' ', pg_get_userbyid(c.relowner), c.relkind,
+            c.relrowsecurity, c.relforcerowsecurity, (
+                select string_agg(concat_ws(' ', x.grantee, x.privilege_type), ',' order by x.grantee, x.privilege_type)
+                from aclexplode(coalesce(c.relacl, acldefault('r', c.relowner))) x))
+        from pg_class c where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'v')
+    union all
+    select 'a coluna ' || c.relname || '.' || a.attname || ': ' || concat_ws(' ',
+            format_type(a.atttypid, a.atttypmod), a.attnotnull, a.attgenerated, pg_get_expr(d.adbin, d.adrelid), (
+                select string_agg(concat_ws(' ', x.grantee, x.privilege_type), ',' order by x.grantee, x.privilege_type)
+                from aclexplode(a.attacl) x))
+        from pg_class c join pg_attribute a on a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped
+            left join pg_attrdef d on d.adrelid = c.oid and d.adnum = a.attnum
+        where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'v')
+    union all
+    select 'a regra ' || conname || ' de ' || conrelid::regclass::text || ': '
+            || concat_ws(' ', translate(pg_get_constraintdef(oid), '() ', ''), convalidated)
+        from pg_constraint where connamespace = 'public'::regnamespace and conrelid <> 0
+    union all
+    select 'o índice ' || c.relname || ': ' || concat_ws(' ', pg_get_indexdef(c.oid), i.indisvalid)
+        from pg_class c join pg_index i on i.indexrelid = c.oid
+        where c.relnamespace = 'public'::regnamespace
+    union all
+    select 'o trigger ' || t.tgname || ' de ' || c.relname || ': ' || concat_ws(' ', pg_get_triggerdef(t.oid), t.tgenabled)
+        from pg_trigger t join pg_class c on c.oid = t.tgrelid
+        where c.relnamespace = 'public'::regnamespace and not t.tgisinternal
+    union all
+    select 'a política ' || policyname || ' de ' || tablename || ': '
+            || concat_ws(' ', permissive, roles, cmd, qual, with_check)
+        from pg_policies where schemaname = 'public'
+    union all
+    select 'a função ' || p.oid::regprocedure::text || ': ' || concat_ws(' ',
+            case when p.prosqlbody is null then md5(pg_get_functiondef(p.oid)) end,
+            pg_get_userbyid(p.proowner), (
+                select string_agg(concat_ws(' ', x.grantee, x.privilege_type), ',' order by x.grantee, x.privilege_type)
+                from aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) x))
+        from pg_proc p where p.pronamespace = 'public'::regnamespace and p.prokind = 'f'
+            and not exists (select from pg_depend d
+                where d.classid = 'pg_proc'::regclass and d.objid = p.oid and d.deptype = 'e')
+    union all
+    select 'a função ' || p.oid::regprocedure::text from pg_proc p
+        where p.pronamespace = 'public'::regnamespace and p.prokind <> 'f'
+    union all
+    select 'o operador ' || o.oid::regoperator::text from pg_operator o
+        where o.oprnamespace = 'public'::regnamespace
+    union all
+    select 'a regra ' || rulename || ' de ' || tablename || ': ' || definition from pg_rules
+        where schemaname = 'public'
+    union all
+    select 'as linhas que todas as bases de dados têm: ' || public.has_first_rows()
+    union all
+    select 'o esquema ' || nspname from pg_namespace where nspname like 'open\\_fatura%'";
+
+/// The functions that Postgres keeps already read, and writes from that. They aren't in [`SHAPE`]: in the ones that read
+/// every column of a table, a column added later is only written after a copy, which reads them again.
+const READ_FUNCTIONS: &str = "
+    select p.oid::regprocedure::text, pg_get_userbyid(p.proowner)::text, pg_get_functiondef(p.oid)
+        from pg_proc p where p.pronamespace = 'public'::regnamespace and p.prosqlbody is not null
+            and not exists (select from pg_depend d
+                where d.classid = 'pg_proc'::regclass and d.objid = p.oid and d.deptype = 'e')
+        order by 1";
+
+/// Its name, whose it is and how it's written.
+type Function = (String, String, String);
+
+/// What isn't the same in two databases, without what only looks different. `empty` is changed and put back.
+pub(crate) async fn differences(
+    empty: &Database,
+    copy: &Database,
+) -> Result<BTreeSet<String>, String> {
+    let (right, there) = (shape_of(empty).await?, shape_of(copy).await?);
+    let name = |it: &String| {
+        it.split_once(": ")
+            .map_or(it.clone(), |(name, _)| name.into())
+    };
+    let wrong: BTreeSet<String> = right.symmetric_difference(&there).map(name).collect();
+    if !wrong.is_empty() {
+        return Ok(wrong);
+    }
+    // With the same tables, and functions with the same names and owners, both can be read in the same place.
+    let mut owner = connect_to_compare(copy).await?;
+    let there: Result<Vec<Function>, _> =
+        sqlx::query_as(READ_FUNCTIONS).fetch_all(&mut owner).await;
+    let _ = owner.close().await;
+    let there = there.map_err(|error| refused(&error, OWNER))?;
+    let mut owner = connect_to_compare(empty).await?;
+    let right: Result<Vec<Function>, _> =
+        sqlx::query_as(READ_FUNCTIONS).fetch_all(&mut owner).await;
+    let right = right.map_err(|error| refused(&error, OWNER))?;
+    let mut wrong = BTreeSet::new();
+    for (right, there) in right.iter().zip(&there) {
+        if right != there
+            && read_again(&mut owner, right).await? != read_again(&mut owner, there).await?
+        {
+            wrong.insert(format!("a função {}", right.0));
+        }
+    }
+    let _ = owner.close().await;
+    Ok(wrong)
+}
+
+/// How Postgres writes a function after reading it now. `None` if it can't be there. Nothing calls it.
+async fn read_again(
+    owner: &mut PgConnection,
+    (name, whose, text): &Function,
+) -> Result<Option<String>, String> {
+    let failed = |error: sqlx::Error| refused(&error, OWNER);
+    let mut tx = owner.begin().await.map_err(failed)?;
+    // Only its owner can change it. All of this goes away with the transaction.
+    let grant = "grant create on schema public to open_fatura_access";
+    tx.execute(grant).await.map_err(failed)?;
+    let role = "select set_config('role', $1, true)";
+    let role = sqlx::query(role).bind(whose).execute(&mut *tx).await;
+    role.map_err(failed)?;
+    // As a prepared one, it can only be one command.
+    let changed = sqlx::query(AssertSqlSafe(text.clone()))
+        .execute(&mut *tx)
+        .await;
+    if changed.is_err() {
+        return Ok(None);
+    }
+    let read = "select pg_get_functiondef($1::regprocedure)";
+    let read = sqlx::query_scalar(read)
+        .bind(name)
+        .fetch_one(&mut *tx)
+        .await;
+    read.map(Some).map_err(failed)
+}
+
+/// With the names whole, as in the functions that Postgres writes.
+async fn connect_to_compare(place: &Database) -> Result<PgConnection, String> {
+    let mut owner = connect(place, OWNER, Patience::Little).await?;
+    let path = owner.execute("set search_path = pg_catalog, pg_temp").await;
+    path.map_err(|error| refused(&error, OWNER))?;
+    Ok(owner)
+}
+
+async fn shape_of(place: &Database) -> Result<BTreeSet<String>, String> {
+    let mut owner = connect_to_compare(place).await?;
+    let shape: Result<Vec<String>, _> = sqlx::query_scalar(SHAPE).fetch_all(&mut owner).await;
+    let _ = owner.close().await;
+    Ok(shape
+        .map_err(|error| refused(&error, OWNER))?
+        .into_iter()
+        .collect())
+}
+
+/// Whether a copy, already updated, has everything that this version makes. It's compared with an empty database made
+/// now, which goes away in the end.
+pub(crate) async fn has_protections(database: &Database, copy: &Database) -> Result<(), String> {
+    let mut common = connect(&database.named(COMMON), OWNER, Patience::Little).await?;
+    // Not one of our names, so nobody takes it for a company.
+    let empty = database.named(&format!("conferir_{}", Uuid::new_v4().simple()));
+    let create = format!(
+        "create database {} template template0 encoding 'UTF8'",
+        empty.name()
+    );
+    let created = common.execute(AssertSqlSafe(create)).await;
+    created.map_err(|error| refused(&error, OWNER))?;
+    let compared = async {
+        update(&empty).await?;
+        differences(&empty, copy).await
+    };
+    let compared = compared.await;
+    let drop = format!("drop database {} with (force)", empty.name());
+    let dropped = common.execute(AssertSqlSafe(drop)).await;
+    let wrong = compared?;
+    dropped.map_err(|error| refused(&error, OWNER))?;
+    if wrong.is_empty() {
+        return Ok(());
+    }
+    let some: Vec<_> = wrong.iter().take(5).map(|it| format!("  {it}")).collect();
+    Err(format!(
+        "A esta cópia faltam proteções, ou não são as desta versão. Reponha-a outra vez, inteira e noutra base de \
+         dados, com pg_restore --single-transaction. São {}, como:\n{}",
+        wrong.len(),
+        some.join("\n")
+    ))
+}
+
+/// Gives it a name that `serve` looks for. Nobody can be connected to it.
+pub(crate) async fn make_ours(
+    database: &Database,
+    copy: &Database,
+    company: &CompanyPeople,
+) -> Result<(), String> {
+    let mut alone = alone(database).await?;
+    // Again, because someone else may have put to use another copy, or created the company, while this one waited.
+    is_alone(database, copy, company).await?;
+    let new = format!("{}_{}", database.name(), Uuid::new_v4().simple());
+    let rename = format!("alter database {} rename to {new}", copy.name());
+    let renamed = alone.0.execute(AssertSqlSafe(rename)).await;
+    renamed.map(drop).map_err(|error| {
+        let code = error.as_database_error().and_then(|it| it.code());
+        match code.as_deref() {
+            Some("55006") => format!(
+                "Há alguém ligado à base de dados {}: feche essa ligação.",
+                copy.name()
+            ),
+            _ => refused(&error, OWNER),
+        }
+    })
+}
+
 impl Alone {
     /// A database with the tables and no company. One that was left halfway comes first.
     pub async fn make_room(
@@ -207,15 +531,8 @@ impl Alone {
                 database.named(&new)
             }
         };
-        // By default, any account of the server could connect. Again if it stopped halfway, which changes nothing.
-        // The name came from `names` or from here, so it only has letters, digits and `_`.
-        let name = place.name();
-        let rights = format!(
-            "revoke connect, temporary on database {name} from public;
-             grant connect, temporary on database {name} to open_fatura_app, open_fatura_checks"
-        );
-        let given = self.0.execute(AssertSqlSafe(rights)).await;
-        given.map_err(to_failure)?;
+        // Again if it stopped halfway, which changes nothing.
+        give_rights(&mut self.0, &place).await?;
         update(&place).await?;
         Ok(place)
     }

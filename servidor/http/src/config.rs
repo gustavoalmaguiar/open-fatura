@@ -57,19 +57,21 @@ impl Database {
         let rest = rest.filter(has_name).ok_or(Self::WRONG)?;
         // Each company has a database, and its name starts with this one. It goes in the text of the commands
         // that create one.
-        let is_name = |name: &str| {
-            name.len() <= 63
-                && name.starts_with(|it: char| it.is_ascii_lowercase())
-                && name
-                    .bytes()
-                    .all(|it| it.is_ascii_lowercase() || it.is_ascii_digit() || it == b'_')
-        };
         match rest.rsplit_once('/') {
-            Some((_, name)) if is_name(name) => Ok(Self(rest.into())),
+            Some((_, name)) if Self::is_name(name) => Ok(Self(rest.into())),
             _ => Err("O nome da base de dados em OPEN_FATURA_DATABASE só pode ter letras minúsculas sem \
                       acentos, algarismos e _, e começa por uma letra, como open_fatura."
                 .into()),
         }
+    }
+
+    /// Only these can go in the text of a command.
+    pub(crate) fn is_name(name: &str) -> bool {
+        name.len() <= 63
+            && name.starts_with(|it: char| it.is_ascii_lowercase())
+            && name
+                .bytes()
+                .all(|it| it.is_ascii_lowercase() || it.is_ascii_digit() || it == b'_')
     }
 
     pub(crate) fn name(&self) -> &str {
@@ -172,11 +174,24 @@ impl Database {
     }
 }
 
-/// The file that says which companies there should be, for the command that creates one.
-pub fn list_of_companies(
-    variables: impl IntoIterator<Item = (OsString, OsString)>,
-) -> Result<Option<PathBuf>, String> {
-    Ok(Variables::read(variables)?.companies)
+/// What some of the commands use besides the database, if it's there.
+#[derive(Debug, Clone, Default)]
+pub struct Around {
+    pub(crate) origin: Option<Origin>,
+    /// The file that says which companies there should be.
+    pub(crate) companies: Option<PathBuf>,
+    pub(crate) keys: Option<PathBuf>,
+}
+
+impl Around {
+    pub fn read(variables: impl IntoIterator<Item = (OsString, OsString)>) -> Result<Self, String> {
+        let read = Variables::read(variables)?;
+        Ok(Self {
+            origin: read.origin,
+            companies: read.companies,
+            keys: read.keys,
+        })
+    }
 }
 
 /// What getting the public keys back from the database needs.
@@ -297,13 +312,6 @@ fn unknown(name: &str) -> String {
 pub struct Origin(String);
 
 impl Origin {
-    /// For the commands, which work without it.
-    pub fn read(
-        variables: impl IntoIterator<Item = (OsString, OsString)>,
-    ) -> Result<Option<Self>, String> {
-        Ok(Variables::read(variables)?.origin)
-    }
-
     pub fn parse(text: &str) -> Result<Self, String> {
         let wrong = || {
             "OPEN_FATURA_ORIGIN tem de ser só o endereço, como https://faturas.exemplo.pt, sem mais \

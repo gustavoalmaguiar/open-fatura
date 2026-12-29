@@ -42,6 +42,9 @@ pub(crate) fn refused(error: IssueError, company: Uuid) -> Failure {
             log::stopped(company, 1);
             Code::CompanyStopped.into()
         }
+        // Asking again changes nothing, and the log of the next look says what to do.
+        IssueError::RestoredCopy => Failure::from(Code::CompanyUnavailable)
+            .because("the database is a copy that was put back"),
         IssueError::Busy => busy().because("something else is changing the same data"),
         IssueError::Database(error) => not_done(&error),
         // Only a new signature gives these, and the document wasn't saved without one.
@@ -231,6 +234,7 @@ pub(crate) fn to_confirm(warnings: &[DocumentWarning]) -> Vec<contract::Warning>
         DocumentWarning::FutureDate => contract::Warning::FutureDate,
         DocumentWarning::ClockBehind => contract::Warning::ClockBehind,
         DocumentWarning::UnusualVatRate => contract::Warning::UnusualVatRate,
+        DocumentWarning::FromACopy => contract::Warning::FromACopy,
     };
     warnings.iter().map(warning).collect()
 }
@@ -241,6 +245,7 @@ pub(crate) fn confirmed(warnings: &[contract::Warning]) -> Vec<DocumentWarning> 
         contract::Warning::FutureDate => Some(DocumentWarning::FutureDate),
         contract::Warning::ClockBehind => Some(DocumentWarning::ClockBehind),
         contract::Warning::UnusualVatRate => Some(DocumentWarning::UnusualVatRate),
+        contract::Warning::FromACopy => Some(DocumentWarning::FromACopy),
         contract::Warning::RepeatedReceipt => None,
     };
     warnings.iter().filter_map(warning).collect()
@@ -317,6 +322,7 @@ fn field_code(code: ProblemCode) -> FieldCode {
         ProblemCode::FutureDate => FieldCode::FutureDate,
         ProblemCode::ClockBehind => FieldCode::ClockBehind,
         ProblemCode::UnusualVatRate => FieldCode::UnusualVatRate,
+        ProblemCode::FromACopy => FieldCode::FromACopy,
         ProblemCode::FreeLine => FieldCode::FreeLine,
         ProblemCode::Correction(why) => match why {
             Why::NotAnInvoice => FieldCode::NotAnInvoice,
@@ -435,6 +441,7 @@ mod tests {
             Is::FutureDate,
             Is::ClockBehind,
             Is::UnusualVatRate,
+            Is::FromACopy,
             Is::FreeLine,
         ];
         for code in others.into_iter().chain(notes.map(Is::Correction)) {

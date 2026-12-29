@@ -88,6 +88,8 @@ pub enum IssueError {
     /// A document of the company was changed after it was issued. The company can't issue anything
     /// until there is a technical report (Decreto-Lei n.º 28/2019, article 11(2)(c)).
     Stopped,
+    /// Its series could repeat numbers, until [`use_restored_copy`](crate::use_restored_copy).
+    RestoredCopy,
     /// The customer or a product changed at the same time, or the series is too busy. Try again.
     Busy,
     /// It doesn't say where a list goes on.
@@ -266,6 +268,7 @@ impl fmt::Display for IssueError {
             Self::KeyReused => f.write_str("another key already has this version"),
             Self::KeyNotProved => f.write_str("no document proved which key has this version"),
             Self::Stopped => f.write_str("the company is stopped, because its documents changed"),
+            Self::RestoredCopy => f.write_str("this database is a copy that was put back"),
             Self::Busy => f.write_str("something else is changing the same data, try again"),
             Self::CannotPrint(characters) => {
                 write!(f, "a document can't have these characters: {characters}")
@@ -293,6 +296,7 @@ impl From<sqlx::Error> for IssueError {
             Some("needs_a_new_password") => return Self::MustChangePassword,
             Some("needs_a_membership") => return Self::UnknownUser,
             Some("needs_to_write") => return Self::NotAllowed,
+            Some("restored_copy") => return Self::RestoredCopy,
             Some("key_is_the_same") => return Self::KeyReused,
             Some("key_is_proved") => return Self::KeyNotProved,
             _ => {}
@@ -514,6 +518,8 @@ impl Issuer {
                 &totals,
             )
             .await?;
+        let mut warnings = warnings;
+        warnings.extend(from_a_copy(&mut tx, draft).await?);
         confirm(&warnings, request.confirmed)?;
 
         let fields = SignedFields {
@@ -821,6 +827,21 @@ pub(crate) fn confirm(
     }
 }
 
+/// Whether the draft was already in a copy of the database when someone put it back.
+pub(crate) async fn from_a_copy(
+    tx: &mut PgConnection,
+    draft: Uuid,
+) -> Result<Option<FieldProblem>, sqlx::Error> {
+    let is_from_a_copy: Option<bool> = sqlx::query_scalar(
+        "select is_from_a_copy from drafts where company_id = current_company() and id = $1",
+    )
+    .bind(draft)
+    .fetch_optional(tx)
+    .await?;
+    let problem = || FieldProblem::anywhere(crate::ProblemCode::FromACopy);
+    Ok(is_from_a_copy.unwrap_or(false).then(problem))
+}
+
 /// Keeps who confirmed each warning. It's saved with the rest of the transaction.
 pub(crate) async fn log_confirmed(
     tx: &mut PgConnection,
@@ -841,6 +862,7 @@ pub(crate) async fn log_confirmed(
             DocumentWarning::FutureDate => "confirmed a date in the future",
             DocumentWarning::ClockBehind => "confirmed a clock that is behind",
             DocumentWarning::UnusualVatRate => "confirmed an unusual VAT rate",
+            DocumentWarning::FromACopy => "confirmed a draft from a copy",
         })
         .bind(document)
         .execute(&mut *tx)

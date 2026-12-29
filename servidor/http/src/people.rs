@@ -80,6 +80,8 @@ pub(crate) fn refused(error: AccessError, chosen: &str) -> Failure {
         AccessError::PasswordTooLong => field(chosen, FieldCode::TooLong),
         AccessError::SamePassword => field(chosen, FieldCode::SamePassword),
         AccessError::PasswordIsLogin => field(chosen, FieldCode::PasswordIsLogin),
+        AccessError::RestoredCopy => Failure::from(Code::CompanyUnavailable)
+            .because("the database is a copy that was put back"),
         AccessError::Busy => busy().because("too many people at the same time"),
         AccessError::Failed(_) => Failure::internal("random numbers or Argon2id failed"),
         AccessError::Database(error) => not_done(&error),
@@ -178,7 +180,10 @@ pub(crate) async fn sign_in_by_nif(
         let company = companies.with_nif(&nif)?;
         let services = companies.of(company).await.ok()?;
         let entered = enter(company, &services.access, &login, password, asked).await;
-        if matches!(entered, Err(AccessError::Database(_))) {
+        if matches!(
+            entered,
+            Err(AccessError::Database(_) | AccessError::RestoredCopy)
+        ) {
             companies.doubt(company);
         }
         Some(entered)

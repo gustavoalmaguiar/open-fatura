@@ -161,7 +161,7 @@ Está em [`servidor/http`](../servidor/http/src/app.rs) e chama-se `open-fatura`
 | `OPEN_FATURA_ORIGIN` | O endereço que as pessoas abrem, como `https://faturas.exemplo.pt`. Obrigatório. Sem HTTPS, só aceita `http://localhost` |
 | `OPEN_FATURA_LISTEN` | Onde espera pelos pedidos. Se faltar, `127.0.0.1:8080` |
 | `OPEN_FATURA_SCREENS` | A pasta com os ecrãs. Se faltar, não os serve |
-| `OPEN_FATURA_DATABASE` | Onde está o Postgres, e como começa o nome das bases de dados, uma por empresa: `postgres://localhost/open_fatura`. Obrigatória. O nome só pode ter letras minúsculas sem acentos, algarismos e `_`. É a única de que os outros comandos precisam, menos o `recover-keys`, que também usa `OPEN_FATURA_KEYS`. Usa `localhost`, mesmo que o Postgres esteja na mesma máquina: [a razão](#ligar-ao-postgres-por-um-socket) |
+| `OPEN_FATURA_DATABASE` | Onde está o Postgres, e como começa o nome das bases de dados, uma por empresa: `postgres://localhost/open_fatura`. Obrigatória. O nome só pode ter letras minúsculas sem acentos, algarismos e `_`. É a única de que os outros comandos precisam, menos o `recover-keys` e o `use-restored-copy`, que também usam `OPEN_FATURA_KEYS`. Usa `localhost`, mesmo que o Postgres esteja na mesma máquina: [a razão](#ligar-ao-postgres-por-um-socket) |
 | `OPEN_FATURA_SIGNING` | O socket do programa de assinatura. Obrigatória |
 | `OPEN_FATURA_PRINTING` | O programa que faz os PDF. Obrigatória |
 | `OPEN_FATURA_KEYS` | A pasta com as chaves públicas, cada uma com o número da versão, como `1.txt`. Obrigatória. Guarda também as antigas, que ainda conferem os documentos que assinaram. Uma chave nova tem sempre um [número novo](#mudar-de-chave). **Guarda uma cópia desta pasta**, fora do servidor, com as da base de dados: sem ela, [recuperá-la](#recuperar-as-chaves-públicas) dá mais trabalho |
@@ -182,6 +182,7 @@ Uma variável começada por `OPEN_FATURA_` que o programa não conheça é recus
 | `create-series` | Cria uma série de formação | `open_fatura_owner` |
 | `reset-access` | Repõe o acesso de quem se esqueceu da palavra-passe, ou se outra pessoa a souber. A antiga deixa logo de servir | `open_fatura_owner` |
 | `expire-password` | Termina as sessões de alguém, que tem de mudar a palavra-passe quando voltar a entrar | `open_fatura_owner` |
+| `use-restored-copy` | [Põe a uso uma base de dados reposta de uma cópia](#repor-uma-cópia), com séries novas | `open_fatura_owner` e `open_fatura_checks` |
 | `recover-keys` | [Recupera as chaves públicas](#recuperar-as-chaves-públicas) que faltam em `OPEN_FATURA_KEYS` | `open_fatura_checks` |
 | `list-companies` | Mostra as empresas, quem lá trabalha, com que nome entra, e as que estão paradas, com os documentos alterados | `open_fatura_owner` |
 
@@ -248,7 +249,7 @@ open-fatura create-company --from empresa.json --yes --code-file codigo
 
 ### Uma empresa que desaparece
 
-Uma base de dados apagada, ou que ficou para trás ao mudar de máquina, não deixa sinal nenhum no Postgres. Por isso, a lista das empresas que deve haver está fora dele, em `OPEN_FATURA_COMPANIES`: um ficheiro de texto com um identificador por linha, sem nomes nem NIF. O que estiver na mesma linha, a seguir ao identificador, é ignorado.
+Uma base de dados apagada, ou que ficou para trás ao mudar de máquina, não deixa sinal nenhum no Postgres. Por isso, a lista das empresas que deve haver está fora dele, em `OPEN_FATURA_COMPANIES`: um ficheiro de texto com um identificador por linha, sem nomes nem NIF. A seguir ao identificador só pode estar `restored=`, com [as vezes que se repôs uma cópia](#repor-uma-cópia). O resto da linha é ignorado.
 
 | Caso | O que acontece |
 |---|---|
@@ -256,19 +257,73 @@ Uma base de dados apagada, ou que ficou para trás ao mudar de máquina, não de
 | Faltam todas | O `serve` não arranca, e diz quais são |
 | Falta alguma e corres o `create-company` | Não cria nenhuma, porque a que falta pode já ter esse NIF |
 | Falta alguma e corres o `list-companies` | Diz quais são. Com `--json` falha, para a lista não parecer completa |
-| Há também uma base que não se consegue ler | Os registos dizem que pode ser essa. Se a base só estiver ocupada, só o dizem ao fim de um dia. **Não reponhas nenhuma cópia antes de saber:** com a original e a cópia, a empresa não abre em nenhuma |
+| Há também uma base que não se consegue ler | Os registos dizem que pode ser essa. Se a base só estiver ocupada, só o dizem ao fim de um dia seguido sem reiniciar o `serve`. **Não reponhas nenhuma cópia antes de saber:** com a original e a cópia, a empresa não abre em nenhuma |
 | Está na base de dados e não no ficheiro | Trabalha como as outras. Os registos pedem que juntes a linha, com o identificador já escrito |
 | O ficheiro não existe, não responde ou tem uma linha estragada | Os registos dizem-no, e todas trabalham |
 
 **Quando faltar uma:**
 
-1. Se mudou de nome ou ficou noutro servidor, traga-se essa. Nada se perdeu.
-2. Se só houver uma cópia, podes repô-la para a consultar, mas **não emitas nada nela**. Era preciso encerrar primeiro as séries em uso, ou [os números repetem-se](#o-que-isto-não-resolve), e ainda não há um comando para isso. Só há dados inventados: para voltar a emitir, [começa de novo](#outra-empresa).
+1. Se mudou de nome, põe-lhe o de antes. Nada se perdeu. Se ficou noutro servidor, trazê-la com o `pg_dump` conta como [repor uma cópia](#repor-uma-cópia).
+2. Se só houver uma cópia, [põe-na a uso com o comando](#repor-uma-cópia). A empresa continua com séries novas.
 3. Se a apagaste ou puseste de lado de propósito, tira a linha dela do ficheiro. O aviso acaba em cerca de um minuto.
 
 **Numa instalação que já existia,** cria primeiro o ficheiro vazio, com `touch`, e reinicia o `serve`: os registos dizem que linhas lhe faltam. Quem corre o `create-company` tem de poder escrever nele, e quem corre o `serve` só precisa de o ler. Se o `create-company` não conseguir juntar a empresa, diz a linha que falta e acaba com `4`.
 
 **Guarda uma cópia deste ficheiro com as da base de dados**, e outra do que diz o `list-companies`. É ela que liga cada identificador ao NIF e ao nome da base de dados, e quando uma falta já não aparece lá.
+
+### Repor uma cópia
+
+Quem volta a uma cópia de segurança perde o que se fez depois dela, e as séries voltavam a dar os mesmos números a documentos diferentes. O [Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf) manda fechar as séries em uso, abrir outras (2.5.1) e registar quantas vezes isto aconteceu (3.1.3). Um comando trata disso, e **até lá a base de dados não aceita documentos, anulações nem recibos, e ninguém entra**. [Como o descobre](base-de-dados.md#uma-cópia-reposta) está no desenho.
+
+**Fazer a cópia.** Como administrador do Postgres, uma base de cada vez. O nome de cada uma está em `open-fatura list-companies`:
+
+```text
+pg_dump -Fc --file=copia.dump <base de dados>
+```
+
+Guarda-a num sítio onde só entre quem gere o Postgres. **Repõe só cópias de um sítio de confiança.**
+
+**Repô-la:**
+
+1. Pára o `open-fatura serve`. **Se vais repor noutra máquina, desliga primeiro o da antiga, e não o voltes a ligar.** As duas passavam documentos com os mesmos números, e nenhuma dava por isso. Se a base estragada ainda existir, guarda-a com outro nome, que não comece por `open_fatura`:
+
+   ```text
+   psql -d postgres -c 'alter database <base de dados> rename to estragada'
+   ```
+
+2. Repõe a cópia noutra base, sempre inteira. O nome só tem minúsculas sem acentos, algarismos e `_`:
+
+   ```text
+   createdb --owner=open_fatura_owner reposta
+   pg_restore --single-transaction --dbname=reposta copia.dump
+   ```
+
+   Noutro servidor, corre primeiro o `setup.sql` e instala [a extensão da pesquisa](#procurar-com-erros-de-escrita), se o antigo a tinha. Sem isso, o `pg_restore` recusa a cópia inteira.
+
+3. Põe-na a uso, com `OPEN_FATURA_DATABASE`, `OPEN_FATURA_KEYS` e `OPEN_FATURA_COMPANIES` definidas, e diz-lhe o nome `reposta`:
+
+   ```text
+   open-fatura use-restored-copy
+   ```
+
+O comando mostra a empresa e o último número de cada série, e só depois de escreveres o NIF muda alguma coisa. A seguir atualiza as tabelas, vê se a cópia tem todas as proteções desta versão e confere todos os documentos. Se alguma coisa falhar, não fecha nenhuma série, e a base continua sem poder emitir. Recusa também se a empresa estava parada, ou se já estiver noutra base desta instalação. Se houver outra no mesmo Postgres, com qualquer nome, pergunta se está mesmo posta de lado.
+
+| Depois do comando | Porquê |
+|---|---|
+| Todas as séries estão fechadas | O Despacho não distingue. Incluir as de recibos, as de formação e as que pareciam por usar é leitura nossa: a cópia não sabe quais se usaram |
+| Nenhuma palavra-passe serve. Um administrador recebe um código, e dá os dos outros | A cópia traz as antigas, e traz de volta quem saiu |
+| Cada rascunho pede confirmação antes de sair | Pode ter sido emitido depois da cópia |
+| Os documentos imprimem-se como segunda via | O original pode já estar com o cliente |
+
+**No fim, o comando escreve duas listas:** o que entregar ao administrador com o código, e o que fazer depois de ele confirmar. **Não cries as séries novas antes disso.** Sem elas ninguém emite, e o que foi anulado ou recebido depois da cópia ainda não está certo.
+
+- **Se parar a meio**, corre-o outra vez com o mesmo nome. Se as séries já estiverem fechadas, acaba o que falta e não conta outra vez.
+- **Uma imagem do disco**, ou uma cópia de uma versão antiga a que já se correu o `migrate`, não se nota. O comando pergunta então se é mesmo uma cópia, e com um sim faz o mesmo.
+- **A base de antes não volta a abrir** depois de uma cópia tomar o lugar dela, se o ficheiro de `OPEN_FATURA_COMPANIES` o disser. É lá que fica a conta, além da base, porque uma cópia mais antiga não a sabe. Aparece no `list-companies`. Se o ficheiro não se conseguir ler ao arrancar, o `serve` não o pode saber, e abre-a: vê os registos antes de deixar alguém trabalhar.
+- **Para ensaiar uma reposição**, usa outro servidor de Postgres e outro ficheiro em `OPEN_FATURA_COMPANIES`. Se um ensaio escreveu no ficheiro da empresa a sério, ela deixa de abrir. **Não corras o comando nela:** tira a linha com `restored=` que o ensaio juntou, e ela volta a abrir em cerca de um minuto.
+- **Mudar de servidor com o `pg_dump` conta como repor.** O `pg_upgrade` não. Em Debian e Ubuntu, o `pg_upgradecluster` [usa o `pg_dump` se não lhe disseres outra coisa](https://manpages.debian.org/trixie/postgresql-common/pg_upgradecluster.1.en.html): usa `-m upgrade`. Depois, arranca o `serve` antes de fazer outra cópia.
+- **Se recuperares o servidor inteiro**, corre o comando para cada empresa.
+- **Sem ninguém a responder**, o ficheiro de `--from` tem `database`, `nif`, `administrator` (o nome de entrada de quem recebe o código), `done_by` e `was_stopped`, que diz se a empresa estava parada. Se nada mostrar que é uma cópia, também `is_a_copy`. Se a empresa estiver noutra base do mesmo servidor, `put_aside`, com os nomes das que já não se usam. Para as séries de uma empresa reposta, o do `create-series` tem `never_used`.
 
 ### Ligar ao Postgres por um socket
 
@@ -754,7 +809,8 @@ O programa compila-se com um perfil próprio, `servidor`. No `release`, um `pani
 - **Os 64 lugares são de todas as empresas.** Cada pessoa só ocupa 8 em cada empresa, e cada empresa só ocupa 16. Mas quatro empresas com muita gente a fazer pedidos lentos ainda podem ocupar os das outras, que recebem `try_again`.
 - **Um só endereço pode ocupar os 16 lugares sem sessão.** Enquanto isso durar, ninguém consegue entrar nem usar um código, e recebe `try_again`. Quem já entrou não é afetado, nem ao ver em que empresas entrou ou ao sair de todas. O limite por endereço do servidor web à frente ajuda, mas não o impede.
 - **Uma base de dados de uma versão mais nova** não é recusada. Não voltes a uma versão antiga depois do `migrate`: repõe a cópia de segurança.
-- **Quem repõe uma cópia tem de encerrar as séries em uso e criar outras** antes de voltar a emitir ([Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf), 2.5.1). Os documentos emitidos depois da cópia já não estão nela, e a série repetia os números deles. O programa não sabe que a base de dados foi reposta, por isso não o faz sozinho nem avisa.
+- **Uma imagem do disco posta de volta não se nota**, nem uma cópia dos ficheiros do Postgres que arranque como se nada fosse. [As outras cópias](#repor-uma-cópia) sim. Só um registo fora da máquina o resolvia, e ainda não há.
+- **Os documentos emitidos depois de uma cópia não se recuperam no programa.** O Despacho manda integrá-los a partir dos duplicados, em séries próprias ([2.5.2](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf)). Sem isso, repor uma cópia ainda não serve para faturas verdadeiras.
 - **Atualizar tem alguns segundos sem programa.** O que já começou acaba, mas os pedidos novos não têm quem os receba. Com `lb_try_duration`, o Caddy fica com eles e volta a tentar. O nginx responde `502`. Para o evitar, se a versão nova não mudar as tabelas, arranca-a noutra porta, muda o `proxy_pass`, [recarrega a configuração](https://nginx.org/en/docs/control.html) e só depois pára a antiga. Se for preciso correr o `migrate`, pára a antiga primeiro: as funções da base de dados mudam com ele, e ela pode deixar de conseguir emitir.
 - **Ninguém sai de uma empresa por sua vontade.** Só um administrador retira alguém. Um contabilista que deixou um cliente tem de lho pedir, e continua a ver a faturação até lá. O único administrador nem isso pode fazer.
 - **Um gabinete com vários colegas e muitos clientes convida-os um a um.** Não há grupos: cinco colegas e quarenta clientes são duzentos convites, e outros tantos passos quando um colega sai. Partilhar uma conta não é solução, porque deixa de se saber quem fez o quê, e retirar uma pessoa retirava todas.

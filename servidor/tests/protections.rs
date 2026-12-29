@@ -105,7 +105,7 @@ fn next_receipt() -> String {
 }
 
 /// Every table with rows that belong to a company.
-const TABLES: [&str; 20] = [
+const TABLES: [&str; 21] = [
     "companies",
     "users",
     "memberships",
@@ -126,6 +126,7 @@ const TABLES: [&str; 20] = [
     "receipt_cancellations",
     "audit_log",
     "integrity_failures",
+    "restorations",
 ];
 
 /// The ones about how people sign in, which only the functions of `0007_access.sql` can see.
@@ -187,6 +188,7 @@ async fn two_companies() -> Server {
     let mut app = server.connect(APP).await;
     let mut owner = server.connect(OWNER).await;
     let mut admin = server.connect(ADMIN).await;
+    owner.execute("select know_this_database()").await.unwrap();
     for company in ['a', 'b'] {
         run(&mut owner, Some(company), &of(company, PEOPLE))
             .await
@@ -202,6 +204,11 @@ async fn two_companies() -> Server {
         // The company would be stopped.
         let close = "update integrity_failures set closed_at = now(), report = 'ok'";
         run(&mut owner, Some(company), close).await.unwrap();
+        let copy = "insert into restorations (company_id, number, done_by, series)
+            values ('{C}1', 1, 'x', '[]')";
+        run(&mut owner, Some(company), &of(company, copy))
+            .await
+            .unwrap();
         // The receipt has to be cancelled before its document.
         let cancellation = "insert into cancellations";
         let (document, cancelled) = DOCUMENT.split_once(cancellation).unwrap();
@@ -1167,7 +1174,12 @@ async fn every_table_separates_companies() {
     let mut names: Vec<&str> = rows.iter().map(|row| row.get("name")).collect();
     names.sort_unstable();
     // The keys are of the installation, and the application can't read them.
-    let mut expected = [&TABLES[..], &ACCESS_TABLES, &["signing_keys"]].concat();
+    let mut expected = [
+        &TABLES[..],
+        &ACCESS_TABLES,
+        &["signing_keys", "this_database"],
+    ]
+    .concat();
     expected.sort_unstable();
     assert_eq!(names, expected);
     for row in &rows {

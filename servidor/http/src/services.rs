@@ -13,7 +13,7 @@ use open_fatura_motor::{PublicKey, SignatureError};
 use open_fatura_servidor::{
     Access, CheckError, Checker, IssueError, Issuer, Keys, Passwords, PrintingProgram, Producer,
     SessionLimits, SigningProgram, WrongKey, finds_mistakes, has_signed, is_migrated, migrate,
-    registered_keys,
+    migrate_copy, registered_keys, restorations,
 };
 use sqlx::migrate::MigrateError;
 use sqlx::postgres::{PgConnectOptions, PgConnection, PgPool, PgPoolOptions};
@@ -181,11 +181,16 @@ impl Common {
                     }
                 }
             }
+            let mut times = 0;
+            for (company, _) in &companies {
+                times = times.max(restorations(&mut checks, *company).await.unwrap_or(0));
+            }
             let _ = checks.close().await;
             Some(Said {
                 companies,
                 keys,
                 denies,
+                restored: times,
             })
         };
         timeout(CHECK_TAKES, asking).await.ok()?
@@ -270,6 +275,8 @@ pub(crate) struct Done {
     pub wrong: Option<String>,
 }
 
+const RESTORED: &str = "Foi reposta de uma cópia, e não sabe o que se emitiu depois dela. Enquanto não a puser a uso, não \
+                        emite nada, para nenhum número se repetir. Corra: open-fatura use-restored-copy";
 /// Its people only find it by what the program already knew, because the database doesn't say whose it is.
 const LOST_COMPANY: &str = "Tem documentos, mas falta a empresa deles. Não apague nada, guarde uma cópia dela \
                             como está e avise quem produz o programa.";
@@ -343,6 +350,10 @@ impl Check {
     async fn what_is_wrong(&self) -> Result<Option<String>, Error> {
         if self.checker.has_lost_its_company().await? {
             return Ok(Some(LOST_COMPANY.into()));
+        }
+        // After `pg_upgrade` this also writes down where it starts again, or the next copy could look right.
+        if !self.checker.knows_its_database().await? {
+            return Ok(Some(RESTORED.into()));
         }
         self.wrong_keys().await
     }
@@ -488,7 +499,51 @@ pub(crate) fn refused_owner(error: &Error) -> String {
 pub(crate) async fn update(database: &Database) -> Result<(), String> {
     let mut owner = connect(database, OWNER, Patience::Little).await?;
     check_encoding(&mut owner, OWNER).await?;
-    migrate(&mut owner).await.map_err(|error| {
+    not_updated(migrate(&mut owner).await)?;
+    say_what_is_missing(&mut owner, database).await;
+    Ok(())
+}
+
+/// Without asking if the tables are of this version: a copy can be older.
+pub(crate) async fn owner_of_any(database: &Database) -> Result<PgConnection, String> {
+    connect(database, OWNER, Patience::Little).await
+}
+
+/// The same, for a copy that is being put back.
+pub(crate) async fn update_copy(copy: &Database) -> Result<(), String> {
+    let mut owner = connect(copy, OWNER, Patience::Little).await?;
+    check_encoding(&mut owner, OWNER).await?;
+    not_updated(migrate_copy(&mut owner).await)?;
+    say_what_is_missing(&mut owner, copy).await;
+    Ok(())
+}
+
+/// Whether every document of a copy is as it was issued. What puts it back goes on after an error, and can leave half
+/// of it out.
+pub(crate) async fn check_whole(copy: &Database, keys: &Path, company: Uuid) -> Result<(), String> {
+    let pool = pool_with(options(copy, CHECKS)?, CONNECTIONS_TO_CHECK);
+    let failed = |error| refused(&error, CHECKS);
+    let checker = Checker::new(pool, read_keys(keys)?).await.map_err(failed)?;
+    let result = checker.verify_copy(company).await;
+    checker.close().await;
+    match result {
+        Ok(problems) if problems.is_empty() => Ok(()),
+        Ok(problems) => Err(format!(
+            "A cópia não está inteira, ou alguém a alterou:\n  {}\nReponha outra, noutra base de dados, e veja se o \
+             pg_restore disse algum erro.",
+            problems.join("\n  ")
+        )),
+        Err(IssueError::UnknownKey(version)) => Err(format!(
+            "Falta em OPEN_FATURA_KEYS a chave pública da versão {version}, ou não é a certa, e sem ela não se pode \
+             conferir a cópia."
+        )),
+        Err(IssueError::Database(error)) => Err(refused(&error, CHECKS)),
+        Err(_) => Err("Não foi possível conferir a cópia.".into()),
+    }
+}
+
+fn not_updated(result: Result<(), MigrateError>) -> Result<(), String> {
+    result.map_err(|error| {
         if let MigrateError::ExecuteMigration(why, _) = &error {
             let rule = why.as_database_error().and_then(|it| it.constraint());
             if rule == Some("only_one_company") {
@@ -510,9 +565,7 @@ pub(crate) async fn update(database: &Database) -> Result<(), String> {
         }
         // What a migration says is written in it, and nobody is using the program yet.
         format!("Não foi possível atualizar a base de dados: {error}")
-    })?;
-    say_what_is_missing(&mut owner, database).await;
-    Ok(())
+    })
 }
 
 /// Everything else works without it, so it's only said, and once: it names the first database where it's missing.
@@ -534,10 +587,12 @@ fn options(database: &Database, account: &str) -> Result<PgConnectOptions, Strin
         ("tcp_keepalives_interval", "10"),
         ("tcp_keepalives_count", "3"),
     ]);
-    let options = match database.name() {
-        COMMON => options.options([("search_path", "pg_catalog")]),
-        _ => options,
+    // Postgres looks in `pg_temp` first, unless it's written last.
+    let looks_in = match database.name() {
+        COMMON => "pg_catalog,pg_temp",
+        _ => "public,pg_temp",
     };
+    let options = options.options([("search_path", looks_in)]);
     Ok(options.application_name("open-fatura"))
 }
 

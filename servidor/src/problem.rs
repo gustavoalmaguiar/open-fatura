@@ -127,6 +127,9 @@ pub enum ProblemCode {
     /// this date (Código do IVA, article 18). Our list may be missing a regional budget. It's in the field that
     /// may be wrong: the kind of VAT, the region or the rate.
     UnusualVatRate,
+    /// Only a warning, but someone has to confirm it: the draft came with a copy of the database that was put back,
+    /// and may have been issued after the copy was made.
+    FromACopy,
     /// Only a warning: the line costs nothing. A gift can also have VAT (Código do IVA, article 3(3)(f)).
     FreeLine,
     /// A lower price that takes less than a cent, or a cent that the notes before it already took
@@ -186,6 +189,7 @@ impl ProblemCode {
             Self::FutureDate => "future_date",
             Self::ClockBehind => "clock_behind",
             Self::UnusualVatRate => "unusual_vat_rate",
+            Self::FromACopy => "from_a_copy",
             Self::FreeLine => "free_line",
             Self::TooLittle => "too_little",
             Self::DebitNotesStay => "debit_notes_stay",
@@ -249,6 +253,7 @@ impl fmt::Display for ProblemCode {
             }
             Self::ClockBehind => "the clock is behind the last document of the company",
             Self::UnusualVatRate => "it isn't the usual VAT rate in this region and on this date",
+            Self::FromACopy => "it may have been issued after the copy that was put back",
             Self::FreeLine => "the line costs nothing, and a gift may have VAT",
             Self::TooLittle => "it's less than a cent, or the notes before it already took it",
             Self::DebitNotesStay => "it doesn't take what the debit notes added",

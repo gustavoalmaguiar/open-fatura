@@ -8,7 +8,7 @@
 use crate::config::{Database, Outside};
 use crate::databases::{self, NONE};
 use crate::exports;
-use crate::listed::List;
+use crate::listed::{List, Listed};
 use crate::log;
 use crate::services::{
     Check, Common, Done, Patience, Rhythm, Services, TOO_SLOW, connect_to_all, glance,
@@ -56,6 +56,8 @@ pub(crate) struct Said {
     pub keys: BTreeMap<u32, Vec<u8>>,
     /// The ones that aren't ours, and that signed something there. Anyone who can write in a database can add a key.
     pub denies: BTreeSet<u32>,
+    /// How many times a copy of its company was put back.
+    pub restored: i32,
 }
 
 /// Why a database can't be used.
@@ -96,6 +98,16 @@ impl Place {
     /// or not answer.
     fn hear(&mut self, said: Option<Said>, works: bool) {
         let before = self.said.take();
+        // The NIF of a company never changes, and an old copy doesn't say it.
+        let said = said.map(|mut now| {
+            for (company, nif) in now.companies.iter_mut().filter(|(_, nif)| nif.is_none()) {
+                let mut known = before.iter().flat_map(|it| &it.companies);
+                *nif = known
+                    .find(|(id, _)| id == company)
+                    .and_then(|(_, nif)| nif.clone());
+            }
+            now
+        });
         self.said = match (said, before) {
             (Some(now), Some(before)) if now.companies.is_empty() && !works => Some(Said {
                 companies: before.companies,
@@ -161,6 +173,11 @@ enum News {
 }
 
 impl Count {
+    #[cfg(test)]
+    pub fn is_there_unread(&self) -> bool {
+        self.unread != Unread::None
+    }
+
     /// What the log doesn't have yet, or everything that is wrong if `all`.
     fn news(&mut self, before: &Self, there: &BTreeSet<Uuid>, all: bool) -> Vec<News> {
         let mut news = Vec::new();
@@ -201,6 +218,20 @@ struct Found {
     looked: Option<(Instant, bool)>,
     /// With the last time that all of it went to the log.
     counted: Option<(Instant, Count)>,
+    /// How many times a copy of each company was put back, as the file outside says.
+    restored: BTreeMap<Uuid, i32>,
+}
+
+impl Found {
+    /// Its company and how many times the file says, if this database knows of fewer. It's the one from before a copy
+    /// took its place, or another installation wrote in the same file.
+    fn is_from_before(&self, place: &Place) -> Option<(Uuid, i32)> {
+        let said = place.said.as_ref()?;
+        let known = |(it, _): &(Uuid, _)| Some((*it, *self.restored.get(it)?));
+        let companies = said.companies.iter().filter_map(known);
+        let (company, times) = companies.max_by_key(|(_, times)| *times)?;
+        (said.restored < times).then_some((company, times))
+    }
 }
 
 /// The connections of a company. A task of its own opens them, whoever gives up waiting, and only that task takes
@@ -346,6 +377,10 @@ impl Companies {
         // Before the databases. Each company is written down after it has one, so one that is created meanwhile never
         // looks lost.
         let listed = self.listed().await;
+        if let Ok(listed) = &listed {
+            locked(&self.found).restored.clone_from(&listed.restored);
+        }
+        let listed = listed.map(|it| it.companies);
         let databases = databases::names(&self.prefix, patience).await?;
         let mut new = {
             let mut found = locked(&self.found);
@@ -362,13 +397,16 @@ impl Companies {
             }
             let mut to_check = Vec::new();
             for database in databases {
+                // It may have been put to use since then.
+                let place = found.places.iter().find(|it| it.database == database);
+                let is_from_before = place.is_some_and(|it| found.is_from_before(it).is_some());
                 let place = found.places.iter_mut().find(|it| it.database == database);
                 let is_good = place.is_some_and(|it| {
                     // Whatever fails from here on is for the next look.
                     let look_again = std::mem::take(&mut it.look_again);
                     it.wrong.is_none() && it.has_company() && !look_again
                 });
-                if !is_good || everywhere {
+                if !is_good || everywhere || is_from_before {
                     to_check.push(database);
                 }
             }
@@ -443,7 +481,8 @@ impl Companies {
             let mut found = locked(&self.found);
             let place = found.places.iter_mut().find(|it| it.database == *database);
             if let (Some(place), Some(said)) = (place, said) {
-                place.said = Some(said);
+                let works = place.wrong.is_none();
+                place.hear(Some(said), works);
             }
         }
         self.compare(&mut locked(&self.found));
@@ -451,7 +490,7 @@ impl Companies {
         Ok(())
     }
 
-    async fn listed(&self) -> Result<BTreeSet<Uuid>, String> {
+    async fn listed(&self) -> Result<Listed, String> {
         match &self.list {
             Some(list) => list.read().await,
             None => Err(
@@ -480,7 +519,8 @@ impl Companies {
         // Again, for the ones that were written down while this looked.
         let not_listed = match &listed {
             Ok(listed) if !there.is_subset(listed) => {
-                self.listed().await.map(|now| &(&there - listed) - &now)
+                let now = self.listed().await;
+                now.map(|now| &(&there - listed) - &now.companies)
             }
             _ => Ok(BTreeSet::new()),
         };
@@ -583,6 +623,14 @@ impl Companies {
                     "A empresa dela também está em {copy}, com o mesmo identificador ou o mesmo NIF, e não abre em \
                      nenhuma das duas, porque os números dos documentos repetiam-se. Se uma for uma cópia, \
                      mude-lhe o nome para um que não comece igual aos outros."
+                )
+            } else if let Some((company, times)) = found.is_from_before(place) {
+                format!(
+                    "O ficheiro de OPEN_FATURA_COMPANIES tem a linha \"{company} restored={times}\", e esta base de \
+                     dados não sabe dessa reposição. Foi mesmo esta a que se repôs? Se a linha veio de um ensaio ou de \
+                     outra instalação, não corra nada nesta base: tire essa linha do ficheiro, e a empresa volta a abrir. \
+                     Se uma cópia tomou o lugar desta, use a cópia, porque as séries desta repetiam números. Só se quer \
+                     mesmo voltar a esta, com séries novas, corra: open-fatura use-restored-copy"
                 )
             } else if let Some(version) = unproved.intersection(&doubted).next() {
                 let denies = |it: &&Place| {

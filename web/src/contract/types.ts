@@ -770,6 +770,7 @@ export type FieldCode = "required"
   | "future_date"
   | "clock_behind"
   | "unusual_vat_rate"
+  | "from_a_copy"
   | "free_line"
   | "repeated_receipt"
   | "same_password"
@@ -2090,6 +2091,7 @@ export type VatCorrection = {
 export type Warning = "future_date"
   | "clock_behind"
   | "unusual_vat_rate"
+  | "from_a_copy"
   | "repeated_receipt";
 
 /**
