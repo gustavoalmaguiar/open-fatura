@@ -5,7 +5,8 @@
 mod common;
 
 use common::{
-    APP, Company, OWNER, Setup, Signing, assert_intact, cancellation_hash, message, producer, setup,
+    ADMIN, APP, Company, OWNER, Setup, Signing, assert_intact, cancellation_hash, message,
+    producer, setup,
 };
 use open_fatura_motor::saft::SaftError;
 use open_fatura_motor::{Decimal, parse_decimal};
@@ -13,6 +14,7 @@ use open_fatura_servidor::{
     CancelRequest, Cancellation, CorrectionError, Document, DocumentWarning as Warning, IssueError,
     Issuer, Keys, NoteContent, NoteCorrection, SaveNote,
 };
+use sqlx::Executor;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::task::JoinSet;
@@ -2382,6 +2384,81 @@ async fn a_correction_leaves_no_cents_at_the_old_rate() {
     let note = it.correct_vat(it.credit, &[TO_REDUCED]).await.unwrap();
     assert_eq!(note.vat, "0.2244");
     assert_eq!(it.left().await, ["6: 1.3186 + 0.0792"]);
+}
+
+/// An invoice from before the ten decimal places has its VAT in cents, and its lines share them: no line takes the VAT
+/// of the ones that stay, none goes the other way, and together they correct what the whole invoice needs.
+#[tokio::test]
+async fn the_lines_of_an_older_invoice_share_its_cents_of_vat() {
+    let mut it = notes().await;
+    let mut admin = it.it.server.connect(ADMIN).await;
+    let without_triggers = "set session_replication_role = replica;
+        alter table documents drop constraint documents_are_exact";
+    admin.execute(without_triggers).await.unwrap();
+    let cases = [
+        // 1.52 at 22% are 0.3344. The other line needs its 0.22, and only 0.11 are left for this one.
+        ("22", ["0.52", "1"], "0.33", "13", 1, "0.11 to 0.0676"),
+        // The first one had nothing, so nothing goes up in a note that gives VAT back. 1.01 at 22% are 0.2222.
+        (
+            "23",
+            ["0.01", "1"],
+            "0.23",
+            "22",
+            2,
+            "0.00 to 0.00, 0.23 to 0.2222",
+        ),
+        // 2.88 at 4% are 0.1152. The first one could only go down to what it had, and the second one makes up for it.
+        (
+            "6",
+            ["0.08", "2.80"],
+            "0.17",
+            "4",
+            2,
+            "0.002 to 0.002, 0.168 to 0.1132",
+        ),
+        // 2.57 at 23% are 0.5911. Here it's the second one that can't, and the first one that makes up for it.
+        (
+            "22",
+            ["2.50", "0.07"],
+            "0.57",
+            "23",
+            2,
+            "0.55 to 0.5711, 0.02 to 0.02",
+        ),
+    ];
+    let company = it.it.company.clone();
+    // All of them first, because nothing else is issued after someone changes one.
+    let mut invoices = Vec::new();
+    for (charged, prices, ..) in cases {
+        it.invoice_of(&prices.map(|price| ("1", price, "NOR", charged)))
+            .await;
+        invoices.push(it.invoice.id);
+    }
+    for ((charged, prices, vat, due, corrected, expected), invoice) in
+        cases.into_iter().zip(invoices)
+    {
+        let older = format!(
+            "update documents set vat = {vat}, gross = net + {vat}, exact_amounts = null,
+                 taxes = jsonb_build_array(taxes -> 0 || '{{\"vat\": \"{vat}\"}}')
+             where id = '{invoice}'"
+        );
+        assert_eq!(company.run(&mut admin, &older).await.unwrap(), 1);
+        let lines: Vec<_> = (1..=corrected)
+            .map(|line| {
+                format!(r#"{{"line": {line}, "vat_category": "NOR", "vat_percent": {due}}}"#)
+            })
+            .collect();
+        let shared = format!(
+            "select string_agg(charged_vat || ' to ' || due_vat, ', ' order by line)
+             from (
+                 select line, as_money(charged_vat) as charged_vat, as_money(due_vat) as due_vat
+                 from vat_to_correct('{invoice}', null, '[{}]')
+             ) v",
+            lines.join(",")
+        );
+        let shared: String = company.get(&mut it.it.app, &shared).await;
+        assert_eq!(shared, expected, "{prices:?} from {charged}% to {due}%");
+    }
 }
 
 /// Ofício-Circulado n.º 25131/2026, point 25. Together they are 11 cents short, but the rounding leaves
