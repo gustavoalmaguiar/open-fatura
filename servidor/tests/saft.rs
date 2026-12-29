@@ -1433,7 +1433,13 @@ async fn an_invoice_says_how_it_was_paid() {
     receive(&it, series, "2026-02-02", &lines, &["NU 2.50", "NU 0.50"]).await;
     // Nobody knows which money was for each one.
     receive(&it, series, "2026-02-03", &lines, &["TB 1.50", "NU 1.50"]).await;
-    receive(&it, series, "2026-02-04", &lines, &["TB 2.50", "IRS 0.50"]).await;
+    // What the customer kept of the first one didn't come in, and once it was all of it.
+    let money = ["CD 2.30", "IRS 0.50", "IRS 0.20"];
+    receive(&it, series, "2026-02-04", &lines, &money).await;
+    receive(&it, series, "2026-02-04", &lines, &["CC 2.00", "IRS 1.00"]).await;
+    // Neither did all of it here, but nobody knows how the rest did.
+    let money = ["TB 1.00", "NU 1.50", "IRS 0.50"];
+    receive(&it, series, "2026-02-04", &lines, &money).await;
     // This one doesn't count.
     let lines = [(&second, "9.00")];
     let cancelled = receive(&it, series, "2026-02-05", &lines, &["CH 9.00"]).await;
@@ -1443,8 +1449,8 @@ async fn an_invoice_says_how_it_was_paid() {
     assert_eq!(export.receipts, 0);
     assert_eq!(all(&text, "Payments").len(), 0);
     let expected = [
-        ["MB NU TB NU", "TB NU"],
-        ["3.00 5.00 1.00 1.00", "2.00 2.00"],
+        ["MB NU TB NU CD", "TB NU CD CC"],
+        ["3.00 5.00 1.00 1.00 0.30", "2.00 2.00 2.00 2.00"],
         // It isn't in its QR code either.
         ["", ""],
     ];
