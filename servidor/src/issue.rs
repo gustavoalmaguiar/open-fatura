@@ -96,6 +96,8 @@ pub enum IssueError {
     CannotPrint(String),
     /// The document exists, but there is no PDF of it.
     Printing(PrintingError),
+    /// This day of a proposal isn't one.
+    InvalidDay(&'static str),
     /// There is no such year or month, or it hasn't started yet.
     InvalidPeriod,
     /// The period has no documents, and no receipts either. There is no file, or someone could take an empty one
@@ -264,6 +266,7 @@ impl fmt::Display for IssueError {
                 write!(f, "a document can't have these characters: {characters}")
             }
             Self::Printing(error) => error.fmt(f),
+            Self::InvalidDay(field) => write!(f, "there is no such day in {field}"),
             Self::InvalidPeriod => f.write_str("there is no such period, or it hasn't started"),
             Self::InvalidCursor => f.write_str("it doesn't say where the list goes on"),
             Self::NothingToExport => f.write_str("the period has no documents"),

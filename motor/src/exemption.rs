@@ -104,6 +104,18 @@ impl ExemptionReason {
         matches!(self.code, "M12" | "M13" | "M14" | "M15")
     }
 
+    /// Whether it's about who buys, or where they are, and not about what is sold: the customer pays the VAT, the
+    /// goods leave the country, or the service is taxed somewhere else. The same product has VAT in the next sale.
+    pub fn depends_on_customer(self) -> bool {
+        matches!(
+            self.code,
+            // Exports, sales to other countries of the EU, services under article 6, and travellers.
+            "M05" | "M16" | "M44" | "M46"
+            // Reverse charge.
+            | "M30" | "M31" | "M32" | "M33" | "M34" | "M35" | "M40" | "M41" | "M42" | "M43"
+        )
+    }
+
     /// Whether the reason can be used on a day, given as `YYYY-MM-DD`.
     pub fn is_valid_on(self, date: &str) -> bool {
         is_date(date)

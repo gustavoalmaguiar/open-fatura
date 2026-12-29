@@ -110,6 +110,8 @@ pub enum ProblemCode {
     OnlyWithoutVat,
     NotValidOnDate,
     MarginScheme,
+    /// The reason for not having VAT is about who buys, so the record of a product can't have it.
+    DependsOnCustomer,
     TooManyRegions,
     TooLarge,
     /// The PDF doesn't have some of its characters.
@@ -178,6 +180,7 @@ impl ProblemCode {
             Self::OnlyWithoutVat => "only_without_vat",
             Self::NotValidOnDate => "not_valid_on_date",
             Self::MarginScheme => "margin_scheme",
+            Self::DependsOnCustomer => "depends_on_customer",
             Self::TooManyRegions => "too_many_regions",
             Self::TooLarge => "too_large",
             Self::CannotPrint => "cannot_print",
@@ -239,6 +242,7 @@ impl fmt::Display for ProblemCode {
             Self::OnlyWithoutVat => "only lines without VAT have a reason for it",
             Self::NotValidOnDate => "this reason isn't valid on this date",
             Self::MarginScheme => "margin schemes aren't supported yet",
+            Self::DependsOnCustomer => "the reason depends on the customer, and not on the product",
             Self::TooManyRegions => "a QR code has room for three tax regions",
             Self::TooLarge => "the total doesn't fit in the QR code",
             Self::CannotPrint => "the PDF can't show some of its characters",

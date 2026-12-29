@@ -11,6 +11,7 @@ use crate::drafts;
 use crate::exports::{self, Exports};
 use crate::log::Entry;
 use crate::people::{self, Places};
+use crate::proposals;
 use crate::receipts;
 use crate::records;
 use crate::screens::Screens;
@@ -381,6 +382,7 @@ async fn answer(
         Request::ListProducts => records::list_products(issuer, &asked).await,
         Request::GetProduct => records::get_product(issuer, &asked).await,
         Request::SaveProduct => records::save_product(issuer, &asked).await,
+        Request::ProposeLine => proposals::propose_line(issuer, &asked).await,
         Request::ListDrafts => drafts::list_drafts(issuer, &asked).await,
         Request::GetDraft => drafts::get_draft(issuer, &asked).await,
         Request::SaveDraft => drafts::save_draft(issuer, &asked).await,
