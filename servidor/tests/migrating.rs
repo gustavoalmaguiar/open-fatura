@@ -888,10 +888,17 @@ async fn invoices_and_notes_in_cents_can_be_finished() {
     assert_eq!(checker.wrong_keys().await.unwrap(), BTreeMap::new());
     let clean = Vec::<String>::new();
     assert_eq!(checker.verify(company.id).await.unwrap(), clean);
+    for (invoice, (amounts, _)) in invoices.iter().zip(sold) {
+        let invoice = company.issue(&issuer, *invoice).await.unwrap();
+        assert_eq!([&*invoice.net, &*invoice.vat, &*invoice.gross], amounts);
+        assert!(invoice.exact_amounts.is_none() && invoice.totals_add_up());
+    }
     for (note, (_, amounts, _)) in notes.iter().zip(credited) {
         let note = company.issue(&issuer, *note).await.unwrap();
         assert_eq!([&*note.net, &*note.vat, &*note.gross], amounts);
         assert_eq!(note.exact_amounts, None);
+        // Everything in it is in cents, so what shows always gives the total.
+        assert!(note.totals_add_up());
         // They settled nothing, and their page can't say now that they did.
         assert_eq!(note.settled(), None);
     }
