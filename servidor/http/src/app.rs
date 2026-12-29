@@ -24,7 +24,7 @@ use axum::http::Method as HttpMethod;
 use axum::middleware::map_response;
 use axum::response::Response;
 use axum::routing::{MethodFilter, get, on};
-use open_fatura_servidor_contract::{Code, Method, Problem, Request};
+use open_fatura_servidor_contract::{Code, Effect, Method, Problem, Request};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
@@ -356,55 +356,64 @@ async fn answer(
         printing,
         ..
     } = &**services;
-    match request {
-        Request::SignIn
-        | Request::SignInByNif
-        | Request::SignOut
-        | Request::ListSessions
-        | Request::SignOutOfAll
-        | Request::AboutCode
-        | Request::RedeemCode => Err(Failure::internal("it was answered before")),
-        Request::GetSession => people::get_session(access, &asked).await,
-        Request::ChangePassword => people::change_password(access, &asked).await,
-        Request::GetCompany => documents::get_company(access, &asked).await,
-        Request::ChangeCompany => company::change_company(access, &asked).await,
-        Request::ListPeople => company::list_people(access, &asked).await,
-        Request::InvitePerson => company::invite_person(access, &asked).await,
-        Request::WithdrawInvitation => company::withdraw_invitation(access, &asked).await,
-        Request::ChangePerson => company::change_person(access, &asked).await,
-        Request::RemovePerson => company::remove_person(access, &asked).await,
-        Request::OfferRecovery => company::offer_recovery(access, &asked).await,
-        Request::RequireNewPassword => company::require_new_password(access, &asked).await,
-        Request::ListSeries => documents::list_series(access, &asked).await,
-        Request::ListCustomers => records::list_customers(issuer, &asked).await,
-        Request::GetCustomer => records::get_customer(issuer, &asked).await,
-        Request::SaveCustomer => records::save_customer(issuer, &asked).await,
-        Request::ListProducts => records::list_products(issuer, &asked).await,
-        Request::GetProduct => records::get_product(issuer, &asked).await,
-        Request::SaveProduct => records::save_product(issuer, &asked).await,
-        Request::ProposeLine => proposals::propose_line(issuer, &asked).await,
-        Request::ListDrafts => drafts::list_drafts(issuer, &asked).await,
-        Request::GetDraft => drafts::get_draft(issuer, &asked).await,
-        Request::SaveDraft => drafts::save_draft(issuer, &asked).await,
-        Request::SaveNote => drafts::save_note(issuer, &asked).await,
-        Request::DeleteDraft => drafts::delete_draft(issuer, &asked).await,
-        Request::CheckDraft => drafts::check_draft(issuer, &asked).await,
-        Request::IssueDraft => drafts::issue_draft(issuer, &asked).await,
-        Request::ListDocuments => documents::list_documents(issuer, &asked).await,
-        Request::GetDocument => documents::get_document(issuer, &asked).await,
-        Request::PrintDocument => documents::print_document(issuer, printing, &asked).await,
-        Request::GetCorrectable => documents::get_correctable(issuer, &asked).await,
-        Request::CancelDocument => documents::cancel_document(issuer, &asked).await,
-        Request::ExportSaft => {
-            let (places, until) = files;
-            exports::export_saft(services, places, *until, &asked).await
+    let doing = async {
+        match request {
+            Request::SignIn
+            | Request::SignInByNif
+            | Request::SignOut
+            | Request::ListSessions
+            | Request::SignOutOfAll
+            | Request::AboutCode
+            | Request::RedeemCode => Err(Failure::internal("it was answered before")),
+            Request::GetSession => people::get_session(access, &asked).await,
+            Request::ChangePassword => people::change_password(access, &asked).await,
+            Request::GetCompany => documents::get_company(access, &asked).await,
+            Request::ChangeCompany => company::change_company(access, &asked).await,
+            Request::ListPeople => company::list_people(access, &asked).await,
+            Request::InvitePerson => company::invite_person(access, &asked).await,
+            Request::WithdrawInvitation => company::withdraw_invitation(access, &asked).await,
+            Request::ChangePerson => company::change_person(access, &asked).await,
+            Request::RemovePerson => company::remove_person(access, &asked).await,
+            Request::OfferRecovery => company::offer_recovery(access, &asked).await,
+            Request::RequireNewPassword => company::require_new_password(access, &asked).await,
+            Request::ListSeries => documents::list_series(access, &asked).await,
+            Request::ListCustomers => records::list_customers(issuer, &asked).await,
+            Request::GetCustomer => records::get_customer(issuer, &asked).await,
+            Request::SaveCustomer => records::save_customer(issuer, &asked).await,
+            Request::ListProducts => records::list_products(issuer, &asked).await,
+            Request::GetProduct => records::get_product(issuer, &asked).await,
+            Request::SaveProduct => records::save_product(issuer, &asked).await,
+            Request::ProposeLine => proposals::propose_line(issuer, &asked).await,
+            Request::ListDrafts => drafts::list_drafts(issuer, &asked).await,
+            Request::GetDraft => drafts::get_draft(issuer, &asked).await,
+            Request::SaveDraft => drafts::save_draft(issuer, &asked).await,
+            Request::SaveNote => drafts::save_note(issuer, &asked).await,
+            Request::DeleteDraft => drafts::delete_draft(issuer, &asked).await,
+            Request::CheckDraft => drafts::check_draft(issuer, &asked).await,
+            Request::IssueDraft => drafts::issue_draft(issuer, &asked).await,
+            Request::ListDocuments => documents::list_documents(issuer, &asked).await,
+            Request::GetDocument => documents::get_document(issuer, &asked).await,
+            Request::PrintDocument => documents::print_document(issuer, printing, &asked).await,
+            Request::GetCorrectable => documents::get_correctable(issuer, &asked).await,
+            Request::CancelDocument => documents::cancel_document(issuer, &asked).await,
+            Request::ExportSaft => {
+                let (places, until) = files;
+                exports::export_saft(services, places, *until, &asked).await
+            }
+            Request::CheckReceipt => receipts::check_receipt(issuer, &asked).await,
+            Request::IssueReceipt => receipts::issue_receipt(issuer, &asked).await,
+            Request::ListReceipts => receipts::list_receipts(issuer, &asked).await,
+            Request::GetReceipt => receipts::get_receipt(issuer, &asked).await,
+            Request::CancelReceipt => receipts::cancel_receipt(issuer, &asked).await,
+            Request::ListOutstanding => receipts::list_outstanding(issuer, &asked).await,
+            Request::PrintReceipt => documents::print_receipt(issuer, printing, &asked).await,
         }
-        Request::CheckReceipt => receipts::check_receipt(issuer, &asked).await,
-        Request::IssueReceipt => receipts::issue_receipt(issuer, &asked).await,
-        Request::ListReceipts => receipts::list_receipts(issuer, &asked).await,
-        Request::GetReceipt => receipts::get_receipt(issuer, &asked).await,
-        Request::CancelReceipt => receipts::cancel_receipt(issuer, &asked).await,
-        Request::ListOutstanding => receipts::list_outstanding(issuer, &asked).await,
-        Request::PrintReceipt => documents::print_receipt(issuer, printing, &asked).await,
+    };
+    match request.spec().effect {
+        Effect::Reads => doing.await,
+        Effect::Writes | Effect::Issues => {
+            let draws = [Request::PrintDocument, Request::PrintReceipt].contains(&request);
+            services.save(!draws, doing).await
+        }
     }
 }

@@ -30,9 +30,9 @@ mod writing;
 
 pub use access::{
     AboutSession, Access, AccessError, Code, CodeUse, Colleague, CompanyDetails, CompanyPeople,
-    Invitation, Membership, NewCode, Passwords, PendingInvitation, Person, Role, Session,
-    SessionLimits, SignedIn, Staff, check_choices, create_company, expire_password,
-    invite_administrator, list_companies, reset_access,
+    Invitation, Membership, NewCode, Passwords, PendingInvitation, Person, Role, SecondCopy,
+    Session, SessionLimits, SignedIn, Staff, check_choices, create_company, expire_password,
+    invite_administrator, list_companies, reset_access, second_copy,
 };
 pub use cancel::{CancelRequest, Cancellation, check_reason};
 pub use check::{DraftCheck, DraftTotals};

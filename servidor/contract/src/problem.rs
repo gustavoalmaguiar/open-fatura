@@ -127,6 +127,9 @@ codes! {
     /// Its database can't be used, and the ones of the others can. Asking again doesn't help: someone has to look at
     /// it. With a NIF this is never said (`SignInByNif`).
     CompanyUnavailable 503 "Esta empresa não está disponível, e tentar outra vez não resolve. Avise quem gere este programa: o motivo está nos registos.",
+    /// Postgres waits for another machine to also have each document, and that machine stopped. Nothing is saved until
+    /// it comes back, and everything can still be seen. Like `TryAgain`, it says nothing about an earlier request.
+    SecondCopyStopped 503 "Este pedido não foi feito. Enquanto a cópia noutra máquina estiver parada, nada se grava, para não se perderem documentos. Avise quem gere este programa e, depois, repita-o tal como estava.",
     /// Only a new signature can fail like this. This request used no number, and can be made again.
     SigningUnavailable 503 "Não foi possível assinar o documento. Tente outra vez.",
 }

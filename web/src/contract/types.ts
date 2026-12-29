@@ -123,6 +123,7 @@ export type Code = "invalid_request"
   | "internal_error"
   | "try_again"
   | "company_unavailable"
+  | "second_copy_stopped"
   | "signing_unavailable";
 
 /**

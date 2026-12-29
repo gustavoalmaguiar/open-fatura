@@ -37,7 +37,7 @@ pub use config::{Around, Config, Database, KeyPlace, Origin, Outside};
 use companies::Companies;
 use screens::Screens;
 use serve::{Limits, serve};
-use services::Rhythm;
+use services::{Rhythm, tell_if_stuck};
 use std::io::Write;
 use std::sync::Arc;
 use std::time::Duration;
@@ -61,7 +61,8 @@ pub async fn start(config: Config) -> Result<(), String> {
 pub async fn update(database: Database) -> Result<String, String> {
     log::hide_panic_messages();
     log::start().map_err(no_log)?;
-    let result = databases::update_all(&database).await;
+    let doing = databases::update_all(&database);
+    let result = tell_if_stuck(&database, STUCK, doing, tell).await;
     log::finish();
     result
 }
@@ -76,7 +77,9 @@ pub async fn command(
 ) -> Result<Ending, String> {
     log::hide_panic_messages();
     log::start().map_err(no_log)?;
-    let result = commands::run(command, options, database, around).await;
+    let place = database.clone();
+    let doing = commands::run(command, options, database, around);
+    let result = tell_if_stuck(&place, STUCK, doing, tell).await;
     log::finish();
     result
 }
@@ -91,6 +94,13 @@ pub async fn recover_keys(place: KeyPlace) -> Result<(), String> {
     log::finish();
     let written = writeln!(std::io::stdout(), "{}", result?);
     written.map_err(|error| format!("Não foi possível escrever: {}.", error.kind()))
+}
+
+/// How long before asking if the other machine stopped.
+const STUCK: Duration = Duration::from_secs(10);
+
+fn tell(what: &str) {
+    let _ = writeln!(std::io::stderr(), "{what}");
 }
 
 fn no_log(error: std::io::Error) -> String {

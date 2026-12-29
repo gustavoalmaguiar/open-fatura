@@ -58,6 +58,7 @@ export const whoActs: Record<Code, Who> = {
   invalid_period: 'person',
   nothing_to_export: 'person',
   company_unavailable: 'installation',
+  second_copy_stopped: 'installation',
 }
 
 /** What `call.ts` gives when it isn't a success. */

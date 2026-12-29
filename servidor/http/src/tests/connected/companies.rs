@@ -9,7 +9,7 @@ use open_fatura_servidor_contract::FieldCode;
 use std::collections::BTreeSet;
 
 /// One more company, in its own database. Someone called `login` can sign in there, with this password.
-async fn add_company(
+pub(super) async fn add_company(
     postgres: &common::Server,
     number: u128,
     nif: &str,
@@ -113,7 +113,7 @@ impl Two {
 }
 
 /// What the browser sends back.
-fn cookie(got: &Got) -> String {
+pub(super) fn cookie(got: &Got) -> String {
     let cookie = got.header("set-cookie").unwrap();
     cookie.split_once(';').unwrap().0.into()
 }

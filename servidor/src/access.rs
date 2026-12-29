@@ -8,7 +8,7 @@ use crate::problem::FieldProblem;
 use argon2::{Algorithm, Argon2, Params, Version};
 use sha2::{Digest, Sha256};
 use sqlx::postgres::{PgConnection, PgPool, PgRow};
-use sqlx::{Postgres, Row, Transaction};
+use sqlx::{PgExecutor, Postgres, Row, Transaction};
 use std::sync::Arc;
 use std::time::Duration;
 use std::{error, fmt};
@@ -717,8 +717,10 @@ impl Access {
         let result = self.try_password(&login, password).await?;
         let session = Session::new()?;
         let mut tx = begin_alone(&self.pool).await?;
+        // Without waiting for the other machine, like the next two.
         let row = sqlx::query(
-            "select * from sign_in($1, $2, $3, $4 * interval '1 second', $5 * interval '1 second')",
+            "select s.*, set_config('synchronous_commit', 'local', true)
+             from sign_in($1, $2, $3, $4 * interval '1 second', $5 * interval '1 second') s",
         )
         .bind(&login[..])
         .bind(&result[..])
@@ -734,11 +736,15 @@ impl Access {
 
     /// Who has this session. Call it in every request, because it also keeps the session from ending.
     pub async fn session(&self, session: &Session) -> Result<SignedIn, AccessError> {
-        let row = sqlx::query("select login, must_change from use_session($1)")
-            .bind(&session.hash()[..])
-            .fetch_optional(&self.pool)
-            .await?
-            .ok_or(AccessError::SignedOut)?;
+        // Alone in its transaction, because nothing in it waits for the other machine, and a document has to.
+        let row = sqlx::query(
+            "select login, must_change, set_config('synchronous_commit', 'local', true)
+             from use_session($1)",
+        )
+        .bind(&session.hash()[..])
+        .fetch_optional(&self.pool)
+        .await?
+        .ok_or(AccessError::SignedOut)?;
         Ok(SignedIn {
             login: row.try_get("login")?,
             must_change_password: row.try_get("must_change")?,
@@ -770,9 +776,14 @@ impl Access {
         })
     }
 
+    /// See [`second_copy`].
+    pub async fn second_copy(&self) -> Result<SecondCopy, AccessError> {
+        Ok(second_copy(&self.pool).await?)
+    }
+
     /// Ends the session. It can already have ended.
     pub async fn sign_out(&self, session: &Session) -> Result<(), AccessError> {
-        sqlx::query("select end_session($1)")
+        sqlx::query("select end_session($1), set_config('synchronous_commit', 'local', true)")
             .bind(&session.hash()[..])
             .execute(&self.pool)
             .await?;
@@ -1168,6 +1179,37 @@ fn check_outcome(row: &PgRow) -> Result<(), AccessError> {
         }),
         _ => Err(AccessError::WrongCredentials),
     }
+}
+
+/// Postgres can wait until other machines also have what is saved (`synchronous_standby_names`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SecondCopy {
+    /// It waits for nobody.
+    NotNeeded,
+    /// They are there, but can stop right after this.
+    There,
+    /// What is saved now waits until they come back.
+    Stopped,
+}
+
+/// `FIRST 2 (a, b)` and `ANY 2 (a, b)` need two of them, and `a, b` needs one.
+pub async fn second_copy(database: impl PgExecutor<'_>) -> Result<SecondCopy, sqlx::Error> {
+    // Each name is as Postgres reads it: whatever is between quotes, or a word. The others there, such as `any`, are
+    // the name of no machine that anyone would choose.
+    let there = r#"select case when names <> '' and current_setting('synchronous_commit') not in ('off', 'local') then (
+             select count(*) >= coalesce(substring(names from '([0-9]+)\s*\(')::integer, 1)
+             from pg_stat_replication
+             where array['*', lower(application_name)] && array(
+                 select coalesce(name[1], name[2]) from regexp_matches(names, '"([^"]+)"|([^\s,()"]+)', 'g') name
+             )
+         ) end
+         from lower(current_setting('synchronous_standby_names')) names"#;
+    let there: Option<bool> = sqlx::query_scalar(there).fetch_one(database).await?;
+    Ok(match there {
+        None => SecondCopy::NotNeeded,
+        Some(true) => SecondCopy::There,
+        Some(false) => SecondCopy::Stopped,
+    })
 }
 
 /// Starts a transaction before there is a company, with the same limits as [`begin`]. The functions that

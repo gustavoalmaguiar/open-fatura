@@ -86,3 +86,15 @@ test('asking again while the first one is on its way waits for it', async () => 
   assert.deepEqual(await Promise.all(both), [{ ok: true, body: 'Corte' }, { ok: true, body: 'Corte' }])
   assert.equal(times, 1)
 })
+
+test('a refusal after a request without an answer is only about itself', async () => {
+  const { create, creations, has, asked } = server(refused('internal_error'), refused('second_copy_stopped'))
+  await create('Corte')
+  await create('Corte')
+  assert.equal(creations.mayExist('Corte'), true)
+  // The server did the first one in the meantime.
+  has.set('id 1', 'Corte')
+  assert.deepEqual(await create('Corte'), { ok: true, body: 'Corte' })
+  assert.deepEqual(asked, ['id 1: Corte', 'id 1: Corte', 'id 1: Corte'])
+  assert.equal(has.size, 1)
+})

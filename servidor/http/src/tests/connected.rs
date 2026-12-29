@@ -9,6 +9,7 @@ mod managing;
 mod proposing;
 mod receiving;
 mod restoring;
+mod second_copy;
 
 use super::common::made_up::made_up;
 use super::common::{ADMIN, APP, DETAILS, IssueAsSeen, OWNER};

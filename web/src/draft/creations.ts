@@ -16,6 +16,8 @@ type Creation<Made> = {
   going: Promise<unknown> | null
   /** It exists, and nobody took it yet. */
   made: Made | null
+  /** One of the requests had no answer, and can still be done, also after another one is refused. */
+  isLost: boolean
 }
 
 export class Creations<Content, Made> {
@@ -33,7 +35,7 @@ export class Creations<Content, Made> {
     for (let it = this.#all.get(key); it?.going; it = this.#all.get(key)) await it.going
     const before = this.#all.get(key)
     if (before?.made) return { ok: true, body: before.made }
-    const creation: Creation<Made> = { id: before?.id ?? this.#newId(), going: null, made: null }
+    const creation: Creation<Made> = { id: before?.id ?? this.#newId(), going: null, made: null, isLost: before?.isLost ?? false }
     this.#all.set(key, creation)
     const asking = this.#ask(key, creation, requests)
     creation.going = asking
@@ -46,8 +48,9 @@ export class Creations<Content, Made> {
     if (!answer.ok && answer.problem?.code === 'changed_meanwhile') answer = await read(creation.id)
     creation.going = null
     if (answer.ok) creation.made = answer.body
-    // A refusal proves that nothing was created. After `internal_error` the server may go on (docs/servidor-http.md).
-    else if (answer.problem && answer.problem.code !== 'internal_error') this.#all.delete(key)
+    // After `internal_error` the server may go on (docs/servidor-http.md). A refusal is only about its own request.
+    else if (!answer.problem || answer.problem.code === 'internal_error') creation.isLost = true
+    else if (!creation.isLost) this.#all.delete(key)
     return answer
   }
 
