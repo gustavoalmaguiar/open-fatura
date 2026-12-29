@@ -511,7 +511,7 @@ async fn a_note_says_which_cents_it_settles() {
                 );
                 // It already says where the cent comes from, and the total isn't the one of the exact lines.
                 assert!(!page.contains("valores exatos"), "{page}");
-                assert!(!page.contains("arredondados ao cêntimo"), "{page}");
+                assert!(!page.contains("arredondadas ao cêntimo"), "{page}");
             }
         }
     }
@@ -524,7 +524,7 @@ async fn a_note_that_settles_can_also_have_rounded_amounts() {
     let company = it.it.company.clone();
     let series = company.add_series(&mut it.it.app, "NC", "N").await;
     let settles = "Esta nota acerta os cêntimos para que as notas somem o total da fatura: 0,01 € a mais no total.";
-    let rounded = "Os valores que aqui se mostram estão arredondados ao cêntimo.";
+    let rounded = "As parcelas que aqui se mostram estão arredondadas ao cêntimo.";
     let line =
         |units, price, category, rate| ["Consultoria", units, price, "0", category, rate, "", ""];
     for (lines, before, shown) in [

@@ -1041,7 +1041,7 @@ fn exact_total(document: &Document) -> Result<Option<String>, IssueError> {
         || document.lines_add_up() && totals_add_up(&document.motor_totals()?, settled.as_ref());
     Ok((!adds_up).then(|| {
         if settled.is_some() {
-            return "Os valores que aqui se mostram estão arredondados ao cêntimo.".into();
+            return "As parcelas que aqui se mostram estão arredondadas ao cêntimo.".into();
         }
         "Os totais são calculados com os valores exatos. Podem diferir em cêntimos da soma dos valores \
          que aqui se mostram, que estão arredondados."
