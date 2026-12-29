@@ -422,6 +422,14 @@ async fn a_receipt_can_have_only_what_was_withheld() {
     };
     it.issue(&content).await.unwrap();
     assert_eq!(it.balance(&invoice).await, "0.00 129.17 0.00 0.00");
+    // What there is to give back has it too, although only 105.02 came in. Whoever shows it has to say so
+    // (docs/contrato.md).
+    let company = it.it.company.clone();
+    let notes = company.add_series(&mut it.it.app, "NC", "N").await;
+    let all = [(1, "1.5", "10.01"), (2, "2", "45")];
+    let draft = company.note(&mut it.it.app, notes, invoice.id, &all).await;
+    it.issue_note(draft).await.unwrap();
+    assert_eq!(it.balance(&invoice).await, "129.17 129.17 0.00 129.17");
 }
 
 #[tokio::test]

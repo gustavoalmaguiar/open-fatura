@@ -1334,6 +1334,8 @@ impl Setup {
                 debits += amount(&note.outstanding.unwrap());
             }
         }
+        let owed = [&found.outstanding, &found.to_return].map(|it| amount(it.as_ref().unwrap()));
+        assert!(owed.contains(&Decimal::ZERO), "{owed:?}");
         InvoiceAfter {
             total: total.to_string(),
             outstanding: found.outstanding.unwrap(),

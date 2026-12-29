@@ -1037,8 +1037,10 @@ pub struct DraftCheck {
 pub struct InvoiceAfter {
     /// The invoice less its credit notes, plus its debit notes. What was received doesn't change it.
     pub total: Decimal,
-    /// Of the invoice, as `Document` will say it. The same for `to_return`.
+    /// Of the invoice, as `Document` will say it. The same for `to_return`. One of them is always zero.
     pub outstanding: Decimal,
+    /// With what the notes before this one left to give back. It includes the tax that the customer withheld, which they
+    /// didn't pay: nobody gives that back without asking an accountant. Nothing says how much of this it is.
     pub to_return: Decimal,
     /// What is still to be received in all of its debit notes. Each one is received by itself, and isn't in
     /// `outstanding`.

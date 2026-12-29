@@ -276,10 +276,21 @@ O ecrã parte de uma fatura e nunca copia valores. `getCorrectable` diz o que re
   |---|---|
   | `total` | A fatura, menos as notas de crédito e mais as de débito. Não muda com o que se recebeu |
   | `outstanding` | O que falta receber da fatura |
-  | `to_return` | O que há a devolver, se o cliente já pagou mais do que passa a dever. O programa não sabe se já foi devolvido, e o ecrã di-lo |
+  | `to_return` | O que há a devolver, quando o que já se liquidou passa do que a fatura vale. Soma as notas anteriores e inclui o que o cliente reteve: esse não se lhe devolve sem falar com o contabilista. O programa não sabe se já foi devolvido, e o ecrã di-lo |
   | `outstanding_in_debit_notes` | O que falta receber nas notas de débito dela, com esta. Cada uma recebe-se à parte, por isso não está em `outstanding` |
 
-  Uma nota de crédito tira primeiro o que falta receber do IVA que as notas de débito acrescentaram, e só depois o da fatura. Por isso, `outstanding` pode não descer. O ecrã mostra os quatro valores como vêm, sem os somar, e cala os que vierem a zero, menos `total`. Vem `null` numa fatura, sem `totals` e quando o que se corrige foi anulado ou não é uma fatura. Um recibo passado entretanto muda estes valores e não muda `fingerprint`: ao emitir, o que conta é o que se lê do documento.
+  Uma nota de crédito tira primeiro o que falta receber do IVA que as notas de débito acrescentaram, e só depois o da fatura. Por isso, `outstanding` pode não descer. O ecrã mostra os quatro valores como vêm, sem os somar, e cala os que vierem a zero, menos `total`. As frases dele:
+
+  | Quando | O que diz |
+  |---|---|
+  | Por pagar, ou paga em parte | "A fatura fica em 80,00 €. Falta receber 30,00 €." |
+  | Há o que devolver | "A fatura fica em 80,00 €. Há 20,00 € a devolver, se ainda não os devolveu." |
+  | Nem uma coisa nem outra | "A fatura fica em 80,00 €." |
+  | Falta receber em notas de débito, a seguir a qualquer das outras | "Nas notas de débito faltam 12,00 €, que se recebem à parte." |
+
+  De `outstanding` e `to_return`, um vem sempre a zero. Quanto de `to_return` é imposto retido não vem em nenhum campo: sabe-se quanto o cliente reteve na fatura, mas, numa nota de uma parte, nada diz quanto do que se devolve é desse imposto.
+
+  `invoice_after` vem `null` numa fatura, sem `totals` e quando o que se corrige foi anulado ou não é uma fatura. Um recibo passado entretanto muda estes valores e não muda `fingerprint`: ao emitir, o que conta é o que se lê do documento.
 - **Se uma linha pedir mais do que resta, `totals` vem `null`**, em qualquer nota. O problema diz qual é a linha (`too_much_quantity`, `price_too_high` ou `too_much_value`).
 - **Um desconto que não chega a tirar um cêntimo é recusado** (`too_little`), e a nota não sai sem valor. Também acontece se as notas anteriores já levaram esse cêntimo. Uma linha que não tira mesmo nada, com o preço a zero, dá `changes_nothing`. Se voltarem unidades, a nota sai na mesma a 0,00 €.
 - **Se a pessoa devolver o que falta, o ecrã sugere `everything`.** Também o sugere quando ela escolhe uma parte: se o resto também for para devolver, mais vale ir já tudo.
