@@ -42,7 +42,9 @@ export type Snapshot = {
 const PAUSE = 600
 const RETRIES = [2_000, 5_000, 15_000, 30_000]
 
-const isAgain = (problem: Problem) => problem.code === 'try_again' || problem.code === 'internal_error'
+/** Also when nothing can be saved for now: whoever wrote it may be gone when it can. */
+const AGAIN: readonly Problem['code'][] = ['try_again', 'internal_error', 'second_copy_stopped']
+const isAgain = (problem: Problem) => AGAIN.includes(problem.code)
 
 export class Saver {
   #requests: Requests

@@ -90,6 +90,7 @@ pub const COMMON_ERRORS: &[Code] = &[
     Code::InternalError,
     Code::TryAgain,
     Code::CompanyUnavailable,
+    Code::SecondCopyStopped,
 ];
 
 /// The types of a request, for the tests.

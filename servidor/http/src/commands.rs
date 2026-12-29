@@ -6,7 +6,7 @@
 use crate::config::{Around, Database, Origin};
 use crate::databases::{self, Alone, Installation};
 use crate::listed;
-use crate::services::{owner, refused_owner};
+use crate::services::{COMMON, has_copy, owner, owner_of_any, refused_owner};
 use open_fatura_servidor::{
     AccessError, Code, CompanyDetails, CompanyPeople, Created, Failure, FieldProblem, NewSeries,
     Person, ProblemCode, Role, SERIES_KINDS, SeriesError, check_administrator, check_company,
@@ -146,6 +146,13 @@ pub(crate) async fn run(
         keys: around.keys,
     };
     terminal.can_do(command, &options)?;
+    // Before any question. Without a connection, the command says why better than this.
+    if command != Command::ListCompanies
+        && let Ok(mut owner) = owner_of_any(&database.named(COMMON)).await
+    {
+        let copy = has_copy(&mut owner).await;
+        copy.map_err(|why| format!("{why} {NOTHING_DONE}"))?;
+    }
     terminal.run(command, &options, &database).await
 }
 

@@ -2105,6 +2105,15 @@ export const problems: Record<T.Code, T.Problem> = {
     "support_id": null,
     "to_confirm": []
   },
+  second_copy_stopped: {
+    "code": "second_copy_stopped",
+    "detail": "Este pedido não foi feito. Enquanto a cópia noutra máquina estiver parada, nada se grava, para não se perderem documentos. Avise quem gere este programa e, depois, repita-o tal como estava.",
+    "errors": [],
+    "retry_after": null,
+    "status": 503,
+    "support_id": null,
+    "to_confirm": []
+  },
   signing_unavailable: {
     "code": "signing_unavailable",
     "detail": "Não foi possível assinar o documento. Tente outra vez.",

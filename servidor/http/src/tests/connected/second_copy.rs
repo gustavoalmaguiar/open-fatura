@@ -1,0 +1,305 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Postgres waits for another machine to also have what is saved, and that machine stops.
+
+use super::companies::{add_company, cookie};
+use super::drafting::sale;
+use super::drafting::since;
+use super::*;
+use common::made_up_nif;
+
+/// With nothing there, or without waiting for anyone.
+async fn wait_for(postgres: &common::Server, name: &str) {
+    let mut admin = postgres.connect(ADMIN).await;
+    let change = format!("alter system set synchronous_standby_names = '{name}'");
+    admin.execute(AssertSqlSafe(change)).await.unwrap();
+    admin.execute("select pg_reload_conf()").await.unwrap();
+    sleep(5 * SHORT).await;
+}
+
+/// The others can't share this Postgres, because it waits for another machine.
+async fn alone() -> Connected {
+    let place = Arc::new(Place::new().await);
+    Connected::start_in(place, Limits::default(), Screens::default()).await
+}
+
+/// How many connections are ours, and how many of them wait for the other machine.
+async fn connections(admin: &mut PgConnection) -> (i64, i64) {
+    let count =
+        "select count(*), count(*) filter (where wait_event = 'SyncRep') from pg_stat_activity
+        where usename like 'open_fatura%'";
+    sqlx::query_as(count).fetch_one(admin).await.unwrap()
+}
+
+/// Some were already saving when it stopped, and wait until it comes back. The others hear why at once, and whoever only
+/// looks goes on. Nothing is lost, and no number is used twice.
+#[tokio::test]
+async fn looking_goes_on_when_the_other_machine_stops() {
+    let server = alone().await;
+    let postgres = &server.place.postgres;
+    let mut ana = Browser::with(&server, &server.company.ana);
+    let mut drafts = Vec::new();
+    for _ in 0..6 {
+        let draft = ana.draft().await;
+        drafts.push((draft, ana.seen(draft).await));
+    }
+    let mut admin = postgres.connect(ADMIN).await;
+    let long_ago = "update sessions set ends_at = ends_at - interval '2 minutes'";
+    admin.execute(long_ago).await.unwrap();
+
+    let receiver = common::Receiver::start(postgres).await;
+    wait_for(postgres, "other").await;
+
+    // They passed the first look, and save after the machine stopped.
+    let mut holding = postgres.connect(ADMIN).await;
+    let hold = "begin; lock table drafts, documents in exclusive mode";
+    holding.execute(hold).await.unwrap();
+    let mut saving = tokio::task::JoinSet::new();
+    let new: Vec<Uuid> = (0..6).map(|_| Uuid::now_v7()).collect();
+    for id in &new {
+        let ask = ana.asking(Request::SaveDraft, *id, &sale(&server.company));
+        let (address, bytes) = (server.address, since(ask, None).bytes());
+        saving.spawn(async move {
+            let mut connection = TcpStream::connect(address).await.unwrap();
+            connection.write_all(&bytes).await.unwrap();
+            read_all(&mut connection).await.remove(0).status
+        });
+    }
+    sleep(5 * SHORT).await;
+    drop(receiver);
+    holding.execute("rollback").await.unwrap();
+    let limit = Instant::now() + LONG;
+    while connections(&mut admin).await.1 < 3 {
+        assert!(Instant::now() < limit, "nobody waits");
+        sleep(SHORT).await;
+    }
+
+    let mut chefe = Browser::with(&server, &server.company.chefe);
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(4) {
+        for (draft, seen) in &drafts {
+            let got = ana.issue(*draft, seen).await;
+            got.refuses(Request::IssueDraft, Code::SecondCopyStopped);
+        }
+        let looking = Instant::now();
+        chefe.gets(Request::ListDocuments, Uuid::nil()).await;
+        chefe.gets(Request::GetCompany, Uuid::nil()).await;
+        assert!(looking.elapsed() < Duration::from_secs(2));
+        assert_eq!(connections(&mut admin).await.1, 3);
+        sleep(SHORT).await;
+    }
+    wait_for(postgres, "").await;
+    let saved = saving.join_all().await;
+    let done = saved.iter().filter(|it| **it == 201).count();
+    let refused = saved.iter().filter(|it| **it == 503).count();
+    assert!(done >= 3 && done + refused == 6, "{saved:?}");
+    let there = "select count(*) from drafts where id = any($1)";
+    let there: i64 = sqlx::query_scalar(there)
+        .bind(&new)
+        .fetch_one(&mut admin)
+        .await
+        .unwrap();
+    assert_eq!(there, done as i64);
+    for (draft, seen) in &drafts {
+        assert_eq!(ana.issue(*draft, seen).await.status, 200);
+    }
+    let numbers = "select array_agg(number order by number) from documents";
+    let numbers: Vec<i64> = sqlx::query_scalar(numbers)
+        .fetch_one(&mut admin)
+        .await
+        .unwrap();
+    assert_eq!(numbers, [1, 2, 3, 4, 5, 6]);
+}
+
+/// More companies than the ones that can be open, and all of them were saving. Postgres keeps those connections, and the
+/// program only gives up on them after a while. There is always room for whoever looks.
+#[tokio::test]
+async fn many_companies_leave_connections_for_the_others() {
+    let place = Arc::new(Place::new().await);
+    let mut all = Vec::new();
+    for number in 1..12_u32 {
+        let nif = made_up_nif(number);
+        let name = format!("open_fatura_{number:032x}");
+        let company = add_company(
+            &place.postgres,
+            number.into(),
+            &nif,
+            "rita",
+            made_up("right"),
+        );
+        all.push((company.await, name));
+    }
+    let server =
+        Connected::start_in(Arc::clone(&place), Limits::default(), Screens::default()).await;
+    let mut cookies = Vec::new();
+    for (company, _) in &all {
+        let body = json!({"login": "rita", "password": made_up("right")});
+        let ask = asking(*company, Request::SignIn, Uuid::nil(), &body);
+        cookies.push(cookie(&server.send(&ask).await));
+    }
+    let mut admin = place.postgres.connect(ADMIN).await;
+    let mut most = 0;
+    let send = |ask: &Asking| {
+        let (address, bytes) = (server.address, ask.bytes());
+        async move {
+            let mut connection = TcpStream::connect(address).await.unwrap();
+            connection.write_all(&bytes).await.unwrap();
+            read_all(&mut connection).await.remove(0).status
+        }
+    };
+    let customer = json!({"code": null, "name": "Cliente", "nif": null, "address": null, "city": null,
+        "postal_code": null, "country": "PT", "is_taxable_person": null});
+    let mut saving = tokio::task::JoinSet::new();
+    let receiver = common::Receiver::start(&place.postgres).await;
+    wait_for(&place.postgres, "other").await;
+    let mut holding = Vec::new();
+    for (_, name) in &all {
+        let mut inside = place.postgres.connect_to(name, ADMIN).await;
+        let hold = "begin; lock table customers in exclusive mode";
+        inside.execute(hold).await.unwrap();
+        holding.push(inside);
+    }
+    for ((company, _), cookie) in all.iter().zip(&cookies) {
+        for number in 0..4 {
+            let mut customer = customer.clone();
+            customer["name"] = json!(format!("Cliente {number}"));
+            let ask = asking(*company, Request::SaveCustomer, Uuid::now_v7(), &customer);
+            saving.spawn(send(&since(ask.cookie(cookie), None)));
+        }
+    }
+    sleep(8 * SHORT).await;
+    drop(receiver);
+    for inside in &mut holding {
+        inside.execute("rollback").await.unwrap();
+    }
+    // Only some companies can be open, so the others wait until the program gives up on what was being saved.
+    let start = Instant::now();
+    loop {
+        let mut looking = tokio::task::JoinSet::new();
+        for ((company, _), cookie) in all.iter().zip(&cookies) {
+            let ask = asking(*company, Request::GetCompany, Uuid::nil(), &Value::Null);
+            looking.spawn(send(&ask.cookie(cookie)));
+        }
+        let said = looking.join_all().await;
+        let (ours, stuck) = connections(&mut admin).await;
+        assert!(stuck >= 8, "{stuck}");
+        most = most.max(ours);
+        if said.iter().all(|it| *it == 200) {
+            break;
+        }
+        assert!(start.elapsed() < 2 * LONG, "{said:?}");
+        sleep(5 * SHORT).await;
+    }
+    // The 52 that the guide says, and the ones that were given up.
+    assert!(most <= 52 + 27, "{most}");
+    for status in saving.join_all().await {
+        assert!([500, 503].contains(&status), "{status}");
+    }
+    wait_for(&place.postgres, "").await;
+    sleep(5 * SHORT).await;
+    assert_eq!(connections(&mut admin).await.1, 0);
+}
+
+/// Whoever installs the program hears it before any question, and nothing waits forever.
+#[tokio::test]
+async fn the_commands_say_that_the_other_machine_stopped() {
+    let place = Place::new().await;
+    let database = &place.outside.database;
+    wait_for(&place.postgres, "other").await;
+    let update = timeout(LONG, crate::services::update(database)).await;
+    let why = update.unwrap().unwrap_err();
+    assert!(why.starts_with("A cópia noutra máquina parou"), "{why}");
+    wait_for(&place.postgres, "").await;
+    crate::services::update(database).await.unwrap();
+}
+
+/// Almost nobody has another machine, and then nothing here gets in the way.
+#[tokio::test]
+async fn without_another_machine_everyone_can_save_at_once() {
+    let server = alone().await;
+    let mut inside = server.place.postgres.connect(ADMIN).await;
+    let hold = "begin; lock table drafts in exclusive mode";
+    inside.execute(hold).await.unwrap();
+    let ana = Browser::with(&server, &server.company.ana);
+    let mut sending = Vec::new();
+    for _ in 0..4 {
+        let ask = ana.asking(Request::SaveDraft, Uuid::now_v7(), &sale(&server.company));
+        let mut connection = server.connect().await;
+        connection
+            .write_all(&since(ask, None).bytes())
+            .await
+            .unwrap();
+        sending.push(connection);
+    }
+    let mut admin = server.place.postgres.connect(ADMIN).await;
+    let waiting = "select count(*) from pg_stat_activity
+        where usename = 'open_fatura_app' and wait_event_type = 'Lock'";
+    let start = Instant::now();
+    loop {
+        let waiting: i64 = sqlx::query_scalar(waiting)
+            .fetch_one(&mut admin)
+            .await
+            .unwrap();
+        if waiting == 4 {
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(4), "{waiting}");
+        sleep(SHORT).await;
+    }
+    inside.execute("rollback").await.unwrap();
+    for mut connection in sending {
+        assert_eq!(read_all(&mut connection).await.remove(0).status, 201);
+    }
+}
+
+/// A PDF can take seconds, and holds no connection until it's ready.
+#[tokio::test]
+async fn slow_printing_stops_nobody_with_another_machine() {
+    let server = alone().await;
+    let postgres = &server.place.postgres;
+    let _receiver = common::Receiver::start(postgres).await;
+    wait_for(postgres, "other").await;
+    let mut ana = Browser::with(&server, &server.company.ana);
+    let invoice = super::drafting::issue_one(&server).await;
+    let print = postgres.folder().join("print");
+    fs::write(&print, "#!/bin/sh\ncat >/dev/null\nsleep 8\n").unwrap();
+    let mut printing = Vec::new();
+    for _ in 0..4 {
+        let mut connection = server.connect().await;
+        let ask = ana.asking(Request::PrintDocument, invoice, &Value::Null);
+        connection.write_all(&ask.bytes()).await.unwrap();
+        printing.push(connection);
+    }
+    sleep(10 * SHORT).await;
+    let start = Instant::now();
+    let draft = ana.draft().await;
+    let seen = ana.seen(draft).await;
+    assert_eq!(ana.issue(draft, &seen).await.status, 200);
+    assert!(
+        start.elapsed() < Duration::from_secs(3),
+        "{:?}",
+        start.elapsed()
+    );
+}
+
+/// It stops after the command began, and whoever is looking at it knows what it waits for.
+#[tokio::test]
+async fn a_command_that_waits_for_the_other_machine_says_so() {
+    let place = Place::new().await;
+    let told = std::cell::RefCell::new(Vec::new());
+    let tell = |what: &str| told.borrow_mut().push(what.to_string());
+    let database = &place.outside.database;
+    let quick = crate::services::tell_if_stuck(database, SHORT, sleep(10 * SHORT), tell);
+    quick.await;
+    assert_eq!(told.borrow().len(), 0);
+    wait_for(&place.postgres, "other").await;
+    let mut owner = place.postgres.connect(OWNER).await;
+    let doing = owner.execute("create table something ()");
+    let stuck = crate::services::tell_if_stuck(database, SHORT, doing, tell);
+    let (done, ()) = tokio::join!(stuck, async {
+        sleep(30 * SHORT).await;
+        assert_eq!(told.borrow().len(), 1);
+        wait_for(&place.postgres, "").await;
+    });
+    done.unwrap();
+    assert!(told.borrow()[0].contains("Não o interrompa"));
+}

@@ -244,11 +244,11 @@ open-fatura create-company --from empresa.json --yes --code-file codigo
 **Uma empresa que só responde `try_again`**, com as outras a trabalhar, pode ter uma tabela bloqueada por alguém ligado ao Postgres. Os registos falam de dados a mudar ou de demasiadas pessoas ao mesmo tempo. Como administrador, na base de dados dela, vê quem é:
 
 ```sql
-select a.pid, a.usename, a.state, a.query from pg_stat_activity a
+select a.pid, a.usename, a.state, a.wait_event, a.query from pg_stat_activity a
     where a.pid in (select unnest(pg_blocking_pids(b.pid)) from pg_stat_activity b);
 ```
 
-Se não for um `migrate` a correr, `select pg_terminate_backend(<pid>);` desbloqueia-a. O que essa ligação não tinha gravado perde-se.
+Se não for um `migrate` a correr, `select pg_terminate_backend(<pid>);` desbloqueia-a. O que essa ligação não tinha gravado perde-se. Não o faças se o `wait_event` dela for `SyncRep`: está à espera [da outra máquina](#guardar-tudo-noutra-máquina).
 
 **A mesma empresa em duas bases não abre em nenhuma**, com o mesmo identificador ou com o mesmo NIF. Uma delas é uma cópia, e com a errada os números repetiam-se. Muda o nome à cópia, para um que não comece por `open_fatura`, e a outra volta a abrir em menos de um minuto. Enquanto uma das bases nunca se conseguir ler, o programa não sabe de quem é, e por isso não consegue avisar que é uma cópia.
 
@@ -279,6 +279,103 @@ Uma base de dados apagada, ou que ficou para trás ao mudar de máquina, não de
 **Numa instalação que já existia,** cria primeiro o ficheiro vazio, com `touch`, e reinicia o `serve`: os registos dizem que linhas lhe faltam. Quem corre o `create-company` tem de poder escrever nele, e quem corre o `serve` só precisa de o ler. Se o `create-company` não conseguir juntar a empresa, diz a linha que falta e acaba com `4`.
 
 **Guarda uma cópia deste ficheiro com as da base de dados**, e outra do que diz o `list-companies`. É ela que liga cada identificador ao NIF e ao nome da base de dados, e quando uma falta já não aparece lá.
+
+### Guardar tudo noutra máquina
+
+Uma cópia feita de noite perde as faturas do dia. O Postgres sabe fazer melhor: só dá uma fatura por gravada quando outra máquina também a tem. Se o servidor arder, as faturas que alguém recebeu estão lá todas.
+
+**O preço: se essa outra máquina parar, ninguém emite, nem grava, nem tira um PDF ou um SAF-T até ela voltar.** Consultar continua a funcionar. Se não o quiseres pagar, salta o passo 4: perdem-se os últimos segundos, desde que o programa do passo 2 esteja a correr. Ninguém te avisa se ele parar.
+
+**Só guarda o que está no Postgres.** Copia à parte, sempre que mudarem, as chaves, os ficheiros de configuração do programa e do Postgres, o de `OPEN_FATURA_COMPANIES` e os das palavras-passe.
+
+A outra máquina precisa dos programas do Postgres 18, e fica com os dados de todas as empresas. Protege-a como ao servidor, e liga as duas por uma rede privada ou um túnel.
+
+**1. No servidor**, como administrador do Postgres, cria uma conta só para isto e um lugar onde o Postgres guarda o que a outra máquina ainda não tem:
+
+```sql
+create role copia login replication;
+\password copia
+select pg_create_physical_replication_slot('copia', true);
+```
+
+No `pg_hba.conf`, deixa-a entrar da outra máquina, com `host replication copia <endereço dela>/32 scram-sha-256`. No `postgresql.conf`, `listen_addresses = 'localhost,<endereço do servidor na rede privada>'`. Sem o `localhost`, o programa deixa de chegar ao Postgres. Reinicia o Postgres.
+
+**2. Na outra máquina**, cria a pasta `/copias/registo`, e no `~/.pgpass` a linha `<servidor>:5432:*:copia:<palavra-passe>`. Deixa este programa sempre a correr, com o systemd ou o launchd a arrancá-lo outra vez se parar:
+
+```sh
+pg_receivewal --synchronous --slot=copia --directory=/copias/registo \
+    --dbname='host=<servidor> user=copia application_name=copia'
+```
+
+**3. Também aí, faz uma cópia inteira**, com o programa do passo 2 a correr. Repete-a todas as semanas, numa pasta nova:
+
+```sh
+pg_basebackup --checkpoint=fast --write-recovery-conf \
+    --host=<servidor> --username=copia --pgdata=/copias/base-<data>
+```
+
+O `--write-recovery-conf` é o que protege quem recupera com pressa: a cópia arranca só para ler, e não emite nada até tu dizeres.
+
+**4. No servidor, passa a esperar por ela:**
+
+```sql
+alter system set wal_sender_timeout = '10s';
+alter system set synchronous_standby_names = 'copia';
+select pg_reload_conf();
+```
+
+Uns segundos depois, confirma:
+
+```sql
+select application_name, sync_state from pg_stat_replication;
+```
+
+Tem de aparecer `copia` com `sync`. Se ao fim de um minuto não aparecer, desfaz com `alter system reset synchronous_standby_names` e `select pg_reload_conf()`, ou ninguém grava. O `wal_sender_timeout` faz o Postgres dar pela falta dela em 10 segundos, também quando a rede cai. Sem ele, demora um minuto.
+
+**Quando a outra máquina pára:**
+
+- **Quem tenta gravar recebe `second_copy_stopped`**, que manda avisar-te. Os registos dizem `Postgres waits for another machine, and it isn't there`. Os comandos de quem instala dizem o mesmo e não fazem nada. Se ela parar a meio de um, ele di-lo ao fim de uns 10 segundos e fica à espera: não o interrompas.
+- **O que estava a ser gravado nesse momento** recebe `internal_error` ao fim de 10 a 20 segundos, porque ninguém sabe se fica feito. Quando a máquina voltar, o Postgres acaba-o. Repetir o mesmo pedido dá o mesmo documento. Quem não quiser esperar e passar a fatura noutro sítio pode ficar com duas.
+- **Se mais de nove empresas estavam a gravar nesse momento**, as outras podem ficar esse tempo sem consultar.
+- **Não reinicies o Postgres nem uses o `pg_terminate_backend`** enquanto ela não voltar. O que estava à espera ficava gravado só no servidor.
+- **O disco do servidor pode encher**, porque ele guarda tudo o que ela ainda não tem. Vigia-o, e não a deixes parada durante dias.
+- **Para voltar a emitir sem ela**, desfaz o passo 4. A partir daí, o que se emitir está só no servidor. Se ela não voltar, corre também `select pg_drop_replication_slot('copia')`, ou o disco continua a encher. Para a ligar outra vez, começa no `select` do passo 1, com uma pasta de registo vazia.
+
+Com duas máquinas dessas, basta uma responder: cada uma com o seu nome e o seu lugar, e `synchronous_standby_names = 'ANY 1 (copia, copia2)'`.
+
+**Para recuperar**, usa uma máquina com o mesmo sistema operativo, a mesma versão do Postgres e a mesma configuração, sobretudo o `max_connections`: com menos, o Postgres não arranca. O `serve` fica parado até ao fim.
+
+1. Com o Postgres parado, põe uma cópia da última `/copias/base-<data>` no lugar da pasta de dados dele, e uma cópia de `/copias/registo` ao lado. As duas têm de ser da conta com que o Postgres corre.
+2. Na cópia do registo, tira o `.partial` ao fim do nome do último ficheiro.
+3. No `postgresql.auto.conf` da pasta de dados, apaga a linha de `synchronous_standby_names`, se existir, e acrescenta `restore_command = 'cp "/<cópia do registo>/%f" "%p"'`.
+4. Arranca o Postgres e, como administrador, pergunta-lhe até que hora chegou:
+
+   ```sql
+   select pg_last_xact_replay_timestamp() at time zone 'Europe/Lisbon';
+   ```
+
+   **Tem de ser depois da última fatura que alguém recebeu**, seja de que empresa for. Tudo se repõe pela ordem em que foi gravado, por isso não falta nada anterior a essa hora. Confirma-o com o último PDF ou email que encontrares, na base de dados dessa empresa:
+
+   ```sql
+   select document_number, saved_at at time zone 'Europe/Lisbon' from documents order by saved_at desc limit 5;
+   ```
+
+   **Se a fatura não aparecer, não passes daqui**: os números das que faltam seriam usados outra vez. Pára o Postgres, revê os passos 1 a 3 e arranca-o outra vez. Os registos dele dizem até onde leu: a última linha `restored log file "<nome>" from archive` tem de ter o nome do último ficheiro do registo.
+
+   Uma hora vazia só está certa se nada se gravou depois da cópia inteira. Nesse caso, a fatura aparece e essa linha também.
+5. Só então, deixa-o gravar: `select pg_promote();`
+6. Em cada empresa, segue [Repor uma cópia](#repor-uma-cópia) a partir do `use-restored-copy`. O programa não consegue provar que as faturas estão lá todas, e por isso encerra as séries como em qualquer reposição. Antes de confirmar, compara o último número que ele mostra com a última fatura enviada.
+7. Volta a ligar a outra máquina, do `select` do passo 1 até ao passo 4, com uma pasta de registo vazia. Até lá, estás sem segunda cópia.
+
+**Continua a fazer as cópias com o `pg_dump`.** Esta segue o servidor em tudo, incluindo o que lá se estragar por engano.
+
+**O disco da outra máquina também enche, e então ninguém emite.** Depois de cada cópia inteira, apaga as que já não queres e o registo anterior à mais antiga que guardas. O nome a dar ao [`pg_archivecleanup`](https://www.postgresql.org/docs/18/pgarchivecleanup.html) está na linha `START WAL LOCATION` do `backup_label` dessa cópia, entre parênteses:
+
+```sh
+pg_archivecleanup /copias/registo <nome>
+```
+
+Um teste emite, pára a outra máquina, apaga o servidor e recupera tudo, a cada mudança do programa (`servidor/tests/second_copy.rs`). As duas máquinas são lá duas pastas: ensaia-o uma vez com as tuas.
 
 ### Repor uma cópia
 
@@ -615,7 +712,7 @@ Vem da tabela do contrato, por isso um pedido novo não entra sem isto:
 | O corpo chega em 30 segundos. O de um rascunho tem 2 minutos, e não pode parar mais de 15 segundos | `try_again` |
 | Há menos de 128 rascunhos a chegar e memória para este, e menos de 64 pedidos a ser respondidos | `try_again` |
 
-- **Um pedido que começou acaba sempre**, mesmo que a ligação caia ou que a pessoa desista. Ao fim de 55 segundos sem resultado, a resposta é `internal_error`, mas o trabalho continua. A exceção é um [ficheiro SAF-T](#o-ficheiro-saf-t), que só serve a quem o espera. Esse prazo é um só para conferir a sessão, esperar por um lugar e responder, e não conta a chegada do corpo. O que não acabar em 5 minutos já não acaba, porque o Postgres desapareceu: desiste-se, como quando a ligação cai.
+- **Um pedido que começou acaba sempre**, mesmo que a ligação caia ou que a pessoa desista. Ao fim de 55 segundos sem resultado, a resposta é `internal_error`, mas o trabalho continua. A exceção é um [ficheiro SAF-T](#o-ficheiro-saf-t), que só serve a quem o espera. Esse prazo é um só para conferir a sessão, esperar por um lugar e responder, e não conta a chegada do corpo. O que não acabar em 5 minutos já não acaba, porque o Postgres desapareceu: desiste-se, como quando a ligação cai. Se for [a outra máquina](#guardar-tudo-noutra-máquina) que parou, desiste-se ao fim de 10 a 20 segundos.
 - **Um corpo recusado lê-se até ao fim**, até 16 MB, sem o guardar. Sem isso, o browser ainda estava a enviar quando a ligação fechava, e a pessoa nunca sabia o motivo.
 - **Os 8 lugares são da pessoa em cada empresa, e não da sessão**, porque qualquer um pode entrar muitas vezes. Contam desde que a sessão é conferida até a resposta sair toda. Como um rascunho tem no máximo 2 MB, os de uma pessoa nunca ocupam mais de 16 MB. Um PDF pode ter até 64 MB, e quem o lê devagar fica com o lugar ocupado até ao fim.
 - **Quem já entrou tem sempre lugares.** Dos 64, os pedidos sem sessão só usam 16, e conferir as sessões outros 16. Usar um convite conta como pedido sem sessão, mesmo para quem já entrou. Ver em que empresas se entrou e sair de todas contam com as sessões a conferir.

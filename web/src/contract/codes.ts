@@ -4,7 +4,7 @@
 import type { Code, Problem, WithholdingKind } from './types.ts'
 
 /** What any request can have for an answer. */
-export const commonCodes = ['invalid_request', 'other_site', 'too_large', 'internal_error', 'try_again', 'company_unavailable'] as const satisfies readonly Code[]
+export const commonCodes = ['invalid_request', 'other_site', 'too_large', 'internal_error', 'try_again', 'company_unavailable', 'second_copy_stopped'] as const satisfies readonly Code[]
 
 /** What the server says about a text that isn't whole. It still needs the field. */
 export const invalidCharacters: Problem & { code: 'invalid_fields' } = {

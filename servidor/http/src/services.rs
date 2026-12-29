@@ -2,6 +2,7 @@
 //! What the requests use, and what runs without anyone asking. The reasons why the program doesn't start
 //! are in Portuguese, with what to do. Nothing that Postgres says goes in them.
 
+use crate::answer::{Failure, busy};
 use crate::companies::{Said, Wrong};
 use crate::config::{Database, Outside};
 use crate::keys::{NOTHING_TO_COMPARE, TO_CONFIRM};
@@ -12,9 +13,10 @@ use crate::serve::Limits;
 use open_fatura_motor::{PublicKey, SignatureError};
 use open_fatura_servidor::{
     Access, CheckError, Checker, IssueError, Issuer, Keys, Passwords, PrintingProgram, Producer,
-    SessionLimits, SigningProgram, WrongKey, finds_mistakes, has_signed, is_migrated, migrate,
-    migrate_copy, registered_keys, restorations,
+    SecondCopy, SessionLimits, SigningProgram, WrongKey, finds_mistakes, has_signed, is_migrated,
+    migrate, migrate_copy, registered_keys, restorations, second_copy,
 };
+use open_fatura_servidor_contract::Code;
 use sqlx::migrate::MigrateError;
 use sqlx::postgres::{PgConnectOptions, PgConnection, PgPool, PgPoolOptions};
 use sqlx::{Connection, Error};
@@ -26,6 +28,7 @@ use std::str::FromStr;
 use std::sync::{Arc, Once};
 use std::time::{Duration, Instant};
 use tokio::select;
+use tokio::sync::Semaphore;
 use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
@@ -54,6 +57,8 @@ pub(crate) const TOO_SLOW: &str =
 /// What it takes to see whether a database can be used. Nobody waits for it in a request.
 const CHECK_TAKES: Duration = Duration::from_secs(30);
 const BETWEEN_ATTEMPTS: Duration = Duration::from_secs(1);
+/// How long something that is being saved waits for another machine that isn't there.
+const WAIT_FOR_COPY: Duration = Duration::from_secs(10);
 pub(crate) const LITTLE: Duration = Duration::from_secs(10);
 const SAY_AGAIN: Duration = Duration::from_secs(60);
 
@@ -228,6 +233,8 @@ pub(crate) async fn connect_to_all(prefix: &Database) -> bool {
 /// What the requests of a company use.
 pub(crate) struct Services {
     pub access: Access,
+    /// All the connections but one, or whoever saves could leave none to whoever only looks.
+    writing: Semaphore,
     pub issuer: Issuer,
     pub printing: Arc<PrintingProgram>,
     pub temporary: PathBuf,
@@ -242,6 +249,7 @@ impl Services {
         let issuer = Issuer::new(app, common.keys.clone(), signer, common.producer.clone()).await;
         Ok(Self {
             access: access.sharing(&common.passwords),
+            writing: Semaphore::new(CONNECTIONS as usize - 1),
             issuer: issuer.map_err(|error| refused(&error, APP))?,
             printing: Arc::clone(&common.printing),
             temporary: common.temporary.clone(),
@@ -250,6 +258,51 @@ impl Services {
 
     pub async fn close(&self) {
         self.access.close().await;
+    }
+
+    /// Does something that saves. If Postgres waits for another machine, and it stops, never for long: only some companies
+    /// can be open, and the others need the place. Postgres still waits, and ends it when that machine comes back.
+    ///
+    /// Then what `holds` a connection until the end leaves one for whoever only looks. Printing holds none while it draws.
+    pub async fn save<T>(
+        &self,
+        holds: bool,
+        saving: impl Future<Output = Result<T, Failure>>,
+    ) -> Result<T, Failure> {
+        match self.access.second_copy().await {
+            Ok(SecondCopy::There) => {}
+            Ok(SecondCopy::Stopped) => {
+                return Err(Failure::from(Code::SecondCopyStopped)
+                    .because("Postgres waits for another machine, and it isn't there"));
+            }
+            // If nobody can tell, saving finds out.
+            Ok(SecondCopy::NotNeeded) | Err(_) => return saving.await,
+        }
+        let _place = if holds {
+            let place = timeout(WAIT_FOR_CONNECTION, self.writing.acquire()).await;
+            let Ok(Ok(place)) = place else {
+                return Err(busy().because("others are saving in this company"));
+            };
+            Some(place)
+        } else {
+            None
+        };
+        let stopped = async {
+            loop {
+                sleep(WAIT_FOR_COPY).await;
+                if matches!(self.access.second_copy().await, Ok(SecondCopy::Stopped)) {
+                    break;
+                }
+            }
+        };
+        select! {
+            biased;
+            saved = saving => saved,
+            // It can still be saved later, so nobody can say that it wasn't.
+            () = stopped => Err(Failure::internal(
+                "Postgres waits for another machine, which stopped, and may save it when that one comes back",
+            )),
+        }
     }
 }
 
@@ -504,9 +557,50 @@ pub(crate) fn refused_owner(error: &Error) -> String {
     refused(error, OWNER)
 }
 
+/// Before whatever saves something without a person of a company. If nobody can tell, saving finds out.
+pub(crate) async fn has_copy(owner: &mut PgConnection) -> Result<(), String> {
+    match second_copy(owner).await {
+        Ok(SecondCopy::Stopped) => Err("A cópia noutra máquina parou, e o Postgres não grava nada sem ela. Ligue-a, ou veja em \
+             docs/servidor-http.md como gravar sem ela."
+            .into()),
+        _ => Ok(()),
+    }
+}
+
+/// Does something for whoever installs the program, and says it if the other machine stops half way: Postgres waits, and
+/// they would see nothing.
+pub(crate) async fn tell_if_stuck<T>(
+    database: &Database,
+    every: Duration,
+    doing: impl Future<Output = T>,
+    tell: impl Fn(&str),
+) -> T {
+    let watching = async {
+        loop {
+            sleep(every).await;
+            if let Ok(mut owner) = owner_of_any(&database.named(COMMON)).await
+                && has_copy(&mut owner).await.is_err()
+            {
+                break;
+            }
+        }
+        tell(
+            "A cópia noutra máquina parou, e o Postgres está à espera dela. Ligue-a, e este comando continua sozinho. \
+             Não o interrompa: o que já mandou gravar pode ficar feito.",
+        );
+        std::future::pending::<()>().await;
+    };
+    select! {
+        biased;
+        done = doing => done,
+        () = watching => unreachable!("it never ends"),
+    }
+}
+
 /// Creates or updates the tables, with the account that owns them.
 pub(crate) async fn update(database: &Database) -> Result<(), String> {
     let mut owner = connect(database, OWNER, Patience::Little).await?;
+    has_copy(&mut owner).await?;
     check_encoding(&mut owner, OWNER).await?;
     not_updated(migrate(&mut owner).await)?;
     say_what_is_missing(&mut owner, database).await;

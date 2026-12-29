@@ -505,6 +505,58 @@ fn run(folder: &Path) -> io::Result<Child> {
         .spawn()
 }
 
+/// The program of Postgres that keeps a copy in another machine. Here it's another folder.
+pub struct Receiver(Child);
+
+impl Receiver {
+    /// Its name is `other`, and what it doesn't have yet stays in the server.
+    pub async fn start(server: &Server) -> Self {
+        let wal = server.folder().join("wal");
+        if !wal.exists() {
+            let slot = "select pg_create_physical_replication_slot('other', true)";
+            server.connect(ADMIN).await.execute(slot).await.unwrap();
+        }
+        Self::named(server, "other", &wal, &["--slot=other"]).await
+    }
+
+    pub async fn named(server: &Server, name: &str, wal: &Path, options: &[&str]) -> Self {
+        fs::create_dir_all(wal).unwrap();
+        let connection = format!(
+            "host={} user={ADMIN} application_name='{name}'",
+            server.folder().display()
+        );
+        let mut receive = Command::new("pg_receivewal");
+        receive
+            .args(["--synchronous", "--dbname", &connection])
+            .args(options)
+            .arg("--directory")
+            .arg(wal);
+        let it = Self(receive.stderr(Stdio::null()).spawn().unwrap());
+        let mut admin = server.connect(ADMIN).await;
+        let there = "select exists (select from pg_stat_replication where state = 'streaming')";
+        let start = Instant::now();
+        loop {
+            let there: bool = sqlx::query_scalar(there)
+                .fetch_one(&mut admin)
+                .await
+                .unwrap();
+            if there {
+                return it;
+            }
+            assert!(start.elapsed().as_secs() < 20, "it never connected");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+}
+
+impl Drop for Receiver {
+    fn drop(&mut self) {
+        // At once, as when a machine loses power.
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
 /// The signing program, in a process of its own, with a key made on the spot.
 pub struct Signing {
     folder: PathBuf,

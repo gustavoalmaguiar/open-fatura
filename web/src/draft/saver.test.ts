@@ -150,7 +150,7 @@ test('what is written while it saves goes in the next request', async () => {
 })
 
 test('a lost answer never asks anything, even if the person went on writing', async () => {
-  for (const trick of ['lose the answer', 'lose the request', 'internal_error', 'try_again'] as const) {
+  for (const trick of ['lose the answer', 'lose the request', 'internal_error', 'try_again', 'second_copy_stopped'] as const) {
     const { server, saver } = start()
     server.tricks = [trick]
     saver.write(withPrice(saver.state.written, '41'))
