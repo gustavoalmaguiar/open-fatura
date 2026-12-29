@@ -477,6 +477,36 @@ async fn numbers_that_are_side_by_side_are_not_one() {
     }
 }
 
+/// Some numbers side by side make nine digits by chance, and then a search with a mistake in a word doesn't find them.
+/// Without a mistake it does, if each number is written as in the record.
+#[tokio::test]
+async fn without_a_mistake_every_number_is_found() {
+    let it = setup().await;
+    add_with(
+        &it,
+        &[
+            ("Hospedaria 101 912 345 678", "A", None),
+            ("Obra 2026 - 12345", "B", None),
+            ("Reforma 2026/123", "D", None),
+            ("Pensão", "101", Some("501234560")),
+        ],
+    )
+    .await;
+    for (text, name) in [
+        ("hospedaria 101", "Hospedaria 101 912 345 678"),
+        ("hospedaria 912 345 678", "Hospedaria 101 912 345 678"),
+        ("obra 2026", "Obra 2026 - 12345"),
+        ("obra 12345", "Obra 2026 - 12345"),
+        ("reforma 2026", "Reforma 2026/123"),
+        ("reforma 123", "Reforma 2026/123"),
+        ("pensao 101", "Pensão"),
+        ("pensao 101 501234560", "Pensão"),
+        ("pensao 101 501 234 560", "Pensão"),
+    ] {
+        assert_eq!(names(&it, text).await, (vec![name.into()], false), "{text}");
+    }
+}
+
 /// The list in the migration is the one of Unicode. If this fails after an update of Rust, there are new numbers, and
 /// they need a new migration. A letter that this Postgres doesn't know yet is still a letter.
 #[tokio::test]
