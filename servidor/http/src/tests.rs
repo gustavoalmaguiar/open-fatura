@@ -578,7 +578,8 @@ async fn every_request_of_the_contract_has_an_answer() {
             | Request::GetCorrectable
             | Request::CancelDocument
             | Request::GetReceipt => "not_found",
-            Request::IssueReceipt => "invalid_receipt",
+            // What the person saw comes before what is wrong with it.
+            Request::IssueReceipt => "receipt_changed",
             Request::GetSession
             | Request::ListSessions
             | Request::SignOutOfAll

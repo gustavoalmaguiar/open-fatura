@@ -76,8 +76,9 @@ const RECEIPT: &str = "
             12.30, repeat('a', 172), 1, sha256(''));
     insert into receipt_payments (company_id, receipt_id, line_number, mechanism, amount, date)
         values ('{C}1', '{C}e', 1, 'TB', 10.00, '2026-03-10');
-    insert into receipt_withholdings (company_id, receipt_id, line_number, kind, description, amount)
-        values ('{C}1', '{C}e', 1, 'IRS', 'Artigo 101.º', 2.30);
+    insert into receipt_withholdings (company_id, receipt_id, line_number, document_id, kind, description,
+            amount)
+        values ('{C}1', '{C}e', 1, '{C}8', 'IRS', 'Artigo 101.º', 2.30);
     insert into receipt_lines (company_id, receipt_id, line_number, document_id, document_number,
             document_date, amount)
         values ('{C}1', '{C}e', 1, '{C}8', 'FT A/1', '2026-03-10', 12.30);
@@ -100,7 +101,8 @@ fn next_receipt() -> String {
         .unwrap();
     format!("insert into receipts {receipt}")
         .replace("'{C}e'", "'{C}f'")
-        .replace("'{C}8', 'FT A/1'", "'{C}9', 'FT A/2'")
+        .replace("'{C}8'", "'{C}9'")
+        .replace("'FT A/1'", "'FT A/2'")
         .replace("1, 'RG A/1', 'AAAA3333-1'", "2, 'RG A/2', 'AAAA3333-2'")
 }
 
@@ -1128,8 +1130,9 @@ async fn a_receipt_only_settles_what_it_can() {
     for late in [
         "insert into receipt_payments (company_id, receipt_id, line_number, mechanism, amount, date)
              values ('{C}1', '{C}f', 2, 'TB', 5.00, '2026-03-11')",
-        "insert into receipt_withholdings (company_id, receipt_id, line_number, kind, description, amount)
-             values ('{C}1', '{C}f', 2, 'IRS', 'x', 5.00)",
+        "insert into receipt_withholdings (company_id, receipt_id, line_number, document_id, kind, description,
+                 amount)
+             values ('{C}1', '{C}f', 2, '{C}9', 'IRS', 'x', 5.00)",
     ] {
         let sql = format!("{document} {receipt} {late}");
         refused(&mut owner, &sql, "issued receipts don't take new lines").await;

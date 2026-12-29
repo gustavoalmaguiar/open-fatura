@@ -1291,8 +1291,8 @@ async fn a_receipt_that_was_changed_stops_the_company() {
         let invoice = it.it.issue().await;
         it.receive(&invoice, "10").await;
         let content = ReceiptContent {
-            payments: vec![it.payment("10")],
-            ..withhold(it.content(&[(&invoice, "20")]), "10")
+            payments: vec![it.payment("11")],
+            ..withhold(it.content(&[(&invoice, "20")]), "9")
         };
         let second = it.issue(&content).await.unwrap().receipt;
         it.cancel(&second).await.unwrap();
