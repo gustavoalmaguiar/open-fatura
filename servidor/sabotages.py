@@ -1603,6 +1603,8 @@ SABOTAGES = [
     ("a stopped Postgres is never told to quit", "servidor/tests/common/mod.rs", "for which in [\"-QUIT\", \"-CONT\"] {", "for which in [\"-QUIT\"] {", ["--test", "failures"]),
     ("nobody says that a Postgres ended by itself", "servidor/tests/common/mod.rs", "        !self.was_stopped && matches!", "        false && matches!", ["--test", "failures"]),
     ("a restart listens to the Postgres from before", "servidor/tests/common/mod.rs", "    if let Err(error) = fs::remove_file(&log)\n", "    if let Err(error) = fs::metadata(&log)\n", ["--test", "failures"]),
+    ("a Postgres that does not end is waited for", "servidor/tests/common/mod.rs", "            if start.elapsed().as_secs() >= 20 {\n", "            if start.elapsed().as_secs() >= 20_000 {\n", ["--test", "failures"]),
+    ("an attempt that was given up goes on", "servidor/tests/common/mod.rs", "                if ended.is_none() {\n", "                if false && ended.is_none() {\n", ["--test", "failures"]),
     ("nobody says why Postgres did not start", "servidor/tests/common/mod.rs", "what.join(\" / \")", "\"\"", ["--test", "failures"]),
     ("nobody says which processes of Postgres are left", "servidor/tests/common/mod.rs", "                let left = self.processes();\n                return", "                let left = Vec::<String>::new();\n                return", ["--test", "failures"]),
     ("a file that nobody waits for goes on", "servidor/http/src/exports.rs", "timeout_at(until.into(),", "timeout_at((until + Duration::from_secs(600)).into(),", ["--lib"]),

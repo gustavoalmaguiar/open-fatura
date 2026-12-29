@@ -328,6 +328,35 @@ async fn a_failure_while_postgres_is_stopped_ends_the_test() {
     assert!(ended, "it waited for a stopped server");
 }
 
+/// The same for one that never hears that the test ended. Here it's a program that ignores it.
+#[tokio::test]
+async fn a_postgres_that_does_not_end_says_so() {
+    let mut server = Server::empty().await;
+    let folder = server.folder().to_owned();
+    server.crash();
+    let mut deaf = std::process::Command::new("sh");
+    deaf.args(["-c", "trap '' INT QUIT; echo ready; exec sleep 100"]);
+    let mut deaf = deaf.stdout(std::process::Stdio::piped()).spawn().unwrap();
+    let mut said = String::new();
+    let mut output = BufReader::new(deaf.stdout.take().unwrap());
+    output.read_line(&mut said).unwrap();
+    assert_eq!(said, "ready\n");
+    let id = deaf.id().to_string();
+    server.put(deaf);
+    let ended = tokio::task::spawn_blocking(move || drop(server));
+    let ended = timeout(Duration::from_secs(60), ended).await.unwrap();
+    let why = ended
+        .unwrap_err()
+        .into_panic()
+        .downcast::<String>()
+        .unwrap();
+    assert!(why.starts_with("Postgres didn't stop in 20 s."), "{why}");
+    // Nothing stays, not even what the one that was killed before had.
+    let is_there = std::process::Command::new("ps").args(["-p", &id]).output();
+    assert!(!is_there.unwrap().status.success());
+    assert!(!folder.exists());
+}
+
 /// Otherwise nobody would know why a test failed in another computer.
 #[tokio::test]
 async fn a_server_that_does_not_start_says_why() {
@@ -341,6 +370,19 @@ async fn a_server_that_does_not_start_says_why() {
     assert!(why.contains("pre-existing shared memory block"), "{why}");
     let left = why.split_once("still there").unwrap().1;
     assert!(left.contains(&survivor), "{why}");
+}
+
+/// The last attempt can still be starting when there is no more time. If it went on, it would take the data, and the next
+/// ones would find it there.
+#[tokio::test]
+async fn an_attempt_that_was_given_up_does_not_start_later() {
+    let mut server = Server::empty().await;
+    server.crash();
+    // Nothing else keeps it from starting.
+    let why = server.restart_in(Duration::ZERO).unwrap_err();
+    assert!(why.contains("still starting"), "{why}");
+    assert_eq!(server.processes(), Vec::<String>::new());
+    server.restart();
 }
 
 #[tokio::test(flavor = "multi_thread")]
