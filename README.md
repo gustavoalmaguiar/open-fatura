@@ -7,7 +7,26 @@ Programa de faturação open source, a começar por Portugal. [Read this in Engl
 
 ## Em que ponto está
 
-O projeto começou em dezembro de 2026. Não há nada para instalar. As dúvidas sobre a lei, com as respostas da AT, estão em [docs/duvidas-at.md](docs/duvidas-at.md). O motor já soma as linhas de um documento e calcula o IVA. Dá os mesmos totais que as 22 faturas com IVA do SAF-T de demonstração da AT, e confirma que as 19 séries desse ficheiro, com 36 documentos assinados, estão completas e por alterar. Escreve o ATCUD e o texto do código QR, conferidos com os sete exemplos da AT. Exporta as faturas para SAF-T, validado com o esquema oficial. Também corre no browser, em cerca de 93 KB comprimidos. Quem assina os documentos é um programa à parte, o único que lê a chave. O que está neste repositório [só serve para testes](docs/assinar-e-imprimir.md), tal como o que faz os PDF. A base de dados já existe e emite faturas de formação: numera, assina e grava numa só operação, e recusa alterar ou apagar o que foi emitido. Também as anula, com o motivo e quem o fez, e emite notas de crédito e de débito. Os totais das de crédito, somados, nunca passam o da fatura. Também corrige só o IVA, quando a taxa estava errada. Emite, assina e anula recibos, com o que o cliente reteve de imposto, e nunca recebe mais do que falta. Faz o PDF de cada fatura, nota e recibo, com a marca de formação e o ATCUD. O dos testes só tem texto: em vez do código QR, leva escrito o que ele diria. Exporta um ano ou um mês para SAF-T, depois de conferir que nada foi alterado. Os recibos também vão nesse ficheiro. As pessoas entram com uma palavra-passe que só elas conhecem, e cada administrador convida quem trabalha na sua empresa. As empresas não partilham nada, nem a base de dados nem a entrada. Na aplicação, só emite, anula ou vê os dados de uma empresa quem lá trabalha e entrou. O programa que vai responder aos ecrãs serve várias empresas, deixa entrar as pessoas em cada uma, grava clientes, artigos e rascunhos, diz o que falta a um rascunho e mostra os documentos. Já há os primeiros ecrãs, para escrever, emitir, corrigir e anular uma fatura de teste, e só numa compilação para experimentar. Como está feita e o que foi medido está em [docs/base-de-dados.md](docs/base-de-dados.md). Para o desenvolveres, com dados inventados, segue os comandos no [AGENTS.md](AGENTS.md#comandos).
+**Ainda não o podes usar.** Não há nada para instalar, e não há faturas reais antes da certificação. O que já funciona só emite documentos de teste, sem valor, numa compilação para experimentar. O projeto começou em dezembro de 2026.
+
+Já funciona, com dados inventados:
+
+- **Contas:** soma as linhas e calcula o IVA. Dá o mesmo que [o ficheiro de demonstração da AT](docs/fontes-da-lei.md#o-que-o-ficheiro-de-demonstração-mostra). Também corre no browser.
+- **Emitir:** guarda clientes, artigos e rascunhos, e diz o que falta a um rascunho. Depois numera, assina e grava numa só operação. O que foi emitido não se altera nem se apaga.
+- **Anular e corrigir:** anula com o motivo e quem o fez. Emite notas de crédito e de débito, também só do IVA, se a taxa estava errada. Os totais das notas de crédito, somados, nunca passam o da fatura.
+- **Recibos:** com o que o cliente reteve de imposto. Nunca recebem mais do que falta.
+- **PDF:** de cada fatura, nota e recibo, com o ATCUD e a marca de formação. Aqui só tem texto, e leva escrito o que o código QR diria.
+- **SAF-T:** um ano ou um mês, com os recibos, validado com o esquema oficial. Confere primeiro se nada foi alterado.
+- **Pessoas e empresas:** cada pessoa entra com a sua palavra-passe, e um administrador convida quem trabalha na empresa. As empresas não partilham nada, e só vê os dados de uma quem lá trabalha.
+- **Ecrãs:** os primeiros, para escrever, emitir, corrigir e anular uma fatura de teste.
+
+Quem assina os documentos é um programa à parte, o único que lê a chave. O que está neste repositório, tal como o que faz os PDF, [só serve para testes](docs/assinar-e-imprimir.md).
+
+Para saberes mais:
+
+- [as dúvidas sobre a lei](docs/duvidas-at.md), com as respostas da AT;
+- [como está feito e o que foi medido](docs/base-de-dados.md);
+- [os comandos para o desenvolveres](AGENTS.md#comandos), com dados inventados.
 
 ## O que queremos fazer
 
