@@ -1219,6 +1219,7 @@ export const examples = {
     },
     "body": {
       "confirmed": [],
+      "original_printed": true,
       "original_recovered": true,
       "reason": "Cliente errado"
     },
@@ -1556,6 +1557,7 @@ export const examples = {
     },
     "body": {
       "confirmed": [],
+      "original_printed": true,
       "original_recovered": true,
       "reason": "Passado ao cliente errado"
     },

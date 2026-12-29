@@ -1322,9 +1322,14 @@ pub struct ExportedFile {
 pub struct CancelDocument {
     /// Up to 50 characters, for SAF-T (Portaria n.º 302/2016, annex I, 4.1.4.3.3 and 4.4.4.9.3).
     pub reason: String,
+    /// The `original_printed` that the person saw, or `true` if they say that it left: after restoring a backup, the
+    /// server may not know. If someone took the original in the meantime, nothing is cancelled
+    /// (`original_was_printed`): this person was never asked where it is.
+    pub original_printed: bool,
     /// The person says that the original never got to the customer, or came back. It can't stay with
     /// them (AT, frequently asked question 2764). Asking the same of a receipt is our choice
-    /// (docs/duvidas-at.md, 5.13).
+    /// (docs/duvidas-at.md, 5.13). It's only asked for if `original_printed`. Otherwise it's `false`: nobody
+    /// has to say that something came back if it never left.
     pub original_recovered: bool,
     /// The warnings that the person saw and accepted.
     pub confirmed: Vec<Warning>,

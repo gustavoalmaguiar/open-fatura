@@ -204,15 +204,23 @@ Nos cêntimos, cada linha leva a diferença que faz no total da sua taxa, e não
 
 Anula-se um documento que foi "invalidamente emitido". O original não pode ficar com o cliente, e uma 2.ª via tirada depois tem de dizer que está anulado ([perguntas frequentes da AT](https://info.portaldasfinancas.gov.pt/pt/apoio_contribuinte/questoes_frequentes/Pages/faqs-00082.aspx), 2764). O documento não muda e o número não volta a ser usado.
 
+A mesma pergunta manda guardar o original no arquivo de quem o emitiu. O programa não guarda o PDF: quem o recuperar, em papel ou em ficheiro, é que o arquiva. Que ele não pode ficar com o cliente só o encontrámos aí. O Despacho n.º 8632/2014 não o diz, nem os artigos do Código do IVA sobre faturas e regularizações. O [Ofício-Circulado n.º 25131/2026](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/instrucoes_administrativas/Documents/Oficio-circulado-25131-2026.pdf) manda anular sem falar do original, e só nas faturas de tipografia quer todos os exemplares em arquivo.
+
 1. **Bloqueia o documento**, e antes dele a fatura, se for uma nota. Quem quiser anular o mesmo espera. A hora lê-se depois disso.
 2. **Confirma quem pede.** Só um administrador da empresa anula.
 3. **Confere o documento.** Se foi alterado, a empresa pára e nada se anula. Se já estava anulado, devolve a anulação que existe, mesmo que o motivo agora seja outro. Se tiver notas ou recibos por anular, recusa. A lei só o diz das notas ([dúvida 5.12](duvidas-at.md)).
-4. **Pede confirmação de que o original não ficou com o cliente**, que fica em `audit_log`.
+4. **Pede confirmação de que o original não ficou com o cliente**, se alguém o descarregou, e isso fica em `audit_log`. Se quem anula viu que ninguém o tinha e entretanto alguém o tirou, recusa, porque não lhe perguntaram por ele. Se ninguém o tirou, não exige nada, e o registo diz isso mesmo.
 5. **Confirma que o motivo cabe no SAF-T:** entre 1 e 50 caracteres, e não só espaços.
 6. **Se o relógio estiver atrasado, pede confirmação** de que a hora está certa, que também fica em `audit_log`. Vem depois do que a pessoa tem de corrigir, para ninguém confirmar e ser recusado a seguir.
 7. **Grava** a anulação e o seu registo em `audit_log`, na mesma transação, através de uma função da base de dados.
 
 `Issuer::issue` devolve sempre o documento juntamente com a anulação, se houver. Assim, quem voltar a pedir uma fatura anulada fica a saber.
+
+**O que o registo do original não garante:**
+
+- **Depois de repor uma cópia de segurança, "nunca saiu" pode não ser verdade.** O que se registou depois da cópia perdeu-se. Um original que saiu nesse intervalo parece que nunca saiu: ninguém pergunta por ele ao anular, e o PDF seguinte volta a dizer que é o original. Antes de anular, quem repôs a cópia tem de perguntar ao cliente. Se ele o tinha e já o devolveu ou apagou, a anulação aceita que a pessoa o diga, e o registo guarda-o com `not in this log`.
+- **Nas anulações anteriores à migração `0024_cancelled_original.sql`, a confirmação pode ser falsa.** O registo dizia sempre que o cliente não tinha o original, mesmo que ninguém o tivesse descarregado. Essas linhas não mudam, porque `audit_log` não se altera. Para saber se havia original, procura-se `printed the original` do mesmo documento, ou `printed the original receipt` do mesmo recibo. Antes da `0021_receipt_originals.sql`, os recibos não tinham PDF, por isso nenhum tinha original.
+- **Não distingue "nunca lhe chegou" de "devolveu".** Nos dois casos diz só que o cliente não tem o original.
 
 ## Passar um recibo
 

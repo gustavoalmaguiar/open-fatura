@@ -135,6 +135,7 @@ pub(crate) fn reference(it: DocumentReference) -> contract::DocumentReference {
 pub(crate) async fn cancel_document(issuer: &Issuer, asked: &Asked) -> Result<Answer, Failure> {
     let contract::CancelDocument {
         reason,
+        original_printed,
         original_recovered,
         confirmed: warnings,
     } = asked.body()?;
@@ -144,12 +145,12 @@ pub(crate) async fn cancel_document(issuer: &Issuer, asked: &Asked) -> Result<An
         session: asked.session()?,
         document: asked.id()?,
         reason: &reason,
+        original_printed,
         original_recovered,
         confirmed: &confirmed(&warnings),
     };
     let cancellation = issuer.cancel(request).await;
-    let cancellation = cancellation
-        .map_err(|error| refused_cancellation(error, company, &reason, original_recovered));
+    let cancellation = cancellation.map_err(|error| refused_cancellation(error, company, &reason));
     Answer::json(&cancelled(cancellation?))
 }
 

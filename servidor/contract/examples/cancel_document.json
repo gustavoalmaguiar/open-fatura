@@ -4,6 +4,7 @@
   "query": null,
   "body": {
     "reason": "Cliente errado",
+    "original_printed": true,
     "original_recovered": true,
     "confirmed": []
   },

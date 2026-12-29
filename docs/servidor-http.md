@@ -716,6 +716,7 @@ O programa compila-se com um perfil próprio, `servidor`. No `release`, um `pani
 | Repete | O mesmo recibo outra vez, ou duas vezes ao mesmo tempo | dá o mesmo recibo, e só há um |
 | Repete | `checkReceipt` de um recibo que já foi emitido, porque a página se perdeu | `already_issued`, mesmo com o mesmo conteúdo. O ecrã lê-o com `getReceipt` |
 | Repete | O mesmo documento, valor e dia noutro recibo | pede confirmação, com cada linha repetida |
+| Encontra | Alguém descarrega o original com a página de anular aberta | `original_was_printed`, e nada se anula |
 | Acaba | Anular um recibo sem motivo e sem confirmar o original | os dois erros de uma vez, como numa fatura |
 | Encontra | Anular uma fatura com notas ou com recibos, ou uma nota com que outras contam | `has_notes`, `has_receipts` ou `has_later_notes`, e nada se anula |
 | Encontra | Quem não é administrador tenta anular | `not_allowed` |
