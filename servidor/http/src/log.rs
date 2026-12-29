@@ -248,8 +248,8 @@ pub(crate) fn company_lost(company: Uuid, is_there_unread: bool) {
             "Pode ser uma das que não se conseguem ler: veja primeiro essas, e não reponha nenhuma cópia até saber."
         }
         false => {
-            "Se mudou de nome ou ficou noutro servidor, traga essa. Se só houver uma cópia, não emita nada nela antes \
-             de ler o que lhe falta. Só se foi apagada ou posta de lado de propósito, tire a linha dela do ficheiro. Está em \
+            "Se mudou de nome ou ficou noutro servidor, traga essa. Se só houver uma cópia, reponha-a e corra: \
+             open-fatura use-restored-copy. Só se foi apagada ou posta de lado de propósito, tire a linha dela do ficheiro. Está em \
              docs/servidor-http.md, em Uma empresa que desaparece."
         }
     };

@@ -334,6 +334,25 @@ Só a última linha deixa dúvidas, e só enquanto a versão estiver em `signing
 
 Para as que não têm, procura a prova no primeiro e no último documento de cada série, para não atrasar quem está à espera: com 1000 empresas e 10 mil séries, demora 0,9 s na máquina das [medições](#medições). Se não a encontrar, a empresa não abre. Uma chave antiga que só apareça a meio das séries encontra-se na verificação de todos os documentos, que também não pára ninguém por isso.
 
+### Uma cópia reposta
+
+A tabela `this_database` tem uma só linha, com o que só esta base pode dizer de si. Se não bater certo, é uma cópia: um trigger recusa documentos, anulações, recibos e sessões, e as sessões que vieram nela não valem. É a base de dados que o faz, por isso uma ligação que já estivesse aberta também não passa.
+
+| Guarda | Deixa de bater certo quando |
+|---|---|
+| Que transação gravou a linha | A linha foi gravada outra vez, que é o que faz o `pg_restore`, mesmo só com as linhas |
+| O identificador da base de dados | Foi criada a partir de outra, com `template` |
+| O identificador da tabela | As tabelas foram criadas outra vez |
+| A linha de tempo do Postgres | Alguém recuperou os ficheiros do servidor inteiro, ou promoveu uma réplica |
+
+- **Arrumar a tabela** (`vacuum full`, `cluster`, `reindex`) ou mudar o nome à base não conta.
+- **Depois do `pg_upgrade`, a linha de tempo recomeça em 1.** Aceita-se, porque uma recuperação só a faz subir, e o `serve` toma nota ao abrir a empresa.
+- **Quem grava a linha é a função que cria a empresa.** Se fosse um trigger, bastava repor as linhas em tabelas novas para tudo parecer certo.
+- **Uma migração que regrave esta tabela fecha todas as empresas.**
+- **Os triggers também podem faltar numa cópia.** Por isso, o comando compara tabelas, regras, triggers, políticas e funções com os de uma base vazia, feita na altura.
+
+O que se faz a seguir está em [servidor-http.md](servidor-http.md#repor-uma-cópia), e a função em `servidor/src/restored.rs`.
+
 ## Exportar o SAF-T
 
 `Issuer::export_saft` escreve o ficheiro de um ano ou de um mês completo ([Portaria n.º 302/2016](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Portaria_302_2016.pdf), anexo I, 1, alíneas c) e i)). Só exporta um administrador da empresa ou quem tem o papel de só ler, e só escolhe o período: não pode deixar de fora séries nem tipos de documento (Despacho, 2.6.4 e 3.3.1).

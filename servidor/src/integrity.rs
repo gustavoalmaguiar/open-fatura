@@ -492,6 +492,18 @@ impl Checker {
             .collect())
     }
 
+    /// Whether this is the database where the last documents were issued, and not a copy of it
+    /// ([`use_restored_copy`](crate::use_restored_copy)). Creating the company is what writes it down, so before that
+    /// there is nothing to know.
+    pub async fn knows_its_database(&self) -> Result<bool, sqlx::Error> {
+        if self.companies().await?.is_empty() {
+            return Ok(true);
+        }
+        sqlx::query_scalar("select keep_lower_timeline()")
+            .fetch_one(&self.pool)
+            .await
+    }
+
     /// Looks at the first and the last document of each series, and not at all of them, because the program
     /// waits for it. Gives the versions that are still in doubt.
     async fn look_for_proof(&self) -> Result<BTreeSet<u32>, sqlx::Error> {
@@ -623,9 +635,28 @@ impl Checker {
     /// Gives the first problem of each series, the keys that never signed anything, and the first problem of each
     /// of the other things that are checked. It's empty if everything is intact.
     pub async fn verify(&self, company: Uuid) -> Result<Vec<String>, IssueError> {
+        let Some(found) = self.look_over(company).await? else {
+            return Ok(Vec::new());
+        };
+        if found.problems.is_empty() {
+            return found.answer();
+        }
+        found.stop(begin(&self.pool, company).await?, company).await
+    }
+
+    /// The same, for a copy that isn't used yet. Nothing is written in it: with half of it missing, whoever puts it
+    /// back needs another copy, and not a stopped company.
+    pub async fn verify_copy(&self, company: Uuid) -> Result<Vec<String>, IssueError> {
+        match self.look_over(company).await? {
+            Some(found) => found.answer(),
+            None => Ok(Vec::new()),
+        }
+    }
+
+    async fn look_over(&self, company: Uuid) -> Result<Option<Found>, IssueError> {
         let tx = snapshot(&self.pool, company).await?;
         let Err(mut found) = check_snapshot(&self.keys, tx, Reach::Database).await else {
-            return Ok(Vec::new());
+            return Ok(None);
         };
         // Apart from that transaction, because after an error Postgres answers nothing more in it.
         let registered = sqlx::query_scalar("select version from signing_keys")
@@ -639,10 +670,7 @@ impl Checker {
                 }
             }
         }
-        if found.problems.is_empty() {
-            return found.answer();
-        }
-        found.stop(begin(&self.pool, company).await?, company).await
+        Ok(Some(found))
     }
 }
 
@@ -726,8 +754,8 @@ async fn check_everything(
 }
 
 /// What the log says that there is, and isn't there. It's the only place that knows about the last document of a
-/// series, if the series also forgot it.
-const LOGGED: [(&str, &str); 2] = [
+/// series, if the series also forgot it. And what was issued in a series that was closed.
+const LOGGED: [(&str, &str); 3] = [
     (
         "the log of the documents",
         "select 'the document ' || coalesce(min(a.document_id::text), '?')
@@ -752,6 +780,19 @@ const LOGGED: [(&str, &str); 2] = [
                      and to_jsonb(s) @> (a.details - 'series_id')
              )
          order by 1 limit 1",
+    ),
+    (
+        "the closed series",
+        "select 'the document ' || i.document_number || ' was issued after its series was closed'
+         from series s join (
+             select series_id, document_number, saved_at from documents
+                 where company_id = current_company()
+             union all
+             select series_id, document_number, saved_at from receipts
+                 where company_id = current_company()
+         ) i on i.series_id = s.id
+         where s.company_id = current_company() and i.saved_at > s.closed_at
+         order by i.saved_at limit 1",
     ),
 ];
 

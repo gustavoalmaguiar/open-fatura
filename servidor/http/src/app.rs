@@ -290,7 +290,7 @@ async fn wait_to_check(
 /// It can be asked again, but maybe it never works: the next look at the databases finds out.
 fn doubt(companies: &Companies, company: Option<Uuid>, failure: Option<&Failure>) {
     if let (Some(company), Some(failure)) = (company, failure)
-        && failure.problem.code == Code::TryAgain
+        && [Code::TryAgain, Code::CompanyUnavailable].contains(&failure.problem.code)
     {
         companies.doubt(company);
     }

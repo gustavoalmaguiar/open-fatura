@@ -1491,3 +1491,40 @@ async fn a_missing_company_does_not_leave_the_list_of_sessions() {
     assert!(matches!(ask(two.other).await, Glance::Silent));
     assert!(matches!(ask(Uuid::from_u128(7)).await, Glance::Unknown));
 }
+
+/// An old copy, put back with the program running, only says the identifier. The company still has the same NIF.
+#[tokio::test]
+async fn an_old_copy_does_not_make_anyone_forget_a_nif() {
+    let two = Two::new().await;
+    let companies = &two.server.companies;
+    assert_eq!(companies.with_nif(OTHER_NIF), Some(two.other));
+    let name = format!("open_fatura_{:032x}", 1);
+    let mut admin = two.server.place.postgres.connect_to(&name, ADMIN).await;
+    admin.execute("drop function company_here").await.unwrap();
+    companies.doubt(two.other);
+    companies.look(Patience::None).await.unwrap();
+    assert_eq!(companies.with_nif(OTHER_NIF), Some(two.other));
+}
+
+/// A database that is wrong and says no company could be the one that is missing. Nobody puts back a copy before that.
+#[tokio::test]
+async fn a_wrong_database_without_a_company_could_be_the_missing_one() {
+    let two = Two::new().await;
+    let list = two.server.place.postgres.folder().join("empresas");
+    for company in [two.server.company.id, two.other] {
+        crate::listed::add(&list, company).unwrap();
+    }
+    let name = format!("open_fatura_{:032x}", 1);
+    let mut admin = two.server.place.postgres.connect_to(&name, ADMIN).await;
+    // Its company is gone, and the documents stay.
+    let lose = "set session_replication_role = replica; delete from companies";
+    admin.execute(lose).await.unwrap();
+    let outside = Outside {
+        companies: Some(list),
+        ..two.server.place.outside.clone()
+    };
+    let companies = Companies::open(&outside, common::producer()).await.unwrap();
+    let count = companies.counted();
+    assert_eq!(count.lost, BTreeSet::from([two.other]));
+    assert!(count.is_there_unread());
+}

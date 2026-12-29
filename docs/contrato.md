@@ -137,6 +137,7 @@ Os parecidos vêm todos numa página, 10 no máximo. O que tem algarismos, como 
 | `future_date` | A data. Depois deste documento, a série não aceita outro com uma data anterior |
 | `clock_behind` | A hora do servidor |
 | `unusual_vat_rate`, em cada linha | A região, o tipo de IVA e a taxa |
+| `from_a_copy` | Que o documento não foi já emitido. O rascunho veio de uma [cópia reposta](servidor-http.md#repor-uma-cópia), que não sabe o que saiu depois dela |
 
 **O que `unusual_vat_rate` propõe.** A taxa escrita pode ser a certa. Quem puser 13% numa refeição e deixar o tipo `NOR` engana-se no tipo, e não na taxa. Por isso, o servidor procura primeiro essa taxa em todas as regiões e tipos. O aviso vem no campo que pode estar errado, e `value` traz o que lá ficaria. Se houver mais do que uma hipótese, vêm todas, separadas por vírgulas, e o ecrã oferece-as sem escolher nenhuma. Deixa sempre confirmar como está.
 

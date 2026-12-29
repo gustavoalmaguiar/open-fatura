@@ -23,6 +23,9 @@ pub enum DocumentWarning {
     /// Some line has a VAT rate that isn't the one we know for its region and dates (Código do IVA,
     /// article 18). Confirming it is our choice.
     UnusualVatRate,
+    /// The draft came with a copy of the database, and may have been issued after the copy was made. Issuing it again
+    /// would charge the customer twice.
+    FromACopy,
 }
 
 impl DocumentWarning {
@@ -42,6 +45,7 @@ impl DocumentWarning {
             ProblemCode::FutureDate => Some(Self::FutureDate),
             ProblemCode::ClockBehind => Some(Self::ClockBehind),
             ProblemCode::UnusualVatRate => Some(Self::UnusualVatRate),
+            ProblemCode::FromACopy => Some(Self::FromACopy),
             _ => None,
         }
     }

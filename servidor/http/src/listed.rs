@@ -3,7 +3,7 @@
 //! everything that was in it. So this is a file, outside of it, with one identifier in each line. They say nothing
 //! about whose each company is.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, ErrorKind, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -33,14 +33,14 @@ impl List {
         Self { path, is_reading }
     }
 
-    pub async fn read(&self) -> Result<BTreeSet<Uuid>, String> {
+    pub async fn read(&self) -> Result<Listed, String> {
         if self.is_reading.swap(true, Ordering::AcqRel) {
             return Err(STUCK.into());
         }
         let (done, wait) = oneshot::channel();
         let (path, is_reading) = (self.path.clone(), Arc::clone(&self.is_reading));
         let started = thread::Builder::new().spawn(move || {
-            let read = read(&path);
+            let read = read_all(&path);
             is_reading.store(false, Ordering::Release);
             let _ = done.send(read);
         });
@@ -54,8 +54,22 @@ impl List {
     }
 }
 
-/// The reason why it can't be read is in Portuguese, for the log.
+/// What the file says.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Listed {
+    pub companies: BTreeSet<Uuid>,
+    /// How many times a copy of each one was put back. A company can have several lines, because nobody changes the
+    /// ones that are there, and what counts is the most.
+    pub restored: BTreeMap<Uuid, i32>,
+}
+
+/// Only which companies there should be.
 pub(crate) fn read(path: &Path) -> Result<BTreeSet<Uuid>, String> {
+    read_all(path).map(|it| it.companies)
+}
+
+/// The reason why it can't be read is in Portuguese, for the log.
+pub(crate) fn read_all(path: &Path) -> Result<Listed, String> {
     let text = fs::read_to_string(path).map_err(|error| match error.kind() {
         ErrorKind::NotFound => "O ficheiro de OPEN_FATURA_COMPANIES não existe. Crie-o vazio, por exemplo com touch, e o \
                                 serve diz nos registos que linhas lhe faltam."
@@ -65,16 +79,29 @@ pub(crate) fn read(path: &Path) -> Result<BTreeSet<Uuid>, String> {
         }
         other => format!("Não foi possível ler o ficheiro de OPEN_FATURA_COMPANIES: {other}."),
     })?;
-    let lines = text.lines().enumerate();
-    let lines = lines.filter(|(_, line)| !line.trim().is_empty());
-    let read = |(number, line): (usize, &str)| {
-        // Whatever comes after the identifier is for another version. But with half of one, nobody would know that a
-        // company is missing.
-        let id = line.split_whitespace().next().unwrap_or_default();
-        Uuid::try_parse(id)
-            .map_err(|_| format!("No ficheiro de OPEN_FATURA_COMPANIES, a linha {} não é um identificador de empresa. Corrija-a.", number + 1))
-    };
-    lines.map(read).collect()
+    let mut listed = Listed::default();
+    for (number, line) in (1..).zip(text.lines()) {
+        let mut parts = line.split_whitespace();
+        let Some(id) = parts.next() else {
+            continue;
+        };
+        let wrong = |what: &str| {
+            format!("No ficheiro de OPEN_FATURA_COMPANIES, a linha {number} {what}. Corrija-a.")
+        };
+        // Without a whole one, nobody would know that a company is missing.
+        let id = Uuid::try_parse(id);
+        let id = id.map_err(|_| wrong("não é um identificador de empresa"))?;
+        listed.companies.insert(id);
+        // Anything else after the identifier is for another version.
+        for times in parts.filter_map(|it| it.strip_prefix("restored=")) {
+            let times: i32 = times
+                .parse()
+                .map_err(|_| wrong("tem um restored= sem um número"))?;
+            let most = listed.restored.entry(id).or_default();
+            *most = times.max(*most);
+        }
+    }
+    Ok(listed)
 }
 
 fn open(path: &Path) -> io::Result<File> {
@@ -93,10 +120,27 @@ pub(crate) fn can_add(path: &Path) -> Result<(), String> {
     })
 }
 
-/// In one write, so that two commands at the same time don't mix their lines.
+/// How many times a copy of this company was put back, as the file says.
+pub(crate) fn restored(path: &Path, company: Uuid) -> Result<i32, String> {
+    // Someone could have only just chosen where it is.
+    if path.try_exists().is_ok_and(|it| !it) {
+        return Ok(0);
+    }
+    Ok(read_all(path)?.restored.get(&company).copied().unwrap_or(0))
+}
+
+pub(crate) fn add_restored(path: &Path, company: Uuid, number: i32) -> io::Result<()> {
+    add_line(path, &format!("{company} restored={number}"))
+}
+
 pub(crate) fn add(path: &Path, company: Uuid) -> io::Result<()> {
+    add_line(path, &company.to_string())
+}
+
+/// In one write, so that two commands at the same time don't mix their lines.
+fn add_line(path: &Path, line: &str) -> io::Result<()> {
     let mut file = open(path)?;
-    let mut line = format!("{company}\n");
+    let mut line = format!("{line}\n");
     // Someone could have changed it by hand and left the last line without an end.
     if file.seek(SeekFrom::End(0))? > 0 {
         let mut last = [0];
