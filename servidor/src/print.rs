@@ -394,11 +394,8 @@ fn receipt_sheet(receipt: &Receipt, notices: Vec<String>) -> Result<Sheet, Issue
         let mut sum = Decimal::ZERO;
         for withheld in &of_this {
             sum = add(sum, decimal(&withheld.amount, "WithholdingTaxAmount")?)?;
-            let law = format!("{name}: {}", withheld.description);
-            reasons.push(match of_this.len() {
-                1 => law,
-                _ => format!("{law}, {}", euros(&withheld.amount)?),
-            });
+            // Without its amount, which can't be before the total, and these can.
+            reasons.push(format!("{name}: {}", withheld.description));
         }
         if !of_this.is_empty() {
             after_total.push((name, money(sum)));

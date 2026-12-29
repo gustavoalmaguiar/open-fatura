@@ -320,9 +320,12 @@ impl Program<'_> {
         ];
         let mut sheet = sheet(&hostile);
         sheet.customer = texts(&hostile);
+        // What someone wrote about a note, or about a tax that was withheld.
+        sheet.details = hostile.map(|it| ("Motivo".into(), it.into())).into();
+        sheet.reasons = texts(&hostile);
         let page = self.pages(&sheet).concat();
         for text in hostile {
-            assert_eq!(page.matches(&squeeze(text)).count(), 2, "{text}: {page}");
+            assert_eq!(page.matches(&squeeze(text)).count(), 4, "{text}: {page}");
         }
     }
 

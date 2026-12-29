@@ -1191,7 +1191,7 @@ async fn a_receipt_of_only_the_tax_says_that_nothing_came_in() {
     );
 }
 
-/// One field for each tax (Despacho n.º 8632/2014, 2.2.7), and what each law withheld.
+/// One field for each tax, and no amount before the total (Despacho n.º 8632/2014, 2.2.7).
 #[tokio::test]
 async fn a_receipt_adds_up_what_each_tax_withheld() {
     let mut it = printer().await;
@@ -1200,10 +1200,11 @@ async fn a_receipt_adds_up_what_each_tax_withheld() {
     let receipt = it
         .receive(&lines, |it| {
             it.payments[0].amount = "64.50".into();
-            for (kind, amount) in [("IRS", "20.00"), ("IS", "5.00"), ("IRS", "10.50")] {
+            let withheld = [("IRS", "20.00"), ("IS", "5.00"), ("IRS", "10.50")];
+            for ((kind, amount), law) in withheld.into_iter().zip(1..) {
                 it.withholdings.push(ReceiptWithholding {
                     kind: kind.into(),
-                    description: format!("Lei de {amount}"),
+                    description: format!("Lei {law}"),
                     amount: amount.into(),
                 });
             }
@@ -1214,12 +1215,11 @@ async fn a_receipt_adds_up_what_each_tax_withheld() {
     let sums = ["IRS 30,50 €", "Imposto do Selo 5,00 €", "Recebido 64,50 €"];
     assert_has(after, &sums);
     assert_eq!(after.matches("Retenção na fonte de IRS 30,50 €").count(), 1);
-    let laws = [
-        "IRS: Lei de 20.00, 20,00 €",
-        "IRS: Lei de 10.50, 10,50 €",
-        "Imposto do Selo: Lei de 5.00",
-    ];
+    let laws = ["IRS: Lei 1", "Imposto do Selo: Lei 2", "IRS: Lei 3"];
     assert_has(&page, &laws);
+    for amount in ["20,00 €", "10,50 €"] {
+        assert!(!page.contains(amount), "{amount}: {page}");
+    }
 }
 
 /// Código do IRS, article 101-B(2). It has to be these words, in the receipt.
