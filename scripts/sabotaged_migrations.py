@@ -14,7 +14,9 @@ sabotage has to go to the migration that has that protection today.
 
 Some only count while a migration runs, such as one about the accounts that it asks for, or about rows that older
 versions left. In an empty database they change nothing either. Those are in ONLY_WHILE_MIGRATING, in
-servidor/sabotages.py, and need a test that migrates.
+servidor/sabotages.py, and need a test that migrates. This only sees that they change nothing, so if one of them
+stops breaking anything, only running it says so. And it doesn't compare what is outside of the tables: the settings
+of the accounts, and who can use the database.
 
 It needs the programs of Postgres 18 in the PATH, and 6 GB in /tmp for a while. It starts one server, in a folder of
 its own, and takes a minute or two for all of them.
@@ -51,12 +53,15 @@ class Server:
 
     def __enter__(self):
         data = ["-D", self.folder / "data"]
-        self.run("initdb", *data, "-U", "postgres", "-A", "trust", "-E", "UTF8", "--no-locale", "--no-sync")
         # Nothing has to survive a failure, and to write it all again to the log takes most of the time.
         fast = ["fsync=off", "full_page_writes=off", "wal_level=minimal", "max_wal_senders=0", "max_wal_size=8GB"]
         settings = ["listen_addresses=''", "autovacuum=off", "shared_buffers=128MB", *fast]
         options = " ".join([f"-k {self.folder}", *(f"-c {it}" for it in settings)])
-        self.run("pg_ctl", *data, "-l", self.folder / "log", "-o", options, "-w", "start")
+        try:
+            self.run("initdb", *data, "-U", "postgres", "-A", "trust", "-E", "UTF8", "--no-locale", "--no-sync")
+            self.run("pg_ctl", *data, "-l", self.folder / "log", "-o", options, "-w", "start")
+        except RuntimeError as error:
+            raise SystemExit(f"ERROR: Postgres did not start. A Mac only has room for 32 at a time. {error}") from None
         return self
 
     def __exit__(self, *_):
@@ -91,6 +96,10 @@ class Server:
         text = self.run("pg_dump", "-U", "postgres", "-d", database)
         # These two have a password that is new each time.
         text = re.sub(r"^\\(?:un)?restrict .*$", "", text, flags=re.MULTILINE)
+        # Postgres keeps who can use something in the order in which it was said. When a newer migration says it
+        # again, only the order changes, and that isn't a difference.
+        rights = re.compile(r"^(?:GRANT|REVOKE) .*\n", re.MULTILINE)
+        text = rights.sub("", text) + "".join(sorted(rights.findall(text)))
         return DRAWN.sub("DRAWN", text)
 
 
@@ -188,6 +197,8 @@ def main():
     for name, problem in problems.items():
         print(f"{name}: {problem}")
     if problems:
+        print("The list is in servidor/sabotages.py. After changing one, see that a test notices it, on your computer:")
+        print("    scripts/sabotaged_migrations.py 'its name' && scripts/sabotage.py 'its name'")
         print("If one only counts while a migration runs, it goes in ONLY_WHILE_MIGRATING, with a test that migrates")
     print(f"{len(entries) - len(problems)} of the {len(entries)} sabotages of the migrations break something")
     raise SystemExit(bool(problems))

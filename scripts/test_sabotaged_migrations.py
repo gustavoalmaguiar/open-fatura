@@ -33,6 +33,8 @@ do $$ begin
     if current_user <> 'open_fatura_owner' then raise exception 'not with this account'; end if;
 end $$;
 update notes set kind = 'b' where kind = 'c';
+grant select on notes to reader;
+grant select on notes to writer;
 """,
     TWO: """
 create or replace function price(p_number integer) returns integer language sql as $$ select 10 $$;
@@ -47,6 +49,7 @@ create or replace view totals as select count(*) as total from notes where kind 
 alter table notes drop constraint known_kinds;
 alter table notes add constraint known_kinds check (kind in ('a', 'b', 'c'));
 create or replace trigger never before delete on notes for each row execute function stop();
+grant select on notes to reader;
 """,
 }
 REVOKE = "revoke execute on function rule_of_before from public;\n"
@@ -74,6 +77,8 @@ CASES = {
     "a view that is made again": (ONE, "notes where kind = 'a'", "notes", f"the totals of today, in {TWO}:10"),
     "a constraint that is made again": (ONE, "check (kind in ('a', 'b'))", "check (true)", f"of today, in {TWO}:12"),
     "a trigger that is made again": (ONE, "before update on", "before insert on", f"the never of today, in {TWO}:13"),
+    "who can use something, said again": (ONE, "grant select on notes to reader;\n", "", "breaks nothing"),
+    "who can use something, said once": (ONE, "grant select on notes to writer;\n", "", None),
     "a row": (ONE, "values (1, 'a')", "values (2, 'a')", None),
     "what it asks for": (ONE, "if current_user <> 'open_fatura_owner'", "if false", "ONLY_WHILE_MIGRATING"),
     "what older versions left": (ONE, "update notes set kind = 'b' where kind = 'c';\n", "", "ONLY_WHILE_MIGRATING"),
@@ -88,18 +93,26 @@ class Migrations(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.folder = Path(folder.name)
         (self.folder / "servidor" / "migrations").mkdir(parents=True)
-        self.write("servidor/setup.sql", "create role open_fatura_owner login;")
+        self.write("servidor/setup.sql", "create role open_fatura_owner login; create role reader; create role writer;")
         for file, text in MIGRATIONS.items():
             self.write(file, text)
 
     def write(self, file, text):
         (self.folder / file).write_text(text)
 
-    def look(self, *names, only=(), entries=None):
+    def test_says_so_when_postgres_does_not_start(self):
+        fake = self.folder / "initdb"
+        fake.write_text("#!/bin/sh\necho 'could not create shared memory segment'\nexit 1\n")
+        fake.chmod(0o755)
+        code, said = self.look("a row", PATH=f"{self.folder}:{os.environ['PATH']}")
+        self.assertEqual(code, 1)
+        self.assertRegex(said, r"\AERROR: Postgres did not start\..* could not create shared memory segment\n\Z")
+
+    def look(self, *names, only=(), entries=None, **more):
         entries = entries or [(name, file, old, new, []) for name, (file, old, new, _) in CASES.items()]
         self.write("servidor/sabotages.py", f"ONLY_WHILE_MIGRATING = {set(only)!r}\nSABOTAGES = {entries!r}\n")
         # With the settings of someone who uses another server.
-        environment = {**os.environ, "SABOTAGE_ROOT": str(self.folder), "PGHOST": "/nowhere", "PGDATABASE": "theirs"}
+        environment = {**os.environ, "SABOTAGE_ROOT": str(self.folder), "PGHOST": "/nowhere", "PGDATABASE": "theirs", **more}
         options = {"stdout": subprocess.PIPE, "stderr": subprocess.STDOUT, "text": True, "timeout": 300}
         done = subprocess.run([PROGRAM, *names], env=environment, **options)
         return done.returncode, done.stdout
@@ -116,6 +129,9 @@ class Migrations(unittest.TestCase):
                 elif expected:
                     self.assertIn(expected, lines[0])
         self.assertIn("it goes in ONLY_WHILE_MIGRATING, with a test that migrates", said)
+        # Whoever only sees this in the CI also has to know where the list is, and what to run.
+        self.assertIn("The list is in servidor/sabotages.py", said)
+        self.assertIn("scripts/sabotaged_migrations.py 'its name' && scripts/sabotage.py 'its name'", said)
 
     def test_accepts_the_ones_that_only_count_while_migrating(self):
         names = [name for name, case in CASES.items() if case[3] == "ONLY_WHILE_MIGRATING"]

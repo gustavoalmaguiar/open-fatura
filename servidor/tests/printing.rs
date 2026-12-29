@@ -1250,6 +1250,25 @@ async fn only_the_first_receipt_is_the_original() {
     assert_ne!(one.1, two.1);
     let copy = if one.1 { two.0 } else { one.0 };
     assert_has(&copy, &["2.ª via, não é o original"]);
+    // Nor if someone else is about to get it. Whoever comes next waits, and gets a copy.
+    let receipt = it.receive(&lines, |_| ()).await;
+    let mut first = it.it.server.connect(APP).await;
+    let gets_it = format!(
+        "{}; select from lock_receipt('{1}');
+         insert into audit_log (company_id, user_code, action, details)
+         values ('{2}', 'ana', 'printed the original receipt', jsonb_build_object('document_id', '{1}'))",
+        it.it.company.begin(),
+        receipt.id,
+        it.it.company.id
+    );
+    let gets_it = first.execute(sqlx::raw_sql(AssertSqlSafe(gets_it)));
+    gets_it.await.unwrap();
+    let ends = async {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        first.execute("commit").await.unwrap();
+    };
+    let (printed, ()) = tokio::join!(it.try_print_receipt(receipt.id), ends);
+    assert!(!printed.unwrap().1);
 
     let other = it.receive(&lines, |_| ()).await;
     let company = it.it.company.clone();
