@@ -28,6 +28,8 @@ pub struct Outside {
     pub printing: PathBuf,
     /// The folder with the public keys.
     pub keys: PathBuf,
+    /// The file that says which companies there should be (`listed.rs`).
+    pub companies: Option<PathBuf>,
     /// Where a file waits until it leaves. It's the one of the system, or `TMPDIR`.
     pub temporary: PathBuf,
 }
@@ -95,6 +97,7 @@ struct Variables {
     signing: Option<PathBuf>,
     printing: Option<PathBuf>,
     keys: Option<PathBuf>,
+    companies: Option<PathBuf>,
 }
 
 impl Config {
@@ -138,6 +141,7 @@ impl Config {
             signing: Some(signing),
             printing: Some(printing),
             keys: Some(keys),
+            companies,
         } = variables
         else {
             return Err(format!("Falta:\n  {}.", missing.join(";\n  ")));
@@ -151,6 +155,7 @@ impl Config {
                 signing,
                 printing,
                 keys,
+                companies,
                 temporary: env::temp_dir(),
             },
         })
@@ -165,6 +170,13 @@ impl Database {
             "Falta OPEN_FATURA_DATABASE, a base de dados, como postgres://localhost/open_fatura.".into()
         })
     }
+}
+
+/// The file that says which companies there should be, for the command that creates one.
+pub fn list_of_companies(
+    variables: impl IntoIterator<Item = (OsString, OsString)>,
+) -> Result<Option<PathBuf>, String> {
+    Ok(Variables::read(variables)?.companies)
 }
 
 /// What getting the public keys back from the database needs.
@@ -210,6 +222,7 @@ impl Variables {
                 "SIGNING" => read.signing = Some(value.into()),
                 "PRINTING" => read.printing = Some(value.into()),
                 "KEYS" => read.keys = Some(value.into()),
+                "COMPANIES" => read.companies = Some(value.into()),
                 _ => others.push((name.to_string(), value)),
             }
         }
