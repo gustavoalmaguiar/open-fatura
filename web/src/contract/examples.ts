@@ -495,6 +495,7 @@ export const examples = {
       "ended_exemption": null,
       "price_options": [
         {
+          "changed_on": null,
           "sale": {
             "date": "2026-12-28",
             "discount_percent": "10",
@@ -514,6 +515,7 @@ export const examples = {
           "unit_price": "45.00"
         },
         {
+          "changed_on": "2026-12-28",
           "sale": null,
           "source": "record",
           "unit_price": "50"
@@ -527,6 +529,7 @@ export const examples = {
       },
       "vat_options": [
         {
+          "changed_on": null,
           "exemption_code": null,
           "exemption_mention": null,
           "sale": {
