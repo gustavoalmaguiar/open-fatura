@@ -655,15 +655,16 @@ class OnRequest(unittest.TestCase):
         # The code of the branch, which doesn't have the programs.
         entries = [(name, "code.txt", "good", "not noticed", ["--lib"]) for name in ["old 1", "old 10"]]
         make(work / "code", [*entries, self.new])
-        code, said = self.step("sabotage_branch.py run", work, JOB=json.dumps(jobs[0]), NUMBER="1")
+        code, said = self.step("sabotage_branch.py run", work, JOB=json.dumps(jobs[0]), NUMBER="1", COMMIT=self.wanted)
         # One isn't caught, and that is for the last job to say: this one has nothing to repeat.
         self.assertEqual(code, 0, said)
         self.assertIn("old 1: *** NOT CAUGHT ***", said)
         self.assertFalse(list(self.folder.glob("**/hacked")))
         # Not the other one, whose name starts in the same way.
-        self.assertEqual(set(json.loads((work / "results" / "1.json").read_text())), set(jobs[0]["names"]))
+        [file] = (work / "results").iterdir()
+        self.assertEqual(set(json.loads(file.read_text())), set(jobs[0]["names"]))
         # Where the other action puts it, in the job that says what happened.
-        shutil.copytree(work / "results", self.repository / "results" / "results-1")
+        shutil.copytree(work / "results", self.repository / "results" / "results-1-1")
         # A job that stopped before its first result.
         jobs.append({"number": 2, "names": ["the last"]})
         code, said = self.report(jobs)
@@ -678,11 +679,9 @@ class OnRequest(unittest.TestCase):
         code, said = self.report(only_one)
         self.assertEqual(code, 0, said)
         self.assertNotIn("run again", said)
-        # Twice, in any order, and in a file that ends too soon.
-        for name in ["0.json", "2.json"]:
+        # In a file that ends too soon, before or after the other.
+        for name in [f"{self.wanted}-0.json", f"{self.wanted}-2.json"]:
             other = self.repository / "results" / name
-            other.write_text(json.dumps({self.new[0]: {"result": "*** NOT CAUGHT ***", "seconds": 1}}))
-            self.assertIn("0 of 1 caught", self.report(only_one)[1])
             other.write_text('{"new')
             code, said = self.report(only_one)
             self.assertNotEqual(code, 0)
@@ -693,6 +692,53 @@ class OnRequest(unittest.TestCase):
         asked = {"JOBS": json.dumps(jobs), "COMMIT": self.wanted, "LEFT": left, "GITHUB_RUN_ID": "123"}
         return self.step("sabotage_branch.py report", self.repository, **asked)
 
+    def test_joins_the_attempts_without_forgetting_one_that_escaped(self):
+        missed, busy = "*** NOT CAUGHT ***", "POSTGRES DID NOT START, try fewer workers"
+        cases = [
+            (["caught by it"], "1 of 1 caught", True),
+            ([missed, "caught by it"], "0 of 1 caught", False),
+            (["caught by it", missed], "0 of 1 caught", False),
+            ([missed, "DOES NOT COMPILE"], "NOT CAUGHT", False),
+            (["DOES NOT COMPILE", missed], "NOT CAUGHT", False),
+            ([missed, busy], "NOT CAUGHT", False),
+            (["HUNG for 300 s", "caught by it"], "HUNG", False),
+            # What was only the machine is gone once it runs well.
+            ([busy, "caught by it"], "1 of 1 caught", True),
+            (["caught by it", busy], "1 of 1 caught", True),
+            ([busy], "1 have to run again", False),
+        ]
+        jobs = [{"number": 1, "names": ["it"]}]
+        for attempts, expected, passes in cases:
+            with self.subTest(attempts):
+                folder = self.repository / "results"
+                shutil.rmtree(folder, ignore_errors=True)
+                for attempt, result in enumerate(attempts, 1):
+                    self.keep(f"results-1-{attempt}", self.wanted, {"it": {"result": result, "seconds": 1}})
+                code, said = self.report(jobs)
+                self.assertIn(expected, said)
+                self.assertEqual(code == 0, passes, said)
+
+    def keep(self, artifact, commit, results):
+        """Writes the results of a job where the other action puts them."""
+        folder = self.repository / "results" / artifact
+        folder.mkdir(parents=True)
+        (folder / f"{commit}-1.json").write_text(json.dumps(results))
+
+    def test_what_was_found_in_another_commit_does_not_count(self):
+        """Someone repeats everything, and the branch isn't where it was."""
+        jobs = [{"number": 1, "names": ["it", "other"]}]
+        caught = {"result": "caught by it", "seconds": 1}
+        self.keep("results-1-1", self.git("rev-parse", "main"), {"it": caught, "other": caught})
+        self.keep("results-1-2", self.wanted, {"it": caught})
+        code, said = self.report(jobs)
+        self.assertNotEqual(code, 0)
+        self.assertIn("other: NO RESULT", said)
+        self.assertIn(f"1 of 2 caught, in {self.wanted}. 1 have to run again", said)
+        # The names come from the workflow.
+        self.assertIn('run "results/$COMMIT-$NUMBER.json"', ON_REQUEST)
+        self.assertEqual(ON_REQUEST.count("COMMIT: ${{ needs.plan.outputs.commit }}"), 2)
+        self.assertIn("name: results-${{ matrix.job.number }}-${{ github.run_attempt }}\n", ON_REQUEST)
+
     def test_a_job_fails_when_it_has_to_be_repeated(self):
         work = self.folder / "work"
         shutil.copytree(self.repository, work / "tools")
@@ -700,7 +746,7 @@ class OnRequest(unittest.TestCase):
         entries = [("old 1", "code.txt", "good", "noticed", []), ("old 2", "code.txt", "nowhere", "noticed", [])]
         make(work / "code", entries)
         job = json.dumps({"names": ["old 1", "old 2"]})
-        code, said = self.step("sabotage_branch.py run", work, JOB=job, NUMBER="1")
+        code, said = self.step("sabotage_branch.py run", work, JOB=job, NUMBER="1", COMMIT=self.wanted)
         self.assertNotEqual(code, 0)
         self.assertIn("2 of 2 have to run again", said)
         # What the other program says when the machine was the problem, or when it was the protection.
@@ -719,7 +765,7 @@ class OnRequest(unittest.TestCase):
         file.write_text(file.read_text().replace("PACKAGES = []\n", ""))
         shutil.copytree(self.repository, self.folder / "work" / "tools")
         job = json.dumps({"names": [entry[0] for entry in entries]})
-        code, said = self.step("sabotage_branch.py run", self.folder / "work", JOB=job, NUMBER="1")
+        code, said = self.step("sabotage_branch.py run", self.folder / "work", JOB=job, NUMBER="1", COMMIT=self.wanted)
         self.assertEqual(code, 0, said)
         self.assertIn("no_such_test: caught by it_works. But there is no such test as what the entry says", said)
         self.assertIn("another_test: caught by it_works. But it isn't noticed by what the entry says", said)

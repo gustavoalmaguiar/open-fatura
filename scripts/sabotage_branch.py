@@ -282,13 +282,20 @@ def is_caught(found):
     return found["result"].startswith("caught by ")
 
 
+def weight(found):
+    """Which result counts when there are many. One that escaped once is never forgotten, whatever comes later."""
+    if not says_something(found):
+        return 0
+    return 1 if is_caught(found) else 3 if found["result"].startswith("*** NOT CAUGHT") else 2
+
+
 def report(folder):
     results, unread = {}, []
-    for file in sorted(Path(folder).glob("**/*.json")):
+    # Someone can repeat everything after the branch goes on, and what was found in the old code isn't about this.
+    for file in sorted(Path(folder).glob(f"**/{os.environ['COMMIT']}-*.json")):
         try:
             for name, found in json.loads(file.read_text()).items():
-                # If there are two, the one that says that something is wrong counts.
-                if name not in results or not is_caught(found):
+                if name not in results or weight(found) > weight(results[name]):
                     results[name] = found
         except (ValueError, AttributeError, KeyError, TypeError) as error:
             unread.append(f"{file.name}: {type(error).__name__}")

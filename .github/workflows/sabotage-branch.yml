@@ -80,8 +80,9 @@ jobs:
       - name: Install the Rust version in rust-toolchain.toml
         working-directory: code
         run: rustup toolchain install
-      # Each machine asks the site for them. An artifact would be a copy that anyone can download, and the AT said to
-      # use a link to its site (docs/duvidas-at.md, 6.5). The site doesn't always answer every machine: repeat the job.
+      # Each machine asks the site for them. The AT said we can use a link to its site (docs/duvidas-at.md, 6.5). An
+      # artifact would be a copy that anyone can download, and that the answer also covers those is how we read it.
+      # The site doesn't always answer every machine: repeat the job.
       - name: Download the official AT files
         run: code/scripts/fetch-official-files.sh
       - name: Get Postgres 18
@@ -94,14 +95,16 @@ jobs:
         env:
           JOB: ${{ toJSON(matrix.job) }}
           NUMBER: ${{ matrix.job.number }}
+          COMMIT: ${{ needs.plan.outputs.commit }}
+        # With the commit in the name, because it's there even when the job stops half way.
         run: |
           mkdir results
-          SABOTAGE_ROOT="$PWD/code" tools/scripts/sabotage_branch.py run "results/$NUMBER.json"
+          SABOTAGE_ROOT="$PWD/code" tools/scripts/sabotage_branch.py run "results/$COMMIT-$NUMBER.json"
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          # When someone repeats the jobs that failed, the last job gets the newest of each name.
-          name: results-${{ matrix.job.number }}
+          # One for each attempt, or repeating a job would hide what escaped in the one before.
+          name: results-${{ matrix.job.number }}-${{ github.run_attempt }}
           path: results
           if-no-files-found: ignore
 
