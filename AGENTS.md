@@ -132,6 +132,9 @@ gh run list --workflow by-hand.yml --branch <ramo>
 
 Corre o ramo tal como está, e o pull request corre-o já junto com a `main`. Por isso **não conta para o pull request**, que volta a correr tudo. Não inclui o CodeQL, as regras dos commits nem o guia de instalação.
 
+- **Não o peças por hábito.** Ocupa até 7 máquinas ao mesmo tempo, e o GitHub só dá 20 a uma conta gratuita, para todos. Pode atrasar os pull requests dos outros.
+- **Um ramo de segurança não se testa aqui:** o resultado é público.
+
 Contrato entre o servidor e os ecrãs. Os ficheiros de `web/src/contract/` são gerados pelos testes: não os alteres à mão. Se mudares `servidor/contract/`, gera-os outra vez com o primeiro comando. O resto está em [docs/contrato.md](docs/contrato.md).
 
 ```sh
