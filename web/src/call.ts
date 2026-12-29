@@ -5,7 +5,16 @@ import { commonCodes, invalidCharacters } from './contract/codes.ts'
 import type { Code, ExportedFile, Problem } from './contract/types.ts'
 
 type CommonCode = (typeof commonCodes)[number]
-type AnyProblem<Errors extends Code> = Omit<Problem, 'code'> & { code: Errors | CommonCode }
+type AnyProblem<Errors extends Code> = Omit<Problem, 'code'> & {
+  code: Errors | CommonCode
+  /**
+   * The request only asked for something to show, and would have changed nothing. When the server says that it did nothing, that is
+   * what it speaks of, and someone who asked to issue before would take it for that one.
+   */
+  isReading?: true
+  /** The same thing was asked before and got no answer, so it may have been done. This refusal isn't of that one. */
+  isRepeat?: true
+}
 
 /**
  * What the server answered. Without a `problem`, nobody knows whether the request got there or what
@@ -53,7 +62,7 @@ type Request<Body, Errors extends Code> = {
  * stop it. To issue, that's safe, because the same draft can be asked again. A PDF that nobody waited
  * for can still have been the original.
  */
-const PATIENCE = 90_000
+export const PATIENCE = 90_000
 
 /** How long a file can take to get here, after the server made it. The server ends a slow one much sooner. */
 const DOWNLOAD = 3 * 60 * 60_000
@@ -118,7 +127,29 @@ type Read<Body> = (
   wait: (time: number) => void,
 ) => Promise<{ ok: true; body: Body } | { ok: false; problem: null; outdated: boolean } | null>
 
+/** What was asked to change something, and nobody knows if it did. */
+const unanswered = new Set<string>()
+
 async function ask<Body, Got, Errors extends Code>(
+  request: Request<Body, Errors>,
+  read: Read<Got>,
+  /** It changes nothing, whatever the method. */
+  isReading = request.method === 'GET' || request.address.endsWith('/check'),
+): Promise<Answer<Got, Errors>> {
+  const { method, address } = request
+  if (isReading) return marked(await send(request, read), { isReading: true })
+  const name = `${method} ${address}`
+  const isRepeat = unanswered.has(name)
+  const answer = await send(request, read)
+  if (answer.ok) unanswered.delete(name)
+  else if (!answer.problem || answer.problem.code === 'internal_error') unanswered.add(name)
+  return isRepeat ? marked(answer, { isRepeat }) : answer
+}
+
+const marked = <Got, Errors extends Code>(answer: Answer<Got, Errors>, mark: { isReading: true } | { isRepeat: true }): Answer<Got, Errors> =>
+  !answer.ok && answer.problem ? { ...answer, problem: { ...answer.problem, ...mark } } : answer
+
+async function send<Body, Got, Errors extends Code>(
   request: Request<Body, Errors>,
   read: Read<Got>,
 ): Promise<Answer<Got, Errors>> {
@@ -218,4 +249,4 @@ export const download = <const Errors extends Code = never>(
     // in between can change it. Half of the invoices would look like all of them.
     const end = await content.slice(-64).text()
     return end.trimEnd().endsWith('</AuditFile>') ? { ok: true, body: { file_name: name, content } } : null
-  })
+  }, true)

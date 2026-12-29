@@ -8,13 +8,14 @@ import { ofDraft, Paper } from '../document/paper.tsx'
 import { Button } from '../parts/button.tsx'
 import { Copy } from '../parts/copy.tsx'
 import { useLoaded } from '../parts/loaded.ts'
-import { Notice, Refused, type Refusal } from '../parts/problem.tsx'
+import { Notice, type Refusal } from '../parts/problem.tsx'
 import { Loading, Title } from '../parts/title.tsx'
 import { useTurn } from '../parts/turn.ts'
 import { go } from '../route.ts'
 import { t } from '../texts/index.ts'
 import { emptyDraft } from './content.ts'
 import { customerDetails } from './customer.tsx'
+import { Doubt, Unreadable } from './doubt.tsx'
 import { Editor } from './editor.tsx'
 import { draftText } from './line-text.ts'
 import type { OpenDraft } from './open.ts'
@@ -55,8 +56,8 @@ export function DraftScreen({ id, step, isNew, wasLost }: Props) {
   if (loaded.is === 'failed') {
     return (
       <main className="page">
-        <Title>{t.draft.title}</Title>
-        <Refused {...loaded.refusal} onRetry={reload} />
+        <Title>{t.draft.unread.page}</Title>
+        <Unreadable failure={loaded.refusal} onRetry={reload} />
       </main>
     )
   }
@@ -148,8 +149,8 @@ function Unsure({ draft, isAsking }: { draft: OpenDraft; isAsking: boolean }) {
   return (
     <main className="page narrow">
       <Title key={failure ? 'failed' : 'looking'}>{failure ? t.review.unknown : text.title}</Title>
-      <p role="status">{failure ? text.failed : isAsking ? text.asking : text.looking}</p>
-      {failure && <Refused {...failure} />}
+      {!failure && <p role="status">{isAsking ? text.asking : text.looking}</p>}
+      <Doubt isGoing={!failure} unknown={failure && { is: 'unknown', problem: failure.problem, outdated: failure.outdated ?? false }} how={() => text.failed} />
       <p className="actions">
         <Button onClick={() => go({ at: 'company', company })}>{t.draft.gone.toList}</Button>
         {failure && (

@@ -75,6 +75,9 @@
   display: grid;
   gap: 16px;
 }
+.notices:empty {
+  display: none;
+}
 .test-strip {
   background: var(--warning-tint);
   color: var(--warning);

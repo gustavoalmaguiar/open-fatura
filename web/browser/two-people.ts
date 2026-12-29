@@ -173,13 +173,13 @@ for (const way of ['goes on', 'signs in after the session ended'] as const) {
   })
 }
 
-const TRIED = (name: string) => `Alguém já tentou emitir este documento, e ele ainda não saiu. Se for emitido agora, sai em nome de ${name}.`
+const TRIED = 'Alguém já carregou em «Emitir» neste documento. Pode estar a sair agora.'
 
 /** The normal review: a question, and nobody is told to press anything again. */
 async function isJustAQuestion(someone: Someone, name: string): Promise<void> {
   const { page } = someone
   await someone.title(REVIEW)
-  await page.getByText(TRIED(name)).waitFor()
+  await page.getByText(TRIED).waitFor()
   await page.getByRole('button', { name: `A sua conta: ${name}` }).waitFor()
   assert.equal(await page.getByText('Carregue outra vez').count(), 0)
   assert.equal(await page.getByRole('button', { name: 'Emitir', exact: true }).count(), 0)

@@ -2,10 +2,13 @@
 // What went wrong, and what to do. Each code of the contract says who can do something about it, so that nobody is
 // told to try again when that changes nothing.
 import { useState, type ReactNode } from 'react'
-import type { Code, Problem } from '../contract/types.ts'
+import type { Code } from '../contract/types.ts'
 import { t } from '../texts/index.ts'
 import { Button } from './button.tsx'
 import { Copy } from './copy.tsx'
+import { problemText, type Refusal } from './refusal.ts'
+
+export { problemText, unsure, type Refusal } from './refusal.ts'
 
 /**
  * - `person`: something here has to change first.
@@ -61,24 +64,6 @@ export const whoActs: Record<Code, Who> = {
   second_copy_stopped: 'installation',
 }
 
-/** What `call.ts` gives when it isn't a success. */
-export type Refusal = {
-  problem: Problem | null
-  outdated?: boolean
-  /** Where the screen knows more than the code says. */
-  text?: string
-}
-
-/** Where the server only says that it couldn't, and the person could think that what they wrote is wrong. */
-export const unsure = (refusal: Refusal, text: string): Refusal => ({ ...refusal, ...(refusal.problem?.code === 'try_again' && { text }) })
-
-export function problemText({ problem, outdated, text: known }: Refusal): string {
-  if (known) return known
-  if (!problem) return outdated ? t.problem.outdated : t.problem.silent
-  const text = t.problems[problem.code]?.(problem) ?? problem.detail
-  return problem.retry_after && problem.code !== 'try_again' ? `${text} ${t.problem.wait(problem.retry_after)}` : text
-}
-
 type NoticeProps = { look?: 'warning' | 'bad' | 'plain'; title?: string; children?: ReactNode; isUrgent?: boolean }
 
 /** Something to read before going on. An urgent one is said at once by a screen reader. */
@@ -92,7 +77,7 @@ export function Notice({ look = 'warning', title, children, isUrgent }: NoticePr
 }
 
 /** The identifier of an error, to say to whoever runs the server. */
-function Support({ id }: { id: string }) {
+export function Support({ id }: { id: string }) {
   return (
     <p className="support">
       {t.problem.support} <code>{id}</code>{' '}

@@ -143,11 +143,56 @@ test('gives a problem as the server says it', async (t) => {
   for (const type of [PROBLEM, `${PROBLEM}; charset=utf-8`]) {
     for (const problem of [invalid_draft, needs_confirmation, too_large, internal_error, try_again]) {
       server(t, problem.status, problem, type)
-      const issued = await requests.issueDraft(entry, company, id, examples.issueDraft.body)
+      // Each one about another draft: after a lost answer it says more, and that is tested below.
+      const issued = await requests.issueDraft(entry, company, crypto.randomUUID(), examples.issueDraft.body)
       assert.deepEqual(issued, { ok: false, problem })
       t.mock.restoreAll()
     }
   }
+})
+
+test('a refusal says when it was only to read, and when the same thing was asked before without an answer', async (t) => {
+  const { try_again: problem, internal_error, signed_out } = problems
+  const one = crypto.randomUUID()
+  const save = async (which = one) => {
+    const { body } = examples.saveDraft
+    return { answer: await requests.saveDraft(entry, company, which, 3, body) }
+  }
+  const markOf = async (asked: Promise<{ answer: { ok: boolean; problem?: object | null } }>) => {
+    const { answer } = await asked
+    return answer.ok || !answer.problem ? null : { isReading: 'isReading' in answer.problem, isRepeat: 'isRepeat' in answer.problem }
+  }
+  const [NONE, READING, REPEAT] = [{ isReading: false, isRepeat: false }, { isReading: true, isRepeat: false }, { isReading: false, isRepeat: true }]
+  server(t, problem.status, problem, PROBLEM)
+  assert.deepEqual(await markOf(save()), NONE)
+  for (const read of [requests.getDraft, requests.checkDraft]) assert.deepEqual(await markOf(read(entry, company, one).then((answer) => ({ answer }))), READING)
+  // Nobody asked twice for what was refused.
+  assert.deepEqual(await markOf(save()), NONE)
+
+  t.mock.restoreAll()
+  t.mock.method(globalThis, 'fetch', async () => Promise.reject(new TypeError('the network went away')))
+  await save()
+  for (const refused of [problem, signed_out, problem]) {
+    t.mock.restoreAll()
+    server(t, refused.status, refused, PROBLEM)
+    assert.deepEqual(await markOf(save()), REPEAT)
+    assert.deepEqual(await markOf(save(crypto.randomUUID())), NONE)
+  }
+  // It has it now, so there is no doubt about the one before.
+  t.mock.restoreAll()
+  server(t, 200, { ...examples.saveDraft.answer, id: one })
+  assert.equal((await save()).answer.ok, true)
+  t.mock.restoreAll()
+  server(t, problem.status, problem, PROBLEM)
+  assert.deepEqual(await markOf(save()), NONE)
+
+  // It may have been done, and the server doesn't know either.
+  t.mock.restoreAll()
+  server(t, 500, internal_error, PROBLEM)
+  await save()
+  t.mock.restoreAll()
+  server(t, problem.status, problem, PROBLEM)
+  assert.deepEqual(await markOf(save()), REPEAT)
 })
 
 test('a problem is whole, and one that the request can have', async (t) => {
@@ -251,7 +296,7 @@ test('what is not the file of the server is never saved', async (t) => {
   assert.deepEqual(await requests.exportSaft(entry, company, body), NO_ANSWER)
   t.mock.restoreAll()
   server(t, 409, problems.nothing_to_export, PROBLEM)
-  assert.deepEqual(await requests.exportSaft(entry, company, body), { ok: false, problem: problems.nothing_to_export })
+  assert.deepEqual(await requests.exportSaft(entry, company, body), { ok: false, problem: { ...problems.nothing_to_export, isReading: true } })
 })
 
 test('a file has much longer than an answer, but not forever', async (t) => {

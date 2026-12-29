@@ -9,6 +9,7 @@ import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import type { Draft } from '../src/contract/types.ts'
 import { chromium, type Browser, type BrowserContext, type Page, type Route } from 'playwright-core'
+import { claims, NOBODY_KNOWS, unissued, watch, type Memory } from './claims.ts'
 
 const given = process.env.OPEN_FATURA_TRY
 if (!given) throw new Error('run it with: scripts/try-screens.py -- pnpm --dir web journey')
@@ -83,6 +84,11 @@ export class Someone {
       }
       requestAnimationFrame(look)
     })
+    // Here, and not in the browser, where nothing can stay.
+    let asked: string[] = []
+    const memory: Memory = { askedBefore: async () => asked, stillAsked: async (all) => void (asked = all) }
+    for (const [name, act] of Object.entries(memory)) await context.exposeFunction(name, act)
+    await context.addInitScript(watch, { claims, unissued, nobodyKnows: NOBODY_KNOWS })
     const someone = new Someone(context, await context.newPage())
     await someone.page.goto(address + path)
     return someone
