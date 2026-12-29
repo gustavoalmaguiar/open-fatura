@@ -1858,8 +1858,10 @@ async fn a_changed_receipt_stops_the_company_even_if_the_check_fails() {
         .await;
     let mut owner = it.it.server.connect(OWNER).await;
     let broken =
-        "create or replace function receipt_json(r receipts) returns jsonb language sql stable
-        return to_jsonb(r) || jsonb_build_object('x', 1 / strpos(r.document_number, 'R/'))";
+        "create or replace function receipt_json(r receipts) returns jsonb language plpgsql stable as $$ begin
+            if r.document_number ~ 'S/' then raise exception 'broken'; end if;
+            return to_jsonb(r);
+        end $$";
     owner.execute(broken).await.unwrap();
     let result = it.it.checker.verify(it.it.company.id).await;
     assert!(matches!(result, Err(IssueError::Database(_))), "{result:?}");
@@ -1870,7 +1872,7 @@ async fn a_changed_receipt_stops_the_company_even_if_the_check_fails() {
 #[tokio::test]
 async fn a_key_that_signed_nothing_is_found_even_if_the_check_fails() {
     // The second one is what Postgres says when it waited too long for somebody else.
-    for error in ["22012", "55P03"] {
+    for error in ["P0001", "55P03"] {
         let mut it = receipts().await;
         let invoice = it.it.issue().await;
         let mut receipt = it.receive(&invoice, "1").await;
