@@ -54,7 +54,7 @@ pub(super) fn note(series: Uuid, invoice: Uuid, correction: &Value) -> Value {
 }
 
 pub(super) fn cancelling() -> Value {
-    json!({"reason": "Cliente errado", "original_recovered": true, "confirmed": []})
+    json!({"reason": "Cliente errado", "original_printed": false, "original_recovered": false, "confirmed": []})
 }
 
 /// Sends it, waits for the answer and never reads it.

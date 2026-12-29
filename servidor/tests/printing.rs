@@ -5,8 +5,8 @@ mod common;
 use common::{ADMIN, APP, Setup, setup};
 use open_fatura_motor::saft::SaftError;
 use open_fatura_servidor::{
-    Access, Document, IssueError, Issuer, Keys, PrintRequest, Printed, PrintingError,
-    PrintingProgram, Session, SessionLimits,
+    Access, CancelRequest, Document, IssueError, Issuer, Keys, PrintRequest, Printed,
+    PrintingError, PrintingProgram, Session, SessionLimits,
 };
 use open_fatura_servidor_protocol::printing::Sheet;
 use sqlx::{AssertSqlSafe, Connection, Executor, Row};
@@ -838,10 +838,12 @@ async fn cancelling_does_not_wait_for_the_printer() {
         let printing = it.start(program, &it.it.company.ana, document.id);
         wait_until_it_starts(&started, &printing).await;
         let company = it.it.company.clone();
-        company
-            .cancel(&it.it.issuer, document.id, "Engano")
-            .await
-            .unwrap();
+        let request = CancelRequest {
+            original_printed: was_printed,
+            original_recovered: was_printed,
+            ..company.cancel_request(document.id, "Engano")
+        };
+        it.it.issuer.cancel(request).await.unwrap();
         assert!(!printing.is_finished());
         File::create(&go).unwrap();
         let printed = printing.await.unwrap().unwrap();

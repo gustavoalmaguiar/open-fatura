@@ -12,6 +12,7 @@ use open_fatura_motor::saft::{
 use open_fatura_motor::{Decimal, Line, TaxRegion, VatCategory, Warning, totals};
 use serde::{Deserialize, Serialize};
 use sqlx::Row;
+use sqlx::postgres::PgConnection;
 use sqlx::types::Json;
 use std::slice;
 use uuid::Uuid;
@@ -45,7 +46,9 @@ pub struct CancelRequest<'a> {
     pub document: Uuid,
     /// Up to 50 characters. It goes in SAF-T.
     pub reason: &'a str,
-    /// The user says that the original never got to the customer, or came back.
+    /// Whether the user saw that someone already had the original.
+    pub original_printed: bool,
+    /// The user says that the original never got to the customer, or came back. Only if there is one.
     pub original_recovered: bool,
     /// The warnings that the user saw and accepted.
     pub confirmed: &'a [DocumentWarning],
@@ -153,9 +156,13 @@ impl Issuer {
         {
             return Err(IssueError::HasLaterNotes);
         }
-        if !request.original_recovered {
-            return Err(IssueError::OriginalNotRecovered);
-        }
+        check_original(
+            &mut tx,
+            document,
+            request.original_printed,
+            request.original_recovered,
+        )
+        .await?;
         let now: i64 = row.try_get("now")?;
         // The law only asks this for new documents (Despacho n.º 8632/2014, 3.4.3), but otherwise a
         // document could be cancelled before it was issued, or before the notes that had to go first
@@ -197,6 +204,32 @@ impl Issuer {
         log_confirmed(&mut tx, company, user_code, document, warnings).await?;
         tx.commit().await?;
         Ok(cancellation)
+    }
+}
+
+/// Whether the customer may have the original of a document or of a receipt, which is already locked: whoever asks
+/// for the PDF waits. Someone who saw that nobody had it wasn't asked where it is, so what they say about that
+/// doesn't count. And nobody can have seen it leave before it did.
+pub(crate) async fn check_original(
+    tx: &mut PgConnection,
+    id: Uuid,
+    seen: bool,
+    recovered: bool,
+) -> Result<(), IssueError> {
+    let was_printed: bool = sqlx::query_scalar(
+        "select exists (
+             select from audit_log where company_id = current_company() and document_id = $1
+                 and action = 'printed the original'
+         )",
+    )
+    .bind(id)
+    .fetch_one(tx)
+    .await?;
+    match (was_printed, seen) {
+        (true, false) => Err(IssueError::OriginalWasPrinted),
+        (false, true) => Err(IssueError::OriginalNotPrinted),
+        (true, true) if !recovered => Err(IssueError::OriginalNotRecovered),
+        _ => Ok(()),
     }
 }
 

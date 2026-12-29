@@ -168,7 +168,8 @@ impl Receipts {
             session,
             receipt,
             reason: "Valor errado",
-            original_recovered: true,
+            original_printed: false,
+            original_recovered: false,
             confirmed: &[],
         }
     }
@@ -1031,15 +1032,26 @@ async fn only_an_administrator_cancels_a_receipt() {
         .await;
     assert!(matches!(result, Err(IssueError::NotAllowed)), "{result:?}");
     let request = it.cancel_request(receipt.id, &company.chefe);
-    let kept = CancelReceiptRequest {
-        original_recovered: false,
+    let mut app = it.it.server.connect(APP).await;
+    let takes = company.takes_original(receipt.id);
+    company.run(&mut app, &takes).await.unwrap();
+    let seen = CancelReceiptRequest {
+        original_printed: true,
+        original_recovered: true,
         ..request
     };
-    let result = it.it.issuer.cancel_receipt(kept).await;
-    assert!(
-        matches!(result, Err(IssueError::OriginalNotRecovered)),
-        "{result:?}"
-    );
+    let kept = CancelReceiptRequest {
+        original_recovered: false,
+        ..seen
+    };
+    for (request, expected) in [
+        (request, "someone took the original in the meantime"),
+        (kept, "the customer may still have the original"),
+    ] {
+        let result = it.it.issuer.cancel_receipt(request).await;
+        assert_eq!(result.unwrap_err().to_string(), expected);
+    }
+    let request = seen;
     for reason in ["", " \t", &"é".repeat(51)] {
         let request = CancelReceiptRequest { reason, ..request };
         let result = it.it.issuer.cancel_receipt(request).await;
@@ -1057,12 +1069,23 @@ async fn only_an_administrator_cancels_a_receipt() {
     assert!(matches!(result, Err(IssueError::NotFound)), "{result:?}");
     assert_eq!(it.balance(&invoice).await, "0.00 129.17 0.00 0.00");
 
-    let cancellation = it.cancel(&receipt).await.unwrap();
+    let request = CancelReceiptRequest {
+        original_printed: true,
+        original_recovered: true,
+        ..it.cancel_request(receipt.id, &company.chefe)
+    };
+    let cancellation = it.it.issuer.cancel_receipt(request).await.unwrap();
     assert_eq!(cancellation.user_code, "chefe");
     assert_eq!(cancellation.reason, "Valor errado");
     assert_eq!(it.cancel(&receipt).await.unwrap(), cancellation);
     assert_eq!(it.balance(&invoice).await, "0.00 0.00 129.17 0.00");
     assert_eq!(it.receive(&invoice, "1").await.document_number, "RG R/2");
+    let logged = format!(
+        "select count(*) from audit_log where action = 'cancelled a receipt'
+             and details ->> 'document_id' = '{}' and details ? 'confirmed'",
+        receipt.id
+    );
+    assert_eq!(company.get::<i64>(&mut app, &logged).await, 1);
     assert_eq!(it.verify().await, Vec::<String>::new());
 }
 
@@ -1090,7 +1113,8 @@ async fn cancelling_a_receipt_waits_for_whoever_holds_it_or_its_invoice() {
                 session: &company.chefe,
                 receipt: receipt.id,
                 reason: "Engano",
-                original_recovered: true,
+                original_printed: false,
+                original_recovered: false,
                 confirmed: &[],
             };
             issuer.cancel_receipt(request).await
@@ -1801,7 +1825,8 @@ async fn cancelling_twice_at_the_same_time_cancels_once() {
                 session: &company.chefe,
                 receipt: id,
                 reason: "Engano",
-                original_recovered: true,
+                original_printed: false,
+                original_recovered: false,
                 confirmed: &[],
             };
             issuer.cancel_receipt(request).await
@@ -2577,7 +2602,8 @@ async fn small_companies_do_not_slow_down_a_large_one() {
                 session: &company.chefe,
                 receipt: receipt.id,
                 reason: "Engano",
-                original_recovered: true,
+                original_printed: false,
+                original_recovered: false,
                 confirmed: &[],
             };
             issuer.cancel_receipt(cancel).await.unwrap();

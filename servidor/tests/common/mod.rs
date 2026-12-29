@@ -804,6 +804,15 @@ impl Company {
         before.is_some() && now.is_ok_and(|now| now.today.is_some() && now.today != *before)
     }
 
+    /// Someone takes the original of a document or of a receipt.
+    pub fn takes_original(&self, id: Uuid) -> String {
+        format!(
+            "insert into audit_log (company_id, user_code, action, details)
+             values ('{}', 'ana', 'printed the original', jsonb_build_object('document_id', '{id}'))",
+            self.id
+        )
+    }
+
     /// Cancels a document as an administrator, who has the original.
     pub async fn cancel(
         &self,
@@ -820,7 +829,8 @@ impl Company {
             session: &self.chefe,
             document,
             reason,
-            original_recovered: true,
+            original_printed: false,
+            original_recovered: false,
             confirmed: &[],
         }
     }

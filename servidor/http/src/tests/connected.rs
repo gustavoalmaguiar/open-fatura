@@ -687,7 +687,8 @@ async fn an_invoice_that_was_paid_is_not_owed() {
         session: &company.chefe,
         receipt: request.receipt,
         reason: "Engano",
-        original_recovered: true,
+        original_printed: false,
+        original_recovered: false,
         confirmed: &[],
     };
     it.issuer.cancel_receipt(request).await.unwrap();

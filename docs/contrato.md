@@ -170,7 +170,7 @@ O ecrã parte de uma fatura e nunca copia valores. `getCorrectable` diz o que re
 
 ### Anular uma fatura ou uma nota
 
-`cancelDocument` é só para administradores. Leva o mesmo que anular um recibo: o motivo, a confirmação de que o original não ficou com o cliente e os avisos confirmados.
+`cancelDocument` é só para administradores. Leva o mesmo que anular um recibo: o motivo, se a pessoa viu que o original já tinha saído (`original_printed`), a confirmação de que ele não ficou com o cliente e os avisos confirmados.
 
 | Recusa | O que a pessoa faz |
 |---|---|
@@ -178,11 +178,14 @@ O ecrã parte de uma fatura e nunca copia valores. `getCorrectable` diz o que re
 | `has_receipts` | Anula primeiro os recibos, se a fatura foi mesmo um engano ([dúvida 5.12](duvidas-at.md)). Numa devolução ou num desconto, faz antes uma nota de crédito |
 | `has_later_notes` | Anula primeiro as notas mais recentes da mesma fatura que contam com esta, da última para a primeira ([dúvida 7.15](duvidas-at.md)) |
 | `original_not_recovered`, em `original_recovered` | Recupera o original. Se não conseguir, e for uma fatura, faz uma nota de crédito com tudo (ofício, 65) |
+| `original_was_printed`, em `original_printed` | Alguém descarregou o original depois de a página abrir. O ecrã lê outra vez o documento e pergunta onde ele está |
 | `required`, `too_long` ou `invalid_characters`, em `reason` | Corrige o motivo, que tem até 50 caracteres |
 | `needs_confirmation`, com `clock_behind` | Confirma que a hora do servidor está certa |
 
 - **As notas e os recibos que faltam anular vêm um de cada vez**, pela ordem da tabela, porque cada um pode mudar o seguinte. **O motivo e o original vêm juntos**, para ninguém corrigir um e ser recusado pelo outro. O aviso do relógio só vem depois de não haver nada a corrigir.
-- **Repetir dá a mesma anulação**, mesmo com outro motivo.
+- **Se o original nunca saiu, não se pergunta por ele:** `original_recovered` vai a `false`, e o servidor não o exige. Ninguém tem de dizer que voltou uma coisa que nunca saiu. O servidor compara com a fatura bloqueada, por isso ninguém tira o original entre a comparação e a anulação.
+- **`original_printed` é o valor lido, e nunca um palpite.** A `true` num original que nunca saiu dá `invalid`: ninguém o pode ter visto.
+- **Repetir dá a mesma anulação**, mesmo com outro motivo, e seja o que for que a pessoa tenha visto.
 - **Se a resposta se perder, nenhuma recusa posterior prova que não ficou anulado.** O ecrã lê o documento e vê `cancellation`.
 
 ### Pessoas
@@ -366,7 +369,7 @@ Não há rascunhos de recibos. O ecrã escolhe o identificador quando a pessoa c
 - **`waives_withholding` diz que a pessoa aproveita a dispensa de retenção.** O recibo leva então a frase que a lei fixa: "Sem retenção, nos termos do n.º 1 do artigo 101.º-B do Código do IRS." Vale para o reembolso de despesas e para quem prevê ganhar no ano menos do que o limite do artigo 53.º do Código do IVA. Neste segundo caso, não serve para comissões por intermediação na celebração de contratos, não a pode usar quem chegou a esse limite no ano anterior, e deixa de valer no mês a seguir a chegar lá. O programa não sabe quanto a pessoa ganhou, por isso é ela que o confirma. Pode ir ao lado de retenções sobre o resto.
 - **Quando a retenção seria inferior a 25 euros, não se retém e o recibo não leva frase.** Os 25 euros são o valor da retenção, e não o do recibo. Como o programa não calcula a retenção, o ecrã não sabe quando calar a pergunta: explica as regras ao lado dela, incluindo a das comissões.
 - **`listReceipts` com `document_id`** encontra os recibos de um documento, e diz em `of_document` quanto dele cada um liquidou. Um recibo de 2000 euros pode ter só 500 desta fatura. É o que o ecrã mostra a quem recebe `has_receipts`.
-- **Anular é só para administradores.** O pedido leva o motivo, a confirmação de que o original não ficou com o cliente e os avisos confirmados. `CancelDocument` e `Cancellation` servem também para [anular faturas e notas](#anular-uma-fatura-ou-uma-nota). **Um recibo de várias faturas põe-nas todas por receber outra vez.** Antes de o anular, o ecrã mostra quais são, e depois propõe um recibo novo para as que continuam pagas.
+- **Anular é só para administradores.** O pedido leva o motivo, o que a pessoa viu do original e a confirmação de que ele não ficou com o cliente, e os avisos confirmados. `CancelDocument` e `Cancellation` servem também para [anular faturas e notas](#anular-uma-fatura-ou-uma-nota). **Um recibo de várias faturas põe-nas todas por receber outra vez.** Antes de o anular, o ecrã mostra quais são, e depois propõe um recibo novo para as que continuam pagas.
 - **Cabem cerca de 700 documentos num recibo**, porque o programa lê até 64 KB por pedido. Acima disso é `too_large`.
 
 O que vem da lei ou da AT, e o que é escolha nossa:

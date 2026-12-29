@@ -207,7 +207,7 @@ Anula-se um documento que foi "invalidamente emitido". O original não pode fica
 1. **Bloqueia o documento**, e antes dele a fatura, se for uma nota. Quem quiser anular o mesmo espera. A hora lê-se depois disso.
 2. **Confirma quem pede.** Só um administrador da empresa anula.
 3. **Confere o documento.** Se foi alterado, a empresa pára e nada se anula. Se já estava anulado, devolve a anulação que existe, mesmo que o motivo agora seja outro. Se tiver notas ou recibos por anular, recusa. A lei só o diz das notas ([dúvida 5.12](duvidas-at.md)).
-4. **Pede confirmação de que o original não ficou com o cliente**, que fica em `audit_log`.
+4. **Pede confirmação de que o original não ficou com o cliente**, se alguém o descarregou, e isso fica em `audit_log`. Se quem anula viu que ninguém o tinha e entretanto alguém o tirou, recusa, porque não lhe perguntaram por ele. Se ninguém o tirou, não pergunta nada, e o registo diz isso mesmo.
 5. **Confirma que o motivo cabe no SAF-T:** entre 1 e 50 caracteres, e não só espaços.
 6. **Se o relógio estiver atrasado, pede confirmação** de que a hora está certa, que também fica em `audit_log`. Vem depois do que a pessoa tem de corrigir, para ninguém confirmar e ser recusado a seguir.
 7. **Grava** a anulação e o seu registo em `audit_log`, na mesma transação, através de uma função da base de dados.
