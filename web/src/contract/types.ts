@@ -801,6 +801,8 @@ export type FieldCode = "required"
   | "has_notes"
   | "has_later_notes"
   | "debit_notes_stay"
+  | "base_moves"
+  | "vat_does_not_fit"
   | "not_an_invoice"
   | "invoice_cancelled"
   | "already_credited"
@@ -846,7 +848,7 @@ export type FieldProblem = {
    * What `detail` mentions, to write it in another language: the least number of characters in
    * `too_short`, the first day in `date_before_last`, the characters in `cannot_print`, the sum of the
    * lines in `does_not_add_up`, what is outstanding in `more_than_outstanding`,
-   * the numbers of the notes in `debit_notes_stay`,
+   * the numbers of the notes in `debit_notes_stay`, how much in `base_moves` and `vat_does_not_fit`,
    * what would go in the field in `unusual_vat_rate` and the date of the document in `before_document`. In `locked_nif` and `locked_name`, the
    * characters that the PDF can't write, if any: the text doesn't say them.
    */
@@ -2017,7 +2019,7 @@ export type Sessions = {
 };
 
 /**
- * How many cents a credit note has more than its lines, or less if it's below zero. If both are zero, the cents
+ * How many cents a credit note has more than its lines, or less if it's below zero. If all are zero, the cents
  * only go from one VAT rate to another.
  */
 export type Settled = {
@@ -2026,6 +2028,10 @@ export type Settled = {
    */
   net: Decimal,
   vat: Decimal,
+  /**
+   * It can move without the others, because only the total is rounded.
+   */
+  gross: Decimal,
 };
 
 export type SignIn = {
@@ -2067,17 +2073,26 @@ export type Tax = {
 export type Totals = {
   taxes: Array<Tax>,
   /**
-   * Without VAT.
+   * Without VAT. Like the VAT and the amounts of each rate, it can have up to ten decimal places, and shows with two
+   * (docs/contrato.md).
    */
   net: Decimal,
   vat: Decimal,
+  /**
+   * The only one that is rounded.
+   */
   gross: Decimal,
   /**
    * `false` if the amounts of the lines, as they show, don't give the total to the cent. Nothing is wrong: they
    * are rounded one by one, and the totals only after adding up the lines of each rate. The screen says so
-   * (docs/contrato.md).
+   * (docs/contrato.md). What `settled` explains by itself doesn't count.
    */
   lines_add_up: boolean,
+  /**
+   * `false` if the rates, the base and the VAT, as they show, don't give the total to the cent. Nothing is wrong
+   * here either, and the screen says so. What `settled` explains by itself doesn't count.
+   */
+  totals_add_up: boolean,
   /**
    * Only in a credit note that takes the cents that the ones before it rounded away. The screen says it in the
    * words of the PDF (docs/contrato.md).

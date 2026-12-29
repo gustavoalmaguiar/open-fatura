@@ -389,6 +389,7 @@ pub(crate) async fn check_draft(issuer: &Issuer, asked: &Asked) -> Result<Answer
             vat: Decimal(it.vat),
             gross: Decimal(it.gross),
             lines_add_up: it.lines_add_up,
+            totals_add_up: it.totals_add_up,
             settled: it.settled.map(settled),
         })
     });

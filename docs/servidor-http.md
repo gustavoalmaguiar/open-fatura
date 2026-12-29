@@ -810,6 +810,9 @@ Com `--empty`, há uma só empresa, sem clientes nem faturas, e o comando dá o 
 | A quem não pode anular, dizem-no no fim, com o endereço para enviar a um administrador. Nunca propõem uma nota no lugar disso | Uma nota de crédito para desfazer um engano deixa a contabilidade errada |
 | Se algo mudar depois da revisão, dizem o quê, e só emitem depois de a pessoa marcar que viu a versão nova | Um segundo toque no mesmo botão não é uma revisão |
 | Só mostram contas feitas pelo servidor. Enquanto não chegam, dizem "A calcular…" | Um total antigo ao lado de um preço novo é um engano à espera de acontecer |
+| Mostram os valores ao cêntimo, como o PDF, e o preço de cada unidade com as casas que alguém escreveu | O servidor faz a conta com até dez casas, e um total assim não se lê. Um preço de 0,335 € mostrado como 0,34 € era outro preço |
+| Se o que se vê não somar, explicam-no ao lado do valor que não bate certo, com as palavras do PDF | Nada está errado, mas quem faz a conta à mão pensa que está |
+| Numa nota que acerta cêntimos, dizem isso, e quanto. Se ainda faltar explicar algum, dizem também que o que se vê está arredondado | O total dela não é o dos valores exatos: leva o cêntimo que faltava às outras |
 | Comparam com a última fatura do mesmo cliente, e avisam do que for muito diferente | É onde se vê um preço com um zero a mais. Nunca impede de emitir |
 | Só mudam sozinhos o mês numa descrição quando não pode ser outra coisa | "Rua 5 de Outubro" não é o mês do trabalho. A regra está em [`months.ts`](../web/src/draft/months.ts) |
 
@@ -970,7 +973,6 @@ O programa compila-se com um perfil próprio, `servidor`. No `release`, um `pani
 - **`training` diz hoje duas coisas que vão deixar de ser a mesma:** que o programa não tem certificado, e que os documentos são para aprender a usá-lo. Um programa certificado também tem um modo de formação ([Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf), 1.5). O nome e os avisos do SAF-T dependem da primeira, por isso têm de se separar antes da certificação. O aviso que vai dentro do ficheiro já se decide pelo número do certificado (`CERTIFICATE`, em `servidor/src/saft.rs`), e o nome e o ecrã por `training`. Hoje dizem sempre o mesmo. Ao separá-los, os três têm de passar a depender do certificado, ou um ficheiro podia avisar no nome e não lá dentro.
 - **O SAF-T não leva faturas trazidas de outro programa**, porque ainda não se podem importar. Quando puderem, têm de sair neste ficheiro (Despacho, 2.6.6; [dúvida 6.4](duvidas-at.md)).
 - **Parar o programa corta os ficheiros que estão a sair**, ao fim de 5 segundos. Quem os esperava pede outra vez.
-- **O PDF não explica os cêntimos.** A soma das linhas pode não dar o "Total sem IVA" ao cêntimo, porque cada linha se mostra arredondada. O ecrã [di-lo a quem revê](contrato.md#validar-um-rascunho), mas o cliente e o contabilista só veem o PDF, que não diz nada. Fica para quando se mudarem as casas decimais ([dúvidas 3.3 e 3.4](duvidas-at.md)).
 - **`/health` não vê a base de dados.** Quem o vigia não sabe por ele se é possível emitir.
 
 ## O que falta ligar

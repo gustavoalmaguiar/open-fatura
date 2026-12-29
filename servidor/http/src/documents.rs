@@ -88,6 +88,7 @@ pub(crate) fn settled(it: Settled) -> contract::Settled {
     contract::Settled {
         net: Decimal(it.net),
         vat: Decimal(it.vat),
+        gross: Decimal(it.gross),
     }
 }
 
@@ -227,6 +228,7 @@ pub(crate) fn document(shown: ShownDocument) -> Result<contract::Document, Failu
     });
     let line_amounts = document.line_amounts();
     let lines_add_up = document.lines_add_up();
+    let totals_add_up = document.totals_add_up();
     let settles = document.settled();
     let taxes = document.taxes.into_iter().map(tax);
     let kind = document.document_number.split(' ').next();
@@ -257,6 +259,7 @@ pub(crate) fn document(shown: ShownDocument) -> Result<contract::Document, Failu
             vat: Decimal(document.vat),
             gross: Decimal(document.gross),
             lines_add_up,
+            totals_add_up,
             settled: settles.map(settled),
         },
         lines: document

@@ -1328,14 +1328,30 @@ impl Setup {
         let Document {
             id,
             net,
+            vat,
             gross,
+            taxes,
+            exact_amounts,
             signature,
             key_version,
             content_hash,
             ..
         } = document;
+        let taxes = serde_json::to_string(taxes).unwrap();
+        let exact = match exact_amounts {
+            Some(exact) => exact.to_string(),
+            // As one from before this existed. A new one can't be like that.
+            None => {
+                let mut admin = self.server.connect(ADMIN).await;
+                let drop = "alter table documents drop constraint if exists documents_are_exact";
+                admin.execute(drop).await.unwrap();
+                "null".into()
+            }
+        };
         self.tamper(&format!(
-            "update documents set net = {net}, gross = {gross}, signature = '{signature}',
+            "update documents set net = {net}, vat = {vat}, gross = {gross}, taxes = '{taxes}',
+                 exact_amounts = {exact},
+                 signature = '{signature}',
                  key_version = {key_version},
                  content_hash = '\\x{content_hash}'
              where id = '{id}'"
@@ -1550,4 +1566,12 @@ impl IssueAsSeen for Issuer {
         let seen = check.map(|it| it.fingerprint).unwrap_or_default();
         self.issue_receipt(with(&seen)).await
     }
+}
+
+/// Of these notes, the ones with a total of zero and the first of the others. Without them, what is left of the total of
+/// the invoice has no room for all the VAT that is left.
+pub fn worth_nothing_and_one_more(notes: &[Document]) -> Vec<Uuid> {
+    let (nothing, others): (Vec<_>, Vec<_>) = notes.iter().partition(|it| it.gross == "0.00");
+    let found = nothing.into_iter().chain(others.into_iter().take(1));
+    found.map(|it| it.id).collect()
 }

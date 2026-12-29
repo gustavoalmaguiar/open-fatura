@@ -291,6 +291,10 @@ field_codes! {
     /// Only a warning, in a note for everything that is left. `value` has the numbers of the debit notes, which it doesn't take
     /// (docs/duvidas-at.md, 7.3).
     DebitNotesStay "Esta nota não tira o que as notas de débito acrescentaram. Se o cliente ainda não as pagou, continua a devê-las: {}.",
+    /// Only a warning, in a credit note. `value` has how much, from two cents (docs/duvidas-at.md, 7.1).
+    BaseMoves "O valor sem IVA desta nota fica a {} € da soma das linhas, para as notas somarem o total da fatura. O total está certo, e este aviso não impede a emissão.",
+    /// Only a warning, in a credit note. `value` has how much, from half a cent (docs/duvidas-at.md, 7.1).
+    VatDoesNotFit "Fica por creditar {} € de IVA, que já não cabe nesta fatura. Se for a última nota, já não o recupera: diga-o ao contabilista. Este aviso não impede a emissão.",
     NotAnInvoice "Só se podem corrigir faturas. Uma nota errada anula-se.",
     InvoiceCancelled "A fatura foi anulada, e já não se corrige.",
     AlreadyCredited "A fatura já foi creditada por inteiro.",
@@ -325,6 +329,8 @@ impl FieldCode {
                 | Self::MoreThanOutstanding
                 | Self::BeforeDocument
                 | Self::DebitNotesStay
+                | Self::BaseMoves
+                | Self::VatDoesNotFit
                 | Self::UnusualVatRate
         )
     }
@@ -338,9 +344,10 @@ impl FieldCode {
         let value = value.unwrap_or("?");
         match self {
             // As people write amounts here. `value` stays as in the rest of the contract.
-            Self::DoesNotAddUp | Self::MoreThanOutstanding => {
-                self.text().replace("{}", &value.replace('.', ","))
-            }
+            Self::DoesNotAddUp
+            | Self::MoreThanOutstanding
+            | Self::BaseMoves
+            | Self::VatDoesNotFit => self.text().replace("{}", &value.replace('.', ",")),
             Self::UnusualVatRate => self.text().replace("{}", &usual(value)),
             _ => self.text().replace("{}", value),
         }
@@ -409,7 +416,7 @@ pub struct FieldProblem {
     /// What `detail` mentions, to write it in another language: the least number of characters in
     /// `too_short`, the first day in `date_before_last`, the characters in `cannot_print`, the sum of the
     /// lines in `does_not_add_up`, what is outstanding in `more_than_outstanding`,
-    /// the numbers of the notes in `debit_notes_stay`,
+    /// the numbers of the notes in `debit_notes_stay`, how much in `base_moves` and `vat_does_not_fit`,
     /// what would go in the field in `unusual_vat_rate` and the date of the document in `before_document`. In `locked_nif` and `locked_name`, the
     /// characters that the PDF can't write, if any: the text doesn't say them.
     pub value: Option<String>,

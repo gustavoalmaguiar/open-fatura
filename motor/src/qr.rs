@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use crate::dates::is_date;
 use crate::tax::is_country;
-use crate::{DocumentNumber, TaxSummary, VatCategory, printed_characters};
+use crate::{DocumentNumber, TaxSummary, VatCategory, printed_characters, to_cents};
 use rust_decimal::Decimal;
 use std::fmt::{self, Write};
 
@@ -137,8 +137,10 @@ impl QrFields<'_> {
             message.amount("M", "M", self.stamp_duty)?;
         }
         let taxes = sum([sums.tax, self.stamp_duty], "N")?;
-        message.amount("N", "N", taxes)?;
-        message.amount("O", "O", sum([sums.base, taxes], "O")?)?;
+        // Always two decimal places, whatever the database and SAF-T have (Especificações técnicas do código QR, 3 c).
+        // The total is the one of the document, and the others may not add up to it at a glance.
+        message.amount("N", "N", to_cents(taxes))?;
+        message.amount("O", "O", to_cents(sum([sums.base, taxes], "O")?))?;
         if !self.withheld.is_zero() {
             message.amount("P", "P", self.withheld)?;
         }
@@ -183,17 +185,18 @@ fn write_taxes(taxes: &[TaxSummary], message: &mut Message) -> Result<Sums, QrEr
             let Some(sums) = add_up(taxes, matches)? else {
                 continue;
             };
-            // A debit note can correct only the tax. It has no base to show.
+            // A note can have only tax, and then there is no base to show (Especificações técnicas do código QR,
+            // 3 f and example 6).
             if !sums.base.is_zero() || sums.tax.is_zero() {
-                message.amount(&format!("{letter}{base_code}"), "I", sums.base)?;
+                message.amount(&format!("{letter}{base_code}"), "I", to_cents(sums.base))?;
             }
             if let Some(vat_code) = vat_code {
-                message.amount(&format!("{letter}{vat_code}"), "I", sums.tax)?;
+                message.amount(&format!("{letter}{vat_code}"), "I", to_cents(sums.tax))?;
             }
         }
     }
     if let Some(sums) = add_up(taxes, |tax| tax.vat_category == VatCategory::NotSubject)? {
-        message.amount("L", "I", sums.base)?;
+        message.amount("L", "I", to_cents(sums.base))?;
     }
     Ok(add_up(taxes, |_| true)?.unwrap_or_default())
 }
@@ -207,7 +210,7 @@ fn add_up(
     for tax in taxes.iter().filter(|tax| matches(tax)) {
         // The code has nowhere to show VAT of these, such as the one in a profit margin.
         let hidden_vat = !tax.vat_category.is_taxed() && !tax.vat.is_zero();
-        if hidden_vat || !in_cents(tax.base) || !in_cents(tax.vat) {
+        if hidden_vat || tax.base < Decimal::ZERO || tax.vat < Decimal::ZERO {
             return Err(QrError::InvalidField("I"));
         }
         let sums = total.get_or_insert_default();

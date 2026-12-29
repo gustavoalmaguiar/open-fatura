@@ -5,7 +5,7 @@
 
 use open_fatura_motor::{
     Decimal, DocumentNumber, IssuedDocument, Line, PublicKey, SeriesProblem, SeriesVerifier,
-    SignatureError, SignedFields, TaxRegion, VatCategory, totals,
+    SignatureError, SignedFields, TaxRegion, VatCategory, to_cents, totals,
 };
 use quick_xml::{Reader, events::Event};
 use std::collections::HashMap;
@@ -97,7 +97,8 @@ fn matches_every_vat_invoice_in_the_at_demo_file() {
         let ours = totals(&lines).unwrap();
         let theirs = ["NetTotal", "TaxPayable", "GrossTotal"].map(|k| dec(&invoice.totals[k]));
         assert_eq!(
-            [ours.net, ours.vat, ours.gross],
+            // The program that wrote it rounded all three.
+            [ours.net, ours.vat, ours.gross].map(to_cents),
             theirs,
             "{}",
             invoice.fields["InvoiceNo"]

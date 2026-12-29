@@ -200,12 +200,12 @@ async fn a_note_for_everything_is_always_issued() {
 /// docs/duvidas-at.md, 7.1.
 #[tokio::test]
 async fn a_note_for_everything_takes_the_cents_of_the_others() {
-    let it = notes(&[("3", "0.333", "0", "NOR", "23")]).await;
+    let it = notes(&[("3", "10.01", "0", "NOR", "23")]).await;
     for _ in 0..2 {
         it.correct(it.credit, returned(1, "1")).await;
     }
     let last = it.everything().await;
-    assert_eq!([&last.net, &last.vat], ["0.33", "0.08"]);
+    assert_eq!([&last.net, &last.vat], ["10.01", "2.3023"]);
     it.is_over().await;
 }
 
@@ -246,6 +246,73 @@ async fn whoever_takes_everything_knows_which_debit_notes_stay() {
     assert_eq!(warned().await, [expected]);
 }
 
+/// Each correction of VAT rounds its own total, and the next note has it all in its base (docs/duvidas-at.md, 7.1).
+/// Whoever writes it is told from two cents, and nothing stops them.
+#[tokio::test]
+async fn whoever_writes_a_note_knows_that_its_base_is_some_cents_away() {
+    for (lines, expected) in [(4, None), (5, Some("0.02")), (12, Some("0.05"))] {
+        let it = notes(&vec![("1", "2.35", "0", "NOR", "23"); lines]).await;
+        for line_number in (1..).take(lines) {
+            let line = NoteVatLine {
+                line_number,
+                vat_category: Some("INT".into()),
+                vat_percent: Some("13".into()),
+                exemption_code: None,
+                description: None,
+                tax_point_date: None,
+            };
+            let correction = NoteCorrection::Vat {
+                lines: vec![line],
+                price_without_vat: false,
+            };
+            it.correct(it.credit, correction).await;
+        }
+        let warned = async |correction| {
+            let draft = Uuid::now_v7();
+            it.save(it.credit, draft, correction).await.unwrap();
+            let checked = it.check(draft).await;
+            assert_eq!(checked.problems, []);
+            assert_eq!(checked.to_confirm, []);
+            let told = checked.warnings.into_iter();
+            told.map(|it| (it.code.code(), it.value))
+                .collect::<Vec<_>>()
+        };
+        let told = expected.map(|it| ("base_moves", Some(it.to_string())));
+        assert_eq!(warned(ALL).await, Vec::from_iter(told), "{lines}");
+        assert_eq!(warned(returned(1, "1")).await, [], "{lines}");
+        it.everything().await;
+        it.is_over().await;
+    }
+}
+
+/// The rest of 60 units of 0.4 cents, in a note without a base. One cent is left of the total, for 2.852 of VAT
+/// (docs/duvidas-at.md, 7.1).
+#[tokio::test]
+async fn whoever_writes_a_note_knows_that_some_vat_does_not_fit() {
+    let it = notes(&[("60", "0.004", "0", "NOR", "23")]).await;
+    let mut issued = Vec::new();
+    for _ in 0..59 {
+        issued.push(it.correct(it.credit, returned(1, "1")).await);
+    }
+    issued.push(it.everything().await);
+    for note in common::worth_nothing_and_one_more(&issued) {
+        let cancelled = it.it.company.cancel(&it.it.issuer, note, "Engano");
+        cancelled.await.unwrap();
+    }
+    let draft = Uuid::now_v7();
+    it.save(it.credit, draft, ALL).await.unwrap();
+    let checked = it.check(draft).await;
+    assert_eq!(checked.problems, []);
+    let told = checked.warnings.into_iter();
+    let told: Vec<_> = told.map(|it| (it.code.code(), it.value.unwrap())).collect();
+    let expected = [("base_moves", "0.12"), ("vat_does_not_fit", "0.01")];
+    assert_eq!(told, expected.map(|it| (it.0, it.1.to_string())));
+    let last = it.everything().await;
+    let amounts = [&*last.net, &*last.vat, &*last.gross];
+    assert_eq!(amounts, ["0.00", "0.0149999999", "0.01"]);
+    it.is_over().await;
+}
+
 #[tokio::test]
 async fn each_line_of_a_note_says_its_amount() {
     let it = notes(&[
@@ -282,16 +349,19 @@ async fn each_line_of_a_note_of_vat_says_what_it_corrects() {
     let note = it.correct(it.credit, correction).await;
     let amounts = note.line_amounts();
     assert!(amounts.iter().all(|it| it.net.is_none()));
-    let mut corrected: Vec<_> = amounts
+    let shown: Vec<_> = amounts
         .iter()
         .map(|it| it.corrected_vat.as_deref().unwrap())
         .collect();
-    corrected.sort_unstable();
-    // From 0.05 to 0.01.
-    assert_eq!(corrected[..6], ["0.00"; 6]);
-    assert_eq!(corrected[6..], ["0.01"; 4]);
-    assert_eq!((note.net.as_str(), note.vat.as_str()), ("0.00", "0.04"));
-    assert!(note.lines_add_up());
+    // From 0.0046 to 0.0012 in each one, and from 0.046 to 0.012 in all.
+    assert_eq!(shown, ["0.00"; 10]);
+    let line = &note.lines[0];
+    let each = [&line.charged_vat, &line.due_vat].map(|it| it.as_deref().unwrap());
+    assert_eq!(each, ["0.0046", "0.0012"]);
+    let totals = [&*note.net, &*note.vat, &*note.gross];
+    assert_eq!(totals, ["0.00", "0.034", "0.03"]);
+    // Ten lines that show nothing, and three cents in all.
+    assert!(!note.lines_add_up());
 }
 
 /// The same as the database, or a note that it takes would never be written.
@@ -362,7 +432,7 @@ async fn an_invoice_with_value_left_is_never_over() {
         it.correct(it.credit, change(1, units, returned)).await;
     }
     let left = it.left().await;
-    assert_eq!(left.left[0].base, "153444.34");
+    assert_eq!(left.left[0].base, "153444.3354816487");
     assert!(!left.is_credited());
     it.everything().await;
     it.is_over().await;

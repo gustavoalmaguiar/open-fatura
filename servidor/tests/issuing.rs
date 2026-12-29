@@ -34,9 +34,9 @@ async fn issues_documents_with_everything_they_need() {
     assert_eq!(first.date, first.system_entry_date[..10]);
     assert_eq!(first.user_code, "ana");
     let totals = [&first.net, &first.vat, &first.gross];
-    assert_eq!(totals, ["105.02", "24.15", "129.17"]);
+    assert_eq!(totals, ["105.015", "24.15345", "129.17"]);
     assert_eq!(first.taxes.len(), 1);
-    assert_eq!(first.taxes[0].base, "105.02");
+    assert_eq!(first.taxes[0].base, "105.015");
     assert!(first.customer_nif == "599999993");
     assert_eq!(first.customer_name, "Cliente de Exemplo");
     // Despacho n.º 8632/2014, 1.5: not the company.

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use crate::access::{Session, begin_for};
-use crate::document::{Document, DocumentLine, Issued, kind_of};
+use crate::document::{Document, DocumentLine, Issued, Settled, kind_of, totals_add_up};
 use crate::integrity::Stored;
 use crate::issue::{FINAL_CONSUMER, FINAL_CONSUMER_NIF, IssueError, Issuer, qr_message, refuse};
 use crate::receipt::{IssuedReceipt, Receipt, StoredReceipt, is_item};
@@ -748,6 +748,7 @@ fn sheet(document: &Document, notices: Vec<String>) -> Result<Sheet, IssueError>
         reasons.push("IVA - regime de caixa".to_string());
     }
     reasons.extend(settled_cents(document));
+    reasons.extend(exact_total(document)?);
     let mut taxes = vec![["Taxa", "Base", "IVA"].map(str::to_string).to_vec()];
     for tax in &document.taxes {
         let rate = rate(&tax.vat_percent, &tax.tax_region)?;
@@ -860,7 +861,10 @@ fn rows(document: &Document, reasons: &mut Vec<String>) -> Result<Rows, IssueErr
     if !has_discount {
         columns.remove(3);
     }
-    let mut carried = Carried::default();
+    let mut carried = Carried {
+        in_cents: !document.is_exact(),
+        ..Carried::default()
+    };
     let mut rows = Vec::new();
     let has_one_date = operation_date(document).is_some();
     let is_credit = document.kind() == Some(InvoiceType::CreditNote);
@@ -907,7 +911,11 @@ fn vat_rows(document: &Document, reasons: &mut Vec<String>) -> Result<Rows, Issu
         "IVA corrigido",
         "Diferença",
     ];
-    let mut carried = Carried::default();
+    // In a document from before, each line is already in cents, so both ways give the same.
+    let mut carried = Carried {
+        in_cents: !document.is_exact(),
+        ..Carried::default()
+    };
     let mut rows = Vec::new();
     let has_one_date = operation_date(document).is_some();
     for line in &document.lines {
@@ -944,12 +952,14 @@ fn vat_rows(document: &Document, reasons: &mut Vec<String>) -> Result<Rows, Issu
     Ok((columns, rows))
 }
 
-/// What the lines up to one of them add up to. It's rounded for each tax, as in the totals. All the lines
-/// together could be a cent away from them. After a line without an amount, it says nothing.
+/// What the lines up to one of them add up to, as in the totals. In a document from before, whose rates were
+/// rounded one by one, so is this: all the lines together could be a cent away from its total. After a line without an
+/// amount, it says nothing.
 #[derive(Default)]
 struct Carried<'a> {
+    in_cents: bool,
     is_unknown: bool,
-    /// The exact sum of each region, category and rate, and the rounded one.
+    /// The exact sum of each region, category and rate, and the one that counts.
     taxes: BTreeMap<(&'a str, &'a str, Decimal), (Decimal, Decimal)>,
     total: Decimal,
 }
@@ -968,7 +978,11 @@ impl<'a> Carried<'a> {
         let (exact, rounded) = self.taxes.entry(tax).or_default();
         let without = add(self.total, -*rounded)?;
         *exact = add(*exact, value)?;
-        *rounded = to_cents(*exact);
+        *rounded = if self.in_cents {
+            to_cents(*exact)
+        } else {
+            *exact
+        };
         self.total = add(without, *rounded)?;
         Ok(money(self.total))
     }
@@ -979,11 +993,16 @@ fn add(sum: Decimal, value: Decimal) -> Result<Decimal, SaftError> {
         .ok_or(SaftError::InvalidField("NetTotal"))
 }
 
-/// Why the totals of a credit note aren't the ones of its lines, if it took the cents that the notes before it
-/// rounded away (docs/duvidas-at.md, 7.1). Whoever gets the note may add up the lines. It says in words which way
-/// each amount goes, because no document has negative values (2.2.6).
+/// Why the totals of a credit note aren't the ones of its lines, if it settles the cents of the notes of an invoice
+/// (docs/duvidas-at.md, 7.1). Whoever gets the note may add up the lines. It says in words which way each amount goes,
+/// because no document has negative values (2.2.6).
 fn settled_cents(document: &Document) -> Option<String> {
-    let settled = document.settled()?;
+    Some(told_cents(&document.settled()?, !document.is_exact()))
+}
+
+/// The page of a document never changes, so one from before keeps the words that it had. Then the total was always the
+/// sum of the other two, and the page said nothing about it.
+fn told_cents(settled: &Settled, in_cents: bool) -> String {
     let told = |cents: &str, of: &str| {
         let cents = parse_decimal(cents)?;
         let way = if cents > Decimal::ZERO {
@@ -993,19 +1012,41 @@ fn settled_cents(document: &Document) -> Option<String> {
         };
         (!cents.is_zero()).then(|| format!("{} {way} no {of}", money(cents.abs())))
     };
-    let cents = [
+    let mut cents: Vec<_> = [
         told(&settled.net, "valor sem IVA"),
         told(&settled.vat, "IVA"),
-    ];
-    let cents: Vec<_> = cents.into_iter().flatten().collect();
-    let settles =
-        "Esta nota acerta os cêntimos que as notas anteriores da mesma fatura arredondaram";
-    Some(if cents.is_empty() {
-        // One rate can have a cent more, and another one a cent less.
-        format!("{settles}, entre taxas de IVA.")
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let settles = if in_cents {
+        "Esta nota acerta os cêntimos que as notas anteriores da mesma fatura arredondaram"
     } else {
-        format!("{settles}: {}.", cents.join(" e "))
-    })
+        cents.extend(told(&settled.gross, "total"));
+        "Esta nota acerta os cêntimos para que as notas somem o total da fatura"
+    };
+    match cents.split_last() {
+        // One rate can have a cent more, and another one a cent less.
+        None => format!("{settles}, entre taxas de IVA."),
+        Some((last, [])) => format!("{settles}: {last}."),
+        Some((last, others)) => format!("{settles}: {} e {last}.", others.join(", ")),
+    }
+}
+
+/// Whoever adds up what the page shows can be a cent away from the total. The page of an older document didn't say it.
+/// The total of a note that settles something isn't the one of its lines, so there it only says that they are rounded.
+fn exact_total(document: &Document) -> Result<Option<String>, IssueError> {
+    let settled = document.settled();
+    let adds_up = !document.is_exact()
+        || document.lines_add_up() && totals_add_up(&document.motor_totals()?, settled.as_ref());
+    Ok((!adds_up).then(|| {
+        if settled.is_some() {
+            return "As parcelas que aqui se mostram estão arredondadas ao cêntimo.".into();
+        }
+        "Os totais são calculados com os valores exatos. Podem diferir em cêntimos da soma dos valores \
+         que aqui se mostram, que estão arredondados."
+            .into()
+    }))
 }
 
 /// With its unit. The space between them can end a line, and so can the ones in the unit.
@@ -1112,6 +1153,77 @@ mod tests {
             assert_eq!(number(value, places), expected);
         }
         assert_eq!(money(decimal("0.005", "").unwrap()), "0,01 €");
+    }
+
+    /// The first ones are what the pages of older notes say, and they can't change (2.2.15).
+    #[test]
+    fn a_note_says_which_cents_it_settles() {
+        let before =
+            "Esta nota acerta os cêntimos que as notas anteriores da mesma fatura arredondaram";
+        let now = "Esta nota acerta os cêntimos para que as notas somem o total da fatura";
+        for (net, vat, gross, in_cents, expected) in [
+            (
+                "0.01",
+                "-0.01",
+                "0.00",
+                true,
+                format!("{before}: 0,01 € a mais no valor sem IVA e 0,01 € a menos no IVA."),
+            ),
+            (
+                "0.00",
+                "0.01",
+                "0.01",
+                true,
+                format!("{before}: 0,01 € a mais no IVA."),
+            ),
+            (
+                "0.00",
+                "0.00",
+                "0.00",
+                true,
+                format!("{before}, entre taxas de IVA."),
+            ),
+            (
+                "0.00",
+                "0.00",
+                "0.01",
+                false,
+                format!("{now}: 0,01 € a mais no total."),
+            ),
+            (
+                "-0.01",
+                "0.00",
+                "-0.01",
+                false,
+                format!("{now}: 0,01 € a menos no valor sem IVA e 0,01 € a menos no total."),
+            ),
+        ] {
+            let settled = Settled {
+                net: net.into(),
+                vat: vat.into(),
+                gross: gross.into(),
+            };
+            assert_eq!(
+                told_cents(&settled, in_cents).replace('\u{a0}', " "),
+                expected
+            );
+        }
+    }
+
+    /// The pages of older documents round each rate, and they have to stay like that.
+    #[test]
+    fn the_amount_carried_over_follows_the_totals_of_its_document() {
+        let [normal, reduced] = ["NOR", "RED"].map(|it| ("PT", it, Decimal::ONE));
+        for (in_cents, expected) in [(true, "8,98 €"), (false, "8,97 €")] {
+            let mut carried = Carried {
+                in_cents,
+                ..Carried::default()
+            };
+            let amount = Some(Decimal::new(4485, 3));
+            carried.with(normal, amount).unwrap();
+            let both = carried.with(reduced, amount).unwrap();
+            assert_eq!(both.replace('\u{a0}', " "), expected);
+        }
     }
 
     #[test]

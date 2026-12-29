@@ -29,6 +29,7 @@ pub use series::{
 pub use signature::{PublicKey, SignatureError, SignedFields, printed_characters};
 pub use tax::{TaxRegion, VatCategory};
 pub use totals::{
-    AnyLine, Credited, Line, LineTax, TaxSummary, Totals, TotalsError, VatOnlyLine,
-    credit_note_totals, line_net, shortened, to_cents, totals,
+    AnyLine, Credited, Left, Line, LineTax, TaxSummary, Totals, TotalsError, VatOnlyLine,
+    credit_note_alone, credit_note_totals, line_net, older_credit_note_alone, shortened, to_cents,
+    total_after, totals, vat_left_out,
 };

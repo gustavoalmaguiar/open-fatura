@@ -100,7 +100,7 @@ function LineRows({ line, number, count, day, last, before, typing, errorAt, isO
 
   const amount = (field: 'quantity' | 'price', places: number, suffix: string) => {
     const read = readNumber(line[field], places)
-    const shown = (value: string) => (field === 'price' ? t.euros(value) : `${t.number(value)} ${suffix}`)
+    const shown = (value: string) => (field === 'price' ? t.price(value) : `${t.number(value)} ${suffix}`)
     const then = field === 'price' ? was?.unit_price : was?.quantity
     const now = field === 'price' ? priceOf(line) : quantityOf(line)
     const error = errorAt(id(field))

@@ -1058,20 +1058,25 @@ pub enum Warning {
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Totals {
     pub taxes: Vec<Tax>,
-    /// Without VAT.
+    /// Without VAT. Like the VAT and the amounts of each rate, it can have up to ten decimal places, and shows with two
+    /// (docs/contrato.md).
     pub net: Decimal,
     pub vat: Decimal,
+    /// The only one that is rounded.
     pub gross: Decimal,
     /// `false` if the amounts of the lines, as they show, don't give the total to the cent. Nothing is wrong: they
     /// are rounded one by one, and the totals only after adding up the lines of each rate. The screen says so
-    /// (docs/contrato.md).
+    /// (docs/contrato.md). What `settled` explains by itself doesn't count.
     pub lines_add_up: bool,
+    /// `false` if the rates, the base and the VAT, as they show, don't give the total to the cent. Nothing is wrong
+    /// here either, and the screen says so. What `settled` explains by itself doesn't count.
+    pub totals_add_up: bool,
     /// Only in a credit note that takes the cents that the ones before it rounded away. The screen says it in the
     /// words of the PDF (docs/contrato.md).
     pub settled: Option<Settled>,
 }
 
-/// How many cents a credit note has more than its lines, or less if it's below zero. If both are zero, the cents
+/// How many cents a credit note has more than its lines, or less if it's below zero. If all are zero, the cents
 /// only go from one VAT rate to another.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -1079,6 +1084,8 @@ pub struct Settled {
     /// Without VAT.
     pub net: Decimal,
     pub vat: Decimal,
+    /// It can move without the others, because only the total is rounded.
+    pub gross: Decimal,
 }
 
 /// What is charged in one region at one VAT rate.

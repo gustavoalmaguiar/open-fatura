@@ -464,14 +464,9 @@ fn accepts_an_unknown_country() {
 }
 
 #[test]
-fn refuses_amounts_that_are_negative_or_not_in_cents() {
+fn refuses_amounts_that_are_negative_or_should_be_in_cents() {
     let signature = signature("AAAA");
-    for (base, vat) in [
-        ("-1", "0"),
-        ("1", "-0.23"),
-        ("1.001", "0.23"),
-        ("1", "0.234"),
-    ] {
+    for (base, vat) in [("-1", "0"), ("1", "-0.23"), ("0.001", "-0.001")] {
         let taxes = [tax("PT", "NOR", base, vat)];
         assert_eq!(
             fields(&taxes, &signature).message(),
@@ -489,6 +484,13 @@ fn refuses_amounts_that_are_negative_or_not_in_cents() {
         ..no_values(&signature)
     };
     assert_eq!(bad.message(), Err(QrError::InvalidField("P")));
+}
+
+/// Especificações técnicas do código QR, 3 c). The total is rounded once: 3.38 and 0.14 would be 3.52.
+#[test]
+fn amounts_have_two_places_whatever_the_document_has() {
+    let shown = amounts(&[tax("PT", "INT", "3.375", "0.135")]);
+    assert_eq!(shown, "I1:PT*I5:3.38*I6:0.14*N:0.14*O:3.51");
 }
 
 #[test]

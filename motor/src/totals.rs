@@ -40,10 +40,9 @@ pub struct VatOnlyLine {
     pub charged: LineTax,
     /// What they should have.
     pub due: LineTax,
-    /// The VAT that this note corrects in the line, in whole cents. The invoice rounds the VAT of
-    /// each rate, not of each line, so whoever calls this has to share the cents between the lines
-    /// that go to the same rate. In a cheap line it can be zero, but not in all of them, and it's
-    /// never negative, because documents and SAF-T have no negative values.
+    /// The VAT that this note corrects in the line, with up to ten decimal places. In a cheap line it can be
+    /// zero, but not in all of them, and it's never negative, because documents and SAF-T have no negative
+    /// values.
     pub vat: Decimal,
 }
 
@@ -95,7 +94,7 @@ impl AnyLine<'_> {
     }
 }
 
-/// What a document charges in one region at one VAT rate, rounded to cents.
+/// What a document charges in one region at one VAT rate, with up to ten decimal places.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaxSummary {
     pub tax_region: TaxRegion,
@@ -105,7 +104,8 @@ pub struct TaxSummary {
     pub vat: Decimal,
 }
 
-/// The totals of a document, rounded to cents. `taxes` is in order of region, category and rate.
+/// The totals of a document. Only `gross` is rounded to cents, once, and the others have up to ten decimal places
+/// (Despacho n.º 8632/2014, 2.6.7 and 3.2.3). `taxes` is in order of region, category and rate.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Totals {
     pub taxes: Vec<TaxSummary>,
@@ -120,61 +120,197 @@ pub struct Credited {
     pub tax: LineTax,
     /// What the lines of those notes add up to, without VAT and not rounded.
     pub net: Decimal,
-    /// What those notes charged back, in cents.
+    /// What those notes charged back.
     pub base: Decimal,
     pub vat: Decimal,
     /// What is left in the lines of the invoice, not rounded.
     pub net_left: Decimal,
-    /// What is left of the totals of the invoice, in cents.
+    /// What is left of the totals of the invoice.
     pub base_left: Decimal,
     pub vat_left: Decimal,
 }
 
-/// A ten-thousandth of a cent. Some prices never end, such as a third, so a note for everything that is left can
-/// miss this much of it.
-const NOTHING: Decimal = Decimal::from_parts(1, 0, 0, false, 6);
+/// A tenth of a cent. Some prices never end, such as a third, and a quantity can have so many digits that the price
+/// has room for few. So a note for everything that is left can miss this much of it.
+const NOTHING: Decimal = Decimal::from_parts(1, 0, 0, false, 3);
 
 /// How many decimal places these sums keep, one hundred-millionth of a cent.
 const PLACES: u32 = 10;
 
-/// What a line of a credit note counts for in the sums. Notes that credit the same lines in different ways can add up
-/// to more digits than a `Decimal` has, and then nobody could credit the rest.
+/// What an amount counts for in the sums. Notes that credit the same lines in different ways can add up to more digits
+/// than a `Decimal` has, and then nobody could credit the rest.
 pub fn shortened(net: Decimal) -> Decimal {
     net.round_dp_with_strategy(PLACES, RoundingStrategy::MidpointAwayFromZero)
 }
 
 impl Credited {
-    /// The base and the VAT of a note that credits `net` more at this rate.
+    /// Whether a note that credits `net` more leaves nothing at this rate.
+    pub fn ends_with(&self, net: Decimal) -> Result<bool, TotalsError> {
+        Ok(add(shortened(self.net_left), -shortened(net))? < NOTHING)
+    }
+
+    /// The base and the VAT of a note that credits `net` more at this rate, before [`settle`].
     ///
-    /// Together with the notes before it, they are what one note for all of it would have. So the cents that
-    /// those notes rounded away come back here, and a note for everything leaves nothing. If this was done
-    /// after a note in the middle was cancelled, it could be below zero, which no document can have. Then
-    /// it's zero, and the next note takes the rest.
-    ///
-    /// The AT does it in the receipts of an invoice in the cash VAT scheme (frequently asked question 2797).
-    /// Doing the same with credit notes is our reading (docs/duvidas-at.md, 7.1). `check_correction`, in the
-    /// database, checks that each note has these amounts.
-    pub fn settle(&self, net: Decimal) -> Result<(Decimal, Decimal), TotalsError> {
-        let net = shortened(net);
-        if add(shortened(self.net_left), -net)? < NOTHING {
-            return Ok((self.base_left, self.vat_left));
+    /// Together with the notes before it, they are what one note for all of it would have, and a note for
+    /// everything takes what is left. If this was done after a note in the middle was cancelled, it could be below
+    /// zero, which no document can have. Then it's zero, and the next note takes the rest.
+    pub fn part(&self, net: Decimal) -> Result<(Decimal, Decimal), TotalsError> {
+        if self.ends_with(net)? {
+            // The notes before can have taken a little more than the base.
+            return Ok((self.base_left.max(Decimal::ZERO), self.vat_left));
         }
-        let all = add(shortened(self.net), net)?;
+        let all = add(shortened(self.net), shortened(net))?;
         let vat = percent_of(all, self.tax.vat_percent)?;
-        let part = |all, before, left: Decimal| {
-            let part = add(to_cents(all), -before)?;
-            // `max` would keep the sign of a negative zero.
-            let is_something = part > Decimal::ZERO;
-            Ok(to_cents(if is_something {
-                part.min(left)
-            } else {
-                Decimal::ZERO
-            }))
+        let part = |all, before: Decimal, left: Decimal| {
+            Ok(add(shortened(all), -before)?.min(left).max(Decimal::ZERO))
         };
         Ok((
             part(all, self.base, self.base_left)?,
             part(vat, self.vat, self.vat_left)?,
         ))
+    }
+}
+
+/// What the credit notes before this one left of an invoice.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Left {
+    /// All the rates of the invoice, even the ones that this note doesn't have.
+    pub taxes: Vec<Credited>,
+    /// What is left of its total, in cents.
+    pub gross: Decimal,
+}
+
+/// Half a cent, a cent, and the smallest amount there is here.
+const HALF: Decimal = Decimal::from_parts(5, 0, 0, false, 3);
+const CENT: Decimal = Decimal::from_parts(1, 0, 0, false, 2);
+const SMALLEST: Decimal = Decimal::from_parts(1, 0, 0, false, PLACES);
+
+/// `part * share / whole`, cut to ten decimal places. The database does the same with whole numbers, and the product can
+/// have more digits than a `Decimal`. None of these is negative.
+fn share_of(part: Decimal, share: Decimal, whole: Decimal) -> Result<Decimal, TotalsError> {
+    let units = |value: Decimal| {
+        let mut value = value;
+        value.rescale(PLACES);
+        value.mantissa()
+    };
+    let product = units(part).checked_mul(units(share));
+    let cut = product.and_then(|it| it.checked_div(units(whole)));
+    let cut = cut.ok_or(TotalsError::TooPrecise)?;
+    Decimal::try_from_i128_with_scale(cut, PLACES).map_err(|_| TotalsError::TooPrecise)
+}
+
+fn add_all(mut amounts: impl Iterator<Item = Decimal>) -> Result<Decimal, TotalsError> {
+    amounts.try_fold(Decimal::ZERO, add)
+}
+
+/// What an invoice has to have left of its total after a credit note. See [`settle`], which says why. `in_lines` and
+/// `vat_left` are what it has before the note, `stays` is what the note leaves in the lines, and `vat` is the one of the
+/// note. The database has a function with the same name, which has to give the same.
+pub fn total_after(
+    total_left: Decimal,
+    in_lines: Decimal,
+    stays: Decimal,
+    vat_left: Decimal,
+    vat: Decimal,
+) -> Result<Decimal, TotalsError> {
+    if stays < NOTHING {
+        return Ok(Decimal::ZERO);
+    }
+    let apart = add(total_left, -add(in_lines, vat_left)?)?;
+    let share = share_of((apart.abs() - HALF).max(Decimal::ZERO), stays, in_lines)?;
+    let share = if apart > Decimal::ZERO { share } else { -share };
+    let kept = add(add(stays, add(vat_left, -vat)?)?, share)?.max(Decimal::ZERO);
+    // The VAT of this note has to fit in its total, which so can't be below zero either.
+    let most = (add(total_left, HALF - vat)? * Decimal::ONE_HUNDRED).ceil() * CENT - CENT;
+    Ok(to_cents(kept).min(most).max(Decimal::ZERO))
+}
+
+/// Makes the totals of the notes add up to the total of the invoice.
+///
+/// Each document rounds its own total, so three notes for a third of an invoice could give back a cent more or less
+/// than it had. So the total of a note is what the invoice had left, less what it has to have after it: what stays in the
+/// lines and its VAT, rounded. The base of the note moves by the least that gives that total. The VAT is always exact,
+/// because it's what each side declares.
+///
+/// Once some notes are cancelled, or correct only the VAT, what is left of the total can be several cents away from what
+/// is left in the lines. Beyond half a cent, each note takes its share of that, in proportion to what it gives back. The
+/// last unit can be worth less than all those cents, and then nobody could credit it. Don't let the first note take it
+/// all, which looks simpler: once it's cancelled too, the cents of each time would add up. This way they can't be more
+/// than one for each time over the smallest note.
+///
+/// Below about a cent for each unit, or after correcting the VAT of the same line many times, that can still happen.
+/// Then the note has no base, and only the VAT that its total has room for. It's the only case where the VAT of all the
+/// notes isn't the one of the invoice, and every invoice can be credited until nothing is left in its lines.
+///
+/// The AT does something close in the receipts of an invoice in the cash VAT scheme (frequently asked question 2797).
+/// Doing it with credit notes is our reading (docs/duvidas-at.md, 7.1).
+fn settle(
+    taxes: &mut [TaxSummary],
+    nets: &[Option<Decimal>],
+    still_open: &[bool],
+    left: &Left,
+) -> Result<(), TotalsError> {
+    let in_lines = add_all(left.taxes.iter().map(|it| shortened(it.net_left)))?;
+    let vat_left = add_all(left.taxes.iter().map(|it| it.vat_left))?;
+    let stays = add_all(left.taxes.iter().map(|it| {
+        let of_this = taxes.iter().zip(nets).find(|(tax, _)| it.is_at(tax));
+        let net = of_this.and_then(|(_, net)| *net).unwrap_or_default();
+        (shortened(it.net_left) - net).max(Decimal::ZERO)
+    }))?;
+    let vat = add_all(taxes.iter().map(|it| it.vat))?;
+    let kept = total_after(left.gross, in_lines, stays, vat_left, vat)?;
+    let gross = left.gross - kept;
+    let last = gross + HALF - SMALLEST;
+    let mut over = (vat - last).max(Decimal::ZERO);
+    for tax in &mut *taxes {
+        let cut = over.min(tax.vat);
+        tax.vat -= cut;
+        over -= cut;
+    }
+    let vat = vat.min(last);
+    let base = add_all(taxes.iter().map(|it| it.base))?;
+    let wanted = base
+        .min(last - vat)
+        .max(gross - HALF - vat)
+        .max(Decimal::ZERO);
+
+    let mut missing = wanted - base;
+    let up = missing > Decimal::ZERO;
+    let room = |tax: &TaxSummary| if up { left.room(tax) } else { tax.base };
+    // First the rates that still have units, whose next note gives back what this one takes.
+    let mut places: Vec<usize> = (0..taxes.len()).collect();
+    places.sort_by_key(|place| (!still_open[*place], std::cmp::Reverse(room(&taxes[*place]))));
+    for place in &places {
+        let step = missing.abs().min(room(&taxes[*place]));
+        let step = if up { step } else { -step };
+        taxes[*place].base += step;
+        missing -= step;
+    }
+    // When the invoice has no room, it's still better than a total that isn't its own.
+    if let (true, Some(first)) = (up, places.first()) {
+        taxes[*first].base += missing;
+    }
+    Ok(())
+}
+
+impl Left {
+    /// How much more the base of a note could have at this rate.
+    fn room(&self, tax: &TaxSummary) -> Decimal {
+        let left = self.taxes.iter().find(|it| it.is_at(tax));
+        left.map_or(Decimal::ZERO, |it| {
+            (it.base_left - tax.base).max(Decimal::ZERO)
+        })
+    }
+}
+
+impl Credited {
+    fn is_at(&self, tax: &TaxSummary) -> bool {
+        self.tax
+            == LineTax {
+                tax_region: tax.tax_region,
+                vat_category: tax.vat_category,
+                vat_percent: tax.vat_percent,
+            }
     }
 }
 
@@ -189,8 +325,8 @@ pub enum TotalsError {
     SameVatRate,
     /// A line that corrects only the VAT, between rates of two regions or countries.
     DifferentRegions,
-    /// A line that corrects only the VAT and has no units, or whose VAT is negative or has fractions
-    /// of a cent. Also when all the lines like that add up to zero, in the whole note or in one
+    /// A line that corrects only the VAT and has no units, or whose VAT is negative or has more than ten
+    /// decimal places. Also when all the lines like that add up to zero, in the whole note or in one
     /// of the invoices it corrects.
     InvalidVatCorrection,
     /// The exact result has more digits than a `Decimal` can hold.
@@ -211,8 +347,7 @@ impl fmt::Display for TotalsError {
                 "a note with only VAT can't move the tax to another region or country"
             }
             Self::InvalidVatCorrection => {
-                "a VAT correction needs a quantity, and at least one cent in total, without \
-                 fractions of a cent"
+                "a VAT correction needs a quantity, and some VAT to correct, with ten decimal places at most"
             }
             Self::TooPrecise => "the values have too many digits to be calculated exactly",
         })
@@ -239,31 +374,104 @@ impl std::error::Error for TotalsError {}
 /// - What to do with half a cent. We round it up, once. An AT FAQ from 2010 (Q41) also rounds it
 ///   up, but digit by digit, so 10.1446 becomes 10.15 instead of 10.14. We only found that FAQ on
 ///   a third-party site.
-/// - Whether to round each group or only the document. We round each group, so that the summary in
-///   the QR code and in SAF-T adds up to the totals. The total can differ by a cent from rounding
-///   once, even without VAT: 0.335 exempt and 0.335 not subject add up to 0.68.
+/// - How many decimal places the base and the VAT of each rate keep. The AT wants more than two in everything but the
+///   total (docs/duvidas-at.md, 3.4), and doesn't say how many. We keep ten.
 ///
 /// The lines that correct only the VAT add it to the group of [`VatOnlyLine::filed_under`], and
 /// nothing to its base (Portaria n.º 302/2016, annex I, 4.1.4.19.8).
 pub fn totals<'a, L: Into<AnyLine<'a>>>(
     lines: impl IntoIterator<Item = L>,
 ) -> Result<Totals, TotalsError> {
-    credit_note_totals(lines, &[])
+    add_up(lines, None, false)
 }
 
-/// The same for a credit note, which takes the cents that the ones before it rounded away. See
-/// [`Credited::settle`]. The rates that aren't in `before` are rounded as in any other document, and so are
-/// the lines that correct only the VAT.
+/// The same for a credit note, whose total has to add up with the ones before it. See [`settle`]. The lines that
+/// correct only the VAT are added up as in any other document.
 pub fn credit_note_totals<'a, L: Into<AnyLine<'a>>>(
     lines: impl IntoIterator<Item = L>,
-    before: &[Credited],
+    left: &Left,
 ) -> Result<Totals, TotalsError> {
-    /// What the lines of a group add up to: the base, if one of them has it, and the VAT that comes without
-    /// one.
-    type Sums = (Option<Decimal>, Decimal);
-    let mut groups = BTreeMap::<(TaxRegion, VatCategory, Decimal), Sums>::new();
+    add_up(lines, Some(left), true)
+}
+
+/// The VAT that a credit note should have taken and has no room for, in the total that is left. Almost always zero. See
+/// [`settle`].
+pub fn vat_left_out<'a, L: Into<AnyLine<'a>>>(
+    lines: impl IntoIterator<Item = L>,
+    left: &Left,
+) -> Result<Decimal, TotalsError> {
     let lines: Vec<AnyLine<'a>> = lines.into_iter().map(Into::into).collect();
-    for line in &lines {
+    if lines.iter().any(|it| matches!(it, AnyLine::VatOnly(_))) {
+        return Ok(Decimal::ZERO);
+    }
+    let mut exact = Decimal::ZERO;
+    for ((tax_region, vat_category, vat_percent), (base, _)) in groups(&lines, true)? {
+        let tax = LineTax {
+            tax_region,
+            vat_category,
+            vat_percent,
+        };
+        if let Some(before) = left.taxes.iter().find(|it| it.tax == tax) {
+            exact = add(exact, before.part(base.unwrap_or_default())?.1)?;
+        }
+    }
+    let totals = credit_note_totals(lines, left)?;
+    Ok(add(exact, -totals.vat)?.max(Decimal::ZERO))
+}
+
+/// What a credit note would have if there was no other. Its lines can need more digits together than there are, and
+/// then [`totals`] can't add them up.
+pub fn credit_note_alone<'a, L: Into<AnyLine<'a>>>(
+    lines: impl IntoIterator<Item = L>,
+) -> Result<Totals, TotalsError> {
+    add_up(lines, None, true)
+}
+
+/// What the lines of a credit note issued before the amounts had ten decimal places would have had by themselves. Each
+/// rate was rounded to cents, from its exact sum. Its page still says how far it is from this, so this can't change.
+pub fn older_credit_note_alone<'a, L: Into<AnyLine<'a>>>(
+    lines: impl IntoIterator<Item = L>,
+) -> Result<Totals, TotalsError> {
+    let lines: Vec<AnyLine<'a>> = lines.into_iter().map(Into::into).collect();
+    let round = |shortens: bool| {
+        let mut taxes = Vec::new();
+        for ((tax_region, vat_category, vat_percent), (base, corrected)) in
+            groups(&lines, shortens)?
+        {
+            let base = base.unwrap_or_default();
+            let vat = add(to_cents(percent_of(base, vat_percent)?), corrected)?;
+            taxes.push(TaxSummary {
+                tax_region,
+                vat_category,
+                vat_percent,
+                base: to_cents(base),
+                vat,
+            });
+        }
+        let net = taxes
+            .iter()
+            .map(|it| it.base)
+            .try_fold(Decimal::ZERO, add)?;
+        let vat = taxes.iter().map(|it| it.vat).try_fold(Decimal::ZERO, add)?;
+        Ok(Totals {
+            taxes,
+            net,
+            vat,
+            gross: add(net, vat)?,
+        })
+    };
+    round(false).or_else(|_: TotalsError| round(true))
+}
+
+/// What the lines of a group add up to: the base, if one of them has it, and the VAT that comes without one.
+type Sums = (Option<Decimal>, Decimal);
+
+fn groups(
+    lines: &[AnyLine<'_>],
+    shortens: bool,
+) -> Result<BTreeMap<(TaxRegion, VatCategory, Decimal), Sums>, TotalsError> {
+    let mut groups = BTreeMap::<_, Sums>::new();
+    for line in lines {
         let (net, corrected) = match *line {
             AnyLine::Sale(line) => (Some(line_amounts(line)?.net), Decimal::ZERO),
             AnyLine::VatOnly(line) => {
@@ -274,8 +482,7 @@ pub fn credit_note_totals<'a, L: Into<AnyLine<'a>>>(
         };
         let tax = line.tax();
         let percent = tax.vat_percent.normalize();
-        let settles = before.iter().any(|it| it.tax == tax);
-        let net = net.map(|net| if settles { shortened(net) } else { net });
+        let net = net.map(|net| if shortens { shortened(net) } else { net });
         let sums = groups
             .entry((tax.tax_region, tax.vat_category, percent))
             .or_default();
@@ -284,6 +491,17 @@ pub fn credit_note_totals<'a, L: Into<AnyLine<'a>>>(
         }
         sums.1 = add(sums.1, corrected)?;
     }
+    Ok(groups)
+}
+
+fn add_up<'a, L: Into<AnyLine<'a>>>(
+    lines: impl IntoIterator<Item = L>,
+    left: Option<&Left>,
+    shortens: bool,
+) -> Result<Totals, TotalsError> {
+    let before = left.map_or(&[][..], |it| &it.taxes);
+    let lines: Vec<AnyLine<'a>> = lines.into_iter().map(Into::into).collect();
+    let groups = groups(&lines, shortens)?;
 
     // None of the corrections is negative, so one is enough.
     let mut corrections = lines.iter().filter_map(|line| match line {
@@ -298,38 +516,61 @@ pub fn credit_note_totals<'a, L: Into<AnyLine<'a>>>(
     }
 
     let mut taxes = Vec::with_capacity(groups.len());
-    let (mut net, mut vat) = (Decimal::ZERO, Decimal::ZERO);
+    let mut still_open = Vec::with_capacity(groups.len());
+    let mut nets = Vec::with_capacity(groups.len());
+    let mut settles = false;
     for ((tax_region, vat_category, vat_percent), (base, corrected)) in groups {
-        let has_sales = base.is_some();
-        let base = base.unwrap_or_default();
         let tax = LineTax {
             tax_region,
             vat_category,
             vat_percent,
         };
-        let before = before.iter().find(|it| has_sales && it.tax == tax);
+        let before = before.iter().find(|it| base.is_some() && it.tax == tax);
+        nets.push(base.map(shortened));
+        let base = base.unwrap_or_default();
         let (base, charged) = match before {
-            Some(before) => before.settle(base)?,
-            None => (to_cents(base), to_cents(percent_of(base, vat_percent)?)),
+            Some(before) => {
+                settles = true;
+                still_open.push(!before.ends_with(base)?);
+                before.part(base)?
+            }
+            None => {
+                still_open.push(false);
+                (shortened(base), shortened(percent_of(base, vat_percent)?))
+            }
         };
-        let tax = TaxSummary {
+        taxes.push(TaxSummary {
             tax_region,
             vat_category,
             vat_percent,
             base,
-            vat: to_cents(add(charged, corrected)?),
-        };
+            vat: add(charged, corrected)?,
+        });
+    }
+    if let (true, Some(left)) = (settles, left) {
+        settle(&mut taxes, &nets, &still_open, left)?;
+    }
+    let (mut net, mut vat) = (Decimal::ZERO, Decimal::ZERO);
+    for tax in &mut taxes {
         net = add(net, tax.base)?;
         vat = add(vat, tax.vat)?;
-        taxes.push(tax);
+        (tax.base, tax.vat) = (as_money(tax.base), as_money(tax.vat));
     }
-
     Ok(Totals {
         taxes,
-        net: to_cents(net),
-        vat: to_cents(vat),
+        net: as_money(net),
+        vat: as_money(vat),
         gross: to_cents(add(net, vat)?),
     })
+}
+
+/// With two decimal places, or as many more as it needs.
+fn as_money(value: Decimal) -> Decimal {
+    let mut value = value.normalize();
+    if value.scale() < 2 {
+        value.rescale(2);
+    }
+    value
 }
 
 /// What a line costs without VAT, not rounded: exactly what [`totals`] adds up. It doesn't work out the VAT of
@@ -390,7 +631,7 @@ pub(crate) fn unit_tax_base(line: &VatOnlyLine) -> Result<Decimal, TotalsError> 
     }
     if line.quantity <= Decimal::ZERO
         || line.vat < Decimal::ZERO
-        || line.vat.normalize().scale() > 2
+        || line.vat.normalize().scale() > PLACES
     {
         return Err(TotalsError::InvalidVatCorrection);
     }

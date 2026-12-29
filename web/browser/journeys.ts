@@ -777,6 +777,48 @@ test('if someone else signs in meanwhile, nothing goes out with their name', asy
   await someone.leaves()
 })
 
+test('the totals show the cents of the PDF, and say why they may not add up next to the one that does not', async () => {
+  const someone = await Someone.signedIn({ size: 'phone' })
+  const { page } = someone
+  const home = new URL(page.url()).pathname
+  const { lines: [line] } = await lineOf(someone, '0.335')
+  const [ofLines, ofAll] = [page.getByText('Calculado com os valores exatos.'), page.getByText('Os totais são calculados com os valores exatos.')]
+  // Alone, 0,34 and 0,08 are not 0,41. Two of them are 0,67 and not 0,68, and the rest adds up.
+  for (const { lines, net, vat, gross, why, not, at } of [
+    { lines: [line], net: '0,34', vat: '0,08', gross: '0,41', why: ofAll, not: ofLines, at: 'Total' },
+    { lines: [line, { ...line, description: 'Outra' }], net: '0,67', vat: '0,15', gross: '0,82', why: ofLines, not: ofAll, at: 'Sem IVA' },
+  ]) {
+    const id = await someone.makes({ lines })
+    const adds = async (sums: string) => {
+      const row = (name: string) => page.locator(`${sums} > div`).filter({ has: page.locator('dt', { hasText: name }) })
+      for (const [name, amount] of [['Sem IVA', net], ['IVA 23%', vat], ['Total', gross]] as const) {
+        assert.equal(await row(name).locator('dd').first().innerText(), `${amount}\u00a0€`, `${sums} ${name}`)
+      }
+      await row(at).locator(why).waitFor()
+      assert.deepEqual([await why.count(), await not.count()], [1, 0], sums)
+    }
+    await someone.goes(`${home}/rascunhos/${id}`)
+    await page.locator('.totals .gross dd').getByText(gross).waitFor()
+    await adds('.totals dl')
+    // What one unit costs is what someone wrote.
+    assert.equal(await page.getByRole('textbox', { name: 'Preço sem IVA' }).first().inputValue(), '0,335')
+    await someone.looksRight(`16-centimos-${lines.length}`)
+    await someone.goes(`${home}/rascunhos/${id}/rever`)
+    await someone.title(REVIEW)
+    await adds('.sums')
+    await page.getByText('× 0,335\u00a0€').first().waitFor()
+    await page.locator('.sums').scrollIntoViewIfNeeded()
+    await someone.looksRight(`16-centimos-${lines.length}-rever`)
+    await page.waitForTimeout(1_600)
+    await page.getByRole('button', { name: ISSUE }).click()
+    await someone.title(ISSUED)
+    await adds('.sums')
+    await someone.goes(home)
+    await page.getByRole('list', { name: 'Últimos documentos' }).getByText(`${gross}\u00a0€`).first().waitFor()
+  }
+  await someone.leaves()
+})
+
 test('very long names, many lines and cents that do not add up still fit', async () => {
   for (const size of ['desk', 'phone'] as const) {
     const someone = await Someone.signedIn({ size, look: 'dark' })
