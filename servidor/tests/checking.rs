@@ -75,6 +75,7 @@ async fn agree(it: &Setup, draft: Uuid) -> (DraftCheck, Option<Document>) {
             );
             assert_eq!(checked.lines, document.line_amounts());
             assert_eq!(totals.lines_add_up, document.lines_add_up());
+            assert_eq!(totals.totals_add_up, document.totals_add_up());
             assert_eq!(totals.settled, document.settled());
             (checked, Some(document))
         }
@@ -110,7 +111,7 @@ async fn a_draft_that_is_right_has_nothing_to_tell() {
     let totals = checked.totals.unwrap();
     assert_eq!(
         [totals.net, totals.vat, totals.gross],
-        ["105.02", "24.15", "129.17"]
+        ["105.015", "24.15345", "129.17"]
     );
     // Nothing was issued.
     let left = "select count(*) from drafts";
@@ -167,11 +168,11 @@ async fn each_line_says_its_amount_even_if_another_is_wrong() {
     let (checked, document) = agree(&it, draft).await;
     let right = ["1.01", "5.00", "35.83", "0.00", "0.00", "1000.00"];
     assert_eq!(nets(&checked), right.map(Some));
-    // 6.005 is 6.01, and so is what shows.
+    // The lines show 1041.84, because each one is rounded.
     let totals = checked.totals.unwrap();
     assert_eq!(
         (totals.net.as_str(), totals.lines_add_up),
-        ("1041.84", true)
+        ("1041.834", false)
     );
     assert!(document.is_some());
 }
@@ -296,6 +297,8 @@ async fn says_if_the_lines_do_not_give_the_total() {
     assert_eq!(nets(&checked), [Some("0.34"); 2]);
     let totals = checked.totals.unwrap();
     assert_eq!((totals.net.as_str(), totals.lines_add_up), ("0.67", false));
+    // 0.67 and 0.15 are 0.82, so only the lines are away.
+    assert!(totals.totals_add_up);
     assert!(document.is_some());
 }
 
@@ -979,13 +982,13 @@ async fn shows_the_cents_that_a_note_settles() {
     let draft = it.company.draft(&mut it.app).await;
     run(
         &mut it,
-        "update draft_lines set quantity = 3, unit_price = 0.333, discount_percent = 0",
+        "update draft_lines set quantity = 3, unit_price = 10.02, discount_percent = 0",
     )
     .await;
     run(&mut it, "delete from draft_lines where line_number = 3").await;
     let invoice = it.try_issue(draft).await.unwrap();
     let notes = it.company.add_series(&mut it.app, "NC", "N").await;
-    let unit = [(1, "1", "0.333")];
+    let unit = [(1, "1", "10.02")];
     let first = it.company.note(&mut it.app, notes, invoice.id, &unit).await;
     let second = it.company.note(&mut it.app, notes, invoice.id, &unit).await;
     // Alone, each of them would have the same.
@@ -994,10 +997,10 @@ async fn shows_the_cents_that_a_note_settles() {
         let totals = checked.totals.clone().unwrap();
         (totals.net, totals.vat, totals.lines_add_up)
     };
-    assert_eq!(totals(&seen), ("0.33".into(), "0.08".into(), true));
+    assert_eq!(totals(&seen), ("10.02".into(), "2.3046".into(), true));
     let settled = |checked: &DraftCheck| {
         let settled = checked.totals.clone().unwrap().settled;
-        settled.map(|it| (it.net, it.vat))
+        settled.map(|it| (it.net, it.vat, it.gross))
     };
     assert_eq!(settled(&seen), None);
     assert!(agree(&it, first).await.1.is_some());
@@ -1007,10 +1010,13 @@ async fn shows_the_cents_that_a_note_settles() {
     ));
     let (checked, document) = agree(&it, second).await;
     assert_eq!(told(&checked.warnings), []);
-    assert_eq!(totals(&checked), ("0.34".into(), "0.07".into(), false));
+    assert_eq!(totals(&checked), ("10.0204".into(), "2.3046".into(), true));
     // The same that the PDF says in words.
-    assert_eq!(settled(&checked), Some(("0.01".into(), "-0.01".into())));
-    assert_eq!(document.unwrap().lines[0].unit_price, "0.333");
+    assert_eq!(
+        settled(&checked),
+        Some(("0.00".into(), "0.00".into(), "0.01".into()))
+    );
+    assert_eq!(document.unwrap().lines[0].unit_price, "10.02");
 }
 
 /// The lines of a note may not add up to its total without any other note, and they may do it when the note
@@ -1023,12 +1029,17 @@ async fn settling_is_not_the_same_as_not_adding_up() {
         (
             "0.335",
             [&[(1, "1"), (2, "1")][..], &[(1, "1")]],
-            [(false, None), (true, None)],
+            [
+                // 0.34 twice, and the base is 0.67.
+                (false, Some(("0.00", "0.01"))),
+                // 0.34, and the base is 0.33. What it settles already explains it.
+                (true, Some(("-0.01", "0.00"))),
+            ],
         ),
         (
             "0.002",
             [&[(1, "54")], &[(1, "1")]],
-            [(true, None), (true, Some(("0.00", "0.01")))],
+            [(true, None), (true, None)],
         ),
     ] {
         let draft = it.company.draft(&mut it.app).await;
@@ -1055,7 +1066,7 @@ async fn settling_is_not_the_same_as_not_adding_up() {
             assert!(document.is_some());
             let totals = checked.totals.unwrap();
             let found = totals.settled.as_ref();
-            let found = found.map(|it| (it.net.as_str(), it.vat.as_str()));
+            let found = found.map(|it| (it.net.as_str(), it.gross.as_str()));
             assert_eq!((totals.lines_add_up, found), (adds_up, settled), "{price}");
         }
     }
@@ -1074,9 +1085,13 @@ async fn a_lower_price_that_takes_nothing_is_not_issued() {
     .await;
     let invoice = it.try_issue(draft).await.unwrap();
     let notes = it.company.add_series(&mut it.app, "NC", "N").await;
-    // By itself, each unit is a cent. Two of them are still only one, and three are two.
-    for (returned, issued) in [(true, true), (false, false), (true, true), (false, true)] {
-        let unit = [(1, "1", "0.006")];
+    // With its VAT, 0.006 is a cent, and 0.003 isn't. A return can be worth nothing.
+    for (returned, price, issued) in [
+        (false, "0.003", false),
+        (true, "0.003", true),
+        (false, "0.006", true),
+    ] {
+        let unit = [(1, "1", price)];
         let note = it.company.note(&mut it.app, notes, invoice.id, &unit).await;
         run(
             &mut it,
@@ -1105,8 +1120,8 @@ async fn the_last_cent_of_vat_is_still_left() {
     let invoice = it.try_issue(draft).await.unwrap();
     let notes = it.company.add_series(&mut it.app, "NC", "N").await;
     for (units, expected) in [
-        ("2", Some(["0.02", "0.00"])),
-        ("1", Some(["0.00", "0.01"])),
+        ("2", Some(["0.016", "0.00368"])),
+        ("1", Some(["0.008", "0.00184"])),
         ("1", None),
     ] {
         let lines = [(1, units, "0.008")];

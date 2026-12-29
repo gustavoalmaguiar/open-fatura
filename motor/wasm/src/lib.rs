@@ -38,7 +38,8 @@ struct TaxOutput {
     vat: String,
 }
 
-/// Takes the lines of a document as JSON and returns its totals as JSON.
+/// Takes the lines of a document as JSON and returns its totals as JSON. Only `gross` is rounded to cents. `net`, `vat` and
+/// the amounts of each rate have between two and ten decimal places, and whoever shows them rounds them.
 /// In JavaScript, an error is thrown as a string.
 #[wasm_bindgen(js_name = totals)]
 pub fn totals_json(lines: &str) -> Result<String, String> {

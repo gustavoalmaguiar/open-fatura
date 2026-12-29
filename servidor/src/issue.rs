@@ -1139,6 +1139,7 @@ impl Series {
             net: totals.net.to_string(),
             vat: totals.vat.to_string(),
             gross: totals.gross.to_string(),
+            exact_amounts: Some(true),
             signature: String::new(),
             key_version: 0,
             lines,

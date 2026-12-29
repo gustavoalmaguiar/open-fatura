@@ -4,10 +4,11 @@
 // screens can say better.
 import type { Effect } from '../correct/change.ts'
 import type { Why } from '../route.ts'
-import type { Code, Day, Decimal, FieldProblem, Problem, Role } from '../contract/types.ts'
+import type { Code, Day, Decimal, FieldProblem, Problem, Role, Settled } from '../contract/types.ts'
 import type { Doubt, LineField } from '../draft/compare.ts'
 import type { Field } from '../draft/content.ts'
 import type { AskedCode } from '../draft/issuing.ts'
+import { isSameAmount } from '../numbers.ts'
 import { formats } from './format.ts'
 
 const f = formats('pt-PT')
@@ -565,14 +566,22 @@ export const pt = {
        * Why the totals of a credit note aren't the ones of its lines. It says it in the words of the PDF (servidor/src/print.rs), and
        * which way in words, never with a sign.
        */
-      settled: ({ net, vat }: { net: Decimal; vat: Decimal }) => {
-        const settles = 'Esta nota acerta os cêntimos que as notas anteriores da mesma fatura arredondaram'
-        const cents = [[net, 'valor sem IVA'], [vat, 'IVA']].filter(([it]) => /[1-9]/.test(it!))
-        // One rate can have a cent more, and another one a cent less.
-        if (cents.length === 0) return `${settles}, entre taxas de IVA.`
-        return `${settles}: ${cents.map(([it, of]) => `${f.euros(it!.replace('-', ''))} ${it!.startsWith('-') ? 'a menos' : 'a mais'} no ${of}`).join(' e ')}.`
+      settled: ({ net, vat, gross }: Settled) => {
+        const settles = 'Esta nota acerta os cêntimos para que as notas somem o total da fatura'
+        const cents = ([[net, 'valor sem IVA'], [vat, 'IVA'], [gross, 'total']] as const)
+          .filter(([it]) => !isSameAmount(it, '0'))
+          .map(([it, of]) => `${f.euros(it.replace('-', ''))} ${it.startsWith('-') ? 'a menos' : 'a mais'} no ${of}`)
+        const last = cents.pop()
+        // Only in a note from an older version: one rate has a cent more, and another one a cent less.
+        if (last === undefined) return `${settles}, entre taxas de IVA.`
+        return `${settles}: ${cents.length > 0 ? `${cents.join(', ')} e ` : ''}${last}.`
       },
+      /** Next to the only total that isn't the sum of the lines. */
       dontAddUp: 'Calculado com os valores exatos. Pode diferir em cêntimos da soma das linhas, que estão arredondadas.',
+      /** After what a note settles, if that doesn't explain everything. Its total isn't the one of the exact amounts, so it doesn't say so. */
+      rounded: 'As parcelas que aqui se mostram estão arredondadas ao cêntimo.',
+      /** Next to the total, in the words of the PDF, when what is above it doesn't add up to it. */
+      exact: 'Os totais são calculados com os valores exatos. Podem diferir em cêntimos da soma dos valores que aqui se mostram, que estão arredondados.',
       last: (total: Decimal) => `A última foi de ${f.euros(total)}`,
       say: (total: Decimal) => `Total ${f.euros(total)}.`,
     },
@@ -664,7 +673,7 @@ export const pt = {
         case 'month':
           return `Linha ${it.line} diz «${it.said}»${it.asInTheLast ? ', como a última fatura' : ''}, e a data é de ${f.month(it.now, it.withYear)}.`
         case 'amount': {
-          const [now, before] = [it.now, it.before].map(it.field === 'price' ? f.euros : f.number)
+          const [now, before] = [it.now, it.before].map(it.field === 'price' ? f.price : f.number)
           const what = it.field === 'price' ? 'Preço' : 'Quantidade'
           return `${what} da linha ${it.line}: ${now}. É ${f.number(it.times)} vezes ${it.isMore ? 'mais' : 'menos'} do que na última fatura, que tinha ${before}.`
         }
@@ -831,9 +840,9 @@ export const pt = {
     unitsOf: (line: string) => `Unidades: ${line}`,
     leftOf: (count: Decimal, unit: string) => `Restam ${f.number(count)} ${unit}`,
     rightPrice: 'Preço certo',
-    priceNow: (price: Decimal) => `Agora é ${f.euros(price)}. Deixe em branco se está certo.`,
+    priceNow: (price: Decimal) => `Agora é ${f.price(price)}. Deixe em branco se está certo.`,
     changes: (way: 'less' | 'more', by: Decimal, count: Decimal, unit: string) =>
-      `Cada unidade ${way === 'less' ? 'baixa' : 'sobe'} ${f.euros(by)}, em ${f.number(count)} ${unit}.`,
+      `Cada unidade ${way === 'less' ? 'baixa' : 'sobe'} ${f.price(by)}, em ${f.number(count)} ${unit}.`,
     rightRate: 'IVA certo',
     rateNow: (rate: string) => `Na fatura: ${rate}.`,
     exemption: 'Porque não leva IVA?',

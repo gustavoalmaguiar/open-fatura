@@ -38,8 +38,8 @@
           "tax_region": "PT",
           "vat_category": "RED",
           "vat_percent": "6",
-          "base": "35.83",
-          "vat": "2.15"
+          "base": "35.829",
+          "vat": "2.14974"
         },
         {
           "tax_region": "PT",
@@ -49,10 +49,11 @@
           "vat": "103.50"
         }
       ],
-      "net": "485.83",
-      "vat": "105.65",
+      "net": "485.829",
+      "vat": "105.64974",
       "gross": "591.48",
       "lines_add_up": true,
+      "totals_add_up": true,
       "settled": null
     }
   }

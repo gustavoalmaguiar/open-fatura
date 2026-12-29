@@ -22,8 +22,8 @@
         "tax_region": "PT",
         "vat_category": "RED",
         "vat_percent": "6",
-        "base": "35.83",
-        "vat": "2.15"
+        "base": "35.829",
+        "vat": "2.14974"
       },
       {
         "tax_region": "PT",

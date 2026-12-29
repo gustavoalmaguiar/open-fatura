@@ -3,8 +3,8 @@ use crate::document::{DocumentLine, DocumentTax, MotorLine, sha256, vat_only_lin
 use crate::issue::{CorrectionError, FINAL_CONSUMER_NIF, IssueError};
 use open_fatura_motor::saft::{InvoiceType, SaftError};
 use open_fatura_motor::{
-    Credited, Decimal, ExemptionReason, Line, LineTax, TaxRegion, Totals, TotalsError, VatCategory,
-    credit_note_totals, parse_decimal,
+    Credited, Decimal, ExemptionReason, Left, Line, LineTax, TaxRegion, Totals, TotalsError,
+    VatCategory, credit_note_totals, parse_decimal, totals,
 };
 use serde::{Deserialize, Serialize};
 use sqlx::Row;
@@ -60,7 +60,7 @@ pub struct DraftCorrection {
     /// What the engine needs to give this note the cents of the ones before it. Empty in a debit note. It
     /// isn't in the fingerprint, which already changes with the notes above.
     #[serde(skip)]
-    pub(crate) so_far: Vec<Credited>,
+    pub(crate) so_far: Left,
 }
 
 /// The line of the invoice that a line of a note corrects.
@@ -157,10 +157,7 @@ pub(crate) fn added_up(text: &str) -> Option<Decimal> {
 }
 
 /// What the credit notes that count took from an invoice at each rate, and what they left.
-pub(crate) async fn so_far(
-    tx: &mut PgConnection,
-    invoice: Uuid,
-) -> Result<Vec<Credited>, sqlx::Error> {
+pub(crate) async fn so_far(tx: &mut PgConnection, invoice: Uuid) -> Result<Left, sqlx::Error> {
     let rows = sqlx::query(
         "select c.tax_region, c.vat_category, array[
              c.vat_percent, c.net, c.base, c.vat, c.net_left, c.base_left, c.vat_left
@@ -168,7 +165,7 @@ pub(crate) async fn so_far(
          from credited_so_far($1, null) c",
     )
     .bind(invoice)
-    .fetch_all(tx)
+    .fetch_all(&mut *tx)
     .await?;
     let read = |row: PgRow| {
         let invalid = |what: &str| sqlx::Error::Decode(format!("not {what}").into());
@@ -194,7 +191,19 @@ pub(crate) async fn so_far(
             vat_left,
         })
     };
-    rows.into_iter().map(read).collect()
+    let taxes = rows
+        .into_iter()
+        .map(read)
+        .collect::<Result<_, sqlx::Error>>()?;
+    let gross: String = sqlx::query_scalar("select gross_left($1, null)::text")
+        .bind(invoice)
+        .fetch_one(tx)
+        .await?;
+    let invalid = || sqlx::Error::Decode("not an amount".into());
+    Ok(Left {
+        taxes,
+        gross: parse_decimal(&gross).ok_or_else(invalid)?,
+    })
 }
 
 impl Draft {
@@ -242,8 +251,12 @@ impl Draft {
 
     /// What the document would charge.
     pub(crate) fn totals(&self, lines: &[MotorLine]) -> Result<Totals, TotalsError> {
-        let so_far = self.corrects.as_ref().map(|it| &it.so_far[..]);
-        credit_note_totals(lines, so_far.unwrap_or_default())
+        match &self.corrects {
+            Some(invoice) if !invoice.so_far.taxes.is_empty() => {
+                credit_note_totals(lines, &invoice.so_far)
+            }
+            _ => totals(lines),
+        }
     }
 
     /// If this is a note, every line has to correct one of the invoice (Despacho n.º 8632/2014, 1.4),

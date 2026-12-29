@@ -12,7 +12,7 @@ export const lineText = (line: Line): string => {
     line.description,
     // What nobody understands yet is still what the person wrote.
     quantity === null ? line.quantity.trim() : `${t.number(withCents(quantity, 0))} ${line.product?.unit ?? ''}`.trim(),
-    price === null ? line.price.trim() : t.euros(price),
+    price === null ? line.price.trim() : t.price(price),
     !isSameAmount(line.discount_percent, '0') && t.draft.line.discount(withCents(line.discount_percent, 0)),
     t.vat(line.vat_category, line.vat_percent, line.tax_region),
     line.exemption_code && (exemptionReasons.find((it) => it.code === line.exemption_code)?.mention ?? line.exemption_code),

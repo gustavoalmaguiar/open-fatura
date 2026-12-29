@@ -460,6 +460,8 @@ async fn new_documents_have_the_same_bytes() {
     let notes = company.add_series(&mut app, "NC", "V").await;
     // The engine puts the lines without VAT first.
     let normal = r#"{"tax_region":"PT","vat_category":"NOR","vat_percent":"23","base":"15.02","vat":"3.45"}"#;
+    // Only the amounts have more decimal places than the first version had.
+    let exact = r#"{"tax_region":"PT","vat_category":"NOR","vat_percent":"23","base":"15.015","vat":"3.45345"}"#;
     let exempt =
         r#"{"tax_region":"PT","vat_category":"ISE","vat_percent":"0","base":"90.00","vat":"0.00"}"#;
     let taxes = [format!("{normal},{exempt}"), format!("{exempt},{normal}")];
@@ -470,7 +472,16 @@ async fn new_documents_have_the_same_bytes() {
             .replace("hora 😀", "h")
             .replace("Reuniões 🎂", "Reuniões")
     };
-    let invoice = without_odd_letters(&DOCUMENT.replace(&taxes[0], &taxes[1]));
+    let invoice = without_odd_letters(&DOCUMENT.replace(&taxes[0], &taxes[1]))
+        .replace(normal, exact)
+        .replace(
+            r#""net":"105.02","vat":"3.45""#,
+            r#""net":"105.015","vat":"3.45345""#,
+        )
+        .replace(
+            r#""gross":"108.47","#,
+            r#""gross":"108.47","exact_amounts":true,"#,
+        );
     let mut invoices = Vec::new();
     let mut previous_signature = None;
     for _ in 1..=2 {
@@ -488,7 +499,12 @@ async fn new_documents_have_the_same_bytes() {
     let invoice = invoices[1].to_string();
     same_bytes(
         &signer,
-        &without_odd_letters(NOTE),
+        &without_odd_letters(NOTE)
+            .replace(r#""vat":"2.30""#, r#""vat":"2.3023""#)
+            .replace(
+                r#""gross":"12.31","#,
+                r#""gross":"12.31","exact_amounts":true,"#,
+            ),
         &note,
         &mut None,
         &invoice,
@@ -711,8 +727,8 @@ async fn documents_are_still_intact(migrations: usize, name: &str) {
         );
         company.run(&mut app, &correction).await.unwrap();
         let correction = company.issue(&issuer, draft).await.unwrap();
-        // 5.01 are left, with 1.15 of VAT that should be 0.30.
-        assert_eq!(correction.vat, "0.85");
+        // The invoice still has 1.15 of VAT for the 5.005 that are left, which should be 0.3003.
+        assert_eq!(correction.vat, "0.8497");
         for document in [draft, note] {
             company.cancel(&issuer, document, "Engano").await.unwrap();
         }
@@ -745,6 +761,182 @@ async fn documents_are_still_intact(migrations: usize, name: &str) {
     assert_eq!(note.gross, "108.47");
     let problems = checker.verify(company.id).await.unwrap();
     assert_eq!(problems, Vec::<String>::new());
+}
+
+/// With one line, and these amounts.
+fn one_line(text: &str, [net, vat, gross]: [&str; 3], [quantity, price]: [&str; 2]) -> String {
+    let (start, rest) = text.split_once(r#""taxes":["#).unwrap();
+    let (_, rest) = rest.split_once(r#""signature":"#).unwrap();
+    let rest = rest.split_once(r#",{"line_number":2,"#);
+    let rest = rest.map_or_else(
+        || text.split_once(r#""signature":"#).unwrap().1.to_string(),
+        |(first, _)| format!("{first}]}}"),
+    );
+    let (before, line) = rest.split_once(r#""quantity":""#).unwrap();
+    let (_, after) = line.split_once(r#","discount_percent""#).unwrap();
+    let tax = format!(
+        r#"{{"tax_region":"PT","vat_category":"NOR","vat_percent":"23","base":"{net}","vat":"{vat}"}}"#
+    );
+    format!(
+        r#"{start}"taxes":[{tax}],"net":"{net}","vat":"{vat}","gross":"{gross}","signature":{before}"quantity":"{quantity}","unit_price":"{price}","discount_percent"{after}"#
+    )
+}
+
+/// Each version of the program used to round the base and the VAT of each rate, and each note only its own lines. What
+/// was issued like that stays as it is, and the notes after the update give back the rest of the invoice.
+#[tokio::test]
+async fn invoices_and_notes_in_cents_can_be_finished() {
+    // As that version wrote them: 3 x 10.01 with a unit back, and 10 x 1.3328 with two discounts of half the price.
+    let sold = [
+        (["30.03", "6.91", "36.94"], ["3", "10.01"]),
+        (["13.33", "3.07", "16.40"], ["10", "1.3328"]),
+    ];
+    let credited = [
+        (0, ["10.01", "2.30", "12.31"], ["1", "10.01"]),
+        (1, ["6.66", "1.53", "8.19"], ["10", "0.6664"]),
+        (1, ["6.66", "1.53", "8.19"], ["10", "0.6664"]),
+    ];
+    let server = Server::empty().await;
+    first_tables(&server, 6).await;
+    let signing = Signing::start(&server);
+    let signer = signing.signer();
+    let mut app = server.connect(APP).await;
+    let company = Company::before_access(&mut app, 1).await;
+    let series = company.add_series(&mut app, "NC", "V").await;
+    let (mut invoices, mut notes): (Vec<Uuid>, Vec<Uuid>) = (Vec::new(), Vec::new());
+    let mut previous: [Option<String>; 2] = [None, None];
+    let invoice = sold.map(|it| (None, it.0, it.1));
+    let note = credited.map(|it| (Some(it.0), it.1, it.2));
+    for (corrects, amounts, line) in invoice.into_iter().chain(note) {
+        let (draft, template, series, number) = match corrects {
+            None => {
+                let draft = company.draft(&mut app).await;
+                (draft, DOCUMENT, company.series[0], invoices.len() + 1)
+            }
+            Some(place) => {
+                let corrected: usize = place;
+                let lines = [(1, line[0], line[1])];
+                let draft = company
+                    .note(&mut app, series, invoices[corrected], &lines)
+                    .await;
+                (draft, NOTE, series, notes.len() + 1)
+            }
+        };
+        let begin = format!("begin; set local open_fatura.company_id = '{}'", company.id);
+        app.execute(AssertSqlSafe(begin)).await.unwrap();
+        let now: String = app.fetch_one(NOW).await.unwrap().get(0);
+        let (time, saved_at) = now.split_once(' ').unwrap();
+        let name = if corrects.is_some() { "NC V" } else { "FT A" };
+        let previous = &mut previous[usize::from(corrects.is_some())];
+        let signature = signer
+            .sign(&SignRequest {
+                date: time[..10].into(),
+                system_entry_date: time.into(),
+                number: format!("{name}/{number}"),
+                gross: amounts[2].into(),
+                previous_signature: previous.take(),
+            })
+            .unwrap();
+        let mut text = one_line(template, amounts, line)
+            .replace("hora 😀", "h")
+            .replace("{company}", &company.id.to_string())
+            .replace("{name}", "Cliente de Exemplo")
+            .replace("{nif}", "599999993")
+            .replace("{id}", &draft.to_string())
+            .replace("{series}", &series.to_string())
+            .replace("{customer}", &company.customer.to_string())
+            .replace("{product}", &company.product.to_string())
+            .replace("{date}", &time[..10])
+            .replace("{time}", time)
+            .replace("{saved_at}", saved_at)
+            .replace("{signature}", &signature);
+        text = match corrects {
+            None => text.replace("{number}", &number.to_string()),
+            Some(place) => text
+                .replace("{invoice}", &invoices[place].to_string())
+                .replace("FT A/2", &format!("FT A/{}", place + 1))
+                .replace(r#""number":1,"#, &format!(r#""number":{number},"#))
+                .replace("NC V/1", &format!("NC V/{number}"))
+                .replace("NCV000000-1", &format!("NCV000000-{number}"))
+                .replace(
+                    r#""units_returned":true"#,
+                    &format!(r#""units_returned":{}"#, place == 0),
+                ),
+        };
+        let hash = sha256(&text);
+        let save = format!(
+            "select issue_document('{text}'::jsonb || '{{\"content_hash\": \"{hash}\"}}'); commit"
+        );
+        app.execute(sqlx::raw_sql(AssertSqlSafe(save)))
+            .await
+            .unwrap();
+        *previous = Some(signature);
+        if corrects.is_some() {
+            &mut notes
+        } else {
+            &mut invoices
+        }
+        .push(draft);
+    }
+
+    let mut owner = server.connect(OWNER).await;
+    open_fatura_servidor::migrate(&mut owner).await.unwrap();
+    company.let_in(&server).await;
+    let checker = checker(&server, signing.key()).await;
+    let issuer = issuer(&server, signing.key(), signing.program()).await;
+    // A document proves which key it is.
+    assert_eq!(checker.wrong_keys().await.unwrap(), BTreeMap::new());
+    let clean = Vec::<String>::new();
+    assert_eq!(checker.verify(company.id).await.unwrap(), clean);
+    for (invoice, (amounts, _)) in invoices.iter().zip(sold) {
+        let invoice = company.issue(&issuer, *invoice).await.unwrap();
+        assert_eq!([&*invoice.net, &*invoice.vat, &*invoice.gross], amounts);
+        assert!(invoice.exact_amounts.is_none() && invoice.totals_add_up());
+    }
+    for (note, (_, amounts, _)) in notes.iter().zip(credited) {
+        let note = company.issue(&issuer, *note).await.unwrap();
+        assert_eq!([&*note.net, &*note.vat, &*note.gross], amounts);
+        assert_eq!(note.exact_amounts, None);
+        // Everything in it is in cents, so what shows always gives the total.
+        assert!(note.totals_add_up());
+        // They settled nothing, and their page can't say now that they did.
+        assert_eq!(note.settled(), None);
+    }
+    // The next notes take the VAT of what comes back, and the last one what is left.
+    for expected in [["10.01", "2.3046", "12.31"], ["10.01", "2.3054", "12.32"]] {
+        let lines = [(1, "1", "10.01")];
+        let note = company.note(&mut app, series, invoices[0], &lines).await;
+        let note = company.issue(&issuer, note).await.unwrap();
+        assert_eq!([&*note.net, &*note.vat, &*note.gross], expected);
+        assert_eq!(note.exact_amounts, Some(true));
+    }
+    // Two cents of the other one stay, because nothing is left in its lines. No other note can take them.
+    for invoice in invoices {
+        let left = issuer.correctable(company.id, &company.ana, invoice).await;
+        let left = left.unwrap();
+        assert!(left.is_credited());
+        assert_eq!(left.left, []);
+    }
+    assert_eq!(checker.verify(company.id).await.unwrap(), clean);
+
+    // Whoever changes by which rule a document was made, in either direction, changes the document.
+    let mut admin = server.connect(ADMIN).await;
+    for (number, before, after) in [("NC V/1", "null", "true"), ("NC V/4", "true", "null")] {
+        let change = |to: &str| {
+            format!("update documents set exact_amounts = {to} where document_number = '{number}'")
+        };
+        let without_triggers = "set session_replication_role = replica;
+            alter table documents drop constraint if exists documents_are_exact";
+        admin.execute(without_triggers).await.unwrap();
+        admin.execute(AssertSqlSafe(change(after))).await.unwrap();
+        let problems = checker.verify(company.id).await.unwrap();
+        assert!(
+            problems.iter().any(|it| it.contains(number)),
+            "{problems:?}"
+        );
+        admin.execute(AssertSqlSafe(change(before))).await.unwrap();
+        assert_eq!(checker.verify(company.id).await.unwrap(), clean);
+    }
 }
 
 /// Whoever had several companies in the same tables gets told why, and loses none of them.

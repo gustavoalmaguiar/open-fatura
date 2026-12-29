@@ -235,7 +235,7 @@ fn writes_a_file_that_passes_the_official_schema() {
     assert_eq!(values(&xml, "SettlementAmount"), ["12.5"]);
     assert_eq!(values(&xml, "TaxExemptionCode"), ["M10", "M99"]);
     // 107.75 x 23% = 24.7825.
-    assert_eq!(values(&xml, "TaxPayable"), ["24.78"]);
+    assert_eq!(values(&xml, "TaxPayable"), ["24.7825"]);
     assert_eq!(values(&xml, "NetTotal"), ["162.75"]);
     assert_eq!(values(&xml, "GrossTotal"), ["187.53"]);
     assert_eq!(values(&xml, "TotalCredit"), ["162.75"]);

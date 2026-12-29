@@ -45,12 +45,13 @@ const DOCUMENT: &str = "
             system_entry_date, saved_at, user_code, cash_vat, issuer_nif, issuer_name,
             issuer_address, issuer_city, issuer_postal_code, customer_id, customer_code,
             customer_nif, customer_name, customer_address, customer_city, customer_postal_code,
-            customer_country, taxes, net, vat, gross, signature, key_version, content_hash)
+            customer_country, taxes, net, vat, gross, exact_amounts, signature, key_version,
+            content_hash)
         values ('{C}1', '{C}8', '{C}3', 1, 'FT A/1', 'AAAA1111-1', '2026-03-10',
             '2026-03-10 15:00', '2026-03-10 15:00Z', 'u1', false, '599999993',
             'Produtor', 'Rua', 'Braga', '4700-001', '{C}5', 'C1', '599999993',
             'Cliente', 'Rua', 'Porto', '4000-001', 'PT', '[]', 10.00, 2.30, 12.30,
-            repeat('a', 172), 1, sha256(''));
+            true, repeat('a', 172), 1, sha256(''));
     insert into document_lines (company_id, document_id, line_number, product_id, product_code,
             product_kind, product_description, description, unit, quantity, unit_price,
             discount_percent, tax_region, vat_category, vat_percent, tax_point_date)
@@ -1730,13 +1731,24 @@ async fn amounts_keep_every_digit() {
     let mut owner = server.connect(OWNER).await;
     let document = next_document();
     for (amounts, check) in [
-        ("10.001, 2.299, 12.300", "documents_net_check"),
+        // Ten decimal places in all but the total, which is rounded once.
+        ("10.0, 2.30, 12.30", "documents_net_check"),
+        ("10.00000000001, 2.30, 12.30", "documents_net_check"),
+        ("10.00, 2.29999999999, 12.30", "documents_vat_check"),
         ("10.00, 2.30, 12.31", "documents_total"),
+        ("10.0024, 2.3025, 12.31", "documents_total"),
+        ("10.0025, 2.3025, 12.30", "documents_total"),
+        ("10.001, 2.299, 12.300", "documents_total"),
         ("-1.00, 2.30, 1.30", "documents_net_check"),
         ("'NaN', 0.00, 'NaN'", "documents_net_check"),
     ] {
         let changed = document.replace("10.00, 2.30, 12.30", amounts);
         refused(&mut owner, &changed, check).await;
+    }
+    // Only a document from before can say nothing about how it was rounded.
+    for rule in ["null", "false"] {
+        let changed = document.replace("true, repeat('a'", &format!("{rule}, repeat('a'"));
+        refused(&mut owner, &changed, "documents_are_exact").await;
     }
     for quantity in ["-1", "'NaN'", "'infinity'"] {
         let changed = document.replace("'h', 1, 10", &format!("'h', {quantity}, 10"));
@@ -1794,7 +1806,12 @@ async fn an_invoice_without_its_rates_was_not_credited() {
     accepted(&mut owner, next).await;
     let nothing = "'[]', 0.00, 0.00, 0.00";
     let note = note_over(next).replace("'[]', 10.00, 2.30, 12.30", nothing);
-    refused(&mut owner, &note, "doesn't take the cents").await;
+    refused(
+        &mut owner,
+        &note,
+        "doesn't take what the ones before it left",
+    )
+    .await;
 }
 
 #[tokio::test]

@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict'
 import { after, test } from 'node:test'
 import type { Locator, Route } from 'playwright-core'
-import type { Correctable, Document, Draft } from '../src/contract/types.ts'
+import type { Correctable, Document, Draft, DraftCheck } from '../src/contract/types.ts'
 import { claims, refusal } from './claims.ts'
 import { another, close, lineOf, SECRET, Someone } from './place.ts'
 
@@ -916,6 +916,33 @@ test('whoever loads the page of a note again while the request is slow gets ther
   await someone.leaves()
 })
 
+test('someone who left while it was being cancelled hears that the server refused it', async () => {
+  const someone = await Someone.signedIn()
+  const { page } = someone
+  const it = await invoice(someone, [{ description: 'Candeeiro' }])
+  await opens(someone, it)
+  await says(someone, 'Está repetida, ou a venda não existiu')
+  await page.getByRole('button', { name: 'Fatura repetida' }).click()
+  // Someone takes the original while they read, so the server won't cancel it.
+  await takes(someone, it)
+  let arrives = () => {}
+  const held = new Promise<void>((resolve) => { arrives = resolve })
+  await page.route('**/cancel', async (route) => {
+    await held
+    await route.continue()
+  })
+  await issues(someone, `Anular ${it.document_number}`)
+  await page.waitForTimeout(300)
+  // The page reads the invoice, which isn't cancelled, and that proves nothing yet.
+  await goesInside(someone, `${home(someone)}/documentos/${it.id}`)
+  await page.getByRole('heading', { name: 'Ainda estamos a anular' }).waitFor()
+  await page.waitForTimeout(500)
+  arrives()
+  await page.getByRole('heading', { name: 'Nada foi anulado' }).waitFor()
+  await page.waitForTimeout(300)
+  await someone.leaves()
+})
+
 test('while a cancellation is on its way, the refusal before it is no longer there', async () => {
   const someone = await Someone.signedIn()
   const { page } = someone
@@ -957,24 +984,175 @@ type Listed = { items: { id: string; corrects: string | null }[] }
 const draftsOf = async (someone: Someone, { document_number }: Document) =>
   (await someone.ask<Listed>('GET', `${someone.company}/drafts?limit=200`)).body.items.filter((it) => it.corrects === document_number)
 
-test('a note that takes the cents of the ones before it says so, before and after it is issued', async () => {
+const ROUNDED = 'As parcelas que aqui se mostram estão arredondadas ao cêntimo.'
+/** A note that settles cents says it once, and never that its total is the one of the exact amounts. Only what that leaves out is rounded. */
+async function saysWhatItSettles({ page }: Someone, isAll: boolean): Promise<void> {
+  await page.getByText('Esta nota acerta os cêntimos para que as notas somem o total da fatura').waitFor()
+  assert.equal(await page.getByText('Esta nota acerta os cêntimos').count(), 1)
+  assert.equal(await page.getByText(ROUNDED).count(), isAll ? 0 : 1)
+  assert.equal(await page.getByText('valores exatos').count(), 0)
+  assert.equal(await page.getByText('O valor sem IVA desta nota fica a').count(), 0)
+  assert.equal(await page.locator('.sums .why').count(), 0)
+}
+
+test('a note that moves its total by a cent says so, before and after it is issued', async () => {
   const someone = await Someone.signedIn({ size: 'phone' })
   const { page } = someone
-  const it = await invoice(someone, [{ description: 'Parafusos', quantity: '3', unit_price: '0.333' }])
-  const settles = page.getByText('Esta nota acerta os cêntimos que as notas anteriores da mesma fatura arredondaram: 0,01\u00a0€ a mais no valor sem IVA e 0,01\u00a0€ a menos no IVA.')
-  await returns(someone, it, 'Parafusos')
-  // The first one takes nothing of any other.
-  assert.equal(await page.getByText('acerta os cêntimos').count(), 0)
+  // The invoice is 36,94 €, and three notes of 12,31 € would leave a cent.
+  const it = await invoice(someone, [{ description: 'Parafusos', quantity: '3', unit_price: '10.01' }])
+  const settles = page.getByText('Esta nota acerta os cêntimos para que as notas somem o total da fatura: 0,01\u00a0€ a mais no total.')
+  const totals: string[] = []
+  for (const time of [1, 2, 3]) {
+    await returns(someone, it, 'Parafusos')
+    const isMoved = (await page.locator('.sums .gross dd').first().innerText()) === '12,32\u00a0€'
+    assert.equal(await settles.count(), isMoved ? 1 : 0, `${time}`)
+    if (isMoved) {
+      await saysWhatItSettles(someone, true)
+      await someone.looksRight('56-nota-que-acerta')
+    }
+    await issues(someone, ISSUE)
+    await someone.title(/^Nota de crédito de teste .* emitida$/)
+    assert.equal(await settles.count(), isMoved ? 1 : 0, `${time}, issued`)
+    if (isMoved) await saysWhatItSettles(someone, true)
+    totals.push((await reads(someone, hereId(someone))).totals.gross)
+  }
+  assert.deepEqual(totals.sort(), ['12.31', '12.31', '12.32'])
+  await someone.leaves()
+})
+
+/** A note that another program writes, and that is only seen here. */
+async function noted(someone: Someone, it: Document, correction: Record<string, unknown>): Promise<string> {
+  const id = crypto.randomUUID()
+  const saved = await someone.ask('PUT', `${someone.company}/drafts/${id}/note`, {
+    series_id: await someone.series('NC'), date: null, invoice_id: it.id, reason: 'Acerto', correction,
+  }, { 'If-None-Match': '*' })
+  assert.equal(saved.status, 201, JSON.stringify(saved.body))
+  return id
+}
+async function sent(someone: Someone, id: string): Promise<Document> {
+  const { body: check } = await someone.ask<DraftCheck>('POST', `${someone.company}/drafts/${id}/check`)
+  const issued = await someone.ask<Document>('POST', `${someone.company}/drafts/${id}/issue`, { fingerprint: check.fingerprint, confirmed: check.to_confirm })
+  assert.equal(issued.status, 200, JSON.stringify(issued.body))
+  return issued.body
+}
+const newVat = (line_number: number, vat_category: string, vat_percent: string) => ({ line_number, vat_category, vat_percent, exemption_code: null, description: null, tax_point_date: null })
+const onlyVat = (...lines: unknown[]) => ({ vat: { lines, price_without_vat: false } })
+const reviews = async (someone: Someone, id: string) => {
+  await someone.goes(`${home(someone)}/rascunhos/${id}/rever`)
+  await someone.title('Emitir esta nota de crédito de teste?')
+  return (await someone.ask<DraftCheck>('POST', `${someone.company}/drafts/${id}/check`)).body
+}
+
+test('a note of the VAT of cheap lines says next to the VAT why they do not add up', async () => {
+  const someone = await Someone.signedIn({ size: 'phone' })
+  const { page } = someone
+  const it = await invoice(someone, Array.from({ length: 10 }, (_, i) => ({ description: `Folha ${i + 1}`, unit_price: '0.02' })))
+  const { totals } = await reviews(someone, await noted(someone, it, onlyVat(...it.lines.map((_, i) => newVat(i + 1, 'RED', '6')))))
+  assert.deepEqual([totals?.lines_add_up, totals?.totals_add_up], [false, true])
+  // Each one is less than half a cent, and all of them are three.
+  assert.equal(await page.getByText('Diferença de IVA: 0,00\u00a0€').count(), 10)
+  const row = page.locator('.sums > div').nth(1)
+  assert.equal(await row.locator('dd').first().innerText(), '0,03\u00a0€')
+  await row.getByText('Calculado com os valores exatos.').waitFor()
+  assert.equal(await page.getByText('Calculado com os valores exatos.').count(), 1)
+  await row.scrollIntoViewIfNeeded()
+  await someone.looksRight('57-nota-so-de-iva')
   await issues(someone, ISSUE)
   await someone.title(/^Nota de crédito de teste .* emitida$/)
-  await returns(someone, it, 'Parafusos')
-  await settles.waitFor()
-  // There is only one reason why it isn't the sum of the lines.
-  assert.equal(await page.getByText('Calculado com os valores exatos.').count(), 0)
-  await someone.looksRight('56-nota-que-acerta')
+  await row.getByText('Calculado com os valores exatos.').waitFor()
+  await someone.leaves()
+})
+
+/** What the server says of the totals, right below them, and neither at the top nor in a box to confirm. */
+async function saysBelow({ page }: Someone, check: DraftCheck, codes: string[]): Promise<void> {
+  assert.deepEqual(check.warnings.map((it) => it.code), codes)
+  assert.deepEqual(check.to_confirm, [])
+  // How far the base is from the lines is already in what the note settles.
+  for (const { detail } of check.warnings.filter((it) => it.code !== 'base_moves')) {
+    await page.locator('.paper .sums ~ *').getByText(detail).waitFor()
+    assert.equal(await page.getByText(detail).count(), 1, detail)
+  }
+  for (const code of codes) assert.equal(await page.locator(`#confirm-${code}`).count(), 0)
+}
+/** The notes before this one were issued in the same minute, and then it may ask if they were seen. */
+const sawTheOthers = async ({ page }: Someone) => {
+  const seen = page.getByLabel('Já vi o que mudou, e quero emitir mais esta nota.')
+  if (await seen.count()) await seen.check()
+}
+
+test('a note whose base is some cents away from its lines says it once', async () => {
+  const someone = await Someone.signedIn({ size: 'phone' })
+  const { page } = someone
+  const it = await invoice(someone, Array.from({ length: 5 }, (_, i) => ({ description: `Peça ${i + 1}`, unit_price: '2.35' })))
+  for (const line of [1, 2, 3, 4, 5]) await sent(someone, await noted(someone, it, onlyVat(newVat(line, 'INT', '13'))))
+  const check = await reviews(someone, await noted(someone, it, { everything: { units_returned: true } }))
+  await saysBelow(someone, check, ['base_moves'])
+  // What it settles is all that is missing, and the server says so.
+  assert.deepEqual([check.totals?.lines_add_up, check.totals?.totals_add_up], [true, true])
+  await saysWhatItSettles(someone, true)
+  await page.getByText('0,02\u00a0€ a menos no valor sem IVA e 0,03\u00a0€ a menos no total.').waitFor()
+  await page.locator('.sums').scrollIntoViewIfNeeded()
+  await someone.looksRight('58-base-que-se-mexe')
+  await sawTheOthers(someone)
   await issues(someone, ISSUE)
   await someone.title(/^Nota de crédito de teste .* emitida$/)
-  await settles.waitFor()
+  assert.equal((await reads(someone, it.id)).outstanding, '0.00')
+  await someone.leaves()
+})
+
+test('a note whose cents are not all of what it settles says that the others are rounded', async () => {
+  const someone = await Someone.signedIn({ size: 'phone' })
+  const { page } = someone
+  const [low, middle, high] = [{ vat_category: 'RED', vat_percent: '6' }, { vat_category: 'INT', vat_percent: '13' }, { vat_category: 'NOR', vat_percent: '23' }]
+  // The first two as in servidor/tests/printing.rs. In the first one nothing adds up, in the second it's the VAT of each rate, and in
+  // the last one it's the lines, which show 0.10 and 0.13 for 0.24.
+  const cases = [
+    { of: [{ quantity: '2', unit_price: '0.054', ...low }, { quantity: '3', unit_price: '0.863', ...low }], before: 1, addUp: [false, false] },
+    { of: [{ quantity: '4', unit_price: '0.016', ...low }, { quantity: '3', unit_price: '0.572', ...middle }], before: 0, addUp: [true, false] },
+    { of: [{ quantity: '2', unit_price: '0.104', ...high }, { quantity: '2', unit_price: '0.134', ...high }], before: 0, addUp: [false, true] },
+  ]
+  const one = { lines: [1, 2].map((line_number) => ({ line_number, units: '1', change: { returned: { unit_value: null } }, description: null, tax_point_date: null })) }
+  for (const { of, before, addUp } of cases) {
+    const it = await invoice(someone, of.map((line, i) => ({ description: `Etiqueta ${i + 1}`, ...line })))
+    for (let i = 0; i < before; i += 1) await sent(someone, await noted(someone, it, one))
+    const { totals } = await reviews(someone, await noted(someone, it, one))
+    assert.deepEqual([totals?.lines_add_up, totals?.totals_add_up], addUp)
+    const says = page.getByText(`Esta nota acerta os cêntimos para que as notas somem o total da fatura: 0,01\u00a0€ a mais no total. ${ROUNDED}`)
+    await says.waitFor()
+    await saysWhatItSettles(someone, false)
+    if (before) await someone.looksRight('60-nota-arredondada')
+    await sawTheOthers(someone)
+    await issues(someone, ISSUE)
+    await someone.title(/^Nota de crédito de teste .* emitida$/)
+    await says.waitFor()
+    await saysWhatItSettles(someone, false)
+  }
+  await someone.leaves()
+})
+
+test('a note with no room for all the VAT says how much is left out, and to tell the accountant', async () => {
+  const someone = await Someone.signedIn()
+  const { page } = someone
+  // As in servidor/tests/noting.rs: one by one until there is nothing, and then the ones that took nothing, and one more, go away.
+  const it = await invoice(someone, [{ description: 'Etiquetas', quantity: '60', unit_price: '0.004' }])
+  const one = { lines: [{ line_number: 1, units: '1', change: { returned: { unit_value: null } }, description: null, tax_point_date: null }] }
+  const all = { everything: { units_returned: true } }
+  const notes: Document[] = []
+  for (let i = 0; i < 59; i += 1) notes.push(await sent(someone, await noted(someone, it, one)))
+  notes.push(await sent(someone, await noted(someone, it, all)))
+  const [some] = notes.filter((note) => Number(note.totals.gross) > 0)
+  for (const { id } of [...notes.filter((note) => Number(note.totals.gross) === 0), some!]) {
+    const cancelled = await someone.ask('POST', `${someone.company}/documents/${id}/cancel`, { reason: 'Engano', original_printed: false, original_recovered: false, confirmed: [] })
+    assert.equal(cancelled.status, 200, JSON.stringify(cancelled.body))
+  }
+  const check = await reviews(someone, await noted(someone, it, all))
+  await saysBelow(someone, check, ['base_moves', 'vat_does_not_fit'])
+  await saysWhatItSettles(someone, true)
+  await page.locator('.sums').scrollIntoViewIfNeeded()
+  await someone.looksRight('59-iva-que-nao-cabe')
+  await sawTheOthers(someone)
+  await issues(someone, ISSUE)
+  await someone.title(/^Nota de crédito de teste .* emitida$/)
   await someone.leaves()
 })
 

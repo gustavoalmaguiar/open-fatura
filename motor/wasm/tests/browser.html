@@ -22,7 +22,7 @@
     };
 
     const { net, vat, gross } = JSON.parse(totals(JSON.stringify([line])));
-    check("totals", [net, vat, gross].join(" "), "1.01 0.23 1.24");
+    check("totals", [net, vat, gross].join(" "), "1.005 0.23115 1.24");
 
     let error = "nothing thrown";
     try {

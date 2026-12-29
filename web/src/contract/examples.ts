@@ -846,13 +846,13 @@ export const examples = {
       "totals": {
         "gross": "591.48",
         "lines_add_up": true,
-        "net": "485.83",
+        "net": "485.829",
         "settled": null,
         "taxes": [
           {
-            "base": "35.83",
+            "base": "35.829",
             "tax_region": "PT",
-            "vat": "2.15",
+            "vat": "2.14974",
             "vat_category": "RED",
             "vat_percent": "6"
           },
@@ -864,7 +864,8 @@ export const examples = {
             "vat_percent": "23"
           }
         ],
-        "vat": "105.65"
+        "totals_add_up": true,
+        "vat": "105.64974"
       },
       "warnings": [
         {
@@ -956,13 +957,13 @@ export const examples = {
       "totals": {
         "gross": "591.48",
         "lines_add_up": true,
-        "net": "485.83",
+        "net": "485.829",
         "settled": null,
         "taxes": [
           {
-            "base": "35.83",
+            "base": "35.829",
             "tax_region": "PT",
-            "vat": "2.15",
+            "vat": "2.14974",
             "vat_category": "RED",
             "vat_percent": "6"
           },
@@ -974,7 +975,8 @@ export const examples = {
             "vat_percent": "23"
           }
         ],
-        "vat": "105.65"
+        "totals_add_up": true,
+        "vat": "105.64974"
       },
       "training": true,
       "user_code": "ana"
@@ -1027,12 +1029,12 @@ export const examples = {
           "is_cancelled": false,
           "is_credited": false,
           "kind": "FT",
-          "net": "485.83",
+          "net": "485.829",
           "outstanding": "591.48",
           "saved_at": 1798452900,
           "series_id": "01980000-0000-7000-9000-000000000001",
           "to_return": "0.00",
-          "vat": "105.65"
+          "vat": "105.64974"
         },
         {
           "corrects": null,
@@ -1046,12 +1048,12 @@ export const examples = {
           "is_cancelled": false,
           "is_credited": true,
           "kind": "FT",
-          "net": "485.83",
+          "net": "485.829",
           "outstanding": "0.00",
           "saved_at": 1798451900,
           "series_id": "01980000-0000-7000-9000-000000000001",
           "to_return": "55.35",
-          "vat": "105.65"
+          "vat": "105.64974"
         }
       ],
       "next": "eyJhIjoxfQ"
@@ -1132,6 +1134,7 @@ export const examples = {
             "vat_percent": "23"
           }
         ],
+        "totals_add_up": true,
         "vat": "10.35"
       },
       "training": true,
@@ -1153,9 +1156,9 @@ export const examples = {
       "id": "01980000-0000-7000-a000-000000000001",
       "left": [
         {
-          "base": "35.83",
+          "base": "35.829",
           "tax_region": "PT",
-          "vat": "2.15",
+          "vat": "2.14974",
           "vat_category": "RED",
           "vat_percent": "6"
         },

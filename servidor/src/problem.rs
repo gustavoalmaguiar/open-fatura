@@ -17,8 +17,8 @@ pub struct FieldProblem {
     pub field: Option<&'static str>,
     /// What whoever explains it has to mention: the least number of characters in
     /// [`ProblemCode::TooShort`], the first day in [`ProblemCode::DateBeforeLast`], and the characters
-    /// in [`ProblemCode::CannotPrint`], the notes in [`ProblemCode::DebitNotesStay`], and what would go in that
-    /// field in [`ProblemCode::UnusualVatRate`].
+    /// in [`ProblemCode::CannotPrint`], the notes in [`ProblemCode::DebitNotesStay`], how much in
+    /// [`ProblemCode::BaseMoves`] and [`ProblemCode::VatDoesNotFit`], and what would go in that field in [`ProblemCode::UnusualVatRate`].
     pub value: Option<String>,
 }
 
@@ -138,6 +138,12 @@ pub enum ProblemCode {
     /// Only a warning, in a note for everything that is left of an invoice: it doesn't take what these debit
     /// notes added (docs/duvidas-at.md, 7.3).
     DebitNotesStay,
+    /// Only a warning: the base of the note is this far from what its lines cost, so that the totals of all the notes are
+    /// the one of the invoice (docs/duvidas-at.md, 7.1).
+    BaseMoves,
+    /// Only a warning: the note takes this much less VAT than was left, because its total has no room for more
+    /// (docs/duvidas-at.md, 7.1).
+    VatDoesNotFit,
     /// The note doesn't fit in its invoice.
     Correction(CorrectionError),
 }
@@ -193,6 +199,8 @@ impl ProblemCode {
             Self::FreeLine => "free_line",
             Self::TooLittle => "too_little",
             Self::DebitNotesStay => "debit_notes_stay",
+            Self::BaseMoves => "base_moves",
+            Self::VatDoesNotFit => "vat_does_not_fit",
             Self::Correction(why) => why.code(),
         }
     }
@@ -257,6 +265,8 @@ impl fmt::Display for ProblemCode {
             Self::FreeLine => "the line costs nothing, and a gift may have VAT",
             Self::TooLittle => "it's less than a cent, or the notes before it already took it",
             Self::DebitNotesStay => "it doesn't take what the debit notes added",
+            Self::BaseMoves => "its base is some cents away from its lines, for the total",
+            Self::VatDoesNotFit => "its total has no room for all the VAT that was left",
             Self::Correction(why) => return why.fmt(f),
         })
     }

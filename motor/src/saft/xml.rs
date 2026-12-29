@@ -64,6 +64,16 @@ impl<W: Write> Xml<W> {
         self.checked(name, &value.to_string(), value >= Decimal::ZERO)
     }
 
+    /// Writes an amount with all its decimal places, and at least two. Only `GrossTotal` can't have more (frequently
+    /// asked question 2797).
+    pub fn money(&mut self, name: &'static str, value: Decimal) -> Result<(), SaftError> {
+        let mut value = value.normalize();
+        if value.scale() < 2 {
+            value.rescale(2);
+        }
+        self.checked(name, &value.to_string(), value >= Decimal::ZERO)
+    }
+
     /// Writes an amount with two decimal places, and fails if it has more.
     pub fn cents(&mut self, name: &'static str, value: Decimal) -> Result<(), SaftError> {
         let mut cents = value.normalize();
