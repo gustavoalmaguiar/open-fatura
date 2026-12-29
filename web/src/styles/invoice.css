@@ -1,0 +1,571 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+
+/* ---- Writing ---- */
+.invoice {
+  container-type: inline-size;
+}
+.part {
+  padding: 20px;
+}
+.part > .search > label {
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 600;
+}
+.part > .search > label .soft {
+  font-size: 14px;
+}
+.part > .search > .around {
+  max-width: 460px;
+}
+.details {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 20px;
+  margin-top: 8px;
+  overflow-wrap: anywhere;
+}
+
+/* A record, created or corrected here */
+.record {
+  display: grid;
+  gap: 16px;
+}
+.record > h2 {
+  font-size: 16px;
+  line-height: 24px;
+}
+.record .fields {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 16px 12px;
+  align-items: start;
+}
+.fields > * {
+  grid-column: span 2;
+}
+.fields > .two-thirds {
+  grid-column: span 4;
+}
+.fields > .whole {
+  grid-column: 1 / -1;
+}
+.record > .third {
+  max-width: 280px;
+}
+.quick {
+  display: flex;
+  gap: 8px;
+  padding-top: 4px;
+}
+.quick .button {
+  min-height: 32px;
+  padding: 5px 12px;
+  color: var(--text);
+}
+
+/* The lines */
+.lines {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+.lines.empty thead {
+  display: none;
+}
+.lines th {
+  font-weight: 400;
+  text-align: left;
+}
+.lines thead th {
+  padding: 8px 6px;
+  border-top: 1px solid var(--divider);
+  color: var(--soft);
+  font-weight: 500;
+}
+.lines thead .number {
+  padding-right: 16px;
+  text-align: right;
+}
+.lines thead th:nth-child(2) {
+  width: 116px;
+}
+.lines thead th:nth-child(3) {
+  width: 136px;
+}
+.lines thead th:nth-child(4) {
+  width: 124px;
+}
+.lines thead .net {
+  width: 116px;
+}
+.lines thead .actions-cell {
+  width: 56px;
+}
+.lines tbody th,
+.lines tbody td {
+  padding: 12px 6px 0;
+  vertical-align: top;
+}
+.lines tr > :first-child {
+  padding-left: 20px;
+}
+.lines tr > :last-child {
+  padding-right: 14px;
+}
+.lines .line,
+.lines .next {
+  border-top: 1px solid var(--divider);
+}
+.lines .more > td {
+  padding: 0 20px 14px;
+}
+.lines .next > td {
+  padding: 16px 20px 20px;
+}
+.lines .number .input {
+  padding-right: 28px;
+  text-align: right;
+}
+.lines .number .note {
+  text-align: right;
+}
+.lines .net {
+  text-align: right;
+}
+.lines tbody .net {
+  font-weight: 500;
+}
+.net > span:not(.label) {
+  display: block;
+  padding: 8px 0;
+}
+.suffix {
+  position: absolute;
+  top: 0;
+  right: 10px;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  color: var(--soft);
+  pointer-events: none;
+}
+.label {
+  display: none;
+}
+.dots {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  color: var(--soft);
+  letter-spacing: 1px;
+}
+.exemption {
+  max-width: 420px;
+  margin-top: 12px;
+}
+.odd-box {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  margin-top: 8px;
+  border-radius: 8px;
+  background: var(--warning-tint);
+  color: var(--warning);
+  overflow-wrap: anywhere;
+}
+.odd-box .choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+  padding-top: 8px;
+}
+.odd-box .link {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 28px;
+  padding: 0 20px 16px;
+}
+
+.foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 24px 32px;
+  padding: 16px 20px 20px;
+  border-top: 1px solid var(--divider);
+}
+.foot > :first-child {
+  flex: 1 1 260px;
+  max-width: 420px;
+  display: grid;
+  gap: 16px;
+  align-content: start;
+}
+.date .field .around {
+  max-width: 160px;
+}
+.date > p + p,
+.date > .field + p {
+  margin-top: 8px;
+}
+.series .around {
+  max-width: 220px;
+}
+.totals {
+  min-width: 280px;
+  margin-left: auto;
+}
+.totals > p {
+  text-align: right;
+}
+.totals dl > div,
+.sums > div {
+  display: flex;
+  /* A very large total goes below its name, in a very small screen. */
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 24px;
+  padding: 2px 0;
+}
+.totals dd,
+.sums dd {
+  margin-left: auto;
+}
+.totals dt {
+  color: var(--soft);
+}
+/* Below its amount, and not wider than the sums. */
+.totals .why,
+.sums .why {
+  flex: 1 0 100%;
+  width: 0;
+  margin: 0 0 4px;
+  color: var(--soft);
+}
+.totals .gross,
+.sums .gross {
+  padding-top: 6px;
+  font-size: 20px;
+  line-height: 28px;
+  font-weight: 600;
+}
+.totals .gross dt {
+  color: inherit;
+}
+/* The size stays, or everything below would move. */
+.waiting {
+  color: var(--soft);
+  font-weight: 400;
+}
+.totals .waiting {
+  font-size: 16px;
+}
+.delete {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  padding: 0 20px;
+}
+
+.bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 15;
+  background: var(--surface);
+  border-top: 1px solid var(--divider);
+}
+.bar > div {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: 880px;
+  margin: 0 auto;
+  padding: 10px 24px calc(10px + env(safe-area-inset-bottom));
+}
+.mini {
+  flex: 1;
+  min-width: 0;
+}
+@media (min-width: 641px) {
+  .mini.seen {
+    visibility: hidden;
+  }
+}
+.mini span {
+  display: block;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--soft);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mini b {
+  display: block;
+  font-size: 16px;
+  font-weight: 600;
+}
+.button.look {
+  background: var(--warning-tint);
+  color: var(--warning);
+  box-shadow: none;
+}
+kbd {
+  margin-left: 8px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+/* ---- Reading: one column in any width ---- */
+.looks {
+  padding: 12px 6px 6px;
+  border-radius: var(--round);
+  background: var(--warning-tint);
+  color: var(--warning);
+}
+.looks h2 {
+  padding: 0 10px 4px;
+}
+.looks button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  text-align: left;
+}
+.looks button > span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.looks button::after {
+  content: '';
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin-right: 4px;
+  border: solid currentColor;
+  border-width: 1.5px 1.5px 0 0;
+  transform: rotate(45deg);
+}
+.paper > *,
+.paper > ul > li {
+  padding: 12px 16px;
+}
+.paper > ul {
+  padding: 0;
+}
+.paper > * + *,
+.paper > ul > li + li {
+  border-top: 1px solid var(--divider);
+}
+.pair {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+}
+.pair > :first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.pair > :last-child {
+  text-align: right;
+}
+.day > :first-child {
+  flex: none;
+}
+.name {
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 600;
+}
+/* A total that takes almost half of the line goes below, and the name keeps its room. */
+.name {
+  flex-wrap: wrap;
+}
+.name > :first-child {
+  flex: 1 1 55%;
+}
+.name > :last-child {
+  margin-left: auto;
+  white-space: nowrap;
+}
+.name .soft {
+  font-size: 14px;
+  font-weight: 400;
+}
+.paper li > .pair > :last-child:not(:first-child) {
+  white-space: nowrap;
+}
+.paper .description {
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.was {
+  color: var(--soft);
+  font-weight: 400;
+}
+mark {
+  background: none;
+  color: var(--warning);
+  font-weight: 600;
+  text-decoration: underline 2px var(--warning-line);
+  text-underline-offset: 4px;
+}
+.confirm {
+  display: grid;
+  gap: 8px;
+  padding: 16px;
+}
+.rates,
+.rates ul {
+  display: grid;
+  gap: 8px;
+}
+.confirm .actions {
+  margin-top: 8px;
+}
+.download {
+  display: grid;
+  gap: 12px;
+}
+
+@media (hover: hover) {
+  .dots:hover {
+    background: var(--hover);
+  }
+  .looks button:hover {
+    background: color-mix(in oklab, var(--warning) 12%, transparent);
+  }
+  .button.look:hover {
+    background: color-mix(in oklab, var(--warning) 14%, var(--warning-tint));
+  }
+}
+
+/* Where a table doesn't fit, each line is a block */
+@container (max-width: 680px) {
+  .lines,
+  .lines tbody,
+  .lines tr,
+  .lines tbody th,
+  .lines tbody td {
+    display: block;
+  }
+  .lines thead {
+    display: none;
+  }
+  .label {
+    display: block;
+    margin-bottom: 4px;
+    font-size: 13px;
+    line-height: 18px;
+    font-weight: 500;
+    color: var(--soft);
+  }
+  .lines tbody .line {
+    position: relative;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+    padding: 14px 16px 0;
+  }
+  .lines tbody .line > * {
+    padding: 0;
+    min-width: 0;
+  }
+  .lines .line > .description {
+    grid-column: 1 / -1;
+  }
+  .lines .line > .actions-cell {
+    position: absolute;
+    top: 2px;
+    right: 6px;
+  }
+  .lines .net {
+    text-align: left;
+  }
+  .dots {
+    height: 32px;
+  }
+  .lines .more > td {
+    padding: 0 16px 14px;
+  }
+  .lines .next > td {
+    padding: 14px 16px 16px;
+  }
+  .part,
+  .foot {
+    padding-inline: 16px;
+  }
+  .tools {
+    padding-inline: 16px;
+  }
+  .record .fields {
+    grid-template-columns: 1fr 1fr;
+  }
+  .fields > * {
+    grid-column: span 1;
+  }
+  .fields > .two-thirds,
+  .fields > .whole {
+    grid-column: 1 / -1;
+  }
+  .totals,
+  .foot > :first-child {
+    min-width: 100%;
+  }
+}
+
+@media (max-width: 640px) {
+  .page.editor {
+    padding-inline: 0;
+  }
+  .editor > * {
+    margin-inline: 16px;
+  }
+  .editor > .invoice {
+    margin-inline: 0;
+    border-radius: 0;
+    box-shadow: none;
+    border-block: 1px solid var(--divider);
+  }
+  .delete {
+    padding: 0;
+  }
+  .bar > div {
+    gap: 8px;
+    padding-inline: 16px;
+  }
+  .confirm .actions .button {
+    flex: 1 1 auto;
+  }
+}
+
+@media (pointer: coarse) {
+  .dots {
+    width: 44px;
+    height: 44px;
+  }
+  .looks button {
+    min-height: 44px;
+  }
+  .quick .button {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}

@@ -48,3 +48,11 @@ pub fn vat_rate(region: TaxRegion, category: VatCategory, date: &str) -> Option<
         .rfind(|(r, c, since, _)| *r == region && *c == category && *since <= date)
         .map(|(.., percent)| Decimal::new(*percent, 0))
 }
+
+/// Every rate that [`vat_rate`] knows, for whoever has to show them: the region, the kind of rate, the
+/// first day and the percentage. It applies until the next one of the same region and kind.
+pub fn vat_rates() -> impl Iterator<Item = (TaxRegion, VatCategory, &'static str, Decimal)> {
+    RATES.iter().map(|&(region, category, since, percent)| {
+        (region, category, since, Decimal::new(percent, 0))
+    })
+}

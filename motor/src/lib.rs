@@ -20,7 +20,7 @@ pub use exemption::ExemptionReason;
 pub use nif::is_likely_nif;
 pub use number::{DocumentNumber, InvalidNumber, InvalidValidationCode, is_series_identifier};
 pub use qr::{Amounts, QrError, QrFields};
-pub use rates::vat_rate;
+pub use rates::{vat_rate, vat_rates};
 pub use rust_decimal::{Decimal, RoundingStrategy};
 pub use series::{
     Clock, IssuedDocument, LastDocument, NextDocument, Notice, NumberingError, SeriesProblem,

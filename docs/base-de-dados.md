@@ -276,7 +276,7 @@ Anular um recibo segue as mesmas regras de uma fatura, e o que ele liquidou volt
 
 Calcular `document_balance` para cada fatura demorava segundos numa empresa grande. Por isso, a lista escolhe primeiro com uma só conta para a empresa toda, e só calcula ao pormenor as que mostra e as que têm o IVA corrigido por uma nota de débito. O teste `the_list_says_the_same_as_each_document` compara as duas contas.
 
-**Cada retenção diz de que documento é** (`receipt_withholdings.document_id`), porque isso já não se pode acrescentar depois de emitido. A linha guarda o que se liquida, com o retido, e o que entrou é a diferença. Um documento pode ter várias retenções, de leis diferentes. A base de dados recusa uma de um documento que não está no recibo, ou que passe o que ele liquida. A `0027_withheld_lines.sql` recusa uma base de dados que já tenha retenções sem isto: só as pode haver em formação, e o resumo do recibo não deixa acrescentar nada. `open-fatura migrate` diz então o que fazer. Os recibos sem retenção ficam com o mesmo resumo, e uma base de dados que só tenha desses atualiza-se.
+**Cada retenção diz de que documento é** (`receipt_withholdings.document_id`), porque isso já não se pode acrescentar depois de emitido. A linha guarda o que se liquida, com o retido, e o que entrou é a diferença. Um documento pode ter várias retenções, de leis diferentes. A base de dados recusa uma de um documento que não está no recibo, ou que passe o que ele liquida. A `0028_withheld_lines.sql` recusa uma base de dados que já tenha retenções sem isto: só as pode haver em formação, e o resumo do recibo não deixa acrescentar nada. `open-fatura migrate` diz então o que fazer. Os recibos sem retenção ficam com o mesmo resumo, e uma base de dados que só tenha desses atualiza-se.
 
 **Por agora**, não há recibos no regime de IVA de caixa. Um desconto dado no pagamento, ou uns cêntimos que faltem, só se resolvem com uma nota de crédito.
 
@@ -352,6 +352,7 @@ A tabela `this_database` tem uma só linha, com o que só esta base pode dizer d
 - **Depois do `pg_upgrade`, a linha de tempo recomeça em 1.** Aceita-se, porque uma recuperação só a faz subir, e o `serve` toma nota ao abrir a empresa.
 - **Quem grava a linha é a função que cria a empresa.** Se fosse um trigger, bastava repor as linhas em tabelas novas para tudo parecer certo.
 - **Uma migração que regrave esta tabela fecha todas as empresas.**
+- **Para ler, confere-se uma vez por transação se a base é uma cópia**, porque cada tabela pergunta quem está a trabalhar e a resposta não muda a meio. **Para gravar um documento, uma ficha, um rascunho, um convite ou uma sessão nova, confere-se sempre** (`0027_ask_once.sql`).
 - **Os triggers também podem faltar numa cópia.** Por isso, o comando compara tabelas, regras, triggers, políticas e funções com os de uma base vazia, feita na altura.
 
 O que se faz a seguir está em [servidor-http.md](servidor-http.md#repor-uma-cópia), e a função em `servidor/src/restored.rs`.

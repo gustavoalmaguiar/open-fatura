@@ -461,7 +461,8 @@ async fn a_good_company_is_not_closed_by_its_name() {
         drop table restorations; drop function start_access_again; drop function know_this_database;
         drop function keep_lower_timeline; drop function current_timeline; drop function has_first_rows;
         drop function refuse_in_a_copy cascade; alter table drafts drop column is_from_a_copy;
-        delete from _sqlx_migrations where description = 'restored copies'";
+        drop function is_still_same_database;
+        delete from _sqlx_migrations where description in ('restored copies', 'ask once')";
     admin.execute(before).await.unwrap();
     let was: String = sqlx::query_scalar(shape)
         .fetch_one(&mut admin)

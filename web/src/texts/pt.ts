@@ -1,0 +1,675 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Every text of the screens, in Portuguese of Portugal. Another language is another file with the same type, and
+// nothing else changes. What the server says already comes written in `detail`, and `problems` only has what the
+// screens can say better.
+import type { Code, Day, Decimal, FieldProblem, Problem, Role } from '../contract/types.ts'
+import type { Doubt, LineField } from '../draft/compare.ts'
+import type { Field } from '../draft/content.ts'
+import { formats } from './format.ts'
+
+const f = formats('pt-PT')
+
+const count = (many: number, one: string, more: string) => `${many} ${many === 1 ? one : more}`
+const list = (items: string[]) => new Intl.ListFormat('pt-PT', { type: 'conjunction' }).format(items)
+
+/** "Oficina Exemplo, Lda." already ends with one. */
+const stop = (text: string) => (text.endsWith('.') ? text : `${text}.`)
+
+/** A sentence after a colon. "PDF" and "IVA" stay as they are. */
+const inside = (text: string) => (/^\p{Lu}(\p{Ll}|\s)/u.test(text) ? text.charAt(0).toLowerCase() + text.slice(1) : text)
+
+/** Who changed a draft: another tab of the same person, someone, or nobody knows. */
+export type Who = { is: 'me' } | { is: 'other'; name: string | null }
+
+const lineFields: Record<LineField | 'discount' | 'exemption' | 'product', string> = {
+  description: 'descrição',
+  quantity: 'quantidade',
+  price: 'preço',
+  discount: 'desconto',
+  vat: 'IVA',
+  exemption: 'motivo da isenção',
+  product: 'artigo',
+}
+
+const roles: Record<Role, string> = { admin: 'Administrador', member: 'Passa faturas', reader: 'Só consulta' }
+
+const fields: Record<Field, string> = { series_id: 'a série', date: 'a data', customer: 'o cliente', lines: 'as linhas' }
+
+const regions: Record<string, string> = { PT: 'Continente', 'PT-AC': 'Açores', 'PT-MA': 'Madeira' }
+
+const vat = (category: string | null, percent: Decimal | null, region: string) => {
+  if (category === 'ISE') return 'Isento'
+  if (category === 'NS') return 'Não sujeito'
+  if (percent === null) return null
+  return region === 'PT' ? f.percent(percent) : `${f.percent(percent)} ${regions[region] ?? region}`
+}
+
+export const pt = {
+  language: 'pt-PT',
+  ...f,
+  list,
+  region: (code: string) => regions[code] ?? code,
+  vat,
+
+  app: 'open-fatura',
+  /** In every screen with documents, until the program is certified. */
+  test: {
+    word: 'Documentos de teste',
+    text: 'Só para desenvolver, com dados inventados. Estes documentos não são faturas.',
+  },
+
+  common: {
+    loading: 'A abrir…',
+    retry: 'Tentar outra vez',
+    cancel: 'Cancelar',
+    back: 'Voltar',
+    close: 'Fechar',
+    choose: 'Escolher',
+    more: 'Mostrar mais',
+    reload: 'Recarregar a página',
+    copy: 'Copiar',
+    copied: 'Copiado',
+    signOut: 'Sair',
+    haveCode: 'Tenho um código',
+    nowhere: 'Esta página não existe',
+    nowhereText: 'O endereço pode ter um engano, ou ser de uma página que já mudou.',
+    toStart: 'Ir para o início',
+  },
+
+  problem: {
+    silent: 'O servidor não respondeu. Confirme a ligação à internet e tente outra vez.',
+    unavailable: 'Esta empresa não abre, e tentar outra vez não resolve. Avise quem gere este programa.',
+    outdated: 'Esta página está desatualizada. Copie o que escreveu, recarregue-a e procure o que pediu.',
+    support: 'Código para quem gere este programa:',
+    wait: (seconds: number) =>
+      seconds < 90 ? `Pode tentar daqui a ${count(seconds, 'segundo', 'segundos')}.` : `Pode tentar daqui a ${Math.ceil(seconds / 60)} minutos.`,
+    inLine: (line: number, what: keyof typeof lineFields | null, text: string) =>
+      `Linha ${line}${what === null ? '' : `, ${lineFields[what]}`}: ${inside(text)}`,
+    /** When the server only says that something is missing. */
+    missing: {
+      customer: 'Falta o cliente. Para quem não der o NIF, há o «Consumidor final».',
+      lines: 'O documento ainda não tem linhas. Junte a primeira.',
+      product: (line: number) => `A linha ${line} não tem artigo. Tire-a e junte-a outra vez.`,
+      quantity: (line: number) => `A linha ${line} ainda não tem quantidade.`,
+      price: (line: number) => `A linha ${line} ainda não tem preço.`,
+      vat: (line: number) => `Escolha o IVA na linha ${line}.`,
+      exemption: (line: number) =>
+        `Falta dizer porque é que a linha ${line} não leva IVA. O motivo sai na fatura, por lei. Na dúvida, confirme-o com o seu contabilista.`,
+    },
+    /** The server says to shorten it, and here it only comes out whole. */
+    longDiscount: (line: number) =>
+      `Linha ${line}, desconto: tem casas decimais a mais para se fazer a conta. Aqui só se consegue tirar o desconto todo, e o total muda.`,
+    /** The server doesn't say which day, and that's what helps to decide. */
+    futureDate: (day: Day) => `Se emitir assim, a próxima fatura desta série não pode ter data anterior a ${f.day(day)}.`,
+    number: {
+      not_a_number: 'Não percebemos este número. Um exemplo: 12,50.',
+      too_many_places: 'Tem casas decimais a mais.',
+      too_big: 'Não cabe aqui um número tão grande.',
+    },
+    date: 'Não percebemos esta data. Um exemplo: 27/01/2027.',
+  },
+
+  /** Instead of the text of the server, where the screen knows more. */
+  problems: {
+    internal_error: () => 'Algo falhou no servidor, e não sabemos se ficou feito. Tente outra vez. Se continuar, fale com quem gere este programa.',
+    draft_changed: () => 'O rascunho, uma ficha ou o dia do documento mudou desde que o reviu. Está aqui como ficou: reveja-o outra vez antes de emitir.',
+    signed_out: () => 'A sessão tinha acabado, e este pedido não foi feito. Já entrou outra vez: repita-o.',
+    must_change_password: () => 'Tinha de mudar a palavra-passe, e este pedido não foi feito. Já a mudou: repita-o.',
+    other_entry: () => 'Entretanto, alguém entrou outra vez neste browser, e este pedido não foi feito. Confirme o seu nome no topo e repita-o.',
+    signing_unavailable: () => 'Não foi possível assinar o documento, e nada foi emitido. O rascunho está gravado. Tente outra vez e, se continuar, fale com quem gere este programa.',
+    not_allowed: () => 'O seu acesso não permite isto. Peça a um administrador da empresa.',
+  } satisfies Partial<Record<Code, (problem: Problem) => string>> as Partial<Record<Code, (problem: Problem) => string>>,
+
+  signIn: {
+    title: 'Entrar',
+    nif: 'NIF da empresa',
+    nifHint: 'O número de contribuinte da empresa, com 9 algarismos. O seu NIF, se trabalha por conta própria.',
+    login: 'Nome de entrada',
+    password: 'Palavra-passe',
+    show: 'Mostrar',
+    hide: 'Esconder',
+    submit: 'Entrar',
+    working: 'A entrar…',
+    forgot:
+      'Esqueceu-se da palavra-passe? Peça um código a um administrador da sua empresa. Se não houver outro, fale com quem gere este programa.',
+    ended: 'A sua sessão acabou',
+    endedText: 'O que escreveu continua aqui. Entre outra vez para continuar.',
+    notMe: (login: string) => `Não é ${login}?`,
+    leave: 'Entrar com outro nome',
+    leaveWarning: 'O que ainda não estava gravado perde-se.',
+    wrongWithNif:
+      'Não foi possível entrar. Confirme o NIF, o nome e a palavra-passe. Depois de várias tentativas é preciso esperar alguns minutos, mesmo com tudo certo. Se continuar, a empresa pode estar indisponível: avise quem gere este programa.',
+    /** The password can be right. */
+    unsure: 'O programa não conseguiu conferir o nome e a palavra-passe. Tente outra vez daqui a pouco, sem mudar nada.',
+    codeElsewhere: 'Se lhe deram um código, abra o endereço que veio com ele.',
+    missing: { nif: 'Escreva o NIF da empresa.', login: 'Escreva o seu nome de entrada.', password: 'Escreva a palavra-passe.' },
+    notKept:
+      'O nome e a palavra-passe estão certos, mas o browser não guardou a sessão. Num endereço sem HTTPS, use o Chrome, o Edge ou o Firefox. Se o problema continuar, fale com quem gere este programa.',
+    /** Another tab of this browser has another session. */
+    changed: {
+      same: 'Entrou outra vez neste browser',
+      sameText: (now: string) => `Foi noutro separador, e está como ${now}. O que escreveu nesta página continua aqui.`,
+      other: 'Entrou outra pessoa neste browser',
+      otherText: (before: string, now: string) =>
+        `Esta página estava com ${before}, e o browser está agora com ${now}. O que ${before} fez aqui não se mostra, e nada se grava nem se emite com o nome errado.`,
+      loses: (before: string, now: string) => `Há alterações de ${before} por gravar. Perdem-se, com o que tiver a meio, se continuar como ${now}.`,
+      mayLose: (before: string, now: string) => `O que ${before} tiver a meio, como uma ficha de cliente, perde-se se continuar como ${now}.`,
+      goOn: (now: string) => `Continuar como ${now}`,
+      signIn: (before: string) => `Entrar como ${before}`,
+    },
+    silent: 'Não conseguimos saber se já entrou',
+  },
+
+  code: {
+    title: 'Tenho um código',
+    text: 'O código vem de um administrador da empresa ou de quem gere este programa, e serve uma só vez.',
+    label: 'Código',
+    next: 'Continuar',
+    missing: 'Escreva o código que lhe deram.',
+    invitation: (company: string) => `Convite para ${company}`,
+    invitationFor: (name: string) => `Este convite é para ${name}. Se não é esta pessoa, não o use.`,
+    login: 'Invente um nome de entrada',
+    loginHint: 'Letras sem acentos, algarismos e . _ @ + -',
+    password: 'Invente uma palavra-passe',
+    passwordHint: '15 caracteres ou mais. Quatro palavras ao acaso são uma boa escolha.',
+    join: 'Criar o acesso e entrar',
+    comesBack: 'Se já trabalhou nesta empresa, use o nome e a palavra-passe que tinha.',
+    signInInstead: 'Já tenho acesso: entrar',
+    wasChanged: 'A palavra-passe mudou. Falta só usar o código, que ainda está aqui.',
+    unsure: 'O programa não conseguiu conferir o código, que não se gastou. Tente outra vez daqui a pouco.',
+    recovery: 'Escolha outra palavra-passe',
+    recoveryText: (login: string) => `O seu nome de entrada é ${login}. Ao mudar a palavra-passe, as outras sessões acabam.`,
+    recover: 'Mudar e entrar',
+    working: 'Um momento…',
+    silent: 'O servidor não respondeu, e não conseguimos entrar com o que escolheu. O código pode já ter sido usado. Tente outra vez.',
+    signIn: 'Ficou feito. Entre agora com o que escolheu.',
+  },
+
+  password: {
+    title: 'Escolha outra palavra-passe',
+    text: 'Um administrador pediu que a mudasse. Só depois pode continuar.',
+    onlyHere: 'Muda só nesta empresa. Se entra noutras, a palavra-passe delas fica como está.',
+    current: 'Palavra-passe atual',
+    new: 'Palavra-passe nova',
+    submit: 'Mudar a palavra-passe',
+    working: 'A mudar…',
+    after: {
+      silent: 'O servidor não respondeu, e não sabemos se a palavra-passe mudou. Tente outra vez. Se a atual já não servir, entre com a nova.',
+      unchanged: 'O servidor não respondeu, e a palavra-passe continua a ser a antiga. Tente outra vez.',
+      sign_in: 'O servidor não respondeu a tempo. Entre com a palavra-passe nova ou, se não der, com a antiga.',
+    },
+    missing: 'Falta preencher.',
+  },
+
+  companies: {
+    title: 'Escolher a empresa',
+    nif: (nif: string) => `NIF ${nif}`,
+    /** Two companies can have the same name, and two people can be in the same browser. */
+    as: (nif: string, login: string, role: Role | null) => `NIF ${nif} · ${login} · ${role === null ? 'Tem de mudar a palavra-passe' : roles[role]}`,
+    another: 'Entrar noutra empresa',
+    leaveAll: 'Sair de todas',
+    unanswered: (names: (string | null)[]) => {
+      const known = names.filter((it) => it !== null)
+      if (names.length === 1) return `${known[0] ?? 'Uma das suas empresas'} não respondeu`
+      return known.length === names.length ? `${f.list(known)} não responderam` : `${names.length} das suas empresas não responderam`
+    },
+    stillOpen: (names: string[]) => `Ainda há sessão aberta em ${f.list(names)}`,
+    stillOpenText: 'Cada empresa tem a sua entrada, e sair de uma não fecha as outras. Se este computador não é só seu, saia de todas.',
+    mayBeOpen: 'Não conseguimos confirmar se há outra empresa aberta neste browser',
+    mayBeOpenText: 'Se este computador não é só seu, saia de todas. Se não der, feche o browser.',
+    unansweredText: 'Não sabemos se a sua sessão ainda está aberta aí. As outras empresas funcionam.',
+    stillIn: (names: (string | null)[]) => {
+      const known = names.filter((it) => it !== null)
+      return `Não conseguimos sair de ${known.length === names.length ? f.list(known) : names.length === 1 ? 'uma empresa' : `${names.length} empresas`}`
+    },
+    stillInText: 'A sessão continua aberta neste browser. Se este computador não for seu, feche o browser. Se for, tente sair outra vez mais tarde.',
+    gone: (company: string | null) => `Já não tem acesso a ${company ?? 'esta empresa'}`,
+    goneText: 'Um administrador retirou-lhe o acesso. Se foi engano, peça-lhe um convite novo.',
+    stuck: (company: string | null) => `Falta gravar o que escreveu${company === null ? '' : ` em ${company}`}`,
+    unsure: (company: string | null) => `Não sabemos se uma fatura foi emitida${company === null ? '' : ` em ${company}`}`,
+    seeUnsure: 'Ver os rascunhos',
+    unsureText: 'Pediu para a emitir e mudou de página antes da resposta. Pode ter sido emitida. Abra o rascunho dela para ver, e não faça outra antes disso.',
+    stuckText: {
+      waiting: 'Continuamos a tentar enquanto esta página estiver aberta. Se a fechar agora, perde-se.',
+      person: 'Precisa de uma decisão sua: abra o rascunho para ver porquê. Se fechar esta página agora, perde-se.',
+      away: 'Tem de entrar outra vez nessa empresa. Se fechar esta página agora, perde-se.',
+    },
+    seeStuck: 'Ver o que falta gravar',
+    notSaved: 'Isto não se gravou. Copie-o, se ainda lhe fizer falta: ao fechar esta página, perde-se.',
+  },
+
+  account: {
+    label: (login: string) => `A sua conta: ${login}`,
+    change: 'Escolher outra empresa',
+    source: 'Código-fonte deste programa',
+    unsaved: 'Há alterações que ainda não conseguimos gravar. Se sair agora, perdem-se.',
+    leaveAnyway: 'Sair à mesma',
+    stay: 'Ficar',
+    stayed: 'Não conseguimos acabar a sessão, que continua aberta neste browser. Tente sair outra vez.',
+    signOutHere: 'Sair desta empresa',
+  },
+
+  company: {
+    title: 'Rascunhos',
+    new: 'Nova fatura',
+    none: 'Ainda não há rascunhos.',
+    noneText: 'Uma fatura fica aqui desde que a começa até a emitir.',
+    noneToRead: 'Não há faturas por emitir.',
+    stopped: 'Nesta empresa não se pode emitir',
+    stoppedText:
+      'Um documento já emitido foi alterado. Pode consultar os outros. Avise quem gere este programa: é preciso um relatório técnico para continuar. Se tiver de faturar entretanto, use o Portal das Finanças ou impressos de uma tipografia autorizada.',
+    noSeries: 'Falta uma série de faturas',
+    noSeriesText: 'Sem ela não se pode começar uma fatura. Quem a cria é quem gere este programa.',
+    noCustomer: 'Sem cliente',
+    finalConsumer: 'Consumidor final',
+    lines: (many: number) => (many === 0 ? 'Sem linhas' : count(many, 'linha', 'linhas')),
+    note: (number: string) => `Nota sobre a ${number}`,
+    changed: (when: string, who: string | null) => (who ? `${when}, por ${who}` : when),
+    unknownWhen: 'Não se sabe quando mudou',
+    today: (hour: string) => `Hoje, ${hour}`,
+    unsaved: 'Tem alterações por gravar',
+    maybeIssued: 'Não sabemos se foi emitido',
+    documents: 'Últimos documentos',
+    noDocuments: 'Ainda não há documentos emitidos.',
+    cancelled: 'Anulado',
+    creditedInPart: 'Com nota de crédito',
+    kinds: {
+      FT: 'Fatura', FS: 'Fatura simplificada', FR: 'Fatura-recibo', ND: 'Nota de débito', NC: 'Nota de crédito',
+    },
+    corrects: (number: string) => `corrige a ${number}`,
+  },
+
+  draft: {
+    new: 'Nova fatura',
+    title: 'Fatura por emitir',
+    saved: (hour: string | null) => (hour ? `Gravado às ${hour}` : 'Gravado'),
+    savedOnce: 'Rascunho gravado.',
+    notStarted: 'Grava-se sozinho',
+    saving: 'A gravar…',
+    unsaved: 'Por gravar',
+    waiting: 'Sem ligação. O que escreveu está nesta página, e tentamos gravar outra vez.',
+    delete: 'Apagar o rascunho',
+    deleteSure: 'Apagar este rascunho? Não se pode recuperar.',
+    deleteChanged: 'Este rascunho mudou entretanto, e está aqui como ficou. Apagá-lo à mesma? Não se pode recuperar.',
+    deleteYes: 'Apagar',
+    deleteNo: 'Não apagar',
+    deleted: 'Rascunho apagado.',
+    undo: 'Desfazer',
+    undone: (what: string) => `Desfeito: ${what}.`,
+    did: {
+      customer: 'cliente escolhido',
+      repeated: (number: string) => `linhas da ${number} repetidas`,
+      added: (line: number) => `linha ${line} junta`,
+      removed: (line: number) => `linha ${line} tirada`,
+      doubled: (line: number) => `linha ${line} duplicada`,
+      moved: (line: number, to: number) => `linha ${line} passou para ${to}`,
+      written: (what: LineField, line: number) => `${lineFields[what]} da linha ${line}`,
+      vat: (line: number) => `IVA da linha ${line}`,
+      exemption: (line: number) => `motivo da linha ${line}`,
+      month: (line: number) => `mês da linha ${line}`,
+      date: 'data',
+      series: 'série',
+    },
+
+    /** Why pressing Enter chose nothing. */
+    search: {
+      waiting: 'Ainda estamos a procurar. Quando a lista aparecer, carregue outra vez.',
+      lost: 'A lista mudou, e o que tinha marcado já não está nela. Escolha outra vez.',
+    },
+    /** Above names that only look like what was written (docs/contrato.md). */
+    similar: (text: string) => `Não há «${text}». Parecidos:`,
+    customer: {
+      label: 'Para quem?',
+      hint: 'Nome ou NIF do cliente',
+      list: 'Clientes',
+      final: 'Consumidor final',
+      noNif: 'Sem NIF',
+      nif: (nif: string) => `NIF ${nif}`,
+      noAddress: 'sem morada',
+      noCity: 'sem localidade',
+      mayExist: (name: string) => `A ficha de «${name}» pode ter ficado criada. Se a fizer outra vez, vemos primeiro se já existe.`,
+      private: 'particular',
+      isPrivate: 'Compra como particular',
+      lastOne: (number: string, day: Day) => `${number}, ${f.dayAndMonth(day)}`,
+      new: 'Cliente novo',
+      newWith: (text: string) => `Cliente novo: «${text}»`,
+      newWithNif: (nif: string) => `Cliente novo com o NIF ${nif}`,
+      found: (many: number) => (many === 0 ? 'Nenhum cliente.' : `${count(many, 'cliente', 'clientes')}.`),
+      nobody: (text: string) => `Nenhum cliente com «${text}». Experimente só o nome, ou só o número.`,
+      many: 'Há mais do que um cliente com este texto. Escolha um da lista.',
+      foundSimilar: (many: number) => `Nenhum cliente com este texto. ${count(many, 'parecido', 'parecidos')}.`,
+      onlySimilar: 'Nenhum cliente tem este texto. Os da lista são só parecidos. Confirme o NIF. Crie um cliente novo só se não for nenhum destes.',
+      onlySearch: (text: string) => `Procurou «${text}», mas falta carregar num cliente da lista.`,
+      stay: (name: string) => `Para ficar com ${name}, carregue em Esc.`,
+      stays: (name: string) => `Fica ${stop(name)}`,
+      complete: 'Completar os dados',
+      correct: 'Corrigir os dados',
+      firstInvoice: 'Este cliente ainda não tem faturas.',
+      failed: 'Não conseguimos procurar clientes.',
+      linesOut: 'As linhas que vinham da última fatura do outro cliente saíram com ele.',
+    },
+
+    customerForm: {
+      new: 'Cliente novo',
+      edit: (name: string) => `Dados de ${name}`,
+      nif: 'NIF',
+      nifHint: 'Só o número, sem o país',
+      name: 'Nome',
+      address: 'Morada',
+      postalCode: 'Código postal',
+      city: 'Localidade',
+      country: 'País',
+      countryHint: (name: string | null) => name ?? 'Duas letras, como PT',
+      buysAs: 'Compra como',
+      company: 'Empresa ou com atividade aberta',
+      private: 'Particular',
+      unknown: 'Não sei',
+      buysAsHint: 'Uma empresa, ou quem tem atividade aberta, precisa do NIF e da morada na fatura.',
+      create: 'Criar o cliente',
+      save: 'Gravar os dados',
+      working: 'A gravar…',
+      lockedNif:
+        'Já há documentos com este NIF, e por isso não se muda. Se estiver errado, crie outra ficha com o certo.',
+      lockedName: 'Sem NIF, o nome já não se muda, porque há documentos com ele. Acrescente o NIF para o corrigir.',
+      another: 'Criar outra ficha com estes dados',
+      sameNif: (name: string) => `Este NIF já é de ${stop(name)}`,
+      sameName: (name: string) => `Já tem um cliente chamado ${stop(name)}`,
+      use: (name: string) => `Usar ${name}`,
+      createAnyway: 'Criar outra ficha à mesma',
+      forever: 'Uma ficha não se apaga.',
+      silent: 'O servidor não respondeu, e não sabemos se ficou gravado. Tente outra vez: não cria dois clientes.',
+      unseen: 'Não conseguimos ver se já há um cliente com este NIF ou este nome. Uma ficha não se apaga: se puder, tente outra vez antes de gravar.',
+      saveAnyway: 'Gravar à mesma',
+      conflict: 'Alguém mudou esta ficha entretanto. O que quer deixar?',
+      mine: 'O que escrevi',
+      theirs: 'O que lá está',
+      empty: 'vazio',
+      later: 'As faturas já emitidas não mudam.',
+    },
+
+    line: {
+      caption: 'Linhas da fatura',
+      heading: (line: number) => `Linha ${line}`,
+      description: 'Descrição',
+      quantity: 'Quantidade',
+      price: 'Preço sem IVA',
+      vat: 'IVA',
+      net: 'Valor sem IVA',
+      onlyVat: (amount: Decimal) => `Diferença de IVA: ${f.euros(amount)}`,
+      actions: 'Ações',
+      actionsOf: (line: number) => `Ações da linha ${line}`,
+      up: 'Subir',
+      down: 'Descer',
+      double: 'Duplicar',
+      remove: 'Tirar a linha',
+      vatOf: (line: number) => `IVA da linha ${line}`,
+      withoutVat: 'Sem IVA',
+      exempt: 'Isento',
+      notSubject: 'Não sujeito',
+      exemption: 'Motivo da isenção',
+      lastReason: (mention: string) => `Da última vez foi «${mention}».`,
+      useReason: 'Usar este motivo',
+      discount: (percent: Decimal) => `Com ${f.percent(percent)} de desconto.`,
+      removeDiscount: 'Tirar o desconto',
+      delivered: (day: Day) => `Entregue a ${f.day(day)}.`,
+      removeDelivered: 'Usar a data da fatura',
+      read: (text: string) => `Lido: ${text}`,
+      was: (text: string) => `era ${text}`,
+      notInTheLast: (number: string) => `Não estava na ${number}`,
+      monthWas: (from: string, number: string) => `Era «${from}» na ${number}.`,
+      monthPut: (month: number, now: number) => `Pusemos ${f.month(month)}, o mês a seguir, e não ${f.month(now)}, o da data.`,
+      putBack: (from: string) => `Repor ${from}`,
+      changeTo: (month: string) => `Mudar para ${month}`,
+      keep: 'Manter',
+      new: 'Nova linha',
+      newHint: 'Serviço ou artigo',
+      list: 'Última fatura, serviços e artigos',
+      found: (many: number) => (many === 0 ? 'Nenhum serviço ou artigo.' : `${many === 1 ? '1 resultado' : `${many} resultados`}.`),
+      many: 'Há mais do que um com este texto. Escolha um da lista.',
+      foundSimilar: (many: number) => `Nada com este texto. ${count(many, 'parecido', 'parecidos')}.`,
+      mayExist: (name: string) => `«${name}» pode ter ficado criado. Se o criar outra vez, igual, fica só um.`,
+      onlySimilar: 'Nada tem este texto. Os da lista são só parecidos. Crie um novo só se não for nenhum destes.',
+      none: 'Ainda não há serviços nem artigos. Escreva o nome do primeiro.',
+      nothing: (text: string) => `Nada com «${text}».`,
+      create: (text: string) => `Criar «${text}»`,
+      failed: 'Não conseguimos procurar serviços e artigos.',
+      halfWritten: (text: string) => `Falta juntar «${text}» à fatura. Carregue num resultado, ou limpe o texto.`,
+      addLast: (number: string) => `Juntar as linhas da ${number}`,
+    },
+
+    repeat: {
+      title: (number: string, day: Day) => `Repetir a ${number}, de ${f.dayAndMonth(day)}`,
+      changes: (changes: { from: string; to: string }[]) =>
+        `Muda: ${[...new Set(changes.map(({ from, to }) => `«${from}» passa a «${to}»`))].join('; ')}.`,
+      stays: (said: string[]) => `Não muda: ${[...new Set(said)].map((it) => `«${it}»`).join(', ')}. Confirme.`,
+      nothing: 'O resto fica igual.',
+      failed: 'Não conseguimos ler a última fatura deste cliente. Pode escrever as linhas à mão.',
+    },
+
+    productForm: {
+      title: 'Serviço ou artigo novo',
+      description: 'Nome',
+      descriptionHint: 'Depois da primeira fatura já não se muda. O mês e outros pormenores escrevem-se na linha.',
+      kind: 'O que é',
+      service: 'Serviço',
+      product: 'Produto',
+      unit: 'Unidade',
+      units: ['un', 'h', 'dia', 'mês'],
+      create: 'Criar e juntar à fatura',
+      working: 'A gravar…',
+      silent: 'O servidor não respondeu, e não sabemos se ficou gravado. Tente outra vez: não cria dois.',
+    },
+
+    date: {
+      label: 'Data',
+      onIssue: (today: Day) => `No dia em que emitir. Hoje é ${f.day(today)}.`,
+      other: 'Escolher outra data',
+      field: 'Data da fatura',
+      hint: 'Dia, mês e ano, como 27/12/2026',
+      automatic: 'Usar o dia em que emitir',
+      use: (day: Day) => `Usar ${f.dayAndMonth(day)}`,
+    },
+    series: { label: 'Série', cashVat: 'regime de IVA de caixa' },
+
+    totals: {
+      net: 'Sem IVA',
+      vat: (category: string, percent: Decimal, region: string, base: Decimal | null) => {
+        const name = category === 'ISE' ? 'IVA: isento' : category === 'NS' ? 'IVA: não sujeito' : `IVA ${vat(category, percent, region)}`
+        return base === null ? name : `${name}, sobre ${f.euros(base)}`
+      },
+      gross: 'Total',
+      updating: 'A calcular…',
+      none: '—',
+      incomplete: 'O total aparece quando as linhas estiverem completas.',
+      failed: 'Não conseguimos calcular o total.',
+      same: (number: string) => `O mesmo total da ${number}`,
+      dontAddUp: 'Calculado com os valores exatos. Pode diferir em cêntimos da soma das linhas, que estão arredondadas.',
+      last: (total: Decimal) => `A última foi de ${f.euros(total)}`,
+      say: (total: Decimal) => `Total ${f.euros(total)}.`,
+    },
+
+    review: 'Rever',
+    reviewing: 'A conferir…',
+    look: (many: number) => `Confira ${many}`,
+    lookThings: (many: number) => (many === 1 ? 'Confira 1 coisa' : `Confira ${many} coisas`),
+    missing: (many: number) => `Faltam ${many} coisas para rever`,
+    cannotReview: 'Só se pode rever depois de gravar.',
+    openForm: 'Acabe primeiro esta ficha: grave ou cancele.',
+    look1: 'Confira:',
+    seeFirst: 'Ir para a primeira coisa a conferir',
+
+    conflict: {
+      title: (who: Who) =>
+        who.is === 'me' ? 'Mudou este rascunho também noutro separador' : `${who.name ?? 'Outra pessoa'} mudou este rascunho ao mesmo tempo`,
+      text: 'Escolha o que fica. Enquanto não escolher, nada se grava.',
+      mine: 'O que escreveu aqui',
+      theirs: (who: Who) => (who.is === 'me' ? 'O que gravou no outro separador' : `O que ${who.name ?? 'a outra pessoa'} gravou`),
+      field: { series_id: 'Série', date: 'Data', customer: 'Cliente', lines: 'Linhas' } satisfies Record<Field, string>,
+      dayOfIssue: 'O dia em que emitir',
+      noLines: 'Nenhuma linha',
+      done: 'Ficar com isto',
+    },
+    joined: (who: Who, what: Field[]) => {
+      const changed = list(what.map((it) => fields[it]))
+      return who.is === 'me' ? `Mudou ${changed} noutro separador. Já está aqui.` : `${who.name ?? 'Outra pessoa'} mudou ${changed}. Já está aqui.`
+    },
+    dismiss: 'Está bem',
+
+    /** Someone comes back to write in what they had asked to issue. */
+    unsure: {
+      title: 'A ver se este documento já saiu',
+      asking: 'Pediu para o emitir, e o pedido ainda vai a caminho. Não escreva nada até sabermos.',
+      looking: 'Pediu para o emitir e mudou de página antes da resposta. Estamos a ver o que aconteceu.',
+      failed: 'Pode ter sido emitido, como estava quando o reviu. Enquanto não o soubermos, não se escreve aqui: o que escrevesse agora podia perder-se. Não faça outra fatura desta venda.',
+    },
+    /** It went out while someone was writing, from somewhere else. */
+    wentOut: {
+      title: 'Este documento já foi emitido',
+      somehow: 'Foi emitido enquanto escrevia, a seu pedido, noutra página ou por outra pessoa.',
+      byYou: 'Foi emitido enquanto escrevia, a seu pedido.',
+      byOther: (user: string) => `Foi emitido enquanto escrevia, por ${user}.`,
+      elsewhere: 'Foi emitido enquanto escrevia, noutra página.',
+      text: 'O que escreveu depois não está nele, e já não se pode mudar. Copie-o, se ainda lhe fizer falta. Não faça outra fatura desta venda.',
+      written: 'O que tinha escrito',
+      see: 'Ver o documento',
+    },
+    gone: {
+      draft_deleted: {
+        title: 'Este rascunho foi apagado',
+        text: 'Um rascunho apagado já não se emite. O que está nesta página pode passar para outro.',
+        textOnly: 'Um rascunho apagado não se recupera.',
+        action: 'Continuar num rascunho novo',
+      },
+      not_found: { title: 'Este rascunho não existe', text: 'Pode ter sido apagado, ou o endereço tem um engano.' },
+      toList: 'Ir para os rascunhos',
+      /** Whoever loads the page again after a lost answer may think that it was them. */
+      alreadyIssued: (other: string | null) => `Este rascunho já tinha sido emitido${other === null ? '' : ` por ${other}`}. Este é o documento.`,
+    },
+    readOnly: {
+      title: 'Fatura por emitir',
+      reader: 'O seu acesso é só de consulta. Quem pode mudar ou emitir é quem passa faturas nesta empresa.',
+      note: 'Este rascunho é de uma nota de crédito ou de débito. Estes ecrãs ainda não as mudam nem emitem.',
+      noteTitle: 'Nota por emitir',
+    },
+  },
+
+  doubt: {
+    open: (number: string) => `Abrir a ${number}`,
+    text: (it: Doubt): string => {
+      switch (it.is) {
+        case 'repeated':
+          return `Já emitiu a ${it.number} a este cliente, com o mesmo total e data de ${f.dayAndMonth(it.day)}.`
+        case 'same_line':
+          return `A linha ${it.line} é igual à linha ${it.as}.`
+        case 'period':
+          return `Linha ${it.line} fala de «${it.said}», como a última fatura. Não o sabemos mudar.`
+        case 'month':
+          return `Linha ${it.line} diz «${it.said}»${it.asInTheLast ? ', como a última fatura' : ''}, e a data é de ${f.month(it.now, it.withYear)}.`
+        case 'amount': {
+          const [now, before] = [it.now, it.before].map(it.field === 'price' ? f.euros : f.number)
+          const what = it.field === 'price' ? 'Preço' : 'Quantidade'
+          return `${what} da linha ${it.line}: ${now}. É ${f.number(it.times)} vezes ${it.isMore ? 'mais' : 'menos'} do que na última fatura, que tinha ${before}.`
+        }
+        case 'vat':
+          return `IVA da linha ${it.line}: na última fatura foi ${vat(it.before.vat_category, it.before.vat_percent, it.before.tax_region)}.`
+      }
+    },
+  },
+
+  review: {
+    title: 'Emitir este documento de teste?',
+    label: 'Documento a rever',
+    date: 'Data',
+    wasDate: 'o dia em que se emite',
+    correct: 'Corrigir.',
+    open: 'Abrir.',
+    total: 'Total',
+    missingLines: (number: string, lines: string[]) => `A ${number} tinha também: ${lines.join('; ')}.`,
+    forever: 'Um documento emitido fica para sempre: já ninguém o muda nem o apaga.',
+    number: 'O documento só recebe um número ao ser emitido. No cabeçalho aparecem os dados de quem produz o programa, e não os da sua empresa.',
+    issuer: 'Emite:',
+    askAboutVat: 'Se não sabe, pergunte ao contabilista.',
+    confirm: 'Emitir',
+    confirmFirst: 'Marque primeiro o que tem de confirmar.',
+    seen: 'Já revi esta versão, com o que mudou.',
+    notIssued: {
+      signed_out: 'A sessão tinha acabado, e nada foi emitido. Já entrou outra vez: reveja o documento e emita-o.',
+      must_change_password: 'Tinha de mudar a palavra-passe, e nada foi emitido. Já a mudou: reveja o documento e emita-o.',
+      other_entry: 'Entretanto, alguém entrou outra vez neste browser, e nada foi emitido. Confirme o seu nome no topo, reveja o documento e emita-o.',
+      company_unavailable: 'Esta empresa não abre, e nada foi emitido. Tentar outra vez não resolve: avise quem gere este programa. O rascunho está gravado.',
+    },
+    unknownUnavailable: 'Esta empresa não abre, e por isso não o conseguimos saber agora. Avise quem gere este programa.',
+    checks: {
+      /** For all of them at once: the server takes one answer. */
+      unusual_vat_rate: (lines: number) => `Confirmei ${lines === 1 ? 'nesta linha' : `nestas ${lines} linhas`} a região, o tipo de IVA e a taxa`,
+      future_date: (day: Day) => `A data está certa: ${f.day(day)}`,
+      /** The contract only says the day, and only when the draft has no date. */
+      clock_behind: (today: Day | null) =>
+        `${today === null ? '' : `Para o servidor, hoje é ${f.day(today)}. `}Confirmei com quem gere este programa que o dia e a hora do servidor estão certos`,
+    },
+    back: 'Voltar a editar',
+    issue: 'Emitir documento de teste',
+    issuing: 'A emitir…',
+    silence: 'A resposta está a demorar. Estamos a perguntar outra vez por este mesmo documento. Não feche a página.',
+    changed: 'O que mudou desde que o reviu',
+    differences: {
+      customer: 'Os dados do cliente',
+      date: (day: Day) => `A data, que passou a ${f.day(day)}`,
+      lines: 'As linhas',
+      total: (total: Decimal) => `O total, que passou a ${f.euros(total)}`,
+      other: 'Os dados de uma ficha',
+    },
+    unknown: 'Não sabemos se o documento foi emitido',
+    /** Asking again is the only way to know, and it's always safe. The text and the button say the same words. */
+    unknownText: (login: string) =>
+      `Carregue outra vez em «Emitir». Se já saiu, aparece o mesmo documento, e nunca um segundo. Se não, sai em nome de ${login}. Não crie outro rascunho.`,
+    issueAgain: 'Emitir',
+    /** For whoever opens the address later, who can be someone else. It says what is known, and asks for nothing. */
+    wasTried: (login: string) => `Alguém já tentou emitir este documento, e ele ainda não saiu. Se for emitido agora, sai em nome de ${login}.`,
+    /** Someone asked again, and still nobody knows. The hour says that something happened. */
+    stillUnknown: (hour: string) => `Às ${hour} voltámos a perguntar, e ainda não o encontrámos.`,
+    unknownInDraft:
+      'Carregue em «Rever» e emita este mesmo rascunho outra vez. Se já saiu, aparece o mesmo documento, e nunca um segundo. Não crie outro rascunho.',
+    unknownOutdated: 'Esta página está desatualizada. Recarregue-a, e procuramos logo o documento. Não crie outro rascunho.',
+    unknownBefore: 'O servidor respondeu por último:',
+  },
+
+  document: {
+    /** A note always says that it's one. */
+    title: (note: string | null, number: string) => `${note ?? 'Documento'} de teste ${number}`,
+    issued: (note: string | null, number: string) => (note ? `${note} de teste ${number} emitida` : `Documento de teste ${number} emitido`),
+    label: 'Documento',
+    by: (company: string, user: string, when: string) => `Emitido por ${company}, com o utilizador ${user}, ${when}`,
+    at: (day: Day, hour: string) => `a ${f.day(day)} às ${hour}`,
+    atcud: 'ATCUD',
+    different: 'Este documento não é igual ao que reviu',
+    differentText: 'Outra pessoa mudou o rascunho e emitiu-o antes. Confira o que saiu.',
+    byOther: (user: string) => `Quem emitiu foi ${user}`,
+    byOtherText: 'Outra pessoa emitiu este mesmo rascunho antes de si. Só há um documento, e saiu em nome dela.',
+    download: 'Descarregar PDF',
+    downloading: 'A fazer o PDF…',
+    /** A test document goes to nobody. */
+    original: (isTest: boolean) =>
+      `O primeiro PDF é o original, e só sai uma vez. ${isTest ? 'É para experimentar: não o envie a ninguém.' : 'É o que se envia ao cliente.'} Guarde-o antes de sair desta página. Os seguintes dizem que são 2.ª via.`,
+    second: 'O original já foi descarregado. O próximo PDF diz que é 2.ª via.',
+    gotOriginal: (name: string) => `Descarregou o original, ${name}.`,
+    gotSecond: (name: string) => `Descarregou uma 2.ª via, ${name}.`,
+    again: 'Guardar outra vez este mesmo ficheiro',
+    lost: 'O PDF não chegou, mas pode ter sido feito. Se foi, o próximo já diz que é 2.ª via.',
+    reader: (isTest: boolean) =>
+      `O original ainda não saiu, e só sai uma vez. ${isTest ? 'É para experimentar, e não vai para ninguém.' : 'É o que vai para o cliente.'} Antes de o descarregar, fale com a empresa.`,
+    readerSure: 'Descarregar o original à mesma',
+    new: 'Nova fatura',
+    repeat: 'Repetir',
+    toList: 'Rascunhos e documentos',
+    cancelled: (day: string, reason: string) => `Foi anulado a ${day}. Motivo: ${reason}`,
+    corrects: (number: string, reason: string) => `Corrige a ${number}. Motivo: ${reason}`,
+    gone: 'Este documento não existe',
+    goneText: 'O endereço pode ter um engano.',
+  },
+}
+
+export type Texts = typeof pt
+
+/** The text of a problem that came from a field. `line` is only there if the caller doesn't say it. */
+export const fieldText = (it: FieldProblem): string => it.detail

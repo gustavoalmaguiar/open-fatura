@@ -19,8 +19,8 @@ sys.dont_write_bytecode = True
 
 import ci_jobs  # noqa: E402
 
-# The jobs that no other waits for. GitHub shows each one by itself.
-ALONE = ["browser", "web"]
+# The one that no other waits for. GitHub shows it by itself.
+ALONE = ["browser"]
 WORKFLOW = (HERE.parent / ".github" / "workflows" / "motor.yml").read_text()
 
 

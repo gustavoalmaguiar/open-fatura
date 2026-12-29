@@ -204,6 +204,25 @@ impl Server {
         self.process.wait().unwrap();
     }
 
+    /// Kills the server and the processes that it made. What another one left stays there. It may end by itself
+    /// meanwhile.
+    fn kill(&mut self) {
+        self.was_stopped = true;
+        let id = self.id().to_string();
+        // As in `crash_while`, or it could still make another process.
+        signal("-STOP", [&id]);
+        let start = Instant::now();
+        while start.elapsed().as_secs() < 10 {
+            let state = output("ps", &["-o", "state=", "-p", &id]);
+            if state.trim().is_empty() || state.starts_with(['T', 'Z']) {
+                break;
+            }
+        }
+        let children = self.children();
+        signal("-KILL", [&id].into_iter().chain(&children));
+        let _ = self.process.wait();
+    }
+
     /// Whether it's gone, and no test stopped it.
     pub fn ended_by_itself(&mut self) -> bool {
         !self.was_stopped && matches!(self.process.try_wait(), Ok(Some(_)))
@@ -243,18 +262,30 @@ impl Server {
         let mut stop = Command::new("kill");
         stop.args(["-INT", &self.process.id().to_string()]);
         assert!(stop.status().unwrap().success());
+        self.ends().unwrap_or_else(|why| panic!("{why}"));
+    }
+
+    /// Waits for it after a signal, which may be lost if it gets there before Postgres can hear it. `run` says when
+    /// that happened.
+    fn ends(&mut self) -> Result<(), String> {
         let start = Instant::now();
         while self.process.try_wait().unwrap().is_none() {
-            // It never ended once, and nobody knows why.
             if start.elapsed().as_secs() >= 20 {
-                let log = fs::read_to_string(self.folder.join("log"));
                 let left = self.processes();
-                panic!(
+                let log = fs::read_to_string(self.folder.join("log"));
+                return Err(format!(
                     "Postgres didn't stop in 20 s. It said: {log:?}. What is still there: {left:#?}"
-                );
+                ));
             }
             std::thread::sleep(Duration::from_millis(1));
         }
+        Ok(())
+    }
+
+    /// Puts another program in the place of the server, which is gone.
+    pub fn put(&mut self, process: Child) {
+        self.process = process;
+        self.was_stopped = false;
     }
 
     /// Postgres refuses to start while a process of the old server is still dying, so this insists,
@@ -290,6 +321,10 @@ impl Server {
                     .or_default() += 1;
             }
             if is_late {
+                if ended.is_none() {
+                    // It could still start, and the next one would find it there, with the data.
+                    self.kill();
+                }
                 let left = self.processes();
                 return Err(format!(
                     "Postgres didn't start in {limit:?}. What each attempt said, and how many did: {said:#?}. \
@@ -303,37 +338,41 @@ impl Server {
         }
     }
 
-    /// Whether another server took the place of the one that was killed. A test may be failing already, so this
-    /// can't panic.
-    fn take_back(&mut self) -> bool {
+    /// Whether another server took the place of the one that was killed, or why that one didn't stop. A test may be
+    /// failing already, so this can't panic.
+    fn take_back(&mut self) -> Result<bool, String> {
         let start = Instant::now();
         while start.elapsed().as_secs() < 10 {
             // A process of the old one may still be dying, and then this one ends by itself.
             if let Ok(Some(_)) = self.process.try_wait() {
                 let Ok(process) = run(&self.folder) else {
-                    return false;
+                    return Ok(false);
                 };
                 self.process = process;
             }
             let log = fs::read_to_string(self.folder.join("log"));
             if log.is_ok_and(|log| log.contains("database system was")) {
-                self.quit();
-                return true;
+                return self.quit().map(|()| true);
             }
             std::thread::sleep(Duration::from_millis(1));
         }
-        self.quit();
-        false
+        self.quit().map(|()| false)
     }
 
-    fn quit(&mut self) {
+    /// If it doesn't stop, says why, and it's killed.
+    fn quit(&mut self) -> Result<(), String> {
         // SIGQUIT: stop at once. What's in the folder doesn't matter any more.
         // If `crash_while` failed half way, it's still stopped, and only hears that after going on.
         for which in ["-QUIT", "-CONT"] {
             let mut kill = Command::new("kill");
             let _ = kill.args([which, &self.id().to_string()]).status();
         }
-        let _ = self.process.wait();
+        let ended = self.ends();
+        if ended.is_err() {
+            // Or it would keep the memory after the test.
+            self.kill();
+        }
+        ended
     }
 
     fn options(&self, database: &str, role: &str) -> PgConnectOptions {
@@ -360,19 +399,26 @@ impl Drop for Server {
         if self.ended_by_itself() {
             eprintln!("{ENDED}");
         }
-        if let Ok(Some(_)) = self.process.try_wait() {
-            // After `crash`, only another server in the same folder gives back the memory and, on a Mac, the
-            // semaphores.
-            if let Some(memory) = self.memory()
-                && !self.take_back()
-            {
+        let was_gone = matches!(self.process.try_wait(), Ok(Some(_)));
+        let mut stopped = if was_gone { Ok(()) } else { self.quit() };
+        // After `crash`, only another server in the same folder gives back the memory and, on a Mac, the semaphores.
+        if (was_gone || stopped.is_err())
+            && let Some(memory) = self.memory()
+        {
+            let taken = self.take_back();
+            if !matches!(taken, Ok(true)) {
                 eprintln!("a killed Postgres left its semaphores behind");
                 let _ = Command::new("ipcrm").args(["-m", &memory]).status();
             }
-        } else {
-            self.quit();
+            stopped = stopped.and(taken.map(drop));
         }
         let _ = fs::remove_dir_all(&self.folder);
+        match stopped {
+            // Another panic would end all the tests, and hide why this one failed.
+            Err(why) if std::thread::panicking() => eprintln!("{why}"),
+            Err(why) => panic!("{why}"),
+            Ok(()) => {}
+        }
     }
 }
 
@@ -417,6 +463,15 @@ pub fn signal(which: &str, processes: impl IntoIterator<Item = impl AsRef<OsStr>
 }
 
 fn run(folder: &Path) -> io::Result<Child> {
+    let log = folder.join("log");
+    // A new one each time. After `kill_alone`, a process of the old server can still be writing in its own, and
+    // `restart` would take those words for the ones of this server. It would come back before this server can hear a
+    // signal, and one that whoever runs the tests ignores, as a shell does after `&`, would be lost.
+    if let Err(error) = fs::remove_file(&log)
+        && error.kind() != io::ErrorKind::NotFound
+    {
+        return Err(error);
+    }
     Command::new("postgres")
         .arg("-D")
         .arg(folder.join("data"))
@@ -428,7 +483,7 @@ fn run(folder: &Path) -> io::Result<Child> {
         // In the name of each process, for `processes`.
         .args(["-c", &format!("cluster_name={}", name_of(folder))])
         .stdout(Stdio::null())
-        .stderr(fs::File::create(folder.join("log"))?)
+        .stderr(fs::File::create(log)?)
         .spawn()
 }
 

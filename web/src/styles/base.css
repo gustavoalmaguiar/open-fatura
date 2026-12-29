@@ -1,0 +1,152 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  /* What has the focus never stays under the bars. */
+  scroll-padding: 64px 0 96px;
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  min-height: 100dvh;
+  background: var(--page);
+  color: var(--text);
+  font: 14px/20px Inter, system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  /* A name or an address can be one very long word. */
+  overflow-wrap: break-word;
+}
+
+#root {
+  min-height: 100dvh;
+}
+#root,
+.kept:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+}
+
+h1,
+h2,
+p,
+ul,
+dl,
+dd,
+fieldset,
+legend {
+  margin: 0;
+  padding: 0;
+}
+
+fieldset {
+  border: 0;
+  min-width: 0;
+}
+
+ul {
+  list-style: none;
+}
+
+h1 {
+  font-size: 22px;
+  line-height: 28px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+
+h2 {
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+}
+
+button,
+input,
+textarea {
+  font: inherit;
+  color: inherit;
+  letter-spacing: inherit;
+}
+
+button {
+  cursor: pointer;
+  border: 0;
+  padding: 0;
+  background: none;
+}
+
+a {
+  color: inherit;
+}
+
+code {
+  font: 13px/20px ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  overflow-wrap: anywhere;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+:focus-visible {
+  outline: 2px solid var(--act);
+  outline-offset: 2px;
+}
+
+/* The program puts the focus in a title for it to be read. Nobody can press it, so it has no ring. */
+[tabindex='-1']:focus {
+  outline: none;
+}
+
+.soft {
+  color: var(--soft);
+}
+
+/* Only amounts, so that they line up. In a text, Inter would also open the hyphens: "palavra - passe". */
+dd,
+.amount,
+.net,
+.number .input,
+.pair > :last-child,
+.option .side,
+.mini b {
+  font-variant-numeric: tabular-nums;
+}
+
+.error {
+  color: var(--bad);
+  font-weight: 500;
+}
+
+.only-read {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* A draft is never printed (Despacho n.º 8632/2014, 1.10), and a document is its PDF. */
+@media print {
+  body {
+    display: none;
+  }
+}

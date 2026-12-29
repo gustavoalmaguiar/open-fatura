@@ -3,7 +3,7 @@
 //! `src/exemption.rs`.
 #![allow(clippy::unwrap_used)]
 
-use open_fatura_motor::{ExemptionReason, TaxRegion, VatCategory, vat_rate};
+use open_fatura_motor::{ExemptionReason, TaxRegion, VatCategory, vat_rate, vat_rates};
 
 const MAINLAND: TaxRegion = TaxRegion::MAINLAND;
 const AZORES: TaxRegion = TaxRegion::AZORES;
@@ -142,4 +142,28 @@ fn some_reasons_only_apply_on_certain_dates() {
     assert!(on("M35", "2026-07-01"));
     assert!(on("M10", "2026-12-26"));
     assert!(!on("M10", "26-12-2026"));
+}
+
+#[test]
+fn whoever_shows_the_rates_shows_the_ones_that_apply() {
+    assert_eq!(vat_rates().count(), 9);
+    for (region, category, since, percent) in vat_rates() {
+        assert!(category.is_taxed());
+        assert_eq!(vat_rate(region, category, since), Some(percent));
+    }
+}
+
+#[test]
+fn the_period_of_a_reason_is_when_it_can_be_used() {
+    let with_period: Vec<_> = ExemptionReason::all()
+        .filter_map(|it| Some((it.code(), it.period()?)))
+        .collect();
+    let food = ("M26", ("2023-04-18", "2024-01-04"));
+    let new_item = ("M35", ("2026-07-01", "9999-12-31"));
+    assert_eq!(with_period, [food, new_item]);
+    for (code, (first, last)) in with_period {
+        let reason = ExemptionReason::from_code(code).unwrap();
+        assert!(reason.is_valid_on(first) && reason.is_valid_on(last));
+        assert!(!reason.is_valid_on("2023-04-17"));
+    }
 }

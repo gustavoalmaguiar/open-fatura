@@ -32,10 +32,10 @@ Se um segredo chegar a um commit, considera-o perdido: revoga-o primeiro, limpa 
 | `conformidade/` | Exemplos e testes para qualquer linguagem | Apache-2.0 |
 | `servidor/` | API e base de dados | AGPL-3.0-or-later |
 | `testes/` | Um assinante e um impressor só para testes. Nada do que sai deles tem valor | AGPL-3.0-or-later |
-| `web/` | Ecrãs em React | AGPL-3.0-or-later |
+| `web/` | Ecrãs em React. A letra Inter tem licença própria, em `web/public/inter-license.txt` | AGPL-3.0-or-later |
 
 - `motor/` e `conformidade/` **não podem depender nem copiar código** das pastas AGPL. O contrário é permitido.
-- Por agora existem `motor/`, `servidor/`, `testes/` e `web/`, que ainda só tem o contrato com o servidor. Cria `conformidade/` só quando tiver código, com a respetiva licença.
+- Por agora existem `motor/`, `servidor/`, `testes/` e `web/`. Cria `conformidade/` só quando tiver código, com a respetiva licença.
 - **Nada aqui depende dos serviços pagos.** [O que é aberto e o que é pago](README.md#o-que-é-aberto-e-o-que-é-pago) está no README. Há duas exceções ([pedido 2](docs/duvidas-at.md)): a assinatura, que a AT diz que não se disponibiliza, e as fontes dos modelos das faturas, que na nossa leitura também não. **Não juntes aqui nem uma coisa nem a outra.** O resto que um deles precisar do programa entra aqui, para todos, ou não entra: ver [docs/servicos-externos.md](docs/servicos-externos.md).
 
 ## Regras fiscais
@@ -130,6 +130,16 @@ UPDATE_CONTRACT=1 cargo test --locked -p open-fatura-servidor-contract
 cd web && pnpm install --frozen-lockfile && pnpm check && pnpm test
 ```
 
+Ecrãs, para experimentar com dados inventados. O primeiro comando compila tudo, cria três empresas e diz o endereço. Precisa do que está em cima, incluindo o Postgres. Os outros dois fazem o percurso inteiro num Chrome sem janela, com um perfil temporário, contra o programa verdadeiro: da entrada ao PDF, com respostas perdidas pelo meio. Com `OPEN_FATURA_PICTURES=<pasta>`, deixam uma imagem de cada ecrã. O CI ainda não os corre.
+
+```sh
+scripts/try-screens.py
+scripts/try-screens.py -- pnpm --dir web journey
+scripts/try-screens.py --empty -- pnpm --dir web first-invoice
+```
+
+O que um ecrã não pode fazer está em [docs/servidor-http.md](docs/servidor-http.md#os-ecrãs). Os textos vão todos em `web/src/texts/`, e um teste falha se houver um fora de lá.
+
 Sabotagens do servidor. Uma sabotagem estraga uma proteção de propósito, para ver se algum teste dá por isso. O primeiro comando só confirma que todas ainda se aplicam ao código. O segundo corre-as em cópias, em `.cache/sabotages`, e todas juntas levam perto de meia hora num MacBook com M5 Pro. Também aceita parte de um nome, para correr só essas. O terceiro testa estes programas, sem compilar nada. O CI corre o primeiro e o terceiro.
 
 ```sh
@@ -176,6 +186,8 @@ scripts/measure-export.py
 ```
 
 Os testes de `servidor/` criam um Postgres 18 temporário para cada teste e apagam-no no fim. Só precisam dos programas `initdb` e `postgres` no `PATH`. Não usam nenhuma base de dados que já exista.
+
+**Não lances os testes com `&` numa shell.** O que ela lança assim ignora o SIGINT, que é como um teste pede ao Postgres para parar. Se o pedido chegar antes de o Postgres o saber tratar, perde-se, e o teste espera até falhar.
 
 Motor no browser. Precisa do Chrome e de `cargo install wasm-bindgen-cli --version 0.2.131 --locked`. A versão tem de ser a mesma do `wasm-bindgen` em `motor/wasm/Cargo.toml`. O primeiro comando falha se o resultado passar de 300 KB comprimidos.
 
@@ -226,4 +238,4 @@ scripts/sabotaged_migrations.py
 
 Uma sabotagem que só conta enquanto a migração corre, como a das contas que ela exige, vai em `ONLY_WHILE_MIGRATING`, em `servidor/sabotages.py`, e precisa de um teste que migre.
 
-Ainda não há API pública nem ecrãs. Quando mudares algum comando, mantém esta secção certa.
+Ainda não há API pública. Quando mudares algum comando, mantém esta secção certa.

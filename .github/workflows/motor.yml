@@ -122,7 +122,7 @@ jobs:
   tests:
     name: Tests
     if: always()
-    needs: [style, migrations, engine, server, server-long]
+    needs: [style, web, migrations, engine, server, server-long]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -169,3 +169,4 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm check
       - run: pnpm test
+      - run: pnpm build

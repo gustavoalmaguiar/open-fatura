@@ -14,9 +14,10 @@ use open_fatura_servidor_protocol::signing::{SignRequest, SignResponse};
 use sqlx::Executor;
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{FileExt, MetadataExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use tokio::task::JoinSet;
 use tokio::time::{sleep, timeout};
@@ -327,6 +328,35 @@ async fn a_failure_while_postgres_is_stopped_ends_the_test() {
     assert!(ended, "it waited for a stopped server");
 }
 
+/// The same for one that never hears that the test ended. Here it's a program that ignores it.
+#[tokio::test]
+async fn a_postgres_that_does_not_end_says_so() {
+    let mut server = Server::empty().await;
+    let folder = server.folder().to_owned();
+    server.crash();
+    let mut deaf = std::process::Command::new("sh");
+    deaf.args(["-c", "trap '' INT QUIT; echo ready; exec sleep 100"]);
+    let mut deaf = deaf.stdout(std::process::Stdio::piped()).spawn().unwrap();
+    let mut said = String::new();
+    let mut output = BufReader::new(deaf.stdout.take().unwrap());
+    output.read_line(&mut said).unwrap();
+    assert_eq!(said, "ready\n");
+    let id = deaf.id().to_string();
+    server.put(deaf);
+    let ended = tokio::task::spawn_blocking(move || drop(server));
+    let ended = timeout(Duration::from_secs(60), ended).await.unwrap();
+    let why = ended
+        .unwrap_err()
+        .into_panic()
+        .downcast::<String>()
+        .unwrap();
+    assert!(why.starts_with("Postgres didn't stop in 20 s."), "{why}");
+    // Nothing stays, not even what the one that was killed before had.
+    let is_there = std::process::Command::new("ps").args(["-p", &id]).output();
+    assert!(!is_there.unwrap().status.success());
+    assert!(!folder.exists());
+}
+
 /// Otherwise nobody would know why a test failed in another computer.
 #[tokio::test]
 async fn a_server_that_does_not_start_says_why() {
@@ -340,6 +370,19 @@ async fn a_server_that_does_not_start_says_why() {
     assert!(why.contains("pre-existing shared memory block"), "{why}");
     let left = why.split_once("still there").unwrap().1;
     assert!(left.contains(&survivor), "{why}");
+}
+
+/// The last attempt can still be starting when there is no more time. If it went on, it would take the data, and the next
+/// ones would find it there.
+#[tokio::test]
+async fn an_attempt_that_was_given_up_does_not_start_later() {
+    let mut server = Server::empty().await;
+    server.crash();
+    // Nothing else keeps it from starting.
+    let why = server.restart_in(Duration::ZERO).unwrap_err();
+    assert!(why.contains("still starting"), "{why}");
+    assert_eq!(server.processes(), Vec::<String>::new());
+    server.restart();
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -783,6 +826,34 @@ async fn a_server_that_was_killed_leaves_nothing_behind() {
     assert_eq!(is_there(), before);
     drop(server);
     assert_eq!(is_there(), (false, false));
+}
+
+/// After `kill_alone`, a process of the old server can go on writing in its log. If the test took that for the new one,
+/// it would ask it to stop before it can hear.
+#[tokio::test]
+async fn a_restart_only_listens_to_the_new_postgres() {
+    let mut server = Server::empty().await;
+    let log = server.folder().join("log");
+    let old = std::fs::OpenOptions::new().write(true).open(&log).unwrap();
+    server.crash();
+    let is_done = AtomicBool::new(false);
+    let restarted = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            while !is_done.load(Ordering::Relaxed) {
+                let said = b"LOG:  database system was not properly shut down\n";
+                old.write_all_at(said, 0).unwrap();
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        });
+        let restarted = server.restart_in(Duration::from_secs(10));
+        is_done.store(true, Ordering::Relaxed);
+        restarted
+    });
+    restarted.unwrap();
+    let said = std::fs::read_to_string(&log).unwrap();
+    let first = format!("[{}] LOG:  starting", server.id());
+    assert!(said.contains(&first), "{said}");
+    server.stop();
 }
 
 /// scripts/sabotage.py runs a sabotage again when Postgres ended by itself. One that a test stops isn't that.
