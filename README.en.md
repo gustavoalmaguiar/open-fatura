@@ -7,18 +7,18 @@ Open source invoicing software, starting with Portugal. [Ler em português](READ
 
 ## Where it stands
 
-**You can't use it yet.** There is nothing to install, and there are no real invoices before certification. What already works only issues test documents, worth nothing, in a build made for trying it out. The project started in December 2026.
+**There is nothing to install.** Real invoices only come after certification, and only on the paid hosting. What already works only issues test documents, worth nothing. The project started in December 2026.
 
 This already works, with made-up data:
 
 - **Calculations:** it adds up the lines and works out VAT. It gives the same as [the demo file of the AT](docs/fontes-da-lei.md#o-que-o-ficheiro-de-demonstração-mostra) (in Portuguese). It also runs in the browser.
 - **Issuing:** it saves customers, products and drafts, and says what a draft is missing. Then it numbers, signs and saves in a single step. What was issued can't be changed or deleted.
 - **Cancelling and correcting:** it cancels with the reason and who did it. It issues credit and debit notes, also for VAT alone, if the rate was wrong. The totals of the credit notes never add up to more than the total of the invoice.
-- **Receipts:** with the tax that the customer withheld. They never receive more than what is outstanding.
+- **Receipts:** with the tax that the customer withheld. They never receive more than what is outstanding, and they can be cancelled too.
 - **PDF:** of each invoice, note and receipt, with the ATCUD and marked as training. Here it only has text, and has in writing what the QR code would say.
 - **SAF-T:** a year or a month, with the receipts, validated with the official schema. It first checks that nothing was changed.
-- **People and companies:** each person signs in with their own password, and an administrator invites whoever works in the company. The companies share nothing, and only whoever works in one sees its data.
-- **Screens:** the first ones, to write, issue, correct and cancel a test invoice.
+- **People and companies:** each person signs in with their own password, and an administrator invites whoever works in the company. The companies share nothing. In the application, only people who work in a company and have signed in can issue, cancel or see its data.
+- **Screens:** the first ones, to write, issue, correct and cancel a test invoice. The ones for receipts, SAF-T and invitations are still missing.
 
 Documents are signed by a separate program, the only one that reads the key. The one in this repository, like the one that makes the PDFs, [is only for tests](docs/assinar-e-imprimir.md) (in Portuguese).
 
@@ -27,6 +27,8 @@ To know more:
 - [the questions about the law](docs/duvidas-at.md), with the answers from the AT (in Portuguese);
 - [how it's built and what was measured](docs/base-de-dados.md) (in Portuguese);
 - [the commands to work on it](AGENTS.md#comandos), with made-up data (in Portuguese).
+
+To issue invoices, choose a program from the list above. Tell us [how you issue them today](#taking-part). To help, start with [CONTRIBUTING.md](CONTRIBUTING.md) (in Portuguese).
 
 ## What we want to build
 
