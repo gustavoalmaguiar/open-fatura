@@ -654,6 +654,41 @@ class OnRequest(unittest.TestCase):
         said, names = chosen("entry", [("new", "more.txt", "line 6.", "x", ["--test", "c"])], "")
         self.assertEqual(names, ["new", "the test of the new one"])
 
+    def test_leaves_out_the_ones_that_matter_least(self):
+        def text(change=""):
+            return "\n".join(f"line {number}." + (change if number == 100 else "") for number in range(1, 201))
+
+        def notices(change=""):
+            return f"#[test]\nfn weaker() {{\n    1;{change}\n}}\n"
+
+        code = [(f"at {at}", "code.txt", f"line {at}.", "x", ["--lib"]) for at in range(1, 201)]
+        others = [(f"beside {at}", "more.txt", f"line {at}.", "x", ["--lib"]) for at in range(1, 6)]
+        # This one is also further than the others, and is there because of its test.
+        weaker = [("weaker", "more.txt", "line 9.", "x", ["--test", "a"]), ("at 70, weaker", *code[69][1:4], ["--test", "a"])]
+        caught = {"at 100": "same", **{entry[0]: "same" for entry in others}, **{entry[0]: "weaker" for entry in weaker}}
+        new = [(f"new {at}", "more.txt", "line 8.", "x", []) for at in range(140)]
+        for branch, more, change in [("main", [], ""), ("many", new, " changed")]:
+            (self.repository / "servidor" / "tests").mkdir(parents=True, exist_ok=True)
+            self.commit(branch, [*code, *others, *weaker, *more], {"code.txt": text(change), "more.txt": text()})
+            (self.repository / "servidor" / "tests").mkdir(parents=True, exist_ok=True)
+            (self.repository / "servidor" / "tests" / "a.rs").write_text(notices(change and " // Weaker."))
+            (self.repository / "servidor" / "sabotages-caught.json").write_text(json.dumps(caught))
+            self.git("add", "servidor")
+            self.git("commit", "-q", "-m", "test: change")
+            self.git("update-ref", f"refs/remotes/origin/{branch}", "HEAD")
+        code, said, _, jobs = self.plan("many")
+        ran = {name for job in jobs for name in job["names"]}
+        self.assertEqual((code, len(ran)), (0, 200), said)
+        first = {*(entry[0] for entry in [*new, *weaker]), *(f"at {at}" for at in range(80, 121))}
+        self.assertLess(first, ran)
+        further = {f"at {at}" for at in [*range(60, 80), *range(121, 141)]}
+        self.assertLess(ran - first, further)
+        [out] = re.findall(r"(?m)^Left out: (.*)$", said)
+        self.assertEqual(set(out.split("; ")), (further | {entry[0] for entry in others}) - ran)
+        # What it says is what someone can ask for.
+        _, said, _, jobs = self.plan("many", out)
+        self.assertLessEqual(set(out.split("; ")), {name for job in jobs for name in job["names"]}, said)
+
     def test_counts_the_ones_that_use_a_helper_that_the_branch_changes(self):
         test = "#[test]\nfn {}() {{\n    1;\n}}\n"
         inside = "struct One;\n\nstruct Two;\n\nfn code() {}\n\n#[cfg(test)]\nmod tests {\n    fn helper() {}\n\n    #[test]\n    fn it() {}\n}\n"
@@ -772,6 +807,7 @@ class OnRequest(unittest.TestCase):
         self.assertEqual((code, sum(len(job["names"]) for job in jobs)), (0, 200), said)
         for text in [said, (self.folder / "GITHUB_STEP_SUMMARY").read_text()]:
             self.assertIn("3 were left out", text)
+            self.assertRegex(text, r"(?m)^Left out.*: it 200; it 201; it 202$")
         # The last job says it too, next to how many were caught.
         written = dict(line.split("=", 1) for line in (self.folder / "GITHUB_OUTPUT").read_text().splitlines())
         said = self.report(jobs[:1], written["left"])[1]

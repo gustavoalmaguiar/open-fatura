@@ -33,6 +33,8 @@ MOST = 200
 # requests and on the changes that had left some test without effect. With 20 it missed one of those, and 60 found
 # no more. This and `beside`, in `choose`, take 449 sabotages in those ten, and not 318.
 NEAR = 40
+# The ones up to here come first, when there are too many.
+CLOSE = 20
 TEST = re.compile(r"\s*#\[(?:\w+::)*test\b")
 USE = re.compile(r"^[ \t]*(?:pub )?(?:use|mod) [^;{]*(?:\{[^;]*\})?;", re.MULTILINE)
 INSIDE = "\nmod tests {"
@@ -78,11 +80,11 @@ def changes(base, commit, file):
     return [(first, first + max(count, 1) - 1) for _, (first, count) in hunks(base, commit, file)]
 
 
-def is_near(entry, text, changed):
-    """Whether what the entry breaks is at a few lines from one of the changes."""
+def is_near(entry, text, changed, lines):
+    """Whether what the entry breaks is at this many lines, or less, from one of the changes."""
     first = text.partition(entry[2])[0].count("\n") + 1
     last = first + entry[2].count("\n")
-    return any(start - NEAR <= last and first <= end + NEAR for start, end in changed)
+    return any(start - lines <= last and first <= end + lines for start, end in changed)
 
 
 def text_of(commit, file):
@@ -185,6 +187,9 @@ def choose(commit, names, whole_files=False):
     changes, so the others that a test of the first ones notices come too. The rest about the same files, or that use
     a helper that it changes, can be hundreds, and only come if someone asks. It also says how many are there because
     of a test that changed and of one that didn't, how many of the rest there are, and whether it changes a helper.
+
+    When they are too many, the last ones are left out: the ones a little further from a change, and then the ones that
+    share a test.
     """
     entries = entries_of(commit)
     parts = [part.strip() for line in names.splitlines() for part in line.split(";") if part.strip()]
@@ -201,18 +206,20 @@ def choose(commit, names, whole_files=False):
     broken = {entry[1] for entry in others}.intersection(files)
     texts = {file: text_of(commit, file) for file in broken}
     changed = {file: changes(base, commit, file) for file in broken}
-    near = [it for it in others if it[1] in broken and is_near(it, texts[it[1]], changed[it[1]])]
+    about = [it for it in others if it[1] in broken]
+    near = [it for it in about if is_near(it, texts[it[1]], changed[it[1]], NEAR)]
+    close = [it for it in near if is_near(it, texts[it[1]], changed[it[1]], CLOSE)]
     # An older branch doesn't have the file with the tests.
     known = json.loads(text_of(commit, CAUGHT) or text_of("origin/main", CAUGHT) or "{}")
     tests = {file: touched(base, commit, file) for file in files if file.endswith(".rs")}
-    weaker = [it for it in others if it not in near and may_lose_its_test(it, known.get(it[0]), tests)]
+    weaker = [it for it in others if it not in close and may_lose_its_test(it, known.get(it[0]), tests)]
     same = {(suite_of(it), known[it[0]]) for it in own + near if it[0] in known}
     beside = [it for it in others if (suite_of(it), known.get(it[0])) in same and it not in near + weaker]
     helpers = {file for file in tests if changes_a_helper(base, commit, file)}
     suites = {suite(file) for file in tests if suite(file)}
     for file in helpers:
         suites |= suites_with(commit, file)
-    chosen = own + near + weaker + beside
+    chosen = own + close + weaker + [it for it in near if it not in close + weaker] + beside
     rest = [entry for entry in others if entry not in chosen]
     far = [entry for entry in rest if entry[1] in broken or suite_of(entry) in suites]
     if whole_files:
@@ -250,17 +257,22 @@ def plan(branch, names, whole_files):
         sys.exit(f"ERROR: {nothing}. Say which ones to run.{more}")
     jobs = divide(entries[:MOST])
     says, left = f"{min(len(entries), MOST)} sabotages of {commit}, in {len(jobs)} jobs", ""
+    out = "; ".join(" ".join(entry[0].split()) for entry in entries[MOST:])
     if weaker:
         says += f". {weaker} are there because the branch changes their tests"
     if beside:
         says += f". {beside} are there because their test also notices one about the code that changes"
     if len(entries) > MOST:
-        left += f". {len(entries) - MOST} were left out, because the most is {MOST}. Ask for them by their names"
+        left += f". {len(entries) - MOST} were left out, because the most is {MOST}. The first job says which"
     if far:
         left += f". Another {far} are about the same files or tests, but nothing says that they changed"
         left += f"{also}: ask for whole_files"
     print(says + left)
     write("GITHUB_STEP_SUMMARY", f"{says}{left}\n\n")
+    if out:
+        # As they are written in `names`, to ask for them.
+        print(f"Left out: {out}")
+        write("GITHUB_STEP_SUMMARY", f"Left out, to ask for in `names`: {cell(out)}\n\n")
     # The last job says it again, because it's the one that people read.
     write("GITHUB_OUTPUT", f"commit={commit}\njobs={json.dumps(jobs)}\nleft={left}\n")
 
