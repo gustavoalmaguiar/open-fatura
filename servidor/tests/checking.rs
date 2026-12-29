@@ -461,7 +461,14 @@ async fn warns_without_refusing() {
     let person = "update customers set is_taxable_person = false where code = 'C2'";
     run(&mut it, person).await;
     let checked = check(&it, draft).await;
-    assert_eq!(checked.warnings.len(), 3);
+    assert_eq!(
+        told(&checked.warnings),
+        [
+            ("future_date", 0, "date"),
+            ("clock_behind", 0, ""),
+            ("nif_check_digit", 0, "customer.nif"),
+        ]
+    );
 
     // Whoever chooses a final consumer already knows that there is no NIF.
     run(
@@ -474,7 +481,10 @@ async fn warns_without_refusing() {
     let consumer = "update drafts set customer_id = null, final_consumer = true";
     run(&mut it, consumer).await;
     let checked = check(&it, draft).await;
-    assert_eq!(checked.warnings.len(), 2);
+    assert_eq!(
+        told(&checked.warnings),
+        [("future_date", 0, "date"), ("clock_behind", 0, "")]
+    );
     assert!(issue(&it, &checked).await.is_ok());
 }
 
@@ -631,7 +641,10 @@ async fn a_vat_rate_that_is_not_the_usual_one_needs_confirmation() {
     let checked = check(&it, draft).await;
     assert_eq!(checked.problems, []);
     // Each line is there, and it's confirmed once.
-    assert_eq!(checked.warnings.len(), 2);
+    assert_eq!(
+        told(&checked.warnings),
+        [1, 2].map(|line| ("unusual_vat_rate", line, "vat_percent"))
+    );
     assert_eq!(checked.to_confirm, [Warning::UnusualVatRate]);
     let clock = it
         .try_issue_confirming(draft, &[Warning::ClockBehind])
@@ -677,7 +690,14 @@ async fn a_note_says_nothing_about_the_rates_and_prices_of_its_invoice() {
         update draft_lines set unit_price = 0 where line_number = 3";
     run(&mut it, odd).await;
     let (checked, invoice) = agree(&it, sale).await;
-    assert_eq!(checked.warnings.len(), 3);
+    assert_eq!(
+        told(&checked.warnings),
+        [
+            ("unusual_vat_rate", 1, "vat_percent"),
+            ("unusual_vat_rate", 2, "vat_percent"),
+            ("free_line", 2, "unit_price"),
+        ]
+    );
     let invoice = invoice.unwrap().id;
     // After the credit note, half a unit is left of the first line. A debit note only has what costs more.
     let returned = [(1, "1", "10.01"), (2, "1", "0")];
@@ -940,7 +960,9 @@ async fn a_long_note_does_not_take_long() {
     run(&mut it, reason).await;
     let limit = Duration::from_secs(8);
     let checked = timeout(limit, check(&it, note)).await.unwrap();
-    assert_eq!(checked.problems.len(), 1001);
+    let mut expected = vec![("required", 0, "corrects.reason")];
+    expected.extend((1..=1000).map(|line| ("too_much_quantity", line, "quantity")));
+    assert_eq!(told(&checked.problems), expected);
     run(&mut it, "update draft_lines set quantity = 1").await;
     let checked = timeout(limit, check(&it, note)).await.unwrap();
     assert_eq!(

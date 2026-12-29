@@ -784,3 +784,23 @@ async fn a_server_that_was_killed_leaves_nothing_behind() {
     drop(server);
     assert_eq!(is_there(), (false, false));
 }
+
+/// scripts/sabotage.py runs a sabotage again when Postgres ended by itself. One that a test stops isn't that.
+#[tokio::test]
+async fn a_postgres_that_a_test_stops_did_not_end_by_itself() {
+    let mut server = Server::empty().await;
+    for stop in [Server::crash, Server::kill_alone, Server::stop] {
+        assert!(!server.ended_by_itself());
+        stop(&mut server);
+        assert!(!server.ended_by_itself());
+        server.restart();
+    }
+    let id = server.id().to_string();
+    let mut quit = std::process::Command::new("kill");
+    assert!(quit.args(["-QUIT", &id]).status().unwrap().success());
+    let start = Instant::now();
+    while !server.ended_by_itself() {
+        assert!(start.elapsed().as_secs() < 10);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}

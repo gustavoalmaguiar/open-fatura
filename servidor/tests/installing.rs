@@ -6,7 +6,7 @@ mod common;
 
 use common::{ADMIN, DETAILS, OWNER, Server};
 use open_fatura_servidor::{
-    AccessError, CompanyDetails, Created, NewSeries, ProblemCode, check_administrator,
+    AccessError, CompanyDetails, Created, NewSeries, ProblemCode, SeriesError, check_administrator,
     check_company, check_series, create_company, create_company_once, create_series,
 };
 use sqlx::Executor;
@@ -146,6 +146,37 @@ async fn two_series_at_once_are_both_created() {
         );
         assert!(first.is_ok() && second.is_ok(), "{first:?} {second:?}");
     }
+}
+
+/// Such as when the answer got lost. With a code of the AT, more than one rule of the table refuses it, and the one
+/// about that code would say that the mistake is there.
+#[tokio::test]
+async fn a_series_asked_again_already_exists() {
+    let server = Server::new().await;
+    let mut owner = server.connect(OWNER).await;
+    let created = create_company(&mut owner, "599999993", DETAILS, "chefe", "Chefe").await;
+    let (company, _) = created.unwrap();
+    let series = NewSeries {
+        kind: "FT",
+        code: "2026A",
+        validation_code: Some("ABCD1234"),
+        cash_vat: false,
+    };
+    create_series(&mut owner, company, series).await.unwrap();
+    for code in ["2026A", "2026a"] {
+        let again = NewSeries { code, ..series };
+        let again = create_series(&mut owner, company, again).await;
+        assert!(matches!(again, Err(SeriesError::CodeTaken)), "{again:?}");
+    }
+    let other = NewSeries {
+        code: "2026B",
+        ..series
+    };
+    let other = create_series(&mut owner, company, other).await;
+    assert!(
+        matches!(other, Err(SeriesError::ValidationCodeTaken)),
+        "{other:?}"
+    );
 }
 
 /// These the tables take, and then no invoice could be issued or exported.

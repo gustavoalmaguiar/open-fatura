@@ -142,6 +142,18 @@ scripts/test_sabotage.py
 
 Num Mac só cabem 32 Postgres ao mesmo tempo, e com várias pessoas ou agentes a trabalhar esperam uns pelos outros. **No GitHub não esperam:** corre lá as sabotagens de um ramo que já tenhas enviado. Sem `names`, são as que ele acrescentou ou mudou em relação à `main`, as que estragam alguma coisa a menos de 20 linhas do que ele mudou, e aquelas cujo teste ele mudou ou tirou, segundo `sabotages-caught.json`. Quando muda o código de que um teste depende, ele também pode deixar de dar por elas, e um pedido destes não o descobre. Com `-f whole_files=true`, vão também as outras dos mesmos ficheiros e testes, que podem ser centenas e deixam os outros à espera. O resumo diz quantas são, e avisa quando o ramo mexe numa ajuda que muitos testes usam, como `servidor/tests/common/`. No fim, o resumo da corrida tem uma tabela com cada uma, e o registo do último job diz o mesmo. São até 200 de cada vez, e um pedido espera pelo anterior. Se houver mais, o resumo diz quantas ficaram de fora. Só quem mantém o projeto as pode pedir. Quem contribui corre as suas no computador.
 
+Todas as noites, o GitHub corre na `main` uma de 7 partes da lista (`.github/workflows/sabotages.yml`), por isso uma volta leva uma semana. É assim que se descobre um teste que deixou de dar por uma sabotagem sem ninguém lhe mexer. Uma noite que falha deixa uma cruz no commit da `main`. **Não quer dizer que a `main` esteja partida:** uma sabotagem ficou por apanhar, ou a noite não chegou ao fim. Corre na `main`: não é do teu pull request, e só quem mantém o projeto a repete. O resumo da corrida diz que parte era, quantas correram e quantas ficaram por correr:
+
+- **Se disser `NOT CAUGHT`**, quase sempre falta um teste. A sabotagem também pode já não estragar nada. Se só apontasse para os testes errados, demorava mais, mas a suite inteira apanhava-a. O registo é público e só diz quantas escaparam. Para saber quais, corre a mesma parte no computador, sobre a `main` atualizada, com o `--part` que está no resumo. Depois de corrigir na `main`, repete essa noite, que corre a mesma parte com o código novo.
+- **Se o registo nomear alguma**, por exemplo com `DOES NOT COMPILE`, corrige essa entrada da lista e repete a noite.
+- **Se disser `POSTGRES DID NOT START`, `POSTGRES DID NOT STOP`, `POSTGRES STOPPED HALF WAY` ou `NO ROOM IN THE COMPUTER`**, foi a máquina, mesmo que nomeie uma sabotagem. Repete a mesma noite, sem mexer na lista. **Se a mesma sabotagem der o mesmo duas vezes, não é a máquina:** corre-a sozinha no computador e vê porquê.
+- **Se não disser nada disso**, foi a máquina ou o site da AT. Repete também a mesma noite, porque a seguinte corre outra parte.
+
+```sh
+scripts/sabotage.py --part <número>/7
+gh run rerun <id da corrida>
+```
+
 **Um ramo que corrige uma falha de segurança não se corre lá.** Os resultados são públicos, e uma que não seja apanhada aponta a proteção que falta. Corre-as no computador e segue o [SECURITY.md](SECURITY.md).
 
 ```sh

@@ -525,9 +525,13 @@ async fn an_empty_record_in_the_log_does_not_hide_other_changes() {
         select id, 'cancelled a document' from companies";
     it.tamper(empty).await;
     let problems = it.checker.verify(it.company.id).await.unwrap();
-    let changed = "FT A/1: the content isn't the one that was issued";
-    assert!(problems.contains(&changed.to_string()), "{problems:?}");
-    assert_eq!(problems.len(), 2);
+    // And it says what the second one is, and not only that something couldn't be read.
+    let empty = Uuid::nil();
+    let expected = [
+        "FT A/1: the content isn't the one that was issued".to_string(),
+        format!("the cancelled document {empty} is gone"),
+    ];
+    assert_eq!(problems, expected);
     assert!(it.is_stopped().await);
 }
 
