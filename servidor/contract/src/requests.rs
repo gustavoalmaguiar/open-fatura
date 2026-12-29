@@ -374,7 +374,7 @@ requests! {
         needs_revision: false,
         query: Search,
         body: (),
-        answer: [200] Page<Customer>,
+        answer: [200] Found<Customer>,
         errors: [SignedOut, OtherEntry, MustChangePassword, NotFound],
     }
     GetCustomer: Get "/app/companies/{company}/customers/{id}" {
@@ -405,7 +405,7 @@ requests! {
         needs_revision: false,
         query: Search,
         body: (),
-        answer: [200] Page<ListedProduct>,
+        answer: [200] Found<ListedProduct>,
         errors: [SignedOut, OtherEntry, MustChangePassword, NotFound],
     }
     GetProduct: Get "/app/companies/{company}/products/{id}" {

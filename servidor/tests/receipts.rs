@@ -2428,35 +2428,43 @@ async fn receipts_never_change() {
     assert!(message(error).contains("permission denied"));
 }
 
-/// Postgres keeps plans in each connection. The ones of a company with a few documents read the ones of a large
-/// company millions of times.
+/// Postgres keeps plans in each connection. The ones made when the company had a few documents read every document
+/// millions of times later, until Postgres counts them again.
 #[tokio::test]
-async fn small_companies_do_not_slow_down_a_large_one() {
+async fn a_company_that_grows_does_not_slow_down() {
     let mut it = receipts().await;
-    let large = it.it.company.clone();
+    let company = it.it.company.clone();
     let invoice = it.it.issue().await;
     it.receive(&invoice, "1").await;
-    let small = common::Company::another(&it.it.server, 1).await;
     let mut app = it.it.server.connect(APP).await;
-    let mut prepared = Vec::new();
-    for company in [&small, &large] {
-        let notes = company.add_series(&mut app, "NC", "N").await;
-        let receipts = company.add_series(&mut app, "RG", "Q").await;
-        let invoices = company.add_series(&mut app, "FT", "Q").await;
-        let mut drafts = Vec::new();
-        for _ in 0..7 {
-            let draft = company.draft(&mut app).await;
-            let sql = format!("update drafts set series_id = '{invoices}' where id = '{draft}'");
-            company.run(&mut app, &sql).await.unwrap();
-            drafts.push(draft);
-        }
-        prepared.push((company, notes, receipts, drafts));
+    let notes = company.add_series(&mut app, "NC", "N").await;
+    let receipts = company.add_series(&mut app, "RG", "Q").await;
+    let invoices = company.add_series(&mut app, "FT", "Q").await;
+    let mut drafts = Vec::new();
+    for _ in 0..8 {
+        let draft = company.draft(&mut app).await;
+        let sql = format!("update drafts set series_id = '{invoices}' where id = '{draft}'");
+        company.run(&mut app, &sql).await.unwrap();
+        drafts.push(draft);
     }
     let mut admin = it.it.server.connect(ADMIN).await;
     let without_triggers = "set session_replication_role = replica";
     admin.execute(without_triggers).await.unwrap();
-    // Each document is corrected by another one and has its receipt.
-    for (table, change) in [
+    let pool = it.it.server.pool_of(APP, 1).await;
+    let keys = Keys::from([(1, it.it.signing.key())]);
+    let issuer = Issuer::new(
+        pool.clone(),
+        keys,
+        it.it.signing.program(),
+        common::producer(),
+    );
+    let issuer = issuer.await.unwrap();
+    let mut before = 0;
+    for (turn, draft) in drafts.into_iter().enumerate() {
+        // After some calls, Postgres can plan without looking at the parameters.
+        if turn == 7 {
+            // Each document is corrected by another one and has its receipt.
+            for (table, change) in [
         (
             "documents",
             "'id', {d}, 'number', n + 2, 'document_number', 'FT A/' || n + 2,
@@ -2485,74 +2493,55 @@ async fn small_companies_do_not_slow_down_a_large_one() {
                      null::{table}, to_jsonb(one) || jsonb_build_object({change})
                  ) as copy"
         );
-        large.run(&mut admin, &copies).await.unwrap();
+        company.run(&mut admin, &copies).await.unwrap();
     }
-    admin.execute("vacuum analyze").await.unwrap();
-
-    let pool = it.it.server.pool_of(APP, 1).await;
-    let keys = Keys::from([(1, it.it.signing.key())]);
-    let issuer = Issuer::new(
-        pool.clone(),
-        keys,
-        it.it.signing.program(),
-        common::producer(),
-    );
-    let issuer = issuer.await.unwrap();
-    let mut before = 0;
-    for (company, notes, receipts, drafts) in prepared {
-        let is_large = company.id == large.id;
-        // After some calls, Postgres can plan without looking at the parameters.
-        let times = if is_large { 1 } else { drafts.len() };
-        if is_large {
             // Otherwise, what it read until here is only counted later.
             pool.execute("select pg_stat_force_next_flush()")
                 .await
                 .unwrap();
             before = it.it.rows_read().await;
         }
-        for draft in drafts.into_iter().take(times) {
-            let first = company.issue(&issuer, draft).await.unwrap();
-            let note = company
-                .note(&mut app, notes, first.id, &[(1, "1", "1")])
-                .await;
-            let note = company.issue(&issuer, note).await.unwrap();
-            let content = ReceiptContent {
-                series_id: receipts,
-                ..it.content(&[(&first, "5")])
-            };
-            let request = ReceiptRequest {
-                company: company.id,
-                session: &company.ana,
-                receipt: Uuid::now_v7(),
-                content: &content,
-                confirmed: &[],
-            };
-            let receipt = issuer.issue_receipt(request).await.unwrap().receipt;
-            issuer
-                .document(company.id, &company.ana, first.id)
-                .await
-                .unwrap();
-            issuer
-                .list_documents(company.id, &company.ana, None, None, 20)
-                .await
-                .unwrap();
-            let cancel = CancelReceiptRequest {
-                company: company.id,
-                session: &company.chefe,
-                receipt: receipt.id,
-                reason: "Engano",
-                original_printed: false,
-                original_recovered: false,
-                confirmed: &[],
-            };
-            issuer.cancel_receipt(cancel).await.unwrap();
-            company.cancel(&issuer, note.id, "Engano").await.unwrap();
-            company.cancel(&issuer, first.id, "Engano").await.unwrap();
-        }
+        let first = company.issue(&issuer, draft).await.unwrap();
+        let note = company
+            .note(&mut app, notes, first.id, &[(1, "1", "1")])
+            .await;
+        let note = company.issue(&issuer, note).await.unwrap();
+        let content = ReceiptContent {
+            series_id: receipts,
+            ..it.content(&[(&first, "5")])
+        };
+        let request = ReceiptRequest {
+            company: company.id,
+            session: &company.ana,
+            receipt: Uuid::now_v7(),
+            content: &content,
+            confirmed: &[],
+        };
+        let receipt = issuer.issue_receipt(request).await.unwrap().receipt;
+        issuer
+            .document(company.id, &company.ana, first.id)
+            .await
+            .unwrap();
+        issuer
+            .list_documents(company.id, &company.ana, None, None, 20)
+            .await
+            .unwrap();
+        let cancel = CancelReceiptRequest {
+            company: company.id,
+            session: &company.chefe,
+            receipt: receipt.id,
+            reason: "Engano",
+            original_printed: false,
+            original_recovered: false,
+            confirmed: &[],
+        };
+        issuer.cancel_receipt(cancel).await.unwrap();
+        company.cancel(&issuer, note.id, "Engano").await.unwrap();
+        company.cancel(&issuer, first.id, "Engano").await.unwrap();
     }
     // The server counts what each connection read when it closes.
     pool.close().await;
     let rows = it.it.rows_read().await - before;
-    // Fewer than the documents, so nothing looked at all of them.
-    assert!((1..5000).contains(&rows), "{rows} rows");
+    // Without the plans of before, about as many as the documents. With them, hundreds of millions.
+    assert!((1..50_000).contains(&rows), "{rows} rows");
 }

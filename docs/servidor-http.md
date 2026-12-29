@@ -93,6 +93,7 @@ Está em [`servidor/http`](../servidor/http/src/app.rs) e chama-se `open-fatura`
    ```sh
    export PGPASSFILE=~/.pgpass
    export OPEN_FATURA_DATABASE=postgres://localhost/open_fatura
+   export OPEN_FATURA_COMPANIES=~/open-fatura-dados/empresas
    target/servidor/open-fatura create-company
    ```
 
@@ -164,6 +165,7 @@ Está em [`servidor/http`](../servidor/http/src/app.rs) e chama-se `open-fatura`
 | `OPEN_FATURA_SIGNING` | O socket do programa de assinatura. Obrigatória |
 | `OPEN_FATURA_PRINTING` | O programa que faz os PDF. Obrigatória |
 | `OPEN_FATURA_KEYS` | A pasta com as chaves públicas, cada uma com o número da versão, como `1.txt`. Obrigatória. Guarda também as antigas, que ainda conferem os documentos que assinaram. Uma chave nova tem sempre um [número novo](#mudar-de-chave). **Guarda uma cópia desta pasta**, fora do servidor, com as da base de dados: sem ela, [recuperá-la](#recuperar-as-chaves-públicas) dá mais trabalho |
+| `OPEN_FATURA_COMPANIES` | O ficheiro que diz que empresas deve haver, com o identificador de cada uma. O `create-company` cria-o e junta-as, e o `serve` só o lê. É igual para os dois. Se faltar, tudo funciona, mas [ninguém dá por uma base de dados que desapareça](#uma-empresa-que-desaparece) com o programa parado |
 
 Uma variável começada por `OPEN_FATURA_` que o programa não conheça é recusada, para um engano no nome não passar em silêncio. Só não contam as que o [Kubernetes cria](https://kubernetes.io/docs/concepts/services-networking/service/#environment-variables) para um serviço chamado `open-fatura`, como `OPEN_FATURA_PORT=tcp://10.0.0.11:80`. Se houver outros serviços com nomes começados por `open-fatura-`, põe [`enableServiceLinks: false`](https://kubernetes.io/docs/tutorials/services/connect-applications-service/#accessing-the-service) no pod, e ele deixa de as criar.
 
@@ -192,7 +194,7 @@ Uma variável começada por `OPEN_FATURA_` que o programa não conheça é recus
 
 **Se a resposta se perder, corre o comando outra vez.** `create-company` não cria uma segunda empresa com o mesmo NIF: diz qual já existe. Se parou depois de criar a base de dados, com ou sem tabelas, acaba essa. Se houver uma base que não se consegue ler, não cria nenhuma empresa, porque ela pode já ter esse NIF. Se o que se perdeu foi o código, `invite-administrator`, com o mesmo código de utilizador, dá outro, e o anterior deixa de servir. `reset-access` também dá um código novo no lugar do anterior. `create-series` diz que a série já existe, e `expire-password` pode repetir-se sem mudar nada.
 
-**Como acabam:** com `0` se ficou feito, `1` se falhou, `2` se o comando está mal escrito, `3` se a empresa ou a série já existe, e então não fazem nada, e `4` se ficou feito, mas depois não foi possível guardar o código ou escrever no ecrã. Com `4`, lê o que diz antes de repetir: outro `reset-access` faz o código anterior deixar de servir. `list-companies --json` escreve a lista para outro programa a ler. Os caracteres que não se veem, ou que mudam a direção do texto, vão como `\u202e`.
+**Como acabam:** com `0` se ficou feito, `1` se falhou, `2` se o comando está mal escrito, `3` se a empresa ou a série já existe, e então não fazem nada, e `4` se ficou feito, mas depois não foi possível guardar o código, escrever no ecrã ou juntar a empresa ao ficheiro de `OPEN_FATURA_COMPANIES`. Com `4`, lê o que diz antes de repetir: outro `reset-access` faz o código anterior deixar de servir. `list-companies --json` escreve a lista para outro programa a ler. Os caracteres que não se veem, ou que mudam a direção do texto, vão como `\u202e`.
 
 **Sem ninguém a responder**, as respostas vão num ficheiro JSON e o código fica noutro, que o comando cria e só o dono lê:
 
@@ -240,9 +242,33 @@ open-fatura create-company --from empresa.json --yes --code-file codigo
 
 **A mesma empresa em duas bases não abre em nenhuma**, com o mesmo identificador ou com o mesmo NIF. Uma delas é uma cópia, e com a errada os números repetiam-se. Muda o nome à cópia, para um que não comece por `open_fatura`, e a outra volta a abrir em menos de um minuto. Enquanto uma das bases nunca se conseguir ler, o programa não sabe de quem é, e por isso não consegue avisar que é uma cópia.
 
-**Para começar de novo com a mesma empresa inventada**, por exemplo se ela parou ou para a compilação de experiências, usa outro começo de nome, como `postgres://localhost/experiencias`, em todos os comandos. Conta como outra instalação, e não vê a primeira. Por isso, **o programa só impede o mesmo NIF em duas bases com o mesmo começo de nome, no mesmo servidor Postgres**.
+**Para começar de novo com a mesma empresa inventada**, por exemplo se ela parou ou para a compilação de experiências, usa outro começo de nome, como `postgres://localhost/experiencias`, em todos os comandos, e outro ficheiro em `OPEN_FATURA_COMPANIES`. Com o mesmo, cada instalação dava por perdidas as empresas da outra. Conta como outra instalação, e não vê a primeira. Por isso, **o programa só impede o mesmo NIF em duas bases com o mesmo começo de nome, no mesmo servidor Postgres**.
 
 **Quem já tinha uma instalação** corre outra vez o `servidor/setup.sql`, que deixa a conta `open_fatura_owner` criar bases de dados, e põe `*` no lugar da base de dados em todas as linhas do ficheiro de palavras-passe. A base que já tinha continua a servir. **Se tinhas em `OPEN_FATURA_DATABASE` o nome completo de uma base**, para escolher que empresa o `serve` servia, volta a pôr só `open_fatura`: com o nome completo, as outras empresas não abrem. Uma com mais do que uma empresa, ou com recibos de antes de serem assinados, não se atualiza: o `migrate` diz o que fazer e não apaga nada.
+
+### Uma empresa que desaparece
+
+Uma base de dados apagada, ou que ficou para trás ao mudar de máquina, não deixa sinal nenhum no Postgres. Por isso, a lista das empresas que deve haver está fora dele, em `OPEN_FATURA_COMPANIES`: um ficheiro de texto com um identificador por linha, sem nomes nem NIF. O que estiver na mesma linha, a seguir ao identificador, é ignorado.
+
+| Caso | O que acontece |
+|---|---|
+| Está no ficheiro e não há base de dados | Os registos dizem qual falta, ao arrancar e uma vez por dia, e avisam quando voltar. As outras trabalham, e quem tentar entrar nessa pelo endereço recebe `company_unavailable`. Pelo NIF, `wrong_credentials`, como sempre |
+| Faltam todas | O `serve` não arranca, e diz quais são |
+| Falta alguma e corres o `create-company` | Não cria nenhuma, porque a que falta pode já ter esse NIF |
+| Falta alguma e corres o `list-companies` | Diz quais são. Com `--json` falha, para a lista não parecer completa |
+| Há também uma base que não se consegue ler | Os registos dizem que pode ser essa. Se a base só estiver ocupada, só o dizem ao fim de um dia. **Não reponhas nenhuma cópia antes de saber:** com a original e a cópia, a empresa não abre em nenhuma |
+| Está na base de dados e não no ficheiro | Trabalha como as outras. Os registos pedem que juntes a linha, com o identificador já escrito |
+| O ficheiro não existe, não responde ou tem uma linha estragada | Os registos dizem-no, e todas trabalham |
+
+**Quando faltar uma:**
+
+1. Se mudou de nome ou ficou noutro servidor, traga-se essa. Nada se perdeu.
+2. Se só houver uma cópia, podes repô-la para a consultar, mas **não emitas nada nela**. Era preciso encerrar primeiro as séries em uso, ou [os números repetem-se](#o-que-isto-não-resolve), e ainda não há um comando para isso. Só há dados inventados: para voltar a emitir, [começa de novo](#outra-empresa).
+3. Se a apagaste ou puseste de lado de propósito, tira a linha dela do ficheiro. O aviso acaba em cerca de um minuto.
+
+**Numa instalação que já existia,** cria primeiro o ficheiro vazio, com `touch`, e reinicia o `serve`: os registos dizem que linhas lhe faltam. Quem corre o `create-company` tem de poder escrever nele, e quem corre o `serve` só precisa de o ler. Se o `create-company` não conseguir juntar a empresa, diz a linha que falta e acaba com `4`.
+
+**Guarda uma cópia deste ficheiro com as da base de dados**, e outra do que diz o `list-companies`. É ela que liga cada identificador ao NIF e ao nome da base de dados, e quando uma falta já não aparece lá.
 
 ### Ligar ao Postgres por um socket
 
@@ -373,13 +399,19 @@ Depois dos passos de [Experimentar](#experimentar), com a empresa, a sessão e a
    pede -X PUT -H 'If-None-Match: *' $EMPRESA/drafts/$FATURA --data '{"series_id": "'$SERIE'", "date": null, "customer": {"record": "'$CLIENTE'"}, "lines": [{"product_id": "'$ARTIGO'", "description": null, "quantity": "2", "unit_price": "10.00", "discount_percent": "0", "tax_region": "PT", "vat_category": "NOR", "vat_percent": "23", "exemption_code": null, "tax_point_date": null}]}'
    ```
 
-4. Confere o rascunho. A resposta traz os totais, o que falta corrigir em `problems` e o `fingerprint`, que diz que versão do rascunho foi vista:
+4. Procura o artigo com um erro de escrita. Se não aparecer nada, falta a extensão `fuzzystrmatch` ao Postgres ([o que instalar](#procurar-com-erros-de-escrita)):
+
+   ```sh
+   pede "$EMPRESA/products?q=trablho" | grep '"approximate":true'
+   ```
+
+5. Confere o rascunho. A resposta traz os totais, o que falta corrigir em `problems` e o `fingerprint`, que diz que versão do rascunho foi vista:
 
    ```sh
    pede -X POST $EMPRESA/drafts/$FATURA/check
    ```
 
-5. Emite-o com esse `fingerprint` e guarda o PDF. Se a resposta se perder, repete o pedido: dá a mesma fatura, e nunca outra.
+6. Emite-o com esse `fingerprint` e guarda o PDF. Se a resposta se perder, repete o pedido: dá a mesma fatura, e nunca outra.
 
    ```sh
    pede $EMPRESA/drafts/$FATURA/issue --data '{"fingerprint": "<fingerprint>", "confirmed": []}'
@@ -387,6 +419,16 @@ Depois dos passos de [Experimentar](#experimentar), com a empresa, a sessão e a
    ```
 
 Está certo se `~/open-fatura-dados/fatura.pdf` abrir com "Impressor de testes: este documento não tem valor" e "Documento emitido para fins de Formação", com os dados do produtor fictício no cabeçalho em vez dos da empresa. Só tem texto: o desenho das faturas verdadeiras é de [outro programa](assinar-e-imprimir.md).
+
+### Procurar com erros de escrita
+
+"Oficna" encontra "Oficina" com a extensão [`fuzzystrmatch`](https://www.postgresql.org/docs/18/fuzzystrmatch.html), que faz parte do Postgres. O `open-fatura create-company` e o `open-fatura migrate` criam-na sozinhos, porque a dona da base de dados o pode fazer sem ser administradora. Em Debian e Ubuntu, vem no próprio pacote `postgresql-18`, e no Homebrew também. Noutros sistemas pode estar num pacote à parte, que costuma chamar-se `postgresql-contrib`.
+
+**Sem ela, tudo o resto funciona.** A pesquisa só não encontra o que tenha erros, e o `migrate` e o `serve` escrevem-no nos registos, uma só vez, com o nome da primeira base de dados onde falta. Não é preciso reiniciar o programa depois de o resolver:
+
+- **Não está instalada:** instala o pacote e corre outra vez `open-fatura migrate`.
+- **O Postgres recusa-a**, porque quem o gere não deixa criar extensões: um administrador corre, em cada base de dados, `create extension fuzzystrmatch schema public`.
+- **Está noutro esquema:** o programa só a procura no `public`. Um administrador muda-a com `alter extension fuzzystrmatch set schema public`.
 
 ## O servidor web à frente
 

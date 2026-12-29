@@ -92,6 +92,8 @@ pub enum IssueError {
     Busy,
     /// It doesn't say where a list goes on.
     InvalidCursor,
+    /// It has a character that no text can have.
+    InvalidSearch,
     /// Its PDF couldn't show these characters, such as an emoji. Nothing was issued. If they are in the
     /// name of a customer with documents and no NIF, that name can't change any more, and it takes a new
     /// customer.
@@ -272,6 +274,7 @@ impl fmt::Display for IssueError {
             Self::InvalidDay(field) => write!(f, "there is no such day in {field}"),
             Self::InvalidPeriod => f.write_str("there is no such period, or it hasn't started"),
             Self::InvalidCursor => f.write_str("it doesn't say where the list goes on"),
+            Self::InvalidSearch => f.write_str("no text can have what is being looked for"),
             Self::NothingToExport => f.write_str("the period has no documents"),
             Self::File(error) => error.fmt(f),
             Self::Database(error) => error.fmt(f),
@@ -772,11 +775,11 @@ pub(crate) async fn begin(
 ///
 /// The kind can't change afterwards, because setting the company is already a query.
 ///
-/// Postgres keeps the plan of each query in the connection. One made for a company with a few documents reads
-/// the ones of a large company over and over, so no transaction uses the plans of another one. They are still
-/// kept until the end of it, for what it asks many times. `plan_cache_mode = force_custom_plan` isn't enough:
-/// a query without parameters still uses the plan that was kept, and the company comes from a function. It
-/// would also plan again for each document.
+/// Postgres keeps the plan of each query in the connection. One made when the company had a few documents reads all
+/// of them over and over after it grows, until Postgres counts them again. So no transaction uses the plans of
+/// another one. They are still kept until the end of it, for what it asks many times.
+/// `plan_cache_mode = force_custom_plan` isn't enough: a query without parameters still uses the plan that was kept,
+/// and the company comes from a function. It would also plan again for each document.
 pub(crate) async fn begin_as(
     pool: &PgPool,
     kind: &'static str,

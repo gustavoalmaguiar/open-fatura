@@ -854,6 +854,22 @@ export type FieldProblem = {
 };
 
 /**
+ * Customers or products, one page at a time.
+ */
+export type Found<T> = {
+  items: Array<T>,
+  /**
+   * As in `Page`.
+   */
+  next: string | null,
+  /**
+   * Nothing has what was written, and these only look like it, as if there was a mistake in it. The nearest
+   * comes first, and there are 10 at the most. The screen has to say so, and never chooses one by itself.
+   */
+  approximate: boolean,
+};
+
+/**
  * One that nobody accepted. It doesn't have the code: nobody can read it again.
  */
 export type Invitation = {
@@ -1866,7 +1882,8 @@ export type SavedProduct = {
  */
 export type Search = {
   /**
-   * Each word is part of the name, the code or the NIF, with or without accents.
+   * Each word is part of the name, the code or the NIF, with or without accents. If nothing has them, the answer
+   * has the names that look like it.
    */
   q: string | null,
   /**

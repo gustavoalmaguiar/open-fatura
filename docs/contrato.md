@@ -110,6 +110,16 @@ Sem o passo 3, o teste `the_files_of_the_screens_are_up_to_date` falha.
 
 De onde vem cada valor, e que vendas não contam, está em [base-de-dados.md](base-de-dados.md#o-preço-e-o-iva-habituais).
 
+### Procurar um cliente ou um artigo
+
+**Cada cliente aparece com o NIF e a localidade**, também quando o nome é exatamente o que se escreveu. "João Silva" e "Joana Silva" leem-se depressa demais, e há clientes com o mesmo nome. Se um dos dois faltar na ficha, o ecrã diz "sem NIF" ou "sem localidade", em vez de deixar o lugar vazio.
+
+Se nada tiver o que se escreveu, `listCustomers` e `listProducts` devolvem os nomes parecidos, com `approximate: true`. O ecrã escreve por cima: "Não há «oficna». Parecidos:". Nunca escolhe um sozinho, nem com a tecla Enter: faturar ao cliente errado não se desfaz. Oferece também criar uma ficha nova.
+
+Os parecidos vêm todos numa página, 10 no máximo. O que tem algarismos, como um NIF, um código ou uma medida, nunca se adivinha: se não bater certo, a resposta vem vazia. Que erros se aceitam está em [base-de-dados.md](base-de-dados.md#fichas-de-clientes-e-artigos).
+
+**Limite conhecido:** com um erro numa palavra, alguns números certos também não se encontram. Acontece quando o nome tem vários e, por acaso, os pedaços de dois somam 9 algarismos, como num telefone: em `Hospedaria 101 912 345 678`, lê-se 101912345. O mesmo se passa com `2026 - 12345` e `2026/123`, e ao escrever na pesquisa um código antes de um NIF com espaços. Sem erros nas palavras, encontram-se todos, desde que cada número esteja escrito como na ficha. Guardar também cada pedaço sozinho resolvia isto, mas um telefone a que faltasse um pedaço passava a encontrar alguém.
+
 ### Validar um rascunho
 
 `checkDraft` devolve três listas:

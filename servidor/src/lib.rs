@@ -23,6 +23,7 @@ mod records;
 mod rows;
 mod saft;
 mod signer;
+mod similar;
 mod warning;
 mod writing;
 
@@ -64,9 +65,12 @@ pub use receipt::{
 pub use received::{
     OutstandingDocument, Owed, ReceiptFilter, ReceiptSummary, ReceiptTotals, ShownReceipt,
 };
-pub use records::{CustomerContent, ProductContent, RecordError, SavedCustomer, SavedProduct};
+pub use records::{
+    CustomerContent, Found, ProductContent, RecordError, SavedCustomer, SavedProduct,
+};
 pub use saft::{Export, ExportRequest, Period};
 pub use signer::{SignerError, SigningProgram};
+pub use similar::finds_mistakes;
 pub use warning::DocumentWarning;
 pub use writing::{
     Actor, CorrectionContent, CustomerChoice, DraftContent, DraftError, LineContent, OpenDraft,
@@ -77,7 +81,7 @@ use sqlx::migrate::{MigrateError, Migration, MigrationType, Migrator};
 use sqlx::{PgConnection, SqlSafeStr};
 
 /// Never change a migration that is already in `main`. Add another one.
-const MIGRATIONS: [(i64, &str, &str); 23] = [
+const MIGRATIONS: [(i64, &str, &str); 24] = [
     (1, "tables", include_str!("../migrations/0001_tables.sql")),
     (2, "issue", include_str!("../migrations/0002_issue.sql")),
     (3, "cancel", include_str!("../migrations/0003_cancel.sql")),
@@ -140,10 +144,11 @@ const MIGRATIONS: [(i64, &str, &str); 23] = [
         "other companies",
         include_str!("../migrations/0022_other_companies.sql"),
     ),
+    (23, "search", include_str!("../migrations/0023_search.sql")),
     (
-        23,
+        24,
         "cancelled original",
-        include_str!("../migrations/0023_cancelled_original.sql"),
+        include_str!("../migrations/0024_cancelled_original.sql"),
     ),
 ];
 
@@ -161,13 +166,16 @@ pub async fn is_migrated(connection: &mut PgConnection) -> Result<bool, sqlx::Er
 }
 
 /// Creates or updates the tables. Connect with the account `open_fatura_owner`. The accounts come
-/// from `setup.sql`.
+/// from `setup.sql`. Running it again adds what this Postgres didn't have the first time, as [`finds_mistakes`]
+/// says.
 pub async fn migrate(connection: &mut PgConnection) -> Result<(), MigrateError> {
     let migrations = MIGRATIONS.map(|(version, name, sql)| {
         let sql = sql.into_sql_str();
         Migration::new(version, name.into(), MigrationType::Simple, sql, false)
     });
     Migrator::with_migrations(migrations.into())
-        .run(connection)
-        .await
+        .run(&mut *connection)
+        .await?;
+    similar::add_extension(connection).await;
+    Ok(())
 }
