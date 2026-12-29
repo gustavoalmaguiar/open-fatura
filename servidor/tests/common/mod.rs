@@ -245,7 +245,7 @@ impl Server {
         assert!(stop.status().unwrap().success());
         let start = Instant::now();
         while self.process.try_wait().unwrap().is_none() {
-            // It never ended once, and nobody knows why.
+            // A signal that gets there before Postgres can hear it may be lost. `run` says when that happened.
             if start.elapsed().as_secs() >= 20 {
                 let log = fs::read_to_string(self.folder.join("log"));
                 let left = self.processes();
@@ -417,6 +417,15 @@ pub fn signal(which: &str, processes: impl IntoIterator<Item = impl AsRef<OsStr>
 }
 
 fn run(folder: &Path) -> io::Result<Child> {
+    let log = folder.join("log");
+    // A new one each time. After `kill_alone`, a process of the old server can still be writing in its own, and
+    // `restart` would take those words for the ones of this server. It would come back before this server can hear a
+    // signal, and one that whoever runs the tests ignores, as a shell does after `&`, would be lost.
+    if let Err(error) = fs::remove_file(&log)
+        && error.kind() != io::ErrorKind::NotFound
+    {
+        return Err(error);
+    }
     Command::new("postgres")
         .arg("-D")
         .arg(folder.join("data"))
@@ -428,7 +437,7 @@ fn run(folder: &Path) -> io::Result<Child> {
         // In the name of each process, for `processes`.
         .args(["-c", &format!("cluster_name={}", name_of(folder))])
         .stdout(Stdio::null())
-        .stderr(fs::File::create(folder.join("log"))?)
+        .stderr(fs::File::create(log)?)
         .spawn()
 }
 

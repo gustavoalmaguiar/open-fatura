@@ -14,9 +14,10 @@ use open_fatura_servidor_protocol::signing::{SignRequest, SignResponse};
 use sqlx::Executor;
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{FileExt, MetadataExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use tokio::task::JoinSet;
 use tokio::time::{sleep, timeout};
@@ -783,6 +784,34 @@ async fn a_server_that_was_killed_leaves_nothing_behind() {
     assert_eq!(is_there(), before);
     drop(server);
     assert_eq!(is_there(), (false, false));
+}
+
+/// After `kill_alone`, a process of the old server can go on writing in its log. If the test took that for the new one,
+/// it would ask it to stop before it can hear.
+#[tokio::test]
+async fn a_restart_only_listens_to_the_new_postgres() {
+    let mut server = Server::empty().await;
+    let log = server.folder().join("log");
+    let old = std::fs::OpenOptions::new().write(true).open(&log).unwrap();
+    server.crash();
+    let is_done = AtomicBool::new(false);
+    let restarted = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            while !is_done.load(Ordering::Relaxed) {
+                let said = b"LOG:  database system was not properly shut down\n";
+                old.write_all_at(said, 0).unwrap();
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        });
+        let restarted = server.restart_in(Duration::from_secs(10));
+        is_done.store(true, Ordering::Relaxed);
+        restarted
+    });
+    restarted.unwrap();
+    let said = std::fs::read_to_string(&log).unwrap();
+    let first = format!("[{}] LOG:  starting", server.id());
+    assert!(said.contains(&first), "{said}");
+    server.stop();
 }
 
 /// scripts/sabotage.py runs a sabotage again when Postgres ended by itself. One that a test stops isn't that.
