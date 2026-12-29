@@ -1,6 +1,6 @@
 # O contrato entre o servidor e os ecrãs
 
-O que os ecrãs podem pedir, o que o servidor responde e como diz que não. Está escrito uma só vez, em Rust, em [`servidor/contract`](../servidor/contract/src/requests.rs). Os ficheiros de `web/src/contract/` são gerados a partir daí e ficam no Git, para que uma mudança se leia no pull request. O [programa que responde](servidor-http.md) já liga todos os pedidos, menos o PDF dos recibos, mas [nenhuma versão emite ainda](servidor-http.md#quem-produz-o-programa). Ainda não há ecrãs.
+O que os ecrãs podem pedir, o que o servidor responde e como diz que não. Está escrito uma só vez, em Rust, em [`servidor/contract`](../servidor/contract/src/requests.rs). Os ficheiros de `web/src/contract/` são gerados a partir daí e ficam no Git, para que uma mudança se leia no pull request. O [programa que responde](servidor-http.md) já liga todos os pedidos, mas [nenhuma versão emite ainda](servidor-http.md#quem-produz-o-programa). Ainda não há ecrãs.
 
 | Ficheiro | O que tem |
 |---|---|
@@ -521,7 +521,7 @@ Ficam de fora por serem mais recentes, segundo a MDN:
 
 ## O que o servidor HTTP tem de garantir
 
-O contrato não apanha isto sozinho. O [programa](servidor-http.md) já o faz, e os testes dele conferem cada resposta com `Request::is_answer`, exceto o PDF dos recibos:
+O contrato não apanha isto sozinho. O [programa](servidor-http.md) já o faz, e os testes dele conferem cada resposta com `Request::is_answer`:
 
 - que cada pedido responde com o tipo, o código HTTP e os erros da tabela. `Request` obriga a tratar todos os pedidos;
 - que os valores são conferidos depois de `read`, incluindo o carácter U+0000;
@@ -534,8 +534,6 @@ O contrato não apanha isto sozinho. O [programa](servidor-http.md) já o faz, e
 - que os problemas de `saveNote` dizem o lugar no que a pessoa enviou, e não no rascunho que o servidor faz com isso;
 - que dois pedidos com o mesmo identificador de recibo, ao mesmo tempo, dão um só recibo;
 - que `issueReceipt` volta a conferir tudo o que `checkReceipt` disse, porque o que falta receber pode ter mudado entretanto.
-
-Dos recibos, falta ligar o PDF (`printReceipt`).
 
 Ficam de fora os recibos em IVA de caixa ou pedidos por clientes desse regime, registar devoluções e as credenciais de serviços. `/health` não está na tabela, porque nenhum ecrã o usa.
 
