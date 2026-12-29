@@ -242,7 +242,7 @@ fn in_invoice(field: &'static str) -> &'static str {
 
 /// The most that rounding can explain at each rate, between the new invoice and what was left in the lines of the wrong
 /// one.
-const TWO_CENTS: Decimal = Decimal::from_parts(2, 0, 0, false, 2);
+pub(crate) const TWO_CENTS: Decimal = Decimal::from_parts(2, 0, 0, false, 2);
 
 fn number(text: &str) -> Decimal {
     decimal(text).unwrap_or_default()
@@ -854,7 +854,7 @@ impl Issuer {
         for (id, draft) in both.chain([(invoice, draft)]) {
             let issued;
             (tx, issued) = self
-                .issue_in(tx, company, id, &draft, &of_documents)
+                .issue_in(tx, company, id, &draft, &of_documents, None)
                 .await?;
             if let Err(problem) = issued {
                 // Stopping the company saves the transaction, and the note can't stay by itself.

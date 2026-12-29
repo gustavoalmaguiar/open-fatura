@@ -80,6 +80,7 @@ pub(crate) fn refused(error: IssueError, company: Uuid) -> Failure {
         | IssueError::UnsupportedType(_)
         | IssueError::CannotCorrect(_)
         | IssueError::Numbering(_)
+        | IssueError::Original(_)
         | IssueError::Qr(_)
         | IssueError::CustomerMissing
         | IssueError::CannotPrint(_) => Failure::internal("the document can't be as it is"),

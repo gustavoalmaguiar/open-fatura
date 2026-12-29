@@ -154,7 +154,10 @@ impl Issuer {
                     ..FieldProblem::new(ProblemCode::DateBeforeLast, "date")
                 });
             }
-            Err(NumberingError::InvalidDate) => found.add(ProblemCode::Invalid, None, "date"),
+            // There is nothing in the draft to correct: the clock of the server is wrong.
+            Err(NumberingError::InvalidDate | NumberingError::ClockBehindLast) => {
+                found.add(ProblemCode::Invalid, None, "date");
+            }
             Err(NumberingError::SeriesFull) => {
                 found.add(ProblemCode::SeriesFull, None, "series_id");
             }
@@ -305,6 +308,7 @@ fn explain(error: IssueError) -> Result<FieldProblem, IssueError> {
         IssueError::Invalid(_)
         | IssueError::Qr(_)
         | IssueError::Numbering(_)
+        | IssueError::Original(_)
         | IssueError::SeriesClosed
         | IssueError::CustomerMissing
         | IssueError::DraftChanged

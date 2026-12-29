@@ -73,6 +73,12 @@ pub struct Document {
     /// again gets the same page, so the page can't guess which of the two it was from the amounts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exact_amounts: Option<bool>,
+    /// The number and the ATCUD of the document that was lost, if this one took its place (`recover.rs`). The others
+    /// don't have this, and neither does their hash.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovers_number: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovers_atcud: Option<String>,
     pub signature: String,
     pub key_version: u32,
     pub lines: Vec<DocumentLine>,
@@ -822,6 +828,8 @@ mod tests {
             vat: text("3.45"),
             gross: text("33.45"),
             exact_amounts: None,
+            recovers_number: None,
+            recovers_atcud: None,
             signature: text("signature"),
             key_version: 1,
             lines: vec![line, taxed],

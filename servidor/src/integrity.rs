@@ -755,7 +755,7 @@ async fn check_everything(
 
 /// What the log says that there is, and isn't there. It's the only place that knows about the last document of a
 /// series, if the series also forgot it. And what was issued in a series that was closed.
-const LOGGED: [(&str, &str); 4] = [
+const LOGGED: [(&str, &str); 5] = [
     (
         "the log of the documents",
         "select 'the document ' || coalesce(min(a.document_id::text), '?')
@@ -799,6 +799,21 @@ const LOGGED: [(&str, &str); 4] = [
          order by 1 limit 1",
     ),
     (
+        "the recovered documents",
+        "select 'the document ' || d.document_number || ' has the same original as ' || o.document_number
+         from recovered_already() d join recovered_already() o
+             on o.id <> d.id and lower(o.recovers_number) = lower(d.recovers_number)
+         union all
+         select 'the document ' || d.document_number || ' has the same original as ' || o.document_number
+         from recovered_already() d join recovered_already() o
+             on o.id <> d.id and lower(o.recovers_atcud) = lower(d.recovers_atcud)
+         union all
+         select 'the document ' || d.document_number || ' recovers ' || o.document_number || ', which is here'
+         from recovered_already() d join documents o
+             on o.company_id = current_company() and o.document_number = d.recovers_number
+         order by 1 limit 1",
+    ),
+    (
         "the closed series",
         "select 'the document ' || i.document_number || ' was issued after its series was closed'
          from series s join (
@@ -829,6 +844,8 @@ async fn check_series(
                  count(*) filter (
                      where atcud is distinct from s.validation_code || '-' || number
                          or cash_vat is distinct from s.cash_vat
+                         or (recovers_number is null) <> (s.recovers is null)
+                         or extract(year from date) <> s.recovers_year
                  ) as of_another
              from documents where company_id = current_company() and series_id = s.id
          ) d
@@ -935,8 +952,8 @@ async fn changed_document(
     let of_another: i64 = series.try_get("of_another")?;
     if of_another > 0 {
         return Ok(Some(format!(
-            "{of_another} documents of the series {kind} {code} don't have its code from the AT, or its scheme \
-             for VAT"
+            "{of_another} documents of the series {kind} {code} don't have its code from the AT, its scheme for VAT, \
+             or what it recovers"
         )));
     }
     // Whoever issues next compares the clock with this time.

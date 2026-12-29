@@ -7,7 +7,7 @@ Os textos oficiais não respondem a estas perguntas ou deixam mais do que uma le
 | 1 | Chave privada e API | Respondido a 28 de dezembro de 2026: não |
 | 2 | Código aberto | Respondido a 28 de dezembro de 2026, em parte |
 | 3 | Arredondamento e ordem dos documentos | Respondido a 28 de dezembro de 2026. A 3.7 está por enviar |
-| 4 | Horas, falhas e cópias de segurança | Respondido a 28 de dezembro de 2026, menos a 4.6. Da 4.7 à 4.11, por enviar |
+| 4 | Horas, falhas e cópias de segurança | Respondido a 28 de dezembro de 2026, menos a 4.6. Da 4.7 à 4.12, por enviar |
 | 5 | Credenciais, acessos, modelos de impressão e recibos | Respondido a 28 de dezembro de 2026, em parte. Da 5.7 em diante, por enviar |
 | 6 | Modo de formação e ficheiros da AT | Respondido a 28 de dezembro de 2026, em parte. Da 6.7 à 6.13 e a 6.15, por enviar |
 | 7 | Notas de crédito e de débito | Por enviar |
@@ -162,7 +162,10 @@ Lemos que pode emitir logo, porque a lei só pede que o relato exista. Lemos tam
 Por agora, o programa indica os dois a quem tenta emitir, e ainda não há maneira de reabrir uma empresa.
 
 **4.11. Um documento já comunicado, que depois se integra pelo duplicado numa série de recuperação, conta duas vezes no e-Fatura?** O Despacho manda integrar assim os que não estão na cópia reposta (2.5.2). Não encontrámos o que acontece ao que já tinha sido comunicado.
-Por agora, o programa ainda não integra duplicados.
+O programa já sabe integrar faturas, mas ainda não há ecrã nem PDF para isso. Não avisa de que o mês pode já estar comunicado.
+
+**4.12. A série que recupera duplicados é uma por ano da data dos originais? E a hora da gravação pode andar para trás nela?** O Despacho só diz "específica anual" (2.5.2), e manda pôr a data do original (2.5.6), que pode ser anterior à da fatura recuperada antes. Para a hora, só pede uma confirmação (3.4.3).
+Por agora, o ano é o da data dos originais: uma fatura de dezembro recuperada em janeiro vai para a série do ano anterior. A data pode andar para trás. A hora não, nem com confirmação, porque nestas séries a data não diz a ordem. É mais do que a lei pede, e quem ficar com o relógio errado pode abrir outra série. Está em `motor/src/series.rs` e em `servidor/src/recover.rs`.
 
 ## Pedido 5: credenciais, acessos, modelos de impressão e recibos
 

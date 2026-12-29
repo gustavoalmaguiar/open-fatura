@@ -8,10 +8,12 @@ mod common;
 use common::{ADMIN, APP, Company, IssueAsSeen, OWNER, Setup, producer, setup};
 use open_fatura_motor::saft::SaftError;
 use open_fatura_servidor::{
-    Access, AccessError, CancelReceiptRequest, CustomerContent, Document,
-    DocumentWarning as Warning, Export, ExportRequest, Invitation, IssueError, Issuer, Keys,
-    Period, Producer, Receipt, ReceiptContent, ReceiptContentLine, ReceiptContentPayment,
-    ReceiptRequest, ReceiptWarning, ReceiptWithholding, Role, Session, SessionLimits,
+    Access, AccessError, CancelReceiptRequest, CustomerContent, Document, DocumentTax,
+    DocumentWarning as Warning, Export, ExportRequest, Invitation, IssueError, IssueRequest,
+    Issuer, Keys, NewSeries, Original, OriginalError, Period, PrintRequest, PrintingProgram,
+    Producer, Receipt, ReceiptContent, ReceiptContentLine, ReceiptContentPayment, ReceiptRequest,
+    ReceiptWarning, ReceiptWithholding, RecoverRequest, Role, Session, SessionLimits,
+    create_series,
 };
 use sqlx::{AssertSqlSafe, Executor, PgConnection, Row};
 use std::fs;
@@ -1774,4 +1776,176 @@ fn windows_1252(bytes: &[u8]) -> String {
             _ => char::from(byte),
         })
         .collect()
+}
+
+/// Invoices of March and of February that a copy lost, in the order in which someone found them. Whatever is about them
+/// has the number that the customer knows (Despacho n.º 8632/2014, 2.5.7).
+#[tokio::test]
+async fn a_month_has_its_recovered_invoices() {
+    let mut it = setup().await;
+    let series = series_to_recover(&it).await;
+    let mut recovered = Vec::new();
+    for (number, date) in [(7, "2025-03-30"), (5, "2025-02-27"), (6, "2025-03-10")] {
+        recovered.push(recover(&mut it, series, number, date).await);
+    }
+    let notes = it.company.add_series(&mut it.app, "NC", "N").await;
+    let first = recovered[0].id;
+    let note = it
+        .company
+        .note(&mut it.app, notes, first, &[(1, "1", "10.01")]);
+    let note = note.await;
+    let note = issue_draft(&mut it, note, "2025-03-31", "").await;
+
+    let receipts = it.company.add_series(&mut it.app, "RG", "G").await;
+    let paid = [(&recovered[2], "50")];
+    let receipt = receive(&it, receipts, "2025-03-31", &paid, &["TB 50"]).await;
+
+    let march = Period::Month {
+        year: 2025,
+        month: 3,
+    };
+    let (_, xml) = export(&it, march).await.unwrap();
+    assert_eq!(all(&xml, "InvoiceNo"), ["FT R/1", "FT R/3", "NC N/1"]);
+    assert_eq!(all(&xml, "SourceBilling"), ["M", "M", "P"]);
+    let references = all(&xml, "Reference");
+    assert!(
+        !references.is_empty() && references.iter().all(|it| *it == "FT Z/7"),
+        "{references:?}"
+    );
+    assert_eq!(all(&xml, "OriginatingON"), ["FT Z/6"]);
+    let february = Period::Month {
+        year: 2025,
+        month: 2,
+    };
+    let (_, xml) = export(&it, february).await.unwrap();
+    assert_eq!(all(&xml, "InvoiceNo"), ["FT R/2"]);
+    let (_, xml) = export(&it, Period::Year(2025)).await.unwrap();
+    assert_eq!(all(&xml, "InvoiceNo").len(), 4);
+
+    // On paper, each of these needs words that nothing writes yet. There is no program here to draw them, so whoever gets
+    // that far hears something else.
+    let program = PrintingProgram::new(it.server.folder().join("nothing"));
+    let kept = it.issue().await;
+    let of = |document| PrintRequest {
+        company: it.company.id,
+        session: &it.company.ana,
+        document,
+    };
+    for (document, is_recovered) in [(recovered[0].id, true), (note.id, true), (kept.id, false)] {
+        let refused = it.issuer.print(&program, of(document)).await.unwrap_err();
+        let why = matches!(refused, IssueError::Original(OriginalError::CannotPrint));
+        assert_eq!(why, is_recovered, "{refused:?}");
+    }
+    let refused = it
+        .issuer
+        .print_receipt(&program, of(receipt.id))
+        .await
+        .unwrap_err();
+    let why = matches!(refused, IssueError::Original(OriginalError::CannotPrint));
+    assert!(why, "{refused:?}");
+}
+
+/// After a copy was put back, of documents of 2025.
+async fn series_to_recover(it: &Setup) -> Uuid {
+    let mut admin = it.server.connect(ADMIN).await;
+    let put_back = "insert into restorations (company_id, number, done_by, series)
+        select id, 1, 'Quem gere', '[]' from companies";
+    admin.execute(put_back).await.unwrap();
+    let new = NewSeries {
+        kind: "FT",
+        code: "R",
+        validation_code: None,
+        cash_vat: false,
+        recovers_year: Some(2025),
+    };
+    let mut owner = it.server.connect(OWNER).await;
+    create_series(&mut owner, it.company.id, new).await.unwrap()
+}
+
+async fn recover(it: &mut Setup, series: Uuid, number: u32, date: &str) -> Document {
+    recover_as(it, series, number, date, |_| {}).await
+}
+
+async fn recover_as(
+    it: &mut Setup,
+    series: Uuid,
+    number: u32,
+    date: &str,
+    as_on_paper: impl FnOnce(&mut Original),
+) -> Document {
+    let draft = it.company.draft(&mut it.app).await;
+    let change = format!("update drafts set date = '{date}', series_id = '{series}'");
+    it.company.run(&mut it.app, &change).await.unwrap();
+    let session = &it.company.chefe;
+    let shown = it.issuer.draft(it.company.id, session, draft).await;
+    let shown = shown.unwrap();
+    let mut original = Original {
+        issuer_nif: "599999993".into(),
+        number: format!("FT Z/{number}"),
+        atcud: format!("ABCD1234-{number}"),
+        customer_nif: "599999993".into(),
+        cash_vat: false,
+        vat: "24.15".into(),
+        gross: "129.17".into(),
+        is_of_a_new_series: true,
+        taxes: None,
+    };
+    as_on_paper(&mut original);
+    let seen = shown.fingerprint();
+    let issue = IssueRequest {
+        session,
+        ..it.company.request(draft, &seen)
+    };
+    let request = RecoverRequest {
+        issue,
+        original: &original,
+    };
+    it.issuer.recover(request).await.unwrap().document
+}
+
+/// The file has the last address that the customer had, and an old duplicate has an old one.
+#[tokio::test]
+async fn an_old_duplicate_does_not_move_the_customer() {
+    let mut it = setup().await;
+    let last = issue(
+        &mut it,
+        "2025-06-01",
+        "update customers set address = 'Rua Nova'",
+    )
+    .await;
+    let series = series_to_recover(&it).await;
+    let before = "update customers set address = 'Rua Antiga'; update products set kind = 'P'";
+    it.company.run(&mut it.app, before).await.unwrap();
+    let old = recover(&mut it, series, 5, "2025-02-27").await;
+    let (_, text) = export(&it, Period::Year(2025)).await.unwrap();
+    for document in [&last, &old] {
+        assert_eq!(customer_of(&text, document)[2], "Rua Nova");
+    }
+    // Nor the type of what it sold.
+    assert_eq!(all(&text, "ProductType"), ["S"]);
+}
+
+/// The schema takes the totals of a duplicate that adds up to something else.
+#[tokio::test]
+async fn a_file_has_the_totals_of_the_duplicate() {
+    let mut it = setup().await;
+    let series = series_to_recover(&it).await;
+    let old = |original: &mut Original| {
+        (original.vat, original.gross) = ("24.16".into(), "129.18".into());
+        original.taxes = Some(vec![DocumentTax {
+            tax_region: "PT".into(),
+            vat_category: "NOR".into(),
+            vat_percent: "23".into(),
+            base: "105.02".into(),
+            vat: "24.16".into(),
+        }]);
+    };
+    recover_as(&mut it, series, 5, "2025-02-27", old).await;
+    let (_, text) = export(&it, Period::Year(2025)).await.unwrap();
+    let of = |name| all(&text, name);
+    assert_eq!(of("GrossTotal"), ["129.18"]);
+    assert_eq!(
+        (of("NetTotal"), of("TaxPayable")),
+        (vec!["105.02"], vec!["24.16"])
+    );
 }

@@ -388,6 +388,7 @@ async fn a_series_after_a_copy_has_another_code() {
         code,
         validation_code: None,
         cash_vat: false,
+        recovers_year: None,
     };
     let given = "select validation_code from series where code = ";
     let file = dump(&it, "copy");

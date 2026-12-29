@@ -6,6 +6,7 @@ use crate::integrity::{Keys, Problem, Stored};
 use crate::letters::{blank_field, unprintable};
 use crate::print::PrintingError;
 use crate::problem::FieldProblem;
+use crate::recover::{Original, OriginalError, log_original};
 use crate::rows::Rows;
 use crate::saft::{is_generated, product, with_invoice};
 use crate::signer::{SignerError, SigningProgram};
@@ -74,6 +75,8 @@ pub enum IssueError {
         details: Vec<FieldProblem>,
     },
     Numbering(NumberingError),
+    /// It can't take the place of a document that was lost.
+    Original(OriginalError),
     /// Something in the draft isn't valid. It has the SAF-T name of the field.
     Invalid(SaftError),
     /// The document would be left without a QR code.
@@ -270,6 +273,7 @@ impl fmt::Display for IssueError {
                 f.write_str("the date, the clock or a VAT rate needs confirmation")
             }
             Self::Numbering(error) => error.fmt(f),
+            Self::Original(error) => error.fmt(f),
             Self::Invalid(error) => error.fmt(f),
             Self::Qr(error) => error.fmt(f),
             Self::Signer(error) => error.fmt(f),
@@ -467,6 +471,14 @@ impl Issuer {
     /// The number, the time, the signature and the saving are in the same transaction, with the
     /// series locked. If anything fails, nothing is saved and the number isn't used.
     pub async fn issue(&self, request: IssueRequest<'_>) -> Result<Issued, IssueError> {
+        self.issue_or_recover(request, None).await
+    }
+
+    pub(crate) async fn issue_or_recover(
+        &self,
+        request: IssueRequest<'_>,
+        original: Option<&Original>,
+    ) -> Result<Issued, IssueError> {
         let IssueRequest {
             company,
             session,
@@ -485,7 +497,7 @@ impl Issuer {
             return Err(IssueError::DraftChanged);
         }
         let (tx, document) = self
-            .issue_in(tx, company, draft, &content, request.confirmed)
+            .issue_in(tx, company, draft, &content, request.confirmed, original)
             .await?;
         let document = match document {
             Ok(document) => document,
@@ -509,6 +521,7 @@ impl Issuer {
         draft: Uuid,
         content: &Draft,
         confirmed: &[DocumentWarning],
+        original: Option<&Original>,
     ) -> Result<(Transaction<'static, Postgres>, Result<Document, Problem>), IssueError> {
         if !self.producer.is_known() {
             return Err(IssueError::NoProducer);
@@ -531,7 +544,11 @@ impl Issuer {
         }
         content.check_corrections()?;
         let lines = content.motor_lines()?;
-        let totals = content.totals(&lines).map_err(SaftError::from)?;
+        let worked_out = content.totals(&lines).map_err(SaftError::from)?;
+        let totals = match original {
+            None => worked_out.clone(),
+            Some(original) => original.totals(&worked_out).map_err(IssueError::Original)?,
+        };
 
         let series = Series::lock(&mut tx, content.series_id).await?;
         if series.stopped {
@@ -554,7 +571,23 @@ impl Issuer {
             )
             .await?;
         let mut warnings = warnings;
-        warnings.extend(from_a_copy(&mut tx, draft).await?);
+        let mut is_known = false;
+        match original {
+            Some(original) => {
+                is_known = original
+                    .check(&mut tx, &series, content, &document, &mut warnings)
+                    .await?;
+                document.recovers_number = Some(original.number.clone());
+                document.recovers_atcud = Some(original.atcud.clone());
+                // Again, because SAF-T has the number of the original too.
+                with_invoice(&document, None, &lines, &totals, |invoice| invoice.check())?;
+            }
+            None if series.recovers_year.is_some() => {
+                return Err(IssueError::Original(OriginalError::Missing));
+            }
+            // It may be the draft of something that was lost, and whoever recovers it knows.
+            None => warnings.extend(from_a_copy(&mut tx, draft).await?),
+        }
         confirm(&warnings, confirmed)?;
 
         let fields = SignedFields {
@@ -576,6 +609,10 @@ impl Issuer {
             .await?;
         let user_code = &document.user_code;
         log_confirmed(&mut tx, company, user_code, draft, &warnings).await?;
+        if let Some(original) = original {
+            let both = [&worked_out, &totals];
+            log_original(&mut tx, original, &document, is_known, both).await?;
+        }
         if content.charges_final_consumer(&document.document_number) {
             sqlx::query(
                 "insert into audit_log (company_id, user_code, action, details)
@@ -995,6 +1032,8 @@ pub(crate) struct Series {
     /// Only [`Self::check_last`] gives it, after checking it.
     pub last_document: Option<Json<serde_json::Value>>,
     pub signature_before_last: Option<String>,
+    /// The year of the documents that it recovers, if it's only for them.
+    pub recovers_year: Option<i16>,
 }
 
 impl Series {
@@ -1011,7 +1050,7 @@ impl Series {
     pub async fn read(tx: &mut PgConnection, series: Uuid) -> Result<Self, sqlx::Error> {
         let row = sqlx::query(
             "select session_code() as user_code, s.kind, s.code, s.validation_code, s.last_number,
-                 s.closed_at is not null as closed,
+                 s.closed_at is not null as closed, s.recovers_year,
                  exists (
                      select from integrity_failures f
                      where f.company_id = current_company() and f.closed_at is null
@@ -1050,6 +1089,7 @@ impl Series {
             code: row.try_get("code")?,
             validation_code: row.try_get("validation_code")?,
             last_number: row.try_get("last_number")?,
+            recovers_year: row.try_get("recovers_year")?,
             closed: row.try_get("closed")?,
             stopped: row.try_get("stopped")?,
             now: row.try_get("now")?,
@@ -1101,7 +1141,11 @@ impl Series {
             today,
             now: self.now,
         };
-        state.next(date.unwrap_or(today), clock)
+        let date = date.unwrap_or(today);
+        match self.recovers_year {
+            None => state.next(date, clock),
+            Some(_) => state.next_recovered(date, clock),
+        }
     }
 
     /// The next document of the series, still without a signature.
@@ -1199,6 +1243,8 @@ impl Series {
             net: totals.net.to_string(),
             vat: totals.vat.to_string(),
             gross: totals.gross.to_string(),
+            recovers_number: None,
+            recovers_atcud: None,
             exact_amounts: Some(true),
             signature: String::new(),
             key_version: 0,

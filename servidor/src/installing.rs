@@ -8,6 +8,7 @@ use crate::access::{
 use crate::letters::is_blank;
 use crate::problem::{FieldProblem, ProblemCode, check_letters, text_in, text_problem};
 use crate::receipt::RECEIPT;
+use open_fatura_motor::saft::InvoiceType;
 use open_fatura_motor::{is_likely_nif, is_series_identifier};
 use sqlx::postgres::PgConnection;
 use sqlx::{Connection, Postgres, Transaction};
@@ -170,6 +171,8 @@ pub struct NewSeries<'a> {
     pub validation_code: Option<&'a str>,
     /// Cash accounting scheme for VAT.
     pub cash_vat: bool,
+    /// Only for documents that a copy lost, with dates in this year (Despacho n.º 8632/2014, 2.5.2).
+    pub recovers_year: Option<i16>,
 }
 
 /// Everything that is wrong in a series before it's created. The fields have the names of [`NewSeries`].
@@ -196,6 +199,10 @@ pub fn check_series(series: NewSeries<'_>) -> Vec<FieldProblem> {
     if series.kind == RECEIPT && series.cash_vat {
         problems.push(FieldProblem::new(ProblemCode::Invalid, "cash_vat"));
     }
+    // Notes and receipts aren't supported yet.
+    if series.recovers_year.is_some() && series.kind != InvoiceType::Invoice.code() {
+        problems.push(FieldProblem::new(ProblemCode::Invalid, "recovers_year"));
+    }
     problems
 }
 
@@ -214,8 +221,11 @@ impl From<sqlx::Error> for SeriesError {
     fn from(error: sqlx::Error) -> Self {
         let rule = error.as_database_error().and_then(|it| it.constraint());
         match rule {
-            Some("series_code") => Self::CodeTaken,
-            Some("series_company_id_validation_code_key") => Self::ValidationCodeTaken,
+            // A recovered document is of a series that the copy lost, and it counts as if it was here.
+            Some("series_code" | "series_was_lost") => Self::CodeTaken,
+            Some("series_company_id_validation_code_key" | "validation_code_was_lost") => {
+                Self::ValidationCodeTaken
+            }
             _ => Self::Database(error),
         }
     }
@@ -252,11 +262,11 @@ pub async fn create_series(
         return Err(SeriesError::CodeTaken);
     }
     let id: Uuid = sqlx::query_scalar(
-        "insert into series (company_id, kind, code, validation_code, cash_vat)
+        "insert into series (company_id, kind, code, validation_code, cash_vat, recovers, recovers_year)
          values (current_company(), $1, $2, coalesce($3, (
              -- At random, because a copy that was put back doesn't know the ones that were made after it.
              select $5 || $1 || upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 12))
-         )), $4)
+         )), $4, case when $6::smallint is not null then 'duplicates' end, $6)
          returning id",
     )
     .bind(series.kind)
@@ -264,6 +274,7 @@ pub async fn create_series(
     .bind(series.validation_code)
     .bind(series.cash_vat)
     .bind(FOR_TRAINING)
+    .bind(series.recovers_year)
     .fetch_one(&mut *tx)
     .await?;
     sqlx::query(
@@ -271,7 +282,8 @@ pub async fn create_series(
              current_company(), 'created a series',
              -- The check compares all of it with the series. The names are the ones of its columns.
              (select jsonb_build_object('series_id', id, 'kind', kind, 'code', code, 'training', training,
-                 'validation_code', validation_code, 'cash_vat', cash_vat)
+                 'validation_code', validation_code, 'cash_vat', cash_vat, 'recovers', recovers,
+                 'recovers_year', recovers_year)
               from series where company_id = current_company() and id = $1)
          )",
     )

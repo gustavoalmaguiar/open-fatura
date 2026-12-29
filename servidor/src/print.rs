@@ -4,6 +4,7 @@ use crate::document::{Document, DocumentLine, Issued, Settled, kind_of, totals_a
 use crate::integrity::Stored;
 use crate::issue::{FINAL_CONSUMER, FINAL_CONSUMER_NIF, IssueError, Issuer, qr_message, refuse};
 use crate::receipt::{IssuedReceipt, Receipt, StoredReceipt, is_item};
+use crate::recover::OriginalError;
 use crate::saft::decimal;
 use open_fatura_motor::saft::{Address, Customer, InvoiceType, SaftError};
 use open_fatura_motor::{Decimal, parse_decimal, printed_characters, to_cents};
@@ -312,6 +313,35 @@ impl Issuer {
             Ok(paper) => paper,
             Err(problem) => return Err(refuse(tx, company, problem).await?),
         };
+        // A recovered one has to say `Cópia do documento original - FTD FT A/6` (Despacho n.º 8632/2014, 2.2.10), and
+        // whatever is about it has the number of the original (2.5.7). Nothing here writes that yet, and what the
+        // original says never changes. So nothing comes out until then.
+        let is_about_a_recovered_one: bool = sqlx::query_scalar(
+            "select exists (
+                 select from documents d
+                 where d.company_id = current_company() and d.recovers_number is not null and (
+                     d.id = $1
+                     or exists (
+                         select from documents o where o.company_id = current_company() and o.id = $1
+                             and o.replaces_document_id = d.id
+                     )
+                     or exists (
+                         select from document_lines l where l.company_id = current_company()
+                             and l.document_id = $1 and l.corrects_document_id = d.id
+                     )
+                     or exists (
+                         select from receipt_lines l where l.company_id = current_company()
+                             and l.receipt_id = $1 and l.document_id = d.id
+                     )
+                 )
+             )",
+        )
+        .bind(document)
+        .fetch_one(&mut *tx)
+        .await?;
+        if is_about_a_recovered_one {
+            return Err(IssueError::Original(OriginalError::CannotPrint));
+        }
         // A receipt and a document can have the same identifier.
         let printed = match kind {
             Kind::Document => {
