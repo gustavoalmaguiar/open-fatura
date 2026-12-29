@@ -303,11 +303,10 @@ impl Server {
         self.was_stopped = false;
         loop {
             let ended = self.process.try_wait().unwrap();
-            let log = fs::read_to_string(self.folder.join("log")).unwrap();
-            // It only gets to say this after it takes the place of the old one.
-            if ended.is_none() && log.contains("database system was") {
+            if ended.is_none() && self.has_started() {
                 return Ok(());
             }
+            let log = fs::read_to_string(self.folder.join("log")).unwrap();
             let is_late = start.elapsed() >= limit;
             if ended.is_some() || is_late {
                 let how = ended.map_or("still starting".into(), |it| it.to_string());
@@ -323,7 +322,7 @@ impl Server {
             if is_late {
                 if ended.is_none() {
                     // It could still start, and the next one would find it there, with the data.
-                    self.kill();
+                    self.give_up().unwrap_or_else(|why| panic!("{why}"));
                 }
                 let left = self.processes();
                 return Err(format!(
@@ -338,6 +337,26 @@ impl Server {
         }
     }
 
+    /// It only gets to say this after it takes the place of the old one.
+    fn has_started(&self) -> bool {
+        let log = fs::read_to_string(self.folder.join("log"));
+        log.is_ok_and(|log| log.contains("database system was"))
+    }
+
+    /// Ends the last attempt, which is still starting. Killed half way, it can leave memory that nobody finds any more,
+    /// or an empty lock file, and then no other server starts there. So it starts first, or ends by itself.
+    fn give_up(&mut self) -> Result<(), String> {
+        self.was_stopped = true;
+        let start = Instant::now();
+        while start.elapsed().as_secs() < 10 && !self.has_started() {
+            if self.process.try_wait().unwrap().is_some() {
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        self.quit()
+    }
+
     /// Whether another server took the place of the one that was killed, or why that one didn't stop. A test may be
     /// failing already, so this can't panic.
     fn take_back(&mut self) -> Result<bool, String> {
@@ -350,8 +369,7 @@ impl Server {
                 };
                 self.process = process;
             }
-            let log = fs::read_to_string(self.folder.join("log"));
-            if log.is_ok_and(|log| log.contains("database system was")) {
+            if self.has_started() {
                 return self.quit().map(|()| true);
             }
             std::thread::sleep(Duration::from_millis(1));

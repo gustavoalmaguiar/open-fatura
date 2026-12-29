@@ -229,7 +229,7 @@ A mesma pergunta manda guardar o original no arquivo de quem o emitiu. O program
 
 **O que o registo do original não garante:**
 
-- **Depois de repor uma cópia de segurança, "nunca saiu" pode não ser verdade.** O que se registou depois da cópia perdeu-se. Um original que saiu nesse intervalo parece que nunca saiu: ninguém pergunta por ele ao anular, e o PDF seguinte volta a dizer que é o original. Antes de anular, quem repôs a cópia tem de perguntar ao cliente. Se ele o tinha e já o devolveu ou apagou, a anulação aceita que a pessoa o diga, e o registo guarda-o com `not in this log`.
+- **Depois de repor uma cópia, conta-se que todos os originais já saíram.** O que se registou depois dela perdeu-se, por isso o `use-restored-copy` marca-os: o PDF seguinte é uma 2.ª via, e ao anular pergunta-se sempre pelo original. Se afinal nunca tinha saído, o cliente também não o tem, e a pessoa pode confirmá-lo.
 - **Nas anulações anteriores à migração `0024_cancelled_original.sql`, a confirmação pode ser falsa.** O registo dizia sempre que o cliente não tinha o original, mesmo que ninguém o tivesse descarregado. Essas linhas não mudam, porque `audit_log` não se altera. Para saber se havia original, procura-se `printed the original` do mesmo documento, ou `printed the original receipt` do mesmo recibo. Antes da `0021_receipt_originals.sql`, os recibos não tinham PDF, por isso nenhum tinha original.
 - **Não distingue "nunca lhe chegou" de "devolveu".** Nos dois casos diz só que o cliente não tem o original.
 
