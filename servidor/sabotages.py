@@ -1499,7 +1499,7 @@ SABOTAGES = [
     ("an amount is divided between two lines", "servidor/src/print.rs", "money(amount).replace(' ', \"\\u{a0}\")", "money(amount)", ["--lib"]),
     ("a receipt says that the tax was paid to the company", "servidor/src/print.rs", "false => \"Liquidado neste recibo\",", "false => \"Pago neste recibo\",", ["--lib"]),
     ("an old receipt has other words in the second copy", "servidor/src/print.rs", "true => \"Pago neste recibo\",", "true => \"Liquidado neste recibo\",", ["--lib"]),
-    ("the update refuses receipts without tax", "servidor/migrations/0027_withheld_lines.sql", "begin\n    alter table receipt_withholdings add column", "begin\n    if exists (select from receipts) then raise not_null_violation; end if;\n    alter table receipt_withholdings add column", ["--test", "receipts"]),
+    ("the update refuses receipts without tax", "servidor/migrations/0027_withheld_lines.sql", "begin\n    alter table receipt_withholdings add column", "begin\n    if pg_relation_size('receipts') > 0 then raise not_null_violation; end if;\n    alter table receipt_withholdings add column", ["--test", "receipts"]),
     ("nobody says how many documents fit in a receipt", "servidor/http/src/asked.rs", "Request::CheckReceipt | Request::IssueReceipt => LONG_RECEIPT,", "Request::CheckReceipt => LONG_RECEIPT,", ["--lib"]),
     ("a change in what is outstanding looks like another refusal", "servidor/http/src/receipts.rs", "ReceiptError::Changed => Code::ReceiptChanged.into()", "ReceiptError::Changed => Code::AlreadyIssued.into()", ["-p", "open-fatura-servidor-http", "--lib", "receiving"]),
     ("receipt with less than a cent", "servidor/src/receipt.rs", "    if amount.scale() > 2 {\n", "    if false && amount.scale() > 2 {\n", ["--test", "receipts"]),
