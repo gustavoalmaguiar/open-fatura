@@ -7,7 +7,7 @@ Está em [`servidor/http`](../servidor/http/src/app.rs) e chama-se `open-fatura`
 
 ## Experimentar
 
-**Só para desenvolver, com dados inventados: não serve a nenhuma empresa, nem para formação.** O programa não está certificado pela AT e não emite nada. **Com estes passos crias a primeira empresa e o administrador dela entra, e não mais longe:** ainda não há ecrãs, por isso os pedidos fazem-se com o `curl`. Para ver uma fatura de formação, segue depois [estes passos](#emitir-uma-fatura-de-formação).
+**Só para desenvolver, com dados inventados: não serve a nenhuma empresa, nem para formação.** O programa não está certificado pela AT e não emite nada. **Com estes passos crias a primeira empresa e o administrador dela entra, e não mais longe:** os pedidos fazem-se com o `curl`. Para experimentar no browser, há [um comando que liga tudo](#os-ecrãs). Para ver uma fatura de formação, segue depois [estes passos](#emitir-uma-fatura-de-formação).
 
 **Antes de começar**, precisas de Linux ou macOS e disto:
 
@@ -111,14 +111,14 @@ Está em [`servidor/http`](../servidor/http/src/app.rs) e chama-se `open-fatura`
 
    Está pronto quando escrever `ready at 127.0.0.1:8080`, e `curl -i http://localhost:8080/health` responde `200`.
 
-7. Quando houver ecrãs, o administrador faz isto no browser. Por agora, faz-se com o `curl`. Noutro terminal, também na pasta do código, corre estes dois comandos, um de cada vez. O primeiro espera pelo código e o segundo pela palavra-passe, que não aparece no ecrã nem fica no histórico do terminal. Ela precisa de pelo menos 15 caracteres e, só por causa destes comandos, não pode ter `"` nem `\`:
+7. Com [os ecrãs](#os-ecrãs), o administrador faz isto no browser. Aqui faz-se com o `curl`. Noutro terminal, também na pasta do código, corre estes dois comandos, um de cada vez. O primeiro espera pelo código e o segundo pela palavra-passe, que não aparece no ecrã nem fica no histórico do terminal. Ela precisa de pelo menos 15 caracteres e, só por causa destes comandos, não pode ter `"` nem `\`:
 
    ```sh
    read -r CODIGO
    read -rs PALAVRA
    ```
 
-   O `create-company` mostrou também o endereço onde se usa o código, `/empresas/…/codigo`. É para quando houver ecrãs, e por agora não abre nada. O que se usa aqui tem o mesmo identificador:
+   O `create-company` mostrou também o endereço onde se usa o código, `/empresas/…/codigo`. Abre-se no browser quando há [ecrãs](#os-ecrãs), que este guia não instala. O que se usa aqui tem o mesmo identificador:
 
    ```sh
    EMPRESA=http://localhost:8080/app/companies/<identificador da empresa>
@@ -668,7 +668,43 @@ A resposta leva [`X-Accel-Buffering: no`](https://nginx.org/en/docs/http/ngx_htt
 
 ## Os ecrãs
 
-Lê-os da pasta ao arrancar e ficam em memória. Nenhum endereço consegue abrir outro ficheiro, e atualizar a pasta não mistura duas versões: é preciso reiniciar. Um endereço que não é de um ficheiro recebe `index.html`, e um ficheiro que não existe recebe `not_found`. O que está em `/assets/` fica no browser para sempre, e tem de ter um resumo do conteúdo no nome, como faz o Vite.
+Estão em [`web/`](../web/src/app.tsx). Por agora servem para uma coisa só: entrar, escolher a empresa, escrever uma fatura, emiti-la e descarregar o PDF. Notas, recibos, anulações e gestão de pessoas ainda só se fazem por pedidos. **Este comando compila o que falta, cria três empresas inventadas e diz o endereço e a palavra-passe:**
+
+```sh
+scripts/try-screens.py
+```
+
+Com `--empty`, há uma só empresa, sem clientes nem faturas, e o comando dá o código do administrador e o endereço onde se usa, como numa instalação nova. Ctrl-C pára tudo e apaga os dados, que estão numa pasta nova em `/tmp`. Com `--keep`, ficam lá.
+
+| O que os ecrãs fazem | Porquê |
+|---|---|
+| Dizem todos que é só para desenvolver, com dados inventados, também enquanto abrem e quando falham. O aviso está na raiz da página, e os percursos procuram-no em cada imagem que ela desenha | Ninguém pode usar o programa antes da certificação, nem para experimentar |
+| Não guardam nada no browser. O que se escreve grava-se no servidor, e o que ainda não se gravou só existe nessa página | Num computador partilhado, a pessoa seguinte via os clientes da anterior |
+| O que falta gravar continua a gravar-se noutra empresa ou na lista delas, até a pessoa sair. Só se diz alguma coisa se não se conseguir, ou se a página for fechar | O botão "Voltar" do browser não avisa ninguém antes de mudar de página |
+| O endereço diz a empresa, o rascunho e se está em revisão. Quando não se sabe se uma fatura saiu, também o diz | Recarregar ou voltar atrás não perde nada, e ninguém começa outra fatura da mesma venda |
+| Se a sessão acabar a meio, a pessoa entra outra vez por cima, e o que escreveu está lá. Só se for a mesma | Entrar outra pessoa nunca continua o trabalho da primeira |
+| Conferem quem está a usar antes de cada tentativa de emitir. Não haver resposta não conta como "é a mesma pessoa" | O nome de quem emite fica no documento para sempre |
+| Dizem em cada pedido de que entrada são. Se alguém entrar na mesma empresa noutro separador, também a mesma pessoa, param, escondem o que lá está e mostram os nomes, que voltam a ler antes de cada escolha | Os separadores partilham a sessão, e só quem está à frente do ecrã sabe quem é |
+| Quem continua com outro nome começa sempre do início | O endereço podia ser o de uma venda por emitir de quem lá estava antes |
+| Os separadores avisam-se uns aos outros de que a sessão mudou, sem dizer de quem é nem guardar nada | Com duas janelas lado a lado, os dados de uma pessoa ficavam à vista da seguinte |
+| Tratam cada empresa à parte. O que acontece à sessão de uma não mexe nas outras, e a lista diz com que nome se está em cada uma | O mesmo nome em duas empresas são duas contas, e no mesmo browser podem estar duas pessoas |
+| Quando a pesquisa só encontra nomes parecidos, dizem-no, e o Enter não escolhe nenhum sem alguém o marcar com as setas. Cada cliente mostra o NIF e a localidade | Faturava-se a quem tem um nome parecido, e uma fatura não se desfaz |
+| O Enter só escolhe o que está marcado na lista, e nada está marcado antes de ela chegar | Escolhia-se o que ninguém tinha visto |
+| Uma resposta que chegue tarde não troca o que a pessoa já escolheu, nem a leva para outro ecrã. Passa tudo por [`turn.ts`](../web/src/parts/turn.ts), e [um teste](../web/src/turn-rule.test.ts) falha se alguma ficar de fora | Numa rede lenta, faturava-se a outro cliente |
+| Quem desiste de criar uma ficha a meio do pedido fica a saber que ela pode existir. Criá-la outra vez não faz duas | O pedido que já partiu não se chama de volta |
+| Quem sai da revisão sem resposta pára as tentativas, saia por onde sair. Ao voltar, vê se o documento saiu antes de poder escrever, e não o pede outra vez enquanto o primeiro pedido vai a caminho | A fatura emitia-se depois, já com outra coisa escrita no rascunho |
+| Se um documento sair enquanto alguém escreve nele, mostram o que tinha escrito, para copiar | O que se escreveu depois não está no documento, e já não há onde o gravar |
+| Ao sair de uma empresa, dizem onde ainda há sessão aberta neste browser, e deixam sair de todas | Quem se levanta depois de sair pode pensar que saiu das outras |
+| Ao sair de todas, dizem se alguma não respondeu | A sessão dela continua no browser, e quem se levanta de um computador partilhado tem de o saber |
+| A quem foi retirado da empresa, dizem isso, e deixam copiar o que não se gravou | Pedir-lhe que entre outra vez era mandá-lo tentar o que nunca funciona |
+| Se algo mudar depois da revisão, dizem o quê, e só emitem depois de a pessoa marcar que viu a versão nova | Um segundo toque no mesmo botão não é uma revisão |
+| Só mostram contas feitas pelo servidor. Enquanto não chegam, dizem "A calcular…" | Um total antigo ao lado de um preço novo é um engano à espera de acontecer |
+| Comparam com a última fatura do mesmo cliente, e avisam do que for muito diferente | É onde se vê um preço com um zero a mais. Nunca impede de emitir |
+| Só mudam sozinhos o mês numa descrição quando não pode ser outra coisa | "Rua 5 de Outubro" não é o mês do trabalho. A regra está em [`months.ts`](../web/src/draft/months.ts) |
+
+Quem sabe de sessões e de empresas é só `web/src/session/`, e todos os textos estão em `web/src/texts/`.
+
+O servidor lê os ficheiros da pasta ao arrancar e ficam em memória. Nenhum endereço consegue abrir outro ficheiro, e atualizar a pasta não mistura duas versões: é preciso reiniciar. Um endereço que não é de um ficheiro recebe `index.html`, e um ficheiro que não existe recebe `not_found`. O que está em `/assets/` fica no browser para sempre, e tem de ter um resumo do conteúdo no nome, como faz o Vite.
 
 A política de segurança (`Content-Security-Policy`) só deixa correr ficheiros do próprio endereço, sem scripts nem estilos escritos na página. Quem puser o motor em WebAssembly nos ecrãs tem de juntar `'wasm-unsafe-eval'`.
 
@@ -832,6 +868,9 @@ Todos os pedidos estão ligados. Falta ainda:
 
 - [os dados do produtor](#quem-produz-o-programa), sem os quais nada se emite;
 - um contacto de quem gere a instalação, configurado por quem a aloja, para o ecrã de entrada e as recusas que mandam falar com essa pessoa (`code_for_oneself`, `company_unavailable`, `company_stopped`, `key_reused`, `key_not_proved`). Por agora, os textos só dizem "quem gere esta instalação" ou "quem gere o programa";
+- quando uma empresa volta a abrir, gravar logo o que se escreveu entretanto. Por agora, só se grava ao mexer no rascunho, ao rever ou ao ir à lista;
+- avisar do mês também quando a descrição tem o número de um contrato ou de uma proposta. "Contrato n.º 11/2026 - dezembro", repetido em janeiro, não dá aviso nenhum;
+- experimentar os ecrãs com um gestor de palavras-passe a sério, com duas empresas onde a mesma pessoa tem o mesmo nome. Todas ficam no mesmo endereço, e ele pode propor numa a palavra-passe da outra. Se o fizer, juntar o NIF ao nome no campo que ele guarda não chega: ao entrar, devolvia os dois juntos, e o servidor só espera o nome;
 - recuperar para o programa as faturas passadas em impressos enquanto ele não podia emitir (Despacho, 2.4);
 - voltar a abrir uma empresa que parou. A lei só o permite depois de o produtor fazer o relato técnico, que se envia à AT pelo e-Balcão ([dúvida 4.5](duvidas-at.md)), e hoje o programa não consegue saber se foi ele que o fez: um comando que aceitasse qualquer texto servia para esconder uma alteração. Falta:
   - o produtor assinar cada relato, com uma chave que não seja a das faturas, a dizer a empresa e as falhas a que responde;

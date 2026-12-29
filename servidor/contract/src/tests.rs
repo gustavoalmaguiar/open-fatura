@@ -373,6 +373,51 @@ fn examples() -> String {
     all + "}\n"
 }
 
+/// What the screens need to offer the VAT of a line, from the same place that checks it.
+fn tax() -> String {
+    let rates = motor::vat_rates().map(|(region, category, since, percent)| {
+        json!({
+            "tax_region": region.code(),
+            "vat_category": category.code(),
+            "since": since,
+            "vat_percent": percent.to_string(),
+        })
+    });
+    // Issuing refuses the ones of the profit margin schemes, with `margin_scheme`.
+    let reasons = motor::ExemptionReason::all().filter(|it| !it.is_margin_scheme());
+    let reasons = reasons.map(|it| {
+        json!({
+            "code": it.code(),
+            "mention": it.mention(),
+            "law": it.law(),
+            "first_day": it.period().map(|(first, _)| first),
+            "last_day": it.period().map(|(_, last)| last),
+        })
+    });
+    let rows = |rows: Vec<Value>| -> String {
+        let mut all = String::new();
+        for row in rows {
+            writeln!(all, "  {row},").unwrap();
+        }
+        all
+    };
+    format!(
+        "{HEADER}import type {{ Day, Decimal, VatCategory }} from './types.ts'\n\n\
+         export type VatRate = {{\n  tax_region: string\n  vat_category: VatCategory\n  \
+         /** It applies until the next one of the same region and category. */\n  since: Day\n  \
+         vat_percent: Decimal\n}}\n\n\
+         /** The VAT rates in motor/src/rates.rs, which says the law of each one. */\n\
+         export const vatRates: readonly VatRate[] = [\n{}]\n\n\
+         export type ExemptionReason = {{\n  code: string\n  /** What the document says. */\n  \
+         mention: string\n  law: string\n  /** `null`, as the last one, if it applies on any day. */\n  \
+         first_day: Day | null\n  last_day: Day | null\n}}\n\n\
+         /** Why a line has no VAT, from motor/src/exemption.rs. The ones that can't be issued yet aren't here. */\n\
+         export const exemptionReasons: readonly ExemptionReason[] = [\n{}]\n",
+        rows(rates.collect()),
+        rows(reasons.collect()),
+    )
+}
+
 #[test]
 fn the_files_of_the_screens_are_up_to_date() {
     let folder = folder("../../web/src/contract");
@@ -380,6 +425,7 @@ fn the_files_of_the_screens_are_up_to_date() {
         ("codes.ts", codes()),
         ("examples.ts", examples()),
         ("requests.ts", requests()),
+        ("tax.ts", tax()),
         ("types.ts", types()),
     ];
     if env::var_os("UPDATE_CONTRACT").is_some() {

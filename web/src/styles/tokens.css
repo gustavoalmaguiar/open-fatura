@@ -1,0 +1,79 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* Every color, once for each theme. The theme is the one of the system. */
+
+@font-face {
+  font-family: Inter;
+  src: url('../fonts/inter-latin.woff2') format('woff2');
+  font-weight: 100 900;
+  font-display: swap;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
+    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: Inter;
+  src: url('../fonts/inter-latin-ext.woff2') format('woff2');
+  font-weight: 100 900;
+  font-display: swap;
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF,
+    U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+:root {
+  color-scheme: light dark;
+  --page: #fafafa;
+  --surface: #ffffff;
+  --overlay: #ffffff;
+  --divider: #e2e4e7;
+  --text: #18191b;
+  --soft: #5d6166;
+  /* 3:1 against the surface, because it's all that shows where a field is. */
+  --field: #868b92;
+  --act: #1f5fd6;
+  --on-act: #ffffff;
+  --hover: #f1f2f4;
+  --chosen: #e6e8eb;
+  --marked: #e8effb;
+  --warning: #754600;
+  --warning-tint: #fdeccc;
+  --warning-line: #b26b00;
+  --bad: #a3162a;
+  --bad-tint: #fde1e4;
+  --danger: #b4182d;
+  --on-danger: #ffffff;
+  --neutral: #ffffff;
+  --neutral-edge: 0 0 0 1px rgb(0 0 0 / 0.1), 0 1px 2px rgb(0 0 0 / 0.08);
+  --lift: 0 1px 2px rgb(0 0 0 / 0.06), 0 4px 16px rgb(0 0 0 / 0.06);
+  --float: 0 0 0 1px rgb(0 0 0 / 0.06), 0 2px 6px rgb(0 0 0 / 0.08), 0 12px 32px rgb(0 0 0 / 0.16);
+
+  --round: 10px;
+  --quick: 150ms;
+  --out: cubic-bezier(0.19, 1, 0.22, 1);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #000000;
+    --surface: #0e0e10;
+    --overlay: #18181b;
+    --divider: #26262a;
+    --text: #ededef;
+    --soft: #a0a0a8;
+    --field: #6e6e78;
+    --act: #7fabff;
+    --on-act: #0b1730;
+    --hover: #1a1a1d;
+    --chosen: #26262a;
+    --marked: #18243b;
+    --warning: #ffd48a;
+    --warning-tint: #33240a;
+    --warning-line: #ffd48a;
+    --bad: #ffb0b8;
+    --bad-tint: #3d141b;
+    --danger: #ff8f9b;
+    --on-danger: #1d0508;
+    --neutral: #1c1c20;
+    --neutral-edge: 0 0 0 1px rgb(255 255 255 / 0.1);
+    --lift: 0 0 0 1px rgb(255 255 255 / 0.08);
+    --float: 0 0 0 1px rgb(255 255 255 / 0.1), 0 12px 32px rgb(0 0 0 / 0.6);
+  }
+}

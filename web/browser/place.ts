@@ -1,0 +1,304 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// What the journeys need: a browser of their own, with a profile that goes away, and the real program, which
+// scripts/try-screens.py started. Nothing here pretends to be the server. To lose an answer, the request goes
+// there, and only the answer is thrown away.
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { mkdirSync, readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { join } from 'node:path'
+import type { Draft } from '../src/contract/types.ts'
+import { chromium, type Browser, type BrowserContext, type Page, type Route } from 'playwright-core'
+
+const given = process.env.OPEN_FATURA_TRY
+if (!given) throw new Error('run it with: scripts/try-screens.py -- pnpm --dir web journey')
+export type Company = { id: string; name: string; nif: string; code_address: string; code?: string }
+type Given = { address: string; folder: string; login: string | null; password: string; companies: Company[] }
+const { address, folder, password, companies, login: known } = JSON.parse(given) as Given
+/** Where the journeys happen, unless they are about more than one. */
+export const [first = assert.fail('no company'), ...others] = companies
+/** With `--empty` nobody is there yet, and there is a code for the first one. */
+export const login = known ?? 'rita'
+export { address, folder, password }
+export const home = (company: Company): string => `/empresas/${company.id}`
+
+/** Where to leave a picture of each screen. Without it, there are none. */
+const pictures = process.env.OPEN_FATURA_PICTURES
+const axe = readFileSync(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8')
+
+let browser: Browser | undefined
+
+export async function open(): Promise<Browser> {
+  // The Chrome of the machine, but never with the profile of whoever uses it.
+  browser ??= await chromium.launch({ channel: process.env.OPEN_FATURA_BROWSER ?? 'chrome', headless: true })
+  return browser
+}
+
+export async function close(): Promise<void> {
+  await browser?.close()
+}
+
+type Size = 'desk' | 'phone'
+type Look = 'light' | 'dark'
+
+/** Someone with their own browser. Any error in the page, or anything that the policy refuses, ends the test. */
+export class Someone {
+  readonly page: Page
+  readonly context: BrowserContext
+  readonly errors: string[] = []
+
+  private constructor(context: BrowserContext, page: Page) {
+    this.context = context
+    this.page = page
+    page.setDefaultTimeout(10_000)
+    page.on('pageerror', (it) => this.errors.push(it.message))
+    page.on('console', (it) => {
+      // A refusal of the server is also written there, and the screen deals with it.
+      if (it.type() === 'error' && !it.text().startsWith('Failed to load resource')) this.errors.push(it.text())
+    })
+  }
+
+  /** At the door of the company, or somewhere else. */
+  static async arrives({ size = 'desk', look = 'light', path = home(first) }: { size?: Size; look?: Look; path?: string } = {}): Promise<Someone> {
+    const isPhone = size === 'phone'
+    const context = await (await open()).newContext({
+      viewport: isPhone ? { width: 375, height: 667 } : { width: 1280, height: 800 },
+      hasTouch: isPhone,
+      isMobile: isPhone,
+      deviceScaleFactor: isPhone ? 2 : 1,
+      colorScheme: look,
+      locale: 'pt-PT',
+      // Without movement, so that a picture is never of the middle of something.
+      reducedMotion: 'reduce',
+      acceptDownloads: true,
+    })
+    // In each frame that the page draws, whatever the journey is about. It goes to the errors, which end the journey.
+    await context.addInitScript(() => {
+      const isThere = () =>
+        [...document.querySelectorAll('.test-strip')].some((it) => it.getClientRects().length > 0 && it.textContent?.includes('Só para desenvolver, com dados inventados.'))
+      const look = () => {
+        if (document.getElementById('root')?.childElementCount && !isThere()) {
+          console.error(`nothing says that this is only a test: ${location.pathname}, ${document.querySelector('h1')?.textContent ?? 'still without a title'}`)
+        } else requestAnimationFrame(look)
+      }
+      requestAnimationFrame(look)
+    })
+    const someone = new Someone(context, await context.newPage())
+    await someone.page.goto(address + path)
+    return someone
+  }
+
+  /** At the door of a company, or with its NIF. */
+  async signIn(name = login, secret = password, company = first): Promise<this> {
+    const { page } = this
+    await page.getByLabel('Nome de entrada').fill(name)
+    const nif = page.getByLabel('NIF da empresa')
+    if (await nif.count()) await nif.fill(company.nif)
+    await page.getByLabel('Palavra-passe', { exact: true }).fill(secret)
+    await page.getByRole('button', { name: 'Entrar', exact: true }).click()
+    return this
+  }
+
+  static async signedIn(as: { size?: Size; look?: Look } = {}): Promise<Someone> {
+    const someone = await (await Someone.arrives(as)).signIn()
+    await someone.title('Rascunhos')
+    return someone
+  }
+
+  async title(name: string | RegExp): Promise<void> {
+    await this.page.getByRole('heading', { level: 1, name }).waitFor()
+  }
+
+  /** The same request that the screens make, from the page itself, as whoever the browser has now in that company. */
+  ask<Body = unknown>(method: string, path: string, body?: unknown, headers: Record<string, string> = {}) {
+    return this.page.evaluate(
+      async ({ method, path, body, headers }) => {
+        const session = await fetch(`${/^\/app\/companies\/[^/]+/.exec(path)?.[0]}/session`)
+        const { entry } = session.ok ? await session.json() : { entry: null }
+        const answer = await fetch(path, {
+          method,
+          headers: { 'Content-Type': 'application/json', ...(entry && { 'Open-Fatura-Entry': entry }), ...headers },
+          body: body === undefined ? null : JSON.stringify(body),
+        })
+        const text = await answer.text()
+        return { status: answer.status, body: (text ? JSON.parse(text) : null) as Body }
+      },
+      { method, path, body, headers },
+    ) as Promise<{ status: number; body: Body }>
+  }
+
+  /** `/app/companies/…` of where the person is. */
+  get company(): string {
+    return `/app${new URL(this.page.url()).pathname.replace(/^\/empresas\/([^/]+).*/, '/companies/$1')}`
+  }
+
+  get draft(): string {
+    return /rascunhos\/([^/?]+)/.exec(this.page.url())?.[1] ?? assert.fail('no draft')
+  }
+
+  async series(kind: 'FT' | 'NC'): Promise<string> {
+    const { items } = (await this.ask<{ items: { id: string; kind: string }[] }>('GET', `${this.company}/series`)).body
+    return items.find((it) => it.kind === kind)?.id ?? assert.fail(`no ${kind} series`)
+  }
+
+  /** A draft made by another program, to start from. */
+  async makes(change: Record<string, unknown> = {}): Promise<string> {
+    const { items: products } = (await this.ask<{ items: { id: string }[] }>('GET', `${this.company}/products?q=consultoria`)).body
+    const line = {
+      product_id: products[0]?.id, description: `Apoio ${randomUUID().slice(0, 8)}`, quantity: '1', unit_price: '10.00',
+      discount_percent: '0', tax_region: 'PT', vat_category: 'NOR', vat_percent: '23', exemption_code: null, tax_point_date: null,
+    }
+    const id = randomUUID()
+    const body = { series_id: await this.series('FT'), date: null, customer: 'final_consumer', lines: [line], ...change }
+    const saved = await this.ask('PUT', `${this.company}/drafts/${id}`, body, { 'If-None-Match': '*' })
+    assert.equal(saved.status, 201, JSON.stringify(saved.body))
+    return id
+  }
+
+  async goes(path: string): Promise<void> {
+    await this.page.goto(address + path)
+  }
+
+  async saved(): Promise<void> {
+    await this.page.getByText(/^Gravado às/).waitFor()
+  }
+
+  /** What the total says, when it's there. */
+  async total(is: string): Promise<void> {
+    await this.page.locator('.totals .gross dd', { hasText: is.replace(' ', '\u00a0') }).waitFor()
+  }
+
+  /** The answers of these requests get lost, after the server did what they asked. */
+  async loses(path: string, times = 1): Promise<{ reached: number }> {
+    const seen = { reached: 0 }
+    const lose = async (route: Route) => {
+      if (seen.reached >= times) return route.continue()
+      seen.reached += 1
+      await route.fetch()
+      await route.abort()
+    }
+    await this.page.route(path, lose)
+    return seen
+  }
+
+  /** What leaves its own panel, or the screen. */
+  #outside(): Promise<string[]> {
+    return this.page.evaluate(() => {
+      const { scrollWidth, clientWidth } = document.documentElement
+      const beyond = [...document.querySelectorAll('*')].filter((it) => it.getBoundingClientRect().right > clientWidth + 1)
+      const found = scrollWidth > clientWidth ? [`the page, ${scrollWidth} px: ${beyond.map((it) => `${it.tagName} ${it.className}`)}`] : []
+      for (const box of document.querySelectorAll('.panel, .notice, .looks, .top, .bar')) {
+        const limit = box.getBoundingClientRect()
+        for (const it of box.querySelectorAll('*')) {
+          if (it.closest('.only-read, .floating, kbd, svg') || !(it as HTMLElement).offsetParent) continue
+          const { left, right, width } = it.getBoundingClientRect()
+          if (width > 0 && (right > limit.right + 1 || left < limit.left - 1)) found.push(`${it.tagName} ${it.className} ${it.textContent?.slice(0, 40)}`)
+        }
+      }
+      return found
+    })
+  }
+
+  /**
+   * What a machine can say about accessibility, and whether the page is wider than the screen. With a folder, it
+   * also leaves a picture.
+   */
+  async looksRight(name: string): Promise<void> {
+    const { page } = this
+    await page.waitForTimeout(150)
+    assert.deepEqual(await this.#outside(), [], name)
+    const size = page.viewportSize()
+    if (size && size.width < 400) {
+      // As a page of 1280 at 400% (WCAG 2.2, 1.4.10).
+      await page.setViewportSize({ ...size, width: 320 })
+      assert.deepEqual(await this.#outside(), [], `${name}, with 320 px`)
+      await page.setViewportSize(size)
+    }
+    // `eval` in the page is what the policy refuses, and this one is of the test.
+    const session = await this.context.newCDPSession(page)
+    await session.send('Runtime.evaluate', { expression: axe })
+    const { result } = await session.send('Runtime.evaluate', {
+      expression: `axe.run(document, { runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] })
+        .then((it) => JSON.stringify(it.violations.map((v) => v.id + ': ' + v.nodes.map((n) => n.target + ' ' + n.failureSummary).join(' | '))))`,
+      awaitPromise: true,
+      returnByValue: true,
+    })
+    assert.deepEqual(JSON.parse(result.value as string), [], name)
+    if (!pictures) return
+    mkdirSync(pictures, { recursive: true })
+    const { width } = page.viewportSize() ?? { width: 0 }
+    const look = await page.evaluate(() => (matchMedia('(prefers-color-scheme: dark)').matches ? 'escuro' : 'claro'))
+    await page.screenshot({ path: join(pictures, `${name}-${width}-${look}.png`), animations: 'disabled' })
+  }
+
+  /** Nothing stays in the browser, except for the cookie of the session, which no script can read. */
+  async leaves(): Promise<void> {
+    const { errors, page } = this
+    const kept = await page.evaluate(async () => [
+      localStorage.length, sessionStorage.length, (await indexedDB.databases()).length, (await caches.keys()).length, document.cookie,
+    ])
+    assert.deepEqual(kept, [0, 0, 0, 0, ''])
+    await this.context.close()
+    assert.deepEqual(errors, [])
+  }
+}
+
+/** How many documents have this total. A sale never has two. */
+export async function issuedWith(someone: Someone, gross: string): Promise<number> {
+  const { body } = await someone.ask<{ items: { gross: string }[] }>('GET', `${someone.company}/documents?limit=200`)
+  return body.items.filter((it) => it.gross === gross).length
+}
+
+/** One line with this price, so that its total is of no other. */
+export async function lineOf(someone: Someone, unit_price: string) {
+  const { items } = (await someone.ask<{ items: { id: string }[] }>('GET', `${someone.company}/products?q=consultoria`)).body
+  return {
+    lines: [{
+      product_id: items[0]?.id, description: 'Apoio', quantity: '1', unit_price, discount_percent: '0', tax_region: 'PT',
+      vat_category: 'NOR', vat_percent: '23', exemption_code: null, tax_point_date: null,
+    }],
+  }
+}
+
+export const SECRET = 'mais uma frase comprida'
+
+/** Someone else with access to the same company. */
+export async function another(someone: Someone, name: string): Promise<void> {
+  const { body } = await someone.ask<{ code: string }>('POST', `${someone.company}/invitations`, { user_code: name, name: `${name} Exemplo`, role: 'member' })
+  const joined = await someone.ask('POST', `${someone.company}/codes/redeem`, { action: 'join', code: body.code, login: name, password: SECRET })
+  assert.equal(joined.status, 200, JSON.stringify(joined.body))
+}
+
+/** In another tab of the same browser, which shares the cookie. The page that was open doesn't know. */
+export async function signsInElsewhere({ context }: Someone, name: string, secret = SECRET, company = first): Promise<void> {
+  const signedIn = await context.request.post(`${address}/app/companies/${company.id}/session`, { data: { login: name, password: secret }, headers: { Origin: address } })
+  assert.equal(signedIn.status(), 200)
+}
+
+/** Nobody knows if this sale went out, and it didn't. The address says it, for whoever loads the page again. */
+export async function losesASale(someone: Someone, price: string): Promise<{ id: string; status: () => Promise<number> }> {
+  const { page } = someone
+  const id = await someone.makes(await lineOf(someone, price))
+  const { company } = someone
+  await someone.goes(`${new URL(page.url()).pathname}/rascunhos/${id}/rever`)
+  await someone.title('Emitir este documento de teste?')
+  await page.route('**/issue', (route) => route.abort())
+  await page.getByRole('button', { name: 'Emitir documento de teste' }).click()
+  // It tries for 12 seconds.
+  await page.getByRole('heading', { level: 1, name: 'Não sabemos se o documento foi emitido' }).waitFor({ timeout: 30_000 })
+  await page.getByText('Se não, sai em nome de rita.').waitFor()
+  await page.unroute('**/issue')
+  return { id, status: async () => (await someone.ask('GET', `${company}/documents/${id}`)).status }
+}
+
+/** The price that the server has in a draft, once it's this one. What is on its way doesn't say so in the page. */
+export async function hasPrice(someone: Someone, path: string, price: number): Promise<Draft> {
+  const until = Date.now() + 10_000
+  for (;;) {
+    const { body } = await someone.ask<Draft>('GET', path)
+    const now = Number(body.lines[0]?.unit_price)
+    if (now === price) return body
+    assert.ok(Date.now() < until, `it's still ${now}`)
+    await someone.page.waitForTimeout(100)
+  }
+}

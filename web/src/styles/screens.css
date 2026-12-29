@@ -1,0 +1,234 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+
+.panel {
+  background: var(--surface);
+  border-radius: var(--round);
+  box-shadow: var(--lift);
+}
+
+/* Before being in a company */
+.entrance {
+  display: grid;
+  align-content: start;
+  gap: 16px;
+  width: 100%;
+  max-width: 408px;
+  margin: 0 auto;
+  padding: min(12vh, 96px) 24px 48px;
+}
+.brand {
+  font-weight: 600;
+  color: var(--soft);
+}
+.entrance form {
+  display: grid;
+  gap: 16px;
+}
+.entrance form .button.main {
+  min-height: 44px;
+}
+
+/* Which company it is, and that nothing is real */
+.top {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  background: var(--surface);
+  border-bottom: 1px solid var(--divider);
+}
+.top > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  max-width: 880px;
+  min-height: 48px;
+  margin: 0 auto;
+  padding: 6px 24px;
+}
+.company {
+  min-width: 0;
+  padding: 8px 10px;
+  margin-left: -10px;
+  border-radius: 8px;
+  font-weight: 600;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+/* The sentence goes away with the page, and these words stay. */
+.test-word {
+  margin-left: 8px;
+  font-weight: 500;
+  color: var(--warning);
+}
+.account {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 6px 10px;
+  margin-right: -10px;
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+.notices {
+  display: grid;
+  gap: 16px;
+}
+.test-strip {
+  background: var(--warning-tint);
+  color: var(--warning);
+}
+.test-strip span {
+  display: block;
+  max-width: 880px;
+  margin: 0 auto;
+  padding: 8px 24px;
+}
+
+.page {
+  display: grid;
+  align-content: start;
+  gap: 16px;
+  width: 100%;
+  max-width: 880px;
+  margin: 0 auto;
+  padding: 20px 24px 48px;
+  flex: 1;
+}
+.page > * {
+  min-width: 0;
+}
+.page.narrow {
+  max-width: 648px;
+}
+.heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  min-height: 36px;
+}
+h2.second {
+  margin-top: 16px;
+}
+
+/* Lists */
+.rows > li + li {
+  border-top: 1px solid var(--divider);
+}
+.row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 16px;
+  align-content: center;
+  min-height: 66px;
+  padding: 10px 20px;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.rows > li:first-child .row {
+  border-radius: var(--round) var(--round) 0 0;
+}
+.rows > li:last-child .row {
+  border-radius: 0 0 var(--round) var(--round);
+}
+.rows > li:only-child .row {
+  border-radius: var(--round);
+}
+.row b {
+  font-weight: 500;
+}
+.row > .soft {
+  grid-column: 1 / -1;
+}
+.row .side {
+  color: var(--soft);
+  text-align: right;
+}
+.row .amount {
+  color: var(--text);
+  font-weight: 500;
+}
+.row .tag {
+  margin-left: 8px;
+}
+.row.over b,
+.row.over .amount {
+  color: var(--soft);
+  text-decoration: line-through;
+}
+.row:focus-visible {
+  outline-offset: -2px;
+}
+.empty.panel {
+  display: grid;
+  gap: 4px;
+  padding: 24px 20px;
+}
+
+/* The shape of what is still to come */
+.skeleton {
+  min-height: 66px;
+}
+.skeleton.tall {
+  min-height: 320px;
+}
+.loading .skeleton {
+  animation: wait 1.2s ease-in-out 300ms infinite alternate both;
+}
+@keyframes wait {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@media (hover: hover) {
+  .row:hover,
+  .company:hover,
+  .account:hover {
+    background: var(--hover);
+  }
+}
+
+@media (max-width: 640px) {
+  .top > div,
+  .test-strip span {
+    padding-inline: 16px;
+  }
+  .page {
+    padding: 16px 16px 40px;
+  }
+  .test-word {
+    display: block;
+    margin-left: 0;
+    font-size: 13px;
+    line-height: 18px;
+  }
+  .entrance {
+    padding: 32px 16px 40px;
+  }
+  .company {
+    padding-block: 4px;
+  }
+  .row,
+  .empty.panel {
+    padding-inline: 16px;
+  }
+}
+
+@media (pointer: coarse) {
+  .account {
+    min-height: 44px;
+  }
+}
+
+/* What someone wrote, line by line, to be read or copied. */
+.written {
+  white-space: pre-line;
+  user-select: all;
+}
