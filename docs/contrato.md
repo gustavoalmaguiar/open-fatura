@@ -87,8 +87,18 @@ Sem o passo 3, o teste `the_files_of_the_screens_are_up_to_date` falha.
 - **As duas datas.** `date` é a do rascunho, e decide se um motivo de isenção ainda se aplica, como ao validar. `tax_point_date` é a da linha, e decide a taxa. Ambas podem ir a `null`.
 - **Vêm dois** quando alguém mudou a ficha depois da última venda, e ela diz outra coisa. Preencher uma ficha vazia não é mudá-la. O preço dessa venda pode ter sido combinado com o cliente, e só uma pessoa sabe se o aumento também é para ele. A taxa também nunca muda em silêncio. A venda seguinte passa a ser a mais recente, e já não se pergunta outra vez.
 - **Sem IVA, a pessoa confirma sempre.** O ecrã escreve a menção completa, de `exemption_mention`, e a origem dela, que é a fatura ou a ficha. Um código como `M10` não diz nada a quem está a faturar. O programa só sabe até quando a lei teve cada motivo, e o resto pergunta-o:
-  - **Artigo 53.º (`M10`).** Quem está neste regime é a empresa, em tudo o que vende, por isso basta uma pergunta em cada fatura: "Continua isento pelo artigo 53.º?" O programa não sabe se ela já saiu do regime ([Código do IVA](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/codigos_tributarios/civa_rep/Pages/artigo-53-o-do-civa.aspx), artigo 53.º).
-  - **Qualquer outro motivo.** Pode servir para uma linha e não para a seguinte, como na autoliquidação. Cada motivo tem a sua pergunta, que mostra as linhas abrangidas. Se entrar mais uma linha com esse motivo, falta confirmar essa. Se mudar o cliente ou uma das datas, nenhuma destas confirmações continua a valer.
+  - **Artigo 53.º (`M10`).** Quem está neste regime é a empresa, em tudo o que vende, por isso basta uma pergunta em cada fatura. O programa não sabe quanto ela já vendeu, e uma pergunta sozinha convida a dizer que sim. O limite aparece ao pé dela, com o ano da data da fatura e o anterior:
+
+    > **Continua isento pelo artigo 53.º?** Já não está se vendeu mais de 15 000 € em 2025, ou se, com esta fatura, passa os 18 750 € em 2026.
+
+    | Vendas em Portugal | Quando passa a haver IVA | Código do IVA |
+    |---|---|---|
+    | Mais de 15 000 € no ano anterior | Desde 1 de janeiro deste ano | [53.º](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/codigos_tributarios/civa_rep/Pages/artigo-53-o-do-civa.aspx), n.º 1, e [58.º](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/codigos_tributarios/civa_rep/Pages/iva58.aspx), n.º 2 a) e n.º 4 a) |
+    | Mais de 18 750 € neste ano, que são os 15 000 € e mais 25% | Desde esse momento, e a fatura que passa o limite já o leva ([Ofício-Circulado n.º 25062/2025](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/instrucoes_administrativas/Documents/Oficio_circulado_25062_2025.pdf), secção C.1) | 58.º, n.º 2 b) e n.º 4 b) |
+
+    Quem exporta também sai do regime (53.º, n.º 1, e 58.º, n.º 2 c)). Lemos os dois artigos a 29 de dezembro de 2026, com a redação do Decreto-Lei n.º 35/2025, e o Orçamento do Estado para 2027 não lhes toca. **Se um destes valores mudar, muda-se aqui e na frase do ecrã.**
+  - **Qualquer outro motivo.** Pode servir para uma linha e não para a seguinte, como na autoliquidação. Cada motivo tem a sua pergunta, que mostra as linhas abrangidas. Se entrar mais uma linha com esse motivo, falta confirmar essa.
+  - **Mudar o cliente ou uma data apaga todas as respostas**, incluindo a do artigo 53.º: o ano pode ser outro.
 - **O desconto da última venda** está em `sale.discount_percent`, à parte. Se não for zero e o preço for o dessa venda, o ecrã oferece "Aplicar também o desconto de 10%". Nunca o aplica sozinho.
 - **A quantidade** também vem em `sale`, para a pessoa perceber um preço fora do normal, como o de mil unidades.
 - **`vat_percent` a `null`** é uma venda para outro país, cuja taxa o programa não conhece. O ecrã pede-a.
