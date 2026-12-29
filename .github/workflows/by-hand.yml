@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Runs the tests of a branch before it has a pull request. AGENTS.md says how to ask.
+#
+# It takes the branch as it is, and a pull request takes it already merged with `main`. So this can never stand
+# for what `main` requires. GitHub leaves out of that whatever was started by hand:
+# https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks
+# Besides, the jobs have other names here, such as `By hand / Tests`, and are of another workflow.
+name: Tests of a branch
+run-name: Tests of ${{ github.ref_name }}
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Whoever asks again for the same branch no longer needs the answer from before.
+concurrency:
+  group: by-hand-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  motor:
+    name: By hand
+    uses: ./.github/workflows/motor.yml
