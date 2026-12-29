@@ -698,16 +698,20 @@ async fn checking_the_company_finds_older_changes() {
 #[tokio::test]
 async fn checking_the_company_finds_missing_documents() {
     let mut it = setup().await;
-    for _ in 0..3 {
+    for _ in 0..2 {
         it.issue().await;
     }
+    let third = it.issue().await.id;
     let last = "with l as (delete from document_lines where document_id in
         (select id from documents where number = 3)) delete from documents where number = 3";
     it.tamper(last).await;
     let problems = it.checker.verify(it.company.id).await.unwrap();
     assert_eq!(
         problems,
-        ["the series FT A is at 3, but its last document is 2"]
+        [
+            "the series FT A is at 3, but its last document is 2".into(),
+            format!("the document {third} was issued, and is gone. In all: 1"),
+        ]
     );
     assert!(it.is_stopped().await);
 }
@@ -891,21 +895,29 @@ async fn never_gives_a_changed_document_as_the_original() {
 #[tokio::test]
 async fn an_unknown_key_does_not_hide_other_changes() {
     let mut it = setup().await;
-    let first = it.issue().await;
+    let new = Signing::with_version(&it.server, 2);
+    let both = Keys::from([(1, it.signing.key()), (2, new.key())]);
+    let issuer = Issuer::new(it.server.pool(APP).await, both, new.program(), producer());
+    let draft = it.company.draft(&mut it.app).await;
+    it.company
+        .issue(&issuer.await.unwrap(), draft)
+        .await
+        .unwrap();
     it.issue_in(1).await;
+    // This one only has the first key.
+    let result = it.checker.verify(it.company.id).await;
+    assert!(
+        matches!(result, Err(IssueError::UnknownKey(2))),
+        "{result:?}"
+    );
+    assert!(!it.is_stopped().await);
     it.tamper("update documents set customer_name = 'Outro' where document_number = 'FT B/1'")
         .await;
-    // One that signed something else, and that isn't here.
-    it.tamper("insert into signing_keys (version, public_key) values (2, 'another')")
-        .await;
-    let mut unknown = Document {
-        key_version: 2,
-        ..first
-    };
-    it.replace(&mut unknown).await;
     let result = it.checker.verify(it.company.id).await;
-    let error = result.unwrap_err();
-    assert!(matches!(error, IssueError::UnknownKey(2)));
+    assert!(
+        matches!(result, Err(IssueError::UnknownKey(2))),
+        "{result:?}"
+    );
     let problem = "select problem from integrity_failures";
     let problem = it.company.get::<String>(&mut it.app, problem).await;
     assert_eq!(problem, "FT B/1: the content isn't the one that was issued");

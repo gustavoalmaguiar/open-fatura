@@ -562,7 +562,13 @@ async fn a_cancellation_shows_that_its_document_is_gone() {
     let problems = it.checker.verify(it.company.id).await.unwrap();
     assert_eq!(
         problems,
-        [format!("the cancelled document {} is gone", last.id)]
+        [
+            format!("the cancelled document {} is gone", last.id),
+            format!(
+                "the document {} was issued, and is gone. In all: 1",
+                last.id
+            ),
+        ]
     );
     assert!(it.is_stopped().await);
 }

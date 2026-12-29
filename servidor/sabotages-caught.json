@@ -26,7 +26,7 @@
 "a changed document stops nobody": "tests::connected::a_changed_document_stops_the_company",
 "a changed number hides the list": "tests::connected::drafting::a_changed_number_does_not_hide_the_list",
 "a cheap return makes the others more expensive": "note::tests::only_a_change_of_price_changes_the_price",
-"a check that failed counts": "tests::connected::a_database_that_goes_away_comes_back",
+"a check that failed counts": "tests::connected::a_company_that_was_not_checked_is_checked_again_soon",
 "a clean stop looks like a mistake": "tests::connected::a_database_that_goes_away_comes_back",
 "a closed series looks like a mistake": "tests::connected::drafting::a_draft_that_can_not_be_issued_says_why",
 "a code goes to the logs": "tests::commands::a_code_is_only_shown_in_a_terminal",
