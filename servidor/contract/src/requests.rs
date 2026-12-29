@@ -600,8 +600,8 @@ requests! {
             NothingToExport, CompanyStopped, NoProducer
         ],
     }
-    /// What is wrong with a receipt, what has to be confirmed, and its totals. It takes what `IssueReceipt`
-    /// takes.
+    /// What is wrong with a receipt, what has to be confirmed, its totals and what would still be outstanding. It takes
+    /// what `IssueReceipt` takes.
     CheckReceipt: Post "/app/companies/{company}/receipts/{id}/check" {
         effect: Reads,
         needs_revision: false,
@@ -612,7 +612,8 @@ requests! {
     }
     /// The screen chooses the identifier when someone starts to write down what was received, and it's
     /// always the same one until there is a receipt. Asking again with the same content gives the same
-    /// receipt, and with another content it's `already_issued`. If an answer gets lost, no refusal
+    /// receipt, and with another content it's `already_issued`. With the same one, nobody looks at `seen`: it
+    /// was this receipt that changed what is outstanding. If an answer gets lost, no refusal
     /// afterwards proves that nothing was issued. Only the receipt proves that it was.
     IssueReceipt: Post "/app/companies/{company}/receipts/{id}/issue" {
         effect: Issues,
@@ -621,7 +622,7 @@ requests! {
         body: ReceiptContent,
         answer: [200] Receipt,
         errors: [
-            SignedOut, OtherEntry, MustChangePassword, NotAllowed, NotFound, AlreadyIssued, NeedsConfirmation,
+            SignedOut, OtherEntry, MustChangePassword, NotAllowed, NotFound, AlreadyIssued, ReceiptChanged, NeedsConfirmation,
             CompanyStopped, NoProducer, InvalidReceipt, SigningUnavailable, KeyReused, KeyNotProved
         ],
     }
