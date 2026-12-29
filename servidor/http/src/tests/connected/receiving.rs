@@ -225,6 +225,7 @@ async fn a_wrong_receipt_says_all_that_is_wrong() {
     body["withholdings"] = json!([
         {"document_id": invoice.id, "kind": "IRC", "description": "", "amount": "1"},
         {"document_id": Uuid::now_v7(), "kind": "IRC", "description": "x", "amount": "1"},
+        {"document_id": invoice.id, "kind": "IS", "description": "Verba 22.2", "amount": "1"},
     ]);
     let expected = [
         ("more_than_outstanding", "/lines/0/received"),
@@ -232,6 +233,7 @@ async fn a_wrong_receipt_says_all_that_is_wrong() {
         ("payment_in_future", "/payments/0/date"),
         ("required", "/withholdings/0/description"),
         ("not_in_receipt", "/withholdings/1/document_id"),
+        ("not_an_item", "/withholdings/2/description"),
         ("does_not_add_up", "/payments"),
     ];
     let id = Uuid::now_v7();

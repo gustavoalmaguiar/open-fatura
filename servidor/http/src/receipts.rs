@@ -396,6 +396,7 @@ fn field_code(code: ReceiptProblemCode) -> FieldCode {
         Is::InvalidCharacters => FieldCode::InvalidCharacters,
         Is::DoesNotAddUp => FieldCode::DoesNotAddUp,
         Is::NotInReceipt => FieldCode::NotInReceipt,
+        Is::NotAnItem => FieldCode::NotAnItem,
         Is::RepeatedDocument => FieldCode::RepeatedDocument,
         Is::NotReceivable => FieldCode::NotReceivable,
         Is::DocumentCancelled => FieldCode::DocumentCancelled,

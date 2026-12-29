@@ -352,3 +352,63 @@ async fn the_database_knows_what_was_withheld_of_each_document() {
     let right = issue(["10.00", "20.00"], &of_first);
     company.run(&mut it.it.app, &right).await.unwrap();
 }
+
+/// SAF-T takes the code of the item and nothing else (Portaria n.º 302/2016, annex I, 4.4.4.16.2). The receipts that
+/// already have another text stay as they are, because an issued one never changes.
+#[tokio::test]
+async fn stamp_duty_has_the_code_of_its_item() {
+    let mut it = receipts().await;
+    let invoice = it.it.issue().await;
+    let duty = |it: &Receipts, received: &str, text: &str| ReceiptContent {
+        withholdings: vec![ReceiptWithholding {
+            kind: "IS".into(),
+            description: text.into(),
+            ..withheld(invoice.id, "2")
+        }],
+        ..it.content(&[(&invoice, received)])
+    };
+    let refused = codes(it.issue(&duty(&it, "10", "Verba 22.2")).await);
+    let expected = [(Code::NotAnItem, "withholdings.description", Some(1))];
+    assert_eq!(refused, expected);
+    // The same text is right for the other taxes.
+    let mut other = duty(&it, "10", "Verba 22.2");
+    other.withholdings[0].kind = "IRC".into();
+    it.issue(&other).await.unwrap();
+
+    let id = Uuid::now_v7();
+    let right = duty(&it, "11", "22.2");
+    let request = it.request(id, &right);
+    let mut old = it.it.issuer.issue_as_seen(request).await.unwrap().receipt;
+    assert_eq!(old.withholdings[0].description, "22.2");
+    // As one from before this rule.
+    let text = "Código do Imposto do Selo";
+    old.withholdings[0].description = text.into();
+    it.tamper(&format!(
+        "update receipt_withholdings set description = '{text}' where receipt_id = '{id}'"
+    ))
+    .await;
+    it.forge(&mut old).await;
+    assert_eq!(it.verify().await, Vec::<String>::new());
+    let (company, ana) = (it.it.company.id, it.it.company.ana.clone());
+    let shown = it.it.issuer.receipt(company, &ana, id).await.unwrap();
+    assert_eq!(shown.issued.receipt, old);
+    // Asking for it again gives it, and the next one goes on from there.
+    let same = duty(&it, "11", text);
+    let again = it.it.issuer.issue_as_seen(it.request(id, &same)).await;
+    assert_eq!(again.unwrap().receipt, old);
+    it.issue(&duty(&it, "12", "22.1.5")).await.unwrap();
+    let path = it.it.server.folder().join("saft.xml");
+    let request = ExportRequest {
+        company,
+        session: &it.it.company.chefe,
+        period: Period::Year(it.today[..4].parse().unwrap()),
+        path: &path,
+    };
+    it.it.issuer.export_saft(request).await.unwrap();
+    let file = std::fs::read(&path).unwrap();
+    // It's in Windows-1252, where this letter is one byte.
+    let text = text.as_bytes().iter().filter(|it| it.is_ascii());
+    let text: Vec<_> = text.copied().collect();
+    let file: Vec<_> = file.into_iter().filter(u8::is_ascii).collect();
+    assert!(file.windows(text.len()).any(|it| it == text));
+}

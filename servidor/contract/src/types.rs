@@ -1468,8 +1468,8 @@ pub struct Withholding {
     /// One of the lines of the receipt.
     pub document_id: Uuid,
     pub kind: WithholdingKind,
-    /// The law it's based on or, in stamp duty, the code of the item in its table. Up to 60 characters
-    /// (Portaria n.º 302/2016, annex I, 4.4.4.16.2). It can't be empty, which is our choice. The screen
+    /// The law it's based on. In stamp duty, only the code of the item in its table, such as `22.2`. Up to 60
+    /// characters (Portaria n.º 302/2016, annex I, 4.4.4.16.2). It can't be empty, which is our choice. The screen
     /// suggests the ones of [`WITHHOLDING_LAWS`].
     pub description: String,
     pub amount: Decimal,

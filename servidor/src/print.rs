@@ -1043,14 +1043,18 @@ mod tests {
         let mut several = receipt(2);
         withhold(&mut several, 1, "IRS", "Lei B", "20");
         withhold(&mut several, 2, "IRS", "Lei B", "1019");
-        withhold(&mut several, 2, "IS", "Lei S", "4");
+        // As in a receipt from before stamp duty only had the code of the item.
+        withhold(&mut several, 2, "IS", "Lei do selo", "4");
         let expected = [
             named("Retenção na fonte de IRS", "1\u{a0}039,00 €"),
             named("FT_A/1:_20,00_€; FT_A/2:_1_019,00_€", ""),
             named("Retenção na fonte de Imposto do Selo", "4,00 €"),
             named("FT_A/2", ""),
         ];
-        assert_eq!(sheet(&several).after_total[..4], expected);
+        let several = sheet(&several);
+        assert_eq!(several.after_total[..4], expected);
+        let duty = "Retenção na fonte de Imposto do Selo: Lei do selo";
+        assert_eq!(several.reasons[1], duty);
 
         // Several laws of the same tax, and the same one twice.
         let mut laws = receipt(2);
@@ -1121,7 +1125,7 @@ mod tests {
             for law in 1..=laws {
                 withhold(&mut one, 1, "IRS", &format!("Lei {law}"), "10");
             }
-            withhold(&mut one, 1, "IS", "Lei S", "1");
+            withhold(&mut one, 1, "IS", "22.2", "1");
             let all = names(&sheet(&one));
             assert_eq!(all.iter().any(|it| it == "Lei 1: 10,00 € (FT A/1)"), fits);
             assert_eq!(all.iter().any(|it| it == ASK_FOR_EACH), !fits);
