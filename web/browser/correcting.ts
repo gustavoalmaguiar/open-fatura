@@ -916,6 +916,33 @@ test('whoever loads the page of a note again while the request is slow gets ther
   await someone.leaves()
 })
 
+test('someone who left while it was being cancelled hears that the server refused it', async () => {
+  const someone = await Someone.signedIn()
+  const { page } = someone
+  const it = await invoice(someone, [{ description: 'Candeeiro' }])
+  await opens(someone, it)
+  await says(someone, 'Está repetida, ou a venda não existiu')
+  await page.getByRole('button', { name: 'Fatura repetida' }).click()
+  // Someone takes the original while they read, so the server won't cancel it.
+  await takes(someone, it)
+  let arrives = () => {}
+  const held = new Promise<void>((resolve) => { arrives = resolve })
+  await page.route('**/cancel', async (route) => {
+    await held
+    await route.continue()
+  })
+  await issues(someone, `Anular ${it.document_number}`)
+  await page.waitForTimeout(300)
+  // The page reads the invoice, which isn't cancelled, and that proves nothing yet.
+  await goesInside(someone, `${home(someone)}/documentos/${it.id}`)
+  await page.getByRole('heading', { name: 'Ainda estamos a anular' }).waitFor()
+  await page.waitForTimeout(500)
+  arrives()
+  await page.getByRole('heading', { name: 'Nada foi anulado' }).waitFor()
+  await page.waitForTimeout(300)
+  await someone.leaves()
+})
+
 test('while a cancellation is on its way, the refusal before it is no longer there', async () => {
   const someone = await Someone.signedIn()
   const { page } = someone

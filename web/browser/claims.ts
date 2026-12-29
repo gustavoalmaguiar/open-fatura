@@ -90,6 +90,10 @@ export function watch({ claims, unissued, nobodyKnows }: { claims: readonly stri
   void askedBefore().then((all) => all.forEach((it) => asked.add(it)))
   // What they write from here on is something else, and that one may not be done. A button can only go to another page.
   addEventListener('input', () => asked.has(DONE) && change(() => asked.delete(DONE)), true)
+  /** What was asked to cancel, and not to issue. */
+  const CANCEL = ' cancelled'
+  /** Still on its way. */
+  const going = new Set<string>()
   /** The drafts that the server said something about, to this page. */
   const known = new Set<string>()
   const send = globalThis.fetch
@@ -97,14 +101,17 @@ export function watch({ claims, unissued, nobodyKnows }: { claims: readonly stri
   Object.assign(globalThis, { unwatched: send })
   globalThis.fetch = async (to, how) => {
     const { pathname } = new URL(to instanceof Request ? to.url : to, location.href)
-    const [, of, id] = /\/(drafts|documents|receipts)\/([^/]+)\/(?:issue|cancel)$/.exec(pathname) ?? []
-    const proof = id === undefined ? null : `${of === 'receipts' ? 'receipts' : 'documents'}/${id}`
+    const [, of, id, act] = /\/(drafts|documents|receipts)\/([^/]+)\/(issue|cancel)$/.exec(pathname) ?? []
+    const proof = id === undefined ? null : `${of === 'receipts' ? 'receipts' : 'documents'}/${id}${act === 'cancel' ? CANCEL : ''}`
     // Another one doesn't answer the one before it.
     const wasAsked = proof !== null && asked.has(proof)
     const isReading = (how?.method ?? 'GET') === 'GET' || pathname.endsWith('/check')
     if (!isReading && asked.has(DONE)) change(() => asked.delete(DONE))
-    if (proof) change(() => asked.add(proof))
-    const answer = await send(to, how)
+    if (proof) {
+      change(() => asked.add(proof))
+      going.add(proof)
+    }
+    const answer = await send(to, how).finally(() => proof && going.delete(proof))
     const draft = /\/drafts\/([^/]+)$/.exec(pathname)?.[1]
     if (draft && (answer.ok || answer.status === 404 || answer.status === 410)) known.add(draft)
     if (proof && answer.ok) change(() => asked.add(DONE))
@@ -114,6 +121,13 @@ export function watch({ claims, unissued, nobodyKnows }: { claims: readonly stri
     if (gone && asked.has(`documents/${gone}`)) change(() => asked.delete(`documents/${gone}`))
     const read = /\/((?:documents|receipts)\/[^/]+)$/.exec(pathname)?.[1]
     if (read && asked.has(read) && answer.ok) change(() => asked.delete(read) && asked.add(DONE))
+    // It's there whether or not it was cancelled, so only what it says proves it. If it wasn't, the page can say so, once nothing is on its way.
+    const cancel = `${read}${CANCEL}`
+    if (read && asked.has(cancel) && answer.ok) {
+      const { cancellation } = (await answer.clone().json()) as { cancellation: object | null }
+      if (cancellation !== null) change(() => asked.delete(cancel) && asked.add(DONE))
+      else if (!going.has(cancel)) change(() => asked.delete(cancel))
+    }
     return answer
   }
   const look = () => {
