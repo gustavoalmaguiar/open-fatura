@@ -756,6 +756,7 @@ export type FieldCode = "required"
   | "only_without_vat"
   | "not_valid_on_date"
   | "margin_scheme"
+  | "depends_on_customer"
   | "too_many_regions"
   | "too_large"
   | "cannot_print"
@@ -885,6 +886,31 @@ export type IssueDraft = {
 };
 
 /**
+ * The last sale of a product to a customer that still stands. If a note corrected its VAT, this is the right one.
+ */
+export type LastSale = {
+  document: DocumentReference,
+  date: Day,
+  quantity: Decimal,
+  /**
+   * The one of the invoice. If the product has another one now, its price isn't proposed.
+   */
+  unit: string,
+  /**
+   * Before the discount.
+   */
+  unit_price: Decimal,
+  /**
+   * The screen can offer to apply it too, and never does it by itself.
+   */
+  discount_percent: Decimal,
+  tax_region: string,
+  vat_category: VatCategory,
+  vat_percent: Decimal,
+  exemption_code: string | null,
+};
+
+/**
  * What a line shows for its amount, already rounded: the same in the check of a draft, in the document and in
  * its PDF. The screen writes it with the decimal places that come, which can change, and never adds them up.
  */
@@ -899,6 +925,37 @@ export type LineAmounts = {
    * note says which way it goes. If the two are `null`, the line has something wrong.
    */
   corrected_vat: Decimal | null,
+};
+
+/**
+ * What a new line with a product probably has. Nothing is saved.
+ *
+ * Each list is empty if nobody knows, and then the screen can offer to save in the record what someone writes.
+ * With one, the screen fills it in and says where it comes from. With two, the record changed after the last sale
+ * and says something else: the screen fills in none, and asks. The next sale answers it for the ones after it.
+ */
+export type LineProposal = {
+  /**
+   * The one of the document, which decides if a reason for not having VAT still applies.
+   */
+  date: Day,
+  /**
+   * The day that the rate is for.
+   */
+  tax_point_date: Day,
+  /**
+   * The last sale comes first.
+   */
+  price_options: Array<ProposedPrice>,
+  /**
+   * The same. Without VAT, the screen says why and asks to confirm that it still applies.
+   */
+  vat_options: Array<ProposedVat>,
+  /**
+   * The reason that would be there, if it doesn't apply on that date. `null` if the proposal is the same without it.
+   */
+  ended_exemption: string | null,
+  usual: UsualTerms,
 };
 
 /**
@@ -976,6 +1033,18 @@ export type ListReceipts = {
    * From 1 to 200. Without it, 50.
    */
   limit: number | null,
+};
+
+/**
+ * A product in a list.
+ */
+export type ListedProduct = {
+  id: string,
+  code: string,
+  kind: ProductKind,
+  description: string,
+  unit: string,
+  usual: UsualTerms,
 };
 
 export type Membership = {
@@ -1350,6 +1419,64 @@ export type ProductKind = "P"
   | "I";
 
 /**
+ * Where a proposal comes from.
+ */
+export type ProposalSource = "last_sale"
+  | "record";
+
+/**
+ * What goes in the address to ask what a line probably has.
+ */
+export type ProposeLine = {
+  /**
+   * `null` for a final consumer, or if nobody chose one yet.
+   */
+  customer_id: string | null,
+  /**
+   * The one of the draft. `null` for today, where the company is.
+   */
+  date: Day | null,
+  /**
+   * The one of the line, which decides the rate. `null` for the date of the document.
+   */
+  tax_point_date: Day | null,
+};
+
+export type ProposedPrice = {
+  source: ProposalSource,
+  /**
+   * Without VAT.
+   */
+  unit_price: Decimal,
+  /**
+   * `null` if it's from the record.
+   */
+  sale: LastSale | null,
+};
+
+export type ProposedVat = {
+  source: ProposalSource,
+  /**
+   * `PT`, `PT-AC`, `PT-MA` or the code of another country.
+   */
+  tax_region: string,
+  vat_category: VatCategory,
+  /**
+   * The one of the day. `null` for another country, whose rates the program doesn't have.
+   */
+  vat_percent: Decimal | null,
+  exemption_code: string | null,
+  /**
+   * What the document would say.
+   */
+  exemption_mention: string | null,
+  /**
+   * Can be a newer one than the one of the price. `null` if it's from the record.
+   */
+  sale: LastSale | null,
+};
+
+/**
  * A receipt as it was issued, outside the cash accounting scheme (`RG` in SAF-T).
  */
 export type Receipt = {
@@ -1653,6 +1780,10 @@ export type SaveProduct = {
   kind: ProductKind,
   description: string,
   unit: string,
+  /**
+   * `null` to leave them as they are, for a screen that doesn't show them. To erase them, each one is `null`.
+   */
+  usual: UsualTerms | null,
 };
 
 /**
@@ -1706,6 +1837,12 @@ export type SavedProduct = {
    * The code and the description never change again (Despacho n.º 8632/2014, 3.3.5).
    */
   has_documents: boolean,
+  usual: UsualTerms,
+  /**
+   * The usual price that went away because it was for another unit. `null` once there is another. The screen says
+   * it right after saving.
+   */
+  dropped_price: Decimal | null,
 };
 
 /**
@@ -1852,6 +1989,25 @@ export type Totals = {
    * (docs/contrato.md).
    */
   lines_add_up: boolean,
+};
+
+/**
+ * What a line with a product usually has. It only fills in what someone is about to write, so it can always
+ * change, even after the first document.
+ */
+export type UsualTerms = {
+  /**
+   * Without VAT. `null` if nobody said it, as in the other two.
+   */
+  unit_price: Decimal | null,
+  /**
+   * Without the percentage, which depends on the day and on the region.
+   */
+  vat_category: VatCategory | null,
+  /**
+   * Needed without VAT, and only then.
+   */
+  exemption_code: string | null,
 };
 
 /**

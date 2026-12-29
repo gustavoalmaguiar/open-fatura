@@ -8,6 +8,7 @@ use crate::issue::{FINAL_CONSUMER_NIF, IssueError, Issuer};
 use crate::letters::{has_unseen, missing_letters};
 use crate::list::{LONGEST_PAGE, Page};
 use crate::problem::{FieldProblem, ProblemCode, check_letters, text_in, text_problem};
+use crate::proposal::UsualTerms;
 use crate::saft::is_generated;
 use crate::writing::{begin_to_write, finish_writing};
 use open_fatura_motor::{TaxRegion, is_likely_nif};
@@ -71,6 +72,10 @@ pub struct ProductContent {
     pub kind: String,
     pub description: String,
     pub unit: String,
+    /// What a line with it usually has. `None` to leave it as it is, for whoever doesn't have the field. A saved
+    /// one always has it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usual: Option<UsualTerms>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -94,6 +99,8 @@ pub struct SavedProduct {
     /// Whether part of it is already locked.
     pub has_documents: bool,
     pub content: ProductContent,
+    /// The usual price that went away because it was for another unit. `None` once there is another price.
+    pub dropped_price: Option<String>,
 }
 
 /// Why a customer or a product wasn't saved.
@@ -179,7 +186,7 @@ trait Record: DeserializeOwned + Send + Unpin + 'static {
     fn code(content: &mut Self::Content) -> &mut Option<String>;
 
     /// Fills in what nobody wrote with what is saved.
-    fn complete(content: &mut Self::Content, saved: &Self::Content);
+    fn complete(content: &mut Self::Content, saved: &Self);
 
     /// Whether a document already locked a field, and the new content leaves it as it is.
     fn keeps(&self, content: &Self::Content, field: &str) -> bool;
@@ -263,7 +270,8 @@ impl Record for SavedCustomer {
         &mut content.code
     }
 
-    fn complete(content: &mut CustomerContent, saved: &CustomerContent) {
+    fn complete(content: &mut CustomerContent, saved: &Self) {
+        let saved = &saved.content;
         content.code = content.code.take().or(saved.code.clone());
         content.is_taxable_person = content.is_taxable_person.or(saved.is_taxable_person);
     }
@@ -287,22 +295,39 @@ impl Record for SavedProduct {
     type Content = ProductContent;
     const NAME: &'static str = "product";
     const INSERT: &'static str = "
-        insert into products (company_id, id, code, kind, description, unit)
-            select current_company(), $1, p.code, p.kind, p.description, p.unit
-            from jsonb_to_record($2) as p(code text, kind text, description text, unit text)
+        insert into products (company_id, id, code, kind, description, unit, usual_price,
+                usual_vat_category, usual_exemption_code)
+            select current_company(), $1, p.code, p.kind, p.description, p.unit,
+                (p.usual ->> 'unit_price')::numeric, p.usual ->> 'vat_category',
+                p.usual ->> 'exemption_code'
+            from jsonb_to_record($2) as p(
+                code text, kind text, description text, unit text, usual jsonb
+            )
             on conflict do nothing";
     const UPDATE: &'static str = "
         update products set code = coalesce(p.code, products.code), kind = p.kind,
-                description = p.description, unit = p.unit
-            from jsonb_to_record($2) as p(code text, kind text, description text, unit text)
+                description = p.description, unit = p.unit,
+                usual_price = case when $2 ? 'usual'
+                    then (p.usual ->> 'unit_price')::numeric else products.usual_price end,
+                usual_vat_category = case when $2 ? 'usual'
+                    then p.usual ->> 'vat_category' else products.usual_vat_category end,
+                usual_exemption_code = case when $2 ? 'usual'
+                    then p.usual ->> 'exemption_code' else products.usual_exemption_code end
+            from jsonb_to_record($2) as p(
+                code text, kind text, description text, unit text, usual jsonb
+            )
             where company_id = current_company() and id = $1";
     const TABLE: &'static str = "products";
     const TITLE: &'static str = "description";
     const LOOKED_IN: &'static str = "concat_ws(chr(10), description, code)";
     const JSON: &'static str = "
-        jsonb_build_object('id', id, 'revision', revision, 'has_documents', has_documents, 'content',
+        jsonb_build_object('id', id, 'revision', revision, 'has_documents', has_documents,
+                'dropped_price', dropped_price::text, 'content',
                 jsonb_build_object('code', code, 'kind', kind, 'description', description,
-                    'unit', unit))";
+                    'unit', unit,
+                    'usual', jsonb_build_object('unit_price', usual_price::text,
+                        'vat_category', usual_vat_category,
+                        'exemption_code', usual_exemption_code)))";
 
     fn id(&self) -> Uuid {
         self.id
@@ -320,8 +345,19 @@ impl Record for SavedProduct {
         &mut content.code
     }
 
-    fn complete(content: &mut ProductContent, saved: &ProductContent) {
+    fn complete(content: &mut ProductContent, saved: &Self) {
+        let dropped = &saved.dropped_price;
+        let saved = &saved.content;
         content.code = content.code.take().or(saved.code.clone());
+        content.usual = content.usual.take().or(saved.usual.clone());
+        // The price that went away with the unit is what this same request had.
+        if let (Some(usual), Some(saved)) = (&mut content.usual, &saved.usual)
+            && saved.unit_price.is_none()
+            && dropped.is_some()
+            && usual.unit_price == *dropped
+        {
+            usual.unit_price = None;
+        }
     }
 
     /// The same as in `check_product_change`, in the database.
@@ -727,7 +763,9 @@ impl Issuer {
             kind,
             description,
             unit,
+            usual,
         } = content.clone();
+        let usual = usual.map(|it| it.as_saved());
         let product = DraftProduct {
             id,
             // Whatever the server chooses is right.
@@ -740,7 +778,12 @@ impl Issuer {
         // A line can have another description, but after the first document this one never changes.
         check_letters(&mut problems, "product.description", &product.description);
         check_letters(&mut problems, "product.unit", &product.unit);
-        self.save_record(company, session, id, revision, content, problems)
+        problems.extend(usual.iter().flat_map(UsualTerms::problems));
+        let content = ProductContent {
+            usual,
+            ..content.clone()
+        };
+        self.save_record(company, session, id, revision, &content, problems)
             .await
     }
 
@@ -761,7 +804,7 @@ impl Issuer {
             let saved = T::read(&mut tx, id).await?;
             let saved = saved.ok_or(RecordError::Other(IssueError::NotFound))?;
             if saved.revision() != revision {
-                T::complete(&mut asked, saved.content());
+                T::complete(&mut asked, &saved);
                 // Maybe with this same request. If someone else saved the same, nothing is lost either.
                 return if revision < saved.revision() && *saved.content() == asked {
                     Ok(saved)
@@ -814,7 +857,7 @@ impl Issuer {
                 }
                 // Someone already created it, maybe with this same request.
                 Some(saved) => {
-                    T::complete(&mut asked, saved.content());
+                    T::complete(&mut asked, &saved);
                     return if *saved.content() == asked {
                         Ok(saved)
                     } else {

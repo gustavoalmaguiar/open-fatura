@@ -11,7 +11,7 @@ A regra geral é esta: o que nunca pode falhar está na própria base de dados. 
 | `companies` | Empresa, NIF, morada, fuso horário | Sim, menos o NIF |
 | `users`, `memberships` | Pessoas, e o nome, o papel e o código de cada uma em cada empresa | Sim. O código nunca muda nem se reutiliza (Despacho n.º 8632/2014, 3.3.6) |
 | `series` | Tipo, código, código de validação da AT, se é de IVA de caixa, último número usado | Só o último número, de um em um, e o fecho |
-| `customers`, `products` | Fichas, com a revisão | Sim. Depois do primeiro documento, com os bloqueios do Despacho (3.3.3 a 3.3.5) |
+| `customers`, `products` | Fichas, com a revisão. A de um artigo tem também o preço e o IVA habituais | Sim. Depois do primeiro documento, com os bloqueios do Despacho (3.3.3 a 3.3.5) |
 | `drafts`, `draft_lines` | Rascunhos, que podem estar incompletos, com a revisão e quem os escreveu | Sim, e apagam-se |
 | `deleted_drafts` | O identificador de cada rascunho que já não existe, emitido ou apagado, e quem o tinha escrito | Nunca. Só se acrescenta |
 | `documents`, `document_lines` | Documentos emitidos, com uma cópia dos dados de quem emite, do cliente, dos artigos e das taxas. Cada linha de uma nota diz que linha de que fatura corrige, e porquê | **Nunca** |
@@ -380,7 +380,7 @@ A taxa é a do dia em que o imposto se torna exigível (artigo 18.º, n.º 9): o
 
 As letras que o PDF não sabe escrever são um problema do campo onde estão, e a validação diz quais. Um nome, uma morada, uma descrição, uma unidade ou um motivo só com espaços ou letras invisíveis conta como vazio. Um rascunho grava-se na mesma. A ficha de um cliente ou de um artigo é que não. Uma letra invisível ou um espaço em qualquer sítio do NIF é recusado na ficha, na validação e na emissão. Na ficha, o NIF só pode ter as letras que a tabela aceita, que são menos do que as que o PDF sabe escrever. A validação segue a emissão, e não a tabela: uma ficha antiga com outra letra que o PDF escreva, como um travessão no lugar do hífen, continua a poder ser usada. Se o NIF ou o nome já estiverem [bloqueados por documentos](#fichas-de-clientes-e-artigos), a validação usa um código próprio, `locked_nif` ou `locked_name`, que diz o que fazer. `has_documents` fica para quem tenta mudar a ficha.
 
-Uma linha sem IVA tem de dizer porquê (Despacho, 3.2.6), e a validação diz se falta. Não o preencher sozinha é escolha nossa.
+Uma linha sem IVA tem de dizer porquê (Despacho, 3.2.6), e a validação diz se falta. Não o preencher sozinha é escolha nossa. O ecrã só pode [propor o que alguém já escolheu](#o-preço-e-o-iva-habituais), à vista.
 
 Nada disto serve para mostrar ao cliente. Um rascunho não tem número e não pode ser impresso (Despacho, 1.10).
 
@@ -418,6 +418,48 @@ A revisão conta o que as pessoas mudam. Não sobe quando o primeiro documento b
 **Repetir um pedido.** Com uma revisão antiga, mas o mesmo conteúdo que lá está, é um sucesso: ou a resposta se perdeu, ou outra pessoa gravou o mesmo, e nenhum trabalho se perde. Ao criar é igual. As fichas de antes desta migração começam na revisão 1.
 
 **Procurar.** `list_customers` procura no nome, no código e no NIF, e `list_products` na descrição e no código. Cada palavra pode estar em qualquer um deles e por qualquer ordem: `joao silva` encontra `João Manuel Silva`, e `599 999 993` encontra o NIF. A partir da oitava palavra, o resto procura-se junto, tal como foi escrito. Um texto com mais de 300 letras não encontra nada, porque nenhuma ficha tem tantas. Os acentos e as maiúsculas não contam: `joao` encontra `João`, e `Álvaro` aparece no `A`. Não depende da língua com que a base de dados foi criada. Cada pesquisa lê todas as fichas da empresa. São milhares, e não milhões, por isso não há um índice: com 20 mil clientes, uma pesquisa levou entre 60 e 145 milissegundos num MacBook com M5 Pro, só na base de dados.
+
+### O preço e o IVA habituais
+
+Um artigo pode ter um preço, uma categoria de IVA e um motivo de isenção habituais. Só servem para preencher uma linha nova. Nenhum documento os lê, e emitir nunca os muda. Não entram na impressão digital de um rascunho, por isso mudar um preço não obriga ninguém a rever o que já tinha escrito. Mudam sempre, mesmo depois do primeiro documento: o Despacho só bloqueia a descrição (3.3.5).
+
+**A percentagem nunca se guarda na ficha.** Sai da categoria, da região e do dia, pela tabela do motor (`motor/src/rates.rs`). Se uma taxa mudar, basta mudá-la lá, e as fichas ficam certas. **Se for o artigo a mudar de lista**, como da taxa reduzida para a normal, é preciso mudar a categoria na ficha. O programa não sabe em que lista está cada artigo.
+
+`Issuer::propose_line` junta a ficha com a última venda desse artigo ao mesmo cliente:
+
+| Situação | O que propõe |
+|---|---|
+| O cliente já comprou o artigo | O preço e o IVA dessa venda, com a taxa do dia da operação |
+| Alguém preencheu depois uma ficha que estava vazia | O mesmo: isso não diz nada sobre quem já comprava |
+| Alguém mudou o preço ou o IVA na ficha depois dessa venda | Os dois, e a pessoa escolhe: o preço da venda pode ter sido combinado com o cliente, e a taxa de um cliente nunca muda em silêncio |
+| O mesmo, mas a venda foi sem IVA por causa de quem compra | O IVA da venda. A ficha só fala do artigo |
+| O cliente nunca o comprou, ou é um consumidor final | A ficha |
+| A venda foi noutra região, ou noutro país | O IVA dessa região, também quando a categoria vem da ficha, porque é provável que o cliente lá continue. Não se conhecem as taxas de outros países, e essa fica por escrever |
+| A unidade do artigo mudou desde a venda | O preço da ficha, ou nenhum |
+| A lei já não tem o motivo de isenção na data da fatura | Esse não, e diz que motivo era. Fica o da ficha, se houver |
+| Ninguém sabe | Nada |
+
+**O preço e o IVA têm datas separadas na ficha.** Subir um preço em janeiro não pode pôr em dúvida o IVA de um cliente que nunca o teve. A venda seguinte fica a ser a mais recente, e por isso só se pergunta uma vez.
+
+**Um motivo de isenção confirma-se sempre.** O motor só sabe em que datas a lei teve cada um, e compara-as com a data da fatura, como a validação. Se a empresa saiu do regime de isenção, ou se a autoliquidação ainda serve para aquela venda, só a pessoa sabe, e [o ecrã pergunta-lho](contrato.md#escrever-uma-linha).
+
+**Alguns motivos dependem de quem compra, e não do artigo:** a autoliquidação (M30 a M35 e M40 a M43), as exportações (M05), as vendas para outros países da União Europeia (M16), as regras do artigo 6.º do Código do IVA (M44) e as vendas a viajantes (M46). A lista está em `ExemptionReason::depends_on_customer` e é escolha nossa, tirada do que diz cada artigo. A ficha recusa-os, porque os propunha a toda a gente. Escolhem-se na linha, e depois vêm da última venda.
+
+**O desconto da última venda não entra na proposta.** Vem ao lado, para o ecrã o oferecer.
+
+**O preço é o de uma unidade.** Se a unidade do artigo mudar, o preço da ficha apaga-se, a não ser que se escreva outro na mesma gravação. Fica guardado o que saiu, em `dropped_price`, até haver um novo. Assim, a resposta di-lo, e repetir o mesmo pedido continua a resultar.
+
+**As vendas que não contam** são as anuladas e as que foram creditadas por inteiro. Nesses casos conta a anterior. Uma devolução de parte das unidades não muda nada. Se uma nota corrigiu o IVA, propõe-se o corrigido, que conta a partir da data da nota.
+
+**Para o preço, também não contam** as que tiveram o preço corrigido por uma nota, nem o que se deu, a zero ou com 100% de desconto. Continuam a dizer o IVA do cliente, e por isso o preço pode vir de uma venda e o IVA de outra mais recente. O que se deu só conta para o IVA se tiver uma taxa, ou um motivo que dependa de quem compra: outro qualquer pode lá estar só por ser grátis.
+
+**Só se olha para os documentos mais recentes do cliente:** até 200, e sem começar mais nenhum depois de 4000 linhas. Se a venda for mais antiga, vale a ficha. Com 200 faturas de 2000 linhas, que é o máximo de cada uma, a proposta levou 22 a 78 ms, medida a 28 de dezembro de 2026, seis vezes seguidas, num MacBook com M5 Pro ocupado com outros trabalhos (carga de 25). Se a mesma fatura tiver o artigo em várias linhas, conta a primeira. A venda não se confere, como numa lista: se alguém a tiver alterado, quem o descobre é a emissão.
+
+**Sem venda anterior, a região é a do fuso horário da empresa.** Quem vende noutra região escolhe-a na linha, e a partir daí a última venda já a leva.
+
+**Quem só lê** vê os valores habituais, como o resto da ficha, mas não pede propostas, porque não fatura.
+
+**Quando houver faturas verdadeiras**, as vendas de formação não podem servir de proposta para elas. Hoje só há documentos de formação.
 
 ## Listas
 

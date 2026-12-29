@@ -56,6 +56,7 @@ fn product() -> ProductContent {
         kind: "S".into(),
         description: "Outra coisa".into(),
         unit: "h".into(),
+        usual: None,
     }
 }
 
