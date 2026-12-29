@@ -6,7 +6,7 @@
 use crate::access::{Session, begin_for, set_session};
 use crate::cancel::Cancellation;
 use crate::document::{Document, MotorLine, sha256};
-use crate::integrity::{check_snapshot, snapshot};
+use crate::integrity::{Reach, check_snapshot, snapshot};
 use crate::issue::{FINAL_CONSUMER_NIF, IssueError, Issuer};
 use crate::receipt::{Receipt, ReceiptCancellation, ReceiptPayment, received};
 use crate::rows::Rows;
@@ -111,7 +111,7 @@ impl Issuer {
         if !self.producer.is_known() {
             return Err(IssueError::NoProducer);
         }
-        let checked = check_snapshot(&self.keys, tx).await;
+        let checked = check_snapshot(&self.keys, tx, Reach::Company).await;
         let mut tx = match checked {
             Ok(tx) => tx,
             Err(found) => {
@@ -389,6 +389,16 @@ async fn write_customers<W: Write>(
              select r.customer_id, r.customer_code, r.customer_nif, r.customer_name, r.customer_address,
                  r.customer_city, r.customer_postal_code, r.customer_country, s.invoice
              from received s join receipts r on r.company_id = current_company() and r.id = s.id
+             union all
+             -- The other invoices of the receipt, for when that one was cancelled. Without a NIF, another address is
+             -- another customer.
+             select o.customer_id, o.customer_code, o.customer_nif, o.customer_name, o.customer_address,
+                 o.customer_city, o.customer_postal_code, o.customer_country, o.id
+             from settled s
+                 join receipts r on r.company_id = current_company() and r.id = s.id
+                 join documents o on o.company_id = current_company() and o.id = s.invoice
+             where (o.customer_code, o.customer_nif) = (r.customer_code, r.customer_nif)
+                 and o.customer_nif <> '999999990'
          ) as customer
              join documents i on i.company_id = current_company() and i.id = customer.invoice
              cross join lateral (

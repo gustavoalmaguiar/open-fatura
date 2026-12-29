@@ -42,7 +42,7 @@ pub use installing::{
     Created, Failure, NewSeries, SERIES_KINDS, SeriesError, check_administrator, check_company,
     check_series, create_company_once, create_series, is_likely_company, open_failures,
 };
-pub use integrity::{Checked, Checker, Keys, WrongKey, has_signed, registered_keys};
+pub use integrity::{CheckError, Checked, Checker, Keys, WrongKey, has_signed, registered_keys};
 pub use issue::{CorrectionError, IssueError, IssueRequest, Issuer, Producer};
 pub use letters::is_hidden;
 pub use list::{DocumentReference, DocumentSummary, DraftSummary, Page};
@@ -77,7 +77,7 @@ use sqlx::migrate::{MigrateError, Migration, MigrationType, Migrator};
 use sqlx::{PgConnection, SqlSafeStr};
 
 /// Never change a migration that is already in `main`. Add another one.
-const MIGRATIONS: [(i64, &str, &str); 22] = [
+const MIGRATIONS: [(i64, &str, &str); 23] = [
     (1, "tables", include_str!("../migrations/0001_tables.sql")),
     (2, "issue", include_str!("../migrations/0002_issue.sql")),
     (3, "cancel", include_str!("../migrations/0003_cancel.sql")),
@@ -137,8 +137,13 @@ const MIGRATIONS: [(i64, &str, &str); 22] = [
     ),
     (
         22,
+        "other companies",
+        include_str!("../migrations/0022_other_companies.sql"),
+    ),
+    (
+        23,
         "cancelled original",
-        include_str!("../migrations/0022_cancelled_original.sql"),
+        include_str!("../migrations/0023_cancelled_original.sql"),
     ),
 ];
 

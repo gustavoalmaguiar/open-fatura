@@ -2263,7 +2263,10 @@ async fn only_these_functions_see_how_people_sign_in() {
             "create_company current_session current_session_id expire_password \
              installation_people invite_administrator reset_access",
         ),
-        (CHECKS, "companies_to_check company_here"),
+        (
+            CHECKS,
+            "companies_to_check company_here rows_of_other_companies",
+        ),
     ] {
         let functions: String = sqlx::query_scalar(granted)
             .bind(role)
