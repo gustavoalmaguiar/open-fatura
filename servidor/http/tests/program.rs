@@ -151,14 +151,15 @@ impl Drop for Running {
 #[tokio::test]
 async fn nothing_of_a_request_gets_to_the_log() {
     let place = Place::new().await;
-    let running = Running::start(&place);
     let ours = Company::new(&place.postgres, 1).await;
+    let running = Running::start(&place);
     let (company, cookie) = (&*ours.id.to_string(), ours.ana.expose());
     let entry = ours.ana.entry();
+    let here = ours.id.simple();
     let common = format!(
         "Host: segredo-host\r\nOrigin: {ORIGIN}\r\nSec-Fetch-Site: same-origin\r\n\
          User-Agent: segredo-agent\r\nX-Segredo-Header: segredo\r\nAuthorization: Bearer segredo\r\n\
-         Cookie: __Host-session={cookie}; segredo=segredo\r\nOpen-Fatura-Entry: {entry}\r\n\
+         Cookie: __Host-session-{here}=1.{cookie}; segredo=segredo\r\nOpen-Fatura-Entry: {entry}\r\n\
          Connection: close\r\n"
     );
     let customer = format!(
@@ -169,6 +170,11 @@ async fn nothing_of_a_request_gets_to_the_log() {
     for (line, kind, body) in [
         (
             "POST /app/session".to_string(),
+            "application/json",
+            r#"{"nif": "599999993", "login": "segredo", "password": "segredo"}"#,
+        ),
+        (
+            format!("POST /app/companies/{company}/session"),
             "application/json",
             r#"{"login": "segredo", "password": "segredo"}"#,
         ),
@@ -185,7 +191,7 @@ async fn nothing_of_a_request_gets_to_the_log() {
         ),
         ("POST /app/session".into(), "text/segredo", "segredo"),
         (
-            "POST /app/codes/about".into(),
+            format!("POST /app/companies/{company}/codes/about"),
             "application/json",
             r#"{"code": "segredo"}"#,
         ),
@@ -228,18 +234,26 @@ async fn nothing_of_a_request_gets_to_the_log() {
             "{line} HTTP/1.1\r\n{common}{new}Content-Type: {kind}\r\nContent-Length: {length}\r\n\r\n{body}"
         )));
     }
+    // This one tells the person which company it is, and the log still says nothing.
+    let sessions = running.send(&format!("GET /app/sessions HTTP/1.1\r\n{common}\r\n"));
+    assert!(sessions.contains(company));
     // What Postgres says when something is wrong there can have a whole row.
     let mut admin = place.postgres.connect(common::ADMIN).await;
-    let fail = "create or replace function my_companies(p_session bytea)
-            returns table (company_id uuid, name text, code text, role text) language plpgsql as $$
+    let fail = "create or replace function about_session(p_session bytea, p_company uuid)
+            returns table (login text, must_change boolean, company_name text, nif text, code text, role text)
+            language plpgsql as $$
         begin
             raise exception 'segredo' using detail = 'segredo', constraint = 'o segredo';
         end $$";
     admin.execute(fail).await.unwrap();
-    let failed = running.send(&format!("GET /app/session HTTP/1.1\r\n{common}\r\n"));
+    let failed = running.send(&format!(
+        "GET /app/companies/{company}/session HTTP/1.1\r\n{common}\r\n"
+    ));
     // From another site.
     let other = common.replace(ORIGIN, "https://segredo.exemplo.pt");
-    running.send(&format!("GET /app/session HTTP/1.1\r\n{other}\r\n"));
+    running.send(&format!(
+        "GET /app/companies/{company}/session HTTP/1.1\r\n{other}\r\n"
+    ));
     // Not even HTTP. The connection can be cut before all of it is sent.
     let long = format!("GET /{} HTTP/1.1\r\n\r\n", "segredo".repeat(20_000));
     for wrong in ["segredo segredo segredo\r\n\r\n", &long] {
@@ -267,7 +281,7 @@ async fn nothing_of_a_request_gets_to_the_log() {
         .lines()
         .find(|line| line.starts_with(&id[..36]))
         .unwrap();
-    assert!(line.contains(" GET /app/session 500 InternalError "));
+    assert!(line.contains(" GET /app/companies/{company}/session 500 InternalError "));
     assert!(line.ends_with(": Postgres P0001, ?"));
     // Whoever wrote the wrong address in the configuration finds it here.
     let expected = log
@@ -283,15 +297,16 @@ async fn nothing_of_a_request_gets_to_the_log() {
 #[tokio::test]
 async fn a_code_to_come_in_is_only_in_the_answer_that_gives_it() {
     let place = Place::new().await;
-    let running = Running::start(&place);
     let ours = Company::new(&place.postgres, 1).await;
+    let running = Running::start(&place);
     let (company, person) = (ours.id, ours.user);
     let (cookie, entry) = (ours.chefe.expose(), ours.chefe.entry());
+    let here = company.simple();
     let ask = |line: &str, body: &str| {
         let length = body.len();
         running.send(&format!(
             "{line} HTTP/1.1\r\nHost: a\r\nOrigin: {ORIGIN}\r\nSec-Fetch-Site: same-origin\r\n\
-             Cookie: __Host-session={cookie}\r\nOpen-Fatura-Entry: {entry}\r\nConnection: close\r\n\
+             Cookie: __Host-session-{here}=1.{cookie}\r\nOpen-Fatura-Entry: {entry}\r\nConnection: close\r\n\
              Content-Type: application/json\r\nContent-Length: {length}\r\n\r\n{body}"
         ))
     };
@@ -315,11 +330,20 @@ async fn a_code_to_come_in_is_only_in_the_answer_that_gives_it() {
             &invite,
             r#"{"user_code": "rita", "name": "Rui", "role": "member"}"#,
         ),
-        ask(&format!("GET /app/codes/{}", codes[0]), ""),
-        ask(&format!("GET /app/session?code={}", codes[0]), ""),
+        ask(
+            &format!("GET /app/companies/{company}/codes/{}", codes[0]),
+            "",
+        ),
+        ask(
+            &format!("GET /app/companies/{company}/session?code={}", codes[0]),
+            "",
+        ),
     ];
     for code in &codes {
-        answers.push(ask("POST /app/codes/about", &about(code)));
+        answers.push(ask(
+            &format!("POST /app/companies/{company}/codes/about"),
+            &about(code),
+        ));
     }
     assert!(answers[4].starts_with("HTTP/1.1 200"));
     let log = running.stop("-TERM");
@@ -335,6 +359,7 @@ async fn a_code_to_come_in_is_only_in_the_answer_that_gives_it() {
 #[tokio::test]
 async fn it_stops_when_asked() {
     let place = Place::new().await;
+    Company::new(&place.postgres, 1).await;
     for signal in ["-TERM", "-INT"] {
         let running = Running::start(&place);
         // Someone is connected, and may have more to ask.
@@ -353,8 +378,10 @@ async fn it_stops_when_asked() {
 #[tokio::test]
 async fn a_log_that_nobody_reads_stops_nothing() {
     let place = Place::new().await;
+    Company::new(&place.postgres, 1).await;
     let running = Running::start(&place);
-    let ask = "GET /app/session HTTP/1.1\r\nHost: a\r\n";
+    let nowhere = uuid::Uuid::nil();
+    let ask = format!("GET /app/companies/{nowhere}/session HTTP/1.1\r\nHost: a\r\n");
     let asks = format!(
         "{}{ask}Connection: close\r\n\r\n",
         format!("{ask}\r\n").repeat(49)
@@ -378,6 +405,7 @@ async fn a_wrong_start_says_why() {
     );
 
     let place = Place::new().await;
+    Company::new(&place.postgres, 1).await;
     let running = Running::start(&place);
     let elsewhere = place.postgres.address().replace("open_fatura", "other");
     for (name, value, reason) in [
@@ -497,7 +525,8 @@ async fn the_log_says_which_company_stopped() {
     admin.execute(change).await.unwrap();
     let common = format!(
         "Host: here\r\nOrigin: {ORIGIN}\r\nContent-Type: application/json\r\n\
-         Cookie: __Host-session={}\r\nOpen-Fatura-Entry: {}\r\nConnection: close\r\n",
+         Cookie: __Host-session-{}=1.{}\r\nOpen-Fatura-Entry: {}\r\nConnection: close\r\n",
+        company.id.simple(),
         company.ana.expose(),
         company.ana.entry()
     );
@@ -653,7 +682,10 @@ async fn a_company_is_created_with_a_command() {
     let output = reset.wait_with_output().unwrap();
     let said = String::from_utf8(output.stderr).unwrap();
     assert_eq!(output.status.code(), Some(4), "{said}");
-    assert!(said.starts_with("O acesso está reposto"), "{said}");
+    assert!(
+        said.starts_with("A palavra-passe anterior já não serve"),
+        "{said}"
+    );
     let kept = std::fs::read_to_string(&code).unwrap();
     let again = open_fatura_servidor::Code::parse(&kept).unwrap();
     let password = common::made_up::made_up("other");

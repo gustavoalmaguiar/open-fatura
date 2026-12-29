@@ -3,7 +3,7 @@
 //! refuses. No password is ever asked for or shown, and a code is only shown in a terminal: anywhere else
 //! it could stay in a log.
 
-use crate::config::Database;
+use crate::config::{Database, Origin};
 use crate::databases::{self, Alone, Installation};
 use crate::services::{owner, refused_owner};
 use open_fatura_servidor::{
@@ -19,6 +19,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, IsTerminal, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
+use uuid::Uuid;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Command {
@@ -108,6 +109,8 @@ pub(crate) struct Terminal<'a> {
     pub answers: bool,
     /// What is written goes to a screen, and not to a file or a log.
     pub is_screen: bool,
+    /// Where people open the program, if this computer knows it.
+    pub origin: Option<Origin>,
 }
 
 const NOTHING_DONE: &str = "Nada foi feito.";
@@ -116,6 +119,7 @@ pub(crate) async fn run(
     command: Command,
     options: Options,
     database: Database,
+    origin: Option<Origin>,
 ) -> Result<Ending, String> {
     let (input, output) = (io::stdin(), io::stdout());
     let (answers, is_screen) = (input.is_terminal(), output.is_terminal());
@@ -124,6 +128,7 @@ pub(crate) async fn run(
         output: &mut output.lock(),
         answers,
         is_screen,
+        origin,
     };
     terminal.can_do(command, &options)?;
     terminal.run(command, &options, &database).await
@@ -513,6 +518,19 @@ impl Terminal<'_> {
         })
     }
 
+    /// Each company has its own address, and a code only works there. It never has the code, because addresses stay
+    /// in logs.
+    fn where_to_use(&self, company: Uuid) -> String {
+        let path = format!("/empresas/{company}/codigo");
+        match &self.origin {
+            Some(origin) => format!("Usa-se em: {}{path}", origin.as_str()),
+            None => format!(
+                "Usa-se no endereço do programa, seguido de: {path}\nCom OPEN_FATURA_ORIGIN definida, este comando \
+                 mostra o endereço completo."
+            ),
+        }
+    }
+
     /// Nobody can take it for something that wasn't done, even if the screen is gone.
     fn say_done(&mut self, done: &str) -> Ending {
         match self.write(&format!("\n{done}")) {
@@ -666,16 +684,11 @@ impl Terminal<'_> {
         drop(alone);
         match undo_kept(kept, created, again)? {
             (kept, Created::New(id, code)) => {
-                let others = if found.companies.is_empty() {
-                    ""
-                } else {
-                    "\n\nJá há outra empresa, e o serve ainda só serve uma: pode recusar-se a arrancar até lhe \
-                     dizer qual. Veja docs/servidor-http.md, em Outra empresa."
-                };
                 let uses = format!(
-                    "{}\n\nIdentificador da empresa: {id}{others}\n\nPara emitir, ainda falta uma série de formação para \
+                    "{}\n\n{}\n\nIdentificador da empresa: {id}\n\nPara emitir, ainda falta uma série de formação para \
                      cada tipo de documento: FT para as faturas e NC para as corrigir. Cada uma cria-se com: \
                      open-fatura create-series",
+                    self.where_to_use(id),
                     invitation(name)
                 );
                 let given = Given {
@@ -814,7 +827,11 @@ impl Terminal<'_> {
         let given = Given {
             done: "O convite está feito.",
             what: "Código de convite",
-            uses: &invitation(name),
+            uses: &format!(
+                "{}\n\n{}",
+                self.where_to_use(company.company),
+                invitation(name)
+            ),
             another: INVITE_AGAIN,
         };
         Ok(self.give(&given, &code, kept))
@@ -925,7 +942,7 @@ impl Terminal<'_> {
         options: &Options,
         database: &Database,
         what: &str,
-    ) -> Result<(String, PgConnection), String> {
+    ) -> Result<(String, Uuid, bool, PgConnection), String> {
         let found = databases::find(database).await?;
         let nobody = || format!("o nome de entrada: {}", AccessError::UnknownLogin);
         let Login { login, company } = match &options.from {
@@ -985,7 +1002,8 @@ impl Terminal<'_> {
             ListedRole::of(who).in_portuguese()
         ))?;
         let owner = found.owner_of(company).await?;
-        Ok((person.login.into(), owner))
+        let has_left = matches!(ListedRole::of(who), ListedRole::Left);
+        Ok((person.login.into(), company.company, has_left, owner))
     }
 
     async fn reset_access(
@@ -993,7 +1011,8 @@ impl Terminal<'_> {
         options: &Options,
         database: &Database,
     ) -> Result<Ending, String> {
-        let (login, mut owner) = self.person(options, database, "Acesso a repor").await?;
+        let (login, company, has_left, mut owner) =
+            self.person(options, database, "Acesso a repor").await?;
         self.say(
             "\nA palavra-passe atual deixa já de servir, e as sessões abertas terminam. Os códigos por usar \
              acabam, incluindo os que a pessoa deu a outros. Até usar o código novo, ela não entra.\n\
@@ -1006,13 +1025,22 @@ impl Terminal<'_> {
         let reset = reset_access(&mut owner, &login).await;
         let (kept, code) = undo_kept(kept, reset, again)?;
         let uses = format!(
-            "Entregue-o em mão ou por um meio em que confie. Serve uma vez, durante 24 horas, para {} escolher \
+            "{}\n\nEntregue-o em mão ou por um meio em que confie. Serve uma vez, durante 24 horas, para {} escolher \
              outra palavra-passe: quem o tiver entra no lugar dela. Se se perder ou passar do prazo, corra este \
-             comando outra vez.",
-            clean(&login)
+             comando outra vez.{}",
+            self.where_to_use(company),
+            clean(&login),
+            if has_left {
+                "\n\nEsta pessoa já saiu da empresa, por isso ainda não consegue entrar. Depois de escolher a \
+                 palavra-passe, precisa de um convite novo, e usa-o com o mesmo nome de entrada e a palavra-passe \
+                 nova. Peça-o a um administrador da empresa, que escolhe o papel. O open-fatura \
+                 invite-administrator também dá um, mas ela passa a administrar a empresa."
+            } else {
+                ""
+            }
         );
         let given = Given {
-            done: "O acesso está reposto, e a palavra-passe anterior já não serve.",
+            done: "A palavra-passe anterior já não serve, e está pronto um código para escolher outra.",
             what: "Código para voltar a entrar",
             uses: &uses,
             another: "Para ter outro, corra outra vez: open-fatura reset-access",
@@ -1021,7 +1049,7 @@ impl Terminal<'_> {
     }
 
     async fn expire(&mut self, options: &Options, database: &Database) -> Result<Ending, String> {
-        let (login, mut owner) = self
+        let (login, _, _, mut owner) = self
             .person(options, database, "Palavra-passe a mudar")
             .await?;
         self.say(
@@ -1286,7 +1314,6 @@ fn undo_kept<'a, T>(
 mod tests {
     use super::*;
     use std::env;
-    use uuid::Uuid;
 
     /// The terminal would show the rest of the line backwards, or something that isn't there.
     #[test]
@@ -1362,6 +1389,7 @@ mod tests {
             output: &mut output,
             answers: true,
             is_screen: true,
+            origin: None,
         };
         let given = Given {
             done: "Está feito.",
@@ -1391,6 +1419,7 @@ mod tests {
                 output: &mut nothing.as_mut_slice(),
                 answers: true,
                 is_screen: true,
+                origin: None,
             };
             let given = Given {
                 done: "Está feito.",

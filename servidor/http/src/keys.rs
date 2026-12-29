@@ -3,11 +3,12 @@
 //! which documents are right. If a key of the database was enough, whoever changed the documents there could
 //! also change the key. So someone has to confirm it before the program takes it.
 
-use crate::config::KeyPlace;
-use crate::databases;
+use crate::config::{Database, KeyPlace};
+use crate::databases::{self, NONE};
 use crate::services::{CHECKS, Patience, for_checks, refused};
 use open_fatura_motor::PublicKey;
 use open_fatura_servidor::registered_keys;
+use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Write};
 use std::path::Path;
@@ -21,14 +22,16 @@ pub(crate) const NOTHING_TO_COMPARE: &str = "Se não tiver com que a comparar, n
 
 /// Writes the ones that are missing, and says what to do with them.
 pub(crate) async fn recover(place: &KeyPlace) -> Result<String, String> {
-    let database = databases::to_serve(&place.database, Patience::Little).await?;
-    let mut checks = for_checks(&database).await?;
-    let known = registered_keys(&mut checks).await;
-    let known = known.map_err(|error| refused(&error, CHECKS))?;
+    let (known, unread) = known_in_all(&place.database).await?;
     if known.is_empty() {
-        return Err("A base de dados ainda não tem chaves, porque ninguém emitiu nada.".into());
+        let mut said = unread;
+        said.push(match said.is_empty() {
+            true => "A base de dados ainda não tem chaves, porque ninguém emitiu nada.".into(),
+            false => "As que se conseguiram ler ainda não têm chaves.".to_string(),
+        });
+        return Err(said.join("\n"));
     }
-    let mut said = Vec::new();
+    let mut said = unread;
     let mut to_confirm = Vec::new();
     for (version, key) in known {
         let Some(der) = key else {
@@ -75,6 +78,59 @@ pub(crate) async fn recover(place: &KeyPlace) -> Result<String, String> {
         ));
     }
     Ok(said.join("\n"))
+}
+
+type Known = BTreeMap<u32, Option<Vec<u8>>>;
+
+/// The keys that any company knows, and what couldn't be read. All of them use the same keys, so if two disagree
+/// someone changed one.
+async fn known_in_all(database: &Database) -> Result<(Known, Vec<String>), String> {
+    let places = databases::names(database, Patience::Little).await?;
+    if places.is_empty() {
+        return Err(NONE.into());
+    }
+    let (mut all, mut unread) = (Known::new(), Vec::new());
+    let mut said_by = BTreeMap::new();
+    for place in &places {
+        let known = async {
+            let mut checks = for_checks(place).await?;
+            let known = registered_keys(&mut checks).await;
+            known.map_err(|error| refused(&error, CHECKS))
+        };
+        let known = match known.await {
+            Ok(known) => known,
+            Err(reason) => {
+                unread.push(format!(
+                    "Não foi possível ler a base de dados {}, que pode ter mais chaves. {reason}",
+                    place.name()
+                ));
+                continue;
+            }
+        };
+        for (version, key) in known {
+            let before = all.entry(version).or_default();
+            match (&before, key) {
+                (Some(before), Some(key)) if *before != key => {
+                    return Err(format!(
+                        "Duas empresas têm chaves diferentes na versão {version}: a base de dados {} e a {}. Ou \
+                         uma chave nova ficou com o número de uma antiga, ou alguém alterou uma delas. O programa \
+                         não sabe qual é a certa, por isso não recupera nenhuma. Refaça \
+                         {version}.txt a partir da chave privada dessa versão, como em docs/servidor-http.md, em \
+                         Recuperar as chaves públicas, e reinicie o programa: a empresa que não abrir é a que tem a \
+                         errada.",
+                        said_by.get(&version).copied().unwrap_or_default(),
+                        place.name()
+                    ));
+                }
+                (None, Some(key)) => {
+                    *before = Some(key);
+                    said_by.insert(version, place.name());
+                }
+                _ => {}
+            }
+        }
+    }
+    Ok((all, unread))
 }
 
 fn is_same(text: &str, der: &[u8]) -> bool {

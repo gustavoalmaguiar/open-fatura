@@ -1,0 +1,9 @@
+{
+  "status": 503,
+  "code": "company_unavailable",
+  "detail": "Esta empresa não está disponível, e tentar outra vez não resolve. Avise quem gere este programa: o motivo está nos registos.",
+  "errors": [],
+  "to_confirm": [],
+  "retry_after": null,
+  "support_id": null
+}

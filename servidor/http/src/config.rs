@@ -284,6 +284,13 @@ fn unknown(name: &str) -> String {
 pub struct Origin(String);
 
 impl Origin {
+    /// For the commands, which work without it.
+    pub fn read(
+        variables: impl IntoIterator<Item = (OsString, OsString)>,
+    ) -> Result<Option<Self>, String> {
+        Ok(Variables::read(variables)?.origin)
+    }
+
     pub fn parse(text: &str) -> Result<Self, String> {
         let wrong = || {
             "OPEN_FATURA_ORIGIN tem de ser só o endereço, como https://faturas.exemplo.pt, sem mais \

@@ -3,6 +3,7 @@
 
 use crate::answer::{Answer, Failure, busy, finish, hold, protect, refuse};
 use crate::asked::{Asked, Memory, Pace, needs_session, read_body};
+use crate::companies::{Companies, NoCompany};
 use crate::company;
 use crate::config::Origin;
 use crate::documents;
@@ -26,7 +27,8 @@ use open_fatura_servidor_contract::{Code, Method, Problem, Request};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
-use tokio::time::timeout;
+use tokio::time::{sleep_until, timeout};
+use uuid::Uuid;
 
 /// How long before the end of the time for an answer a file is given up.
 const SOONER: Duration = Duration::from_secs(1);
@@ -38,6 +40,12 @@ struct App {
     /// A place for each draft that is getting here.
     arriving: Semaphore,
     places: Places,
+    /// For each company, while it's answered and while someone comes in.
+    answering_here: Places,
+    arriving_here: Places,
+    looked_at_here: Places,
+    /// Whoever sees or leaves many companies at once waits for the slowest.
+    lists: Arc<Semaphore>,
     /// One file for each person, until it left.
     files: Places,
     exports: Arc<Exports>,
@@ -46,7 +54,7 @@ struct App {
     strangers: Arc<Semaphore>,
     checks: Arc<Semaphore>,
     work: Arc<Work>,
-    services: Arc<Services>,
+    companies: Arc<Companies>,
 }
 
 /// Every request of the contract, `/health` and the screens. There is no `/api` yet, and when there is,
@@ -56,20 +64,24 @@ pub(crate) fn router(
     screens: Screens,
     limits: Limits,
     work: Arc<Work>,
-    services: Arc<Services>,
+    companies: Arc<Companies>,
 ) -> Router {
     let app = Arc::new(App {
         origin,
         memory: Memory::new(limits.bodies, limits.room),
         arriving: Semaphore::new(limits.arriving),
         places: Places::new(limits.person, limits.room),
+        answering_here: Places::new(limits.company, limits.room),
+        arriving_here: Places::new(limits.arriving_here, limits.room),
+        looked_at_here: Places::new(limits.arriving_here, limits.room),
+        lists: Arc::new(Semaphore::new(limits.lists)),
         files: Places::new(1, limits.room),
         exports: Arc::new(Exports::new(&limits)),
         strangers: Arc::new(Semaphore::new(limits.strangers)),
         checks: Arc::new(Semaphore::new(limits.checks)),
         limits,
         work,
-        services,
+        companies,
     });
     let mut router = Router::new();
     for &request in Request::ALL {
@@ -113,7 +125,10 @@ async fn handle(app: Arc<App>, request: Request, http: HttpRequest) -> Response 
     let started = Instant::now();
     let (parts, body) = http.into_parts();
     let mut asked = match Asked::check(request, &parts, &app.origin) {
-        Ok(asked) => app.know_who_asks(request, asked).await,
+        Ok(asked) => match app.meet(request, &asked).await {
+            Ok(()) => app.know_who_asks(request, asked).await,
+            Err(failure) => Err(failure),
+        },
         refused => refused,
     };
     // Whoever asked waits for this and for the answer, and it's one time for both. It doesn't have the time
@@ -134,7 +149,10 @@ async fn handle(app: Arc<App>, request: Request, http: HttpRequest) -> Response 
     drop(place);
     let asked = asked.and_then(|asked| asked.with_body(request, body?));
     let kept = match asked {
-        Ok(asked) => app.keep_a_place(request).await.map(|kept| (asked, kept)),
+        Ok(asked) => app
+            .keep_a_place(request, Some(&asked))
+            .await
+            .map(|kept| (asked, kept)),
         Err(failure) => Err(failure),
     };
     let limits = app.limits;
@@ -144,7 +162,7 @@ async fn handle(app: Arc<App>, request: Request, http: HttpRequest) -> Response 
     };
     // The log is written inside, for when nobody is waiting any more.
     let ending = entry.clone();
-    let services = Arc::clone(&app.services);
+    let companies = Arc::clone(&app.companies);
     let left = app.limits.answer.saturating_sub(spent);
     // A little sooner, so that the log says that the file was given up, and not only that nobody waits. If the
     // machine is too busy for that, whoever gives up first says it, and the other one is silent.
@@ -153,65 +171,135 @@ async fn handle(app: Arc<App>, request: Request, http: HttpRequest) -> Response 
     let task = async move {
         let _kept = kept;
         let places = std::mem::take(&mut asked.places);
-        let answer = answer(&services, &files, request, asked).await;
-        hold(finish(&ending, answer, &limits), places)
+        let company = asked.company().ok();
+        let answer = answer(&companies, &files, request, asked).await;
+        let until = answer.as_ref().err().and_then(|it| it.until);
+        doubt(&companies, company, answer.as_ref().err());
+        (hold(finish(&ending, answer, &limits), places), until)
     };
     match app.work.run(task, left, never_ended(entry.clone())).await {
-        Ok(response) => response,
+        Ok((response, until)) => {
+            // Here nobody holds a place, not even of the ones without a session.
+            if let Some(until) = until {
+                sleep_until(until.into()).await;
+            }
+            response
+        }
         Err(why) => finish(&entry, Err(why.into()), &limits),
     }
 }
 
 impl App {
+    /// Outside of every place, because anyone can make up a company.
+    async fn meet(&self, request: Request, asked: &Asked) -> Result<(), Failure> {
+        // Without a cookie the answer is always the same, and nobody has to look for the company.
+        if needs_session(request) {
+            asked.session()?;
+        }
+        match asked.company() {
+            Ok(company) => Ok(self.companies.meet(company).await?),
+            Err(_) => Ok(()),
+        }
+    }
+
     /// Before the body, so that only someone who is signed in can send a draft, and only some at a time.
     async fn know_who_asks(&self, request: Request, mut asked: Asked) -> Result<Asked, Failure> {
         if !needs_session(request) {
             return Ok(asked);
         }
-        let services = Arc::clone(&self.services);
+        let companies = Arc::clone(&self.companies);
         let session = asked.session()?.clone();
-        let check = self.wait_to_check().await?;
+        let company = asked.company()?;
+        let checks = Arc::clone(&self.checks);
+        let room = self.limits.room;
+        // Outside of the places that every company shares.
+        let here = self.looked_at_here.one_for(&company.to_string()).await?;
         let task = async move {
-            let _check = check;
-            people::who_asks(&services.access, &session, request).await
+            let _here = here;
+            // First the connections, or whoever waits for them would keep others from being looked at.
+            let services = companies.of(company).await.map_err(signed_out_of_nowhere)?;
+            let _check = wait_to_check(checks, room).await?;
+            // They go back before the body gets here, however long it takes.
+            let person = people::who_asks(&services.access, &session, request).await;
+            doubt(&companies, Some(company), person.as_ref().err());
+            person
         };
         let person = match self.work.run(task, self.limits.answer, |_| {}).await {
             // Nothing that was asked for started yet.
             Err(NoResult::TooLong) => return Err(busy().because("the session took too long")),
-            person => person??,
+            answer => answer??,
         };
-        asked.places.push(self.places.one_for(&person.login).await?);
+        // The same name in another company is someone else.
+        let person = format!("{company}/{}", person.login);
+        asked.places.push(self.places.one_for(&person).await?);
         if request == Request::ExportSaft {
-            asked.places.push(self.files.one_for(&person.login).await?);
+            asked.places.push(self.files.one_for(&person).await?);
         }
         Ok(asked)
-    }
-
-    /// These take a moment each, so the next ones wait for their turn.
-    async fn wait_to_check(&self) -> Result<OwnedSemaphorePermit, Failure> {
-        let check = Arc::clone(&self.checks).acquire_owned();
-        match timeout(self.limits.room, check).await {
-            Ok(Ok(check)) => Ok(check),
-            _ => Err(busy().because("too many sessions to check")),
-        }
     }
 
     /// Before the answer to a request without a session.
     async fn keep_a_place(
         &self,
         request: Request,
-    ) -> Result<Option<OwnedSemaphorePermit>, Failure> {
+        asked: Option<&Asked>,
+    ) -> Result<Vec<OwnedSemaphorePermit>, Failure> {
+        let here = asked
+            .and_then(|it| it.company().ok())
+            .map(|it| it.to_string());
         if needs_session(request) {
-            return Ok(None);
+            return match here {
+                Some(here) => self.answering_here.one_for(&here).await.map(|it| vec![it]),
+                None => Ok(Vec::new()),
+            };
         }
+        let mut places = Vec::new();
+        if let Some(here) = here {
+            places.push(self.arriving_here.one_for(&here).await?);
+        }
+        let has_sessions = matches!(request, Request::ListSessions | Request::SignOutOfAll)
+            && asked.is_some_and(|it| !it.open.is_empty());
         // Whoever leaves signed in before, and it's as quick as looking at the session.
-        if request == Request::SignOut {
-            return self.wait_to_check().await.map(Some);
+        if request == Request::SignOut || has_sessions {
+            let from = if has_sessions {
+                &self.lists
+            } else {
+                &self.checks
+            };
+            places.push(wait_to_check(Arc::clone(from), self.limits.room).await?);
+            return Ok(places);
         }
         let place = Arc::clone(&self.strangers).try_acquire_owned();
-        place
-            .map(Some)
-            .map_err(|_| busy().because("too many requests without a session"))
+        places.push(place.map_err(|_| busy().because("too many requests without a session"))?);
+        Ok(places)
+    }
+}
+
+/// Looking at a session takes a moment, so the next ones wait for their turn.
+async fn wait_to_check(
+    checks: Arc<Semaphore>,
+    room: Duration,
+) -> Result<OwnedSemaphorePermit, Failure> {
+    match timeout(room, checks.acquire_owned()).await {
+        Ok(Ok(check)) => Ok(check),
+        _ => Err(busy().because("too many sessions to check")),
+    }
+}
+
+/// It can be asked again, but maybe it never works: the next look at the databases finds out.
+fn doubt(companies: &Companies, company: Option<Uuid>, failure: Option<&Failure>) {
+    if let (Some(company), Some(failure)) = (company, failure)
+        && failure.problem.code == Code::TryAgain
+    {
+        companies.doubt(company);
+    }
+}
+
+/// Nobody can have a session in a company that doesn't exist.
+fn signed_out_of_nowhere(why: NoCompany) -> Failure {
+    match why {
+        NoCompany::Unknown => Code::SignedOut.into(),
+        why => why.into(),
     }
 }
 
@@ -242,11 +330,25 @@ impl From<NoResult> for Failure {
 /// Without one of the requests, this doesn't compile. Never add a `_`. `files` has the places for files, and when
 /// whoever asked gives up.
 async fn answer(
-    services: &Arc<Services>,
+    companies: &Arc<Companies>,
     files: &(Arc<Exports>, Instant),
     request: Request,
     asked: Asked,
 ) -> Result<Answer, Failure> {
+    // Before anyone is signed in, or for more than one company.
+    match request {
+        Request::SignIn => return people::sign_in(companies, &asked).await,
+        Request::SignInByNif => return people::sign_in_by_nif(companies, &asked).await,
+        Request::SignOut => return people::sign_out(companies, &asked).await,
+        Request::ListSessions => return people::list_sessions(companies, &asked).await,
+        Request::SignOutOfAll => return people::sign_out_of_all(companies, &asked).await,
+        Request::AboutCode => return people::about_code(companies, &asked).await,
+        Request::RedeemCode => return people::redeem_code(companies, &asked).await,
+        _ => {}
+    }
+    // Again, because nobody kept them while the body was getting here.
+    let services = companies.of(asked.company()?).await;
+    let services = &services.map_err(signed_out_of_nowhere)?;
     let Services {
         access,
         issuer,
@@ -254,11 +356,14 @@ async fn answer(
         ..
     } = &**services;
     match request {
-        Request::SignIn => people::sign_in(access, &asked).await,
+        Request::SignIn
+        | Request::SignInByNif
+        | Request::SignOut
+        | Request::ListSessions
+        | Request::SignOutOfAll
+        | Request::AboutCode
+        | Request::RedeemCode => Err(Failure::internal("it was answered before")),
         Request::GetSession => people::get_session(access, &asked).await,
-        Request::SignOut => people::sign_out(access, &asked).await,
-        Request::AboutCode => people::about_code(access, &asked).await,
-        Request::RedeemCode => people::redeem_code(access, &asked).await,
         Request::ChangePassword => people::change_password(access, &asked).await,
         Request::GetCompany => documents::get_company(access, &asked).await,
         Request::ChangeCompany => company::change_company(access, &asked).await,

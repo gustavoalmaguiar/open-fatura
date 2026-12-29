@@ -6,6 +6,7 @@ mod answer;
 mod app;
 mod asked;
 mod commands;
+mod companies;
 mod company;
 mod config;
 mod databases;
@@ -31,9 +32,10 @@ mod work;
 pub use commands::{Command, Ending, Options};
 pub use config::{Config, Database, KeyPlace, Origin, Outside};
 
+use companies::Companies;
 use screens::Screens;
 use serve::{Limits, serve};
-use services::{Rhythm, Services};
+use services::Rhythm;
 use std::io::Write;
 use std::sync::Arc;
 use std::time::Duration;
@@ -68,10 +70,11 @@ pub async fn command(
     command: Command,
     options: Options,
     database: Database,
+    origin: Option<Origin>,
 ) -> Result<Ending, String> {
     log::hide_panic_messages();
     log::start().map_err(no_log)?;
-    let result = commands::run(command, options, database).await;
+    let result = commands::run(command, options, database, origin).await;
     log::finish();
     result
 }
@@ -102,18 +105,18 @@ async fn run(config: Config) -> Result<(), String> {
     };
     // Before it takes anything, or a signal at the wrong time would end it at once.
     let mut stop = Stop::new()?;
-    let services = select! {
+    let companies = select! {
         biased;
         () = stop.asked() => return Ok(()),
-        services = Services::open(&config.outside, producer::producer()) => Arc::new(services?),
+        companies = Companies::open(&config.outside, producer::producer()) => Arc::new(companies?),
     };
     let failed = |error| format!("Não foi possível usar {}: {error}.", config.listen);
     let listener = stream::listen(config.listen).map_err(failed)?;
     log::ready(listener.local_addr().map_err(failed)?);
     // The first check can take long, and nobody has to wait for it: issuing checks what it depends on.
     let watching = tokio::spawn({
-        let services = Arc::clone(&services);
-        async move { services.watch(Rhythm::default()).await }
+        let companies = Arc::clone(&companies);
+        async move { companies.watch(Rhythm::default()).await }
     });
     let limits = Limits::default();
     let work = Arc::new(Work::new(limits.requests, limits.longest));
@@ -122,10 +125,10 @@ async fn run(config: Config) -> Result<(), String> {
         screens,
         limits,
         Arc::clone(&work),
-        Arc::clone(&services),
+        Arc::clone(&companies),
     );
     serve(listener, router, work, limits, stop.asked()).await;
-    wind_down(watching, services.close(), limits.goodbye).await;
+    wind_down(watching, companies.close(), limits.goodbye).await;
     Ok(())
 }
 

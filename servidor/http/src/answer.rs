@@ -31,7 +31,7 @@ const POLICY: &str = "default-src 'self'; object-src 'none'; base-uri 'none'; fo
 pub(crate) struct Answer {
     status: StatusCode,
     body: Content,
-    cookie: Option<HeaderValue>,
+    cookies: Vec<HeaderValue>,
     /// Until all of it left.
     places: Vec<OwnedSemaphorePermit>,
 }
@@ -59,7 +59,7 @@ impl Answer {
         Ok(Self {
             status,
             body: Content::Json(body),
-            cookie: None,
+            cookies: Vec::new(),
             places: Vec::new(),
         })
     }
@@ -75,7 +75,7 @@ impl Answer {
                 kind,
                 place: place.map_err(io::Error::other)?,
             },
-            cookie: None,
+            cookies: Vec::new(),
             places: Vec::new(),
         })
     }
@@ -84,7 +84,7 @@ impl Answer {
         Self {
             status: StatusCode::NO_CONTENT,
             body: Content::Nothing,
-            cookie: None,
+            cookies: Vec::new(),
             places: Vec::new(),
         }
     }
@@ -93,11 +93,8 @@ impl Answer {
         Self { places, ..self }
     }
 
-    pub fn with_cookie(self, cookie: HeaderValue) -> Self {
-        Self {
-            cookie: Some(cookie),
-            ..self
-        }
+    pub fn with_cookies(self, cookies: Vec<HeaderValue>) -> Self {
+        Self { cookies, ..self }
     }
 
     fn into_response(self, limits: &Limits) -> Response {
@@ -122,8 +119,8 @@ impl Answer {
                 set(&mut response, NOT_KEPT_BY_PROXY, "no");
             }
         }
-        if let Some(cookie) = self.cookie {
-            response.headers_mut().insert(SET_COOKIE, cookie);
+        for cookie in self.cookies {
+            response.headers_mut().append(SET_COOKIE, cookie);
         }
         hold(response, self.places)
     }
@@ -135,6 +132,8 @@ pub(crate) struct Failure {
     pub(crate) problem: Box<Problem>,
     /// What happened, for the log. It's never what an error says about itself.
     cause: Option<Cause>,
+    /// Whoever asked doesn't hear it before this, and nothing is held meanwhile.
+    pub(crate) until: Option<Instant>,
     /// It took too long. It isn't a result, so the log only has the first one of each request.
     gives_up: bool,
 }
@@ -160,6 +159,13 @@ impl Failure {
         }
     }
 
+    pub fn not_before(self, until: Instant) -> Self {
+        Self {
+            until: Some(until),
+            ..self
+        }
+    }
+
     /// The fields to correct, if that's all it says.
     pub fn into_errors(self) -> Result<Vec<FieldProblem>, Self> {
         match self.problem.code {
@@ -174,6 +180,7 @@ impl From<Problem> for Failure {
         Self {
             problem: problem.into(),
             cause: None,
+            until: None,
             gives_up: false,
         }
     }
@@ -221,6 +228,9 @@ pub(crate) fn busy() -> Failure {
     problem.into()
 }
 
+/// The database doesn't take connections, or isn't there. Postgres has too many, or is starting.
+/// <https://www.postgresql.org/docs/18/errcodes-appendix.html>
+const CANT_CONNECT: [&str; 4] = ["55000", "3D000", "53300", "57P03"];
 const NO_SUCH_MACHINE: &str = "failed to lookup address information";
 
 /// What a failure of Postgres means to whoever asked. Without a connection, nothing was done. After that,
@@ -235,6 +245,14 @@ pub(crate) fn not_done(error: &sqlx::Error) -> Failure {
         sqlx::Error::Io(why) if why.to_string().starts_with(NO_SUCH_MACHINE) => {
             busy().because(error)
         }
+        // Nor with these, which only connecting gives.
+        sqlx::Error::Database(why)
+            if why
+                .code()
+                .is_some_and(|code| CANT_CONNECT.contains(&&*code)) =>
+        {
+            busy().because(error)
+        }
         _ => Failure::internal(error),
     }
 }
@@ -246,6 +264,7 @@ pub(crate) fn finish(entry: &Entry, result: Result<Answer, Failure>, limits: &Li
         mut problem,
         cause,
         gives_up,
+        ..
     } = match result {
         Ok(answer) => {
             entry.end(answer.status.as_u16(), None, None);

@@ -5,7 +5,7 @@
 use crate::answer::{Failure, busy, invalid};
 use crate::config::Origin;
 use crate::serve::Limits;
-use crate::session;
+use crate::session::{self, Open};
 use axum::body::{Body, HttpBody};
 use axum::http::header::{AsHeaderName, CONTENT_TYPE, IF_MATCH, IF_NONE_MATCH, ORIGIN};
 use axum::http::request::Parts;
@@ -92,9 +92,10 @@ pub(crate) struct Asked {
     ids: Vec<Uuid>,
     pub revision: Option<Revision>,
     query: String,
+    /// The one of the company in the address.
     session: Option<Session>,
-    /// Whether the screen says that it's using that session. `None` if it says nothing.
-    is_same: Option<bool>,
+    /// All the ones that the browser has.
+    pub open: Vec<Open>,
     /// Of the person who asks, if the request needs a session. Held until the whole answer left.
     pub places: Vec<OwnedSemaphorePermit>,
     body: Content,
@@ -104,10 +105,9 @@ pub(crate) struct Asked {
 /// cookie.
 const ENTRY: &str = "open-fatura-entry";
 
-/// Whether nobody can ask it without a session. Someone new uses a code without one, so that request looks
-/// at it later.
+/// Whether nobody can ask it without a session.
 pub(crate) fn needs_session(request: Request) -> bool {
-    request.spec().errors.contains(&Code::SignedOut) && request != Request::RedeemCode
+    request.spec().errors.contains(&Code::SignedOut)
 }
 
 impl Asked {
@@ -122,20 +122,20 @@ impl Asked {
         if !reads && !is_json(headers) {
             return Err(invalid("", FieldCode::Invalid));
         }
-        let session = session::read(headers);
+        let ids = ids(spec.path, parts.uri.path());
+        // Each cookie only counts for its own company, whatever else the browser sends.
+        let company = ids.as_ref().and_then(|ids| ids.first().copied());
+        let session = company.and_then(|company| session::read(headers, company));
         let entry = only(headers, ENTRY).map_err(|()| invalid("", FieldCode::Invalid))?;
-        let is_same = match (&session, entry) {
-            (Some(session), Some(entry)) => Some(entry == session.entry()),
-            _ => None,
-        };
         // Before everything else that can be wrong with it.
-        if spec.errors.contains(&Code::OtherEntry) && request != Request::RedeemCode {
-            match is_same {
-                Some(true) => {}
-                Some(false) => return Err(Code::OtherEntry.into()),
+        if spec.errors.contains(&Code::OtherEntry)
+            && let Some(session) = &session
+        {
+            match entry {
+                Some(entry) if entry == session.entry() => {}
+                Some(_) => return Err(Code::OtherEntry.into()),
                 // A page from before this. Without a cookie, it isn't what is wrong.
-                None if session.is_some() => return Err(invalid("", FieldCode::Invalid)),
-                None => {}
+                None => return Err(invalid("", FieldCode::Invalid)),
             }
         }
         let query = parts.uri.query().unwrap_or_default();
@@ -143,14 +143,14 @@ impl Asked {
             return Err(invalid("", FieldCode::Invalid));
         }
         Ok(Self {
-            ids: ids(spec.path, parts.uri.path()).ok_or(Code::NotFound)?,
+            ids: ids.ok_or(Code::NotFound)?,
             revision: match spec.needs_revision {
                 true => Some(revision(headers)?),
                 false => None,
             },
             query: query.into(),
             session,
-            is_same,
+            open: session::all(headers),
             places: Vec::new(),
             body: Content::default(),
         })
@@ -169,17 +169,6 @@ impl Asked {
 
     pub fn session(&self) -> Result<&Session, Failure> {
         self.session.as_ref().ok_or(Code::SignedOut.into())
-    }
-
-    /// For a request that not always needs one: the one that the screen is using.
-    pub fn same_session(&self) -> Result<&Session, Failure> {
-        let session = self.session()?;
-        match self.is_same {
-            Some(true) => Ok(session),
-            Some(false) => Err(Code::OtherEntry.into()),
-            // For the screen nobody is signed in, whatever is left in the cookie.
-            None => Err(Code::SignedOut.into()),
-        }
     }
 
     /// The one in the cookie, whether or not it still works.

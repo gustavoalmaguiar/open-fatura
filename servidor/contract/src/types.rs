@@ -22,6 +22,17 @@ pub struct SignIn {
     pub password: Secret,
 }
 
+/// For someone who doesn't have the address of the company. The answer says which one it is, and only if all of
+/// this is right.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(test, derive(Serialize, ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct SignInByNif {
+    pub nif: String,
+    pub login: String,
+    pub password: Secret,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[cfg_attr(test, derive(Serialize, ts_rs::TS))]
 #[serde(deny_unknown_fields)]
@@ -43,26 +54,27 @@ pub struct AboutCode {
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(tag = "for", rename_all = "snake_case")]
 pub enum CodeUse {
-    /// To work in a company. Someone new joins, and someone who already signs in accepts.
+    /// To work in the company.
     Invitation { company_name: String, name: String },
     /// To choose another password.
     Recovery { login: String },
 }
 
-/// Without a session, except to accept. What comes after a code is used can't fail, or someone would be
+/// Without a session. What comes after a code is used can't fail, or someone would be
 /// told to try again with a code that doesn't work any more.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[cfg_attr(test, derive(Serialize, ts_rs::TS))]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum RedeemCode {
-    /// Someone new chooses how to sign in.
+    /// Someone who was invited chooses how to sign in. In another company it's another account, even with the same
+    /// name. Whoever worked here before comes back with the name and the password that they had. If they
+    /// were asked for another one, the answer is `must_change_password`: they sign in, choose it and use the code
+    /// again.
     Join {
         code: Secret,
         login: String,
         password: Secret,
     },
-    /// Someone who is signed in gets one more company.
-    Accept { code: Secret },
     /// Someone who forgot the password chooses another one.
     Recover { code: Secret, password: Secret },
 }
@@ -82,25 +94,48 @@ pub struct NewEntry {
     pub entry: String,
 }
 
-/// Who is signed in. The session itself only goes in the cookie, and never here.
+/// Who is signed in to a company. The session itself only goes in the cookie, and never here. Each company has its
+/// own (docs/duvidas-at.md, 4.4).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Session {
     /// Which session this is. The screen says it in every request that needs one, and the server refuses it if
     /// it isn't the one of the cookie (docs/contrato.md). It isn't a secret: nobody can sign in with it.
     pub entry: String,
+    /// The one in the address of the other requests.
+    pub company_id: Uuid,
+    /// Always there, or someone could change a password without knowing of which company it is.
+    pub company_name: String,
+    /// Two companies can have the same name.
+    pub company_nif: String,
     pub login: String,
-    /// Someone asked for another password. Until it changes, there are no companies and every other
-    /// request answers `must_change_password`.
+    /// Someone asked for another password. Until it changes, `membership` is `null` and every other request to
+    /// this company answers `must_change_password`.
     pub must_change_password: bool,
-    pub companies: Vec<Membership>,
+    pub membership: Option<Membership>,
+}
+
+/// The companies where this browser has a session that still works.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct Sessions {
+    /// By the name of the company. The ones that wait for another password come last.
+    pub items: Vec<Session>,
+    /// The companies that didn't answer in time. Nobody knows if there is still a session.
+    pub unanswered: Vec<Uuid>,
+}
+
+/// What is left after leaving every company.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct SignedOutOfAll {
+    /// The companies that didn't answer in time. Those sessions didn't end, and the browser still has them.
+    pub unanswered: Vec<Uuid>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Membership {
-    pub company_id: Uuid,
-    pub company_name: String,
     /// `SourceID` in SAF-T.
     pub user_code: String,
     pub role: Role,
@@ -126,8 +161,7 @@ pub struct People {
     pub invitations: Vec<Invitation>,
 }
 
-/// Someone who accepted an invitation. It never has the name that they sign in with, because it also works in
-/// other companies.
+/// Someone who accepted an invitation. It never has the name that they sign in with: only they need it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Person {
