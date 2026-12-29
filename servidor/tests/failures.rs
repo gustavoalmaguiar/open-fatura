@@ -382,6 +382,8 @@ async fn an_attempt_that_was_given_up_does_not_start_later() {
     let why = server.restart_in(Duration::ZERO).unwrap_err();
     assert!(why.contains("still starting"), "{why}");
     assert_eq!(server.processes(), Vec::<String>::new());
+    // It takes this away when it ends well. Killed half way, it can leave an empty one, and no server starts with that.
+    assert!(!server.folder().join("data/postmaster.pid").exists());
     server.restart();
 }
 
