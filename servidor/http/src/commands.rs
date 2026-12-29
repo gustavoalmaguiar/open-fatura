@@ -5,6 +5,7 @@
 
 use crate::config::{Database, Origin};
 use crate::databases::{self, Alone, Installation};
+use crate::listed;
 use crate::services::{owner, refused_owner};
 use open_fatura_servidor::{
     AccessError, Code, CompanyDetails, CompanyPeople, Created, Failure, FieldProblem, NewSeries,
@@ -111,6 +112,8 @@ pub(crate) struct Terminal<'a> {
     pub is_screen: bool,
     /// Where people open the program, if this computer knows it.
     pub origin: Option<Origin>,
+    /// The file that says which companies there should be.
+    pub companies: Option<PathBuf>,
 }
 
 const NOTHING_DONE: &str = "Nada foi feito.";
@@ -120,6 +123,7 @@ pub(crate) async fn run(
     options: Options,
     database: Database,
     origin: Option<Origin>,
+    companies: Option<PathBuf>,
 ) -> Result<Ending, String> {
     let (input, output) = (io::stdin(), io::stdout());
     let (answers, is_screen) = (input.is_terminal(), output.is_terminal());
@@ -129,6 +133,7 @@ pub(crate) async fn run(
         answers,
         is_screen,
         origin,
+        companies,
     };
     terminal.can_do(command, &options)?;
     terminal.run(command, &options, &database).await
@@ -629,6 +634,9 @@ impl Terminal<'_> {
         let again = "Se a empresa já existir, o programa di-lo e não cria outra.";
         // Before the questions, so that nobody answers them for nothing.
         databases::can_create(database).await?;
+        if let Some(path) = &self.companies {
+            listed::can_add(path).map_err(|reason| format!("{reason} {NOTHING_DONE}"))?;
+        }
         let found = databases::find(database).await?;
         let company = match &options.from {
             Some(path) => read_file(path)?,
@@ -684,6 +692,7 @@ impl Terminal<'_> {
         drop(alone);
         match undo_kept(kept, created, again)? {
             (kept, Created::New(id, code)) => {
+                let added = self.companies.as_ref().map(|path| listed::add(path, id));
                 let uses = format!(
                     "{}\n\n{}\n\nIdentificador da empresa: {id}\n\nPara emitir, ainda falta uma série de formação para \
                      cada tipo de documento: FT para as faturas e NC para as corrigir. Cada uma cria-se com: \
@@ -697,7 +706,20 @@ impl Terminal<'_> {
                     uses: &uses,
                     another: INVITE_AGAIN,
                 };
-                Ok(self.give(&given, &code, kept))
+                let ending = self.give(&given, &code, kept);
+                let Some(Err(error)) = added else {
+                    return Ok(ending);
+                };
+                // The code was already given. Without this line, nobody would notice if the database disappears.
+                let missing = format!(
+                    "A empresa está criada, mas não foi possível juntá-la ao ficheiro de OPEN_FATURA_COMPANIES: {}. \
+                     Acrescente-lhe esta linha:\n{id}",
+                    error.kind()
+                );
+                Ok(Ending::DoneBut(match ending {
+                    Ending::DoneBut(before) => format!("{before}\n{missing}"),
+                    _ => missing,
+                }))
             }
             (kept, Created::AlreadyThere(there)) => {
                 forget(kept);
@@ -1390,6 +1412,7 @@ mod tests {
             answers: true,
             is_screen: true,
             origin: None,
+            companies: None,
         };
         let given = Given {
             done: "Está feito.",
@@ -1420,6 +1443,7 @@ mod tests {
                 answers: true,
                 is_screen: true,
                 origin: None,
+                companies: None,
             };
             let given = Given {
                 done: "Está feito.",

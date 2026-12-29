@@ -8,12 +8,14 @@
 use crate::config::{Database, Outside};
 use crate::databases::{self, NONE};
 use crate::exports;
+use crate::listed;
 use crate::log;
 use crate::services::{
     Check, Common, Patience, Rhythm, Services, TOO_SLOW, connect_to_all, glance,
 };
 use open_fatura_servidor::{Access, AccessError, Passwords, Producer};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 use tokio::select;
@@ -41,6 +43,8 @@ const BETWEEN_ATTEMPTS: Duration = Duration::from_millis(20);
 const CHECKED_AT_ONCE: usize = 8;
 /// Anyone can ask for companies that don't exist, and each time could be one that was just created.
 const BETWEEN_LOOKS: Duration = Duration::from_secs(5);
+/// How often the log repeats that a company is missing.
+const COUNT_AGAIN: Duration = Duration::from_secs(24 * 60 * 60);
 /// How long a request waits for that. After it, the next one finds the company.
 const WAIT_FOR_LOOK: Duration = Duration::from_secs(2);
 
@@ -105,6 +109,19 @@ pub(crate) enum Glance<T> {
     Silent,
 }
 
+/// What the file that says which companies there should be shows about the ones that were found.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Count {
+    /// In the file, and in no database.
+    pub lost: BTreeSet<Uuid>,
+    /// The other way around.
+    pub not_listed: BTreeSet<Uuid>,
+    /// Why nobody counted.
+    pub not_counted: Option<String>,
+    /// The ones that nobody could ever read, and one could be of a company that seems lost.
+    unread: bool,
+}
+
 #[derive(Default)]
 struct Found {
     places: Vec<Place>,
@@ -112,6 +129,8 @@ struct Found {
     wrong: BTreeMap<String, Wrong>,
     /// If the last look failed, nobody knows which ones there are.
     looked: Option<(Instant, bool)>,
+    /// The last time that it went to the log.
+    counted: Option<(Instant, Count)>,
 }
 
 /// The connections of a company. A task of its own opens them, whoever gives up waiting, and only that task takes
@@ -138,6 +157,8 @@ type Open = Mutex<HashMap<String, Arc<Slot>>>;
 pub(crate) struct Companies {
     /// How the names of the databases start.
     prefix: Database,
+    /// The file that says which companies there should be.
+    list: Option<PathBuf>,
     common: Arc<Common>,
     found: Arc<Mutex<Found>>,
     /// By the name of the database. Nobody waits for anything with this locked.
@@ -165,6 +186,7 @@ impl Companies {
     pub async fn open(outside: &Outside, producer: Producer) -> Result<Self, String> {
         let companies = Self {
             prefix: outside.database.clone(),
+            list: outside.companies.clone(),
             common: Arc::new(Common::new(outside, producer)?),
             found: Arc::default(),
             open: Arc::default(),
@@ -332,7 +354,65 @@ impl Companies {
             }
         }
         self.compare(&mut locked(&self.found));
+        self.count();
         Ok(())
+    }
+
+    /// Compares the companies that were found with the ones that there should be. What changed goes in the log, and
+    /// what is still wrong once a day. It never keeps anyone from working.
+    fn count(&self) {
+        let listed = match &self.list {
+            Some(path) => listed::read(path),
+            None => Err("Falta OPEN_FATURA_COMPANIES.".into()),
+        };
+        let mut found = locked(&self.found);
+        let count = match listed {
+            Ok(listed) => {
+                let said = found.places.iter().flat_map(|it| &it.said);
+                let there = said.flat_map(|it| &it.companies);
+                let there: BTreeSet<Uuid> = there.map(|(company, _)| *company).collect();
+                Count {
+                    lost: &listed - &there,
+                    not_listed: &there - &listed,
+                    not_counted: None,
+                    unread: found.places.iter().any(|it| it.said.is_none()),
+                }
+            }
+            Err(reason) => Count {
+                not_counted: Some(reason),
+                // Nobody forgets one that was already missing.
+                lost: found
+                    .counted
+                    .iter()
+                    .flat_map(|it| it.1.lost.clone())
+                    .collect(),
+                ..Count::default()
+            },
+        };
+        let before = found
+            .counted
+            .as_ref()
+            .filter(|(at, _)| at.elapsed() < COUNT_AGAIN);
+        if before.is_some_and(|(_, it)| *it == count) {
+            return;
+        }
+        for company in &count.lost {
+            log::company_lost(*company, count.unread);
+        }
+        for company in &count.not_listed {
+            log::company_not_listed(*company);
+        }
+        if let Some(reason) = &count.not_counted {
+            log::nobody_counts(reason);
+        }
+        found.counted = Some((Instant::now(), count));
+    }
+
+    #[cfg(test)]
+    pub fn counted(&self) -> Count {
+        let found = locked(&self.found);
+        let counted = found.counted.as_ref();
+        counted.map(|it| it.1.clone()).unwrap_or_default()
     }
 
     /// With the connections that are already open.
@@ -482,8 +562,12 @@ impl Companies {
             .filter(|it| it.said.is_none())
             .peekable();
         let passes = |it: &Place| it.wrong.as_ref().is_some_and(|it| it.passes);
+        let counted = found.counted.as_ref();
+        let is_lost = counted.is_some_and(|(_, it)| it.lost.contains(&company));
         match found.looked {
             Some((_, false)) => Err(NoCompany::Unavailable),
+            // Its database is missing, and nobody should hear that their password is wrong because of that.
+            _ if mysteries.peek().is_none() && is_lost => Err(NoCompany::Broken),
             _ if mysteries.peek().is_none() => Err(NoCompany::Unknown),
             // Such as one with too many connections, while the program before this one still has them.
             _ if mysteries.all(passes) => {

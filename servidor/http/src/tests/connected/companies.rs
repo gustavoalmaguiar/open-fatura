@@ -6,6 +6,7 @@ use super::*;
 use crate::companies::NoCompany;
 use crate::services::Patience;
 use open_fatura_servidor_contract::FieldCode;
+use std::collections::BTreeSet;
 
 /// One more company, in its own database. Someone called `login` can sign in there, with this password.
 async fn add_company(
@@ -1238,5 +1239,69 @@ async fn a_full_database_when_the_program_starts_is_only_busy() {
     );
     slow_down(postgres, &name, false).await;
     companies.look(Patience::None).await.unwrap();
+    assert!(companies.of(two.other).await.is_ok());
+}
+
+/// Someone deleted a database while the program was stopped. Nothing in Postgres can say it.
+#[tokio::test]
+async fn a_company_that_disappeared_is_missed() {
+    let two = Two::new().await;
+    let ours = two.server.company.id;
+    let list = two.server.place.postgres.folder().join("empresas");
+    let outside = Outside {
+        companies: Some(list.clone()),
+        ..two.server.place.outside.clone()
+    };
+    let start = async || {
+        let companies = Companies::open(&outside, common::producer()).await;
+        companies.unwrap()
+    };
+    let of = |ids: &[Uuid]| BTreeSet::from_iter(ids.iter().copied());
+    // Nobody counts without the file, and everyone works.
+    let companies = start().await;
+    assert!(companies.counted().not_counted.is_some());
+    assert!(companies.of(ours).await.is_ok());
+    companies.close().await;
+
+    // One that nobody wrote down.
+    crate::listed::add(&list, two.other).unwrap();
+    let companies = start().await;
+    let count = companies.counted();
+    assert_eq!((count.lost, count.not_listed), (of(&[]), of(&[ours])));
+    assert_eq!(count.not_counted, None);
+    crate::listed::add(&list, ours).unwrap();
+    companies.look(Patience::None).await.unwrap();
+    let count = companies.counted();
+    assert_eq!((count.lost, count.not_listed), (of(&[]), of(&[])));
+    companies.close().await;
+
+    let mut admin = two.close_the_other().await;
+    let name = format!("open_fatura_{:032x}", 1);
+    let away = format!("alter database {name} rename to kept");
+    admin.execute(AssertSqlSafe(away)).await.unwrap();
+    let companies = start().await;
+    assert_eq!(companies.counted().lost, of(&[two.other]));
+    // Not a wrong password. Of one that never was here, nobody says anything.
+    companies.meet(two.other).await.unwrap();
+    assert_eq!(companies.of(two.other).await.err(), Some(NoCompany::Broken));
+    let nobody = Uuid::from_u128(7);
+    assert_eq!(companies.of(nobody).await.err(), Some(NoCompany::Unknown));
+    assert_eq!(companies.with_nif(OTHER_NIF), None);
+    assert!(companies.of(ours).await.is_ok());
+
+    // Half a file doesn't make anyone forget it.
+    let whole = fs::read_to_string(&list).unwrap();
+    fs::write(&list, &whole[..20]).unwrap();
+    companies.look(Patience::None).await.unwrap();
+    assert_eq!(companies.counted().lost, of(&[two.other]));
+    assert!(companies.counted().not_counted.is_some());
+    fs::write(&list, whole).unwrap();
+
+    let back = format!("alter database kept rename to {name}");
+    admin.execute(AssertSqlSafe(back)).await.unwrap();
+    let open = format!("alter database {name} allow_connections true");
+    admin.execute(AssertSqlSafe(open)).await.unwrap();
+    companies.look(Patience::None).await.unwrap();
+    assert_eq!(companies.counted().lost, of(&[]));
     assert!(companies.of(two.other).await.is_ok());
 }

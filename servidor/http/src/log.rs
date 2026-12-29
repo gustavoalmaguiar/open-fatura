@@ -222,6 +222,34 @@ pub(crate) fn company_gone(company: Uuid) {
     write(format!("company {company} has no database any more"));
 }
 
+/// The file that says which companies there should be can't be used, or there is none.
+pub(crate) fn nobody_counts(reason: &str) {
+    write(format!(
+        "Se a base de dados de uma empresa desaparecer com o programa parado, ninguém dá por isso. {reason}"
+    ));
+}
+
+/// It should be there, and it was not found. Someone deleted its database, gave it another name or didn't bring it
+/// from another server.
+pub(crate) fn company_lost(company: Uuid, unread: bool) {
+    let maybe = match unread {
+        true => " Pode ser uma das que não se conseguem ler.",
+        false => "",
+    };
+    write(format!(
+        "Falta a base de dados da empresa {company}, que está no ficheiro de OPEN_FATURA_COMPANIES.{maybe} Reponha-a \
+         de uma cópia. Só se foi apagada de propósito, tire a linha dela do ficheiro."
+    ));
+}
+
+/// It works as the others, but nobody would notice if it disappeared.
+pub(crate) fn company_not_listed(company: Uuid) {
+    write(format!(
+        "A empresa {company} não está no ficheiro de OPEN_FATURA_COMPANIES. Acrescente-lhe uma linha com este \
+         identificador, ou ninguém dá por ela se a base de dados desaparecer."
+    ));
+}
+
 pub(crate) fn not_checked(company: Uuid, cause: &Cause) {
     write(format!("company {company} wasn't checked: {}", cause.0));
 }

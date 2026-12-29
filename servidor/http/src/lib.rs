@@ -14,6 +14,7 @@ mod documents;
 mod drafts;
 mod exports;
 mod keys;
+mod listed;
 mod log;
 mod people;
 mod producer;
@@ -30,13 +31,14 @@ mod tests;
 mod work;
 
 pub use commands::{Command, Ending, Options};
-pub use config::{Config, Database, KeyPlace, Origin, Outside};
+pub use config::{Config, Database, KeyPlace, Origin, Outside, list_of_companies};
 
 use companies::Companies;
 use screens::Screens;
 use serve::{Limits, serve};
 use services::Rhythm;
 use std::io::Write;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::select;
@@ -71,10 +73,11 @@ pub async fn command(
     options: Options,
     database: Database,
     origin: Option<Origin>,
+    companies: Option<PathBuf>,
 ) -> Result<Ending, String> {
     log::hide_panic_messages();
     log::start().map_err(no_log)?;
-    let result = commands::run(command, options, database, origin).await;
+    let result = commands::run(command, options, database, origin, companies).await;
     log::finish();
     result
 }

@@ -93,6 +93,7 @@ Está em [`servidor/http`](../servidor/http/src/app.rs) e chama-se `open-fatura`
    ```sh
    export PGPASSFILE=~/.pgpass
    export OPEN_FATURA_DATABASE=postgres://localhost/open_fatura
+   export OPEN_FATURA_COMPANIES=~/open-fatura-dados/empresas
    target/servidor/open-fatura create-company
    ```
 
@@ -164,6 +165,7 @@ Está em [`servidor/http`](../servidor/http/src/app.rs) e chama-se `open-fatura`
 | `OPEN_FATURA_SIGNING` | O socket do programa de assinatura. Obrigatória |
 | `OPEN_FATURA_PRINTING` | O programa que faz os PDF. Obrigatória |
 | `OPEN_FATURA_KEYS` | A pasta com as chaves públicas, cada uma com o número da versão, como `1.txt`. Obrigatória. Guarda também as antigas, que ainda conferem os documentos que assinaram. Uma chave nova tem sempre um [número novo](#mudar-de-chave). **Guarda uma cópia desta pasta**, fora do servidor, com as da base de dados: sem ela, [recuperá-la](#recuperar-as-chaves-públicas) dá mais trabalho |
+| `OPEN_FATURA_COMPANIES` | O ficheiro que diz que empresas deve haver, com o identificador de cada uma. O `create-company` cria-o e junta-as, e o `serve` só o lê. É igual para os dois. Se faltar, tudo funciona, mas [ninguém dá por uma base de dados que desapareça](#uma-empresa-que-desaparece) com o programa parado |
 
 Uma variável começada por `OPEN_FATURA_` que o programa não conheça é recusada, para um engano no nome não passar em silêncio. Só não contam as que o [Kubernetes cria](https://kubernetes.io/docs/concepts/services-networking/service/#environment-variables) para um serviço chamado `open-fatura`, como `OPEN_FATURA_PORT=tcp://10.0.0.11:80`. Se houver outros serviços com nomes começados por `open-fatura-`, põe [`enableServiceLinks: false`](https://kubernetes.io/docs/tutorials/services/connect-applications-service/#accessing-the-service) no pod, e ele deixa de as criar.
 
@@ -243,6 +245,19 @@ open-fatura create-company --from empresa.json --yes --code-file codigo
 **Para começar de novo com a mesma empresa inventada**, por exemplo se ela parou ou para a compilação de experiências, usa outro começo de nome, como `postgres://localhost/experiencias`, em todos os comandos. Conta como outra instalação, e não vê a primeira. Por isso, **o programa só impede o mesmo NIF em duas bases com o mesmo começo de nome, no mesmo servidor Postgres**.
 
 **Quem já tinha uma instalação** corre outra vez o `servidor/setup.sql`, que deixa a conta `open_fatura_owner` criar bases de dados, e põe `*` no lugar da base de dados em todas as linhas do ficheiro de palavras-passe. A base que já tinha continua a servir. **Se tinhas em `OPEN_FATURA_DATABASE` o nome completo de uma base**, para escolher que empresa o `serve` servia, volta a pôr só `open_fatura`: com o nome completo, as outras empresas não abrem. Uma com mais do que uma empresa, ou com recibos de antes de serem assinados, não se atualiza: o `migrate` diz o que fazer e não apaga nada.
+
+### Uma empresa que desaparece
+
+Uma base de dados apagada, ou que ficou para trás ao mudar de máquina, não deixa sinal nenhum no Postgres. Por isso, a lista das empresas que deve haver está fora dele, em `OPEN_FATURA_COMPANIES`: um ficheiro de texto com um identificador por linha, sem nomes nem NIF.
+
+| Caso | O que acontece |
+|---|---|
+| Está no ficheiro e não há base de dados | Os registos dizem qual falta, ao arrancar e uma vez por dia. As outras trabalham, e quem tentar entrar nessa pelo endereço recebe `company_unavailable`. Pelo NIF, `wrong_credentials`, como sempre |
+| Apagaste-a de propósito | Tira a linha dela do ficheiro, e o aviso acaba em cerca de um minuto |
+| Está na base de dados e não no ficheiro | Trabalha como as outras. Os registos pedem que juntes a linha, com o identificador já escrito. É o que acontece ao começar a usar o ficheiro numa instalação que já existia |
+| O ficheiro não existe, não se consegue ler ou tem uma linha estragada | Os registos dizem-no, e todas trabalham |
+
+**Guarda uma cópia deste ficheiro com as da base de dados.** Quem corre o `create-company` tem de poder escrever nele, e quem corre o `serve` só precisa de o ler. Se o `create-company` não conseguir juntar a empresa, diz a linha que falta e acaba com `4`.
 
 ### Ligar ao Postgres por um socket
 
