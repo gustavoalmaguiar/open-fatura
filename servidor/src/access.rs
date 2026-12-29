@@ -1197,7 +1197,7 @@ pub async fn second_copy(database: impl PgExecutor<'_>) -> Result<SecondCopy, sq
     // Each name is as Postgres reads it: whatever is between quotes, or a word. The others there, such as `any`, are
     // the name of no machine that anyone would choose.
     let there = r#"select case when names <> '' and current_setting('synchronous_commit') not in ('off', 'local') then (
-             select count(*) >= coalesce(substring(names from '([0-9]+)\s*\(')::integer, 1)
+             select count(*) >= coalesce(substring(names from '^\s*(?:any\s|first\s)?\s*([0-9]+)\s*\(')::integer, 1)
              from pg_stat_replication
              where array['*', lower(application_name)] && array(
                  select coalesce(name[1], name[2]) from regexp_matches(names, '"([^"]+)"|([^\s,()"]+)', 'g') name

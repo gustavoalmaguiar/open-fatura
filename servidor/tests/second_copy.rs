@@ -206,7 +206,10 @@ async fn sessions_wait_for_nobody() {
 async fn any_name_of_the_other_machine_works() {
     let server = Server::new().await;
     let mut receivers = Vec::new();
-    for (number, name) in ["my.copy", "the copy", "twin", "twin"].iter().enumerate() {
+    for (number, name) in ["my.copy", "the copy", "twin", "twin", "copy 2 (home)"]
+        .iter()
+        .enumerate()
+    {
         let wal = server.folder().join(format!("wal{number}"));
         receivers.push(Receiver::named(&server, name, &wal, &[]).await);
     }
@@ -217,7 +220,7 @@ async fn any_name_of_the_other_machine_works() {
         .fetch_one(&mut admin)
         .await
         .unwrap()
-        < 4
+        < 5
     {
         assert!(start.elapsed().as_secs() < 20, "some never connected");
         sleep(Duration::from_millis(50)).await;
@@ -232,6 +235,9 @@ async fn any_name_of_the_other_machine_works() {
             SecondCopy::There,
         ),
         ("ANY 2 (twin)", SecondCopy::There),
+        ("\"copy 2 (home)\"", SecondCopy::There),
+        ("2 (twin, nobody)", SecondCopy::There),
+        ("2 (nobody, \"copy 2 (home)\")", SecondCopy::Stopped),
         ("\"copy\"", SecondCopy::Stopped),
         ("ANY 3 (twin)", SecondCopy::Stopped),
         ("ANY 2 (nobody, \"the copy\")", SecondCopy::Stopped),
