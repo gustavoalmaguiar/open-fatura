@@ -252,8 +252,12 @@ Por agora, sem certificado vai sempre `0`, e com certificado todos os documentos
 **6.7. O ficheiro de faturação de um só mês leva `F` ou `P` no campo do sistema contabilístico?** A Portaria n.º 302/2016 pede `P` nos ficheiros mensais das aplicações integradas, e diz que os das aplicações só de faturação têm "todas as tabelas anteriores" (anexo I, 1, alínea i)). Não é claro se isso inclui o `P`.
 Por agora, vai `F`. Está em `motor/src/saft/mod.rs`.
 
-**6.8. Um cliente com NIF que mudou de morada a meio do período tem um registo ou dois?** Só pode haver um registo por `CustomerID` (anexo I, 2.2.1). Para quem não deu o NIF, a AT pede um por cada identificação, "por exemplo nome ou morada" (pergunta frequente 2753). Não diz o que fazer quando há NIF.
-Por agora, tem um, com os dados da última venda. Está em `servidor/src/saft.rs`.
+**6.8. Um cliente com NIF que mudou de morada tem um registo ou dois, e com que dados?** Só pode haver um registo por `CustomerID` (anexo I, 2.2.1). Para quem não deu o NIF, a AT pede um por cada identificação, "por exemplo nome ou morada" (pergunta frequente 2753). Não diz o que fazer quando há NIF.
+A Portaria n.º 302/2016 quer na tabela os registos "movimentados no período" do "ficheiro de clientes", e os que só estão nos documentos (anexo I, 2.2). A pergunta frequente 2747 repete-o: "respetivas fichas acrescidas dos dados provenientes" da "documentação emitida". Lidas à letra, a base é a ficha, e os documentos juntam o que lhe falta. Nenhuma diz qual vale quando a ficha e a fatura não dizem o mesmo, nem se a ficha é a de hoje ou a do período.
+1. Se a ficha mudou depois da última fatura, o ficheiro leva a morada da ficha ou a da fatura?
+2. Se for a da ficha, o ficheiro de um período antigo muda quando ela muda?
+
+Por agora, tem um, com os dados da fatura mais recente que conta, entre as do período, as que as notas dele corrigem e as que os recibos dele liquidam. As fichas não entram, nem as dos artigos. Assim, o ficheiro de um período não muda porque alguém corrigiu uma ficha, e diz o mesmo que as faturas, que no SAF-T só levam o `CustomerID`. Está em `servidor/src/saft.rs`.
 
 **6.9. Um documento de formação de um programa sem certificado leva impressos os quatro caracteres da assinatura?** A Portaria n.º 363/2010 pede-os nos "documentos assinados", com o número do certificado (artigo 6.º, n.º 3), e o Despacho junta-os a "Processado por programa certificado" (2.2.2). Um programa sem certificado não pode escrever essa frase.
 Por agora, vão só os quatro caracteres, sem mais nada. Está em `servidor/src/print.rs`.

@@ -1485,6 +1485,61 @@ async fn a_receipt_or_a_note_does_not_bring_back_the_old_address() {
     }
 }
 
+/// The receipt has the customer of its last invoice. If that one was cancelled, the others still say where the
+/// customer is.
+#[tokio::test]
+async fn a_cancelled_receipt_still_has_its_other_invoices() {
+    let mut it = setup().await;
+    let company = it.company.clone();
+    let series = company.add_series(&mut it.app, "RG", "R").await;
+    let mut invoices = Vec::new();
+    for (nif, address) in [
+        ("null", "Rua Sem NIF"),
+        ("'599999993'", "Rua Velha"),
+        ("'599999993'", "Rua Nova"),
+        ("'599999993'", "Rua Errada"),
+    ] {
+        let change = format!("update customers set nif = {nif}, address = '{address}'");
+        invoices.push(issue(&mut it, "2026-01-10", &change).await);
+    }
+    let [without_nif, old, new, wrong] = &invoices[..] else {
+        unreachable!()
+    };
+    receive(&it, series, "2026-02-01", &[(old, "1.00")], &["NU 1.00"]).await;
+    let lines = [(without_nif, "1.00"), (new, "1.00"), (wrong, "1.00")];
+    let receipt = receive(&it, series, "2026-02-01", &lines, &["NU 3.00"]).await;
+    let address = async |it: &Setup| {
+        let (_, text) = export(it, month(2)).await.unwrap();
+        let [customer] = all(&text, "Customer")[..] else {
+            panic!("{text}");
+        };
+        all(customer, "AddressDetail")[0].to_string()
+    };
+    assert_eq!(address(&it).await, "Rua Errada");
+    cancel_receipt(&it, &receipt).await;
+    let cancelled = company.cancel(&it.issuer, wrong.id, "Morada errada").await;
+    cancelled.unwrap();
+    assert_eq!(address(&it).await, "Rua Nova");
+}
+
+/// Without a NIF, another address is another customer (2753), and only the one of the receipt is in the file.
+#[tokio::test]
+async fn a_receipt_without_a_nif_has_one_customer() {
+    let mut it = setup().await;
+    let series = it.company.add_series(&mut it.app, "RG", "R").await;
+    let without_nif = "update customers set nif = null, name = 'Ana'";
+    let first = issue(&mut it, "2026-01-10", without_nif).await;
+    let moved = "update customers set address = 'Outra rua'";
+    let second = issue(&mut it, "2026-01-11", moved).await;
+    let lines = [(&first, "1.00"), (&second, "1.00")];
+    receive(&it, series, "2026-02-01", &lines, &["NU 2.00"]).await;
+    let (_, text) = export(&it, month(2)).await.unwrap();
+    let [customer] = all(&text, "Customer")[..] else {
+        panic!("{text}");
+    };
+    assert_eq!(all(customer, "AddressDetail"), ["Outra rua"]);
+}
+
 /// With the clock ahead, the invoice from before the NIF looks later than the one that the receipt has the customer of.
 #[tokio::test]
 async fn a_clock_that_was_ahead_does_not_bring_back_the_old_address() {
