@@ -243,7 +243,18 @@ impl Server {
         let mut stop = Command::new("kill");
         stop.args(["-INT", &self.process.id().to_string()]);
         assert!(stop.status().unwrap().success());
-        self.process.wait().unwrap();
+        let start = Instant::now();
+        while self.process.try_wait().unwrap().is_none() {
+            // It never ended once, and nobody knows why.
+            if start.elapsed().as_secs() >= 20 {
+                let log = fs::read_to_string(self.folder.join("log"));
+                let left = self.processes();
+                panic!(
+                    "Postgres didn't stop in 20 s. It said: {log:?}. What is still there: {left:#?}"
+                );
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
     }
 
     /// Postgres refuses to start while a process of the old server is still dying, so this insists,

@@ -55,6 +55,11 @@ case "$code" in
     "no Postgres") echo "test it_works ... FAILED"
         echo "thread 'it_works' (42) panicked at servidor/http/src/../../tests/common/mod.rs:327:9:"
         echo "Postgres doesn't answer"; exit 101;;
+    "no Postgres again") echo "test it_works ... FAILED"
+        echo "thread 'it_works' (42) panicked at servidor/tests/common/mod.rs:253:37:"
+        echo "Postgres didn't start in 10s. What each attempt said, and how many did: {}"; exit 101;;
+    "too many clients"|"No space left on device") echo "test it_works ... FAILED"
+        echo "4b1d POST /app/sign-in 500: sorry, $code already"; exit 101;;
     "says it in its log") echo "test it_works ... FAILED"
         echo "4b1d POST /app/sign-in 503 TryAgain: Postgres doesn't answer"
         echo "Postgres doesn't answer"
@@ -146,6 +151,9 @@ class Night(unittest.TestCase):
             "no Postgres": "POSTGRES DID NOT START",
             "Postgres dies": "POSTGRES STOPPED HALF WAY",
             "bad migration": "POSTGRES REFUSES THE MIGRATION",
+            "no Postgres again": "POSTGRES DID NOT START",
+            "too many clients": "NO ROOM IN THE COMPUTER",
+            "No space left on device": "NO ROOM IN THE COMPUTER",
             "says nothing": "ERROR",
             "bad template": "IT DOES NOT DRAW",
         }
@@ -197,11 +205,13 @@ class Night(unittest.TestCase):
         repository = SCRIPTS.parent
         common = (repository / "servidor" / "tests" / "common" / "mod.rs").read_text()
         ended = "the Postgres of this test ended by itself"
-        for text in ['panic!("Postgres doesn\'t answer")', "assert!(made.success())", "programs must be in PATH", ended]:
+        starting = ['panic!("Postgres doesn\'t answer")', "assert!(made.success())", "Postgres didn't start in {limit:?}"]
+        for text in [*starting, "programs must be in PATH", ended]:
             self.assertEqual(common.count(text), 1, text)
-        # And the program never says that one, not even in a comment.
+        # And the program never says these, not even in a comment.
         for file in [*repository.glob("servidor/**/src/**/*.rs"), *repository.glob("motor/src/**/*.rs")]:
-            self.assertNotIn(ended, file.read_text(), file)
+            for text in [ended, "too many clients", "No space left on device"]:
+                self.assertNotIn(text, file.read_text(), file)
 
     def test_tests_that_already_fail_prove_nothing(self):
         process = self.start(PARTS, "good", before="noticed")

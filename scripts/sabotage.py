@@ -98,9 +98,15 @@ PROBLEMS = {
     STARTING + r"the Postgres 18 programs must be in PATH\b": "THE POSTGRES 18 PROGRAMS ARE NOT IN THE PATH",
     STARTING + r"assertion failed: made\.success\(\)": "POSTGRES DID NOT START, try fewer workers",
     STARTING + r"Postgres doesn't answer$": "POSTGRES DID NOT START, try fewer workers",
+    # When a test starts it again.
+    STARTING + r"Postgres didn't start in ": "POSTGRES DID NOT START, try fewer workers",
     # The tests say this one, in servidor/tests/common/mod.rs, when they didn't stop it themselves. Before the next
     # one, because a migration also fails when it ends in the middle.
     r"^the Postgres of this test ended by itself$": "POSTGRES STOPPED HALF WAY, try fewer workers",
+    # These come from the computer, whoever writes them. A Mac says the second one when it has no memory for one
+    # more Postgres, and not only when its disk is full.
+    r"\btoo many clients\b": "NO ROOM IN THE COMPUTER, try fewer workers",
+    r"\bNo space left on device\b": "NO ROOM IN THE COMPUTER, try fewer workers",
     STARTING + r".*\bExecuteMigration\(": "POSTGRES REFUSES THE MIGRATION",
     **{re.escape(text): problem for text, problem in LIST.get("PROBLEMS", {}).items()},
 }
