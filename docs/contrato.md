@@ -1,6 +1,6 @@
 # O contrato entre o servidor e os ecrãs
 
-O que os ecrãs podem pedir, o que o servidor responde e como diz que não. Está escrito uma só vez, em Rust, em [`servidor/contract`](../servidor/contract/src/requests.rs). Os ficheiros de `web/src/contract/` são gerados a partir daí e ficam no Git, para que uma mudança se leia no pull request. O [programa que responde](servidor-http.md) já liga todos os pedidos, mas [nenhuma versão emite ainda](servidor-http.md#quem-produz-o-programa). Ainda não há ecrãs.
+O que os ecrãs podem pedir, o que o servidor responde e como diz que não. Está escrito uma só vez, em Rust, em [`servidor/contract`](../servidor/contract/src/requests.rs). Os ficheiros de `web/src/contract/` são gerados a partir daí e ficam no Git, para que uma mudança se leia no pull request. O [programa que responde](servidor-http.md) já liga todos os pedidos, mas [nenhuma versão emite ainda](servidor-http.md#quem-produz-o-programa). Os [primeiros ecrãs](servidor-http.md#os-ecrãs) usam uma parte: entrar, escrever um rascunho, emitir e pedir o PDF.
 
 | Ficheiro | O que tem |
 |---|---|
@@ -9,6 +9,7 @@ O que os ecrãs podem pedir, o que o servidor responde e como diz que não. Est�
 | `servidor/contract/src/problem.rs` | A lista completa dos códigos de erro, com o código HTTP e o texto em português |
 | `servidor/contract/examples/` | Um exemplo de cada pedido e de cada erro, com dados inventados |
 | `web/src/contract/` | Os tipos, uma função por pedido e os exemplos, em TypeScript. **Não se altera à mão** |
+| `web/src/contract/tax.ts` | As taxas de IVA, com a região e o primeiro dia de cada uma, e os motivos de isenção. Vêm de `motor/`, que diz a lei de cada um |
 | `web/src/call.ts` | Como se faz qualquer pedido. Este é escrito à mão |
 
 Os nomes e o sentido são os do servidor. Os códigos dos campos são os de `ProblemCode`: quem juntar um num lado junta-o no outro.
@@ -41,7 +42,7 @@ Sem o passo 3, o teste `the_files_of_the_screens_are_up_to_date` falha.
   - **O mesmo nome em duas empresas são duas contas.** Mudar a palavra-passe numa não a muda na outra, e o ecrã di-lo.
   - **Quem não sabe o endereço da empresa** entra com o NIF dela (`signInByNif`), com ou sem espaços e `PT`. A resposta diz qual é. O que não tiver a forma de um NIF dá `invalid_fields`. Tudo o resto que não estiver certo dá `wrong_credentials`, ao fim de 2 segundos. Pode ser o NIF, o nome, a palavra-passe, ter de esperar depois de muitas tentativas, ou a empresa estar indisponível. O ecrã diz as cinco coisas, porque a resposta não pode dizer qual: era dizer quem usa o programa.
   - **`company_unavailable`** quer dizer que essa empresa não abre e que repetir não resolve. O ecrã manda avisar quem gere o programa, e não repete sozinho.
-  - **A sessão diz sempre o nome e o NIF da empresa**, também a quem tem de mudar a palavra-passe. No campo com `autocomplete="username"`, o ecrã junta o NIF ao nome de entrada, para o gestor de palavras-passe não confundir as empresas de quem usa em todas o mesmo nome. Que ele as confunda é uma suposição, por experimentar. O ecrã mostra os dois antes de a pessoa escrever uma palavra-passe nova, e na lista de empresas, porque duas podem ter o mesmo nome.
+  - **A sessão diz sempre o nome e o NIF da empresa**, também a quem tem de mudar a palavra-passe. O ecrã mostra os dois antes de a pessoa escrever uma palavra-passe nova, e na lista de empresas, porque duas podem ter o mesmo nome.
   - **`listSessions`** diz em que empresas este browser entrou, pelo nome, com as que esperam por outra palavra-passe no fim. `unanswered` são as que não responderam: não se sabe se a sessão continua. Ver a lista não renova nenhuma sessão. **`signOutOfAll`** sai de todas, e em `unanswered` ficam aquelas de onde não conseguiu sair. O ecrã di-lo pelo nome que tinha na lista, com o que fazer: fechar o browser num computador que não é seu, e tentar outra vez mais tarde.
   - **Se a empresa não existir,** a resposta é a de uma palavra-passe ou de um código errados.
 - **Cada pedido diz que entrada o ecrã está a usar**, no cabeçalho `Open-Fatura-Entry`. É o `entry` que `getSession` e `signIn` respondem. Os separadores de um browser partilham o cookie, por isso a página pode ser de outra entrada. Cada pedido é recusado, com `other_entry` e sem fazer nada, se a entrada não for a do cookie.
@@ -118,7 +119,7 @@ Se nada tiver o que se escreveu, `listCustomers` e `listProducts` devolvem os no
 
 Os parecidos vêm todos numa página, 10 no máximo. O que tem algarismos, como um NIF, um código ou uma medida, nunca se adivinha: se não bater certo, a resposta vem vazia. Que erros se aceitam está em [base-de-dados.md](base-de-dados.md#fichas-de-clientes-e-artigos).
 
-**Limite conhecido:** com um erro numa palavra, alguns números certos também não se encontram. Acontece quando o nome tem vários e, por acaso, os pedaços de dois somam 9 algarismos, como num telefone: em `Hospedaria 101 912 345 678`, lê-se 101912345. O mesmo se passa com `2026 - 12345` e `2026/123`, e ao escrever na pesquisa um código antes de um NIF com espaços. Sem erros nas palavras, encontram-se todos, desde que cada número esteja escrito como na ficha. Guardar também cada pedaço sozinho resolvia isto, mas um telefone a que faltasse um pedaço passava a encontrar alguém.
+**Limite conhecido:** com um erro numa palavra, alguns números certos também não se encontram. Acontece quando o nome tem vários e, por acaso, os pedaços de dois somam 9 algarismos, como num telefone: em `Hospedaria 101 912 345 678`, lê-se 101912345. O mesmo se passa com `2026 - 12345` e `2026/123`, e ao escrever na pesquisa um código antes de um NIF com espaços. Sem erros nas palavras, encontram-se todos, desde que cada número esteja escrito como na ficha. Guardar também cada pedaço sozinho resolvia isto, mas um telefone a que faltasse um pedaço passava a encontrar alguém. Experimente só o nome, ou só o número.
 
 ### Validar um rascunho
 
@@ -513,10 +514,10 @@ Vale para faturas e para recibos. Só muda o que identifica cada um:
 
 Uma venda é sempre o mesmo rascunho, e um recebimento é sempre o mesmo identificador. Pedir outra vez é sempre seguro, porque dá o mesmo documento. Por isso, o ecrã faz assim:
 
-1. Se a resposta se perder, ou for `internal_error` ou `try_again`, repete o pedido poucas vezes, com pausas.
+1. Se a resposta se perder, ou for `internal_error` ou `try_again`, repete o pedido poucas vezes, com pausas. Antes de cada tentativa, também da primeira, lê a sessão, e só pede se for ainda a mesma entrada.
 2. Se ainda não tiver o documento, lê-o com o identificador. Se existir, mostra-o. Isto vale também quando a repetição recebe outra recusa qualquer, porque ela não diz o que aconteceu ao pedido perdido.
-3. Se não o encontrar, mostra a última recusa, se houve alguma, com o seu `support_id`, e ao lado: "Não sabemos se a fatura foi emitida. Volte a este rascunho e emita-o outra vez. Não crie outro." Num recibo: "Não sabemos se o recibo foi emitido. Volte a este recebimento e emita-o outra vez. Não comece outro."
-4. Esse aviso fica até haver documento. Se a leitura também for recusada, por exemplo com `signed_out` ou `other_entry`, o ecrã volta a procurar depois de a pessoa entrar.
+3. Se não o encontrar, mostra a última recusa, se houve alguma, com o seu `support_id`, e ao lado: "Não sabemos se o documento foi emitido. Carregue outra vez em «Emitir». Se já saiu, aparece o mesmo documento, e nunca um segundo. Se não, sai em nome de {nome}. Não crie outro rascunho." Num recibo: "Não sabemos se o recibo foi emitido. Volte a este recebimento e emita-o outra vez. Não comece outro."
+4. Esse aviso fica até haver documento, mas só na página que fez o pedido, e para a mesma pessoa. Quem abrir o endereço outra vez, seja quem for, vê primeiro o que o servidor sabe: o documento, se existir. Se não existir, é a revisão normal, com o aviso de que alguém tentou emitir, que ainda não saiu e em nome de quem sairia agora. **Nunca lhe manda carregar outra vez**, porque a venda pode não ser sua. Se a leitura também for recusada, por exemplo com `signed_out` ou `other_entry`, o ecrã volta a procurar depois de a pessoa entrar.
 5. **Com `other_entry`, não emite outra vez por sua conta**, porque a fatura leva o código de quem a emite. Primeiro mostra o nome com que está, e só repete se a pessoa o disser.
 
 Uma recusa só se mostra sozinha, sem procurar o documento e sem o aviso, quando nenhuma resposta se perdeu nem houve `internal_error`.

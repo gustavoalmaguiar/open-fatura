@@ -34,7 +34,7 @@ PACKAGES = {
 # so a new file is never forgotten.
 APART = {"server-long": ("open-fatura-servidor", ["checking", "correcting", "failures", "issuing", "receipts"])}
 # The ones that run no tests of the workspace.
-OTHERS = ["style", "migrations"]
+OTHERS = ["style", "web", "migrations"]
 JOBS = [*OTHERS, *PACKAGES, *APART]
 
 # What `cargo test` runs in a package, and how to ask only for that.

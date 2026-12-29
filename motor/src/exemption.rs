@@ -104,6 +104,14 @@ impl ExemptionReason {
         matches!(self.code, "M12" | "M13" | "M14" | "M15")
     }
 
+    /// The first and the last day of a reason that only applies on certain dates.
+    pub fn period(self) -> Option<(&'static str, &'static str)> {
+        PERIODS
+            .iter()
+            .find(|(code, ..)| *code == self.code)
+            .map(|&(_, first, last)| (first, last))
+    }
+
     /// Whether it's about who buys, or where they are, and not about what is sold: the customer pays the VAT, the
     /// goods leave the country, or the service is taxed somewhere else. The same product has VAT in the next sale.
     pub fn depends_on_customer(self) -> bool {

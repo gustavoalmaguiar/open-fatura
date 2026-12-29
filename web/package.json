@@ -5,10 +5,23 @@
   "type": "module",
   "packageManager": "pnpm@12.30.1",
   "scripts": {
+    "dev": "vite",
+    "build": "vite build",
     "check": "tsc",
-    "test": "node --test"
+    "test": "node --test",
+    "journey": "node --test --test-concurrency=1 browser/journeys.ts browser/meanwhile.ts browser/two-people.ts browser/companies.ts",
+    "first-invoice": "node --test browser/first-invoice.ts"
   },
   "devDependencies": {
-    "typescript": "7.1.2"
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "axe-core": "4.14.1",
+    "playwright-core": "1.66.1",
+    "typescript": "7.1.2",
+    "vite": "8.4.6"
+  },
+  "dependencies": {
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
   }
 }

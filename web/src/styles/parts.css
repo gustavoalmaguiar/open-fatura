@@ -1,0 +1,404 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+
+/* Buttons */
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  padding: 8px 14px;
+  border-radius: var(--round);
+  background: var(--neutral);
+  box-shadow: var(--neutral-edge);
+  font-weight: 500;
+  text-align: center;
+  transition:
+    background-color var(--quick),
+    transform var(--quick);
+}
+.button:active:not([aria-disabled='true']) {
+  transform: scale(0.97);
+}
+.button.main {
+  background: var(--act);
+  color: var(--on-act);
+  box-shadow: none;
+  font-weight: 600;
+}
+.button.danger {
+  background: var(--danger);
+  color: var(--on-danger);
+  box-shadow: none;
+  font-weight: 600;
+}
+.button[aria-pressed='true'] {
+  background: var(--chosen);
+}
+.button[aria-disabled='true'] {
+  opacity: 0.65;
+}
+/* Something has to be confirmed first. Pressing it says what. */
+.button.main.faded {
+  background: var(--chosen);
+  color: var(--soft);
+}
+.button[aria-disabled='true'] {
+  cursor: default;
+}
+.link {
+  color: var(--act);
+  font-weight: 500;
+  text-align: left;
+  text-decoration: none;
+  padding: 6px 8px;
+  margin: -6px -8px;
+  border-radius: 8px;
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.actions > .link {
+  margin: 0;
+}
+
+/* Fields */
+.field label,
+.search > label,
+.radios legend,
+.label-always {
+  display: block;
+  margin-bottom: 4px;
+  font-weight: 500;
+}
+.search > label .soft {
+  margin-left: 4px;
+  font-weight: 400;
+}
+.input {
+  display: block;
+  width: 100%;
+  min-height: 36px;
+  padding: 7px 10px;
+  border: 1px solid var(--field);
+  border-radius: 8px;
+  background: transparent;
+}
+/* The border itself changes, with nothing around it. */
+.input:focus-visible {
+  outline: 1px solid var(--act);
+  outline-offset: 0;
+  border-color: var(--act);
+}
+.input[readonly] {
+  border-color: var(--divider);
+  color: var(--soft);
+}
+.input.odd {
+  border-color: var(--warning-line);
+  box-shadow: 0 0 0 1px var(--warning-line);
+}
+.input[aria-invalid='true'] {
+  border-color: var(--bad);
+  box-shadow: 0 0 0 1px var(--bad);
+}
+.input.wide {
+  padding-right: 46px !important;
+}
+textarea.input {
+  resize: none;
+  overflow: hidden;
+}
+.note {
+  padding-top: 4px;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--soft);
+  overflow-wrap: anywhere;
+}
+.note:empty {
+  display: none;
+}
+.around {
+  position: relative;
+}
+.password .input {
+  padding-right: 88px;
+}
+.inside {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  height: calc(100% - 4px);
+  padding: 0 12px;
+  border-radius: 6px;
+  color: var(--soft);
+  font-weight: 500;
+}
+.check {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 0;
+  cursor: pointer;
+}
+.check input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--act);
+}
+.check span {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.radios > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 24px;
+}
+
+/* A value with a list behind it */
+.choice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  text-align: left;
+}
+.choice::after,
+.account::after {
+  content: '';
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border: solid var(--soft);
+  border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-2px) rotate(45deg);
+}
+.list {
+  padding: 4px;
+}
+.search > .list {
+  margin: 8px -4px 0;
+}
+.list.floating {
+  position: absolute;
+  z-index: 12;
+  top: calc(100% + 4px);
+  left: 0;
+  width: max-content;
+  min-width: 100%;
+  max-width: min(460px, calc(100vw - 32px));
+  background: var(--overlay);
+  border-radius: var(--round);
+  box-shadow: var(--float);
+  animation: open var(--quick) var(--out);
+}
+.list.floating > [role='listbox'] {
+  max-height: min(320px, var(--room, 50vh));
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.list.floating.up {
+  top: auto;
+  bottom: calc(100% + 4px);
+}
+.list.floating.left {
+  left: auto;
+  right: 0;
+}
+@keyframes open {
+  from {
+    opacity: 0;
+  }
+}
+.menu > * + * {
+  margin-top: 4px;
+}
+.info {
+  padding: 8px 10px;
+  color: var(--soft);
+}
+.group {
+  padding: 8px 10px 4px;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--soft);
+}
+.option {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0 12px;
+  align-content: center;
+  width: 100%;
+  min-height: 52px;
+  padding: 6px 10px;
+  border-radius: 7px;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+.option.small {
+  min-height: 36px;
+}
+.option b {
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.option .sub {
+  grid-column: 1 / -1;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--soft);
+  overflow-wrap: anywhere;
+}
+.option.apart {
+  margin-top: 9px;
+}
+.option.apart::before {
+  content: '';
+  position: absolute;
+  height: 1px;
+  margin-top: -5px;
+  background: var(--divider);
+}
+.option.big {
+  padding: 12px 10px;
+  margin-bottom: 4px;
+}
+.option.big b {
+  font-weight: 600;
+}
+.option.big .sub {
+  font-size: 14px;
+  line-height: 20px;
+}
+/* The one that Enter takes. */
+.search .option[aria-selected='true'],
+.choices .option.active,
+.menu .option:focus-visible {
+  background: var(--marked);
+  outline: none;
+}
+.option[aria-selected='true'] .enter {
+  visibility: visible;
+}
+.enter {
+  visibility: hidden;
+  margin-left: 12px;
+  color: var(--act);
+  font-weight: 600;
+}
+.choices .option[aria-selected='true'] b {
+  font-weight: 600;
+}
+
+/* What to read before going on */
+.notice {
+  display: grid;
+  gap: 8px;
+  padding: 12px 16px;
+  border-radius: var(--round);
+  background: var(--warning-tint);
+  color: var(--warning);
+  overflow-wrap: anywhere;
+}
+.notice.bad {
+  background: var(--bad-tint);
+  color: var(--bad);
+}
+.notice.plain {
+  background: var(--chosen);
+  color: var(--text);
+}
+.notice.warning .link,
+.notice.bad .link {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+/* One finger for each link, also when they are all in a row. */
+.notice li + li {
+  margin-top: 8px;
+}
+.notice .button {
+  color: var(--text);
+}
+.notice .soft {
+  color: inherit;
+}
+.tag {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 6px;
+  background: var(--chosen);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 18px;
+}
+.tag.warning {
+  background: var(--warning-tint);
+  color: var(--warning);
+}
+
+@media (hover: hover) {
+  .button:hover:not([aria-disabled='true']),
+  .link:hover,
+  .option:hover,
+  .inside:hover {
+    background: var(--hover);
+  }
+  .button.main:hover:not([aria-disabled='true'], .faded) {
+    background: color-mix(in oklab, var(--act) 88%, var(--text));
+  }
+  .button.danger:hover:not([aria-disabled='true']) {
+    background: color-mix(in oklab, var(--danger) 88%, var(--text));
+  }
+  .notice .link:hover,
+  .odd-box .link:hover {
+    background: color-mix(in oklab, currentColor 12%, transparent);
+  }
+}
+
+/* With a finger: bigger targets, and text that doesn't make iOS zoom in */
+@media (pointer: coarse) {
+  /* Nothing is marked before a finger gets there, and this is what most people want. */
+  .option.big {
+    background: var(--hover);
+  }
+  .button,
+  .input {
+    min-height: 44px;
+  }
+  .input {
+    padding-block: 11px;
+    font-size: 16px;
+  }
+  .inside {
+    top: 0;
+    right: 0;
+    height: 100%;
+  }
+  .link {
+    padding-block: 12px;
+    margin-block: -12px;
+  }
+  .note .link {
+    padding-block: 13px;
+    margin-block: -13px;
+  }
+  .option,
+  .option.small {
+    min-height: 48px;
+  }
+  .check {
+    padding-block: 12px;
+  }
+  kbd {
+    display: none;
+  }
+}

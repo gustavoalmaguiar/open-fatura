@@ -1,0 +1,356 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// The saver against a made up server, which refuses and repeats as docs/contrato.md says.
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { examples, problems } from '../contract/examples.ts'
+import type { Code, Draft, Problem, SaveDraft } from '../contract/types.ts'
+import { contentOf, emptyDraft, isSameContent, newKey, repeated, whose, writtenFrom, type Line, type Written } from './content.ts'
+import { Saver, type Requests } from './saver.ts'
+
+const example = examples.getDraft.answer as Draft
+const [firstLine] = writtenFrom(example).lines as [Line]
+const refusal = (code: Code) => ({ ok: false, problem: problems[code] as Problem }) as const
+const LOST = { ok: false, problem: null, outdated: false } as const
+const OUTDATED = { ok: false, problem: null, outdated: true } as const
+
+type Trick = 'lose the answer' | 'lose the request' | 'outdated' | Code
+
+/** Keeps one draft. `tricks` is what goes wrong in the next requests to save. */
+class Server implements Requests {
+  draft: Draft | null
+  gone: 'draft_deleted' | 'draft_issued' | null = null
+  tricks: Trick[] = []
+  sent: SaveDraft[] = []
+
+  constructor(draft: Draft | null) {
+    this.draft = draft
+  }
+
+  /** What the server would give back for this content. */
+  put(content: SaveDraft, by = 'ana'): Draft {
+    const lines = content.lines.map((line) => {
+      const { product_id, ...rest } = line
+      const product = product_id === null ? null : { ...example.lines[0]!.product!, id: product_id }
+      return { ...example.lines[0]!, ...rest, product }
+    })
+    const id = typeof content.customer === 'object' ? content.customer.record : null
+    this.draft = {
+      ...example,
+      revision: (this.draft?.revision ?? 0) + 1,
+      changed_by: { kind: 'person', name: by },
+      series_id: content.series_id,
+      date: content.date,
+      customer: id === null ? null : { ...example.customer!, id },
+      customer_missing: content.customer === 'missing',
+      lines,
+    }
+    return this.draft
+  }
+
+  save = async (revision: number | null, content: SaveDraft) => {
+    this.sent.push(content)
+    const trick = this.tricks.shift()
+    if (trick === 'lose the request') return LOST
+    if (trick === 'outdated') return OUTDATED
+    if (trick && trick !== 'lose the answer') return refusal(trick)
+    const answer = this.#save(revision, content)
+    return trick === 'lose the answer' ? LOST : answer
+  }
+
+  #save(revision: number | null, content: SaveDraft) {
+    if (this.gone) return refusal(this.gone)
+    const there = this.draft
+    if (there && !isSameContent(contentOf(writtenFrom(there)), content)) {
+      if (there.revision !== revision) return refusal('changed_meanwhile')
+      this.put(content)
+    } else if (!there) this.put(content)
+    const { id, revision: now, changed_at } = this.draft!
+    return { ok: true, body: { id, revision: now, changed_at } } as const
+  }
+
+  read = async () => {
+    if (this.gone) return refusal(this.gone)
+    return this.draft ? ({ ok: true, body: this.draft } as const) : refusal('not_found')
+  }
+}
+
+const start = () => {
+  const server = new Server(structuredClone(example))
+  const saver = new Saver(server, server.draft!)
+  return { server, saver }
+}
+const withPrice = (written: Written, price: string): Written => ({
+  ...written,
+  lines: written.lines.map((line, i) => (i === 0 ? { ...line, price } : line)),
+})
+const prices = (draft: Draft | null) => draft!.lines.map((it) => it.unit_price)
+
+test('reads and sends the same thing', () => {
+  const content = contentOf(writtenFrom(example))
+  assert.deepEqual(content, {
+    ...examples.saveDraft.body,
+    // What the person saw, and not "the one of the product".
+    lines: [{ ...content.lines[0], description: 'Hora de consultoria' }, content.lines[1]],
+  })
+  assert.equal(content.lines[1]!.unit_price, '19.905')
+  assert.equal(content.lines[1]!.discount_percent, '10')
+  assert.equal(content.lines[1]!.tax_point_date, '2026-12-20')
+})
+
+test('a number that nobody understands goes as nothing, and stays in the field', async () => {
+  const { server, saver } = start()
+  saver.write(withPrice(saver.state.written, 'quarenta'))
+  await saver.flush()
+  assert.equal(server.draft!.lines[0]!.unit_price, null)
+  assert.equal(saver.state.written.lines[0]!.price, 'quarenta')
+})
+
+test('repeating a line leaves out the reason for not having VAT, and the day', () => {
+  const line = { ...examples.getDocument.answer.lines[0]!, vat_category: 'ISE', vat_percent: '0', exemption_code: 'M07' } as const
+  const again = repeated(line, 'Hora de consultoria, dezembro')
+  assert.equal(again.exemption_code, null)
+  assert.equal(again.tax_point_date, null)
+  assert.deepEqual([again.quantity, again.price, again.product!.description], ['1', '45,00', 'Hora de consultoria'])
+})
+
+test('a new draft only exists after someone writes something', async () => {
+  const server = new Server(null)
+  const saver = new Saver(server, emptyDraft('a'))
+  await saver.flush()
+  assert.equal(server.sent.length, 0)
+  saver.write({ ...saver.state.written, customer: { is: 'final_consumer' } })
+  assert.equal(saver.state.saving.is, 'saving')
+  await saver.flush()
+  assert.equal(server.draft!.revision, 1)
+  assert.deepEqual([saver.state.revision, saver.state.saving.is], [1, 'saved'])
+})
+
+test('waits for the person to stop, and saves once', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { server, saver } = start()
+  for (const price of ['4', '40', '40,5']) {
+    saver.write(withPrice(saver.state.written, price))
+    t.mock.timers.tick(300)
+  }
+  assert.equal(server.sent.length, 0)
+  t.mock.timers.tick(600)
+  await saver.flush()
+  assert.deepEqual(server.sent.map((it) => it.lines[0]!.unit_price), ['40.5'])
+})
+
+test('what is written while it saves goes in the next request', async () => {
+  const { server, saver } = start()
+  saver.write(withPrice(saver.state.written, '41'))
+  const saving = saver.flush()
+  saver.write(withPrice(saver.state.written, '42'))
+  await saving
+  assert.deepEqual(server.sent.map((it) => it.lines[0]!.unit_price), ['41', '42'])
+  assert.equal(server.draft!.revision, example.revision + 2)
+  assert.equal(saver.state.saving.is, 'saved')
+})
+
+test('a lost answer never asks anything, even if the person went on writing', async () => {
+  for (const trick of ['lose the answer', 'lose the request', 'internal_error', 'try_again'] as const) {
+    const { server, saver } = start()
+    server.tricks = [trick]
+    saver.write(withPrice(saver.state.written, '41'))
+    await saver.flush()
+    assert.equal(saver.state.saving.is, 'waiting', trick)
+    saver.write(withPrice(saver.state.written, '42'))
+    await saver.retry()
+    assert.equal(saver.state.saving.is, 'saved', trick)
+    assert.equal(saver.state.joinedFrom, null)
+    assert.equal(prices(server.draft)[0], '42')
+  }
+})
+
+test('two lost answers in a row, with other things written in between', async () => {
+  const { server, saver } = start()
+  server.tricks = ['lose the answer', 'lose the answer']
+  saver.write(withPrice(saver.state.written, '41'))
+  await saver.flush()
+  saver.write(withPrice(saver.state.written, '42'))
+  // It gets a 412 that nobody sees, because the draft there is the one of the first request.
+  await saver.retry()
+  await saver.retry()
+  assert.equal(saver.state.saving.is, 'saved')
+  assert.equal(prices(server.draft)[0], '42')
+})
+
+test('going back after a lost answer still has to reach the server', async () => {
+  for (const trick of ['lose the answer', 'lose the request'] as const) {
+    const server = new Server(example)
+    server.tricks = [trick]
+    const saver = new Saver(server, example)
+    const start = saver.state.written
+    saver.write({ ...start, date: '2026-12-31' })
+    await saver.flush()
+    // On the screen it's again what the page read, but the server may have the other one.
+    saver.write({ ...saver.state.written, date: start.date })
+    assert.deepEqual([saver.state.saving.is, saver.isDirty], ['saving', true])
+    await saver.flush()
+    assert.deepEqual([server.draft?.date, saver.state.saving.is, saver.isDirty], [start.date, 'saved', false])
+    assert.equal(saver.state.joinedFrom, null)
+  }
+})
+
+test('what is corrected while the server refuses goes by itself', async () => {
+  let answer = (_: Awaited<ReturnType<Requests['save']>>) => {}
+  const sent: (string | null)[] = []
+  const saver = new Saver(
+    { save: (_, { date }) => (sent.push(date), new Promise((resolve) => (answer = resolve))), read: async () => LOST },
+    example,
+  )
+  const start = saver.state.written
+  saver.write({ ...start, date: '2026-12-31' })
+  const flushed = saver.flush()
+  saver.write({ ...saver.state.written, date: '2026-12-30' })
+  answer(refusal('invalid_fields'))
+  await new Promise(setImmediate)
+  assert.deepEqual(sent, ['2026-12-31', '2026-12-30'])
+  answer({ ok: true, body: { revision: 9, changed_at: 1 } })
+  await flushed
+  assert.equal(saver.state.saving.is, 'saved')
+})
+
+test('tries again by itself, and each time it waits longer', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { server, saver } = start()
+  server.tricks = ['lose the request', 'lose the request']
+  const turn = async (time: number) => {
+    t.mock.timers.tick(time)
+    for (let i = 0; i < 10; i += 1) await null
+  }
+  saver.write(withPrice(saver.state.written, '41'))
+  await turn(600)
+  await turn(1_999)
+  assert.equal(server.sent.length, 1)
+  await turn(1)
+  assert.equal(server.sent.length, 2)
+  await turn(4_999)
+  assert.equal(server.sent.length, 2)
+  await turn(1)
+  assert.equal(prices(server.draft)[0], '41')
+  assert.equal(saver.state.saving.is, 'saved')
+})
+
+test('joins what two people changed in different places', async () => {
+  const { server, saver } = start()
+  server.put({ ...contentOf(saver.state.written), date: '2026-12-30' }, 'rui')
+  saver.write(withPrice(saver.state.written, '41'))
+  await saver.flush()
+  assert.equal(saver.state.saving.is, 'saved')
+  assert.equal(server.draft!.date, '2026-12-30')
+  assert.equal(prices(server.draft)[0], '41')
+  assert.deepEqual(saver.state.joinedFrom?.fields, ['date'])
+  assert.equal(saver.state.joinedFrom?.draft.changed_by?.name, 'rui')
+})
+
+test('asks only about what both changed, and keeps the rest', async () => {
+  for (const mine of [true, false]) {
+    const { server, saver } = start()
+    const theirs = contentOf(withPrice(saver.state.written, '99'))
+    server.put({ ...theirs, date: '2026-12-30' }, 'rui')
+    saver.write(withPrice(saver.state.written, '41'))
+    await saver.flush()
+    const { saving } = saver.state
+    assert.ok(saving.is === 'conflict')
+    assert.deepEqual(saving.fields, ['lines'])
+    // What they go on writing isn't lost, and isn't sent.
+    saver.write(withPrice(saver.state.written, '43'))
+    assert.equal(server.sent.length, 1)
+    await saver.choose({ lines: mine ? 'mine' : 'theirs' })
+    assert.equal(saver.state.saving.is, 'saved')
+    assert.equal(prices(server.draft)[0], mine ? '43' : '99')
+    assert.equal(server.draft!.date, '2026-12-30')
+  }
+})
+
+test('a third person in the middle of a choice is not erased', async () => {
+  const { server, saver } = start()
+  server.put(contentOf(withPrice(saver.state.written, '99')), 'rui')
+  saver.write(withPrice(saver.state.written, '41'))
+  await saver.flush()
+  server.put(contentOf(withPrice(saver.state.written, '77')), 'eva')
+  await saver.choose({ lines: 'mine' })
+  const { saving } = saver.state
+  assert.ok(saving.is === 'conflict')
+  assert.equal(saving.theirs.changed_by?.name, 'eva')
+  assert.equal(prices(server.draft)[0], '77')
+})
+
+test('decides field by field', () => {
+  const read = contentOf(writtenFrom(example))
+  const other = { ...read, date: '2026-12-30' }
+  assert.equal(whose(read, read, other).date, 'theirs')
+  assert.equal(whose(read, other, read).date, 'mine')
+  assert.equal(whose(read, other, { ...read, date: '2026-12-31' }).date, 'both')
+  // The same thing said by both isn't a question.
+  assert.equal(whose(read, other, other).date, 'theirs')
+  const [line, ...lines] = read.lines
+  const sameNumber = { ...read, lines: [{ ...line!, unit_price: '45' }, ...lines] }
+  assert.ok(isSameContent(read, sameNumber))
+})
+
+test('stops when there is nothing to save to, with what was written', async () => {
+  for (const gone of ['draft_deleted', 'draft_issued'] as const) {
+    const { server, saver } = start()
+    server.gone = gone
+    saver.write(withPrice(saver.state.written, '41'))
+    await saver.flush()
+    const { saving, written } = saver.state
+    assert.ok(saving.is === 'refused')
+    assert.equal(saving.problem.code, gone)
+    assert.equal(written.lines[0]!.price, '41')
+  }
+})
+
+test('an old page saves nothing more', async () => {
+  const { server, saver } = start()
+  server.tricks = ['outdated']
+  saver.write(withPrice(saver.state.written, '41'))
+  await saver.flush()
+  saver.write(withPrice(saver.state.written, '42'))
+  await saver.flush()
+  assert.equal(saver.state.saving.is, 'outdated')
+  assert.equal(server.sent.length, 1)
+})
+
+test('sees what changed while nobody was looking, but never over what is being written', async () => {
+  const { server, saver } = start()
+  server.put(contentOf(withPrice(saver.state.written, '99')), 'rui')
+  await saver.refresh()
+  assert.equal(saver.state.written.lines[0]!.price, '99,00')
+  assert.deepEqual(saver.state.joinedFrom?.fields, ['lines'])
+
+  server.put(contentOf(withPrice(saver.state.written, '77')), 'rui')
+  const refreshing = saver.refresh()
+  saver.write({ ...saver.state.written, lines: [...saver.state.written.lines, { ...firstLine, key: newKey() }] })
+  await refreshing
+  assert.equal(saver.state.written.lines.length, 3)
+  await saver.flush()
+  assert.equal(saver.state.saving.is, 'conflict')
+})
+
+test('a reading that arrives late never brings back what was there before', async () => {
+  const server = new Server(example)
+  let arrive = () => {}
+  const late: Requests['read'] = () => new Promise((resolve) => (arrive = () => resolve({ ok: true, body: example })))
+  const saver = new Saver({ save: server.save, read: late }, example)
+  const reading = saver.refresh()
+  saver.write({ ...saver.state.written, date: '2026-12-31' })
+  await saver.flush()
+  arrive()
+  await reading
+  assert.deepEqual([saver.state.written.date, saver.state.revision], ['2026-12-31', server.draft?.revision])
+})
+
+test('a customer record that was corrected shows, without being a change of the draft', async () => {
+  const { server, saver } = start()
+  server.draft = { ...server.draft!, customer: { ...example.customer!, address: 'Rua Nova, 2' } }
+  await saver.refresh()
+  const { customer } = saver.state.written
+  assert.ok(customer.is === 'record' && customer.customer.address === 'Rua Nova, 2')
+  assert.equal(saver.isDirty, false)
+  assert.equal(saver.state.joinedFrom, null)
+})

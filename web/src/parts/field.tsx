@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+import { useId, useState, type ComponentProps, type ReactNode } from 'react'
+import { t } from '../texts/index.ts'
+
+type Props = Omit<ComponentProps<'input'>, 'onChange' | 'value'> & {
+  label: string
+  value: string
+  onChange: (value: string) => void
+  hint?: ReactNode
+  error?: string | null | undefined
+  /** Inside the field, such as `€`. */
+  suffix?: ReactNode
+}
+
+/** A field with its name on top, and what is wrong with it right below. */
+export function Field({ label, value, onChange, hint, error, suffix, className, id: given, ...input }: Props) {
+  const made = useId()
+  const id = given ?? made
+  const noteId = `${id}-note`
+  return (
+    <div className={`field ${className ?? ''}`}>
+      <label htmlFor={id}>{label}</label>
+      <div className="around">
+        <input
+          {...input}
+          id={id}
+          className="input"
+          value={value}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={hint || error ? noteId : undefined}
+          onChange={(event) => onChange(event.target.value)}
+        />
+        {suffix}
+      </div>
+      {(hint || error) && (
+        <p id={noteId} className="note">
+          {error ? <span className="error">{error}</span> : hint}
+        </p>
+      )}
+    </div>
+  )
+}
+
+export function PasswordField(props: Omit<Props, 'type' | 'suffix'>) {
+  const [isShown, setShown] = useState(false)
+  return (
+    <Field
+      {...props}
+      type={isShown ? 'text' : 'password'}
+      className="password"
+      spellCheck={false}
+      autoCapitalize="none"
+      suffix={
+        <button type="button" className="inside" aria-pressed={isShown} onClick={() => setShown(!isShown)}>
+          {isShown ? t.signIn.hide : t.signIn.show}
+          <span className="only-read"> {props.label}</span>
+        </button>
+      }
+    />
+  )
+}
+
+type RadioProps<Value extends string> = {
+  label: string
+  hint?: string
+  value: Value | null
+  options: { value: Value; label: string }[]
+  onChange: (value: Value) => void
+  error?: string | null | undefined
+}
+
+export function Radios<Value extends string>({ label, hint, value, options, onChange, error }: RadioProps<Value>) {
+  const id = useId()
+  return (
+    <fieldset className="radios" aria-describedby={hint || error ? `${id}-note` : undefined}>
+      <legend>{label}</legend>
+      <div>
+        {options.map((it) => (
+          <label key={it.value} className="check">
+            <input type="radio" name={id} checked={it.value === value} onChange={() => onChange(it.value)} />
+            <span>{it.label}</span>
+          </label>
+        ))}
+      </div>
+      {(hint || error) && (
+        <p id={`${id}-note`} className="note">
+          {error ? <span className="error">{error}</span> : hint}
+        </p>
+      )}
+    </fieldset>
+  )
+}

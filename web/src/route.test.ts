@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { addressOf, readRoute, type Route } from './route.ts'
+
+const company = '01980000-0000-7000-8000-000000000001'
+const id = '01980000-0000-7000-a000-000000000001'
+
+test('an address brings back the same place', () => {
+  const places: Exclude<Route, { at: 'nowhere' }>[] = [
+    { at: 'companies' },
+    { at: 'sign_in' },
+    { at: 'code', company },
+    { at: 'company', company },
+    { at: 'draft', company, id, isNew: true },
+    { at: 'draft', company, id, isNew: false },
+    { at: 'review', company, id, wasLost: true },
+    { at: 'review', company, id, wasLost: false },
+    { at: 'document', company, id },
+  ]
+  for (const place of places) assert.deepEqual(readRoute(addressOf(place)), place)
+  assert.deepEqual(readRoute(`/empresas/${company}/`), { at: 'company', company })
+  assert.deepEqual(readRoute(`/empresas/${company.toUpperCase()}`), { at: 'company', company })
+})
+
+test('what is not an address of ours goes nowhere', () => {
+  for (const address of ['/empresas', '/empresas/1', '/codigo', `/empresas/${company}/rascunhos`, '/x', `/empresas/${company}/rascunhos/..`]) {
+    assert.equal(readRoute(address).at, 'nowhere', address)
+  }
+})
