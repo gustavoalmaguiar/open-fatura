@@ -6,7 +6,9 @@
 //! issued, unless something changes in between.
 
 use crate::access::Session;
-use crate::document::{DocumentTax, LineAmounts, MotorLine, Settled, lines_add_up, settled};
+use crate::document::{
+    DocumentTax, LineAmounts, MotorLine, Settled, base_moves, lines_add_up, settled, totals_add_up,
+};
 use crate::draft::{Draft, DraftCustomer, DraftLine, added_up};
 use crate::integrity::Problem;
 use crate::issue::{
@@ -21,7 +23,7 @@ use crate::writing::{DraftContent, DraftError, LineContent, OpenDraft};
 use open_fatura_motor::saft::{InvoiceType, SaftError};
 use open_fatura_motor::{
     Decimal, ExemptionReason, NumberingError, TaxRegion, Totals, TotalsError, VatCategory, is_date,
-    line_net, parse_decimal, totals,
+    line_net, parse_decimal, to_cents, totals, vat_left_out,
 };
 use serde::Serialize;
 use sqlx::postgres::PgConnection;
@@ -57,6 +59,8 @@ pub struct DraftTotals {
     pub gross: String,
     /// Whether the amounts of the lines, as they show, give the total.
     pub lines_add_up: bool,
+    /// Whether the rates, the base and the VAT, as they show, give the total.
+    pub totals_add_up: bool,
     /// What a credit note settles.
     pub settled: Option<Settled>,
 }
@@ -177,6 +181,21 @@ impl Issuer {
         if let (None, Some(customer)) = (&shown.corrects, &shown.customer) {
             warnings.extend(customer_warnings(customer));
         }
+        // Nothing is wrong, but in several notes it would be less.
+        if let (true, Some(sums), Ok(lines)) = (series.kind == "NC", &sums, shown.motor_lines()) {
+            warnings.extend(base_moves(&lines, sums).map(|moves| FieldProblem {
+                value: Some(moves.to_string()),
+                ..FieldProblem::anywhere(ProblemCode::BaseMoves)
+            }));
+            let left = shown.corrects.as_ref().map(|it| &it.so_far);
+            let left_out = left.and_then(|left| vat_left_out(&lines, left).ok());
+            // What shows as zero isn't worth telling.
+            let left_out = left_out.map(to_cents).filter(|it| !it.is_zero());
+            warnings.extend(left_out.map(|vat| FieldProblem {
+                value: Some(vat.to_string()),
+                ..FieldProblem::anywhere(ProblemCode::VatDoesNotFit)
+            }));
+        }
         // Whoever asked for everything has to know what stays.
         if let (Some(NoteCorrection::Everything { .. }), Some(invoice)) =
             (&open.correction, &shown.corrects)
@@ -199,8 +218,9 @@ impl Issuer {
                 net: sums.net.to_string(),
                 vat: sums.vat.to_string(),
                 gross: sums.gross.to_string(),
-                lines_add_up: lines_add_up(&lines, sums.net),
-                settled: settled(&shown.motor_lines().unwrap_or_default(), &sums),
+                lines_add_up: lines_add_up(&lines, sums.net, sums.vat),
+                totals_add_up: totals_add_up(&sums),
+                settled: settled(&shown.motor_lines().unwrap_or_default(), &sums, true),
             }),
             lines,
             draft: open,
@@ -370,26 +390,8 @@ impl Found {
         // The same as in `check_correction`, in the database, but all at once. What depends on the lines
         // is in `check_what_is_left`.
         let row = sqlx::query(
-            "with credits as (
-                 select l.corrects_line as line, sum(line_net(l)) as net
-                 from active_notes($1) n
-                     join document_lines l
-                         on l.company_id = current_company() and l.document_id = n.id
-                 where is_credit_note(n.document_number)
-                 group by l.corrects_line
-             )
-             select d.cash_vat = $2 as same_scheme,
-                 d.net > 0 and (
-                     d.net = coalesce((select sum(t.base) from credited_taxes(d.id, null) t), 0)
-                         and not exists (
-                             select from remaining_taxes(d.id, null) r where r.vat <> 0
-                         )
-                     or not exists (
-                         select from document_lines o left join credits c on c.line = o.line_number
-                         where o.company_id = current_company() and o.document_id = d.id
-                             and coalesce(c.net, 0) < line_net(o)
-                     )
-                 ) as is_credited,
+            "select d.cash_vat = $2 as same_scheme,
+                 d.gross > 0 and is_credited_in_full(d.id, null) as is_credited,
                  (
                      select max(n.date)::text from active_notes(d.id) n
                      where $3 or exists (
@@ -504,7 +506,7 @@ impl Found {
             self.add(ProblemCode::TooLarge, None, "lines");
         }
         // So little that the rounding hides all of it.
-        let is_nothing = sums.net.is_zero() && sums.vat.is_zero();
+        let is_nothing = sums.gross.is_zero();
         let returned = |line: &DraftLine| line.units_returned == Some(true);
         // Someone still has to say what these do.
         let is_unfinished = [Why::ReturnOrDiscount, Why::NoQuantity]

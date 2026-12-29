@@ -67,6 +67,7 @@
       "vat": "10.35",
       "gross": "55.35",
       "lines_add_up": true,
+      "totals_add_up": true,
       "settled": null
     },
     "outstanding": null,

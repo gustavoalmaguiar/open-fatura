@@ -482,16 +482,10 @@ async fn a_note_says_which_cents_it_settles() {
     let mut it = printer().await;
     let company = it.it.company.clone();
     let series = company.add_series(&mut it.it.app, "NC", "N").await;
-    let settles =
-        "Esta nota acerta os cêntimos que as notas anteriores da mesma fatura arredondaram";
+    let settles = "Esta nota acerta os cêntimos para que as notas somem o total da fatura";
     for (units, price, returned, shown) in [
-        (
-            "3",
-            "0.333",
-            ["1", "1"],
-            "0,01 € a mais no valor sem IVA e 0,01 € a menos no IVA.",
-        ),
-        ("55", "0.002", ["54", "1"], "0,01 € a mais no IVA."),
+        ("3", "10.02", ["1", "1"], "0,01 € a mais no total."),
+        ("6", "10.02", ["4", "1"], "0,01 € a mais no total."),
     ] {
         let draft = company.draft(&mut it.it.app).await;
         it.run(&format!(
@@ -515,38 +509,50 @@ async fn a_note_says_which_cents_it_settles() {
                     &page,
                     &[&format!("{settles}: {shown}"), &format!("Total {total} €")],
                 );
+                // Whoever adds up what the page shows is a cent short.
+                assert_has(&page, &["Os totais são calculados com os valores exatos."]);
             }
         }
     }
 }
 
-/// One rate has a cent more and the other a cent less, so the totals are the ones of the lines, and the table of
-/// the rates isn't.
+/// See `whoever_writes_a_note_knows_that_some_vat_does_not_fit`. The page and the QR code have two decimal places, and
+/// the same amounts.
 #[tokio::test]
-async fn a_note_says_that_cents_go_from_one_rate_to_another() {
+async fn a_note_without_a_base_shows_its_vat() {
     let mut it = printer().await;
     let company = it.it.company.clone();
     let series = company.add_series(&mut it.it.app, "NC", "N").await;
-    let draft = company.draft(&mut it.it.app).await;
-    it.run(
-        "update draft_lines set quantity = 3, unit_price = 0.333 where line_number = 1;
-         update draft_lines set quantity = 3, unit_price = 0.335, discount_percent = 0,
-             vat_category = 'INT', vat_percent = 13 where line_number = 3",
-    )
-    .await;
-    let invoice = it.it.try_issue(draft).await.unwrap();
-    let settles = "Esta nota acerta os cêntimos que as notas anteriores da mesma fatura \
-                   arredondaram, entre taxas de IVA.";
-    for is_second in [false, true] {
-        let lines = [(1, "1", "0.333"), (2, "1", "0.335")];
-        let note = company
-            .note(&mut it.it.app, series, invoice.id, &lines)
-            .await;
-        let note = it.it.try_issue(note).await.unwrap();
-        assert_eq!([&note.net, &note.vat], ["0.67", "0.12"]);
-        let page = it.print(&note).await;
-        assert_eq!(page.contains(settles), is_second, "{page}");
+    let line = ["Parafusos", "60", "0.004", "0", "NOR", "23", "", ""];
+    let invoice = it.invoice(&[line]).await;
+    let mut notes = Vec::new();
+    for _ in 0..60 {
+        let lines = [(1, "1", "0.004")];
+        let note = company.note(&mut it.it.app, series, invoice.id, &lines);
+        let note = note.await;
+        notes.push(it.it.try_issue(note).await.unwrap());
     }
+    let cancelled = common::worth_nothing_and_one_more(&notes);
+    let units = cancelled.len().to_string();
+    for note in cancelled {
+        company.cancel(&it.it.issuer, note, "Engano").await.unwrap();
+    }
+    let lines = [(1, &*units, "0.004")];
+    let note = company
+        .note(&mut it.it.app, series, invoice.id, &lines)
+        .await;
+    let note = it.it.try_issue(note).await.unwrap();
+    let page = it.print(&note).await;
+    assert_has(
+        &page,
+        &[
+            "Total sem IVA 0,00 €",
+            "IVA 0,01 €",
+            "Total 0,01 €",
+            "0,12 € a menos no valor sem IVA, 0,02 € a menos no IVA e 0,14 € a menos no total.",
+            "*I1:PT*I8:0.01*N:0.01*O:0.01*",
+        ],
+    );
 }
 
 /// Ofício-Circulado n.º 25131/2026, example 9: "evidenciando a referência à fatura original e a taxa
@@ -594,6 +600,35 @@ async fn a_note_of_vat_shows_both_rates() {
         assert!(!page.contains("faturad"), "{page}");
         assert_eq!(page.contains("(1) Isento artigo 9.º do CIVA"), rate == "0");
         assert!(!page.contains('-') || !page.contains("€ -"), "{page}");
+    }
+}
+
+/// From 23% to 13%, each line of 0.65 has 0.065 of VAT less. They show 0.14 in all, and the note has 0.13.
+#[tokio::test]
+async fn a_note_of_vat_says_that_its_lines_show_a_cent_more() {
+    let mut it = printer().await;
+    let company = it.it.company.clone();
+    let line = ["Lápis", "1", "0.65", "0", "NOR", "23", "", ""];
+    let series = company.add_series(&mut it.it.app, "NC", "N").await;
+    for (lines, shown, says_it) in [(2, "0,13 €", true), (1, "0,07 €", false)] {
+        let invoice = it.invoice(&vec![line; lines]).await;
+        let draft = Uuid::now_v7();
+        it.run(&format!(
+            "insert into drafts (company_id, id, series_id, corrects_document_id, correction_reason)
+                 values ('{0}', '{draft}', '{series}', '{1}', 'Taxa errada');
+             insert into draft_lines (company_id, draft_id, line_number, corrects_line, corrects_vat,
+                     vat_category, vat_percent)
+                 select '{0}', '{draft}', n, n, true, 'INT', 13 from generate_series(1, {lines}) n",
+            company.id, invoice.id
+        ))
+        .await;
+        let note = it.it.try_issue(draft).await.unwrap();
+        assert_eq!(note.lines_add_up(), !says_it);
+        let page = it.print(&note).await;
+        assert!(page.matches("0,07 €").count() >= lines, "{page}");
+        assert_has(&page, &[&format!("IVA {shown}")]);
+        let told = page.contains("Os totais são calculados com os valores exatos.");
+        assert_eq!(told, says_it, "{page}");
     }
 }
 
@@ -1055,11 +1090,44 @@ async fn a_document_prints_even_if_the_vat_of_a_line_alone_has_too_many_digits()
     assert_has(&page, &["23% 0,56 €", "23% 0,44 €", "Total sem IVA 1,00 €"]);
 }
 
+/// Whoever adds up what the page shows can be a cent away from the totals, and the page says why.
+#[tokio::test]
+async fn a_page_says_that_its_totals_come_from_exact_amounts() {
+    let mut it = printer().await;
+    let exact = "Os totais são calculados com os valores exatos.";
+    let line = |price, category, rate, reason| {
+        ["Consultoria", "1", price, "0", category, rate, reason, ""]
+    };
+    for (lines, total, is_said) in [
+        // 0.34 and 0.08 are 0.42.
+        (vec![line("0.335", "NOR", "23", "")], "0.41", true),
+        // The two lines show 0.34 each, and the base is 0.67.
+        (vec![line("0.335", "NOR", "23", ""); 2], "0.82", true),
+        (vec![line("10", "NOR", "23", "")], "12.30", false),
+        (vec![line("0.335", "ISE", "0", "M07"); 2], "0.67", true),
+    ] {
+        let mut document = it.invoice(&lines).await;
+        assert_eq!(document.gross, total);
+        let page = it.print(&document).await;
+        assert_eq!(page.contains(exact), is_said, "{page}");
+        // An older document can have the same amounts. Its page didn't say it, and it can't change.
+        document.exact_amounts = None;
+        it.it.replace(&mut document).await;
+        let page = it.print(&document).await;
+        assert!(!page.contains(exact), "{page}");
+    }
+    // An hour and a half and half an hour, at 33.33: 50.00 and 16.67, with a total of 66.66.
+    let hours = |quantity| ["Consultoria", quantity, "33.33", "0", "ISE", "0", "M07", ""];
+    let document = it.invoice(&[hours("1.5"), hours("0.5")]).await;
+    let page = it.print(&document).await;
+    assert_has(&page, &["50,00 €", "16,67 €", "Total 66,66 €", exact]);
+}
+
 /// Each rate is rounded by itself, so the lines added all together can be a cent away from the total.
 #[tokio::test]
 async fn the_amount_carried_over_is_the_same_as_the_total() {
     let mut it = printer().await;
-    // 13 lines are 4.485, which are 4.49. Both rates are 8.98, and all the lines are 8.97.
+    // 13 lines are 4.485, which show as 4.49. Both rates together are 8.97, and not 8.98.
     let rates = [("NOR", "23"), ("RED", "6")];
     let lines: Vec<_> = (0..26)
         .map(|it| rates[it % 2])
@@ -1070,9 +1138,12 @@ async fn the_amount_carried_over_is_the_same_as_the_total() {
     // The last page only has the totals.
     let (_, last) = page.rsplit_once("Transportado").unwrap();
     assert!(!last.contains("Consultoria"), "{last}");
-    assert_eq!(document.net, "8.98");
-    assert_has(last, &["8,98 €", "Total sem IVA 8,98 €"]);
-    assert!(!page.contains("8,97"), "{page}");
+    assert_eq!(document.net, "8.97");
+    assert_has(last, &["8,97 €", "Total sem IVA 8,97 €"]);
+    assert!(!page.contains("8,98"), "{page}");
+    // The two rates that show don't add up to it.
+    assert_has(last, &["4,49 €"]);
+    assert_has(&page, &["Os totais são calculados com os valores exatos."]);
 }
 
 /// Someone can write where it is from the folder of the server.

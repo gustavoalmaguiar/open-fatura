@@ -234,6 +234,44 @@ async fn corrections_of_vat_fit_in_the_official_schema() {
     assert_eq!(codes, ["INT", "ISE", "NOR", "RED"]);
 }
 
+/// See `whoever_writes_a_note_knows_that_some_vat_does_not_fit`. Only the total has two decimal places.
+#[tokio::test]
+async fn a_note_without_a_base_fits_in_the_official_schema() {
+    let mut it = setup().await;
+    let date = "2026-03-01";
+    let series = it.company.add_series(&mut it.app, "NC", "N").await;
+    let draft = it.company.draft(&mut it.app).await;
+    let change = "delete from draft_lines where line_number = 3;
+        update draft_lines set quantity = 60, unit_price = 0.004, discount_percent = 0";
+    let invoice = issue_draft(&mut it, draft, date, change).await;
+    let mut notes = Vec::new();
+    for _ in 0..60 {
+        let lines = [(1, "1", "0.004")];
+        let note = it.company.note(&mut it.app, series, invoice.id, &lines);
+        let note = note.await;
+        notes.push(issue_draft(&mut it, note, date, "").await);
+    }
+    let cancelled = common::worth_nothing_and_one_more(&notes);
+    let units = cancelled.len().to_string();
+    for note in cancelled {
+        let result = it.company.cancel(&it.issuer, note, "Engano").await;
+        result.unwrap();
+    }
+    let lines = [(1, &*units, "0.004")];
+    let note = it
+        .company
+        .note(&mut it.app, series, invoice.id, &lines)
+        .await;
+    let note = issue_draft(&mut it, note, date, "").await;
+    let (_, text) = export(&it, YEAR).await.unwrap();
+    let number = format!("<InvoiceNo>{}</InvoiceNo>", note.document_number);
+    let invoices = all(&text, "Invoice");
+    let exported = invoices.iter().find(|it| it.contains(&number)).unwrap();
+    assert_eq!(all(exported, "NetTotal"), ["0.00"]);
+    assert_eq!(all(exported, "TaxPayable"), ["0.0149999999"]);
+    assert_eq!(all(exported, "GrossTotal"), ["0.01"]);
+}
+
 /// `NetTotal` can be some cents away from the lines, if the note takes the ones that others rounded away
 /// (docs/duvidas-at.md, 7.1). The schema says nothing about it, and neither does the Portaria. One of these has
 /// VAT and no base.
@@ -245,10 +283,10 @@ async fn notes_that_settle_cents_fit_in_the_official_schema() {
     let rates = [("NOR", "23"), ("INT", "13"), ("RED", "6")];
     let mut expected = Vec::new();
     for (sold, returned, count, last) in [
-        (("3", "0.333"), ["1", "1"], 1, ["0.34", "0.07"]),
-        (("3", "0.333"), ["1", "1"], 2, ["0.68", "0.12"]),
-        (("3", "0.333"), ["1", "1"], 3, ["1.02", "0.14"]),
-        (("55", "0.002"), ["54", "1"], 1, ["0.00", "0.01"]),
+        (("3", "0.333"), ["1", "1"], 1, ["0.333", "0.07659"]),
+        (("3", "0.333"), ["1", "1"], 2, ["0.6668800001", "0.11988"]),
+        (("3", "0.333"), ["1", "1"], 3, ["0.999", "0.13986"]),
+        (("55", "0.002"), ["54", "1"], 1, ["0.002", "0.00046"]),
     ] {
         let draft = it.company.draft(&mut it.app).await;
         // The first line is of something else, so that the invoice still has some value.

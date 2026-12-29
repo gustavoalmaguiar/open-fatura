@@ -4,8 +4,9 @@ use crate::draft::VatCorrection;
 use crate::saft::{decimal, tax};
 use open_fatura_motor::saft::{Address, Customer, InvoiceType, SaftError};
 use open_fatura_motor::{
-    AnyLine, Credited, Decimal, DocumentNumber, IssuedDocument, Line, LineTax, TaxSummary, Totals,
-    VatOnlyLine, credit_note_totals, line_net, parse_decimal, to_cents, totals,
+    AnyLine, Decimal, DocumentNumber, IssuedDocument, Line, LineTax, TaxSummary, Totals,
+    VatOnlyLine, credit_note_alone, line_net, older_credit_note_alone, parse_decimal, to_cents,
+    totals,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -52,6 +53,11 @@ pub struct Document {
     pub net: String,
     pub vat: String,
     pub gross: String,
+    /// `true` since the base and the VAT keep up to ten decimal places, and only the total is rounded. Before that, each
+    /// rate was rounded to cents, and those documents don't have this. Neither does their hash. Whoever prints one
+    /// again gets the same page, so the page can't guess which of the two it was from the amounts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exact_amounts: Option<bool>,
     pub signature: String,
     pub key_version: u32,
     pub lines: Vec<DocumentLine>,
@@ -218,49 +224,81 @@ fn issued_amount(line: &MotorLine) -> Option<Decimal> {
 }
 
 /// Whether the amounts of the lines, as they show, give the total. Each line is rounded by itself, and the
-/// totals only after adding up the lines of each rate, so they can be some cents apart. In a note that corrects
-/// only the VAT they always do, because each line already corrects whole cents.
-pub(crate) fn lines_add_up(lines: &[LineAmounts], net: Decimal) -> bool {
-    let mut nets = lines.iter().filter_map(|it| it.net.as_deref());
-    let sum = nets.try_fold(Decimal::ZERO, |sum, it| sum.checked_add(parse_decimal(it)?));
-    sum == Some(net)
+/// totals only after adding up the lines of each rate, so they can be some cents apart. The lines of a note that
+/// corrects only the VAT show that VAT, and the others show what they cost.
+pub(crate) fn lines_add_up(lines: &[LineAmounts], net: Decimal, vat: Decimal) -> bool {
+    let corrects_vat = lines.iter().any(|it| it.corrected_vat.is_some());
+    let shown = |it: &LineAmounts| {
+        let amount = if corrects_vat {
+            &it.corrected_vat
+        } else {
+            &it.net
+        };
+        parse_decimal(amount.as_deref()?)
+    };
+    let sum = lines
+        .iter()
+        .try_fold(Decimal::ZERO, |sum, it| sum.checked_add(shown(it)?));
+    sum == Some(to_cents(if corrects_vat { vat } else { net }))
 }
 
-/// In euros. The largest total has 13 digits before the cents.
-const FAR_MORE: i64 = 1_000_000_000_000_000;
-
 /// The cents of a credit note that come from the ones before it, and not from its lines (docs/duvidas-at.md, 7.1).
-/// Below zero if it has less than its lines. If both are zero, they only go from one rate to another.
+/// Below zero if it has less than its lines. If all are zero, they only go from one rate to another.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Settled {
     pub net: String,
     pub vat: String,
+    pub gross: String,
 }
 
-/// `None` if the totals are what the lines give by themselves.
-pub(crate) fn settled(lines: &[MotorLine], sums: &Totals) -> Option<Settled> {
-    // The lines of a note can need more digits together than there are. Then they count as in the note, with
-    // nothing before it and far more left than any document has.
-    let first = |tax: &TaxSummary| Credited {
-        tax: LineTax {
-            tax_region: tax.tax_region,
-            vat_category: tax.vat_category,
-            vat_percent: tax.vat_percent,
-        },
-        net: Decimal::ZERO,
-        base: Decimal::ZERO,
-        vat: Decimal::ZERO,
-        net_left: Decimal::from(FAR_MORE),
-        base_left: Decimal::from(FAR_MORE),
-        vat_left: Decimal::from(FAR_MORE),
+/// Whether the amounts that show, each one rounded to cents, give the ones below them: the rates give the base and the
+/// VAT, and those two give the total. The total comes from the exact amounts (Despacho n.º 8632/2014, 2.6.7), so whoever
+/// adds up what shows can be a cent away.
+pub(crate) fn totals_add_up(sums: &Totals) -> bool {
+    let of = |amount: fn(&TaxSummary) -> Decimal| {
+        let mut rates = sums.taxes.iter().map(|it| to_cents(amount(it)));
+        rates.try_fold(Decimal::ZERO, Decimal::checked_add)
     };
-    let shortened = || credit_note_totals(lines, &sums.taxes.iter().map(first).collect::<Vec<_>>());
-    let alone = totals(lines).or_else(|_| shortened()).ok();
-    let alone = alone.filter(|alone| alone != sums)?;
-    Some(Settled {
-        net: sums.net.checked_sub(alone.net)?.to_string(),
-        vat: sums.vat.checked_sub(alone.vat)?.to_string(),
+    let [net, vat] = [sums.net, sums.vat].map(to_cents);
+    of(|it| it.base) == Some(net)
+        && of(|it| it.vat) == Some(vat)
+        && net.checked_add(vat) == Some(sums.gross)
+}
+
+/// `None` if the totals are what the lines give by themselves. `is_exact` is [`Document::is_exact`]. If it isn't, each
+/// rate was rounded by itself.
+pub(crate) fn settled(lines: &[MotorLine], sums: &Totals, is_exact: bool) -> Option<Settled> {
+    let alone = if is_exact {
+        credit_note_alone(lines).ok()?
+    } else {
+        older_credit_note_alone(lines).ok()?
+    };
+    if !is_exact && alone == *sums {
+        return None;
+    }
+    let cents = |of: fn(&Totals) -> Decimal| {
+        let cents = to_cents(of(sums)).checked_sub(to_cents(of(&alone)))?;
+        Some((!cents.is_zero(), cents.to_string()))
+    };
+    let (net, vat, gross) = (
+        cents(|it| it.net)?,
+        cents(|it| it.vat)?,
+        cents(|it| it.gross)?,
+    );
+    // A base can move by less than a cent, and nobody sees it.
+    (!is_exact || net.0 || vat.0 || gross.0).then_some(Settled {
+        net: net.1,
+        vat: vat.1,
+        gross: gross.1,
     })
+}
+
+/// How far the base of a credit note is from what its lines cost, if it's two cents or more. It moves for the totals of
+/// all the notes to be the one of the invoice, and almost always by less than a cent (docs/duvidas-at.md, 7.1).
+pub(crate) fn base_moves(lines: &[MotorLine], sums: &Totals) -> Option<Decimal> {
+    let alone = credit_note_alone(lines).ok()?;
+    let moves = sums.net.checked_sub(alone.net)?.abs();
+    (moves >= Decimal::new(2, 2)).then(|| to_cents(moves))
 }
 
 /// A line that corrects only the VAT. `quantity` and the other amounts are the ones of
@@ -382,14 +420,25 @@ impl Document {
 
     /// Whether what the lines show gives the total that was signed.
     pub fn lines_add_up(&self) -> bool {
-        parse_decimal(&self.net).is_some_and(|net| lines_add_up(&self.line_amounts(), net))
+        let amounts = parse_decimal(&self.net).zip(parse_decimal(&self.vat));
+        amounts.is_some_and(|(net, vat)| lines_add_up(&self.line_amounts(), net, vat))
+    }
+
+    /// Whether the rates, the base and the VAT, as they show, give the total that was signed.
+    pub fn totals_add_up(&self) -> bool {
+        self.motor_totals().is_ok_and(|it| totals_add_up(&it))
+    }
+
+    /// Whether only its total was rounded.
+    pub(crate) fn is_exact(&self) -> bool {
+        self.exact_amounts == Some(true)
     }
 
     /// What this note settles. No other kind of document does.
     pub fn settled(&self) -> Option<Settled> {
         let is_credit = self.kind() == Some(InvoiceType::CreditNote);
         let lines = is_credit.then(|| self.motor_lines().ok()).flatten()?;
-        settled(&lines, &self.motor_totals().ok()?)
+        settled(&lines, &self.motor_totals().ok()?, self.is_exact())
     }
 
     /// The totals that were signed. They aren't worked out again (Despacho n.º 8632/2014, 2.6.7).
@@ -441,6 +490,189 @@ impl Document {
 mod tests {
     use super::*;
     use open_fatura_motor::{TaxRegion, TotalsError, VatCategory};
+
+    /// The second note for a unit of each line, as it was issued when each rate was rounded. The cents went from one rate
+    /// to another, and its page said so. In a newer note, nobody would see anything.
+    #[test]
+    fn an_older_note_still_says_that_cents_went_between_rates() {
+        let dec = |text: &str| parse_decimal(text).unwrap();
+        let line = |price: &str, vat_category, percent: &str| {
+            MotorLine::Sale(Line {
+                quantity: Decimal::ONE,
+                unit_price: dec(price),
+                discount_percent: Decimal::ZERO,
+                tax_region: TaxRegion::MAINLAND,
+                vat_category,
+                vat_percent: dec(percent),
+            })
+        };
+        let (normal, intermediate) = (VatCategory::Normal, VatCategory::Intermediate);
+        let lines = [
+            line("0.333", normal, "23"),
+            line("0.335", intermediate, "13"),
+        ];
+        let tax = |vat_category, percent: &str, base: &str, vat: &str| TaxSummary {
+            tax_region: TaxRegion::MAINLAND,
+            vat_category,
+            vat_percent: dec(percent),
+            base: dec(base),
+            vat: dec(vat),
+        };
+        let note = |taxes: [TaxSummary; 2]| Totals {
+            taxes: taxes.to_vec(),
+            net: dec("0.67"),
+            vat: dec("0.12"),
+            gross: dec("0.79"),
+        };
+        let nothing = Settled {
+            net: "0.00".into(),
+            vat: "0.00".into(),
+            gross: "0.00".into(),
+        };
+        let older = note([
+            tax(intermediate, "13", "0.33", "0.05"),
+            tax(normal, "23", "0.34", "0.07"),
+        ]);
+        assert_eq!(settled(&lines, &older, false), Some(nothing));
+        let newer = note([
+            tax(intermediate, "13", "0.337", "0.04355"),
+            tax(normal, "23", "0.333", "0.07645"),
+        ]);
+        assert_eq!(settled(&lines, &newer, true), None);
+        // The amounts can be the same, and the page still isn't.
+        assert_eq!(settled(&lines, &older, true), None);
+    }
+
+    /// One unit of three, in a credit note of an invoice in cents, and whether its page said that it had a cent more than
+    /// its line. The prices are almost half a cent, on either side, so rounding them to ten decimal places first would
+    /// change what the page says.
+    #[test]
+    fn an_older_note_says_the_same_with_the_longest_prices() {
+        for (price, base, is_told) in [
+            ("111.63499999999996", "111.64", true),
+            ("238.01500000000001", "238.02", false),
+            ("163.91499999999996", "163.92", true),
+            ("170.80500000000001", "170.81", false),
+            ("135.71499999999996", "135.72", true),
+            ("378.35500000000001", "378.36", false),
+            ("180.76499999999996", "180.77", true),
+            ("351.24500000000001", "351.25", false),
+            ("170.83499999999996", "170.84", true),
+            ("368.55500000000001", "368.56", false),
+            ("204.21499999999996", "204.22", true),
+            ("256.68500000000001", "256.69", false),
+            ("154.73499999999996", "154.74", true),
+            ("307.38500000000001", "307.39", false),
+            ("238.82499999999996", "238.83", true),
+            ("111.37500000000001", "111.38", false),
+            ("349.23499999999996", "349.24", true),
+            ("382.45500000000001", "382.46", false),
+            ("326.49499999999996", "326.50", true),
+            ("101.75500000000001", "101.76", false),
+            ("127.01499999999996", "127.02", true),
+            ("45.95500000000001", "45.96", false),
+            ("241.31499999999996", "241.32", true),
+            ("389.73500000000001", "389.74", false),
+            ("41.64499999999996", "41.65", true),
+            ("55.44500000000001", "55.45", false),
+            ("383.27499999999996", "383.28", true),
+            ("340.38500000000001", "340.39", false),
+            ("12.13499999999996", "12.14", true),
+            ("233.52500000000001", "233.53", false),
+            ("182.16499999999996", "182.17", true),
+            ("211.27500000000001", "211.28", false),
+            ("163.15499999999996", "163.16", true),
+            ("274.54500000000001", "274.55", false),
+            ("152.73499999999996", "152.74", true),
+            ("258.82500000000001", "258.83", false),
+            ("49.89499999999996", "49.90", true),
+            ("311.25500000000001", "311.26", false),
+            ("348.27499999999996", "348.28", true),
+            ("63.92500000000001", "63.93", false),
+            ("288.01499999999996", "288.02", true),
+            ("34.59500000000001", "34.60", false),
+            ("171.85499999999996", "171.86", true),
+            ("130.01500000000001", "130.02", false),
+            ("373.98499999999996", "373.99", true),
+            ("21.25500000000001", "21.26", false),
+            ("370.08499999999996", "370.09", true),
+            ("223.92500000000001", "223.93", false),
+            ("356.65499999999996", "356.66", true),
+            ("337.97500000000001", "337.98", false),
+            ("349.15499999999996", "349.16", true),
+            ("367.33500000000001", "367.34", false),
+            ("89.09499999999996", "89.10", true),
+            ("197.23500000000001", "197.24", false),
+            ("38.14499999999996", "38.15", true),
+            ("193.41500000000001", "193.42", false),
+            ("183.53499999999996", "183.54", true),
+            ("139.42500000000001", "139.43", false),
+            ("326.51499999999996", "326.52", true),
+            ("346.09500000000001", "346.10", false),
+        ] {
+            let dec = |text: &str| parse_decimal(text).unwrap();
+            let line = Line {
+                quantity: Decimal::ONE,
+                unit_price: dec(price),
+                discount_percent: Decimal::ZERO,
+                tax_region: TaxRegion::MAINLAND,
+                vat_category: VatCategory::Exempt,
+                vat_percent: Decimal::ZERO,
+            };
+            let tax = TaxSummary {
+                tax_region: TaxRegion::MAINLAND,
+                vat_category: VatCategory::Exempt,
+                vat_percent: Decimal::ZERO,
+                base: dec(base),
+                vat: dec("0.00"),
+            };
+            let sums = Totals {
+                taxes: vec![tax],
+                net: dec(base),
+                vat: dec("0.00"),
+                gross: dec(base),
+            };
+            let told = settled(&[MotorLine::Sale(line)], &sums, false);
+            let told = told.map(|it| [it.net, it.vat]);
+            let expected = is_told.then(|| ["0.01".to_string(), "0.00".to_string()]);
+            assert_eq!(told, expected, "{price}");
+        }
+    }
+
+    /// Each amount shows rounded, and the total comes from the exact ones.
+    #[test]
+    fn says_whether_the_totals_that_show_add_up() {
+        let dec = |text: &str| parse_decimal(text).unwrap();
+        let tax = |base: &str, vat: &str| TaxSummary {
+            tax_region: TaxRegion::MAINLAND,
+            vat_category: VatCategory::Normal,
+            vat_percent: dec("23"),
+            base: dec(base),
+            vat: dec(vat),
+        };
+        for (rates, expected) in [
+            (&[("10.00", "2.30")][..], true),
+            (&[("105.015", "24.15345")], true),
+            // 0.34 and 0.08 show as 0.42, and the total is 0.41.
+            (&[("0.335", "0.07705")], false),
+            // The bases show 4.49 each, and together 8.97.
+            (&[("4.485", "1.00"), ("4.485", "1.00")], false),
+            // And here only the VAT does.
+            (&[("1.00", "0.115"), ("1.00", "0.115")], false),
+        ] {
+            let taxes: Vec<_> = rates.iter().map(|it| tax(it.0, it.1)).collect();
+            let net = taxes.iter().map(|it| it.base).sum();
+            let vat = taxes.iter().map(|it| it.vat).sum();
+            let gross = to_cents(net + vat);
+            let sums = Totals {
+                taxes,
+                net,
+                vat,
+                gross,
+            };
+            assert_eq!(totals_add_up(&sums), expected, "{rates:?}");
+        }
+    }
 
     /// A document that was issued always shows, even with a line that the engine would now refuse.
     #[test]
@@ -541,6 +773,7 @@ mod tests {
             net: text("30.00"),
             vat: text("3.45"),
             gross: text("33.45"),
+            exact_amounts: None,
             signature: text("signature"),
             key_version: 1,
             lines: vec![line, taxed],
@@ -568,19 +801,14 @@ mod tests {
     #[test]
     fn a_note_with_too_many_digits_says_what_it_settles() {
         let dec = |text: &str| parse_decimal(text).unwrap();
-        let tax = LineTax {
-            tax_region: TaxRegion::MAINLAND,
-            vat_category: VatCategory::Normal,
-            vat_percent: dec("23"),
-        };
         let line = |quantity: &str, unit_price: &str| {
             MotorLine::Sale(Line {
                 quantity: dec(quantity),
                 unit_price: dec(unit_price),
                 discount_percent: Decimal::ZERO,
-                tax_region: tax.tax_region,
-                vat_category: tax.vat_category,
-                vat_percent: tax.vat_percent,
+                tax_region: TaxRegion::MAINLAND,
+                vat_category: VatCategory::Normal,
+                vat_percent: dec("23"),
             })
         };
         // 100000.0202..., with 23000.0046... of VAT.
@@ -589,21 +817,26 @@ mod tests {
             line("0.1234567890123", "0.12345678901"),
         ];
         assert_eq!(totals(&lines), Err(TotalsError::TooPrecise));
-        for (base_left, expected) in [("100000.01", Some("-0.01")), ("100000.02", None)] {
-            let before = Credited {
-                tax,
-                net: Decimal::ZERO,
-                base: Decimal::ZERO,
-                vat: Decimal::ZERO,
-                net_left: dec("100000.0202415787"),
-                base_left: dec(base_left),
-                vat_left: dec("23000.00"),
-            };
-            let sums = credit_note_totals(&lines, &[before]).unwrap();
-            assert_eq!(sums.net, dec(base_left));
-            let found = settled(&lines, &sums);
-            assert_eq!(found.as_ref().map(|it| &*it.net), expected);
-            assert!(found.is_none_or(|it| it.vat == "0.00"));
+        let alone = credit_note_alone(&lines).unwrap();
+        assert_eq!(settled(&lines, &alone, true), None);
+        // As it was issued before, in cents, and as it is now.
+        for (base, vat, expected) in [
+            ("100000.01", "23000.00", Some(["-0.01", "0.00", "-0.01"])),
+            ("100000.02", "23000.00", None),
+            (
+                "100000.0103446687",
+                "23000.0046553313",
+                Some(["-0.01", "0.00", "0.00"]),
+            ),
+            ("100000.0201", "23000.0046553313", None),
+        ] {
+            let (base, vat) = (dec(base), dec(vat));
+            let mut sums = alone.clone();
+            (sums.taxes[0].base, sums.taxes[0].vat) = (base, vat);
+            (sums.net, sums.vat, sums.gross) = (base, vat, to_cents(base + vat));
+            let is_exact = vat.normalize().scale() > 2;
+            let found = settled(&lines, &sums, is_exact).map(|it| [it.net, it.vat, it.gross]);
+            assert_eq!(found, expected.map(|it| it.map(String::from)), "{base}");
         }
     }
 }
