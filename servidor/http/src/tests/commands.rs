@@ -14,7 +14,7 @@ use open_fatura_servidor::{
 use sqlx::postgres::PgConnection;
 use sqlx::{AssertSqlSafe, Executor};
 use std::io::{self, Cursor, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Each one with its own Postgres, because these see every company.
 struct Desk {
@@ -46,6 +46,11 @@ impl Desk {
         (result, String::from_utf8(output).unwrap())
     }
 
+    /// Where it writes down the companies.
+    fn list(&self) -> PathBuf {
+        self.postgres.folder().join("empresas")
+    }
+
     async fn run_to(
         &mut self,
         output: &mut dyn Write,
@@ -60,6 +65,7 @@ impl Desk {
             answers: true,
             is_screen: true,
             origin: Origin::parse("https://faturas.exemplo.pt").ok(),
+            companies: Some(self.list()),
         };
         terminal.run(command, &options, &self.database()).await
     }
@@ -324,6 +330,7 @@ async fn two_commands_at_once_create_a_company_once() {
             answers: true,
             is_screen: true,
             origin: Origin::parse("https://faturas.exemplo.pt").ok(),
+            companies: None,
         };
         let options = Options::parse(Name::CreateCompany, &[]).unwrap();
         let result = terminal.run(Name::CreateCompany, &options, &database).await;
@@ -757,6 +764,7 @@ fn a_code_is_only_shown_in_a_terminal() {
             answers,
             is_screen,
             origin: None,
+            companies: None,
         };
         terminal.can_do(command, &Options::parse(command, options).unwrap())
     };
@@ -1013,4 +1021,127 @@ async fn a_series_for_training_is_created() {
         .await
         .unwrap();
     assert_eq!(logged, 3);
+}
+
+/// Without it, nobody would notice if its database disappeared.
+#[tokio::test]
+async fn a_new_company_is_written_down_outside_of_postgres() {
+    let mut desk = Desk::new().await;
+    let written = |desk: &Desk| crate::listed::read(&desk.list());
+    // Before the questions, and before there is a company.
+    fs::create_dir(desk.list()).unwrap();
+    let (result, _) = desk.run(Name::CreateCompany, &[], ANSWERS).await;
+    let reason = result.unwrap_err();
+    assert!(
+        reason.contains("OPEN_FATURA_COMPANIES") && reason.contains("Nada foi feito"),
+        "{reason}"
+    );
+    fs::remove_dir(desk.list()).unwrap();
+    assert_eq!(desk.databases().await.len(), 1);
+
+    // Nobody confirms it, so there is nothing to write.
+    let (result, _) = desk
+        .run(Name::CreateCompany, &[], &ANSWERS.replace("sim", "não"))
+        .await;
+    assert!(result.is_err());
+    assert!(written(&desk).unwrap().is_empty());
+    let (result, said) = desk.run(Name::CreateCompany, &[], ANSWERS).await;
+    assert_eq!(result.unwrap(), Ending::Done);
+    let first = written(&desk).unwrap();
+    assert!(first.len() == 1 && said.contains(&first.first().unwrap().to_string()));
+    // Again is the same company.
+    already(desk.run(Name::CreateCompany, &[], ANSWERS).await.0);
+    assert_eq!(written(&desk).unwrap(), first);
+    let (result, _) = desk.run(Name::CreateCompany, &[], &other(OTHER_NIF)).await;
+    result.unwrap();
+    assert!(written(&desk).unwrap().is_superset(&first));
+    assert_eq!(written(&desk).unwrap().len(), 2);
+}
+
+/// The disk can fail after the company is there. The code can't be lost with it.
+#[tokio::test]
+async fn a_company_that_was_not_written_down_says_so() {
+    /// Takes the file away as soon as there is a question.
+    struct Taken<'a>(Cursor<&'a str>, PathBuf);
+    impl io::Read for Taken<'_> {
+        fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
+            io::Read::read(&mut self.0, into)
+        }
+    }
+    impl io::BufRead for Taken<'_> {
+        fn fill_buf(&mut self) -> io::Result<&[u8]> {
+            if self.1.is_file() {
+                fs::remove_file(&self.1)?;
+                fs::create_dir(&self.1)?;
+            }
+            self.0.fill_buf()
+        }
+        fn consume(&mut self, length: usize) {
+            self.0.consume(length);
+        }
+    }
+    let desk = Desk::new().await;
+    let mut output = Vec::new();
+    let mut terminal = Terminal {
+        input: &mut Taken(Cursor::new(ANSWERS), desk.list()),
+        output: &mut output,
+        answers: true,
+        is_screen: true,
+        origin: None,
+        companies: Some(desk.list()),
+    };
+    let options = Options::parse(Name::CreateCompany, &[]).unwrap();
+    let result = terminal
+        .run(Name::CreateCompany, &options, &desk.database())
+        .await;
+    let reason = done_but(result);
+    let said = String::from_utf8(output).unwrap();
+    let id = said.split("Identificador da empresa: ").nth(1).unwrap();
+    let id = id.lines().next().unwrap();
+    assert!(
+        reason.contains("Acrescente-lhe esta linha") && reason.contains(id),
+        "{reason}"
+    );
+    desk.join(&code_in(&said), "rita").await.unwrap();
+}
+
+/// One that is missing could have this NIF, and then neither would open when it comes back.
+#[tokio::test]
+async fn no_company_is_created_while_one_is_missing() {
+    let mut desk = Desk::new().await;
+    desk.create().await;
+    let lost = Uuid::from_u128(7);
+    crate::listed::add(&desk.list(), lost).unwrap();
+    let (result, _) = desk.run(Name::CreateCompany, &[], &other(OTHER_NIF)).await;
+    let reason = result.unwrap_err();
+    assert!(
+        reason.contains(&lost.to_string()) && reason.contains("Nada foi feito"),
+        "{reason}"
+    );
+    assert_eq!(desk.databases().await.len(), 1);
+    // Nobody takes the list for whole.
+    let (result, said) = desk.run(Name::ListCompanies, &[], "").await;
+    result.unwrap();
+    assert!(
+        said.contains(&lost.to_string()) && said.contains("599999993"),
+        "{said}"
+    );
+    let (result, said) = desk.run(Name::ListCompanies, &["--json"], "").await;
+    assert!(result.unwrap_err().contains(&lost.to_string()) && said.is_empty());
+    // Half a line could be of one that is missing.
+    fs::write(desk.list(), "0123").unwrap();
+    let (result, _) = desk.run(Name::ListCompanies, &["--json"], "").await;
+    assert!(result.unwrap_err().contains("linha 1"));
+    let (result, said) = desk.run(Name::ListCompanies, &[], "").await;
+    result.unwrap();
+    assert!(
+        said.contains("linha 1") && said.contains("599999993"),
+        "{said}"
+    );
+    // An installation from before the file still sees its companies.
+    fs::remove_file(desk.list()).unwrap();
+    desk.run(Name::ListCompanies, &["--json"], "")
+        .await
+        .0
+        .unwrap();
 }

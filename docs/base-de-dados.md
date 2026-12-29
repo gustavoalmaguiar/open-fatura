@@ -647,7 +647,7 @@ Estas medições também são de antes de os documentos se lerem um a um. A 28 d
 | Emitir, sem mais nada | 5 a 8 ms | 5 a 12 ms | 50 ms |
 | Emitir durante a exportação, que demorou entre 11 e 14 s | 4 a 6 ms | 9 a 13 ms | 39 ms |
 
-A exportação lê uma fotografia da base de dados, e não bloqueia nada do que a emissão precisa. Só medimos uma de cada vez, e antes de cada transação passar a [escolher os seus planos](#muitas-empresas-na-mesma-ligação), o que acrescenta alguns milissegundos a cada emissão. Falta repetir as duas medições com a máquina livre.
+A exportação lê uma fotografia da base de dados, e não bloqueia nada do que a emissão precisa. Só medimos uma de cada vez, e antes de cada transação passar a [escolher os seus planos](#uma-empresa-que-cresce-depressa), o que acrescenta alguns milissegundos a cada emissão. Falta repetir as duas medições com a máquina livre.
 
 ### Listar recibos e o que falta receber
 
@@ -666,9 +666,9 @@ Estas listas leem a empresa inteira, menos a dos recibos de uma fatura, e por is
 
 Uma empresa com 4000 faturas e um recibo em cada duas, com a máquina ocupada. Um recibo de um documento levou quase sempre entre 6 e 36 ms, um de 100 levou 0,15 a 0,27 s, e um de 700 levou 1,1 s. Conferir a empresa inteira levou cerca de 0,5 s. Foi antes de os recibos se assinarem.
 
-### Muitas empresas na mesma ligação
+### Uma empresa que cresce depressa
 
-O Postgres guarda em cada ligação a maneira de fazer cada consulta. Feita para uma empresa com poucos documentos, lia vezes sem conta os de uma grande. Por isso, cada transação começa sem os planos das anteriores. O teste `small_companies_do_not_slow_down_a_large_one` passa por uma empresa pequena e depois emite uma fatura e uma nota, recebe, lista e anula tudo numa com 5000 documentos. Ler 527 milhões de linhas passou a cerca de 3 mil.
+O Postgres guarda em cada ligação a maneira de fazer cada consulta. Feita quando a empresa tinha poucos documentos, lê-os todos vezes sem conta quando já tem muitos, até o Postgres os voltar a contar, o que faz de tempos a tempos. Por isso, cada transação começa sem os planos das anteriores. O teste `a_company_that_grows_does_not_slow_down` emite sete faturas, junta 5000 documentos sem o Postgres os contar, e depois emite uma fatura e uma nota, recebe, lista e anula tudo, sempre na mesma ligação. Medido a 29 de dezembro de 2026: 530 milhões de linhas lidas com os planos antigos, e cerca de 6 mil sem eles. Se o Postgres já os tiver contado, dá igual.
 
 Tem um preço, porque cada transação volta a escolher os seus planos. Com 4000 faturas e uma só empresa, emitir uma fatura passou de 3 para 11 ms, um recibo de 5 para 10 ms, e a verificação diária de 0,33 para 0,37 s.
 
