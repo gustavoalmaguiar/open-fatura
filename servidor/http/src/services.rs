@@ -11,8 +11,8 @@ use crate::producer;
 use crate::serve::Limits;
 use open_fatura_motor::{PublicKey, SignatureError};
 use open_fatura_servidor::{
-    Access, Checker, IssueError, Issuer, Keys, Passwords, PrintingProgram, Producer, SessionLimits,
-    SigningProgram, WrongKey, has_signed, is_migrated, migrate, registered_keys,
+    Access, CheckError, Checker, IssueError, Issuer, Keys, Passwords, PrintingProgram, Producer,
+    SessionLimits, SigningProgram, WrongKey, has_signed, is_migrated, migrate, registered_keys,
 };
 use sqlx::migrate::MigrateError;
 use sqlx::postgres::{PgConnectOptions, PgConnection, PgPool, PgPoolOptions};
@@ -257,6 +257,21 @@ pub(crate) struct Check {
     pulse: PgConnectOptions,
 }
 
+/// How a check ended.
+#[derive(Default)]
+pub(crate) struct Done {
+    /// Whether everything got to the end.
+    pub is_whole: bool,
+    /// How many were checked.
+    pub companies: usize,
+    /// Why nobody can use the company any more.
+    pub wrong: Option<String>,
+}
+
+/// Its people only find it by what the program already knew, because the database doesn't say whose it is.
+const LOST_COMPANY: &str = "Tem documentos, mas falta a empresa deles. Não apague nada, guarde uma cópia dela \
+                            como está e avise quem produz o programa.";
+
 impl Check {
     /// `lock` is how long it waits for something that someone else locked. Then the next company has its turn.
     pub async fn open(common: &Common, place: &Database, lock: Duration) -> Result<Self, String> {
@@ -276,19 +291,26 @@ impl Check {
     }
 
     async fn keys_and_producer(&self, common: &Common) -> Result<(), String> {
-        self.check_keys().await?;
+        self.check_company_and_keys().await?;
         let before = self.checker.producers().await;
         let before = before.map_err(|error| refused(&error, CHECKS))?;
         producer::check(&before, &common.producer, &common.keys)
     }
 
-    /// With a wrong key nothing can be issued, and no document can be shown.
-    async fn check_keys(&self) -> Result<(), String> {
-        let wrong = self.checker.wrong_keys().await;
-        let wrong = wrong.map_err(|error| refused(&error, CHECKS))?;
+    async fn check_company_and_keys(&self) -> Result<(), String> {
+        let wrong = self.what_is_wrong().await;
+        if let Some(reason) = wrong.map_err(|error| refused(&error, CHECKS))? {
+            return Err(reason);
+        }
+        self.say_unproved_keys().await;
+        Ok(())
+    }
+
+    /// With a wrong key nothing can be issued, and no document can be shown. Gives the reason, if there is one.
+    async fn wrong_keys(&self) -> Result<Option<String>, Error> {
+        let wrong = self.checker.wrong_keys().await?;
         if wrong.is_empty() {
-            self.say_unproved_keys().await;
-            return Ok(());
+            return Ok(None);
         }
         let mut said = vec![
             "As chaves públicas em OPEN_FATURA_KEYS não estão certas para esta empresa. Ela não abre, mas não ficou \
@@ -311,19 +333,48 @@ impl Check {
             ),
         }));
         said.push("Depois de mexer nas chaves, reinicie o programa: só as lê ao arrancar.".into());
-        Err(said.join("\n"))
+        Ok(Some(said.join("\n")))
+    }
+
+    /// Why nobody can use this company, if there is a reason. It's the same when it opens and when its documents
+    /// are checked.
+    async fn what_is_wrong(&self) -> Result<Option<String>, Error> {
+        if self.checker.has_lost_its_company().await? {
+            return Ok(Some(LOST_COMPANY.into()));
+        }
+        self.wrong_keys().await
     }
 
     /// Whether everything got to the end, and how many companies were checked. How long that takes depends on how many documents there are, so
     /// it has no time limit: it only gives up if Postgres is gone.
-    pub async fn check_all(&self, pulse: Duration) -> (bool, usize) {
+    pub async fn check_all(&self, pulse: Duration) -> Done {
         let has_forgotten = self.forget().await;
-        select! {
-            (is_whole, checked) = self.check_documents() => (is_whole && has_forgotten, checked),
+        let mut done = select! {
+            done = self.check_everything() => done,
             () = self.gone(pulse) => {
                 log::note("Postgres is gone, and the documents weren't checked");
-                (false, 0)
+                Done::default()
             }
+        };
+        done.is_whole &= has_forgotten;
+        done
+    }
+
+    async fn check_everything(&self) -> Done {
+        let (mut is_whole, companies) = self.check_documents().await;
+        // The database can know more than when the company opened.
+        let wrong = self.what_is_wrong().await.unwrap_or_else(|error| {
+            log::note_why("the keys weren't compared", &Cause::from(&error));
+            is_whole = false;
+            None
+        });
+        if wrong.is_none() {
+            self.say_unproved_keys().await;
+        }
+        Done {
+            is_whole,
+            companies,
+            wrong,
         }
     }
 
@@ -371,10 +422,12 @@ impl Check {
         let mut is_whole = true;
         let companies = match self.checker.verify_all().await {
             Ok(companies) => companies,
-            Err(error) => {
+            Err(CheckError::Database(error)) => {
                 log::note_why("the documents weren't checked", &Cause::from(&error));
                 return (false, 0);
             }
+            // `what_is_wrong` says it.
+            Err(CheckError::NoCompany) => return (true, 0),
         };
         let mut checked = 0;
         for company in companies {
@@ -401,7 +454,6 @@ impl Check {
                 }
             }
         }
-        self.say_unproved_keys().await;
         (is_whole, checked)
     }
 
