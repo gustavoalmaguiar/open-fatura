@@ -5,9 +5,9 @@
 #[path = "../../tests/common/mod.rs"]
 mod common;
 
-use common::{APP, Company, Server, Signing};
+use common::{ADMIN, APP, Company, OWNER, Server, Signing};
 use open_fatura_servidor::{Issuer, is_migrated};
-use sqlx::Executor;
+use sqlx::{AssertSqlSafe, Executor};
 use std::ffi::OsString;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -606,6 +606,26 @@ async fn the_tables_are_made_with_a_command() {
         assert!(output.stderr.is_empty());
     }
     assert!(is_migrated(&mut app).await.unwrap());
+
+    // As if the extensions of Postgres were in a package that isn't installed. It says what to do, and works.
+    let mut admin = postgres.connect(ADMIN).await;
+    let name = "select current_database()";
+    let name: String = sqlx::query_scalar(name)
+        .fetch_one(&mut admin)
+        .await
+        .unwrap();
+    let without =
+        format!("drop extension fuzzystrmatch; revoke create on database {name} from {OWNER}");
+    admin.execute(AssertSqlSafe(without)).await.unwrap();
+    let output = migrate();
+    assert!(output.status.success());
+    let said = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        said.contains("fuzzystrmatch") && said.contains("postgresql-contrib"),
+        "{said}"
+    );
+    // There can be one database for each company, and an administrator has to know where to go.
+    assert!(said.contains(&format!("in the database {name}")), "{said}");
 }
 
 /// From a new installation until someone can sign in, without anyone answering.

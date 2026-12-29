@@ -90,6 +90,8 @@ pub enum IssueError {
     Busy,
     /// It doesn't say where a list goes on.
     InvalidCursor,
+    /// It has a character that no text can have.
+    InvalidSearch,
     /// Its PDF couldn't show these characters, such as an emoji. Nothing was issued. If they are in the
     /// name of a customer with documents and no NIF, that name can't change any more, and it takes a new
     /// customer.
@@ -269,6 +271,7 @@ impl fmt::Display for IssueError {
             Self::InvalidDay(field) => write!(f, "there is no such day in {field}"),
             Self::InvalidPeriod => f.write_str("there is no such period, or it hasn't started"),
             Self::InvalidCursor => f.write_str("it doesn't say where the list goes on"),
+            Self::InvalidSearch => f.write_str("no text can have what is being looked for"),
             Self::NothingToExport => f.write_str("the period has no documents"),
             Self::File(error) => error.fmt(f),
             Self::Database(error) => error.fmt(f),

@@ -110,6 +110,14 @@ Sem o passo 3, o teste `the_files_of_the_screens_are_up_to_date` falha.
 
 De onde vem cada valor, e que vendas não contam, está em [base-de-dados.md](base-de-dados.md#o-preço-e-o-iva-habituais).
 
+### Procurar um cliente ou um artigo
+
+**Cada cliente aparece com o NIF e a localidade**, também quando o nome é exatamente o que se escreveu. "João Silva" e "Joana Silva" leem-se depressa demais, e há clientes com o mesmo nome. Se um dos dois faltar na ficha, o ecrã diz "sem NIF" ou "sem localidade", em vez de deixar o lugar vazio.
+
+Se nada tiver o que se escreveu, `listCustomers` e `listProducts` devolvem os nomes parecidos, com `approximate: true`. O ecrã escreve por cima: "Não há «oficna». Parecidos:". Nunca escolhe um sozinho, nem com a tecla Enter: faturar ao cliente errado não se desfaz. Oferece também criar uma ficha nova.
+
+Os parecidos vêm todos numa página, 10 no máximo. O que tem algarismos, como um NIF, um código ou uma medida, nunca se adivinha: se não bater certo, a resposta vem vazia. Que erros se aceitam está em [base-de-dados.md](base-de-dados.md#fichas-de-clientes-e-artigos).
+
 ### Validar um rascunho
 
 `checkDraft` devolve três listas:

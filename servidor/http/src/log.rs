@@ -217,6 +217,17 @@ pub(crate) fn company_wrong(database: &str, reason: &str) {
     ));
 }
 
+/// The name of the database says nothing about whose it is. The others can be missing it too.
+pub(crate) fn mistakes_not_found(database: &str) {
+    write(format!(
+        "a search with a spelling mistake finds nothing in the database {database}, because fuzzystrmatch isn't in its \
+         schema public. If it isn't installed, install the package with the extensions of Postgres \
+         (postgresql-contrib, in some systems) and run open-fatura migrate again. If Postgres still refuses it, an \
+         administrator can run in the database {database}, and in the one of each other company: create extension \
+         fuzzystrmatch schema public. If it's in another schema: alter extension fuzzystrmatch set schema public"
+    ));
+}
+
 /// Nobody deletes the database of a company by accident without this.
 pub(crate) fn company_gone(company: Uuid) {
     write(format!("company {company} has no database any more"));

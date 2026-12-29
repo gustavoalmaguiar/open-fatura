@@ -427,7 +427,33 @@ A revisão conta o que as pessoas mudam. Não sobe quando o primeiro documento b
 
 **Repetir um pedido.** Com uma revisão antiga, mas o mesmo conteúdo que lá está, é um sucesso: ou a resposta se perdeu, ou outra pessoa gravou o mesmo, e nenhum trabalho se perde. Ao criar é igual. As fichas de antes desta migração começam na revisão 1.
 
-**Procurar.** `list_customers` procura no nome, no código e no NIF, e `list_products` na descrição e no código. Cada palavra pode estar em qualquer um deles e por qualquer ordem: `joao silva` encontra `João Manuel Silva`, e `599 999 993` encontra o NIF. A partir da oitava palavra, o resto procura-se junto, tal como foi escrito. Um texto com mais de 300 letras não encontra nada, porque nenhuma ficha tem tantas. Os acentos e as maiúsculas não contam: `joao` encontra `João`, e `Álvaro` aparece no `A`. Não depende da língua com que a base de dados foi criada. Cada pesquisa lê todas as fichas da empresa. São milhares, e não milhões, por isso não há um índice: com 20 mil clientes, uma pesquisa levou entre 60 e 145 milissegundos num MacBook com M5 Pro, só na base de dados.
+**Procurar.** `list_customers` procura no nome, no código e no NIF, e `list_products` na descrição e no código. Cada palavra pode estar em qualquer um deles e por qualquer ordem: `joao silva` encontra `João Manuel Silva`, e `599 999 993` encontra o NIF. A partir da oitava palavra, o resto procura-se junto, tal como foi escrito. Um texto com mais de 300 letras não encontra nada, porque nenhuma ficha tem tantas. Os acentos e as maiúsculas não contam: `joao` encontra `João`, e `Álvaro` aparece no `A`. Não depende da língua com que a base de dados foi criada. Cada pesquisa lê todas as fichas da empresa. São milhares, e não milhões, por isso não há um índice.
+
+O texto onde se procura já está guardado sem acentos e em minúsculas, em colunas que o Postgres calcula sozinho quando a ficha muda (`0023_search.sql`). Não contam para a revisão.
+
+**Com um erro de escrita.** Se nada tiver o que se escreveu, procuram-se os nomes parecidos: `oficna` encontra `Oficina`. São 10 no máximo, os mais próximos primeiro, e a resposta diz que são só parecidos.
+
+- Uma palavra pode ter uma letra a mais, a menos, trocada por outra, ou duas pela ordem errada. A partir de 8 letras, pode ter dois erros. Também pode estar por acabar, e nesse caso só pode ter um.
+- Uma palavra certa pode estar em qualquer sítio do nome ou do código, como na pesquisa normal. `hora consutloria` encontra o artigo `Consultoria` com o código `HORA`.
+- **O que tem algarismos nunca se adivinha.** Um NIF, um código ou uma medida parecidos são de outra pessoa ou de outro artigo. Têm de estar no nome inteiros e iguais, ou ser o princípio do código ou do NIF. Se um não bater certo, não há parecidos: `parafsuo M6` não encontra `Parafuso M8`. Uma palavra sem algarismos também nunca se compara com uma que os tenha: `xpta` não encontra `XPT0`. Isto vale para tudo a que o Unicode chama número: `５９９`, de um teclado japonês, é 599, mas `²`, `½`, `Ⅷ`, `①` ou `٥` só são iguais a si próprios. `10²` não é 102, e um número que o programa não sabe ler nunca se ignora. As letras também não, sejam de que alfabeto forem e seja qual for a língua da base de dados.
+- **Os números compridos leem-se sem espaços, pontos nem traços**, a partir de 9 algarismos, como num NIF ou num telefone. O `PT` de um NIF e o `+351` de um telefone não contam. Qualquer traço conta como um hífen, com espaços à volta ou sem eles. Os mais curtos ficam como se escreveram, porque 1.5 não é 15. Dois pedaços nunca são os dois o princípio do mesmo NIF: `599 599` não encontra o 599999993.
+- Uma palavra com menos de quatro letras tem de estar certa. Com mais de seis palavras e números, não se procuram parecidos.
+- Só se procura nas fichas da empresa, com as mesmas regras de separação. Não há uma lista de palavras comum.
+
+O mesmo código lê a ficha e o que se procura (`without_numbers` e `only_numbers`), para os dois ficarem sempre cortados nos mesmos sítios.
+
+Usa a função `levenshtein` da extensão `fuzzystrmatch`, que vem com o Postgres. É das que [a dona da base de dados pode criar sem ser administradora](https://www.postgresql.org/docs/18/contrib.html). Não faz parte da migração: o `migrate` cria-a no fim, se puder, e nem a falta dela nem uma recusa do Postgres impedem nada. Só deixa de haver parecidos. [O que fazer nesse caso](servidor-http.md#procurar-com-erros-de-escrita) está no guia.
+
+Medido a 28 de dezembro de 2026, com 50 mil clientes inventados, num MacBook com M5 Pro ocupado com outros trabalhos (carga de 24 a 33). Os tempos de antes são só da base de dados. Os de agora são da biblioteca inteira, com a sessão, por isso a diferença verdadeira é maior:
+
+| Pesquisa | Antes | Agora |
+|---|---|---|
+| Com o nome certo | 94 a 151 ms | 22 a 55 ms |
+| Com um erro, incluindo a pesquisa certa que não encontra nada | não encontrava | 103 a 227 ms |
+
+Calcular as colunas novas levou 5,8 s, uma só vez, ao migrar.
+
+De 160 palavras com um erro ao acaso, 158 apareceram entre os 10 resultados. As outras duas tinham ficado com três letras. Os nomes saíram de uma lista de 110 palavras, por isso com nomes verdadeiros serão menos. A alternativa era a extensão `pg_trgm`: na mesma máquina, encontrou 133 das mesmas 160, e o índice dela não se usa com as regras de separação.
 
 ### O preço e o IVA habituais
 
