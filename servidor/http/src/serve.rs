@@ -50,6 +50,13 @@ pub struct Limits {
     /// Requests of one person at the same time, from when they start to arrive until the answer. The next
     /// ones wait as long as `room`. Together they never take more than this many drafts of memory.
     pub person: usize,
+    /// The same for a whole company, from when the answer starts. A slow one would leave the others without places.
+    pub company: usize,
+    /// Requests of one company whose session is being looked at, at the same time. As many can be signing in, or
+    /// wrong passwords would keep waiting whoever is already there.
+    pub arriving_here: usize,
+    /// Requests about every company of a browser at the same time.
+    pub lists: usize,
     /// Requests being answered at the same time. The next ones are refused.
     pub requests: u32,
     /// How many of those can be without a session. Together with `checks`, much less than all of them.
@@ -94,6 +101,9 @@ impl Default for Limits {
             room: Duration::from_secs(2),
             unread: Duration::from_secs(180),
             person: 8,
+            company: 16,
+            arriving_here: 4,
+            lists: 8,
             requests: 64,
             strangers: 16,
             checks: 16,

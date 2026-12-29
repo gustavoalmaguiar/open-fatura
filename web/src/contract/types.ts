@@ -100,7 +100,6 @@ export type Code = "invalid_request"
   | "key_not_proved"
   | "no_producer"
   | "login_taken"
-  | "already_member"
   | "user_code_taken"
   | "already_invited"
   | "invitation_used"
@@ -108,7 +107,6 @@ export type Code = "invalid_request"
   | "code_for_oneself"
   | "needs_invitation"
   | "already_issued"
-  | "receipts_not_exported"
   | "nothing_to_export"
   | "draft_deleted"
   | "draft_issued"
@@ -123,6 +121,7 @@ export type Code = "invalid_request"
   | "too_many_attempts"
   | "internal_error"
   | "try_again"
+  | "company_unavailable"
   | "signing_unavailable";
 
 /**
@@ -775,6 +774,7 @@ export type FieldCode = "required"
   | "same_password"
   | "password_is_login"
   | "invalid_user_code"
+  | "invalid_company_nif"
   | "invalid_login"
   | "does_not_add_up"
   | "repeated_document"
@@ -986,8 +986,6 @@ export type ListReceipts = {
 };
 
 export type Membership = {
-  company_id: string,
-  company_name: string,
   /**
    * `SourceID` in SAF-T.
    */
@@ -1264,8 +1262,7 @@ export type People = {
 };
 
 /**
- * Someone who accepted an invitation. It never has the name that they sign in with, because it also works in
- * other companies.
+ * Someone who accepted an invitation. It never has the name that they sign in with: only they need it.
  */
 export type Person = {
   id: string,
@@ -1535,7 +1532,7 @@ export type ReceiptTotals = {
 };
 
 /**
- * Without a session, except to accept. What comes after a code is used can't fail, or someone would be
+ * Without a session. What comes after a code is used can't fail, or someone would be
  * told to try again with a code that doesn't work any more.
  */
 export type RedeemCode = {
@@ -1543,10 +1540,6 @@ export type RedeemCode = {
   code: Secret,
   login: string,
   password: Secret,
-}
-  | {
-  "action": "accept",
-  code: Secret,
 }
   | {
   "action": "recover",
@@ -1772,7 +1765,8 @@ export type SeriesList = {
 };
 
 /**
- * Who is signed in. The session itself only goes in the cookie, and never here.
+ * Who is signed in to a company. The session itself only goes in the cookie, and never here. Each company has its
+ * own (docs/duvidas-at.md, 4.4).
  */
 export type Session = {
   /**
@@ -1780,18 +1774,64 @@ export type Session = {
    * it isn't the one of the cookie (docs/contrato.md). It isn't a secret: nobody can sign in with it.
    */
   entry: string,
+  /**
+   * The one in the address of the other requests.
+   */
+  company_id: string,
+  /**
+   * Always there, or someone could change a password without knowing of which company it is.
+   */
+  company_name: string,
+  /**
+   * Two companies can have the same name.
+   */
+  company_nif: string,
   login: string,
   /**
-   * Someone asked for another password. Until it changes, there are no companies and every other
-   * request answers `must_change_password`.
+   * Someone asked for another password. Until it changes, `membership` is `null` and every other request to
+   * this company answers `must_change_password`.
    */
   must_change_password: boolean,
-  companies: Array<Membership>,
+  membership: Membership | null,
+};
+
+/**
+ * The companies where this browser has a session that still works.
+ */
+export type Sessions = {
+  /**
+   * By the name of the company. The ones that wait for another password come last.
+   */
+  items: Array<Session>,
+  /**
+   * The companies that didn't answer in time. Nobody knows if there is still a session.
+   */
+  unanswered: Array<string>,
 };
 
 export type SignIn = {
   login: string,
   password: Secret,
+};
+
+/**
+ * For someone who doesn't have the address of the company. The answer says which one it is, and only if all of
+ * this is right.
+ */
+export type SignInByNif = {
+  nif: string,
+  login: string,
+  password: Secret,
+};
+
+/**
+ * What is left after leaving every company.
+ */
+export type SignedOutOfAll = {
+  /**
+   * The companies that didn't answer in time. Those sessions didn't end, and the browser still has them.
+   */
+  unanswered: Array<string>,
 };
 
 /**

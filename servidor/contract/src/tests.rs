@@ -237,9 +237,7 @@ fn requests() -> String {
         // First, so that a screen can't forget it.
         let entry = spec.errors.contains(&Code::OtherEntry).then(|| {
             options.push("entry");
-            // Most uses of a code are of someone who isn't signed in.
-            let nobody = *request == Request::RedeemCode;
-            format!("entry: string{}", if nobody { " | null" } else { "" })
+            "entry: string".to_string()
         });
         let places = parameters(spec.path).map(|name| format!("{name}: string"));
         let mut arguments: Vec<_> = entry.into_iter().chain(places).collect();
@@ -743,10 +741,7 @@ fn bodies() -> Vec<(Request, Value)> {
         .filter(|request| !request.types().body.is_nothing())
         .map(|request| (*request, example(*request)["body"].clone()))
         .collect();
-    let others = [
-        json!({ "action": "accept", "code": "abcd" }),
-        json!({ "action": "recover", "code": "abcd", "password": "uma frase" }),
-    ];
+    let others = [json!({ "action": "recover", "code": "abcd", "password": "uma frase" })];
     all.extend(others.map(|body| (Request::RedeemCode, body)));
     let note = example(Request::SaveNote)["body"].clone();
     let others = [
@@ -1068,7 +1063,9 @@ fn whoever_has_to_change_the_password_does_nothing_else() {
     ];
     for request in Request::ALL {
         let errors = request.spec().errors;
-        let expected = errors.contains(&Code::SignedOut) && !works.contains(request);
+        let needs_session = errors.contains(&Code::SignedOut) && !works.contains(request);
+        // Someone who comes back to a company, with the password from before.
+        let expected = needs_session || *request == Request::RedeemCode;
         assert_eq!(
             errors.contains(&Code::MustChangePassword),
             expected,
@@ -1085,7 +1082,16 @@ fn whoever_only_reads_changes_nothing() {
         let spec = request.spec();
         let changes = spec.effect != Effect::Reads && spec.answer != "PrintedDocument";
         let is_about_people = *request == Request::ListPeople;
-        let expected = (changes || is_about_people) && spec.path.contains("{company}");
+        // About how someone signs in, which each person does for themselves.
+        let is_about_oneself = [
+            Request::SignIn,
+            Request::SignOut,
+            Request::RedeemCode,
+            Request::ChangePassword,
+        ]
+        .contains(request);
+        let expected =
+            (changes || is_about_people) && spec.path.contains("{company}") && !is_about_oneself;
         assert_eq!(
             spec.errors.contains(&Code::NotAllowed),
             expected,
@@ -1099,7 +1105,7 @@ fn whoever_only_reads_changes_nothing() {
 fn a_request_with_a_secret_can_refuse_its_fields() {
     let with_secrets = |it: &&Request| !it.types().body.secrets.is_empty();
     let all: Vec<_> = Request::ALL.iter().filter(with_secrets).collect();
-    assert_eq!(all.len(), 4);
+    assert_eq!(all.len(), 5);
     for request in all {
         assert!(
             request.spec().errors.contains(&Code::InvalidFields),
@@ -1311,6 +1317,23 @@ fn what_nobody_in_the_company_can_do_says_who_can() {
             code.detail().contains("quem gere esta instalação"),
             "{code:?}"
         );
+    }
+}
+
+/// The company still has to invoice while it's stopped (Decreto-Lei n.º 28/2019, articles 4-A(1) and 4(4)).
+#[test]
+fn a_stopped_company_knows_who_to_call_and_how_to_invoice() {
+    for text in [
+        Code::CompanyStopped.detail(),
+        &FieldCode::CompanyStopped.detail(None),
+    ] {
+        for part in [
+            "quem gere o programa",
+            "Portal das Finanças",
+            "impressos de uma tipografia autorizada",
+        ] {
+            assert!(text.contains(part), "{text}");
+        }
     }
 }
 

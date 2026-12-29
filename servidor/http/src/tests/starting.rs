@@ -8,7 +8,7 @@ use crate::services::update;
 use sqlx::{AssertSqlSafe, Executor};
 
 async fn refused(outside: Outside) -> String {
-    match Services::open(&outside, common::producer()).await {
+    match Companies::open(&outside, common::producer()).await {
         Ok(_) => panic!("it should have been refused"),
         Err(reason) => reason,
     }
@@ -28,7 +28,10 @@ async fn the_tables_come_first() {
     update(&outside.database).await.unwrap();
     // Again changes nothing.
     update(&outside.database).await.unwrap();
-    assert!(Services::open(&outside, common::producer()).await.is_ok());
+    let reason = refused(outside.clone()).await;
+    assert!(reason.contains("open-fatura create-company"), "{reason}");
+    common::Company::new(&postgres, 1).await;
+    assert!(Companies::open(&outside, common::producer()).await.is_ok());
 }
 
 /// It would only say what the migration says, in English and with nothing to do about it.
@@ -80,6 +83,7 @@ async fn an_old_database_with_unsigned_receipts_is_explained() {
 #[tokio::test]
 async fn an_account_that_is_wrong_is_explained() {
     let place = Place::new().await;
+    common::Company::new(&place.postgres, 1).await;
     let outside = place.outside.clone();
     let mut admin = place.postgres.connect(ADMIN).await;
     for (break_it, fix_it, account, expected) in [
@@ -115,7 +119,7 @@ async fn an_account_that_is_wrong_is_explained() {
         assert!(!reason.contains("role"), "{reason}");
         admin.execute(AssertSqlSafe(fix_it)).await.unwrap();
     }
-    assert!(Services::open(&outside, common::producer()).await.is_ok());
+    assert!(Companies::open(&outside, common::producer()).await.is_ok());
     let address = place.postgres.address().replace("open_fatura", "other");
     let variables = [("OPEN_FATURA_DATABASE".into(), address.into())];
     let database = Database::read(variables).unwrap();
@@ -165,7 +169,7 @@ async fn wrong_keys_stop_no_company() {
     let kept = fs::read(&right).unwrap();
     // Nobody signed anything yet, so nobody can tell.
     fs::copy(&second, &right).unwrap();
-    assert!(Services::open(&outside, common::producer()).await.is_ok());
+    assert!(Companies::open(&outside, common::producer()).await.is_ok());
     fs::write(&right, &kept).unwrap();
 
     let signing = &server.place.signing;
@@ -176,7 +180,7 @@ async fn wrong_keys_stop_no_company() {
         let draft = server.company.draft(&mut app).await;
         documents.push(server.company.issue(&issuer, draft).await.unwrap().id);
     }
-    assert!(Services::open(&outside, common::producer()).await.is_ok());
+    assert!(Companies::open(&outside, common::producer()).await.is_ok());
     // The wrong one, and then none for that version.
     fs::copy(&second, &right).unwrap();
     let reason = refused(outside.clone()).await;
@@ -205,9 +209,10 @@ async fn wrong_keys_stop_no_company() {
         "{reason}"
     );
     let another = common::Company::new(postgres, 1).await;
-    let services = Services::open(&outside, common::producer()).await.unwrap();
-    assert!(services.check_all(LONG).await);
+    let companies = Companies::open(&outside, common::producer()).await.unwrap();
+    assert!(companies.check_all(LONG).await);
     assert_eq!(server.company.get::<i64>(&mut app, stopped).await, 0);
+    let services = companies.of(another.id).await.unwrap();
     let company = services.access.company(another.id, &another.ana).await;
     assert!(!company.unwrap().stopped);
 
@@ -219,8 +224,8 @@ async fn wrong_keys_stop_no_company() {
         documents[1]
     );
     admin.execute(AssertSqlSafe(change)).await.unwrap();
-    let services = Services::open(&outside, common::producer()).await.unwrap();
-    services.check_all(LONG).await;
+    let companies = Companies::open(&outside, common::producer()).await.unwrap();
+    companies.check_all(LONG).await;
     assert_eq!(server.company.get::<i64>(&mut app, stopped).await, 1);
 }
 
@@ -265,10 +270,14 @@ async fn the_files_have_to_be_the_right_ones() {
 #[tokio::test]
 async fn the_program_waits_for_postgres() {
     let mut place = Place::new().await;
+    common::Company::new(&place.postgres, 1).await;
     let outside = place.outside.clone();
     place.postgres.crash();
-    let opening =
-        tokio::spawn(async move { Services::open(&outside, common::producer()).await.map(drop) });
+    let opening = tokio::spawn(async move {
+        Companies::open(&outside, common::producer())
+            .await
+            .map(drop)
+    });
     sleep(5 * SHORT).await;
     assert!(!opening.is_finished());
     place.postgres.restart();

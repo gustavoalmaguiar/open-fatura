@@ -146,7 +146,7 @@ async fn a_person_from_the_invitation_until_they_leave() {
     let got = chefe.change_person(id, 2, &is_now("Rita", "reader")).await;
     assert_eq!(got.status, 200);
     let session = rita.get_session().await.answers(Request::GetSession);
-    assert_eq!(session["companies"][0]["role"], json!("reader"));
+    assert_eq!(session["membership"]["role"], json!("reader"));
     let customer = server.example(Request::SaveCustomer);
     let customer = customer.cookie(rita.cookie.as_ref().unwrap());
     let got = server.send(&customer).await;
@@ -180,15 +180,15 @@ async fn a_person_from_the_invitation_until_they_leave() {
     let got = rita.about(Request::GetCompany, Uuid::nil()).await;
     assert_eq!(got.status, 200);
 
-    // She leaves. Her session goes on, because it's also of the other companies.
+    // She leaves, and there is nothing left here for her.
     let got = chefe.remove_person(id, 3).await;
     assert_eq!(got.status, 204);
     let got = rita.about(Request::GetCompany, Uuid::nil()).await;
     got.refuses(Request::GetCompany, Code::NotFound);
-    let session = rita.get_session().await.answers(Request::GetSession);
-    assert_eq!(session["companies"], json!([]));
-    let session = rita.sign_in(&login, right).await.answers(Request::SignIn);
-    assert_eq!(session["companies"], json!([]));
+    let got = rita.get_session().await;
+    got.refuses(Request::GetSession, Code::SignedOut);
+    let got = rita.sign_in(&login, right).await;
+    got.refuses(Request::SignIn, Code::WrongCredentials);
     let got = rita.about(Request::GetCompany, Uuid::nil()).await;
     got.refuses(Request::GetCompany, Code::NotFound);
 
@@ -203,10 +203,33 @@ async fn a_person_from_the_invitation_until_they_leave() {
     got.refuses(Request::InvitePerson, Code::UserCodeTaken);
     // Coming back with another code, she keeps the one she had.
     let code = chefe.invite("rita2", "member").await;
-    let accept = json!({"action": "accept", "code": code});
-    assert_eq!(rita.redeem(accept).await.status, 200);
+    // Someone else can't take her place. She gets it right in the last attempt, and the code still works.
+    for _ in 0..4 {
+        let got = rita.redeem(join(&code, &login, other)).await;
+        got.refuses(Request::RedeemCode, Code::LoginTaken);
+    }
+    let got = rita.redeem(join(&code, &login, right)).await;
+    assert_eq!(got.answers(Request::RedeemCode), json!({"login": login}));
+    assert_eq!(rita.sign_in(&login, right).await.status, 200);
     let session = rita.get_session().await.answers(Request::GetSession);
-    assert_eq!(session["companies"][0]["user_code"], json!("rita"));
+    assert_eq!(session["membership"]["user_code"], json!("rita"));
+    // Someone who left before choosing another password, as they were asked to, hears what is missing.
+    let revision = chefe.person("rita").await["revision"].as_i64().unwrap();
+    let got = chefe.about(Request::RequireNewPassword, id).await;
+    assert_eq!(got.status, 204);
+    assert_eq!(chefe.remove_person(id, revision).await.status, 204);
+    let code = chefe.invite("rita4", "member").await;
+    let got = rita.redeem(join(&code, &login, right)).await;
+    got.refuses(Request::RedeemCode, Code::MustChangePassword);
+    rita.sign_in(&login, right).await;
+    assert_eq!(rita.change_password(right, other).await.status, 200);
+    let got = rita.redeem(join(&code, &login, other)).await;
+    assert_eq!(got.status, 200);
+    let right = other;
+    // Whoever is here already doesn't use another one.
+    let code = chefe.invite("rita3", "member").await;
+    let got = rita.redeem(join(&code, &login, right)).await;
+    got.refuses(Request::RedeemCode, Code::LoginTaken);
 }
 
 /// Whatever the two do, and whoever gets there first.
@@ -357,12 +380,20 @@ async fn an_answer_about_people_that_was_lost_is_asked_again() {
     assert_eq!(chefe.remove_person(rita, 2).await.status, 204);
     // She comes back, and the same request gets here once more.
     let code = chefe.invite("rita2", "member").await;
-    let accept = json!({"action": "accept", "code": code});
     let mut browser = Browser::new(&server);
-    browser.sign_in(&login, made_up("right")).await;
     let (right, other) = (made_up("right"), made_up("other"));
-    assert_eq!(browser.change_password(right, other).await.status, 200);
-    assert_eq!(browser.redeem(accept).await.status, 200);
+    // Until then, there is nothing here for her.
+    let got = browser.sign_in(&login, right).await;
+    assert_eq!(got.answers(Request::SignIn)["membership"], Value::Null);
+    let access = &server.services.access;
+    let session = access.sign_in(&login, right).await.unwrap();
+    let session = access
+        .change_password(&session, right, other)
+        .await
+        .unwrap();
+    let code = open_fatura_servidor::Code::parse(&code).unwrap();
+    access.accept(&session, &code).await.unwrap();
+    let mut browser = Browser::with(&server, &session);
     let got = server.send(&remove).await;
     got.refuses(Request::RemovePerson, Code::ChangedMeanwhile);
     let got = browser.about(Request::GetCompany, Uuid::nil()).await;
@@ -375,13 +406,13 @@ async fn an_answer_about_people_that_was_lost_is_asked_again() {
 async fn only_administrators_manage_a_company() {
     let server = Connected::usual().await;
     let elsewhere = Connected::usual().await;
+    server.companies.look_everywhere().await;
     let mut chefe = Browser::with(&server, &server.company.chefe);
     let code = chefe.invite("contabilidade", "reader").await;
     let (reader, _, _) = comes_in(&server, &code, "contabilidade").await;
     chefe.invite("rui", "member").await;
     let invitation = id_of(&chefe.people().await["invitations"][0]);
     let ana = server.company.user;
-    let there = Browser::with(&elsewhere, &elsewhere.company.chefe);
     for request in ABOUT_PEOPLE {
         let id = match request {
             Request::WithdrawInvitation => invitation,
@@ -396,7 +427,11 @@ async fn only_administrators_manage_a_company() {
                 &Browser::with(&server, &server.company.ana).cookie,
                 Code::NotAllowed,
             ),
-            (&there.cookie, Code::NotFound),
+            // Whoever manages another company, as if they changed the name of their cookie.
+            (
+                &Some(cookie_of(server.company.id, &elsewhere.company.chefe)),
+                Code::NotFound,
+            ),
         ] {
             let asking = asking.clone().cookie(cookie.as_ref().unwrap());
             server.send(&asking).await.refuses(request, code);
@@ -439,14 +474,16 @@ async fn each_refusal_about_people_has_its_code() {
     let body = invited("rita", "Outra", "member");
     let got = chefe.ask(Request::InvitePerson, body).await;
     got.refuses(Request::InvitePerson, Code::AlreadyInvited);
-    let (mut rita, _, id) = comes_in(&server, &code, "rita").await;
+    let (rita, _, id) = comes_in(&server, &code, "rita").await;
     let got = chefe.about(Request::WithdrawInvitation, invitation).await;
     got.refuses(Request::WithdrawInvitation, Code::InvitationUsed);
 
     // She also works somewhere else, and an administrator here could get in there.
     let code = invite(&elsewhere, "rita").await;
-    let accept = json!({"action": "accept", "code": code});
-    assert_eq!(rita.redeem(accept).await.status, 200);
+    let code = open_fatura_servidor::Code::parse(&code).unwrap();
+    let session = session_in(rita.cookie.as_ref().unwrap()).unwrap();
+    let access = &server.services.access;
+    access.accept(&session, &code).await.unwrap();
     for request in [Request::OfferRecovery, Request::RequireNewPassword] {
         let got = chefe.about(request, id).await;
         got.refuses(request, Code::OnlyInstallation);

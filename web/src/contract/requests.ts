@@ -5,39 +5,57 @@ import { call, download, path } from '../call.ts'
 import type * as T from './types.ts'
 
 /**
- * The cookie of the session comes with the answer.
+ * The cookie of the session comes with the answer. It's only for this company: a session in another one stays
+ * as it was. A company that doesn't exist answers as a wrong password.
  */
-export const signIn = (body: T.SignIn, signal?: AbortSignal) =>
+export const signIn = (company: string, body: T.SignIn, signal?: AbortSignal) =>
   call<T.Session>()({
     method: 'POST',
-    address: path`/app/session`,
+    address: path`/app/companies/${company}/session`,
     statuses: [200],
-    fields: ['entry', 'login', 'must_change_password', 'companies'],
+    fields: ['entry', 'company_id', 'company_name', 'company_nif', 'login', 'must_change_password', 'membership'],
     errors: ['wrong_credentials', 'too_many_attempts', 'invalid_fields'],
     secrets: ['password'],
     body, signal,
   })
 
 /**
- * Who is signed in, and in which companies they are.
+ * The same, for someone who only knows the NIF of the company. It never says whether there is a company with
+ * that NIF, so whatever is only of that company is also `wrong_credentials`: having to wait after too many
+ * attempts, or a database that doesn't answer. The screen has to say that it can be that.
  */
-export const getSession = (signal?: AbortSignal) =>
+export const signInByNif = (body: T.SignInByNif, signal?: AbortSignal) =>
   call<T.Session>()({
-    method: 'GET',
+    method: 'POST',
     address: path`/app/session`,
     statuses: [200],
-    fields: ['entry', 'login', 'must_change_password', 'companies'],
+    fields: ['entry', 'company_id', 'company_name', 'company_nif', 'login', 'must_change_password', 'membership'],
+    errors: ['wrong_credentials', 'invalid_fields'],
+    secrets: ['password'],
+    body, signal,
+  })
+
+/**
+ * Who is signed in to this company.
+ */
+export const getSession = (company: string, signal?: AbortSignal) =>
+  call<T.Session>()({
+    method: 'GET',
+    address: path`/app/companies/${company}/session`,
+    statuses: [200],
+    fields: ['entry', 'company_id', 'company_name', 'company_nif', 'login', 'must_change_password', 'membership'],
     errors: ['signed_out'],
     signal,
   })
 
 /**
- * It works even if the session already ended. It only ends the one that the screen says.
+ * It works even if the session already ended. It only ends the one that the screen says, and only in this
+ * company.
  */
-export const signOut = (entry: string, signal?: AbortSignal) =>
+export const signOut = (entry: string, company: string, signal?: AbortSignal) =>
   call<null>()({
     method: 'DELETE',
-    address: path`/app/session`,
+    address: path`/app/companies/${company}/session`,
     statuses: [204],
     fields: [],
     errors: ['other_entry'],
@@ -45,12 +63,39 @@ export const signOut = (entry: string, signal?: AbortSignal) =>
   })
 
 /**
- * What a code is for, without using it.
+ * Where this browser is signed in. It only looks at the cookies of this request, so it says nothing to anyone
+ * else. Without any, the list is empty.
  */
-export const aboutCode = (body: T.AboutCode, signal?: AbortSignal) =>
+export const listSessions = (signal?: AbortSignal) =>
+  call<T.Sessions>()({
+    method: 'GET',
+    address: path`/app/sessions`,
+    statuses: [200],
+    fields: ['items', 'unanswered'],
+    errors: [],
+    signal,
+  })
+
+/**
+ * Leaves every company of this browser at once. It has no entry, because all that it can do is leave.
+ */
+export const signOutOfAll = (signal?: AbortSignal) =>
+  call<T.SignedOutOfAll>()({
+    method: 'DELETE',
+    address: path`/app/sessions`,
+    statuses: [200],
+    fields: ['unanswered'],
+    errors: [],
+    signal,
+  })
+
+/**
+ * What a code is for, without using it. A company that doesn't exist answers as a wrong code.
+ */
+export const aboutCode = (company: string, body: T.AboutCode, signal?: AbortSignal) =>
   call<T.CodeUse>()({
     method: 'POST',
-    address: path`/app/codes/about`,
+    address: path`/app/companies/${company}/codes/about`,
     statuses: [200],
     fields: ['for'],
     errors: ['invalid_code', 'invalid_fields'],
@@ -59,32 +104,31 @@ export const aboutCode = (body: T.AboutCode, signal?: AbortSignal) =>
   })
 
 /**
- * Uses a code. Only accepting an invitation needs a session, and then the entry too: `null` in the others.
- * It opens no session: whoever joined or recovered the access signs in next. A code
- * works once, so asking again after a lost answer is always refused. Sign in with the name and the
- * password that were chosen, to know if it was used.
+ * Uses a code. It opens no session: whoever joined or recovered the access signs in next. A code works
+ * once, so asking again after a lost answer is always refused. Sign in with the name and the password that
+ * were chosen, to know if it was used.
  */
-export const redeemCode = (entry: string | null, body: T.RedeemCode, signal?: AbortSignal) =>
+export const redeemCode = (company: string, body: T.RedeemCode, signal?: AbortSignal) =>
   call<T.RedeemedCode>()({
     method: 'POST',
-    address: path`/app/codes/redeem`,
+    address: path`/app/companies/${company}/codes/redeem`,
     statuses: [200],
     fields: ['login'],
-    errors: ['signed_out', 'other_entry', 'must_change_password', 'invalid_code', 'invalid_fields', 'login_taken', 'already_member', 'too_many_attempts'],
+    errors: ['invalid_code', 'invalid_fields', 'login_taken', 'too_many_attempts', 'must_change_password'],
     secrets: ['code', 'password'],
-    entry, body, signal,
+    body, signal,
   })
 
 /**
- * Ends all the sessions of the person, and starts another one here. The cookie comes with the
- * answer, which only says which session it is, for the next requests. It has nothing else, for the same
- * reason as with a code.
+ * Ends all the sessions of the person in this company, and starts another one here. The password in other
+ * companies stays the same, and the screen has to say so. The cookie comes with the answer, which only says
+ * which session it is, for the next requests. It has nothing else, for the same reason as with a code.
  * After a lost answer, sign in with the new password, and then with the old one.
  */
-export const changePassword = (entry: string, body: T.ChangePassword, signal?: AbortSignal) =>
+export const changePassword = (entry: string, company: string, body: T.ChangePassword, signal?: AbortSignal) =>
   call<T.NewEntry>()({
     method: 'PUT',
-    address: path`/app/password`,
+    address: path`/app/companies/${company}/password`,
     statuses: [200],
     fields: ['entry'],
     errors: ['signed_out', 'other_entry', 'wrong_password', 'too_many_attempts', 'invalid_fields'],
@@ -479,7 +523,7 @@ export const exportSaft = (entry: string, company: string, body: T.ExportSaft, s
     address: path`/app/companies/${company}/saft`,
     statuses: [200],
     fields: ['file_name'],
-    errors: ['signed_out', 'other_entry', 'must_change_password', 'not_allowed', 'not_found', 'invalid_period', 'receipts_not_exported', 'nothing_to_export', 'company_stopped', 'no_producer'],
+    errors: ['signed_out', 'other_entry', 'must_change_password', 'not_allowed', 'not_found', 'invalid_period', 'nothing_to_export', 'company_stopped', 'no_producer'],
     entry, body, signal,
   })
 

@@ -558,8 +558,9 @@ async fn whoever_only_reads_changes_nothing() {
 #[tokio::test]
 async fn nothing_of_another_company_shows() {
     let (server, elsewhere) = (Connected::usual().await, Connected::usual().await);
+    // It knows both, so what refuses is in the database.
+    server.companies.look_everywhere().await;
     let ana = Browser::with(&server, &server.company.ana);
-    let chefe = Browser::with(&server, &server.company.chefe);
     let mut theirs = Browser::with(&elsewhere, &elsewhere.company.ana);
     let (issued, draft) = (theirs.draft().await, theirs.draft().await);
     let seen = theirs.seen(issued).await;
@@ -605,10 +606,11 @@ async fn nothing_of_another_company_shows() {
             let mut ask = asking(company, request, id, &body);
             // Whoever can't cancel here finds that out before anything else.
             let asks = match request {
-                Request::CancelDocument => &chefe,
-                _ => &ana,
+                Request::CancelDocument => &server.company.chefe,
+                _ => &server.company.ana,
             };
-            ask = ask.cookie(asks.cookie.as_ref().unwrap());
+            // As if someone changed the name of the cookie.
+            ask = ask.signed_in(asks);
             if request.spec().needs_revision {
                 ask = since(ask, Some(1));
             }
@@ -1023,11 +1025,11 @@ async fn a_version_without_a_producer_only_shows() {
 
     let nobody = crate::producer::producer();
     assert!(!nobody.is_known());
-    let services = Services::open(&server.place.outside, nobody).await.unwrap();
-    let services = Arc::new(services);
+    let companies = Companies::open(&server.place.outside, nobody).await;
+    let companies = Arc::new(companies.unwrap());
     let origin = Origin::parse(HERE).unwrap();
     let without = Server::with(limits, |work| {
-        router(origin, Screens::default(), limits, work, services)
+        router(origin, Screens::default(), limits, work, companies)
     });
     let without = without.await;
     let check = ana.asking(Request::CheckDraft, draft, &Value::Null);
@@ -1058,7 +1060,7 @@ async fn a_made_up_producer_never_mixes_with_another() {
     let limits = Limits::default();
     let (real, nobody) = (common::real_producer(), crate::producer::producer());
     let refused = async |server: &Connected, producer: Producer| {
-        let opened = Services::open(&server.place.outside, producer).await;
+        let opened = Companies::open(&server.place.outside, producer).await;
         opened.err().unwrap_or_default()
     };
     let server = alone().await;

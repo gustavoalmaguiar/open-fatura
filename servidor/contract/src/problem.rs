@@ -40,7 +40,7 @@ codes! {
     /// nothing. Read the session again, and show who it is before going on (docs/contrato.md).
     OtherEntry 409 "Entretanto, alguém entrou outra vez neste browser. Isto não foi feito. Veja com que nome está antes de continuar.",
     /// It never says which of the two is wrong.
-    WrongCredentials 401 "O nome ou a palavra-passe não estão certos.",
+    WrongCredentials 401 "O nome ou a palavra-passe não estão certos. Se escreveu o NIF da empresa, confirme-o também.",
     /// The current one, when changing it.
     WrongPassword 403 "A palavra-passe atual não está certa.",
     /// Someone asked for another password. The session only reads itself, changes the password and
@@ -63,8 +63,9 @@ codes! {
     NeedsConfirmation 409 "É preciso confirmar os avisos antes de continuar.",
     SeriesClosed 409 "A série está fechada. Escolha outra.",
     /// A document was changed after it was issued. Nothing can be issued until there is a technical
-    /// report (Decreto-Lei n.º 28/2019, article 11(2)(c)).
-    CompanyStopped 409 "Não se pode emitir nem exportar o SAF-T, porque um documento já emitido foi alterado. Avise quem gere o programa: é preciso um relatório técnico para continuar.",
+    /// report (Decreto-Lei n.º 28/2019, article 11(2)(c)). The company still has to invoice, and the text says
+    /// how (articles 4-A(1) and 4(4), as we read them: docs/duvidas-at.md, 4.10).
+    CompanyStopped 409 "Não se pode emitir nem exportar o SAF-T, porque um documento já emitido foi alterado. Avise quem gere o programa: é preciso um relatório técnico para continuar. Se tiver de faturar entretanto, use o Portal das Finanças ou impressos de uma tipografia autorizada.",
     /// Whoever installed the program gave a new key the number of an old one. Asking again changes nothing.
     KeyReused 409 "Não se pode emitir, porque a chave que assina os documentos tem o número de uma antiga. Avise quem gere o programa: uma chave nova precisa de um número novo.",
     /// The key is from before the program kept which one each version is, and no document proves that it's the
@@ -73,13 +74,11 @@ codes! {
     /// This version of the program doesn't say who makes it, and every training document needs that in its
     /// header (Despacho n.º 8632/2014, 1.5). A document that already exists is still given.
     NoProducer 409 "Esta versão do programa é só para desenvolver, e não emite documentos nem exporta o SAF-T, porque não diz quem a produz.",
-    /// Somebody else already signs in with this name.
-    LoginTaken 409 "Esse nome de entrada já existe. Se for o seu, entre e aceite o convite. Se não, escolha outro.",
-    /// The invitation is for a company where the person already works.
-    AlreadyMember 409 "Já faz parte desta empresa. Pode entrar nela sem o convite.",
+    /// Somebody else already signs in to this company with this name.
+    LoginTaken 409 "Esse nome de entrada já existe nesta empresa. Se já trabalhou aqui, use a palavra-passe que tinha. Se não, ou se já não se lembra dela, escolha outro nome.",
     /// Someone has or had this user code in the company, and it's never of anybody else (Despacho n.º 8632/2014,
     /// 3.3.6).
-    UserCodeTaken 409 "Esse código de utilizador já foi usado nesta empresa. Escolha outro. Se for para alguém que volta, ao aceitar fica com o código que tinha.",
+    UserCodeTaken 409 "Esse código de utilizador já foi usado nesta empresa. Escolha outro. Se for para alguém que volta, fica com o código que tinha se entrar com o nome e a palavra-passe de antes.",
     /// There is an invitation with this user code that still works, with another name or another role.
     AlreadyInvited 409 "Já há um convite por aceitar com este código de utilizador, com outro nome ou outro papel. Escolha outro código. Se quer corrigir esse convite, retire-o primeiro.",
     /// It can't be withdrawn any more.
@@ -93,8 +92,6 @@ codes! {
     /// There is already a receipt with this identifier. Asking to issue it, that's only a refusal if what
     /// was sent isn't the same. Read the receipt and show it.
     AlreadyIssued 409 "Este recibo já foi emitido. Se estiver errado, anule-o antes de passar outro.",
-    /// The file would be missing the receipts, and nobody would notice. It's only until the program can write them.
-    ReceiptsNotExported 409 "Este período tem recibos, e o programa ainda não os sabe pôr no SAF-T. Não se fez o ficheiro, porque ficava incompleto. Se pediu um ano, pode exportar os meses que não têm recibos. Ainda não há outra forma de o tirar neste programa.",
     /// There is no empty file, or someone could send it to the AT. A company that issued nothing says so in another
     /// way (Decreto-Lei n.º 198/2012, article 3(9)).
     NothingToExport 409 "Não há documentos neste período, por isso não há ficheiro. Se a empresa não passou mesmo nenhuma fatura durante um mês, nem noutro programa, tem de o dizer à AT no Portal das Finanças, no prazo da comunicação mensal.",
@@ -115,7 +112,7 @@ codes! {
     /// It doesn't exist, or hasn't started yet.
     InvalidPeriod 422 "Escolha um ano ou um mês que já tenha começado.",
     /// It doesn't exist, was already used or ran out of time. It never says which.
-    InvalidCode 422 "O código não existe, já foi usado ou passou do prazo. Peça outro a quem lho deu.",
+    InvalidCode 422 "O código não existe, já foi usado, passou do prazo ou é de outra empresa. Abra o endereço que veio com ele. Se não der, peça outro a quem lho deu.",
     /// `If-Match` or `If-None-Match` is missing.
     PreconditionRequired 428 "Esta página não disse que versão estava a alterar. Copie o que escreveu e recarregue-a.",
     /// `retry_after` says how long to wait.
@@ -126,6 +123,9 @@ codes! {
     /// Something else is changing the same data. This request did nothing, and can be made again. Like
     /// any other refusal, it doesn't prove that an earlier one, whose answer got lost, did nothing.
     TryAgain 503 "O servidor está ocupado, e este pedido não foi feito. Repita-o tal como estava.",
+    /// Its database can't be used, and the ones of the others can. Asking again doesn't help: someone has to look at
+    /// it. With a NIF this is never said (`SignInByNif`).
+    CompanyUnavailable 503 "Esta empresa não está disponível, e tentar outra vez não resolve. Avise quem gere este programa: o motivo está nos registos.",
     /// Only a new signature can fail like this. This request used no number, and can be made again.
     SigningUnavailable 503 "Não foi possível assinar o documento. Tente outra vez.",
 }
@@ -185,7 +185,8 @@ field_codes! {
     CustomerWithoutNif "A fatura precisa do NIF se o cliente for empresa ou tiver atividade aberta.",
     /// Only a warning.
     CustomerWithoutAddress "A fatura precisa da morada se o cliente for empresa ou tiver atividade aberta.",
-    CompanyStopped "Não se pode emitir, porque um documento já emitido foi alterado. Avise quem gere o programa.",
+    /// See the one with the same name in `Code`.
+    CompanyStopped "Não se pode emitir, porque um documento já emitido foi alterado. Avise quem gere o programa. Se tiver de faturar entretanto, use o Portal das Finanças ou impressos de uma tipografia autorizada.",
     /// See the one with the same name in `Code`.
     NoProducer "Esta versão do programa é só para desenvolver e não emite documentos, porque não diz quem a produz.",
     SeriesClosed "A série está fechada. Escolha outra.",
@@ -234,6 +235,8 @@ field_codes! {
     /// Whoever knows the name would know the password.
     PasswordIsLogin "A palavra-passe não pode ser igual ao nome de entrada.",
     InvalidUserCode "Use entre 1 e 30 caracteres: letras sem acentos, algarismos e ._@-.",
+    /// Of the company, when signing in with it.
+    InvalidCompanyNif "O NIF de uma empresa tem 9 algarismos. Confirme se não falta nenhum.",
     InvalidLogin "Use entre 3 e 100 caracteres: letras sem acentos, algarismos e ._@+-.",
     // Only in receipts.
     /// `value` is what the lines add up to.

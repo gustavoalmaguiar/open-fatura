@@ -89,6 +89,7 @@ pub const COMMON_ERRORS: &[Code] = &[
     Code::TooLarge,
     Code::InternalError,
     Code::TryAgain,
+    Code::CompanyUnavailable,
 ];
 
 /// The types of a request, for the tests.
@@ -166,8 +167,9 @@ macro_rules! requests {
 }
 
 requests! {
-    /// The cookie of the session comes with the answer.
-    SignIn: Post "/app/session" {
+    /// The cookie of the session comes with the answer. It's only for this company: a session in another one stays
+    /// as it was. A company that doesn't exist answers as a wrong password.
+    SignIn: Post "/app/companies/{company}/session" {
         effect: Writes,
         needs_revision: false,
         query: (),
@@ -175,8 +177,19 @@ requests! {
         answer: [200] Session,
         errors: [WrongCredentials, TooManyAttempts, InvalidFields],
     }
-    /// Who is signed in, and in which companies they are.
-    GetSession: Get "/app/session" {
+    /// The same, for someone who only knows the NIF of the company. It never says whether there is a company with
+    /// that NIF, so whatever is only of that company is also `wrong_credentials`: having to wait after too many
+    /// attempts, or a database that doesn't answer. The screen has to say that it can be that.
+    SignInByNif: Post "/app/session" {
+        effect: Writes,
+        needs_revision: false,
+        query: (),
+        body: SignInByNif,
+        answer: [200] Session,
+        errors: [WrongCredentials, InvalidFields],
+    }
+    /// Who is signed in to this company.
+    GetSession: Get "/app/companies/{company}/session" {
         effect: Reads,
         needs_revision: false,
         query: (),
@@ -184,8 +197,9 @@ requests! {
         answer: [200] Session,
         errors: [SignedOut],
     }
-    /// It works even if the session already ended. It only ends the one that the screen says.
-    SignOut: Delete "/app/session" {
+    /// It works even if the session already ended. It only ends the one that the screen says, and only in this
+    /// company.
+    SignOut: Delete "/app/companies/{company}/session" {
         effect: Writes,
         needs_revision: false,
         query: (),
@@ -193,8 +207,27 @@ requests! {
         answer: [204] (),
         errors: [OtherEntry],
     }
-    /// What a code is for, without using it.
-    AboutCode: Post "/app/codes/about" {
+    /// Where this browser is signed in. It only looks at the cookies of this request, so it says nothing to anyone
+    /// else. Without any, the list is empty.
+    ListSessions: Get "/app/sessions" {
+        effect: Reads,
+        needs_revision: false,
+        query: (),
+        body: (),
+        answer: [200] Sessions,
+        errors: [],
+    }
+    /// Leaves every company of this browser at once. It has no entry, because all that it can do is leave.
+    SignOutOfAll: Delete "/app/sessions" {
+        effect: Writes,
+        needs_revision: false,
+        query: (),
+        body: (),
+        answer: [200] SignedOutOfAll,
+        errors: [],
+    }
+    /// What a code is for, without using it. A company that doesn't exist answers as a wrong code.
+    AboutCode: Post "/app/companies/{company}/codes/about" {
         effect: Reads,
         needs_revision: false,
         query: (),
@@ -202,26 +235,22 @@ requests! {
         answer: [200] CodeUse,
         errors: [InvalidCode, InvalidFields],
     }
-    /// Uses a code. Only accepting an invitation needs a session, and then the entry too: `null` in the others.
-    /// It opens no session: whoever joined or recovered the access signs in next. A code
-    /// works once, so asking again after a lost answer is always refused. Sign in with the name and the
-    /// password that were chosen, to know if it was used.
-    RedeemCode: Post "/app/codes/redeem" {
+    /// Uses a code. It opens no session: whoever joined or recovered the access signs in next. A code works
+    /// once, so asking again after a lost answer is always refused. Sign in with the name and the password that
+    /// were chosen, to know if it was used.
+    RedeemCode: Post "/app/companies/{company}/codes/redeem" {
         effect: Writes,
         needs_revision: false,
         query: (),
         body: RedeemCode,
         answer: [200] RedeemedCode,
-        errors: [
-            SignedOut, OtherEntry, MustChangePassword, InvalidCode, InvalidFields, LoginTaken, AlreadyMember,
-            TooManyAttempts
-        ],
+        errors: [InvalidCode, InvalidFields, LoginTaken, TooManyAttempts, MustChangePassword],
     }
-    /// Ends all the sessions of the person, and starts another one here. The cookie comes with the
-    /// answer, which only says which session it is, for the next requests. It has nothing else, for the same
-    /// reason as with a code.
+    /// Ends all the sessions of the person in this company, and starts another one here. The password in other
+    /// companies stays the same, and the screen has to say so. The cookie comes with the answer, which only says
+    /// which session it is, for the next requests. It has nothing else, for the same reason as with a code.
     /// After a lost answer, sign in with the new password, and then with the old one.
-    ChangePassword: Put "/app/password" {
+    ChangePassword: Put "/app/companies/{company}/password" {
         effect: Writes,
         needs_revision: false,
         query: (),
@@ -560,7 +589,7 @@ requests! {
         answer: [200] ExportedFile,
         errors: [
             SignedOut, OtherEntry, MustChangePassword, NotAllowed, NotFound, InvalidPeriod,
-            ReceiptsNotExported, NothingToExport, CompanyStopped, NoProducer
+            NothingToExport, CompanyStopped, NoProducer
         ],
     }
     /// What is wrong with a receipt, what has to be confirmed, and its totals. It takes what `IssueReceipt`

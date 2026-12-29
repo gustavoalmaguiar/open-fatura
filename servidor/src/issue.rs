@@ -102,8 +102,6 @@ pub enum IssueError {
     Printing(PrintingError),
     /// There is no such year or month, or it hasn't started yet.
     InvalidPeriod,
-    /// The period has receipts, and the file would be missing them. It's only until they can be exported.
-    HasReceiptsToExport,
     /// The period has no documents, and no receipts either. There is no file, or someone could take an empty one
     /// for what the AT asks when a company issued nothing (Decreto-Lei n.º 198/2012, article 3(9)).
     NothingToExport,
@@ -274,9 +272,6 @@ impl fmt::Display for IssueError {
             Self::Printing(error) => error.fmt(f),
             Self::InvalidPeriod => f.write_str("there is no such period, or it hasn't started"),
             Self::InvalidCursor => f.write_str("it doesn't say where the list goes on"),
-            Self::HasReceiptsToExport => {
-                f.write_str("the period has receipts, which can't be exported yet")
-            }
             Self::NothingToExport => f.write_str("the period has no documents"),
             Self::File(error) => error.fmt(f),
             Self::Database(error) => error.fmt(f),

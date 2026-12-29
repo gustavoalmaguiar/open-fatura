@@ -299,17 +299,21 @@ impl DocumentLine {
     }
 }
 
+/// The code in the number of a document, which is also the one in SAF-T.
+pub(crate) fn kind_of(document_number: &str) -> Option<InvoiceType> {
+    let number = DocumentNumber::parse(document_number).ok()?;
+    [
+        InvoiceType::Invoice,
+        InvoiceType::CreditNote,
+        InvoiceType::DebitNote,
+    ]
+    .into_iter()
+    .find(|kind| kind.code() == number.kind)
+}
+
 impl Document {
-    /// The code in its number, which is also the one in SAF-T.
     pub(crate) fn kind(&self) -> Option<InvoiceType> {
-        let number = DocumentNumber::parse(&self.document_number).ok()?;
-        [
-            InvoiceType::Invoice,
-            InvoiceType::CreditNote,
-            InvoiceType::DebitNote,
-        ]
-        .into_iter()
-        .find(|kind| kind.code() == number.kind)
+        kind_of(&self.document_number)
     }
 
     /// The customer, as SAF-T has it.

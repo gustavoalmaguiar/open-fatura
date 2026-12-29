@@ -16,43 +16,64 @@ type Example<Query, Body, Answer> = {
 export const examples = {
   signIn: {
     "answer": {
-      "companies": [
-        {
-          "company_id": "01980000-0000-7000-8000-000000000001",
-          "company_name": "Empresa de Exemplo, Lda.",
-          "role": "admin",
-          "user_code": "ana"
-        }
-      ],
+      "company_id": "01980000-0000-7000-8000-000000000001",
+      "company_name": "Empresa de Exemplo, Lda.",
+      "company_nif": "599999993",
       "entry": "5c1f0a9be27d4f3886d1b04c7ae95f12",
       "login": "ana",
+      "membership": {
+        "role": "admin",
+        "user_code": "ana"
+      },
       "must_change_password": false
     },
     "body": {
       "login": "ana",
       "password": "uma frase só de exemplo"
     },
-    "path": "/app/session",
+    "path": "/app/companies/01980000-0000-7000-8000-000000000001/session",
     "query": null,
     "revision": null,
     "status": 200
   } satisfies Example<null, T.SignIn, T.Session>,
-  getSession: {
+  signInByNif: {
     "answer": {
-      "companies": [
-        {
-          "company_id": "01980000-0000-7000-8000-000000000001",
-          "company_name": "Empresa de Exemplo, Lda.",
-          "role": "admin",
-          "user_code": "ana"
-        }
-      ],
+      "company_id": "01980000-0000-7000-8000-000000000001",
+      "company_name": "Empresa de Exemplo, Lda.",
+      "company_nif": "599999993",
       "entry": "5c1f0a9be27d4f3886d1b04c7ae95f12",
       "login": "ana",
+      "membership": {
+        "role": "admin",
+        "user_code": "ana"
+      },
+      "must_change_password": false
+    },
+    "body": {
+      "login": "ana",
+      "nif": "599999993",
+      "password": "uma frase só de exemplo"
+    },
+    "path": "/app/session",
+    "query": null,
+    "revision": null,
+    "status": 200
+  } satisfies Example<null, T.SignInByNif, T.Session>,
+  getSession: {
+    "answer": {
+      "company_id": "01980000-0000-7000-8000-000000000001",
+      "company_name": "Empresa de Exemplo, Lda.",
+      "company_nif": "599999993",
+      "entry": "5c1f0a9be27d4f3886d1b04c7ae95f12",
+      "login": "ana",
+      "membership": {
+        "role": "admin",
+        "user_code": "ana"
+      },
       "must_change_password": false
     },
     "body": null,
-    "path": "/app/session",
+    "path": "/app/companies/01980000-0000-7000-8000-000000000001/session",
     "query": null,
     "revision": null,
     "status": 200
@@ -60,11 +81,49 @@ export const examples = {
   signOut: {
     "answer": null,
     "body": null,
-    "path": "/app/session",
+    "path": "/app/companies/01980000-0000-7000-8000-000000000001/session",
     "query": null,
     "revision": null,
     "status": 204
   } satisfies Example<null, null, null>,
+  listSessions: {
+    "answer": {
+      "items": [
+        {
+          "company_id": "01980000-0000-7000-8000-000000000001",
+          "company_name": "Empresa de Exemplo, Lda.",
+          "company_nif": "599999993",
+          "entry": "5c1f0a9be27d4f3886d1b04c7ae95f12",
+          "login": "ana",
+          "membership": {
+            "role": "admin",
+            "user_code": "ana"
+          },
+          "must_change_password": false
+        }
+      ],
+      "unanswered": [
+        "01980000-0000-7000-8000-000000000002"
+      ]
+    },
+    "body": null,
+    "path": "/app/sessions",
+    "query": null,
+    "revision": null,
+    "status": 200
+  } satisfies Example<null, null, T.Sessions>,
+  signOutOfAll: {
+    "answer": {
+      "unanswered": [
+        "01980000-0000-7000-8000-000000000002"
+      ]
+    },
+    "body": null,
+    "path": "/app/sessions",
+    "query": null,
+    "revision": null,
+    "status": 200
+  } satisfies Example<null, null, T.SignedOutOfAll>,
   aboutCode: {
     "answer": {
       "company_name": "Empresa de Exemplo, Lda.",
@@ -74,7 +133,7 @@ export const examples = {
     "body": {
       "code": "0123-4567-89ab-cdef-0123-4567-89ab-cdef"
     },
-    "path": "/app/codes/about",
+    "path": "/app/companies/01980000-0000-7000-8000-000000000001/codes/about",
     "query": null,
     "revision": null,
     "status": 200
@@ -89,7 +148,7 @@ export const examples = {
       "login": "ana",
       "password": "uma frase só de exemplo"
     },
-    "path": "/app/codes/redeem",
+    "path": "/app/companies/01980000-0000-7000-8000-000000000001/codes/redeem",
     "query": null,
     "revision": null,
     "status": 200
@@ -102,7 +161,7 @@ export const examples = {
       "current": "uma frase só de exemplo",
       "new": "outra frase só de exemplo"
     },
-    "path": "/app/password",
+    "path": "/app/companies/01980000-0000-7000-8000-000000000001/password",
     "query": null,
     "revision": null,
     "status": 200
@@ -1500,7 +1559,7 @@ export const problems: Record<T.Code, T.Problem> = {
   },
   wrong_credentials: {
     "code": "wrong_credentials",
-    "detail": "O nome ou a palavra-passe não estão certos.",
+    "detail": "O nome ou a palavra-passe não estão certos. Se escreveu o NIF da empresa, confirme-o também.",
     "errors": [],
     "retry_after": null,
     "status": 401,
@@ -1610,7 +1669,7 @@ export const problems: Record<T.Code, T.Problem> = {
   },
   company_stopped: {
     "code": "company_stopped",
-    "detail": "Não se pode emitir nem exportar o SAF-T, porque um documento já emitido foi alterado. Avise quem gere o programa: é preciso um relatório técnico para continuar.",
+    "detail": "Não se pode emitir nem exportar o SAF-T, porque um documento já emitido foi alterado. Avise quem gere o programa: é preciso um relatório técnico para continuar. Se tiver de faturar entretanto, use o Portal das Finanças ou impressos de uma tipografia autorizada.",
     "errors": [],
     "retry_after": null,
     "status": 409,
@@ -1646,16 +1705,7 @@ export const problems: Record<T.Code, T.Problem> = {
   },
   login_taken: {
     "code": "login_taken",
-    "detail": "Esse nome de entrada já existe. Se for o seu, entre e aceite o convite. Se não, escolha outro.",
-    "errors": [],
-    "retry_after": null,
-    "status": 409,
-    "support_id": null,
-    "to_confirm": []
-  },
-  already_member: {
-    "code": "already_member",
-    "detail": "Já faz parte desta empresa. Pode entrar nela sem o convite.",
+    "detail": "Esse nome de entrada já existe nesta empresa. Se já trabalhou aqui, use a palavra-passe que tinha. Se não, ou se já não se lembra dela, escolha outro nome.",
     "errors": [],
     "retry_after": null,
     "status": 409,
@@ -1664,7 +1714,7 @@ export const problems: Record<T.Code, T.Problem> = {
   },
   user_code_taken: {
     "code": "user_code_taken",
-    "detail": "Esse código de utilizador já foi usado nesta empresa. Escolha outro. Se for para alguém que volta, ao aceitar fica com o código que tinha.",
+    "detail": "Esse código de utilizador já foi usado nesta empresa. Escolha outro. Se for para alguém que volta, fica com o código que tinha se entrar com o nome e a palavra-passe de antes.",
     "errors": [],
     "retry_after": null,
     "status": 409,
@@ -1719,15 +1769,6 @@ export const problems: Record<T.Code, T.Problem> = {
   already_issued: {
     "code": "already_issued",
     "detail": "Este recibo já foi emitido. Se estiver errado, anule-o antes de passar outro.",
-    "errors": [],
-    "retry_after": null,
-    "status": 409,
-    "support_id": null,
-    "to_confirm": []
-  },
-  receipts_not_exported: {
-    "code": "receipts_not_exported",
-    "detail": "Este período tem recibos, e o programa ainda não os sabe pôr no SAF-T. Não se fez o ficheiro, porque ficava incompleto. Se pediu um ano, pode exportar os meses que não têm recibos. Ainda não há outra forma de o tirar neste programa.",
     "errors": [],
     "retry_after": null,
     "status": 409,
@@ -1892,7 +1933,7 @@ export const problems: Record<T.Code, T.Problem> = {
   },
   invalid_code: {
     "code": "invalid_code",
-    "detail": "O código não existe, já foi usado ou passou do prazo. Peça outro a quem lho deu.",
+    "detail": "O código não existe, já foi usado, passou do prazo ou é de outra empresa. Abra o endereço que veio com ele. Se não der, peça outro a quem lho deu.",
     "errors": [],
     "retry_after": null,
     "status": 422,
@@ -1931,6 +1972,15 @@ export const problems: Record<T.Code, T.Problem> = {
     "detail": "O servidor está ocupado, e este pedido não foi feito. Repita-o tal como estava.",
     "errors": [],
     "retry_after": 1,
+    "status": 503,
+    "support_id": null,
+    "to_confirm": []
+  },
+  company_unavailable: {
+    "code": "company_unavailable",
+    "detail": "Esta empresa não está disponível, e tentar outra vez não resolve. Avise quem gere este programa: o motivo está nos registos.",
+    "errors": [],
+    "retry_after": null,
     "status": 503,
     "support_id": null,
     "to_confirm": []

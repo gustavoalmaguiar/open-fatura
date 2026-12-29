@@ -2,11 +2,11 @@
 //! The commands of whoever installs the program, as someone who types the answers.
 
 use super::common::made_up::made_up;
-use super::common::{ADMIN, APP, CHECKS, OWNER};
+use super::common::{ADMIN, APP, CHECKS, OTHER_NIF, OWNER, THIRD_NIF};
 use super::*;
 use crate::commands::{Command as Name, Ending, Options, Terminal};
 use crate::config::Database;
-use crate::databases::{can_create, to_serve, update_all};
+use crate::databases::{can_create, names, update_all};
 use crate::services::Patience;
 use open_fatura_servidor::{
     Access, AccessError, Code as OneTime, SessionLimits, is_migrated, list_companies,
@@ -59,6 +59,7 @@ impl Desk {
             output,
             answers: true,
             is_screen: true,
+            origin: Origin::parse("https://faturas.exemplo.pt").ok(),
         };
         terminal.run(command, &options, &self.database()).await
     }
@@ -96,12 +97,6 @@ impl Desk {
         (of("599999993"), of(OTHER_NIF))
     }
 
-    /// Nobody can rename a database that someone is using.
-    async fn let_go(&mut self) {
-        self.access.close().await;
-        self.owner = self.postgres.connect_to("postgres", OWNER).await;
-    }
-
     async fn companies(&mut self) -> usize {
         list_companies(&mut self.owner).await.unwrap().len()
     }
@@ -126,8 +121,6 @@ const FILE: &str = r#"{
     "postal_code": "1000-001", "time_zone": "Europe/Lisbon",
     "administrator": {"user_code": "rita", "name": "Rita"}
 }"#;
-
-const OTHER_NIF: &str = "599999985";
 
 /// The usual answers, for another company.
 fn other(nif: &str) -> String {
@@ -229,6 +222,17 @@ async fn each_company_gets_a_database() {
     assert_eq!(desk.databases().await.len(), 2);
 }
 
+/// The code only works in its own company, and never goes in an address.
+#[tokio::test]
+async fn whoever_gives_a_code_says_where_it_is_used() {
+    let mut desk = Desk::new().await;
+    let (result, created) = desk.run(Name::CreateCompany, &[], ANSWERS).await;
+    result.unwrap();
+    let company = list_companies(&mut desk.owner).await.unwrap()[0].company;
+    let address = format!("https://faturas.exemplo.pt/empresas/{company}/codigo\n");
+    assert!(created.contains(&address), "{created}");
+}
+
 /// By default, any account of the server could.
 #[tokio::test]
 async fn only_our_accounts_go_into_a_new_database() {
@@ -267,16 +271,14 @@ async fn a_database_left_halfway_is_used() {
     let mut owner = desk.postgres.connect_to("postgres", OWNER).await;
     let create = "create database open_fatura_00000000000000000000000000000002 template template0";
     owner.execute(create).await.unwrap();
-    let (result, _) = desk
-        .run(Name::CreateCompany, &[], &other("599999977"))
-        .await;
+    let (result, _) = desk.run(Name::CreateCompany, &[], &other(THIRD_NIF)).await;
     result.unwrap();
     assert_eq!(desk.databases().await.len(), 3);
     let mut last = desk
         .postgres
         .connect_to("open_fatura_00000000000000000000000000000002", OWNER)
         .await;
-    assert_eq!(list_companies(&mut last).await.unwrap()[0].nif, "599999977");
+    assert_eq!(list_companies(&mut last).await.unwrap()[0].nif, THIRD_NIF);
 }
 
 /// With the whole name of one, the program doesn't see the others, and the NIF could be used again.
@@ -284,10 +286,8 @@ async fn a_database_left_halfway_is_used() {
 async fn a_company_is_not_created_with_the_name_of_another() {
     let mut desk = Desk::new().await;
     desk.create().await;
-    let (result, said) = desk.run(Name::CreateCompany, &[], &other(OTHER_NIF)).await;
+    let (result, _) = desk.run(Name::CreateCompany, &[], &other(OTHER_NIF)).await;
     result.unwrap();
-    // The program could refuse to start.
-    assert!(said.contains("o serve ainda só serve uma"));
     let (_, (database, _)) = desk.both().await;
     let reason = can_create(&desk.database().named(&database))
         .await
@@ -323,6 +323,7 @@ async fn two_commands_at_once_create_a_company_once() {
             output: &mut output,
             answers: true,
             is_screen: true,
+            origin: Origin::parse("https://faturas.exemplo.pt").ok(),
         };
         let options = Options::parse(Name::CreateCompany, &[]).unwrap();
         let result = terminal.run(Name::CreateCompany, &options, &database).await;
@@ -403,7 +404,7 @@ async fn a_database_of_someone_else_is_never_used() {
     let give = format!("alter database {theirs} owner to open_fatura_owner");
     assert!(stranger.execute(AssertSqlSafe(give)).await.is_err());
     let theirs = desk.database().named(&theirs);
-    assert!(to_serve(&theirs, Patience::Little).await.is_err());
+    assert!(names(&theirs, Patience::Little).await.unwrap().is_empty());
 }
 
 /// Someone else with the same name may be there.
@@ -496,44 +497,6 @@ async fn every_company_is_updated() {
         .connect_to("open_fatura_00000000000000000000000000000005", APP)
         .await;
     assert!(is_migrated(&mut last).await.unwrap());
-}
-
-/// It would have to guess.
-#[tokio::test]
-async fn serve_works_for_one_company() {
-    let mut desk = Desk::new().await;
-    desk.create().await;
-    assert_eq!(
-        to_serve(&desk.database(), Patience::Little).await.unwrap(),
-        desk.database()
-    );
-    let (result, _) = desk.run(Name::CreateCompany, &[], &other(OTHER_NIF)).await;
-    result.unwrap();
-    // The first one has exactly this name.
-    assert_eq!(
-        to_serve(&desk.database(), Patience::Little).await.unwrap(),
-        desk.database()
-    );
-    let (_, (database, _)) = desk.both().await;
-    let chosen = desk.database().named(&database);
-    assert_eq!(to_serve(&chosen, Patience::Little).await.unwrap(), chosen);
-    // Without that name, nobody can tell. Nor if one of them can't be read.
-    let mut admin = desk.postgres.connect_to("postgres", ADMIN).await;
-    let id = "9".repeat(32);
-    let rename = format!("alter database open_fatura rename to open_fatura_{id}");
-    desk.let_go().await;
-    admin.execute(AssertSqlSafe(rename)).await.unwrap();
-    let reason = to_serve(&desk.database(), Patience::Little)
-        .await
-        .unwrap_err();
-    assert!(reason.contains("mais do que uma empresa"), "{reason}");
-    let close =
-        format!("revoke connect on database open_fatura_{id} from public, open_fatura_checks");
-    admin.execute(AssertSqlSafe(close)).await.unwrap();
-    let reason = to_serve(&desk.database(), Patience::Little)
-        .await
-        .unwrap_err();
-    assert!(reason.contains(&id), "{reason}");
 }
 
 /// The answer to the first one got lost.
@@ -756,7 +719,10 @@ async fn a_screen_that_is_gone_never_takes_the_code() {
     let gone = &mut Gone(2);
     let result = desk.run_to(gone, Name::ResetAccess, &reset, "").await;
     let reason = done_but(result);
-    assert!(reason.starts_with("O acesso está reposto"), "{reason}");
+    assert!(
+        reason.starts_with("A palavra-passe anterior já não serve"),
+        "{reason}"
+    );
     let kept = OneTime::parse(&fs::read_to_string(&code).unwrap()).unwrap();
     let recovered = desk.access.recover(&kept, made_up("other")).await;
     recovered.unwrap();
@@ -790,6 +756,7 @@ fn a_code_is_only_shown_in_a_terminal() {
             output: &mut Vec::new(),
             answers,
             is_screen,
+            origin: None,
         };
         terminal.can_do(command, &Options::parse(command, options).unwrap())
     };

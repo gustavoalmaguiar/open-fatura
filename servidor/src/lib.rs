@@ -26,10 +26,10 @@ mod warning;
 mod writing;
 
 pub use access::{
-    Access, AccessError, Code, CodeUse, Colleague, CompanyDetails, CompanyPeople, Invitation,
-    Membership, NewCode, PendingInvitation, Person, Role, Session, SessionLimits, SignedIn, Staff,
-    check_choices, create_company, expire_password, invite_administrator, list_companies,
-    reset_access,
+    AboutSession, Access, AccessError, Code, CodeUse, Colleague, CompanyDetails, CompanyPeople,
+    Invitation, Membership, NewCode, Passwords, PendingInvitation, Person, Role, Session,
+    SessionLimits, SignedIn, Staff, check_choices, create_company, expire_password,
+    invite_administrator, list_companies, reset_access,
 };
 pub use cancel::{CancelRequest, Cancellation, check_reason};
 pub use check::{DraftCheck, DraftTotals};
@@ -41,7 +41,7 @@ pub use installing::{
     Created, Failure, NewSeries, SERIES_KINDS, SeriesError, check_administrator, check_company,
     check_series, create_company_once, create_series, is_likely_company, open_failures,
 };
-pub use integrity::{Checked, Checker, Keys, WrongKey, registered_keys};
+pub use integrity::{Checked, Checker, Keys, WrongKey, has_signed, registered_keys};
 pub use issue::{CorrectionError, IssueError, IssueRequest, Issuer, Producer};
 pub use letters::is_hidden;
 pub use list::{DocumentReference, DocumentSummary, DraftSummary, Page};
@@ -73,7 +73,7 @@ use sqlx::migrate::{MigrateError, Migration, MigrationType, Migrator};
 use sqlx::{PgConnection, SqlSafeStr};
 
 /// Never change a migration that is already in `main`. Add another one.
-const MIGRATIONS: [(i64, &str, &str); 19] = [
+const MIGRATIONS: [(i64, &str, &str); 20] = [
     (1, "tables", include_str!("../migrations/0001_tables.sql")),
     (2, "issue", include_str!("../migrations/0002_issue.sql")),
     (3, "cancel", include_str!("../migrations/0003_cancel.sql")),
@@ -118,8 +118,13 @@ const MIGRATIONS: [(i64, &str, &str); 19] = [
     ),
     (
         19,
+        "which company",
+        include_str!("../migrations/0019_which_company.sql"),
+    ),
+    (
+        22,
         "cancelled original",
-        include_str!("../migrations/0019_cancelled_original.sql"),
+        include_str!("../migrations/0022_cancelled_original.sql"),
     ),
 ];
 

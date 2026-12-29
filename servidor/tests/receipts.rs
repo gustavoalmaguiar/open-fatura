@@ -11,10 +11,10 @@ mod reading;
 use common::{ADMIN, APP, CHECKS, OWNER, Setup, Signing, issuer, message, setup};
 use open_fatura_motor::saft::SaftError;
 use open_fatura_servidor::{
-    CancelReceiptRequest, Checker, Document, DocumentWarning as Warning, ExportRequest, IssueError,
-    IssuedReceipt, Issuer, Keys, Period, Producer, Receipt, ReceiptCancellation, ReceiptContent,
-    ReceiptContentLine, ReceiptError, ReceiptPayment, ReceiptProblem, ReceiptProblemCode as Code,
-    ReceiptRequest, ReceiptWarning, ReceiptWithholding, Session, SigningProgram, registered_keys,
+    CancelReceiptRequest, Checker, Document, DocumentWarning as Warning, IssueError, IssuedReceipt,
+    Issuer, Keys, Producer, Receipt, ReceiptCancellation, ReceiptContent, ReceiptContentLine,
+    ReceiptError, ReceiptPayment, ReceiptProblem, ReceiptProblemCode as Code, ReceiptRequest,
+    ReceiptWarning, ReceiptWithholding, Session, SigningProgram, registered_keys,
 };
 use open_fatura_servidor_protocol::signing::SignRequest;
 use sha2::{Digest, Sha256};
@@ -1869,103 +1869,6 @@ async fn what_a_receipt_counts_with_has_to_be_intact() {
         );
         assert!(it.it.is_stopped().await, "{change}");
     }
-}
-
-/// The file would be missing them, and nobody would notice. The next change writes them.
-#[tokio::test]
-async fn a_period_with_receipts_is_not_exported_yet() {
-    let mut it = receipts().await;
-    let invoice = it.it.issue().await;
-    let year: u16 = it.today[..4].parse().unwrap();
-    let path = it.it.server.folder().join("saft.xml");
-    let company = it.it.company.clone();
-    let request = ExportRequest {
-        company: company.id,
-        session: &company.chefe,
-        period: Period::Year(year),
-        path: &path,
-    };
-    it.it.issuer.export_saft(request).await.unwrap();
-    std::fs::remove_file(&path).unwrap();
-    let receipt = it.receive(&invoice, "1").await;
-    // Cancelled ones go in the file too.
-    it.cancel(&receipt).await.unwrap();
-    let result = it.it.issuer.export_saft(request).await;
-    assert!(
-        matches!(&result, Err(IssueError::HasReceiptsToExport)),
-        "{result:?}"
-    );
-    assert!(!path.exists());
-
-    // Also one after today, which someone confirmed, in a period with nothing else that late.
-    let mut it = receipts().await;
-    let last = format!(
-        "select (date_trunc('year', {TODAY}) + interval '1 year' - interval '1 day')::date::text"
-    );
-    let last: String = it.it.company.get(&mut it.it.app, &last).await;
-    let invoice = it.it.issue().await;
-    let content = ReceiptContent {
-        date: Some(last),
-        ..it.content(&[(&invoice, "1")])
-    };
-    let request = ReceiptRequest {
-        confirmed: &[ReceiptWarning::FutureDate],
-        ..it.request(Uuid::now_v7(), &content)
-    };
-    it.it.issuer.issue_receipt(request).await.unwrap();
-    let path = it.it.server.folder().join("saft.xml");
-    let request = ExportRequest {
-        company: it.it.company.id,
-        session: &it.it.company.chefe,
-        period: Period::Year(year),
-        path: &path,
-    };
-    let result = it.it.issuer.export_saft(request).await;
-    assert!(
-        matches!(&result, Err(IssueError::HasReceiptsToExport)),
-        "{result:?}"
-    );
-}
-
-/// The invoice is of the month before. Saying that there are no documents would hide the receipt.
-#[tokio::test]
-async fn a_month_with_only_a_receipt_says_that_it_has_receipts() {
-    let mut it = receipts().await;
-    // The first days of two months in a row, always in the past.
-    let mut days: Vec<String> = vec![];
-    for before in [2, 1] {
-        let day = format!(
-            "select (date_trunc('month', {TODAY}) - interval '{before} months')::date::text"
-        );
-        days.push(it.it.company.get(&mut it.it.app, &day).await);
-    }
-    let draft = it.it.company.draft(&mut it.it.app).await;
-    let change = format!("update drafts set date = '{}'", days[0]);
-    it.it.company.run(&mut it.it.app, &change).await.unwrap();
-    let invoice = it.it.try_issue(draft).await.unwrap();
-    let mut content = it.content(&[(&invoice, "1")]);
-    content.date = Some(days[1].clone());
-    content.payments[0].date = days[1].clone();
-    it.issue(&content).await.unwrap();
-    let path = it.it.server.folder().join("saft.xml");
-    let mut results = vec![];
-    for day in &days {
-        let request = ExportRequest {
-            company: it.it.company.id,
-            session: &it.it.company.chefe,
-            period: Period::Month {
-                year: day[..4].parse().unwrap(),
-                month: day[5..7].parse().unwrap(),
-            },
-            path: &path,
-        };
-        results.push(it.it.issuer.export_saft(request).await);
-    }
-    assert!(matches!(&results[0], Ok(it) if it.documents == 1));
-    assert!(
-        matches!(&results[1], Err(IssueError::HasReceiptsToExport)),
-        "{results:?}"
-    );
 }
 
 /// An error half way doesn't hide what was already found.

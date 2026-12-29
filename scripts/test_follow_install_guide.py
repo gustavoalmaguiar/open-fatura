@@ -353,12 +353,15 @@ class Following(unittest.TestCase):
         (data / "assinatura").mkdir(parents=True)
         # Not a key: only the shape of the file.
         (data / "assinatura" / "private-key.pem").write_text("-----BEGIN-----\nkey-key-key\n-----END-----\n")
-        (data / "sessao").write_text("# Netscape\n#HttpOnly_localhost\tFALSE\t/\tFALSE\t0\tname\tsession-session\n")
+        (data / "sessao").write_text("# Netscape\n#HttpOnly_localhost\tFALSE\t/\tFALSE\t0\tname\t1767000000.session-session\n")
         for file, secret in [("assinatura/private-key.pem", "key-key-key"), ("sessao", "session-session")]:
             with self.subTest(file=file):
                 self.start()
                 self.assertIn("was on the screen", self.follow(f"```sh\ncat ~/open-fatura-dados/{file}\n```"))
                 self.assertNotIn(secret, self.screen)
+        # Also without the time that comes with it.
+        self.start()
+        self.assertIn("was on the screen", self.follow("```sh\necho session-session\n```"))
         self.start()
         self.walk.passwords["rita"] = "password-password"
         self.assertIn("was on the screen", self.follow("```sh\nread -rs PALAVRA\necho $PALAVRA\n```"))
