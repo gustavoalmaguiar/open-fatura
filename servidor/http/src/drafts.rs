@@ -4,7 +4,7 @@
 
 use crate::answer::{Answer, Failure, invalid};
 use crate::asked::{Asked, Revision};
-use crate::documents::{amounts, document, known, named, tax};
+use crate::documents::{amounts, document, known, named, settled, tax};
 use crate::records::{USUAL_PAGE, name_of};
 use crate::refusals::{
     confirmed, fields, is_about_the_draft, refused, refused_draft, refused_note, to_confirm,
@@ -389,6 +389,7 @@ pub(crate) async fn check_draft(issuer: &Issuer, asked: &Asked) -> Result<Answer
             vat: Decimal(it.vat),
             gross: Decimal(it.gross),
             lines_add_up: it.lines_add_up,
+            settled: it.settled.map(settled),
         })
     });
     Answer::json(&contract::DraftCheck {

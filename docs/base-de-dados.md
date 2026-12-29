@@ -157,6 +157,7 @@ As regras estão numa função da base de dados, `check_correction`. A aplicaç�
 | O valor das notas de crédito de uma linha, somado, não passa o dessa linha | Despacho, 3.2.7 |
 | O preço de uma nota de crédito, já com o desconto, não passa o da fatura | Despacho, 3.2.7 |
 | A base e o IVA de cada taxa não passam o que resta da fatura, já com as correções de IVA | Despacho, 3.2.7 |
+| Uma nota de crédito leva os cêntimos que as anteriores arredondaram, e nunca fica abaixo de zero | Regra nossa ([dúvida 7.1](duvidas-at.md)); Despacho, 2.2.6 |
 | Cada linha tem quantidade e muda alguma coisa: devolve unidades ou altera o preço. Sem isso, continuavam a sair notas de uma fatura já toda creditada | Despacho, 3.3.7 |
 | Uma nota de débito não devolve unidades, e não tem mais do que as que ficaram com o cliente. Cobrar outras seria uma venda nova ([dúvida 7.6](duvidas-at.md)) | Despacho, 3.3.9 |
 | O resumo do IVA da nota soma o mesmo que o total assinado | Regra nossa |
@@ -170,7 +171,7 @@ As regras estão numa função da base de dados, `check_correction`. A aplicaç�
 | À volta de uma correção de IVA, as datas das notas seguem a ordem em que saíram. Senão, uma devolução de janeiro usava uma taxa só corrigida em fevereiro | Regra nossa |
 | À volta de uma correção de IVA, as notas anulam-se da última para a primeira, menos as de débito sobre o preço de outras linhas | Regra nossa ([dúvida 7.15](duvidas-at.md)) |
 
-**Creditar tudo.** Quem escolhe creditar o que resta não escreve linhas: `servidor/src/note.rs` faz uma por cada linha da fatura, com o preço e o desconto dela. Depois de outras notas, o arredondamento pode não deixar levar os últimos cêntimos ([dúvida 7.1](duvidas-at.md)). O programa baixa então o preço da linha maior só o necessário, e avisa de quanto fica. O rascunho guarda as linhas, e não a escolha.
+**Creditar tudo.** Quem escolhe creditar o que resta não escreve linhas: `servidor/src/note.rs` faz uma por cada linha da fatura, com o preço e o desconto dela. A fatura fica a zero, mesmo depois de outras notas. Se um preço não acabar, como um terço, leva só as casas decimais precisas para isso. O rascunho guarda as linhas, e não a escolha.
 
 **Corrigir só o IVA.** Se a taxa estava errada, a nota corrige o imposto e não mexe no preço ([Ofício-Circulado n.º 25131/2026](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/instrucoes_administrativas/Documents/Oficio-circulado-25131-2026.pdf), pontos 23 e 25). Quem a escreve escolhe a linha e a taxa que ela devia ter, com o motivo de isenção, se for caso disso. O programa calcula o resto, e ninguém escreve o valor à mão.
 
@@ -184,7 +185,7 @@ Corrige-se tudo o que ainda resta da linha. A partir daí, a linha tem a taxa no
 
 Cada linha da nota guarda as duas taxas, a base, o IVA a cada uma delas e as notas que já existiam. Essa lista é que diz a ordem, porque dois documentos podem ter a mesma hora. As contas estão em `vat_to_correct`. A aplicação mostra-as no rascunho, e as tabelas voltam a fazê-las ao gravar.
 
-Nos cêntimos, cada linha leva a diferença que faz no total da sua taxa, e não o seu IVA arredondado. Se não restar mais nada à taxa antiga, sai todo o IVA que lá estava. Assim, com preços ao cêntimo, o que resta de uma fatura corrigida pode sempre ser devolvido numa só nota. Com frações de cêntimo, linhas que passam a ter taxas diferentes podem ficar com um cêntimo por creditar ([dúvida 7.1](duvidas-at.md)). Numa linha barata, a taxa pode mudar sem mudar o IVA, desde que a nota, no total, corrija pelo menos um cêntimo.
+Nos cêntimos, cada linha leva a diferença que faz no total da sua taxa, e não o seu IVA arredondado. Se não restar mais nada à taxa antiga, sai todo o IVA que lá estava. Assim, o que resta de uma fatura corrigida pode sempre ser devolvido numa só nota, que acerta os cêntimos de cada taxa. Numa linha barata, a taxa pode mudar sem mudar o IVA, desde que a nota, no total, corrija pelo menos um cêntimo.
 
 **O que o ecrã terá de perguntar ou avisar** numa nota só de IVA, porque o programa não o consegue saber. Os prazos das outras notas estão no [contrato](contrato.md#anular-ou-corrigir):
 - **Se o cliente soube da correção.** Sem prova disso, ou de que o imposto lhe foi devolvido, quem emite não pode recuperar o IVA (Código do IVA, artigo 78.º, n.º 5; ofício, pontos 11 a 15 e 23).
@@ -198,7 +199,17 @@ Nos cêntimos, cada linha leva a diferença que faz no total da sua taxa, e não
 
 **O que se confere.** Antes de mostrar ou emitir a nota, conferem-se a fatura e as notas que dizem corrigi-la, porque é daí que sai o que falta creditar. Se alguma foi alterada, a empresa pára. Uma nota que alguém passe para outra fatura, diretamente na base de dados, só se encontra em `Checker::verify`. Procurá-la em cada emissão obrigava a ler a empresa inteira.
 
-**Os cêntimos.** Cada nota arredonda a sua base e o seu IVA. Creditar uma fatura às partes pode somar mais do que ela tem, e aí a última nota é recusada até se baixar o preço. O que falta fica por creditar, e quanto mais notas, mais pode faltar. Numa fatura de 10 unidades a 1,33 euros, nove devoluções de uma unidade deixam a décima em 1,20 euros, e ficam 0,13 euros por creditar. Creditar tudo numa só nota dá sempre o valor certo.
+**Os cêntimos.** Se cada nota arredondasse só as suas linhas, creditar uma fatura às partes podia passar do total ou deixar cêntimos por creditar. Por isso, em cada taxa, a nota leva o que falta para a soma das notas de crédito dar o mesmo que uma só: arredonda-se tudo o que fica creditado e tira-se o que as anteriores já levaram. O IVA faz-se da mesma maneira. As quantidades e os preços são sempre os da fatura.
+
+Três unidades a 0,333 euros, com IVA a 23%, dão 1,00 e 0,23. Devolvidas uma a uma, dão três notas de 0,33 e 0,08, de 0,34 e 0,07, e de 0,33 e 0,08.
+
+- **A conta está num só sítio**, `Credited::settle`, em `motor/src/totals.rs`. A função `settle`, na base de dados, repete-a para conferir cada nota antes de a gravar, e um teste compara as duas com valores ao acaso.
+- **As notas que já saíram não mudam.** Se uma for anulada, a seguinte acerta tudo outra vez.
+- **Nenhuma fica abaixo de zero.** Com preços de menos de um cêntimo, depois de uma anulação, a conta podia dar -0,01. A nota fica então a 0,00, e a seguinte acerta.
+- **Na soma, cada linha de uma nota de crédito conta com dez casas**, no motor e na base de dados. As unidades e o preço ficam como estão, e as faturas continuam a somar-se com todas as casas. Sem isso, o que resta de linhas com muitas casas podia passar dos 28 algarismos que o motor leva, e ninguém o creditava.
+- **Uma fatura só está creditada por inteiro quando não resta base nem IVA.** Com preços de menos de um cêntimo, a base pode acabar primeiro. A nota com as últimas unidades leva então só o IVA.
+- **As linhas podem não somar o total da nota.** O PDF diz de quanto é o acerto, se é a mais ou a menos, e que vem das notas anteriores. Di-lo por palavras, sem sinal. Se a base for zero e o IVA 0,01 euros, saem assim no PDF, no código QR e no SAF-T, como numa nota só de IVA.
+- **As notas de débito e as que só corrigem o IVA** arredondam-se como antes.
 
 ## Anular uma fatura
 
@@ -333,6 +344,8 @@ Para as que não têm, procura a prova no primeiro e no último documento de cad
 4. **Regista a exportação** em `audit_log`: quem, que período, quantos documentos e quantos recibos.
 5. **Dá o nome final ao ficheiro.** Se alguma coisa falhar antes, o `.partial` é apagado. Se o programa morrer, fica, mas nunca com o nome de um ficheiro completo.
 
+**O que uma versão emitiu, as seguintes têm sempre de conseguir calcular outra vez.** O ficheiro leva os valores de cada linha, que não ficam guardados: o motor volta a fazê-los. Se um só deixasse de caber nos 28 algarismos, a empresa ficava sem o SAF-T de todo o período. Uma conta do motor pode por isso passar a aceitar mais, mas nunca menos. Um teste, `what_was_issued_can_always_be_worked_out_again`, tem linhas feitas para esse limite, e nenhuma se tira.
+
 **O que lá vai**
 - Todos os documentos com data no período. Os anulados também, com o estado `A`: contam no número de documentos, mas não nos totais (4.1.1 a 4.1.3). Um documento anulado depois de exportado aparece como anulado na exportação seguinte ([perguntas frequentes da AT](https://info.portaldasfinancas.gov.pt/pt/apoio_contribuinte/questoes_frequentes/Pages/faqs-00082.aspx), 2763).
 - Os recibos com data no período, na tabela `Payments` (4.4), anulados também. O valor é o que ficou pago, com o que o cliente reteve: 1000 € recebidos e 230 € retidos dão 1230 € (4.4.4.15.3). O imposto vai a zero, porque o recibo não o separa (2794 e [dúvida 5.7](duvidas-at.md)). Um mês pode só ter recibos, de faturas de meses anteriores.
@@ -379,7 +392,7 @@ Os ecrãs gravam o rascunho enquanto a pessoa escreve, mesmo com linhas por acab
 
 No fim, o rascunho passa pelo mesmo caminho da emissão, até antes de assinar. A emissão mantém as suas próprias verificações, e centenas de rascunhos ao acaso confirmam que as duas concordam.
 
-Numa nota, a base de dados pára no primeiro problema. Por isso, a validação compara cada linha com o que resta da linha da fatura, com os mesmos limites. Só fica sem linha o que vem de arredondar o total. A primeira nota sobre uma fatura valida-se depressa, mas as seguintes e as correções de IVA demoram muito mais ([o que isto não resolve](#o-que-isto-não-resolve)).
+Numa nota, a base de dados pára no primeiro problema. Por isso, a validação compara cada linha com o que resta da linha da fatura, com os mesmos limites. Se alguma pedir mais do que resta, a validação não dá totais: os do motor nunca passam o que resta, e pareciam aceites. A primeira nota sobre uma fatura valida-se depressa, mas as seguintes e as correções de IVA demoram muito mais ([o que isto não resolve](#o-que-isto-não-resolve)).
 
 | Aviso | Fonte |
 |---|---|
@@ -733,6 +746,9 @@ A primeira vez que o programa correu demorou 358 ms, porque ainda não estava em
 - **Anular ou creditar.** Um NIF errado ou uma venda que nunca existiu resolvem-se com a anulação da fatura (pontos 4 e 5), embora a AT também aceite por agora creditar tudo e faturar de novo (ponto 65). O programa não consegue saber o que aconteceu. É o ecrã que o pergunta, como diz o [contrato](contrato.md#anular-ou-corrigir).
 - **Devolver uma oferta depois de tudo creditado.** Se a fatura já não tem valor, não leva mais notas de crédito, mesmo que o cliente ainda devolva uma unidade gratuita. As duas devoluções têm de ir na mesma nota ([dúvida 7.7](duvidas-at.md)).
 - **Devolver pelo preço antigo.** Depois de um desconto, ainda se aceita a devolução de uma unidade pelo preço da fatura. O programa não segue o desconto de cada unidade, só garante que a soma nunca passa o valor da linha.
+- **Anular uma nota pode deixar a soma a um ou dois cêntimos do certo**, até sair a nota seguinte. As que já saíram não mudam. A soma nunca passa do total da fatura. Se não houver mais nada para creditar, fica assim.
+- **Quando os cêntimos já levaram todo o valor**, a fatura conta como creditada, e as unidades que faltam já não voltam (7.7). Só acontece se o que resta valer menos de meio cêntimo.
+- **Creditar tudo em faturas com mais de mil linhas de muitas unidades**, com preços que não acabam, pode deixar alguns cêntimos. Para os levar, a nota precisava de mais linhas do que as 2000 que cabem num documento.
 - **Uma nota de crédito não alcança o que uma nota de débito acrescentou.** Para o corrigir, anula-se a nota de débito (7.3).
 - **Descontos por período sem fatura, faturas em papel e faturas de outros programas** ainda não se podem corrigir.
 - **Quem administra o servidor pode mudar tudo o que lá está**, incluindo as proteções e os registos com que a verificação compara. O que só existe nesse servidor não chega para dar por isso. Mostra-o o que já foi comunicado à AT, ou uma cópia guardada fora dele, e o programa ainda não compara com nenhum dos dois. É também assim com as anulações, que não são assinadas porque a lei só prevê assinar documentos, com o que a assinatura de uma fatura ou de um recibo não cobre, como o nome do cliente ou a forma de pagamento, e com a data em que se fecha uma série, que ainda nada no programa escreve.
