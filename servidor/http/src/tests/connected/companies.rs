@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Many companies in one program, each with a database of its own.
 
-use super::common::{OTHER_NIF, THIRD_NIF, made_up_nif};
+use super::common::{CHECKS, OTHER_NIF, THIRD_NIF, made_up_nif};
 use super::*;
 use crate::companies::NoCompany;
 use crate::services::Patience;
@@ -361,6 +361,73 @@ async fn a_database_that_is_wrong_only_stops_its_company() {
     two.server.companies.look(Patience::Little).await.unwrap();
     let got = two.sign_in(two.other, made_up("other"), &[]).await;
     assert_eq!(got.status, 200);
+}
+
+/// What keeps a company from opening also closes it later, when its documents are checked.
+#[tokio::test]
+async fn a_company_that_is_wrong_closes_without_stopping_the_others() {
+    let name = format!("open_fatura_{:032x}", 1);
+    for (change, undo) in [
+        (
+            "insert into signing_keys (version, public_key) values (9, 'another')",
+            "delete from signing_keys where version = 9",
+        ),
+        (
+            "create table kept as select * from companies; delete from companies",
+            "insert into companies select * from kept",
+        ),
+    ] {
+        let two = Two::new().await;
+        let companies = &two.server.companies;
+        assert!(companies.check_all(LONG).await);
+        let postgres = &two.server.place.postgres;
+        let mut admin = postgres.connect_to(&name, ADMIN).await;
+        let change = format!("set session_replication_role = replica; {change}");
+        admin.execute(AssertSqlSafe(change)).await.unwrap();
+        assert!(!companies.check_all(LONG).await);
+        // At once, and also after looking at it again.
+        for _ in 0..2 {
+            let got = two.sign_in(two.other, made_up("other"), &[]).await;
+            got.refuses(Request::SignIn, Code::CompanyUnavailable);
+            let mut ana = Browser::with(&two.server, &two.server.company.ana);
+            let draft = ana.draft().await;
+            let seen = ana.seen(draft).await;
+            ana.issue(draft, &seen).await.answers(Request::IssueDraft);
+            assert!(companies.check_all(LONG).await);
+            companies.look(Patience::Little).await.unwrap();
+        }
+        // Also when the program can't even get there to see what is wrong. It doesn't forget whose it is, or a copy
+        // would open in its place.
+        let away = format!(
+            "grant connect on database {name} to {CHECKS};
+             revoke connect on database {name} from public"
+        );
+        for change in ["select", &away] {
+            admin.execute(AssertSqlSafe(change)).await.unwrap();
+            companies.look(Patience::Little).await.unwrap();
+            let got = two.sign_in(two.other, made_up("other"), &[]).await;
+            got.refuses(Request::SignIn, Code::CompanyUnavailable);
+            assert_eq!(companies.with_nif(OTHER_NIF), Some(two.other));
+            let outside = &two.server.place.outside;
+            let started = Companies::open(outside, common::producer()).await.unwrap();
+            assert_eq!(started.of(two.other).await.err(), Some(NoCompany::Broken));
+            assert!(started.of(two.server.company.id).await.is_ok());
+            started.close().await;
+        }
+        let back = format!("grant connect on database {name} to public");
+        admin.execute(AssertSqlSafe(back)).await.unwrap();
+        let stopped = "select count(*) from integrity_failures";
+        let stopped: i64 = sqlx::query_scalar(stopped)
+            .fetch_one(&mut admin)
+            .await
+            .unwrap();
+        assert_eq!(stopped, 0);
+        // It works again without starting the program again.
+        admin.execute(undo).await.unwrap();
+        companies.look(Patience::Little).await.unwrap();
+        let got = two.sign_in(two.other, made_up("other"), &[]).await;
+        assert_eq!(got.status, 200, "{undo}");
+    }
 }
 
 /// With the wrong one, the numbers would repeat.

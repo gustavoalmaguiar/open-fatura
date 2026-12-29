@@ -3,7 +3,7 @@
 > [!CAUTION]
 > **Este guia é só para desenvolver o programa, com dados inventados. Nenhuma empresa pode usar o que se instala assim, nem em formação**, porque nada do que se descarrega daqui está certificado pela AT. **Os documentos que fizeres não são faturas.** O que a AT respondeu está em [dúvidas 2.2 e 6.1](duvidas-at.md).
 
-Está em [`servidor/http`](../servidor/http/src/app.rs) e chama-se `open-fatura`. Recebe os pedidos do [contrato](contrato.md) e serve os ficheiros dos ecrãs. Deixa entrar as pessoas, deixa os administradores gerir quem está na empresa e os dados dela, grava clientes, artigos e rascunhos, mostra os documentos, faz os PDF, e passa, lista e anula recibos. **Nenhuma versão emite ainda**, porque nenhuma diz [quem a produz](#quem-produz-o-programa). Os recibos ainda não têm PDF. O que falta está [no fim](#o-que-falta-ligar).
+Está em [`servidor/http`](../servidor/http/src/app.rs) e chama-se `open-fatura`. Recebe os pedidos do [contrato](contrato.md) e serve os ficheiros dos ecrãs. Deixa entrar as pessoas, deixa os administradores gerir quem está na empresa e os dados dela, grava clientes, artigos e rascunhos, mostra os documentos, faz os PDF, e passa, lista e anula recibos. **Nenhuma versão emite ainda**, porque nenhuma diz [quem a produz](#quem-produz-o-programa). O que falta está [no fim](#o-que-falta-ligar).
 
 ## Experimentar
 
@@ -188,7 +188,7 @@ Uma variável começada por `OPEN_FATURA_` que o programa não conheça é recus
 - **Ninguém pede nem mostra uma palavra-passe.** Um código aparece uma só vez, e só num terminal. Nada disto se escreve nos argumentos, que qualquer pessoa na mesma máquina consegue ver.
 - **O NIF não se corrige depois**, nem o código de utilizador. Se o último algarismo do NIF não for o esperado, o comando avisa antes de continuar.
 - **Uma empresa é sempre inventada, e só serve para desenvolver.** Os documentos não são faturas, e nenhuma empresa verdadeira pode usar o programa, nem em formação ([dúvida 6.1](duvidas-at.md)).
-- **Todas as séries são de formação**, até o programa estar certificado. Uma série não se apaga nem muda, e o código nunca se repete na mesma empresa para o mesmo tipo de documento, nem noutro programa ([Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf), 1.8). Uma empresa inventada não tem outros programas, por isso o comando só confere as séries deste. Por agora, só há faturas (`FT`), notas de crédito (`NC`), notas de débito (`ND`) e recibos (`RG`). Para passar recibos é preciso uma série `RG`, que só se cria com este comando. Os recibos ainda não têm PDF.
+- **Todas as séries são de formação**, até o programa estar certificado. Uma série não se apaga nem muda, e o código nunca se repete na mesma empresa para o mesmo tipo de documento, nem noutro programa ([Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf), 1.8). Uma empresa inventada não tem outros programas, por isso o comando só confere as séries deste. Por agora, só há faturas (`FT`), notas de crédito (`NC`), notas de débito (`ND`) e recibos (`RG`). Para passar recibos é preciso uma série `RG`, que só se cria com este comando.
 - **Não comuniques nenhuma série à AT.** Antes do certificado não comunicamos nenhuma, nem de formação. É escolha nossa: a AT não respondeu a essa parte ([dúvida 6.2](duvidas-at.md)). O ATCUD leva o código que a AT dá ao comunicar. Em vez dele, o programa põe um que começa por `FORMACAO`, para ninguém o tomar por um da AT, e não aceita outro.
 - **Antes de `reset-access`, confirma por um meio em que confies que é mesmo a pessoa que o pede.** O que ele não resolve está em [base-de-dados.md](base-de-dados.md#entrar).
 
@@ -332,6 +332,10 @@ O documento seguinte já sai com a chave nova, na mesma série. A chave pública
 ### Sem ninguém pedir
 
 Ao arrancar e uma vez por dia, confere os documentos de todas as empresas, apaga as sessões e tentativas antigas e os [ficheiros SAF-T](#o-ficheiro-saf-t) que ficaram de um programa que morreu. Se um documento foi alterado, a empresa pára e o motivo fica na base de dados, em `integrity_failures`. O mesmo acontece quase sempre se alguém abrir esse documento antes: [a exceção](base-de-dados.md#uma-chave-trocada-ou-um-documento-alterado) é uma chave que nunca foi registada. Os registos só ajudam a dar por isso mais cedo: `company ... is stopped`. Se a verificação não chegar ao fim, repete passados 15 minutos. O prazo de um dia conta-se desde a última vez, e não depende das horas do relógio.
+
+No fim, confere outra vez o que também conferiu ao abrir a empresa: que a base de dados tem a empresa dos seus documentos, e que as chaves em `OPEN_FATURA_KEYS` são as que ela conhece. Se não, só essa empresa deixa de abrir, com `company_unavailable`, e as outras continuam. Os registos dizem porquê, em `A base de dados ... não se pode usar`. O programa volta a tentar a cada minuto.
+
+**Uma verificação que não acaba não prova nada.** Se os registos continuarem a dizer `wasn't checked` ou `weren't checked`, vê se o Postgres está a correr e aceita ligações, o que ele escreveu nos registos dele, e se há espaço em disco. Até uma chegar ao fim, não se sabe se os documentos estão intactos.
 
 Conferir demora cerca de 8 segundos por cada 100 mil documentos, numa máquina ocupada, e gasta cerca de 10 MB de memória com faturas normais: só tem um documento em memória de cada vez ([medições](base-de-dados.md#conferir-a-cadeia)).
 
@@ -567,7 +571,7 @@ Entrar e mudar a palavra-passe dão um cookie novo, e sair apaga-o. Se o browser
 Vão para a saída de erros, uma linha por pedido, sem a hora, que quem os guarda acrescenta:
 
 ```text
-292aa19f-fa77-4cf2-8748-33c394cbf9e0 POST /app/companies/{company}/receipts/{id}/pdf 500 InternalError 1 ms: not connected yet: the PDF of receipts
+292aa19f-fa77-4cf2-8748-33c394cbf9e0 POST /app/companies/{company}/receipts/{id}/pdf 500 InternalError 1 ms: the printing program isn't available
 ```
 
 O primeiro valor é o `support_id` de um erro interno. O endereço é o da tabela, com `{company}` e `{id}` em vez dos valores. **Nada do que veio num pedido vai para os registos.** As funções de `log.rs` só aceitam textos do próprio programa ou da configuração, por isso uma mensagem do Postgres, que pode trazer a linha recusada com os dados de um cliente, não passa. De um `panic` fica só o ficheiro e a linha.
@@ -751,11 +755,7 @@ O programa compila-se com um perfil próprio, `servidor`. No `release`, um `pani
 
 Cada pedido tem o seu lugar em `answer`, em `app.rs`. Um que falte não compila. Ao ligar um, o teste `every_request_of_the_contract_has_an_answer` tem de passar a esperar a resposta dele. Os `expect(dead_code)` deixam de compilar quando já não fazem falta.
 
-| Pedidos | O que falta |
-|---|---|
-| `printReceipt` | O PDF de um recibo, que ainda não existe |
-
-E também:
+Todos os pedidos estão ligados. Falta ainda:
 
 - [os dados do produtor](#quem-produz-o-programa), sem os quais nada se emite;
 - um contacto de quem gere a instalação, configurado por quem a aloja, para o ecrã de entrada e as recusas que mandam falar com essa pessoa (`code_for_oneself`, `company_unavailable`, `company_stopped`, `key_reused`, `key_not_proved`). Por agora, os textos só dizem "quem gere esta instalação" ou "quem gere o programa";

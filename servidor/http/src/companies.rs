@@ -11,7 +11,7 @@ use crate::exports;
 use crate::listed::List;
 use crate::log;
 use crate::services::{
-    Check, Common, Patience, Rhythm, Services, TOO_SLOW, connect_to_all, glance,
+    Check, Common, Done, Patience, Rhythm, Services, TOO_SLOW, connect_to_all, glance,
 };
 use open_fatura_servidor::{Access, AccessError, Passwords, Producer};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -85,6 +85,24 @@ impl Place {
     fn has_company(&self) -> bool {
         let said = self.said.as_ref();
         said.is_some_and(|it| !it.companies.is_empty())
+    }
+
+    /// Whether it can be the one of a company that nobody knows.
+    fn is_mystery(&self) -> bool {
+        self.said.is_none() || (self.wrong.is_some() && !self.has_company())
+    }
+
+    /// Whose it is only changes if it says another, or if it works without any: it can also have lost its company,
+    /// or not answer.
+    fn hear(&mut self, said: Option<Said>, works: bool) {
+        let before = self.said.take();
+        self.said = match (said, before) {
+            (Some(now), Some(before)) if now.companies.is_empty() && !works => Some(Said {
+                companies: before.companies,
+                ..now
+            }),
+            (now, before) => now.or(before),
+        };
     }
 }
 
@@ -384,13 +402,12 @@ impl Companies {
                 if place.wrong.is_some() && works.is_ok() {
                     place.due = Instant::now();
                 }
-                let wrong = works.err();
+                place.hear(said, works.is_ok());
                 if place.wrong.is_none() && goes_on {
                     place.look_again = true;
                 } else {
-                    place.wrong = wrong;
+                    place.wrong = works.err();
                 }
-                place.said = said.or(place.said.take());
             } else {
                 // All together at the end: one can be a copy of another.
                 fresh.push(Place {
@@ -451,11 +468,7 @@ impl Companies {
             let said = found.places.iter().flat_map(|it| &it.said);
             let there = said.flat_map(|it| &it.companies);
             let there: BTreeSet<Uuid> = there.map(|(company, _)| *company).collect();
-            let mut unread = found
-                .places
-                .iter()
-                .filter(|it| it.said.is_none())
-                .peekable();
+            let mut unread = found.places.iter().filter(|it| it.is_mystery()).peekable();
             let passes = |it: &Place| it.wrong.as_ref().is_some_and(|it| it.passes);
             let unread = match unread.peek().is_some() {
                 false => Unread::None,
@@ -657,11 +670,7 @@ impl Companies {
         let found = locked(&self.found);
         // It can be one of the databases that nobody could ever read, and then its people shouldn't hear that their
         // password is wrong. Nobody guesses the identifier of a company. With a NIF this isn't said.
-        let mut mysteries = found
-            .places
-            .iter()
-            .filter(|it| it.said.is_none())
-            .peekable();
+        let mut mysteries = found.places.iter().filter(|it| it.is_mystery()).peekable();
         let passes = |it: &Place| it.wrong.as_ref().is_some_and(|it| it.passes);
         let is_lost = Self::is_lost(&found, company);
         match found.looked {
@@ -730,8 +739,7 @@ impl Companies {
     fn has_mysteries(&self, company: Uuid) -> bool {
         let found = locked(&self.found);
         let is_right = found.looked.is_some_and(|(_, is_right)| is_right);
-        let is_unread = found.places.iter().any(|it| it.said.is_none());
-        !is_right || is_unread || Self::is_lost(&found, company)
+        !is_right || found.places.iter().any(Place::is_mystery) || Self::is_lost(&found, company)
     }
 
     /// The connections of the company, which stay open while someone has them. Don't keep them while waiting for
@@ -883,24 +891,34 @@ impl Companies {
         for place in places {
             let opened = timeout(OPENING_TAKES, Check::open(&self.common, place, rhythm.lock));
             let opened = opened.await.unwrap_or_else(|_| Err(TOO_SLOW.into()));
-            let is_whole = match opened {
+            let done = match opened {
                 Ok(check) => {
-                    let (is_whole, companies) = check.check_all(rhythm.pulse).await;
+                    let done = check.check_all(rhythm.pulse).await;
                     check.close().await;
-                    checked += companies;
-                    is_whole
+                    done
                 }
                 Err(reason) => {
                     log::company_wrong(place.name(), &reason);
                     look_again(&self.found, place);
-                    false
+                    Done::default()
                 }
             };
-            all_whole &= is_whole;
-            let wait = if is_whole { rhythm.day } else { rhythm.soon };
+            checked += done.companies;
+            all_whole &= done.is_whole && done.wrong.is_none();
+            let wait = if done.is_whole {
+                rhythm.day
+            } else {
+                rhythm.soon
+            };
             let mut found = locked(&self.found);
             if let Some(it) = found.places.iter_mut().find(|it| it.database == *place) {
                 it.due = Instant::now() + wait;
+                // As when it opens: only this company closes, and at once. The next look tries it again.
+                if let Some(reason) = done.wrong {
+                    let passes = false;
+                    it.wrong = Some(Wrong { reason, passes });
+                    self.compare(&mut found);
+                }
             }
         }
         log::checked(checked);

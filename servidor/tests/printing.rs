@@ -5,8 +5,9 @@ mod common;
 use common::{ADMIN, APP, Setup, setup};
 use open_fatura_motor::saft::SaftError;
 use open_fatura_servidor::{
-    Access, Document, IssueError, Issuer, Keys, PrintRequest, Printed, PrintingError,
-    PrintingProgram, Session, SessionLimits,
+    Access, CancelReceiptRequest, Document, IssueError, Issuer, Keys, PrintRequest, Printed,
+    PrintingError, PrintingProgram, Receipt, ReceiptContent, ReceiptContentLine, ReceiptPayment,
+    ReceiptRequest, ReceiptWarning, ReceiptWithholding, Session, SessionLimits,
 };
 use open_fatura_servidor_protocol::printing::Sheet;
 use sqlx::{AssertSqlSafe, Connection, Executor, Row};
@@ -81,6 +82,8 @@ fn text(pdf: &[u8]) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+type Change = fn(&mut ReceiptContent);
+
 impl Printer {
     fn request(&self, document: Uuid) -> PrintRequest<'_> {
         PrintRequest {
@@ -120,6 +123,63 @@ impl Printer {
             )?;
         }
         Ok((text(&printed.pdf), printed.is_original))
+    }
+
+    async fn try_print_receipt(&self, receipt: Uuid) -> Result<(String, bool), IssueError> {
+        let request = self.request(receipt);
+        let printed = self.it.issuer.print_receipt(&self.program, request);
+        let printed = printed.await?;
+        if let Some(folder) = std::env::var_os("OPEN_FATURA_KEEP_PDF") {
+            let path = PathBuf::from(folder).join(format!("{receipt}.pdf"));
+            fs::write(path, &printed.pdf)?;
+        }
+        Ok((text(&printed.pdf), printed.is_original))
+    }
+
+    /// Issues a receipt for these amounts of these documents, all in the first way of paying.
+    async fn receive(&mut self, lines: &[(&Document, &str)], change: Change) -> Receipt {
+        self.receive_as(Uuid::now_v7(), lines, change).await
+    }
+
+    async fn receive_as(
+        &mut self,
+        receipt: Uuid,
+        lines: &[(&Document, &str)],
+        change: Change,
+    ) -> Receipt {
+        let company = self.it.company.clone();
+        let find = "select coalesce((select id from series where kind = 'RG'), '00000000-0000-0000-0000-000000000000')";
+        let mut series: Uuid = company.get(&mut self.it.app, find).await;
+        if series.is_nil() {
+            series = company.add_series(&mut self.it.app, "RG", "R").await;
+        }
+        let total: f64 = lines.iter().map(|it| it.1.parse::<f64>().unwrap()).sum();
+        let line = |(document, amount): &(&Document, &str)| ReceiptContentLine {
+            document_id: document.id,
+            amount: (*amount).into(),
+        };
+        let mut content = ReceiptContent {
+            series_id: series,
+            date: Some(lines[0].0.date.clone()),
+            lines: lines.iter().map(line).collect(),
+            payments: vec![ReceiptPayment {
+                mechanism: "TB".into(),
+                amount: format!("{total:.2}"),
+                date: lines[0].0.date.clone(),
+            }],
+            withholdings: Vec::new(),
+            waives_withholding: false,
+        };
+        change(&mut content);
+        let request = ReceiptRequest {
+            company: company.id,
+            session: &company.ana,
+            receipt,
+            content: &content,
+            confirmed: &[ReceiptWarning::RepeatedReceipt, ReceiptWarning::ClockBehind],
+        };
+        let issued = self.it.issuer.issue_receipt(request).await;
+        issued.unwrap().receipt
     }
 
     async fn print(&self, document: &Document) -> String {
@@ -1027,4 +1087,253 @@ async fn a_stuck_printer_does_not_stop_the_invoices() {
             Err(IssueError::Printing(PrintingError::TimedOut))
         ));
     }
+}
+
+/// Despacho n.º 8632/2014, 1.2, 1.5, 2.2.2, 2.2.4 and 2.2.7, and Portaria n.º 195/2020, article 4.
+#[tokio::test]
+async fn a_receipt_has_all_that_the_law_asks() {
+    let mut it = printer().await;
+    let first = it.it.issue().await;
+    let second = it.it.issue().await;
+    let lines = [(&first, "100.00"), (&second, "25.50")];
+    let receipt = it
+        .receive(&lines, |it| {
+            it.payments[0].amount = "50.00".into();
+            it.payments.push(ReceiptPayment {
+                mechanism: "NU".into(),
+                amount: "50.50".into(),
+                ..it.payments[0].clone()
+            });
+            it.withholdings.push(ReceiptWithholding {
+                kind: "IRS".into(),
+                description: "Artigo 101.º do CIRS".into(),
+                amount: "25.00".into(),
+            });
+        })
+        .await;
+    let (page, is_original) = it.try_print_receipt(receipt.id).await.unwrap();
+    assert!(is_original);
+    let signature: Vec<_> = receipt.signature.chars().collect();
+    let printed: String = [0, 10, 20, 30].map(|it| signature[it]).iter().collect();
+    let date = &receipt.date;
+    assert_has(
+        &page,
+        &[
+            "Recibo RG R/1",
+            &format!("Data {date}"),
+            // What it is, and who makes the program in the place of the company.
+            "Este documento não serve de fatura",
+            "Documento emitido para fins de Formação",
+            "FORMAÇÃO",
+            "Produtor de Exemplo",
+            "NIF 599999993",
+            "Cliente de Exemplo",
+            // The invoice is of more than that.
+            "Documento Data Pago neste recibo",
+            &format!("Fatura FT A/1 {date} 100,00 €"),
+            &format!("Fatura FT A/2 {date} 25,50 €"),
+            "Retenção na fonte de IRS: Artigo 101.º do CIRS",
+            &printed,
+            &format!("ATCUD:{}", receipt.atcud),
+            "Página 1 de 1",
+        ],
+    );
+    // The total doesn't change with the tax, which comes after it, and then how much came in.
+    let (_, after) = page.split_once("Total 125,50 €").unwrap();
+    assert_has(
+        after,
+        &["Retenção na fonte de IRS 25,00 €", "Recebido 100,50 €"],
+    );
+    // How it came in goes where it fits.
+    assert_has(
+        &page,
+        &[
+            &format!("Recebido por transferência bancária ou débito direto, {date} 50,00 €"),
+            &format!("Recebido em numerário, {date} 50,50 €"),
+        ],
+    );
+    // The QR code has the total without the VAT apart, what was withheld and the signature.
+    let (_, qr) = page.split_once("QR:").unwrap_or_default();
+    if std::env::var_os("OPEN_FATURA_TEST_PRINTING").is_none() {
+        let qr = qr.replace(' ', "");
+        let fields = ["D:RG", "L:125.50", "O:125.50", "P:25.00"].map(String::from);
+        for field in fields.into_iter().chain([format!("Q:{printed}")]) {
+            assert!(qr.contains(&format!("*{field}*")), "{field}: {qr}");
+        }
+    }
+    let lower = page.to_lowercase();
+    assert!(!lower.contains("certificad"), "{page}");
+    assert!(!page.contains("Sem retenção"), "{page}");
+    assert!(!page.contains("Empresa de Exemplo"), "{page}");
+}
+
+/// The total alone would look like what came in.
+#[tokio::test]
+async fn a_receipt_of_only_the_tax_says_that_nothing_came_in() {
+    let mut it = printer().await;
+    let invoice = it.it.issue().await;
+    let lines = [(&invoice, "25.00")];
+    let receipt = it
+        .receive(&lines, |it| {
+            it.payments.clear();
+            it.withholdings.push(ReceiptWithholding {
+                kind: "IRC".into(),
+                description: "Artigo 94.º do CIRC".into(),
+                amount: "25.00".into(),
+            });
+        })
+        .await;
+    let (page, _) = it.try_print_receipt(receipt.id).await.unwrap();
+    let (_, after) = page.split_once("Total 25,00 €").unwrap();
+    assert_has(
+        after,
+        &["Retenção na fonte de IRC 25,00 €", "Recebido 0,00 €"],
+    );
+}
+
+/// One field for each tax, and no amount before the total (Despacho n.º 8632/2014, 2.2.7).
+#[tokio::test]
+async fn a_receipt_adds_up_what_each_tax_withheld() {
+    let mut it = printer().await;
+    let invoice = it.it.issue().await;
+    let lines = [(&invoice, "100.00")];
+    let receipt = it
+        .receive(&lines, |it| {
+            it.payments[0].amount = "64.50".into();
+            let withheld = [("IRS", "20.00"), ("IS", "5.00"), ("IRS", "10.50")];
+            for ((kind, amount), law) in withheld.into_iter().zip(1..) {
+                it.withholdings.push(ReceiptWithholding {
+                    kind: kind.into(),
+                    description: format!("Lei {law}"),
+                    amount: amount.into(),
+                });
+            }
+        })
+        .await;
+    let (page, _) = it.try_print_receipt(receipt.id).await.unwrap();
+    let (_, after) = page.split_once("Total 100,00 €").unwrap();
+    let sums = ["IRS 30,50 €", "Imposto do Selo 5,00 €", "Recebido 64,50 €"];
+    assert_has(after, &sums);
+    assert_eq!(after.matches("Retenção na fonte de IRS 30,50 €").count(), 1);
+    let laws = ["IRS: Lei 1", "Imposto do Selo: Lei 2", "IRS: Lei 3"];
+    assert_has(&page, &laws);
+    for amount in ["20,00 €", "10,50 €"] {
+        assert!(!page.contains(amount), "{amount}: {page}");
+    }
+}
+
+/// Código do IRS, article 101-B(2). It has to be these words, in the receipt.
+#[tokio::test]
+async fn a_receipt_says_that_the_tax_is_not_withheld() {
+    let mut it = printer().await;
+    let invoice = it.it.issue().await;
+    let lines = [(&invoice, "10.00")];
+    let receipt = it.receive(&lines, |it| it.waives_withholding = true).await;
+    let (page, _) = it.try_print_receipt(receipt.id).await.unwrap();
+    let words = "Sem retenção, nos termos do n.º 1 do artigo 101.º-B do Código do IRS.";
+    assert_has(&page, &[words]);
+}
+
+/// AT, frequently asked question 2764, and Despacho n.º 8632/2014, 2.2.15.
+#[tokio::test]
+async fn only_the_first_receipt_is_the_original() {
+    let mut it = printer().await;
+    let invoice = it.it.issue().await;
+    let lines = [(&invoice, "10.00")];
+    let receipt = it.receive(&lines, |_| ()).await;
+    // Not even if two people ask at once.
+    let (one, two) = tokio::join!(
+        it.try_print_receipt(receipt.id),
+        it.try_print_receipt(receipt.id)
+    );
+    let (one, two) = (one.unwrap(), two.unwrap());
+    assert_ne!(one.1, two.1);
+    let copy = if one.1 { two.0 } else { one.0 };
+    assert_has(&copy, &["2.ª via, não é o original"]);
+
+    let other = it.receive(&lines, |_| ()).await;
+    let company = it.it.company.clone();
+    let request = CancelReceiptRequest {
+        company: company.id,
+        session: &company.chefe,
+        receipt: other.id,
+        reason: "Engano",
+        original_recovered: true,
+        confirmed: &[],
+    };
+    it.it.issuer.cancel_receipt(request).await.unwrap();
+    let (page, is_original) = it.try_print_receipt(other.id).await.unwrap();
+    assert!(!is_original);
+    assert_has(&page, &["DOCUMENTO ANULADO", "2.ª via, não é o original"]);
+    // Neither one is the other.
+    for result in [
+        it.try_print_receipt(invoice.id).await,
+        it.try_print(receipt.id).await,
+    ] {
+        assert!(matches!(result, Err(IssueError::NotFound)), "{result:?}");
+    }
+}
+
+/// Whoever asks for a receipt chooses its identifier. Each one still has its own original (2.2.15).
+#[tokio::test]
+async fn a_receipt_with_the_identifier_of_an_invoice_has_its_own_original() {
+    let mut it = printer().await;
+    let invoice = it.it.issue().await;
+    let receipt = it
+        .receive_as(invoice.id, &[(&invoice, "10.00")], |_| ())
+        .await;
+    assert_eq!(receipt.id, invoice.id);
+    let company = it.it.company.clone();
+    for is_original in [true, false] {
+        let shown = it.it.issuer.receipt(company.id, &company.ana, receipt.id);
+        assert_eq!(shown.await.unwrap().original_printed, !is_original);
+        assert_eq!(it.try_print(invoice.id).await.unwrap().1, is_original);
+        assert_eq!(
+            it.try_print_receipt(receipt.id).await.unwrap().1,
+            is_original
+        );
+    }
+    // The database keeps it too, whoever asks.
+    let again = format!(
+        "insert into audit_log (company_id, user_code, action, details)
+             values ('{}', 'ana', 'printed the original receipt',
+                 jsonb_build_object('document_id', '{}'))",
+        company.id, receipt.id
+    );
+    let error = company.run(&mut it.it.app, &again).await.unwrap_err();
+    assert!(common::message(error).contains("audit_log_receipt_originals"));
+}
+
+/// Despacho n.º 8632/2014, 2.2.11.
+#[tokio::test]
+async fn a_long_receipt_carries_the_amounts_over() {
+    let mut it = printer().await;
+    let mut invoices = Vec::new();
+    for _ in 0..60 {
+        invoices.push(it.it.issue().await);
+    }
+    let lines: Vec<_> = invoices.iter().map(|it| (it, "1.00")).collect();
+    let receipt = it.receive(&lines, |_| ()).await;
+    let (page, _) = it.try_print_receipt(receipt.id).await.unwrap();
+    let (_, sent) = page.split_once("A transportar ").unwrap();
+    let sent = sent.split(" €").next().unwrap();
+    let before = page.split("A transportar").next().unwrap();
+    let on_the_first = before.matches("Fatura FT A/").count();
+    assert!(on_the_first > 1 && on_the_first < 60, "{on_the_first}");
+    assert_eq!(sent, format!("{on_the_first},00"));
+    assert_has(&page, &[&format!("Transportado {sent} €"), "Total 60,00 €"]);
+}
+
+/// What was changed isn't printed, and stops the company.
+#[tokio::test]
+async fn a_changed_receipt_is_not_printed() {
+    let mut it = printer().await;
+    let invoice = it.it.issue().await;
+    let receipt = it.receive(&[(&invoice, "10.00")], |_| ()).await;
+    it.it
+        .tamper("update receipts set customer_name = 'Outro'")
+        .await;
+    let result = it.try_print_receipt(receipt.id).await;
+    assert!(matches!(result, Err(IssueError::Stopped)), "{result:?}");
+    assert!(it.it.is_stopped().await);
 }
