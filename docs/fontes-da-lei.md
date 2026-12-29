@@ -42,7 +42,7 @@ Repete quase todo o [n.º 25120/2026](https://info.portaldasfinancas.gov.pt/pt/i
 |---|---|
 | 2740 | O ficheiro é de um ano. Só por causa do tamanho se divide em meses completos |
 | 2745 | Que campos do cabeçalho são da empresa e quais são do produtor |
-| 2747 | Só entram os clientes, artigos e taxas usados no período |
+| 2747 | Só entram os clientes, artigos e taxas usados no período, com os dados das fichas e dos documentos |
 | 2753 | Sem NIF, cada nome ou morada diferente é outro cliente |
 | 2763 | A data do estado é a da última alteração |
 | 2764 | Quando se anula, e que o original não pode ficar com o cliente |
