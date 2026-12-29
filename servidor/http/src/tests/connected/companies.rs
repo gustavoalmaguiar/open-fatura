@@ -599,6 +599,44 @@ async fn a_slow_company_only_makes_its_own_people_wait() {
     timeout(LONG, looking).await.unwrap().unwrap();
 }
 
+/// Postgres only sees that nobody waits any more when it has something to say. Behind something that is locked it never
+/// does, and each new attempt would take one more of its places, which are of every company.
+#[tokio::test]
+async fn giving_up_leaves_no_connection_behind() {
+    let two = Two::new().await;
+    let name = format!("open_fatura_{:032x}", 1);
+    let place = two.server.place.outside.database.named(&name);
+    let postgres = &two.server.place.postgres;
+    let mut inside = postgres.connect_to(&name, ADMIN).await;
+    let lock = "begin; lock table companies in access exclusive mode";
+    inside.execute(lock).await.unwrap();
+    for account in [common::APP, CHECKS] {
+        for _ in 0..3 {
+            let mut connection = crate::services::connect(&place, account, Patience::Little)
+                .await
+                .unwrap();
+            let asked = connection.execute("select count(*) from companies");
+            assert!(timeout(SHORT, asked).await.is_err());
+        }
+    }
+    let mut admin = postgres.connect(ADMIN).await;
+    let left = "select count(*) from pg_stat_activity
+        where datname = $1 and query = 'select count(*) from companies'";
+    let mut last = -1_i64;
+    for _ in 0..100 {
+        last = sqlx::query_scalar(left)
+            .bind(&name)
+            .fetch_one(&mut admin)
+            .await
+            .unwrap();
+        if last == 0 {
+            return;
+        }
+        sleep(SHORT).await;
+    }
+    panic!("{last} are still there");
+}
+
 /// Of someone who only saw the list, or of a company that is gone.
 #[tokio::test]
 async fn the_list_keeps_nothing_alive() {
@@ -664,15 +702,20 @@ async fn the_connections_have_a_limit_for_all_the_companies() {
         companies.map(drop)
     });
     let mut most = 0;
+    let mut before = BTreeSet::new();
     while !starting.is_finished() {
-        let count = "select count(distinct datname) from pg_stat_activity
+        let looked = "select distinct datname::text from pg_stat_activity
             where usename in ('open_fatura_app', 'open_fatura_checks')
                 and datname like 'open\\_fatura\\_%'";
-        let looked: i64 = sqlx::query_scalar(count)
-            .fetch_one(&mut admin)
+        let looked: Vec<String> = sqlx::query_scalar(looked)
+            .fetch_all(&mut admin)
             .await
             .unwrap();
-        most = most.max(looked);
+        let looked = BTreeSet::from_iter(looked);
+        // Postgres still shows a connection for a moment after it's closed, when the next one is already open.
+        most = most.max(before.intersection(&looked).count());
+        before = looked;
+        sleep(Duration::from_millis(2)).await;
     }
     starting.await.unwrap().unwrap();
     assert!((2..=8).contains(&most), "{most}");

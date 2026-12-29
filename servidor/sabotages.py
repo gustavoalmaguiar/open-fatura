@@ -1617,6 +1617,7 @@ SABOTAGES = [
     ("what a dead program left stays", "servidor/http/src/companies.rs", "            exports::delete_left_over(self.common.temporary());\n", "            let _ = exports::delete_left_over;\n", ["--lib"]),
     ("documents without their company close nothing", "servidor/http/src/services.rs", "        if self.checker.has_lost_its_company().await? {", "        if false {", ["-p", "open-fatura-servidor-http", "--lib"]),
     ("a connection looks in other schemas", "servidor/http/src/services.rs", "        _ => \"public,pg_temp\",\n", "        _ => \"\\\"$user\\\",public\",\n", ["-p", "open-fatura-servidor-http", "--lib"]),
+    ("giving up leaves a connection behind", "servidor/http/src/services.rs", "        (\"client_connection_check_interval\", \"1s\"),\n", "", ["-p", "open-fatura-servidor-http", "--lib"]),
     ("the daily check does not look at the keys", "servidor/http/src/services.rs", "            companies,\n            wrong,\n", "            companies,\n            wrong: wrong.and(None),\n", ["-p", "open-fatura-servidor-http", "--lib"]),
     ("a company that is wrong stays open", "servidor/http/src/companies.rs", "                    it.wrong = Some(Wrong { reason, passes });\n", "                    let _ = (reason, passes);\n", ["-p", "open-fatura-servidor-http", "--lib"]),
     ("a database without its company forgets whose it was", "servidor/http/src/companies.rs", "if now.companies.is_empty() && !works =>", "if false && now.companies.is_empty() && !works =>", ["-p", "open-fatura-servidor-http", "--lib"]),

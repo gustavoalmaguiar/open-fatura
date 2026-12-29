@@ -586,6 +586,9 @@ fn options(database: &Database, account: &str) -> Result<PgConnectOptions, Strin
         ("tcp_keepalives_idle", "60"),
         ("tcp_keepalives_interval", "10"),
         ("tcp_keepalives_count", "3"),
+        // The same for a request that we gave up. Behind something that is locked, it would keep its place until that
+        // ends, and each new attempt would take one more.
+        ("client_connection_check_interval", "1s"),
     ]);
     // Postgres looks in `pg_temp` first, unless it's written last.
     let looks_in = match database.name() {
