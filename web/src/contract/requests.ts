@@ -237,7 +237,7 @@ export const offerRecovery = (entry: string, company: string, id: string, signal
     address: path`/app/companies/${company}/people/${id}/recovery`,
     statuses: [200],
     fields: ['code', 'ends_at'],
-    errors: ['signed_out', 'other_entry', 'must_change_password', 'not_allowed', 'not_found', 'only_installation', 'code_for_oneself', 'needs_invitation'],
+    errors: ['signed_out', 'other_entry', 'must_change_password', 'not_allowed', 'not_found', 'code_for_oneself', 'needs_invitation'],
     entry, signal,
   })
 
@@ -251,7 +251,7 @@ export const requireNewPassword = (entry: string, company: string, id: string, s
     address: path`/app/companies/${company}/people/${id}/new-password`,
     statuses: [204],
     fields: [],
-    errors: ['signed_out', 'other_entry', 'must_change_password', 'not_allowed', 'not_found', 'only_installation', 'needs_invitation'],
+    errors: ['signed_out', 'other_entry', 'must_change_password', 'not_allowed', 'not_found', 'needs_invitation'],
     entry, signal,
   })
 

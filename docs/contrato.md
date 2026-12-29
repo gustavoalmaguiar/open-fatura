@@ -302,7 +302,6 @@ Um pedido que já tinha começado pode acabar. Quem deixa de ser administrador, 
 | `already_invited` | Há um convite dentro do prazo com esse código, para outro nome ou outro papel | Escolha nossa: o primeiro convidado ficava com um código que não funciona, sem ninguém saber |
 | `invitation_used` | Quis-se retirar um convite que já foi aceite | Escolha nossa |
 | `last_administrator` | Mais ninguém que consiga entrar é administrador. Vale também para dois que saiam ao mesmo tempo: só um consegue | Escolha nossa |
-| `only_installation` | Já não acontece, porque cada empresa tem as suas contas. Vai sair | |
 | `code_for_oneself` | Um administrador pediu um código para si próprio | Escolha nossa: quem apanhasse a sessão aberta ficava com a conta |
 | `needs_invitation` | A pessoa vem de antes de haver nomes de entrada | Escolha nossa |
 
