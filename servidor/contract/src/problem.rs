@@ -281,12 +281,7 @@ field_codes! {
     /// Of a note, before the ones after it that count with it. Our choice (docs/duvidas-at.md, 7.15).
     HasLaterNotes "Há notas mais recentes sobre a mesma fatura que contam com esta. Anule-as primeiro, da última para a primeira.",
     // Only in credit and debit notes.
-    /// Only a warning, in a note for everything that is left. `value` is how much stays, with VAT
-    /// (docs/duvidas-at.md, 7.1).
-    LeavesCents "Pode emitir assim. Pelos arredondamentos, ficam {} euros por creditar.",
-    /// The same, if one more note for everything takes them.
-    CentsForAnotherNote "Pode emitir assim. Ficam {} euros por creditar, e uma segunda nota tira-os.",
-    /// Only a warning, in the same note. `value` has the numbers of the debit notes, which it doesn't take
+    /// Only a warning, in a note for everything that is left. `value` has the numbers of the debit notes, which it doesn't take
     /// (docs/duvidas-at.md, 7.3).
     DebitNotesStay "Esta nota não tira o que as notas de débito acrescentaram. Se o cliente ainda não as pagou, continua a devê-las: {}.",
     NotAnInvoice "Só se podem corrigir faturas. Uma nota errada anula-se.",
@@ -297,6 +292,8 @@ field_codes! {
     ReturnOrDiscount "Diga se as unidades foram devolvidas ou se só o preço muda.",
     NoQuantity "Falta a quantidade a corrigir.",
     ChangesNothing "Não muda nada na fatura. Corrija-o ou retire a linha.",
+    /// Only if the line has a value, and no line has units that come back.
+    TooLittle "Não muda nada na fatura: o valor é inferior a um cêntimo, ou as notas anteriores já o levaram.",
     TooMuchQuantity "É mais do que o que resta da fatura. Baixe a quantidade.",
     PriceTooHigh "O preço é mais alto do que o da fatura. Baixe-o.",
     TooMuchValue "O valor é mais do que o que resta da linha. Baixe-o.",
@@ -320,8 +317,6 @@ impl FieldCode {
                 | Self::DoesNotAddUp
                 | Self::MoreThanOutstanding
                 | Self::BeforeDocument
-                | Self::LeavesCents
-                | Self::CentsForAnotherNote
                 | Self::DebitNotesStay
                 | Self::UnusualVatRate
         )
@@ -336,10 +331,9 @@ impl FieldCode {
         let value = value.unwrap_or("?");
         match self {
             // As people write amounts here. `value` stays as in the rest of the contract.
-            Self::DoesNotAddUp
-            | Self::MoreThanOutstanding
-            | Self::LeavesCents
-            | Self::CentsForAnotherNote => self.text().replace("{}", &value.replace('.', ",")),
+            Self::DoesNotAddUp | Self::MoreThanOutstanding => {
+                self.text().replace("{}", &value.replace('.', ","))
+            }
             Self::UnusualVatRate => self.text().replace("{}", &usual(value)),
             _ => self.text().replace("{}", value),
         }
@@ -407,8 +401,8 @@ pub struct FieldProblem {
     pub field: Option<String>,
     /// What `detail` mentions, to write it in another language: the least number of characters in
     /// `too_short`, the first day in `date_before_last`, the characters in `cannot_print`, the sum of the
-    /// lines in `does_not_add_up`, what is outstanding in `more_than_outstanding`, what stays in
-    /// `leaves_cents` and `cents_for_another_note`, the numbers of the notes in `debit_notes_stay`,
+    /// lines in `does_not_add_up`, what is outstanding in `more_than_outstanding`,
+    /// the numbers of the notes in `debit_notes_stay`,
     /// what would go in the field in `unusual_vat_rate` and the date of the document in `before_document`. In `locked_nif` and `locked_name`, the
     /// characters that the PDF can't write, if any: the text doesn't say them.
     pub value: Option<String>,

@@ -1860,3 +1860,16 @@ fn receipts_come_after_the_invoices_and_match_their_summary() {
         assert!(matches!(saft.invoice(&invoice), Err(SaftError::OutOfOrder)));
     });
 }
+
+/// It was issued when a percentage was worked out in another order. The other amounts of its line are in the file too.
+#[test]
+fn writes_a_line_that_an_older_version_issued() {
+    let issued = line(
+        "0.22874199719693",
+        "3.378620983206",
+        "99.5",
+        VatCategory::Exempt,
+    );
+    let file = write_lines(&[issued]);
+    assert!(file.contains("<CreditAmount>0.0038641625573499786630237879</CreditAmount>"));
+}

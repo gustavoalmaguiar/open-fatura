@@ -93,28 +93,22 @@ impl Notes {
         checked.await.unwrap()
     }
 
-    /// Saves it, sees that it reads as it was written, and issues it. Gives how much it leaves behind.
-    async fn correct(
-        &self,
-        series: Uuid,
-        correction: NoteCorrection,
-    ) -> (Document, Option<String>) {
+    /// Saves it, sees that it reads as it was written, and issues it.
+    async fn correct(&self, series: Uuid, correction: NoteCorrection) -> Document {
         let draft = Uuid::now_v7();
         self.save(series, draft, correction.clone()).await.unwrap();
         let checked = self.check(draft).await;
         assert_eq!(checked.problems, [], "{correction:?}");
         assert_eq!(checked.draft.correction, Some(correction));
-        let mut warnings = checked.warnings.into_iter();
-        let cents = warnings
-            .find(|it| ["leaves_cents", "cents_for_another_note"].contains(&it.code.code()));
         let document = self.it.try_issue(draft).await.unwrap();
         assert_eq!(checked.lines, document.line_amounts());
-        let adds_up = checked.totals.unwrap().lines_add_up;
-        assert_eq!(adds_up, document.lines_add_up());
-        (document, cents.map(|it| it.value.unwrap()))
+        let totals = checked.totals.unwrap();
+        assert_eq!(totals.lines_add_up, document.lines_add_up());
+        assert_eq!(totals.settled, document.settled());
+        document
     }
 
-    async fn everything(&self) -> (Document, Option<String>) {
+    async fn everything(&self) -> Document {
         self.correct(self.credit, ALL).await
     }
 
@@ -177,8 +171,7 @@ async fn a_note_for_everything_is_always_issued() {
         ("2.5", "19.905", "33.33", "NOR", "23"),
     ];
     let it = notes(&sold).await;
-    let (document, cents) = it.everything().await;
-    assert_eq!((document.lines.len(), cents), (3, None));
+    assert_eq!(it.everything().await.lines.len(), 3);
     it.is_over().await;
 
     let it = notes(&sold).await;
@@ -199,37 +192,20 @@ async fn a_note_for_everything_is_always_issued() {
     };
     it.correct(it.credit, vat).await;
     assert_eq!(it.left().await.lines[2].vat_percent, "13");
-    // The rounding of the four notes before it doesn't let this one take the last cent, and it says so.
-    assert_eq!(it.everything().await.1.as_deref(), Some("0.01"));
-    let left = it.left().await;
-    assert!(!left.is_credited());
-    let stays = left.left.iter().map(|tax| (&*tax.base, &*tax.vat));
-    assert_eq!(stays.collect::<Vec<_>>(), [("0.01", "0.00")]);
-    // No other note takes it: there is no price left to lower by that much.
-    let result = it.save(it.credit, Uuid::now_v7(), ALL).await;
-    assert_eq!(refused(result), [("changes_nothing", "lines")]);
+    // It takes the cents that the four notes before it rounded away.
+    it.everything().await;
+    it.is_over().await;
 }
 
 /// docs/duvidas-at.md, 7.1.
 #[tokio::test]
-async fn whoever_takes_everything_knows_which_cents_stay() {
+async fn a_note_for_everything_takes_the_cents_of_the_others() {
     let it = notes(&[("3", "0.333", "0", "NOR", "23")]).await;
-    let mut before = Vec::new();
     for _ in 0..2 {
-        before.push(it.correct(it.credit, returned(1, "1")).await.0);
+        it.correct(it.credit, returned(1, "1")).await;
     }
-    let (last, cents) = it.everything().await;
-    assert_eq!(cents.as_deref(), Some("0.01"));
-    before.push(last);
-    let left = it.left().await;
-    assert_eq!(left.left.len(), 1);
-    assert_eq!((&*left.left[0].base, &*left.left[0].vat), ("0.01", "0.00"));
-    // One note for everything, without the others, leaves nothing.
-    for note in before.iter().rev() {
-        let cancelled = it.it.company.cancel(&it.it.issuer, note.id, "Engano");
-        cancelled.await.unwrap();
-    }
-    assert_eq!(it.everything().await.1, None);
+    let last = it.everything().await;
+    assert_eq!([&last.net, &last.vat], ["0.33", "0.08"]);
     it.is_over().await;
 }
 
@@ -277,12 +253,12 @@ async fn each_line_of_a_note_says_its_amount() {
         ("1", "10", "50", "NOR", "23"),
     ])
     .await;
-    let (note, _) = it.correct(it.credit, returned(1, "1")).await;
+    let note = it.correct(it.credit, returned(1, "1")).await;
     let amounts = note.line_amounts();
     assert_eq!(amounts.len(), 1);
     assert_eq!(amounts[0].net.as_deref(), Some("0.34"));
     assert_eq!(amounts[0].corrected_vat, None);
-    let (note, _) = it.correct(it.credit, less(2, "1", "2")).await;
+    let note = it.correct(it.credit, less(2, "1", "2")).await;
     assert_eq!(note.line_amounts()[0].net.as_deref(), Some("2.00"));
 }
 
@@ -303,7 +279,7 @@ async fn each_line_of_a_note_of_vat_says_what_it_corrects() {
         lines: lines.collect(),
         price_without_vat: false,
     };
-    let (note, _) = it.correct(it.credit, correction).await;
+    let note = it.correct(it.credit, correction).await;
     let amounts = note.line_amounts();
     assert!(amounts.iter().all(|it| it.net.is_none()));
     let mut corrected: Vec<_> = amounts
@@ -338,6 +314,60 @@ async fn an_invoice_worth_less_than_a_cent_can_be_credited() {
 }
 
 /// A price that never ends, over many units (the last one alone would cost more than in the invoice).
+/// The database multiplies without losing a digit, not even the zeros of a discount of 0.00, and the engine only has
+/// room for 28.
+#[tokio::test]
+async fn whatever_is_issued_can_be_credited() {
+    for (line, returned, less) in [
+        // The three amounts have as many digits as they can together.
+        (("2.3333333333333335", "8.130081301"), "1", "0.1"),
+        (
+            ("12.333333333333333", "6.123456789"),
+            "0.333333333",
+            "1.1234567891",
+        ),
+        (("0.3333333333333333333333333", "1"), "0.1", "0.123456789"),
+        (("1", "0.3333333333333333333333333"), "0.5", "0.1"),
+        // The largest total that the QR code takes.
+        (("1", "8130081300812.99"), "0.123456789", "0.0999999999"),
+        (("8130081300812.99", "1"), "0.12", "0.0999999999"),
+    ] {
+        let (quantity, price) = line;
+        let it = notes(&[(quantity, price, "0.00", "NOR", "23.00")]).await;
+        it.correct(
+            it.credit,
+            change(1, returned, NoteChange::Returned { unit_value: None }),
+        )
+        .await;
+        let by = Some(less.into());
+        it.correct(it.credit, change(1, "0.2", NoteChange::Less { by }))
+            .await;
+        it.everything().await;
+        it.is_over().await;
+    }
+}
+
+/// After these units, the value of the ones that are left has more digits than the engine takes. The invoice looked
+/// credited, with most of it still to credit.
+#[tokio::test]
+async fn an_invoice_with_value_left_is_never_over() {
+    let it = notes(&[("6.1", "67917.951", "33.3333", "INT", "13")]).await;
+    for (units, value) in [
+        // The first ones for what they cost.
+        ("2.033333333", None),
+        ("2.0333333333333333", Some("15092.886")),
+    ] {
+        let unit_value = value.map(str::to_string);
+        let returned = NoteChange::Returned { unit_value };
+        it.correct(it.credit, change(1, units, returned)).await;
+    }
+    let left = it.left().await;
+    assert_eq!(left.left[0].base, "153444.34");
+    assert!(!left.is_credited());
+    it.everything().await;
+    it.is_over().await;
+}
+
 #[tokio::test]
 async fn a_long_line_can_be_credited_in_full() {
     let it = notes(&[("12395", "0.271", "0", "NOR", "23")]).await;
@@ -349,7 +379,7 @@ async fn a_long_line_can_be_credited_in_full() {
 #[tokio::test]
 async fn a_note_over_a_note_is_never_saved() {
     let it = notes(&[("4", "10", "0", "NOR", "23")]).await;
-    let (note, _) = it.correct(it.credit, returned(1, "1")).await;
+    let note = it.correct(it.credit, returned(1, "1")).await;
     let it = Notes {
         invoice: note.id,
         ..it
@@ -378,7 +408,7 @@ async fn says_what_is_left_of_an_invoice() {
         lines(&it.left().await),
         [is("4", "36", Some("9")), second.clone()]
     );
-    let (first, _) = it.correct(it.credit, returned(1, "1")).await;
+    let first = it.correct(it.credit, returned(1, "1")).await;
     assert_eq!(
         lines(&it.left().await),
         [is("3", "27", Some("9")), second.clone()]

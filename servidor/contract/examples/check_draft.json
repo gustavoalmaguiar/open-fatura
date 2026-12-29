@@ -52,7 +52,8 @@
       "net": "485.83",
       "vat": "105.65",
       "gross": "591.48",
-      "lines_add_up": true
+      "lines_add_up": true,
+      "settled": null
     }
   }
 }

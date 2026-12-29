@@ -730,12 +730,11 @@ pub enum NoteCorrection {
     Vat(NoteVat),
 }
 
-/// If it's the first note of the invoice, it always leaves it at zero. After others, some cents may stay,
-/// because each note is rounded. Then the check says how many, with `cents_for_another_note` if one more note
-/// takes them, and with `leaves_cents` if it doesn't.
+/// It leaves the invoice at zero, because it takes the cents that the notes before it rounded away. Only in an
+/// invoice with a thousand lines or so, each with hundreds of thousands of units, can some cents stay.
 ///
-/// When someone returns the last units of an invoice, suggest this instead of one more note with lines: fewer
-/// notes leave fewer cents.
+/// When someone returns the last units of an invoice, suggest this instead of one more note with lines: nobody has
+/// to write how many are left.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(deny_unknown_fields)]
@@ -1016,7 +1015,7 @@ pub struct DraftCheck {
     pub to_confirm: Vec<Warning>,
     /// One for each line of the draft, in the same order. Even if other lines have something wrong.
     pub lines: Vec<LineAmounts>,
-    /// `null` while they can't be calculated.
+    /// `null` while they can't be calculated, and in a note with a line that asks for more than what is left.
     pub totals: Option<Totals>,
 }
 
@@ -1064,6 +1063,19 @@ pub struct Totals {
     /// are rounded one by one, and the totals only after adding up the lines of each rate. The screen says so
     /// (docs/contrato.md).
     pub lines_add_up: bool,
+    /// Only in a credit note that takes the cents that the ones before it rounded away. The screen says it in the
+    /// words of the PDF (docs/contrato.md).
+    pub settled: Option<Settled>,
+}
+
+/// How many cents a credit note has more than its lines, or less if it's below zero. If both are zero, the cents
+/// only go from one VAT rate to another.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct Settled {
+    /// Without VAT.
+    pub net: Decimal,
+    pub vat: Decimal,
 }
 
 /// What is charged in one region at one VAT rate.

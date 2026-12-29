@@ -6,7 +6,7 @@ use crate::issue::{FINAL_CONSUMER, FINAL_CONSUMER_NIF, IssueError, Issuer, qr_me
 use crate::receipt::{IssuedReceipt, Receipt, StoredReceipt};
 use crate::saft::decimal;
 use open_fatura_motor::saft::{Address, Customer, InvoiceType, SaftError};
-use open_fatura_motor::{Decimal, printed_characters, to_cents};
+use open_fatura_motor::{Decimal, parse_decimal, printed_characters, to_cents};
 use open_fatura_servidor_protocol::printing::{
     LARGEST_PDF, LONGEST_REASON, PATIENCE, PROGRAMS, REFUSED, Row as SheetRow, Sheet, is_whole,
 };
@@ -576,6 +576,7 @@ fn sheet(document: &Document, notices: Vec<String>) -> Result<Sheet, IssueError>
         // Decreto-Lei n.º 71/2013, annex, article 6(1).
         reasons.push("IVA - regime de caixa".to_string());
     }
+    reasons.extend(settled_cents(document));
     let mut taxes = vec![["Taxa", "Base", "IVA"].map(str::to_string).to_vec()];
     for tax in &document.taxes {
         let rate = rate(&tax.vat_percent, &tax.tax_region)?;
@@ -804,6 +805,35 @@ impl<'a> Carried<'a> {
 fn add(sum: Decimal, value: Decimal) -> Result<Decimal, SaftError> {
     sum.checked_add(value)
         .ok_or(SaftError::InvalidField("NetTotal"))
+}
+
+/// Why the totals of a credit note aren't the ones of its lines, if it took the cents that the notes before it
+/// rounded away (docs/duvidas-at.md, 7.1). Whoever gets the note may add up the lines. It says in words which way
+/// each amount goes, because no document has negative values (2.2.6).
+fn settled_cents(document: &Document) -> Option<String> {
+    let settled = document.settled()?;
+    let told = |cents: &str, of: &str| {
+        let cents = parse_decimal(cents)?;
+        let way = if cents > Decimal::ZERO {
+            "a mais"
+        } else {
+            "a menos"
+        };
+        (!cents.is_zero()).then(|| format!("{} {way} no {of}", money(cents.abs())))
+    };
+    let cents = [
+        told(&settled.net, "valor sem IVA"),
+        told(&settled.vat, "IVA"),
+    ];
+    let cents: Vec<_> = cents.into_iter().flatten().collect();
+    let settles =
+        "Esta nota acerta os cêntimos que as notas anteriores da mesma fatura arredondaram";
+    Some(if cents.is_empty() {
+        // One rate can have a cent more, and another one a cent less.
+        format!("{settles}, entre taxas de IVA.")
+    } else {
+        format!("{settles}: {}.", cents.join(" e "))
+    })
 }
 
 /// With its unit. The space between them can end a line, and so can the ones in the unit.

@@ -628,7 +628,8 @@ impl Issuer {
         let saved: Option<Json<SavedDraft>> = row.try_get("saved")?;
         let shown: Option<Json<Draft>> = row.try_get("shown")?;
         match (saved, shown) {
-            (Some(Json(saved)), Some(Json(shown))) => {
+            (Some(Json(saved)), Some(Json(mut shown))) => {
+                shown.read_so_far(&mut tx).await?;
                 let correction = match invoice.flatten() {
                     Some(invoice) => chosen(&mut tx, &saved.content, invoice).await?,
                     None => None,

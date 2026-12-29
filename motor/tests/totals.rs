@@ -561,3 +561,97 @@ fn what_a_line_costs_does_not_depend_on_its_vat() {
     assert_eq!(to_cents(line_net(&second).unwrap()).to_string(), "0.44");
     assert_eq!(totals([&first, &second]).unwrap().net.to_string(), "1.00");
 }
+
+/// The lines with as many digits as there are. A version that no longer works out one of these can't write the SAF-T
+/// file of whoever issued it. Lines can be added here, but never taken out. The nets come from another program, with
+/// fractions.
+#[test]
+fn what_was_issued_can_always_be_worked_out_again() {
+    for (quantity, price, discount, net) in [
+        // Only by multiplying first by the percentage, as before.
+        (
+            "0.22874199719693",
+            "3.378620983206",
+            "99.5",
+            "0.0038641625573499786630237879",
+        ),
+        (
+            "1.53644626894",
+            "0.190903109108452",
+            "87.5",
+            "0.03666404621484085065238511",
+        ),
+        (
+            "0.2408054667708926",
+            "2.5119290263",
+            "0.5",
+            "0.6018618104651576276303760031",
+        ),
+        (
+            "0.4626030724058756",
+            "0.1946802754",
+            "99.5",
+            "0.0004502984676843100119307012",
+        ),
+        (
+            "0.305150358377122",
+            "0.39283741429",
+            "0.5",
+            "0.1192751053657627699360140131",
+        ),
+        // Only by turning the percentage into a factor first.
+        (
+            "12.19200127907286",
+            "8.50814189799",
+            "20",
+            "82.98502152226197659831804112",
+        ),
+        (
+            "3.758970373533",
+            "8.22419790311132",
+            "0",
+            "30.91451626386767388328069356",
+        ),
+        (
+            "12.8838355240797571",
+            "2.5310171364",
+            "50",
+            "16.30460424700247003022478422",
+        ),
+        (
+            "12.8252138362934648",
+            "8.515346128",
+            "0",
+            "109.2111349816535813563842944",
+        ),
+        // In both ways.
+        (
+            "3.97172755435063",
+            "8.02276503845",
+            "0",
+            "31.8642369652927565567317235",
+        ),
+        (
+            "12.204999989405725",
+            "2.171373719",
+            "0.5",
+            "26.369108136303915344675568625",
+        ),
+        (
+            "12.17724038246",
+            "0.3680809792434",
+            "50",
+            "2.241105282229075768715382",
+        ),
+        (
+            "1.55378198834",
+            "2.50831030591516",
+            "87.5",
+            "0.4871709218123213710186543",
+        ),
+    ] {
+        let line = line(quantity, price, discount, "0");
+        assert_eq!(line_net(&line), Ok(dec(net)), "{quantity} x {price}");
+        assert_eq!(totals(&[line]).unwrap().net, to_cents(dec(net)));
+    }
+}

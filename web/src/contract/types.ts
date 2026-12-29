@@ -587,7 +587,7 @@ export type DraftCheck = {
    */
   lines: Array<LineAmounts>,
   /**
-   * `null` while they can't be calculated.
+   * `null` while they can't be calculated, and in a note with a line that asks for more than what is left.
    */
   totals: Totals | null,
 };
@@ -797,8 +797,6 @@ export type FieldCode = "required"
   | "original_was_printed"
   | "has_notes"
   | "has_later_notes"
-  | "leaves_cents"
-  | "cents_for_another_note"
   | "debit_notes_stay"
   | "not_an_invoice"
   | "invoice_cancelled"
@@ -808,6 +806,7 @@ export type FieldCode = "required"
   | "return_or_discount"
   | "no_quantity"
   | "changes_nothing"
+  | "too_little"
   | "too_much_quantity"
   | "price_too_high"
   | "too_much_value"
@@ -843,8 +842,8 @@ export type FieldProblem = {
   /**
    * What `detail` mentions, to write it in another language: the least number of characters in
    * `too_short`, the first day in `date_before_last`, the characters in `cannot_print`, the sum of the
-   * lines in `does_not_add_up`, what is outstanding in `more_than_outstanding`, what stays in
-   * `leaves_cents` and `cents_for_another_note`, the numbers of the notes in `debit_notes_stay`,
+   * lines in `does_not_add_up`, what is outstanding in `more_than_outstanding`,
+   * the numbers of the notes in `debit_notes_stay`,
    * what would go in the field in `unusual_vat_rate` and the date of the document in `before_document`. In `locked_nif` and `locked_name`, the
    * characters that the PDF can't write, if any: the text doesn't say them.
    */
@@ -1157,12 +1156,11 @@ export type NoteDifference = {
 };
 
 /**
- * If it's the first note of the invoice, it always leaves it at zero. After others, some cents may stay,
- * because each note is rounded. Then the check says how many, with `cents_for_another_note` if one more note
- * takes them, and with `leaves_cents` if it doesn't.
+ * It leaves the invoice at zero, because it takes the cents that the notes before it rounded away. Only in an
+ * invoice with a thousand lines or so, each with hundreds of thousands of units, can some cents stay.
  *
- * When someone returns the last units of an invoice, suggest this instead of one more note with lines: fewer
- * notes leave fewer cents.
+ * When someone returns the last units of an invoice, suggest this instead of one more note with lines: nobody has
+ * to write how many are left.
  */
 export type NoteEverything = {
   /**
@@ -2015,6 +2013,18 @@ export type Sessions = {
   unanswered: Array<string>,
 };
 
+/**
+ * How many cents a credit note has more than its lines, or less if it's below zero. If both are zero, the cents
+ * only go from one VAT rate to another.
+ */
+export type Settled = {
+  /**
+   * Without VAT.
+   */
+  net: Decimal,
+  vat: Decimal,
+};
+
 export type SignIn = {
   login: string,
   password: Secret,
@@ -2065,6 +2075,11 @@ export type Totals = {
    * (docs/contrato.md).
    */
   lines_add_up: boolean,
+  /**
+   * Only in a credit note that takes the cents that the ones before it rounded away. The screen says it in the
+   * words of the PDF (docs/contrato.md).
+   */
+  settled: Settled | null,
 };
 
 /**

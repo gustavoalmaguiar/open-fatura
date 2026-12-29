@@ -847,6 +847,7 @@ export const examples = {
         "gross": "591.48",
         "lines_add_up": true,
         "net": "485.83",
+        "settled": null,
         "taxes": [
           {
             "base": "35.83",
@@ -956,6 +957,7 @@ export const examples = {
         "gross": "591.48",
         "lines_add_up": true,
         "net": "485.83",
+        "settled": null,
         "taxes": [
           {
             "base": "35.83",
@@ -1120,6 +1122,7 @@ export const examples = {
         "gross": "55.35",
         "lines_add_up": true,
         "net": "45.00",
+        "settled": null,
         "taxes": [
           {
             "base": "45.00",

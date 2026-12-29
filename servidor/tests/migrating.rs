@@ -138,7 +138,7 @@ async fn receipts_without_a_signature_stop_the_update() {
 /// in the hash.
 #[tokio::test]
 async fn withholdings_without_a_document_stop_the_update() {
-    let server = before_migration("0025_withheld_lines.sql").await;
+    let server = before_migration("0026_withheld_lines.sql").await;
     let mut admin = server.connect(ADMIN).await;
     let withheld = "set session_replication_role = replica;
         insert into receipt_withholdings (company_id, receipt_id, line_number, kind, description, amount)

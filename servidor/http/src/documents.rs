@@ -9,7 +9,7 @@ use crate::refusals::{confirmed, refused, refused_cancellation};
 use base64ct::{Base64, Encoding};
 use open_fatura_servidor::{
     Access, CancelRequest, Cancellation, DocumentReference, DocumentTax, IssueError, Issued,
-    Issuer, LineAmounts, Page, PrintRequest, Printed, PrintingProgram, ShownDocument,
+    Issuer, LineAmounts, Page, PrintRequest, Printed, PrintingProgram, Settled, ShownDocument,
 };
 use open_fatura_servidor_contract as contract;
 use open_fatura_servidor_contract::{Day, Decimal};
@@ -82,6 +82,13 @@ pub(crate) fn tax(tax: DocumentTax) -> Result<contract::Tax, Failure> {
         base: Decimal(tax.base),
         vat: Decimal(tax.vat),
     })
+}
+
+pub(crate) fn settled(it: Settled) -> contract::Settled {
+    contract::Settled {
+        net: Decimal(it.net),
+        vat: Decimal(it.vat),
+    }
 }
 
 /// What is left to correct in an invoice.
@@ -220,6 +227,7 @@ pub(crate) fn document(shown: ShownDocument) -> Result<contract::Document, Failu
     });
     let line_amounts = document.line_amounts();
     let lines_add_up = document.lines_add_up();
+    let settles = document.settled();
     let taxes = document.taxes.into_iter().map(tax);
     let kind = document.document_number.split(' ').next();
     Ok(contract::Document {
@@ -249,6 +257,7 @@ pub(crate) fn document(shown: ShownDocument) -> Result<contract::Document, Failu
             vat: Decimal(document.vat),
             gross: Decimal(document.gross),
             lines_add_up,
+            settled: settles.map(settled),
         },
         lines: document
             .lines

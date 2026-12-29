@@ -75,6 +75,7 @@ async fn agree(it: &Setup, draft: Uuid) -> (DraftCheck, Option<Document>) {
             );
             assert_eq!(checked.lines, document.line_amounts());
             assert_eq!(totals.lines_add_up, document.lines_add_up());
+            assert_eq!(totals.settled, document.settled());
             (checked, Some(document))
         }
         Err(
@@ -948,38 +949,157 @@ async fn a_long_note_does_not_take_long() {
     );
 }
 
-/// Each note rounds its own total, so the last one may not fit (docs/duvidas-at.md, 7.1).
+/// The last note shows the cents that it takes from the ones before it, and they are the ones that it's issued
+/// with (docs/duvidas-at.md, 7.1). If another one is issued in between, someone has to look again.
 #[tokio::test]
-async fn says_that_the_rounding_does_not_fit() {
+async fn shows_the_cents_that_a_note_settles() {
     let mut it = setup().await;
     let draft = it.company.draft(&mut it.app).await;
     run(
         &mut it,
-        "update draft_lines set quantity = 3, unit_price = 0.335, discount_percent = 0",
+        "update draft_lines set quantity = 3, unit_price = 0.333, discount_percent = 0",
     )
     .await;
     run(&mut it, "delete from draft_lines where line_number = 3").await;
     let invoice = it.try_issue(draft).await.unwrap();
     let notes = it.company.add_series(&mut it.app, "NC", "N").await;
-    let unit = [(1, "1", "0.335")];
-    for _ in 0..2 {
-        let note = it.company.note(&mut it.app, notes, invoice.id, &unit).await;
-        assert!(agree(&it, note).await.1.is_some());
-    }
-    let note = it.company.note(&mut it.app, notes, invoice.id, &unit).await;
-    let (checked, _) = agree(&it, note).await;
-    assert_eq!(told(&checked.problems), [("too_much_in_total", 0, "lines")]);
+    let unit = [(1, "1", "0.333")];
+    let first = it.company.note(&mut it.app, notes, invoice.id, &unit).await;
+    let second = it.company.note(&mut it.app, notes, invoice.id, &unit).await;
+    // Alone, each of them would have the same.
+    let seen = check(&it, second).await;
+    let totals = |checked: &DraftCheck| {
+        let totals = checked.totals.clone().unwrap();
+        (totals.net, totals.vat, totals.lines_add_up)
+    };
+    assert_eq!(totals(&seen), ("0.33".into(), "0.08".into(), true));
+    let settled = |checked: &DraftCheck| {
+        let settled = checked.totals.clone().unwrap().settled;
+        settled.map(|it| (it.net, it.vat))
+    };
+    assert_eq!(settled(&seen), None);
+    assert!(agree(&it, first).await.1.is_some());
+    assert!(matches!(
+        issue(&it, &seen).await,
+        Err(IssueError::DraftChanged)
+    ));
+    let (checked, document) = agree(&it, second).await;
+    assert_eq!(told(&checked.warnings), []);
+    assert_eq!(totals(&checked), ("0.34".into(), "0.07".into(), false));
+    // The same that the PDF says in words.
+    assert_eq!(settled(&checked), Some(("0.01".into(), "-0.01".into())));
+    assert_eq!(document.unwrap().lines[0].unit_price, "0.333");
+}
 
-    // Something missing somewhere else doesn't hide it.
-    run(&mut it, "update drafts set correction_reason = null").await;
-    let (checked, _) = agree(&it, note).await;
-    assert_eq!(
-        told(&checked.problems),
-        [
-            ("required", 0, "corrects.reason"),
-            ("too_much_in_total", 0, "lines")
-        ]
-    );
+/// The lines of a note may not add up to its total without any other note, and they may do it when the note
+/// settles something. The screen can't guess one from the other.
+#[tokio::test]
+async fn settling_is_not_the_same_as_not_adding_up() {
+    let mut it = setup().await;
+    let notes = it.company.add_series(&mut it.app, "NC", "N").await;
+    for (price, returned, expected) in [
+        (
+            "0.335",
+            [&[(1, "1"), (2, "1")][..], &[(1, "1")]],
+            [(false, None), (true, None)],
+        ),
+        (
+            "0.002",
+            [&[(1, "54")], &[(1, "1")]],
+            [(true, None), (true, Some(("0.00", "0.01")))],
+        ),
+    ] {
+        let draft = it.company.draft(&mut it.app).await;
+        run(
+            &mut it,
+            &format!(
+                "update draft_lines set quantity = 55, unit_price = {price}, discount_percent = 0,
+                     vat_category = 'NOR', vat_percent = 23, exemption_code = null
+                     where draft_id = '{draft}'"
+            ),
+        )
+        .await;
+        let invoice = it.try_issue(draft).await.unwrap();
+        for (lines, (adds_up, settled)) in returned.into_iter().zip(expected) {
+            let lines: Vec<_> = lines
+                .iter()
+                .map(|(line, units)| (*line, *units, price))
+                .collect();
+            let note = it
+                .company
+                .note(&mut it.app, notes, invoice.id, &lines)
+                .await;
+            let (checked, document) = agree(&it, note).await;
+            assert!(document.is_some());
+            let totals = checked.totals.unwrap();
+            let found = totals.settled.as_ref();
+            let found = found.map(|it| (it.net.as_str(), it.vat.as_str()));
+            assert_eq!((totals.lines_add_up, found), (adds_up, settled), "{price}");
+        }
+    }
+}
+
+/// Units that come back count even without a cent. A lower price that takes nothing isn't a note, not even if the
+/// notes before it are what already took its cent.
+#[tokio::test]
+async fn a_lower_price_that_takes_nothing_is_not_issued() {
+    let mut it = setup().await;
+    let draft = it.company.draft(&mut it.app).await;
+    run(
+        &mut it,
+        "update draft_lines set quantity = 4, unit_price = 0.006 where line_number = 1",
+    )
+    .await;
+    let invoice = it.try_issue(draft).await.unwrap();
+    let notes = it.company.add_series(&mut it.app, "NC", "N").await;
+    // By itself, each unit is a cent. Two of them are still only one, and three are two.
+    for (returned, issued) in [(true, true), (false, false), (true, true), (false, true)] {
+        let unit = [(1, "1", "0.006")];
+        let note = it.company.note(&mut it.app, notes, invoice.id, &unit).await;
+        run(
+            &mut it,
+            &format!(
+                "update draft_lines set units_returned = {returned} where draft_id = '{note}'"
+            ),
+        )
+        .await;
+        let (checked, document) = agree(&it, note).await;
+        assert_eq!(document.is_some(), issued);
+        if !issued {
+            assert_eq!(told(&checked.problems), [("too_little", 1, "unit_price")]);
+        }
+    }
+}
+
+/// The base is over, and the last unit still takes a cent of VAT. The check and the database have to agree that the
+/// invoice wasn't credited in full, and then that it was.
+#[tokio::test]
+async fn the_last_cent_of_vat_is_still_left() {
+    let mut it = setup().await;
+    let draft = it.company.draft(&mut it.app).await;
+    let cheap = "delete from draft_lines where line_number = 3;
+        update draft_lines set quantity = 3, unit_price = 0.008, discount_percent = 0";
+    run(&mut it, cheap).await;
+    let invoice = it.try_issue(draft).await.unwrap();
+    let notes = it.company.add_series(&mut it.app, "NC", "N").await;
+    for (units, expected) in [
+        ("2", Some(["0.02", "0.00"])),
+        ("1", Some(["0.00", "0.01"])),
+        ("1", None),
+    ] {
+        let lines = [(1, units, "0.008")];
+        let note = it
+            .company
+            .note(&mut it.app, notes, invoice.id, &lines)
+            .await;
+        let (checked, document) = agree(&it, note).await;
+        let found = document.as_ref().map(|it| [&*it.net, &*it.vat]);
+        assert_eq!(found, expected);
+        let is_over = told(&checked.problems)
+            .iter()
+            .any(|it| it.0 == "already_credited");
+        assert_eq!(is_over, expected.is_none());
+    }
 }
 
 /// The quantity and the price fit, but a discount already took some of the value.
@@ -1010,6 +1130,25 @@ async fn says_which_line_has_no_value_left() {
             ("too_much_quantity", 3, "quantity"),
         ]
     );
+    assert_eq!(checked.totals, None);
+
+    // It asks for something, but nothing is left of that line. That isn't changing nothing.
+    let rest = it
+        .company
+        .note(&mut it.app, notes, invoice.id, &[(2, "10", "90")]);
+    let rest = rest.await;
+    assert!(agree(&it, rest).await.1.is_some());
+    let note = it
+        .company
+        .note(&mut it.app, notes, invoice.id, &[(2, "1", "5")]);
+    let note = note.await;
+    run(&mut it, only_a_discount).await;
+    let (checked, _) = agree(&it, note).await;
+    assert_eq!(
+        told(&checked.problems),
+        [("too_much_value", 1, "unit_price")]
+    );
+    assert_eq!(checked.totals, None);
 }
 
 /// A rule that only the database has still shows before issuing.
@@ -1431,7 +1570,7 @@ async fn an_unfinished_line_may_still_change_something() {
     let lines = [(1, "0.0001", "0.01"), (2, "0.0001", "0.01")];
     let note = it.company.note(&mut it.app, notes, invoice.id, &lines);
     let note = note.await;
-    let nothing = ("changes_nothing", "unit_price");
+    let nothing = ("too_little", "unit_price");
     for (change, expected) in [
         (
             "update draft_lines set units_returned = case line_number when 1 then false end",

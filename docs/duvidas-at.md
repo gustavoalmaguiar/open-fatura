@@ -283,20 +283,15 @@ Por agora, não contamos com isso. O ecrã avisa antes de descarregar, e o nome 
 
 ## Pedido 7: notas de crédito e de débito
 
-**7.1. O que se faz ao cêntimo que sobra, ou que falta, quando se credita uma fatura às partes?** Cada nota arredonda o seu total. Três unidades a 0,335 euros dão 1,01, e três notas de uma unidade dão 1,02. O Despacho manda controlar as notas parciais "face às quantidades e valores" da fatura (3.2.7), mas não fala do arredondamento.
-Por agora, as notas nunca passam a base nem o IVA da fatura: a última é recusada até o preço baixar, e o que falta fica por creditar. Pode ser mais do que um cêntimo. Numa fatura de 10 unidades a 1,33 euros com IVA a 23%, dez notas de uma unidade deixam 0,13 euros por creditar. Nos recibos parciais do IVA de caixa, a AT deixa acertar a diferença no último, com um IVA um cêntimo ao lado da conta (pergunta frequente 2797). Não sabemos se isso vale para as notas de crédito. Está em `servidor/migrations/0005_vat.sql`.
-Pode acontecer que nenhuma nota consiga fechar a fatura. Três unidades a 0,333 euros, com IVA a 23%, dão 1,00 e 0,23. Depois de duas devoluções de uma unidade, restam 0,34 e 0,07. A última unidade daria 0,33 e 0,08, e o IVA passava o que resta. Baixando o preço, a nota leva 0,33 e 0,07, e fica 0,01 euros por creditar.
-Medimo-lo a 28 de dezembro de 2026 com o código do programa e faturas inventadas de uma linha: 20 000 por cada taxa e cada precisão do preço, com uma a três devoluções parciais em cada uma. A primeira percentagem é a das faturas em que a nota que credita tudo deixa cêntimos. A segunda é a parte dessas que uma segunda nota ainda fecha:
-
-| Preços | Sem IVA | IVA a 6% | IVA a 13% | IVA a 23% |
-|---|---|---|---|---|
-| Ao cêntimo | 0% | 35,7%, e 45,7% dessas | 34,1%, e 42,0% | 31,4%, e 36,0% |
-| À milésima | 15,2%, e nenhuma | 44,9%, e 31,2% dessas | 42,4%, e 28,2% | 40,1%, e 23,2% |
-
-No pior caso ficaram 0,21 euros. Uma só nota com tudo, sem outras antes, deixa sempre a fatura a zero.
-A leitura contrária, por analogia com a pergunta 2797, é a nota que fecha a fatura levar exatamente a base e o IVA que restam, mesmo que o IVA fique ao lado da conta. Não a seguimos, porque nenhuma fonte o diz para as notas de crédito.
-Por agora, quem escolhe creditar tudo leva o máximo que estas regras deixam, e a verificação diz quanto fica, e se uma segunda nota o tira. A nota pode sair assim. Anular as notas anteriores e fazer uma só não é saída: só se anula o que foi "invalidamente emitido" (pergunta frequente 2764), e uma devolução que aconteceu não o foi. Está em `servidor/src/note.rs`.
-Numa nota só de IVA, cada linha leva a diferença que faz no total da sua taxa. Se não restar mais nada à taxa antiga, sai todo o IVA que lá estava.
+**7.1. O que se faz ao cêntimo que sobra, ou que falta, quando se credita uma fatura às partes?** Três unidades a 0,335 euros dão 1,01. Se cada nota arredondasse só o seu total, três notas de uma unidade davam 1,02. O Despacho manda controlar as notas parciais "face às quantidades e valores" da fatura (3.2.7), mas não fala do arredondamento.
+O mais próximo que a AT nos respondeu é a [3.4](#pedido-3-arredondamento-e-ordem-dos-documentos): mais do que duas casas em todos os valores, menos no total com IVA (`GrossTotal`). Evita erros a somar linhas, mas esse total vai sempre ao cêntimo em cada nota, e a resposta não fala de notas parciais.
+Nos recibos parciais do IVA de caixa, a AT deixa acertar a diferença no último, com um IVA um cêntimo ao lado da conta (pergunta frequente 2797). **Usar o mesmo nas notas de crédito é leitura nossa:** nenhuma fonte o diz.
+Não encontrámos na Portaria n.º 302/2016 uma regra que ligue os totais de um documento à soma das suas linhas, e o esquema oficial aceita a diferença. Isso não prova que a AT aceite o cêntimo.
+Por agora, em cada taxa, a nota leva o arredondado de tudo o que fica creditado, menos o que as notas anteriores que ainda contam já levaram. O mesmo para o IVA. O preço e as quantidades ficam os da fatura. A nota pode por isso ter um cêntimo a mais ou a menos do que as suas linhas, e o PDF explica-o. Nunca fica abaixo de zero, porque os documentos não têm valores negativos (2.2.6). Com preços abaixo do cêntimo, a base pode acabar antes do IVA: em três unidades a 0,008 euros, com IVA a 23%, as duas primeiras levam os 0,02 da base, e a terceira só os 0,01 de IVA. Está em `motor/src/totals.rs`.
+Medimo-lo a 28 de dezembro de 2026 com faturas inventadas, 8000 por caso, com notas anuladas pelo meio. Quando uma nota leva o que resta das linhas, a soma de todas dá a fatura, na base, no IVA e no total. Se alguma for anulada depois, só volta a dar com a nota seguinte. Em cada taxa, a nota fica a menos de um cêntimo da conta das suas linhas, e até 2,3 cêntimos se houve anulações.
+A leitura contrária é cada nota arredondar só as suas linhas. Foi o que fizemos antes: a última nota era recusada até se baixar o preço, e numa fatura de 10 unidades a 1,33 euros, creditada uma a uma, ficavam 0,13 euros por creditar.
+Medimos também o que acontece com mais casas na base e no IVA, como a 3.4 pede: o total de 12% a 22% das notas continua a precisar de um cêntimo de acerto.
+Se a AT responder que cada nota se arredonda sozinha, falta saber o que fazer quando a última passa o total da fatura.
 
 **7.2. Um abatimento no preço conta para a quantidade creditada?** O Código do IVA separa a devolução de mercadorias dos abatimentos e descontos (artigo 78.º, n.º 2). O Despacho manda controlar as quantidades e os valores (3.2.7), mas não diz como em cada caso, e o SAF-T não tem um campo que os distinga.
 Por agora, não conta. Cada linha de uma nota de crédito diz se as unidades foram devolvidas. Só essas gastam quantidade, e as duas gastam valor. No SAF-T, um desconto sai com as unidades a que se aplica e o que se tirou ao preço de cada uma.
@@ -314,7 +309,7 @@ Por agora, uma nota está sempre no regime da fatura, e essa nota especial não 
 Por agora, não. Uma nota de débito só aumenta o preço das unidades que estão na fatura. As que faltaram vão noutra fatura.
 
 **7.7. Uma fatura está "totalmente retificada" quando já não tem valor, ou só quando também não há unidades por devolver?** O Despacho proíbe notas de crédito sobre documentos "já totalmente retificados" (3.3.7), sem dizer o que isso é. Muda o que se faz quando o cliente devolve uma oferta depois de creditado o resto.
-Por agora, basta não ter valor. Numa fatura toda gratuita, contam as unidades. Se só o IVA foi todo creditado, a fatura ainda tem valor, e aceita outras notas.
+Por agora, basta não ter valor nem IVA. Um cêntimo de IVA que falte ainda se pode creditar, mesmo que a base já esteja a zero ([7.1](#pedido-7-notas-de-crédito-e-de-débito)). Numa fatura toda gratuita, contam as unidades. Se só o IVA foi todo creditado, a fatura ainda tem valor, e aceita outras notas.
 
 **7.8. Com que taxa sai no SAF-T uma nota só de IVA, quando a venda não devia ter imposto?** A AT manda pôr a taxa "que deve ser aplicada" e tirar daí a base: `TaxBase = imposto / (taxa × quantidade)` (pergunta frequente 2958). Se 1000 euros saíram a 23% e deviam ser isentos, há 230 euros a devolver, e nenhuma base vezes 0% dá 230. O esquema também não deixa pôr o motivo de isenção ao lado de uma taxa que não seja zero, e o Ofício-Circulado n.º 25131/2026 pede a menção "IVA - autoliquidação" na nota (exemplo 8), mas não fala do SAF-T.
 Por agora, neste caso vai a taxa que foi cobrada: 23%, com uma base de 1000. O motivo é obrigatório e fica para o documento impresso. Nos outros casos vai a taxa certa, como a AT pede, mesmo que a base não seja a da venda: de 23% para 6%, os 170 euros a devolver dão uma base de 2833,33. Está em `motor/src/totals.rs`, em `filed_under`.

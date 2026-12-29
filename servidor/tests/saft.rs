@@ -234,6 +234,67 @@ async fn corrections_of_vat_fit_in_the_official_schema() {
     assert_eq!(codes, ["INT", "ISE", "NOR", "RED"]);
 }
 
+/// `NetTotal` can be some cents away from the lines, if the note takes the ones that others rounded away
+/// (docs/duvidas-at.md, 7.1). The schema says nothing about it, and neither does the Portaria. One of these has
+/// VAT and no base.
+#[tokio::test]
+async fn notes_that_settle_cents_fit_in_the_official_schema() {
+    let mut it = setup().await;
+    let date = "2026-03-01";
+    let notes = it.company.add_series(&mut it.app, "NC", "N").await;
+    let rates = [("NOR", "23"), ("INT", "13"), ("RED", "6")];
+    let mut expected = Vec::new();
+    for (sold, returned, count, last) in [
+        (("3", "0.333"), ["1", "1"], 1, ["0.34", "0.07"]),
+        (("3", "0.333"), ["1", "1"], 2, ["0.68", "0.12"]),
+        (("3", "0.333"), ["1", "1"], 3, ["1.02", "0.14"]),
+        (("55", "0.002"), ["54", "1"], 1, ["0.00", "0.01"]),
+    ] {
+        let draft = it.company.draft(&mut it.app).await;
+        // The first line is of something else, so that the invoice still has some value.
+        let mut change = "delete from draft_lines where line_number = 3;".to_string();
+        for (line, (category, percent)) in (2..).zip(&rates[..count]) {
+            change += &format!(
+                "insert into draft_lines (company_id, draft_id, line_number, product_id, quantity,
+                         unit_price, vat_category, vat_percent)
+                     select company_id, draft_id, {line}, product_id, {}, {}, '{category}', {percent}
+                     from draft_lines where line_number = 1;",
+                sold.0, sold.1
+            );
+        }
+        change +=
+            "update draft_lines set vat_category = 'NS', vat_percent = 0, exemption_code = 'M99'
+            where line_number = 1";
+        let invoice = issue_draft(&mut it, draft, date, &change).await;
+        for (units, is_last) in returned.into_iter().zip([false, true]) {
+            let lines: Vec<_> = (2..)
+                .take(count)
+                .map(|line| (line, units, sold.1))
+                .collect();
+            let note = it
+                .company
+                .note(&mut it.app, notes, invoice.id, &lines)
+                .await;
+            let note = issue_draft(&mut it, note, date, "").await;
+            if is_last {
+                assert_eq!([&note.net, &note.vat], last);
+                expected.push(note);
+            }
+        }
+    }
+    let (_, text) = export(&it, YEAR).await.unwrap();
+    let invoices = all(&text, "Invoice");
+    for note in &expected {
+        let number = format!("<InvoiceNo>{}</InvoiceNo>", note.document_number);
+        let exported = invoices.iter().find(|it| it.contains(&number)).unwrap();
+        let price = &note.lines[0].unit_price;
+        assert_eq!(all(exported, "DebitAmount"), vec![price; note.lines.len()]);
+        assert_eq!(all(exported, "NetTotal"), [&note.net]);
+        assert_eq!(all(exported, "TaxPayable"), [&note.vat]);
+        assert_eq!(all(exported, "GrossTotal"), [&note.gross]);
+    }
+}
+
 /// The table of taxes has the rate that a note goes under, and not the other one.
 #[tokio::test]
 async fn the_file_has_no_rate_that_it_does_not_use() {
