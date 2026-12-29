@@ -225,8 +225,13 @@ fn issued_amount(line: &MotorLine) -> Option<Decimal> {
 
 /// Whether the amounts of the lines, as they show, give the total. Each line is rounded by itself, and the
 /// totals only after adding up the lines of each rate, so they can be some cents apart. The lines of a note that
-/// corrects only the VAT show that VAT, and the others show what they cost.
-pub(crate) fn lines_add_up(lines: &[LineAmounts], net: Decimal, vat: Decimal) -> bool {
+/// corrects only the VAT show that VAT, and the others show what they cost. If a note settles exactly what is missing,
+/// it already says so.
+pub(crate) fn lines_add_up(
+    lines: &[LineAmounts],
+    sums: &Totals,
+    settled: Option<&Settled>,
+) -> bool {
     let corrects_vat = lines.iter().any(|it| it.corrected_vat.is_some());
     let shown = |it: &LineAmounts| {
         let amount = if corrects_vat {
@@ -239,7 +244,10 @@ pub(crate) fn lines_add_up(lines: &[LineAmounts], net: Decimal, vat: Decimal) ->
     let sum = lines
         .iter()
         .try_fold(Decimal::ZERO, |sum, it| sum.checked_add(shown(it)?));
-    sum == Some(to_cents(if corrects_vat { vat } else { net }))
+    let total = to_cents(if corrects_vat { sums.vat } else { sums.net });
+    let missing = sum.and_then(|sum| total.checked_sub(sum));
+    let settles = settled.map(|it| it.cents()[0]);
+    missing.is_some_and(|it| it.is_zero() || Some(it) == settles)
 }
 
 /// The cents of a credit note that come from the ones before it, and not from its lines (docs/duvidas-at.md, 7.1).
@@ -251,18 +259,33 @@ pub struct Settled {
     pub gross: String,
 }
 
+impl Settled {
+    /// Of the base, of the VAT, and of the total.
+    fn cents(&self) -> [Decimal; 3] {
+        [&self.net, &self.vat, &self.gross].map(|it| parse_decimal(it).unwrap_or_default())
+    }
+}
+
 /// Whether the amounts that show, each one rounded to cents, give the ones below them: the rates give the base and the
 /// VAT, and those two give the total. The total comes from the exact amounts (Despacho n.º 8632/2014, 2.6.7), so whoever
-/// adds up what shows can be a cent away.
-pub(crate) fn totals_add_up(sums: &Totals) -> bool {
+/// adds up what shows can be a cent away. As in the lines, what a note settles is already said.
+pub(crate) fn totals_add_up(sums: &Totals, settled: Option<&Settled>) -> bool {
     let of = |amount: fn(&TaxSummary) -> Decimal| {
         let mut rates = sums.taxes.iter().map(|it| to_cents(amount(it)));
         rates.try_fold(Decimal::ZERO, Decimal::checked_add)
     };
     let [net, vat] = [sums.net, sums.vat].map(to_cents);
+    let shown = net.checked_add(vat);
+    // What it settles in the total, and doesn't show in the other two.
+    let settles = settled
+        .map(|it| it.cents())
+        .map(|[net, vat, gross]| gross - net - vat);
     of(|it| it.base) == Some(net)
         && of(|it| it.vat) == Some(vat)
-        && net.checked_add(vat) == Some(sums.gross)
+        && [Some(Decimal::ZERO), settles]
+            .into_iter()
+            .flatten()
+            .any(|cents| shown.and_then(|it| it.checked_add(cents)) == Some(sums.gross))
 }
 
 /// `None` if the totals are what the lines give by themselves. `is_exact` is [`Document::is_exact`]. If it isn't, each
@@ -420,13 +443,15 @@ impl Document {
 
     /// Whether what the lines show gives the total that was signed.
     pub fn lines_add_up(&self) -> bool {
-        let amounts = parse_decimal(&self.net).zip(parse_decimal(&self.vat));
-        amounts.is_some_and(|(net, vat)| lines_add_up(&self.line_amounts(), net, vat))
+        let lines = self.line_amounts();
+        let sums = self.motor_totals();
+        sums.is_ok_and(|sums| lines_add_up(&lines, &sums, self.settled().as_ref()))
     }
 
     /// Whether the rates, the base and the VAT, as they show, give the total that was signed.
     pub fn totals_add_up(&self) -> bool {
-        self.motor_totals().is_ok_and(|it| totals_add_up(&it))
+        self.motor_totals()
+            .is_ok_and(|it| totals_add_up(&it, self.settled().as_ref()))
     }
 
     /// Whether only its total was rounded.
@@ -670,7 +695,7 @@ mod tests {
                 vat,
                 gross,
             };
-            assert_eq!(totals_add_up(&sums), expected, "{rates:?}");
+            assert_eq!(totals_add_up(&sums, None), expected, "{rates:?}");
         }
     }
 

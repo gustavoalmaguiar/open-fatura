@@ -213,14 +213,17 @@ impl Issuer {
             problems: found.problems,
             warnings,
             to_confirm,
-            totals: sums.map(|sums| DraftTotals {
-                taxes: DocumentTax::all(&sums),
-                net: sums.net.to_string(),
-                vat: sums.vat.to_string(),
-                gross: sums.gross.to_string(),
-                lines_add_up: lines_add_up(&lines, sums.net, sums.vat),
-                totals_add_up: totals_add_up(&sums),
-                settled: settled(&shown.motor_lines().unwrap_or_default(), &sums, true),
+            totals: sums.map(|sums| {
+                let settled = settled(&shown.motor_lines().unwrap_or_default(), &sums, true);
+                DraftTotals {
+                    taxes: DocumentTax::all(&sums),
+                    net: sums.net.to_string(),
+                    vat: sums.vat.to_string(),
+                    gross: sums.gross.to_string(),
+                    lines_add_up: lines_add_up(&lines, &sums, settled.as_ref()),
+                    totals_add_up: totals_add_up(&sums, settled.as_ref()),
+                    settled,
+                }
             }),
             lines,
             draft: open,

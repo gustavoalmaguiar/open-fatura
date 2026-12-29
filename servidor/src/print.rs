@@ -1034,10 +1034,15 @@ fn told_cents(settled: &Settled, in_cents: bool) -> String {
 }
 
 /// Whoever adds up what the page shows can be a cent away from the total. The page of an older document didn't say it.
+/// The total of a note that settles something isn't the one of its lines, so there it only says that they are rounded.
 fn exact_total(document: &Document) -> Result<Option<String>, IssueError> {
-    let adds_up =
-        !document.is_exact() || document.lines_add_up() && totals_add_up(&document.motor_totals()?);
+    let settled = document.settled();
+    let adds_up = !document.is_exact()
+        || document.lines_add_up() && totals_add_up(&document.motor_totals()?, settled.as_ref());
     Ok((!adds_up).then(|| {
+        if settled.is_some() {
+            return "Os valores que aqui se mostram estão arredondados ao cêntimo.".into();
+        }
         "Os totais são calculados com os valores exatos. Podem diferir em cêntimos da soma dos valores \
          que aqui se mostram, que estão arredondados."
             .into()

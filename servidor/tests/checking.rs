@@ -1030,8 +1030,10 @@ async fn settling_is_not_the_same_as_not_adding_up() {
             "0.335",
             [&[(1, "1"), (2, "1")][..], &[(1, "1")]],
             [
+                // 0.34 twice, and the base is 0.67.
                 (false, Some(("0.00", "0.01"))),
-                (false, Some(("-0.01", "0.00"))),
+                // 0.34, and the base is 0.33. What it settles already explains it.
+                (true, Some(("-0.01", "0.00"))),
             ],
         ),
         (

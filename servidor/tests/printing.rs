@@ -509,10 +509,57 @@ async fn a_note_says_which_cents_it_settles() {
                     &page,
                     &[&format!("{settles}: {shown}"), &format!("Total {total} €")],
                 );
-                // Whoever adds up what the page shows is a cent short.
-                assert_has(&page, &["Os totais são calculados com os valores exatos."]);
+                // It already says where the cent comes from, and the total isn't the one of the exact lines.
+                assert!(!page.contains("valores exatos"), "{page}");
+                assert!(!page.contains("arredondados ao cêntimo"), "{page}");
             }
         }
+    }
+}
+
+/// What the note settles may not explain everything. The other cents come from what shows being rounded.
+#[tokio::test]
+async fn a_note_that_settles_can_also_have_rounded_amounts() {
+    let mut it = printer().await;
+    let company = it.it.company.clone();
+    let series = company.add_series(&mut it.it.app, "NC", "N").await;
+    let settles = "Esta nota acerta os cêntimos para que as notas somem o total da fatura: 0,01 € a mais no total.";
+    let rounded = "Os valores que aqui se mostram estão arredondados ao cêntimo.";
+    let line =
+        |units, price, category, rate| ["Consultoria", units, price, "0", category, rate, "", ""];
+    for (lines, before, shown) in [
+        // The lines show 0.05 and 0.86, and the base 0.92.
+        (
+            [
+                line("2", "0.054", "RED", "6"),
+                line("3", "0.863", "RED", "6"),
+            ],
+            1,
+            ["0,05 €", "0,86 €", "Total sem IVA 0,92 €"],
+        ),
+        // The rates show 0.00 and 0.07 of VAT, and the total has 0.08.
+        (
+            [
+                line("4", "0.016", "RED", "6"),
+                line("3", "0.572", "INT", "13"),
+            ],
+            0,
+            ["6% 0,02 € 0,00 €", "13% 0,57 € 0,07 €", "IVA 0,08 €"],
+        ),
+    ] {
+        let invoice = it.invoice(&lines).await;
+        let units = [(1, "1", lines[0][2]), (2, "1", lines[1][2])];
+        let mut last = None;
+        for _ in 0..=before {
+            let note = company
+                .note(&mut it.it.app, series, invoice.id, &units)
+                .await;
+            last = Some(it.it.try_issue(note).await.unwrap());
+        }
+        let page = it.print(&last.unwrap()).await;
+        assert_has(&page, &[&format!("{settles} {rounded}")]);
+        assert_has(&page, &shown);
+        assert!(!page.contains("valores exatos"), "{page}");
     }
 }
 

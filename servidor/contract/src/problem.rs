@@ -294,7 +294,7 @@ field_codes! {
     /// Only a warning, in a credit note. `value` has how much, from two cents (docs/duvidas-at.md, 7.1).
     BaseMoves "O valor sem IVA desta nota fica a {} € da soma das linhas, para as notas somarem o total da fatura. O total está certo, e este aviso não impede a emissão.",
     /// Only a warning, in a credit note. `value` has how much, from half a cent (docs/duvidas-at.md, 7.1).
-    VatDoesNotFit "Esta nota leva menos {} € de IVA do que faltava, porque não cabe no que resta da fatura. O total está certo, e este aviso não impede a emissão. Se for a última nota, esse IVA não se recupera: diga-o ao contabilista.",
+    VatDoesNotFit "Fica por creditar {} € de IVA, que já não cabe nesta fatura. Se for a última nota, já não o recupera: diga-o ao contabilista. Este aviso não impede a emissão.",
     NotAnInvoice "Só se podem corrigir faturas. Uma nota errada anula-se.",
     InvoiceCancelled "A fatura foi anulada, e já não se corrige.",
     AlreadyCredited "A fatura já foi creditada por inteiro.",

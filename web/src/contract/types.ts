@@ -2085,12 +2085,12 @@ export type Totals = {
   /**
    * `false` if the amounts of the lines, as they show, don't give the total to the cent. Nothing is wrong: they
    * are rounded one by one, and the totals only after adding up the lines of each rate. The screen says so
-   * (docs/contrato.md).
+   * (docs/contrato.md). What `settled` explains by itself doesn't count.
    */
   lines_add_up: boolean,
   /**
    * `false` if the rates, the base and the VAT, as they show, don't give the total to the cent. Nothing is wrong
-   * here either, and the screen says so.
+   * here either, and the screen says so. What `settled` explains by itself doesn't count.
    */
   totals_add_up: boolean,
   /**
