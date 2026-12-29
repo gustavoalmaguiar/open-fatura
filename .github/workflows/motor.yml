@@ -4,7 +4,11 @@ name: Motor
 on:
   pull_request:
   push:
+    # Not in the other branches: that would count for a pull request, without `main`.
     branches: [main]
+  # For by-hand.yml, which gives other names to these jobs. Started by hand from here, they would have the ones that
+  # `main` requires.
+  workflow_call:
 
 permissions:
   contents: read

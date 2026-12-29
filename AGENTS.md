@@ -123,6 +123,15 @@ scripts/test_ci_jobs.py
 scripts/ci_jobs.py test server
 ```
 
+**Antes de abrir o pull request**, quem mantém o projeto pode pedir os mesmos testes para um ramo que já enviou. O ramo tem de ter o `.github/workflows/by-hand.yml`: se for mais antigo, junta-lhe primeiro a `main`.
+
+```sh
+gh workflow run by-hand.yml --ref <ramo>
+gh run list --workflow by-hand.yml --branch <ramo>
+```
+
+Corre o ramo tal como está, e o pull request corre-o já junto com a `main`. Por isso **não conta para o pull request**, que volta a correr tudo. Não inclui o CodeQL, as regras dos commits nem o guia de instalação.
+
 Contrato entre o servidor e os ecrãs. Os ficheiros de `web/src/contract/` são gerados pelos testes: não os alteres à mão. Se mudares `servidor/contract/`, gera-os outra vez com o primeiro comando. O resto está em [docs/contrato.md](docs/contrato.md).
 
 ```sh

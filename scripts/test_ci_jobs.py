@@ -21,7 +21,10 @@ import ci_jobs  # noqa: E402
 
 # The one that no other waits for. GitHub shows it by itself.
 ALONE = ["browser"]
-WORKFLOW = (HERE.parent / ".github" / "workflows" / "motor.yml").read_text()
+WORKFLOWS = {file.name: file.read_text() for file in (HERE.parent / ".github" / "workflows").glob("*.y*ml")}
+WORKFLOW = WORKFLOWS["motor.yml"]
+# What the rules of `main` require in GitHub, without what is between brackets.
+REQUIRED = ["Browser", "CodeQL", "Rules", "Tests"]
 
 
 def verdict(needs):
@@ -190,6 +193,41 @@ class Workflow(unittest.TestCase):
         self.assertEqual(re.findall(r"(?m)^ +(?:- )?if:.*", job), ["    if: always()"])
         self.assertIn(f"    needs: [{', '.join(ci_jobs.JOBS)}]\n", job)
         self.assertIn("NEEDS: ${{ toJSON(needs) }}\n        run: scripts/ci_jobs.py verdict\n", job)
+
+
+class ByHand(unittest.TestCase):
+    """A pull request is tested already merged with `main`, and a request by hand isn't."""
+
+    def events(self, text):
+        found = re.search(r"(?m)^on:\n((?: .*\n|\n)+)", text)
+        self.assertIsNotNone(found)
+        return dict(re.findall(r"(?m)^  (\w+):.*\n((?:    .*\n|\n)*)", found[1]))
+
+    def names(self, text):
+        names = re.findall(r"(?m)^    name: (.+)$", text.split("\njobs:\n")[1])
+        return {name.split(" (")[0] for name in names}
+
+    def test_what_main_requires_never_comes_from_a_branch_alone(self):
+        found = []
+        for file, text in WORKFLOWS.items():
+            required = self.names(text).intersection(REQUIRED)
+            found += required
+            with self.subTest(file):
+                events = self.events(text)
+                # GitHub counts it for a pull request with the same commit.
+                if "push" in events:
+                    self.assertRegex(events["push"], r"(?m)^    branches: \[main\]$")
+                if required:
+                    self.assertIn("pull_request", events)
+                    self.assertNotIn("workflow_dispatch", events)
+        self.assertEqual(sorted(found), REQUIRED)
+
+    def test_by_hand_runs_the_same_with_other_names(self):
+        text = WORKFLOWS["by-hand.yml"]
+        self.assertEqual(list(self.events(text)), ["workflow_dispatch"])
+        jobs = text.split("\njobs:\n")[1]
+        self.assertEqual(jobs, "  motor:\n    name: By hand\n    uses: ./.github/workflows/motor.yml\n")
+        self.assertIn("workflow_call", self.events(WORKFLOW))
 
 
 if __name__ == "__main__":
