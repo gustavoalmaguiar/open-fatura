@@ -1332,6 +1332,14 @@ async fn nobody_is_told_to_create_a_missing_company_again() {
     let reason = refused.err().unwrap();
     assert!(reason.contains(&company.id.to_string()), "{reason}");
     assert!(!reason.contains("create-company"), "{reason}");
+    // Nobody knows which ones are missing.
+    fs::write(outside.companies.as_ref().unwrap(), "0123").unwrap();
+    let refused = Companies::open(&outside, common::producer()).await;
+    let reason = refused.err().unwrap();
+    assert!(
+        reason.contains("linha 1") && reason.contains("não as crie outra vez"),
+        "{reason}"
+    );
 }
 
 /// A file that only answers when someone writes in it, as in a disk that stopped.

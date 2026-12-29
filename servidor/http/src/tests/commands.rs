@@ -1128,6 +1128,16 @@ async fn no_company_is_created_while_one_is_missing() {
     );
     let (result, said) = desk.run(Name::ListCompanies, &["--json"], "").await;
     assert!(result.unwrap_err().contains(&lost.to_string()) && said.is_empty());
+    // Half a line could be of one that is missing.
+    fs::write(desk.list(), "0123").unwrap();
+    let (result, _) = desk.run(Name::ListCompanies, &["--json"], "").await;
+    assert!(result.unwrap_err().contains("linha 1"));
+    let (result, said) = desk.run(Name::ListCompanies, &[], "").await;
+    result.unwrap();
+    assert!(
+        said.contains("linha 1") && said.contains("599999993"),
+        "{said}"
+    );
     // An installation from before the file still sees its companies.
     fs::remove_file(desk.list()).unwrap();
     desk.run(Name::ListCompanies, &["--json"], "")

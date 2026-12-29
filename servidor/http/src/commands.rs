@@ -661,7 +661,7 @@ impl Terminal<'_> {
         let Some(path) = &self.companies else {
             return Ok(BTreeSet::new());
         };
-        listed::read(path).map_err(|reason| format!("{reason} {NOTHING_DONE}"))
+        listed::read(path)
     }
 
     async fn create_company(
@@ -675,7 +675,9 @@ impl Terminal<'_> {
         if let Some(path) = &self.companies {
             listed::can_add(path).map_err(|reason| format!("{reason} {NOTHING_DONE}"))?;
         }
-        let listed = self.listed()?;
+        let listed = self
+            .listed()
+            .map_err(|reason| format!("{reason} {NOTHING_DONE}"))?;
         let found = databases::find(database).await?;
         let company = match &options.from {
             Some(path) => read_file(path)?,
@@ -1131,7 +1133,19 @@ impl Terminal<'_> {
         database: &Database,
     ) -> Result<(), String> {
         // An installation from before this file has to see its companies, to write them there.
-        let should_be = self.listed().unwrap_or_default();
+        let is_new = |path: &PathBuf| path.try_exists().is_ok_and(|it| !it);
+        let should_be = match self.companies.as_ref().is_some_and(is_new) {
+            true => Ok(BTreeSet::new()),
+            false => self.listed(),
+        };
+        let should_be = match should_be {
+            Err(reason) if options.json => return Err(reason),
+            Err(reason) => {
+                self.say(&reason)?;
+                BTreeSet::new()
+            }
+            Ok(should_be) => should_be,
+        };
         let found = databases::find(database).await?;
         let missing = missing(&found, &should_be);
         let companies = &found.companies;

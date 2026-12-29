@@ -128,29 +128,41 @@ pub(crate) struct Count {
     /// Why nobody counted.
     pub not_counted: Option<String>,
     unread: Unread,
+    /// The lost ones that already are in the log, and whether it said that they could be one that can't be read.
+    told: BTreeMap<Uuid, bool>,
 }
 
 /// A line for the log.
 #[derive(Debug, PartialEq, Eq)]
 enum News {
     Back(Uuid),
-    Lost(Uuid),
+    /// Whether it could be one of the databases that can't be read.
+    Lost(Uuid, bool),
     NotListed(Uuid),
     NotCounted(String),
 }
 
 impl Count {
     /// What the log doesn't have yet, or everything that is wrong if `all`.
-    fn news(&self, before: &Self, there: &BTreeSet<Uuid>, all: bool) -> Vec<News> {
+    fn news(&mut self, before: &Self, there: &BTreeSet<Uuid>, all: bool) -> Vec<News> {
         let mut news = Vec::new();
-        // Nobody heard about the ones that could still be in a database that was only busy.
-        if before.unread != Unread::ForNow {
-            news.extend(before.lost.intersection(there).map(|it| News::Back(*it)));
+        self.told = before.told.clone();
+        for company in there {
+            if self.told.remove(company).is_some() {
+                news.push(News::Back(*company));
+            }
         }
-        if self.unread != Unread::ForNow {
-            let is_new = |it: &&Uuid| !before.lost.contains(it) || before.unread != self.unread;
-            let lost = self.lost.iter().filter(|it| all || is_new(it));
-            news.extend(lost.map(|it| News::Lost(*it)));
+        self.told.retain(|it, _| self.lost.contains(it));
+        // Any of them could be in a database that is only busy, and then nobody has to do anything. But one can be busy
+        // for days, so whoever looks at the log hears about them the next day.
+        let is_first = *before == Self::default();
+        if self.unread != Unread::ForNow || (all && !is_first) {
+            let is_unread = self.unread != Unread::None;
+            for company in &self.lost {
+                if self.told.insert(*company, is_unread) != Some(is_unread) || all {
+                    news.push(News::Lost(*company, is_unread));
+                }
+            }
         }
         let is_new = |it: &&Uuid| !before.not_listed.contains(it);
         let not_listed = self.not_listed.iter().filter(|it| all || is_new(it));
@@ -254,7 +266,17 @@ impl Companies {
                      linhas delas do ficheiro.",
                     lost.join("\n")
                 ),
-                true => NONE.into(),
+                true => match found
+                    .counted
+                    .as_ref()
+                    .and_then(|(_, it)| it.not_counted.as_ref())
+                {
+                    Some(reason) if companies.list.is_some() => format!(
+                        "{reason}\nTambém não há nenhuma base de dados. Se já houve empresas aqui, não as crie outra vez: \
+                         traga as bases de dados delas. Se nunca houve: open-fatura create-company"
+                    ),
+                    _ => NONE.into(),
+                },
                 false => Vec::from_iter(reasons).join("\n\n"),
             });
         }
@@ -463,16 +485,17 @@ impl Companies {
             (Ok(listed), Err(reason)) => (&listed - &there, BTreeSet::new(), Some(reason)),
             (Err(reason), _) => (&before.lost - &there, BTreeSet::new(), Some(reason)),
         };
-        let count = Count {
+        let mut count = Count {
             lost,
             not_listed,
             not_counted,
             unread,
+            told: BTreeMap::new(),
         };
         for news in count.news(&before, &there, all) {
             match news {
                 News::Back(company) => log::company_back(company),
-                News::Lost(company) => log::company_lost(company, unread == Unread::Some),
+                News::Lost(company, is_unread) => log::company_lost(company, is_unread),
                 News::NotListed(company) => log::company_not_listed(company),
                 News::NotCounted(reason) => log::nobody_counts(&reason),
             }
@@ -917,34 +940,45 @@ mod tests {
 
     #[test]
     fn the_log_only_has_what_is_new() {
-        let lost = |it: u128| News::Lost(Uuid::from_u128(it));
+        let id = Uuid::from_u128;
+        let lost = |it: u128| News::Lost(id(it), false);
+        let maybe = |it: u128| News::Lost(id(it), true);
         let none = BTreeSet::new();
-        let (nothing, two) = (Count::default(), count(&[1, 2], Unread::None));
-        assert_eq!(two.news(&nothing, &none, false), [lost(1), lost(2)]);
-        assert_eq!(two.news(&two, &none, false), []);
-        assert_eq!(two.news(&two, &none, true), [lost(1), lost(2)]);
-        // One came back, and nobody repeats the other.
-        let back = BTreeSet::from([Uuid::from_u128(1)]);
-        let one = count(&[2], Unread::None);
-        assert_eq!(
-            one.news(&two, &back, false),
-            [News::Back(Uuid::from_u128(1))]
-        );
-        // A database that is only busy could be theirs. Until it can be read, nobody tells anyone to do something.
-        let busy = count(&[1, 2], Unread::ForNow);
+        let nothing = Count::default();
+        let mut two = count(&[1, 2], Unread::None);
+        assert_eq!(two.news(&nothing, &none, true), [lost(1), lost(2)]);
+        let mut again = count(&[1, 2], Unread::None);
+        assert_eq!(again.news(&two, &none, false), []);
+        assert_eq!(again.news(&two, &none, true), [lost(1), lost(2)]);
+        // One came back, also while another database is busy, and nobody repeats the other.
+        let back = BTreeSet::from([id(1)]);
+        let mut busy = count(&[1, 2], Unread::ForNow);
+        assert_eq!(busy.news(&two, &none, false), []);
+        let mut one = count(&[2], Unread::None);
+        assert_eq!(one.news(&busy, &back, false), [News::Back(id(1))]);
+
+        // A database that is only busy could be theirs. Nobody tells anyone to do something, until a day passes.
+        let mut busy = count(&[1, 2], Unread::ForNow);
         assert_eq!(busy.news(&nothing, &none, true), []);
+        let mut later = count(&[1, 2], Unread::ForNow);
+        assert_eq!(later.news(&busy, &none, true), [maybe(1), maybe(2)]);
+        let mut one = count(&[2], Unread::None);
         assert_eq!(one.news(&busy, &back, false), [lost(2)]);
-        // What to do is another thing when some can't be read.
-        let unread = count(&[1, 2], Unread::Some);
-        assert_eq!(two.news(&unread, &none, false), [lost(1), lost(2)]);
-        let broken = Count {
+        // What to do is another thing when all of them can be read.
+        let mut unread = count(&[1, 2], Unread::Some);
+        assert_eq!(unread.news(&nothing, &none, true), [maybe(1), maybe(2)]);
+        let mut read = count(&[1, 2], Unread::None);
+        assert_eq!(read.news(&unread, &none, false), [lost(1), lost(2)]);
+
+        let mut broken = Count {
             not_counted: Some("x".into()),
             ..Count::default()
         };
+        let before = broken.clone();
         assert_eq!(
             broken.news(&nothing, &none, false),
             [News::NotCounted("x".into())]
         );
-        assert_eq!(broken.news(&broken, &none, false), []);
+        assert_eq!(broken.news(&before, &none, false), []);
     }
 }

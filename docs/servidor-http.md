@@ -248,21 +248,22 @@ open-fatura create-company --from empresa.json --yes --code-file codigo
 
 ### Uma empresa que desaparece
 
-Uma base de dados apagada, ou que ficou para trás ao mudar de máquina, não deixa sinal nenhum no Postgres. Por isso, a lista das empresas que deve haver está fora dele, em `OPEN_FATURA_COMPANIES`: um ficheiro de texto com um identificador por linha, sem nomes nem NIF.
+Uma base de dados apagada, ou que ficou para trás ao mudar de máquina, não deixa sinal nenhum no Postgres. Por isso, a lista das empresas que deve haver está fora dele, em `OPEN_FATURA_COMPANIES`: um ficheiro de texto com um identificador por linha, sem nomes nem NIF. O que estiver na mesma linha, a seguir ao identificador, é ignorado.
 
 | Caso | O que acontece |
 |---|---|
 | Está no ficheiro e não há base de dados | Os registos dizem qual falta, ao arrancar e uma vez por dia, e avisam quando voltar. As outras trabalham, e quem tentar entrar nessa pelo endereço recebe `company_unavailable`. Pelo NIF, `wrong_credentials`, como sempre |
 | Faltam todas | O `serve` não arranca, e diz quais são |
 | Falta alguma e corres o `create-company` | Não cria nenhuma, porque a que falta pode já ter esse NIF |
-| Há também uma base que não se consegue ler | Pode ser essa. **Não reponhas nenhuma cópia antes de saber:** com a original e a cópia, a empresa não abre em nenhuma |
+| Falta alguma e corres o `list-companies` | Diz quais são. Com `--json` falha, para a lista não parecer completa |
+| Há também uma base que não se consegue ler | Os registos dizem que pode ser essa. Se a base só estiver ocupada, só o dizem ao fim de um dia. **Não reponhas nenhuma cópia antes de saber:** com a original e a cópia, a empresa não abre em nenhuma |
 | Está na base de dados e não no ficheiro | Trabalha como as outras. Os registos pedem que juntes a linha, com o identificador já escrito |
 | O ficheiro não existe, não responde ou tem uma linha estragada | Os registos dizem-no, e todas trabalham |
 
 **Quando faltar uma:**
 
 1. Se mudou de nome ou ficou noutro servidor, traga-se essa. Nada se perdeu.
-2. Se só houver uma cópia, repõe-na e [encerra as séries em uso antes de emitir](#o-que-isto-não-resolve), ou os números repetem-se. A empresa abre em cerca de um minuto, por isso faz as duas coisas com o `serve` parado.
+2. Se só houver uma cópia, podes repô-la para a consultar, mas **não emitas nada nela**. Era preciso encerrar primeiro as séries em uso, ou [os números repetem-se](#o-que-isto-não-resolve), e ainda não há um comando para isso. Só há dados inventados: para voltar a emitir, [começa de novo](#outra-empresa).
 3. Se a apagaste ou puseste de lado de propósito, tira a linha dela do ficheiro. O aviso acaba em cerca de um minuto.
 
 **Numa instalação que já existia,** cria primeiro o ficheiro vazio, com `touch`, e reinicia o `serve`: os registos dizem que linhas lhe faltam. Quem corre o `create-company` tem de poder escrever nele, e quem corre o `serve` só precisa de o ler. Se o `create-company` não conseguir juntar a empresa, diz a linha que falta e acaba com `4`.
