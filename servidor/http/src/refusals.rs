@@ -82,7 +82,6 @@ pub(crate) fn refused(error: IssueError, company: Uuid) -> Failure {
         IssueError::OriginalWasPrinted => {
             invalid_field("original_printed", FieldCode::OriginalWasPrinted)
         }
-        IssueError::OriginalNotPrinted => invalid_field("original_printed", FieldCode::Invalid),
         IssueError::HasCorrections => invalid_field("", FieldCode::HasNotes),
         IssueError::HasReceipts => invalid_field("", FieldCode::HasReceipts),
         IssueError::HasLaterNotes => invalid_field("", FieldCode::HasLaterNotes),
@@ -113,8 +112,6 @@ pub(crate) fn refused_cancellation(error: IssueError, company: Uuid, reason: &st
             Some(("original_recovered", FieldCode::OriginalNotRecovered))
         }
         IssueError::OriginalWasPrinted => Some(("original_printed", FieldCode::OriginalWasPrinted)),
-        // No screen sends this: it's what they read in the document.
-        IssueError::OriginalNotPrinted => Some(("original_printed", FieldCode::Invalid)),
         IssueError::Invalid(_) => None,
         _ => return refused(error, company),
     };
@@ -541,12 +538,6 @@ mod tests {
                 IssueError::OriginalWasPrinted,
                 "x",
                 FieldCode::OriginalWasPrinted,
-                "/original_printed",
-            ),
-            (
-                IssueError::OriginalNotPrinted,
-                "x",
-                FieldCode::Invalid,
                 "/original_printed",
             ),
             (invalid(), " ", FieldCode::Required, "/reason"),

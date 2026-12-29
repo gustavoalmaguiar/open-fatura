@@ -185,11 +185,9 @@ async fn someone_has_to_say_that_the_customer_has_no_original() {
         original_recovered: recovered,
         ..company.cancel_request(document.id, REASON)
     };
-    // Nobody can have seen it leave before it did.
-    for recovered in [false, true] {
-        let result = it.issuer.cancel(of(true, recovered)).await;
-        assert!(matches!(result, Err(IssueError::OriginalNotPrinted)));
-    }
+    // Whoever says that it left also has to say that it's back, even if nobody knew.
+    let result = it.issuer.cancel(of(true, false)).await;
+    assert!(matches!(result, Err(IssueError::OriginalNotRecovered)));
     let takes = company.takes_original(document.id);
     company.run(&mut it.app, &takes).await.unwrap();
     let result = it.issuer.cancel(of(true, false)).await;
@@ -202,6 +200,26 @@ async fn someone_has_to_say_that_the_customer_has_no_original() {
     assert_eq!(
         company.get::<String>(&mut it.app, log).await,
         "chefe: the customer doesn't have the original"
+    );
+}
+
+/// A backup from before the original left doesn't know about it, but the person does.
+#[tokio::test]
+async fn whoever_knows_that_the_original_left_is_heard() {
+    let mut it = setup().await;
+    let document = it.issue().await;
+    let company = it.company.clone();
+    let request = CancelRequest {
+        original_printed: true,
+        original_recovered: true,
+        ..company.cancel_request(document.id, REASON)
+    };
+    it.issuer.cancel(request).await.unwrap();
+    let log = "select (details ->> 'confirmed') || ', ' || (details ->> 'original') from audit_log
+        where action = 'cancelled a document'";
+    assert_eq!(
+        company.get::<String>(&mut it.app, log).await,
+        "the customer doesn't have the original, not in this log"
     );
 }
 
@@ -733,6 +751,17 @@ async fn the_database_refuses_cancellations_out_of_place() {
         .await
         .map(drop)
         .unwrap();
+    let next = it.issue().await;
+    let takes = it.company.takes_original(next.id);
+    it.company.run(&mut it.app, &takes).await.unwrap();
+    let next = Cancellation {
+        document_id: next.id,
+        ..new
+    };
+    let chefe = &it.company.chefe;
+    let error = it.company.run_as(chefe, &mut it.app, &save(&next, 0)).await;
+    let said = message(error.unwrap_err());
+    assert!(said.contains("nobody said where the original is"), "{said}");
 }
 
 /// Each function runs with the privileges of the owner of the tables.

@@ -6,7 +6,7 @@
 //! content, which is also in the log, finds what the signature doesn't cover.
 
 use crate::access::{Session, begin_for, set_session};
-use crate::cancel::{check_in_saft, check_original};
+use crate::cancel::{IS_PRINTED, check_in_saft, check_original};
 use crate::document::{kind_of, sha256};
 use crate::integrity::{self, Keys, Problem, snapshot, unless_changed};
 use crate::issue::{
@@ -304,7 +304,7 @@ pub struct CancelReceiptRequest<'a> {
     pub receipt: Uuid,
     /// Up to 50 characters. It goes in SAF-T.
     pub reason: &'a str,
-    /// Whether the user saw that someone already had the original.
+    /// Whether the user saw that someone already had the original, or says so.
     pub original_printed: bool,
     /// The user says that the original never got to the customer, or came back (docs/duvidas-at.md, 5.13). Only
     /// if there is one.
@@ -1559,13 +1559,12 @@ impl Issuer {
         if row.try_get("stopped")? {
             return Err(IssueError::Stopped);
         }
-        check_original(
-            &mut tx,
-            receipt,
-            request.original_printed,
-            request.original_recovered,
-        )
-        .await?;
+        let was_printed = sqlx::query_scalar(IS_PRINTED)
+            .bind(receipt)
+            .fetch_one(&mut *tx)
+            .await?;
+        let (seen, recovered) = (request.original_printed, request.original_recovered);
+        let is_back = check_original(was_printed, seen, recovered)?;
         // Otherwise it could be cancelled before it was issued.
         let now: i64 = row.try_get("now")?;
         let company_saved_at: Option<i64> = row.try_get("company_saved_at")?;
@@ -1589,10 +1588,13 @@ impl Issuer {
         )?;
         confirm(warnings, request.confirmed)?;
         cancellation.content_hash = cancellation.hash();
-        sqlx::query("select cancel_receipt($1)")
-            .bind(Json(&cancellation))
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query(
+            "select cancel_receipt($1 || jsonb_build_object('original_is_back', $2::boolean))",
+        )
+        .bind(Json(&cancellation))
+        .bind(is_back)
+        .execute(&mut *tx)
+        .await?;
         let user_code = &cancellation.user_code;
         log_confirmed(&mut tx, company, user_code, receipt, warnings).await?;
         tx.commit().await?;

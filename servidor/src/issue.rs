@@ -44,8 +44,6 @@ pub enum IssueError {
     OriginalNotRecovered,
     /// Someone took the original after whoever cancels saw that nobody had it.
     OriginalWasPrinted,
-    /// Whoever cancels says that they saw someone take it, and nobody did.
-    OriginalNotPrinted,
     SeriesClosed,
     /// This version of the program doesn't say who makes it, and the header of a training document would be
     /// blank (Despacho n.º 8632/2014, 1.5). So would the one of a SAF-T file.
@@ -244,7 +242,6 @@ impl fmt::Display for IssueError {
             Self::NotAllowed => f.write_str("the role of the person doesn't allow this"),
             Self::OriginalNotRecovered => f.write_str("the customer may still have the original"),
             Self::OriginalWasPrinted => f.write_str("someone took the original in the meantime"),
-            Self::OriginalNotPrinted => f.write_str("nobody took the original"),
             Self::DraftDeleted => f.write_str("the draft was deleted"),
             Self::CustomerMissing => f.write_str("nobody chose the customer"),
             Self::SeriesClosed => f.write_str("the series is closed"),

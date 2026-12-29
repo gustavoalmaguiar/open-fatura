@@ -122,15 +122,15 @@ const MIGRATIONS: [(i64, &str, &str); 20] = [
         include_str!("../migrations/0019_which_company.sql"),
     ),
     (
-        22,
+        24,
         "cancelled original",
-        include_str!("../migrations/0022_cancelled_original.sql"),
+        include_str!("../migrations/0024_cancelled_original.sql"),
     ),
 ];
 
 /// Something that only the last migration makes. Whoever adds a migration changes this too, and
 /// `only_the_last_migration_makes_the_tables_ready` in `tests/migrating.rs` fails until then.
-const LAST_MADE: &str = "said_of_original(uuid)";
+const LAST_MADE: &str = "said_of_original(boolean, boolean)";
 
 /// Whether [`migrate`] already ran with this version. Any account can ask, because the ones that the
 /// application uses can't read which migrations ran.

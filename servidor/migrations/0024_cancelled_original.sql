@@ -3,13 +3,20 @@
 -- nobody had ever taken it.
 
 -- What the log keeps about the original of something that is cancelled. It can't stay with the customer (AT,
--- frequently asked question 2764), and only the first PDF is the original (0006_print.sql).
-create function said_of_original(p_id uuid) returns jsonb language sql stable
-    return case when exists (
-        select from audit_log
-        where company_id = current_company() and document_id = p_id and action = 'printed the original'
-    ) then jsonb_build_object('confirmed', 'the customer doesn''t have the original')
-    else jsonb_build_object('original', 'nobody took it') end;
+-- frequently asked question 2764), and only the first PDF is the original (0006_print.sql). A backup from before
+-- that PDF doesn't know about it, so what the person says also counts.
+create function said_of_original(p_was_printed boolean, p_is_back boolean) returns jsonb
+    language plpgsql immutable as $$
+begin
+    if p_is_back then
+        return jsonb_build_object('confirmed', 'the customer doesn''t have the original')
+            || case when p_was_printed then '{}' else jsonb_build_object('original', 'not in this log') end;
+    end if;
+    if p_was_printed then
+        raise exception 'nobody said where the original is' using errcode = 'restrict_violation';
+    end if;
+    return jsonb_build_object('original', 'nobody took it');
+end $$;
 
 -- The two as before, except for that.
 create or replace function cancel_document(p_cancellation jsonb) returns void
@@ -45,7 +52,14 @@ begin
         values (company, cancellation.user_code, 'cancelled a document', jsonb_build_object(
             'document_id', cancellation.document_id,
             'content_hash', encode(cancellation.content_hash, 'hex')
-        ) || said_of_original(cancellation.document_id));
+        ) || said_of_original(
+            exists (
+                select from audit_log
+                where company_id = company and document_id = cancellation.document_id
+                    and action = 'printed the original'
+            ),
+            coalesce((p_cancellation ->> 'original_is_back')::boolean, false)
+        ));
 end $$;
 
 create or replace function cancel_receipt(p_cancellation jsonb) returns void
@@ -81,5 +95,12 @@ begin
         values (company, cancellation.user_code, 'cancelled a receipt', jsonb_build_object(
             'document_id', cancellation.receipt_id,
             'content_hash', encode(cancellation.content_hash, 'hex')
-        ) || said_of_original(cancellation.receipt_id));
+        ) || said_of_original(
+            exists (
+                select from audit_log
+                where company_id = company and document_id = cancellation.receipt_id
+                    and action = 'printed the original'
+            ),
+            coalesce((p_cancellation ->> 'original_is_back')::boolean, false)
+        ));
 end $$;
