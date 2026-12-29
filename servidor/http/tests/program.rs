@@ -5,9 +5,9 @@
 #[path = "../../tests/common/mod.rs"]
 mod common;
 
-use common::{APP, Company, Server, Signing};
+use common::{ADMIN, APP, Company, OWNER, Server, Signing};
 use open_fatura_servidor::{Issuer, is_migrated};
-use sqlx::Executor;
+use sqlx::{AssertSqlSafe, Executor};
 use std::ffi::OsString;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -48,6 +48,7 @@ impl Place {
             ("OPEN_FATURA_SIGNING", self.signing.socket().into()),
             ("OPEN_FATURA_PRINTING", "/bin/cat".into()),
             ("OPEN_FATURA_KEYS", self.signing.keys().into()),
+            ("OPEN_FATURA_COMPANIES", "/nowhere/empresas".into()),
         ]
     }
 }
@@ -83,6 +84,9 @@ impl Running {
             line.contains("não emite documentos, porque não diz quem a produz"),
             "{line}"
         );
+        // Everyone works without the list of companies, and whoever reads this knows that nobody counts them.
+        let line = running.next_line();
+        assert!(line.contains("OPEN_FATURA_COMPANIES não existe"), "{line}");
         let line = running.next_line();
         running.address = line.trim().strip_prefix("ready at ").unwrap().into();
         running
@@ -606,6 +610,26 @@ async fn the_tables_are_made_with_a_command() {
         assert!(output.stderr.is_empty());
     }
     assert!(is_migrated(&mut app).await.unwrap());
+
+    // As if the extensions of Postgres were in a package that isn't installed. It says what to do, and works.
+    let mut admin = postgres.connect(ADMIN).await;
+    let name = "select current_database()";
+    let name: String = sqlx::query_scalar(name)
+        .fetch_one(&mut admin)
+        .await
+        .unwrap();
+    let without =
+        format!("drop extension fuzzystrmatch; revoke create on database {name} from {OWNER}");
+    admin.execute(AssertSqlSafe(without)).await.unwrap();
+    let output = migrate();
+    assert!(output.status.success());
+    let said = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        said.contains("fuzzystrmatch") && said.contains("postgresql-contrib"),
+        "{said}"
+    );
+    // There can be one database for each company, and an administrator has to know where to go.
+    assert!(said.contains(&format!("in the database {name}")), "{said}");
 }
 
 /// From a new installation until someone can sign in, without anyone answering.
@@ -798,6 +822,7 @@ async fn a_lost_key_comes_back_from_the_database() {
     let mut log = BufReader::new(child.stderr.take().unwrap()).lines();
     let said = log.next().unwrap().unwrap();
     let no_producer = log.next().unwrap().unwrap();
+    let nobody_counts = log.next().unwrap().unwrap();
     let ready = log.next().unwrap().unwrap();
     child.kill().unwrap();
     child.wait().unwrap();
@@ -805,6 +830,10 @@ async fn a_lost_key_comes_back_from_the_database() {
     assert!(
         no_producer.contains("não diz quem a produz"),
         "{no_producer}"
+    );
+    assert!(
+        nobody_counts.contains("ninguém dá por isso"),
+        "{nobody_counts}"
     );
     assert!(ready.starts_with("ready at "), "{ready}");
 }

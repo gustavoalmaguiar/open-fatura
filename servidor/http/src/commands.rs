@@ -5,6 +5,7 @@
 
 use crate::config::{Database, Origin};
 use crate::databases::{self, Alone, Installation};
+use crate::listed;
 use crate::services::{owner, refused_owner};
 use open_fatura_servidor::{
     AccessError, Code, CompanyDetails, CompanyPeople, Created, Failure, FieldProblem, NewSeries,
@@ -15,6 +16,7 @@ use open_fatura_servidor::{
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use sqlx::postgres::PgConnection;
+use std::collections::BTreeSet;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, IsTerminal, Write};
 use std::os::unix::fs::OpenOptionsExt;
@@ -111,6 +113,8 @@ pub(crate) struct Terminal<'a> {
     pub is_screen: bool,
     /// Where people open the program, if this computer knows it.
     pub origin: Option<Origin>,
+    /// The file that says which companies there should be.
+    pub companies: Option<PathBuf>,
 }
 
 const NOTHING_DONE: &str = "Nada foi feito.";
@@ -120,6 +124,7 @@ pub(crate) async fn run(
     options: Options,
     database: Database,
     origin: Option<Origin>,
+    companies: Option<PathBuf>,
 ) -> Result<Ending, String> {
     let (input, output) = (io::stdin(), io::stdout());
     let (answers, is_screen) = (input.is_terminal(), output.is_terminal());
@@ -129,6 +134,7 @@ pub(crate) async fn run(
         answers,
         is_screen,
         origin,
+        companies,
     };
     terminal.can_do(command, &options)?;
     terminal.run(command, &options, &database).await
@@ -322,6 +328,35 @@ fn unread(found: &Installation) -> String {
         .map(|(name, reason)| format!("  {name}: {reason}"))
         .collect();
     lines.join("\n")
+}
+
+/// One that should be there and isn't could have the same NIF, and nobody would know until it comes back. `listed` has
+/// to be read before looking for them, or one that someone is creating would seem to be missing.
+fn none_missing(found: &Installation, listed: &BTreeSet<Uuid>) -> Result<(), String> {
+    let missing = missing(found, listed);
+    if missing.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "{MISSING}, e uma delas pode já ter este NIF:\n{missing}\n{BRING_THEM}\n{NOTHING_DONE}"
+    ))
+}
+
+const MISSING: &str =
+    "Faltam as bases de dados destas empresas, que estão no ficheiro de OPEN_FATURA_COMPANIES";
+const BRING_THEM: &str = "Se ficaram noutro servidor, traga-as primeiro. Se são de outra instalação, use outro \
+                          ficheiro para esta. Só se foram apagadas ou postas de lado de propósito, tire as linhas \
+                          delas do ficheiro.";
+
+/// One in each line.
+fn missing(found: &Installation, listed: &BTreeSet<Uuid>) -> String {
+    // One of those could be any of them, and that is already said.
+    if !found.unread.is_empty() {
+        return String::new();
+    }
+    let there: BTreeSet<Uuid> = found.companies.iter().map(|it| it.company).collect();
+    let missing = (listed - &there).into_iter().map(|it| format!("  {it}"));
+    Vec::from_iter(missing).join("\n")
 }
 
 /// A database for this company, and what keeps anyone else from creating one until it's done. Or what to say
@@ -621,6 +656,14 @@ impl Terminal<'_> {
         }
     }
 
+    /// The companies that there should be. None if nobody chose a file for them.
+    fn listed(&self) -> Result<BTreeSet<Uuid>, String> {
+        let Some(path) = &self.companies else {
+            return Ok(BTreeSet::new());
+        };
+        listed::read(path)
+    }
+
     async fn create_company(
         &mut self,
         options: &Options,
@@ -629,6 +672,12 @@ impl Terminal<'_> {
         let again = "Se a empresa já existir, o programa di-lo e não cria outra.";
         // Before the questions, so that nobody answers them for nothing.
         databases::can_create(database).await?;
+        if let Some(path) = &self.companies {
+            listed::can_add(path).map_err(|reason| format!("{reason} {NOTHING_DONE}"))?;
+        }
+        let listed = self
+            .listed()
+            .map_err(|reason| format!("{reason} {NOTHING_DONE}"))?;
         let found = databases::find(database).await?;
         let company = match &options.from {
             Some(path) => read_file(path)?,
@@ -639,6 +688,7 @@ impl Terminal<'_> {
         if let Some(there) = has_nif(&found, &company.nif)? {
             return Ok(Ending::AlreadyThere(there));
         }
+        none_missing(&found, &listed)?;
         let details = company.details();
         let Administrator { user_code, name } = &company.administrator;
         self.say(&format!(
@@ -684,6 +734,7 @@ impl Terminal<'_> {
         drop(alone);
         match undo_kept(kept, created, again)? {
             (kept, Created::New(id, code)) => {
+                let added = self.companies.as_ref().map(|path| listed::add(path, id));
                 let uses = format!(
                     "{}\n\n{}\n\nIdentificador da empresa: {id}\n\nPara emitir, ainda falta uma série de formação para \
                      cada tipo de documento: FT para as faturas e NC para as corrigir. Cada uma cria-se com: \
@@ -697,7 +748,20 @@ impl Terminal<'_> {
                     uses: &uses,
                     another: INVITE_AGAIN,
                 };
-                Ok(self.give(&given, &code, kept))
+                let ending = self.give(&given, &code, kept);
+                let Some(Err(error)) = added else {
+                    return Ok(ending);
+                };
+                // The code was already given. Without this line, nobody would notice if the database disappears.
+                let missing = format!(
+                    "A empresa está criada, mas não foi possível juntá-la ao ficheiro de OPEN_FATURA_COMPANIES: {}. \
+                     Acrescente-lhe esta linha:\n{id}",
+                    error.kind()
+                );
+                Ok(Ending::DoneBut(match ending {
+                    Ending::DoneBut(before) => format!("{before}\n{missing}"),
+                    _ => missing,
+                }))
             }
             (kept, Created::AlreadyThere(there)) => {
                 forget(kept);
@@ -1068,7 +1132,22 @@ impl Terminal<'_> {
         options: &Options,
         database: &Database,
     ) -> Result<(), String> {
+        // An installation from before this file has to see its companies, to write them there.
+        let is_new = |path: &PathBuf| path.try_exists().is_ok_and(|it| !it);
+        let should_be = match self.companies.as_ref().is_some_and(is_new) {
+            true => Ok(BTreeSet::new()),
+            false => self.listed(),
+        };
+        let should_be = match should_be {
+            Err(reason) if options.json => return Err(reason),
+            Err(reason) => {
+                self.say(&reason)?;
+                BTreeSet::new()
+            }
+            Ok(should_be) => should_be,
+        };
         let found = databases::find(database).await?;
+        let missing = missing(&found, &should_be);
         let companies = &found.companies;
         let mut listed = Vec::new();
         for company in companies {
@@ -1088,6 +1167,11 @@ impl Terminal<'_> {
                     unread(&found)
                 ));
             }
+            if !missing.is_empty() {
+                return Err(format!(
+                    "{MISSING}, por isso a lista não está completa:\n{missing}"
+                ));
+            }
             return self.say(&escaped(&text));
         }
         if !found.unread.is_empty() {
@@ -1096,7 +1180,10 @@ impl Terminal<'_> {
                 unread(&found)
             ))?;
         }
-        if listed.is_empty() && found.unread.is_empty() {
+        if !missing.is_empty() {
+            self.say(&format!("{MISSING}:\n{missing}\n{BRING_THEM}"))?;
+        }
+        if listed.is_empty() && found.unread.is_empty() && missing.is_empty() {
             return self.say("Ainda não há empresas. Para criar uma: open-fatura create-company");
         }
         for company in &listed {
@@ -1390,6 +1477,7 @@ mod tests {
             answers: true,
             is_screen: true,
             origin: None,
+            companies: None,
         };
         let given = Given {
             done: "Está feito.",
@@ -1420,6 +1508,7 @@ mod tests {
                 answers: true,
                 is_screen: true,
                 origin: None,
+                companies: None,
             };
             let given = Given {
                 done: "Está feito.",

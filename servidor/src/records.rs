@@ -6,10 +6,11 @@ use crate::access::{Session, begin_for};
 use crate::draft::{DraftCustomer, DraftProduct};
 use crate::issue::{FINAL_CONSUMER_NIF, IssueError, Issuer};
 use crate::letters::{has_unseen, missing_letters};
-use crate::list::{LONGEST_PAGE, Page};
-use crate::problem::{FieldProblem, ProblemCode, check_letters, text_in, text_problem};
+use crate::list::LONGEST_PAGE;
+use crate::problem::{FieldProblem, ProblemCode, check_letters, storable, text_in, text_problem};
 use crate::proposal::UsualTerms;
 use crate::saft::is_generated;
+use crate::similar::{self, MOST_SIMILAR, Mistaken, finds_mistakes};
 use crate::writing::{begin_to_write, finish_writing};
 use open_fatura_motor::{TaxRegion, is_likely_nif};
 use serde::de::DeserializeOwned;
@@ -172,10 +173,6 @@ trait Record: DeserializeOwned + Send + Unpin + 'static {
     const TABLE: &'static str;
     /// The record as [`Self`] reads it, from a row of the table.
     const JSON: &'static str;
-    /// The lists are in the order of this one.
-    const TITLE: &'static str;
-    /// Where someone can look for part of a text.
-    const LOOKED_IN: &'static str;
 
     fn id(&self) -> Uuid;
 
@@ -243,8 +240,6 @@ impl Record for SavedCustomer {
             )
             where company_id = current_company() and id = $1";
     const TABLE: &'static str = "customers";
-    const TITLE: &'static str = "name";
-    const LOOKED_IN: &'static str = "concat_ws(chr(10), name, code, nif)";
     const JSON: &'static str = "
         jsonb_build_object('id', id, 'revision', revision, 'has_documents', has_documents, 'content',
                 jsonb_build_object('code', code, 'nif', nif, 'name', name,
@@ -318,8 +313,6 @@ impl Record for SavedProduct {
             )
             where company_id = current_company() and id = $1";
     const TABLE: &'static str = "products";
-    const TITLE: &'static str = "description";
-    const LOOKED_IN: &'static str = "concat_ws(chr(10), description, code)";
     const JSON: &'static str = "
         jsonb_build_object('id', id, 'revision', revision, 'has_documents', has_documents,
                 'dropped_price', dropped_price::text, 'content',
@@ -479,12 +472,14 @@ fn in_record(mut problems: Vec<FieldProblem>) -> Vec<FieldProblem> {
     problems
 }
 
-/// A text without accents and in small letters, so that `joao` finds `João` and `Álvaro` isn't after `Zulmira`.
-/// It's always the same, whatever the language of the database.
-fn simple(text: &str) -> String {
-    format!(
-        "lower(regexp_replace(normalize({text}, NFD), '[\\u0300-\\u036f]', '', 'g') collate pg_c_utf8)"
-    )
+/// A page of customers or of products.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Found<T> {
+    pub items: Vec<T>,
+    /// As in [`Page::next`].
+    pub next: Option<String>,
+    /// Nothing has what was written, and these only look like it. They come in one page, the nearest first.
+    pub approximate: bool,
 }
 
 /// The longest search, in characters. A name, a code and a NIF together have fewer.
@@ -507,6 +502,47 @@ fn patterns(search: &str) -> Option<Vec<String>> {
         format!("%{escaped}%")
     };
     (!words.is_empty()).then(|| words.iter().map(pattern).collect())
+}
+
+/// The records that look like a search that found nothing.
+async fn similar_records<T: Record>(
+    tx: &mut PgConnection,
+    search: &str,
+    limit: u16,
+) -> Result<Found<T>, IssueError> {
+    let (letters, numbers): (String, Vec<String>) =
+        sqlx::query_as("select without_numbers($1), only_numbers($1)")
+            .bind(search)
+            .fetch_one(&mut *tx)
+            .await?;
+    let mut items = Vec::new();
+    if let Some(mistaken) = Mistaken::read(&letters, numbers)
+        && finds_mistakes(tx).await?
+    {
+        // Safe, because everything that goes in is written here.
+        let list = AssertSqlSafe(format!(
+            "select {json} from ({similar}) as found
+                 join {table} on company_id = current_company() and id = found
+                 order by distance, place, id",
+            json = T::JSON,
+            table = T::TABLE,
+            similar = similar::query(T::TABLE, mistaken.words.len()),
+        ));
+        let mut list = sqlx::query_scalar(list)
+            .bind(MOST_SIMILAR.min(limit.into()))
+            .bind(mistaken.numbers)
+            .bind(mistaken.short);
+        for word in mistaken.words {
+            list = list.bind(word.word).bind(word.most).bind(word.swaps);
+        }
+        let rows: Vec<Json<T>> = list.fetch_all(tx).await?;
+        items.extend(rows.into_iter().map(|Json(record)| record));
+    }
+    Ok(Found {
+        approximate: !items.is_empty(),
+        items,
+        next: None,
+    })
 }
 
 impl SavedCustomer {
@@ -607,7 +643,8 @@ impl Issuer {
     }
 
     /// The customers of a company, by name. Each word of `search` is part of the name, the code or the NIF, with
-    /// or without accents. `after` is the [`Page::next`] of the page before. If someone changes the name of the
+    /// or without accents. If nobody has them, it gives the ones that look like it, and says so. `after` is the
+    /// [`Found::next`] of the page before. If someone changes the name of the
     /// last one of a page, the next page goes on from its new place.
     pub async fn list_customers(
         &self,
@@ -616,13 +653,18 @@ impl Issuer {
         search: Option<&str>,
         after: Option<&str>,
         limit: u16,
-    ) -> Result<Page<SavedCustomer>, IssueError> {
-        let page = self.list_records(company, session, search, after, limit);
-        let Page { items, next } = page.await?;
+    ) -> Result<Found<SavedCustomer>, IssueError> {
+        let found = self.list_records(company, session, search, after, limit);
+        let Found {
+            items,
+            next,
+            approximate,
+        } = found.await?;
         let items = items.into_iter().map(SavedCustomer::with_warnings);
-        Ok(Page {
+        Ok(Found {
             items: items.collect(),
             next,
+            approximate,
         })
     }
 
@@ -643,7 +685,7 @@ impl Issuer {
         search: Option<&str>,
         after: Option<&str>,
         limit: u16,
-    ) -> Result<Page<SavedProduct>, IssueError> {
+    ) -> Result<Found<SavedProduct>, IssueError> {
         self.list_records(company, session, search, after, limit)
             .await
     }
@@ -665,13 +707,17 @@ impl Issuer {
         search: Option<&str>,
         after: Option<&str>,
         limit: u16,
-    ) -> Result<Page<T>, IssueError> {
+    ) -> Result<Found<T>, IssueError> {
         let limit = limit.clamp(1, LONGEST_PAGE);
+        if search.is_some_and(|it| storable(it).is_err()) {
+            return Err(IssueError::InvalidSearch);
+        }
         let mut tx = begin_for(&self.pool, company, session).await?;
         if search.is_some_and(|it| it.chars().count() > LONGEST_SEARCH) {
-            return Ok(Page {
+            return Ok(Found {
                 items: Vec::new(),
                 next: None,
+                approximate: false,
             });
         }
         // Records never go away, so the identifier of the last one is enough to go on from it. Its name would
@@ -682,8 +728,7 @@ impl Issuer {
                 let id = cursor.parse().map_err(|_| IssueError::InvalidCursor)?;
                 // Safe, because everything that goes in is written here, as below.
                 let find = AssertSqlSafe(format!(
-                    "select {} from {} where company_id = current_company() and id = $1",
-                    simple(T::TITLE),
+                    "select sorted_by from {} where company_id = current_company() and id = $1",
                     T::TABLE
                 ));
                 let place = sqlx::query_scalar(find).bind(id).fetch_optional(&mut *tx);
@@ -691,22 +736,19 @@ impl Issuer {
             }
         };
         // Only the ones of the page are turned into JSON. It reads every record of the company, which has
-        // thousands and not millions. The patterns are worked out once, and the text once for each record.
+        // thousands and not millions. The patterns are worked out once.
         let list = AssertSqlSafe(format!(
             "select {json} as record from (
-                 select id as found, {place} as place from {table}
+                 select id as found, sorted_by as place from {table}
                  where company_id = current_company()
-                     and ($1::text[] is null or {looked_in} like all (
-                         (select array_agg({pattern}) from unnest($1) as words(word))::text[]
+                     and ($1::text[] is null or looked_in like all (
+                         (select array_agg(simple_text(word)) from unnest($1) as words(word))::text[]
                      ))
              ) as found join {table} on company_id = current_company() and id = found
              where $2::uuid is null or (place, id) > ($3::text, $2)
              order by place, id limit $4",
             json = T::JSON,
             table = T::TABLE,
-            place = simple(T::TITLE),
-            looked_in = simple(T::LOOKED_IN),
-            pattern = simple("word"),
         ));
         let mut rows: Vec<Json<T>> = sqlx::query_scalar(list)
             .bind(search.and_then(patterns))
@@ -719,10 +761,17 @@ impl Issuer {
         let has_more = rows.len() > usize::from(limit);
         rows.truncate(limit.into());
         let items: Vec<T> = rows.into_iter().map(|Json(record)| record).collect();
+        if items.is_empty()
+            && after.is_none()
+            && let Some(search) = search
+        {
+            return similar_records(&mut tx, search, limit).await;
+        }
         let last = items.last().filter(|_| has_more);
-        Ok(Page {
+        Ok(Found {
             next: last.map(|last| last.id().to_string()),
             items,
+            approximate: false,
         })
     }
 

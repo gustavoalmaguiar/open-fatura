@@ -35,6 +35,7 @@ pub(crate) fn refused(error: IssueError, company: Uuid) -> Failure {
             needs_confirmation(&warnings, details)
         }
         IssueError::InvalidCursor => invalid("after", FieldCode::Invalid),
+        IssueError::InvalidSearch => invalid("q", FieldCode::InvalidCharacters),
         IssueError::InvalidDay(field) => invalid(field, FieldCode::Invalid),
         // Of what was asked for. The other documents can still be seen in a company that already stopped.
         IssueError::Stopped => {
