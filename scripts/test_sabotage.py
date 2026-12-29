@@ -8,8 +8,10 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
+import time
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory, mkdtemp
@@ -26,7 +28,7 @@ WORKFLOWS = SCRIPTS.parent / ".github" / "workflows"
 WORKFLOW = (WORKFLOWS / "sabotages.yml").read_text()
 ON_REQUEST = (WORKFLOWS / "sabotage-branch.yml").read_text()
 [PARTS] = map(int, re.findall(r"\bPARTS: ([0-9]+)", WORKFLOW))
-COMMAND = re.search(r"^ +run: (scripts/sabotage\.py .*)$", WORKFLOW, re.MULTILINE)[1]
+[COMMAND, SUMMARY] = re.findall(r"^ +run: (scripts/sabotage\.py .*)$", WORKFLOW, re.MULTILINE)
 
 # Takes the place of `cargo`. What it does depends on the code, which is only the text of a file.
 CARGO = """#!/bin/sh
@@ -106,19 +108,25 @@ class Night(unittest.TestCase):
         names = (name for name in map(str, itertools.count()) if sabotage.is_in(name, 0, PARTS))
         make(folder, [(name, "code.txt", before, code, []) for name, code in zip(names, codes)], before)
         environment = install(folder)
-        return subprocess.Popen(
-            ["bash", "-e", "-c", COMMAND],
-            cwd=folder,
-            env={**environment, "TURN": str(turn), "PARTS": str(PARTS)},
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
+        runner = {"TURN": str(turn), "PARTS": str(PARTS), "RUNNER_TEMP": str(folder)}
+        options = {"cwd": folder, "env": {**environment, **runner, "GITHUB_STEP_SUMMARY": str(folder / "page")}}
+        command = ["bash", "-e", "-c", COMMAND]
+        process = subprocess.Popen(
+            command, **options, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True
         )
+        process.options = options
+        return process
+
+    def summary(self, process):
+        """What the last step says in the log, and in the page of the run."""
+        command = ["bash", "-e", "-c", SUMMARY]
+        done = subprocess.run(command, **process.options, capture_output=True, text=True, check=True, timeout=60)
+        return done.stdout, (process.options["cwd"] / "page").read_text()
 
     def test_fails_unless_a_test_notices_each_one(self):
         expected = {
             "noticed": "2 of 2 caught",
-            "not noticed": "1 NOT CAUGHT. To know which",
+            "not noticed": "1 NOT CAUGHT. A test is missing for this. The program did not change. To know which",
             "does not compile": "DOES NOT COMPILE",
             "hangs": "HUNG",
             "no Postgres": "POSTGRES DID NOT START",
@@ -139,6 +147,35 @@ class Night(unittest.TestCase):
                 self.assertEqual(len(named), 0 if code in ("noticed", "not noticed") else 1, said)
                 self.assertNotIn("caught by", said)
                 self.assertRegex(said, r"\Abuilding\n\d of 2 caught, in ")
+                log, page = self.summary(process)
+                self.assertIn(f"Part 1 of {PARTS} (`--part {PARTS}/{PARTS}`), with 2 sabotages.", page)
+                self.assertIn("2 ran, and 0 didn't.", page)
+                self.assertIn("2 caught." if code == "noticed" else "1 caught.", page)
+                missing = "1 NOT CAUGHT. A test is missing for this. The program did not change.\n"
+                self.assertEqual(missing in page, code == "not noticed", page)
+                self.assertEqual("1 had another problem" in page, code not in ("noticed", "not noticed"), page)
+                self.assertNotIn("again", page)
+                # It names the same ones as the other step.
+                self.assertEqual(len(re.findall(r"^\d+: .*", log, re.MULTILINE)), len(named), log)
+
+    def test_says_how_many_did_not_run(self):
+        process = self.start(PARTS, "noticed", "hangs")
+        file = process.options["cwd"] / "night.json"
+        self.addCleanup(process.stdout.close)
+        while not file.exists():
+            self.assertIsNone(process.poll())
+            time.sleep(0.05)
+        # As when the time of the step ends.
+        os.killpg(process.pid, signal.SIGKILL)
+        process.wait(timeout=60)
+        log, page = self.summary(process)
+        self.assertIn("with 2 sabotages. 1 ran, and 1 didn't.\n\n1 caught.", page)
+        self.assertIn("The ones that didn't run wait for someone to run this night again.", page)
+        self.assertIn(page, log)
+        # And when a step before it failed, or when one of the list no longer applies.
+        file.unlink()
+        (process.options["cwd"] / "code.txt").write_text("other")
+        self.assertIn("with 2 sabotages. 0 ran, and 2 didn't.", self.summary(process)[0])
 
     def test_tests_that_already_fail_prove_nothing(self):
         process = self.start(PARTS, "good", before="noticed")
@@ -165,9 +202,14 @@ class Night(unittest.TestCase):
         self.assertLessEqual(int(job), 360, "GitHub stops a job after six hours")
 
     def test_nothing_in_the_workflow_hides_a_failure(self):
-        for text in ["continue-on-error", " if:", "|| "]:
+        for text in ["continue-on-error", "|| "]:
             self.assertNotIn(text, WORKFLOW)
         self.assertIn("TURN: ${{ github.run_number }}\n", WORKFLOW)
+        # Only the last step runs after a failure, and it changes nothing.
+        self.assertEqual(re.findall(r" if:.*", WORKFLOW), [" if: always()"])
+        self.assertTrue(WORKFLOW.endswith(f"        if: always()\n        run: {SUMMARY}\n"))
+        # The names of the ones that escaped stay in that machine.
+        self.assertNotIn("upload", WORKFLOW)
 
 
 class Caught(unittest.TestCase):
