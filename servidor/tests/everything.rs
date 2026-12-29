@@ -19,7 +19,7 @@ const NOWHERE: &str = "00000000-0000-0000-0000-0000000000aa";
 const NOBODY: &str = "00000000-0000-0000-0000-000000000000";
 
 /// Everything that a company issues, and what says that it did. Nothing in them ever goes away.
-const TABLES: [&str; 11] = [
+const TABLES: [&str; 12] = [
     "audit_log",
     "cancellations",
     "document_lines",
@@ -30,6 +30,7 @@ const TABLES: [&str; 11] = [
     "receipt_payments",
     "receipt_withholdings",
     "receipts",
+    "restorations",
     "series",
 ];
 
@@ -408,6 +409,11 @@ async fn the_log_knows_about_what_is_gone() {
         (
             "delete from series where code = '2026'".into(),
             as_created.clone(),
+        ),
+        (
+            // Whoever put back a copy closed it, and nothing else goes there.
+            "update series set closed_at = '2020-01-01' where code = 'B'".into(),
+            "the document FT B/1 was issued after its series was closed".into(),
         ),
     ];
     for change in [

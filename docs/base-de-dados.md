@@ -276,7 +276,7 @@ Anular um recibo segue as mesmas regras de uma fatura, e o que ele liquidou volt
 
 Calcular `document_balance` para cada fatura demorava segundos numa empresa grande. Por isso, a lista escolhe primeiro com uma só conta para a empresa toda, e só calcula ao pormenor as que mostra e as que têm o IVA corrigido por uma nota de débito. O teste `the_list_says_the_same_as_each_document` compara as duas contas.
 
-**Cada retenção diz de que documento é** (`receipt_withholdings.document_id`), porque isso já não se pode acrescentar depois de emitido. A linha guarda o que se liquida, com o retido, e o que entrou é a diferença. Um documento pode ter várias retenções, de leis diferentes. A base de dados recusa uma de um documento que não está no recibo, ou que passe o que ele liquida. A `0026_withheld_lines.sql` recusa uma base de dados que já tenha retenções sem isto: só as pode haver em formação, e o resumo do recibo não deixa acrescentar nada. `open-fatura migrate` diz então o que fazer. Os recibos sem retenção ficam com o mesmo resumo, e uma base de dados que só tenha desses atualiza-se.
+**Cada retenção diz de que documento é** (`receipt_withholdings.document_id`), porque isso já não se pode acrescentar depois de emitido. A linha guarda o que se liquida, com o retido, e o que entrou é a diferença. Um documento pode ter várias retenções, de leis diferentes. A base de dados recusa uma de um documento que não está no recibo, ou que passe o que ele liquida. A `0027_withheld_lines.sql` recusa uma base de dados que já tenha retenções sem isto: só as pode haver em formação, e o resumo do recibo não deixa acrescentar nada. `open-fatura migrate` diz então o que fazer. Os recibos sem retenção ficam com o mesmo resumo, e uma base de dados que só tenha desses atualiza-se.
 
 **Por agora**, não há recibos no regime de IVA de caixa. Um desconto dado no pagamento, ou uns cêntimos que faltem, só se resolvem com uma nota de crédito.
 
@@ -336,6 +336,25 @@ Só a última linha deixa dúvidas, e só enquanto a versão estiver em `signing
 `Checker::wrong_keys` corre ao arrancar e no fim de cada verificação diária. Se faltar uma chave registada, ou se for outra, essa empresa não abre, ou deixa de abrir, e as outras continuam. O programa só não arranca se nenhuma abrir. Se todas tiverem chave, não lê nenhum documento.
 
 Para as que não têm, procura a prova no primeiro e no último documento de cada série, para não atrasar quem está à espera: com 1000 empresas e 10 mil séries, demora 0,9 s na máquina das [medições](#medições). Se não a encontrar, a empresa não abre. Uma chave antiga que só apareça a meio das séries encontra-se na verificação de todos os documentos, que também não pára ninguém por isso.
+
+### Uma cópia reposta
+
+A tabela `this_database` tem uma só linha, com o que só esta base pode dizer de si. Se não bater certo, é uma cópia: um trigger recusa documentos, anulações, recibos e sessões, e as sessões que vieram nela não valem. É a base de dados que o faz, por isso uma ligação que já estivesse aberta também não passa.
+
+| Guarda | Deixa de bater certo quando |
+|---|---|
+| Que transação gravou a linha | A linha foi gravada outra vez, que é o que faz o `pg_restore`, mesmo só com as linhas |
+| O identificador da base de dados | Foi criada a partir de outra, com `template` |
+| O identificador da tabela | As tabelas foram criadas outra vez |
+| A linha de tempo do Postgres | Alguém recuperou os ficheiros do servidor inteiro, ou promoveu uma réplica |
+
+- **Arrumar a tabela** (`vacuum full`, `cluster`, `reindex`) ou mudar o nome à base não conta.
+- **Depois do `pg_upgrade`, a linha de tempo recomeça em 1.** Aceita-se, porque uma recuperação só a faz subir, e o `serve` toma nota ao abrir a empresa.
+- **Quem grava a linha é a função que cria a empresa.** Se fosse um trigger, bastava repor as linhas em tabelas novas para tudo parecer certo.
+- **Uma migração que regrave esta tabela fecha todas as empresas.**
+- **Os triggers também podem faltar numa cópia.** Por isso, o comando compara tabelas, regras, triggers, políticas e funções com os de uma base vazia, feita na altura.
+
+O que se faz a seguir está em [servidor-http.md](servidor-http.md#repor-uma-cópia), e a função em `servidor/src/restored.rs`.
 
 ## Exportar o SAF-T
 

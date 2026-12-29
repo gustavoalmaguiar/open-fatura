@@ -107,7 +107,7 @@ fn next_receipt() -> String {
 }
 
 /// Every table with rows that belong to a company.
-const TABLES: [&str; 20] = [
+const TABLES: [&str; 21] = [
     "companies",
     "users",
     "memberships",
@@ -128,6 +128,7 @@ const TABLES: [&str; 20] = [
     "receipt_cancellations",
     "audit_log",
     "integrity_failures",
+    "restorations",
 ];
 
 /// The ones about how people sign in, which only the functions of `0007_access.sql` can see.
@@ -189,6 +190,7 @@ async fn two_companies() -> Server {
     let mut app = server.connect(APP).await;
     let mut owner = server.connect(OWNER).await;
     let mut admin = server.connect(ADMIN).await;
+    owner.execute("select know_this_database()").await.unwrap();
     for company in ['a', 'b'] {
         run(&mut owner, Some(company), &of(company, PEOPLE))
             .await
@@ -204,6 +206,11 @@ async fn two_companies() -> Server {
         // The company would be stopped.
         let close = "update integrity_failures set closed_at = now(), report = 'ok'";
         run(&mut owner, Some(company), close).await.unwrap();
+        let copy = "insert into restorations (company_id, number, done_by, series)
+            values ('{C}1', 1, 'x', '[]')";
+        run(&mut owner, Some(company), &of(company, copy))
+            .await
+            .unwrap();
         // The receipt has to be cancelled before its document.
         let cancellation = "insert into cancellations";
         let (document, cancelled) = DOCUMENT.split_once(cancellation).unwrap();
@@ -509,6 +516,11 @@ async fn every_table_has_its_limits() {
         ),
         ('a', member("um dois", "member"), "memberships_code_check"),
         ('a', member("outro", "owner"), "memberships_role_check"),
+        (
+            'a',
+            member("outro", "member").replace("'Outro'", "' '"),
+            "memberships_have_a_name",
+        ),
         ('a', series("XX", "ZZZZ9999", "0"), "series_kind_check"),
         (
             'a',
@@ -585,6 +597,27 @@ async fn every_table_has_its_limits() {
         let refused = matches!(&result, Err(why) if why.contains(&expected));
         assert!(refused, "{constraint}: {result:?}");
     }
+    // Only the functions of `0007_access.sql` write these. They become the person above.
+    let mut admin = server.connect(ADMIN).await;
+    let invitation = |code: &str, name: &str, role: &str| {
+        format!(
+            "insert into access_codes (code_hash, company_id, member_code, name, role, ends_at)
+                 values (sha256('x'), '{{C}}1', '{code}', '{name}', '{role}', now())"
+        )
+    };
+    for (code, name, role, constraint) in [
+        (
+            "um dois",
+            "Outro",
+            "member",
+            "access_codes_member_code_check",
+        ),
+        ("outro", " ", "member", "access_codes_name_check"),
+        ("outro", "Outro", "owner", "access_codes_role_check"),
+    ] {
+        refused(&mut admin, &invitation(code, name, role), constraint).await;
+    }
+    accepted(&mut admin, &invitation("outro", "Outro", "member")).await;
 }
 
 /// Decreto-Lei n.º 28/2019, article 11(2)(c): without this, a failure could go away without a report.
@@ -1170,7 +1203,12 @@ async fn every_table_separates_companies() {
     let mut names: Vec<&str> = rows.iter().map(|row| row.get("name")).collect();
     names.sort_unstable();
     // The keys are of the installation, and the application can't read them.
-    let mut expected = [&TABLES[..], &ACCESS_TABLES, &["signing_keys"]].concat();
+    let mut expected = [
+        &TABLES[..],
+        &ACCESS_TABLES,
+        &["signing_keys", "this_database"],
+    ]
+    .concat();
     expected.sort_unstable();
     assert_eq!(names, expected);
     for row in &rows {

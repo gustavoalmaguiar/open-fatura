@@ -5,6 +5,7 @@
 Usage: scripts/sabotage.py [--check] [--workers N] [--part TURN/PARTS] [--results FILE] [--exactly]
                            [--discreet] [part of a name ...]
        scripts/sabotage.py --learn FILE ...
+       scripts/sabotage.py --part TURN/PARTS --summary FILE
 
 The list is in servidor/sabotages.py. With SABOTAGE_ROOT, it works on another folder: another copy of this
 repository, or one with a sabotages.py of its own, such as one with a program that signs or prints. Each
@@ -39,6 +40,9 @@ was before, and neither says where a protection may be.
 so it only counts them. It doesn't name the caught ones either, or the one left out would be the other. And
 it only speaks at the end: they run in the order of the list, one that escapes takes longer, and GitHub writes
 the time in every line.
+
+--summary says how a part went, from its file of --results, and how many never ran. It runs nothing. A part that
+was stopped, or that never started, leaves no other sign of that.
 
 It needs the same programs as the tests, and rsync. It works in copies, in .cache/sabotages, which
 take a few GB each. They make the next run faster, and can be deleted.
@@ -85,19 +89,35 @@ PATIENCE = 3
 SHORTEST_WAIT = 300
 # The same for the tests that hang without anything broken, when nobody knows yet how long they take.
 FIRST_WAIT = 1800
+# Where the tests start their Postgres. Rust says it before the reason, so nothing that the program writes in its
+# log looks like this, even with the same words.
+STARTING = r"^thread '.*' (?:\(\d+\) )?panicked at \S*tests/common/mod\.rs:\d+:\d+:\n"
 # What the output has when the tests didn't get to say anything about the protection. A list can have more of
 # its own, in PROBLEMS, for what only breaks when the program runs, such as a template.
 PROBLEMS = {
-    "could not compile": "DOES NOT COMPILE",
-    "ExecuteMigration(": "POSTGRES REFUSES THE MIGRATION",
-    "must be in PATH": "THE POSTGRES 18 PROGRAMS ARE NOT IN THE PATH",
-    "made.success()": "POSTGRES DID NOT START, try fewer workers",
-    "Postgres doesn't answer": "POSTGRES DID NOT START, try fewer workers",
-    "kind: ConnectionRefused": "POSTGRES STOPPED HALF WAY, try fewer workers",
-    **LIST.get("PROBLEMS", {}),
+    STARTING + r"the Postgres 18 programs must be in PATH\b": "THE POSTGRES 18 PROGRAMS ARE NOT IN THE PATH",
+    STARTING + r"assertion failed: made\.success\(\)": "POSTGRES DID NOT START, try fewer workers",
+    STARTING + r"Postgres doesn't answer$": "POSTGRES DID NOT START, try fewer workers",
+    # When a test starts it again.
+    STARTING + r"Postgres didn't start in ": "POSTGRES DID NOT START, try fewer workers",
+    # When a test stops it.
+    STARTING + r"Postgres didn't stop in ": "POSTGRES DID NOT STOP, try fewer workers",
+    # The tests say this one, in servidor/tests/common/mod.rs, when they didn't stop it themselves. Before the next
+    # one, because a migration also fails when it ends in the middle.
+    r"^the Postgres of this test ended by itself$": "POSTGRES STOPPED HALF WAY, try fewer workers",
+    # These come from the computer, whoever writes them. A Mac says the second one when it has no memory for one
+    # more Postgres, and not only when its disk is full.
+    r"\btoo many clients\b": "NO ROOM IN THE COMPUTER, try fewer workers",
+    r"\bNo space left on device\b": "NO ROOM IN THE COMPUTER, try fewer workers",
+    # "remaining connection slots are reserved" isn't here on purpose. Each test has its own Postgres, so it doesn't
+    # come from the others: it's what some tests get when the program takes more connections than it should.
+    STARTING + r".*\bExecuteMigration\(": "POSTGRES REFUSES THE MIGRATION",
+    **{re.escape(text): problem for text, problem in LIST.get("PROBLEMS", {}).items()},
 }
 
 NOT_CAUGHT = "*** NOT CAUGHT ***"
+# Also for who only looks at the project, and could take it for a fault of the program.
+MISSED = "NOT CAUGHT. A test is missing for this. The program did not change."
 MOVED = "Say where that protection is now. Only take the entry out if the protection no longer exists"
 
 running = set()
@@ -200,6 +220,7 @@ def failures(copy, arguments, limit=None):
     """The tests that failed, and why that says nothing about the protection, if it doesn't."""
     # Building doesn't count for the limit, because in a busy computer it can take longer.
     code, output = cargo_test(copy, "--no-run", *arguments)
+    compiles = "could not compile" not in output
     if not code:
         # Without this option, a test that has nothing to do with it could hide the ones after it.
         code, output = cargo_test(copy, "--no-fail-fast", *arguments, limit=limit)
@@ -207,8 +228,10 @@ def failures(copy, arguments, limit=None):
     (copy / "target" / "tests.log").write_text(output)
     if code is None:
         return [], f"HUNG for {limit:.0f} s"
+    if not compiles:
+        return [], "DOES NOT COMPILE"
     for sign, problem in PROBLEMS.items():
-        if sign in output:
+        if re.search(sign, output, re.MULTILINE):
             return [], problem
     failed = sorted(set(re.findall(r"^test (\S+) \.\.\. FAILED", output, re.MULTILINE)))
     if code and not failed:
@@ -373,6 +396,31 @@ def learn(files):
     print(f"{len(known)} of {len(entries)} have the test that notices them")
 
 
+def summary(entries, part, file):
+    """How a part went, without the names of the ones that aren't caught, also in the page of the run on GitHub."""
+    turn, parts = part
+    results = json.loads(file.read_text()) if file.exists() else {}
+    found = {entry[0]: results[entry[0]]["result"] for entry in entries if entry[0] in results}
+    others = {name: it for name, it in found.items() if it != NOT_CAUGHT and not it.startswith("caught by")}
+    missed = sum(it == NOT_CAUGHT for it in found.values())
+    said = [
+        f"Part {turn % parts + 1} of {parts} (`--part {turn}/{parts}`), with {len(entries)} sabotages. "
+        f"{len(found)} ran, and {len(entries) - len(found)} didn't.",
+        f"{len(found) - len(others) - missed} caught.",
+    ]
+    if missed:
+        said.append(f"{missed} {MISSED}")
+    if others:
+        said.append(f"{len(others)} had another problem. The log says which.")
+    if len(found) < len(entries):
+        said.append("The ones that didn't run wait for someone to run this night again.")
+    text = "\n\n".join(said) + "\n"
+    print("\n".join([text, *(f"{name}: {it.splitlines()[0]}" for name, it in others.items())]))
+    if "GITHUB_STEP_SUMMARY" in os.environ:
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as page:
+            page.write(text)
+
+
 def turn_and_parts(text):
     """What --part says, as two numbers."""
     found = re.fullmatch(r"(\d+)/([1-9]\d*)", text)
@@ -425,10 +473,16 @@ def main():
     parser.add_argument("--exactly", action="store_true", help="the names are whole")
     parser.add_argument("--learn", nargs="+", type=Path, metavar="FILE", help="keep which test caught each one")
     parser.add_argument("--discreet", action="store_true", help="don't say which ones aren't caught")
+    parser.add_argument("--summary", type=Path, help="only say how a part went, from its results")
     parser.add_argument("names", nargs="*", help="run only the ones with this in the name")
     options = parser.parse_args()
 
     entries = LIST["SABOTAGES"]
+    if options.summary:
+        # Before the checks below, because one of them may be why nothing ran.
+        if not options.part:
+            parser.error("--summary is for a --part")
+        return summary([entry for entry in entries if is_in(entry[0], *options.part)], options.part, options.summary)
     names = [entry[0] for entry in entries]
     wrong = [f"{name}: repeated" for name in sorted(set(names)) if names.count(name) > 1]
     for name, file, old, _, _ in entries:
@@ -495,7 +549,7 @@ def main():
                 print(f"{name}: {found['result']}")
         missed = sum(found["result"] == NOT_CAUGHT for found in results.values())
         if missed:
-            print(f"{missed} NOT CAUGHT. To know which, run the same on your computer without --discreet")
+            print(f"{missed} {MISSED} To know which, run the same on your computer without --discreet")
     sys.exit(caught != len(entries))
 
 

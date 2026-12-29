@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use open_fatura_servidor_http::{
-    Command, Config, Database, Ending, KeyPlace, Options, Origin, command as run_command,
-    list_of_companies, recover_keys, start, update,
+    Around, Command, Config, Database, Ending, KeyPlace, Options, command as run_command,
+    recover_keys, start, update,
 };
 use std::io::{self, Write};
 use std::process::ExitCode;
@@ -24,6 +24,7 @@ Uso:
   open-fatura create-series         Cria uma série de formação, sem a qual não se emite nada
   open-fatura reset-access          Repõe o acesso de quem perdeu a palavra-passe, ou se outra pessoa a sabe
   open-fatura expire-password       Obriga alguém a mudar a palavra-passe quando entrar
+  open-fatura use-restored-copy     Põe a uso uma base de dados reposta de uma cópia, com séries novas
   open-fatura list-companies        Mostra as empresas, quem lá trabalha e as que estão paradas
 
 O serve usa as contas open_fatura_app e open_fatura_checks, e o recover-keys só a segunda. Todos os outros
@@ -43,8 +44,8 @@ Lê a configuração destas variáveis de ambiente:
   OPEN_FATURA_LISTEN    Onde espera pelos pedidos. Se faltar, 127.0.0.1:8080.
   OPEN_FATURA_SCREENS   A pasta com os ecrãs. Se faltar, não os serve.
   OPEN_FATURA_DATABASE  A base de dados, como postgres://localhost/open_fatura. Sem palavras-passe: ficam
-                        no ficheiro de palavras-passe do Postgres (PGPASSFILE). O recover-keys também
-                        precisa de OPEN_FATURA_KEYS. Com a
+                        no ficheiro de palavras-passe do Postgres (PGPASSFILE). O recover-keys e o
+                        use-restored-copy também precisam de OPEN_FATURA_KEYS. Com a
                         OPEN_FATURA_ORIGIN, os comandos que dão um código dizem onde se usa.
   OPEN_FATURA_SIGNING   O socket do programa de assinatura.
   OPEN_FATURA_PRINTING  O programa que faz os PDF.
@@ -72,9 +73,8 @@ fn main() -> ExitCode {
             .map(done),
         [name, ref options @ ..] if let Some((command, options)) = parse(name, options) => {
             Database::read(std::env::vars_os()).and_then(|database| {
-                let origin = Origin::read(std::env::vars_os())?;
-                let companies = list_of_companies(std::env::vars_os())?;
-                run_command(command, options, database, origin, companies)
+                let around = Around::read(std::env::vars_os())?;
+                run_command(command, options, database, around)
             })
         }
         _ => {

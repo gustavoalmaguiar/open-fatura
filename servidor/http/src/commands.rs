@@ -3,7 +3,7 @@
 //! refuses. No password is ever asked for or shown, and a code is only shown in a terminal: anywhere else
 //! it could stay in a log.
 
-use crate::config::{Database, Origin};
+use crate::config::{Around, Database, Origin};
 use crate::databases::{self, Alone, Installation};
 use crate::listed;
 use crate::services::{owner, refused_owner};
@@ -11,7 +11,7 @@ use open_fatura_servidor::{
     AccessError, Code, CompanyDetails, CompanyPeople, Created, Failure, FieldProblem, NewSeries,
     Person, ProblemCode, Role, SERIES_KINDS, SeriesError, check_administrator, check_company,
     check_series, create_company_once, create_series, expire_password, invite_administrator,
-    is_hidden, is_likely_company, open_failures, reset_access,
+    is_hidden, is_likely_company, open_failures, reset_access, restorations,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -23,6 +23,8 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
+mod restore;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Command {
     CreateCompany,
@@ -30,6 +32,7 @@ pub enum Command {
     CreateSeries,
     ResetAccess,
     ExpirePassword,
+    UseRestoredCopy,
     ListCompanies,
 }
 
@@ -41,6 +44,7 @@ impl Command {
             "create-series" => Self::CreateSeries,
             "reset-access" => Self::ResetAccess,
             "expire-password" => Self::ExpirePassword,
+            "use-restored-copy" => Self::UseRestoredCopy,
             "list-companies" => Self::ListCompanies,
             _ => return None,
         })
@@ -48,7 +52,10 @@ impl Command {
 
     fn gives_a_code(self) -> bool {
         match self {
-            Self::CreateCompany | Self::InviteAdministrator | Self::ResetAccess => true,
+            Self::CreateCompany
+            | Self::InviteAdministrator
+            | Self::ResetAccess
+            | Self::UseRestoredCopy => true,
             Self::CreateSeries | Self::ExpirePassword | Self::ListCompanies => false,
         }
     }
@@ -115,6 +122,8 @@ pub(crate) struct Terminal<'a> {
     pub origin: Option<Origin>,
     /// The file that says which companies there should be.
     pub companies: Option<PathBuf>,
+    /// The folder with the public keys.
+    pub keys: Option<PathBuf>,
 }
 
 const NOTHING_DONE: &str = "Nada foi feito.";
@@ -123,8 +132,7 @@ pub(crate) async fn run(
     command: Command,
     options: Options,
     database: Database,
-    origin: Option<Origin>,
-    companies: Option<PathBuf>,
+    around: Around,
 ) -> Result<Ending, String> {
     let (input, output) = (io::stdin(), io::stdout());
     let (answers, is_screen) = (input.is_terminal(), output.is_terminal());
@@ -133,8 +141,9 @@ pub(crate) async fn run(
         output: &mut output.lock(),
         answers,
         is_screen,
-        origin,
-        companies,
+        origin: around.origin,
+        companies: around.companies,
+        keys: around.keys,
     };
     terminal.can_do(command, &options)?;
     terminal.run(command, &options, &database).await
@@ -184,6 +193,8 @@ struct SeriesAnswers {
     kind: String,
     code: String,
     cash_vat: bool,
+    /// Only in a company that was put back from a copy: nobody ever used the code, not even after the copy was made.
+    never_used: bool,
 }
 
 impl SeriesAnswers {
@@ -472,6 +483,9 @@ struct Given<'a> {
     another: &'a str,
 }
 
+const USED_AFTER: &str =
+    "esta empresa foi reposta de uma cópia, que não sabe que séries se criaram depois dela.";
+
 const INVITE_AGAIN: &str = "Para ter outro, corra open-fatura invite-administrator com o mesmo código de \
                             utilizador. O anterior deixa de servir.";
 
@@ -531,6 +545,7 @@ impl Terminal<'_> {
             Command::InviteAdministrator => self.invite_administrator(options, database).await,
             Command::ResetAccess => self.reset_access(options, database).await,
             Command::ExpirePassword => self.expire(options, database).await,
+            Command::UseRestoredCopy => self.use_restored_copy(options, database).await,
             Command::ListCompanies => {
                 self.list_companies(options, database).await?;
                 Ok(Ending::Done)
@@ -916,6 +931,19 @@ impl Terminal<'_> {
         problems.splice(0..0, company.as_ref().err().cloned());
         wrong(problems)?;
         let (company, series) = (company?, asked.series());
+        let mut owner = found.owner_of(company).await?;
+        let times = restorations(&mut owner, company.company).await;
+        if times.map_err(|error| refused_owner(&error))? > 0 {
+            if options.yes && !asked.never_used {
+                return Err(to_correct(&[format!(
+                    "never_used: {USED_AFTER} Diga true se o código {} nunca foi usado.",
+                    series.code
+                )]));
+            }
+            self.say(&format!(
+                "\nATENÇÃO: {USED_AFTER} Se este já foi usado, escolha outro."
+            ))?;
+        }
         self.say(&format!(
             "\nSérie a criar:\n  Empresa          {} (NIF {})\n  Tipo             {}\n  Código           {}\n  \
              Validação da AT  nenhuma: não se comunica à AT, e leva um código que começa por FORMACAO\n  \
@@ -929,7 +957,6 @@ impl Terminal<'_> {
             if series.cash_vat { "sim" } else { "não" },
         ))?;
         self.confirm(options)?;
-        let mut owner = found.owner_of(company).await?;
         let created = create_series(&mut owner, company.company, series).await;
         match created {
             Ok(_) => {}
@@ -1155,7 +1182,9 @@ impl Terminal<'_> {
             let failures = open_failures(&mut owner, company.company).await;
             let failures = failures.map_err(|it| failed(&it, ""))?;
             let place = found.place_of(company).map_or("", Database::name);
-            listed.push(Listed::new(company, place, &failures));
+            let restored = restorations(&mut owner, company.company).await;
+            let restored = restored.map_err(|error| refused_owner(&error))?;
+            listed.push(Listed::new(company, place, &failures, restored));
         }
         if options.json {
             let text = serde_json::to_string_pretty(&listed);
@@ -1211,6 +1240,12 @@ impl Terminal<'_> {
                      com quem produz o programa. O resto está em docs/servidor-http.md, em Se uma empresa parar.",
                 )?;
             }
+            if company.restored > 0 {
+                self.say(&format!(
+                    "  Reposta de uma cópia {} vez(es).",
+                    company.restored
+                ))?;
+            }
             if company.people.is_empty() {
                 self.say(
                     "  Ninguém entrou ainda. Se o convite se perdeu: open-fatura invite-administrator",
@@ -1242,6 +1277,8 @@ struct Listed<'a> {
     name: &'a str,
     /// Empty if it isn't stopped.
     stopped: Vec<Stop>,
+    /// How many times a copy of its database was put back.
+    restored: i32,
     people: Vec<ListedPerson<'a>>,
 }
 
@@ -1273,7 +1310,12 @@ enum ListedRole {
 }
 
 impl<'a> Listed<'a> {
-    fn new(company: &'a CompanyPeople, database: &'a str, failures: &[Failure]) -> Self {
+    fn new(
+        company: &'a CompanyPeople,
+        database: &'a str,
+        failures: &[Failure],
+        restored: i32,
+    ) -> Self {
         let stop = |it: &Failure| Stop {
             since: it.found_at.clone(),
             documents: documents_in(&it.problem),
@@ -1290,6 +1332,7 @@ impl<'a> Listed<'a> {
             nif: &company.nif,
             name: &company.name,
             stopped: failures.iter().map(stop).collect(),
+            restored,
             people: company.people.iter().map(person).collect(),
         }
     }
@@ -1478,6 +1521,7 @@ mod tests {
             is_screen: true,
             origin: None,
             companies: None,
+            keys: None,
         };
         let given = Given {
             done: "Está feito.",
@@ -1509,6 +1553,7 @@ mod tests {
                 is_screen: true,
                 origin: None,
                 companies: None,
+                keys: None,
             };
             let given = Given {
                 done: "Está feito.",

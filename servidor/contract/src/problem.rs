@@ -229,6 +229,8 @@ field_codes! {
     /// change, it's about the whole line, with the region and the kind, as in `PT-AC INT`. There can be more than
     /// one, as in `PT-AC RED, PT-MA RED`. If nobody has that rate, it's in `vat_percent`, with the one that we know.
     UnusualVatRate "Confirme a região, o tipo de IVA e a taxa desta linha. {}.",
+    /// Someone has to confirm it. The draft came with a copy of the database that was put back.
+    FromACopy "Este rascunho veio de uma cópia de segurança e pode já ter sido emitido depois dela. Procure-o no seu e-mail ou nos PDF antes de o emitir outra vez.",
     /// Only a warning, in the lines of an invoice. A gift of something whose VAT was deducted has VAT, unless
     /// it's a sample or a small gift (Código do IVA, articles 3(3)(f) and 3(7)).
     FreeLine "O preço desta linha fica a zero. Uma oferta pode pagar IVA: confirme com o contabilista.",

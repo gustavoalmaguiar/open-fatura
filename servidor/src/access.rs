@@ -83,6 +83,8 @@ pub enum AccessError {
     /// The person also works in another company of the same database. Each database only takes one, so nobody gets
     /// this: it's a second protection, for the day when the first one fails.
     OnlyInstallation,
+    /// Nobody comes in until [`use_restored_copy`](crate::use_restored_copy).
+    RestoredCopy,
     LastAdministrator,
     UnknownCompany,
     /// The database already has one, and each company has a database of its own (docs/duvidas-at.md, 4.4).
@@ -158,6 +160,7 @@ impl fmt::Display for AccessError {
                 "para mudar a sua palavra-passe, escreva também a atual: se a esqueceu, peça um código \
                  a quem gere esta instalação"
             }
+            Self::RestoredCopy => "a base de dados foi reposta de uma cópia e ainda não está a uso",
             Self::OnlyInstallation => {
                 "não é possível mudar o acesso desta pessoa: peça-o a quem gere esta instalação"
             }
@@ -207,6 +210,7 @@ impl From<sqlx::Error> for AccessError {
         let rule = database.constraint().unwrap_or_default();
         match (rule, database.code().as_deref()) {
             ("needs_a_session", _) => Self::SignedOut,
+            ("restored_copy", _) => Self::RestoredCopy,
             ("needs_a_new_password", _) => Self::MustChangePassword,
             ("needs_a_membership", _) => Self::NotInCompany,
             ("needs_an_administrator", _) => Self::NotAllowed,
@@ -310,7 +314,7 @@ impl fmt::Debug for Session {
 pub struct Code([u8; 16]);
 
 impl Code {
-    fn new() -> Result<Self, AccessError> {
+    pub(crate) fn new() -> Result<Self, AccessError> {
         random().map(Self)
     }
 
@@ -328,7 +332,7 @@ impl Code {
         self.0.chunks(2).map(to_hex).collect::<Vec<_>>().join("-")
     }
 
-    fn hash(&self) -> [u8; 32] {
+    pub(crate) fn hash(&self) -> [u8; 32] {
         Sha256::digest(self.0).into()
     }
 }

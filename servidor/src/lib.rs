@@ -20,6 +20,7 @@ mod reading;
 mod receipt;
 mod received;
 mod records;
+mod restored;
 mod rows;
 mod saft;
 mod signer;
@@ -69,6 +70,10 @@ pub use received::{
 pub use records::{
     CustomerContent, Found, ProductContent, RecordError, SavedCustomer, SavedProduct,
 };
+pub use restored::{
+    Restored, RestoredCopy, SeriesInUse, is_same_database, knows_itself, migrate_copy,
+    restorations, series_in_use, use_restored_copy,
+};
 pub use saft::{Export, ExportRequest, Period};
 pub use signer::{SignerError, SigningProgram};
 pub use similar::finds_mistakes;
@@ -82,7 +87,7 @@ use sqlx::migrate::{MigrateError, Migration, MigrationType, Migrator};
 use sqlx::{PgConnection, SqlSafeStr};
 
 /// Never change a migration that is already in `main`. Add another one.
-const MIGRATIONS: [(i64, &str, &str); 26] = [
+const MIGRATIONS: [(i64, &str, &str); 27] = [
     (1, "tables", include_str!("../migrations/0001_tables.sql")),
     (2, "issue", include_str!("../migrations/0002_issue.sql")),
     (3, "cancel", include_str!("../migrations/0003_cancel.sql")),
@@ -158,8 +163,13 @@ const MIGRATIONS: [(i64, &str, &str); 26] = [
     ),
     (
         26,
+        "restored copies",
+        include_str!("../migrations/0026_restored_copies.sql"),
+    ),
+    (
+        27,
         "withheld lines",
-        include_str!("../migrations/0026_withheld_lines.sql"),
+        include_str!("../migrations/0027_withheld_lines.sql"),
     ),
 ];
 

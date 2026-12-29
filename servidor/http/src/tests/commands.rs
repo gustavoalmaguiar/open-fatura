@@ -66,6 +66,7 @@ impl Desk {
             is_screen: true,
             origin: Origin::parse("https://faturas.exemplo.pt").ok(),
             companies: Some(self.list()),
+            keys: None,
         };
         terminal.run(command, &options, &self.database()).await
     }
@@ -331,6 +332,7 @@ async fn two_commands_at_once_create_a_company_once() {
             is_screen: true,
             origin: Origin::parse("https://faturas.exemplo.pt").ok(),
             companies: None,
+            keys: None,
         };
         let options = Options::parse(Name::CreateCompany, &[]).unwrap();
         let result = terminal.run(Name::CreateCompany, &options, &database).await;
@@ -379,6 +381,40 @@ async fn a_database_that_cannot_be_read_only_stops_new_companies() {
     let answers = "599999993\nFT\nA\n\nsim\n";
     let (result, _) = desk.run(Name::CreateSeries, &[], answers).await;
     result.unwrap();
+}
+
+/// What a command does there could be wrong. Nothing is read or changed until its tables are updated.
+#[tokio::test]
+async fn a_company_with_the_tables_of_another_version_waits_for_the_update() {
+    let mut desk = Desk::new().await;
+    desk.create().await;
+    // As if the last migration didn't run yet. This is how `is_migrated` knows, and it changes with each one.
+    let library = include_str!("../../../src/lib.rs");
+    let made = library.split_once("const LAST_MADE: &str = \"").unwrap().1;
+    let made = made.split_once('"').unwrap().0;
+    let mut admin = desk.postgres.connect(ADMIN).await;
+    let before = format!("alter function {made} rename to not_made_yet");
+    admin.execute(AssertSqlSafe(before)).await.unwrap();
+    let (result, said) = desk.run(Name::ListCompanies, &[], "").await;
+    result.unwrap();
+    assert!(said.contains("open-fatura migrate"), "{said}");
+    assert!(!said.contains("Empresa de Exemplo"), "{said}");
+    let file = desk.postgres.folder().join("series.json");
+    std::fs::write(
+        &file,
+        r#"{"company": "599999993", "kind": "FT", "code": "A"}"#,
+    )
+    .unwrap();
+    let options = ["--from", file.to_str().unwrap(), "--yes"];
+    let (result, _) = desk.run(Name::CreateSeries, &options, "").await;
+    let reason = result.unwrap_err();
+    assert!(reason.contains("open-fatura migrate"), "{reason}");
+    let series = "select count(*) from series";
+    let series: i64 = sqlx::query_scalar(series)
+        .fetch_one(&mut admin)
+        .await
+        .unwrap();
+    assert_eq!(series, 0);
 }
 
 /// Anyone who can create a database can give it any name, and put anything in it.
@@ -765,6 +801,7 @@ fn a_code_is_only_shown_in_a_terminal() {
             is_screen,
             origin: None,
             companies: None,
+            keys: None,
         };
         terminal.can_do(command, &Options::parse(command, options).unwrap())
     };
@@ -909,6 +946,7 @@ async fn the_companies_and_what_stopped_them_can_be_seen() {
             "id": company, "nif": "599999993", "name": "Empresa\u{1b}[2J",
             "database": "open_fatura",
             "stopped": [{"since": null, "documents": ["FT A/1"]}],
+            "restored": 0,
             "people": [{"user_code": "rita", "name": "Rita", "role": "admin", "login": "rita"}],
         }])
     );
@@ -1011,10 +1049,20 @@ async fn a_series_for_training_is_created() {
         .fetch_one(&mut admin)
         .await
         .unwrap();
-    assert_eq!(
-        series,
-        "FT 2026A FORMACAOFT1 f t, RG R FORMACAORG2 f t, NC 2026A FORMACAONC3 t t"
-    );
+    // Whatever comes after the kind is at random.
+    let expected = [
+        ("FT 2026A FORMACAOFT", " f t"),
+        ("RG R FORMACAORG", " f t"),
+        ("NC 2026A FORMACAONC", " t t"),
+    ];
+    let series: Vec<&str> = series.split(", ").collect();
+    assert_eq!(series.len(), expected.len(), "{series:?}");
+    for (series, (start, end)) in series.iter().zip(expected) {
+        let code = series
+            .strip_prefix(start)
+            .and_then(|it| it.strip_suffix(end));
+        assert!(code.is_some_and(|it| it.len() == 12), "{series}");
+    }
     let logged = "select count(*) from audit_log where action = 'created a series'";
     let logged: i64 = sqlx::query_scalar(logged)
         .fetch_one(&mut admin)
@@ -1089,6 +1137,7 @@ async fn a_company_that_was_not_written_down_says_so() {
         is_screen: true,
         origin: None,
         companies: Some(desk.list()),
+        keys: None,
     };
     let options = Options::parse(Name::CreateCompany, &[]).unwrap();
     let result = terminal

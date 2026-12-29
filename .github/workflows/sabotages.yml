@@ -10,9 +10,9 @@ name: Sabotages
 on:
   # By hand it also runs the next part.
   workflow_dispatch:
-  # Off until we know how many parts fit in a night.
-  # schedule:
-  #   - cron: "37 1 * * *"
+  schedule:
+    # In UTC, and not at the start of an hour, when GitHub has the most to run and may skip some.
+    - cron: "37 1 * * *"
 
 permissions:
   contents: read
@@ -23,6 +23,10 @@ jobs:
     runs-on: ubuntu-24.04
     # Longer than the step below, because a job without time left ends as cancelled and not as a failure.
     timeout-minutes: 330
+    env:
+      TURN: ${{ github.run_number }}
+      # The first one had 232, and took two hours and a quarter. The step below has time for twice as many.
+      PARTS: 7
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -40,9 +44,10 @@ jobs:
           echo "$RUNNER_TEMP/postgres/usr/lib/postgresql/18/bin" >> "$GITHUB_PATH"
       - timeout-minutes: 300
         name: Run the part of tonight
-        env:
-          TURN: ${{ github.run_number }}
-          # In 81 of them, one took 62 seconds here, so each part takes about three and a half hours.
-          PARTS: 7
-        # Two at a time end no sooner, and some tests fail with the machine so busy.
-        run: scripts/sabotage.py --discreet --workers 1 --part "$TURN/$PARTS"
+        # Two at a time end no sooner, and some tests fail with the machine so busy. The results stay in this machine,
+        # because they have the names of the ones that nothing noticed.
+        run: scripts/sabotage.py --discreet --workers 1 --part "$TURN/$PARTS" --results "$RUNNER_TEMP/night.json"
+      # Also when it ran out of time, or stopped before the first one: nothing else would say it.
+      - name: Say how it went
+        if: always()
+        run: scripts/sabotage.py --part "$TURN/$PARTS" --summary "$RUNNER_TEMP/night.json"

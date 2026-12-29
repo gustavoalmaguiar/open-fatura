@@ -11,7 +11,7 @@ use crate::draft::{Draft, DraftCustomer, DraftLine, added_up};
 use crate::integrity::Problem;
 use crate::issue::{
     CorrectionError, FINAL_CONSUMER_NIF, IssueError, Issuer, Series, check_qr, descriptions,
-    is_recent, refuse,
+    from_a_copy, is_recent, refuse,
 };
 use crate::note::{NoteCorrection, debit_notes};
 use crate::problem::{FieldProblem, ProblemCode, check_letters, decimal, text_in};
@@ -169,6 +169,7 @@ impl Issuer {
         if let Some(date) = shown.date.as_deref().or(shown.today.as_deref()) {
             warnings.extend(unusual_rates(shown, date));
         }
+        warnings.extend(from_a_copy(&mut tx, id).await?);
         // The same that issuing asks for. Nobody has to confirm any of the others.
         let to_confirm = DocumentWarning::among(&warnings);
         warnings.extend(free_lines(shown));

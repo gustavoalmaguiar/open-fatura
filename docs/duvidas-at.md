@@ -7,7 +7,7 @@ Os textos oficiais não respondem a estas perguntas ou deixam mais do que uma le
 | 1 | Chave privada e API | Respondido a 28 de dezembro de 2026: não |
 | 2 | Código aberto | Respondido a 28 de dezembro de 2026, em parte |
 | 3 | Arredondamento e ordem dos documentos | Respondido a 28 de dezembro de 2026. A 3.7 está por enviar |
-| 4 | Horas, falhas e cópias de segurança | Respondido a 28 de dezembro de 2026, menos a 4.6. Da 4.7 à 4.10, por enviar |
+| 4 | Horas, falhas e cópias de segurança | Respondido a 28 de dezembro de 2026, menos a 4.6. Da 4.7 à 4.11, por enviar |
 | 5 | Credenciais, acessos, modelos de impressão e recibos | Respondido a 28 de dezembro de 2026, em parte. Da 5.7 em diante, por enviar |
 | 6 | Modo de formação e ficheiros da AT | Respondido a 28 de dezembro de 2026, em parte. Da 6.7 à 6.13 e a 6.15, por enviar |
 | 7 | Notas de crédito e de débito | Por enviar |
@@ -115,7 +115,7 @@ Fica a hora local de quem emite.
 
 **4.3. Se o programa passar para uma segunda base de dados sem perder documentos, as séries podem continuar?** O Despacho manda fechá-las depois de repor uma cópia (2.5.1) e admite bases de dados simultâneas (3.1.2).
 **Resposta: sim**, se se provar que nenhum documento se perdeu.
-Por agora, fecham-se sempre, porque o programa ainda não faz essa prova. Depois de repor uma cópia, continuam a fechar-se.
+Por agora, fecham-se sempre, porque o programa ainda não faz essa prova. Depois de repor uma cópia, continuam a fechar-se. Vale também para mudar de servidor. Está em `servidor/src/restored.rs`.
 
 **4.4. Quando a integridade falha, pára só a empresa afetada?** Decreto-Lei n.º 28/2019, artigo 11.º, n.º 2, alínea c).
 **Resposta: sim**, só a empresa afetada. E junta uma regra: "os programas multiempresa têm de utilizar bases de dados distintas por sujeito passivo utilizador, não sendo admissíveis bases de dados e/ou tabelas partilhadas. Também tem de existir controlo de acessos sempre que pretenda aceder a cada uma dessas empresas, autenticando-se para o efeito."
@@ -160,6 +160,9 @@ Por agora, a empresa fica parada.
 
 Lemos que pode emitir logo, porque a lei só pede que o relato exista. Lemos também que os dois meios servem: o artigo 4.º-A não depende de o programa funcionar, e a empresa continua obrigada a faturar.
 Por agora, o programa indica os dois a quem tenta emitir, e ainda não há maneira de reabrir uma empresa.
+
+**4.11. Um documento já comunicado, que depois se integra pelo duplicado numa série de recuperação, conta duas vezes no e-Fatura?** O Despacho manda integrar assim os que não estão na cópia reposta (2.5.2). Não encontrámos o que acontece ao que já tinha sido comunicado.
+Por agora, o programa ainda não integra duplicados.
 
 ## Pedido 5: credenciais, acessos, modelos de impressão e recibos
 

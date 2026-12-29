@@ -254,9 +254,8 @@ pub async fn create_series(
     let id: Uuid = sqlx::query_scalar(
         "insert into series (company_id, kind, code, validation_code, cash_vat)
          values (current_company(), $1, $2, coalesce($3, (
-             -- No series ever goes away, so this is never used again.
-             select $5 || $1 || count(*) + 1 from series
-             where company_id = current_company()
+             -- At random, because a copy that was put back doesn't know the ones that were made after it.
+             select $5 || $1 || upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 12))
          )), $4)
          returning id",
     )

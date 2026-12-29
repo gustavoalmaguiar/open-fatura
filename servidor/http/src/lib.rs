@@ -32,14 +32,13 @@ mod tests;
 mod work;
 
 pub use commands::{Command, Ending, Options};
-pub use config::{Config, Database, KeyPlace, Origin, Outside, list_of_companies};
+pub use config::{Around, Config, Database, KeyPlace, Origin, Outside};
 
 use companies::Companies;
 use screens::Screens;
 use serve::{Limits, serve};
 use services::Rhythm;
 use std::io::Write;
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::select;
@@ -73,12 +72,11 @@ pub async fn command(
     command: Command,
     options: Options,
     database: Database,
-    origin: Option<Origin>,
-    companies: Option<PathBuf>,
+    around: Around,
 ) -> Result<Ending, String> {
     log::hide_panic_messages();
     log::start().map_err(no_log)?;
-    let result = commands::run(command, options, database, origin, companies).await;
+    let result = commands::run(command, options, database, around).await;
     log::finish();
     result
 }

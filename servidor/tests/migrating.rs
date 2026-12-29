@@ -138,7 +138,7 @@ async fn receipts_without_a_signature_stop_the_update() {
 /// in the hash.
 #[tokio::test]
 async fn withholdings_without_a_document_stop_the_update() {
-    let server = before_migration("0026_withheld_lines.sql").await;
+    let server = before_migration("0027_withheld_lines.sql").await;
     let mut admin = server.connect(ADMIN).await;
     let withheld = "set session_replication_role = replica;
         insert into receipt_withholdings (company_id, receipt_id, line_number, kind, description, amount)
@@ -172,6 +172,62 @@ async fn only_the_last_migration_makes_the_tables_ready() {
         migrator.run(&mut owner).await.unwrap();
     }
     assert!(is_migrated(&mut app).await.unwrap());
+}
+
+/// A company that was already there goes on working after every update, and a copy never starts to by being updated.
+/// A migration that writes the row of `this_database` again fails here: either every company would look like a copy, or
+/// a copy would look right.
+#[tokio::test]
+async fn no_migration_changes_what_a_database_knows_about_itself() {
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/migrations");
+    let files = std::fs::read_dir(folder).unwrap();
+    let mut files: Vec<_> = files.map(|file| file.unwrap().path()).collect();
+    files.sort();
+    for is_a_copy in [false, true] {
+        let server = Server::empty().await;
+        let mut owner = server.connect(OWNER).await;
+        let mut admin = server.connect(ADMIN).await;
+        let set = format!(
+            "set open_fatura.is_a_copy = '{}'",
+            if is_a_copy { "yes" } else { "no" }
+        );
+        owner.execute(AssertSqlSafe(set)).await.unwrap();
+        let mut migrations = Vec::new();
+        let mut known: Option<String> = None;
+        let mut seen = 0;
+        for (version, file) in (1..).zip(&files) {
+            let sql = std::fs::read_to_string(file).unwrap();
+            let sql = AssertSqlSafe(sql).into_sql_str();
+            let migration = Migration::new(version, "".into(), MigrationType::Simple, sql, false);
+            migrations.push(migration);
+            let migrator = Migrator::with_migrations(migrations.clone());
+            migrator.run(&mut owner).await.unwrap();
+            if version == 1 {
+                let company = "insert into companies (id, nif, name, address, city, postal_code)
+                    values (gen_random_uuid(), '599999993', 'Loja', 'Rua', 'Lisboa', '1000-001')";
+                admin.execute(company).await.unwrap();
+            }
+            let there = "select to_regclass('public.this_database') is not null";
+            let there: bool = sqlx::query_scalar(there)
+                .fetch_one(&mut admin)
+                .await
+                .unwrap();
+            if !there {
+                continue;
+            }
+            seen += 1;
+            let row = "select coalesce(string_agg(t.xmin || ' ' || t::text, ','), 'none') from this_database t";
+            let row: String = sqlx::query_scalar(row).fetch_one(&mut admin).await.unwrap();
+            assert_eq!(*known.get_or_insert(row.clone()), row, "{}", file.display());
+            let is_same = "select is_same_database()";
+            let is_same: bool = sqlx::query_scalar(is_same)
+                .fetch_one(&mut admin)
+                .await
+                .unwrap();
+            assert_eq!(is_same, !is_a_copy, "{}", file.display());
+        }
+        assert!(seen > 0);
+    }
 }
 
 #[tokio::test]

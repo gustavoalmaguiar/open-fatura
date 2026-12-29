@@ -35,10 +35,16 @@ pub const OWNER: &str = "open_fatura_owner";
 pub const APP: &str = "open_fatura_app";
 pub const CHECKS: &str = "open_fatura_checks";
 
+/// What a failed test also says when its Postgres ended without anyone asking, as when the computer has no room
+/// for it. scripts/sabotage.py looks for this line, so the program can never write it.
+const ENDED: &str = "the Postgres of this test ended by itself";
+
 /// Stops and goes away at the end of the test.
 pub struct Server {
     folder: PathBuf,
     process: Child,
+    /// The test did it.
+    was_stopped: bool,
 }
 
 impl Server {
@@ -69,6 +75,7 @@ impl Server {
         assert!(made.success());
         let server = Self {
             process: run(&folder).unwrap(),
+            was_stopped: false,
             folder,
         };
         let mut admin = server.connect_to("postgres", ADMIN).await;
@@ -169,6 +176,7 @@ impl Server {
         }
         let children = self.children();
         meanwhile();
+        self.was_stopped = true;
         // Some may have ended by themselves in the meantime.
         signal("-KILL", [&id].into_iter().chain(&children));
         self.process.wait().unwrap();
@@ -191,8 +199,14 @@ impl Server {
     /// Only the first process. The others see that it's gone and end by themselves, unless they are waiting for
     /// something.
     pub fn kill_alone(&mut self) {
+        self.was_stopped = true;
         signal("-KILL", [self.id().to_string()]);
         self.process.wait().unwrap();
+    }
+
+    /// Whether it's gone, and no test stopped it.
+    pub fn ended_by_itself(&mut self) -> bool {
+        !self.was_stopped && matches!(self.process.try_wait(), Ok(Some(_)))
     }
 
     /// The numbers of the processes that the server made.
@@ -225,10 +239,22 @@ impl Server {
 
     /// As an administrator stops it. It takes its socket away, which `crash` leaves there.
     pub fn stop(&mut self) {
+        self.was_stopped = true;
         let mut stop = Command::new("kill");
         stop.args(["-INT", &self.process.id().to_string()]);
         assert!(stop.status().unwrap().success());
-        self.process.wait().unwrap();
+        let start = Instant::now();
+        while self.process.try_wait().unwrap().is_none() {
+            // It never ended once, and nobody knows why.
+            if start.elapsed().as_secs() >= 20 {
+                let log = fs::read_to_string(self.folder.join("log"));
+                let left = self.processes();
+                panic!(
+                    "Postgres didn't stop in 20 s. It said: {log:?}. What is still there: {left:#?}"
+                );
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
     }
 
     /// Postgres refuses to start while a process of the old server is still dying, so this insists,
@@ -243,6 +269,7 @@ impl Server {
         let start = Instant::now();
         let mut said = BTreeMap::<String, u32>::new();
         self.process = run(&self.folder).unwrap();
+        self.was_stopped = false;
         loop {
             let ended = self.process.try_wait().unwrap();
             let log = fs::read_to_string(self.folder.join("log")).unwrap();
@@ -330,6 +357,9 @@ impl Server {
 
 impl Drop for Server {
     fn drop(&mut self) {
+        if self.ended_by_itself() {
+            eprintln!("{ENDED}");
+        }
         if let Ok(Some(_)) = self.process.try_wait() {
             // After `crash`, only another server in the same folder gives back the memory and, on a Mac, the
             // semaphores.
