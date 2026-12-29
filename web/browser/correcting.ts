@@ -1103,11 +1103,13 @@ test('a note whose base is some cents away from its lines says it once', async (
 test('a note whose cents are not all of what it settles says that the others are rounded', async () => {
   const someone = await Someone.signedIn({ size: 'phone' })
   const { page } = someone
-  const [low, middle] = [{ vat_category: 'RED', vat_percent: '6' }, { vat_category: 'INT', vat_percent: '13' }]
-  // As in servidor/tests/printing.rs. In the first one it's the lines that don't add up, and in the second the VAT of each rate.
+  const [low, middle, high] = [{ vat_category: 'RED', vat_percent: '6' }, { vat_category: 'INT', vat_percent: '13' }, { vat_category: 'NOR', vat_percent: '23' }]
+  // The first two as in servidor/tests/printing.rs. In the first one nothing adds up, in the second it's the VAT of each rate, and in
+  // the last one it's the lines, which show 0.10 and 0.13 for 0.24.
   const cases = [
-    { of: [{ quantity: '2', unit_price: '0.054', ...low }, { quantity: '3', unit_price: '0.863', ...low }], before: 1, addUp: [false, true] },
+    { of: [{ quantity: '2', unit_price: '0.054', ...low }, { quantity: '3', unit_price: '0.863', ...low }], before: 1, addUp: [false, false] },
     { of: [{ quantity: '4', unit_price: '0.016', ...low }, { quantity: '3', unit_price: '0.572', ...middle }], before: 0, addUp: [true, false] },
+    { of: [{ quantity: '2', unit_price: '0.104', ...high }, { quantity: '2', unit_price: '0.134', ...high }], before: 0, addUp: [false, true] },
   ]
   const one = { lines: [1, 2].map((line_number) => ({ line_number, units: '1', change: { returned: { unit_value: null } }, description: null, tax_point_date: null })) }
   for (const { of, before, addUp } of cases) {
