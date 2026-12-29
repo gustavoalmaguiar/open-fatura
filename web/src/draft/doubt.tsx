@@ -1,0 +1,138 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// What a page says of something that can't be undone, from when someone asks for it: an invoice, a note, a cancellation or a receipt.
+// Until the server says what came of it, nobody knows if it was done, and whoever reads that it wasn't does it again in another way.
+// So whatever speaks of the result goes through here. A refusal of a request only speaks of that one, and never of one before it whose
+// answer got lost, so what the server wrote isn't shown: only what helps to go on, in words of the screens.
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { PATIENCE } from '../call.ts'
+import type * as requests from '../contract/requests.ts'
+import type { Code } from '../contract/types.ts'
+import { Button } from '../parts/button.tsx'
+import { MayBeOut } from '../parts/may-be-out.tsx'
+import { Notice, Support, type Refusal } from '../parts/problem.tsx'
+import { useTurn } from '../parts/turn.ts'
+import { t } from '../texts/index.ts'
+import type { AskedCode, CodeOf, Outcome } from './issuing.ts'
+
+/**
+ * After each refusal, whether pressing the same button again is all that there is to do. If not, someone has to do something else
+ * first, and until then nobody is told that it will go out.
+ */
+const isEnough = {
+  try_again: true,
+  internal_error: true,
+  signing_unavailable: true,
+  signed_out: true,
+  must_change_password: true,
+  other_entry: true,
+  needs_confirmation: true,
+  draft_changed: true,
+  receipt_changed: true,
+  already_issued: true,
+  company_unavailable: false,
+  second_copy_stopped: false,
+  company_stopped: false,
+  key_reused: false,
+  key_not_proved: false,
+  no_producer: false,
+  not_allowed: false,
+  not_found: false,
+  series_closed: false,
+  draft_deleted: false,
+  invalid_draft: false,
+  invalid_receipt: false,
+  invalid_fields: false,
+  invalid_request: false,
+  other_site: false,
+  too_large: false,
+} satisfies Record<AskedCode, boolean>
+
+export type Unknown = Extract<Outcome, { is: 'unknown' }>
+
+type Props = {
+  /** From when they press the button until there is an answer. */
+  isGoing: boolean
+  /** The answer got lost. */
+  unknown: Unknown | null
+  /** What to do to know it, at once or after someone solves what the last refusal was about. */
+  how: (isLater: boolean) => string
+  /** What was known before they asked, such as a refusal. It's of another request, and from then on it can be false. */
+  children?: ReactNode
+}
+
+export function Doubt({ isGoing, unknown, how, children }: Props) {
+  if (!unknown) return isGoing ? null : children
+  const { problem, outdated, isUnavailable } = unknown
+  const lastTry = isUnavailable ? t.review.unknownUnavailable : problem ? (t.review.lastTry as Partial<Record<Code, string>>)[problem.code] : t.review.noAnswer
+  const isLater = isUnavailable === true || (problem !== null && !((isEnough as Partial<Record<Code, boolean>>)[problem.code] ?? true))
+  return (
+    <Notice isUrgent>
+      {/* The title says what nobody knows. Here goes why, and then what to do. */}
+      {!outdated && lastTry && <p>{lastTry}</p>}
+      <p>{outdated ? t.review.unknownOutdated : how(isLater)}</p>
+      {problem?.support_id && <Support id={problem.support_id} />}
+      {outdated && (
+        <p className="actions">
+          <Button onClick={() => location.reload()}>{t.common.reload}</Button>
+        </p>
+      )}
+    </Notice>
+  )
+}
+
+type Reading = CodeOf<typeof requests.getDraft> | CodeOf<typeof requests.checkDraft>
+/** A new refusal of these doesn't compile without a sentence. One that was issued goes to its document. */
+const whyUnread: Record<Exclude<Reading, 'draft_issued'>, string> = t.review.lastTry
+
+/**
+ * A draft that couldn't be read. The page doesn't know if someone asked to issue it, so it says what matters if they did. The refusal
+ * is of reading it, and the words of the server would be taken for the ones of what they asked before.
+ */
+export function Unreadable({ failure: { problem, outdated }, onRetry }: { failure: Refusal; onRetry: () => void }) {
+  const isOld = outdated === true || problem?.code === 'invalid_request'
+  return (
+    <Notice look="bad" title={t.draft.unread.title} isUrgent>
+      <MayBeOut />
+      <p>{isOld ? whyUnread.invalid_request : problem ? (whyUnread as Partial<Record<Code, string>>)[problem.code] : t.review.noAnswer}</p>
+      {problem?.support_id && <Support id={problem.support_id} />}
+      <p className="actions">
+        <Button onClick={isOld ? () => location.reload() : onRetry}>{isOld ? t.common.reload : t.common.retry}</Button>
+      </p>
+    </Notice>
+  )
+}
+
+/** Between looking and looking again. Nobody waits for it, so there is no hurry. */
+const PAUSE = 5_000
+
+/**
+ * The address says that someone asked, and this page doesn't know what came of it: it was loaded again, or it's of someone else. The
+ * request can still be on its way, so it looks by itself for as long as one can take, and then says what happens to whoever asks.
+ */
+export function Tried({ find, onFound, text }: { find: () => Promise<{ ok: boolean }>; onFound: () => void; text: (isOver: boolean) => string }) {
+  const [isOver, setOver] = useState(false)
+  const turn = useTurn()
+  const latest = useRef({ find, onFound })
+  latest.current = { find, onFound }
+  useEffect(() => {
+    const still = turn.begin()
+    const end = Date.now() + PATIENCE
+    let timer = setTimeout(look, PAUSE)
+    async function look() {
+      const { ok } = await latest.current.find()
+      if (ok) return void still(() => latest.current.onFound())
+      if (!still()) return
+      if (Date.now() >= end) return setOver(true)
+      timer = setTimeout(look, PAUSE)
+    }
+    return () => {
+      clearTimeout(timer)
+      turn.end()
+    }
+  }, [turn])
+  return (
+    <Notice>
+      <p>{text(isOver)}</p>
+    </Notice>
+  )
+}
