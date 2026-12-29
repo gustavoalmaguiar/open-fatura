@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use crate::letters::{EMPTY_BOX, can_print};
-use crate::printing::{LONGEST_QR, LONGEST_REASON, REFUSED, Row, Sheet, is_whole};
+use crate::printing::{InFull, LONGEST_QR, LONGEST_REASON, REFUSED, Row, Sheet, is_whole};
 use hayro::hayro_interpret::InterpreterSettings;
 use hayro::hayro_syntax::Pdf;
 use hayro::{RenderCache, RenderSettings, render};
@@ -25,6 +25,7 @@ pub fn printing_program(program: &Path, qr: QrCode) {
     program.the_qr_code_says_what_the_server_sent();
     program.every_page_says_what_the_law_asks();
     program.the_total_is_on_the_last_page_after_long_lists();
+    program.says_it_in_full_only_if_the_total_stays_on_the_last_page();
     program.text_is_only_text();
     program.leaves_out_what_nobody_sees();
     program.prints_every_letter_of_the_list();
@@ -78,6 +79,7 @@ fn sheet(descriptions: &[&str]) -> Sheet {
         ],
         after_total: vec![("Retenção de IRS".into(), "25,00 €".into())],
         payments: vec![("Cheque".into(), "98,00 €".into())],
+        in_full: None,
         signature: "AbCd".into(),
         atcud: "ATCUD:FORM0001-1".into(),
         qr: QR.into(),
@@ -306,6 +308,53 @@ impl Program<'_> {
                 let count = |it: &String| it.matches(&squeeze(&text)).count();
                 assert_eq!(pages.iter().map(count).sum::<usize>(), 1, "{text}");
             }
+        }
+    }
+
+    /// The same place of the law. Whoever reads it sees all of one or of the other, and never a part of each.
+    fn says_it_in_full_only_if_the_total_stays_on_the_last_page(&self) {
+        for (lines, invoices, payments) in [
+            (1, 5, 1),
+            (25, 5, 1),
+            (25, 5, 150),
+            (1, 400, 1),
+            (25, 400, 1),
+        ] {
+            let mut sheet = sheet(&vec!["Consultoria"; lines]);
+            let payment = |it| (format!("Cheque n.º {it}."), format!("{it},07 €"));
+            sheet.payments = (1..=payments).map(payment).collect();
+            sheet.reasons = texts(&["Só a lei"]);
+            sheet
+                .after_total
+                .push(("Peça o resto".into(), String::new()));
+            let invoice = |it| (format!("Da fatura n.º {it}."), format!("{it},03 €"));
+            let mut after_total = vec![("Retenção de IRS".into(), "25,00 €".into())];
+            after_total.extend((1..=invoices).map(invoice));
+            sheet.in_full = Some(InFull {
+                reasons: texts(&["Lei número um"]),
+                after_total,
+            });
+            let pages = self.pages(&sheet);
+            let (last, before) = pages.split_last().unwrap();
+            let total = squeeze("Total 123,00 €");
+            assert!(before.iter().all(|it| !it.contains(&total)), "{before:?}");
+            assert_has(last, &["Total 123,00 €", "Retenção de IRS 25,00 €", "AbCd"]);
+            let (_, after) = last.split_once(&total).unwrap();
+            let all = pages.concat();
+            let count = |text: &str| all.matches(&squeeze(text)).count();
+            let has_room = invoices < 100;
+            let shown: usize = (1..=invoices)
+                .map(|it| {
+                    after
+                        .matches(&squeeze(&format!("Da fatura n.º {it}. {it},03 €")))
+                        .count()
+                })
+                .sum();
+            assert_eq!(shown, if has_room { invoices } else { 0 }, "{last}");
+            assert_eq!(count("Da fatura"), shown, "{all}");
+            assert_eq!(count("Lei número um"), usize::from(has_room), "{all}");
+            assert_eq!(count("Só a lei"), usize::from(!has_room), "{all}");
+            assert_eq!(count("Peça o resto"), usize::from(!has_room), "{all}");
         }
     }
 

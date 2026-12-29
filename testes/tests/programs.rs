@@ -163,6 +163,7 @@ fn sheet(lines: usize) -> Sheet {
         reasons: vec![],
         totals: vec![("Total".into(), "10,00 €".into())],
         after_total: vec![],
+        in_full: None,
         payments: vec![],
         signature: "AbCd".into(),
         atcud: "ATCUD:FORM0001-1".into(),

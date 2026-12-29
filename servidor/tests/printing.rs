@@ -1322,7 +1322,7 @@ async fn a_receipt_adds_up_what_each_tax_withheld() {
         assert!(after.contains(amount), "{amount}: {page}");
     }
 
-    // With one more, only the sums, and whom to ask for the rest.
+    // With more, the one who prints it says if there is room.
     let lines = [(&first, "61.00"), (&second, "39.00")];
     let receipt = it
         .receive(&lines, |it| {
@@ -1333,23 +1333,55 @@ async fn a_receipt_adds_up_what_each_tax_withheld() {
             withhold(it, 1, "IRS", "Terceira", "10.50");
         })
         .await;
-    let (page, _) = it.try_print_receipt(receipt.id).await.unwrap();
+    let (page, is_original) = it.try_print_receipt(receipt.id).await.unwrap();
+    assert!(is_original);
     let (_, after) = page.split_once("Total 100,00 €").unwrap();
     let sums = [
-        "Retenção na fonte de IRS 30,50 €",
-        "Retenção na fonte de Imposto do Selo 5,00 € A retenção de cada fatura pode ser pedida a quem emitiu este recibo.",
+        "Retenção na fonte de IRS 30,50 € Lei 1: 20,00 € (FT A/1: 13,00 €; FT A/2: 7,00 €) Lei 2: 10,50 € (FT A/2)",
+        "Retenção na fonte de Imposto do Selo 5,00 € FT A/1",
         "Recebido 64,50 €",
     ];
     assert_has(after, &sums);
-    let laws = [
-        "IRS: Primeira",
-        "IRS: Terceira",
-        "Imposto do Selo: verba 22.2",
-    ];
+    let duty = "Imposto do Selo: verba 22.2";
+    let laws = ["IRS, lei 1: Primeira", "IRS, lei 2: Terceira", duty];
     assert_has(&page, &laws);
+    let ask = "A retenção de cada fatura pode ser pedida a quem emitiu este recibo.";
+    assert!(!page.contains(ask), "{page}");
+
+    // One from before it could say so refuses the sheet, and prints the sums and whom to ask for the rest.
+    let folder = it.it.server.folder();
+    let old = format!(
+        "sheet=$(/bin/cat)
+        case $sheet in *in_full*) echo 'unknown field `in_full`' >&2; exit 1;; esac
+        printf %s \"$sheet\" | '{}'",
+        folder.join("print").display()
+    );
+    it.program = PrintingProgram::new(script(&it.it, "old", &old));
+    let (page, is_original) = it.try_print_receipt(receipt.id).await.unwrap();
+    assert!(!is_original);
+    let (_, after) = page.split_once("Total 100,00 €").unwrap();
+    let sums = [
+        "Retenção na fonte de IRS 30,50 €",
+        &format!("Retenção na fonte de Imposto do Selo 5,00 € {ask}"),
+        "Recebido 64,50 €",
+    ];
+    assert_has(after, &sums);
+    assert_has(&page, &["IRS: Primeira", "IRS: Terceira", duty]);
     for amount in ["20,00 €", "13,00 €", " 7,00 €", "10,50 €"] {
         assert!(!page.contains(amount), "{amount}: {page}");
     }
+    // What it can't print without it either is still refused.
+    let never = script(
+        &it.it,
+        "never",
+        "/bin/cat > /dev/null; echo 'no paper' >&2; exit 1",
+    );
+    it.program = PrintingProgram::new(never);
+    let result = it.try_print_receipt(receipt.id).await;
+    assert!(
+        matches!(&result, Err(IssueError::Printing(PrintingError::Refused(why))) if why == "no paper"),
+        "{result:?}"
+    );
 }
 
 /// Código do IRS, article 101-B(2). It has to be these words, in the receipt.

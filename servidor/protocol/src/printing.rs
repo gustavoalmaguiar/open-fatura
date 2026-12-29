@@ -63,11 +63,24 @@ pub struct Sheet {
     /// In a receipt, how it came in. There can be more than fit in a page, and then they go before the total,
     /// which has to be on the last one (2.2.11).
     pub payments: Vec<(String, String)>,
+    /// More than what is above, if there is room. Only the program knows how much a page takes. A program from before
+    /// this refuses it, as any other field, and then the server asks again without it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub in_full: Option<InFull>,
     /// The four characters of the signature.
     pub signature: String,
     pub atcud: String,
     /// The text inside the QR code.
     pub qr: String,
+}
+
+/// What goes in the place of `reasons` and of `after_total`, both of them or neither, if the total still stays on the last
+/// page (Despacho n.º 8632/2014, 2.2.11). The ones of the sheet say less, and that something is missing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InFull {
+    pub reasons: Vec<String>,
+    pub after_total: Vec<(String, String)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

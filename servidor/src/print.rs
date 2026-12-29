@@ -8,7 +8,8 @@ use crate::saft::decimal;
 use open_fatura_motor::saft::{Address, Customer, InvoiceType, SaftError};
 use open_fatura_motor::{Decimal, parse_decimal, printed_characters, to_cents};
 use open_fatura_servidor_protocol::printing::{
-    LARGEST_PDF, LONGEST_REASON, PATIENCE, PROGRAMS, REFUSED, Row as SheetRow, Sheet, is_whole,
+    InFull, LARGEST_PDF, LONGEST_REASON, PATIENCE, PROGRAMS, REFUSED, Row as SheetRow, Sheet,
+    is_whole,
 };
 use sqlx::types::Json;
 use sqlx::{Postgres, Row, Transaction};
@@ -98,8 +99,23 @@ pub struct Printed {
 }
 
 impl PrintingProgram {
-    /// Waits for its turn, and then for the program.
+    /// The server and the program aren't always changed at the same time. One that doesn't know `in_full` prints the
+    /// rest, which says what is missing.
     async fn run(&self, sheet: &Sheet) -> Result<Vec<u8>, PrintingError> {
+        match self.run_once(sheet).await {
+            Err(PrintingError::Refused(_)) if sheet.in_full.is_some() => {
+                let shorter = Sheet {
+                    in_full: None,
+                    ..sheet.clone()
+                };
+                self.run_once(&shorter).await
+            }
+            answer => answer,
+        }
+    }
+
+    /// Waits for its turn, and then for the program.
+    async fn run_once(&self, sheet: &Sheet) -> Result<Vec<u8>, PrintingError> {
         // Nothing closes the semaphore, so it only fails if it takes too long.
         let Ok(Ok(_turn)) = timeout(self.patience, self.running.acquire()).await else {
             return Err(PrintingError::TimedOut);
@@ -379,10 +395,16 @@ fn receipt_sheet(receipt: &Receipt, notices: Vec<String>) -> Result<Sheet, Issue
             carried: money(carried),
         });
     }
-    let (mut after_total, mut reasons) = withheld(receipt)?;
-    reasons.extend(receipt.waives_withholding.then(|| WAIVER.to_string()));
-    // Also when nothing did, because the total alone looks like what came in.
-    after_total.push(("Recebido".into(), euros(&receipt.totals().received)?));
+    let (mut texts, mut in_full) = withheld(receipt)?;
+    let received = euros(&receipt.totals().received)?;
+    for texts in in_full.iter_mut().chain([&mut texts]) {
+        let waiver = receipt.waives_withholding.then(|| WAIVER.to_string());
+        texts.reasons.extend(waiver);
+        // Also when nothing did, because the total alone looks like what came in.
+        texts
+            .after_total
+            .push(("Recebido".into(), received.clone()));
+    }
     let mut payments = Vec::with_capacity(receipt.payments.len());
     for payment in &receipt.payments {
         // They can go under the documents, and can't look like some more of them.
@@ -417,19 +439,21 @@ fn receipt_sheet(receipt: &Receipt, notices: Vec<String>) -> Result<Sheet, Issue
         nothing_carried: euros("0")?,
         // It doesn't separate the VAT (docs/duvidas-at.md, 5.7).
         taxes: Vec::new(),
-        reasons,
+        reasons: texts.reasons,
         totals: vec![("Total".into(), euros(&receipt.total)?)],
-        after_total,
+        after_total: texts.after_total,
         payments,
+        in_full,
         signature: printed(&receipt.signature)?,
         atcud: format!("ATCUD:{}", receipt.atcud),
         qr: receipt.qr_message()?,
     })
 }
 
-/// Of how many documents the paper can say what was withheld, counting one again for each other law. With more, they could
-/// need another page after the one of the total, which has to be the last one (Despacho n.º 8632/2014, 2.2.11).
-/// Measured with the longest numbers, amounts and addresses that there can be (docs/base-de-dados.md).
+/// Of how many documents the paper can say what was withheld without measuring it, counting one again for each other law.
+/// With more, they could need another page after the one of the total, which has to be the last one (Despacho n.º
+/// 8632/2014, 2.2.11), and it's the program that prints it that finds out. Measured with the longest numbers, amounts and
+/// addresses that there can be (docs/base-de-dados.md).
 const MOST_EACH: usize = 3;
 
 /// Whoever has the paper doesn't have the program.
@@ -438,16 +462,18 @@ const ASK_FOR_EACH: &str = "A retenção de cada fatura pode ser pedida a quem e
 /// A law, with what was withheld by it, in all and of each document.
 type ByLaw<'a> = (&'a str, Decimal, Vec<(String, Decimal)>);
 
-/// Names and amounts, as in [`Sheet`].
-type AfterTotal = Vec<(String, String)>;
+/// What was withheld of one tax: its code, its name on the paper, the sum, the laws, and what is of each document.
+type ByTax<'a> = (&'a str, String, Decimal, Vec<ByLaw<'a>>, Vec<String>);
 
 /// What the paper says of what was withheld, after the total and next to the reasons.
 ///
 /// It doesn't change the total, and comes after it. Nobody can change what the field is called (Despacho n.º 8632/2014,
 /// 2.2.7), so the law that the user wrote goes with the reasons. Those can be before the total, and so have no
 /// amounts. For the same reason, there is no column with them next to each document.
-fn withheld(receipt: &Receipt) -> Result<(AfterTotal, Vec<String>), IssueError> {
-    let mut taxes = Vec::new();
+///
+/// The second one is only there when it says more than the first.
+fn withheld(receipt: &Receipt) -> Result<(InFull, Option<InFull>), IssueError> {
+    let mut taxes: Vec<ByTax<'_>> = Vec::new();
     for (kind, tax) in [("IRS", "IRS"), ("IRC", "IRC"), ("IS", "Imposto do Selo")] {
         let mut sum = Decimal::ZERO;
         let mut laws: Vec<ByLaw<'_>> = Vec::new();
@@ -478,29 +504,39 @@ fn withheld(receipt: &Receipt) -> Result<(AfterTotal, Vec<String>), IssueError> 
     let with_each = taxes.iter().filter(|(.., each)| !each.is_empty());
     let count =
         with_each.flat_map(|(_, _, _, laws, _)| laws.iter().map(|(.., documents)| documents.len()));
-    let fits = count.sum::<usize>() <= MOST_EACH;
+    Ok(match count.sum::<usize>() <= MOST_EACH {
+        true => (listed(&taxes, true), None),
+        false => (listed(&taxes, false), Some(listed(&taxes, true))),
+    })
+}
+
+/// With what is of each document, or with whom to ask for it.
+fn listed(taxes: &[ByTax<'_>], with_each: bool) -> InFull {
     let (mut after_total, mut reasons) = (Vec::new(), Vec::new());
     for (kind, name, sum, laws, each) in taxes {
-        for (place, (law, ..)) in (1..).zip(&laws) {
-            let law = match kind == "IS" && is_item(law) {
+        for (place, (law, ..)) in (1..).zip(laws) {
+            let law = match *kind == "IS" && is_item(law) {
                 true => format!("verba {law}"),
                 // An older receipt can have another text, and comes out as it did the first time.
                 false => law.to_string(),
             };
-            reasons.push(match laws.len() > 1 && fits {
+            reasons.push(match laws.len() > 1 && with_each {
                 true => format!("{name}, lei {place}: {law}"),
                 false => format!("{name}: {law}"),
             });
         }
-        after_total.push((name, money(sum)));
-        if fits {
-            after_total.extend(each.into_iter().map(|it| (it, String::new())));
+        after_total.push((name.clone(), money(*sum)));
+        if with_each {
+            after_total.extend(each.iter().map(|it| (it.clone(), String::new())));
         }
     }
-    if !fits {
+    if !with_each {
         after_total.push((ASK_FOR_EACH.into(), String::new()));
     }
-    Ok((after_total, reasons))
+    InFull {
+        reasons,
+        after_total,
+    }
 }
 
 /// Under the sum of a tax: `FT A/1: 20,00 €; FT A/2: 19,00 €`, or one of these for each law. Nothing if the sum says it
@@ -614,6 +650,7 @@ fn sheet(document: &Document, notices: Vec<String>) -> Result<Sheet, IssueError>
         ],
         after_total: Vec::new(),
         payments: Vec::new(),
+        in_full: None,
         signature: printed(&document.signature)?,
         atcud: format!("ATCUD:{}", document.atcud),
         qr: qr_message(document, &document.motor_totals()?)?,
@@ -1120,8 +1157,25 @@ mod tests {
             "Recebido",
         ];
         assert_eq!(names(&of(3, 1)), expected);
+        assert_eq!(of(3, 1).in_full, None);
         for laws in [1, 2] {
             let cut = of(4, laws);
+            // The one who prints it can have room for all of it. Neither has what only the other should.
+            let all = cut.in_full.clone().unwrap();
+            let count = |it: &[(String, String)]| {
+                it.iter().filter(|it| it.0.contains("FT\u{a0}A/")).count()
+            };
+            assert_eq!(
+                [count(&all.after_total), count(&cut.after_total)],
+                [laws * 2, 0]
+            );
+            assert!(all.after_total.iter().all(|it| it.0 != ASK_FOR_EACH));
+            assert_eq!(all.after_total.last(), cut.after_total.last());
+            let numbered = all.reasons.iter().filter(|it| it.contains(", lei"));
+            assert_eq!(
+                (numbered.count(), all.reasons.len()),
+                ((laws - 1) * 4, laws * 2)
+            );
             let expected = [
                 "Retenção na fonte de IRS",
                 "Retenção na fonte de IRC",

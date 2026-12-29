@@ -91,15 +91,25 @@ fn pages(sheet: &Sheet) -> Vec<Vec<String>> {
     start.extend(sheet.customer.iter().cloned());
     start.extend([String::new(), sheet.columns.join(" "), String::new()]);
 
-    let mut end: Vec<_> = sheet.taxes.iter().map(|it| it.join(" ")).collect();
-    end.extend(sheet.totals.iter().map(named));
-    if let Some(total) = end.last_mut() {
-        *total = format!("{total} {WITHOUT_VALUE}");
-    }
-    end.extend(sheet.after_total.iter().map(named));
-    end.push(format!("Assinatura {}", sheet.signature));
-    end.push(format!("QR: {}", sheet.qr));
-    let end = lines(&end);
+    let end = |after_total: &[(String, String)]| {
+        let mut end: Vec<_> = sheet.taxes.iter().map(|it| it.join(" ")).collect();
+        end.extend(sheet.totals.iter().map(named));
+        if let Some(total) = end.last_mut() {
+            *total = format!("{total} {WITHOUT_VALUE}");
+        }
+        end.extend(after_total.iter().map(named));
+        end.push(format!("Assinatura {}", sheet.signature));
+        end.push(format!("QR: {}", sheet.qr));
+        lines(&end)
+    };
+    // Two more for what comes from the page before, and two for the next one, as in `has_room`.
+    let in_full = sheet.in_full.as_ref();
+    let in_full = in_full.filter(|it| top.len() + 4 + end(&it.after_total).len() <= LINES);
+    let (reasons, after_total) = match in_full {
+        Some(it) => (&it.reasons, &it.after_total),
+        None => (&sheet.reasons, &sheet.after_total),
+    };
+    let end = end(after_total);
 
     let mut pages = Pages {
         full: Vec::new(),
@@ -116,7 +126,7 @@ fn pages(sheet: &Sheet) -> Vec<Vec<String>> {
         .payments
         .iter()
         .map(named)
-        .chain(sheet.reasons.iter().cloned())
+        .chain(reasons.iter().cloned())
     {
         pages.add(lines(&[text]));
     }

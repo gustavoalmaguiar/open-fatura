@@ -76,6 +76,8 @@ O que é só de um programa, como a maneira de guardar a chave ou o desenho da p
 
 **O servidor e os programas só se servem do mesmo commit deste pacote.** Um campo novo na folha chega para um programa mais antigo acabar com `1`, sem PDF. É de propósito: é melhor uma fatura por imprimir do que uma sem a informação que falta.
 
+**A exceção é `in_full`**, que tem o que pode faltar sem ninguém ficar enganado: num recibo, quanto se reteve de cada fatura. O resto da folha já diz que falta e a quem se pede. Se um programa recusar uma folha com esse campo, o servidor pede outra vez sem ele. E um servidor que ainda não o conheça não o manda, e o programa imprime na mesma. Quem o usa tem de medir: ou vai tudo o que lá está, ou nada, e só se o total ficar na última página (Despacho n.º 8632/2014, 2.2.11). Por isso, **estes dois podem mudar em dias diferentes**, mas até o programa mudar, a lista não sai.
+
 Se mudares o protocolo:
 
 1. Muda os tipos ou os limites, e junta a verificação que falha a quem não os cumprir.
