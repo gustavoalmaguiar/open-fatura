@@ -637,6 +637,46 @@ async fn giving_up_leaves_no_connection_behind() {
     panic!("{last} are still there");
 }
 
+/// Many people have a session in a company where nothing answers, and each one asks again as soon as it can.
+#[tokio::test]
+async fn looking_at_a_slow_company_keeps_to_its_places() {
+    let two = Two::new().await;
+    let name = format!("open_fatura_{:032x}", 1);
+    let postgres = &two.server.place.postgres;
+    let mut inside = postgres.connect_to(&name, ADMIN).await;
+    let lock = "begin; lock table sessions in access exclusive mode";
+    inside.execute(lock).await.unwrap();
+    let mut asking = tokio::task::JoinSet::new();
+    for _ in 0..24 {
+        let (companies, other) = (Arc::clone(&two.server.companies), two.other);
+        let session = two.server.company.ana.clone();
+        asking.spawn(async move {
+            loop {
+                let session = session.clone();
+                let ask = async |access: open_fatura_servidor::Access| {
+                    access.session(&session).await.map(drop)
+                };
+                companies.glance(other, ask).await;
+            }
+        });
+    }
+    let mut admin = postgres.connect(ADMIN).await;
+    let count =
+        "select count(*) from pg_stat_activity where datname = $1 and usename = 'open_fatura_app'";
+    let (start, mut most) = (Instant::now(), 0_i64);
+    // The first ones are given up after five seconds, and then come the next.
+    while start.elapsed() < Duration::from_secs(9) {
+        let there: i64 = sqlx::query_scalar(count)
+            .bind(&name)
+            .fetch_one(&mut admin)
+            .await
+            .unwrap();
+        most = most.max(there);
+        sleep(Duration::from_millis(20)).await;
+    }
+    assert!((2..=8).contains(&most), "{most}");
+}
+
 /// Of someone who only saw the list, or of a company that is gone.
 #[tokio::test]
 async fn the_list_keeps_nothing_alive() {

@@ -45,6 +45,10 @@ const CONNECTIONS_TO_CHECK: u32 = 1;
 const IDLE: Duration = Duration::from_secs(60);
 /// How long a request waits for a connection. With Postgres down, all of them wait this long.
 const WAIT_FOR_CONNECTION: Duration = Duration::from_secs(5);
+/// After a glance is given up, how long until its connection is closed here.
+const GLANCE_ENDS: Duration = Duration::from_millis(500);
+/// And until Postgres also closed it, a second after that.
+pub(crate) const GLANCE_IS_GONE: Duration = Duration::from_secs(2);
 pub(crate) const TOO_SLOW: &str =
     "Ela demora demasiado a responder. O programa volta a tentar sozinho.";
 /// What it takes to see whether a database can be used. Nobody waits for it in a request.
@@ -251,7 +255,7 @@ impl Services {
 
 /// To ask one thing.
 pub(crate) async fn glance(place: &Database) -> Result<Access, String> {
-    let app = pool(place, APP, 1)?;
+    let app = pool_with(options(place, APP)?, 1, GLANCE_ENDS);
     let access = Access::new(app, SessionLimits::default()).await;
     access.map_err(|error| refused(&error, APP))
 }
@@ -288,9 +292,14 @@ impl Check {
         let app = pool_with(
             options(place, APP)?.options(limit.clone()),
             CONNECTIONS_TO_CHECK,
+            WAIT_FOR_CONNECTION,
         );
         let access = Access::new(app, SessionLimits::default()).await;
-        let checks = pool_with(options(place, CHECKS)?.options(limit), CONNECTIONS_TO_CHECK);
+        let checks = pool_with(
+            options(place, CHECKS)?.options(limit),
+            CONNECTIONS_TO_CHECK,
+            WAIT_FOR_CONNECTION,
+        );
         let checker = Checker::new(checks, common.keys.clone()).await;
         Ok(Self {
             access: access.map_err(|error| refused(&error, APP))?,
@@ -521,7 +530,8 @@ pub(crate) async fn update_copy(copy: &Database) -> Result<(), String> {
 /// Whether every document of a copy is as it was issued. What puts it back goes on after an error, and can leave half
 /// of it out.
 pub(crate) async fn check_whole(copy: &Database, keys: &Path, company: Uuid) -> Result<(), String> {
-    let pool = pool_with(options(copy, CHECKS)?, CONNECTIONS_TO_CHECK);
+    let options = options(copy, CHECKS)?;
+    let pool = pool_with(options, CONNECTIONS_TO_CHECK, WAIT_FOR_CONNECTION);
     let failed = |error| refused(&error, CHECKS);
     let checker = Checker::new(pool, read_keys(keys)?).await.map_err(failed)?;
     let result = checker.verify_copy(company).await;
@@ -701,19 +711,21 @@ async fn are_ready(connection: &mut PgConnection, account: &str) -> Result<(), S
 }
 
 fn pool(database: &Database, account: &str, connections: u32) -> Result<PgPool, String> {
-    Ok(pool_with(options(database, account)?, connections))
+    let options = options(database, account)?;
+    Ok(pool_with(options, connections, WAIT_FOR_CONNECTION))
 }
 
-fn pool_with(options: PgConnectOptions, connections: u32) -> PgPool {
+/// `ends` is how long a connection that was given up can still take to answer, before it's closed.
+fn pool_with(options: PgConnectOptions, connections: u32, ends: Duration) -> PgPool {
     PgPoolOptions::new()
         .max_connections(connections)
         .acquire_timeout(WAIT_FOR_CONNECTION)
         .idle_timeout(IDLE)
         // The pool also asks, but waits for ever. After something was given up because the machine is gone,
         // its place in the pool would never come back.
-        .after_release(|connection, _| {
+        .after_release(move |connection, _| {
             Box::pin(async move {
-                match timeout(WAIT_FOR_CONNECTION, connection.ping()).await {
+                match timeout(ends, connection.ping()).await {
                     Ok(Ok(())) => Ok(true),
                     // With an error, the pool forgets it without saying goodbye.
                     _ => Err(Error::PoolTimedOut),

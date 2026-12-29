@@ -316,7 +316,8 @@ const SHAPE: &str = "
         from pg_class c where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'v')
     union all
     select 'a tabela ' || inhparent::regclass::text || ', com as linhas de ' || inhrelid::regclass::text
-        from pg_inherits
+        from pg_inherits i join pg_class p on p.oid = i.inhparent join pg_class c on c.oid = i.inhrelid
+        where 'public'::regnamespace in (p.relnamespace, c.relnamespace)
     union all
     select 'a coluna ' || c.relname || '.' || a.attname || ': ' || concat_ws(' ',
             format_type(a.atttypid, a.atttypmod), a.attnotnull, a.attgenerated, pg_get_expr(d.adbin, d.adrelid), (

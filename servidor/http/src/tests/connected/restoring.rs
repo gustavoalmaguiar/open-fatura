@@ -698,9 +698,14 @@ async fn only_public_counts() {
     let found = crate::databases::differences(database, &database.named("outra")).await;
     let expected = ["a tabela documents", "o esquema open_fatura_owner"];
     assert_eq!(Vec::from_iter(found.unwrap()), expected);
-    let more =
-        "drop schema open_fatura_owner cascade; alter table documents enable row level security;
-        create aggregate newest(text) (sfunc = textcat, stype = text);
+    // Someone else's tables, such as the ones that watch the server.
+    let theirs = "drop schema open_fatura_owner cascade; alter table documents enable row level security;
+        create schema monitor; create table monitor.days (day date primary key) partition by range (day);
+        create table monitor.today partition of monitor.days default";
+    admin.execute(theirs).await.unwrap();
+    let found = crate::databases::differences(database, &database.named("outra")).await;
+    assert_eq!(found, Ok(BTreeSet::new()));
+    let more = "create aggregate newest(text) (sfunc = textcat, stype = text);
         create operator === (leftarg = uuid, rightarg = uuid, function = uuid_eq);
         create rule quiet as on update to series do instead nothing;
         create schema more; create table more.series () inherits (public.series);
