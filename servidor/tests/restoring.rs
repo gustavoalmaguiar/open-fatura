@@ -5,12 +5,12 @@
 mod common;
 
 use common::made_up::made_up;
-use common::{ADMIN, APP, OWNER, Setup, setup};
+use common::{ADMIN, APP, OWNER, Setup, hash_of, setup};
 use open_fatura_servidor::{
     Access, AccessError, DocumentWarning, IssueError, Restored, RestoredCopy, SessionLimits,
     is_same_database, migrate_copy, restorations, series_in_use, use_restored_copy,
 };
-use sqlx::{AssertSqlSafe, Executor};
+use sqlx::{AssertSqlSafe, Connection, Executor};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -296,7 +296,8 @@ async fn an_old_copy_still_has_to_say_that_it_is_one() {
         drop table restorations; drop function start_access_again; drop function know_this_database;
         drop function keep_lower_timeline; drop function current_timeline; drop function has_first_rows;
         drop function refuse_in_a_copy cascade; alter table drafts drop column is_from_a_copy;
-        delete from _sqlx_migrations where description = 'restored copies'";
+        drop function is_still_same_database;
+        delete from _sqlx_migrations where description in ('restored copies', 'ask once')";
     admin.execute(before).await.unwrap();
     let mut owner = it.server.connect(OWNER).await;
     migrate_copy(&mut owner).await.unwrap();
@@ -406,4 +407,100 @@ async fn a_series_after_a_copy_has_another_code() {
     let second: String = it.company.get(&mut owner, &format!("{given}'NOVA'")).await;
     assert!(first.starts_with("FORMACAOFT") && second.starts_with("FORMACAOFT"));
     assert_ne!(first, second);
+}
+
+/// Who is working is asked many times in a transaction, and whether this is a copy only once. The next transaction asks
+/// again, and whatever is written always does.
+#[tokio::test]
+async fn what_was_seen_only_lasts_for_the_transaction() {
+    let it = setup().await;
+    let mut app = it.server.connect(APP).await;
+    it.company.draft(&mut app).await;
+    let mut admin = it.server.connect(ADMIN).await;
+    let start = format!(
+        "begin; select set_config('open_fatura.company_id', '{}', true),
+             set_config('open_fatura.session', '{}', true); select session_code()",
+        it.company.id,
+        hash_of(&it.company.ana.expose())
+    );
+    app.execute(AssertSqlSafe(start.clone())).await.unwrap();
+    // Someone puts the row back, as a copy does.
+    let put_back = "update this_database set only_one = only_one";
+    admin.execute(put_back).await.unwrap();
+    assert!(!is_same(&it).await);
+    app.execute("select session_code()").await.unwrap();
+    for table in [
+        "documents",
+        "cancellations",
+        "receipts",
+        "receipt_cancellations",
+        "sessions",
+        "memberships",
+    ] {
+        let insert = AssertSqlSafe(format!("insert into {table} default values"));
+        admin.execute("begin").await.unwrap();
+        let seen = "set local open_fatura.same_database = 'yes'";
+        admin.execute(seen).await.unwrap();
+        let refused = admin.execute(insert).await.unwrap_err();
+        let rule = refused.as_database_error().unwrap().constraint();
+        assert_eq!(rule, Some("restored_copy"), "{table}");
+        admin.execute("rollback").await.unwrap();
+    }
+    app.execute("commit").await.unwrap();
+    // Whatever a person changes asks the table, whoever they are.
+    for change in [
+        "update customers set name = name",
+        "update products set description = description",
+        "update series set closed_at = now()",
+        "insert into draft_lines select l.* from draft_lines l",
+        "insert into drafts select (jsonb_populate_record(d, '{\"revision\": 1}')).* from drafts d",
+        "update drafts set revision = revision",
+        "delete from drafts",
+        "delete from draft_lines",
+        "select change_company(1, 'Loja', 'Rua', 'Lisboa', '1000-001', 'Europe/Lisbon')",
+        "select invite(sha256('x'), 'nova', 'Nova', 'admin')",
+    ] {
+        let write = format!(
+            "begin; set local open_fatura.same_database = 'yes';
+             select set_config('open_fatura.company_id', '{}', true),
+                 set_config('open_fatura.session', '{}', true); {change}",
+            it.company.id,
+            hash_of(&it.company.chefe.expose())
+        );
+        let refused = app.execute(AssertSqlSafe(write)).await.unwrap_err();
+        let rule = refused.as_database_error().unwrap().constraint();
+        assert_eq!(rule, Some("needs_a_session"), "{change}: {refused}");
+        app.execute("rollback").await.unwrap();
+    }
+    let refused = app.execute(AssertSqlSafe(start)).await.unwrap_err();
+    let rule = refused.as_database_error().unwrap().constraint();
+    assert_eq!(rule, Some("needs_a_session"));
+}
+
+/// Each table asks who is working, so otherwise it would read this row dozens of times in each document.
+#[tokio::test]
+async fn issuing_seldom_asks_whether_it_is_a_copy() {
+    let it = setup().await;
+    let mut app = it.server.connect(APP).await;
+    let draft = it.company.draft(&mut app).await;
+    // It tells what it did when it closes, and that isn't issuing.
+    app.close().await.unwrap();
+    let mut admin = it.server.connect(ADMIN).await;
+    tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+    admin.execute("select pg_stat_reset()").await.unwrap();
+    it.try_issue(draft).await.unwrap();
+    // A connection can take ten seconds to tell what it did, and tells everything at once.
+    let count = "select asked.seq_tup_read + coalesce(asked.idx_tup_fetch, 0)
+        from pg_stat_user_tables asked, pg_stat_user_tables issued
+        where asked.relname = 'this_database' and issued.relname = 'documents' and issued.n_tup_ins = 1";
+    let start = std::time::Instant::now();
+    let count: i64 = loop {
+        let told = sqlx::query_scalar(count).fetch_optional(&mut admin).await;
+        if let Some(count) = told.unwrap() {
+            break count;
+        }
+        assert!(start.elapsed().as_secs() < 20, "nobody told");
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    };
+    assert!((1..10).contains(&count), "{count}");
 }

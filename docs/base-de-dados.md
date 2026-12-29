@@ -349,6 +349,7 @@ A tabela `this_database` tem uma só linha, com o que só esta base pode dizer d
 - **Depois do `pg_upgrade`, a linha de tempo recomeça em 1.** Aceita-se, porque uma recuperação só a faz subir, e o `serve` toma nota ao abrir a empresa.
 - **Quem grava a linha é a função que cria a empresa.** Se fosse um trigger, bastava repor as linhas em tabelas novas para tudo parecer certo.
 - **Uma migração que regrave esta tabela fecha todas as empresas.**
+- **Para ler, confere-se uma vez por transação se a base é uma cópia**, porque cada tabela pergunta quem está a trabalhar e a resposta não muda a meio. **Para gravar um documento, uma ficha, um rascunho, um convite ou uma sessão nova, confere-se sempre** (`0027_ask_once.sql`).
 - **Os triggers também podem faltar numa cópia.** Por isso, o comando compara tabelas, regras, triggers, políticas e funções com os de uma base vazia, feita na altura.
 
 O que se faz a seguir está em [servidor-http.md](servidor-http.md#repor-uma-cópia), e a função em `servidor/src/restored.rs`.
