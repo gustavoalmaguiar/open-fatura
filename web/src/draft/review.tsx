@@ -35,7 +35,7 @@ function whatItWas(was: DocumentLine, now: DraftLine, part: Part, text: string):
     case 'quantity':
       return isSameAmount(was.quantity, now.quantity) ? null : `${t.number(withCents(was.quantity, 0))}\u00a0${was.unit}`
     case 'price':
-      return isSameAmount(was.unit_price, now.unit_price) ? null : t.euros(was.unit_price)
+      return isSameAmount(was.unit_price, now.unit_price) ? null : t.price(was.unit_price)
     case 'vat':
       return was.vat_category === now.vat_category && isSameAmount(was.vat_percent, now.vat_percent)
         ? null

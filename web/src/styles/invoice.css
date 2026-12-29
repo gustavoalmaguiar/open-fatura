@@ -261,6 +261,11 @@
 .totals .gross dt {
   color: inherit;
 }
+.gross .why {
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 400;
+}
 /* The size stays, or everything below would move. */
 .waiting {
   color: var(--soft);
@@ -377,6 +382,10 @@ kbd {
 .paper > * + *,
 .paper > ul > li + li {
   border-top: 1px solid var(--divider);
+}
+/* When there is more than one thing to say of the totals */
+.paper .sums ~ * + * {
+  margin-top: 8px;
 }
 .pair {
   display: flex;

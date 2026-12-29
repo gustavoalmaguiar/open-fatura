@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { isSameAmount, readNumber, times, withCents } from './numbers.ts'
+import { isSameAmount, readNumber, times, toCents, withCents } from './numbers.ts'
 
 const read = (text: string, places = 6) => {
   const it = readNumber(text, places)
@@ -32,6 +32,17 @@ test('compares amounts and never texts', () => {
   assert.ok(!isSameAmount('10', null))
   assert.ok(!isSameAmount('0.1', '0.10000000001'))
   assert.ok(!isSameAmount('abc', '0'))
+})
+
+test('shows the cents as the PDF does, reading the text', () => {
+  for (const [exact, shown] of [
+    ['0.335', '0.34'], ['0.07705', '0.08'], ['105.64974', '105.65'], ['2.3023', '2.30'], ['0.0149999999', '0.01'], ['0.004', '0.00'],
+    ['0.995', '1.00'], ['9.999', '10.00'], ['12', '12.00'], ['12.5', '12.50'], ['12.50', '12.50'], ['0', '0.00'],
+    // As a `number`, the first is less than half a cent more, and the second loses its last digits.
+    ['1.005', '1.01'], ['90071992547409.935', '90071992547409.94'], ['0.00500000000000000001', '0.01'],
+    // Away from zero, and nothing is less than nothing.
+    ['-0.005', '-0.01'], ['-1.234', '-1.23'], ['-0.004', '0.00'], ['nada', 'nada'],
+  ] as const) assert.equal(toCents(exact), shown, exact)
 })
 
 test('says how many times one is the other', () => {

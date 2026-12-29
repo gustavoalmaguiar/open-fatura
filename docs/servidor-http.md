@@ -810,6 +810,8 @@ Com `--empty`, há uma só empresa, sem clientes nem faturas, e o comando dá o 
 | A quem não pode anular, dizem-no no fim, com o endereço para enviar a um administrador. Nunca propõem uma nota no lugar disso | Uma nota de crédito para desfazer um engano deixa a contabilidade errada |
 | Se algo mudar depois da revisão, dizem o quê, e só emitem depois de a pessoa marcar que viu a versão nova | Um segundo toque no mesmo botão não é uma revisão |
 | Só mostram contas feitas pelo servidor. Enquanto não chegam, dizem "A calcular…" | Um total antigo ao lado de um preço novo é um engano à espera de acontecer |
+| Mostram os valores ao cêntimo, como o PDF, e o preço de cada unidade com as casas que alguém escreveu | O servidor faz a conta com até dez casas, e um total assim não se lê. Um preço de 0,335 € mostrado como 0,34 € era outro preço |
+| Se o que se vê não somar, explicam-no ao lado do valor que não bate certo, com as palavras do PDF | Nada está errado, mas quem faz a conta à mão pensa que está |
 | Comparam com a última fatura do mesmo cliente, e avisam do que for muito diferente | É onde se vê um preço com um zero a mais. Nunca impede de emitir |
 | Só mudam sozinhos o mês numa descrição quando não pode ser outra coisa | "Rua 5 de Outubro" não é o mês do trabalho. A regra está em [`months.ts`](../web/src/draft/months.ts) |
 

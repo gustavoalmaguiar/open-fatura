@@ -3,7 +3,7 @@
 import type { ReactNode } from 'react'
 import { exemptionReasons } from '../contract/tax.ts'
 import type { Day, Decimal, DocumentLine, DraftLine, LineAmounts, Totals } from '../contract/types.ts'
-import { NetRow, TaxRows } from '../draft/totals.tsx'
+import { explains, NetRow, TaxRows, Why } from '../draft/totals.tsx'
 import { isSameAmount, withCents } from '../numbers.ts'
 import { t } from '../texts/index.ts'
 
@@ -62,6 +62,7 @@ type Props = {
 
 export function Paper(props: Props) {
   const { label, name, details, lines, totals, day, dayNote, value = (_, __, text) => text, dayValue = (text) => text } = props
+  const why = explains(totals, lines.some((it) => (it.amounts?.corrected_vat ?? null) !== null) ? 'vat' : 'net')
   return (
     <section className="panel paper" aria-label={label}>
       <div>
@@ -85,7 +86,7 @@ export function Paper(props: Props) {
             {props.underDescription?.(index, line.description)}
             <p>
               {line.quantity !== null && value(index, 'quantity', `${t.number(withCents(line.quantity, 0))}\u00a0${line.unit}`)}
-              {line.unit_price !== null && <> × {value(index, 'price', t.euros(line.unit_price))}</>}
+              {line.unit_price !== null && <> × {value(index, 'price', t.price(line.unit_price))}</>}
               {line.vat_category !== null && (
                 <>
                   {' · '}
@@ -111,11 +112,12 @@ export function Paper(props: Props) {
       {totals && (
         <div>
           <dl className="sums">
-            <NetRow totals={totals} />
-            <TaxRows totals={totals} saysBase={false} />
+            <NetRow totals={totals} why={why} />
+            <TaxRows totals={totals} why={why} />
             <div className="gross">
               <dt>{t.review.total}</dt>
               <dd>{t.euros(totals.gross)}</dd>
+              <Why why={why} at="gross" />
             </div>
           </dl>
           {totals.settled && <p className="soft">{t.draft.totals.settled(totals.settled)}</p>}

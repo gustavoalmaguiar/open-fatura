@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Amounts, days and hours as the language of the screens writes them.
 import type { Day, Decimal } from '../contract/types.ts'
+import { toCents } from '../numbers.ts'
 
 /** `Intl` takes the text of an amount as it is, without rounding it as a `number` would. */
 const exact = (amount: Decimal) => amount as `${number}`
@@ -19,8 +20,10 @@ export function formats(locale: string) {
   /** Counted from the year 0. */
   const firstDay = (count: number): Day => `${Math.floor(count / 12)}-${String((count % 12) + 1).padStart(2, '0')}-01`
   return {
-    /** With the decimals that come, and never fewer than the cents. Nothing is rounded here. */
-    euros: (amount: Decimal) => euros.format(exact(amount)),
+    /** What something is worth. The server has up to ten decimals of it, and people see the cents, as in the PDF. */
+    euros: (amount: Decimal) => euros.format(exact(toCents(amount))),
+    /** What one unit costs, with the decimals that someone wrote, and never fewer than the cents. Nothing is rounded here. */
+    price: (amount: Decimal) => euros.format(exact(amount)),
     number: (amount: Decimal) => number.format(exact(amount)),
     percent: (amount: Decimal) => `${number.format(exact(amount))}%`,
     list: (names: string[]) => new Intl.ListFormat(locale).format(names),

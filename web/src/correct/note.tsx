@@ -25,6 +25,9 @@ import { Changed, News } from './news.tsx'
 import { Notes, type Known } from './notes.tsx'
 import { useForSure } from './sure.ts'
 
+/** They explain the totals of a credit note, so they go below them. Nothing is wrong, and there is nothing to confirm. */
+const isOfTotals = ({ code }: FieldProblem) => code === 'base_moves' || code === 'vat_does_not_fit'
+
 type Props = {
   draft: Draft
   check: DraftCheck
@@ -57,6 +60,7 @@ export function NoteScreen({ draft, check, known, kind, wasLost, onReload }: Pro
   const turn = useTurn()
   const text = t.correct.note
   const toConfirm = [...new Set([...check.to_confirm, ...found.map((it) => it.code as Warning)])]
+  const toRead = check.warnings.filter((it) => !isOfTotals(it))
   /** Of what these screens have no words of their own for. It can be about several lines. */
   const detailsOf = (code: Warning) => [...check.warnings, ...found].filter((it) => it.code === code).map((it) => it.detail)
   const mustSee = isChanged && !hasSeen
@@ -200,10 +204,10 @@ export function NoteScreen({ draft, check, known, kind, wasLost, onReload }: Pro
         {corrects.reason && `. ${text.reason(corrects.reason)}`}
       </p>
       {effects.length > 0 && <Effects items={effects} />}
-      {check.warnings.length > 0 && (
+      {toRead.length > 0 && (
         <Notice>
           <ul>
-            {check.warnings.map((it) => (
+            {toRead.map((it) => (
               <li key={it.pointer + it.code}>{it.detail}</li>
             ))}
           </ul>
@@ -217,6 +221,16 @@ export function NoteScreen({ draft, check, known, kind, wasLost, onReload }: Pro
         totals={check.totals}
         day={check.date}
         {...(draft.date === null && { dayNote: t.review.wasDate })}
+        afterTotal={check.warnings.filter(isOfTotals).map(({ code, detail }) =>
+          code === 'base_moves' ? (
+            <p key={code} className="soft">{detail}</p>
+          ) : (
+            // The only one with something to do afterwards.
+            <Notice key={code}>
+              <p>{detail}</p>
+            </Notice>
+          ),
+        )}
       />
       {canIssue && <p>{t.review.forever}</p>}
       {toConfirm.map((it) => (

@@ -104,7 +104,7 @@ export function NewLine(props: Props) {
       id: it.id,
       is: 'found',
       title: it.description,
-      ...(was && { side: `${t.euros(was.unit_price)} / ${it.unit}`, sub: `${t.draft.line.vat} ${t.vat(was.vat_category, was.vat_percent, was.tax_region)}` }),
+      ...(was && { side: `${t.price(was.unit_price)} / ${it.unit}`, sub: `${t.draft.line.vat} ${t.vat(was.vat_category, was.vat_percent, was.tax_region)}` }),
       choose: () => add(it),
     }
   })
@@ -121,7 +121,7 @@ export function NewLine(props: Props) {
           {last.lines.slice(0, 6).map((it, i) => (
             <div key={i}>
               {nextMonth(it.description, last.date, day)?.description ?? it.description} · {t.number(it.quantity)}&nbsp;{it.unit} ×{' '}
-              {t.euros(it.unit_price)} · {t.vat(it.vat_category, it.vat_percent, it.tax_region)}
+              {t.price(it.unit_price)} · {t.vat(it.vat_category, it.vat_percent, it.tax_region)}
             </div>
           ))}
           {last.lines.length > 6 && <div>{t.company.lines(last.lines.length)}</div>}

@@ -30,16 +30,19 @@ test('every refusal has a text that is a whole sentence', () => {
   }
 })
 
-test('a note says the cents that it settles in the words of the PDF', () => {
-  // The same cases as in servidor/tests/printing.rs, and the sentence of servidor/src/print.rs.
-  const printed = readFileSync(join(root, '../../servidor/src/print.rs'), 'utf8')
-  const settles = 'Esta nota acerta os cêntimos que as notas anteriores da mesma fatura arredondaram'
-  for (const words of [`"${settles}"`, '{settles}, entre taxas de IVA.', '"a mais"', '"a menos"', '"valor sem IVA"', '{way} no {of}', '" e "']) assert.ok(printed.includes(words), words)
-  const said = (net: string, vat: string) => t.draft.totals.settled({ net, vat }).replaceAll('\u00a0', ' ')
-  assert.equal(said('0.01', '-0.01'), `${settles}: 0,01 € a mais no valor sem IVA e 0,01 € a menos no IVA.`)
-  assert.equal(said('0.00', '0.01'), `${settles}: 0,01 € a mais no IVA.`)
-  assert.equal(said('-0.02', '0'), `${settles}: 0,02 € a menos no valor sem IVA.`)
-  assert.equal(said('0.00', '0.00'), `${settles}, entre taxas de IVA.`)
+test('the reasons why the totals do not add up are in the words of the PDF', () => {
+  // The same cases as in servidor/src/print.rs. A sentence that takes two lines there is only one.
+  const printed = readFileSync(join(root, '../../servidor/src/print.rs'), 'utf8').replace(/\\\n\s*/g, '')
+  const settles = 'Esta nota acerta os cêntimos para que as notas somem o total da fatura'
+  for (const words of [`"${settles}"`, `"${t.draft.totals.exact}"`, '{settles}, entre taxas de IVA.', '"a mais"', '"a menos"', '"valor sem IVA"', '"total"', '{way} no {of}', '{settles}: {} e {last}.']) {
+    assert.ok(printed.includes(words), words)
+  }
+  const said = (net: string, vat: string, gross: string) => t.draft.totals.settled({ net, vat, gross }).replaceAll('\u00a0', ' ')
+  // The most common one: a base that moves by less than a cent, and only the total shows it.
+  assert.equal(said('0.00', '0.00', '0.01'), `${settles}: 0,01 € a mais no total.`)
+  assert.equal(said('-0.01', '0.00', '-0.01'), `${settles}: 0,01 € a menos no valor sem IVA e 0,01 € a menos no total.`)
+  assert.equal(said('0.02', '-0.01', '0.01'), `${settles}: 0,02 € a mais no valor sem IVA, 0,01 € a menos no IVA e 0,01 € a mais no total.`)
+  assert.equal(said('0.00', '0', '0.00'), `${settles}, entre taxas de IVA.`)
 })
 
 test('writes amounts, days and the rest as people do here', () => {
@@ -47,9 +50,12 @@ test('writes amounts, days and the rest as people do here', () => {
   assert.equal(t.euros('1234567.8'), `1${space}234${space}567,80${space}€`)
   // As a number, it would end in 992.
   assert.equal(t.euros('9007199254740993.01'), `9${space}007${space}199${space}254${space}740${space}993,01${space}€`)
-  // What the server gives is what people see, also if one day it has more decimals.
-  assert.equal(t.euros('19.905'), `19,905${space}€`)
-  assert.equal(t.euros('0.123456789'), `0,123456789${space}€`)
+  // What something is worth shows with cents, as in the PDF, and what one unit costs as someone wrote it.
+  assert.equal(t.euros('2.14974'), `2,15${space}€`)
+  assert.equal(t.euros('19.905'), `19,91${space}€`)
+  assert.equal(t.price('19.905'), `19,905${space}€`)
+  assert.equal(t.price('0.123456789'), `0,123456789${space}€`)
+  assert.equal(t.price('12.5'), `12,50${space}€`)
   assert.equal(t.day('2026-12-07'), '7 de dezembro de 2026')
   assert.equal(t.month(2026 * 12 + 11, true), 'dezembro de 2026')
   assert.equal(t.vat('NOR', '16', 'PT-AC'), '16% Açores')

@@ -72,3 +72,16 @@ export function withCents(amount: Decimal, least = 2): Decimal {
   const kept = fraction.replace(/0+$/, '').padEnd(least, '0')
   return kept === '' ? whole : `${whole}.${kept}`
 }
+
+/**
+ * To the cent, as the PDF shows it: from half a cent on, away from zero. It reads the text, because a `number` of 1.005 is less than
+ * that. Only to show it: whoever added these up would have another total.
+ */
+export function toCents(amount: Decimal): Decimal {
+  const parts = /^(-?)(\d+)(?:\.(\d+))?$/.exec(amount)
+  if (!parts) return amount
+  const [, sign, whole, fraction = ''] = parts
+  const cents = (BigInt(whole + fraction.padEnd(3, '0').slice(0, 3)) + 5n) / 10n
+  const digits = `${cents}`.padStart(3, '0')
+  return `${cents === 0n ? '' : sign}${digits.slice(0, -2)}.${digits.slice(-2)}`
+}
