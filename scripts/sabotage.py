@@ -19,7 +19,9 @@ The tests that an entry uses have to pass before anything is broken. That happen
 nothing about whether they also pass with all the copies busy at the same time. So whatever fails with an
 entry has to fail again by itself, but if many can't be trusted, try fewer workers.
 
---check only says which entries don't apply any more. It takes less than a second.
+--check only says which entries don't apply any more. It takes less than a second. When a test of
+sabotages-caught.json is gone it only warns: one pull request can take a test out while another one writes it
+there, and that costs nothing but time.
 
 --part runs only some of them: 0/20 is the first of 20 parts, 1/20 the next one, and 20/20 is the first one
 again. Whoever adds one to the turn every night goes around the whole list, without having to remember where
@@ -30,8 +32,8 @@ it was. An entry stays in its part when others come and go.
 Next to the list, sabotages-caught.json has the test that noticed each one the last time. It runs before the
 tests of the entry, and when it still notices, nothing else has to run. --learn writes there what the files
 of --results say. Nobody has to do it for a new entry: without it, it only takes longer. For one that nothing
-noticed, it writes a test that notices others like it. Everyone can read that file, and neither what it has
-nor what is missing says where a protection may be.
+noticed, it draws a test that notices others like it, and keeps it. Everyone can read that file and what it
+was before, and neither says where a protection may be.
 
 --discreet is for a log that everyone can read. One that isn't caught says where a protection may be missing,
 so it only counts them. It doesn't name the caught ones either, or the one left out would be the other. And
@@ -48,6 +50,7 @@ import json
 import os
 import platform
 import queue
+import random
 import re
 import runpy
 import shutil
@@ -67,7 +70,9 @@ ROOT = Path(os.environ.get("SABOTAGE_ROOT", HERE)).resolve()
 LIST_FILE = next(ROOT.glob("servidor/sabotages.py"), ROOT / "sabotages.py")
 LIST = runpy.run_path(str(LIST_FILE))
 CAUGHT_FILE = LIST_FILE.with_name("sabotages-caught.json")
-CAUGHT = json.loads(CAUGHT_FILE.read_text()) if CAUGHT_FILE.exists() else {}
+# An older copy of this repository doesn't have it, but the names are the same, and a wrong one only costs time.
+KNOWN_FILE = CAUGHT_FILE if CAUGHT_FILE.exists() else HERE / "servidor" / CAUGHT_FILE.name
+CAUGHT = json.loads(KNOWN_FILE.read_text()) if KNOWN_FILE.exists() else {}
 COPIES = ROOT / ".cache" / "sabotages"
 # An old branch can have a list without them, and then every package counts.
 PACKAGES = [part for name in LIST.get("PACKAGES", []) for part in ("-p", name)]
@@ -104,8 +109,9 @@ times = {}
 timing = defaultdict(threading.Lock)
 # The ones that passed in each group.
 passed = {}
-# The names of the functions in each group of files, to look for a test there.
-functions = {}
+# The names of the tests in each group of files, and how to find them.
+tests = {}
+TEST = re.compile(r"#\[(?:tokio::)?test[^\n]*\]\n(?:\s*#\[[^\n]*\n)*\s*(?:async )?fn (\w+)")
 
 
 def update(copy, source=ROOT):
@@ -276,29 +282,68 @@ def timed(*arguments):
     return sabotage(*arguments), time.monotonic() - start
 
 
-def has_test(arguments, test):
-    """Whether one of the files of tests that the entry runs has this one. It only looks at the text."""
-    tops = {Path(entry[1]).parts[0] for entry in LIST["SABOTAGES"]}
+def tests_of(arguments):
+    """The names of the tests in the files that the entry runs, as far as their text says."""
     if "--test" in arguments:
         file = arguments[arguments.index("--test") + 1]
-        places = [f"**/tests/{file}.rs", f"**/tests/{file}/**/*.rs"]
+        places = (f"**/tests/{file}.rs", f"**/tests/{file}/**/*.rs")
     else:
-        places = ["**/src/**/*.rs"] if "--lib" in arguments else ["**/*.rs"]
-    key = tuple(places)
-    if key not in functions:
-        files = {file for top in tops for place in places for file in (ROOT / top).glob(place)}
-        functions[key] = {name for file in files for name in re.findall(r"\bfn (\w+)", file.read_text())}
-    return test.split("::")[-1] in functions[key]
+        places = ("**/src/**/*.rs",) if "--lib" in arguments else ("**/src/**/*.rs", "**/tests/**/*.rs")
+    if places not in tests:
+        found = tests[places] = set()
+        for top in {Path(entry[1]).parts[0] for entry in LIST["SABOTAGES"]}:
+            for file in {file for place in places for file in (ROOT / top).glob(place)}:
+                parts = file.relative_to(ROOT).with_suffix("").parts
+                # The names of the modules come after src/, or after the file in tests/.
+                skip = parts.index("src") + 1 if "src" in parts else parts.index("tests") + 2
+                modules = [part for part in parts[skip:] if part not in ("lib", "main", "mod")]
+                before, inside, after = file.read_text().partition("\nmod tests {")
+                for text, more in ((before, []), (after, ["tests"])):
+                    found.update("::".join([*modules, *more, name]) for name in TEST.findall(text))
+    return tests[places]
+
+
+def has_test(arguments, test):
+    """Whether one of those has this name. Not with its modules, which the text doesn't always say."""
+    return test.split("::")[-1] in {name.split("::")[-1] for name in tests_of(arguments)}
+
+
+def guess(entry, known, entries):
+    """A test that may notice this one, because it notices others like it, or because it's one of its own.
+
+    By chance, because anyone could work out a rule again and see who has what it gives.
+    """
+    _, file, _, _, arguments = entry
+    same = [other for other in known if entries[other][4] == arguments]
+    like = [known[other] for other in same if entries[other][1] == file] or [known[other] for other in same]
+    if like:
+        # The ones that notice more of them come out more often.
+        return random.choice(like)
+    # What comes after the options is a part of the names.
+    options = {place + 1 for place, option in enumerate(arguments) if option in ("-p", "--test")}
+    parts = [it for place, it in enumerate(arguments) if place not in options and not it.startswith("-")]
+    fit = sorted(test for test in tests_of(arguments) if all(part in test for part in parts))
+    return random.choice(fit) if fit else None
 
 
 def stale():
     """What the file with the tests says that can't be true any more."""
     entries = {entry[0]: entry for entry in LIST["SABOTAGES"]}
-    for name, test in CAUGHT.items():
+    for name, test in CAUGHT.items() if KNOWN_FILE == CAUGHT_FILE else []:
         if name not in entries:
-            yield f"{name}: it's in {CAUGHT_FILE.name}, but not in the list. Take it out"
+            yield f"{name}: it's in {CAUGHT_FILE.name}, but not in the list"
         elif not has_test(entries[name][4], test):
-            yield f"{name}: its tests don't have the one in {CAUGHT_FILE.name}, {test}. Take it out, or --learn"
+            yield f"{name}: its tests don't have the one in {CAUGHT_FILE.name}, {test}"
+
+
+def warn(problems):
+    """Says it without failing. On GitHub also in the page of the run: nobody reads the log of one that passed."""
+    text = "\n".join([*problems, "This only makes them slower. Take the lines out, or use --learn"])
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        # One for all of them, because GitHub only shows the first ten.
+        text = text.replace("%", "%25").replace("\n", "%0A")
+        text = f"::warning file={CAUGHT_FILE.relative_to(ROOT)},title=Tests that are gone::{text}"
+    print(text)
 
 
 def learn(files):
@@ -315,18 +360,15 @@ def learn(files):
                 tests = tests.partition(". But ")[0].split(", ")
                 noticed[name] = [test for test in tests if has_test(entries[name][4], test)]
     others = Counter(test for tests in noticed.values() for test in tests)
-    known = {name: test for name, test in CAUGHT.items() if name in entries}
+    known = {name: test for name, test in CAUGHT.items() if name in entries and has_test(entries[name][4], test)}
     for name, tests in noticed.items():
         if tests and known.get(name) not in tests:
             # The one that notices the fewest others says more about this one.
             known[name] = min(tests, key=lambda test: (others[test], test))
-    for name in sorted(tried - known.keys()):
-        # The one that notices the most of the same file, or of the same tests. If it's wrong, the others follow.
-        _, file, _, _, arguments = entries[name]
-        same = [other for other in known if entries[other][4] == arguments]
-        like = [known[other] for other in same if entries[other][1] == file] or [known[other] for other in same]
-        if like:
-            known[name] = Counter(sorted(like)).most_common(1)[0][0]
+    # If one is wrong, the tests of the entry follow. One that has a test keeps it, even when nothing noticed it:
+    # to draw again each time would show which ones are guesses.
+    guesses = {name: guess(entries[name], known, entries) for name in sorted(tried - known.keys())}
+    known.update({name: test for name, test in guesses.items() if test})
     CAUGHT_FILE.write_text(json.dumps(dict(sorted(known.items())), indent=0, ensure_ascii=False) + "\n")
     print(f"{len(known)} of {len(entries)} have the test that notices them")
 
@@ -396,9 +438,9 @@ def main():
             wrong.append(f"{name}: {file} doesn't exist. {MOVED}")
         elif times != 1:
             wrong.append(f"{name}: its text is {times} times in {file}. {MOVED}")
-    if options.check:
-        # In a run it's only slower, because the tests of the entry come next.
-        wrong += stale()
+    gone = list(stale()) if options.check else []
+    if gone:
+        warn(gone)
     if wrong:
         sys.exit("\n".join(wrong))
     if options.learn:

@@ -19,6 +19,10 @@ on:
       names:
         description: Parts of their names, with ; between them. If empty, the ones about what the branch changes
         type: string
+      whole_files:
+        description: Without names, also the others about the same files and tests. They can be hundreds
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -39,6 +43,7 @@ jobs:
     outputs:
       commit: ${{ steps.plan.outputs.commit }}
       jobs: ${{ steps.plan.outputs.jobs }}
+      left: ${{ steps.plan.outputs.left }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -49,6 +54,7 @@ jobs:
         env:
           BRANCH: ${{ inputs.branch }}
           NAMES: ${{ inputs.names }}
+          WHOLE_FILES: ${{ inputs.whole_files }}
         run: scripts/sabotage_branch.py plan
 
   run:
@@ -114,4 +120,5 @@ jobs:
       - env:
           COMMIT: ${{ needs.plan.outputs.commit }}
           JOBS: ${{ needs.plan.outputs.jobs }}
+          LEFT: ${{ needs.plan.outputs.left }}
         run: scripts/sabotage_branch.py report results
