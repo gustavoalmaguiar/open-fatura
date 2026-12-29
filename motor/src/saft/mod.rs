@@ -642,8 +642,8 @@ fn write_invoice<W: Write>(xml: &mut Xml<W>, invoice: &Invoice<'_>) -> Result<()
     }
 
     xml.tag("<DocumentTotals>\n")?;
-    xml.cents("TaxPayable", invoice.totals.vat)?;
-    xml.cents("NetTotal", invoice.totals.net)?;
+    xml.money("TaxPayable", invoice.totals.vat)?;
+    xml.money("NetTotal", invoice.totals.net)?;
     xml.cents("GrossTotal", invoice.totals.gross)?;
     write_payments(xml, "Payment", invoice.payments)?;
     xml.tag("</DocumentTotals>\n")?;

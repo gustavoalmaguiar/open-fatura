@@ -4,7 +4,7 @@
 
 use open_fatura_motor::{
     AnyLine, Decimal, Line, LineTax, TaxRegion, TaxSummary, TotalsError, VatCategory, VatOnlyLine,
-    line_net, to_cents, totals,
+    line_net, shortened, to_cents, totals,
 };
 
 fn dec(value: &str) -> Decimal {
@@ -51,15 +51,15 @@ fn an_empty_draft_totals_zero() {
 fn lines_are_not_rounded_before_they_are_added() {
     // 3 x 0.335 = 1.005. Rounding each line first would give 1.02.
     let lines = vec![line("1", "0.335", "0", "23"); 3];
-    assert_eq!(amounts(&lines), ["1.01", "0.23", "1.24"]);
+    assert_eq!(amounts(&lines), ["1.005", "0.23115", "1.24"]);
 }
 
 #[test]
-fn vat_is_worked_out_on_the_unrounded_base() {
-    // 0.195 x 23% = 0.04485. Using the rounded base (0.20) would give 0.05.
+fn only_the_total_is_rounded() {
+    // 0.195 x 23% = 0.04485. With both in cents, 0.20 and 0.04, the total would be right only by chance.
     assert_eq!(
         amounts(&[line("1", "0.195", "0", "23")]),
-        ["0.20", "0.04", "0.24"]
+        ["0.195", "0.04485", "0.24"]
     );
 }
 
@@ -68,7 +68,7 @@ fn the_discount_reduces_the_vat_base() {
     // 100 - 12.5% = 87.50 and 87.50 x 23% = 20.125.
     assert_eq!(
         amounts(&[line("1", "100", "12.5", "23")]),
-        ["87.50", "20.13", "107.63"]
+        ["87.50", "20.125", "107.63"]
     );
 }
 
@@ -87,8 +87,11 @@ fn the_summary_by_rate_adds_up_to_the_totals() {
             ]
         })
         .collect();
-    assert_eq!(summary, [["6", "0.34", "0.02"], ["23", "0.34", "0.08"]]);
-    assert_eq!(amounts(&lines), ["0.68", "0.10", "0.78"]);
+    assert_eq!(
+        summary,
+        [["6", "0.335", "0.0201"], ["23", "0.335", "0.07705"]]
+    );
+    assert_eq!(amounts(&lines), ["0.67", "0.09715", "0.77"]);
 }
 
 #[test]
@@ -99,12 +102,12 @@ fn the_same_rate_written_differently_is_one_rate() {
 
 #[test]
 fn half_a_cent_rounds_up() {
-    assert_eq!(amounts(&[line("1", "10.145", "0", "0")])[0], "10.15");
+    assert_eq!(amounts(&[line("1", "10.145", "0", "0")])[2], "10.15");
 }
 
 #[test]
 fn rounding_happens_once_and_not_digit_by_digit() {
-    assert_eq!(amounts(&[line("1", "10.1446", "0", "0")])[0], "10.14");
+    assert_eq!(amounts(&[line("1", "10.1446", "0", "0")])[2], "10.14");
 }
 
 #[test]
@@ -269,14 +272,22 @@ fn reads_and_writes_the_saft_codes() {
 }
 
 #[test]
-fn each_group_is_rounded_on_its_own() {
-    // The exact sum is 0.670. Each group rounds to 0.34, and the total has to match the summary.
+fn a_group_is_not_rounded_on_its_own() {
+    // Each one would round to 0.34, and the total would be a cent more than what was sold.
     let exempt = line("1", "0.335", "0", "0");
     let not_subject = Line {
         vat_category: VatCategory::NotSubject,
         ..exempt.clone()
     };
-    assert_eq!(amounts(&[exempt, not_subject]), ["0.68", "0.00", "0.68"]);
+    assert_eq!(amounts(&[exempt, not_subject]), ["0.67", "0.00", "0.67"]);
+}
+
+/// The AT asks for more than two places, and doesn't say how many (docs/duvidas-at.md, 3.4).
+#[test]
+fn amounts_keep_ten_decimal_places() {
+    let third = line("1", "0.333333333333", "0", "23");
+    let expected = ["0.3333333333", "0.0766666667", "0.41"];
+    assert_eq!(amounts(&[third]), expected);
 }
 
 fn tax(tax_region: TaxRegion, vat_category: VatCategory, vat_percent: &str) -> LineTax {
@@ -356,8 +367,8 @@ fn vat_only_lines_add_to_the_other_lines_of_their_rate() {
     let correction = from_23_to_6("1.23");
     let t = totals([AnyLine::Sale(&sale), AnyLine::VatOnly(&correction)]).unwrap();
     assert_eq!(t.taxes.len(), 1);
-    assert_eq!(t.taxes[0].base, dec("0.20"));
-    assert_eq!(t.taxes[0].vat, dec("1.24"));
+    assert_eq!(t.taxes[0].base, dec("0.195"));
+    assert_eq!(t.taxes[0].vat, dec("1.2417"));
     assert_eq!(t.gross, dec("1.44"));
 }
 
@@ -416,15 +427,15 @@ fn a_vat_only_line_stays_in_its_region() {
 }
 
 #[test]
-fn a_vat_only_line_has_whole_cents_to_correct() {
-    for vat in ["-1", "0.005", "170.001"] {
+fn a_vat_only_line_has_ten_decimal_places_at_most() {
+    for vat in ["-1", "0", "0.00000000005", "170.00000000001"] {
         assert_eq!(
             totals([&from_23_to_6(vat)]),
             Err(TotalsError::InvalidVatCorrection),
             "{vat}"
         );
     }
-    for vat in ["0.01", "170.000"] {
+    for vat in ["0.0000000001", "0.01", "170.000"] {
         assert!(totals([&from_23_to_6(vat)]).is_ok(), "{vat}");
     }
 }
@@ -522,32 +533,24 @@ fn a_correction_of_minus_zero_is_zero() {
     assert_eq!(shown, ["0.02", "0.00"]);
 }
 
+/// Ten lines of 0.10 euros at 22% that should be at 23%. In cents, their VAT went 0.22, 0.22, 0.23, 0.22, and the
+/// third one had to take a cent back.
 #[test]
-fn the_cents_of_a_correction_can_be_shared_without_negative_lines() {
-    // Lines at 22% that should be at 23%. One at a time, the VAT of ten lines of 0.10 euros goes
-    // 0.22, 0.22, 0.23, 0.22, and the third one would take a cent back. In fifteen of 0.07 euros
-    // it's the last one, and there is no other to make up for it.
-    for (count, price, drop, expected) in [(10, "0.10", 3, "0.01"), (15, "0.07", 15, "0.01")] {
-        let sale = |percent| crate::line("1", price, "0", percent);
-        let vat = |changed: usize| {
-            let lines: Vec<_> = (0..count)
-                .map(|line| sale(if line < changed { "23" } else { "22" }))
-                .collect();
-            totals(&lines).unwrap().vat
+fn a_correction_of_each_line_adds_up_to_the_one_of_all() {
+    for (count, price, vat) in [(10, "0.10", "0.001"), (15, "0.07", "0.0007")] {
+        let of = |percent| {
+            totals(&vec![line("1", price, "0", percent); count])
+                .unwrap()
+                .vat
         };
-        assert!(vat(drop) < vat(drop - 1), "{price}");
-        // The highest so far, but never more than the end.
-        let (mut lines, mut highest) = (Vec::new(), vat(0));
-        for changed in 1..=count {
-            let next = highest.max(vat(changed).min(vat(count)));
-            lines.push(VatOnlyLine {
-                charged: mainland(VatCategory::Normal, "22"),
-                due: mainland(VatCategory::Normal, "23"),
-                ..from_23_to_6(&(next - highest).to_string())
-            });
-            highest = next;
-        }
-        assert_eq!(totals(&lines).unwrap().vat, dec(expected), "{price}");
+        let correction = VatOnlyLine {
+            charged: mainland(VatCategory::Normal, "22"),
+            due: mainland(VatCategory::Normal, "23"),
+            ..from_23_to_6(vat)
+        };
+        let note = totals(&vec![correction; count]).unwrap();
+        assert_eq!(note.vat, of("23") - of("22"), "{price}");
+        assert_eq!(note.gross, dec("0.01"), "{price}");
     }
 }
 
@@ -652,6 +655,6 @@ fn what_was_issued_can_always_be_worked_out_again() {
     ] {
         let line = line(quantity, price, discount, "0");
         assert_eq!(line_net(&line), Ok(dec(net)), "{quantity} x {price}");
-        assert_eq!(totals(&[line]).unwrap().net, to_cents(dec(net)));
+        assert_eq!(totals(&[line]).unwrap().net, shortened(dec(net)));
     }
 }
