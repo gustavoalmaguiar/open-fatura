@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use open_fatura_servidor_http::{
     Command, Config, Database, Ending, KeyPlace, Options, Origin, command as run_command,
-    recover_keys, start, update,
+    list_of_companies, recover_keys, start, update,
 };
 use std::io::{self, Write};
 use std::process::ExitCode;
@@ -44,11 +44,14 @@ Lê a configuração destas variáveis de ambiente:
   OPEN_FATURA_SCREENS   A pasta com os ecrãs. Se faltar, não os serve.
   OPEN_FATURA_DATABASE  A base de dados, como postgres://localhost/open_fatura. Sem palavras-passe: ficam
                         no ficheiro de palavras-passe do Postgres (PGPASSFILE). O recover-keys também
-                        precisa de OPEN_FATURA_KEYS, e só o serve precisa das outras. Com a
+                        precisa de OPEN_FATURA_KEYS. Com a
                         OPEN_FATURA_ORIGIN, os comandos que dão um código dizem onde se usa.
   OPEN_FATURA_SIGNING   O socket do programa de assinatura.
   OPEN_FATURA_PRINTING  O programa que faz os PDF.
-  OPEN_FATURA_KEYS      A pasta com as chaves públicas, cada uma com o número da versão, como 1.txt.";
+  OPEN_FATURA_KEYS      A pasta com as chaves públicas, cada uma com o número da versão, como 1.txt.
+  OPEN_FATURA_COMPANIES O ficheiro com o identificador de cada empresa. O create-company junta-as, e o
+                        serve avisa nos registos se faltar a base de dados de alguma. Sem esta
+                        variável, ninguém dá por isso.";
 
 fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args_os()
@@ -70,7 +73,8 @@ fn main() -> ExitCode {
         [name, ref options @ ..] if let Some((command, options)) = parse(name, options) => {
             Database::read(std::env::vars_os()).and_then(|database| {
                 let origin = Origin::read(std::env::vars_os())?;
-                run_command(command, options, database, origin)
+                let companies = list_of_companies(std::env::vars_os())?;
+                run_command(command, options, database, origin, companies)
             })
         }
         _ => {

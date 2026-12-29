@@ -48,6 +48,7 @@ impl Place {
             ("OPEN_FATURA_SIGNING", self.signing.socket().into()),
             ("OPEN_FATURA_PRINTING", "/bin/cat".into()),
             ("OPEN_FATURA_KEYS", self.signing.keys().into()),
+            ("OPEN_FATURA_COMPANIES", "/nowhere/empresas".into()),
         ]
     }
 }
@@ -83,6 +84,9 @@ impl Running {
             line.contains("não emite documentos, porque não diz quem a produz"),
             "{line}"
         );
+        // Everyone works without the list of companies, and whoever reads this knows that nobody counts them.
+        let line = running.next_line();
+        assert!(line.contains("OPEN_FATURA_COMPANIES não existe"), "{line}");
         let line = running.next_line();
         running.address = line.trim().strip_prefix("ready at ").unwrap().into();
         running
@@ -798,6 +802,7 @@ async fn a_lost_key_comes_back_from_the_database() {
     let mut log = BufReader::new(child.stderr.take().unwrap()).lines();
     let said = log.next().unwrap().unwrap();
     let no_producer = log.next().unwrap().unwrap();
+    let nobody_counts = log.next().unwrap().unwrap();
     let ready = log.next().unwrap().unwrap();
     child.kill().unwrap();
     child.wait().unwrap();
@@ -805,6 +810,10 @@ async fn a_lost_key_comes_back_from_the_database() {
     assert!(
         no_producer.contains("não diz quem a produz"),
         "{no_producer}"
+    );
+    assert!(
+        nobody_counts.contains("ninguém dá por isso"),
+        "{nobody_counts}"
     );
     assert!(ready.starts_with("ready at "), "{ready}");
 }

@@ -6,6 +6,7 @@ use super::*;
 use crate::companies::NoCompany;
 use crate::services::Patience;
 use open_fatura_servidor_contract::FieldCode;
+use std::collections::BTreeSet;
 
 /// One more company, in its own database. Someone called `login` can sign in there, with this password.
 async fn add_company(
@@ -1306,4 +1307,187 @@ async fn a_full_database_when_the_program_starts_is_only_busy() {
     slow_down(postgres, &name, false).await;
     companies.look(Patience::None).await.unwrap();
     assert!(companies.of(two.other).await.is_ok());
+}
+
+/// Someone deleted a database while the program was stopped. Nothing in Postgres can say it.
+#[tokio::test]
+async fn a_company_that_disappeared_is_missed() {
+    let two = Two::new().await;
+    let ours = two.server.company.id;
+    let list = two.server.place.postgres.folder().join("empresas");
+    let outside = Outside {
+        companies: Some(list.clone()),
+        ..two.server.place.outside.clone()
+    };
+    let start = async || {
+        let companies = Companies::open(&outside, common::producer()).await;
+        companies.unwrap()
+    };
+    let of = |ids: &[Uuid]| BTreeSet::from_iter(ids.iter().copied());
+    // Nobody counts without the file, and everyone works.
+    let companies = start().await;
+    assert!(companies.counted().not_counted.is_some());
+    assert!(companies.of(ours).await.is_ok());
+    companies.close().await;
+
+    // One that nobody wrote down.
+    crate::listed::add(&list, two.other).unwrap();
+    let companies = start().await;
+    let count = companies.counted();
+    assert_eq!((count.lost, count.not_listed), (of(&[]), of(&[ours])));
+    assert_eq!(count.not_counted, None);
+    crate::listed::add(&list, ours).unwrap();
+    companies.look(Patience::None).await.unwrap();
+    let count = companies.counted();
+    assert_eq!((count.lost, count.not_listed), (of(&[]), of(&[])));
+    companies.close().await;
+
+    let mut admin = two.close_the_other().await;
+    let name = format!("open_fatura_{:032x}", 1);
+    let away = format!("alter database {name} rename to kept");
+    admin.execute(AssertSqlSafe(away)).await.unwrap();
+    let companies = start().await;
+    assert_eq!(companies.counted().lost, of(&[two.other]));
+    // Not a wrong password. Of one that never was here, nobody says anything.
+    companies.meet(two.other).await.unwrap();
+    assert_eq!(companies.of(two.other).await.err(), Some(NoCompany::Broken));
+    let nobody = Uuid::from_u128(7);
+    assert_eq!(companies.of(nobody).await.err(), Some(NoCompany::Unknown));
+    assert_eq!(companies.with_nif(OTHER_NIF), None);
+    assert!(companies.of(ours).await.is_ok());
+
+    // Half a file doesn't make anyone forget it.
+    let whole = fs::read_to_string(&list).unwrap();
+    fs::write(&list, &whole[..20]).unwrap();
+    companies.look(Patience::None).await.unwrap();
+    assert_eq!(companies.counted().lost, of(&[two.other]));
+    assert!(companies.counted().not_counted.is_some());
+
+    let back = format!("alter database kept rename to {name}");
+    admin.execute(AssertSqlSafe(back)).await.unwrap();
+    let open = format!("alter database {name} allow_connections true");
+    admin.execute(AssertSqlSafe(open)).await.unwrap();
+    companies.look(Patience::None).await.unwrap();
+    // Also while nobody can read the file.
+    assert_eq!(companies.counted().lost, of(&[]));
+    assert!(companies.of(two.other).await.is_ok());
+    fs::write(&list, whole).unwrap();
+    companies.look(Patience::None).await.unwrap();
+    assert_eq!(companies.counted().not_counted, None);
+}
+
+/// With only one company, the reason why the program doesn't start is all that anyone sees.
+#[tokio::test]
+async fn nobody_is_told_to_create_a_missing_company_again() {
+    let place = Place::new().await;
+    let company = Company::new(&place.postgres, 1).await;
+    let list = place.postgres.folder().join("empresas");
+    crate::listed::add(&list, company.id).unwrap();
+    let mut admin = place.postgres.connect_to("postgres", ADMIN).await;
+    let away =
+        "select pg_terminate_backend(pid) from pg_stat_activity where datname = 'open_fatura'";
+    admin.execute(away).await.unwrap();
+    admin
+        .execute("alter database open_fatura rename to kept")
+        .await
+        .unwrap();
+    let outside = Outside {
+        companies: Some(list),
+        ..place.outside.clone()
+    };
+    let refused = Companies::open(&outside, common::producer()).await;
+    let reason = refused.err().unwrap();
+    assert!(reason.contains(&company.id.to_string()), "{reason}");
+    assert!(!reason.contains("create-company"), "{reason}");
+    // Nobody knows which ones are missing.
+    fs::write(outside.companies.as_ref().unwrap(), "0123").unwrap();
+    let refused = Companies::open(&outside, common::producer()).await;
+    let reason = refused.err().unwrap();
+    assert!(
+        reason.contains("linha 1") && reason.contains("não as crie outra vez"),
+        "{reason}"
+    );
+}
+
+/// A file that only answers when someone writes in it, as in a disk that stopped.
+fn stuck_file(folder: &std::path::Path) -> std::path::PathBuf {
+    let path = folder.join("stuck");
+    let made = std::process::Command::new("mkfifo").arg(&path).status();
+    assert!(made.unwrap().success());
+    path
+}
+
+#[tokio::test]
+async fn a_list_that_does_not_answer_stops_nobody() {
+    let two = Two::new().await;
+    let list = stuck_file(two.server.place.postgres.folder());
+    let outside = Outside {
+        companies: Some(list.clone()),
+        ..two.server.place.outside.clone()
+    };
+    let opening = Companies::open(&outside, common::producer());
+    let companies = timeout(LONG, opening).await.unwrap().unwrap();
+    assert!(companies.counted().not_counted.is_some());
+    // The first one still waits, and nobody waits behind it.
+    let start = Instant::now();
+    companies.look(Patience::None).await.unwrap();
+    assert!(
+        start.elapsed() < Duration::from_secs(4),
+        "{:?}",
+        start.elapsed()
+    );
+    assert!(companies.of(two.server.company.id).await.is_ok());
+    // It lets go of the thread.
+    fs::write(&list, "").unwrap();
+}
+
+/// It's written down after it has a database, so whoever looks reads the file first.
+#[tokio::test]
+async fn a_company_created_meanwhile_is_not_missing() {
+    let two = Two::new().await;
+    let folder = two.server.place.postgres.folder().to_path_buf();
+    let mut admin = two.close_the_other().await;
+    let name = format!("open_fatura_{:032x}", 1);
+    let rename = format!("alter database {name} rename to later");
+    admin.execute(AssertSqlSafe(rename)).await.unwrap();
+    let list = stuck_file(&folder);
+    let outside = Outside {
+        companies: Some(list.clone()),
+        ..two.server.place.outside.clone()
+    };
+    let opening = tokio::spawn(async move {
+        let companies = Companies::open(&outside, common::producer()).await;
+        companies.unwrap()
+    });
+    sleep(5 * SHORT).await;
+    let create = format!("alter database later rename to {name}");
+    admin.execute(AssertSqlSafe(create)).await.unwrap();
+    let open = format!("alter database {name} allow_connections true");
+    admin.execute(AssertSqlSafe(open)).await.unwrap();
+    fs::write(&list, format!("{}\n{}\n", two.server.company.id, two.other)).unwrap();
+    let count = opening.await.unwrap().counted();
+    assert_eq!(count, Default::default());
+}
+
+/// Whoever works there doesn't see it disappear, and keeps the session for when it comes back.
+#[tokio::test]
+async fn a_missing_company_does_not_leave_the_list_of_sessions() {
+    let two = Two::new().await;
+    let list = two.server.place.postgres.folder().join("empresas");
+    for company in [two.server.company.id, two.other] {
+        crate::listed::add(&list, company).unwrap();
+    }
+    let mut admin = two.close_the_other().await;
+    let name = format!("open_fatura_{:032x}", 1);
+    let away = format!("alter database {name} rename to kept");
+    admin.execute(AssertSqlSafe(away)).await.unwrap();
+    let outside = Outside {
+        companies: Some(list),
+        ..two.server.place.outside.clone()
+    };
+    let companies = Companies::open(&outside, common::producer()).await.unwrap();
+    let ask = async |company| companies.glance(company, async |_| Ok(())).await;
+    use crate::companies::Glance;
+    assert!(matches!(ask(two.other).await, Glance::Silent));
+    assert!(matches!(ask(Uuid::from_u128(7)).await, Glance::Unknown));
 }

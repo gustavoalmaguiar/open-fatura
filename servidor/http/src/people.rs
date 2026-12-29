@@ -171,7 +171,7 @@ pub(crate) async fn sign_in_by_nif(
     })?;
     // The same for every NIF, so it can be said.
     if !companies.is_there().await {
-        return Err(busy().because("Postgres doesn't answer"));
+        return Err(busy().because("nobody could reach Postgres"));
     }
     let password = password.expose();
     let entering = async {
