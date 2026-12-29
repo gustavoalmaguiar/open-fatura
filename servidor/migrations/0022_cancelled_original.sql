@@ -76,6 +76,9 @@ declare
     );
 begin
     perform session_code();
+    -- Whoever is taking the original has it locked, as `lock_receipt` does. A document waits in `check_cancellation`.
+    perform from receipts where company_id = current_company() and id = cancellation.receipt_id
+        for no key update;
     if cancellation.saved_at not between date_trunc('second', transaction_timestamp())
         and clock_timestamp()
     then

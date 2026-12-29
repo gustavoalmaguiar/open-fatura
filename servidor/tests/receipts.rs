@@ -1810,6 +1810,40 @@ async fn the_database_only_takes_a_receipt_of_now() {
         .unwrap();
 }
 
+/// Whoever cancels without the application may not have locked the receipt. Someone else is taking the original.
+#[tokio::test]
+async fn the_database_waits_for_whoever_takes_the_original() {
+    let mut it = receipts().await;
+    let invoice = it.it.issue().await;
+    let receipt = it.receive(&invoice, "1").await;
+    let company = it.it.company.clone();
+    let mut other = it.it.server.connect(APP).await;
+    let takes = format!(
+        "{}; select from lock_receipt('{}'); {}",
+        company.begin(),
+        receipt.id,
+        company.takes_receipt(receipt.id)
+    );
+    let takes = sqlx::raw_sql(AssertSqlSafe(takes));
+    other.execute(takes).await.unwrap();
+    let cancel = format!(
+        "select cancel_receipt(jsonb_build_object('receipt_id', '{}', 'user_code', 'chefe',
+             'system_entry_date', '2026-12-28T10:00:00', 'reason', 'x',
+             'saved_at', floor(extract(epoch from clock_timestamp()))::bigint,
+             'content_hash', encode(sha256(''), 'hex')))",
+        receipt.id
+    );
+    let ends = async {
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        other.execute("commit").await.unwrap();
+    };
+    let cancelling = company.run_as(&company.chefe, &mut it.it.app, &cancel);
+    let (result, ()) = tokio::join!(cancelling, ends);
+    let why = message(result.unwrap_err());
+    assert!(why.contains("nobody said where the original is"), "{why}");
+    assert_eq!(it.count("receipt_cancellations").await, 0);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn cancelling_twice_at_the_same_time_cancels_once() {
     let mut it = receipts().await;
