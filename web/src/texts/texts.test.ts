@@ -34,7 +34,7 @@ test('the reasons why the totals do not add up are in the words of the PDF', () 
   // The same cases as in servidor/src/print.rs. A sentence that takes two lines there is only one.
   const printed = readFileSync(join(root, '../../servidor/src/print.rs'), 'utf8').replace(/\\\n\s*/g, '')
   const settles = 'Esta nota acerta os cêntimos para que as notas somem o total da fatura'
-  for (const words of [`"${settles}"`, `"${t.draft.totals.exact}"`, '{settles}, entre taxas de IVA.', '"a mais"', '"a menos"', '"valor sem IVA"', '"total"', '{way} no {of}', '{settles}: {} e {last}.']) {
+  for (const words of [`"${settles}"`, `"${t.draft.totals.exact}"`, `"${t.draft.totals.rounded}"`, '{settles}, entre taxas de IVA.', '"a mais"', '"a menos"', '"valor sem IVA"', '"total"', '{way} no {of}', '{settles}: {} e {last}.']) {
     assert.ok(printed.includes(words), words)
   }
   const said = (net: string, vat: string, gross: string) => t.draft.totals.settled({ net, vat, gross }).replaceAll('\u00a0', ' ')

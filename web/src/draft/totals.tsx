@@ -10,7 +10,8 @@ import { t } from '../texts/index.ts'
  * the first one that someone would find that way: the total, or what the lines give, which is the VAT if they only correct that.
  */
 export function explains(totals: Totals | null, linesAre: 'net' | 'vat' = 'net'): { at: 'net' | 'vat' | 'gross'; text: string } | null {
-  if (totals === null) return null
+  // A note that settles cents isn't what the exact amounts give either, and it says why by itself.
+  if (totals === null || totals.settled) return null
   // This one also speaks of the lines.
   if (!totals.totals_add_up) return { at: 'gross', text: t.draft.totals.exact }
   return totals.lines_add_up ? null : { at: linesAre, text: t.draft.totals.dontAddUp }

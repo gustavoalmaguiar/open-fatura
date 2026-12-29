@@ -578,6 +578,8 @@ export const pt = {
       },
       /** Next to the only total that isn't the sum of the lines. */
       dontAddUp: 'Calculado com os valores exatos. Pode diferir em cêntimos da soma das linhas, que estão arredondadas.',
+      /** After what a note settles, if that doesn't explain everything. Its total isn't the one of the exact amounts, so it doesn't say so. */
+      rounded: 'As parcelas que aqui se mostram estão arredondadas ao cêntimo.',
       /** Next to the total, in the words of the PDF, when what is above it doesn't add up to it. */
       exact: 'Os totais são calculados com os valores exatos. Podem diferir em cêntimos da soma dos valores que aqui se mostram, que estão arredondados.',
       last: (total: Decimal) => `A última foi de ${f.euros(total)}`,

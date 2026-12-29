@@ -812,6 +812,7 @@ Com `--empty`, há uma só empresa, sem clientes nem faturas, e o comando dá o 
 | Só mostram contas feitas pelo servidor. Enquanto não chegam, dizem "A calcular…" | Um total antigo ao lado de um preço novo é um engano à espera de acontecer |
 | Mostram os valores ao cêntimo, como o PDF, e o preço de cada unidade com as casas que alguém escreveu | O servidor faz a conta com até dez casas, e um total assim não se lê. Um preço de 0,335 € mostrado como 0,34 € era outro preço |
 | Se o que se vê não somar, explicam-no ao lado do valor que não bate certo, com as palavras do PDF | Nada está errado, mas quem faz a conta à mão pensa que está |
+| Numa nota que acerta cêntimos, dizem isso, e quanto. Se ainda faltar explicar algum, dizem também que o que se vê está arredondado | O total dela não é o dos valores exatos: leva o cêntimo que faltava às outras |
 | Comparam com a última fatura do mesmo cliente, e avisam do que for muito diferente | É onde se vê um preço com um zero a mais. Nunca impede de emitir |
 | Só mudam sozinhos o mês numa descrição quando não pode ser outra coisa | "Rua 5 de Outubro" não é o mês do trabalho. A regra está em [`months.ts`](../web/src/draft/months.ts) |
 

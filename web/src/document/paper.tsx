@@ -120,7 +120,13 @@ export function Paper(props: Props) {
               <Why why={why} at="gross" />
             </div>
           </dl>
-          {totals.settled && <p className="soft">{t.draft.totals.settled(totals.settled)}</p>}
+          {totals.settled && (
+            <p className="soft">
+              {t.draft.totals.settled(totals.settled)}
+              {/* The server already took away what it settles, so this is of something else. */}
+              {!(totals.lines_add_up && totals.totals_add_up) && ` ${t.draft.totals.rounded}`}
+            </p>
+          )}
           {props.afterTotal}
         </div>
       )}

@@ -11,6 +11,7 @@ import { Confirm, withIt } from '../draft/confirm.tsx'
 import { customerDetails } from '../draft/customer.tsx'
 import { Doubt, OnceKnown, Tried } from '../draft/doubt.tsx'
 import { howItWentOut } from '../draft/reviewed.ts'
+import { isSameAmount } from '../numbers.ts'
 import { Button } from '../parts/button.tsx'
 import { isSecondHalf } from '../parts/echo.ts'
 import { Link } from '../parts/link.tsx'
@@ -142,6 +143,8 @@ export function NoteScreen({ draft, check, known, kind, wasLost, onReload }: Pro
   }
 
   const gross = check.totals?.gross ?? null
+  const { settled } = check.totals ?? {}
+  const saysBase = settled != null && !isSameAmount(settled.net, '0')
   const effect = effectOf(kind, draft.lines, corrects.correction)
   const effects = gross === null ? [] : text.effects[effect](corrects.document_number, gross)
   const canIssue = check.problems.length === 0 && !details.stopped
@@ -221,7 +224,8 @@ export function NoteScreen({ draft, check, known, kind, wasLost, onReload }: Pro
         totals={check.totals}
         day={check.date}
         {...(draft.date === null && { dayNote: t.review.wasDate })}
-        afterTotal={check.warnings.filter(isOfTotals).map(({ code, detail }) =>
+        // What it settles already says how far the base is from its lines.
+        afterTotal={check.warnings.filter((it) => isOfTotals(it) && !(it.code === 'base_moves' && saysBase)).map(({ code, detail }) =>
           code === 'base_moves' ? (
             <p key={code} className="soft">{detail}</p>
           ) : (
