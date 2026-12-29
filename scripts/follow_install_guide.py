@@ -259,6 +259,9 @@ class Walk:
     def shown(self, name):
         """The last value with this name, in the answers in JSON."""
         values = re.findall(rf'"{name}": ?"([^"]+)"', self.screens())
+        if not values and name == "company_id":
+            # Before anyone signed in, the command that created it is the only one that said it.
+            values = re.findall(r"Identificador da empresa: (\S+)", self.screens())
         if not values:
             raise Failed(f"nothing showed `{name}` before")
         return values[-1]
@@ -275,7 +278,9 @@ class Walk:
         for key in self.home.glob("open-fatura-dados/**/*.pem"):
             found += [line for line in key.read_text().splitlines() if not line.startswith("-----")]
         for session in self.home.glob("open-fatura-dados/sessao"):
-            found += [line.split("\t")[6] for line in session.read_text().splitlines() if line.count("\t") == 6]
+            values = [line.split("\t")[6] for line in session.read_text().splitlines() if line.count("\t") == 6]
+            # The time comes first, and the session by itself is already too much.
+            found += [value.split(".", 1)[-1] for value in values]
         return [each for each in found if each]
 
     def hide(self, text):

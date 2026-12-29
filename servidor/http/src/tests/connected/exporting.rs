@@ -147,6 +147,7 @@ async fn the_file_comes_whole_and_nothing_stays() {
 async fn only_whoever_can_export_gets_a_file() {
     let server = Connected::usual().await;
     let other = Connected::usual().await;
+    server.companies.look_everywhere().await;
     let mut it = Issuing::new(&server).await;
     it.issue_on("2026-01-31", "").await;
     let request = Request::ExportSaft;
@@ -157,7 +158,7 @@ async fn only_whoever_can_export_gets_a_file() {
     let got = server.send(&export(&other, chefe, 2026, Some(1))).await;
     got.refuses(request, Code::NotFound);
     let nobody = export(&server, chefe, 2026, Some(1));
-    let nobody = nobody.cookie(&made_up_cookie());
+    let nobody = nobody.cookie(&made_up_cookie(server.company.id));
     server.send(&nobody).await.refuses(request, Code::SignedOut);
     for body in [
         json!({"year": 2026}),
@@ -311,6 +312,7 @@ async fn only_some_files_are_made_at_a_time() {
     let mut it = Issuing::new(&server).await;
     it.issue_on("2026-01-31", "").await;
     let (other, third) = (it.another("").await, it.another("").await);
+    server.companies.look_everywhere().await;
     let mut app = server.place.postgres.connect(APP).await;
     let reader = server.company.invite(&mut app, "conta", "reader").await;
     let request = Request::ExportSaft;
@@ -404,6 +406,7 @@ async fn only_some_files_leave_at_a_time() {
     let mut it = Issuing::new(&server).await;
     it.issue_long("2026-01-31").await;
     let (other, third) = (it.another(LONG_INVOICE).await, it.another("").await);
+    server.companies.look_everywhere().await;
     let mut app = server.place.postgres.connect(APP).await;
     let reader = server.company.invite(&mut app, "conta", "reader").await;
     let request = Request::ExportSaft;
@@ -476,7 +479,7 @@ async fn stopping_waits_for_a_file_that_is_being_made() {
     are_waiting(&server, 1).await;
     let Connected {
         server,
-        services,
+        companies,
         place,
         ..
     } = server;
@@ -489,7 +492,7 @@ async fn stopping_waits_for_a_file_that_is_being_made() {
     assert_eq!(got.status, 200);
     assert!(got.body.trim_ascii_end().ends_with(b"</AuditFile>"));
     timeout(LONG, server.running).await.unwrap().unwrap();
-    services.close().await;
+    companies.close().await;
     let mut left = fs::read_dir(&place.outside.temporary).unwrap();
     assert!(left.next().is_none());
 }
@@ -507,12 +510,12 @@ async fn stopping_does_not_wait_for_a_file_that_is_leaving() {
     let ask = export(&server, &server.company.chefe, 2026, None);
     let (_reading, _) = start_reading(&server, &ask).await;
     let Connected {
-        server, services, ..
+        server, companies, ..
     } = server;
     server.stop.send(()).unwrap();
     timeout(LONG, server.running).await.unwrap().unwrap();
     // It doesn't use Postgres any more, so nothing waits for it here either.
-    timeout(LONG, services.close()).await.unwrap();
+    timeout(LONG, companies.close()).await.unwrap();
 }
 
 /// A program that was still running when this one started, and that died later.
@@ -524,8 +527,8 @@ async fn what_another_program_left_goes_away_once_a_day() {
         soon: SHORT,
         ..Rhythm::default()
     };
-    let services = Arc::clone(&server.services);
-    let watching = tokio::spawn(async move { services.watch(rhythm).await });
+    let companies = Arc::clone(&server.companies);
+    let watching = tokio::spawn(async move { companies.watch(rhythm).await });
     let name = format!("open-fatura-saft-{}", Uuid::new_v4());
     let dead = server.place.outside.temporary.join(name);
     fs::create_dir(&dead).unwrap();

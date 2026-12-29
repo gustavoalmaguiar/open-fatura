@@ -534,7 +534,6 @@
 "nobody said if the units came back": "a_credit_note_says_if_the_units_came_back",
 "nobody says how long to wait": "tests::nobody_holds_a_connection_by_being_slow",
 "nobody says that an empty file can go": "commands::tests::an_empty_file_can_be_deleted",
-"nobody says that an invitation needs a session": "tests::connected::an_invitation_is_accepted_once",
 "nobody says that the address may be wrong": "nobody_waits_for_postgres_without_knowing",
 "nobody says that the invitation was accepted": "withdrawing_waits_for_whoever_is_using_it",
 "nobody says what is wrong in an invitation": "the_code_of_a_user_is_never_of_someone_else",

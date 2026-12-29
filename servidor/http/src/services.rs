@@ -2,29 +2,31 @@
 //! What the requests use, and what runs without anyone asking. The reasons why the program doesn't start
 //! are in Portuguese, with what to do. Nothing that Postgres says goes in them.
 
+use crate::companies::{Said, Wrong};
 use crate::config::{Database, Outside};
-use crate::databases;
-use crate::exports;
 use crate::keys::{NOTHING_TO_COMPARE, TO_CONFIRM};
 use crate::log::{self, Cause};
 use crate::people::cause;
 use crate::producer;
 use crate::serve::Limits;
-use open_fatura_motor::PublicKey;
+use open_fatura_motor::{PublicKey, SignatureError};
 use open_fatura_servidor::{
-    Access, Checker, IssueError, Issuer, Keys, PrintingProgram, Producer, SessionLimits,
-    SigningProgram, WrongKey, is_migrated, migrate,
+    Access, Checker, IssueError, Issuer, Keys, Passwords, PrintingProgram, Producer, SessionLimits,
+    SigningProgram, WrongKey, has_signed, is_migrated, migrate, registered_keys,
 };
 use sqlx::migrate::MigrateError;
 use sqlx::postgres::{PgConnectOptions, PgConnection, PgPool, PgPoolOptions};
 use sqlx::{Connection, Error};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::select;
 use tokio::time::{sleep, timeout};
+use uuid::Uuid;
 
 /// The accounts that `servidor/setup.sql` makes.
 pub(crate) const OWNER: &str = "open_fatura_owner";
@@ -34,15 +36,20 @@ pub(crate) const COMMON: &str = "postgres";
 const APP: &str = "open_fatura_app";
 pub(crate) const CHECKS: &str = "open_fatura_checks";
 
-/// Postgres takes 100 in all, unless someone changes it. A new version runs at the same time as the old
-/// one for a moment, and whoever looks after the server also needs some.
-const CONNECTIONS: u32 = 20;
-/// The daily check reads one company at a time.
+/// Of each company that is open, and `companies.rs` says how many can be.
+const CONNECTIONS: u32 = 4;
+/// The daily check reads one company at a time, with one for the documents and one for the old sessions.
 const CONNECTIONS_TO_CHECK: u32 = 1;
+/// Then nobody is using that company.
+const IDLE: Duration = Duration::from_secs(60);
 /// How long a request waits for a connection. With Postgres down, all of them wait this long.
 const WAIT_FOR_CONNECTION: Duration = Duration::from_secs(5);
+pub(crate) const TOO_SLOW: &str =
+    "Ela demora demasiado a responder. O programa volta a tentar sozinho.";
+/// What it takes to see whether a database can be used. Nobody waits for it in a request.
+const CHECK_TAKES: Duration = Duration::from_secs(30);
 const BETWEEN_ATTEMPTS: Duration = Duration::from_secs(1);
-const LITTLE: Duration = Duration::from_secs(10);
+pub(crate) const LITTLE: Duration = Duration::from_secs(10);
 const SAY_AGAIN: Duration = Duration::from_secs(60);
 
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
@@ -55,6 +62,10 @@ pub(crate) struct Rhythm {
     pub day: Duration,
     pub soon: Duration,
     pub pulse: Duration,
+    /// How long the check waits for something that is locked.
+    pub lock: Duration,
+    /// How often to look for companies that weren't there before.
+    pub look: Duration,
 }
 
 impl Default for Rhythm {
@@ -63,52 +74,212 @@ impl Default for Rhythm {
             day: DAY,
             soon: SOON,
             pulse: Duration::from_secs(60),
+            lock: Duration::from_secs(60),
+            look: Duration::from_secs(60),
         }
     }
 }
 
+/// What doesn't change from company to company.
+pub(crate) struct Common {
+    keys: Keys,
+    /// It only runs some at a time, in all the companies together.
+    printing: Arc<PrintingProgram>,
+    signing: SigningProgram,
+    producer: Producer,
+    /// Where a file waits until it leaves.
+    temporary: PathBuf,
+    /// Each version, as the databases keep it.
+    known: BTreeMap<u32, Vec<u8>>,
+    pub passwords: Passwords,
+}
+
+impl Common {
+    pub fn temporary(&self) -> &Path {
+        &self.temporary
+    }
+
+    pub fn new(outside: &Outside, producer: Producer) -> Result<Self, String> {
+        let keys = read_keys(&outside.keys)?;
+        let known = keys
+            .iter()
+            .map(|(version, key)| Ok((version, key.to_der()?)));
+        let known: Result<_, SignatureError> = known.collect();
+        Ok(Self {
+            known: known.map_err(|_| "Uma das chaves em OPEN_FATURA_KEYS não se consegue ler.")?,
+            keys,
+            printing: Arc::new(printing_program(&outside.printing)?),
+            signing: SigningProgram::new(&outside.signing),
+            producer,
+            temporary: outside.temporary.clone(),
+            passwords: Passwords::default(),
+        })
+    }
+
+    /// Whether the program can work with this database, for one that nobody checked since the program started. Then
+    /// what it says about itself, also if the program can't work with it. Each half has a limit of time, or one
+    /// database would keep the program from seeing the others.
+    pub async fn check(
+        &self,
+        place: &Database,
+        patience: Patience,
+    ) -> (Result<(), Wrong>, Option<Said>) {
+        // The program waits for Postgres when it starts, but not for ever for one of the databases.
+        let patience = match patience {
+            Patience::Forever => Patience::Little,
+            patience => patience,
+        };
+        let works = timeout(CHECK_TAKES, self.try_out(place, patience)).await;
+        let works = works.unwrap_or_else(|_| Err(TOO_SLOW.into()));
+        let works = works.map_err(|reason| Wrong {
+            passes: [NOBODY_THERE, NOT_READY, TOO_SLOW].contains(&&*reason),
+            reason,
+        });
+        (works, self.said(place).await)
+    }
+
+    async fn try_out(&self, place: &Database, patience: Patience) -> Result<(), String> {
+        let mut app = connect(place, APP, patience).await?;
+        are_ready(&mut app, APP).await?;
+        let _ = app.close().await;
+        Services::open(self, place).await?.close().await;
+        let check = Check::open(self, place, CHECK_TAKES).await?;
+        let works = check.keys_and_producer(self).await;
+        check.close().await;
+        works
+    }
+
+    /// Whose this database is, and which keys it knows. An old one only has the first of these functions.
+    pub async fn said(&self, place: &Database) -> Option<Said> {
+        let asking = async {
+            let mut checks = connect(place, CHECKS, Patience::None).await.ok()?;
+            let companies = sqlx::query_as("select id, nif from company_here()");
+            let companies = match companies.fetch_all(&mut checks).await {
+                Ok(companies) => companies,
+                Err(_) => sqlx::query_as("select id, null::text from companies_to_check() as id")
+                    .fetch_all(&mut checks)
+                    .await
+                    .ok()?,
+            };
+            let companies: Vec<(Uuid, Option<String>)> = companies;
+            let keys = registered_keys(&mut checks).await.unwrap_or_default();
+            let keys = keys.into_iter();
+            let keys: BTreeMap<u32, Vec<u8>> = keys
+                .filter_map(|(version, key)| Some((version, key?)))
+                .collect();
+            let mut denies = BTreeSet::new();
+            for (version, key) in &keys {
+                if self.known.get(version).is_none_or(|ours| ours == key) {
+                    continue;
+                }
+                for (company, _) in &companies {
+                    let signed = has_signed(&mut checks, *company, *version, key).await;
+                    if signed.unwrap_or(false) {
+                        denies.insert(*version);
+                    }
+                }
+            }
+            let _ = checks.close().await;
+            Some(Said {
+                companies,
+                keys,
+                denies,
+            })
+        };
+        timeout(CHECK_TAKES, asking).await.ok()?
+    }
+
+    /// The versions of our keys that this company also has.
+    pub fn proved_by(&self, said: Option<&Said>) -> BTreeSet<u32> {
+        let ours = self.known.iter();
+        let ours =
+            ours.filter(|(version, key)| said.is_some_and(|it| it.keys.get(version) == Some(key)));
+        ours.map(|(version, _)| *version).collect()
+    }
+
+    /// The versions of our keys that this company can still use for the first time. After a newer one, nobody goes
+    /// back.
+    pub fn unproved_by(&self, said: Option<&Said>) -> BTreeSet<u32> {
+        let last = said.and_then(|it| it.keys.keys().next_back().copied());
+        let knows = |version: &&u32| last.is_some_and(|last| **version <= last);
+        self.known.keys().filter(|it| !knows(it)).copied().collect()
+    }
+}
+
+/// Whether Postgres takes connections, in the database that isn't of any company.
+pub(crate) async fn connect_to_all(prefix: &Database) -> bool {
+    match connect(&prefix.named(COMMON), CHECKS, Patience::None).await {
+        Ok(connection) => connection.close().await.is_ok(),
+        Err(_) => false,
+    }
+}
+
+/// What the requests of a company use.
 pub(crate) struct Services {
     pub access: Access,
     pub issuer: Issuer,
-    pub printing: PrintingProgram,
-    /// Where a file waits until it leaves.
+    pub printing: Arc<PrintingProgram>,
     pub temporary: PathBuf,
+}
+
+impl Services {
+    pub async fn open(common: &Common, place: &Database) -> Result<Self, String> {
+        let app = pool(place, APP, CONNECTIONS)?;
+        let access = Access::new(app.clone(), SessionLimits::default()).await;
+        let access = access.map_err(|error| refused(&error, APP))?;
+        let signer = common.signing.clone();
+        let issuer = Issuer::new(app, common.keys.clone(), signer, common.producer.clone()).await;
+        Ok(Self {
+            access: access.sharing(&common.passwords),
+            issuer: issuer.map_err(|error| refused(&error, APP))?,
+            printing: Arc::clone(&common.printing),
+            temporary: common.temporary.clone(),
+        })
+    }
+
+    pub async fn close(&self) {
+        self.access.close().await;
+    }
+}
+
+/// To ask one thing.
+pub(crate) async fn glance(place: &Database) -> Result<Access, String> {
+    let app = pool(place, APP, 1)?;
+    let access = Access::new(app, SessionLimits::default()).await;
+    access.map_err(|error| refused(&error, APP))
+}
+
+/// What looks at the documents of a company, when the program starts and once a day.
+pub(crate) struct Check {
+    access: Access,
     checker: Checker,
     /// To see if Postgres is still there, without the connection that is checking.
     pulse: PgConnectOptions,
 }
 
-impl Services {
-    /// Waits for Postgres, if it isn't there yet, and refuses to start if something else is wrong.
-    pub async fn open(outside: &Outside, producer: Producer) -> Result<Self, String> {
-        let keys = read_keys(&outside.keys)?;
-        let printing = printing_program(&outside.printing)?;
-        let outside = &Outside {
-            database: databases::to_serve(&outside.database, Patience::Forever).await?,
-            ..outside.clone()
-        };
-        ready(&outside.database).await?;
-        let app = pool(&outside.database, APP, CONNECTIONS).await?;
-        let limits = SessionLimits::default();
-        let access = Access::new(app.clone(), limits).await;
-        let access = access.map_err(|error| refused(&error, APP))?;
-        let signer = SigningProgram::new(&outside.signing);
-        let issuer = Issuer::new(app, keys.clone(), signer, producer.clone()).await;
-        let checks = pool(&outside.database, CHECKS, CONNECTIONS_TO_CHECK).await?;
-        let checker = Checker::new(checks, keys.clone()).await;
-        let services = Self {
-            access,
-            issuer: issuer.map_err(|error| refused(&error, APP))?,
-            printing,
-            temporary: outside.temporary.clone(),
+impl Check {
+    /// `lock` is how long it waits for something that someone else locked. Then the next company has its turn.
+    pub async fn open(common: &Common, place: &Database, lock: Duration) -> Result<Self, String> {
+        let limit = [("lock_timeout", format!("{}ms", lock.as_millis()))];
+        let app = pool_with(
+            options(place, APP)?.options(limit.clone()),
+            CONNECTIONS_TO_CHECK,
+        );
+        let access = Access::new(app, SessionLimits::default()).await;
+        let checks = pool_with(options(place, CHECKS)?.options(limit), CONNECTIONS_TO_CHECK);
+        let checker = Checker::new(checks, common.keys.clone()).await;
+        Ok(Self {
+            access: access.map_err(|error| refused(&error, APP))?,
             checker: checker.map_err(|error| refused(&error, CHECKS))?,
-            pulse: options(&outside.database, CHECKS)?,
-        };
-        services.check_keys().await?;
-        let before = services.checker.producers().await;
+            pulse: options(place, CHECKS)?,
+        })
+    }
+
+    async fn keys_and_producer(&self, common: &Common) -> Result<(), String> {
+        self.check_keys().await?;
+        let before = self.checker.producers().await;
         let before = before.map_err(|error| refused(&error, CHECKS))?;
-        producer::check(&before, &producer, &keys)?;
-        Ok(services)
+        producer::check(&before, &common.producer, &common.keys)
     }
 
     /// With a wrong key nothing can be issued, and no document can be shown.
@@ -120,7 +291,8 @@ impl Services {
             return Ok(());
         }
         let mut said = vec![
-            "As chaves públicas em OPEN_FATURA_KEYS não estão certas. Nenhuma empresa foi parada."
+            "As chaves públicas em OPEN_FATURA_KEYS não estão certas para esta empresa. Ela não abre, mas não ficou \
+             marcada como parada."
                 .to_string(),
         ];
         said.extend(wrong.iter().map(|(version, why)| match why {
@@ -138,30 +310,19 @@ impl Services {
                  documentos que alguém alterou: veja docs/base-de-dados.md."
             ),
         }));
+        said.push("Depois de mexer nas chaves, reinicie o programa: só as lê ao arrancar.".into());
         Err(said.join("\n"))
     }
 
-    /// Checks every document when the program starts and once a day (docs/base-de-dados.md), and forgets
-    /// what is too old or was left behind. Never ends. A company with a document that was changed stops, and
-    /// that is in the database: the log only helps to find it sooner.
-    pub async fn watch(&self, rhythm: Rhythm) {
-        loop {
-            let is_whole = self.check_all(rhythm.pulse).await;
-            sleep(if is_whole { rhythm.day } else { rhythm.soon }).await;
-            // The program before this one could still be running when this one started.
-            exports::delete_left_over(&self.temporary);
-        }
-    }
-
-    /// Whether everything got to the end. How long that takes depends on how many documents there are, so
+    /// Whether everything got to the end, and how many companies were checked. How long that takes depends on how many documents there are, so
     /// it has no time limit: it only gives up if Postgres is gone.
-    pub async fn check_all(&self, pulse: Duration) -> bool {
+    pub async fn check_all(&self, pulse: Duration) -> (bool, usize) {
         let has_forgotten = self.forget().await;
         select! {
-            is_whole = self.check_documents() => is_whole && has_forgotten,
+            (is_whole, checked) = self.check_documents() => (is_whole && has_forgotten, checked),
             () = self.gone(pulse) => {
                 log::note("Postgres is gone, and the documents weren't checked");
-                false
+                (false, 0)
             }
         }
     }
@@ -185,7 +346,8 @@ impl Services {
         let is_there = sqlx::query_scalar(
             "select exists (
                  select from pg_stat_activity
-                 where usename = current_user and pid <> pg_backend_pid() and state <> 'idle'
+                 where usename = current_user and datname = current_database()
+                     and pid <> pg_backend_pid() and state <> 'idle'
              )",
         );
         let is_there = is_there.fetch_one(&mut connection).await?;
@@ -205,13 +367,13 @@ impl Services {
         false
     }
 
-    async fn check_documents(&self) -> bool {
+    async fn check_documents(&self) -> (bool, usize) {
         let mut is_whole = true;
         let companies = match self.checker.verify_all().await {
             Ok(companies) => companies,
             Err(error) => {
                 log::note_why("the documents weren't checked", &Cause::from(&error));
-                return false;
+                return (false, 0);
             }
         };
         let mut checked = 0;
@@ -239,9 +401,8 @@ impl Services {
                 }
             }
         }
-        log::checked(checked);
         self.say_unproved_keys().await;
-        is_whole
+        (is_whole, checked)
     }
 
     /// The program works, but whoever tries to issue with one of these can't.
@@ -319,6 +480,8 @@ fn options(database: &Database, account: &str) -> Result<PgConnectOptions, Strin
 /// How long to wait for Postgres.
 #[derive(Clone, Copy)]
 pub(crate) enum Patience {
+    /// Someone else waits behind.
+    None,
     /// Someone is looking, and has to know what is wrong.
     Little,
     /// The machine can be still starting, and nobody would start the program again.
@@ -354,7 +517,12 @@ pub(crate) async fn connect(
             Error::Database(_) => NOT_READY,
             _ => NOBODY_THERE,
         };
-        if matches!(patience, Patience::Little) && started.elapsed() > LITTLE {
+        let is_enough = match patience {
+            Patience::None => true,
+            Patience::Little => started.elapsed() > LITTLE,
+            Patience::Forever => false,
+        };
+        if is_enough {
             return Err(reason.into());
         }
         if said.is_none_or(|said| said.elapsed() > SAY_AGAIN) {
@@ -390,12 +558,6 @@ async fn check_encoding(connection: &mut PgConnection, account: &str) -> Result<
     }
 }
 
-/// Whether the tables are the ones of this version.
-async fn ready(database: &Database) -> Result<(), String> {
-    let mut app = connect(database, APP, Patience::Forever).await?;
-    are_ready(&mut app, APP).await
-}
-
 /// The account that reads which keys there are.
 pub(crate) async fn for_checks(database: &Database) -> Result<PgConnection, String> {
     let mut checks = connect(database, CHECKS, Patience::Little).await?;
@@ -416,17 +578,15 @@ async fn are_ready(connection: &mut PgConnection, account: &str) -> Result<(), S
     )
 }
 
-async fn pool(
-    database: &Database,
-    account: &'static str,
-    connections: u32,
-) -> Result<PgPool, String> {
-    // First by itself, which says what is wrong. The pool would only say that it took too long.
-    let first = connect(database, account, Patience::Forever).await?;
-    let _ = first.close().await;
-    Ok(PgPoolOptions::new()
+fn pool(database: &Database, account: &str, connections: u32) -> Result<PgPool, String> {
+    Ok(pool_with(options(database, account)?, connections))
+}
+
+fn pool_with(options: PgConnectOptions, connections: u32) -> PgPool {
+    PgPoolOptions::new()
         .max_connections(connections)
         .acquire_timeout(WAIT_FOR_CONNECTION)
+        .idle_timeout(IDLE)
         // The pool also asks, but waits for ever. After something was given up because the machine is gone,
         // its place in the pool would never come back.
         .after_release(|connection, _| {
@@ -438,7 +598,7 @@ async fn pool(
                 }
             })
         })
-        .connect_lazy_with(options(database, account)?))
+        .connect_lazy_with(options)
 }
 
 pub(crate) const SETUP: &str = "psql -d postgres -f servidor/setup.sql";
@@ -447,6 +607,7 @@ pub(crate) const SETUP: &str = "psql -d postgres -f servidor/setup.sql";
 pub(crate) fn refused(error: &Error, account: &str) -> String {
     let code = error.as_database_error().and_then(|error| error.code());
     match (error, code.as_deref()) {
+        (error, _) if may_come_back(error) => NOT_READY.into(),
         // The library refuses an account that gets around the protections.
         (Error::Configuration(_), _) => format!(
             "A conta {account} tem privilégios a mais, e contornava as proteções da base de dados. Tire-lhe \

@@ -12,7 +12,7 @@ Antes de mexer em dados ou em regras fiscais, lê [docs/como-trabalhamos.md](doc
 4. **A API cria rascunhos; quem emite é a aplicação.** Nenhum outro caminho assina documentos.
 5. **Dinheiro em decimais exatos.** Nunca vírgula flutuante. Na API, os valores vão como texto.
 6. **Só o programa de assinatura acede à chave privada.**
-7. **Os dados de uma empresa nunca aparecem noutra.** A separação é imposta também na base de dados. A AT exige uma base de dados por empresa e autenticação em cada uma ([dúvida 4.4](docs/duvidas-at.md)). Cada base de dados só aceita uma, e o `serve` ainda só se liga a uma base. Não juntes nada que dependa de as empresas partilharem tabelas ou a entrada.
+7. **Os dados de uma empresa nunca aparecem noutra.** A separação é imposta também na base de dados. A AT exige uma base de dados por empresa e autenticação em cada uma ([dúvida 4.4](docs/duvidas-at.md)). Cada base de dados só aceita uma, e cada pedido só chega à da empresa do seu endereço. Só dois veem várias, com a sessão de cada uma: o que diz em que empresas este browser entrou, e o que sai de todas. Não juntes nada que dependa de as empresas partilharem tabelas ou a entrada.
 
 ## Nunca entra no repositório
 

@@ -6,10 +6,13 @@
 //! the one that is about to be used again.
 
 use crate::config::Database;
-use crate::services::{CHECKS, COMMON, OWNER, Patience, SETUP, connect, owner, refused, update};
+use crate::services::{
+    CHECKS, COMMON, LITTLE, OWNER, Patience, SETUP, TOO_SLOW, connect, owner, refused, update,
+};
 use open_fatura_servidor::{AccessError, CompanyPeople, list_companies};
 use sqlx::postgres::PgConnection;
 use sqlx::{AssertSqlSafe, Connection, Executor};
+use tokio::time::timeout;
 use uuid::Uuid;
 
 /// What there is in the databases, when someone looked.
@@ -56,74 +59,32 @@ fn is_ours(prefix: &str, name: &str) -> bool {
 /// The ones of this installation, by name. Anyone who can create a database can give it any name and put
 /// anything in it, and whoever goes in could run it. So this looks at whose it is from outside, before anything
 /// else: only the account of the tables can own one of ours, and nobody can give it theirs.
-async fn names(
+pub(crate) async fn names_for(
     database: &Database,
     account: &'static str,
     patience: Patience,
 ) -> Result<Vec<Database>, String> {
     let mut common = connect(&database.named(COMMON), account, patience).await?;
-    let names: Result<Vec<String>, _> = sqlx::query_scalar(
+    let names = sqlx::query_scalar(
         "select d.datname::text from pg_database d join pg_roles r on r.oid = d.datdba
          where r.rolname = 'open_fatura_owner' order by d.datname",
     )
-    .fetch_all(&mut common)
-    .await;
+    .fetch_all(&mut common);
+    // The machine can disappear after connecting, and then nobody would ever look again.
+    let names = timeout(LITTLE, names).await.map_err(|_| TOO_SLOW)?;
+    let names: Result<Vec<String>, _> = names;
     let names = names.map_err(|error| refused(&error, account))?;
     let _ = common.close().await;
     let ours = names.iter().filter(|name| is_ours(database.name(), name));
     Ok(ours.map(|name| database.named(name)).collect())
 }
 
-/// Where the company that `serve` works for is. It can't choose between two yet, and never guesses. If there is
-/// only one place, it says by itself what is wrong with it.
-pub(crate) async fn to_serve(database: &Database, patience: Patience) -> Result<Database, String> {
-    let places = names(database, CHECKS, patience).await?;
-    // Whoever writes the whole name of one is choosing it, also if the names of others start with it.
-    let exact = places.iter().find(|it| it.name() == database.name());
-    let (mut with_company, mut unread) = (Vec::new(), Vec::new());
-    if let [place] = &places[..] {
-        return Ok(place.clone());
-    }
-    for place in &places {
-        match has_company(place).await {
-            Ok(true) => with_company.push(place),
-            Ok(false) => {}
-            Err(_) => unread.push(place),
-        }
-    }
-    if let Some(exact) = exact
-        && (with_company.contains(&exact) || unread.contains(&exact))
-    {
-        return Ok(exact.clone());
-    }
-    match (&with_company[..], &unread[..]) {
-        ([place], []) => Ok((*place).clone()),
-        ([], []) => places.first().cloned().ok_or(NONE.into()),
-        (_, []) => Err(
-            "Há mais do que uma empresa, e o serve ainda só serve uma. Para escolher, ponha em \
-             OPEN_FATURA_DATABASE o nome completo da base de dados dela, que está em open-fatura \
-             list-companies."
-                .into(),
-        ),
-        (_, unread) => Err(format!(
-            "Há bases de dados que não se conseguem ler, e o serve ainda só serve uma: {}. Veja porquê com \
-             open-fatura list-companies, ou ponha em OPEN_FATURA_DATABASE o nome completo da que quer servir.",
-            unread
-                .iter()
-                .map(|it| it.name())
-                .collect::<Vec<_>>()
-                .join(", ")
-        )),
-    }
-}
-
-async fn has_company(place: &Database) -> Result<bool, String> {
-    let mut checks = connect(place, CHECKS, Patience::Little).await?;
-    let found = sqlx::query_scalar("select exists (select companies_to_check())")
-        .fetch_one(&mut checks)
-        .await;
-    let _ = checks.close().await;
-    found.map_err(|error| refused(&error, CHECKS))
+/// The same, for the program that answers the requests.
+pub(crate) async fn names(
+    database: &Database,
+    patience: Patience,
+) -> Result<Vec<Database>, String> {
+    names_for(database, CHECKS, patience).await
 }
 
 /// Whether creating a company stopped before there was a table for it. Then no company can be there.
@@ -141,7 +102,7 @@ async fn is_halfway(place: &Database) -> bool {
 /// Reads one at a time, so that many companies don't need many connections.
 pub(crate) async fn find(database: &Database) -> Result<Installation, String> {
     let mut found = Installation::default();
-    for place in names(database, OWNER, Patience::Little).await? {
+    for place in names_for(database, OWNER, Patience::Little).await? {
         let companies = async {
             let mut owner = owner(&place).await?;
             let companies = list_companies(&mut owner).await;
@@ -168,7 +129,7 @@ pub(crate) async fn find(database: &Database) -> Result<Installation, String> {
 
 /// Updates the tables of every company. One that fails doesn't keep the next ones from being updated.
 pub(crate) async fn update_all(database: &Database) -> Result<String, String> {
-    let places = names(database, OWNER, Patience::Little).await?;
+    let places = names_for(database, OWNER, Patience::Little).await?;
     if places.is_empty() {
         // A script that updates everything would take it for done.
         return Err(NONE.into());
@@ -201,8 +162,8 @@ pub(crate) async fn can_create(database: &Database) -> Result<(), String> {
     if database.name().len() > 30 {
         return Err(
             "Para criar uma empresa, OPEN_FATURA_DATABASE tem de ter só o começo do nome das bases de dados, \
-             com 30 caracteres no máximo, como postgres://localhost/open_fatura. O nome completo de uma só \
-             serve para o serve."
+             com 30 caracteres no máximo, como postgres://localhost/open_fatura. Com o nome completo \
+             de uma, o programa não vê as outras."
                 .into(),
         );
     }

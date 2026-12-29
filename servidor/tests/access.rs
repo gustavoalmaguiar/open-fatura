@@ -7,15 +7,15 @@ mod common;
 use common::made_up::made_up;
 use common::{ADMIN, APP, CHECKS, Company, DETAILS, OWNER, Server, hash_of, message, new_code};
 use open_fatura_servidor::{
-    Access, AccessError, Code, CodeUse, CompanyDetails, FieldProblem, Invitation, Membership, Role,
-    Session, SessionLimits, create_company, expire_password, invite_administrator, list_companies,
-    reset_access,
+    Access, AccessError, Code, CodeUse, CompanyDetails, FieldProblem, Invitation, Membership,
+    Passwords, Role, Session, SessionLimits, create_company, expire_password, invite_administrator,
+    list_companies, reset_access,
 };
 use sqlx::postgres::{PgConnection, PgRow};
 use sqlx::{AssertSqlSafe, Connection, Executor, Row};
 use std::fs;
 use std::sync::{Arc, LazyLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::time::sleep;
 use uuid::Uuid;
 
@@ -2252,8 +2252,8 @@ async fn only_these_functions_see_how_people_sign_in() {
     for (role, expected) in [
         (
             APP,
-            "about_code accept_invite change_company change_member change_password code_deadline \
-             company_people current_session end_session forget_old_access invite join_company \
+            "about_code about_session accept_invite change_company change_member change_password code_deadline \
+             company_people current_session end_session forget_old_access invite is_name_taken join_company \
              my_companies offer_recovery recover_access remove_member require_new_password sign_in \
              sign_in_parameters use_session withdraw_invitation",
         ),
@@ -2262,7 +2262,7 @@ async fn only_these_functions_see_how_people_sign_in() {
             "create_company current_session current_session_id expire_password \
              installation_people invite_administrator reset_access",
         ),
-        (CHECKS, "companies_to_check"),
+        (CHECKS, "companies_to_check company_here"),
     ] {
         let functions: String = sqlx::query_scalar(granted)
             .bind(role)
@@ -2554,4 +2554,89 @@ async fn the_people_of_the_other_tests_are_signed_in() {
 fn a_code_is_easy_to_copy() {
     let code = Code::parse("0123-4567-89AB-cdef 0123456789abcdef").unwrap();
     assert_eq!(code.expose(), "0123-4567-89ab-cdef-0123-4567-89ab-cdef");
+}
+
+/// The program asks each database whose it is. Only the account of the checks can, and it gets nothing else.
+#[tokio::test]
+async fn a_database_says_whose_it_is() {
+    let mut it = world().await;
+    it.company("rita").await;
+    let ask = "select nif from company_here()";
+    let mut checks = it.server.connect(CHECKS).await;
+    let nifs: Vec<String> = sqlx::query_scalar(ask)
+        .fetch_all(&mut checks)
+        .await
+        .unwrap();
+    assert_eq!(nifs, ["599999993"]);
+    let mut app = it.server.connect(APP).await;
+    assert!(sqlx::query(ask).fetch_all(&mut app).await.is_err());
+    let names = sqlx::query("select name from companies").fetch_all(&mut checks);
+    assert!(names.await.is_err());
+}
+
+/// Whoever only looks at the list of their companies isn't using all of them.
+#[tokio::test]
+async fn looking_at_a_session_does_not_make_it_last() {
+    let mut it = world().await;
+    let (company, session) = it.company("rita").await;
+    let soon = "update sessions set ends_at = now() + interval '5 minutes'";
+    it.admin.execute(soon).await.unwrap();
+    let about = it.access.about_session(&session, company).await.unwrap();
+    assert_eq!((&*about.login, &*about.company_nif), ("rita", "599999993"));
+    assert_eq!(about.membership, Some(("chefe".into(), Role::Admin)));
+    let lasts = "select max(ends_at) > now() + interval '10 minutes' from sessions";
+    let lasts = async |admin: &mut PgConnection| -> bool {
+        sqlx::query_scalar(lasts).fetch_one(admin).await.unwrap()
+    };
+    assert!(!lasts(&mut it.admin).await);
+    it.access.session(&session).await.unwrap();
+    assert!(lasts(&mut it.admin).await);
+    // Of another company there is nothing, and nor of a session that ended.
+    for (session, company) in [
+        (&session, Uuid::now_v7()),
+        (&Session::parse(&"a".repeat(64)).unwrap(), company),
+    ] {
+        let about = it.access.about_session(session, company).await;
+        assert!(matches!(about, Err(AccessError::SignedOut)), "{about:?}");
+    }
+    let change = "update sign_ins set must_change = true";
+    it.admin.execute(change).await.unwrap();
+    let about = it.access.about_session(&session, company).await.unwrap();
+    assert!(about.must_change_password && about.membership.is_none());
+    assert_eq!(about.company_name, DETAILS.name);
+}
+
+/// Nobody finds out by the time that there is no such company, and nobody comes in.
+#[tokio::test]
+async fn a_company_that_does_not_exist_takes_the_same_work() {
+    let passwords = Passwords::default();
+    let (none, long) = (&PASSWORD[..0], PASSWORD.repeat(1000));
+    for (login, password) in [("rita", *PASSWORD), ("", none), ("rita", &long)] {
+        let error = passwords.pretend(login, password).await;
+        assert!(matches!(error, AccessError::WrongCredentials), "{error:?}");
+    }
+    // As much as a wrong password in a company that exists. The best of some times, because the machine has more to do.
+    let mut it = world().await;
+    it.company("rita").await;
+    let (mut real, mut pretended) = (Duration::MAX, Duration::MAX);
+    for _ in 0..4 {
+        let start = Instant::now();
+        assert!(it.access.sign_in("nobody", *PASSWORD).await.is_err());
+        real = real.min(start.elapsed());
+        let start = Instant::now();
+        passwords.pretend("nobody", *PASSWORD).await;
+        pretended = pretended.min(start.elapsed());
+    }
+    assert!(pretended * 3 > real, "{pretended:?} instead of {real:?}");
+    // All the companies wait for the same places, and whoever waits too long is told to ask again.
+    let mut many = tokio::task::JoinSet::new();
+    for _ in 0..40 {
+        let passwords = passwords.clone();
+        many.spawn(async move { passwords.pretend("rita", *PASSWORD).await });
+    }
+    while let Some(error) = many.join_next().await {
+        let error = error.unwrap();
+        let expected = matches!(error, AccessError::WrongCredentials | AccessError::Busy);
+        assert!(expected, "{error:?}");
+    }
 }

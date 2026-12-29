@@ -39,8 +39,8 @@ test('says which session the screen is using', async (t) => {
   const asked = server(t, 200, examples.issueDraft.answer)
   await requests.issueDraft(entry, company, id, examples.issueDraft.body)
   // Whoever isn't signed in has none.
-  await requests.redeemCode(null, examples.redeemCode.body)
-  await requests.getSession()
+  await requests.redeemCode(company, examples.redeemCode.body)
+  await requests.getSession(company)
   assert.deepEqual(asked.map((it) => it.headers.get('Open-Fatura-Entry')), [entry, null, null])
 })
 
@@ -70,8 +70,8 @@ test('a parameter never changes the rest of the address', async (t) => {
 
 test('only a 204 is a success without a body', async (t) => {
   server(t, 204, null)
-  assert.deepEqual(await requests.signOut(entry), { ok: true, body: null })
-  assert.deepEqual(await requests.getSession(), NO_ANSWER)
+  assert.deepEqual(await requests.signOut(entry, company), { ok: true, body: null })
+  assert.deepEqual(await requests.getSession(company), NO_ANSWER)
   t.mock.restoreAll()
   for (const content of ['', 'null', '[]', '"ok"', '1', 'true', '<html>Sign in to the network</html>']) {
     server(t, 200, content)
@@ -101,12 +101,12 @@ test('a password or a code never changes in silence', async (t) => {
   const half = 'uma frase \ud83d'
   const asked = server(t, 200, examples.signIn.answer)
   for (const [field, asking] of [
-    ['password', () => requests.signIn({ login: 'ana', password: half })],
-    ['current', () => requests.changePassword(entry, { current: half, new: 'outra frase' })],
-    ['new', () => requests.changePassword(entry, { current: 'uma frase', new: half })],
-    ['code', () => requests.aboutCode({ code: half })],
-    ['code', () => requests.redeemCode(entry, { action: 'accept', code: half })],
-    ['password', () => requests.redeemCode(entry, { action: 'recover', code: 'abcd', password: half })],
+    ['password', () => requests.signIn(company, { login: 'ana', password: half })],
+    ['current', () => requests.changePassword(entry, company, { current: half, new: 'outra frase' })],
+    ['new', () => requests.changePassword(entry, company, { current: 'uma frase', new: half })],
+    ['code', () => requests.aboutCode(company, { code: half })],
+    ['code', () => requests.redeemCode(company, { action: 'recover', code: half, password: 'uma frase' })],
+    ['password', () => requests.redeemCode(company, { action: 'recover', code: 'abcd', password: half })],
   ] as const) {
     const answer = await asking()
     assert.ok(!answer.ok && answer.problem)
@@ -118,14 +118,14 @@ test('a password or a code never changes in silence', async (t) => {
   }
   assert.equal(asked.length, 0)
   // A whole one goes as it is, and the name isn't a secret.
-  await requests.signIn({ login: 'ana\ud83d', password: 'uma frase \u{1f600}' })
+  await requests.signIn(company, { login: 'ana\ud83d', password: 'uma frase \u{1f600}' })
   assert.deepEqual(asked[0]!.body, { login: 'ana\ufffd', password: 'uma frase \u{1f600}' })
 })
 
 test('takes both uses of a code', async (t) => {
   const recovery = { for: 'recovery', login: 'ana' }
   server(t, 200, recovery)
-  assert.deepEqual(await requests.aboutCode({ code: 'abcd' }), { ok: true, body: recovery })
+  assert.deepEqual(await requests.aboutCode(company, { code: 'abcd' }), { ok: true, body: recovery })
 })
 
 test('the document is the one of the draft that was sent', async (t) => {
@@ -201,7 +201,7 @@ test('what is not from the server is never a problem to show', async (t) => {
     [500, problem, PROBLEM],
   ] as const) {
     server(t, status, content, type)
-    assert.deepEqual(await requests.getSession(), NO_ANSWER, `${status} ${type}`)
+    assert.deepEqual(await requests.getSession(company), NO_ANSWER, `${status} ${type}`)
     t.mock.restoreAll()
   }
 })
@@ -210,7 +210,7 @@ test('without an answer nobody knows what happened', async (t) => {
   t.mock.method(globalThis, 'fetch', async () => {
     throw new TypeError('fetch failed')
   })
-  assert.deepEqual(await requests.getSession(), NO_ANSWER)
+  assert.deepEqual(await requests.getSession(company), NO_ANSWER)
 })
 
 /** The file of the server, with any other headers. */
