@@ -1333,9 +1333,18 @@ async fn issuing_reads_the_same_in_a_company_with_thousands_of_rows() {
     it.company.issue(&issuer, draft).await.unwrap();
     it.company.cancel(&issuer, draft, "x").await.unwrap();
     it.company.issue(&issuer, draft).await.unwrap();
+    // As the screens do: they ask once, and then issue it.
     let request = receipt(&two);
-    issuer.issue_as_seen(request).await.unwrap();
-    issuer.issue_as_seen(request).await.unwrap();
+    let checked = issuer
+        .check_receipt(it.company.id, &it.company.ana, request.receipt, &two)
+        .await
+        .unwrap();
+    let request = ReceiptRequest {
+        seen: Some(&checked.fingerprint),
+        ..request
+    };
+    issuer.issue_receipt(request).await.unwrap();
+    issuer.issue_receipt(request).await.unwrap();
     issuer
         .cancel_receipt(cancel(request.receipt))
         .await
