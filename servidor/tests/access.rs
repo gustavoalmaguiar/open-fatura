@@ -2610,7 +2610,8 @@ async fn looking_at_a_session_does_not_make_it_last() {
 #[tokio::test]
 async fn a_company_that_does_not_exist_takes_the_same_work() {
     let passwords = Passwords::default();
-    for (login, password) in [("rita", *PASSWORD), ("", ""), ("rita", &"a".repeat(5000))] {
+    let (none, long) = (&PASSWORD[..0], PASSWORD.repeat(1000));
+    for (login, password) in [("rita", *PASSWORD), ("", none), ("rita", &long)] {
         let error = passwords.pretend(login, password).await;
         assert!(matches!(error, AccessError::WrongCredentials), "{error:?}");
     }
