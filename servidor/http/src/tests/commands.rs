@@ -381,6 +381,40 @@ async fn a_database_that_cannot_be_read_only_stops_new_companies() {
     result.unwrap();
 }
 
+/// What a command does there could be wrong. Nothing is read or changed until its tables are updated.
+#[tokio::test]
+async fn a_company_with_the_tables_of_another_version_waits_for_the_update() {
+    let mut desk = Desk::new().await;
+    desk.create().await;
+    // As if the last migration didn't run yet. This is how `is_migrated` knows, and it changes with each one.
+    let library = include_str!("../../../src/lib.rs");
+    let made = library.split_once("const LAST_MADE: &str = \"").unwrap().1;
+    let made = made.split_once('"').unwrap().0;
+    let mut admin = desk.postgres.connect(ADMIN).await;
+    let before = format!("alter function {made} rename to not_made_yet");
+    admin.execute(AssertSqlSafe(before)).await.unwrap();
+    let (result, said) = desk.run(Name::ListCompanies, &[], "").await;
+    result.unwrap();
+    assert!(said.contains("open-fatura migrate"), "{said}");
+    assert!(!said.contains("Empresa de Exemplo"), "{said}");
+    let file = desk.postgres.folder().join("series.json");
+    std::fs::write(
+        &file,
+        r#"{"company": "599999993", "kind": "FT", "code": "A"}"#,
+    )
+    .unwrap();
+    let options = ["--from", file.to_str().unwrap(), "--yes"];
+    let (result, _) = desk.run(Name::CreateSeries, &options, "").await;
+    let reason = result.unwrap_err();
+    assert!(reason.contains("open-fatura migrate"), "{reason}");
+    let series = "select count(*) from series";
+    let series: i64 = sqlx::query_scalar(series)
+        .fetch_one(&mut admin)
+        .await
+        .unwrap();
+    assert_eq!(series, 0);
+}
+
 /// Anyone who can create a database can give it any name, and put anything in it.
 #[tokio::test]
 async fn a_database_of_someone_else_is_never_used() {

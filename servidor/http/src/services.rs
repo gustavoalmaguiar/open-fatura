@@ -38,7 +38,7 @@ const APP: &str = "open_fatura_app";
 pub(crate) const CHECKS: &str = "open_fatura_checks";
 
 /// Of each company that is open, and `companies.rs` says how many can be.
-const CONNECTIONS: u32 = 4;
+pub(crate) const CONNECTIONS: u32 = 4;
 /// The daily check reads one company at a time, with one for the documents and one for the old sessions.
 const CONNECTIONS_TO_CHECK: u32 = 1;
 /// Then nobody is using that company.

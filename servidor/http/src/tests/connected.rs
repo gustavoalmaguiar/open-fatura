@@ -868,6 +868,49 @@ async fn the_check_only_gives_up_if_postgres_is_gone() {
     }
 }
 
+/// The machine disappears while the requests have every connection, and they are given up. When it comes back, those
+/// connections are still open and say nothing, and the next requests need their places.
+#[tokio::test]
+async fn requests_work_again_when_the_machine_comes_back() {
+    let place = Place::new().await;
+    let company = Company::new(&place.postgres, 1).await;
+    let (address, cut) = another_machine(place.postgres.folder()).await;
+    let variables = [("OPEN_FATURA_DATABASE".into(), address.into())];
+    let outside = Outside {
+        database: crate::config::Database::read(variables).unwrap(),
+        ..place.outside.clone()
+    };
+    let companies = Companies::open(&outside, common::producer()).await;
+    let services = companies.unwrap().of(company.id).await.unwrap();
+    let mut admin = place.postgres.connect(ADMIN).await;
+    let lock = "begin; lock table sessions in access exclusive mode";
+    admin.execute(lock).await.unwrap();
+    let mut asked = tokio::task::JoinSet::new();
+    for _ in 0..crate::services::CONNECTIONS {
+        let (services, ana) = (Arc::clone(&services), company.ana.clone());
+        asked.spawn(async move { services.access.session(&ana).await.is_ok() });
+    }
+    let start = Instant::now();
+    let waiting = "select count(*) from pg_locks where not granted";
+    while i64::from(crate::services::CONNECTIONS)
+        > sqlx::query_scalar::<_, i64>(waiting)
+            .fetch_one(&mut admin)
+            .await
+            .unwrap()
+    {
+        assert!(start.elapsed() < LONG, "they never got there");
+        sleep(SHORT).await;
+    }
+    cut.send(true).unwrap();
+    asked.shutdown().await;
+    admin.execute("rollback").await.unwrap();
+    cut.send(false).unwrap();
+    let start = Instant::now();
+    while services.access.session(&company.ana).await.is_err() {
+        assert!(start.elapsed() < LONG, "the places never came back");
+    }
+}
+
 /// Such as the one of a container that stopped. Nothing was done, so it can be asked again.
 #[tokio::test]
 async fn the_name_of_a_machine_can_go_away() {
