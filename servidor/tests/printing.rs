@@ -563,6 +563,33 @@ async fn a_note_that_settles_can_also_have_rounded_amounts() {
     }
 }
 
+/// 0.102 and its VAT are 0.12546, which would be 0.13, and the note takes a cent less. Its amounts show as 0.10 and
+/// 0.02, which already give 0.12. Without saying that they are rounded, nobody could tell where that cent is.
+#[tokio::test]
+async fn a_note_says_why_the_cent_it_settles_does_not_show() {
+    let mut it = printer().await;
+    let company = it.it.company.clone();
+    let series = company.add_series(&mut it.it.app, "NC", "N").await;
+    let invoice = it
+        .invoice(&[["Consultoria", "2", "0.102", "0", "NOR", "23", "", ""]])
+        .await;
+    let unit = [(1, "1", "0.102")];
+    let note = company
+        .note(&mut it.it.app, series, invoice.id, &unit)
+        .await;
+    let note = it.it.try_issue(note).await.unwrap();
+    assert!(note.lines_add_up());
+    assert!(!note.totals_add_up());
+    let page = it.print(&note).await;
+    assert_has(
+        &page,
+        &[
+            "Total sem IVA 0,10 € IVA 0,02 € Total 0,12 €",
+            "0,01 € a menos no total. As parcelas que aqui se mostram estão arredondadas ao cêntimo.",
+        ],
+    );
+}
+
 /// See `whoever_writes_a_note_knows_that_some_vat_does_not_fit`. The page and the QR code have two decimal places, and
 /// the same amounts.
 #[tokio::test]

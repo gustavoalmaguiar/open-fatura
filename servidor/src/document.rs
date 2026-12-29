@@ -225,8 +225,8 @@ fn issued_amount(line: &MotorLine) -> Option<Decimal> {
 
 /// Whether the amounts of the lines, as they show, give the total. Each line is rounded by itself, and the
 /// totals only after adding up the lines of each rate, so they can be some cents apart. The lines of a note that
-/// corrects only the VAT show that VAT, and the others show what they cost. If a note settles exactly what is missing,
-/// it already says so.
+/// corrects only the VAT show that VAT, and the others show what they cost. What a note settles is already
+/// said, and has to be exactly what is missing.
 pub(crate) fn lines_add_up(
     lines: &[LineAmounts],
     sums: &Totals,
@@ -246,8 +246,7 @@ pub(crate) fn lines_add_up(
         .try_fold(Decimal::ZERO, |sum, it| sum.checked_add(shown(it)?));
     let total = to_cents(if corrects_vat { sums.vat } else { sums.net });
     let missing = sum.and_then(|sum| total.checked_sub(sum));
-    let settles = settled.map(|it| it.cents()[0]);
-    missing.is_some_and(|it| it.is_zero() || Some(it) == settles)
+    missing == Some(settled.map_or(Decimal::ZERO, |it| it.cents()[0]))
 }
 
 /// The cents of a credit note that come from the ones before it, and not from its lines (docs/duvidas-at.md, 7.1).
@@ -277,15 +276,13 @@ pub(crate) fn totals_add_up(sums: &Totals, settled: Option<&Settled>) -> bool {
     let [net, vat] = [sums.net, sums.vat].map(to_cents);
     let shown = net.checked_add(vat);
     // What it settles in the total, and doesn't show in the other two.
-    let settles = settled
-        .map(|it| it.cents())
-        .map(|[net, vat, gross]| gross - net - vat);
+    let settles = settled.map_or(Decimal::ZERO, |it| {
+        let [net, vat, gross] = it.cents();
+        gross - net - vat
+    });
     of(|it| it.base) == Some(net)
         && of(|it| it.vat) == Some(vat)
-        && [Some(Decimal::ZERO), settles]
-            .into_iter()
-            .flatten()
-            .any(|cents| shown.and_then(|it| it.checked_add(cents)) == Some(sums.gross))
+        && shown.and_then(|it| it.checked_add(settles)) == Some(sums.gross)
 }
 
 /// `None` if the totals are what the lines give by themselves. `is_exact` is [`Document::is_exact`]. If it isn't, each
