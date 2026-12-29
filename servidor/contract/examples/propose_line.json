@@ -29,12 +29,14 @@
           "vat_category": "NOR",
           "vat_percent": "23",
           "exemption_code": null
-        }
+        },
+        "changed_on": null
       },
       {
         "source": "record",
         "unit_price": "50",
-        "sale": null
+        "sale": null,
+        "changed_on": "2026-12-28"
       }
     ],
     "vat_options": [
@@ -59,7 +61,8 @@
           "vat_category": "NOR",
           "vat_percent": "23",
           "exemption_code": null
-        }
+        },
+        "changed_on": null
       }
     ],
     "ended_exemption": null,

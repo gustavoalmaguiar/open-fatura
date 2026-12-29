@@ -550,6 +550,9 @@ pub struct ProposedPrice {
     pub unit_price: Decimal,
     /// `null` if it's from the record.
     pub sale: Option<LastSale>,
+    /// The day when the record stopped saying another price. `null` if it never said another, because nobody keeps
+    /// when it was first filled in, and `null` if it's from a sale.
+    pub changed_on: Option<Day>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -566,6 +569,8 @@ pub struct ProposedVat {
     pub exemption_mention: Option<String>,
     /// Can be a newer one than the one of the price. `null` if it's from the record.
     pub sale: Option<LastSale>,
+    /// As in a price. Each of the two has its own day.
+    pub changed_on: Option<Day>,
 }
 
 /// The last sale of a product to a customer that still stands. If a note corrected its VAT, this is the right one.

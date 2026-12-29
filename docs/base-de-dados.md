@@ -441,7 +441,7 @@ Um artigo pode ter um preço, uma categoria de IVA e um motivo de isenção habi
 | A lei já não tem o motivo de isenção na data da fatura | Esse não, e diz que motivo era. Fica o da ficha, se houver |
 | Ninguém sabe | Nada |
 
-**O preço e o IVA têm datas separadas na ficha.** Subir um preço em janeiro não pode pôr em dúvida o IVA de um cliente que nunca o teve. A venda seguinte fica a ser a mais recente, e por isso só se pergunta uma vez.
+**O preço e o IVA têm datas separadas na ficha.** Subir um preço em janeiro não pode pôr em dúvida o IVA de um cliente que nunca o teve. A venda seguinte fica a ser a mais recente, e por isso só se pergunta uma vez. A proposta traz o dia de cada uma, no fuso da empresa, para a pessoa saber desde quando a ficha diz aquilo. Uma ficha que nunca disse outra coisa não tem dia: preenchê-la pela primeira vez não fica registado.
 
 **Um motivo de isenção confirma-se sempre.** O motor só sabe em que datas a lei teve cada um, e compara-as com a data da fatura, como a validação. Se a empresa saiu do regime de isenção, ou se a autoliquidação ainda serve para aquela venda, só a pessoa sabe, e [o ecrã pergunta-lho](contrato.md#escrever-uma-linha).
 
