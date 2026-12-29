@@ -225,8 +225,8 @@ pub(crate) struct Pace {
 }
 
 /// With the longest law of the ones that the screens suggest, and amounts of less than 100 000 euros.
-const LONG_RECEIPT: &str = "O recibo tem demasiados documentos. Cabem pelo menos 260 com uma retenção em cada um, ou \
-    800 sem retenções. Divida-o em vários recibos.";
+const LONG_RECEIPT: &str = "O recibo tem demasiados documentos. Cabem pelo menos 260 com uma só retenção em cada um, \
+    ou 800 sem retenções. Com mais retenções, cabem menos. Divida-o em vários recibos.";
 
 impl Pace {
     /// Nobody will use the body, so it only has the time that is needed to give an answer.

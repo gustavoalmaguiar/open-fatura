@@ -427,12 +427,10 @@ fn receipt_sheet(receipt: &Receipt, notices: Vec<String>) -> Result<Sheet, Issue
     })
 }
 
-/// How many lines of the paper can say what was withheld of each document. With many more, they would go on in another
-/// page after the one of the total, which has to be the last one (Despacho n.º 8632/2014, 2.2.11).
-const MOST_LINES: usize = 40;
-
-/// How many characters fit in one of those lines, more or less.
-const LINE_WIDTH: usize = 34;
+/// Of how many documents the paper can say what was withheld, counting one again for each other law. With more, they could
+/// need another page after the one of the total, which has to be the last one (Despacho n.º 8632/2014, 2.2.11).
+/// Measured with the longest numbers, amounts and addresses that there can be (docs/base-de-dados.md).
+const MOST_EACH: usize = 3;
 
 /// Whoever has the paper doesn't have the program.
 const ASK_FOR_EACH: &str = "A retenção de cada fatura pode ser pedida a quem emitiu este recibo.";
@@ -477,8 +475,10 @@ fn withheld(receipt: &Receipt) -> Result<(AfterTotal, Vec<String>), IssueError> 
             taxes.push((format!("Retenção na fonte de {tax}"), sum, laws, each));
         }
     }
-    let each = taxes.iter().flat_map(|(.., each)| each);
-    let fits = each.map(|it| lines_of(it)).sum::<usize>() <= MOST_LINES;
+    let with_each = taxes.iter().filter(|(.., each)| !each.is_empty());
+    let count =
+        with_each.flat_map(|(_, _, laws, _)| laws.iter().map(|(.., documents)| documents.len()));
+    let fits = count.sum::<usize>() <= MOST_EACH;
     let (mut after_total, mut reasons) = (Vec::new(), Vec::new());
     for (name, sum, laws, each) in taxes {
         for (place, (law, ..)) in (1..).zip(&laws) {
@@ -526,22 +526,6 @@ fn of_each_document(laws: &[ByLaw<'_>], documents: usize) -> Vec<String> {
 /// An amount that is never divided between two lines.
 fn unbroken(amount: Decimal) -> String {
     money(amount).replace(' ', "\u{a0}")
-}
-
-/// How many lines this takes.
-fn lines_of(text: &str) -> usize {
-    let (mut lines, mut used) = (1, 0);
-    for word in text.split(' ') {
-        let length = word.chars().count();
-        if used > 0 && used + 1 + length <= LINE_WIDTH {
-            used += 1 + length;
-            continue;
-        }
-        // A long number starts a line, and goes on in the next one.
-        lines += usize::from(used > 0) + length.saturating_sub(1) / LINE_WIDTH;
-        used = length.saturating_sub(1) % LINE_WIDTH + 1;
-    }
-    lines
 }
 
 /// Whoever doesn't want the tax withheld has to write exactly this (Código do IRS, article 101-B(2)).
@@ -1061,60 +1045,56 @@ mod tests {
         assert!(laws.payments.iter().all(|it| !it.0.contains("Lei")));
     }
 
-    /// With many more, the total wouldn't be in the last page. The paper says that it's not all there.
+    /// With more, the total could be left out of the last page. The paper says that it's not all there.
     #[test]
     fn a_long_list_of_what_was_withheld_is_not_printed() {
+        assert_eq!(MOST_EACH, 3);
         let of = |invoices: u128, laws: usize| {
             let mut receipt = receipt(invoices);
-            for (place, line) in receipt.lines.iter_mut().enumerate() {
-                // One in each line of the paper.
-                line.document_number = format!("FT 2026A/{}", 101 + place);
-            }
             for invoice in 1..=invoices {
                 // The second tax is one more list, and counts for the same limit.
-                let kind = if invoice > 20 { "IRC" } else { "IRS" };
+                let kind = if invoice > 2 { "IRC" } else { "IRS" };
                 let law = format!("Lei {}", invoice as usize % laws);
                 withhold(&mut receipt, invoice, kind, &law, "23");
             }
             sheet(&receipt)
         };
-        let all = of(40, 1).after_total;
-        assert_eq!(all.len(), 5);
-        assert!(
-            all[1]
-                .0
-                .starts_with("FT\u{a0}2026A/101:\u{a0}23,00\u{a0}€; ")
-        );
-        assert!(all[3].0.ends_with("FT\u{a0}2026A/140:\u{a0}23,00\u{a0}€"));
+        let names = |it: &Sheet| {
+            let names = it.after_total.iter().map(|it| it.0.replace('\u{a0}', " "));
+            names.collect::<Vec<_>>()
+        };
+        let expected = [
+            "Retenção na fonte de IRS",
+            "FT A/1: 23,00 €; FT A/2: 23,00 €",
+            "Retenção na fonte de IRC",
+            "FT A/3",
+            "Recebido",
+        ];
+        assert_eq!(names(&of(3, 1)), expected);
         for laws in [1, 2] {
-            let cut = of(41, laws);
-            let names: Vec<_> = cut.after_total.iter().map(|it| &*it.0).collect();
+            let cut = of(4, laws);
             let expected = [
                 "Retenção na fonte de IRS",
                 "Retenção na fonte de IRC",
                 "A retenção de cada fatura pode ser pedida a quem emitiu este recibo.",
                 "Recebido",
             ];
-            assert_eq!(names, expected);
+            assert_eq!(names(&cut), expected);
             // Nothing has the number of a law, so the reasons don't either.
             assert!(cut.reasons.iter().all(|it| !it.contains(", lei")));
             assert_eq!(cut.reasons.len(), laws * 2);
         }
-    }
 
-    #[test]
-    fn a_long_number_takes_more_than_one_line() {
-        let long = "x".repeat(35);
-        for (text, lines) in [
-            ("x", 1),
-            (&"x".repeat(34), 1),
-            (&long, 2),
-            (&format!("{} x", "x".repeat(32)), 1),
-            (&format!("{} x", "x".repeat(33)), 2),
-            (&format!("x {long}"), 3),
-            (&format!("{long} {}", "x".repeat(32)), 2),
-        ] {
-            assert_eq!(lines_of(text), lines, "{text}");
+        // The same invoice counts once for each law, and the sum of an only one says it all.
+        for (laws, fits) in [(3, true), (4, false)] {
+            let mut one = receipt(1);
+            for law in 1..=laws {
+                withhold(&mut one, 1, "IRS", &format!("Lei {law}"), "10");
+            }
+            withhold(&mut one, 1, "IS", "Lei S", "1");
+            let all = names(&sheet(&one));
+            assert_eq!(all.iter().any(|it| it == "Lei 1: 10,00 € (FT A/1)"), fits);
+            assert_eq!(all.iter().any(|it| it == ASK_FOR_EACH), !fits);
         }
     }
 }

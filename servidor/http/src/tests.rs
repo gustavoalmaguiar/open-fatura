@@ -1054,8 +1054,9 @@ async fn a_receipt_with_too_many_documents_says_how_many_fit() {
         for asking in [of(300, 300), of(1000, 0)] {
             let problem = server.send(&asking).await.refuses(request, Code::TooLarge);
             for part in [
-                "260 com uma retenção",
+                "260 com uma só retenção",
                 "800 sem retenções",
+                "Com mais retenções, cabem menos",
                 "vários recibos",
             ] {
                 assert!(problem.detail.contains(part), "{part}: {}", problem.detail);
