@@ -507,6 +507,11 @@ async fn every_table_has_its_limits() {
         ),
         ('a', member("um dois", "member"), "memberships_code_check"),
         ('a', member("outro", "owner"), "memberships_role_check"),
+        (
+            'a',
+            member("outro", "member").replace("'Outro'", "' '"),
+            "memberships_have_a_name",
+        ),
         ('a', series("XX", "ZZZZ9999", "0"), "series_kind_check"),
         (
             'a',
@@ -583,6 +588,27 @@ async fn every_table_has_its_limits() {
         let refused = matches!(&result, Err(why) if why.contains(&expected));
         assert!(refused, "{constraint}: {result:?}");
     }
+    // Only the functions of `0007_access.sql` write these. They become the person above.
+    let mut admin = server.connect(ADMIN).await;
+    let invitation = |code: &str, name: &str, role: &str| {
+        format!(
+            "insert into access_codes (code_hash, company_id, member_code, name, role, ends_at)
+                 values (sha256('x'), '{{C}}1', '{code}', '{name}', '{role}', now())"
+        )
+    };
+    for (code, name, role, constraint) in [
+        (
+            "um dois",
+            "Outro",
+            "member",
+            "access_codes_member_code_check",
+        ),
+        ("outro", " ", "member", "access_codes_name_check"),
+        ("outro", "Outro", "owner", "access_codes_role_check"),
+    ] {
+        refused(&mut admin, &invitation(code, name, role), constraint).await;
+    }
+    accepted(&mut admin, &invitation("outro", "Outro", "member")).await;
 }
 
 /// Decreto-Lei n.º 28/2019, article 11(2)(c): without this, a failure could go away without a report.
