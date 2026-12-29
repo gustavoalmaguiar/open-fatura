@@ -311,15 +311,9 @@ async fn a_receipt_with_the_number_of_another_is_noticed() {
         let mut copy = with(number);
         let add = copy_of(first.id, &mut copy);
         admin.execute(AssertSqlSafe(add)).await.unwrap();
-        let found = checker.verify(company).await;
-        if number == 1002 {
-            // Nobody can say which one is the last of the series, so there is an error instead.
-            assert!(matches!(found, Err(IssueError::Database(_))), "{found:?}");
-        } else {
-            let next = number + 1;
-            let twice = format!("RG R/{next} should be there, but it's RG R/{number}");
-            assert_eq!(found.unwrap(), [twice]);
-        }
+        let next = number + 1;
+        let twice = format!("RG R/{next} should be there, but it's RG R/{number}");
+        assert_eq!(checker.verify(company).await.unwrap(), [twice]);
         let id = copy.id;
         let take_away = format!(
             "delete from receipt_lines where receipt_id = '{id}';

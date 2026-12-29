@@ -270,12 +270,13 @@ pub async fn create_series(
     sqlx::query(
         "insert into audit_log (company_id, action, details) values (
              current_company(), 'created a series',
-             jsonb_build_object('series_id', $1, 'kind', $2, 'code', $3, 'training', true)
+             -- The check compares all of it with the series. The names are the ones of its columns.
+             (select jsonb_build_object('series_id', id, 'kind', kind, 'code', code, 'training', training,
+                 'validation_code', validation_code, 'cash_vat', cash_vat)
+              from series where company_id = current_company() and id = $1)
          )",
     )
     .bind(id)
-    .bind(series.kind)
-    .bind(series.code)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;

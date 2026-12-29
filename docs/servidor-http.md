@@ -307,6 +307,10 @@ O documento seguinte já sai com a chave nova, na mesma série. A chave pública
 
 Ao arrancar e uma vez por dia, confere os documentos de todas as empresas, apaga as sessões e tentativas antigas e os [ficheiros SAF-T](#o-ficheiro-saf-t) que ficaram de um programa que morreu. Se um documento foi alterado, a empresa pára e o motivo fica na base de dados, em `integrity_failures`. O mesmo acontece quase sempre se alguém abrir esse documento antes: [a exceção](base-de-dados.md#uma-chave-trocada-ou-um-documento-alterado) é uma chave que nunca foi registada. Os registos só ajudam a dar por isso mais cedo: `company ... is stopped`. Se a verificação não chegar ao fim, repete passados 15 minutos. O prazo de um dia conta-se desde a última vez, e não depende das horas do relógio.
 
+No fim, confere outra vez o que também conferiu ao abrir a empresa: que a base de dados tem a empresa dos seus documentos, e que as chaves em `OPEN_FATURA_KEYS` são as que ela conhece. Se não, só essa empresa deixa de abrir, com `company_unavailable`, e as outras continuam. Os registos dizem porquê, em `A base de dados ... não se pode usar`. O programa volta a tentar a cada minuto.
+
+**Uma verificação que não acaba não prova nada.** Se os registos continuarem a dizer `wasn't checked` ou `weren't checked`, vê se o Postgres está a correr e aceita ligações, o que ele escreveu nos registos dele, e se há espaço em disco. Até uma chegar ao fim, não se sabe se os documentos estão intactos.
+
 Conferir demora cerca de 8 segundos por cada 100 mil documentos, numa máquina ocupada, e gasta cerca de 10 MB de memória com faturas normais: só tem um documento em memória de cada vez ([medições](base-de-dados.md#conferir-a-cadeia)).
 
 A verificação não tem um prazo, porque uma empresa grande pode demorar muito e tem de ser conferida até ao fim. Em vez disso, uma segunda ligação pergunta ao Postgres, a cada minuto, se a primeira ainda está a trabalhar. Se ele não responder ou já não a conhecer três vezes seguidas, a verificação desiste e volta a tentar.

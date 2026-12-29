@@ -16,10 +16,8 @@ use open_fatura_servidor::{
     SessionLimits, SignerError, WrongKey,
 };
 use open_fatura_servidor_protocol::signing::SignRequest;
-use sqlx::postgres::PgConnection;
 use sqlx::{AssertSqlSafe, Connection, Executor};
 use std::collections::BTreeMap;
-use std::pin::pin;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::task::JoinSet;
@@ -700,16 +698,20 @@ async fn checking_the_company_finds_older_changes() {
 #[tokio::test]
 async fn checking_the_company_finds_missing_documents() {
     let mut it = setup().await;
-    for _ in 0..3 {
+    for _ in 0..2 {
         it.issue().await;
     }
+    let third = it.issue().await.id;
     let last = "with l as (delete from document_lines where document_id in
         (select id from documents where number = 3)) delete from documents where number = 3";
     it.tamper(last).await;
     let problems = it.checker.verify(it.company.id).await.unwrap();
     assert_eq!(
         problems,
-        ["the series FT A is at 3, but its last document is 2"]
+        [
+            "the series FT A is at 3, but its last document is 2".into(),
+            format!("the document {third} was issued, and is gone. In all: 1"),
+        ]
     );
     assert!(it.is_stopped().await);
 }
@@ -893,21 +895,29 @@ async fn never_gives_a_changed_document_as_the_original() {
 #[tokio::test]
 async fn an_unknown_key_does_not_hide_other_changes() {
     let mut it = setup().await;
-    let first = it.issue().await;
+    let new = Signing::with_version(&it.server, 2);
+    let both = Keys::from([(1, it.signing.key()), (2, new.key())]);
+    let issuer = Issuer::new(it.server.pool(APP).await, both, new.program(), producer());
+    let draft = it.company.draft(&mut it.app).await;
+    it.company
+        .issue(&issuer.await.unwrap(), draft)
+        .await
+        .unwrap();
     it.issue_in(1).await;
+    // This one only has the first key.
+    let result = it.checker.verify(it.company.id).await;
+    assert!(
+        matches!(result, Err(IssueError::UnknownKey(2))),
+        "{result:?}"
+    );
+    assert!(!it.is_stopped().await);
     it.tamper("update documents set customer_name = 'Outro' where document_number = 'FT B/1'")
         .await;
-    // One that signed something else, and that isn't here.
-    it.tamper("insert into signing_keys (version, public_key) values (2, 'another')")
-        .await;
-    let mut unknown = Document {
-        key_version: 2,
-        ..first
-    };
-    it.replace(&mut unknown).await;
     let result = it.checker.verify(it.company.id).await;
-    let error = result.unwrap_err();
-    assert!(matches!(error, IssueError::UnknownKey(2)));
+    assert!(
+        matches!(result, Err(IssueError::UnknownKey(2))),
+        "{result:?}"
+    );
     let problem = "select problem from integrity_failures";
     let problem = it.company.get::<String>(&mut it.app, problem).await;
     assert_eq!(problem, "FT B/1: the content isn't the one that was issued");
@@ -1043,29 +1053,6 @@ async fn whoever_left_while_waiting_issues_nothing() {
     assert_eq!(it.company.get::<i64>(&mut it.app, issued).await, 0);
 }
 
-/// Runs an operation one step at a time, and keeps the text of the statements that another connection
-/// of the application sees in the meantime.
-async fn watch<T>(
-    app: &mut PgConnection,
-    seen: &mut Vec<String>,
-    operation: impl Future<Output = T>,
-) -> T {
-    let mut operation = pin!(operation);
-    loop {
-        // It only goes on when it's asked to, so each statement stays there until the next step.
-        tokio::select! {
-            biased;
-            result = &mut operation => return result,
-            () = async {} => {}
-        }
-        sleep(Duration::from_millis(5)).await;
-        let others = "select query from pg_stat_activity
-            where usename = current_user and pid <> pg_backend_pid()";
-        let statements = sqlx::query_scalar(others).fetch_all(&mut *app).await;
-        seen.extend(statements.unwrap());
-    }
-}
-
 /// The company goes as a parameter, like everything else that varies.
 #[tokio::test]
 async fn the_company_goes_as_a_parameter() {
@@ -1074,7 +1061,15 @@ async fn the_company_goes_as_a_parameter() {
     // In the period that is exported below, whatever the year.
     let date = "update drafts set date = '2026-03-10'";
     it.company.run(&mut it.app, date).await.unwrap();
-    let (company, issuer) = (it.company.clone(), Arc::clone(&it.issuer));
+    // The log has every statement, however fast it is. Only the connections made from now on write there.
+    let mut admin = it.server.connect(ADMIN).await;
+    for role in [APP, CHECKS] {
+        let log = format!("alter role {role} set log_statement = 'all'");
+        admin.execute(AssertSqlSafe(log)).await.unwrap();
+    }
+    let issuer = common::issuer(&it.server, it.signing.key(), it.signing.program()).await;
+    let checker = common::checker(&it.server, it.signing.key()).await;
+    let company = it.company.clone();
     let path = it.server.folder().join("saft.xml");
     let request = ExportRequest {
         company: company.id,
@@ -1082,19 +1077,18 @@ async fn the_company_goes_as_a_parameter() {
         period: Period::Year(2026),
         path: &path,
     };
-    let mut seen = Vec::new();
-    let document = watch(&mut it.app, &mut seen, company.issue(&issuer, draft)).await;
-    let document = document.unwrap();
-    let mut checks = it.server.connect(CHECKS).await;
-    let checking = it.checker.verify(company.id);
-    let problems = watch(&mut checks, &mut seen, checking).await;
-    assert_eq!(problems.unwrap(), Vec::<String>::new());
-    let export = watch(&mut it.app, &mut seen, issuer.export_saft(request)).await;
-    export.unwrap();
-    let cancelled = company.cancel(&issuer, document.id, "Engano");
-    watch(&mut it.app, &mut seen, cancelled).await.unwrap();
+    let document = company.issue(&issuer, draft).await.unwrap();
+    let problems = checker.verify(company.id).await.unwrap();
+    assert_eq!(problems, Vec::<String>::new());
+    issuer.export_saft(request).await.unwrap();
+    let cancelled = company.cancel(&issuer, document.id, "Engano").await;
+    cancelled.unwrap();
 
-    // Otherwise, this could be looking at the wrong moments.
+    let log = std::fs::read_to_string(it.server.folder().join("log")).unwrap();
+    // The parameters are in lines of their own.
+    let lines = log.lines().filter(|it| !it.contains(" DETAIL:  "));
+    let seen = lines.collect::<Vec<_>>().join("\n");
+    // Otherwise the test would also pass without a log.
     for start in [
         "begin isolation level read committed",
         "begin isolation level repeatable read read only",
@@ -1102,11 +1096,11 @@ async fn the_company_goes_as_a_parameter() {
         // Of the session.
         "with chosen as materialized",
     ] {
-        assert!(
-            seen.iter().any(|it| it.starts_with(start)),
-            "{start}: {seen:#?}"
-        );
+        assert!(seen.contains(&format!(": {start}")), "{start}: {seen}");
     }
+    // The daily check, with its own account, and the export.
+    let reads = seen.matches(": begin isolation level repeatable read read only");
+    assert!(reads.count() >= 2, "{seen}");
     let sessions = [&company.ana, &company.chefe].map(|it| it.expose());
     let hashes = sessions.each_ref().map(|it| hash_of(it));
     let ids = [
@@ -1114,12 +1108,13 @@ async fn the_company_goes_as_a_parameter() {
         company.user,
         company.admin,
         company.customer,
+        company.product,
         company.series[0],
         draft,
     ];
     let ids = ids.map(|it| it.to_string());
     for value in ids.into_iter().chain(sessions).chain(hashes) {
-        let with_value = seen.iter().find(|it| it.contains(&value));
+        let with_value = seen.lines().find(|it| it.contains(&value));
         assert_eq!(with_value, None);
     }
 }

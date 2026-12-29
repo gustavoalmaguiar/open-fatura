@@ -129,6 +129,9 @@ pub struct ProposedPrice {
     pub unit_price: String,
     /// Where it comes from. `None` if it's the record.
     pub sale: Option<LastSale>,
+    /// The day when the record stopped saying another price, where the company is. `None` if it never said another,
+    /// because nobody keeps when it was first filled in, and `None` if it comes from a sale.
+    pub changed_on: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -146,6 +149,8 @@ pub struct ProposedVat {
     /// Where it comes from, which can be a newer sale than the one of the price: one with another price, or for
     /// free, still says which VAT the customer has. `None` if it's the record.
     pub sale: Option<LastSale>,
+    /// As in a price, and never the same day just because the price changed.
+    pub changed_on: Option<String>,
 }
 
 /// The last sale of a product to a customer that still stands. A note may have corrected its VAT, and then this is
@@ -180,6 +185,9 @@ struct Known {
     /// Whether someone changed the record after each of them.
     price_is_newer: bool,
     vat_is_newer: bool,
+    /// The days of those changes, where the company is.
+    price_changed_on: Option<String>,
+    vat_changed_on: Option<String>,
 }
 
 /// A sale, from the row with this name.
@@ -217,6 +225,10 @@ fn read() -> String {
             'vat_is_newer', coalesce(
                 date_trunc('second', p.usual_vat_since) > of_vat.vat_since, false
             ),
+            'price_changed_on',
+                to_char(p.usual_price_since at time zone c.time_zone, 'YYYY-MM-DD'),
+            'vat_changed_on',
+                to_char(p.usual_vat_since at time zone c.time_zone, 'YYYY-MM-DD'),
             'price_sale', {},
             'vat_sale', {}
         )
@@ -261,14 +273,15 @@ impl Known {
         let both = self.price_is_newer && differ;
         let from = sources(last.is_some(), record.is_some(), both);
         let price = |source| {
-            let (price, sale) = match source {
-                ProposalSource::LastSale => (last, sale),
-                ProposalSource::Record => (record, None),
+            let (price, sale, changed_on) = match source {
+                ProposalSource::LastSale => (last, sale, None),
+                ProposalSource::Record => (record, None, self.price_changed_on.clone()),
             };
             Some(ProposedPrice {
                 source,
                 unit_price: price?.clone(),
                 sale: sale.cloned(),
+                changed_on,
             })
         };
         from.into_iter().filter_map(price).collect()
@@ -306,9 +319,9 @@ impl Known {
         // It depends on where the customer is, and never on the product.
         let region = sale.map_or(home_region(&self.time_zone).code(), |it| &it.tax_region);
         let vat = |source| {
-            let ((category, reason), sale) = match source {
-                ProposalSource::LastSale => (last.clone()?, sale),
-                ProposalSource::Record => (record.clone()?, None),
+            let ((category, reason), sale, changed_on) = match source {
+                ProposalSource::LastSale => (last.clone()?, sale, None),
+                ProposalSource::Record => (record.clone()?, None, self.vat_changed_on.clone()),
             };
             let percent = TaxRegion::from_code(region)
                 .zip(VatCategory::from_code(&category))
@@ -321,6 +334,7 @@ impl Known {
                 exemption_code: reason.map(|it| it.code().into()),
                 exemption_mention: reason.map(|it| it.mention().into()),
                 sale: sale.cloned(),
+                changed_on,
             })
         };
         let from = sources(last.is_some(), record.is_some(), both);

@@ -1453,6 +1453,11 @@ export type ProposedPrice = {
    * `null` if it's from the record.
    */
   sale: LastSale | null,
+  /**
+   * The day when the record stopped saying another price. `null` if it never said another, because nobody keeps
+   * when it was first filled in, and `null` if it's from a sale.
+   */
+  changed_on: Day | null,
 };
 
 export type ProposedVat = {
@@ -1475,6 +1480,10 @@ export type ProposedVat = {
    * Can be a newer one than the one of the price. `null` if it's from the record.
    */
   sale: LastSale | null,
+  /**
+   * As in a price. Each of the two has its own day.
+   */
+  changed_on: Day | null,
 };
 
 /**

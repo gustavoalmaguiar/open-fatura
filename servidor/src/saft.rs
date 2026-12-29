@@ -6,7 +6,7 @@
 use crate::access::{Session, begin_for, set_session};
 use crate::cancel::Cancellation;
 use crate::document::{Document, MotorLine, sha256};
-use crate::integrity::{check_snapshot, snapshot};
+use crate::integrity::{Reach, check_snapshot, snapshot};
 use crate::issue::{FINAL_CONSUMER_NIF, IssueError, Issuer};
 use crate::receipt::{Receipt, ReceiptCancellation, ReceiptPayment, payments_in_saft};
 use crate::rows::Rows;
@@ -111,7 +111,7 @@ impl Issuer {
         if !self.producer.is_known() {
             return Err(IssueError::NoProducer);
         }
-        let checked = check_snapshot(&self.keys, tx).await;
+        let checked = check_snapshot(&self.keys, tx, Reach::Company).await;
         let mut tx = match checked {
             Ok(tx) => tx,
             Err(found) => {
