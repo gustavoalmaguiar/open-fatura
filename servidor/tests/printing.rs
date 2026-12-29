@@ -136,6 +136,23 @@ impl Printer {
         Ok((text(&printed.pdf), printed.is_original))
     }
 
+    /// Until the application waits for what another connection has. After some time instead, a slow computer would
+    /// only ask when nobody has it any more.
+    async fn someone_waits(&self) {
+        let mut admin = self.it.server.connect(ADMIN).await;
+        let waiting = "select exists (select from pg_stat_activity
+            where wait_event_type = 'Lock' and usename = 'open_fatura_app')";
+        let start = Instant::now();
+        while !sqlx::query_scalar::<_, bool>(waiting)
+            .fetch_one(&mut admin)
+            .await
+            .unwrap()
+        {
+            assert!(start.elapsed().as_secs() < 20, "nobody waits");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+
     /// Issues a receipt for these amounts of these documents, all in the first way of paying.
     async fn receive(&mut self, lines: &[(&Document, &str)], change: Change) -> Receipt {
         self.receive_as(Uuid::now_v7(), lines, change).await
@@ -522,7 +539,7 @@ async fn only_the_first_one_is_the_original() {
         .await
         .unwrap();
     let ends = async {
-        tokio::time::sleep(Duration::from_secs(1)).await;
+        it.someone_waits().await;
         other.execute("commit").await.unwrap();
     };
     let (printed, ()) = tokio::join!(it.try_print(document.id), ends);
@@ -1264,7 +1281,7 @@ async fn only_the_first_receipt_is_the_original() {
     let gets_it = first.execute(sqlx::raw_sql(AssertSqlSafe(gets_it)));
     gets_it.await.unwrap();
     let ends = async {
-        tokio::time::sleep(Duration::from_secs(1)).await;
+        it.someone_waits().await;
         first.execute("commit").await.unwrap();
     };
     let (printed, ()) = tokio::join!(it.try_print_receipt(receipt.id), ends);
