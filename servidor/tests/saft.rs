@@ -1433,7 +1433,13 @@ async fn an_invoice_says_how_it_was_paid() {
     receive(&it, series, "2026-02-02", &lines, &["NU 2.50", "NU 0.50"]).await;
     // Nobody knows which money was for each one.
     receive(&it, series, "2026-02-03", &lines, &["TB 1.50", "NU 1.50"]).await;
-    receive(&it, series, "2026-02-04", &lines, &["TB 2.50", "IRS 0.50"]).await;
+    // What the customer kept of the first one didn't come in, and once it was all of it.
+    let money = ["CD 2.30", "IRS 0.50", "IRS 0.20"];
+    receive(&it, series, "2026-02-04", &lines, &money).await;
+    receive(&it, series, "2026-02-04", &lines, &["CC 2.00", "IRS 1.00"]).await;
+    // Neither did all of it here, but nobody knows how the rest did.
+    let money = ["TB 1.00", "NU 1.50", "IRS 0.50"];
+    receive(&it, series, "2026-02-04", &lines, &money).await;
     // This one doesn't count.
     let lines = [(&second, "9.00")];
     let cancelled = receive(&it, series, "2026-02-05", &lines, &["CH 9.00"]).await;
@@ -1443,12 +1449,47 @@ async fn an_invoice_says_how_it_was_paid() {
     assert_eq!(export.receipts, 0);
     assert_eq!(all(&text, "Payments").len(), 0);
     let expected = [
-        ["MB NU TB NU", "TB NU"],
-        ["3.00 5.00 1.00 1.00", "2.00 2.00"],
+        ["MB NU TB NU CD", "TB NU CD CC"],
+        ["3.00 5.00 1.00 1.00 0.30", "2.00 2.00 2.00 2.00"],
         // It isn't in its QR code either.
         ["", ""],
     ];
     assert_eq!(paid(&text), expected);
+}
+
+/// Someone may export the same month again. This is what the file had before it could say what was withheld of each
+/// document. The names of the fields aren't here, because the official schema already checks them.
+#[tokio::test]
+async fn a_receipt_without_tax_is_in_the_file_as_it_always_was() {
+    let mut it = setup().await;
+    let series = it.company.add_series(&mut it.app, "RG", "R").await;
+    let first = issue(&mut it, "2026-01-10", "").await;
+    let second = issue(&mut it, "2026-01-11", "").await;
+    let lines = [(&first, "10.00"), (&second, "20.50")];
+    let receipt = receive(&it, series, "2026-01-12", &lines, &["TB 30.50"]).await;
+    let (_, text) = export(&it, month(1)).await.unwrap();
+    let values = |text: &str| {
+        let values = text.split('<').filter_map(|it| it.split_once('>'));
+        let values = values.map(|(_, value)| value.trim());
+        let values: Vec<_> = values.filter(|it| !it.is_empty()).collect();
+        values.join(" ")
+    };
+    let invoices = all(all(&text, "SalesInvoices")[0], "Payment");
+    assert_eq!(
+        invoices.into_iter().map(values).collect::<Vec<_>>(),
+        ["TB 10.00 2026-01-10", "TB 20.50 2026-01-10"]
+    );
+    let (time, customer) = (&receipt.system_entry_date, all(&text, "CustomerID")[0]);
+    let expected = [
+        "1 0.00 30.50",
+        &format!("RG R/1 RGR000000-1 2026-01-12 RG N {time} ana P"),
+        "TB 30.50 2026-01-10",
+        &format!("ana {time} {customer}"),
+        "1 FT A/1 2026-01-10 10.00",
+        "2 FT A/2 2026-01-11 20.50",
+        "0.00 30.50 30.50",
+    ];
+    assert_eq!(values(all(&text, "Payments")[0]), expected.join(" "));
 }
 
 /// The invoice is of the month before (4.4.4.14.2.1). The customer still has to be in the file (2747).
