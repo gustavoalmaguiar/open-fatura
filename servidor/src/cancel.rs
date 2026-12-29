@@ -264,6 +264,7 @@ pub(crate) fn check_in_saft(
         signature: None,
         date,
         kind: InvoiceType::Invoice,
+        recovers: None,
         cash_vat: false,
         user: "A",
         system_entry_date: "2000-01-01T00:00:00",
