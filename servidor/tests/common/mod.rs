@@ -1268,9 +1268,9 @@ pub fn cancellation_hash(cancellation: &Cancellation) -> String {
     hash.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-/// Whoever issues a receipt always saw it before.
+/// Most tests aren't about what someone saw before issuing a receipt.
 pub trait IssueAsSeen {
-    /// Asks, and issues what the answer showed. If there is no answer, there is nothing to issue either.
+    /// Issues it as if they had seen what there is now.
     async fn issue_as_seen(
         &self,
         request: ReceiptRequest<'_>,
@@ -1282,6 +1282,16 @@ impl IssueAsSeen for Issuer {
         &self,
         request: ReceiptRequest<'_>,
     ) -> Result<IssuedReceipt, ReceiptError> {
+        let with = |seen| ReceiptRequest {
+            seen: Some(seen),
+            ..request
+        };
+        // Asking also finds what was changed, and stops the company. So it only asks if that is all that is missing, or
+        // nothing would prove that issuing finds it too.
+        match self.issue_receipt(with("")).await {
+            Err(ReceiptError::Changed) => {}
+            result => return result,
+        }
         let ReceiptRequest {
             company,
             session,
@@ -1290,11 +1300,8 @@ impl IssueAsSeen for Issuer {
             ..
         } = request;
         let check = self.check_receipt(company, session, receipt, content).await;
+        // Someone else may have issued it in the meantime.
         let seen = check.map(|it| it.fingerprint).unwrap_or_default();
-        self.issue_receipt(ReceiptRequest {
-            seen: Some(&seen),
-            ..request
-        })
-        .await
+        self.issue_receipt(with(&seen)).await
     }
 }

@@ -914,6 +914,8 @@ struct Settled {
     customer_postal_code: String,
     customer_country: String,
     is_cancelled: bool,
+    /// The receipts and the notes that count for what is outstanding.
+    counted: Vec<Uuid>,
     outstanding: String,
 }
 
@@ -931,6 +933,13 @@ impl Settled {
                  'is_cancelled', exists (
                      select from cancellations c
                      where c.company_id = current_company() and c.document_id = d.id
+                 ),
+                 -- With the invoice apart, or Postgres would read every document of the company.
+                 'counted', array(
+                     select l.receipt_id from settled_together(d.id) s, active_receipt_lines(s.id) l
+                     union
+                     select n.id from active_notes((select invoice_of(d.id))) n
+                     order by 1
                  ),
                  'outstanding', b.outstanding::text
              )
@@ -954,14 +963,14 @@ impl Settled {
     }
 }
 
-/// What was outstanding in each document of a receipt, and when something last changed it. The time is for when
-/// something was cancelled and another one took its place.
+/// What was outstanding in each document of a receipt, and what counted for it, one by one. If something was cancelled
+/// and another one just like it took its place, the amounts are the same, and the time can be too if the clock was ahead.
 fn fingerprint(content: &ReceiptContent, documents: &[Settled]) -> String {
     let seen = |line: &ReceiptContentLine| {
         let document = documents.iter().find(|it| it.id == line.document_id);
         (
             line.document_id,
-            document.map(|it| (&*it.outstanding, it.saved_at)),
+            document.map(|it| (&*it.outstanding, it.is_cancelled, &it.counted)),
         )
     };
     sha256(&content.lines.iter().map(seen).collect::<Vec<_>>())

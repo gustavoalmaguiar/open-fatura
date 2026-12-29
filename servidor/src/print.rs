@@ -379,45 +379,7 @@ fn receipt_sheet(receipt: &Receipt, notices: Vec<String>) -> Result<Sheet, Issue
             carried: money(carried),
         });
     }
-    // The tax is after the total, and doesn't change it. Nobody can change what the field is called (2.2.7), so the
-    // law that the user wrote goes apart. There is one field for each tax, or a long list would push the total away
-    // from the last page.
-    let mut after_total = Vec::new();
-    let mut reasons = Vec::new();
-    for (kind, tax) in [("IRS", "IRS"), ("IRC", "IRC"), ("IS", "Imposto do Selo")] {
-        let of_this: Vec<_> = receipt
-            .withholdings
-            .iter()
-            .filter(|it| it.kind == kind)
-            .collect();
-        let name = format!("Retenção na fonte de {tax}");
-        let mut sum = Decimal::ZERO;
-        let mut laws: Vec<(&str, Vec<&str>)> = Vec::new();
-        for withheld in &of_this {
-            sum = add(sum, decimal(&withheld.amount, "WithholdingTaxAmount")?)?;
-            let mut lines = receipt.lines.iter();
-            let line = lines.find(|it| it.document_id == withheld.document_id);
-            let line = line.ok_or(SaftError::InvalidField("OriginatingON"))?;
-            let (law, number) = (&*withheld.description, &*line.document_number);
-            match laws.iter_mut().find(|(it, _)| *it == law) {
-                Some((_, numbers)) if numbers.contains(&number) => {}
-                Some((_, numbers)) => numbers.push(number),
-                None => laws.push((law, vec![number])),
-            }
-        }
-        // Without the amounts, which can't be before the total (2.2.7), and these can. So there is no column for them
-        // next to each document.
-        for (law, numbers) in laws {
-            let of = match receipt.lines.len() {
-                1 => String::new(),
-                _ => format!(" ({})", numbers.join(", ")),
-            };
-            reasons.push(format!("{name}: {law}{of}"));
-        }
-        if !of_this.is_empty() {
-            after_total.push((name, money(sum)));
-        }
-    }
+    let (mut after_total, mut reasons) = withheld(receipt)?;
     reasons.extend(receipt.waives_withholding.then(|| WAIVER.to_string()));
     // Also when nothing did, because the total alone looks like what came in.
     after_total.push(("Recebido".into(), euros(&receipt.totals().received)?));
@@ -431,6 +393,10 @@ fn receipt_sheet(receipt: &Receipt, notices: Vec<String>) -> Result<Sheet, Issue
         );
         payments.push((name, euros(&payment.amount)?));
     }
+    let settled = match receipt.withholdings.is_empty() {
+        true => "Pago neste recibo",
+        false => "Liquidado neste recibo",
+    };
     Ok(Sheet {
         title: "Recibo".into(),
         number: receipt.document_number.clone(),
@@ -445,9 +411,8 @@ fn receipt_sheet(receipt: &Receipt, notices: Vec<String>) -> Result<Sheet, Issue
         watermark: WATERMARK.into(),
         customer: customer(&receipt.customer()),
         details: Vec::new(),
-        columns: ["Documento", "Data", "Pago neste recibo"]
-            .map(Into::into)
-            .into(),
+        // What was withheld is also settled, and nobody was paid that.
+        columns: ["Documento", "Data", settled].map(Into::into).into(),
         rows,
         nothing_carried: euros("0")?,
         // It doesn't separate the VAT (docs/duvidas-at.md, 5.7).
@@ -460,6 +425,123 @@ fn receipt_sheet(receipt: &Receipt, notices: Vec<String>) -> Result<Sheet, Issue
         atcud: format!("ATCUD:{}", receipt.atcud),
         qr: receipt.qr_message()?,
     })
+}
+
+/// How many lines of the paper can say what was withheld of each document. With many more, they would go on in another
+/// page after the one of the total, which has to be the last one (Despacho n.º 8632/2014, 2.2.11).
+const MOST_LINES: usize = 40;
+
+/// How many characters fit in one of those lines, more or less.
+const LINE_WIDTH: usize = 34;
+
+/// Whoever has the paper doesn't have the program.
+const ASK_FOR_EACH: &str = "A retenção de cada fatura pode ser pedida a quem emitiu este recibo.";
+
+/// A law, with what was withheld by it, in all and of each document.
+type ByLaw<'a> = (&'a str, Decimal, Vec<(String, Decimal)>);
+
+/// Names and amounts, as in [`Sheet`].
+type AfterTotal = Vec<(String, String)>;
+
+/// What the paper says of what was withheld, after the total and next to the reasons.
+///
+/// It doesn't change the total, and comes after it. Nobody can change what the field is called (Despacho n.º 8632/2014,
+/// 2.2.7), so the law that the user wrote goes with the reasons. Those can be before the total, and so have no
+/// amounts. For the same reason, there is no column with them next to each document.
+fn withheld(receipt: &Receipt) -> Result<(AfterTotal, Vec<String>), IssueError> {
+    let mut taxes = Vec::new();
+    for (kind, tax) in [("IRS", "IRS"), ("IRC", "IRC"), ("IS", "Imposto do Selo")] {
+        let mut sum = Decimal::ZERO;
+        let mut laws: Vec<ByLaw<'_>> = Vec::new();
+        for withheld in receipt.withholdings.iter().filter(|it| it.kind == kind) {
+            let amount = decimal(&withheld.amount, "WithholdingTaxAmount")?;
+            sum = add(sum, amount)?;
+            let mut lines = receipt.lines.iter();
+            let line = lines.find(|it| it.document_id == withheld.document_id);
+            let line = line.ok_or(SaftError::InvalidField("OriginatingON"))?;
+            let number = line.document_number.replace(' ', "\u{a0}");
+            let law = &*withheld.description;
+            let place = laws.iter().position(|it| it.0 == law).unwrap_or(laws.len());
+            if place == laws.len() {
+                laws.push((law, Decimal::ZERO, Vec::new()));
+            }
+            let (_, of_law, documents) = &mut laws[place];
+            *of_law = add(*of_law, amount)?;
+            match documents.iter_mut().find(|it| it.0 == number) {
+                Some((_, of_document)) => *of_document = add(*of_document, amount)?,
+                None => documents.push((number, amount)),
+            }
+        }
+        if !laws.is_empty() {
+            let each = of_each_document(&laws, receipt.lines.len());
+            taxes.push((format!("Retenção na fonte de {tax}"), sum, laws, each));
+        }
+    }
+    let each = taxes.iter().flat_map(|(.., each)| each);
+    let fits = each.map(|it| lines_of(it)).sum::<usize>() <= MOST_LINES;
+    let (mut after_total, mut reasons) = (Vec::new(), Vec::new());
+    for (name, sum, laws, each) in taxes {
+        for (place, (law, ..)) in (1..).zip(&laws) {
+            reasons.push(match laws.len() > 1 && fits {
+                true => format!("{name}, lei {place}: {law}"),
+                false => format!("{name}: {law}"),
+            });
+        }
+        after_total.push((name, money(sum)));
+        if fits {
+            after_total.extend(each.into_iter().map(|it| (it, String::new())));
+        }
+    }
+    if !fits {
+        after_total.push((ASK_FOR_EACH.into(), String::new()));
+    }
+    Ok((after_total, reasons))
+}
+
+/// Under the sum of a tax: `FT A/1: 20,00 €; FT A/2: 19,00 €`, or one of these for each law. Nothing if the sum says it
+/// all.
+fn of_each_document(laws: &[ByLaw<'_>], documents: usize) -> Vec<String> {
+    let has_several = laws.len() > 1;
+    if !has_several && documents == 1 {
+        return Vec::new();
+    }
+    let of_law = |(place, (_, sum, documents)): (usize, &ByLaw<'_>)| {
+        let each = match &documents[..] {
+            [(number, _)] => number.clone(),
+            all => {
+                let each = |(number, amount): &(String, Decimal)| {
+                    format!("{number}:\u{a0}{}", unbroken(*amount))
+                };
+                all.iter().map(each).collect::<Vec<_>>().join("; ")
+            }
+        };
+        match has_several {
+            true => format!("Lei {place}: {} ({each})", unbroken(*sum)),
+            false => each,
+        }
+    };
+    (1..).zip(laws).map(of_law).collect()
+}
+
+/// An amount that is never divided between two lines.
+fn unbroken(amount: Decimal) -> String {
+    money(amount).replace(' ', "\u{a0}")
+}
+
+/// How many lines this takes.
+fn lines_of(text: &str) -> usize {
+    let (mut lines, mut used) = (1, 0);
+    for word in text.split(' ') {
+        let length = word.chars().count();
+        if used > 0 && used + 1 + length <= LINE_WIDTH {
+            used += 1 + length;
+            continue;
+        }
+        // A long number starts a line, and goes on in the next one.
+        lines += usize::from(used > 0) + length.saturating_sub(1) / LINE_WIDTH;
+        used = length.saturating_sub(1) % LINE_WIDTH + 1;
+    }
+    lines
 }
 
 /// Whoever doesn't want the tax withheld has to write exactly this (Código do IRS, article 101-B(2)).
@@ -827,6 +909,8 @@ fn number(value: Decimal, places: usize) -> String {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use crate::receipt::{ReceiptLine, ReceiptPayment, ReceiptWithholding};
+    use uuid::Uuid;
 
     #[test]
     fn writes_numbers_as_in_portugal() {
@@ -851,5 +935,186 @@ mod tests {
         let mut with = |value| carried.with(tax, value).unwrap();
         assert_eq!(with(Some(Decimal::ONE)), "1,00 €");
         assert_eq!([with(None), with(Some(Decimal::ONE))], ["", ""]);
+    }
+
+    /// The one of `receipt`, without anything withheld.
+    const SHEET: &str = r#"{"title":"Recibo","number":"RG R/1","date":"2026-12-29","issuer":["Produtor de Exemplo","Rua do Produtor, 1","4700-001 Braga","NIF 599999993"],"notices":["Este documento não serve de fatura"],"watermark":"FORMAÇÃO","customer":["Cliente de Exemplo","Rua Um","4000-001 Porto","NIF 599999993"],"details":[],"columns":["Documento","Data","Pago neste recibo"],"rows":[{"cells":["Fatura FT A/1","2026-12-10","123,00 €"],"carried":"123,00 €"},{"cells":["Fatura FT A/2","2026-12-10","123,00 €"],"carried":"246,00 €"}],"nothing_carried":"0,00 €","taxes":[],"reasons":[],"totals":[["Total","246,00 €"]],"after_total":[["Recebido","246,00 €"]],"payments":[["Recebido por transferência bancária ou débito direto, 2026-12-29","246,00 €"]],"signature":"A3A3","atcud":"ATCUD:RGR000000-1","qr":"A:599999993*B:599999993*C:PT*D:RG*E:N*F:20261229*G:RG R/1*H:RGR000000-1*I1:0*L:246.00*N:0.00*O:246.00*Q:A3A3*R:0"}"#;
+
+    /// With this many invoices, all of them of 123 euros.
+    fn receipt(invoices: u128) -> Receipt {
+        let line = |it: u128| ReceiptLine {
+            document_id: Uuid::from_u128(it),
+            document_number: format!("FT A/{it}"),
+            document_date: "2026-12-10".into(),
+            amount: "123.00".into(),
+        };
+        Receipt {
+            company_id: Uuid::nil(),
+            id: Uuid::nil(),
+            series_id: Uuid::nil(),
+            number: 1,
+            document_number: "RG R/1".into(),
+            atcud: "RGR000000-1".into(),
+            date: "2026-12-29".into(),
+            system_entry_date: "2026-12-29T10:00:00".into(),
+            saved_at: 1_798_538_400,
+            user_code: "ana".into(),
+            issuer_nif: "599999993".into(),
+            issuer_name: "Produtor de Exemplo".into(),
+            issuer_address: "Rua do Produtor, 1".into(),
+            issuer_city: "Braga".into(),
+            issuer_postal_code: "4700-001".into(),
+            customer_id: Some(Uuid::from_u128(1)),
+            customer_code: "C1".into(),
+            customer_nif: "599999993".into(),
+            customer_name: "Cliente de Exemplo".into(),
+            customer_address: "Rua Um".into(),
+            customer_city: "Porto".into(),
+            customer_postal_code: "4000-001".into(),
+            customer_country: "PT".into(),
+            waives_withholding: false,
+            total: format!("{}.00", invoices * 123),
+            lines: (1..=invoices).map(line).collect(),
+            payments: vec![ReceiptPayment {
+                mechanism: "TB".into(),
+                amount: format!("{}.00", invoices * 123),
+                date: "2026-12-29".into(),
+            }],
+            withholdings: Vec::new(),
+            signature: "Ab3d".repeat(43),
+            key_version: 1,
+            content_hash: "x".into(),
+        }
+    }
+
+    /// The customer keeps this much of one of the invoices.
+    fn withhold(receipt: &mut Receipt, invoice: u128, kind: &str, law: &str, amount: &str) {
+        receipt.withholdings.push(ReceiptWithholding {
+            document_id: Uuid::from_u128(invoice),
+            kind: kind.into(),
+            description: law.into(),
+            amount: amount.into(),
+        });
+        let paid = &mut receipt.payments[0].amount;
+        *paid = (decimal(paid, "").unwrap() - decimal(amount, "").unwrap()).to_string();
+    }
+
+    fn sheet(receipt: &Receipt) -> Sheet {
+        receipt_sheet(receipt, vec!["Este documento não serve de fatura".into()]).unwrap()
+    }
+
+    /// Word by word, because the second copy has to be like the first one.
+    #[test]
+    fn a_receipt_without_tax_is_as_it_always_was() {
+        let expected: serde_json::Value = serde_json::from_str(SHEET).unwrap();
+        assert_eq!(serde_json::to_value(sheet(&receipt(2))).unwrap(), expected);
+    }
+
+    #[test]
+    fn the_paper_says_how_much_was_withheld_of_each_invoice() {
+        let named = |it: &str, value: &str| (it.replace('_', "\u{a0}"), value.to_string());
+        // The sum says it all.
+        let mut one = receipt(1);
+        withhold(&mut one, 1, "IRS", "Lei B", "20");
+        let one = sheet(&one);
+        assert_eq!(one.columns[2], "Liquidado neste recibo");
+        assert_eq!(one.reasons, ["Retenção na fonte de IRS: Lei B"]);
+        let expected = [
+            named("Retenção na fonte de IRS", "20,00 €"),
+            named("Recebido", "103,00 €"),
+        ];
+        assert_eq!(one.after_total, expected);
+
+        // One law of each tax, and only one of the invoices.
+        let mut several = receipt(2);
+        withhold(&mut several, 1, "IRS", "Lei B", "20");
+        withhold(&mut several, 2, "IRS", "Lei B", "1019");
+        withhold(&mut several, 2, "IS", "Lei S", "4");
+        let expected = [
+            named("Retenção na fonte de IRS", "1\u{a0}039,00 €"),
+            named("FT_A/1:_20,00_€; FT_A/2:_1_019,00_€", ""),
+            named("Retenção na fonte de Imposto do Selo", "4,00 €"),
+            named("FT_A/2", ""),
+        ];
+        assert_eq!(sheet(&several).after_total[..4], expected);
+
+        // Several laws of the same tax, and the same one twice.
+        let mut laws = receipt(2);
+        withhold(&mut laws, 1, "IRS", "Lei B", "20");
+        withhold(&mut laws, 2, "IRS", "Lei C", "12");
+        withhold(&mut laws, 2, "IRS", "Lei B", "9");
+        withhold(&mut laws, 2, "IRS", "Lei B", "10");
+        let laws = sheet(&laws);
+        let expected = [
+            named("Retenção na fonte de IRS", "51,00 €"),
+            named("Lei 1: 39,00_€ (FT_A/1:_20,00_€; FT_A/2:_19,00_€)", ""),
+            named("Lei 2: 12,00_€ (FT_A/2)", ""),
+            named("Recebido", "195,00 €"),
+        ];
+        assert_eq!(laws.after_total, expected);
+        // These can be before the total, and so have no amounts.
+        let expected = [
+            "Retenção na fonte de IRS, lei 1: Lei B",
+            "Retenção na fonte de IRS, lei 2: Lei C",
+        ];
+        assert_eq!(laws.reasons, expected);
+        assert!(laws.payments.iter().all(|it| !it.0.contains("Lei")));
+    }
+
+    /// With many more, the total wouldn't be in the last page. The paper says that it's not all there.
+    #[test]
+    fn a_long_list_of_what_was_withheld_is_not_printed() {
+        let of = |invoices: u128, laws: usize| {
+            let mut receipt = receipt(invoices);
+            for (place, line) in receipt.lines.iter_mut().enumerate() {
+                // One in each line of the paper.
+                line.document_number = format!("FT 2026A/{}", 101 + place);
+            }
+            for invoice in 1..=invoices {
+                // The second tax is one more list, and counts for the same limit.
+                let kind = if invoice > 20 { "IRC" } else { "IRS" };
+                let law = format!("Lei {}", invoice as usize % laws);
+                withhold(&mut receipt, invoice, kind, &law, "23");
+            }
+            sheet(&receipt)
+        };
+        let all = of(40, 1).after_total;
+        assert_eq!(all.len(), 5);
+        assert!(
+            all[1]
+                .0
+                .starts_with("FT\u{a0}2026A/101:\u{a0}23,00\u{a0}€; ")
+        );
+        assert!(all[3].0.ends_with("FT\u{a0}2026A/140:\u{a0}23,00\u{a0}€"));
+        for laws in [1, 2] {
+            let cut = of(41, laws);
+            let names: Vec<_> = cut.after_total.iter().map(|it| &*it.0).collect();
+            let expected = [
+                "Retenção na fonte de IRS",
+                "Retenção na fonte de IRC",
+                "A retenção de cada fatura pode ser pedida a quem emitiu este recibo.",
+                "Recebido",
+            ];
+            assert_eq!(names, expected);
+            // Nothing has the number of a law, so the reasons don't either.
+            assert!(cut.reasons.iter().all(|it| !it.contains(", lei")));
+            assert_eq!(cut.reasons.len(), laws * 2);
+        }
+    }
+
+    #[test]
+    fn a_long_number_takes_more_than_one_line() {
+        let long = "x".repeat(35);
+        for (text, lines) in [
+            ("x", 1),
+            (&"x".repeat(34), 1),
+            (&long, 2),
+            (&format!("{} x", "x".repeat(32)), 1),
+            (&format!("{} x", "x".repeat(33)), 2),
+            (&format!("x {long}"), 3),
+            (&format!("{long} {}", "x".repeat(32)), 2),
+        ] {
+            assert_eq!(lines_of(text), lines, "{text}");
+        }
     }
 }

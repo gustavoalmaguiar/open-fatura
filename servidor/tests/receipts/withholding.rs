@@ -80,7 +80,7 @@ async fn nobody_receives_over_what_they_did_not_see() {
         .await
         .unwrap()
         .fingerprint;
-    let first = it.receive(&invoice, "30").await;
+    it.receive(&invoice, "30").await;
     // Even if there is something else wrong with it, because that may be the change.
     let too_much = it.content(&[(&invoice, TOTAL)]);
     for content in [&content, &too_much] {
@@ -92,22 +92,6 @@ async fn nobody_receives_over_what_they_did_not_see() {
         assert!(matches!(result, Err(ReceiptError::Changed)), "{result:?}");
     }
     assert_eq!(it.count("receipts").await, 1);
-
-    // Another one just like it in the place of one that was cancelled leaves the same outstanding.
-    let seen = it
-        .check(Uuid::now_v7(), &content)
-        .await
-        .unwrap()
-        .fingerprint;
-    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
-    it.cancel(&first).await.unwrap();
-    it.receive(&invoice, "30").await;
-    let result = it
-        .it
-        .issuer
-        .issue_receipt(seeing(&it, &seen, &content))
-        .await;
-    assert!(matches!(result, Err(ReceiptError::Changed)), "{result:?}");
 
     // What was written doesn't change it, and nothing else in the company does.
     let other = it.it.issue().await;
@@ -124,6 +108,103 @@ async fn nobody_receives_over_what_they_did_not_see() {
         let again = ReceiptRequest { seen, ..request };
         assert_eq!(it.it.issuer.issue_receipt(again).await.unwrap(), issued);
     }
+}
+
+/// The outstanding is the same, and so is the last time that something was saved, if the clock was ahead and then it was
+/// corrected.
+#[tokio::test]
+async fn one_just_like_a_cancelled_one_is_another_one() {
+    let mut it = receipts().await;
+    let invoice = it.it.issue().await;
+    let content = it.content(&[(&invoice, "20")]);
+    let company = it.it.company.clone();
+    let mut old = it.receive(&invoice, "30").await;
+    let credit = it.credit(&invoice, "1").await.unwrap();
+    // The last one that was saved is this one, before and after.
+    let other = it.receive(&invoice, "1").await;
+    let mut last = Receipt {
+        saved_at: other.saved_at + 7200,
+        ..other
+    };
+    it.forge(&mut last).await;
+    old.saved_at += 3600;
+    it.forge(&mut old).await;
+    let time = format!(
+        "select last_settled_at(id) || ' ' || last_saved_at(id) from documents where id = '{}'",
+        invoice.id
+    );
+    let what_is_seen = async |it: &Receipts| {
+        let check = it.check(Uuid::now_v7(), &content).await.unwrap();
+        check.fingerprint
+    };
+
+    let seen = what_is_seen(&it).await;
+    let before: String = company.get(&mut it.it.app, &time).await;
+    let balance = it.balance(&invoice).await;
+    let request = CancelReceiptRequest {
+        confirmed: &[Warning::ClockBehind],
+        ..it.cancel_request(old.id, &company.chefe)
+    };
+    it.it.issuer.cancel_receipt(request).await.unwrap();
+    it.receive(&invoice, "30").await;
+    assert_eq!(it.balance(&invoice).await, balance);
+    let after: String = company.get(&mut it.it.app, &time).await;
+    assert_eq!(after, before);
+    let changed = it.it.issuer.issue_receipt(seeing(&it, &seen, &content));
+    let changed = changed.await;
+    assert!(matches!(changed, Err(ReceiptError::Changed)), "{changed:?}");
+
+    // The same with a credit note.
+    let seen = what_is_seen(&it).await;
+    company
+        .cancel(&it.it.issuer, credit.id, "Engano")
+        .await
+        .unwrap();
+    it.credit(&invoice, "1").await.unwrap();
+    assert_eq!(it.balance(&invoice).await, balance);
+    assert_ne!(what_is_seen(&it).await, seen);
+    // Nothing else changed.
+    assert_eq!(what_is_seen(&it).await, what_is_seen(&it).await);
+
+    // Whoever saw the invoice before it was cancelled is told that it changed.
+    let gone = it.it.issue().await;
+    let content = it.content(&[(&gone, "1")]);
+    let seen = it.check(Uuid::now_v7(), &content).await.unwrap();
+    company
+        .cancel(&it.it.issuer, gone.id, "Engano")
+        .await
+        .unwrap();
+    let request = seeing(&it, &seen.fingerprint, &content);
+    let changed = it.it.issuer.issue_receipt(request).await;
+    assert!(matches!(changed, Err(ReceiptError::Changed)), "{changed:?}");
+}
+
+/// Only the ones with tax can't have it. Whoever tried the program without it goes on.
+#[tokio::test]
+async fn receipts_without_tax_go_through_the_update() {
+    let mut it = receipts().await;
+    let invoice = it.it.issue().await;
+    let old = it.receive(&invoice, "30").await;
+    // As it was before that migration.
+    let mut admin = it.it.server.connect(ADMIN).await;
+    let before = "delete from _sqlx_migrations where description = 'withheld lines';
+        alter table receipt_withholdings drop column document_id cascade;
+        drop function check_withheld_lines cascade";
+    admin.execute(before).await.unwrap();
+    let mut owner = it.it.server.connect(OWNER).await;
+    open_fatura_servidor::migrate(&mut owner).await.unwrap();
+    assert_eq!(it.verify().await, Vec::<String>::new());
+    let (company, ana) = (it.it.company.id, it.it.company.ana.clone());
+    let kept = it.it.issuer.receipt(company, &ana, old.id).await.unwrap();
+    assert_eq!(kept.issued.receipt, old);
+    // And the next one can have tax.
+    let content = withhold(it.content(&[(&invoice, "10")]), "2.50");
+    let content = ReceiptContent {
+        payments: vec![it.payment("7.50")],
+        ..content
+    };
+    it.issue(&content).await.unwrap();
+    assert_eq!(it.verify().await, Vec::<String>::new());
 }
 
 /// The screen only has the amount of each document, and shows the rest.
@@ -195,6 +276,27 @@ async fn the_same_money_is_compared_without_the_tax() {
         ..withhold(it.content(&[(&invoice, "10")]), "2")
     };
     it.issue(&content).await.unwrap();
+}
+
+/// The signature only covers the total, and whoever writes in every table can also write the hash.
+#[tokio::test]
+async fn what_was_withheld_of_a_document_fits_in_its_line() {
+    let mut it = receipts().await;
+    let (first, second) = (it.it.issue().await, it.it.issue().await);
+    let mut content = it.content(&[(&first, "4"), (&second, "5")]);
+    content.withholdings = vec![withheld(first.id, "6"), withheld(second.id, "5")];
+    let right = it.issue(&content).await.unwrap().receipt;
+    // Both lines settle 10, and the whole receipt still adds up.
+    for document in [first.id, Uuid::now_v7()] {
+        let mut receipt = right.clone();
+        receipt.withholdings[1].document_id = document;
+        it.tamper(&format!(
+            "update receipt_withholdings set document_id = '{document}' where line_number = 2"
+        ))
+        .await;
+        it.forge(&mut receipt).await;
+        assert_eq!(it.verify().await, ["RG R/1: it doesn't add up"]);
+    }
 }
 
 /// For whatever saves a receipt without going through the application.

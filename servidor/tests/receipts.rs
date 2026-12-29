@@ -2316,7 +2316,7 @@ async fn a_receipt_and_a_credit_note_wait_for_each_other() {
             .note(&mut it.it.app, notes, invoice.id, &lines)
             .await;
         let content = it.content(&[(&invoice, TOTAL)]);
-        // Without asking before, because the note can come in between.
+        // The note can come in between.
         let request = it.request(Uuid::now_v7(), &content);
         let receiving = it.it.issuer.issue_as_seen(request);
         let (note, receipt) = tokio::join!(it.it.try_issue(draft), receiving);

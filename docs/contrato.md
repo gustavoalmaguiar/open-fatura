@@ -423,7 +423,7 @@ Não há rascunhos de recibos. O ecrã escolhe o identificador quando a pessoa c
 - **Quando a retenção seria inferior a 25 euros, não se retém e o recibo não leva frase.** Os 25 euros são o valor da retenção, e não o do recibo. Como o programa não calcula a retenção, o ecrã não sabe quando calar a pergunta: explica as regras ao lado dela, incluindo a das comissões.
 - **`listReceipts` com `document_id`** encontra os recibos de um documento, e diz em `of_document` quanto dele cada um liquidou. Um recibo de 2000 euros pode ter só 500 desta fatura. É o que o ecrã mostra a quem recebe `has_receipts`.
 - **Anular é só para administradores.** O pedido leva o motivo, a confirmação de que o original não ficou com o cliente e os avisos confirmados. `CancelDocument` e `Cancellation` servem também para [anular faturas e notas](#anular-uma-fatura-ou-uma-nota). **Um recibo de várias faturas põe-nas todas por receber outra vez.** Antes de o anular, o ecrã mostra quais são, e depois propõe um recibo novo para as que continuam pagas.
-- **Cabem cerca de 700 documentos num recibo**, porque o programa lê até 64 KB por pedido. Acima disso é `too_large`.
+- **Cabem mais de 800 documentos num recibo**, ou 269 a 282 com uma retenção em cada um, conforme a lei e os valores, porque o programa lê até 64 KB por pedido. Acima disso é `too_large`, e o `detail` diz quantos cabem de certeza: 260 e 800. É o texto que o ecrã mostra.
 
 O que vem da lei ou da AT, e o que é escolha nossa:
 

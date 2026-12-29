@@ -1139,11 +1139,11 @@ async fn a_receipt_has_all_that_the_law_asks() {
             "Produtor de Exemplo",
             "NIF 599999993",
             "Cliente de Exemplo",
-            // The invoice is of more than that.
-            "Documento Data Pago neste recibo",
+            // The invoice is of more than that, and not all of it was paid.
+            "Documento Data Liquidado neste recibo",
             &format!("Fatura FT A/1 {date} 100,00 €"),
             &format!("Fatura FT A/2 {date} 25,50 €"),
-            "Retenção na fonte de IRS: Artigo 101.º do CIRS (FT A/1)",
+            "Retenção na fonte de IRS: Artigo 101.º do CIRS",
             &printed,
             &format!("ATCUD:{}", receipt.atcud),
             "Página 1 de 1",
@@ -1153,7 +1153,10 @@ async fn a_receipt_has_all_that_the_law_asks() {
     let (_, after) = page.split_once("Total 125,50 €").unwrap();
     assert_has(
         after,
-        &["Retenção na fonte de IRS 25,00 €", "Recebido 100,50 €"],
+        &[
+            "Retenção na fonte de IRS 25,00 € FT A/1",
+            "Recebido 100,50 €",
+        ],
     );
     // How it came in goes where it fits.
     assert_has(
@@ -1198,7 +1201,7 @@ async fn a_receipt_of_only_the_tax_says_that_nothing_came_in() {
     );
 }
 
-/// One field for each tax, and no amount before the total (Despacho n.º 8632/2014, 2.2.7).
+/// One field for each tax, with what is of each invoice, and nothing before the total (Despacho n.º 8632/2014, 2.2.7).
 #[tokio::test]
 async fn a_receipt_adds_up_what_each_tax_withheld() {
     let mut it = printer().await;
@@ -1207,26 +1210,37 @@ async fn a_receipt_adds_up_what_each_tax_withheld() {
     let receipt = it
         .receive(&lines, |it| {
             it.payments[0].amount = Some("64.50".into());
-            withhold(it, 0, "IRS", "Lei 1", "13.00");
-            withhold(it, 0, "IS", "Lei 2", "5.00");
-            withhold(it, 1, "IRS", "Lei 1", "7.00");
-            withhold(it, 1, "IRS", "Lei 3", "10.50");
+            withhold(it, 0, "IRS", "Primeira", "13.00");
+            withhold(it, 0, "IS", "Segunda", "5.00");
+            withhold(it, 1, "IRS", "Primeira", "7.00");
+            withhold(it, 1, "IRS", "Terceira", "10.50");
         })
         .await;
     let (page, _) = it.try_print_receipt(receipt.id).await.unwrap();
     let (_, after) = page.split_once("Total 100,00 €").unwrap();
-    let sums = ["IRS 30,50 €", "Imposto do Selo 5,00 €", "Recebido 64,50 €"];
+    let sums = [
+        "Retenção na fonte de IRS 30,50 € Lei 1: 20,00 € (FT A/1: 13,00 €; FT A/2: 7,00 €) Lei 2: 10,50 € (FT A/2)",
+        "Retenção na fonte de Imposto do Selo 5,00 € FT A/1",
+        "Recebido 64,50 €",
+    ];
     assert_has(after, &sums);
-    assert_eq!(after.matches("Retenção na fonte de IRS 30,50 €").count(), 1);
-    // Each law once, with the invoices that it's for.
     let laws = [
-        "IRS: Lei 1 (FT A/1, FT A/2)",
-        "Imposto do Selo: Lei 2 (FT A/1)",
-        "IRS: Lei 3 (FT A/2)",
+        "IRS, lei 1: Primeira",
+        "IRS, lei 2: Terceira",
+        "Imposto do Selo: Segunda",
     ];
     assert_has(&page, &laws);
-    for amount in ["13,00 €", "7,00 €", "20,00 €", "10,50 €"] {
-        assert!(!page.contains(amount), "{amount}: {page}");
+    // Only after the total, and not next to the laws, which can be before it.
+    for amount in [
+        "30,50 €",
+        " 5,00 €",
+        "20,00 €",
+        "13,00 €",
+        " 7,00 €",
+        "10,50 €",
+    ] {
+        assert_eq!(page.matches(amount).count(), 1, "{amount}: {page}");
+        assert!(after.contains(amount), "{amount}: {page}");
     }
 }
 

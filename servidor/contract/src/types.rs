@@ -1542,8 +1542,8 @@ pub const WITHHOLDING_LAWS: [WithholdingLaw; 7] = {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ReceiptCheck {
-    /// Of what was outstanding in each document, and of when something last changed it. Issuing takes it in `seen`,
-    /// or two people could write down the same money. It doesn't have the date nor the amounts of the request.
+    /// Of what was outstanding in each document, and of the receipts and notes that count for it. Issuing takes it
+    /// in `seen`, or two people could write down the same money. It doesn't have the date nor the amounts of the request.
     pub fingerprint: String,
     /// The date the receipt would have. `null` while the one in the request isn't valid, and then
     /// `problems` says it.

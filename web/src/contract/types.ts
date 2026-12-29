@@ -1531,8 +1531,8 @@ export type Receipt = {
  */
 export type ReceiptCheck = {
   /**
-   * Of what was outstanding in each document, and of when something last changed it. Issuing takes it in `seen`,
-   * or two people could write down the same money. It doesn't have the date nor the amounts of the request.
+   * Of what was outstanding in each document, and of the receipts and notes that count for it. Issuing takes it
+   * in `seen`, or two people could write down the same money. It doesn't have the date nor the amounts of the request.
    */
   fingerprint: string,
   /**
