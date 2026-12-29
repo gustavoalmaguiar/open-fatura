@@ -911,6 +911,7 @@ fn vat_rows(document: &Document, reasons: &mut Vec<String>) -> Result<Rows, Issu
         "IVA corrigido",
         "Diferença",
     ];
+    // In a document from before, each line is already in cents, so both ways give the same.
     let mut carried = Carried {
         in_cents: !document.is_exact(),
         ..Carried::default()
