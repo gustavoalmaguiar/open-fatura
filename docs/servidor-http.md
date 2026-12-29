@@ -3,7 +3,7 @@
 > [!CAUTION]
 > **Este guia é só para desenvolver o programa, com dados inventados. Nenhuma empresa pode usar o que se instala assim, nem em formação**, porque nada do que se descarrega daqui está certificado pela AT. **Os documentos que fizeres não são faturas.** O que a AT respondeu está em [dúvidas 2.2 e 6.1](duvidas-at.md).
 
-Está em [`servidor/http`](../servidor/http/src/app.rs) e chama-se `open-fatura`. Recebe os pedidos do [contrato](contrato.md) e serve os ficheiros dos ecrãs. Deixa entrar as pessoas, deixa os administradores gerir quem está na empresa e os dados dela, grava clientes, artigos e rascunhos, mostra os documentos, faz os PDF, e passa, lista e anula recibos. **Nenhuma versão emite ainda**, porque nenhuma diz [quem a produz](#quem-produz-o-programa). Os recibos ainda não têm PDF. O que falta está [no fim](#o-que-falta-ligar).
+Está em [`servidor/http`](../servidor/http/src/app.rs) e chama-se `open-fatura`. Recebe os pedidos do [contrato](contrato.md) e serve os ficheiros dos ecrãs. Deixa entrar as pessoas, deixa os administradores gerir quem está na empresa e os dados dela, grava clientes, artigos e rascunhos, mostra os documentos, faz os PDF, e passa, lista e anula recibos. **Nenhuma versão emite ainda**, porque nenhuma diz [quem a produz](#quem-produz-o-programa). O que falta está [no fim](#o-que-falta-ligar).
 
 ## Experimentar
 
@@ -186,7 +186,7 @@ Uma variável começada por `OPEN_FATURA_` que o programa não conheça é recus
 - **Ninguém pede nem mostra uma palavra-passe.** Um código aparece uma só vez, e só num terminal. Nada disto se escreve nos argumentos, que qualquer pessoa na mesma máquina consegue ver.
 - **O NIF não se corrige depois**, nem o código de utilizador. Se o último algarismo do NIF não for o esperado, o comando avisa antes de continuar.
 - **Uma empresa é sempre inventada, e só serve para desenvolver.** Os documentos não são faturas, e nenhuma empresa verdadeira pode usar o programa, nem em formação ([dúvida 6.1](duvidas-at.md)).
-- **Todas as séries são de formação**, até o programa estar certificado. Uma série não se apaga nem muda, e o código nunca se repete na mesma empresa para o mesmo tipo de documento, nem noutro programa ([Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf), 1.8). Uma empresa inventada não tem outros programas, por isso o comando só confere as séries deste. Por agora, só há faturas (`FT`), notas de crédito (`NC`), notas de débito (`ND`) e recibos (`RG`). Para passar recibos é preciso uma série `RG`, que só se cria com este comando. Os recibos ainda não têm PDF.
+- **Todas as séries são de formação**, até o programa estar certificado. Uma série não se apaga nem muda, e o código nunca se repete na mesma empresa para o mesmo tipo de documento, nem noutro programa ([Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf), 1.8). Uma empresa inventada não tem outros programas, por isso o comando só confere as séries deste. Por agora, só há faturas (`FT`), notas de crédito (`NC`), notas de débito (`ND`) e recibos (`RG`). Para passar recibos é preciso uma série `RG`, que só se cria com este comando.
 - **Não comuniques nenhuma série à AT.** Antes do certificado não comunicamos nenhuma, nem de formação. É escolha nossa: a AT não respondeu a essa parte ([dúvida 6.2](duvidas-at.md)). O ATCUD leva o código que a AT dá ao comunicar. Em vez dele, o programa põe um que começa por `FORMACAO`, para ninguém o tomar por um da AT, e não aceita outro.
 - **Antes de `reset-access`, confirma por um meio em que confies que é mesmo a pessoa que o pede.** O que ele não resolve está em [base-de-dados.md](base-de-dados.md#entrar).
 
@@ -541,7 +541,7 @@ Entrar e mudar a palavra-passe dão um cookie novo, e sair apaga-o. Se o browser
 Vão para a saída de erros, uma linha por pedido, sem a hora, que quem os guarda acrescenta:
 
 ```text
-292aa19f-fa77-4cf2-8748-33c394cbf9e0 POST /app/companies/{company}/receipts/{id}/pdf 500 InternalError 1 ms: not connected yet: the PDF of receipts
+292aa19f-fa77-4cf2-8748-33c394cbf9e0 POST /app/companies/{company}/receipts/{id}/pdf 500 InternalError 1 ms: the printing program isn't available
 ```
 
 O primeiro valor é o `support_id` de um erro interno. O endereço é o da tabela, com `{company}` e `{id}` em vez dos valores. **Nada do que veio num pedido vai para os registos.** As funções de `log.rs` só aceitam textos do próprio programa ou da configuração, por isso uma mensagem do Postgres, que pode trazer a linha recusada com os dados de um cliente, não passa. De um `panic` fica só o ficheiro e a linha.
@@ -725,14 +725,10 @@ O programa compila-se com um perfil próprio, `servidor`. No `release`, um `pani
 
 Cada pedido tem o seu lugar em `answer`, em `app.rs`. Um que falte não compila. Ao ligar um, o teste `every_request_of_the_contract_has_an_answer` tem de passar a esperar a resposta dele. Os `expect(dead_code)` deixam de compilar quando já não fazem falta.
 
-| Pedidos | O que falta |
-|---|---|
-| `printReceipt` | O PDF de um recibo, que ainda não existe |
-
-E também:
+Todos os pedidos estão ligados. Falta ainda:
 
 - [os dados do produtor](#quem-produz-o-programa), sem os quais nada se emite;
-- um contacto de quem gere a instalação, configurado por quem a aloja, para o ecrã de entrada e as recusas que mandam falar com essa pessoa (`only_installation`, `code_for_oneself`, `company_stopped`, `key_reused`, `key_not_proved`). Por agora, os textos só dizem "quem gere esta instalação" ou "quem gere o programa";
+- um contacto de quem gere a instalação, configurado por quem a aloja, para o ecrã de entrada e as recusas que mandam falar com essa pessoa (`code_for_oneself`, `company_unavailable`, `company_stopped`, `key_reused`, `key_not_proved`). Por agora, os textos só dizem "quem gere esta instalação" ou "quem gere o programa";
 - recuperar para o programa as faturas passadas em impressos enquanto ele não podia emitir (Despacho, 2.4);
 - voltar a abrir uma empresa que parou. A lei só o permite depois de o produtor fazer o relato técnico, que se envia à AT pelo e-Balcão ([dúvida 4.5](duvidas-at.md)), e hoje o programa não consegue saber se foi ele que o fez: um comando que aceitasse qualquer texto servia para esconder uma alteração. Falta:
   - o produtor assinar cada relato, com uma chave que não seja a das faturas, a dizer a empresa e as falhas a que responde;

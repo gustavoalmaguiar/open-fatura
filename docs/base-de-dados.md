@@ -256,7 +256,9 @@ Anular um recibo segue as mesmas regras de uma fatura, e o que ele liquidou volt
 
 Calcular `document_balance` para cada fatura demorava segundos numa empresa grande. Por isso, a lista escolhe primeiro com uma só conta para a empresa toda, e só calcula ao pormenor as que mostra e as que têm o IVA corrigido por uma nota de débito. O teste `the_list_says_the_same_as_each_document` compara as duas contas.
 
-**Por agora**, um recibo só diz a retenção no total. Se liquidar duas faturas, não fica escrito quanto foi retido em cada uma, e isso já não se pode acrescentar depois de emitido. Também ainda não há PDF de um recibo, nem recibos no regime de IVA de caixa. Um desconto dado no pagamento, ou uns cêntimos que faltem, só se resolvem com uma nota de crédito.
+**Por agora**, um recibo só diz a retenção no total. Se liquidar duas faturas, não fica escrito quanto foi retido em cada uma, e isso já não se pode acrescentar depois de emitido. Também ainda não há recibos no regime de IVA de caixa. Um desconto dado no pagamento, ou uns cêntimos que faltem, só se resolvem com uma nota de crédito.
+
+**O papel de um recibo** diz que não serve de fatura (Despacho, 1.2), que documentos se pagaram e quanto de cada um neste recibo, que pode ser só uma parte. Depois do total, e sem o mudar, vem o que o cliente reteve, com um nome que ninguém altera (2.2.7), e quanto entrou. Cada meio de pagamento, com o seu dia, vai à parte: se forem tantos que não caibam na página do total, vêm antes dele, porque o total só pode estar na última (2.2.11). A lei em que a retenção se apoia é a pessoa quem a escreve, e vai à parte. Se ficou tudo retido, o papel diz que se receberam 0,00 €. Quem dispensa a retenção tem lá a frase que a lei manda escrever (Código do IRS, artigo 101.º-B, n.º 2). O resto é como nas faturas: só a primeira impressão é o original, e as outras dizem que não são.
 
 ## Encontrar alterações
 

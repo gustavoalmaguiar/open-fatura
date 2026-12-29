@@ -1688,15 +1688,6 @@ export const problems: Record<T.Code, T.Problem> = {
     "support_id": null,
     "to_confirm": []
   },
-  only_installation: {
-    "code": "only_installation",
-    "detail": "Não é possível mudar daqui o acesso desta pessoa. Peça-o a quem gere esta instalação do programa.",
-    "errors": [],
-    "retry_after": null,
-    "status": 403,
-    "support_id": null,
-    "to_confirm": []
-  },
   other_site: {
     "code": "other_site",
     "detail": "O pedido veio de outro endereço. Abra o programa no endereço habitual e tente outra vez.",
