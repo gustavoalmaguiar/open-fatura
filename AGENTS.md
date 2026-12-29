@@ -177,6 +177,8 @@ scripts/measure-export.py
 
 Os testes de `servidor/` criam um Postgres 18 temporário para cada teste e apagam-no no fim. Só precisam dos programas `initdb` e `postgres` no `PATH`. Não usam nenhuma base de dados que já exista.
 
+**Não lances os testes com `&` numa shell.** O que ela lança assim ignora o SIGINT, que é como um teste pede ao Postgres para parar. Se o pedido chegar antes de o Postgres o saber tratar, perde-se, e o teste espera até falhar.
+
 Motor no browser. Precisa do Chrome e de `cargo install wasm-bindgen-cli --version 0.2.131 --locked`. A versão tem de ser a mesma do `wasm-bindgen` em `motor/wasm/Cargo.toml`. O primeiro comando falha se o resultado passar de 300 KB comprimidos.
 
 ```sh
