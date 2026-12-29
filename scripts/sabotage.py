@@ -100,6 +100,8 @@ PROBLEMS = {
     STARTING + r"Postgres doesn't answer$": "POSTGRES DID NOT START, try fewer workers",
     # When a test starts it again.
     STARTING + r"Postgres didn't start in ": "POSTGRES DID NOT START, try fewer workers",
+    # When a test stops it.
+    STARTING + r"Postgres didn't stop in ": "POSTGRES DID NOT STOP, try fewer workers",
     # The tests say this one, in servidor/tests/common/mod.rs, when they didn't stop it themselves. Before the next
     # one, because a migration also fails when it ends in the middle.
     r"^the Postgres of this test ended by itself$": "POSTGRES STOPPED HALF WAY, try fewer workers",
@@ -107,6 +109,8 @@ PROBLEMS = {
     # more Postgres, and not only when its disk is full.
     r"\btoo many clients\b": "NO ROOM IN THE COMPUTER, try fewer workers",
     r"\bNo space left on device\b": "NO ROOM IN THE COMPUTER, try fewer workers",
+    # "remaining connection slots are reserved" isn't here on purpose. Each test has its own Postgres, so it doesn't
+    # come from the others: it's what some tests get when the program takes more connections than it should.
     STARTING + r".*\bExecuteMigration\(": "POSTGRES REFUSES THE MIGRATION",
     **{re.escape(text): problem for text, problem in LIST.get("PROBLEMS", {}).items()},
 }

@@ -146,7 +146,7 @@ Todas as noites, o GitHub corre na `main` uma de 7 partes da lista (`.github/wor
 
 - **Se disser `NOT CAUGHT`**, quase sempre falta um teste. A sabotagem também pode já não estragar nada. Se só apontasse para os testes errados, demorava mais, mas a suite inteira apanhava-a. O registo é público e só diz quantas escaparam. Para saber quais, corre a mesma parte no computador, sobre a `main` atualizada, com o `--part` que está no resumo. Depois de corrigir na `main`, repete essa noite, que corre a mesma parte com o código novo.
 - **Se o registo nomear alguma**, por exemplo com `DOES NOT COMPILE`, corrige essa entrada da lista e repete a noite.
-- **Se disser `POSTGRES DID NOT START`, `POSTGRES STOPPED HALF WAY` ou `NO ROOM IN THE COMPUTER`**, foi a máquina, mesmo que nomeie uma sabotagem. Repete a mesma noite, sem mexer na lista. **Se a mesma sabotagem der o mesmo duas vezes, não é a máquina:** corre-a sozinha no computador e vê porquê.
+- **Se disser `POSTGRES DID NOT START`, `POSTGRES DID NOT STOP`, `POSTGRES STOPPED HALF WAY` ou `NO ROOM IN THE COMPUTER`**, foi a máquina, mesmo que nomeie uma sabotagem. Repete a mesma noite, sem mexer na lista. **Se a mesma sabotagem der o mesmo duas vezes, não é a máquina:** corre-a sozinha no computador e vê porquê.
 - **Se não disser nada disso**, foi a máquina ou o site da AT. Repete também a mesma noite, porque a seguinte corre outra parte.
 
 ```sh

@@ -58,11 +58,15 @@ case "$code" in
     "no Postgres again") echo "test it_works ... FAILED"
         echo "thread 'it_works' (42) panicked at servidor/tests/common/mod.rs:253:37:"
         echo "Postgres didn't start in 10s. What each attempt said, and how many did: {}"; exit 101;;
+    "Postgres stays") echo "test it_works ... FAILED"
+        echo "thread 'it_works' (42) panicked at servidor/tests/common/mod.rs:252:17:"
+        echo "Postgres didn't stop in 20 s. It said: \\"\\". What is still there: []"; exit 101;;
     "too many clients"|"No space left on device") echo "test it_works ... FAILED"
         echo "4b1d POST /app/sign-in 500: sorry, $code already"; exit 101;;
     "says it in its log") echo "test it_works ... FAILED"
         echo "4b1d POST /app/sign-in 503 TryAgain: Postgres doesn't answer"
         echo "Postgres doesn't answer"
+        echo "FATAL:  remaining connection slots are reserved for roles with the SUPERUSER attribute"
         echo "could not compile: Os { code: 111, kind: ConnectionRefused }, ExecuteMigration(12), made.success()"
         echo "thread 'it_works' (42) panicked at servidor/http/src/tests.rs:337:9:"
         echo "Postgres doesn't answer"; exit 101;;
@@ -152,6 +156,7 @@ class Night(unittest.TestCase):
             "Postgres dies": "POSTGRES STOPPED HALF WAY",
             "bad migration": "POSTGRES REFUSES THE MIGRATION",
             "no Postgres again": "POSTGRES DID NOT START",
+            "Postgres stays": "POSTGRES DID NOT STOP",
             "too many clients": "NO ROOM IN THE COMPUTER",
             "No space left on device": "NO ROOM IN THE COMPUTER",
             "says nothing": "ERROR",

@@ -37,6 +37,7 @@ INSIDE = "\nmod tests {"
 # What scripts/sabotage.py says when it may go well another time.
 PASSING = (
     "POSTGRES DID NOT START",
+    "POSTGRES DID NOT STOP",
     "POSTGRES STOPPED HALF WAY",
     "NO ROOM IN THE COMPUTER",
     "THE TESTS ALREADY FAIL WITHOUT IT",
