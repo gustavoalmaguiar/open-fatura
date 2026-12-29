@@ -4,9 +4,10 @@
 
 mod common;
 
-use common::{ADMIN, APP, Company, producer, setup};
+use common::{ADMIN, APP, Company, IssueAsSeen, producer, setup};
 use open_fatura_servidor::{
-    IssueError, Issuer, Keys, ReceiptContent, ReceiptContentLine, ReceiptPayment, ReceiptRequest,
+    IssueError, Issuer, Keys, ReceiptContent, ReceiptContentLine, ReceiptContentPayment,
+    ReceiptRequest,
 };
 use sqlx::{Connection, Executor};
 use uuid::Uuid;
@@ -237,11 +238,11 @@ async fn what_was_received_is_not_owed() {
         date: Some(invoice.date.clone()),
         lines: vec![ReceiptContentLine {
             document_id: invoice.id,
-            amount: "100.00".into(),
+            received: "100.00".into(),
         }],
-        payments: vec![ReceiptPayment {
+        payments: vec![ReceiptContentPayment {
             mechanism: "TB".into(),
-            amount: "100.00".into(),
+            amount: Some("100.00".into()),
             date: invoice.date.clone(),
         }],
         withholdings: Vec::new(),
@@ -252,9 +253,10 @@ async fn what_was_received_is_not_owed() {
         session: &company.ana,
         receipt: Uuid::now_v7(),
         content: &content,
+        seen: None,
         confirmed: &[],
     };
-    it.issuer.issue_receipt(request).await.unwrap();
+    it.issuer.issue_as_seen(request).await.unwrap();
     let page = it
         .issuer
         .list_documents(company.id, &company.ana, None, None, 9);

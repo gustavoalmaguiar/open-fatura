@@ -9,8 +9,8 @@ mod producer;
 use open_fatura_motor::{IssuedDocument, PublicKey, SeriesVerifier, parse_decimal};
 use open_fatura_servidor::{
     CancelRequest, Cancellation, Checker, Code, CompanyDetails, Document,
-    DocumentWarning as Warning, IssueError, IssueRequest, Issuer, Keys, Producer, Session,
-    SigningProgram, create_company,
+    DocumentWarning as Warning, IssueError, IssueRequest, IssuedReceipt, Issuer, Keys, Producer,
+    ReceiptError, ReceiptRequest, Session, SigningProgram, create_company,
 };
 use open_fatura_servidor_protocol::signing::{SignRequest, listen};
 use open_fatura_testes::{Signer, key_to_keep, serve};
@@ -1388,4 +1388,42 @@ pub fn cancellation_hash(cancellation: &Cancellation) -> String {
     };
     let hash = Sha256::digest(serde_json::to_vec(&content).unwrap());
     hash.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// Most tests aren't about what someone saw before issuing a receipt.
+pub trait IssueAsSeen {
+    /// Issues it as if they had seen what there is now.
+    async fn issue_as_seen(
+        &self,
+        request: ReceiptRequest<'_>,
+    ) -> Result<IssuedReceipt, ReceiptError>;
+}
+
+impl IssueAsSeen for Issuer {
+    async fn issue_as_seen(
+        &self,
+        request: ReceiptRequest<'_>,
+    ) -> Result<IssuedReceipt, ReceiptError> {
+        let with = |seen| ReceiptRequest {
+            seen: Some(seen),
+            ..request
+        };
+        // Asking also finds what was changed, and stops the company. So it only asks if that is all that is missing, or
+        // nothing would prove that issuing finds it too.
+        match self.issue_receipt(with("")).await {
+            Err(ReceiptError::Changed) => {}
+            result => return result,
+        }
+        let ReceiptRequest {
+            company,
+            session,
+            receipt,
+            content,
+            ..
+        } = request;
+        let check = self.check_receipt(company, session, receipt, content).await;
+        // Someone else may have issued it in the meantime.
+        let seen = check.map(|it| it.fingerprint).unwrap_or_default();
+        self.issue_receipt(with(&seen)).await
+    }
 }

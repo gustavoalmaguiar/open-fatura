@@ -7,10 +7,10 @@
 
 mod common;
 
-use common::{ADMIN, Setup, checker, issuer, setup};
+use common::{ADMIN, IssueAsSeen, Setup, checker, issuer, setup};
 use open_fatura_servidor::{
     Document, ExportRequest, IssueError, Period, Receipt, ReceiptContent, ReceiptContentLine,
-    ReceiptError, ReceiptPayment, ReceiptRequest, ReceiptWarning,
+    ReceiptContentPayment, ReceiptError, ReceiptRequest, ReceiptWarning,
 };
 use open_fatura_servidor_protocol::signing::SignRequest;
 use sha2::{Digest, Sha256};
@@ -151,11 +151,11 @@ fn part(series: Uuid, invoice: &Document, amount: &str) -> ReceiptContent {
         date: Some(invoice.date.clone()),
         lines: vec![ReceiptContentLine {
             document_id: invoice.id,
-            amount: amount.into(),
+            received: amount.into(),
         }],
-        payments: vec![ReceiptPayment {
+        payments: vec![ReceiptContentPayment {
             mechanism: "TB".into(),
-            amount: amount.into(),
+            amount: Some(amount.into()),
             date: invoice.date.clone(),
         }],
         withholdings: Vec::new(),
@@ -169,6 +169,7 @@ fn request<'a>(it: &'a Setup, content: &'a ReceiptContent) -> ReceiptRequest<'a>
         session: &it.company.ana,
         receipt: Uuid::now_v7(),
         content,
+        seen: None,
         confirmed: &[ReceiptWarning::ClockBehind],
     }
 }
@@ -181,7 +182,7 @@ async fn receipts() -> (Setup, Uuid, Document) {
     for amount in ["1", "2"] {
         let content = part(series, &invoice, amount);
         let request = request(&it, &content);
-        it.issuer.issue_receipt(request).await.unwrap();
+        it.issuer.issue_as_seen(request).await.unwrap();
     }
     (it, series, invoice)
 }
@@ -192,7 +193,7 @@ async fn a_receipt_looks_at_each_receipt_of_the_invoice_before_the_next() {
     only_one(&it, "issued_receipt_json", "uuid", NOTHING, "as related").await;
     let issuer = issuer(&it.server, it.signing.key(), it.signing.program()).await;
     let content = part(series, &invoice, "3");
-    let result = issuer.issue_receipt(request(&it, &content)).await;
+    let result = issuer.issue_as_seen(request(&it, &content)).await;
     assert!(
         matches!(&result, Err(ReceiptError::Other(error)) if is_nothing(error)),
         "{result:?}"
@@ -272,7 +273,7 @@ async fn a_receipt_with_the_number_of_another_is_noticed() {
     let series = it.company.add_series(&mut it.app, "RG", "R").await;
     let invoice = it.issue().await;
     let content = part(series, &invoice, "0.01");
-    let first = it.issuer.issue_receipt(request(&it, &content)).await;
+    let first = it.issuer.issue_as_seen(request(&it, &content)).await;
     let first = first.unwrap().receipt;
     // Each one is signed with the one before it.
     let signer = it.signing.signer();

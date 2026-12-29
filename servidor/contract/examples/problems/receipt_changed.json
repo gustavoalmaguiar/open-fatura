@@ -1,0 +1,9 @@
+{
+  "status": 409,
+  "code": "receipt_changed",
+  "detail": "Alguma coisa mudou nestes documentos desde que reviu o recibo: outro recibo, uma nota ou uma anulação. Nada foi emitido. Veja o que falta receber antes de continuar.",
+  "errors": [],
+  "to_confirm": [],
+  "retry_after": null,
+  "support_id": null
+}

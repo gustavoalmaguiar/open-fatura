@@ -541,15 +541,15 @@ export const exportSaft = (entry: string, company: string, body: T.ExportSaft, s
   })
 
 /**
- * What is wrong with a receipt, what has to be confirmed, and its totals. It takes what `IssueReceipt`
- * takes.
+ * What is wrong with a receipt, what has to be confirmed, its totals and what would still be outstanding. It takes
+ * what `IssueReceipt` takes.
  */
 export const checkReceipt = (entry: string, company: string, id: string, body: T.ReceiptContent, signal?: AbortSignal) =>
   call<T.ReceiptCheck>()({
     method: 'POST',
     address: path`/app/companies/${company}/receipts/${id}/check`,
     statuses: [200],
-    fields: ['date', 'problems', 'warnings', 'to_confirm', 'totals'],
+    fields: ['fingerprint', 'date', 'problems', 'warnings', 'to_confirm', 'lines', 'totals'],
     errors: ['signed_out', 'other_entry', 'must_change_password', 'not_found', 'already_issued', 'company_stopped'],
     entry, body, signal,
   })
@@ -557,7 +557,8 @@ export const checkReceipt = (entry: string, company: string, id: string, body: T
 /**
  * The screen chooses the identifier when someone starts to write down what was received, and it's
  * always the same one until there is a receipt. Asking again with the same content gives the same
- * receipt, and with another content it's `already_issued`. If an answer gets lost, no refusal
+ * receipt, and with another content it's `already_issued`. With the same one, nobody looks at `seen`: it
+ * was this receipt that changed what is outstanding. If an answer gets lost, no refusal
  * afterwards proves that nothing was issued. Only the receipt proves that it was.
  */
 export const issueReceipt = (entry: string, company: string, id: string, body: T.ReceiptContent, signal?: AbortSignal) =>
@@ -566,7 +567,7 @@ export const issueReceipt = (entry: string, company: string, id: string, body: T
     address: path`/app/companies/${company}/receipts/${id}/issue`,
     statuses: [200],
     fields: ['id', 'series_id', 'document_number', 'atcud', 'date', 'system_entry_date', 'user_code', 'training', 'customer', 'lines', 'payments', 'withholdings', 'waives_withholding', 'totals', 'cancellation', 'original_printed'],
-    errors: ['signed_out', 'other_entry', 'must_change_password', 'not_allowed', 'not_found', 'already_issued', 'needs_confirmation', 'company_stopped', 'no_producer', 'invalid_receipt', 'signing_unavailable', 'key_reused', 'key_not_proved'],
+    errors: ['signed_out', 'other_entry', 'must_change_password', 'not_allowed', 'not_found', 'already_issued', 'receipt_changed', 'needs_confirmation', 'company_stopped', 'no_producer', 'invalid_receipt', 'signing_unavailable', 'key_reused', 'key_not_proved'],
     entry, id, body, signal,
   })
 

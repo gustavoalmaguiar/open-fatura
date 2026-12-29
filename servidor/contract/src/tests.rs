@@ -10,7 +10,7 @@ use open_fatura_motor as motor;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 use std::{env, fs};
@@ -327,13 +327,18 @@ fn codes() -> String {
         ..Code::InvalidFields.into()
     };
     format!(
-        "{HEADER}import type {{ Code, Problem }} from './types.ts'\n\n\
+        "{HEADER}import type {{ Code, Problem, WithholdingKind }} from './types.ts'\n\n\
          /** What any request can have for an answer. */\n\
          export const commonCodes = {} as const satisfies readonly Code[]\n\n\
          /** What the server says about a text that isn't whole. It still needs the field. */\n\
-         export const invalidCharacters: Problem & {{ code: 'invalid_fields' }} = {}\n",
+         export const invalidCharacters: Problem & {{ code: 'invalid_fields' }} = {}\n\n\
+         /** The laws that a customer withholds tax by. The rate only helps, over the amount without VAT, and is\n \
+         * the one of the mainland on 28 December 2026. `null` is one that isn't shown. */\n\
+         export const withholdingLaws = {} as const satisfies readonly {{\n  name: string\n  \
+         kind: WithholdingKind\n  description: string\n  percent: string | null\n}}[]\n",
         list(COMMON_ERRORS.iter().map(|code| code_name(*code))),
         serde_json::to_string_pretty(&json!(problem)).unwrap(),
+        serde_json::to_string_pretty(&WITHHOLDING_LAWS).unwrap(),
     )
 }
 
@@ -806,6 +811,10 @@ fn bodies() -> Vec<(Request, Value)> {
         body["correction"] = correction;
         (Request::SaveNote, body)
     }));
+    // The person only writes what was received of each document.
+    let mut body = example(Request::CheckReceipt)["body"].clone();
+    body["payments"] = json!([{ "mechanism": "TB", "amount": null, "date": "2026-12-28" }]);
+    all.push((Request::CheckReceipt, body));
     all
 }
 
@@ -1389,6 +1398,26 @@ fn decimal(value: &Value) -> motor::Decimal {
     motor::parse_decimal(value.as_str().unwrap()).unwrap()
 }
 
+/// What each line of a request settles: what was received, and what was withheld of the same document.
+fn with_settled(content: &Value) -> Vec<motor::Decimal> {
+    let line = |line: &Value| {
+        let of_line = |it: &&Value| it["document_id"] == line["document_id"];
+        let withheld = content["withholdings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(of_line);
+        let withheld: motor::Decimal = withheld.map(|it| decimal(&it["amount"])).sum();
+        decimal(&line["received"]) + withheld
+    };
+    content["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(line)
+        .collect()
+}
+
 #[test]
 fn what_was_received_and_withheld_is_what_was_settled() {
     let [checked, issued] = [Request::CheckReceipt, Request::IssueReceipt].map(example);
@@ -1398,17 +1427,35 @@ fn what_was_received_and_withheld_is_what_was_settled() {
     let mut content = issued["body"].clone();
     content["date"] = Value::Null;
     content["confirmed"] = json!([]);
+    // And what was outstanding is still what the person saw.
+    assert_eq!(content["seen"], checked["answer"]["fingerprint"]);
+    content["seen"] = Value::Null;
     assert_eq!(checked["body"], content);
+    let settled = with_settled(&content);
+    for (line, settled) in checked["answer"]["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip(settled)
+    {
+        assert_eq!(decimal(&line["settled"]), settled);
+    }
 
     let receipts = [
         issued["answer"].clone(),
         example(Request::GetReceipt)["answer"].clone(),
     ];
-    for receipt in [issued["body"].clone()].iter().chain(&receipts) {
+    let shown = |it: &Value| decimal(&it["amount"]);
+    let shown: Vec<_> = receipts[0]["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(shown)
+        .collect();
+    assert_eq!(shown, with_settled(&content));
+    for receipt in receipts {
         let settled = sum(&receipt["payments"]) + sum(&receipt["withholdings"]);
         assert_eq!(settled, sum(&receipt["lines"]));
-    }
-    for receipt in receipts {
         let totals = &receipt["totals"];
         assert_eq!(decimal(&totals["total"]), sum(&receipt["lines"]));
         assert_eq!(decimal(&totals["received"]), sum(&receipt["payments"]));
@@ -1660,7 +1707,7 @@ fn a_date_out_of_order_says_which_one() {
 /// People write amounts with a comma. Programs don't.
 #[test]
 fn an_amount_in_a_text_has_a_comma() {
-    let problem = FieldProblem::in_line(1, "amount", FieldCode::MoreThanOutstanding);
+    let problem = FieldProblem::in_line(1, "received", FieldCode::MoreThanOutstanding);
     let problem = problem.with_value("1230.50");
     assert!(
         problem.detail.contains("1230,50 euros"),
@@ -1683,7 +1730,7 @@ fn saft_takes_every_payment_and_withholding() {
         document_date: "2026-12-28",
         amount: motor::Decimal::ONE,
     };
-    let takes = |mechanism: &str, kind: &str| {
+    let takes = |mechanism: &str, kind: &str, description: &str| {
         let receipt = motor::saft::Receipt {
             number: "RG A/1",
             atcud: "ABCD1234-1",
@@ -1706,7 +1753,7 @@ fn saft_takes_every_payment_and_withholding() {
             }],
             withholdings: &[motor::saft::Withholding {
                 kind,
-                description: "Artigo 101.º do Código do IRS",
+                description,
                 amount: motor::Decimal::ONE,
             }],
         };
@@ -1730,13 +1777,48 @@ fn saft_takes_every_payment_and_withholding() {
         ExtraSalary,
     ];
     for mechanism in mechanisms {
-        assert!(takes(&name(json!(mechanism)), "IRS"), "{mechanism:?}");
+        assert!(takes(&name(json!(mechanism)), "IRS", "x"), "{mechanism:?}");
     }
     use WithholdingKind::*;
     for kind in [Personal, Corporate, StampDuty] {
-        assert!(takes("TB", &name(json!(kind))), "{kind:?}");
+        assert!(takes("TB", &name(json!(kind)), "x"), "{kind:?}");
     }
-    assert!(!takes("XX", "IRS") && !takes("TB", "IVA"));
+    assert!(!takes("XX", "IRS", "x") && !takes("TB", "IVA", "x"));
+    // Up to 60 characters (4.4.4.16.2).
+    assert!(!takes("TB", "IRS", &"é".repeat(61)));
+    for law in WITHHOLDING_LAWS {
+        assert!(
+            takes("TB", &name(json!(law.kind)), law.description),
+            "{law:?}"
+        );
+    }
+}
+
+/// The names are what the screens have a text for, and the law has to be the one of the tax.
+#[test]
+fn each_law_is_of_its_tax() {
+    let names: BTreeSet<_> = WITHHOLDING_LAWS.iter().map(|it| it.name).collect();
+    let descriptions: BTreeSet<_> = WITHHOLDING_LAWS.iter().map(|it| it.description).collect();
+    assert_eq!(
+        [names.len(), descriptions.len()],
+        [WITHHOLDING_LAWS.len(); 2]
+    );
+    for law in WITHHOLDING_LAWS {
+        let code = match law.kind {
+            WithholdingKind::Personal => "Artigo 101.º, n.º 1, alínea ",
+            WithholdingKind::Corporate => "Artigo 94.º, n.º 1, alínea ",
+            WithholdingKind::StampDuty => panic!("{law:?}"),
+        };
+        assert!(law.description.starts_with(code), "{law:?}");
+        let tax = json!(law.kind);
+        let tax = format!("do Código do {}", tax.as_str().unwrap());
+        assert!(law.description.ends_with(&tax), "{law:?}");
+        let percent = law.percent.map(|it| motor::parse_decimal(it).unwrap());
+        assert!(percent.is_none_or(|it| it > motor::Decimal::TEN));
+    }
+    // It may depend on the income from 2027 on, so nobody shows one.
+    let of_professions = WITHHOLDING_LAWS.iter().find(|it| it.name == "profession");
+    assert_eq!(of_professions.unwrap().percent, None);
 }
 
 /// The names here have to be the ones that the engine, SAF-T and the database use.
