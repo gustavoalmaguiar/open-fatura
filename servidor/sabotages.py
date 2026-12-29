@@ -5,7 +5,8 @@ put there, and the tests to try first.
 Whoever adds a protection adds its entry. Some old rules still have none, such as the foreign keys
 and part of the permissions.
 
-If a migration replaces a function, the entries about it have to point to the new one.
+If a migration replaces something, the entries about it have to point to the new one. Breaking the old one breaks
+nothing, and scripts/sabotaged_migrations.py finds those.
 """
 
 # Whose tests run for every entry that has none of its own.
@@ -20,6 +21,20 @@ PACKAGES = [
 
 # Its number can still change until it is in `main`.
 PEOPLE = "servidor/migrations/0015_people.sql"
+
+# These change a migration, but not the database that it leaves: they are about what it asks for before it starts, or
+# about the rows of older versions. So a test has to migrate to notice them.
+ONLY_WHILE_MIGRATING = {
+    "superuser accounts",
+    "accounts missing",
+    "owner inherits from the access account",
+    "access accounts with too many privileges",
+    "access account connects",
+    "someone else belongs to the access account",
+    "time of the older drafts lost",
+    "older draft from the future",
+    "nobody knows which keys there were",
+}
 
 SABOTAGES = [
     # Issuing
@@ -96,7 +111,7 @@ SABOTAGES = [
     ("database accepts no draft", "servidor/migrations/0012_keys.sql", "raise exception 'the document needs a draft' using errcode = 'restrict_violation';", "null;", ["--test", "issuing"]),
     ("draft stays", "servidor/migrations/0012_keys.sql", "delete from drafts where company_id = current_company() and id = document.id;", "perform from drafts where company_id = current_company() and id = document.id;", ["--test", "cancelling"]),
     ("customer change ignored", "servidor/migrations/0012_keys.sql", "raise exception 'the customer changed' using errcode = 'serialization_failure';", "null;", ["--test", "failures"]),
-    ("anyone can issue", "servidor/migrations/0002_issue.sql", "revoke execute on function issue_document from public;\n", "", ["--test", "issuing"]),
+    ("anyone can issue", "servidor/migrations/0012_keys.sql", "revoke execute on function issue_document from public;\n", "", ["--test", "issuing"]),
     ("company left in the connection", "servidor/src/issue.rs", "select set_config('open_fatura.company_id', $1, true)", "select set_config('open_fatura.company_id', $1, false)", ["--test", "issuing"]),
     ("company isn't a parameter", "servidor/src/issue.rs", "sqlx::query(\"select set_config('open_fatura.company_id', $1, true)\")\n        .bind(company.to_string())", "sqlx::query(AssertSqlSafe(format!(\"select set_config('open_fatura.company_id', '{company}', true)\")))", ["--test", "issuing"]),
     ("draft not locked", "servidor/migrations/0004_correct.sql", "from drafts where company_id = current_company() and id = p_draft for update;", "from drafts where company_id = current_company() and id = p_draft;", ["--test", "failures"]),
@@ -919,7 +934,7 @@ SABOTAGES = [
     ("log without the session", "servidor/migrations/0008_people_issue.sql", "    new.session_id := current_session_id();\n", "", ["--test", "cancelling"]),
     ("issuing isn't logged", "servidor/migrations/0008_people_issue.sql", "create trigger logs_who_issued after insert on documents\n    for each row execute function log_issue();\n", "", ["--test", "cancelling"]),
     ("daily check reads the customers", "servidor/migrations/0008_people_issue.sql", "grant select on series, documents,", "grant select on customers, series, documents,", ["--test", "protections"]),
-    ("daily check issues", "servidor/migrations/0008_people_issue.sql", "grant insert (company_id, id, problem) on integrity_failures to open_fatura_checks;", "grant insert (company_id, id, problem) on integrity_failures to open_fatura_checks;\ngrant execute on function issue_document to open_fatura_checks;", ["--test", "protections"]),
+    ("daily check issues", "servidor/migrations/0012_keys.sql", "grant execute on function issue_document to open_fatura_app;", "grant execute on function issue_document to open_fatura_app, open_fatura_checks;", ["--test", "protections"]),
     ("daily check closes failures", "servidor/migrations/0008_people_issue.sql", "grant insert (company_id, id, problem) on integrity_failures to open_fatura_checks;", "grant insert (company_id, id, problem), update on integrity_failures to open_fatura_checks;", ["--test", "protections"]),
     ("an error stops the daily check", "servidor/src/integrity.rs", "let result = self.verify(company).await;", "let result = Ok(self.verify(company).await.map_err(|_| sqlx::Error::PoolClosed)?);", ["--test", "issuing"]),
     ("checks with any account", "servidor/src/integrity.rs", "        refuse_privileges(&pool).await?;\n", "", ["--test", "issuing"]),
@@ -931,7 +946,7 @@ SABOTAGES = [
     ("a table that readers change", "servidor/migrations/0008_people_issue.sql", "tablename not in ('audit_log', 'integrity_failures')", "tablename not in ('audit_log', 'integrity_failures', 'products')", ["--test", "protections"]),
     ("readers issue", "servidor/migrations/0008_people_issue.sql", "    perform may_write();\n    if new.user_code", "    if new.user_code", ["--test", "saft"]),
     ("readers can't export", "servidor/src/saft.rs", "(current_session()).role in ('admin', 'reader')", "(current_session()).role = 'admin'", ["--test", "saft"]),
-    ("signed out looks like nothing there", "servidor/src/access.rs", "             select session_code() from chosen where session is not null", "             select session from chosen where session is not null", ["--test", "issuing"]),
+    ("signed out looks like nothing there", "servidor/src/access.rs", "             select session_code() from chosen where session is not null", "             select session from chosen where session is not null", ["--test", "asking"]),
     ("codes outlive an expired password", "servidor/migrations/0007_access.sql", "    perform demand_new_password(person);\n", "    update sign_ins set must_change = true where user_id = person;\n    perform end_sessions(person);\n", ["--test", "access"]),
     ("codes outlive a required password", "servidor/migrations/0007_access.sql", "    perform demand_new_password(p_user);\n", "    update sign_ins set must_change = true where user_id = p_user;\n    perform end_sessions(p_user);\n", ["--test", "access"]),
     ("an offer ends the code of the installation", "servidor/migrations/0007_access.sql", "        where company_id = current_company() and user_id = p_user and used_at is null;\n    perform log_admin('offered", "        where user_id = p_user and used_at is null;\n    perform log_admin('offered", ["--test", "access"]),
