@@ -17,6 +17,7 @@ use crate::issue::{
 };
 use crate::note::{NoteCorrection, debit_notes};
 use crate::problem::{FieldProblem, ProblemCode, check_letters, decimal, text_in};
+use crate::reading::InvoiceAfter;
 use crate::records::{customer_problems, customer_warnings, product_problems};
 use crate::warning::{DocumentWarning, free_lines, unusual_rates};
 use crate::writing::{DraftContent, DraftError, LineContent, OpenDraft};
@@ -48,6 +49,8 @@ pub struct DraftCheck {
     pub lines: Vec<LineAmounts>,
     /// `None` until every line can be added up, and while a note asks for more than what is left.
     pub totals: Option<DraftTotals>,
+    /// Only in a note with totals. Whoever only issues doesn't ask for it.
+    pub invoice_after: Option<InvoiceAfter>,
 }
 
 /// What the document would charge.
@@ -117,7 +120,16 @@ impl Issuer {
             }
             again = false;
         };
-        let (_, check) = self.check_open(tx, company, open, series).await?;
+        let kind = series.kind.clone();
+        let (mut tx, mut check) = self.check_open(tx, company, open, series).await?;
+        if let Some(invoice) = &check.draft.shown.corrects
+            && let Some(gross) = check
+                .totals
+                .as_ref()
+                .and_then(|it| parse_decimal(&it.gross))
+        {
+            check.invoice_after = InvoiceAfter::read(&mut tx, invoice.id, &kind, gross).await?;
+        }
         Ok(check)
     }
 
@@ -245,6 +257,7 @@ impl Issuer {
                 }
             }),
             lines,
+            invoice_after: None,
             draft: open,
         };
         Ok((tx, check))

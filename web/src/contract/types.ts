@@ -602,6 +602,11 @@ export type DraftCheck = {
    * `null` while they can't be calculated, and in a note with a line that asks for more than what is left.
    */
   totals: Totals | null,
+  /**
+   * Only in a note. `null` in an invoice, without `totals`, and if what it corrects isn't an invoice that still
+   * counts.
+   */
+  invoice_after: InvoiceAfter | null,
 };
 
 /**
@@ -951,6 +956,28 @@ export type InvitePerson = {
    * `reader` for an accountant (docs/contrato.md).
    */
   role: Role,
+};
+
+/**
+ * What an invoice would have if the note was issued now, with what was received and with the notes that still count.
+ * It's the same that anyone reads after issuing it. `fingerprint` doesn't change with what someone receives in the
+ * meantime, so then this can be another.
+ */
+export type InvoiceAfter = {
+  /**
+   * The invoice less its credit notes, plus its debit notes. What was received doesn't change it.
+   */
+  total: Decimal,
+  /**
+   * Of the invoice, as `Document` will say it. The same for `to_return`.
+   */
+  outstanding: Decimal,
+  to_return: Decimal,
+  /**
+   * What is still to be received in all of its debit notes. Each one is received by itself, and isn't in
+   * `outstanding`.
+   */
+  outstanding_in_debit_notes: Decimal,
 };
 
 export type IssueDraft = {

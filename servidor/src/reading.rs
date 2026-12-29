@@ -7,6 +7,7 @@ use crate::document::Issued;
 use crate::integrity::{Problem, Stored};
 use crate::issue::{IssueError, Issuer, refuse};
 use crate::list::DocumentReference;
+use open_fatura_motor::{Decimal, parse_decimal, to_cents};
 use sqlx::postgres::PgConnection;
 use sqlx::types::Json;
 use sqlx::{AssertSqlSafe, Row};
@@ -72,6 +73,93 @@ pub(crate) const OWED: &str = "
         select c.document_id from cancellations c
         where c.company_id = current_company() and c.document_id = d.id
     ) is null then d.id end) as b";
+
+/// What an invoice would have after a note that isn't issued yet. All of it can be read afterwards: the total is the one
+/// of the invoice and of its notes together, and the others are what [`Issuer::document`] says of each document.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InvoiceAfter {
+    pub total: String,
+    /// Of the invoice, like the next one.
+    pub outstanding: String,
+    pub to_return: String,
+    /// Each debit note is received by itself, and this is of all of them.
+    pub outstanding_in_debit_notes: String,
+}
+
+impl InvoiceAfter {
+    /// After a note of this type and total. `None` if it isn't a note, or if what it corrects isn't an invoice that still
+    /// counts.
+    pub(crate) async fn read(
+        tx: &mut PgConnection,
+        invoice: Uuid,
+        kind: &str,
+        gross: Decimal,
+    ) -> Result<Option<Self>, sqlx::Error> {
+        // Safe, because the text is always written in the code.
+        let row = sqlx::query(AssertSqlSafe(format!(
+            "select owed.outstanding, owed.to_return, array[
+                 d.gross + n.changed, n.of_vat, n.of_prices
+             ]::text[] as amounts
+             from documents d cross join lateral ({OWED}) as owed
+                 cross join lateral (
+                     select coalesce(
+                             sum(case when is_credit_note(n.document_number) then -n.gross else n.gross end), 0.00
+                         ) as changed,
+                         coalesce(sum(b.outstanding) filter (where t.id is not null), 0.00) as of_vat,
+                         coalesce(sum(b.outstanding) filter (where t.id is null), 0.00) as of_prices
+                     from active_notes(d.id) n
+                         left join settled_together(d.id) t on t.id = n.id
+                         left join lateral document_balance(
+                             case when not is_credit_note(n.document_number) then n.id end
+                         ) b on true
+                 ) as n
+             where d.company_id = current_company() and d.id = $1
+                 and split_part(d.document_number, ' ', 1) not in ('NC', 'ND')"
+        )))
+        .bind(invoice)
+        .fetch_optional(tx)
+        .await?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        let amounts: Vec<String> = row.try_get("amounts")?;
+        let own = [row.try_get("outstanding")?, row.try_get("to_return")?];
+        let read = |it: &String| parse_decimal(it);
+        let amounts: Option<Vec<_>> = own.iter().chain(&amounts).map(read).collect();
+        let amounts = amounts.and_then(|it| <[_; 5]>::try_from(it).ok());
+        let [outstanding, to_return, total, of_vat, of_prices] =
+            amounts.ok_or_else(|| sqlx::Error::Decode("not an amount".into()))?;
+        let [total, outstanding, to_return, debits] = match kind {
+            // It takes the same as in `document_balance`, where every correction of VAT came before it: first what is
+            // outstanding in those, and then in the invoice. The rest is to give back.
+            "NC" => {
+                let from_vat = gross.min(of_vat);
+                let from_invoice = (gross - from_vat).min(outstanding);
+                [
+                    total - gross,
+                    outstanding - from_invoice,
+                    to_return + gross - from_vat - from_invoice,
+                    of_vat - from_vat + of_prices,
+                ]
+            }
+            // It's owed by itself, and changes nothing in the invoice.
+            "ND" => [
+                total + gross,
+                outstanding,
+                to_return,
+                of_vat + of_prices + gross,
+            ],
+            _ => return Ok(None),
+        }
+        .map(|it| to_cents(it).to_string());
+        Ok(Some(Self {
+            total,
+            outstanding,
+            to_return,
+            outstanding_in_debit_notes: debits,
+        }))
+    }
+}
 
 /// Whether someone pays a document. Nobody pays a credit note, or what was cancelled.
 pub(crate) fn is_paid(kind: &str, is_cancelled: bool) -> bool {

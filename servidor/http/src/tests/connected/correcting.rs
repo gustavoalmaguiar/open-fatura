@@ -24,6 +24,17 @@ async fn issue(ana: &mut Browser<'_>, draft: Uuid) -> Value {
     let amounts: Vec<_> = lines.map(|it| it["amounts"].clone()).collect();
     assert_eq!(json!(amounts), check["lines"]);
     assert_eq!(issued["totals"], check["totals"]);
+    let after = &check["invoice_after"];
+    match issued["corrects"]["id"].as_str() {
+        Some(invoice) => {
+            let shown = ana.gets(Request::GetDocument, invoice.parse().unwrap());
+            let shown = shown.await;
+            for name in ["outstanding", "to_return"] {
+                assert_eq!(after[name], shown[name], "{name}");
+            }
+        }
+        None => assert_eq!(after, &Value::Null),
+    }
     issued
 }
 

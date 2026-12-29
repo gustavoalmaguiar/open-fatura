@@ -105,6 +105,8 @@ impl Notes {
         let totals = checked.totals.unwrap();
         assert_eq!(totals.lines_add_up, document.lines_add_up());
         assert_eq!(totals.settled, document.settled());
+        let after = self.it.invoice_as_read(self.invoice).await;
+        assert_eq!(checked.invoice_after, Some(after));
         document
     }
 

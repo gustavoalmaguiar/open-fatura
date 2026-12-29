@@ -429,7 +429,7 @@ export const checkDraft = (entry: string, company: string, id: string, signal?: 
     method: 'POST',
     address: path`/app/companies/${company}/drafts/${id}/check`,
     statuses: [200],
-    fields: ['revision', 'fingerprint', 'date', 'problems', 'warnings', 'to_confirm', 'lines', 'totals'],
+    fields: ['revision', 'fingerprint', 'date', 'problems', 'warnings', 'to_confirm', 'lines', 'totals', 'invoice_after'],
     errors: ['signed_out', 'other_entry', 'must_change_password', 'not_found', 'draft_deleted', 'draft_issued', 'company_stopped'],
     entry, signal,
   })

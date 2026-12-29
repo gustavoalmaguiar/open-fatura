@@ -1024,6 +1024,25 @@ pub struct DraftCheck {
     pub lines: Vec<LineAmounts>,
     /// `null` while they can't be calculated, and in a note with a line that asks for more than what is left.
     pub totals: Option<Totals>,
+    /// Only in a note. `null` in an invoice, without `totals`, and if what it corrects isn't an invoice that still
+    /// counts.
+    pub invoice_after: Option<InvoiceAfter>,
+}
+
+/// What an invoice would have if the note was issued now, with what was received and with the notes that still count.
+/// It's the same that anyone reads after issuing it. `fingerprint` doesn't change with what someone receives in the
+/// meantime, so then this can be another.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct InvoiceAfter {
+    /// The invoice less its credit notes, plus its debit notes. What was received doesn't change it.
+    pub total: Decimal,
+    /// Of the invoice, as `Document` will say it. The same for `to_return`.
+    pub outstanding: Decimal,
+    pub to_return: Decimal,
+    /// What is still to be received in all of its debit notes. Each one is received by itself, and isn't in
+    /// `outstanding`.
+    pub outstanding_in_debit_notes: Decimal,
 }
 
 /// What a line shows for its amount, already rounded: the same in the check of a draft, in the document and in
