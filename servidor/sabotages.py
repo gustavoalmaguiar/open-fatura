@@ -359,6 +359,7 @@ SABOTAGES = [
     ("receipt with another code for its customer", "servidor/src/saft.rs", "                receipt.customer_code = customer_id(receipt.customer_id, &receipt.customer());\n", "                receipt.customer_code = receipt.customer_code.clone();\n", ["--test", "saft"]),
     ("invoice says that a cancelled receipt paid it", "servidor/src/saft.rs", "l.document_id = d.id and not exists (\n                             select from receipt_cancellations rc\n                             where rc.company_id = current_company() and rc.receipt_id = r.id\n                         )", "l.document_id = d.id", ["--test", "saft"]),
     ("invoice says who was paid, although some was withheld", "servidor/src/saft.rs", "'amount', of_this.amount::text,", "'amount', l.amount::text,", ["--test", "saft"]),
+    ("invoice without tax loses how it was paid", "servidor/src/saft.rs", "select l.amount - coalesce(sum(w.amount), 0.00) as amount", "select l.amount - sum(w.amount) as amount", ["--test", "saft"]),
     ("invoice takes what was withheld of the others", "servidor/src/saft.rs", "                                     and w.document_id = d.id\n                             ) of_this", "                             ) of_this", ["--test", "saft"]),
     ("invoice says that nothing was paid", "servidor/src/saft.rs", " = 1 and of_this.amount > 0\n", " = 1\n", ["--test", "saft"]),
     ("receipt of a debit note brings back the old address", "servidor/src/saft.rs", "select r.id, invoice_of(d.id) as invoice", "select r.id, d.id as invoice", ["--test", "saft"]),

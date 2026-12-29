@@ -13,6 +13,7 @@ use open_fatura_servidor::{
     Period, Producer, Receipt, ReceiptContent, ReceiptContentLine, ReceiptContentPayment,
     ReceiptRequest, ReceiptWarning, ReceiptWithholding, Role, Session, SessionLimits,
 };
+use sha2::{Digest, Sha256};
 use sqlx::{AssertSqlSafe, Executor, PgConnection, Row};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -1455,6 +1456,32 @@ async fn an_invoice_says_how_it_was_paid() {
         ["", ""],
     ];
     assert_eq!(paid(&text), expected);
+}
+
+/// Someone may export the same month again. The hash is of what the file had before it could say what was withheld of each
+/// document: the totals of the two invoices, and then the table of the receipts.
+#[tokio::test]
+async fn a_receipt_without_tax_is_in_the_file_as_it_always_was() {
+    let mut it = setup().await;
+    let series = it.company.add_series(&mut it.app, "RG", "R").await;
+    let first = issue(&mut it, "2026-01-10", "").await;
+    let second = issue(&mut it, "2026-01-11", "").await;
+    let lines = [(&first, "10.00"), (&second, "20.50")];
+    let receipt = receive(&it, series, "2026-01-12", &lines, &["TB 30.50"]).await;
+    let (_, text) = export(&it, month(1)).await.unwrap();
+    let mut parts = all(all(&text, "SalesInvoices")[0], "DocumentTotals");
+    parts.push(all(&text, "Payments")[0]);
+    // These are never the same.
+    let parts = parts
+        .join("\0")
+        .replace(&receipt.system_entry_date, "{time}")
+        .replace(all(&text, "CustomerID")[0], "{customer}");
+    let hash: String = Sha256::digest(&parts)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    let expected = "b43e0d1312ed14cb9499cdbf9960ca88961afd7ce03f2c1246e8857c28711312";
+    assert_eq!(hash, expected, "{parts}");
 }
 
 /// The invoice is of the month before (4.4.4.14.2.1). The customer still has to be in the file (2747).
