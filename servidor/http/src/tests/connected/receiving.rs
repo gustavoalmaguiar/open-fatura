@@ -132,7 +132,7 @@ async fn an_invoice_is_received_in_two_receipts() {
     );
 
     // The invoice can't go before its receipts, and only an administrator cancels them.
-    let cancel = json!({"reason": "Valor errado", "original_recovered": true, "confirmed": []});
+    let cancel = json!({"reason": "Valor errado", "original_printed": false, "original_recovered": false, "confirmed": []});
     let got = ana
         .ask_about(Request::CancelReceipt, first, cancel.clone())
         .await;
@@ -318,13 +318,19 @@ async fn cancelling_a_receipt_says_all_that_is_missing() {
         ("original_not_recovered", "/original_recovered"),
     ];
     let other = it.it.issue().await;
+    for takes in [
+        server.company.takes_receipt(id),
+        server.company.takes_original(other.id),
+    ] {
+        server.company.run(&mut it.it.app, &takes).await.unwrap();
+    }
     for (request, id, reason, recovered, expected) in [
         (Request::CancelDocument, other.id, " ", false, &both[..]),
         (Request::CancelReceipt, id, " ", false, &both[..]),
         (Request::CancelReceipt, id, " ", true, &both[..1]),
         (Request::CancelReceipt, id, "Engano", false, &both[1..]),
     ] {
-        let cancel = json!({"reason": reason, "original_recovered": recovered, "confirmed": []});
+        let cancel = json!({"reason": reason, "original_printed": true, "original_recovered": recovered, "confirmed": []});
         let got = chefe.ask_about(request, id, cancel).await;
         let problem = got.refuses(request, Code::InvalidFields);
         assert_eq!(told(&errors(&problem)), expected);
@@ -373,7 +379,7 @@ async fn whoever_only_reads_passes_no_receipts() {
         assert_eq!(printed["file_name"], json!("RG-R-1.pdf"));
         assert!(printed["pdf"].as_str().unwrap().starts_with("JVBERi0"));
     }
-    let cancel = json!({"reason": "x", "original_recovered": true, "confirmed": []});
+    let cancel = json!({"reason": "x", "original_printed": true, "original_recovered": true, "confirmed": []});
     let got = conta.ask_about(Request::CancelReceipt, id, cancel).await;
     got.refuses(Request::CancelReceipt, Code::NotAllowed);
     let got = conta

@@ -5,7 +5,8 @@ put there, and the tests to try first.
 Whoever adds a protection adds its entry. Some old rules still have none, such as the foreign keys
 and part of the permissions.
 
-If a migration replaces a function, the entries about it have to point to the new one.
+If a migration replaces something, the entries about it have to point to the new one. Breaking the old one breaks
+nothing, and scripts/sabotaged_migrations.py finds those.
 """
 
 # Whose tests run for every entry that has none of its own.
@@ -20,6 +21,20 @@ PACKAGES = [
 
 # Its number can still change until it is in `main`.
 PEOPLE = "servidor/migrations/0015_people.sql"
+
+# These change a migration, but not the database that it leaves: they are about what it asks for before it starts, or
+# about the rows of older versions. So a test has to migrate to notice them.
+ONLY_WHILE_MIGRATING = {
+    "superuser accounts",
+    "accounts missing",
+    "owner inherits from the access account",
+    "access accounts with too many privileges",
+    "access account connects",
+    "someone else belongs to the access account",
+    "time of the older drafts lost",
+    "older draft from the future",
+    "nobody knows which keys there were",
+}
 
 SABOTAGES = [
     # Issuing
@@ -96,7 +111,7 @@ SABOTAGES = [
     ("database accepts no draft", "servidor/migrations/0012_keys.sql", "raise exception 'the document needs a draft' using errcode = 'restrict_violation';", "null;", ["--test", "issuing"]),
     ("draft stays", "servidor/migrations/0012_keys.sql", "delete from drafts where company_id = current_company() and id = document.id;", "perform from drafts where company_id = current_company() and id = document.id;", ["--test", "cancelling"]),
     ("customer change ignored", "servidor/migrations/0012_keys.sql", "raise exception 'the customer changed' using errcode = 'serialization_failure';", "null;", ["--test", "failures"]),
-    ("anyone can issue", "servidor/migrations/0002_issue.sql", "revoke execute on function issue_document from public;\n", "", ["--test", "issuing"]),
+    ("anyone can issue", "servidor/migrations/0012_keys.sql", "revoke execute on function issue_document from public;\n", "", ["--test", "issuing"]),
     ("company left in the connection", "servidor/src/issue.rs", "select set_config('open_fatura.company_id', $1, true)", "select set_config('open_fatura.company_id', $1, false)", ["--test", "issuing"]),
     ("company isn't a parameter", "servidor/src/issue.rs", "sqlx::query(\"select set_config('open_fatura.company_id', $1, true)\")\n        .bind(company.to_string())", "sqlx::query(AssertSqlSafe(format!(\"select set_config('open_fatura.company_id', '{company}', true)\")))", ["--test", "issuing"]),
     ("draft not locked", "servidor/migrations/0004_correct.sql", "from drafts where company_id = current_company() and id = p_draft for update;", "from drafts where company_id = current_company() and id = p_draft;", ["--test", "failures"]),
@@ -186,13 +201,17 @@ SABOTAGES = [
     ("previous signature reads the whole company", "servidor/migrations/0003_cancel.sql", "(select d.number - 1)", "d.number - 1", ["--test", "issuing"]),
     ("no lock on the document", "servidor/migrations/0008_people_issue.sql", "        for no key update;\n    -- Again,", "        ;\n    -- Again,", ["--test", "cancelling"]),
     ("cancellation time from the start of the transaction", "servidor/migrations/0008_people_issue.sql", "date_trunc('second', clock_timestamp());", "date_trunc('second', now());", ["--test", "cancelling"]),
-    ("database accepts any time of cancellation", "servidor/migrations/0008_people_issue.sql", "if cancellation.saved_at not between date_trunc('second', transaction_timestamp())\n        and clock_timestamp()\n    then", "if false then", ["--test", "cancelling"]),
-    ("database lets anyone cancel", "servidor/migrations/0008_people_issue.sql", "raise exception 'only an administrator can cancel a document'\n            using errcode = 'restrict_violation';", "null;", ["--test", "cancelling"]),
-    ("database lets who left cancel", "servidor/migrations/0008_people_issue.sql", "            and role = 'admin' and removed_at is null", "            and role = 'admin'", ["--test", "cancelling"]),
-    ("cancellation not logged", "servidor/migrations/0008_people_issue.sql", "'content_hash', encode(cancellation.content_hash, 'hex'),", "", ["--test", "cancelling"]),
+    ("database accepts any time of cancellation", "servidor/migrations/0024_cancelled_original.sql", "    if cancellation.saved_at not between date_trunc('second', transaction_timestamp())\n        and clock_timestamp()\n    then\n        raise exception 'the time isn''t the one of this transaction'\n            using errcode = 'restrict_violation';\n    end if;\n    if not exists (\n        select from memberships\n        where company_id = current_company() and code = cancellation.user_code\n            and role = 'admin' and removed_at is null\n    ) then\n        raise exception 'only an administrator can cancel a document'", "    if false and cancellation.saved_at not between date_trunc('second', transaction_timestamp())\n        and clock_timestamp()\n    then\n        raise exception 'the time isn''t the one of this transaction'\n            using errcode = 'restrict_violation';\n    end if;\n    if not exists (\n        select from memberships\n        where company_id = current_company() and code = cancellation.user_code\n            and role = 'admin' and removed_at is null\n    ) then\n        raise exception 'only an administrator can cancel a document'", ["--test", "cancelling"]),
+    ("database lets anyone cancel", "servidor/migrations/0024_cancelled_original.sql", "raise exception 'only an administrator can cancel a document'\n            using errcode = 'restrict_violation';", "null;", ["--test", "cancelling"]),
+    ("database lets who left cancel", "servidor/migrations/0024_cancelled_original.sql", "            and role = 'admin' and removed_at is null\n    ) then\n        raise exception 'only an administrator can cancel a document'", "            and role = 'admin'\n    ) then\n        raise exception 'only an administrator can cancel a document'", ["--test", "cancelling"]),
+    ("cancellation not logged", "servidor/migrations/0024_cancelled_original.sql", "'document_id', cancellation.document_id,\n            'content_hash', encode(cancellation.content_hash, 'hex')", "'document_id', cancellation.document_id", ["--test", "cancelling"]),
     ("other accounts cancel", "servidor/migrations/0003_cancel.sql", "revoke execute on function lock_document, cancel_document from public;\n", "", ["--test", "cancelling"]),
     ("members cancel", "servidor/src/cancel.rs", "if !row.try_get::<bool, _>(\"is_admin\")? {", "if false {", ["--test", "cancelling"]),
-    ("original not asked", "servidor/src/cancel.rs", "if !request.original_recovered {", "if false {", ["--test", "cancelling"]),
+    ("original taken while someone cancels", "servidor/src/cancel.rs", "        (true, false) => Err(IssueError::OriginalWasPrinted),\n", "", ["--test", "cancelling"]),
+    ("the log forgets who says that the original came back", "servidor/src/cancel.rs", "        (_, seen) => Ok(seen),", "        (was_printed, _) => Ok(was_printed),", ["--test", "cancelling"]),
+    ("the database cancels under an original that nobody asked about", "servidor/migrations/0024_cancelled_original.sql", "    if p_was_printed then\n        raise", "    if false then\n        raise", ["--test", "cancelling"]),
+    ("the log says that an original came back when nobody had it", "servidor/migrations/0024_cancelled_original.sql", "    if p_is_back then\n", "    if true then\n", ["--test", "cancelling"]),
+    ("original not asked", "servidor/src/cancel.rs", "(_, true) if !recovered =>", "(_, true) if false && !recovered =>", ["--test", "cancelling"]),
     ("stopped not told when cancelling", "servidor/src/cancel.rs", "if row.try_get(\"stopped\")? {", "if false {", ["--test", "cancelling"]),
     ("clock not checked when cancelling", "servidor/src/cancel.rs", "let behind = company_saved_at", "let behind = false && company_saved_at", ["--test", "cancelling"]),
     ("blank reason", "servidor/src/cancel.rs", "if reason.trim().is_empty() {", "if false {", ["--test", "cancelling"]),
@@ -915,7 +934,7 @@ SABOTAGES = [
     ("log without the session", "servidor/migrations/0008_people_issue.sql", "    new.session_id := current_session_id();\n", "", ["--test", "cancelling"]),
     ("issuing isn't logged", "servidor/migrations/0008_people_issue.sql", "create trigger logs_who_issued after insert on documents\n    for each row execute function log_issue();\n", "", ["--test", "cancelling"]),
     ("daily check reads the customers", "servidor/migrations/0008_people_issue.sql", "grant select on series, documents,", "grant select on customers, series, documents,", ["--test", "protections"]),
-    ("daily check issues", "servidor/migrations/0008_people_issue.sql", "grant insert (company_id, id, problem) on integrity_failures to open_fatura_checks;", "grant insert (company_id, id, problem) on integrity_failures to open_fatura_checks;\ngrant execute on function issue_document to open_fatura_checks;", ["--test", "protections"]),
+    ("daily check issues", "servidor/migrations/0012_keys.sql", "grant execute on function issue_document to open_fatura_app;", "grant execute on function issue_document to open_fatura_app, open_fatura_checks;", ["--test", "protections"]),
     ("daily check closes failures", "servidor/migrations/0008_people_issue.sql", "grant insert (company_id, id, problem) on integrity_failures to open_fatura_checks;", "grant insert (company_id, id, problem), update on integrity_failures to open_fatura_checks;", ["--test", "protections"]),
     ("an error stops the daily check", "servidor/src/integrity.rs", "let result = self.verify(company).await;", "let result = Ok(self.verify(company).await.map_err(|_| sqlx::Error::PoolClosed)?);", ["--test", "issuing"]),
     ("checks with any account", "servidor/src/integrity.rs", "        refuse_privileges(&pool).await?;\n", "", ["--test", "issuing"]),
@@ -927,14 +946,14 @@ SABOTAGES = [
     ("a table that readers change", "servidor/migrations/0008_people_issue.sql", "tablename not in ('audit_log', 'integrity_failures')", "tablename not in ('audit_log', 'integrity_failures', 'products')", ["--test", "protections"]),
     ("readers issue", "servidor/migrations/0008_people_issue.sql", "    perform may_write();\n    if new.user_code", "    if new.user_code", ["--test", "saft"]),
     ("readers can't export", "servidor/src/saft.rs", "(current_session()).role in ('admin', 'reader')", "(current_session()).role = 'admin'", ["--test", "saft"]),
-    ("signed out looks like nothing there", "servidor/src/access.rs", "             select session_code() from chosen where session is not null", "             select session from chosen where session is not null", ["--test", "issuing"]),
+    ("signed out looks like nothing there", "servidor/src/access.rs", "             select session_code() from chosen where session is not null", "             select session from chosen where session is not null", ["--test", "asking"]),
     ("codes outlive an expired password", "servidor/migrations/0007_access.sql", "    perform demand_new_password(person);\n", "    update sign_ins set must_change = true where user_id = person;\n    perform end_sessions(person);\n", ["--test", "access"]),
     ("codes outlive a required password", "servidor/migrations/0007_access.sql", "    perform demand_new_password(p_user);\n", "    update sign_ins set must_change = true where user_id = p_user;\n    perform end_sessions(p_user);\n", ["--test", "access"]),
     ("an offer ends the code of the installation", "servidor/migrations/0007_access.sql", "        where company_id = current_company() and user_id = p_user and used_at is null;\n    perform log_admin('offered", "        where user_id = p_user and used_at is null;\n    perform log_admin('offered", ["--test", "access"]),
     ("codes outlive a reset", "servidor/migrations/0007_access.sql", "    perform end_access(person);\n    insert into access_codes", "    perform end_sessions(person);\n    insert into access_codes", ["--test", "access"]),
     ("owner inherits later", "servidor/src/issue.rs", "(m.inherit_option or m.set_option and m.member not in (", "(m.set_option and m.member not in (", ["--test", "access"]),
     ("issuing says why without a session", "servidor/migrations/0012_keys.sql", "            'content_hash', '\\x' || (p_document ->> 'content_hash')\n        )\n    );\nbegin\n    perform session_code();\n", "            'content_hash', '\\x' || (p_document ->> 'content_hash')\n        )\n    );\nbegin\n", ["--test", "protections"]),
-    ("cancelling says why without a session", "servidor/migrations/0008_people_issue.sql", "            'content_hash', '\\x' || (p_cancellation ->> 'content_hash')\n        )\n    );\nbegin\n    perform session_code();\n", "            'content_hash', '\\x' || (p_cancellation ->> 'content_hash')\n        )\n    );\nbegin\n", ["--test", "protections"]),
+    ("cancelling says why without a session", "servidor/migrations/0024_cancelled_original.sql", "null::cancellations,\n        p_cancellation || jsonb_build_object(\n            'company_id', company,\n            'saved_at', to_timestamp((p_cancellation ->> 'saved_at')::bigint),\n            'content_hash', '\\x' || (p_cancellation ->> 'content_hash')\n        )\n    );\nbegin\n    perform session_code();\n", "null::cancellations,\n        p_cancellation || jsonb_build_object(\n            'company_id', company,\n            'saved_at', to_timestamp((p_cancellation ->> 'saved_at')::bigint),\n            'content_hash', '\\x' || (p_cancellation ->> 'content_hash')\n        )\n    );\nbegin\n", ["--test", "protections"]),
     ("app logs in the name of others", "servidor/migrations/0008_people_issue.sql", "    with check (user_code = (select session_code()));", "    with check (true);", ["--test", "access"]),
     ("role not confirmed at the end of the export", "servidor/src/saft.rs", "        if !sqlx::query_scalar(MAY_EXPORT).fetch_one(&mut *tx).await? {\n            return Err(IssueError::NotAllowed);\n        }\n        let stopped", "        let stopped", ["--test", "saft"]),
     ("long passwords", "servidor/src/access.rs", "    if length > *PASSWORD_LENGTH.end() {", "    if false {", ["--lib"]),
@@ -1056,7 +1075,7 @@ SABOTAGES = [
     ("each company has places for passwords of its own", "servidor/http/src/services.rs", "            access: access.sharing(&common.passwords),", "            access: access.sharing(&Passwords::default()),", ["-p", "open-fatura-servidor-http", "--lib"]),
     ("a wrong key stops every company", "servidor/http/src/services.rs", "        self.check_company_and_keys().await?;\n        let before", "        let _ = self.check_company_and_keys();\n        let before", ["--lib"]),
     ("the program starts without the tables", "servidor/http/src/services.rs", "        are_ready(&mut app, APP).await?;\n        say_what_is_missing(&mut app, place).await;\n        let _ = app.close().await;\n        Services", "        let _ = app.close().await;\n        Services", ["--lib"]),
-    ("older tables look ready", "servidor/src/lib.rs", "const LAST_MADE: &str = \"simple_text(text)\";", "const LAST_MADE: &str = \"rows_of_other_companies()\";", ["--test", "migrating"]),
+    ("older tables look ready", "servidor/src/lib.rs", "const LAST_MADE: &str = \"said_of_original(boolean, boolean)\";", "const LAST_MADE: &str = \"simple_text(text)\";", ["--test", "migrating"]),
     ("a password in the configuration", "servidor/http/src/config.rs", "!rest.contains(['@', '?', '#'])", "!rest.contains(['#'])", ["--lib"]),
     ("what Postgres says goes in the log", "servidor/http/src/log.rs", "            sqlx::Error::Database(error) => {\n", "            sqlx::Error::Database(error) if error.message() != \"\" => error.message().into(),\n            sqlx::Error::Database(error) => {\n", ["--test", "program"]),
     ("any name of a rule goes in the log", "servidor/http/src/log.rs", "text.filter(|it| is_name(it))", "text.filter(|it| is_name(it) || true)", ["--test", "program"]),
@@ -1361,8 +1380,8 @@ SABOTAGES = [
     ("receipt at another time", "servidor/migrations/0017_signed_receipts.sql", "    perform session_code();\n    if receipt.saved_at not between", "    perform session_code();\n    if false and receipt.saved_at not between", ["--test", "receipts"]),
     ("receipt without lines", "servidor/migrations/0017_signed_receipts.sql", "        raise exception 'a receipt needs lines' using errcode = 'restrict_violation';", "        null;", ["--test", "receipts"]),
     ("receipt that isn't in the log", "servidor/migrations/0017_signed_receipts.sql", "'issued a receipt', jsonb_build_object(\n            'document_id', receipt.id, 'content_hash', encode(receipt.content_hash, 'hex')", "'issued a receipt', jsonb_build_object(\n            'document_id', receipt.id", ["--test", "receipts"]),
-    ("receipt cancelled at another time", "servidor/migrations/0013_receipts.sql", "    if cancellation.saved_at not between", "    if false and cancellation.saved_at not between", ["--test", "receipts"]),
-    ("database lets anyone cancel a receipt", "servidor/migrations/0013_receipts.sql", "            and role = 'admin' and removed_at is null", "            and removed_at is null", ["--test", "receipts"]),
+    ("receipt cancelled at another time", "servidor/migrations/0024_cancelled_original.sql", "    if cancellation.saved_at not between date_trunc('second', transaction_timestamp())\n        and clock_timestamp()\n    then\n        raise exception 'the time isn''t the one of this transaction'\n            using errcode = 'restrict_violation';\n    end if;\n    if not exists (\n        select from memberships\n        where company_id = current_company() and code = cancellation.user_code\n            and role = 'admin' and removed_at is null\n    ) then\n        raise exception 'only an administrator can cancel a receipt'", "    if false and cancellation.saved_at not between date_trunc('second', transaction_timestamp())\n        and clock_timestamp()\n    then\n        raise exception 'the time isn''t the one of this transaction'\n            using errcode = 'restrict_violation';\n    end if;\n    if not exists (\n        select from memberships\n        where company_id = current_company() and code = cancellation.user_code\n            and role = 'admin' and removed_at is null\n    ) then\n        raise exception 'only an administrator can cancel a receipt'", ["--test", "receipts"]),
+    ("database lets anyone cancel a receipt", "servidor/migrations/0024_cancelled_original.sql", "            and role = 'admin' and removed_at is null\n    ) then\n        raise exception 'only an administrator can cancel a receipt'", "            and removed_at is null\n    ) then\n        raise exception 'only an administrator can cancel a receipt'", ["--test", "receipts"]),
     ("receipt cancelled twice at the same time", "servidor/migrations/0013_receipts.sql", "    perform from receipts where company_id = current_company() and id = p_receipt\n        for no key update;\n", "", ["--test", "receipts"]),
     ("anyone issues receipts in the database", "servidor/migrations/0013_receipts.sql", "revoke execute on function issue_receipt, lock_receipt, cancel_receipt from public;\n", "", ["--test", "protections"]),
     ("another content gives the first receipt", "servidor/src/receipt.rs", "Ok(issued) if issued.receipt.is_from(content) => Ok(issued),\n                Ok(_) => Err(ReceiptError::AlreadyIssued),", "Ok(issued) => Ok(issued),", ["--test", "receipts"]),
@@ -1392,7 +1411,10 @@ SABOTAGES = [
     ("receipt with a warning that nobody confirmed", "servidor/src/receipt.rs", ".filter(|it| !confirmed.contains(it))", ".filter(|it| !confirmed.contains(it) && false)", ["--test", "receipts"]),
     ("repeated receipt that isn't in the log", "servidor/src/receipt.rs", "if warnings.contains(&ReceiptWarning::RepeatedReceipt) {", "if false && warnings.contains(&ReceiptWarning::RepeatedReceipt) {", ["--test", "receipts"]),
     ("anyone cancels a receipt", "servidor/src/receipt.rs", "if !row.try_get::<bool, _>(\"is_admin\")? {", "if false && !row.try_get::<bool, _>(\"is_admin\")? {", ["--test", "receipts"]),
-    ("receipt cancelled without its original", "servidor/src/receipt.rs", "        if !request.original_recovered {\n", "        if false && !request.original_recovered {\n", ["--test", "receipts"]),
+    ("cancelling a receipt asks about the original of an invoice", "servidor/src/receipt.rs", "\"select is_receipt_printed($1)\"", "\"select exists (select from audit_log where company_id = current_company() and document_id = $1 and action = 'printed the original')\"", ["--test", "printing"]),
+    ("the log of a cancelled receipt has the original of an invoice", "servidor/migrations/0024_cancelled_original.sql", "            is_receipt_printed(cancellation.receipt_id),", "            (select exists (select from audit_log where company_id = current_company() and document_id = cancellation.receipt_id and action = 'printed the original')),", ["--test", "printing"]),
+    ("cancelling a receipt does not wait for its original", "servidor/migrations/0024_cancelled_original.sql", "    perform from receipts where company_id = current_company() and id = cancellation.receipt_id\n        for no key update;\n", "", ["--test", "receipts"]),
+    ("receipt cancelled without its original", "servidor/src/receipt.rs", "let is_back = check_original(was_printed, seen, recovered)?;", "let is_back = check_original(was_printed, seen, recovered).unwrap_or(true);", ["--test", "receipts"]),
     ("receipt whose hash isn't in the log", "servidor/src/receipt.rs", "it.hash() == it.content_hash && self.logged.as_ref() == Some(&it.content_hash)", "it.hash() == it.content_hash", ["--test", "receipts"]),
     ("receipt that isn't the one of its hash", "servidor/src/receipt.rs", "it.hash() == it.content_hash && self.logged.as_ref() == Some(&it.content_hash)", "self.logged.as_ref() == Some(&it.content_hash)", ["--test", "receipts"]),
     ("receipt whose cancellation is gone", "servidor/src/receipt.rs", "(None, Some(_)) => return Err(changed(\"the cancellation is gone\")),", "(None, Some(_)) => None,", ["--test", "receipts"]),
@@ -1596,7 +1618,7 @@ SABOTAGES = [
     ("repeated receipt without its line", "servidor/http/src/receipts.rs", "repeated.iter().map(|line| {", "repeated.iter().take(0).map(|line| {", ["--lib", "receiving"]),
     ("what is to be given back is asked for", "servidor/http/src/receipts.rs", "Some(contract::OutstandingFilter::ToReturn) => Owed::ToReturn", "Some(contract::OutstandingFilter::ToReturn) => Owed::Outstanding", ["--lib", "receiving"]),
     ("list of receipts forgets the document", "servidor/http/src/receipts.rs", "document: document_id,", "document: document_id.filter(|_| false),", ["--lib", "receiving"]),
-    ("cancelling a receipt says one thing at a time", "servidor/http/src/refusals.rs", "    errors.extend((!original_recovered).then_some(original));", "    if errors.is_empty() {\n        errors.extend((!original_recovered).then_some(original));\n    }", ["--lib", "receiving"]),
+    ("cancelling a receipt says one thing at a time", "servidor/http/src/refusals.rs", "    errors.extend(original);", "    if errors.is_empty() {\n        errors.extend(original);\n    }", ["--lib", "receiving"]),
     ("the same NIF in two databases", "servidor/http/src/commands.rs", "found.companies.iter().find(|it| it.nif == nif)", "found.companies.iter().find(|it| it.nif == nif && nif.is_empty())", ["-p", "open-fatura-servidor-http", "--lib", "commands::"]),
     ("a database that nobody read may have the same NIF", "servidor/http/src/commands.rs", "    if found.unread.is_empty() {\n        return Ok(None);", "    if true {\n        return Ok(None);", ["-p", "open-fatura-servidor-http", "--lib", "commands::"]),
     ("a machine that disappears ends the looks", "servidor/http/src/databases.rs", "timeout(LITTLE, names)", "timeout(LITTLE * 1000, names)", ["-p", "open-fatura-servidor-http", "--lib"]),

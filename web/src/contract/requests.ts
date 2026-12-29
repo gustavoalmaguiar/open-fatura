@@ -494,7 +494,8 @@ export const getCorrectable = (entry: string, company: string, id: string, signa
  * Only for administrators. The document stays as it was, and its number isn't used again.
  *
  * `invalid_fields` says one of `has_notes`, `has_receipts` and `has_later_notes`, which are about the whole
- * request, or what is wrong with the reason and `original_not_recovered`, these two together. Asking again gives the cancellation that exists, even with
+ * request, or what is wrong with the reason and with the original (`original_not_recovered` or
+ * `original_was_printed`), these two together. Asking again gives the cancellation that exists, even with
  * another reason. If an answer gets lost, no refusal afterwards proves that it wasn't cancelled: read the
  * document, and look at `cancellation`.
  */

@@ -64,11 +64,12 @@ async fn cancels_a_document_without_changing_it() {
     assert!(again.document == document);
     assert_eq!(again.cancellation, Some(cancellation));
 
-    let log = "select user_code || ': ' || (details ->> 'confirmed') from audit_log
-        where action = 'cancelled a document'";
+    // Nobody confirmed anything about an original that nobody had.
+    let log = "select user_code || ': ' || (details ->> 'original') from audit_log
+        where action = 'cancelled a document' and not details ? 'confirmed'";
     assert_eq!(
         it.company.get::<String>(&mut it.app, log).await,
-        "chefe: the customer doesn't have the original"
+        "chefe: nobody took it"
     );
     // The number isn't used again.
     assert_eq!(it.issue().await.document_number, "FT A/2");
@@ -178,16 +179,94 @@ async fn only_administrators_cancel() {
 async fn someone_has_to_say_that_the_customer_has_no_original() {
     let mut it = setup().await;
     let document = it.issue().await;
-    let request = CancelRequest {
-        original_recovered: false,
-        ..it.company.cancel_request(document.id, REASON)
+    let company = it.company.clone();
+    let of = |printed, recovered| CancelRequest {
+        original_printed: printed,
+        original_recovered: recovered,
+        ..company.cancel_request(document.id, REASON)
     };
-    let result = it.issuer.cancel(request).await;
+    // Whoever says that it left also has to say that it's back, even if nobody knew.
+    let result = it.issuer.cancel(of(true, false)).await;
+    assert!(matches!(result, Err(IssueError::OriginalNotRecovered)));
+    let takes = company.takes_original(document.id);
+    company.run(&mut it.app, &takes).await.unwrap();
+    let result = it.issuer.cancel(of(true, false)).await;
     assert!(matches!(result, Err(IssueError::OriginalNotRecovered)));
     assert_eq!(it.count("select count(*) from cancellations").await, 0);
     assert_eq!(it.count(LOGGED).await, 0);
-    assert!(it.cancel(&document).await.is_ok());
-    assert_eq!(it.count(LOGGED).await, 1);
+    it.issuer.cancel(of(true, true)).await.unwrap();
+    let log = "select user_code || ': ' || (details ->> 'confirmed') from audit_log
+        where action = 'cancelled a document' and not details ? 'original'";
+    assert_eq!(
+        company.get::<String>(&mut it.app, log).await,
+        "chefe: the customer doesn't have the original"
+    );
+}
+
+/// A backup from before the original left doesn't know about it, but the person does.
+#[tokio::test]
+async fn whoever_knows_that_the_original_left_is_heard() {
+    let mut it = setup().await;
+    let document = it.issue().await;
+    let company = it.company.clone();
+    let request = CancelRequest {
+        original_printed: true,
+        original_recovered: true,
+        ..company.cancel_request(document.id, REASON)
+    };
+    it.issuer.cancel(request).await.unwrap();
+    let log = "select (details ->> 'confirmed') || ', ' || (details ->> 'original') from audit_log
+        where action = 'cancelled a document'";
+    assert_eq!(
+        company.get::<String>(&mut it.app, log).await,
+        "the customer doesn't have the original, not in this log"
+    );
+}
+
+/// Someone has the page to cancel it open, and saw that nobody had the original. Meanwhile someone else takes it.
+#[tokio::test]
+async fn nobody_cancels_under_an_original_that_they_did_not_see() {
+    let mut it = setup().await;
+    let document = it.issue().await;
+    let company = it.company.clone();
+    let unseen = company.cancel_request(document.id, REASON);
+    // The other one has the document locked, and is about to have the original.
+    let mut other = it.server.connect(APP).await;
+    let takes = format!(
+        "{}; select from lock_document('{}'); {}",
+        company.begin(),
+        document.id,
+        company.takes_original(document.id)
+    );
+    other
+        .execute(sqlx::raw_sql(AssertSqlSafe(takes)))
+        .await
+        .unwrap();
+    let ends = async {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        other.execute("commit").await.unwrap();
+    };
+    let (result, ()) = tokio::join!(it.issuer.cancel(unseen), ends);
+    assert!(
+        matches!(result, Err(IssueError::OriginalWasPrinted)),
+        "{result:?}"
+    );
+    // Saying that it came back changes nothing: this person was never asked.
+    let recovered = CancelRequest {
+        original_recovered: true,
+        ..unseen
+    };
+    let result = it.issuer.cancel(recovered).await;
+    assert!(matches!(result, Err(IssueError::OriginalWasPrinted)));
+    assert_eq!(it.count("select count(*) from cancellations").await, 0);
+
+    let seen = CancelRequest {
+        original_printed: true,
+        ..recovered
+    };
+    let done = it.issuer.cancel(seen).await.unwrap();
+    // The same request again gives what there is, whatever it saw.
+    assert_eq!(it.issuer.cancel(unseen).await.unwrap(), done);
 }
 
 #[tokio::test]
@@ -682,6 +761,17 @@ async fn the_database_refuses_cancellations_out_of_place() {
         .await
         .map(drop)
         .unwrap();
+    let next = it.issue().await;
+    let takes = it.company.takes_original(next.id);
+    it.company.run(&mut it.app, &takes).await.unwrap();
+    let next = Cancellation {
+        document_id: next.id,
+        ..new
+    };
+    let chefe = &it.company.chefe;
+    let error = it.company.run_as(chefe, &mut it.app, &save(&next, 0)).await;
+    let said = message(error.unwrap_err());
+    assert!(said.contains("nobody said where the original is"), "{said}");
 }
 
 /// Each function runs with the privileges of the owner of the tables.

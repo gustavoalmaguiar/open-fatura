@@ -45,7 +45,9 @@ pub struct CancelRequest<'a> {
     pub document: Uuid,
     /// Up to 50 characters. It goes in SAF-T.
     pub reason: &'a str,
-    /// The user says that the original never got to the customer, or came back.
+    /// Whether the user saw that someone already had the original, or says so.
+    pub original_printed: bool,
+    /// The user says that the original never got to the customer, or came back. Only if there is one.
     pub original_recovered: bool,
     /// The warnings that the user saw and accepted.
     pub confirmed: &'a [DocumentWarning],
@@ -153,9 +155,17 @@ impl Issuer {
         {
             return Err(IssueError::HasLaterNotes);
         }
-        if !request.original_recovered {
-            return Err(IssueError::OriginalNotRecovered);
-        }
+        let was_printed = sqlx::query_scalar(
+            "select exists (
+                 select from audit_log where company_id = current_company() and document_id = $1
+                     and action = 'printed the original'
+             )",
+        )
+        .bind(document)
+        .fetch_one(&mut *tx)
+        .await?;
+        let (seen, recovered) = (request.original_printed, request.original_recovered);
+        let is_back = check_original(was_printed, seen, recovered)?;
         let now: i64 = row.try_get("now")?;
         // The law only asks this for new documents (Despacho n.º 8632/2014, 3.4.3), but otherwise a
         // document could be cancelled before it was issued, or before the notes that had to go first
@@ -189,14 +199,34 @@ impl Issuer {
         )?;
         confirm(warnings, request.confirmed)?;
         cancellation.content_hash = cancellation.hash();
-        sqlx::query("select cancel_document($1)")
-            .bind(Json(&cancellation))
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query(
+            "select cancel_document($1 || jsonb_build_object('original_is_back', $2::boolean))",
+        )
+        .bind(Json(&cancellation))
+        .bind(is_back)
+        .execute(&mut *tx)
+        .await?;
         let user_code = &cancellation.user_code;
         log_confirmed(&mut tx, company, user_code, document, warnings).await?;
         tx.commit().await?;
         Ok(cancellation)
+    }
+}
+
+/// Whether the customer may have the original of a document or of a receipt, which is already locked: whoever asks
+/// for the PDF waits. Someone who saw that nobody had it wasn't asked where it is, so what they say about that
+/// doesn't count. But a backup from before that PDF doesn't know that it left, and the person may.
+///
+/// Gives whether they said that it's back.
+pub(crate) fn check_original(
+    was_printed: bool,
+    seen: bool,
+    recovered: bool,
+) -> Result<bool, IssueError> {
+    match (was_printed, seen) {
+        (true, false) => Err(IssueError::OriginalWasPrinted),
+        (_, true) if !recovered => Err(IssueError::OriginalNotRecovered),
+        (_, seen) => Ok(seen),
     }
 }
 

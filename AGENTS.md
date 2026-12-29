@@ -218,6 +218,12 @@ OPEN_FATURA_KEEP_PDF=<pasta> cargo test --locked -p open-fatura-servidor --test 
 
 Base de dados. Um administrador corre `servidor/setup.sql`, que cria as contas. As bases de dados, uma por empresa, faz-as o `open-fatura create-company`. Se uma versão nova precisar de mais contas, a migração pára e pede para o correr outra vez. As tabelas de todas as empresas atualizam-se com `open-fatura migrate`, que se liga com a conta `open_fatura_owner`. O `create-company` dá um código ao primeiro administrador, que o usa para escolher o nome e a palavra-passe. Os outros comandos estão em [docs/servidor-http.md](docs/servidor-http.md#os-comandos-de-quem-instala). As séries criam-se com `open-fatura create-series`. A aplicação liga-se com a conta `open_fatura_app`, e a verificação diária com a `open_fatura_checks`. Com a primeira não se vê nada sem a sessão de alguém que trabalhe na empresa. O desenho está em [docs/base-de-dados.md](docs/base-de-dados.md).
 
-Uma migração que já está na `main` nunca se altera: junta-se outra.
+Uma migração que já está na `main` nunca se altera: junta-se outra. **Se a nova substituir ou apagar uma função, uma política, um gatilho ou uma restrição, as sabotagens que mexem na antiga deixam de estragar alguma coisa**, e têm de passar para a nova. Este comando diz quais são e, quando os nomes chegam para o saber, onde está a de hoje. O CI corre-o em todos os pull requests. Aplica as migrações com cada sabotagem num Postgres só dele e compara a base que fica, por isso precisa dos programas do Postgres 18 e leva uns minutos. Com parte de um nome, só vê essas:
+
+```sh
+scripts/sabotaged_migrations.py
+```
+
+Uma sabotagem que só conta enquanto a migração corre, como a das contas que ela exige, vai em `ONLY_WHILE_MIGRATING`, em `servidor/sabotages.py`, e precisa de um teste que migre.
 
 Ainda não há API pública nem ecrãs. Quando mudares algum comando, mantém esta secção certa.

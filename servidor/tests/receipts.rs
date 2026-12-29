@@ -168,7 +168,8 @@ impl Receipts {
             session,
             receipt,
             reason: "Valor errado",
-            original_recovered: true,
+            original_printed: false,
+            original_recovered: false,
             confirmed: &[],
         }
     }
@@ -1031,15 +1032,26 @@ async fn only_an_administrator_cancels_a_receipt() {
         .await;
     assert!(matches!(result, Err(IssueError::NotAllowed)), "{result:?}");
     let request = it.cancel_request(receipt.id, &company.chefe);
-    let kept = CancelReceiptRequest {
-        original_recovered: false,
+    let mut app = it.it.server.connect(APP).await;
+    let takes = company.takes_receipt(receipt.id);
+    company.run(&mut app, &takes).await.unwrap();
+    let seen = CancelReceiptRequest {
+        original_printed: true,
+        original_recovered: true,
         ..request
     };
-    let result = it.it.issuer.cancel_receipt(kept).await;
-    assert!(
-        matches!(result, Err(IssueError::OriginalNotRecovered)),
-        "{result:?}"
-    );
+    let kept = CancelReceiptRequest {
+        original_recovered: false,
+        ..seen
+    };
+    for (request, expected) in [
+        (request, "someone took the original in the meantime"),
+        (kept, "the customer may still have the original"),
+    ] {
+        let result = it.it.issuer.cancel_receipt(request).await;
+        assert_eq!(result.unwrap_err().to_string(), expected);
+    }
+    let request = seen;
     for reason in ["", " \t", &"é".repeat(51)] {
         let request = CancelReceiptRequest { reason, ..request };
         let result = it.it.issuer.cancel_receipt(request).await;
@@ -1057,12 +1069,23 @@ async fn only_an_administrator_cancels_a_receipt() {
     assert!(matches!(result, Err(IssueError::NotFound)), "{result:?}");
     assert_eq!(it.balance(&invoice).await, "0.00 129.17 0.00 0.00");
 
-    let cancellation = it.cancel(&receipt).await.unwrap();
+    let request = CancelReceiptRequest {
+        original_printed: true,
+        original_recovered: true,
+        ..it.cancel_request(receipt.id, &company.chefe)
+    };
+    let cancellation = it.it.issuer.cancel_receipt(request).await.unwrap();
     assert_eq!(cancellation.user_code, "chefe");
     assert_eq!(cancellation.reason, "Valor errado");
     assert_eq!(it.cancel(&receipt).await.unwrap(), cancellation);
     assert_eq!(it.balance(&invoice).await, "0.00 0.00 129.17 0.00");
     assert_eq!(it.receive(&invoice, "1").await.document_number, "RG R/2");
+    let logged = format!(
+        "select count(*) from audit_log where action = 'cancelled a receipt'
+             and details ->> 'document_id' = '{}' and details ? 'confirmed'",
+        receipt.id
+    );
+    assert_eq!(company.get::<i64>(&mut app, &logged).await, 1);
     assert_eq!(it.verify().await, Vec::<String>::new());
 }
 
@@ -1090,7 +1113,8 @@ async fn cancelling_a_receipt_waits_for_whoever_holds_it_or_its_invoice() {
                 session: &company.chefe,
                 receipt: receipt.id,
                 reason: "Engano",
-                original_recovered: true,
+                original_printed: false,
+                original_recovered: false,
                 confirmed: &[],
             };
             issuer.cancel_receipt(request).await
@@ -1786,6 +1810,40 @@ async fn the_database_only_takes_a_receipt_of_now() {
         .unwrap();
 }
 
+/// Whoever cancels without the application may not have locked the receipt. Someone else is taking the original.
+#[tokio::test]
+async fn the_database_waits_for_whoever_takes_the_original() {
+    let mut it = receipts().await;
+    let invoice = it.it.issue().await;
+    let receipt = it.receive(&invoice, "1").await;
+    let company = it.it.company.clone();
+    let mut other = it.it.server.connect(APP).await;
+    let takes = format!(
+        "{}; select from lock_receipt('{}'); {}",
+        company.begin(),
+        receipt.id,
+        company.takes_receipt(receipt.id)
+    );
+    let takes = sqlx::raw_sql(AssertSqlSafe(takes));
+    other.execute(takes).await.unwrap();
+    let cancel = format!(
+        "select cancel_receipt(jsonb_build_object('receipt_id', '{}', 'user_code', 'chefe',
+             'system_entry_date', '2026-12-28T10:00:00', 'reason', 'x',
+             'saved_at', floor(extract(epoch from clock_timestamp()))::bigint,
+             'content_hash', encode(sha256(''), 'hex')))",
+        receipt.id
+    );
+    let ends = async {
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        other.execute("commit").await.unwrap();
+    };
+    let cancelling = company.run_as(&company.chefe, &mut it.it.app, &cancel);
+    let (result, ()) = tokio::join!(cancelling, ends);
+    let why = message(result.unwrap_err());
+    assert!(why.contains("nobody said where the original is"), "{why}");
+    assert_eq!(it.count("receipt_cancellations").await, 0);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn cancelling_twice_at_the_same_time_cancels_once() {
     let mut it = receipts().await;
@@ -1801,7 +1859,8 @@ async fn cancelling_twice_at_the_same_time_cancels_once() {
                 session: &company.chefe,
                 receipt: id,
                 reason: "Engano",
-                original_recovered: true,
+                original_printed: false,
+                original_recovered: false,
                 confirmed: &[],
             };
             issuer.cancel_receipt(request).await
@@ -2472,7 +2531,8 @@ async fn a_company_that_grows_does_not_slow_down() {
             session: &company.chefe,
             receipt: receipt.id,
             reason: "Engano",
-            original_recovered: true,
+            original_printed: false,
+            original_recovered: false,
             confirmed: &[],
         };
         issuer.cancel_receipt(cancel).await.unwrap();

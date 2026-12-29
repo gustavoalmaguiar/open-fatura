@@ -1294,7 +1294,8 @@ async fn issuing_reads_the_same_in_a_company_with_thousands_of_rows() {
         session: &it.company.chefe,
         receipt,
         reason: "x",
-        original_recovered: true,
+        original_printed: false,
+        original_recovered: false,
         confirmed: &[],
     };
     let issued = it.issuer.issue_receipt(receipt(&one)).await.unwrap();

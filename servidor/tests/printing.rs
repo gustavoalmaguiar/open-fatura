@@ -5,9 +5,9 @@ mod common;
 use common::{ADMIN, APP, Setup, setup};
 use open_fatura_motor::saft::SaftError;
 use open_fatura_servidor::{
-    Access, CancelReceiptRequest, Document, IssueError, Issuer, Keys, PrintRequest, Printed,
-    PrintingError, PrintingProgram, Receipt, ReceiptContent, ReceiptContentLine, ReceiptPayment,
-    ReceiptRequest, ReceiptWarning, ReceiptWithholding, Session, SessionLimits,
+    Access, CancelReceiptRequest, CancelRequest, Document, IssueError, Issuer, Keys, PrintRequest,
+    Printed, PrintingError, PrintingProgram, Receipt, ReceiptContent, ReceiptContentLine,
+    ReceiptPayment, ReceiptRequest, ReceiptWarning, ReceiptWithholding, Session, SessionLimits,
 };
 use open_fatura_servidor_protocol::printing::Sheet;
 use sqlx::{AssertSqlSafe, Connection, Executor, Row};
@@ -134,6 +134,23 @@ impl Printer {
             fs::write(path, &printed.pdf)?;
         }
         Ok((text(&printed.pdf), printed.is_original))
+    }
+
+    /// Until the application waits for what another connection has. After some time instead, a slow computer would
+    /// only ask when nobody has it any more.
+    async fn someone_waits(&self) {
+        let mut admin = self.it.server.connect(ADMIN).await;
+        let waiting = "select exists (select from pg_stat_activity
+            where wait_event_type = 'Lock' and usename = 'open_fatura_app')";
+        let start = Instant::now();
+        while !sqlx::query_scalar::<_, bool>(waiting)
+            .fetch_one(&mut admin)
+            .await
+            .unwrap()
+        {
+            assert!(start.elapsed().as_secs() < 20, "nobody waits");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
     }
 
     /// Issues a receipt for these amounts of these documents, all in the first way of paying.
@@ -522,7 +539,7 @@ async fn only_the_first_one_is_the_original() {
         .await
         .unwrap();
     let ends = async {
-        tokio::time::sleep(Duration::from_secs(1)).await;
+        it.someone_waits().await;
         other.execute("commit").await.unwrap();
     };
     let (printed, ()) = tokio::join!(it.try_print(document.id), ends);
@@ -898,10 +915,12 @@ async fn cancelling_does_not_wait_for_the_printer() {
         let printing = it.start(program, &it.it.company.ana, document.id);
         wait_until_it_starts(&started, &printing).await;
         let company = it.it.company.clone();
-        company
-            .cancel(&it.it.issuer, document.id, "Engano")
-            .await
-            .unwrap();
+        let request = CancelRequest {
+            original_printed: was_printed,
+            original_recovered: was_printed,
+            ..company.cancel_request(document.id, "Engano")
+        };
+        it.it.issuer.cancel(request).await.unwrap();
         assert!(!printing.is_finished());
         File::create(&go).unwrap();
         let printed = printing.await.unwrap().unwrap();
@@ -1250,6 +1269,25 @@ async fn only_the_first_receipt_is_the_original() {
     assert_ne!(one.1, two.1);
     let copy = if one.1 { two.0 } else { one.0 };
     assert_has(&copy, &["2.ª via, não é o original"]);
+    // Nor if someone else is about to get it. Whoever comes next waits, and gets a copy.
+    let receipt = it.receive(&lines, |_| ()).await;
+    let mut first = it.it.server.connect(APP).await;
+    let gets_it = format!(
+        "{}; select from lock_receipt('{1}');
+         insert into audit_log (company_id, user_code, action, details)
+         values ('{2}', 'ana', 'printed the original receipt', jsonb_build_object('document_id', '{1}'))",
+        it.it.company.begin(),
+        receipt.id,
+        it.it.company.id
+    );
+    let gets_it = first.execute(sqlx::raw_sql(AssertSqlSafe(gets_it)));
+    gets_it.await.unwrap();
+    let ends = async {
+        it.someone_waits().await;
+        first.execute("commit").await.unwrap();
+    };
+    let (printed, ()) = tokio::join!(it.try_print_receipt(receipt.id), ends);
+    assert!(!printed.unwrap().1);
 
     let other = it.receive(&lines, |_| ()).await;
     let company = it.it.company.clone();
@@ -1258,7 +1296,8 @@ async fn only_the_first_receipt_is_the_original() {
         session: &company.chefe,
         receipt: other.id,
         reason: "Engano",
-        original_recovered: true,
+        original_printed: false,
+        original_recovered: false,
         confirmed: &[],
     };
     it.it.issuer.cancel_receipt(request).await.unwrap();
@@ -1271,6 +1310,54 @@ async fn only_the_first_receipt_is_the_original() {
         it.try_print(receipt.id).await,
     ] {
         assert!(matches!(result, Err(IssueError::NotFound)), "{result:?}");
+    }
+}
+
+/// AT, frequently asked question 2764. The receipt has the identifier of its invoice, and each original is apart.
+#[tokio::test]
+async fn whoever_cancels_a_receipt_hears_about_its_original() {
+    let mut it = printer().await;
+    let company = it.it.company.clone();
+    let log = "select coalesce(details ->> 'confirmed', '') || '/' || coalesce(details ->> 'original', '')
+        from audit_log where action = 'cancelled a receipt'
+        order by at desc limit 1";
+    for (prints_receipt, expected) in [
+        (true, "the customer doesn't have the original/"),
+        (false, "/nobody took it"),
+    ] {
+        let invoice = it.it.issue().await;
+        let lines = [(&invoice, "10.00")];
+        let receipt = it.receive_as(invoice.id, &lines, |_| ()).await;
+        let unseen = CancelReceiptRequest {
+            company: company.id,
+            session: &company.chefe,
+            receipt: receipt.id,
+            reason: "Engano",
+            original_printed: false,
+            original_recovered: false,
+            confirmed: &[],
+        };
+        let mut request = unseen;
+        if prints_receipt {
+            assert!(it.try_print_receipt(receipt.id).await.unwrap().1);
+            let result = it.it.issuer.cancel_receipt(unseen).await;
+            assert!(
+                matches!(result, Err(IssueError::OriginalWasPrinted)),
+                "{result:?}"
+            );
+            request.original_printed = true;
+            let result = it.it.issuer.cancel_receipt(request).await;
+            assert!(
+                matches!(result, Err(IssueError::OriginalNotRecovered)),
+                "{result:?}"
+            );
+            request.original_recovered = true;
+        } else {
+            assert!(it.try_print(invoice.id).await.unwrap().1);
+        }
+        it.it.issuer.cancel_receipt(request).await.unwrap();
+        let logged: String = company.get(&mut it.it.app, log).await;
+        assert_eq!(logged, expected);
     }
 }
 
