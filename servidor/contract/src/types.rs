@@ -632,8 +632,9 @@ pub struct Customer {
     /// Two letters, such as `PT`.
     pub country: Option<String>,
     /// Whether they are a taxable person for VAT, which includes whoever works for themselves and, outside of Portugal, a
-    /// legal person registered for its intra-Community acquisitions (Código do IVA, article 2(5)). `null` if nobody knows. It never goes to a document. It changes the warnings, and `false` refuses a line whose VAT would
-    /// be theirs to pay (`needs_taxable_person`).
+    /// legal person registered for its intra-Community acquisitions (Código do IVA, article 2(5)). `null` if nobody knows. It never
+    /// goes to a document. It changes the warnings, and `false` refuses a line whose VAT would be theirs to pay
+    /// (`needs_taxable_person`).
     pub is_taxable_person: Option<bool>,
 }
 
