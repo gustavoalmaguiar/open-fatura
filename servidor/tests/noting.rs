@@ -4,13 +4,11 @@
 
 mod common;
 
-use common::{OWNER, Setup, setup};
+use common::{Setup, setup};
 use open_fatura_servidor::{
     Correctable, Document, DraftCheck, DraftError, IssueError, NoteChange, NoteContent,
     NoteCorrection, NoteLine, NoteVatLine, SaveNote, SavedDraft,
 };
-use sqlx::{AssertSqlSafe, Executor};
-use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 struct Notes {
@@ -449,25 +447,6 @@ async fn a_long_line_can_be_credited_in_full() {
     it.everything().await;
 }
 
-/// Makes the first one that calls this function stop right after it, until whoever has the second lock lets go. The first
-/// lock says that someone already did, and stays with their connection. Whoever only reads can't write that anywhere.
-fn holds_the_first(function: &str, (parameter, returns): (&str, &str)) -> String {
-    format!(
-        "alter function {function}({parameter}) rename to {function}_now;
-         create function {function}(p_what {parameter}) returns {returns} language plpgsql volatile as $$
-         declare
-             answer text := {function}_now(p_what)::text;
-         begin
-             if not exists (select from pg_locks where locktype = 'advisory' and objid = 1) then
-                 perform pg_advisory_lock(1);
-                 perform pg_advisory_xact_lock(2);
-             end if;
-             return{};
-         end $$",
-        if returns == "void" { "" } else { " answer::jsonb" }
-    )
-}
-
 /// Someone else issues another note of the same invoice in the middle of the check. All that it says is from one moment, or
 /// it would refuse what was right, or take from the invoice twice what the other one took.
 #[tokio::test(flavor = "multi_thread")]
@@ -484,25 +463,14 @@ async fn a_check_while_another_note_goes_out_is_from_before_it() {
         let (one, all) = (Uuid::now_v7(), Uuid::now_v7());
         it.save(other, one, returned(1, "1")).await.unwrap();
         it.save(it.credit, all, ALL).await.unwrap();
-        let mut owner = it.it.server.connect(OWNER).await;
-        let change = holds_the_first(function, types);
-        owner.execute(AssertSqlSafe(change)).await.unwrap();
-        owner.execute("select pg_advisory_lock(2)").await.unwrap();
-
+        let held = it.it.server.hold_the_first(function, types).await;
         let checking = tokio::spawn({
             let (issuer, company) = (it.it.issuer.clone(), it.it.company.clone());
             async move { issuer.check_draft(company.id, &company.ana, all).await }
         });
-        let waits = "select count(*) from pg_locks
-            where locktype = 'advisory' and objid = 2 and not granted";
-        let start = Instant::now();
-        while it.it.company.get::<i64>(&mut it.it.app, waits).await == 0 {
-            assert!(!checking.is_finished(), "{function}: it never stopped");
-            assert!(start.elapsed().as_secs() < 8, "{function}: it never came");
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+        let held = held.until_it_came(&checking).await;
         it.it.try_issue(one).await.unwrap();
-        owner.execute("select pg_advisory_unlock(2)").await.unwrap();
+        held.let_go().await;
 
         let checked = checking.await.unwrap().unwrap();
         assert_eq!(checked.problems, [], "{function}");
