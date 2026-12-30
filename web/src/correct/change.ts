@@ -2,7 +2,7 @@
 // From what a person says about an invoice to the note that says it. People think of what came back, or of the right
 // price, and a note says the difference. Everything else comes from the invoice, and the server works out the totals.
 import type { Correctable, CorrectableLine, Decimal, Document, DocumentKind, NoteCorrection, NoteLine, VatCategory } from '../contract/types.ts'
-import { amountOf, isSameAmount, readNumber, units } from '../numbers.ts'
+import { amountOf, isSameAmount, readNumber, roundedTo, units } from '../numbers.ts'
 import type { Why } from '../route.ts'
 import { PRICE_PLACES, QUANTITY_PLACES } from '../draft/content.ts'
 
@@ -62,6 +62,27 @@ export function differenceOf(now: Decimal, right: Decimal): { way: 'less' | 'mor
   return a > b ? { way: 'less', by: amountOf(a - b) } : { way: 'more', by: amountOf(b - a) }
 }
 
+/**
+ * The price that people read. One that fits in the field, where someone wrote it, shows as it is. With a discount, or after a note of only
+ * some units, it can have ten decimals, and nobody reads that.
+ */
+const READABLE_PLACES = 4
+export function readable(price: Decimal): { price: Decimal; isExact: boolean } {
+  const rounded = roundedTo(price, READABLE_PLACES)
+  // Less than that isn't nothing.
+  const isExact = isSameAmount(roundedTo(price, PRICE_PLACES), price) || isSameAmount(rounded, '0')
+  return { price: isExact ? price : rounded, isExact }
+}
+
+/**
+ * Whoever writes the price that they read is saying that it's right, and not asking for a note of what was rounded. With more decimals
+ * than the ones that they read, it's exactly what they wrote.
+ */
+export function isAsItReads(now: Decimal, written: Decimal): boolean {
+  const { price, isExact } = readable(now)
+  return !isExact && isSameAmount(price, written) && (written.split('.')[1] ?? '').length <= READABLE_PLACES
+}
+
 export function priceOf({ lines }: Correctable, { prices }: Changes): Change {
   const wrong: Wrong[] = []
   const chosen: NoteLine[] = []
@@ -75,7 +96,7 @@ export function priceOf({ lines }: Correctable, { prices }: Changes): Change {
       continue
     }
     const difference = differenceOf(line.unit_price_now, it.value)
-    if (!difference) continue
+    if (!difference || isAsItReads(line.unit_price_now, it.value)) continue
     const { way, by } = difference
     ways.add(way)
     chosen.push(noteLine(line.line_number, way === 'less' ? { less: { by } } : { more: { by } }, left))

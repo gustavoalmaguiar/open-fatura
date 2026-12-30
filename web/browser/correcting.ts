@@ -193,6 +193,10 @@ test('the right price becomes a note that takes the difference, or one that adds
   await opens(someone, it)
   await says(someone, 'O preço mudou, ou há um desconto')
   await page.getByText('Agora é 45,00\u00a0€.').waitFor()
+  // Exactly the one that it has now, with nothing rounded.
+  await price('Pintura').fill('45')
+  await page.getByText('É o preço de agora: esta linha não muda.', { exact: true }).waitFor()
+  await price('Pintura').fill('')
   await price('Verniz').fill('22,5')
   await page.getByLabel('Sim, saiu errado').check()
   await page.getByText('Corrigir um valor a menos é obrigatório.').waitFor()
@@ -202,6 +206,91 @@ test('the right price becomes a note that takes the difference, or one that adds
   await page.getByText(`${it.document_number} fica, e a nota acrescenta-lhe 3,08\u00a0€.`).waitFor()
   await issues(someone, 'Emitir nota de débito de teste')
   await someone.title(/^Nota de débito de teste ND FORM2026\/\d+ emitida$/)
+  await someone.leaves()
+})
+
+test('the price of a line with a discount is said so that nobody writes the other one', async () => {
+  const someone = await Someone.signedIn({ size: 'phone' })
+  const { page } = someone
+  // Each one costs 0.0823042 with the discount.
+  const sheets = { unit_price: '0.086636', discount_percent: '5' }
+  const it = await invoice(someone, [{ description: 'Folhas', quantity: '31', ...sheets }])
+  const many = await invoice(someone, [{ description: 'Etiquetas', quantity: '1000000', ...sheets }])
+  await opens(someone, it)
+  await says(someone, 'O preço mudou, ou há um desconto')
+  const price = (line: string) => page.getByLabel(`Preço certo, já com o desconto: ${line}`)
+  await page.getByText('Na fatura: 0,086636\u00a0€, com 5% de desconto. Agora fica em cerca de 0,0823\u00a0€. Escreva o preço já com o desconto, ou deixe em branco se está certo.').waitFor()
+  assert.equal(await price('Folhas').getAttribute('placeholder'), '0,0823')
+  await someone.looksRight('80-preco-com-desconto')
+  await page.getByLabel('Sim, saiu errado').check()
+  await page.getByRole('button', { name: 'Preço errado na fatura' }).click()
+
+  // Whoever writes the price that they read says that it's right, and there is no note of what was rounded.
+  await price('Folhas').fill('0,0823')
+  await page.getByText('É o preço de agora, arredondado: esta linha não muda. Se forem muitas unidades e quiser exatamente 0,0823\u00a0€, escreva 0,082300.').waitFor()
+  await someone.looksRight('81-preco-arredondado')
+  await review(someone).click()
+  await page.getByText('Escreva o preço certo de pelo menos uma linha.').waitFor()
+  await price('Folhas').fill('0,082300')
+  await page.getByText('Cada unidade baixa 0,0000042\u00a0€, em 31 h.').waitFor()
+  // In 31 it isn't a cent, and the server says why there is no note.
+  await review(someone).click()
+  await page.getByText('Não muda nada na fatura: o valor é inferior a um cêntimo').first().waitFor()
+  await someone.looksRight('83-menos-de-um-centimo')
+  assert.equal((await notesOf(someone, it)).notes.length, 0)
+  // In a million it is.
+  await newPrice(someone, many, 'Etiquetas', '0,082300', 'Preço certo, já com o desconto')
+  await review(someone).click()
+  await issues(someone, 'Emitir nota de crédito de teste')
+  await someone.title(/^Nota de crédito de teste .* emitida$/)
+  assert.equal(Number((await reads(someone, hereId(someone))).totals.net), 4.2)
+  await opens(someone, it)
+  await says(someone, 'O preço mudou, ou há um desconto')
+  await page.getByLabel('Sim, saiu errado').check()
+  await page.getByRole('button', { name: 'Preço errado na fatura' }).click()
+
+  // The one of the invoice, without the discount, is the easiest one to write by mistake.
+  await price('Folhas').fill('0,086636')
+  await page.getByText('É o preço sem o desconto de 5%. Se o desconto está certo, escreva o preço já com ele. Se não devia haver desconto, está bem assim. Cada unidade sobe cerca de 0,0043\u00a0€, em 31 h. A nota leva o valor exato.').waitFor()
+  await someone.looksRight('82-preco-sem-o-desconto')
+  await price('Folhas').fill('0,07')
+  await page.getByText('Cada unidade baixa cerca de 0,0123\u00a0€, em 31 h. A nota leva o valor exato.').waitFor()
+  await review(someone).click()
+  await issues(someone, 'Emitir nota de crédito de teste')
+  await someone.title(/^Nota de crédito de teste .* emitida$/)
+  // What goes out is the exact difference, and not the one that people read.
+  assert.deepEqual((await reads(someone, hereId(someone))).lines.map((line) => [Number(line.quantity), Number(line.unit_price)]), [[31, 0.0123042]])
+  await someone.leaves()
+})
+
+test('a price that someone wrote with many decimals shows as they wrote it', async () => {
+  const someone = await Someone.signedIn()
+  const { page } = someone
+  const it = await invoice(someone, [{ description: 'Parafusos', quantity: '1000', unit_price: '0.154321' }])
+  await opens(someone, it)
+  await says(someone, 'O preço mudou, ou há um desconto')
+  await page.getByText('Agora é 0,154321\u00a0€. Deixe em branco se está certo.').waitFor()
+  const price = page.getByLabel('Preço certo: Parafusos')
+  assert.equal(await price.getAttribute('placeholder'), '0,154321')
+  await price.fill('0,1543')
+  await page.getByText('Cada unidade baixa 0,000021\u00a0€, em').waitFor()
+  assert.equal(await page.getByText('cerca de').count(), 0)
+  await price.fill('0,154321')
+  await page.getByText('É o preço de agora: esta linha não muda.', { exact: true }).waitFor()
+  await someone.leaves()
+})
+
+test('the average that a note leaves is said as about how much', async () => {
+  const someone = await Someone.signedIn()
+  const { page } = someone
+  const it = await invoice(someone, [{ description: 'Candeeiro', quantity: '3', unit_price: '10.00' }])
+  const less = { lines: [{ line_number: 1, units: '1', change: { less: { by: '1' } }, description: null, tax_point_date: null }] }
+  await sent(someone, await noted(someone, it, less))
+  await opens(someone, it)
+  await says(someone, 'O preço mudou, ou há um desconto')
+  // Without a discount there is nothing to say about one.
+  await page.getByLabel('Preço certo: Candeeiro').waitFor()
+  await page.getByText('Agora é cerca de 9,6667\u00a0€. Deixe em branco se está certo.').waitFor()
   await someone.leaves()
 })
 
@@ -497,10 +586,10 @@ async function colleague(boss: Someone, name: string): Promise<Someone> {
   return someone
 }
 const notesOf = async (someone: Someone, { id }: Document) => (await someone.ask<Correctable>('GET', `${someone.company}/documents/${id}/correctable`)).body
-const newPrice = async (someone: Someone, it: Document, line: string, price: string) => {
+const newPrice = async (someone: Someone, it: Document, line: string, price: string, name = 'Preço certo') => {
   await opens(someone, it)
   await says(someone, 'O preço mudou, ou há um desconto')
-  await someone.page.getByLabel(`Preço certo: ${line}`).fill(price)
+  await someone.page.getByLabel(`${name}: ${line}`).fill(price)
   await someone.page.getByLabel('Não. Mudou depois, por um desconto ou por acordo').check()
   await someone.page.getByRole('button', { name: 'Desconto', exact: true }).click()
 }
@@ -2000,7 +2089,7 @@ test('the right price is for the units that the customer still has', async () =>
   await issues(someone, ISSUE)
   await someone.title(/^Nota de crédito de teste .* emitida$/)
   // With the discount each one costs 45, and there are nine.
-  await newPrice(someone, it, 'Azulejo', '40')
+  await newPrice(someone, it, 'Azulejo', '40', 'Preço certo, já com o desconto')
   await page.getByText('Cada unidade baixa 5,00\u00a0€, em 9 h.').waitFor()
   await review(someone).click()
   await page.getByText('a nota tira-lhe 55,35\u00a0€').waitFor()

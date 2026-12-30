@@ -18,7 +18,7 @@ import { Notice, Refused, type Refusal } from '../parts/problem.tsx'
 import { Title } from '../parts/title.tsx'
 import { addressOf, go, type Why } from '../route.ts'
 import { t } from '../texts/index.ts'
-import { differenceOf, isExempt, leftOf, NOTHING, priceOf, returnOf, vatOf, type Change, type Changes, type Wrong } from './change.ts'
+import { differenceOf, isAsItReads, isExempt, leftOf, NOTHING, priceOf, readable, returnOf, vatOf, type Change, type Changes, type Wrong } from './change.ts'
 import { newInvoice } from './correct.tsx'
 import { Changed, News } from './news.tsx'
 import { Notes, type Known } from './notes.tsx'
@@ -393,18 +393,28 @@ function PriceField({ line, value, onChange, error }: LineFieldProps<string>) {
   const text = t.correct
   const now = line.unit_price_now ?? '0'
   const it = readNumber(value, PRICE_PLACES)
-  const difference = it.is === 'number' ? differenceOf(now, it.value) : null
+  const shown = readable(now)
+  const hasDiscount = !isSameAmount(line.discount_percent, '0')
+  const sayHow = (written: string): string => {
+    if (isAsItReads(now, written)) return text.sameAsItReads(shown.price, inField(shown.price, PRICE_PLACES))
+    const difference = differenceOf(now, written)
+    if (!difference) return text.samePrice
+    const by = readable(difference.by)
+    const changes = text.changes(difference.way, by, withCents(line.units_left ?? '0', 0), line.unit)
+    // It's the first one that they see in the invoice, and the easiest one to write by mistake.
+    return hasDiscount && isSameAmount(written, line.unit_price) ? `${text.withoutDiscount(line.discount_percent)} ${changes}` : changes
+  }
   return (
     <Field
-      label={<OfLine name={text.rightPrice} line={line} />}
+      label={<OfLine name={hasDiscount ? text.rightPriceWithDiscount : text.rightPrice} line={line} />}
       value={value}
       onChange={onChange}
       inputMode="decimal"
       autoComplete="off"
-      placeholder={inField(now, 2)}
+      placeholder={inField(shown.price, 2)}
       suffix={<span className="suffix">€</span>}
       error={error}
-      hint={difference ? text.changes(difference.way, difference.by, withCents(line.units_left ?? '0', 0), line.unit) : text.priceNow(now)}
+      hint={it.is === 'number' ? sayHow(it.value) : text.priceNow(shown, hasDiscount ? { price: line.unit_price, percent: line.discount_percent } : null)}
     />
   )
 }

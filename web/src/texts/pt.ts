@@ -14,6 +14,10 @@ import { formats } from './format.ts'
 
 const f = formats('pt-PT')
 
+/** A price as people read it, and whether it's all of it. */
+type Readable = { price: Decimal; isExact: boolean }
+const about = ({ price, isExact }: Readable) => `${isExact ? '' : 'cerca de '}${f.price(price)}`
+
 const count = (many: number, one: string, more: string) => `${many} ${many === 1 ? one : more}`
 const list = (items: string[]) => new Intl.ListFormat('pt-PT', { type: 'conjunction' }).format(items)
 
@@ -845,9 +849,19 @@ export const pt = {
     unitsOf: (line: string) => `Unidades: ${line}`,
     leftOf: (count: Decimal, unit: string) => `Restam ${f.number(count)} ${unit}`,
     rightPrice: 'Preço certo',
-    priceNow: (price: Decimal) => `Agora é ${f.price(price)}. Deixe em branco se está certo.`,
-    changes: (way: 'less' | 'more', by: Decimal, count: Decimal, unit: string) =>
-      `Cada unidade ${way === 'less' ? 'baixa' : 'sobe'} ${f.price(by)}, em ${f.number(count)} ${unit}.`,
+    /** The hint goes away when they begin to write, and this stays: whoever meant 90 of the 100 in the invoice has to write 85.50. */
+    rightPriceWithDiscount: 'Preço certo, já com o desconto',
+    /** What they write is with the discount, so with one it has to say so: the price of the invoice is the one without it. */
+    priceNow: (now: Readable, before: { price: Decimal; percent: Decimal } | null) =>
+      before
+        ? `Na fatura: ${f.price(before.price)}, com ${f.percent(before.percent)} de desconto. Agora fica em ${about(now)}. Escreva o preço já com o desconto, ou deixe em branco se está certo.`
+        : `Agora é ${about(now)}. Deixe em branco se está certo.`,
+    changes: (way: 'less' | 'more', by: Readable, count: Decimal, unit: string) =>
+      `Cada unidade ${way === 'less' ? 'baixa' : 'sobe'} ${about(by)}, em ${f.number(count)} ${unit}.${by.isExact ? '' : ' A nota leva o valor exato.'}`,
+    withoutDiscount: (percent: Decimal) => `É o preço sem o desconto de ${f.percent(percent)}. Se o desconto está certo, escreva o preço já com ele. Se não devia haver desconto, está bem assim.`,
+    samePrice: 'É o preço de agora: esta linha não muda.',
+    /** They wrote the price that they read, which is rounded. `exact` is how to say that it's that one and no other. With few units it isn't a cent, and the server says so. */
+    sameAsItReads: (price: Decimal, exact: string) => `É o preço de agora, arredondado: esta linha não muda. Se forem muitas unidades e quiser exatamente ${f.price(price)}, escreva ${exact}.`,
     rightRate: 'IVA certo',
     rateNow: (rate: string) => `Na fatura: ${rate}.`,
     exemption: 'Porque não leva IVA?',
