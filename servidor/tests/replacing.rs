@@ -403,7 +403,6 @@ async fn the_new_invoice_only_changes_the_customer() {
     assert_intact(&it.it.server, &it.it.signing, 3).await;
 }
 
-/// The answer gets lost, and the screen sends it again.
 /// The invoice was for someone who only gave the NIF, and it should have had the name of a company. Or the other way.
 #[tokio::test]
 async fn whoever_has_no_name_can_be_the_wrong_one_or_the_right_one() {
@@ -435,6 +434,7 @@ async fn whoever_has_no_name_can_be_the_wrong_one_or_the_right_one() {
     assert_intact(&again.it.server, &again.it.signing, 5).await;
 }
 
+/// The answer gets lost, and the screen sends it again.
 #[tokio::test]
 async fn asking_again_gives_the_same_two() {
     let mut it = wrong().await;

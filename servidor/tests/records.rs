@@ -776,7 +776,6 @@ async fn whoever_is_not_a_taxable_person_can_have_only_a_nif() {
     let mistake = ("nif_check_digit", "nif");
     assert_eq!(told(&other.warnings), [mistake, without_name]);
 
-    let refused = [("required", "name")];
     let without = |change: fn(&mut CustomerContent)| {
         let mut content = nameless();
         change(&mut content);
@@ -785,7 +784,7 @@ async fn whoever_is_not_a_taxable_person_can_have_only_a_nif() {
     for content in [
         without(|it| it.nif = None),
         without(|it| it.nif = Some("999999990".into())),
-        // A company, someone with a business, and nobody knows.
+        // A company, someone with a business, and nobody knows, who hears of both ways out.
         without(|it| it.is_taxable_person = Some(Some(true))),
         without(|it| it.is_taxable_person = Some(None)),
         without(|it| it.is_taxable_person = None),
@@ -796,6 +795,13 @@ async fn whoever_is_not_a_taxable_person_can_have_only_a_nif() {
         }),
     ] {
         let new = create(&it, Uuid::now_v7(), &content).await;
+        let nobody_knows = content.is_taxable_person.flatten().is_none() && content.name.is_none();
+        let code = if nobody_knows {
+            "name_unless_private"
+        } else {
+            "required"
+        };
+        let refused = [(code, "name")];
         assert_eq!(problems(new), refused, "{content:?}");
         assert_eq!(
             problems(change(&it, id, &content).await),

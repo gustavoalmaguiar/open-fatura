@@ -405,8 +405,7 @@ pub(crate) fn customer_problems(customer: &DraftCustomer) -> Vec<FieldProblem> {
     let country = text_problem(country, 1, 12)
         .or((!is_country && country != UNKNOWN).then_some(ProblemCode::Invalid));
     let reserved = FieldProblem::new(ProblemCode::Reserved, "customer.code");
-    let missing_name =
-        lacks_name(customer).then(|| FieldProblem::new(ProblemCode::Required, "customer.name"));
+    let missing_name = missing_name(customer).map(|it| FieldProblem::new(it, "customer.name"));
     let problems = [
         text_in("customer.code", code, 1, 30).or(is_reserved.then_some(reserved)),
         nif,
@@ -434,6 +433,16 @@ pub(crate) fn customer_problems(customer: &DraftCustomer) -> Vec<FieldProblem> {
 pub(crate) fn lacks_name(customer: &DraftCustomer) -> bool {
     let has_nif = !matches!(customer.nif.as_deref(), None | Some(FINAL_CONSUMER_NIF));
     customer.name == OMITTED && !(has_nif && customer.is_taxable_person == Some(false))
+}
+
+/// What to say of a name that is missing. With a NIF and without that answer there are two ways out, and nobody would
+/// guess the second one.
+fn missing_name(customer: &DraftCustomer) -> Option<ProblemCode> {
+    let has_nif = !matches!(customer.nif.as_deref(), None | Some(FINAL_CONSUMER_NIF));
+    lacks_name(customer).then_some(match customer.is_taxable_person {
+        None if has_nif => ProblemCode::NameUnlessPrivate,
+        _ => ProblemCode::Required,
+    })
 }
 
 /// What may be a mistake in a customer. The names of the fields are as in [`customer_problems`].

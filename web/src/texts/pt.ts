@@ -434,6 +434,7 @@ export const pt = {
       new: 'Cliente novo',
       newWith: (text: string) => `Cliente novo: «${text}»`,
       newWithNif: (nif: string) => `Cliente novo com o NIF ${nif}`,
+      nameless: 'Particular, sem nome',
       found: (many: number) => (many === 0 ? 'Nenhum cliente.' : `${count(many, 'cliente', 'clientes')}.`),
       nobody: (text: string) => `Nenhum cliente com «${text}». Experimente só o nome, ou só o número.`,
       many: 'Há mais do que um cliente com este texto. Escolha um da lista.',
