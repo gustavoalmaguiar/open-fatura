@@ -364,6 +364,7 @@ async fn the_log_knows_about_what_is_gone() {
         code: "2026",
         validation_code: None,
         cash_vat: false,
+        recovers_year: None,
     };
     create_series(&mut owner, it.company.id, new).await.unwrap();
     let mut admin = without_rules(&it).await;
@@ -443,8 +444,8 @@ async fn a_series_has_the_same_code_and_scheme_as_its_documents() {
     let (it, _) = receipts().await;
     let mut admin = without_rules(&it).await;
     keep(&mut admin).await;
-    let documents =
-        "3 documents of the series FT A don't have its code from the AT, or its scheme for VAT";
+    let documents = "3 documents of the series FT A don't have its code from the AT, its scheme for VAT, or what it \
+        recovers";
     let receipts = "2 receipts of the series RG R don't have its code from the AT";
     for (series, change, expected) in [
         ("FT", "validation_code = 'FTA999999'", documents),

@@ -398,6 +398,45 @@ A tabela `this_database` tem uma só linha, com o que só esta base pode dizer d
 
 O que se faz a seguir está em [servidor-http.md](servidor-http.md#repor-uma-cópia), e a função em `servidor/src/restored.rs`.
 
+### Recuperar uma fatura que a cópia perdeu
+
+Uma fatura emitida depois da última cópia não está na base reposta, mas o cliente tem-na. O [Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf) manda voltar a pô-la a partir do duplicado, como um documento novo (2.5). Faz-se com `Issuer::recover` (`servidor/src/recover.rs`). **Ainda não há ecrã nem PDF para isto.**
+
+Um administrador escreve um rascunho igual ao papel, com a data dele, e à parte o que o papel diz: NIF de quem emitiu e do cliente, número, ATCUD, se tem IVA de caixa, IVA e total. O programa compara as duas coisas antes de assinar. Em formação, o NIF de quem emitiu é o do produtor do programa.
+
+| Regra | Quem a impõe |
+|---|---|
+| Só um administrador, e só depois de repor uma cópia | A base |
+| Numa série só para isso, por tipo e por ano (2.5.2). O que a série recupera nunca muda | A base |
+| Do mesmo tipo (2.5.3), e com o ATCUD do número que tem | A base |
+| No mesmo regime de IVA que o papel diz. A base também o compara, se a cópia conhecer a série | O programa e a base |
+| Só de uma série que a reposição fechou, e nunca um número que a cópia ainda tem | A base |
+| Só um que conte por cada original (3.2.2), pelo número e pelo ATCUD. Se for anulado, pode recuperar-se outra vez | A base |
+| Ninguém volta a criar uma série com o código de uma fatura recuperada, ou o mesmo número saía outra vez | A base |
+| Dos mesmos NIF, com os totais do papel e o número escrito como a cópia o escreve | O programa |
+| De uma série que a cópia não conhece, só se a pessoa disser que é nova. Fica no registo | O programa |
+
+- **Leituras nossas da lei.** O ano da série é o da data do original, porque o Despacho só diz "específica anual". A data não pode ser anterior ao último documento que a cópia tem da mesma série. A hora da gravação nunca anda para trás, nem com confirmação, embora o 3.4.3 só peça uma: aqui as datas não dizem a ordem.
+- **A data pode andar para trás**, porque é a do original (2.5.6) e as faturas aparecem por qualquer ordem. Uma data posterior à reposição pede confirmação: a fatura pode ter sido emitida com data futura (3.4.2).
+- **A tabela guarda os dois números.** Lá dentro, uma nota refere o novo, porque as regras das notas o comparam. No SAF-T sai sempre o do original, que é o que o cliente conhece (2.5.7).
+- **Os documentos que nunca se perderam não mudam**, nem o resumo deles.
+- **Se as contas derem outro total, vale o papel** (3.3.2). Quem recupera escreve a base e o IVA de cada taxa, como lá estão, e são esses que ficam na fatura, no SAF-T e no código QR. As duas contas vão para o registo, com quem o fez. Acontece sem enganos: até às casas decimais, o programa arredondava de outra maneira.
+- **Só os totais vêm do papel.** O valor de cada linha continua a ser o das contas de hoje. Por isso, se a base ou o IVA de uma taxa diferirem mais de dois cêntimos, recusa-se: o arredondamento não explica tanto, e falta uma linha ou há um preço mal copiado.
+- **Se as taxas escritas não somarem o total, recusa-se.** O papel mostra cada valor ao cêntimo, por isso pode não somar. Mas com as linhas certas as contas dão o mesmo, e ninguém tem de escrever as taxas. O engano está nas linhas.
+- **Uma venda recuperada conta na data dela.** Não muda o preço que se propõe a seguir, nem a morada do cliente no SAF-T.
+- **Quem recupera e quem cria uma série esperam uns pelos outros**, na mesma empresa (`lock_recovered`).
+
+**O que ainda falta:**
+
+- **Não sai PDF** de uma fatura recuperada, nem de uma nota, de uma fatura substituta ou de um recibo sobre ela. A primeira tem de dizer "Cópia do documento original" (2.2.10), e as outras o número do original. O que sair no original já não muda, por isso não sai nada até isso existir. Antes disso, o documento tem de guardar se os totais vieram do papel: hoje diz sempre que os valores são exatos (`exact_amounts`).
+- **Só faturas.** Notas e recibos ainda não. Por isso, uma fatura recuperada pode já ter tido uma nota de crédito que se perdeu, e o programa não o sabe.
+- **Uma fatura que tinha substituído outra** recupera-se sem dizer qual.
+- **Não avisa de que a venda pode contar duas vezes.** Acontece se alguém já a emitiu outra vez como uma fatura normal, ou se a série e o ATCUD foram os dois mal copiados e a cópia não os conhece. Antes do ecrã, tem de pedir confirmação quando já houver uma fatura do mesmo cliente, com a mesma data e o mesmo total.
+- **Ao anular uma recuperada, não pergunta porquê.** Pode ter sido um engano ao recuperar, e o cliente fica com o papel, ou a fatura pode deixar de valer, e então o papel tem de voltar. O registo só diz que o cliente o tem. Se entretanto se repôs outra cópia, só se consegue anular dizendo que o papel voltou, mesmo que não seja verdade.
+- **Uma cópia mais antiga esquece o que já se recuperou**, como esquece o resto. O papel de uma recuperada diz qual é o original, e é esse que se volta a recuperar.
+- **O mês pode já estar entregue.** O SAF-T de um período muda quando se recupera uma fatura dele, e nada avisa. Não sabemos se conta duas vezes no e-Fatura ([4.11](duvidas-at.md)).
+- **Se alguém criou uma série com o código de uma que se perdeu**, as faturas dessa já não se recuperam.
+
 ## Exportar o SAF-T
 
 `Issuer::export_saft` escreve o ficheiro de um ano ou de um mês completo ([Portaria n.º 302/2016](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Portaria_302_2016.pdf), anexo I, 1, alíneas c) e i)). Só exporta um administrador da empresa ou quem tem o papel de só ler, e só escolhe o período: não pode deixar de fora séries nem tipos de documento (Despacho, 2.6.4 e 3.3.1).
@@ -823,4 +862,4 @@ A primeira vez que o programa correu demorou 358 ms, porque ainda não estava em
 - **Quem administra o servidor pode mudar tudo o que lá está**, incluindo as proteções e os registos com que a verificação compara. O que só existe nesse servidor não chega para dar por isso. Mostra-o o que já foi comunicado à AT, ou uma cópia guardada fora dele, e o programa ainda não compara com nenhum dos dois. É também assim com as anulações, que não são assinadas porque a lei só prevê assinar documentos, com o que a assinatura de uma fatura ou de um recibo não cobre, como o nome do cliente ou a forma de pagamento, e com a data em que se fecha uma série, que ainda nada no programa escreve.
 - **Falta de corrente.** Os testes matam todos os processos do Postgres a meio de emissões, mas não desligam a máquina. A gravação segura no disco depende do Postgres e do disco.
 - **Registar o que se devolveu ao cliente.** O programa diz quanto há a devolver, mas não sabe se já foi devolvido.
-- **Cópias de segurança e recuperação** (Despacho, 2.5 e 3.1.2) ficam para um pull request próprio.
+- **Cópias de segurança e recuperação** (Despacho, 2.5 e 3.1.2). As cópias e a reposição estão em [servidor-http.md](servidor-http.md#repor-uma-cópia), e o que falta para recuperar documentos [acima](#recuperar-uma-fatura-que-a-cópia-perdeu).

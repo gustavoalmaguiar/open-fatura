@@ -139,6 +139,7 @@ async fn two_series_at_once_are_both_created() {
             code,
             validation_code: None,
             cash_vat: false,
+            recovers_year: None,
         });
         let (first, second) = tokio::join!(
             create_series(&mut one, company, series[0]),
@@ -161,6 +162,7 @@ async fn a_series_asked_again_already_exists() {
         code: "2026A",
         validation_code: Some("ABCD1234"),
         cash_vat: false,
+        recovers_year: None,
     };
     create_series(&mut owner, company, series).await.unwrap();
     for code in ["2026A", "2026a"] {
@@ -259,6 +261,7 @@ async fn a_wrong_series_is_refused_before() {
             code,
             validation_code,
             cash_vat: false,
+            recovers_year: None,
         };
         let problems = check_series(series);
         let created = create_series(&mut owner, company, series).await;
@@ -271,6 +274,7 @@ async fn a_wrong_series_is_refused_before() {
             code: "A",
             validation_code: Some(given),
             cash_vat: false,
+            recovers_year: None,
         };
         let problems = check_series(series).into_iter().map(|it| it.field);
         assert_eq!(problems.collect::<Vec<_>>(), [Some("validation_code")]);
@@ -282,11 +286,24 @@ async fn a_wrong_series_is_refused_before() {
             code: "R",
             validation_code: None,
             cash_vat,
+            recovers_year: None,
         };
         let problems = check_series(series).into_iter().map(|it| it.field);
         assert_eq!(problems.collect::<Vec<_>>(), expected);
         let created = create_series(&mut owner, company, series).await;
         assert_eq!(created.is_ok(), !cash_vat, "{created:?}");
+    }
+    // Only invoices come back from their duplicates for now.
+    for (kind, expected) in [("FT", vec![]), ("NC", vec![Some("recovers_year")])] {
+        let series = NewSeries {
+            kind,
+            code: "D",
+            validation_code: None,
+            cash_vat: false,
+            recovers_year: Some(2026),
+        };
+        let problems = check_series(series).into_iter().map(|it| it.field);
+        assert_eq!(problems.collect::<Vec<_>>(), expected);
     }
     // The tables take these types, and nobody can issue in them yet.
     for kind in ["FS", "FR"] {
@@ -295,6 +312,7 @@ async fn a_wrong_series_is_refused_before() {
             code: "A",
             validation_code: None,
             cash_vat: false,
+            recovers_year: None,
         };
         assert_eq!(check_series(series).len(), 1);
     }

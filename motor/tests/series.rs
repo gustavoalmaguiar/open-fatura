@@ -106,6 +106,30 @@ fn the_date_can_be_in_the_past_but_not_before_the_last_document() {
     );
 }
 
+/// Someone finds the duplicate of an older one later (Despacho n.º 8632/2014, 2.5.6).
+#[test]
+fn only_the_date_of_a_recovered_document_can_go_back() {
+    let now = clock("2026-04-02", THREE_PM + 23 * DAY);
+    for date in ["2026-01-05", "2026-03-10", "2026-03-31"] {
+        assert_eq!(state().next_recovered(date, now), next(8, &[]), "{date}");
+    }
+    let wrong = state().next_recovered("2026-02-30", now);
+    assert_eq!(wrong, Err(NumberingError::InvalidDate));
+    let ahead = state().next_recovered("2026-04-03", now);
+    assert_eq!(ahead, next(8, &[Warning::FutureDate]));
+    // Nobody can confirm this one. Behind another series, they can (3.4.3).
+    let behind = clock("2026-03-10", THREE_PM - 1);
+    let refused = state().next_recovered("2026-01-05", behind);
+    assert_eq!(refused, Err(NumberingError::ClockBehindLast));
+    let first = SeriesState {
+        last: None,
+        latest_saved_at_in_any_series: Some(THREE_PM),
+        ..state()
+    };
+    let allowed = first.next_recovered("2026-01-05", behind).unwrap();
+    assert_eq!(allowed.warnings, [Warning::ClockBehind]);
+}
+
 #[test]
 fn warns_about_a_date_in_the_future() {
     let clock = clock("2026-03-10", THREE_PM + HOUR);

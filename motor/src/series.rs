@@ -209,6 +209,8 @@ pub enum Warning {
 pub enum NumberingError {
     InvalidDate,
     DateBeforeLast,
+    /// The clock is behind the last document of a series of recovered ones.
+    ClockBehindLast,
     SeriesFull,
 }
 
@@ -217,6 +219,7 @@ impl fmt::Display for NumberingError {
         f.write_str(match self {
             Self::InvalidDate => "dates must be YYYY-MM-DD",
             Self::DateBeforeLast => "the date is before the last document of the series",
+            Self::ClockBehindLast => "the clock is behind the last document of the series",
             Self::SeriesFull => "the series has no numbers left",
         })
     }
@@ -242,8 +245,8 @@ impl SeriesState<'_> {
     ///   the hour that repeats in October, and whenever a shop in the Azores issues a document
     ///   less than an hour after one in Lisbon.
     ///
-    /// Documents recovered from paper or from a backup (2.4 and 2.5) keep their original date, so
-    /// these rules don't fit them. They aren't supported yet.
+    /// The ones recovered from a duplicate go with [`Self::next_recovered`]. The ones from paper (2.4) aren't supported
+    /// yet.
     pub fn next(&self, date: &str, clock: Clock<'_>) -> Result<NextDocument, NumberingError> {
         let last_date = self.last.map_or(date, |last| last.date);
         if ![date, clock.today, last_date].into_iter().all(is_date) {
@@ -264,6 +267,33 @@ impl SeriesState<'_> {
             warnings.push(Warning::ClockBehind);
         }
         Ok(NextDocument { sequence, warnings })
+    }
+}
+
+impl SeriesState<'_> {
+    /// The number of a document recovered from its duplicate, in a series only for them (Despacho n.º 8632/2014, 2.5).
+    /// The date is the one of the duplicate, so it can be before the last one (2.5.6): people find them in any order.
+    ///
+    /// Our reading: the time when they are saved never goes back, not even with a confirmation, because it's all that
+    /// says in which order they were recovered.
+    pub fn next_recovered(
+        &self,
+        date: &str,
+        clock: Clock<'_>,
+    ) -> Result<NextDocument, NumberingError> {
+        if self.last.is_some_and(|last| last.saved_at > clock.now) {
+            return Err(NumberingError::ClockBehindLast);
+        }
+        let state = SeriesState {
+            first: self.first,
+            last: self.last.map(|last| LastDocument {
+                sequence: last.sequence,
+                date,
+                saved_at: last.saved_at,
+            }),
+            latest_saved_at_in_any_series: self.latest_saved_at_in_any_series,
+        };
+        state.next(date, clock)
     }
 }
 

@@ -65,7 +65,7 @@ impl std::error::Error for InvalidValidationCode {}
 
 impl DocumentNumber<'_> {
     /// Whether an ATCUD is the one of this document: a code, a hyphen and the same digits.
-    pub(crate) fn matches_atcud(&self, atcud: &str) -> bool {
+    pub fn matches_atcud(&self, atcud: &str) -> bool {
         atcud
             .rsplit_once('-')
             .is_some_and(|(code, sequence)| !code.is_empty() && sequence == self.sequence)

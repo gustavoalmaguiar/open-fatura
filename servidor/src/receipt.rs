@@ -1457,7 +1457,10 @@ impl Issuer {
                     let value = last.map(|last| last.date.to_string());
                     found.with(Code::DateBeforeLast, "date", None, value);
                 }
-                Err(NumberingError::InvalidDate) => found.add(Code::Invalid, "date", None),
+                // The last one is only for recovered documents.
+                Err(NumberingError::InvalidDate | NumberingError::ClockBehindLast) => {
+                    found.add(Code::Invalid, "date", None);
+                }
                 Err(NumberingError::SeriesFull) => found.add(Code::SeriesFull, "series_id", None),
             }
         }

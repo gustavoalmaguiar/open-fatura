@@ -20,6 +20,7 @@ use serde_json::json;
 use sqlx::postgres::{PgConnection, PgRow};
 use sqlx::types::Json;
 use sqlx::{AssertSqlSafe, Row};
+use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufWriter, Write};
 use std::os::unix::fs::OpenOptionsExt;
@@ -217,13 +218,20 @@ impl Issuer {
         // The totals come before the documents (4.1.1 to 4.1.3), so these are read twice.
         let mut summary = SalesSummary::default();
         let mut documents = 0;
-        for_each_document(tx, scope, |invoice| {
+        for_each_document(tx, scope, |listed| {
+            let Listed::Here(invoice) = listed else {
+                return Ok(());
+            };
             documents += 1;
             summary.add(invoice)
         })
         .await?;
         saft.start_invoices(&summary)?;
-        for_each_document(tx, scope, |invoice| saft.invoice(invoice)).await?;
+        for_each_document(tx, scope, |listed| match listed {
+            Listed::Here(invoice) => saft.invoice(invoice),
+            Listed::Outside { number, date } => saft.recovered_outside(number, date),
+        })
+        .await?;
         let receipts = write_receipts(tx, scope, &mut saft).await?;
         saft.finish()?;
         Ok((documents, receipts))
@@ -260,6 +268,10 @@ struct Scope {
 }
 
 impl Scope {
+    fn has(&self, date: &str) -> bool {
+        (self.start_date.as_str()..=self.end_date.as_str()).contains(&date)
+    }
+
     async fn read(tx: &mut PgConnection, request: ExportRequest<'_>) -> Result<Self, IssueError> {
         if !sqlx::query_scalar(MAY_EXPORT).fetch_one(&mut *tx).await? {
             return Err(IssueError::NotAllowed);
@@ -419,7 +431,8 @@ async fn write_customers<W: Write>(
                  ) as is_cancelled
              ) as about
          order by customer_code, customer_nif, identification, is_cancelled,
-             i.saved_at desc, i.id desc";
+             -- The address of an old duplicate isn't the last one of the customer.
+             case when i.recovers_number is null then i.saved_at else i.date::timestamptz end desc, i.id desc";
     scope
         .for_each_row(tx, "customers_of_file", query, |row| {
             let mut customer = Customer {
@@ -495,7 +508,8 @@ async fn write_products<W: Write>(
                  on c.company_id = current_company() and c.document_id = d.id
          where d.company_id = current_company() and d.date between $1::date and $2::date
          order by l.product_code, c.document_id is not null, l.corrects_line is not null,
-             d.saved_at desc, d.id desc, l.line_number desc";
+             case when d.recovers_number is null then d.saved_at else d.date::timestamptz end desc,
+             d.id desc, l.line_number desc";
     scope
         .for_each_row(tx, "products_of_file", query, |row| {
             Ok(saft.product(&product(
@@ -547,15 +561,46 @@ async fn write_taxes<W: Write>(
         .await
 }
 
+/// A document of a series, on the way through the ones of the period.
+enum Listed<'a> {
+    Here(&'a Invoice<'a>),
+    /// A recovered one with a date out of the period. The numbers of its series don't follow the dates.
+    Outside {
+        number: &'a str,
+        date: &'a str,
+    },
+}
+
+/// The number of the original, by the one of the document that took its place. Whatever refers to a recovered document
+/// uses the first one, which is what the customer has (Despacho n.º 8632/2014, 2.5.7). The tables keep the second one,
+/// because the rules of the notes compare it.
+async fn originals(tx: &mut PgConnection) -> Result<BTreeMap<String, String>, sqlx::Error> {
+    let all: Vec<(String, String)> = sqlx::query_as(
+        "select document_number, recovers_number from documents
+         where company_id = current_company() and recovers_number is not null",
+    )
+    .fetch_all(tx)
+    .await?;
+    Ok(all.into_iter().collect())
+}
+
+fn as_the_customer_has_it(originals: &BTreeMap<String, String>, number: &mut String) {
+    if let Some(original) = originals.get(number) {
+        number.clone_from(original);
+    }
+}
+
 /// Goes through the documents of the period, series by series and in order.
 async fn for_each_document(
     tx: &mut PgConnection,
     scope: &Scope,
-    mut then: impl FnMut(&Invoice<'_>) -> Result<(), SaftError>,
+    mut then: impl FnMut(Listed<'_>) -> Result<(), SaftError>,
 ) -> Result<(), IssueError> {
-    // In a series, later numbers never have earlier dates, so these are all the ones in between.
+    let originals = originals(tx).await?;
+    // In a series, later numbers never have earlier dates, so these are all the ones in between. Only the ones that
+    // recover documents do, so they go from the start.
     let series: Vec<(Uuid, i64, i64)> = sqlx::query_as(
-        "select s.id, d.first, d.last
+        "select s.id, case when s.recovers is null then d.first else 1 end, d.last
          from series s join (
              select series_id, min(number) as first, max(number) as last from documents
              where company_id = current_company() and date between $1::date and $2::date
@@ -635,6 +680,18 @@ async fn for_each_document(
             next += PAGE;
             while let Some(row) = page.next().await? {
                 let Json(mut document): Json<Document> = row.try_get("document")?;
+                if document.recovers_number.is_some() && !scope.has(&document.date) {
+                    then(Listed::Outside {
+                        number: &document.document_number,
+                        date: &document.date,
+                    })?;
+                    continue;
+                }
+                let of_lines = document.lines.iter_mut();
+                let corrected = of_lines.filter_map(|line| line.corrects_document_number.as_mut());
+                for number in corrected.chain(document.replaces_document_number.as_mut()) {
+                    as_the_customer_has_it(&originals, number);
+                }
                 let cancellation: Option<Json<Cancellation>> = row.try_get("cancellation")?;
                 let cancellation = cancellation.map(|Json(cancellation)| cancellation);
                 document.customer_code = customer_id(document.customer_id, &document.customer());
@@ -644,10 +701,10 @@ async fn for_each_document(
                 let payments = payments.map_or_else(Vec::new, |Json(it)| it.concat());
                 let payments = payments_in_saft(&payments)?;
                 let invoice = |invoice: &Invoice<'_>| {
-                    then(&Invoice {
+                    then(Listed::Here(&Invoice {
                         payments: &payments,
                         ..*invoice
-                    })
+                    }))
                 };
                 with_invoice(&document, cancellation.as_ref(), &lines, &totals, invoice)?;
             }
@@ -684,6 +741,7 @@ async fn for_each_receipt(
     scope: &Scope,
     mut then: impl FnMut(&saft::Receipt<'_>) -> Result<(), SaftError>,
 ) -> Result<(), IssueError> {
+    let originals = originals(tx).await?;
     let series: Vec<(Uuid, i64, i64)> = sqlx::query_as(
         "select s.id, r.first, r.last
          from series s join (
@@ -725,6 +783,9 @@ async fn for_each_receipt(
                     row.try_get("cancellation")?;
                 let cancellation = cancellation.map(|Json(cancellation)| cancellation);
                 receipt.customer_code = customer_id(receipt.customer_id, &receipt.customer());
+                for line in &mut receipt.lines {
+                    as_the_customer_has_it(&originals, &mut line.document_number);
+                }
                 receipt.with_saft(cancellation.as_ref(), &mut then)?;
             }
         }
@@ -794,7 +855,7 @@ pub(crate) fn with_invoice<T>(
         signature: None,
         date: &document.date,
         kind: kind.ok_or(SaftError::InvalidField("InvoiceType"))?,
-        recovers: None,
+        recovers: document.recovers_number.as_deref(),
         cash_vat: document.cash_vat,
         user: &document.user_code,
         system_entry_date: &document.system_entry_date,

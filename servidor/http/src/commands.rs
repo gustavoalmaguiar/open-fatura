@@ -213,6 +213,7 @@ impl SeriesAnswers {
             // (docs/duvidas-at.md, 6.2). Until then, nobody can have a code from it.
             validation_code: None,
             cash_vat: self.cash_vat,
+            recovers_year: None,
         }
     }
 
