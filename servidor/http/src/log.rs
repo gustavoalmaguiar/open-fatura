@@ -205,7 +205,8 @@ pub(crate) fn waiting(reason: &str) {
 /// whose it is.
 pub(crate) fn stopped(company: Uuid, problems: usize) {
     write(format!(
-        "company {company} is stopped: {problems} problems in its documents, in integrity_failures"
+        "company {company} is stopped: {problems} problems in its documents, in integrity_failures. \
+         To describe them to whoever maintains the program: open-fatura describe-stopped-company"
     ));
 }
 

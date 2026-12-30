@@ -457,6 +457,12 @@ async fn it_checks_the_documents_when_it_starts() {
     let line = running.next_line();
     let expected = format!("company {} is stopped: 1 problems", company.id);
     assert!(line.starts_with(&expected), "{line}");
+    // Whoever hosts it sees this before anything else.
+    assert!(
+        line.trim_end()
+            .ends_with("open-fatura describe-stopped-company"),
+        "{line}"
+    );
     let stopped = "select count(*) from integrity_failures where closed_at is null";
     assert_eq!(company.get::<i64>(&mut app, stopped).await, 1);
 }

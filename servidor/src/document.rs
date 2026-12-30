@@ -5,9 +5,9 @@ use crate::receipt::{ReceiptPayment, sum};
 use crate::saft::{decimal, tax};
 use open_fatura_motor::saft::{Address, Customer, InvoiceType, SaftError};
 use open_fatura_motor::{
-    AnyLine, Decimal, DocumentNumber, IssuedDocument, Line, LineTax, TaxSummary, Totals,
-    VatOnlyLine, credit_note_alone, line_net, older_credit_note_alone, parse_decimal, to_cents,
-    totals,
+    AnyLine, Decimal, DocumentNumber, IssuedDocument, Line, LineTax, SignedFields, TaxSummary,
+    Totals, VatOnlyLine, credit_note_alone, line_net, older_credit_note_alone, parse_decimal,
+    to_cents, totals,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -576,6 +576,21 @@ impl Document {
             number: &self.document_number,
             gross: parse_decimal(&self.gross)?,
             signature: &self.signature,
+        })
+    }
+
+    /// The same, with the signature of the one before it in the series.
+    pub(crate) fn signed_after<'a>(
+        &'a self,
+        previous: Option<&'a str>,
+    ) -> Option<SignedFields<'a>> {
+        let signed = self.signed()?;
+        Some(SignedFields {
+            date: signed.date,
+            system_entry_date: signed.system_entry_date,
+            number: signed.number,
+            gross: signed.gross,
+            previous_signature: previous,
         })
     }
 }

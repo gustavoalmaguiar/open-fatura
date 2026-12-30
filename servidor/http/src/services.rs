@@ -12,9 +12,9 @@ use crate::producer;
 use crate::serve::Limits;
 use open_fatura_motor::{PublicKey, SignatureError};
 use open_fatura_servidor::{
-    Access, CheckError, Checker, IssueError, Issuer, Keys, Passwords, PrintingProgram, Producer,
-    SecondCopy, SessionLimits, SigningProgram, WrongKey, finds_mistakes, has_signed, is_migrated,
-    migrate, migrate_copy, registered_keys, restorations, second_copy,
+    Access, CheckError, Checker, CompanyPeople, Description, IssueError, Issuer, Keys, Passwords,
+    PrintingProgram, Producer, SecondCopy, SessionLimits, SigningProgram, WrongKey, finds_mistakes,
+    has_signed, is_migrated, migrate, migrate_copy, registered_keys, restorations, second_copy,
 };
 use open_fatura_servidor_contract::Code;
 use sqlx::migrate::MigrateError;
@@ -662,6 +662,27 @@ pub(crate) async fn check_whole(copy: &Database, keys: &Path, company: Uuid) -> 
         Err(IssueError::Database(error)) => Err(refused(&error, CHECKS)),
         Err(_) => Err("Não foi possível conferir a cópia.".into()),
     }
+}
+
+/// `None` if the company isn't stopped. It writes nothing.
+pub(crate) async fn describe(
+    place: &Database,
+    keys: &Path,
+    company: &CompanyPeople,
+    tables: i64,
+) -> Result<Option<Description>, String> {
+    let pool = pool_with(
+        options(place, CHECKS)?,
+        CONNECTIONS_TO_CHECK,
+        WAIT_FOR_CONNECTION,
+    );
+    let failed = |error| refused(&error, CHECKS);
+    let checker = Checker::new(pool, read_keys(keys)?).await.map_err(failed)?;
+    let described = checker
+        .describe(company.company, &company.nif, tables)
+        .await;
+    checker.close().await;
+    described.map_err(failed)
 }
 
 fn not_updated(result: Result<(), MigrateError>) -> Result<(), String> {
