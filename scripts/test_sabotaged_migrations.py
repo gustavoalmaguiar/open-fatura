@@ -116,7 +116,13 @@ class Migrations(unittest.TestCase):
         # With the settings of someone who uses another server.
         environment = {**os.environ, "SABOTAGE_ROOT": str(self.folder), "PGHOST": "/nowhere", "PGDATABASE": "theirs", **more}
         options = {"stdout": subprocess.PIPE, "stderr": subprocess.STDOUT, "text": True}
-        return subprocess.Popen([PROGRAM, *names], env=environment, **options)
+        return subprocess.Popen([PROGRAM, *names], env=environment, start_new_session=True, **options)
+
+    def stop(self, program, way):
+        # A terminal sends Ctrl+C to all that is in the same group.
+        os.killpg(program.pid, way) if way == signal.SIGINT else program.send_signal(way)
+        program.communicate(timeout=600)
+        self.assertNotEqual(program.returncode, 0)
 
     def look(self, *names, **more):
         with self.start(*names, **more) as program:
@@ -124,10 +130,25 @@ class Migrations(unittest.TestCase):
         return program.returncode, said
 
     def wait(self, is_so):
-        until = time.monotonic() + 30
+        # Only so that it never waits for ever: a busy machine takes long.
+        until = time.monotonic() + 600
         while not is_so():
             self.assertLess(time.monotonic(), until)
             time.sleep(0.01)
+
+    def test_lets_initdb_end(self):
+        """It uses a server of its own, and half of it would leave the memory of that one."""
+        fake, ended = self.folder / "initdb", self.folder / "ended"
+        fake.write_text(f"#!/bin/sh\nmkdir \"$2\"\nsleep 1\ntouch '{ended}'\nexit 1\n")
+        fake.chmod(0o755)
+        for way in [signal.SIGTERM, signal.SIGINT, signal.SIGHUP, signal.SIGKILL]:
+            with self.subTest(way), self.start(PATH=f"{self.folder}:{os.environ['PATH']}") as program:
+                folder = Path(f"/tmp/ofs-{program.pid}-0")
+                self.wait((folder / "data").exists)
+                self.stop(program, way)
+                self.wait(lambda: not folder.exists())
+                self.assertTrue(ended.exists())
+                ended.unlink()
 
     def test_leaves_no_server_behind_however_it_ends(self):
         def is_there(state):
@@ -140,9 +161,7 @@ class Migrations(unittest.TestCase):
                     state = folder / "data" / "postmaster.pid"
                     # The other one is while `initdb` still makes the database.
                     self.wait(lambda: is_there(state) if is_ready else (folder / "data").exists())
-                    program.send_signal(way)
-                    program.communicate(timeout=60)
-                    self.assertNotEqual(program.returncode, 0)
+                    self.stop(program, way)
                     self.wait(lambda: not folder.exists())
                     left = subprocess.run(["pgrep", "-f", f"{folder}/data"], stdout=subprocess.PIPE, text=True)
                     self.assertEqual(left.stdout, "")

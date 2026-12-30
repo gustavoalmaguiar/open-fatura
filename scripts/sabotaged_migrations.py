@@ -60,7 +60,8 @@ def guard(folder):
     sys.stdin.read()
 
     def gone(program):
-        until = time.monotonic() + 20
+        # Only so that it never waits for ever: a busy machine takes long.
+        until = time.monotonic() + 600
         while left_in(folder, program) and time.monotonic() < until:
             time.sleep(0.05)
 
@@ -115,11 +116,14 @@ class Server:
         # A file and not a pipe, because the server keeps it open.
         with open(self.folder / f"said-{next(self.numbers)}", "w+") as said:
             command, both = [program, *map(str, arguments)], {"stdout": said, "stderr": subprocess.STDOUT}
-            done = subprocess.run(command, input=text, env=environment, text=True, **both)
+            # In a group of its own, and nobody stops it if this program ends meanwhile: half of an `initdb` would leave
+            # the memory of its server. The guardian waits for it.
+            process = subprocess.Popen(command, stdin=subprocess.PIPE, env=environment, text=True, start_new_session=True, **both)
+            process.communicate(text)
             said.seek(0)
             output = said.read()
         os.unlink(said.name)
-        if done.returncode:
+        if process.returncode:
             raise RuntimeError(output.strip())
         return output
 
