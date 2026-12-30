@@ -3,7 +3,7 @@
 // same thing, and people who go on writing. Run it with: scripts/try-screens.py -- pnpm --dir web journey
 import assert from 'node:assert/strict'
 import { after, test } from 'node:test'
-import type { Locator, Route } from 'playwright-core'
+import type { Locator, Page, Route } from 'playwright-core'
 import type { Draft, DraftCheck, People } from '../src/contract/types.ts'
 import { claims, refusal, unissued } from './claims.ts'
 import { another, close, goesOnOnceOpen, hasPrice, issuedWith, lineOf, losesASale, NOT_PAID, password, readsCopies, SECRET, signsInElsewhere, Someone, stopsAfter, stopsOnce, TAB } from './place.ts'
@@ -28,6 +28,13 @@ const slow = (someone: Someone, path: RegExp, method: string, time: number) =>
     if (route.request().method() === method) await new Promise((resolve) => setTimeout(resolve, time))
     await route.continue()
   })
+
+/** Until the record is on its way. Before that the page looks for one that is the same, and giving up then asks for nothing. */
+async function sends(page: Page, button: string): Promise<void> {
+  const isSent = page.waitForRequest((it) => it.method() === 'PUT' && /\/(customers|products)\//.test(it.url()))
+  await page.getByRole('button', { name: button }).click()
+  await isSent
+}
 
 const read = async (someone: Someone, id: string) => (await someone.ask<Draft>('GET', `${someone.company}/drafts/${id}`)).body
 
@@ -626,6 +633,23 @@ test('while a draft can not be saved it says why, and it is saved by itself when
   await someone.leaves()
 })
 
+test('giving up while the page still looks for the same customer creates nobody, and says nothing', async () => {
+  const someone = await Someone.signedIn()
+  const { page, company } = someone
+  await opens(someone, await someone.makes({ customer: 'missing', ...(await lineOf(someone, '10.00')) }))
+  await page.getByRole('combobox', { name: 'Para quem?' }).fill('Cliente Por Pedir')
+  await page.getByRole('option', { name: /Cliente novo: «Cliente Por Pedir»/ }).click()
+  await slow(someone, /\/customers\?/, 'GET', 800)
+  const hasLooked = page.waitForResponse((it) => it.url().includes('/customers?'))
+  await page.getByRole('button', { name: 'Criar o cliente' }).click()
+  await page.getByRole('button', { name: 'Cancelar' }).click()
+  await hasLooked
+  await page.waitForTimeout(500)
+  assert.equal(await page.getByText('pode ter ficado criada').count(), 0)
+  assert.deepEqual((await someone.ask<{ items: unknown[] }>('GET', `${company}/customers?q=${encodeURIComponent('Cliente Por Pedir')}`)).body.items, [])
+  await someone.leaves()
+})
+
 test('giving up while a customer is created chooses nobody later', async () => {
   const someone = await Someone.signedIn()
   const { page } = someone
@@ -635,7 +659,7 @@ test('giving up while a customer is created chooses nobody later', async () => {
   const customer = page.getByRole('combobox', { name: 'Para quem?' })
   await customer.fill('Cliente Desistido')
   await page.getByRole('option', { name: /Cliente novo: «Cliente Desistido»/ }).click()
-  await page.getByRole('button', { name: 'Criar o cliente' }).click()
+  await sends(page, 'Criar o cliente')
   await page.getByRole('button', { name: 'Cancelar' }).click()
   await page.getByText('A ficha de «Cliente Desistido» pode ter ficado criada.').waitFor()
   await customer.fill('consumidor final')
@@ -722,14 +746,15 @@ test('creating again what was given up on makes only one', async () => {
   await slow(someone, /\/(customers|products)\/[^/]+$/, 'PUT', 1_200)
   const many = async (what: string, q: string) => (await someone.ask<{ items: unknown[] }>('GET', `${company}/${what}?q=${encodeURIComponent(q)}`)).body.items.length
   const customer = page.getByRole('combobox', { name: 'Para quem?' })
-  const creates = async () => {
+  const writes = async () => {
     await customer.fill('Cliente Repetido')
     await page.getByRole('option', { name: /Cliente novo: «Cliente Repetido»/ }).click()
-    await page.getByRole('button', { name: 'Criar o cliente' }).click()
   }
-  await creates()
+  await writes()
+  await sends(page, 'Criar o cliente')
   await page.getByRole('button', { name: 'Cancelar' }).click()
-  await creates()
+  await writes()
+  await page.getByRole('button', { name: 'Criar o cliente' }).click()
   // The one of before is there by now, and it's the same.
   await page.getByText('Já tem um cliente chamado Cliente Repetido').waitFor()
   await someone.looksRight('48-cliente-que-ja-existe')
@@ -744,8 +769,11 @@ test('creating again what was given up on makes only one', async () => {
     await line.fill('Serviço Repetido')
     await page.getByRole('option', { name: /Criar «Serviço Repetido»/ }).click()
     await page.getByLabel('Unidade', { exact: true }).fill('un')
-    await page.getByRole('button', { name: 'Criar e juntar à fatura' }).click()
-    if (time === 'again') continue
+    if (time === 'again') {
+      await page.getByRole('button', { name: 'Criar e juntar à fatura' }).click()
+      continue
+    }
+    await sends(page, 'Criar e juntar à fatura')
     await page.getByRole('button', { name: 'Cancelar' }).click()
     await page.getByText('«Serviço Repetido» pode ter ficado criado. Se o criar outra vez, igual, fica só um.').waitFor()
   }
@@ -936,7 +964,7 @@ test('giving up while a service is created adds nothing later', async () => {
   await page.getByRole('combobox', { name: 'Nova linha' }).fill('Serviço Desistido')
   await page.getByRole('option', { name: /Criar «Serviço Desistido»/ }).click()
   await page.getByLabel('Unidade', { exact: true }).fill('un')
-  await page.getByRole('button', { name: 'Criar e juntar à fatura' }).click()
+  await sends(page, 'Criar e juntar à fatura')
   await page.getByRole('button', { name: 'Cancelar' }).click()
   await page.waitForTimeout(2_500)
   assert.equal(await page.getByRole('textbox', { name: 'Descrição' }).count(), 1)
@@ -1061,7 +1089,7 @@ test('going back to a customer shows what their record has by now, also if it wa
   await page.getByLabel('Localidade').fill('Gaia')
   await slow(someone, /\/customers\/[^/]+$/, 'PUT', 2_000)
   const isSaved = page.waitForResponse((it) => it.request().method() === 'PUT' && it.url().includes('/customers/'))
-  await page.getByRole('button', { name: 'Gravar os dados' }).click()
+  await sends(page, 'Gravar os dados')
   await page.getByRole('button', { name: 'Cancelar' }).click()
   const customer = page.getByRole('combobox', { name: 'Para quem?' })
   await customer.fill('padaria')
