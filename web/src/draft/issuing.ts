@@ -11,8 +11,8 @@ export type CodeOf<Ask extends (...given: never[]) => Promise<unknown>> = Extrac
 /** Every refusal of what can't be undone. */
 export type AskedCode = CodeOf<typeof requests.issueDraft> | CodeOf<typeof requests.cancelDocument> | CodeOf<typeof requests.issueReceipt> | CodeOf<typeof requests.cancelReceipt>
 
-export type Outcome =
-  | { is: 'issued'; document: Document }
+export type Outcome<Body = Document> =
+  | { is: 'issued'; document: Body }
   /** No answer got lost, so this is what happened. */
   | { is: 'refused'; problem: Problem }
   /** Nothing was asked: it's no longer the same person, or nobody could say who it is. */
@@ -24,12 +24,12 @@ export type Outcome =
    */
   | { is: 'unknown'; problem: Problem | null; outdated: boolean; isUnavailable?: true }
 
-export type IssueRequests = {
+export type IssueRequests<Body = Document> = {
   /** Whoever issues goes in the document forever, so this comes before each try, and not only the first. */
   look: () => Promise<Presence>
-  issue: () => Promise<AnyAnswer<Document>>
+  issue: () => Promise<AnyAnswer<Body>>
   /** Reads the document with the identifier of the draft. */
-  find: () => Promise<AnyAnswer<Document>>
+  find: () => Promise<AnyAnswer<Body>>
   wait: (milliseconds: number) => Promise<void>
   /**
    * Aborted when the person goes somewhere else, whichever way they go. Nothing is asked after that: they may already be
@@ -43,7 +43,7 @@ export type IssueRequests = {
 const PAUSES = [1_000, 3_000, 8_000]
 
 /** `wasLost` is whether an earlier request of this draft had no answer. */
-export async function issueForSure(requests: IssueRequests, wasLost: boolean): Promise<Outcome> {
+export async function issueForSure<Body>(requests: IssueRequests<Body>, wasLost: boolean): Promise<Outcome<Body>> {
   let isLost = wasLost
   let last: Problem | null = null
   let outdated = false
@@ -86,7 +86,7 @@ const whenLeft = (left: AbortSignal) =>
     else left.addEventListener('abort', () => resolve(), { once: true })
   })
 
-async function find(requests: IssueRequests, problem: Problem | null, outdated: boolean): Promise<Outcome> {
+async function find<Body>(requests: IssueRequests<Body>, problem: Problem | null, outdated: boolean): Promise<Outcome<Body>> {
   const answer = await requests.find()
   return answer.ok ? { is: 'issued', document: answer.body } : { is: 'unknown', problem, outdated }
 }

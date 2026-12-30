@@ -774,7 +774,7 @@ A resposta leva [`X-Accel-Buffering: no`](https://nginx.org/en/docs/http/ngx_htt
 
 ## Os ecrãs
 
-Estão em [`web/`](../web/src/app.tsx). Por agora servem para entrar, escolher a empresa, escrever uma fatura, emiti-la, descarregar o PDF, e corrigi-la ou anulá-la. Recibos e gestão de pessoas ainda só se fazem por pedidos. **Este comando compila o que falta, cria três empresas inventadas e diz o endereço e a palavra-passe:**
+Estão em [`web/`](../web/src/app.tsx). Por agora servem para entrar, escolher a empresa, escrever uma fatura, emiti-la, descarregar o PDF, corrigi-la ou anulá-la, e registar o que o cliente pagou. A gestão de pessoas ainda só se faz por pedidos. **Este comando compila o que falta, cria três empresas inventadas e diz o endereço e a palavra-passe:**
 
 ```sh
 scripts/try-screens.py
@@ -808,6 +808,15 @@ Com `--empty`, há uma só empresa, sem clientes nem faturas, e o comando dá o 
 | Relêem a fatura antes de gravar uma nota. Se alguém a corrigiu entretanto, param e mostram as notas que já contam, com o valor e quem as emitiu. Não refazem a conta sozinhos | Duas pessoas davam o mesmo desconto, ou creditavam duas vezes a mesma devolução, e o servidor não sabe que é a mesma |
 | Ao anular, perguntam se o original ficou com o cliente, se já saiu, e nunca respondem pela pessoa. Se não houver registo de ter saído, deixam-na dizer que o cliente o recebeu, porque uma cópia de segurança reposta pode não o saber. Se ele for descarregado entretanto, nada se anula e perguntam | Um documento anulado não pode ficar com o cliente, e só ela sabe onde está |
 | A quem não pode anular, dizem-no no fim, com o endereço para enviar a um administrador. Nunca propõem uma nota no lugar disso | Uma nota de crédito para desfazer um engano deixa a contabilidade errada |
+| Para um recibo, perguntam quanto entrou, quando e como, e propõem o que falta. Os totais vêm do servidor | Quem recebe olha para a conta do banco, e não para uma fatura |
+| Se entrar um recibo ou uma nota enquanto alguém escreve o seu, nada se emite sem a pessoa marcar que viu, também se recomeçar noutra página. O que tinha escrito antes já não conta | Duas pessoas registavam o mesmo dinheiro, e o servidor não sabe se é outro |
+| O que o servidor passa a dizer nunca se aceita em silêncio: mostra-se o que mudou, com os recibos de cada documento, também ao juntar outra fatura. A que já não tem nada por receber sai, e diz-se qual foi | O dinheiro de outra pessoa ainda cabia no que faltava, e saía um segundo recibo |
+| O que sai é o que a página mostra quando se carrega no botão. Se o que se acabou de escrever ainda a vai mudar, carregar mostra-o primeiro, e só se emite ao carregar outra vez | Um recibo diferente do que se via não se corrige, só se anula |
+| Se entrou menos do que falta, perguntam se o resto foi imposto retido, sem responder por ninguém, e nada sai sem a resposta. Ela só vale para as faturas e os valores de que se falava: com outros, perguntam outra vez. Se entrou tudo não perguntam, e só quem pode ter dispensa a pode dizer. Com várias faturas, perguntam de qual foi | Quem não conhece a retenção fica com uma dívida que não existe, e com o recibo errado |
+| Tirar uma das maneiras de pagar nunca aumenta outra: o que faltar fica por receber | Um recibo não pode dizer que entrou por transferência o que não entrou |
+| Enquanto não se souber se um recibo saiu, a mesma fatura abre sempre esse | Cada registo tem o seu identificador, e um segundo podia dar dois recibos do mesmo dinheiro |
+| Quando o cliente retém imposto, mostram as leis todas, com as mais prováveis primeiro, e não fazem a conta | Quem retém é o cliente, e o programa não sabe quanto ele reteve |
+| No imposto do selo, escolhe-se a verba por palavras. Para outra, pedem só o código, e explicam-no se o servidor o recusar | O SAF-T só leva o código da verba, e quem passa o recibo pensa em seguros, e não em 22.2 |
 | Se algo mudar depois da revisão, dizem o quê, e só emitem depois de a pessoa marcar que viu a versão nova | Um segundo toque no mesmo botão não é uma revisão |
 | Só mostram contas feitas pelo servidor. Enquanto não chegam, dizem "A calcular…" | Um total antigo ao lado de um preço novo é um engano à espera de acontecer |
 | Mostram os valores ao cêntimo, como o PDF, e o preço de cada unidade com as casas que alguém escreveu | O servidor faz a conta com até dez casas, e um total assim não se lê. Um preço de 0,335 € mostrado como 0,34 € era outro preço |

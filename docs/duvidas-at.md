@@ -229,6 +229,10 @@ Por agora, lemos que é de todas as que estão sujeitas a IRC. A lista não prop
 **5.20. Os 25 euros abaixo dos quais não se retém contam por fatura, por recibo ou por pagamento?** A lei fala de cada retenção (Código do IRS, artigo 101.º-B, n.º 1, alínea d), e Código do IRC, artigo 97.º, n.º 1, alínea j)). Um pagamento pode ser de várias faturas, e um recibo de vários pagamentos.
 Por agora, o ecrã explica a regra, e quem passa o recibo escreve o que o cliente reteve. O programa não confere este limite.
 
+**5.21. Uma sociedade tem de passar recibo do que recebe, se ninguém o pedir?** Quem trabalha por conta própria tem, de todas as importâncias recebidas (Código do IRS, artigo 115.º, n.º 1). Para uma sociedade só encontrámos o direito de quem paga a exigir quitação (Código Civil, artigo 787.º).
+
+Por agora, os ecrãs dizem que uma sociedade só tem de passar recibo se o cliente o pedir, ou se estiver em IVA de caixa (Decreto-Lei n.º 71/2013, anexo, artigo 6.º). O resto é leitura nossa. Uma fatura-recibo já dá quitação, e não precisa de outro documento.
+
 **5.22. O IVA que um cliente retivesse ia em que campo do SAF-T?** O tipo de imposto retido só aceita "IRS", "IRC" e "IS" (Portaria n.º 302/2016, anexo I, 4.4.4.16.1), e o esquema oficial recusa outro. O tipo pode faltar, mas o campo pede "o tipo de imposto retido". Não encontrámos nenhuma regra que mande um cliente reter IVA. Procurámos em todo o Código do IVA, e não nos outros diplomas, e só há casos em que é o cliente a liquidá-lo, como os do artigo 2.º, n.º 1, do [Código do IVA](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/codigos_tributarios/civa_rep/Pages/iva2.aspx). Aí a fatura já sai sem IVA.
 Por agora, é leitura nossa que não há campo para ele: o programa só aceita os três tipos, e não deixa registar IVA retido. Está em `servidor/src/receipt.rs`.
 

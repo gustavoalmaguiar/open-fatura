@@ -1,25 +1,26 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // What was issued, and its PDF. Only the first one that is asked for is the original, so this never asks for it by
 // itself, and never twice.
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import { usePlaceOf } from '../company/place.tsx'
 import type { Shelf } from '../company/shelf.ts'
 import * as requests from '../contract/requests.ts'
-import type { Day, Document, PrintedDocument } from '../contract/types.ts'
-import { useAttempt } from '../correct/attempted.tsx'
+import type { Day, Document } from '../contract/types.ts'
+import { saidOf, useAttempt } from '../correct/attempted.tsx'
 import { isInvoice, leftOf } from '../correct/change.ts'
 import { References } from '../correct/correct.tsx'
+import { isSameAmount } from '../numbers.ts'
 import { Button } from '../parts/button.tsx'
 import { Link } from '../parts/link.tsx'
-import { useAskBeforeLeaving } from '../parts/leaving.ts'
 import { useLoaded } from '../parts/loaded.ts'
-import { Notice, Refused, type Refusal } from '../parts/problem.tsx'
+import { Notice, Refused } from '../parts/problem.tsx'
 import { Loading, Title } from '../parts/title.tsx'
+import { Receipts } from '../receive/receipts.tsx'
 import { addressOf, go } from '../route.ts'
 import { t } from '../texts/index.ts'
 import { sameSale, useRepeat } from '../draft/repeat.ts'
 import { ofDocument, Paper } from './paper.tsx'
-import { addressOfPdf, saveFile } from './pdf.ts'
+import { Download } from './download.tsx'
 
 /** `2026-12-28T10:15:30`, which is already the hour where the company is. */
 const moment = (it: string) => t.document.at(it.slice(0, 10), it.slice(11, 16))
@@ -62,7 +63,7 @@ type ShownProps = {
 }
 
 function Shown({ document, arrival, onReload }: ShownProps) {
-  const { company, details, canWrite, userCode } = usePlaceOf()
+  const { company, details, canWrite, userCode, askOnce } = usePlaceOf()
   const { customer, cancellation, corrects, kind, document_number: number } = document
   const text = t.document
   const place = [customer.postal_code, customer.city].filter(Boolean).join(' ')
@@ -107,15 +108,16 @@ function Shown({ document, arrival, onReload }: ShownProps) {
         </p>
       )}
       {attempt && (
-        <Notice title={t.correct.attempted[attempt.what.is][attempt.state].title} isUrgent>
+        <Notice title={saidOf(attempt)[attempt.state].title} isUrgent>
           <p className="actions">
             <Button onClick={() => go({ at: 'correct', company, id: document.id, why: null })}>{t.correct.attempted.see}</Button>
           </p>
         </Notice>
       )}
       {isInvoice(document) && !cancellation && <Notes id={document.id} />}
+      {!cancellation && document.outstanding !== null && <Settled document={document} />}
 
-      <Download document={document} onReload={onReload} />
+      <Download isPrinted={document.original_printed} print={() => askOnce((entry) => requests.printDocument(entry, company, document.id))} onReload={onReload} />
 
       <Paper
         label={text.label}
@@ -147,6 +149,44 @@ function Shown({ document, arrival, onReload }: ShownProps) {
   )
 }
 
+/** What has no receipt yet, the receipts that there are, and the way to another one. */
+function Settled({ document }: { document: Document }) {
+  const { company, ask, canWrite, details, shelf } = usePlaceOf()
+  const asked = useSyncExternalStore(shelf.subscribe, () => shelf.receiptOf([document.id])?.id ?? null)
+  const attempt = useAttempt(asked ?? '')
+  const [loaded] = useLoaded(`receipts ${document.id}`, () =>
+    ask((entry) => requests.listReceipts(entry, company, { customer_id: null, document_id: document.id, after: null, limit: null })),
+  )
+  const receipts = (loaded.body?.items ?? []).filter((it) => !it.is_cancelled)
+  const { outstanding, to_return } = document
+  const isLeft = !isSameAmount(outstanding, '0')
+  const text = t.receive
+  return (
+    <section className="settled" aria-label={text.receipts}>
+      {asked && attempt?.what.is === 'receipt' && (
+        <Notice title={saidOf(attempt)[attempt.state].title} isUrgent>
+          <p className="actions">
+            <Button onClick={() => go({ at: 'receive', company, id: asked, of: [document.id], wasLost: true })}>{t.correct.attempted.see}</Button>
+          </p>
+        </Notice>
+      )}
+      {isLeft && outstanding !== null && <p>{text.left(outstanding)}</p>}
+      {receipts.length > 0 && (
+        <>
+          <p className="soft">{text.already(receipts.length)}</p>
+          <Receipts items={receipts} />
+        </>
+      )}
+      {to_return !== null && !isSameAmount(to_return, '0') && <p>{text.toReturn(to_return)}</p>}
+      {isLeft && canWrite && !details.stopped && (
+        <p className="actions">
+          <Button onClick={() => go({ at: 'receive', company, id: crypto.randomUUID(), of: [document.id], wasLost: false })}>{text.title}</Button>
+        </p>
+      )}
+    </section>
+  )
+}
+
 /** What already changed this invoice, and whether anything is left. */
 function Notes({ id }: { id: string }) {
   const { company, ask } = usePlaceOf()
@@ -155,89 +195,10 @@ function Notes({ id }: { id: string }) {
   if (!it || it.notes.length === 0) return null
   return (
     <Notice title={it.credited ? t.document.allCredited : t.document.hasNotes}>
-      <References items={it.notes} haveScreen />
+      <References items={it.notes} />
       {/* Everything was credited and nothing came back. The new invoice has to say which one it replaces (Ofício-Circulado n.º
           25131/2026, 66), and the server can't do it yet (docs/duvidas-at.md, 7.16). When it can, the button to make it goes here. */}
       {it.credited && it.lines.some((line) => leftOf(line) !== null) && <p>{t.document.afterCredited}</p>}
     </Notice>
-  )
-}
-
-type Got = { printed: PrintedDocument; address: string }
-
-function Download({ document, onReload }: { document: Document; onReload: () => void }) {
-  const { company, canWrite, askOnce, details } = usePlaceOf()
-  const [isWorking, setWorking] = useState(false)
-  const [got, setGot] = useState<Got | null>(null)
-  const [refusal, setRefusal] = useState<Refusal | null>(null)
-  const [isSure, setSure] = useState(canWrite)
-  const text = t.document
-  const addresses = useRef<string[]>([])
-  useEffect(
-    () => () => {
-      for (const address of addresses.current) URL.revokeObjectURL(address)
-    },
-    [],
-  )
-
-  const isOriginalLeft = !document.original_printed && got === null
-  // It's being made, and there is only one.
-  useAskBeforeLeaving(() => isWorking && isOriginalLeft)
-  const download = async () => {
-    if (isWorking) return
-    setWorking(true)
-    setRefusal(null)
-    const answer = await askOnce((entry) => requests.printDocument(entry, company, document.id))
-    setWorking(false)
-    if (!answer.ok) {
-      setRefusal(answer)
-      // It may have been the original, even if it never got here.
-      return onReload()
-    }
-    const address = addressOfPdf(answer.body)
-    addresses.current.push(address)
-    setGot({ printed: answer.body, address })
-    saveFile(address, answer.body.file_name)
-    onReload()
-  }
-  // The person who only reads usually isn't who gives it to the customer.
-  const asksFirst = isOriginalLeft && !isSure
-  return (
-    <div className="download">
-      {refusal &&
-        (refusal.problem && refusal.problem.code !== 'internal_error' ? (
-          <Refused {...refusal} />
-        ) : (
-          <Notice look="bad" isUrgent>
-            <p>{text.lost}</p>
-          </Notice>
-        ))}
-      {got && (
-        <p role="status">
-          {got.printed.is_original ? text.gotOriginal(got.printed.file_name) : text.gotSecond(got.printed.file_name)}{' '}
-          <a className="link" href={got.address} download={got.printed.file_name}>
-            {text.again}
-          </a>
-        </p>
-      )}
-      {asksFirst && (
-        <Notice>
-          <p>{text.reader(details.training)}</p>
-        </Notice>
-      )}
-      <p className="actions">
-        <Button
-          look={isOriginalLeft && !asksFirst ? 'main' : 'neutral'}
-          working={isWorking && text.downloading}
-          onClick={() => {
-            setSure(true)
-            void download()
-          }}
-        >
-          {asksFirst ? text.readerSure : text.download}
-        </Button>
-      </p>
-      <p className="soft">{isOriginalLeft ? text.original(details.training) : text.second}</p>
-    </div>
   )
 }

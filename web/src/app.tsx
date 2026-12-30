@@ -6,6 +6,10 @@ import { DocumentScreen } from './document/document.tsx'
 import { DraftScreen } from './draft/draft.tsx'
 import { Saying } from './parts/say.tsx'
 import { TestNotice } from './parts/test-notice.tsx'
+import { CancelReceiptScreen } from './receive/cancel-receipt.tsx'
+import { OutstandingScreen } from './receive/outstanding.tsx'
+import { ReceiptScreen } from './receive/receipt.tsx'
+import { ReceiveScreen } from './receive/receive.tsx'
 import { useRoute } from './route.ts'
 import { SessionGate } from './session/session.tsx'
 
@@ -38,6 +42,14 @@ function Inside() {
       return <DocumentScreen key={route.id} id={route.id} />
     case 'correct':
       return <CorrectScreen key={route.id} id={route.id} why={route.why} />
+    case 'receive':
+      return <ReceiveScreen key={route.id} id={route.id} of={route.of} wasLost={route.wasLost} />
+    case 'receipt':
+      return <ReceiptScreen key={route.id} id={route.id} />
+    case 'cancel_receipt':
+      return <CancelReceiptScreen key={route.id} id={route.id} why={route.why} />
+    case 'outstanding':
+      return <OutstandingScreen key={`${route.credited} ${route.customer}`} customer={route.customer} credited={route.credited} />
     default:
       return null
   }

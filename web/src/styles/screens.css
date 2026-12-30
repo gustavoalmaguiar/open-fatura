@@ -325,3 +325,73 @@ h2.second {
   grid-column: 1 / -1;
   margin: 0;
 }
+
+/* A payment, one question after the other */
+.receive {
+  display: grid;
+  gap: 24px;
+}
+.receive > *,
+.receive .question > * {
+  margin-block: 0;
+}
+.receive .question {
+  display: grid;
+  gap: 16px;
+}
+.receive .tools {
+  padding: 0;
+}
+/* A document of the payment, with the receipts that it already has right below */
+.receive .one {
+  display: grid;
+  gap: 12px;
+}
+.receive .one > * {
+  margin-block: 0;
+}
+.receive .field {
+  max-width: 320px;
+}
+.receive h2 {
+  margin: 0;
+}
+.receive .notices:empty {
+  display: none;
+}
+.summary {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+}
+.settled {
+  display: grid;
+  gap: 8px;
+}
+.settled > * {
+  margin-block: 0;
+}
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+}
+.tabs [aria-current] {
+  color: var(--text);
+  font-weight: 600;
+}
+.amounts {
+  display: grid;
+  gap: 12px;
+  margin: 8px 0 0;
+}
+.receive .law {
+  max-width: none;
+}
+.helps {
+  display: grid;
+  gap: 8px;
+  max-width: 65ch;
+  margin: 0;
+  padding: 0;
+}

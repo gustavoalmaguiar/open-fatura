@@ -17,6 +17,13 @@ export type Route =
   | { at: 'document'; company: string; id: string }
   /** `why` is what happened, in the words of `WHY`, once the person said it. */
   | { at: 'correct'; company: string; id: string; why: Why | null }
+  /** Of the documents in `of`. `id` is of the receipt, also before there is one, so an answer that got lost is found by it. */
+  | { at: 'receive'; company: string; id: string; of: string[]; wasLost: boolean }
+  | { at: 'receipt'; company: string; id: string }
+  /** `why` is what happened, in the words of `WHY_NOT`, once the person said it. */
+  | { at: 'cancel_receipt'; company: string; id: string; why: WhyNot | null }
+  /** What has no receipt yet or, with `credited`, what was credited after it was paid. */
+  | { at: 'outstanding'; company: string; customer: string | null; credited: boolean }
   | { at: 'nowhere' }
 
 /** What happened to a document, as it goes in the address. */
@@ -32,7 +39,12 @@ export const WHY = {
 } as const
 export type Why = keyof typeof WHY
 
+/** What happened to a receipt. */
+export const WHY_NOT = { bounced: 'nao-chegou', wrong: 'engano', repeated: 'repetido', returned: 'devolvido' } as const
+export type WhyNot = keyof typeof WHY_NOT
+
 const UUID = '([0-9a-fA-F-]{36})'
+const ONE = new RegExp(`^${UUID}$`)
 const pattern = (path: string) => new RegExp(`^${path.replaceAll(':id', UUID)}/?$`)
 const COMPANY = pattern('/empresas/:id')
 const CODE = pattern('/empresas/:id/codigo')
@@ -40,6 +52,11 @@ const DRAFT = pattern('/empresas/:id/rascunhos/:id')
 const REVIEW = pattern('/empresas/:id/rascunhos/:id/rever')
 const DOCUMENT = pattern('/empresas/:id/documentos/:id')
 const CORRECT = pattern('/empresas/:id/documentos/:id/corrigir')
+const RECEIVE = pattern('/empresas/:id/recibos/:id/registar')
+const RECEIPT = pattern('/empresas/:id/recibos/:id')
+const CANCEL_RECEIPT = pattern('/empresas/:id/recibos/:id/anular')
+const OUTSTANDING = pattern('/empresas/:id/falta-recibo')
+const CREDITED = pattern('/empresas/:id/creditado-depois-de-pago')
 
 export function readRoute(address: string): Route {
   const [path = '', search = ''] = address.split('?')
@@ -62,6 +79,25 @@ export function readRoute(address: string): Route {
     const why = (Object.keys(WHY) as Why[]).find((it) => WHY[it] === word) ?? null
     return { at: 'correct', company: correct[0], id: correct[1], why }
   }
+  const receive = of(RECEIVE)
+  if (receive) {
+    const documents = (marks.get('de') ?? '').toLowerCase().split(',').filter((it) => ONE.test(it))
+    return { at: 'receive', company: receive[0], id: receive[1], of: [...new Set(documents)], wasLost: marks.has('sem-resposta') }
+  }
+  const cancel = of(CANCEL_RECEIPT)
+  if (cancel) {
+    const word = marks.get('porque')
+    const why = (Object.keys(WHY_NOT) as WhyNot[]).find((it) => WHY_NOT[it] === word) ?? null
+    return { at: 'cancel_receipt', company: cancel[0], id: cancel[1], why }
+  }
+  const receipt = of(RECEIPT)
+  if (receipt) return { at: 'receipt', company: receipt[0], id: receipt[1] }
+  const [credited] = of(CREDITED) ?? []
+  const [outstanding = credited] = of(OUTSTANDING) ?? []
+  if (outstanding) {
+    const customer = marks.get('cliente')?.toLowerCase() ?? ''
+    return { at: 'outstanding', company: outstanding, customer: ONE.test(customer) ? customer : null, credited: credited !== undefined }
+  }
   const document = of(DOCUMENT)
   return document ? { at: 'document', company: document[0], id: document[1] } : { at: 'nowhere' }
 }
@@ -81,6 +117,14 @@ export function addressOf(route: Exclude<Route, { at: 'nowhere' }>): string {
       return `${company}/rascunhos/${route.id}/rever${route.wasLost ? '?sem-resposta' : ''}`
     case 'document':
       return `${company}/documentos/${route.id}`
+    case 'receive':
+      return `${company}/recibos/${route.id}/registar?de=${route.of.join(',')}${route.wasLost ? '&sem-resposta' : ''}`
+    case 'receipt':
+      return `${company}/recibos/${route.id}`
+    case 'cancel_receipt':
+      return `${company}/recibos/${route.id}/anular${route.why ? `?porque=${WHY_NOT[route.why]}` : ''}`
+    case 'outstanding':
+      return `${company}/${route.credited ? 'creditado-depois-de-pago' : 'falta-recibo'}${route.customer ? `?cliente=${route.customer}` : ''}`
     case 'correct':
       return `${company}/documentos/${route.id}/corrigir${route.why ? `?porque=${WHY[route.why]}` : ''}`
   }
