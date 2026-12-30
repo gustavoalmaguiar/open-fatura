@@ -43,7 +43,13 @@ MAIN = "    branches: [main]"
 # The names of their jobs, which can't be the ones of a job of a pull request.
 WITHOUT_A_PULL_REQUEST = {
     "by-hand.yml": ["By hand", "By hand, the screens"],
-    "sabotage-branch.yml": ["Choose them", "Break them (${{ matrix.job.number }})", "Say what happened"],
+    "sabotage-branch.yml": [
+        "Choose them",
+        "Break them (${{ matrix.job.number }})",
+        "Say how many are caught",
+        "Run all the tests (${{ matrix.number }})",
+        "Say what happened",
+    ],
     "sabotages.yml": ["One part of the sabotages"],
 }
 

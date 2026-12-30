@@ -1848,6 +1848,49 @@ async fn a_receipt_has_all_that_the_law_asks() {
     assert!(!page.contains("Empresa de Exemplo"), "{page}");
 }
 
+/// A quarter was withheld, and the words of the law are for what is left.
+fn waive_the_rest(it: &mut ReceiptContent, kind: &str, law: &str) {
+    it.waives_withholding = true;
+    it.payments[0].amount = Some("75.00".into());
+    withhold(it, 0, kind, law, "25.00");
+}
+
+/// Some tax was withheld, and the law fixes the words that say that it wasn't. A receipt whose original can already be out
+/// goes on without what is new before them (Despacho n.º 8632/2014, 2.2.15).
+#[tokio::test]
+async fn a_receipt_says_what_the_waiver_is_for() {
+    let mut it = printer().await;
+    let mut admin = it.it.server.connect(ADMIN).await;
+    let without_rules = "set session_replication_role = replica";
+    admin.execute(without_rules).await.unwrap();
+    let words = "Sem retenção, nos termos do n.º 1 do artigo 101.º-B do Código do IRS.";
+    let rest = format!("Na parte restante: {words}");
+    for (number, kind, has_rest) in [
+        (1, None, false),
+        (2, Some("IRS"), true),
+        // The words are about income, and not about stamp duty.
+        (3, Some("IS"), false),
+    ] {
+        let invoice = it.it.issue().await;
+        let waive: fn(&mut ReceiptContent) = match kind {
+            None => |it| it.waives_withholding = true,
+            Some("IRS") => |it| waive_the_rest(it, "IRS", "Lei"),
+            Some(_) => |it| waive_the_rest(it, "IS", "22.2"),
+        };
+        let receipt = it.receive(&[(&invoice, "100.00")], waive).await;
+        let (page, _) = it.try_print_receipt(receipt.id).await.unwrap();
+        assert!(page.contains(words), "{kind:?}: {page}");
+        assert_eq!(page.contains(&rest), has_rest, "{kind:?}: {page}");
+        let name = format!("RG R/{number}");
+        it.it
+            .is_from_before_sheets(&mut admin, "receipt", &name)
+            .await;
+        let (page, _) = it.try_print_receipt(receipt.id).await.unwrap();
+        assert!(page.contains(words), "{kind:?}: {page}");
+        assert!(!page.contains("Na parte restante"), "{kind:?}: {page}");
+    }
+}
+
 /// The total alone would look like what came in.
 #[tokio::test]
 async fn a_receipt_of_only_the_tax_says_that_nothing_came_in() {

@@ -65,7 +65,7 @@ export function Search(props: Props) {
   const known = options.map((it) => it.id).join(' ')
   // What is marked is what Enter takes, so before the list comes only what they went to with the arrows is.
   const active = options.find((it) => it.id === (marked ?? (isLost || isLoading ? null : first))) ?? null
-  usePlace(list, isOpen && !isInline, options.length)
+  usePlace(list, isOpen && !isInline, `${options.length} ${message ? 'message' : ''} ${doubt ?? ''}`)
 
   useEffect(() => {
     setMarked(null)
@@ -137,10 +137,18 @@ export function Search(props: Props) {
 
   const notes = [error || doubt ? `${id}-note` : null, describedBy].filter(Boolean).join(' ')
   const isListed = isOpen && options.length > 0
+  const isOver = !isInline && isOpen && (options.length > 0 || Boolean(message))
+  // An open list is over what is below the field, so why Enter took nothing goes in the list.
+  const isInList = isOver && doubt !== null
   const listing = (
     // Pressing in the list doesn't take the focus from the field.
     <div ref={list} className={isInline ? 'list' : 'list floating'} onMouseDown={(event) => event.preventDefault()}>
       {message && <div className="info">{message}</div>}
+      {isInList && (
+        <p id={`${id}-note`} className="info">
+          <span className="error">{doubt}</span>
+        </p>
+      )}
       {options.length > 0 && (
         <div id={`${id}-list`} role="listbox" aria-label={props.listLabel}>
           {options.map((it, index) => (
@@ -209,9 +217,9 @@ export function Search(props: Props) {
           }}
           onKeyDown={press}
         />
-        {isOpen && (options.length > 0 || message) && !isInline && listing}
+        {isOver && listing}
       </div>
-      {(error || doubt) && (
+      {(error || doubt) && !isInList && (
         <p id={`${id}-note`} className="note">
           <span className="error">{doubt ?? error}</span>
         </p>

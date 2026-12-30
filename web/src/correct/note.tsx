@@ -22,7 +22,8 @@ import { whoIs } from '../parts/who.ts'
 import { addressOf, go } from '../route.ts'
 import { t } from '../texts/index.ts'
 import { Effects } from './cancelling.tsx'
-import { cameAfter, effectOf, withoutReceipt } from './change.ts'
+import { cameAfter, effectOf, vatAtRisk, withoutReceipt } from './change.ts'
+import { useCustomerKind } from './customer-kind.ts'
 import { Changed, News } from './news.tsx'
 import { Notes, type Known } from './notes.tsx'
 import { useForSure } from './sure.ts'
@@ -58,6 +59,7 @@ export function NoteScreen({ draft, check, known, kind, wasLost, onReload }: Pro
   const [mustConfirm, setMustConfirm] = useState(false)
   const [isDeleting, setDeleting] = useState(false)
   const { id, corrects, customer } = draft
+  const kindOfCustomer = useCustomerKind(customer)
   const { phase, unknown, stillUnknown, run } = useForSure(corrects?.id ?? id)
   const turn = useTurn()
   const text = t.correct.note
@@ -166,7 +168,8 @@ export function NoteScreen({ draft, check, known, kind, wasLost, onReload }: Pro
   ].filter(Boolean).join(' ')
   // Correcting the note solves nothing here, and what is wrong is already said.
   const isOver = corrects.cancelled || (kind === 'NC' && known.correctable.credited)
-  const effects = isOver ? [] : gross === null ? [after] : text.effects[effect](corrects.document_number, gross, after)
+  const atRisk = check.totals && vatAtRisk(check.totals.vat, known.correctable.cash_vat)
+  const effects = isOver ? [] : gross === null ? [after] : text.effects[effect](corrects.document_number, gross, after, text.proof(kindOfCustomer === 'private', atRisk))
   const isStopped = details.stopped || isOfStopped(refusal) || isOfStopped(unknown)
   const canIssue = check.problems.length === 0 && !isStopped
   const isBusy = phase !== 'ready' || isReading

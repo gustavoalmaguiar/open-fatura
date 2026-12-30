@@ -1041,5 +1041,5 @@ Todos os pedidos estão ligados. Falta ainda:
 - recuperar para o programa as faturas passadas em impressos enquanto ele não podia emitir (Despacho, 2.4);
 - voltar a abrir uma empresa que parou. A lei só o permite depois de o produtor fazer o relato técnico, que se envia à AT pelo e-Balcão ([dúvida 4.5](duvidas-at.md)), e hoje o programa não consegue saber se foi ele que o fez: um comando que aceitasse qualquer texto servia para esconder uma alteração. Falta:
   - o produtor assinar cada relato, com uma chave que não seja a das faturas, a dizer a empresa e as falhas a que responde;
-  - guardar com a falha fechada quem a fechou e o relato, sem nunca mais se poderem mudar;
+  - guardar com a falha fechada quem a fechou e o relato assinado. Hoje só lá fica o texto de quem a fecha, que já não se muda;
   - conferir a empresa inteira e fechar as falhas na mesma transação, para nada mudar entre uma coisa e a outra.

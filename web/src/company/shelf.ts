@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // What is open in a company. It goes on being saved after the person goes to another screen, or to another company.
 import * as requests from '../contract/requests.ts'
-import type { Decimal, Document, DocumentSummary, Draft, SaveProduct, SavedProduct } from '../contract/types.ts'
+import type { Decimal, Document, DocumentSummary, Draft, SaveCustomer, SavedCustomer, SaveProduct, SavedProduct } from '../contract/types.ts'
 import type { Written } from '../draft/content.ts'
 import { Creations } from '../draft/creations.ts'
 import { draftText } from '../draft/line-text.ts'
@@ -43,6 +43,8 @@ export class Shelf implements Pending {
   readonly creating = new Set<Promise<unknown>>()
   /** The products that were asked for and that nobody has yet, because the answer got lost or because they gave up. */
   readonly products = new Creations<SaveProduct, SavedProduct>()
+  /** The same for the customers who only gave the NIF, whose record makes itself. */
+  readonly nameless = new Creations<SaveCustomer, SavedCustomer>()
   /** What the page of a document has to say when someone arrives there. */
   arrival: { id: string; how: HowItWentOut | 'already_issued' | 'cancelled' } | null = null
 

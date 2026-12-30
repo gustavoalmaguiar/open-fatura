@@ -171,6 +171,12 @@ export const examples = {
       "address": "Avenida Inventada, 2",
       "cash_vat": false,
       "city": "Porto",
+      "email": "geral@empresa.example",
+      "email_changed": {
+        "at": 1798452780,
+        "user_code": "chefe"
+      },
+      "email_is_from_a_copy": false,
       "id": "01980000-0000-7000-8000-000000000001",
       "name": "Empresa de Exemplo, Lda.",
       "nif": "599999993",
@@ -203,6 +209,18 @@ export const examples = {
     "revision": 2,
     "status": 200
   } satisfies Example<null, T.ChangeCompany, T.NewRevision>,
+  changeCompanyEmail: {
+    "answer": {
+      "revision": 3
+    },
+    "body": {
+      "email": "faturas@empresa.example"
+    },
+    "path": "/app/companies/01980000-0000-7000-8000-000000000001/email",
+    "query": null,
+    "revision": 2,
+    "status": 200
+  } satisfies Example<null, T.ChangeCompanyEmail, T.NewRevision>,
   listPeople: {
     "answer": {
       "invitations": [

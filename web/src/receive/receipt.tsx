@@ -102,9 +102,11 @@ function Shown({ receipt, arrival, onReload }: Props) {
         <div>
           <dl className="sums">
             {payments.map((it, i) => (
-              <div key={i}>
+              <div key={i} className="long">
                 <dt>
-                  {t.receive.mechanisms[it.mechanism]}, {t.dayAndMonth(it.date)}
+                  {/* In the words of the paper, that the customer has. */}
+                  {t.received.paper.by(it.mechanism)}, {t.dayAndMonth(it.date)}
+                  {it.mechanism === 'OU' && <span className="soft">. {t.received.paper.isMbWay}</span>}
                 </dt>
                 <dd>{t.euros(it.amount)}</dd>
               </div>
@@ -134,7 +136,11 @@ function Shown({ receipt, arrival, onReload }: Props) {
             </div>
           </dl>
           {!isSameAmount(totals.withheld, '0') && <p className="soft">{t.withholding.cameIn(totals.received)}</p>}
-          {receipt.waives_withholding && <p className="soft">{t.withholding.waived}</p>}
+          {receipt.waives_withholding && (
+            <p className="soft">
+              {withholdings.some((it) => it.kind !== 'IS') && t.received.paper.rest} {t.withholding.waived}
+            </p>
+          )}
         </div>
         <p className="pair day">
           <span>{t.review.date}</span>

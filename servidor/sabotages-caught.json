@@ -995,7 +995,7 @@
 "proposal of the price of a free line": "only_a_sale_that_still_stands_counts",
 "proposal with the rate of the last sale": "the_rate_is_the_one_of_the_day_and_of_the_region",
 "proposal with the rate of the mainland": "the_rate_is_the_one_of_the_day_and_of_the_region",
-"qr not checked": "never_issues_what_would_have_no_qr_code",
+"qr not checked": "an_original_that_would_have_no_qr_code_is_refused",
 "rate of any correction instead of the last": "the_same_line_can_be_corrected_twice",
 "rate of the lines in the table of taxes": "the_file_has_no_rate_that_it_does_not_use",
 "rates of another note as the ones of the invoice": "a_note_of_vat_shows_both_rates",

@@ -67,7 +67,8 @@ fn next(last: Option<&str>, kinds: &str) -> String {
          3. Procure os PDF enviados {since}, e não os emita outra vez. O programa ainda não os sabe recuperar.\n  \
          4. Veja a lista de pessoas: quem saiu entretanto voltou a aparecer, e tem de ser retirado outra vez. Os \
          outros precisam de um código, porque a palavra-passe que tinham já não serve.\n  \
-         5. Se for preciso faturar antes disso, há o Portal das Finanças e os impressos de tipografias autorizadas.\n\n\
+         5. Confirme o email da empresa: pode ser um de antes, e é para ele que os clientes respondem.\n  \
+         6. Se for preciso faturar antes disso, há o Portal das Finanças e os impressos de tipografias autorizadas.\n\n\
          PARA SI, só depois de o administrador confirmar que fez o que está acima:\n  \
          - Crie as séries novas com open-fatura create-series{kinds}. Nenhum código pode ter sido usado, nem depois da \
          cópia. Antes do certificado não se comunica nenhuma série à AT, nem o fim das antigas."

@@ -1,0 +1,12 @@
+{
+  "path": "/app/companies/01980000-0000-7000-8000-000000000001/email",
+  "revision": 2,
+  "query": null,
+  "body": {
+    "email": "faturas@empresa.example"
+  },
+  "status": 200,
+  "answer": {
+    "revision": 3
+  }
+}

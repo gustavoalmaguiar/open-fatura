@@ -93,12 +93,18 @@ pub(crate) async fn check_receipt(issuer: &Issuer, asked: &Asked) -> Result<Answ
             settled: it.settled.map(Decimal),
             outstanding_after: it.outstanding_after.map(Decimal),
         });
+    let mut warnings = warnings(&check.to_confirm, &check.repeated);
+    // Only to read. The others also have to be confirmed.
+    if check.withheld_and_waived {
+        let code = FieldCode::WithheldAndWaived;
+        warnings.push(FieldProblem::in_field("waives_withholding", code));
+    }
     Answer::json(&contract::ReceiptCheck {
         fingerprint: check.fingerprint,
         lines: lines.collect(),
         date: check.date.map(Day),
         problems: check.problems.into_iter().map(field).collect(),
-        warnings: warnings(&check.to_confirm, &check.repeated),
+        warnings,
         to_confirm: to_confirm(&check.to_confirm),
         totals: check.totals.map(totals),
     })

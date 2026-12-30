@@ -22,7 +22,7 @@ const { address, folder, password, companies, login: known } = JSON.parse(given)
 export const [first = assert.fail('no company'), ...others] = companies
 /** With `--empty` nobody is there yet, and there is a code for the first one. */
 export const login = known ?? 'rita'
-export { address, password }
+export { address, companies, password }
 
 /** What no person can do from a screen, such as a copy that was put back or a database that doesn't answer. */
 export const psql = (database: string, command: string) =>

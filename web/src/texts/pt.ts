@@ -2,7 +2,7 @@
 // Every text of the screens, in Portuguese of Portugal. Another language is another file with the same type, and
 // nothing else changes. What the server says already comes written in `detail`, and `problems` only has what the
 // screens can say better.
-import type { Effect } from '../correct/change.ts'
+import type { AtRisk, Effect } from '../correct/change.ts'
 import type { Why, WhyNot } from '../route.ts'
 import type { Code, Day, Decimal, FieldProblem, PaymentMechanism, Problem, Role, SaveDraft, Settled, WithholdingKind } from '../contract/types.ts'
 import type { Doubt, LineField } from '../draft/compare.ts'
@@ -62,6 +62,9 @@ const lineFields: Record<LineField | 'discount' | 'exemption' | 'product', strin
 }
 
 const credits = (notes: string[]) => (notes.length === 1 ? `A nota de crédito ${notes[0]} credita-a toda` : `As notas de crédito ${notes.join(' e ')}, juntas, creditam-na toda`)
+/** Of the proofs that a note needs. */
+const withoutProof = ({ amount }: AtRisk, ofWhat: string) => (amount === null ? `Sem uma delas, pode perder o IVA ${ofWhat}.` : `Sem uma delas, perde os ${f.euros(amount)} de IVA ${ofWhat}.`)
+const theNotes = (notes: string[]) => (notes.length === 1 ? `a nota de crédito ${notes[0]}` : `as notas de crédito ${notes.join(' e ')}`)
 
 /** Of a code to send to someone. */
 type Letter = { inviter: string; company: string; address: string; everyCompany: string; code: string; until: string; isReader: boolean; isTraining: boolean }
@@ -448,7 +451,25 @@ export const pt = {
       new: 'Cliente novo',
       newWith: (text: string) => `Cliente novo: «${text}»`,
       newWithNif: (nif: string) => `Cliente novo com o NIF ${nif}`,
+      /** Of a NIF that no record has. The number doesn't say whether that person has an activity, and without a name the invoice doesn't serve them (docs/contrato.md). */
+      unknownNif: (nif: string, asks: boolean) => `Nenhuma ficha tem o NIF ${nif}.${asks ? ' Para quem é a compra?' : ''}`,
+      isNobody: (nif: string) => `${nif} é o número de quem não dá o NIF.`,
+      onlyNif: (nif: string) => `Particular: usar só o NIF ${nif}`,
+      onlyNifSub: 'Sem nome nem morada',
+      forActivity: 'Empresa ou atividade: juntar nome e morada',
+      forActivitySub: 'Precisa deles na fatura para deduzir o IVA',
+      /** Of a condominium or an association, which is neither. */
+      addName: 'Juntar nome e morada',
+      whichOne: 'Escolha se o cliente é um particular, ou se compra para uma empresa ou atividade.',
       nameless: 'Particular, sem nome',
+      isForActivity: 'É para uma atividade? Juntar nome e morada',
+      /** Of who was chosen, and still isn't in the invoice: for whoever asks to review it, and in the place of the name. */
+      waits: {
+        doubtful: { why: 'Falta dizer se o NIF está certo.', name: 'NIF por confirmar' },
+        making: { why: 'A fazer a ficha…', name: 'A fazer a ficha…' },
+      },
+      correctNif: 'Corrigir o número',
+      rightNif: (nif: string) => `Está certo: usar o NIF ${nif}`,
       found: (many: number) => (many === 0 ? 'Nenhum cliente.' : `${count(many, 'cliente', 'clientes')}.`),
       nobody: (text: string) => `Nenhum cliente com «${text}». Experimente só o nome, ou só o número.`,
       many: 'Há mais do que um cliente com este texto. Escolha um da lista.',
@@ -467,6 +488,7 @@ export const pt = {
     customerForm: {
       new: 'Cliente novo',
       edit: (name: string) => `Dados de ${name}`,
+      editNameless: (who: string) => `Dados do ${who}`,
       nif: 'NIF',
       nifHint: 'Só o número, sem o país',
       name: 'Nome',
@@ -475,6 +497,7 @@ export const pt = {
       city: 'Localidade',
       country: 'País',
       countryHint: (name: string | null) => name ?? 'Duas letras, como PT',
+      nameOptional: 'Pode ficar vazio, se só lhe deram o NIF.',
       buysAs: 'Compra como',
       company: 'Empresa ou com atividade aberta',
       private: 'Particular',
@@ -651,6 +674,7 @@ export const pt = {
       /** The series goes with it. */
       received: 'Como recebeu',
       notReceived: 'Ainda sem pagamento',
+      kindOf: (isPaid: boolean) => (isPaid ? 'de faturas-recibo' : 'de faturas'),
       done: 'Ficar com isto',
     },
     joined: (who: Who, what: Field[], asksReceived = false) => {
@@ -1033,18 +1057,31 @@ export const pt = {
         inDebitNotes: (it: Decimal) => `Nas notas de débito faltam ${f.euros(it)}, que se recebem à parte.`,
         notYet: 'Corrija a nota para ver com quanto fica a fatura.',
       },
+      /**
+       * To take back the VAT of a note, the law asks for a proof that the customer knew of it, or that they got the tax back (Código do IVA,
+       * article 78(5)). These are the ones that the AT takes, from anyone (Ofício-Circulado n.º 25131/2026, 12 to 16 and 18, and examples 2 to
+       * 4). Nobody at a counter writes back, so whoever buys as a person isn't asked for it.
+       */
+      proof: (isPrivate: boolean, atRisk: AtRisk | null): string[] => [
+        ...(isPrivate && atRisk ? [] : ['Envie a nota ao cliente.']),
+        ...(atRisk === null
+          ? []
+          : [
+              `Guarde uma destas provas: ${isPrivate ? '' : 'a resposta do cliente a confirmar que a recebeu, '}o duplicado da nota assinado ${isPrivate ? 'pelo cliente' : 'por ele'}, ou o comprovativo de que lhe devolveu o dinheiro, com o número da nota.`,
+              withoutProof(atRisk, 'desta nota'),
+            ]),
+      ],
       /** What happens to the invoice, to the customer and to the VAT. `after` is with how much the invoice stays. */
       effects: {
-        returned: (number: string, gross: Decimal, after: string) => [
+        returned: (number: string, gross: Decimal, after: string, proof: string[]) => [
           `${number} fica, e a nota tira-lhe ${f.euros(gross)}.`,
           after,
-          'Só recupera o IVA com uma prova de que a nota, ou o dinheiro, lhe chegou. Guarde-a.',
+          ...proof,
         ],
-        less: (number: string, gross: Decimal, after: string) => [
+        less: (number: string, gross: Decimal, after: string, proof: string[]) => [
           `${number} fica, e a nota tira-lhe ${f.euros(gross)}.`,
           after,
-          'Envie a nota ao cliente.',
-          'Guarde a resposta dele, ou a prova do reembolso. Sem uma delas, não recupera o IVA.',
+          ...proof,
         ],
         more: (number: string, gross: Decimal, after: string) => [
           `${number} fica, e a nota acrescenta-lhe ${f.euros(gross)}.`,
@@ -1052,10 +1089,10 @@ export const pt = {
           `O cliente passa a dever mais ${f.euros(gross)}. Envie-lhe a nota.`,
           'O IVA da nota é para entregar, como o de uma fatura. Confirme em que declaração.',
         ],
-        vat_less: (number: string, gross: Decimal, after: string) => [
+        vat_less: (number: string, gross: Decimal, after: string, proof: string[]) => [
           `O preço sem IVA de ${number} não muda. A nota tira-lhe ${f.euros(gross)} de IVA.`,
           after,
-          'Só recupera o IVA com uma prova de que a nota, ou o dinheiro, lhe chegou. Guarde-a.',
+          ...proof,
         ],
         vat_more: (number: string, gross: Decimal, after: string) => [
           `O preço sem IVA de ${number} não muda. A nota acrescenta-lhe ${f.euros(gross)} de IVA.`,
@@ -1069,7 +1106,7 @@ export const pt = {
           `Se não é, ${inside(after)}`,
           'Envie a nota ao cliente. Se já declarou o IVA, fale com o contabilista.',
         ],
-      } satisfies Record<Effect, (number: string, gross: Decimal, after: string) => string[]>,
+      } satisfies Record<Effect, (number: string, gross: Decimal, after: string, proof: string[]) => string[]>,
     },
 
     /** The page couldn't be read, and whoever loads it again may have asked to cancel. */
@@ -1442,14 +1479,14 @@ export const pt = {
       'Se marcar, o documento leva a frase que a lei manda: «Sem retenção, nos termos do n.º 1 do artigo 101.º-B do Código do IRS.»',
     ],
     /** Once it's marked, after the ones above. Here there is no «Não» to choose. */
-    waivesMore: [WAIVER_LIMIT, 'Se só não houve retenção por dar menos de 25 euros, desmarque.'],
+    waivesMore: [WAIVER_LIMIT, 'Se só não houve retenção por dar menos de 25\u00a0euros, desmarque.'],
     /** Below the answer, when it's yes and before the laws. Código do IRS, articles 4(1), 101 and 101-B(1)(d), and Código do IRC, article 97(1)(j). */
     before: [
       'Em regra, não há retenção na venda de bens, nem em transportes, construção, alojamento ou restauração.',
       // Not in stamp duty, nor when what is withheld is final, as with many who don't live here.
-      'Em regra, se a retenção de IRS ou IRC desse menos de 25 euros, não se faz. Nesse caso, escolha «Não», e o documento não diz nada sobre isto.',
+      'Em regra, se a retenção de IRS ou IRC desse menos de 25\u00a0euros, não se faz. Nesse caso, escolha «Não», e o documento não diz nada sobre isto.',
       // Our doubt 5.20: whether they count by invoice, by receipt or by payment.
-      'Não é certo se esses 25 euros se contam em cada fatura ou no pagamento todo. Se pagou várias faturas juntas, siga o que o cliente reteve.',
+      'Não é certo se esses 25\u00a0euros se contam em cada fatura ou no pagamento todo. Se pagou várias faturas juntas, siga o que o cliente reteve.',
     ],
     /** When there is a waiver. Código do IRS, article 101-B, numbers 1 to 3. */
     waiver: [
@@ -1457,7 +1494,7 @@ export const pt = {
       'Serve para despesas com documento, pagas a terceiros por conta deste cliente, e para quem prevê receber neste ano menos do que o limite do artigo 53.º do Código do IVA.',
       'Não serve para comissões por mediar contratos.',
       WAIVER_LIMIT,
-      'Se só não houve retenção por dar menos de 25 euros, escolha antes «Não».',
+      'Se só não houve retenção por dar menos de 25\u00a0euros, escolha antes «Não».',
     ],
     /** The two in one receipt, also in the same invoice: expenses with a waiver, and services without it. */
     also: 'Outra parte não teve retenção, porque tenho dispensa',
@@ -1752,11 +1789,16 @@ export const pt = {
       both: 'Os dois documentos, ao cliente',
       wrong: (name: string) => `A nota de crédito, a ${name}`,
       right: (name: string) => `A fatura nova, a ${name}`,
-      toWrong: (number: string, notes: string[]) => `A ${number} não é sua. ${credits(notes)}, e não tem nada a pagar. Se deduziu o IVA, corrija-o. Confirme, por favor, que recebeu ${notes.length === 1 ? `a nota de crédito ${notes[0]}` : `as notas de crédito ${notes.join(' e ')}`}.`,
+      toWrong: (number: string, notes: string[]) => `A ${number} não é sua. ${credits(notes)}, e não tem nada a pagar. Se deduziu o IVA, corrija-o. Responda, por favor, a confirmar que recebeu ${theNotes(notes)}.`,
       toRight: 'Esta é a fatura certa da sua compra. Se já pagou, não pague outra vez.',
-      toBoth: (number: string, notes: string[], right: string) => `A ${number} tinha os seus dados errados. ${credits(notes)}, e a ${right} é a certa. Se já pagou, não pague outra vez. Se deduziu o IVA da primeira, corrija-o. Confirme, por favor, que recebeu os dois documentos.`,
-      then: [
-        'Guarde a prova de que quem recebeu a fatura errada soube da nota. Sem ela, o IVA não se recupera.',
+      toBoth: (number: string, notes: string[], right: string) => `A ${number} tinha os seus dados errados. ${credits(notes)}, e a ${right} é a certa. Se já pagou, não pague outra vez. Se deduziu o IVA da primeira, corrija-o. Responda, por favor, a confirmar que recebeu ${theNotes(notes)} e a ${right}.`,
+      then: (atRisk: AtRisk | null) => [
+        ...(atRisk === null
+          ? []
+          : [
+              'Guarde uma destas provas: a resposta de quem recebeu a fatura errada a confirmar que recebeu a nota, o duplicado da nota assinado, ou o comprovativo de que lhe devolveu o dinheiro, com o número da nota.',
+              withoutProof(atRisk, 'da nota'),
+            ]),
         'O IVA continua a ser do período da venda, e não do desta fatura. Confirme com o contabilista como declarar as duas.',
       ],
     },

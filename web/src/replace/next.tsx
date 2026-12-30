@@ -5,6 +5,7 @@ import { useState } from 'react'
 import { usePlaceOf } from '../company/place.tsx'
 import * as requests from '../contract/requests.ts'
 import type { Document, ReplacedInvoice } from '../contract/types.ts'
+import { vatAtRisk } from '../correct/change.ts'
 import { readKnown } from '../correct/notes.tsx'
 import type { AnyAnswer } from '../draft/saver.ts'
 import { Copy } from '../parts/copy.tsx'
@@ -71,7 +72,7 @@ export function InPlaceOf({ document, replaces }: { document: Document; replaces
             </div>
           ))}
           <ul>
-            {text.then.map((it) => (
+            {text.then(vatAtRisk(read.wrong.totals.vat, read.wrong.cash_vat)).map((it) => (
               <li key={it}>{it}</li>
             ))}
           </ul>

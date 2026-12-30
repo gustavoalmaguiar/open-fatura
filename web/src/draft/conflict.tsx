@@ -11,7 +11,7 @@ import type { Who } from '../texts/pt.ts'
 import { writtenFrom, type Field, type Written } from './content.ts'
 import { customerName } from './customer.tsx'
 import { lineText } from './line-text.ts'
-import { partOf } from './received.ts'
+import { hasPayment, partOf } from './received.ts'
 
 /** Drafts say the user code. The same person can have two tabs. */
 export function whoChanged({ changed_by }: Draft, userCode: string): Who {
@@ -42,9 +42,11 @@ export function Conflict({ written, theirs, fields, onChoose }: Props) {
       if (paidSeries.length === 0) return code
       const part = partOf(it.received)
       const answer = it.received?.is === 'not_yet' ? t.received.notYet : it.received?.is === 'part' ? t.received.onlyPart(part) : text.notReceived
-      // The one of invoices and the one of invoice-receipts can have the same name, and then it says nothing.
-      const isOther = codeOf(written) !== codeOf(other)
-      return [it.paid.payments.length > 0 ? t.received.everything(it.paid) : answer, ...(isOther ? [`${text.field.series_id} ${code}`] : [])].join('\n')
+      // The one of invoices and the one of invoice-receipts can have the same name. What was paid tells them apart, or else its kind does.
+      const isOtherKind = codeOf(written) === codeOf(other) && written.series_id !== other.series_id && hasPayment(written.paid) === hasPayment(other.paid)
+      const isOther = codeOf(written) !== codeOf(other) || isOtherKind
+      const kind = isOtherKind ? `, ${text.kindOf(paidSeries.some(({ id }) => id === it.series_id))}` : ''
+      return [it.paid.payments.length > 0 ? t.received.everything(it.paid) : answer, ...(isOther ? [`${text.field.series_id} ${code}${kind}`] : [])].join('\n')
     }
     return it.lines.length === 0 ? text.noLines : it.lines.map(lineText).join('\n')
   }

@@ -24,7 +24,7 @@ A regra geral é esta: o que nunca pode falhar está na própria base de dados. 
 | `receipt_cancellations` | O mesmo que `cancellations`, para os recibos | Nunca. Só se acrescenta |
 | `audit_log` | Ações sensíveis | Nunca. Só se acrescenta |
 | `signing_keys` | Que chave é cada versão, com a própria chave pública. É da instalação, e não de uma empresa | Nunca. Só se acrescenta |
-| `integrity_failures` | Alterações encontradas em documentos emitidos | Só para fechar, com um relatório |
+| `integrity_failures` | Alterações encontradas em documentos emitidos | Uma vez, para fechar com um relatório |
 | `sign_ins` | Nome de entrada de cada pessoa e um resumo da palavra-passe | Sim |
 | `sessions`, `access_codes`, `failed_sign_ins` | Sessões, códigos de uso único e tentativas falhadas, só com resumos | Sim, e apagam-se depois de acabarem |
 
@@ -67,7 +67,7 @@ Os documentos antigos ficam com o código de quem os emitiu.
 - **Documentos que não mudam.** Um gatilho recusa alterar, apagar ou esvaziar as tabelas, seja qual for a conta. Outro recusa juntar linhas a um documento que já existe.
 - **IVA de caixa numa série própria.** As faturas deste regime "devem ter uma série especial" ([Decreto-Lei n.º 71/2013](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Decreto_Lei_71_2013.pdf), anexo, artigo 6.º, n.º 1). O regime é da série e não da empresa, porque há vendas que ficam de fora, como as feitas a consumidores (artigo 1.º, n.º 3). Escolher a série certa para cada venda fica para os ecrãs.
 - **Fichas bloqueadas pelo uso.** O primeiro documento marca o cliente e os artigos. A partir daí, a base de dados aplica os bloqueios do Despacho.
-- **Empresa parada.** Enquanto houver uma falha aberta em `integrity_failures`, a empresa não recebe documentos nem anulações. Só a conta que cria as tabelas a pode fechar.
+- **Empresa parada.** Enquanto houver uma falha aberta em `integrity_failures`, a empresa não recebe documentos nem anulações. Só a conta que cria as tabelas a pode fechar, com um relatório que não esteja em branco. É a única mudança que uma falha aceita, e só acontece uma vez. Isso é regra nossa. Parar a empresa é da lei ([Decreto-Lei n.º 28/2019](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Decreto_Lei_28_2019.pdf), artigo 11.º, n.º 2, alínea c)).
 - **Uma empresa de cada vez.** Cada base de dados só aceita uma empresa, porque a AT não admite que partilhem bases de dados nem tabelas ([dúvida 4.4](duvidas-at.md)). Os nomes das bases não dizem de quem são, e não há nenhuma lista comum. O programa só entra nas que são da conta `open_fatura_owner`, porque outra pessoa pode dar o mesmo nome a uma dela, e lê de cada uma que empresa lá está (`servidor/http/src/databases.rs`). A migração `0016_one_company.sql` recusa uma segunda, seja qual for a conta. As regras por empresa ficam, para o caso de o programa se ligar à base errada: a empresa que ele procura não está lá, e não recebe nada. Cada transação diz de que empresa é, com `open_fatura.company_id`. Sem isso, não aparece nada e não se escreve nada. O valor de `open_fatura.company_id` define-se com um parâmetro, nunca no texto da consulta. Os filtros continuam a usar `current_company()`. As ligações entre tabelas incluem sempre a empresa, porque as chaves estrangeiras não obedecem a esta separação.
 - **Só com a sessão de alguém da empresa.** A transação diz também que sessão é, em `open_fatura.session`, com o SHA-256 do seu valor. Em cada consulta da aplicação, a base de dados confere se a sessão está aberta e se a pessoa trabalha nessa empresa. Um pedido que se esqueça de o verificar é recusado. Os identificadores das empresas aparecem em endereços, e a separação não pode depender de ninguém os conhecer.
 - **Só uma pessoa emite e anula.** Um gatilho em `documents` e em `cancellations` exige uma sessão, e que o código no documento seja o da pessoa que a abriu. Nem a dona das tabelas escapa a isto.
@@ -107,6 +107,8 @@ As regras estão em [`0007_access.sql`](../servidor/migrations/0007_access.sql) 
 - **Quem gere a instalação** encontra as empresas e as pessoas com `open-fatura list-companies`, que diz também com que nome cada uma entra.
 - **Quem aceita um convite** perde os códigos de recuperação que tinha por usar. Um administrador que sai, ou que deixa de o ser, leva consigo os convites que fez. O mesmo acontece quando alguém muda ou recupera a palavra-passe.
 - **Os administradores veem quem está na empresa** e os convites por aceitar, com `Access::people`. O nome de entrada não vem nessa lista, porque só a pessoa precisa dele.
+- **O email da empresa** (`0041_company_email.sql`) recebe as respostas dos clientes. Quem o mudasse ficava com elas, por isso só um administrador o pode fazer, por uma função própria, e fica registado quem foi. O endereço não vai para o registo: pode ser o de uma pessoa, e de lá nada sai. Quem abre os dados da empresa vê quem o mudou por último, e quando.
+- **O email da empresa não vai no SAF-T**, porque todos os documentos são de formação. O cabeçalho do ficheiro tem então os dados de quem produz o programa (Despacho n.º 8632/2014, 1.5), e com o email da empresa dizia o NIF de um e o email de outro. Com documentos verdadeiros, tem de ir (Portaria n.º 302/2016, anexo I, 1, alínea d), e 1.21).
 - **Mudar ou retirar uma pessoa, ou mudar os dados da empresa, leva a revisão que se leu.** Sem isso, um ecrã antigo podia devolver o papel de administrador a quem acabou de o perder, e um pedido repetido podia retirar quem já tinha voltado. Repetir o mesmo conteúdo resulta com qualquer revisão, porque a primeira resposta pode ter-se perdido.
 - **Uma empresa fica sempre com um administrador** que consiga entrar. Depois de `reset_access`, um administrador só volta a contar quando usar o código.
 
@@ -171,7 +173,7 @@ A segunda e a terceira são escolha nossa, e veem só os últimos 200 documentos
 
 **No SAF-T** vão `Payment` e `WithholdingTax`, e o total não muda. Uma anulada sai igual, só com o estado `A` ([pergunta 2798](fontes-da-lei.md)). No código QR, o que se reteve vai no campo `P`.
 
-**Retenção e dispensa na mesma fatura-recibo** só combinam se uma parte tiver outra regra ([Código do IRS](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/codigos_tributarios/cirs_rep/Pages/irs101b.aspx), artigo 101.º-B, n.º 1). O reembolso de despesas dispensa-se sozinho (alínea b)), e as comissões pela intermediação de contratos nunca se dispensam (alínea a)). O programa avisa (`withheld_and_waived`), não impede, e o papel põe "Na parte restante:" antes da frase da lei. Um recibo ainda não faz nenhuma das duas coisas.
+**Retenção e dispensa na mesma fatura-recibo** só combinam se uma parte tiver outra regra ([Código do IRS](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/codigos_tributarios/cirs_rep/Pages/irs101b.aspx), artigo 101.º-B, n.º 1). O reembolso de despesas dispensa-se sozinho (alínea b)), e as comissões pela intermediação de contratos nunca se dispensam (alínea a)). O programa avisa (`withheld_and_waived`), não impede, e o papel põe "Na parte restante:" antes da frase da lei. Um recibo faz as duas coisas da mesma maneira. Só os recibos de antes de haver [folha](#imprimir-um-documento) continuam sem essas três palavras, também na 2.ª via, porque o original pode já ter saído sem elas.
 
 **No papel** lê-se "Pago" e o dia, e "Nada a pagar". Com retenção não se escreve a segunda parte, porque o cliente ainda tem de entregar ao Estado o que reteve. Nunca diz "Este documento não serve de fatura", que é só dos recibos.
 
@@ -390,6 +392,11 @@ Com os recibos é igual: cada um é assinado com o anterior da mesma série, e o
 O resumo não tem segredo, e por isso protege menos do que a assinatura: o que ela cobre, ninguém o muda sem a chave. O que falta está em [O que isto não resolve](#o-que-isto-não-resolve).
 
 Para voltar a emitir depois de uma falha, é preciso repor o documento original a partir de uma cópia e fechar a falha com o relatório técnico. Se só se fechar a falha, a verificação seguinte volta a parar a empresa.
+
+**Lê o relatório antes de fechar**, porque depois já não se emenda. Não ponhas nele dados de clientes. Escolhe primeiro a empresa, com `set open_fatura.company_id = '<identificador>'`: sem isso, o Postgres responde `UPDATE 0` e a falha continua aberta. Se te enganaste:
+
+- **no texto ou na data**, junta outra linha à tabela, já fechada, com o certo;
+- **na falha**, já não a podes reabrir. Pede a quem lá trabalha que não emita, e volta a arrancar o `serve`, que confere todos os documentos e pára outra vez a empresa se a diferença ainda existir. A conferência acabou quando os registos disserem `checked the documents of` e quantas empresas foram. Se antes disserem `wasn't checked`, `weren't checked` ou que uma base de dados não se pode usar, ou se o número não chegar a todas as empresas, [ainda não prova nada](servidor-http.md#sem-ninguém-pedir).
 
 ### Uma chave trocada ou um documento alterado
 

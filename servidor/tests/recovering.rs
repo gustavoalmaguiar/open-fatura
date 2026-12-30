@@ -729,6 +729,36 @@ async fn an_original_that_no_file_can_have_is_refused() {
     );
 }
 
+/// It has no sheet yet, which also has the QR code, so this is the only place that looks at it.
+#[tokio::test]
+async fn an_original_that_would_have_no_qr_code_is_refused() {
+    let mut lost = lose_an_invoice().await;
+    let mut owner = lost.it.server.connect(OWNER).await;
+    let without = "alter table customers drop constraint customers_nif_check";
+    owner.execute(without).await.unwrap();
+    let series = lost.series;
+    let draft = lost.draft(series).await;
+    let someone = lost.someone_else().await;
+    for (nif, is_refused) in [("59*9999993", true), (PERSON_NIF, false)] {
+        let change = format!(
+            "update customers set nif = '{nif}' where id = '{someone}';
+             update drafts set customer_id = '{someone}' where id = '{draft}'"
+        );
+        let company = &lost.it.company;
+        company.run(&mut lost.it.app, &change).await.unwrap();
+        lost.invoice.customer_nif = nif.into();
+        let original = Original {
+            is_of_a_new_series: true,
+            ..lost.original()
+        };
+        match lost.recover(draft, &original).await {
+            Err(IssueError::Qr(_)) if is_refused => {}
+            Ok(document) if !is_refused => assert_eq!(document.number, 1),
+            other => panic!("{nif}: {other:?}"),
+        }
+    }
+}
+
 /// Without the application, and with the account that owns the tables.
 #[tokio::test]
 async fn the_database_keeps_the_rules_by_itself() {
