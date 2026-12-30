@@ -328,7 +328,7 @@ field_codes! {
     /// Someone has to confirm it, in each payment. It was due on the day in which it was paid (Código do IVA, article 36(1)(c)).
     PaidEarlier "Vendeu e recebeu antes da data deste documento. Confirme as datas. A fatura devia ter saído no dia em que recebeu. Se só está atrasada, emita-a na mesma. Se está a passar outra no lugar de uma que anulou, ficam as datas verdadeiras.",
     /// Only a warning, and nobody has to confirm it (Código do IRS, article 101-B(1) and (2)).
-    WithheldAndWaived "Tem retenção e também a dispensa. Só combinam se uma parte for reembolso de despesas ou comissões. Na dúvida, fale com o contabilista.",
+    WithheldAndWaived "Tem retenção e também a dispensa. Só combinam se uma parte for reembolso de despesas ou comissões. Se não for o caso, tire uma das duas. Na dúvida, fale com o contabilista.",
     /// Someone has to confirm it. `value` is the number of the invoice or of the debit note that the customer owes.
     MayPayInvoice "Este cliente tem por receber {}, com este mesmo valor. Se é esse dinheiro, não emita outra: registe o pagamento dessa, ou a venda fica faturada duas vezes.",
     /// Someone has to confirm it. `value` is the number of the other document and the time when it was saved, as in

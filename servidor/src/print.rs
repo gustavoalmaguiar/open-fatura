@@ -390,6 +390,7 @@ impl Seen {
         let mut sheet = match (&self.kept, &self.paper) {
             (Some(kept), _) => kept.clone(),
             (None, Paper::Document(issued)) => new_sheet(&issued.document, self.mode)?,
+            // Only one from before there were sheets: `no_sheet` lets no other get here.
             (None, Paper::Receipt(issued)) => older_receipt_sheet(&issued.receipt, self.mode)?,
         };
         if self.paper.is_cancelled() {
@@ -469,7 +470,9 @@ async fn no_sheet(
         sqlx::query_as(why).bind(document).fetch_one(tx).await?;
     // A recovered one has to say `Cópia do documento original - FTD FT A/6` (Despacho n.º 8632/2014, 2.2.10), and
     // whatever is about it has the number of the original (2.5.7). Nothing here writes that yet, and what the
-    // original says never changes. So nothing comes out until then, and none of them has a sheet.
+    // original says never changes. So nothing comes out until then, and none of them has a sheet. Whoever writes it has to
+    // tell a receipt about one from a receipt from before the sheets: this one is new, and its page has every word of
+    // `new_receipt_sheet`, with the ones before the waiver of the tax.
     if is_about_a_recovered_one {
         return Err(IssueError::Original(OriginalError::CannotPrint));
     }

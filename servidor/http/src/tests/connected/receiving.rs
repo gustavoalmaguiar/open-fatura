@@ -384,7 +384,6 @@ async fn the_same_money_again_needs_confirmation() {
     );
 }
 
-/// It says what the law says, and whoever knows that it's right goes on.
 /// Both can be right, so nobody has to confirm it. After issuing, a mistake takes cancelling the receipt.
 #[tokio::test]
 async fn tax_withheld_and_waived_is_told_and_not_asked() {
@@ -406,6 +405,7 @@ async fn tax_withheld_and_waived_is_told_and_not_asked() {
     issue(&mut ana, id, body).await.did(Request::IssueReceipt);
 }
 
+/// It says what the law says, and whoever knows that it's right goes on.
 #[tokio::test]
 async fn cash_in_a_large_sale_can_be_confirmed() {
     let server = Connected::usual().await;
