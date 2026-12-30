@@ -5,6 +5,7 @@
 mod access;
 mod cancel;
 mod check;
+mod company_lines;
 mod document;
 mod draft;
 mod emails;
@@ -43,6 +44,7 @@ pub use access::{
 };
 pub use cancel::{CancelRequest, Cancellation, check_reason};
 pub use check::{DraftCheck, DraftTotals};
+pub use company_lines::CompanyLines;
 pub use document::{
     Document, DocumentLine, DocumentTax, DocumentWithholding, Issued, LineAmounts, Settled,
 };

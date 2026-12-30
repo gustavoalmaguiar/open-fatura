@@ -266,6 +266,9 @@ pub struct Company {
     /// The answer about the equity is of another balance, so ask an administrator for it again. Until then, the one from
     /// before counts.
     pub equity_due: bool,
+    /// `particulars` as they will be on paper, once the documents are of the company. The ones for training never have
+    /// them: their header is of who makes the program.
+    pub lines: CompanyLines,
     pub cash_vat: bool,
     /// Of whoever is asking.
     pub role: Role,
@@ -319,6 +322,16 @@ pub struct ChangeCompanyEmail {
     /// Only one. `null` to take it away.
     #[serde(deserialize_with = "nullable")]
     pub email: Option<String>,
+}
+
+/// The screen shows them as they are, and never writes its own.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct CompanyLines {
+    /// Under the NIF, on every page. `null` if there is nothing to say.
+    pub company: Option<String>,
+    /// At the end, each one in all the width of the paper.
+    pub registrations: Vec<String>,
 }
 
 /// What some companies and some trades have to say in what they write (docs/contrato.md). What isn't for this kind of company

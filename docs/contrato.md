@@ -579,7 +579,8 @@ O nome também o diz, porque o ficheiro sai do ecrã e pode chegar a quem nunca 
 - **A sede é a morada da empresa,** a de `changeCompany`. Quem tem a loja noutro sítio escreve lá a sede.
 - **Um campo que não é daquele tipo de empresa** é `not_of_this_kind`. O ecrã limpa-o quando a pessoa muda o tipo.
 - **Quem cria a empresa já diz o tipo,** no [`create-company`](servidor-http.md#os-comandos-de-quem-instala). Só vem a `null` nas que se criaram antes de haver esta pergunta.
-- **Os papéis ainda não levam nada disto.** Por agora, só se guarda e se mostra.
+- **`lines` traz estes dados já escritos,** com as palavras que vão ter nos documentos quando eles forem da empresa. `company` é a linha por baixo do NIF, e `registrations` são as do fim. O ecrã mostra-as como vêm, para a pessoa ver o que vai sair, e nunca escreve as suas. Falta nelas o que ninguém respondeu.
+- **Nos documentos de formação, estas linhas não aparecem.** O cabeçalho deles é de quem produz o programa ([Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf), 1.5), e o capital de outra empresa não era o dele. O ecrã diz as duas coisas ao lado: "As faturas da sua empresa vão levar estas linhas. Os documentos de formação não as têm, porque não são faturas."
 - **Um registo gravado por uma versão mais nova do programa** vem em `unknown`, com o que está na base de dados. A empresa abre na mesma. O ecrã mostra o número, como "Registo que esta versão não conhece", sem deixar mudá-lo nem retirá-lo, e envia-o como veio. Se faltar ou vier diferente, o servidor recusa com `unknown_registration` e não grava nada. O resto da ficha pode mudar.
 
 O ecrã destes campos tem de dizer, ao lado de cada um:

@@ -692,6 +692,13 @@ async fn a_company_reads_the_particulars_that_it_sent() {
             (&company["particulars"], &company["equity_due"]),
             (new, &json!(false))
         );
+        // And in the words of the paper, if there is something to say.
+        let nothing = ["sole_trader", "individual_establishment", "other_entity"];
+        let has_line = !nothing.contains(&text(&new["kind"]));
+        assert_eq!(company["lines"]["company"].is_string(), has_line, "{new}");
+        let written = company["lines"]["registrations"].as_array().unwrap().len();
+        let sent = new["registrations"].as_array().map_or(0, Vec::len);
+        assert_eq!(written, sent.min(2), "{new}");
     }
     let mut wrong = all[1].clone();
     wrong["origin"] = json!({"kind": "S.L.", "seat": "Calle Uno, 1, Madrid", "registry": "Madrid", "number": "M-1"});
@@ -739,6 +746,9 @@ async fn a_company_opens_with_a_registration_that_nobody_here_knows() {
     ]);
     let mut particulars = company["particulars"].clone();
     assert_eq!(particulars["registrations"], expected);
+    let lines = &company["lines"]["registrations"];
+    let unknown = "Outro registo n.º 7 · Outro registo n.º 8";
+    assert!(text(&lines[0]).starts_with(unknown), "{lines}");
     let send = async |particulars: &Value| {
         let body = json!({"particulars": particulars, "confirms_equity": false});
         let asking = chefe.asking(Request::ChangeParticulars, Uuid::nil(), &body);
