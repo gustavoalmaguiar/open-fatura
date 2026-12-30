@@ -620,7 +620,7 @@ async fn an_error_of_the_machine_never_stops_a_company() {
         ("XX000", false),
     ] {
         let broken = format!(
-            "create or replace function document_json(d documents) returns jsonb language plpgsql stable as $$
+            "create or replace function document_read(d documents) returns table (document jsonb) language plpgsql stable as $$
              begin raise exception 'Cliente' using errcode = '{code}'; end $$"
         );
         admin.execute(AssertSqlSafe(broken)).await.unwrap();

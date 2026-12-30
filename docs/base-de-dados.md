@@ -856,6 +856,17 @@ Mediu-se outra vez a 28 de dezembro de 2026, já a ler os documentos um a um e c
 
 **Desde 30 de dezembro de 2026, também se leem [as folhas](#imprimir-um-documento), e isso custa cerca de 40% mais.** Medimos as duas versões à vez, com 20 mil documentos e a máquina ocupada (carga entre 21 e 29): 1,5 s e 1,6 s sem as folhas, 2,4 s e 1,9 s com elas. Com 100 mil, na mesma máquina, foram 10,5 s sem e cerca de 13 s com. A memória é a mesma. Quase todo o tempo a mais é o Postgres a ler as folhas: compará-las no programa leva 0,3 s por 100 mil.
 
+**Um documento lê-se com `document_read`.** Dá uma linha em vez de um valor, e por isso o Postgres planeia as consultas dela uma vez por cada mil documentos. `document_json` dá o mesmo texto para quem lê um só, mas dentro de uma consulta voltava a arrancá-las em cada documento. Medimos as duas maneiras à vez, com 20 mil documentos, com as folhas e a máquina ocupada (carga entre 18 e 27):
+
+| | Com `document_json` | Com `document_read` |
+|---|---|---|
+| Conferir, 20 vezes cada uma | 1,8 a 3,5 s, metade até 2,4 s | 1,5 a 4,9 s, metade até 2,1 s |
+| Exportar o ano, 4 vezes cada uma | 7,2 a 11,2 s, metade até 9,0 s | 5,4 a 7,2 s, metade até 6,1 s |
+
+**Uma coluna nova com um número tem de sair de lá como texto.** O resumo de cada documento faz-se desse texto: se sair como número, nenhum documento com ela se volta a conferir. O teste `every_number_is_read_as_text` percorre todas as colunas `numeric`, também as dos recibos, e falha se faltar alguma.
+
+O ganho ao conferir é pequeno: a nova foi mais rápida em 15 dos 20 pares. As tabelas de baixo são de antes disto, e falta repeti-las com a máquina livre.
+
 ### Exportar o SAF-T
 
 Mede-se com `scripts/measure-export.py`. Uma empresa com 100 mil documentos num ano, em 20 séries, com 2000 clientes e 5% de anulados. Cada exportação correu num processo só dela, três vezes. O tempo inclui conferir a empresa inteira.
