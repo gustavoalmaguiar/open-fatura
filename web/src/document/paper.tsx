@@ -5,6 +5,7 @@ import { exemptionReasons } from '../contract/tax.ts'
 import type { Day, Decimal, DocumentLine, DraftLine, LineAmounts, Totals } from '../contract/types.ts'
 import { explains, NetRow, TaxRows, Why } from '../draft/totals.tsx'
 import { isSameAmount, withCents } from '../numbers.ts'
+import { WithPostalCode } from '../parts/postal-code.tsx'
 import { t } from '../texts/index.ts'
 
 export type PaperLine = {
@@ -76,7 +77,7 @@ export function Paper(props: Props) {
             </span>
           )}
         </p>
-        {details && <p className="soft">{details}</p>}
+        {details && <p className="soft"><WithPostalCode text={details} /></p>}
         {props.underDetails}
       </div>
       <ul>

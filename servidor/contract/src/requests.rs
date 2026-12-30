@@ -663,7 +663,8 @@ requests! {
     /// Makes the SAF-T file of a year or of a month. For administrators, and for whoever only reads, such as an
     /// accountant. Asking again is always safe, and makes another file with what there is by then. While
     /// `training` in `GetCompany` is true, say before asking that the file is only for development, and that it
-    /// goes neither to the AT nor to an accountant (docs/contrato.md).
+    /// goes neither to the AT nor to an accountant (docs/contrato.md). It checks every document of the company first,
+    /// even for a month, and can take almost a minute: say so while they wait, and that the page has to stay open.
     ExportSaft: Post "/app/companies/{company}/saft" {
         effect: Writes,
         needs_revision: false,
@@ -672,7 +673,7 @@ requests! {
         answer: [200] ExportedFile,
         errors: [
             SignedOut, OtherEntry, MustChangePassword, NotAllowed, NotFound, InvalidPeriod,
-            NothingToExport, CompanyStopped, NoProducer
+            NothingToExport, YearTakesTooLong, CompanyStopped, NoProducer, MonthTakesTooLong
         ],
     }
     /// What is wrong with a receipt, what has to be confirmed, its totals and what would still be outstanding. It takes

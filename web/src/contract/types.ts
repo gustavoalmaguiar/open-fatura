@@ -110,6 +110,7 @@ export type Code = "invalid_request"
   | "already_issued"
   | "receipt_changed"
   | "nothing_to_export"
+  | "year_takes_too_long"
   | "already_replaced"
   | "replacement_changed"
   | "draft_deleted"
@@ -128,6 +129,7 @@ export type Code = "invalid_request"
   | "try_again"
   | "company_unavailable"
   | "second_copy_stopped"
+  | "month_takes_too_long"
   | "signing_unavailable";
 
 /**
