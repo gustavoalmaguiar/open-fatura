@@ -83,6 +83,7 @@ pub struct OutstandingDocument {
     /// `None` for a final consumer.
     pub customer_id: Option<Uuid>,
     pub customer_name: String,
+    pub customer_nif: String,
     /// The invoice, in a debit note.
     pub corrects: Option<DocumentReference>,
     /// It's in the cash accounting scheme, whose receipts aren't supported yet.
@@ -335,6 +336,7 @@ impl Issuer {
                  'date', d.date,
                  'customer_id', d.customer_id,
                  'customer_name', d.customer_name,
+                 'customer_nif', d.customer_nif,
                  'corrects', (
                      select jsonb_build_object('id', l.corrects_document_id,
                          'document_number', l.corrects_document_number)

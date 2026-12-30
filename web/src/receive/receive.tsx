@@ -26,6 +26,7 @@ import { say as speak } from '../parts/say.tsx'
 import { Loading, Title } from '../parts/title.tsx'
 import { beginTurn, useTurn } from '../parts/turn.ts'
 import { addressOf, go, goBackTo } from '../route.ts'
+import { whoIs } from '../parts/who.ts'
 import { t } from '../texts/index.ts'
 import { amountIn, canWaive, contentOf, isOther, lessIn, newPaid, placeOf, saidOf, toIssue, whyAsk, withoutDocuments, type Seen, type Written } from './content.ts'
 import { Others, PaymentPart, ReceivedPart, WithheldPart, type Say } from './parts.tsx'
@@ -144,7 +145,7 @@ function Fresh({ id, of, wasLost }: ScreenProps) {
       ok: true,
       body: {
         documents: documents.map((it) => ({ id: it.id, kind: it.kind, number: it.document_number, outstanding: it.outstanding ?? '0' })),
-        customer: { id: customer.id, name: customer.id === null ? t.draft.customer.final : customer.name },
+        customer: { id: customer.id, name: customer.id === null ? t.draft.customer.final : whoIs(customer) },
         known,
         others: more.map(owed),
         hasMore: (others?.body.next ?? null) !== null,

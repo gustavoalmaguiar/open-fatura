@@ -11,6 +11,7 @@ import { cursorAfter } from '../parts/focus.ts'
 import { Notice, Refused, type Refusal } from '../parts/problem.tsx'
 import { Loading } from '../parts/title.tsx'
 import { useTurn, type Still } from '../parts/turn.ts'
+import { whoIs } from '../parts/who.ts'
 import { t } from '../texts/index.ts'
 import { plain } from './content.ts'
 import { contentOfRecord, RecordSaver, type SavedRecord } from './record.ts'
@@ -23,7 +24,7 @@ const NEW: Values = { nif: '', name: '', address: '', postal_code: '', city: '',
 
 const valuesOf = (it: Customer): Values => ({
   nif: it.nif ?? '',
-  name: it.name,
+  name: it.name ?? '',
   address: it.address ?? '',
   postal_code: it.postal_code ?? '',
   city: it.city ?? '',
@@ -41,7 +42,7 @@ function bodyOf(values: Values, code: string | null): SaveCustomer {
   return {
     code,
     nif: values.nif.replace(/\s/g, '') || null,
-    name: values.name.trim(),
+    name: text(values.name),
     address: text(values.address),
     city: text(values.city),
     postal_code: text(postalCode(values.postal_code.trim(), country)),
@@ -182,7 +183,7 @@ function Fields({ record, values, onValues, onSaved, onRecord, onCancel, onAnoth
     }
     return (
       (await lookFor('nif', body.nif, (it) => it.nif === body.nif)) ??
-      (await lookFor('name', body.name, (it) => plain(it.name) === plain(body.name)))
+      (await lookFor('name', body.name, (it) => plain(it.name ?? '') === plain(body.name ?? '')))
     )
   }
 
@@ -249,7 +250,7 @@ function Fields({ record, values, onValues, onSaved, onRecord, onCancel, onAnoth
   const unknownErrors = problem && (problem.code !== 'invalid_fields' || !problem.errors.some((it) => it.field && it.field in values))
   return (
     <form ref={form} className="record" onSubmit={submit} noValidate>
-      <h2>{record ? text.edit(record.customer.name) : text.new}</h2>
+      <h2>{record ? text.edit(whoIs(record.customer)) : text.new}</h2>
       {unknownErrors && <Refused problem={problem} />}
       {result?.is === 'silent' && (result.outdated ? <Refused problem={null} outdated /> : <Notice isUrgent><p>{text.silent}</p></Notice>)}
       {result?.is === 'conflict' && (
@@ -317,10 +318,10 @@ function Fields({ record, values, onValues, onSaved, onRecord, onCancel, onAnoth
       {same && (
         <Notice isUrgent>
           <p>
-            {same.by === 'nif' ? text.sameNif(same.customer.name) : text.sameName(same.customer.name)} {text.forever}
+            {same.by === 'nif' ? text.sameNif(same.customer.name) : text.sameName(whoIs(same.customer))} {text.forever}
           </p>
           <p className="actions">
-            <Button onClick={() => onSaved(same.customer)}>{text.use(same.customer.name)}</Button>
+            <Button onClick={() => onSaved(same.customer)}>{text.use(whoIs(same.customer))}</Button>
             <Button onClick={createAnyway}>{text.createAnyway}</Button>
           </p>
         </Notice>
@@ -343,7 +344,7 @@ function Fields({ record, values, onValues, onSaved, onRecord, onCancel, onAnoth
         <Button type="submit" look="main" working={isWorking && text.working}>
           {record || isBehind ? text.save : text.create}
         </Button>
-        <Button onClick={() => onCancel(wasSent ? { is: record ? 'changed' : 'new', name: record?.customer.name ?? values.name.trim() } : null)}>{t.common.cancel}</Button>
+        <Button onClick={() => onCancel(wasSent ? { is: record ? 'changed' : 'new', name: record ? whoIs(record.customer) : values.name.trim() || t.draft.customer.nif(values.nif.trim()) } : null)}>{t.common.cancel}</Button>
         {locksNif && (
           <Button look="link" onClick={onAnother}>
             {text.another}

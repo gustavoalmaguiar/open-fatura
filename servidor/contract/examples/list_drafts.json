@@ -24,6 +24,7 @@
         "series_id": "01980000-0000-7000-9000-000000000001",
         "date": null,
         "customer_name": "Cliente de Exemplo, Lda.",
+        "customer_nif": "599999993",
         "customer_missing": false,
         "corrects": null,
         "lines": 2
@@ -37,6 +38,7 @@
         "series_id": "01980000-0000-7000-9000-000000000002",
         "date": null,
         "customer_name": "Cliente de Exemplo, Lda.",
+        "customer_nif": "599999993",
         "customer_missing": false,
         "corrects": "FT FORMACAO/6",
         "lines": 1

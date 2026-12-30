@@ -13,7 +13,7 @@ use axum::http::StatusCode;
 use open_fatura_servidor as server;
 use open_fatura_servidor::{
     DraftContent, DraftError, IssueRequest, Issuer, LineContent, NoteChange, NoteContent,
-    NoteCorrection, NoteLine, NoteVatLine, Page,
+    NoteCorrection, NoteLine, NoteVatLine, Page, known_name,
 };
 use open_fatura_servidor_contract as contract;
 use open_fatura_servidor_contract::{Code, Day, Decimal, FieldCode, FieldProblem, Problem};
@@ -34,7 +34,8 @@ pub(crate) async fn list_drafts(issuer: &Issuer, asked: &Asked) -> Result<Answer
         changed_at: it.changed_at,
         series_id: it.series_id,
         date: it.date.map(Day),
-        customer_name: it.customer_name,
+        customer_name: it.customer_name.and_then(known_name),
+        customer_nif: it.customer_nif,
         customer_missing: it.customer_missing,
         corrects: it.corrects,
         lines: it.lines,
@@ -102,7 +103,7 @@ fn draft(open: server::OpenDraft) -> Result<contract::Draft, Failure> {
             id: it.id,
             code: it.code,
             nif: it.nif,
-            name: it.name,
+            name: known_name(it.name),
             address: known(it.address),
             city: known(it.city),
             postal_code: known(it.postal_code),
