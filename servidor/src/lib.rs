@@ -76,7 +76,7 @@ pub use note::{
 };
 pub use paid::{DraftPayment, DraftWithholding, Paid};
 pub use particulars::{COMPANY_KINDS, Equity, Origin, Particulars, Registration, is_odd_kind};
-pub use print::{PrintRequest, Printed, PrintingError, PrintingProgram};
+pub use print::{PrintError, PrintRequest, Printed, PrintingError, PrintingProgram};
 pub use problem::{FieldProblem, ProblemCode};
 pub use proposal::{
     LastSale, LineProposal, ProposalRequest, ProposalSource, ProposedPrice, ProposedVat, UsualTerms,

@@ -460,8 +460,8 @@ field_codes! {
     StillSending "Este documento está a ser enviado neste momento. Espere um minuto e veja o que aconteceu.",
     /// Only when cancelling a document or a receipt. Until it's known, nobody can say whether the customer has the original.
     BeingSent "Este documento está a ser enviado por email neste momento. Nada foi anulado. Espere um minuto e veja se seguiu.",
-    /// Nothing was ever sent to it.
-    AddressNotConfirmed "É a primeira vez que envia para este endereço. Confirme que está certo.",
+    /// Nothing was ever sent to it, or someone said since then that it was a mistake.
+    AddressNotConfirmed "Confirme que este endereço está certo.",
     /// `value` is the day.
     NotAMistake "Este endereço guarda-se até {}, com o documento que seguiu para lá. Antes disso, só se apaga o de um envio marcado como engano.",
     /// `value` is the day.

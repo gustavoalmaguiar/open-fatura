@@ -7,11 +7,12 @@ use crate::company::shown_particulars;
 use crate::people::{self, role};
 use crate::records::USUAL_PAGE;
 use crate::refusals::{confirmed, refused, refused_cancellation};
+use crate::services::Services;
 use base64ct::{Base64, Encoding};
 use open_fatura_servidor::{
-    Access, CancelRequest, Cancellation, CustomerOnPaper, DocumentReference, DocumentTax,
-    IssueError, Issued, Issuer, LineAmounts, Page, PrintRequest, Printed, PrintingProgram, Settled,
-    ShownDocument, file_name, known_name,
+    Access, CancelRequest, Cancellation, CustomerOnPaper, DocumentReference, DocumentTax, Issued,
+    Issuer, LineAmounts, Page, PrintError, PrintRequest, Printed, Settled, ShownDocument,
+    file_name, known_name,
 };
 use open_fatura_servidor_contract as contract;
 use open_fatura_servidor_contract::{Day, Decimal};
@@ -391,23 +392,23 @@ fn line(
 }
 
 /// Only the first one is the original, even if this answer never gets there.
-pub(crate) async fn print_document(
-    issuer: &Issuer,
-    program: &PrintingProgram,
-    asked: &Asked,
-) -> Result<Answer, Failure> {
-    let printed = issuer.print(program, to_print(asked)?).await;
+pub(crate) async fn print_document(services: &Services, asked: &Asked) -> Result<Answer, Failure> {
+    let Services {
+        issuer, printing, ..
+    } = services;
+    let place = || services.keep_a_place();
+    let printed = issuer.print_with(printing, to_print(asked)?, place).await;
     file(printed, asked)
 }
 
 /// The same for a receipt.
-pub(crate) async fn print_receipt(
-    issuer: &Issuer,
-    program: &PrintingProgram,
-    asked: &Asked,
-) -> Result<Answer, Failure> {
-    let printed = issuer.print_receipt(program, to_print(asked)?).await;
-    file(printed, asked)
+pub(crate) async fn print_receipt(services: &Services, asked: &Asked) -> Result<Answer, Failure> {
+    let Services {
+        issuer, printing, ..
+    } = services;
+    let place = || services.keep_a_place();
+    let printed = issuer.print_receipt_with(printing, to_print(asked)?, place);
+    file(printed.await, asked)
 }
 
 pub(crate) fn to_print(asked: &Asked) -> Result<PrintRequest<'_>, Failure> {
@@ -418,9 +419,12 @@ pub(crate) fn to_print(asked: &Asked) -> Result<PrintRequest<'_>, Failure> {
     })
 }
 
-fn file(printed: Result<Printed, IssueError>, asked: &Asked) -> Result<Answer, Failure> {
+fn file(printed: Result<Printed, PrintError<Failure>>, asked: &Asked) -> Result<Answer, Failure> {
     let company = asked.company()?;
-    let printed = printed.map_err(|error| refused(error, company))?;
+    let printed = printed.map_err(|error| match error {
+        PrintError::Issue(error) => refused(error, company),
+        PrintError::NoPlace(failure) => failure,
+    })?;
     Answer::json(&contract::PrintedDocument {
         pdf: Base64::encode_string(&printed.pdf),
         is_original: printed.is_original,

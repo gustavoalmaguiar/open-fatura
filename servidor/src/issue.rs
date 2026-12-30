@@ -82,7 +82,7 @@ pub enum IssueError {
     CannotEmail(Vec<EmailProblem>),
     /// What would go by email, or what already went, isn't what the person saw. Nothing was sent.
     EmailChanged,
-    /// Nothing ever went to this address, and nobody said that it's the right one.
+    /// Nothing ever went to this address, or it was a mistake, and nobody said that it's the right one.
     AddressNotConfirmed,
     /// Nobody said that it went to the wrong person, so its address stays until this day.
     NotAMistake(String),
