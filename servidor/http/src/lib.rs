@@ -9,6 +9,7 @@ mod commands;
 mod companies;
 mod company;
 mod config;
+mod contact;
 mod databases;
 mod documents;
 mod drafts;
@@ -137,6 +138,7 @@ async fn run(config: Config) -> Result<(), String> {
     let router = app::router(
         config.origin,
         screens,
+        config.contact,
         limits,
         Arc::clone(&work),
         Arc::clone(&companies),
