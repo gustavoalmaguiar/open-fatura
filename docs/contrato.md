@@ -108,6 +108,13 @@ Sem o passo 3, o teste `the_files_of_the_screens_are_up_to_date` falha.
 - **Se a unidade do artigo mudar**, o preço da venda anterior não se propõe, porque uma hora não é um dia. O da ficha apaga-se ao gravar, a não ser que a pessoa escreva outro ao mesmo tempo. A resposta traz o que saiu em `dropped_price`, e o ecrã diz: "O preço de 60 € era por hora, e foi retirado. Escreva o novo."
 - **A ficha recusa os motivos que dependem de quem compra** (`depends_on_customer`): a autoliquidação, as vendas para fora do país e as regras do artigo 6.º do Código do IVA. Senão, propunham-se também a um consumidor final. Escolhem-se na linha, e a partir daí vêm da última venda. Quais são vem em `depends_on_customer`, em cada motivo de `tax.ts`: o ecrã só propõe guardar os outros na ficha.
 - **Se o dia mudar depois**, a taxa também pode mudar. O ecrã pede outra vez a proposta, ou calcula a taxa com a mesma tabela. O que a pessoa já escreveu fica como está.
+- **O ecrã grava que valores vêm da proposta, e para que cliente**, em `proposed` de cada linha do rascunho. Senão, ao duplicar uma linha, ao recarregar a página ou com o rascunho aberto em dois separadores, ninguém sabia de quem era um preço, e ele podia ir na fatura de outro cliente.
+  - `customer_id` é o cliente da proposta, ou `null` se não foi pedida para nenhum. `price`, `vat` e `discount` dizem quais foi o programa a pôr. `vat` é a região, a categoria, a taxa e o motivo, tudo junto. Podem ir a `true` com o valor ainda vazio, à espera da resposta ou da escolha entre dois.
+  - Quando a pessoa escreve um valor, a marca dele passa a `false`. Com `proposed` a `null`, escreveu-os todos uma pessoa, ou não se sabe, como nos rascunhos mais antigos.
+  - Se o cliente do rascunho for outro, `checkDraft` diz `proposed_to_another` em cada valor marcado, e a fatura não se emite. O mesmo acontece se a proposta não era para nenhum e já há cliente. O ecrã pede então a proposta outra vez, e grava as marcas novas. Um valor ainda vazio só diz que falta.
+  - Quem copia as linhas de um documento marca-as com o cliente desse documento.
+  - **Gravar substitui o rascunho todo.** Quem o ler e o gravar com `proposed` a `null` apaga as marcas, e essas linhas ficam sem esta proteção.
+  - Não vai para o documento nem conta para `fingerprint`. As notas não o têm, porque os valores vêm da fatura.
 - **Em `saveProduct`, `usual` a `null` deixa tudo como está**, para um ecrã que não o mostre. Para apagar, cada campo vai a `null`.
 
 De onde vem cada valor, e que vendas não contam, está em [base-de-dados.md](base-de-dados.md#o-preço-e-o-iva-habituais).

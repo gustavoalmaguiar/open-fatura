@@ -20,7 +20,7 @@ pub(super) fn line(product: Uuid) -> Value {
     json!({
         "product_id": product, "description": null, "quantity": "2", "unit_price": "10.00",
         "discount_percent": "0", "tax_region": "PT", "vat_category": "NOR", "vat_percent": "23",
-        "exemption_code": null, "tax_point_date": null,
+        "exemption_code": null, "tax_point_date": null, "proposed": null,
     })
 }
 
@@ -1511,6 +1511,76 @@ async fn what_was_received_stays_in_the_draft() {
     assert_eq!(checked["problems"][0]["pointer"], "/payments");
     let read = ana.gets(Request::GetDraft, draft).await;
     assert_eq!(read["payments"], body["payments"]);
+}
+
+/// Someone duplicates a line, or opens the draft again, and changes the customer.
+#[tokio::test]
+async fn a_price_of_another_customer_is_not_issued() {
+    let server = Connected::usual().await;
+    let mut ana = Browser::with(&server, &server.company.ana);
+    let other = Uuid::now_v7();
+    let got = ana
+        .save_as(Request::SaveCustomer, other, None, &customer("Outro"))
+        .await;
+    assert_eq!(got.status, 201);
+    let (draft, mut body) = (Uuid::now_v7(), sale(&server.company));
+    ana.save(draft, None, &body).await.did(Request::SaveDraft);
+    let read = ana.gets(Request::GetDraft, draft).await;
+    assert_eq!(read["lines"][0]["proposed"], Value::Null);
+    let customer = server.company.customer;
+    let proposed = json!({"customer_id": customer, "price": true, "vat": true, "discount": false});
+    body["lines"][0]["proposed"] = proposed.clone();
+    ana.save(draft, Some(1), &body)
+        .await
+        .did(Request::SaveDraft);
+    let read = ana.gets(Request::GetDraft, draft).await;
+    assert_eq!(read["lines"][0]["proposed"], proposed);
+    let seen = ana.seen(draft).await;
+
+    body["customer"] = json!({"record": other});
+    ana.save(draft, Some(2), &body)
+        .await
+        .did(Request::SaveDraft);
+    let checked = ana.gets(Request::CheckDraft, draft).await;
+    let expected = [
+        ("proposed_to_another", "/lines/0/unit_price"),
+        ("proposed_to_another", "/lines/0/vat_category"),
+    ];
+    assert_eq!(told(&checked["problems"]), expected);
+    let now = json!({"fingerprint": checked["fingerprint"], "confirmed": []});
+    let got = ana.issue(draft, &now).await;
+    let problem = got.refuses(Request::IssueDraft, Code::InvalidDraft);
+    assert_eq!(told(&json!(problem.errors)), expected);
+    ana.issue(draft, &seen)
+        .await
+        .refuses(Request::IssueDraft, Code::DraftChanged);
+
+    // A person wrote them now.
+    body["lines"][0]["proposed"] = Value::Null;
+    ana.save(draft, Some(3), &body)
+        .await
+        .did(Request::SaveDraft);
+    let read = ana.gets(Request::GetDraft, draft).await;
+    assert_eq!(read["lines"][0]["proposed"], Value::Null);
+    let seen = ana.seen(draft).await;
+    ana.issue(draft, &seen).await.did(Request::IssueDraft);
+
+    let draft = Uuid::now_v7();
+    body["lines"][0]["proposed"] = json!({
+        "customer_id": draft, "price": false, "vat": false, "discount": false,
+    });
+    let got = ana.save(draft, None, &body).await;
+    let problem = got.refuses(Request::SaveDraft, Code::InvalidFields);
+    assert_eq!(pointers(&problem), ["/lines/0/proposed/customer_id"]);
+    for wrong in [
+        json!({"price": true, "vat": true, "discount": true}),
+        json!({"customer_id": null, "price": true, "vat": true}),
+        json!({"customer_id": null, "price": true, "vat": true, "discount": true, "quantity": true}),
+    ] {
+        body["lines"][0]["proposed"] = wrong;
+        let got = ana.save(draft, None, &body).await;
+        got.refuses(Request::SaveDraft, Code::InvalidRequest);
+    }
 }
 
 #[tokio::test]

@@ -704,6 +704,8 @@ Um artigo pode ter um preço, uma categoria de IVA e um motivo de isenção habi
 
 **Alguns motivos dependem de quem compra, e não do artigo:** a autoliquidação (M30 a M35 e M40 a M43), as exportações (M05), as vendas para outros países da União Europeia (M16), as regras do artigo 6.º do Código do IVA (M44) e as vendas a viajantes (M46). A lista está em `ExemptionReason::depends_on_customer` e é escolha nossa, tirada do que diz cada artigo. A ficha recusa-os, porque os propunha a toda a gente. Escolhem-se na linha, e depois vêm da última venda.
 
+**O rascunho guarda que valores vieram de uma proposta, e para quem** (`draft_lines.proposed`). Um valor proposto para um cliente não se emite noutro, e quem o recusa é a validação e também a emissão. O cliente tem de ser desta empresa, e a tabela confere-o. As linhas de antes desta coluna não dizem nada, e ficam como estavam. Uma linha só sem marcas (`null`) ou com todas: a tabela não aceita metade.
+
 **O desconto da última venda não entra na proposta.** Vem ao lado, para o ecrã o oferecer.
 
 **O preço é o de uma unidade.** Se a unidade do artigo mudar, o preço da ficha apaga-se, a não ser que se escreva outro na mesma gravação. Fica guardado o que saiu, em `dropped_price`, até haver um novo. Assim, a resposta di-lo, e repetir o mesmo pedido continua a resultar.

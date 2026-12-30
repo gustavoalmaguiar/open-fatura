@@ -151,6 +151,23 @@ pub struct DraftLine {
     /// Only in lines that correct just the VAT. The tax above is the one the line should have had.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub vat_correction: Option<VatCorrection>,
+    /// Which values the program filled in, and for whom. It doesn't go to the document, and it isn't part of the
+    /// fingerprint: whoever reviews the draft already sees the values. Never in a note.
+    #[serde(default, skip_serializing)]
+    pub proposed: Option<ProposedValues>,
+}
+
+/// The values of a line that the program filled in, and nobody wrote. They can be `true` before there is a value,
+/// while someone still has to choose between two.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProposedValues {
+    /// `None` for nobody in particular, as with a final consumer.
+    pub customer_id: Option<Uuid>,
+    pub price: bool,
+    /// The region, the category, the rate and the reason for not having any.
+    pub vat: bool,
+    pub discount: bool,
 }
 
 /// What a line that corrects only the VAT changes. The database works it out.
@@ -242,6 +259,22 @@ impl Draft {
     /// nobody issues something else that was saved in the meantime.
     pub fn fingerprint(&self) -> String {
         sha256(self)
+    }
+
+    /// The fields of a line with a value that the program filled in for another customer. A sale to one customer
+    /// could otherwise have the price of another. A field that is still empty is already refused for that.
+    pub(crate) fn proposed_to_another(&self, line: &DraftLine) -> Vec<&'static str> {
+        let customer = self.customer.as_ref().map(|it| it.id);
+        let Some(proposed) = line.proposed.filter(|it| it.customer_id != customer) else {
+            return Vec::new();
+        };
+        let fields = [
+            (proposed.price && line.unit_price.is_some(), "unit_price"),
+            (proposed.vat && line.vat_category.is_some(), "vat_category"),
+            (proposed.discount, "discount_percent"),
+        ];
+        let filled = fields.into_iter().filter(|(is_filled, _)| *is_filled);
+        filled.map(|(_, field)| field).collect()
     }
 
     /// Reads a draft. `None` if it doesn't exist.
@@ -506,6 +539,7 @@ mod tests {
             units_returned: None,
             corrects: None,
             vat_correction: None,
+            proposed: None,
         };
         let draft = Draft {
             series_id: Uuid::from_u128(1),

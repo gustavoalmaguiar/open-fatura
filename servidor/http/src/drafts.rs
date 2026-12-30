@@ -175,6 +175,12 @@ fn line(line: server::DraftLine) -> Result<contract::DraftLine, Failure> {
         }),
         units_returned: line.units_returned,
         vat_correction: vat_correction.transpose()?,
+        proposed: line.proposed.map(|it| contract::ProposedValues {
+            customer_id: it.customer_id,
+            price: it.price,
+            vat: it.vat,
+            discount: it.discount,
+        }),
     })
 }
 
@@ -399,6 +405,12 @@ fn written(line: contract::SaveDraftLine) -> Result<LineContent, Failure> {
         corrects_line: None,
         units_returned: None,
         corrects_vat: false,
+        proposed: line.proposed.map(|it| server::ProposedValues {
+            customer_id: it.customer_id,
+            price: it.price,
+            vat: it.vat,
+            discount: it.discount,
+        }),
     })
 }
 

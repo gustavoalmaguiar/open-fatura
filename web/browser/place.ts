@@ -260,7 +260,7 @@ export class Someone {
     const { items: products } = (await this.ask<{ items: { id: string }[] }>('GET', `${this.company}/products?q=consultoria`)).body
     const line = {
       product_id: products[0]?.id, description: `Apoio ${randomUUID().slice(0, 8)}`, quantity: '1', unit_price: '10.00',
-      discount_percent: '0', tax_region: 'PT', vat_category: 'NOR', vat_percent: '23', exemption_code: null, tax_point_date: null,
+      discount_percent: '0', tax_region: 'PT', vat_category: 'NOR', vat_percent: '23', exemption_code: null, tax_point_date: null, proposed: null,
     }
     const id = randomUUID()
     const body = {
@@ -370,7 +370,7 @@ export async function lineOf(someone: Someone, unit_price: string) {
   return {
     lines: [{
       product_id: items[0]?.id, description: 'Apoio', quantity: '1', unit_price, discount_percent: '0', tax_region: 'PT',
-      vat_category: 'NOR', vat_percent: '23', exemption_code: null, tax_point_date: null,
+      vat_category: 'NOR', vat_percent: '23', exemption_code: null, tax_point_date: null, proposed: null,
     }],
   }
 }

@@ -899,6 +899,7 @@ export const examples = {
             "kind": "S",
             "unit": "h"
           },
+          "proposed": null,
           "quantity": "10",
           "tax_point_date": null,
           "tax_region": "PT",
@@ -920,6 +921,7 @@ export const examples = {
             "kind": "P",
             "unit": "un"
           },
+          "proposed": null,
           "quantity": "2",
           "tax_point_date": "2026-12-20",
           "tax_region": "PT",
@@ -960,6 +962,7 @@ export const examples = {
           "discount_percent": "0",
           "exemption_code": null,
           "product_id": "01980000-0000-7000-c000-000000000001",
+          "proposed": null,
           "quantity": "10",
           "tax_point_date": null,
           "tax_region": "PT",
@@ -972,6 +975,7 @@ export const examples = {
           "discount_percent": "10",
           "exemption_code": null,
           "product_id": "01980000-0000-7000-c000-000000000002",
+          "proposed": null,
           "quantity": "2",
           "tax_point_date": "2026-12-20",
           "tax_region": "PT",

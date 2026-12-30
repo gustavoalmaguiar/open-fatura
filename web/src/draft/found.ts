@@ -5,7 +5,7 @@ import type { Decimal, FieldProblem, SaveDraft, SaveDraftLine } from '../contrac
 import { readNumber } from '../numbers.ts'
 import { t } from '../texts/index.ts'
 import type { Doubt } from './compare.ts'
-import { contentOf, isSameCustomer, isSameIn, isSameLine, isSameReceived, PRICE_PLACES, QUANTITY_PLACES, type Written } from './content.ts'
+import { contentOf, isSameCustomer, isSameIn, isSameLine, isSameReceived, PRICE_PLACES, QUANTITY_PLACES, type LineField, type Written } from './content.ts'
 import type { Checked, OpenState } from './open.ts'
 import { isAllOfIt } from './received.ts'
 
@@ -36,7 +36,7 @@ export type Found = {
 /** What the person has to look at. It doesn't keep them from issuing. */
 export type Odd = { at: string; text: string; doubt: Doubt | null; code: FieldProblem['code'] | null }
 
-type LineRule = { place: LinePlace; name: 'quantity' | 'price' | 'discount' | 'vat' | 'exemption' | 'description' | 'product'; of: (keyof SaveDraftLine)[] }
+type LineRule = { place: LinePlace; name: 'quantity' | 'price' | 'discount' | 'vat' | 'exemption' | 'description' | 'product'; of: LineField[] }
 
 const RULES: Record<string, LineRule> = {
   quantity: { place: 'quantity', name: 'quantity', of: ['quantity'] },

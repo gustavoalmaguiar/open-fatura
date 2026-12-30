@@ -964,6 +964,10 @@ export type DraftLine = {
    * Only in lines that correct just the VAT.
    */
   vat_correction: VatCorrection | null,
+  /**
+   * As in `SaveDraftLine`. Always `null` in a note.
+   */
+  proposed: ProposedValues | null,
 };
 
 export type DraftPayment = {
@@ -1197,6 +1201,7 @@ export type FieldCode = "required"
   | "not_valid_on_date"
   | "margin_scheme"
   | "depends_on_customer"
+  | "proposed_to_another"
   | "too_many_regions"
   | "too_large"
   | "cannot_print"
@@ -2167,6 +2172,29 @@ export type ProposedPrice = {
   changed_on: Day | null,
 };
 
+/**
+ * The values of a line that the program filled in, and nobody wrote, for the check to refuse them if the draft is for
+ * someone else. They can be `true` before there is a value, while someone still has to choose between two.
+ */
+export type ProposedValues = {
+  /**
+   * Who they were proposed for. `null` for nobody in particular, as with a final consumer or before someone chooses.
+   */
+  customer_id: string | null,
+  /**
+   * `unit_price`.
+   */
+  price: boolean,
+  /**
+   * `tax_region`, `vat_category`, `vat_percent` and `exemption_code`.
+   */
+  vat: boolean,
+  /**
+   * `discount_percent`.
+   */
+  discount: boolean,
+};
+
 export type ProposedVat = {
   source: ProposalSource,
   /**
@@ -2707,6 +2735,11 @@ export type SaveDraftLine = {
    * `null` for the date of the document.
    */
   tax_point_date: Day | null,
+  /**
+   * The values that the program filled in, and for whom. `null` if a person wrote them, or if nobody knows. Saving
+   * writes over the whole draft: whoever reads one and saves it with `null` here erases what it had.
+   */
+  proposed: ProposedValues | null,
 };
 
 export type SaveDraftPayment = {

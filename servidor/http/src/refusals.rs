@@ -87,6 +87,7 @@ pub(crate) fn refused(error: IssueError, company: Uuid) -> Failure {
         | IssueError::Original(_)
         | IssueError::Qr(_)
         | IssueError::CustomerMissing
+        | IssueError::ProposedToAnother
         | IssueError::CannotPrint(_) => Failure::internal("the document can't be as it is"),
         // Only cancelling gives these.
         IssueError::OriginalNotRecovered => {
@@ -241,6 +242,7 @@ pub(crate) fn is_about_the_draft(error: &IssueError) -> bool {
             | IssueError::Numbering(_)
             | IssueError::Qr(_)
             | IssueError::CustomerMissing
+            | IssueError::ProposedToAnother
             | IssueError::CannotPrint(_)
     )
 }
@@ -401,6 +403,7 @@ fn field_code(code: ProblemCode) -> FieldCode {
         ProblemCode::NotValidOnDate => FieldCode::NotValidOnDate,
         ProblemCode::MarginScheme => FieldCode::MarginScheme,
         ProblemCode::DependsOnCustomer => FieldCode::DependsOnCustomer,
+        ProblemCode::ProposedToAnother => FieldCode::ProposedToAnother,
         ProblemCode::TooManyRegions => FieldCode::TooManyRegions,
         ProblemCode::TooLarge => FieldCode::TooLarge,
         ProblemCode::CannotPrint => FieldCode::CannotPrint,
@@ -566,6 +569,7 @@ mod tests {
             Is::NotValidOnDate,
             Is::MarginScheme,
             Is::DependsOnCustomer,
+            Is::ProposedToAnother,
             Is::TooManyRegions,
             Is::TooLarge,
             Is::CannotPrint,

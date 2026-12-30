@@ -3,7 +3,7 @@
 //! number, and it can't be printed (Despacho n.º 8632/2014, 1.10).
 
 use crate::access::{Session, begin_for, set_session};
-use crate::draft::Draft;
+use crate::draft::{Draft, ProposedValues};
 use crate::integrity::snapshot;
 use crate::issue::{IssueError, Issuer, is_too_long};
 use crate::note::{Correctable, NoteCorrection};
@@ -128,6 +128,9 @@ pub struct LineContent {
     /// It corrects only the VAT, and the category and the rate are the ones it should have had. The
     /// amounts are worked out.
     pub corrects_vat: bool,
+    /// Which values the program filled in, and for whom. `None` if a person wrote them, or if nobody knows. Never in a
+    /// note.
+    pub proposed: Option<ProposedValues>,
 }
 
 /// A draft as it's saved.
@@ -297,6 +300,8 @@ impl DraftContent {
             CustomerChoice::Missing | CustomerChoice::FinalConsumer => None,
         };
         let products: Vec<_> = self.lines.iter().filter_map(|it| it.product_id).collect();
+        let proposed_to = self.lines.iter().filter_map(LineContent::proposed_to);
+        let proposed_to: Vec<_> = proposed_to.collect();
         let row = sqlx::query(
             "select (
                  select kind from series where company_id = current_company() and id = $1
@@ -304,11 +309,14 @@ impl DraftContent {
                  select from customers where company_id = current_company() and id = $2
              ) as has_customer, array(
                  select id from products where company_id = current_company() and id = any($3)
-             ) as products",
+             ) as products, array(
+                 select id from customers where company_id = current_company() and id = any($4)
+             ) as proposed_to",
         )
         .bind(self.series_id)
         .bind(customer)
         .bind(&products)
+        .bind(&proposed_to)
         .fetch_one(&mut *tx)
         .await?;
         let mut missing = Vec::new();
@@ -349,9 +357,17 @@ impl DraftContent {
             missing.push(FieldProblem::new(ProblemCode::TooManyLines, "lines"));
         }
         let products: HashSet<Uuid> = row.try_get::<Vec<_>, _>("products")?.into_iter().collect();
+        let proposed_to: Vec<Uuid> = row.try_get("proposed_to")?;
+        let proposed_to: HashSet<Uuid> = proposed_to.into_iter().collect();
         for (number, line) in (1..).zip(&self.lines) {
             if line.product_id.is_some_and(|id| !products.contains(&id)) {
                 missing.push(not_found("product_id").in_line(number));
+            }
+            if line
+                .proposed_to()
+                .is_some_and(|id| !proposed_to.contains(&id))
+            {
+                missing.push(not_found("proposed.customer_id").in_line(number));
             }
         }
         Ok(missing)
@@ -362,19 +378,22 @@ impl DraftContent {
         sqlx::query(
             "insert into draft_lines (company_id, draft_id, line_number, product_id, description,
                      quantity, unit_price, discount_percent, tax_region, vat_category, vat_percent,
-                     exemption_code, tax_point_date, corrects_line, units_returned, corrects_vat)
+                     exemption_code, tax_point_date, corrects_line, units_returned, corrects_vat,
+                     proposed)
                  select current_company(), $1, l.line_number, l.product_id, l.description, l.quantity,
                      l.unit_price, l.discount_percent, l.tax_region, l.vat_category, l.vat_percent,
                      l.exemption_code, l.tax_point_date, l.corrects_line, l.units_returned,
-                     l.corrects_vat
+                     l.corrects_vat, l.proposed
                  from rows from (jsonb_to_recordset($2) as (
                          product_id uuid, description text, quantity numeric, unit_price numeric,
                          discount_percent numeric, tax_region text, vat_category text,
                          vat_percent numeric, exemption_code text, tax_point_date date,
-                         corrects_line smallint, units_returned boolean, corrects_vat boolean
+                         corrects_line smallint, units_returned boolean, corrects_vat boolean,
+                         proposed proposed_values
                      )) with ordinality as l(product_id, description, quantity, unit_price,
                          discount_percent, tax_region, vat_category, vat_percent, exemption_code,
-                         tax_point_date, corrects_line, units_returned, corrects_vat, line_number)",
+                         tax_point_date, corrects_line, units_returned, corrects_vat, proposed,
+                         line_number)",
         )
         .bind(draft)
         .bind(Json(&self.lines))
@@ -385,6 +404,11 @@ impl DraftContent {
 }
 
 impl LineContent {
+    /// The customer that some of its values were proposed for.
+    fn proposed_to(&self) -> Option<Uuid> {
+        self.proposed.and_then(|it| it.customer_id)
+    }
+
     /// What the tables refuse in a line of a sale or of a note, or would keep without using.
     fn out_of_place(&self, is_note: bool) -> Vec<(&'static str, ProblemCode)> {
         let mut found = Vec::new();
@@ -401,6 +425,7 @@ impl LineContent {
             return found;
         }
         let code = ProblemCode::ComesFromInvoice;
+        refuse_if(self.proposed.is_some(), "proposed", code);
         refuse_if(self.product_id.is_some(), "product_id", code);
         let other_region = self.tax_region.as_deref() != Some("PT");
         refuse_if(other_region, "tax_region", code);

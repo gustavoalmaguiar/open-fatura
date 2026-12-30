@@ -1223,6 +1223,27 @@ pub struct SaveDraftLine {
     /// `null` for the date of the document.
     #[serde(deserialize_with = "nullable")]
     pub tax_point_date: Option<Day>,
+    /// The values that the program filled in, and for whom. `null` if a person wrote them, or if nobody knows. Saving
+    /// writes over the whole draft: whoever reads one and saves it with `null` here erases what it had.
+    #[serde(deserialize_with = "nullable")]
+    pub proposed: Option<ProposedValues>,
+}
+
+/// The values of a line that the program filled in, and nobody wrote, for the check to refuse them if the draft is for
+/// someone else. They can be `true` before there is a value, while someone still has to choose between two.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct ProposedValues {
+    /// Who they were proposed for. `null` for nobody in particular, as with a final consumer or before someone chooses.
+    #[serde(deserialize_with = "nullable")]
+    pub customer_id: Option<Uuid>,
+    /// `unit_price`.
+    pub price: bool,
+    /// `tax_region`, `vat_category`, `vat_percent` and `exemption_code`.
+    pub vat: bool,
+    /// `discount_percent`.
+    pub discount: bool,
 }
 
 /// A credit or debit note over one invoice, which someone may still be writing. It says what changes, and
@@ -1501,6 +1522,8 @@ pub struct DraftLine {
     pub units_returned: Option<bool>,
     /// Only in lines that correct just the VAT.
     pub vat_correction: Option<VatCorrection>,
+    /// As in `SaveDraftLine`. Always `null` in a note.
+    pub proposed: Option<ProposedValues>,
 }
 
 /// The line of an invoice that a line of a note corrects.

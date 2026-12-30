@@ -64,6 +64,8 @@ pub enum IssueError {
     DraftDeleted,
     /// Nobody chose the customer of the draft, not even a final consumer.
     CustomerMissing,
+    /// The program filled in a value of a line for another customer, and nobody chose it for this one.
+    ProposedToAnother,
     /// Only invoices (`FT`), credit notes (`NC`) and debit notes (`ND`) can be issued for now.
     UnsupportedType(String),
     /// The note doesn't fit in its invoice.
@@ -298,6 +300,7 @@ impl fmt::Display for IssueError {
             Self::TooSoonToErase(day) => write!(f, "the address is kept until {day}"),
             Self::DraftDeleted => f.write_str("the draft was deleted"),
             Self::CustomerMissing => f.write_str("nobody chose the customer"),
+            Self::ProposedToAnother => f.write_str("a value was proposed for another customer"),
             Self::SeriesClosed => f.write_str("the series is closed"),
             Self::NoProducer => f.write_str("this version doesn't say who makes it"),
             Self::OnlyTraining => f.write_str("this version only has series for training"),
@@ -1285,6 +1288,13 @@ impl Series {
         }
         if draft.customer_missing {
             return Err(IssueError::CustomerMissing);
+        }
+        if draft
+            .lines
+            .iter()
+            .any(|line| !draft.proposed_to_another(line).is_empty())
+        {
+            return Err(IssueError::ProposedToAnother);
         }
         // A note has the customer of its invoice, as it was.
         if !is_note && draft.customer.as_ref().is_some_and(lacks_name) {

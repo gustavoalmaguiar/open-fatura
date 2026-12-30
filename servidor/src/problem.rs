@@ -125,6 +125,9 @@ pub enum ProblemCode {
     MarginScheme,
     /// The reason for not having VAT is about who buys, so the record of a product can't have it.
     DependsOnCustomer,
+    /// The program filled in the value for another customer, or for nobody in particular, and nobody chose it for this
+    /// one.
+    ProposedToAnother,
     TooManyRegions,
     TooLarge,
     /// The PDF doesn't have some of its characters.
@@ -285,6 +288,7 @@ impl ProblemCode {
             Self::NotValidOnDate => "not_valid_on_date",
             Self::MarginScheme => "margin_scheme",
             Self::DependsOnCustomer => "depends_on_customer",
+            Self::ProposedToAnother => "proposed_to_another",
             Self::TooManyRegions => "too_many_regions",
             Self::TooLarge => "too_large",
             Self::CannotPrint => "cannot_print",
@@ -391,6 +395,7 @@ impl fmt::Display for ProblemCode {
             Self::NotValidOnDate => "this reason isn't valid on this date",
             Self::MarginScheme => "margin schemes aren't supported yet",
             Self::DependsOnCustomer => "the reason depends on the customer, and not on the product",
+            Self::ProposedToAnother => "the value wasn't proposed for this customer",
             Self::TooManyRegions => "a QR code has room for three tax regions",
             Self::TooLarge => "the total doesn't fit in the QR code",
             Self::CannotPrint => "the PDF can't show some of its characters",

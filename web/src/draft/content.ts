@@ -144,6 +144,8 @@ export function contentOf({ series_id, date, customer, lines, paid }: Written): 
       vat_percent: line.vat_percent,
       exemption_code: line.exemption_code,
       tax_point_date: line.tax_point_date,
+      // These screens don't keep who filled in a value yet.
+      proposed: null,
     })),
     ...paid,
   }
@@ -155,7 +157,8 @@ export const isSameCustomer = (a: WrittenCustomer, b: WrittenCustomer): boolean 
 const isSameChoice = (a: CustomerChoice, b: CustomerChoice) =>
   typeof a === 'object' && typeof b === 'object' ? a.record === b.record : a === b
 
-type LineField = keyof SaveDraftLine
+/** What someone sees in a line. Who filled it in isn't. */
+export type LineField = Exclude<keyof SaveDraftLine, 'proposed'>
 
 /** Each field of a line, and whether it's an amount: `40` and `40.00` are the same. */
 const IS_AMOUNT: Record<LineField, boolean> = {

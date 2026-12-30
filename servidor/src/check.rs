@@ -380,6 +380,7 @@ fn explain(error: IssueError) -> Result<FieldProblem, IssueError> {
         | IssueError::Original(_)
         | IssueError::SeriesClosed
         | IssueError::CustomerMissing
+        | IssueError::ProposedToAnother
         | IssueError::DraftChanged
         | IssueError::UnsupportedType(_) => Ok(refused(None)),
         // What `check_correction` refuses without a name.
@@ -882,6 +883,9 @@ fn line_problems(
             found.push(problem(ProblemCode::DateTooOld, "tax_point_date"))
         }
         _ => {}
+    }
+    for field in draft.proposed_to_another(line) {
+        found.push(problem(ProblemCode::ProposedToAnother, field));
     }
     // In the other lines of a note, the tax is the one of the invoice.
     if !is_note || corrects_vat {
