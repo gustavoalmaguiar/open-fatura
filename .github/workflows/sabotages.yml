@@ -25,8 +25,9 @@ jobs:
     timeout-minutes: 330
     env:
       TURN: ${{ github.run_number }}
-      # The first one had 232, and took two hours and a quarter. The step below has time for twice as many.
-      PARTS: 7
+      # The second one had 282, and took three hours and forty minutes. With 8 parts, the step below has time for about
+      # 3000 in the whole list. It had 2100 at the end of 2026.
+      PARTS: 8
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

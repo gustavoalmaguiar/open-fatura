@@ -409,6 +409,34 @@ def for_everyone(result):
     return re.sub(r"\bthese didn't end: (.*)", lambda it: f"tests that didn't end: {it[1].count(', ') + 1}", result)
 
 
+# With fewer, a group could say how long one of them took.
+SMALLEST_GROUP = 10
+
+
+def up_to(share, seconds):
+    """How long this share of them took at most, in percent."""
+    return sorted(seconds)[max(0, -(-len(seconds) * share // 100) - 1)]
+
+
+def pace(entries, results):
+    """What the page says about how long they took, to compare one night with another.
+
+    Never the slowest one, nor the time of each: one that nothing notices waits for all of its tests, so that would help
+    to say which one it was."""
+    kinds = defaultdict(list)
+    for name, file, *_ in entries:
+        if name in results:
+            kinds[Path(file).suffix].append(results[name]["seconds"])
+    everything = [it for kind in kinds.values() for it in kind]
+    if len(everything) < SMALLEST_GROUP:
+        return []
+    said = [f"- Half took up to {up_to(50, everything)} s, and nine in ten up to {up_to(90, everything)} s."]
+    for kind, seconds in sorted(kinds.items()):
+        if len(seconds) >= SMALLEST_GROUP:
+            said.append(f"- Of the {len(seconds)} in `{kind}`, half took up to {up_to(50, seconds)} s.")
+    return ["\n".join(said)]
+
+
 def summary(entries, part, file):
     """How a part went, without the names of the ones that aren't caught, also in the page of the run on GitHub."""
     turn, parts = part
@@ -427,6 +455,7 @@ def summary(entries, part, file):
         said.append(f"{len(others)} had another problem. The log says which.")
     if len(found) < len(entries):
         said.append("The ones that didn't run wait for someone to run this night again.")
+    said += pace(entries, results)
     text = "\n\n".join(said) + "\n"
     print("\n".join([text, *(f"{name}: {for_everyone(it.splitlines()[0])}" for name, it in others.items())]))
     if "GITHUB_STEP_SUMMARY" in os.environ:

@@ -3,6 +3,8 @@
 """Tests for sabotage.py, sabotage_branch.py and the workflows that run them. They build nothing."""
 
 import argparse
+import contextlib
+import io
 import itertools
 import json
 import os
@@ -13,6 +15,7 @@ import subprocess
 import sys
 import time
 import unittest
+import unittest.mock
 from pathlib import Path
 from tempfile import TemporaryDirectory, mkdtemp
 
@@ -196,6 +199,30 @@ class Night(unittest.TestCase):
                 if code == "hangs":
                     results = (process.options["cwd"] / "night.json").read_text()
                     self.assertIn("HUNG for 3 s, and these didn't end: it_waits", results)
+
+    def test_says_how_long_they_took_and_never_which_one(self):
+        entries = [(f"sabotage {it}", f"code.{'sql' if it < 12 else 'rs' if it < 40 else 'py'}", "a", "b", []) for it in range(45)]
+        results = {name: {"result": "caught by it_works", "seconds": it + 1} for it, (name, *_) in enumerate(entries)}
+        # The one that nothing noticed took the longest.
+        results["sabotage 41"] = {"result": sabotage.NOT_CAUGHT, "seconds": 999}
+        with TemporaryDirectory() as folder:
+            file = Path(folder) / "night.json"
+            for ran, expected in [
+                (45, [
+                    "- Half took up to 23 s, and nine in ten up to 41 s.",
+                    "- Of the 28 in `.rs`, half took up to 26 s.",
+                    "- Of the 12 in `.sql`, half took up to 6 s.",
+                ]),
+                # So few that it would be the time of each one.
+                (9, []),
+            ]:
+                file.write_text(json.dumps(dict(list(results.items())[:ran])))
+                with contextlib.redirect_stdout(io.StringIO()) as said, unittest.mock.patch.dict(os.environ):
+                    os.environ.pop("GITHUB_STEP_SUMMARY", None)
+                    sabotage.summary(entries, (0, 1), file)
+                self.assertEqual([it for it in said.getvalue().splitlines() if it.startswith("- ")], expected)
+                for it in ["sabotage 41", "999", "`.py`"]:
+                    self.assertNotIn(it, said.getvalue())
 
     def test_says_how_many_did_not_run(self):
         process = self.start(PARTS, "noticed", "hangs")
