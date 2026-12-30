@@ -18,7 +18,7 @@ import { usePlaceOf } from './place.tsx'
 const PATIENCE = 4_000
 
 export function Home() {
-  const { company, details, series, canWrite, ask, shelf } = usePlaceOf()
+  const { company, details, series, canWrite, role, ask, shelf } = usePlaceOf()
   const drafts = usePages<DraftSummary>(`drafts ${company}`, async (after) => {
     // Whoever left a draft right after writing in it finds it here.
     if (after === null) await shelf.saveAll()
@@ -74,10 +74,16 @@ export function Home() {
   const issued = (
     <>
       <h2 className="second">{t.company.documents}</h2>
-      <p>
+      <p className="tabs">
         <Link className="link" to={addressOf({ at: 'outstanding', company, customer: null, credited: false })}>
           {t.outstanding.title}
         </Link>
+        {/* Whoever only issues can't make it. */}
+        {role !== 'member' && (
+          <Link className="link" to={addressOf({ at: 'saft', company })}>
+            {t.saft.title}
+          </Link>
+        )}
       </p>
       <List of={documents} label={t.company.documents} empty={<p className="soft">{t.company.noDocuments}</p>}>
         {(it) => <DocumentRow key={it.id} document={it} />}

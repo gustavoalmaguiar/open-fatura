@@ -24,6 +24,8 @@ export type Route =
   | { at: 'cancel_receipt'; company: string; id: string; why: WhyNot | null }
   /** What has no receipt yet or, with `credited`, what was credited after it was paid. */
   | { at: 'outstanding'; company: string; customer: string | null; credited: boolean }
+  /** The SAF-T file, for the AT. */
+  | { at: 'saft'; company: string }
   | { at: 'nowhere' }
 
 /** What happened to a document, as it goes in the address. */
@@ -57,6 +59,7 @@ const RECEIPT = pattern('/empresas/:id/recibos/:id')
 const CANCEL_RECEIPT = pattern('/empresas/:id/recibos/:id/anular')
 const OUTSTANDING = pattern('/empresas/:id/falta-recibo')
 const CREDITED = pattern('/empresas/:id/creditado-depois-de-pago')
+const SAFT = pattern('/empresas/:id/saft')
 
 export function readRoute(address: string): Route {
   const [path = '', search = ''] = address.split('?')
@@ -98,6 +101,8 @@ export function readRoute(address: string): Route {
     const customer = marks.get('cliente')?.toLowerCase() ?? ''
     return { at: 'outstanding', company: outstanding, customer: ONE.test(customer) ? customer : null, credited: credited !== undefined }
   }
+  const [saft] = of(SAFT) ?? []
+  if (saft) return { at: 'saft', company: saft }
   const document = of(DOCUMENT)
   return document ? { at: 'document', company: document[0], id: document[1] } : { at: 'nowhere' }
 }
@@ -125,6 +130,8 @@ export function addressOf(route: Exclude<Route, { at: 'nowhere' }>): string {
       return `${company}/recibos/${route.id}/anular${route.why ? `?porque=${WHY_NOT[route.why]}` : ''}`
     case 'outstanding':
       return `${company}/${route.credited ? 'creditado-depois-de-pago' : 'falta-recibo'}${route.customer ? `?cliente=${route.customer}` : ''}`
+    case 'saft':
+      return `${company}/saft`
     case 'correct':
       return `${company}/documentos/${route.id}/corrigir${route.why ? `?porque=${WHY[route.why]}` : ''}`
   }

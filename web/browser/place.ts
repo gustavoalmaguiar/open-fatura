@@ -295,8 +295,8 @@ export async function lineOf(someone: Someone, unit_price: string) {
 export const SECRET = 'mais uma frase comprida'
 
 /** Someone else with access to the same company. */
-export async function another(someone: Someone, name: string): Promise<void> {
-  const { body } = await someone.ask<{ code: string }>('POST', `${someone.company}/invitations`, { user_code: name, name: `${name} Exemplo`, role: 'member' })
+export async function another(someone: Someone, name: string, role: 'member' | 'reader' = 'member'): Promise<void> {
+  const { body } = await someone.ask<{ code: string }>('POST', `${someone.company}/invitations`, { user_code: name, name: `${name} Exemplo`, role })
   const joined = await someone.ask('POST', `${someone.company}/codes/redeem`, { action: 'join', code: body.code, login: name, password: SECRET })
   assert.equal(joined.status, 200, JSON.stringify(joined.body))
 }
@@ -307,6 +307,12 @@ export async function signsInElsewhere({ context }: Someone, name: string, secre
   assert.equal(signedIn.status(), 200)
 }
 
+/** In another tab of the same browser. */
+export const signsOutElsewhere = async (someone: Someone) => {
+  const { entry } = (await someone.ask<{ entry: string }>('GET', `${someone.company}/session`)).body
+  const out = await someone.context.request.delete(`${address}${someone.company}/session`, { headers: { Origin: address, 'Content-Type': 'application/json', 'Open-Fatura-Entry': entry } })
+  assert.ok(out.ok(), String(out.status()))
+}
 /** Nobody knows if this sale went out, and it didn't. The address says it, for whoever loads the page again. */
 export async function losesASale(someone: Someone, price: string): Promise<{ id: string; status: () => Promise<number> }> {
   const { page } = someone

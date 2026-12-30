@@ -1389,6 +1389,43 @@ export const pt = {
     wasSettled: (amount: Decimal) => `${f.euros(amount)} já pagos`,
     cashVat: 'em IVA de caixa, que ainda não tem recibos aqui',
   },
+
+  /** docs/contrato.md, "Exportar o SAF-T". Until when and how it's delivered comes with the certificate. */
+  saft: {
+    title: 'Ficheiro para a AT (SAF-T)',
+    /** What it's for comes first. While there is no certificate there is nothing to do with it. */
+    what: (isTraining: boolean) => `É com ele que se comunicam as faturas às Finanças.${isTraining ? ' Este é de teste: não tem de fazer nada com ele.' : ''}`,
+    has: 'Leva todos os documentos e recibos de um mês ou de um ano, com os dados dos clientes. Não se pode deixar nada de fora.',
+    period: 'De que período?',
+    lastMonth: (month: number) => `O mês passado, ${f.month(month, true)}`,
+    others: { month: 'Outro mês', year: 'Um ano inteiro' },
+    /** Portaria n.º 302/2016, annex I, 1(c) and 1(i). */
+    inspection: 'Numa inspeção, a AT pede o ano inteiro.',
+    which: { month: 'Que mês?', year: 'Que ano?' },
+    missing: { period: 'Escolha uma resposta.', month: 'Escolha o mês.', year: 'Escolha o ano.' },
+    monthRunning: 'Este mês ainda não acabou. O ficheiro só leva os documentos até hoje. Para o comunicar, espere pelo fim do mês.',
+    yearRunning: 'Este ano ainda não acabou. O ficheiro só leva os documentos até hoje.',
+    /** While there is no certificate. It's always there, and not in a window that closes. */
+    onlyTest: 'Só para desenvolver, com dados inventados.',
+    onlyTestText: 'Não o entregue à AT nem ao contabilista. Os documentos não são faturas.',
+    /** With one. */
+    private: 'Leva os dados de todos os seus clientes.',
+    privateText: 'Em vez de o enviar por email, convide o contabilista.',
+    make: 'Fazer o ficheiro',
+    making: 'A fazer o ficheiro…',
+    slow: 'Um ano com muitos documentos pode demorar quase um minuto.',
+    waits: {
+      turn: 'Ainda está a acabar outro ficheiro, ou o servidor está ocupado. O seu começa a seguir, sem ter de carregar outra vez.',
+      network: 'O ficheiro está pronto, mas falhou a ligação. Não feche esta página: guarda-se sozinho quando ela voltar.',
+    },
+    changed: 'Entretanto mudou o mês. Confirme o período antes de pedir o ficheiro.',
+    got: (name: string) => `Descarregou ${name}. Este programa não guarda nenhuma cópia.`,
+    lost: 'O ficheiro não chegou inteiro. Peça-o outra vez: pode pedi-lo as vezes que precisar.',
+    notAllowed: 'Este ficheiro leva os dados de todos os clientes, e quem passa faturas não precisa dele. Peça-o a um administrador da empresa.',
+    /** It isn't something that goes away by trying again. */
+    stopped: 'Este ficheiro não se pode fazer',
+    stoppedText: 'Um documento já emitido foi alterado, e o ficheiro não seria verdadeiro. Não vale a pena repetir. Avise já quem lhe instalou ou aloja este programa, e o contabilista, por causa dos prazos.',
+  },
 }
 
 export type Texts = typeof pt

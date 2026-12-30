@@ -398,6 +398,8 @@ Um pedido que já tinha começado pode acabar. Quem deixa de ser administrador, 
 
 `exportSaft` faz o ficheiro de um ano ou de um mês. Podem pedi-lo o `admin` e o `reader`. O `member` não: passar faturas não precisa dele, e o ficheiro leva de uma vez os dados de todos os clientes. Quando `training`, em `getCompany`, for `false`, o ecrã diz isso ao lado do botão: *"Leva os dados de todos os seus clientes. Em vez de o enviar por email, convide o contabilista."* Antes disso não há clientes verdadeiros nem nada para o contabilista, e o aviso é [outro](#enquanto-o-programa-não-tem-certificado). A resposta não é JSON, é o próprio ficheiro, e `download`, em `web/src/call.ts`, devolve-o com o nome.
 
+**O que o ecrã já faz.** Pergunta o período, mostra o aviso de teste e entrega o ficheiro. O prazo, a via por onde se comunica, o convite ao contabilista e o que fazer no Portal das Finanças ainda lá não estão: nada disso vale para um ficheiro de teste. **Têm de estar antes do primeiro ficheiro verdadeiro.**
+
 **O que o ecrã pergunta**
 
 | Caso | O que propõe | Porquê |

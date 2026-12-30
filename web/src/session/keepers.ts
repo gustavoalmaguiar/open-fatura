@@ -16,8 +16,8 @@ export function keeperOf(company: string): Keeper {
   const known = all.get(company)
   if (known) return known
   const keeper = new Keeper({
-    session: () => requests.getSession(company),
-    visit: (entry) => requests.getCompany(entry, company),
+    session: (signal) => requests.getSession(company, signal),
+    visit: (entry, signal) => requests.getCompany(entry, company, signal),
   })
   keeper.subscribe(tell)
   all.set(company, keeper)

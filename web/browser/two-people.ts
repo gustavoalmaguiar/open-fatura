@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
 import type { Document, Draft } from '../src/contract/types.ts'
-import { another, close, lineOf, losesASale, password, SECRET, signsInElsewhere, Someone } from './place.ts'
+import { another, close, lineOf, losesASale, password, SECRET, signsInElsewhere, signsOutElsewhere, Someone } from './place.ts'
 
 after(close)
 
@@ -332,12 +332,6 @@ test('with two windows side by side, what is of one person goes away when the ot
   await someone.leaves()
 })
 
-/** In another tab of the same browser. */
-const signsOutElsewhere = async (someone: Someone) => {
-  const { entry } = (await someone.ask<{ entry: string }>('GET', `${someone.company}/session`)).body
-  const out = await someone.context.request.delete(`${new URL(someone.page.url()).origin}${someone.company}/session`, { headers: { Origin: new URL(someone.page.url()).origin, 'Content-Type': 'application/json', 'Open-Fatura-Entry': entry } })
-  assert.ok(out.ok(), String(out.status()))
-}
 const issues = async (someone: Someone, price: string): Promise<Document> => {
   const id = await someone.makes(await lineOf(someone, price))
   const { body } = await someone.ask<{ fingerprint: string; to_confirm: string[] }>('POST', `${someone.company}/drafts/${id}/check`)
@@ -489,4 +483,45 @@ test('what was given to someone is no longer there for whoever comes next', asyn
   await page.waitForTimeout(100)
   assert.equal(await again.count(), 0)
   await someone.leaves()
+})
+
+test('a connection that hangs is said soon, and it goes on trying', async () => {
+  const { someone, page, files, arrives } = await asksForThePdf('525.10')
+  const hung: (() => void)[] = []
+  await page.route(/\/session$/, (route) => new Promise<void>((resolve) => hung.push(() => (void route.abort().catch(() => {}), resolve()))))
+  arrives()
+  await page.getByText('O PDF está pronto, mas falhou a ligação.').waitFor({ timeout: 13_000 })
+  assert.deepEqual(files, [])
+  await page.unroute(/\/session$/, undefined)
+  await page.getByText('Descarregou o original').waitFor({ timeout: 20_000 })
+  assert.equal(files.length, 1)
+  for (const end of hung) end()
+  await someone.leaves()
+})
+
+test('someone whose role changes still has the file that they already got', async () => {
+  const admin = await Someone.signedIn()
+  await another(admin, 'noa')
+  const it = await issues(await Someone.signedIn(), '526.10')
+  const noa = await (await Someone.arrives()).signIn('noa', SECRET)
+  await noa.title('Rascunhos')
+  const { page } = noa
+  await page.clock.install()
+  await noa.goes(`${new URL(page.url()).pathname}/documentos/${it.id}`)
+  await page.getByRole('button', { name: 'Descarregar PDF' }).click()
+  const again = page.getByRole('link', { name: 'Guardar outra vez este mesmo ficheiro' })
+  await again.waitFor()
+  const boss = await Someone.signedIn()
+  const { items } = (await boss.ask<{ items: { id: string; user_code: string; name: string; revision: number }[] }>('GET', `${boss.company}/people`)).body
+  const person = items.find((one) => one.user_code === 'noa') ?? assert.fail('nobody')
+  assert.equal((await boss.ask('PUT', `${boss.company}/people/${person.id}`, { name: person.name, role: 'reader' }, { 'If-Match': `"${person.revision}"` })).status, 200)
+  const session = page.waitForResponse(/\/session$/)
+  await page.evaluate(() => dispatchEvent(new Event('focus')))
+  await session
+  await page.clock.runFor(60_000)
+  const [file] = await Promise.all([page.waitForEvent('download'), again.click()])
+  assert.equal(await file.failure(), null)
+  await noa.leaves()
+  await boss.leaves()
+  await admin.context.close()
 })

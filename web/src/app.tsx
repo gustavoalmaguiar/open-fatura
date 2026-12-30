@@ -7,6 +7,7 @@ import { DraftScreen } from './draft/draft.tsx'
 import { Saying } from './parts/say.tsx'
 import { TestNotice } from './parts/test-notice.tsx'
 import { CancelReceiptScreen } from './receive/cancel-receipt.tsx'
+import { SaftScreen } from './export/saft.tsx'
 import { OutstandingScreen } from './receive/outstanding.tsx'
 import { ReceiptScreen } from './receive/receipt.tsx'
 import { ReceiveScreen } from './receive/receive.tsx'
@@ -50,6 +51,8 @@ function Inside() {
       return <CancelReceiptScreen key={route.id} id={route.id} why={route.why} />
     case 'outstanding':
       return <OutstandingScreen key={`${route.credited} ${route.customer}`} customer={route.customer} credited={route.credited} />
+    case 'saft':
+      return <SaftScreen />
     default:
       return null
   }
