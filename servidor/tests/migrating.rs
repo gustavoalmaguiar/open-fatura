@@ -154,7 +154,7 @@ async fn withholdings_without_a_document_stop_the_update() {
 /// someone says who it is.
 #[tokio::test]
 async fn a_record_with_the_word_for_no_name_does_not_stop_the_update() {
-    let server = before_migration("0092_nameless.sql").await;
+    let server = before_migration("0038_nameless.sql").await;
     let mut admin = server.connect(ADMIN).await;
     let old = "set session_replication_role = replica;
         insert into customers (company_id, code, name, address, city, postal_code, country)

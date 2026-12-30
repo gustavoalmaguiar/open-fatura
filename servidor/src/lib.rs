@@ -101,7 +101,7 @@ use sqlx::migrate::{MigrateError, Migration, MigrationType, Migrator};
 use sqlx::{PgConnection, SqlSafeStr};
 
 /// Never change a migration that is already in `main`. Add another one.
-const MIGRATIONS: [(i64, &str, &str); 37] = [
+const MIGRATIONS: [(i64, &str, &str); 38] = [
     (1, "tables", include_str!("../migrations/0001_tables.sql")),
     (2, "issue", include_str!("../migrations/0002_issue.sql")),
     (3, "cancel", include_str!("../migrations/0003_cancel.sql")),
@@ -227,9 +227,14 @@ const MIGRATIONS: [(i64, &str, &str); 37] = [
     ),
     (36, "cash", include_str!("../migrations/0036_cash.sql")),
     (
-        92,
+        37,
+        "fast notes",
+        include_str!("../migrations/0037_fast_notes.sql"),
+    ),
+    (
+        38,
         "nameless",
-        include_str!("../migrations/0092_nameless.sql"),
+        include_str!("../migrations/0038_nameless.sql"),
     ),
 ];
 
