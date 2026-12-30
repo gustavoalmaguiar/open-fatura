@@ -448,7 +448,25 @@ export const pt = {
       new: 'Cliente novo',
       newWith: (text: string) => `Cliente novo: «${text}»`,
       newWithNif: (nif: string) => `Cliente novo com o NIF ${nif}`,
+      /** Of a NIF that no record has. The number doesn't say whether that person has an activity, and without a name the invoice doesn't serve them (docs/contrato.md). */
+      unknownNif: (nif: string, asks: boolean) => `Nenhuma ficha tem o NIF ${nif}.${asks ? ' Para quem é a compra?' : ''}`,
+      isNobody: (nif: string) => `${nif} é o número de quem não dá o NIF.`,
+      onlyNif: (nif: string) => `Particular: usar só o NIF ${nif}`,
+      onlyNifSub: 'Sem nome nem morada',
+      forActivity: 'Empresa ou atividade: juntar nome e morada',
+      forActivitySub: 'Precisa deles na fatura para deduzir o IVA',
+      /** Of a condominium or an association, which is neither. */
+      addName: 'Juntar nome e morada',
+      whichOne: 'Escolha se o cliente é um particular, ou se compra para uma empresa ou atividade.',
       nameless: 'Particular, sem nome',
+      isForActivity: 'É para uma atividade? Juntar nome e morada',
+      /** Of who was chosen, and still isn't in the invoice: for whoever asks to review it, and in the place of the name. */
+      waits: {
+        doubtful: { why: 'Falta dizer se o NIF está certo.', name: 'NIF por confirmar' },
+        making: { why: 'A fazer a ficha…', name: 'A fazer a ficha…' },
+      },
+      correctNif: 'Corrigir o número',
+      rightNif: (nif: string) => `Está certo: usar o NIF ${nif}`,
       found: (many: number) => (many === 0 ? 'Nenhum cliente.' : `${count(many, 'cliente', 'clientes')}.`),
       nobody: (text: string) => `Nenhum cliente com «${text}». Experimente só o nome, ou só o número.`,
       many: 'Há mais do que um cliente com este texto. Escolha um da lista.',
@@ -467,6 +485,7 @@ export const pt = {
     customerForm: {
       new: 'Cliente novo',
       edit: (name: string) => `Dados de ${name}`,
+      editNameless: (who: string) => `Dados do ${who}`,
       nif: 'NIF',
       nifHint: 'Só o número, sem o país',
       name: 'Nome',
@@ -475,6 +494,7 @@ export const pt = {
       city: 'Localidade',
       country: 'País',
       countryHint: (name: string | null) => name ?? 'Duas letras, como PT',
+      nameOptional: 'Pode ficar vazio, se só lhe deram o NIF.',
       buysAs: 'Compra como',
       company: 'Empresa ou com atividade aberta',
       private: 'Particular',
@@ -651,6 +671,7 @@ export const pt = {
       /** The series goes with it. */
       received: 'Como recebeu',
       notReceived: 'Ainda sem pagamento',
+      kindOf: (isPaid: boolean) => (isPaid ? 'de faturas-recibo' : 'de faturas'),
       done: 'Ficar com isto',
     },
     joined: (who: Who, what: Field[], asksReceived = false) => {
@@ -1442,14 +1463,14 @@ export const pt = {
       'Se marcar, o documento leva a frase que a lei manda: «Sem retenção, nos termos do n.º 1 do artigo 101.º-B do Código do IRS.»',
     ],
     /** Once it's marked, after the ones above. Here there is no «Não» to choose. */
-    waivesMore: [WAIVER_LIMIT, 'Se só não houve retenção por dar menos de 25 euros, desmarque.'],
+    waivesMore: [WAIVER_LIMIT, 'Se só não houve retenção por dar menos de 25\u00a0euros, desmarque.'],
     /** Below the answer, when it's yes and before the laws. Código do IRS, articles 4(1), 101 and 101-B(1)(d), and Código do IRC, article 97(1)(j). */
     before: [
       'Em regra, não há retenção na venda de bens, nem em transportes, construção, alojamento ou restauração.',
       // Not in stamp duty, nor when what is withheld is final, as with many who don't live here.
-      'Em regra, se a retenção de IRS ou IRC desse menos de 25 euros, não se faz. Nesse caso, escolha «Não», e o documento não diz nada sobre isto.',
+      'Em regra, se a retenção de IRS ou IRC desse menos de 25\u00a0euros, não se faz. Nesse caso, escolha «Não», e o documento não diz nada sobre isto.',
       // Our doubt 5.20: whether they count by invoice, by receipt or by payment.
-      'Não é certo se esses 25 euros se contam em cada fatura ou no pagamento todo. Se pagou várias faturas juntas, siga o que o cliente reteve.',
+      'Não é certo se esses 25\u00a0euros se contam em cada fatura ou no pagamento todo. Se pagou várias faturas juntas, siga o que o cliente reteve.',
     ],
     /** When there is a waiver. Código do IRS, article 101-B, numbers 1 to 3. */
     waiver: [
@@ -1457,7 +1478,7 @@ export const pt = {
       'Serve para despesas com documento, pagas a terceiros por conta deste cliente, e para quem prevê receber neste ano menos do que o limite do artigo 53.º do Código do IVA.',
       'Não serve para comissões por mediar contratos.',
       WAIVER_LIMIT,
-      'Se só não houve retenção por dar menos de 25 euros, escolha antes «Não».',
+      'Se só não houve retenção por dar menos de 25\u00a0euros, escolha antes «Não».',
     ],
     /** The two in one receipt, also in the same invoice: expenses with a waiver, and services without it. */
     also: 'Outra parte não teve retenção, porque tenho dispensa',

@@ -165,6 +165,7 @@ Um particular pode pedir o NIF na fatura e não dizer mais nada. O NIF tem entã
 - **Um NIF com um engano é outra pessoa**, e aqui nada mais diz quem é. `saveCustomer` avisa com `nif_check_digit`, mesmo sem país. O ecrã mostra o aviso antes de seguir: depois da primeira fatura, o NIF já não muda.
 - **`customer_without_name` é um aviso para mostrar, e não para confirmar.** O nome é obrigatório no SAF-T, e o programa tem de dizer que ninguém o preencheu (Despacho n.º 8632/2014, 3.4.1). Vem na ficha e em `checkDraft`, em todas as vendas a estes clientes, e nunca em `to_confirm`. O ecrã mostra-o sempre por baixo do cliente, também depois de o ter mostrado antes, e não o conta nas coisas a conferir.
 - **Onde o nome vier a `null`, o ecrã mostra "NIF 123 456 789"**, com o NIF que vem ao lado. Vale nas listas, nos documentos, nos recibos e nos rascunhos. Num rascunho da lista, `customer_name` e `customer_nif` a `null` são um consumidor final, ou um cliente por escolher (`customer_missing`). Nunca se escreve "Consumidor final" a quem deu o NIF.
+- **Limite conhecido:** se duas pessoas, ou dois separadores, pedirem no mesmo instante o mesmo NIF novo, ficam duas fichas. O servidor aceita várias com o mesmo NIF, e o ecrã procura antes de criar, mas não vê a que ainda vai a caminho. Nas vezes seguintes aparecem as duas.
 - **O nome pode juntar-se depois**, também quando já há faturas, porque a ficha tem NIF (Despacho, 3.3.4). As que já saíram ficam como estavam.
 
 ### Validar um rascunho

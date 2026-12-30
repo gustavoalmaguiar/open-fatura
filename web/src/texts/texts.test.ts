@@ -75,3 +75,10 @@ test('a doubt says the line, the value and what it was', () => {
   assert.equal(t.problem.inLine(3, 'price', 'Não pode ser negativo.'), 'Linha 3, preço: não pode ser negativo.')
   assert.equal(t.problem.inLine(3, 'description', 'O PDF não sabe escrever 😀.'), 'Linha 3, descrição: o PDF não sabe escrever 😀.')
 })
+
+test('an amount is never divided between two lines', () => {
+  // `f.euros` already does it. What is written here by hand has to do the same.
+  const found = readFileSync(join(import.meta.dirname, 'pt.ts'), 'utf8').split('\n')
+    .filter((it) => !/^\s*(\*|\/\*|\/\/)/.test(it) && /[0-9}] (€|euros)/.test(it))
+  assert.deepEqual(found, [])
+})
