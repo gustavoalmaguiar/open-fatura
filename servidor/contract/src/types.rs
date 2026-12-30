@@ -786,6 +786,155 @@ pub struct EraseCustomerEmail {
     pub because: ErasedBecause,
 }
 
+// Documents and receipts by email
+
+/// What the screen shows before sending a document or a receipt, and what was already sent of it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct DocumentEmails {
+    /// Of `next` and of `sent`, as they are here. It goes back in `SendByEmail`.
+    pub fingerprint: String,
+    /// What would go now. `null` if it can't, and then `problems` says why.
+    pub next: Option<NextEmail>,
+    /// Everything that keeps it from going. Each one is another thing to do.
+    pub problems: Vec<FieldProblem>,
+    /// The first one comes first.
+    pub sent: Vec<SentEmail>,
+    /// A copy of the database was put back after this document was issued, so someone may have sent it and it isn't in
+    /// `sent`. The screen says so, also when `sent` is empty.
+    pub may_have_been_sent: bool,
+}
+
+/// The screen shows the address in full, beside the name of the customer. Nobody writes it here: it comes from the record.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct NextEmail {
+    pub to: String,
+    /// It's a training document, so `to` is the email of the company and never the one of the customer. The button says that
+    /// it sends a test, and where to. Everything else is asked for as if it were going to the customer. The server decides
+    /// it, and no request can say otherwise.
+    pub is_test: bool,
+    /// Of the email of the customer, as in `CustomerEmail`.
+    pub revision: i64,
+    /// Nothing was ever sent to this customer at this address, so whoever sends it has to say that it's right. The only thing
+    /// here that isn't in the fingerprint.
+    pub is_new_address: bool,
+    /// Whether the PDF would be the original. If not, it says that it's a second copy.
+    pub is_original: bool,
+    /// What the customer sees as the sender: the name of the company, with the address of whoever runs the program. It isn't
+    /// the one of the company, or the mail server of the customer could take it for someone pretending to be it.
+    pub from_name: String,
+    pub from: String,
+    /// Where the answers go: the email of the company.
+    pub reply_to: String,
+    pub subject: String,
+    /// As the customer reads it. The PDF goes with it.
+    pub text: String,
+}
+
+/// Something that someone sent, or tried to. The PDF and the text aren't kept.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct SentEmail {
+    /// The one that the screen chose.
+    pub id: Uuid,
+    /// `null` if it was `erased`.
+    pub to: Option<String>,
+    /// Of the email of the customer that counted then, with what they had answered.
+    pub revision: i64,
+    pub user_code: String,
+    /// Seconds since 1970 (UTC).
+    pub at: i64,
+    pub is_original: bool,
+    pub outcome: EmailOutcome,
+    /// Only with `refused`.
+    pub refused: Option<EmailRefusal>,
+    /// Someone said that it went to the wrong person.
+    pub mistake: Option<EmailMistake>,
+    /// From this day on, nothing asks for the address any longer, and an administrator can erase it: ten whole years after the
+    /// one of the document, or three years after someone said that it was a mistake (docs/base-de-dados.md).
+    pub erase_from: Day,
+    pub erased: Option<ErasedAddress>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum EmailOutcome {
+    /// Someone is sending it right now. It lasts a minute at most, and then it's one of the others.
+    Sending,
+    /// The mail server took it. It doesn't mean that it was delivered, nor that anyone read it.
+    Accepted,
+    /// It didn't go. If it was the original, it's still to be given.
+    Refused,
+    /// Nobody knows: the connection or the program stopped halfway. It may have gone, so the original counts as given.
+    /// It stays like this, whatever comes later: by then, someone may have sent a second copy.
+    Unknown,
+}
+
+/// Why something didn't go, and who can do something about it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct EmailRefusal {
+    pub because: RefusedBecause,
+    /// In Portuguese, for whoever manages the program. It has the codes of the mail server and never its words, which
+    /// nobody can trust.
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum RefusedBecause {
+    /// The mail server doesn't take this address. Whoever sends it corrects the record of the customer.
+    Address,
+    /// It's busy, or didn't answer in time. Whoever sends it tries again later.
+    Later,
+    /// It doesn't take this message, such as one that is too big. Whoever sends it downloads the PDF.
+    Message,
+    /// The program can't get in, or can't trust the server. Only whoever manages the program can do something.
+    Installation,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct EmailMistake {
+    pub user_code: String,
+    /// Seconds since 1970 (UTC).
+    pub at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct ErasedAddress {
+    pub user_code: String,
+    /// Seconds since 1970 (UTC).
+    pub at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct SendByEmail {
+    /// The screen chooses it when the person asks to send, and keeps it until it knows what happened. Asking again with the
+    /// same one never sends another: it only says what happened to that one, whatever changed since then. To try again
+    /// after `refused` or `unknown`, it chooses another.
+    pub id: Uuid,
+    /// `DocumentEmails::fingerprint`, of what the person saw.
+    pub fingerprint: String,
+    /// The person said that the address is right. Only needed with `is_new_address`.
+    pub address_confirmed: bool,
+}
+
+/// Erases the address of something that was sent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct EraseSentAddress {
+    /// Only counts for a mistake. The person knows that it's before `erase_from`, and that nobody will know who got it.
+    pub before_the_day: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Product {

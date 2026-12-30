@@ -18,6 +18,8 @@ use crate::receipts;
 use crate::records;
 use crate::replacements;
 use crate::screens::Screens;
+use crate::sending;
+use crate::sending::Mailing;
 use crate::serve::Limits;
 use crate::services::Services;
 use crate::work::{NoResult, Work};
@@ -51,6 +53,7 @@ struct App {
     looked_at_here: Places,
     /// Whoever sees or leaves many companies at once waits for the slowest.
     lists: Arc<Semaphore>,
+    mailing: Arc<Mailing>,
     /// One file for each person, until it left.
     files: Places,
     exports: Arc<Exports>,
@@ -82,6 +85,7 @@ pub(crate) fn router(
         arriving_here: Places::new(limits.arriving_here, limits.room),
         looked_at_here: Places::new(limits.arriving_here, limits.room),
         lists: Arc::new(Semaphore::new(limits.lists)),
+        mailing: Arc::new(Mailing::new(&limits)),
         files: Places::new(1, limits.room),
         exports: Arc::new(Exports::new(&limits)),
         strangers: Arc::new(Semaphore::new(limits.strangers)),
@@ -182,6 +186,7 @@ async fn handle(app: Arc<App>, request: Request, http: HttpRequest) -> Response 
     // machine is too busy for that, whoever gives up first says it, and the other one is silent.
     let until = Instant::now() + left.saturating_sub(SOONER);
     let files = (Arc::clone(&app.exports), until);
+    let mailing = Arc::clone(&app.mailing);
     // Whoever makes the file may be too busy to give up, and then this is the answer. It has to say the same.
     let too_long = (request == Request::ExportSaft)
         .then(|| asked.body::<ExportSaft>().ok())
@@ -191,7 +196,7 @@ async fn handle(app: Arc<App>, request: Request, http: HttpRequest) -> Response 
         let _kept = kept;
         let places = std::mem::take(&mut asked.places);
         let company = asked.company().ok();
-        let answer = answer(&companies, &files, request, asked).await;
+        let answer = answer(&companies, &files, &mailing, request, asked).await;
         let until = answer.as_ref().err().and_then(|it| it.until);
         doubt(&companies, company, answer.as_ref().err());
         (hold(finish(&ending, answer, &limits), places), until)
@@ -359,6 +364,7 @@ impl From<NoResult> for Failure {
 async fn answer(
     companies: &Arc<Companies>,
     files: &(Arc<Exports>, Instant),
+    mailing: &Mailing,
     request: Request,
     asked: Asked,
 ) -> Result<Answer, Failure> {
@@ -382,7 +388,10 @@ async fn answer(
         printing,
         ..
     } = &**services;
-    let doing = async {
+    let mailer = companies.mailer();
+    let post = (mailer, mailing);
+    // Away from the stack, because it has room for the largest request and is moved some times until it starts.
+    let doing = Box::pin(async {
         match request {
             Request::GetInstallation
             | Request::SignIn
@@ -428,6 +437,14 @@ async fn answer(
             Request::ListDocuments => documents::list_documents(issuer, &asked).await,
             Request::GetDocument => documents::get_document(issuer, &asked).await,
             Request::PrintDocument => documents::print_document(issuer, printing, &asked).await,
+            Request::GetDocumentEmails => {
+                sending::get_document_emails(issuer, mailer, &asked).await
+            }
+            Request::SendDocument => sending::send_document(services, post, &asked).await,
+            Request::MarkEmailMistake => sending::mark_email_mistake(issuer, &asked).await,
+            Request::EraseSentAddress => sending::erase_sent_address(issuer, &asked).await,
+            Request::GetReceiptEmails => sending::get_receipt_emails(issuer, mailer, &asked).await,
+            Request::SendReceipt => sending::send_receipt(services, post, &asked).await,
             Request::GetCorrectable => documents::get_correctable(issuer, &asked).await,
             Request::CancelDocument => documents::cancel_document(issuer, &asked).await,
             Request::ExportSaft => {
@@ -444,10 +461,14 @@ async fn answer(
             Request::IssueReplacement => replacements::issue_replacement(issuer, &asked).await,
             Request::PrintReceipt => documents::print_receipt(issuer, printing, &asked).await,
         }
-    };
+    });
     match request.spec().effect {
         Effect::Reads => doing.await,
         Effect::Writes | Effect::Issues => {
+            // Once a message left, nobody can say that nothing was done, so sending looks after itself.
+            if [Request::SendDocument, Request::SendReceipt].contains(&request) {
+                return doing.await;
+            }
             let draws = [Request::PrintDocument, Request::PrintReceipt].contains(&request);
             services.save(!draws, doing).await
         }

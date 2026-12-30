@@ -90,8 +90,8 @@ pub struct PrintRequest<'a> {
     pub document: Uuid,
 }
 
-#[derive(Debug, Clone, Copy)]
-enum Kind {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Kind {
     Document,
     Receipt,
 }
@@ -108,7 +108,7 @@ pub struct Printed {
 
 impl PrintingProgram {
     /// Waits for its turn, and then for the program.
-    async fn run(&self, sheet: &Sheet) -> Result<Vec<u8>, PrintingError> {
+    pub(crate) async fn run(&self, sheet: &Sheet) -> Result<Vec<u8>, PrintingError> {
         // Nothing closes the semaphore, so it only fails if it takes too long.
         let Ok(Ok(_turn)) = timeout(self.patience, self.running.acquire()).await else {
             return Err(PrintingError::TimedOut);
@@ -247,7 +247,7 @@ impl Issuer {
 
     /// Reads a document to print it, and checks that it's as it was issued. It stays locked until the
     /// end of the transaction.
-    async fn look(
+    pub(crate) async fn look(
         &self,
         request: PrintRequest<'_>,
         kind: Kind,
@@ -362,7 +362,7 @@ impl Paper {
 }
 
 /// A document or a receipt as it is in the database, and who wants to print it.
-struct Seen {
+pub(crate) struct Seen {
     user_code: String,
     paper: Paper,
     /// Nobody has the original yet, and it isn't cancelled.
@@ -374,14 +374,14 @@ struct Seen {
 
 impl Seen {
     /// Whether a PDF of the other one still says the truth. The rest of a document never changes.
-    fn is_like(&self, other: &Self) -> bool {
+    pub(crate) fn is_like(&self, other: &Self) -> bool {
         self.is_original == other.is_original
             && self.paper.is_cancelled() == other.paper.is_cancelled()
     }
 
     /// A second copy has the same as the original (Despacho n.º 8632/2014, 2.2.15), so nothing here depends on what is in
     /// the log or on the program that draws it. Only what happened since it was issued goes with it.
-    fn sheet(&self) -> Result<Sheet, IssueError> {
+    pub(crate) fn sheet(&self) -> Result<Sheet, IssueError> {
         let mut sheet = match (&self.kept, &self.paper) {
             (Some(kept), _) => kept.clone(),
             (None, Paper::Document(issued)) => new_sheet(&issued.document, self.mode)?,
@@ -1215,7 +1215,7 @@ fn percent(text: &str) -> Result<Decimal, SaftError> {
     decimal(text, "TaxPercentage")
 }
 
-fn euros(text: &str) -> Result<String, SaftError> {
+pub(crate) fn euros(text: &str) -> Result<String, SaftError> {
     Ok(money(decimal(text, "GrossTotal")?))
 }
 

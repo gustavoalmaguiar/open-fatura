@@ -681,7 +681,7 @@ requests! {
     ///
     /// `invalid_fields` says one of `has_notes`, `has_receipts`, `has_later_notes` and `has_replacement`, which are about the whole
     /// request, or what is wrong with the reason and with the original (`original_not_recovered` or
-    /// `original_was_printed`), these two together. Asking again gives the cancellation that exists, even with
+    /// `original_was_printed`), these two together. `being_sent` is said by itself. Asking again gives the cancellation that exists, even with
     /// another reason. If an answer gets lost, no refusal afterwards proves that it wasn't cancelled: read the
     /// document, and look at `cancellation`.
     CancelDocument: Post "/app/companies/{company}/documents/{id}/cancel" {
@@ -705,6 +705,47 @@ requests! {
         body: (),
         answer: [200] PrintedDocument,
         errors: [SignedOut, OtherEntry, MustChangePassword, NotFound, CompanyStopped, NewerDocument],
+    }
+    /// What would go to the customer by email, and what already did. It draws nothing, so the original stays where it is.
+    GetDocumentEmails: Get "/app/companies/{company}/documents/{id}/emails" {
+        effect: Reads,
+        needs_revision: false,
+        query: (),
+        body: (),
+        answer: [200] DocumentEmails,
+        errors: [SignedOut, OtherEntry, MustChangePassword, NotFound, CompanyStopped],
+    }
+    /// Sends the PDF to the customer. The answer comes after the mail server's: up to 40 seconds, after drawing the PDF. `sent` says
+    /// what happened, also when it didn't go: that isn't an error. It goes on even if the browser leaves. If an answer gets
+    /// lost, ask again with the same `id`.
+    /// It never sends twice.
+    SendDocument: Post "/app/companies/{company}/documents/{id}/emails" {
+        effect: Writes,
+        needs_revision: false,
+        query: (),
+        body: SendByEmail,
+        answer: [200] DocumentEmails,
+        errors: [
+            SignedOut, OtherEntry, MustChangePassword, NotAllowed, NotFound, InvalidFields, EmailChanged, CompanyStopped
+        ],
+    }
+    /// Someone says that it went to the wrong person. Only for administrators. Asking twice gives the same.
+    MarkEmailMistake: Post "/app/companies/{company}/emails/{id}/mistake" {
+        effect: Writes,
+        needs_revision: false,
+        query: (),
+        body: (),
+        answer: [200] SentEmail,
+        errors: [SignedOut, OtherEntry, MustChangePassword, NotAllowed, NotFound],
+    }
+    /// Only for administrators, and from `erase_from` on. Of a mistake, also before. Everything else about it stays.
+    EraseSentAddress: Post "/app/companies/{company}/emails/{id}/erase" {
+        effect: Writes,
+        needs_revision: false,
+        query: (),
+        body: EraseSentAddress,
+        answer: [200] SentEmail,
+        errors: [SignedOut, OtherEntry, MustChangePassword, NotAllowed, NotFound, InvalidFields],
     }
     /// Makes the SAF-T file of a year or of a month. For administrators, and for whoever only reads, such as an
     /// accountant. Asking again is always safe, and makes another file with what there is by then. While
@@ -773,6 +814,29 @@ requests! {
         body: (),
         answer: [200] PrintedDocument,
         errors: [SignedOut, OtherEntry, MustChangePassword, NotFound, CompanyStopped, NewerDocument],
+    }
+    /// The same as with documents.
+    GetReceiptEmails: Get "/app/companies/{company}/receipts/{id}/emails" {
+        effect: Reads,
+        needs_revision: false,
+        query: (),
+        body: (),
+        answer: [200] DocumentEmails,
+        errors: [SignedOut, OtherEntry, MustChangePassword, NotFound, CompanyStopped],
+    }
+    /// Sends the PDF to the customer. The answer comes after the mail server's: up to 40 seconds, after drawing the PDF. `sent` says
+    /// what happened, also when it didn't go: that isn't an error. It goes on even if the browser leaves. If an answer gets
+    /// lost, ask again with the same `id`.
+    /// It never sends twice.
+    SendReceipt: Post "/app/companies/{company}/receipts/{id}/emails" {
+        effect: Writes,
+        needs_revision: false,
+        query: (),
+        body: SendByEmail,
+        answer: [200] DocumentEmails,
+        errors: [
+            SignedOut, OtherEntry, MustChangePassword, NotAllowed, NotFound, InvalidFields, EmailChanged, CompanyStopped
+        ],
     }
     /// Only for administrators. What it settled is outstanding again. Asking twice gives the cancellation
     /// that exists, whatever the reason.

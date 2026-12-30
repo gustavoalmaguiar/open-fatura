@@ -330,7 +330,7 @@ Uma base de dados apagada, ou que ficou para trás ao mudar de máquina, não de
 
 Uma cópia feita de noite perde as faturas do dia. O Postgres sabe fazer melhor: só dá uma fatura por gravada quando outra máquina também a tem. Se o servidor arder, as faturas que alguém recebeu estão lá todas.
 
-**O preço: se essa outra máquina parar, ninguém emite, nem anula (mesmo a repetir), nem grava, nem tira um PDF ou um SAF-T até ela voltar.** Consultar continua a funcionar. Se não o quiseres pagar, salta o passo 4: perdem-se os últimos segundos, desde que o programa do passo 2 esteja a correr. Ninguém te avisa se ele parar.
+**O preço: se essa outra máquina parar, ninguém emite, nem anula (mesmo a repetir), nem grava, nem tira um PDF ou um SAF-T, nem envia por email até ela voltar.** Consultar continua a funcionar. Se não o quiseres pagar, salta o passo 4: perdem-se os últimos segundos, desde que o programa do passo 2 esteja a correr. Ninguém te avisa se ele parar.
 
 **Só guarda o que está no Postgres.** Copia à parte, sempre que mudarem, as chaves, os ficheiros de configuração do programa e do Postgres, o de `OPEN_FATURA_COMPANIES` e os das palavras-passe.
 
@@ -465,6 +465,7 @@ O comando mostra a empresa e o último número de cada série, e só depois de e
 | Todas as séries estão fechadas | O Despacho não distingue. Incluir as de recibos, as de formação e as que pareciam por usar é leitura nossa: a cópia não sabe quais se usaram |
 | Nenhuma palavra-passe serve. Um administrador recebe um código, e dá os dos outros | A cópia traz as antigas, e traz de volta quem saiu |
 | Os emails dos clientes estão por confirmar, e não se envia nada para eles | Alguém pode ter mudado de ideias depois da cópia. Confirma-se em cada ficha, quando for preciso |
+| Cada documento diz que pode já ter seguido por email | O que se enviou depois da cópia perdeu-se. Nada se envia outra vez sozinho |
 | **Os endereços que se apagaram depois da cópia voltam** | A cópia não sabe que se apagaram. Quando apagares um, aponta fora do programa o dia e o código do cliente, sem o endereço, e apaga-o outra vez se repuseres uma cópia de antes desse dia |
 | Cada rascunho pede confirmação antes de sair | Pode ter sido emitido depois da cópia |
 | Os documentos imprimem-se como segunda via | O original pode já estar com o cliente |
@@ -788,6 +789,7 @@ Vem da tabela do contrato, por isso um pedido novo não entra sem isto:
 | O corpo é o do contrato, e não há corpo nem parâmetros onde ninguém os lê | `invalid_request` |
 | Nas pesquisas, `limit` vai de 1 a 200, nada se repete e não há U+0000 | `invalid_request` |
 | O corpo chega em 30 segundos. O de um rascunho tem 2 minutos, e não pode parar mais de 15 segundos | `try_again` |
+| Para enviar por email: a empresa tem menos de 2 envios a seguir, e o programa menos de 4. O servidor de email é de outros, e preso demora 40 segundos. Com [outra máquina](#guardar-tudo-noutra-máquina), cada envio ocupa também um dos 3 lugares de quem grava na empresa, por isso sobra sempre um para emitir | `try_again` |
 | Há menos de 128 rascunhos a chegar e memória para este, e menos de 64 pedidos a ser respondidos | `try_again` |
 
 - **Um pedido que começou acaba sempre**, mesmo que a ligação caia ou que a pessoa desista. Ao fim de 55 segundos sem resultado, a resposta é `internal_error`, mas o trabalho continua. A exceção é um [ficheiro SAF-T](#o-ficheiro-saf-t), que só serve a quem o espera. Esse prazo é um só para conferir a sessão, esperar por um lugar e responder, e não conta a chegada do corpo. O que não acabar em 5 minutos já não acaba, porque o Postgres desapareceu: desiste-se, como quando a ligação cai. Se for [a outra máquina](#guardar-tudo-noutra-máquina) que parou, desiste-se ao fim de 10 a 20 segundos.

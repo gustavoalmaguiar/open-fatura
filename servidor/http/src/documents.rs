@@ -11,7 +11,7 @@ use base64ct::{Base64, Encoding};
 use open_fatura_servidor::{
     Access, CancelRequest, Cancellation, CustomerOnPaper, DocumentReference, DocumentTax,
     IssueError, Issued, Issuer, LineAmounts, Page, PrintRequest, Printed, PrintingProgram, Settled,
-    ShownDocument, known_name,
+    ShownDocument, file_name, known_name,
 };
 use open_fatura_servidor_contract as contract;
 use open_fatura_servidor_contract::{Day, Decimal};
@@ -410,7 +410,7 @@ pub(crate) async fn print_receipt(
     file(printed, asked)
 }
 
-fn to_print(asked: &Asked) -> Result<PrintRequest<'_>, Failure> {
+pub(crate) fn to_print(asked: &Asked) -> Result<PrintRequest<'_>, Failure> {
     Ok(PrintRequest {
         company: asked.company()?,
         session: asked.session()?,
@@ -421,11 +421,9 @@ fn to_print(asked: &Asked) -> Result<PrintRequest<'_>, Failure> {
 fn file(printed: Result<Printed, IssueError>, asked: &Asked) -> Result<Answer, Failure> {
     let company = asked.company()?;
     let printed = printed.map_err(|error| refused(error, company))?;
-    // The number only has letters, digits and a few signs, and `/` can't be in the name of a file.
-    let name = printed.document_number.replace([' ', '/'], "-");
     Answer::json(&contract::PrintedDocument {
         pdf: Base64::encode_string(&printed.pdf),
         is_original: printed.is_original,
-        file_name: format!("{name}.pdf"),
+        file_name: file_name(&printed.document_number),
     })
 }

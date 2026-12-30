@@ -22,6 +22,7 @@ A regra geral é esta: o que nunca pode falhar está na própria base de dados. 
 | `cancellations` | Quem anulou, quando e porquê. Uma por documento, no máximo | Nunca. Só se acrescenta |
 | `receipts`, `receipt_lines`, `receipt_payments`, `receipt_withholdings` | Recibos emitidos: que documentos liquidam, como se recebeu e o que o cliente reteve | **Nunca** |
 | `receipt_cancellations` | O mesmo que `cancellations`, para os recibos | Nunca. Só se acrescenta |
+| `sent_emails` | Cada documento e cada recibo que alguém enviou por email, para que endereço, e o que o servidor de email respondeu | Só para gravar a resposta, marcar um engano e apagar o endereço quando já nada o pede, uma vez cada |
 | `audit_log` | Ações sensíveis | Nunca. Só se acrescenta |
 | `signing_keys` | Que chave é cada versão, com a própria chave pública. É da instalação, e não de uma empresa | Nunca. Só se acrescenta |
 | `integrity_failures` | Alterações encontradas em documentos emitidos | Uma vez, para fechar com um relatório |
@@ -779,6 +780,39 @@ O primeiro PDF fica em `audit_log`, e um índice da base de dados recusa um segu
 **O que ninguém vê não se imprime.** Tabulações, marcas de direção e espaços que não partem a linha podem estar gravados, porque o SAF-T os aceita. O PDF tira-os ou troca-os por espaços normais. Um fim de linha também passa a espaço: uma descrição pode ter cem, e ocupava mais do que uma página.
 
 O texto dos clientes nunca é código, e o desenho não lê ficheiros, rede nem relógio. O ficheiro é um PDF/A-2a: traz as letras, não tem código (Decreto-Lei n.º 28/2019, artigo 29.º) e pode ser lido em voz alta. A lei não pede esse formato. O mesmo documento dá sempre os mesmos bytes.
+
+## Enviar por email
+
+O PDF de um documento ou de um recibo envia-se com a sessão de quem pede. Quem fala com o servidor de email está atrás de uma interface (`Mailer`). **Por agora, ninguém está do outro lado:** o programa responde sempre que não tem servidor de email. O que os ecrãs fazem está em [contrato.md](contrato.md#enviar-um-documento-por-email).
+
+**São três passos, e o programa pode parar entre quaisquer dois:**
+
+1. Desenha o PDF, e só depois grava em `sent_emails` que vai seguir, com o documento bloqueado (`Issuer::prepare_document`). Até aqui, um erro quer dizer que nada seguiu.
+2. Entrega a mensagem ao servidor de email (`Issuer::hand_over`). Nesta altura não há nenhuma transação aberta. Se não houver resposta 40 segundos depois do primeiro passo, desiste. Se gravar esse passo demorou mais de 10 segundos, a mensagem já nem sai.
+3. Grava o que ele respondeu. Se não conseguir, seja porque for, diz que pode ter seguido.
+
+| O que ficou gravado | O que se lê | O original |
+|---|---|---|
+| Nada | Não seguiu | Continua por entregar |
+| Que vai seguir, há menos de um minuto | A enviar. Nesse minuto, o documento não se anula nem se envia outra vez | Conta como entregue |
+| Que vai seguir, há mais de um minuto | Pode ter seguido. Uma resposta que chegue depois já não se grava, porque alguém pode ter enviado outro | Conta como entregue |
+| Aceite | O servidor de email aceitou. **Não quer dizer que chegou** ([RFC 5321](https://www.rfc-editor.org/rfc/rfc5321.html), 6.1) | Entregue |
+| Recusado, e quem pode fazer alguma coisa | Não seguiu | Continua por entregar |
+
+- **Não há fila nem processo que envie sozinho.** Uma cópia reposta não envia nada, e quem reponha uma fica a saber que o documento pode já ter seguido.
+- **Um documento de formação só vai para o email da própria empresa.** Quem o confere é um gatilho da tabela, que também decide se é o original, quem enviou e a que horas. Nem um erro no programa o manda ao cliente.
+- **Quem envia diz o que viu** (`Emails::fingerprint`): o endereço, o texto, para onde vão as respostas, se era o original e o que já tinha seguido. Se alguma coisa mudou, também enquanto o PDF se desenhava, nada segue.
+- **Um endereço marcado como engano deixa de ser conhecido.** Da vez seguinte, alguém tem de dizer que está certo.
+- **Repetir o mesmo pedido nunca envia outra vez.** Diz só o que aconteceu ao primeiro.
+- **Se a sessão de quem envia acabar a meio**, o programa já não pode gravar a resposta, e lê-se que pode ter seguido.
+- **Não se guarda a mensagem nem o PDF**, porque os dois se fazem outra vez. O endereço não vai para o `audit_log` nem para os registos do programa.
+
+**O endereço fica com o envio**, porque diz para onde foi o documento, e não se guarda para sempre ([RGPD](fontes-da-lei.md), artigo 5.º, n.º 1, alínea e)):
+
+- **Num envio certo, dez anos completos depois do ano do documento.** É o prazo dos livros, dos registos e do que lhes serve de suporte ([Decreto-Lei n.º 28/2019](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Decreto_Lei_28_2019.pdf), artigo 19.º, n.º 1). Que isso inclui o endereço de um envio é leitura nossa. Até lá, pode recusar-se um pedido para o apagar (RGPD, artigo 17.º, n.º 3, alínea b)). O de um documento de 2026 pode apagar-se a partir de 1 de janeiro de 2037, à hora da empresa.
+- **Num envio para a pessoa errada, três anos depois de um administrador o marcar** (`Issuer::mark_email_mistake`). O endereço é de alguém que não é cliente. A empresa tem de documentar o que aconteceu (RGPD, artigo 33.º, n.º 5), e a lei não diz que tem de guardar o endereço: é leitura nossa, porque sem ele não se sabe para quem foi. Os três anos são os que quem foi lesado tem para pedir uma indemnização ([Código Civil, artigo 498.º](https://www.pgdlisboa.pt/leis/lei_mostra_articulado.php?artigo_id=775A0498&nid=775&tabela=leis), n.º 1).
+
+A partir desse dia, um administrador apaga-o (`Issuer::erase_sent_address`). O de um engano também antes, se disser que sabe o que perde. **Nada se apaga sozinho**, e o resto da linha fica.
 
 ## Antes de haver certificado
 
