@@ -12,6 +12,7 @@ import { Refused, type Refusal } from '../parts/problem.tsx'
 import { say } from '../parts/say.tsx'
 import { Search, type Option } from '../parts/search.tsx'
 import { useTurn } from '../parts/turn.ts'
+import { WithPostalCode } from '../parts/postal-code.tsx'
 import { t } from '../texts/index.ts'
 import { NO_NIF, type WrittenCustomer } from './content.ts'
 import { CustomerForm, type Sent } from './customer-form.tsx'
@@ -244,7 +245,7 @@ export function CustomerPart({ label = t.draft.customer.label, customer, onChoos
       {sent && <p role="status">{(sent.is === 'new' ? t.draft.customer.mayExist : t.draft.customer.mayChange)(sent.name)}</p>}
       {isChosen && search === null && (
         <p className="details soft" id="customer-details">
-          <span>{record ? customerDetails(record) : t.draft.customer.noNif}</span>
+          <span>{record ? <WithPostalCode text={customerDetails(record)} /> : t.draft.customer.noNif}</span>
           {record && (
             <Button look="link" onClick={() => openForm({ is: 'edit', customer: record })}>
               {record.nif && record.address ? t.draft.customer.correct : t.draft.customer.complete}

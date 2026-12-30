@@ -39,27 +39,37 @@ const pictures = process.env.OPEN_FATURA_PICTURES
 const failed = process.env.OPEN_FATURA_FAILED
 const axe = readFileSync(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8')
 
-let browser: Browser | undefined
+/** By the size of the letters, which each person chooses in the settings of the browser, for all of the pages. */
+const browsers = new Map<number, Browser>()
+const USUAL = 16
 
-export async function open(): Promise<Browser> {
+export async function open(letters = USUAL): Promise<Browser> {
+  const known = browsers.get(letters)
+  if (known) return known
   // The Chrome of the machine, but never with the profile of whoever uses it.
-  browser ??= await chromium.launch({ channel: process.env.OPEN_FATURA_BROWSER ?? 'chrome', headless: true })
+  const browser = await chromium.launch({
+    channel: process.env.OPEN_FATURA_BROWSER ?? 'chrome',
+    headless: true,
+    args: letters === USUAL ? [] : [`--blink-settings=defaultFontSize=${letters}`],
+  })
+  browsers.set(letters, browser)
   return browser
 }
 
 export async function close(): Promise<void> {
-  await browser?.close()
+  await Promise.all([...browsers.values()].map((it) => it.close()))
 }
 
 afterEach(async (journey) => {
-  if (!('passed' in journey) || journey.passed || !browser) return
+  if (!('passed' in journey) || journey.passed) return
+  const contexts = [...browsers.values()].flatMap((it) => it.contexts())
   const name = journey.name.replace(/[^\p{L}\p{N}]+/gu, '-').slice(0, 80)
-  for (const [number, page] of browser.contexts().flatMap((it) => it.pages()).entries()) {
+  for (const [number, page] of contexts.flatMap((it) => it.pages()).entries()) {
     // The journey already says why it failed, and a page that doesn't answer has nothing to add.
     if (failed) await page.screenshot({ path: join(failed, `${name}-${number + 1}.png`), timeout: 5_000 }).catch(() => {})
   }
   // What it left open would go on asking the server while the next ones run, and be in their pictures.
-  await Promise.all(browser.contexts().map((it) => it.close()))
+  await Promise.all(contexts.map((it) => it.close()))
 })
 
 type Size = 'desk' | 'phone'
@@ -86,9 +96,9 @@ export class Someone {
   }
 
   /** At the door of the company, or somewhere else. */
-  static async arrives({ size = 'desk', look = 'light', path = home(first) }: { size?: Size; look?: Look; path?: string } = {}): Promise<Someone> {
+  static async arrives({ size = 'desk', look = 'light', path = home(first), letters }: { size?: Size; look?: Look; path?: string; letters?: number } = {}): Promise<Someone> {
     const isPhone = size === 'phone'
-    const context = await (await open()).newContext({
+    const context = await (await open(letters)).newContext({
       viewport: isPhone ? { width: 375, height: 667 } : { width: 1280, height: 800 },
       hasTouch: isPhone,
       isMobile: isPhone,
@@ -131,7 +141,7 @@ export class Someone {
     return this
   }
 
-  static async signedIn(as: { size?: Size; look?: Look } = {}): Promise<Someone> {
+  static async signedIn(as: { size?: Size; look?: Look; letters?: number } = {}): Promise<Someone> {
     const someone = await (await Someone.arrives(as)).signIn()
     await someone.title('Rascunhos')
     return someone
