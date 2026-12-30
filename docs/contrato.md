@@ -529,7 +529,7 @@ Vários textos mandam falar com quem gere o programa. `getInstallation` diz quem
 
 O que se comunica em agosto pode seguir até ao último dia desse mês, sem penalidade ([pergunta frequente 4944](https://info.portaldasfinancas.gov.pt/pt/faturas/Pages/faqs-00978.aspx)). O ecrã mostra o prazo normal e diz isto ao lado.
 
-**A via não se muda a meio do ano**, a partir de 1 de janeiro de 2027: o mesmo artigo 123.º não deixa "alterar a via da comunicação no decurso do ano civil". Quem começou o ano a comunicar por webservice, noutro programa, pode ter de esperar por janeiro para passar a entregar o ficheiro. O ecrã pergunta como comunicou até ali antes de propor o ficheiro para esse fim.
+**A via não se muda a meio do ano**, a partir de 1 de janeiro de 2027: o mesmo artigo 123.º não deixa "alterar a via da comunicação no decurso do ano civil". Quem comunicava por webservice, noutro programa, pode passar a entregar o ficheiro a meio do ano? **Não sabemos** ([dúvida 6.19](duvidas-at.md)). O ecrã pergunta quem enviava as faturas às Finanças nesse ano. Se era o outro programa, diz para o confirmar com o contabilista antes de entregar o ficheiro. Avisa, e não impede.
 
 **O que fazer com o ficheiro.** Entrega-se no Portal das Finanças, no e-Fatura, como "ficheiro multidocumento" ([pergunta frequente 4937](https://info.portaldasfinancas.gov.pt/pt/faturas/Pages/faqs-00978.aspx)), e não por email à AT. Depois confere-se em Faturação, Emitente, Consultar Documentos (4954). Nada disto vale para um ficheiro de teste.
 
