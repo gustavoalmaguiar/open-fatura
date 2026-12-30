@@ -73,9 +73,6 @@ pub(crate) fn refused(error: IssueError, company: Uuid) -> Failure {
         IssueError::Printing(PrintingError::Unavailable(_)) => {
             Failure::internal("the printing program isn't available")
         }
-        IssueError::Printing(error) if error.is_about_lists() => {
-            Failure::internal("the printing program can't draw the lists that the original has")
-        }
         // What it says can have part of the document.
         IssueError::Printing(PrintingError::Refused(_)) => {
             Failure::internal("the printing program refused the document")
@@ -251,6 +248,7 @@ pub(crate) fn to_confirm(warnings: &[DocumentWarning]) -> Vec<contract::Warning>
         DocumentWarning::PaidEarlier => contract::Warning::PaidEarlier,
         DocumentWarning::MayPayInvoice => contract::Warning::MayPayInvoice,
         DocumentWarning::RepeatedPayment => contract::Warning::RepeatedPayment,
+        DocumentWarning::LargeSaleInCash => contract::Warning::LargeSaleInCash,
     };
     warnings.iter().map(warning).collect()
 }
@@ -265,6 +263,7 @@ pub(crate) fn confirmed(warnings: &[contract::Warning]) -> Vec<DocumentWarning> 
         contract::Warning::PaidEarlier => Some(DocumentWarning::PaidEarlier),
         contract::Warning::MayPayInvoice => Some(DocumentWarning::MayPayInvoice),
         contract::Warning::RepeatedPayment => Some(DocumentWarning::RepeatedPayment),
+        contract::Warning::LargeSaleInCash => Some(DocumentWarning::LargeSaleInCash),
         contract::Warning::RepeatedReceipt
         | contract::Warning::SaleStands
         | contract::Warning::CentsDiffer
@@ -370,6 +369,7 @@ fn field_code(code: ProblemCode) -> FieldCode {
         ProblemCode::FromACopy => FieldCode::FromACopy,
         ProblemCode::MayPayInvoice => FieldCode::MayPayInvoice,
         ProblemCode::RepeatedPayment => FieldCode::RepeatedPayment,
+        ProblemCode::LargeSaleInCash => FieldCode::LargeSaleInCash,
         ProblemCode::FreeLine => FieldCode::FreeLine,
         ProblemCode::OnlyInInvoiceReceipts => FieldCode::OnlyInInvoiceReceipts,
         ProblemCode::Zero => FieldCode::Zero,
@@ -427,22 +427,6 @@ mod tests {
             let said = format!("{failure:?}");
             assert!(said.contains("TMPDIR"), "{said}");
             assert_eq!(said.contains("is full"), is_full, "{said}");
-        }
-    }
-
-    /// Whoever keeps the server has to put another program there. Nothing of what it says goes to the log, because it can
-    /// have part of the document.
-    #[test]
-    fn a_program_that_cannot_repeat_the_original_says_so_in_the_log() {
-        for (why, is_about_lists) in [
-            ("no room for the lists", true),
-            ("unknown field `lists`, expected one of", true),
-            ("Cliente de Exemplo: unknown field `lists`", false),
-        ] {
-            let error = IssueError::Printing(PrintingError::Refused(why.into()));
-            let said = format!("{:?}", refused(error, Uuid::nil()));
-            assert_eq!(said.contains("the original has"), is_about_lists, "{said}");
-            assert!(!said.contains(why), "{said}");
         }
     }
 
@@ -538,6 +522,7 @@ mod tests {
             Is::FromACopy,
             Is::MayPayInvoice,
             Is::RepeatedPayment,
+            Is::LargeSaleInCash,
             Is::FreeLine,
             Is::OnlyInInvoiceReceipts,
             Is::Zero,

@@ -2,19 +2,19 @@
 #![allow(clippy::unwrap_used)]
 mod common;
 
-use common::{ADMIN, APP, IssueAsSeen, NAMELESS, PERSON_NIF, Setup, setup};
+use common::made_up::made_up;
+use common::{ADMIN, APP, IssueAsSeen, NAMELESS, PERSON_NIF, Setup, dump, put_back, setup};
 use open_fatura_motor::saft::SaftError;
 use open_fatura_servidor::{
     Access, CancelReceiptRequest, CancelRequest, Document, ExportRequest, IssueError, Issuer, Keys,
     Period, PrintRequest, Printed, PrintingError, PrintingProgram, Receipt, ReceiptContent,
     ReceiptContentLine, ReceiptContentPayment, ReceiptRequest, ReceiptWarning, ReceiptWithholding,
-    Session, SessionLimits,
+    RestoredCopy, Session, SessionLimits, use_restored_copy,
 };
 use open_fatura_servidor_protocol::printing::Sheet;
 use sqlx::{AssertSqlSafe, Executor, Row};
 use std::fs::{self, File};
 use std::io::Write;
-use std::mem::swap;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -273,6 +273,16 @@ fn assert_has(page: &str, expected: &[&str]) {
             "{expected}: {page}"
         );
     }
+}
+
+/// What is inside the QR code. The program for tests writes it, and one that draws it has nothing to read here: that is for
+/// the checks that every program runs.
+fn assert_qr_has(page: &str, expected: &[&str]) {
+    let written = page.split_once("QR: ").map(|(_, qr)| qr);
+    if written.is_none() && std::env::var_os("OPEN_FATURA_TEST_PRINTING").is_some() {
+        return;
+    }
+    assert_has(written.unwrap_or_default(), expected);
 }
 
 /// What a person reads. The program for tests writes at the end what is inside the QR code, where the
@@ -681,9 +691,9 @@ async fn a_note_without_a_base_shows_its_vat() {
             "IVA 0,01 €",
             "Total 0,01 €",
             "0,12 € a menos no valor sem IVA, 0,02 € a menos no IVA e 0,14 € a menos no total.",
-            "*I1:PT*I8:0.01*N:0.01*O:0.01*",
         ],
     );
+    assert_qr_has(&page, &["*I1:PT*I8:0.01*N:0.01*O:0.01*"]);
 }
 
 /// Ofício-Circulado n.º 25131/2026, example 9: "evidenciando a referência à fatura original e a taxa
@@ -1527,14 +1537,11 @@ async fn a_receipt_has_all_that_the_law_asks() {
         ],
     );
     // The QR code has the total without the VAT apart, what was withheld and the signature.
-    let (_, qr) = page.split_once("QR:").unwrap_or_default();
-    if std::env::var_os("OPEN_FATURA_TEST_PRINTING").is_none() {
-        let qr = qr.replace(' ', "");
-        let fields = ["D:RG", "L:125.50", "O:125.50", "P:25.00"].map(String::from);
-        for field in fields.into_iter().chain([format!("Q:{printed}")]) {
-            assert!(qr.contains(&format!("*{field}*")), "{field}: {qr}");
-        }
-    }
+    let printed = format!("*Q:{printed}*");
+    assert_qr_has(
+        &page,
+        &["*D:RG*", "*L:125.50*", "*O:125.50*", "*P:25.00*", &printed],
+    );
     let lower = page.to_lowercase();
     assert!(!lower.contains("certificad"), "{page}");
     assert!(!page.contains("Sem retenção"), "{page}");
@@ -1590,139 +1597,88 @@ async fn a_receipt_adds_up_what_each_tax_withheld() {
     }
 }
 
-/// Despacho n.º 8632/2014, 2.2.11 and 2.2.15. The one who prints it says if there is room, and a second copy never changes
-/// what the first one had, even if someone changes the program.
+/// Despacho n.º 8632/2014, 2.2.15. With more than three, the paper says whom to ask, and it says so for good: also in a
+/// copy of the database that never heard of the original, and with a program that would have room for all of it.
 #[tokio::test]
-async fn a_second_copy_has_the_list_only_if_the_original_did() {
+async fn a_receipt_with_many_withholdings_always_says_the_same() {
     let mut it = printer().await;
-    let withheld: Change = |it| {
-        it.payments[0].amount = Some("64.50".into());
-        withhold(it, 0, "IRS", "Primeira", "13.00");
-        withhold(it, 0, "IS", "22.2", "5.00");
-        withhold(it, 1, "IRS", "Primeira", "7.00");
-        withhold(it, 1, "IRS", "Terceira", "10.50");
-    };
-    let mut receipts = Vec::new();
-    for _ in 0..4 {
-        let (first, second) = (it.it.issue().await, it.it.issue().await);
-        let lines = [(&first, "61.00"), (&second, "39.00")];
-        let receipt = it.receive(&lines, withheld).await;
-        receipts.push((receipt.id, first.document_number, second.document_number));
-    }
-    let duty = "Imposto do Selo: verba 22.2";
-    let ask = "A retenção de cada fatura pode ser pedida a quem emitiu este recibo.";
-    let assert_has_list = |page: &str, (_, first, second): &(Uuid, String, String)| {
-        let (_, after) = page.split_once("Total 100,00 €").unwrap();
-        let sums = [
-            "Retenção na fonte de IRS 30,50 € Lei 1: 20,00 €",
-            &format!("{first} 13,00 €"),
-            &format!("{second} 7,00 €"),
-            "Lei 2: 10,50 €",
-            &format!("{second} 10,50 €"),
-            &format!("Retenção na fonte de Imposto do Selo 5,00 € {first} 5,00 €"),
-            "Recebido 64,50 €",
-        ];
-        assert_has(after, &sums);
-        assert_has(
-            page,
-            &["IRS, lei 1: Primeira", "IRS, lei 2: Terceira", duty],
-        );
-        assert!(!page.contains(ask), "{page}");
-    };
-    let assert_has_sums = |page: &str| {
-        let (_, after) = page.split_once("Total 100,00 €").unwrap();
-        let sums = [
-            "Retenção na fonte de IRS 30,50 €",
-            &format!("Retenção na fonte de Imposto do Selo 5,00 € {ask}"),
-            "Recebido 64,50 €",
-        ];
-        assert_has(after, &sums);
-        assert_has(page, &["IRS: Primeira", "IRS: Terceira", duty]);
-        for amount in ["20,00 €", "13,00 €", " 7,00 €", "10,50 €"] {
-            assert!(!page.contains(amount), "{amount}: {page}");
-        }
-    };
+    let (first, second) = (it.it.issue().await, it.it.issue().await);
+    let lines = [(&first, "61.00"), (&second, "39.00")];
+    let receipt = it
+        .receive(&lines, |it| {
+            it.payments[0].amount = Some("64.50".into());
+            withhold(it, 0, "IRS", "Primeira", "13.00");
+            withhold(it, 0, "IS", "22.2", "5.00");
+            withhold(it, 1, "IRS", "Primeira", "7.00");
+            withhold(it, 1, "IRS", "Terceira", "10.50");
+        })
+        .await;
+    let copy_of_the_database = dump(&it.it, "copy");
+
+    // No program is ever asked for more than what comes out.
     let folder = it.it.server.folder();
-    let refusing = |name: &str, sheets: &str, why: &str| {
-        let program = format!(
-            "sheet=$(/bin/cat)
-            case $sheet in {sheets}) echo '{why}' >&2; exit 1;; esac
-            printf %s \"$sheet\" | '{}'",
-            folder.join("print").display()
-        );
-        PrintingProgram::new(script(&it.it, name, &program))
-    };
-    // One from before there were lists, and one where they only fit without what the copies say.
-    let mut old = refusing(
-        "old",
-        "*'\"lists\"'*",
-        "unknown field `lists`, expected one of",
-    );
-    let mut tight = refusing("tight", "*ANULADO*'\"lists\"'*", "no room for the lists");
-    let mut never = refusing("never", "*", "no paper");
-    let mut broken = refusing("broken", "*'\"lists\"'*", "not enough memory");
-    let assert_refused = |result: Result<_, IssueError>, expected: &str| {
-        assert!(
-            matches!(&result, Err(IssueError::Printing(PrintingError::Refused(why))) if why == expected),
-            "{result:?}"
-        );
-    };
-
-    let with_list = &receipts[0];
-    let (page, is_original) = it.try_print_receipt(with_list.0).await.unwrap();
+    let asked = folder.join("asked");
+    let real = folder.join("print");
+    let keep = format!("tee -a '{}' | '{}'", asked.display(), real.display());
+    it.program = PrintingProgram::new(script(
+        &it.it,
+        "keep",
+        &format!("PATH=/usr/bin:/bin\n{keep}"),
+    ));
+    let (original, is_original) = it.try_print_receipt(receipt.id).await.unwrap();
     assert!(is_original);
-    assert_has_list(&page, with_list);
-    // The other one can't say the same, and says nothing.
-    swap(&mut it.program, &mut old);
-    assert_refused(
-        it.try_print_receipt(with_list.0).await,
-        "unknown field `lists`, expected one of",
+    let asked = fs::read_to_string(asked).unwrap();
+    assert_eq!(asked.matches("\"title\"").count(), 1, "{asked}");
+    let (_, after) = original.split_once("Total 100,00 €").unwrap();
+    let ask = "A retenção de cada fatura pode ser pedida a quem emitiu este recibo.";
+    let sums = [
+        "Retenção na fonte de IRS 30,50 €",
+        &format!("Retenção na fonte de Imposto do Selo 5,00 € {ask}"),
+        "Recebido 64,50 €",
+    ];
+    assert_has(after, &sums);
+    let laws = [
+        "IRS: Primeira",
+        "IRS: Terceira",
+        "Imposto do Selo: verba 22.2",
+    ];
+    assert_has(&original, &laws);
+    for amount in ["20,00 €", "13,00 €", " 7,00 €", "10,50 €"] {
+        assert!(!original.contains(amount), "{amount}: {original}");
+    }
+
+    let says_the_same = |(copy, is_original): (String, bool)| {
+        assert!(!is_original);
+        let notice = "2.ª via, não é o original";
+        assert_has(&copy, &[notice]);
+        let squeeze = |it: &str| it.replace(char::is_whitespace, "");
+        let without = squeeze(&copy).replace(&squeeze(notice), "");
+        assert_eq!(without, squeeze(&original));
+    };
+    says_the_same(it.try_print_receipt(receipt.id).await.unwrap());
+
+    // What the log said of the original is gone.
+    put_back(
+        &it.it,
+        &copy_of_the_database,
+        &["--clean", "--dbname", "open_fatura"],
     );
-    swap(&mut it.program, &mut old);
-
-    // Without the list in the original, no copy has it.
-    let (by_old, by_tight) = (&receipts[1], &receipts[2]);
-    for (program, receipt) in [(&mut old, by_old), (&mut tight, by_tight)] {
-        swap(&mut it.program, program);
-        let (page, is_original) = it.try_print_receipt(receipt.0).await.unwrap();
-        assert!(is_original);
-        assert_has_sums(&page);
-        swap(&mut it.program, program);
-    }
-    let company = it.it.company.clone();
-    for is_cancelled in [false, true] {
-        for receipt in [with_list, by_old, by_tight] {
-            if is_cancelled {
-                let request = CancelReceiptRequest {
-                    company: company.id,
-                    session: &company.chefe,
-                    receipt: receipt.0,
-                    reason: "Engano",
-                    original_printed: true,
-                    original_recovered: true,
-                    confirmed: &[],
-                };
-                it.it.issuer.cancel_receipt(request).await.unwrap();
-            }
-            let (page, is_original) = it.try_print_receipt(receipt.0).await.unwrap();
-            assert!(!is_original);
-            assert_eq!(page.contains("DOCUMENTO ANULADO"), is_cancelled, "{page}");
-            match receipt.0 == with_list.0 {
-                true => assert_has_list(&page, receipt),
-                false => assert_has_sums(&page),
-            }
-        }
-    }
-
-    // For any other reason, nobody gets an original that is shorter, or one that looks like there was no room.
-    let last = &receipts[3];
-    swap(&mut it.program, &mut never);
-    assert_refused(it.try_print_receipt(last.0).await, "no paper");
-    swap(&mut it.program, &mut never);
-    swap(&mut it.program, &mut broken);
-    assert_refused(it.try_print_receipt(last.0).await, "not enough memory");
-    swap(&mut it.program, &mut broken);
-    assert!(it.try_print_receipt(last.0).await.unwrap().1);
+    let chefe = format!("chefe-{}", it.it.company.id);
+    let restored = RestoredCopy {
+        company: it.it.company.id,
+        done_by: "Quem gere",
+        administrator: &chefe,
+        before: 0,
+        looks_original: false,
+    };
+    let mut owner = it.it.server.connect(common::OWNER).await;
+    let restored = use_restored_copy(&mut owner, restored).await.unwrap();
+    let access = Access::new(it.it.server.pool(APP).await, SessionLimits::default());
+    let access = access.await.unwrap();
+    let code = restored.unwrap().code;
+    access.recover(&code, made_up("other")).await.unwrap();
+    it.it.company.ana = access.sign_in(&chefe, made_up("other")).await.unwrap();
+    says_the_same(it.try_print_receipt(receipt.id).await.unwrap());
 }
 
 /// Código do IRS, article 101-B(2). It has to be these words, in the receipt.

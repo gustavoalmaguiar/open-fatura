@@ -380,6 +380,33 @@ async fn the_same_money_again_needs_confirmation() {
     );
 }
 
+/// It says what the law says, and whoever knows that it's right goes on.
+#[tokio::test]
+async fn cash_in_a_large_sale_can_be_confirmed() {
+    let server = Connected::usual().await;
+    let mut it = Receiving::new(&server).await;
+    let company = &server.company;
+    let draft = company.draft(&mut it.it.app).await;
+    let dear = format!("update draft_lines set unit_price = 2000 where draft_id = '{draft}'");
+    company.run(&mut it.it.app, &dear).await.unwrap();
+    let invoice = it.it.issue_this(draft).await;
+    let mut ana = Browser::with(&server, &server.company.ana);
+    let mut body = it.body(&[(invoice.id, "10")], "10");
+    body["payments"][0]["mechanism"] = json!("NU");
+    let id = Uuid::now_v7();
+    let got = ana.ask_about(Request::CheckReceipt, id, body.clone()).await;
+    let check = got.answers(Request::CheckReceipt);
+    let expected = [("large_sale_in_cash", "/payments")];
+    assert_eq!(told(&check["warnings"]), expected);
+    assert_eq!(check["to_confirm"], json!(["large_sale_in_cash"]));
+    let got = issue(&mut ana, id, body.clone()).await;
+    let problem = got.refuses(Request::IssueReceipt, Code::NeedsConfirmation);
+    assert_eq!(told(&errors(&problem)), expected);
+    body["confirmed"] = json!(["large_sale_in_cash"]);
+    let got = issue(&mut ana, id, body).await;
+    got.did(Request::IssueReceipt);
+}
+
 /// Someone presses the button twice, or the browser repeats the request.
 #[tokio::test]
 async fn two_requests_at_once_give_one_receipt() {

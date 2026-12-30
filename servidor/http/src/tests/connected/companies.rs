@@ -392,7 +392,7 @@ async fn a_company_that_is_wrong_closes_without_stopping_the_others() {
             let mut ana = Browser::with(&two.server, &two.server.company.ana);
             let draft = ana.draft().await;
             let seen = ana.seen(draft).await;
-            ana.issue(draft, &seen).await.answers(Request::IssueDraft);
+            ana.issue(draft, &seen).await.did(Request::IssueDraft);
             assert!(companies.check_all(LONG).await);
             companies.look(Patience::Little).await.unwrap();
         }

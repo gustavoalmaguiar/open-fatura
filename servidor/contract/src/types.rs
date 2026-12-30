@@ -1157,6 +1157,10 @@ pub enum Warning {
     /// Our choice: there is already a receipt or another invoice-receipt of this customer, that still counts, with the
     /// same amount received and a payment on the same day. It looks at the last 200 of each. Never asked of a final consumer.
     RepeatedPayment,
+    /// In an invoice-receipt and in a receipt: a part was paid in cash (`NU`), and the sale is of 3000 euros or more (Lei
+    /// Geral Tributária, article 63-E). The sale is the invoice with its notes, whatever was paid in another way or
+    /// withheld, and that is our reading. In a receipt of several invoices, one is enough.
+    LargeSaleInCash,
     /// Only when issuing a receipt, and our choice: there is already another one, that still counts, with
     /// the same document, the same amount in its line and the same date in some payment. Without payments,
     /// it's the date of the receipt. Asking again with the same identifier never gives this.
