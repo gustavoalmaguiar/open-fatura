@@ -5,42 +5,12 @@
 mod common;
 
 use common::made_up::made_up;
-use common::{ADMIN, APP, OWNER, Setup, hash_of, setup};
+use common::{ADMIN, APP, OWNER, Setup, dump, hash_of, put_back, setup};
 use open_fatura_servidor::{
     Access, AccessError, DocumentWarning, IssueError, Restored, RestoredCopy, SessionLimits,
     is_same_database, migrate_copy, restorations, series_in_use, use_restored_copy,
 };
 use sqlx::{AssertSqlSafe, Connection, Executor};
-use std::path::{Path, PathBuf};
-use std::process::Command;
-
-/// One of the programs of Postgres that whoever keeps copies uses.
-fn postgres(program: &str, folder: &Path, arguments: &[&str]) {
-    let mut command = Command::new(program);
-    command
-        .args(["--host", folder.to_str().unwrap(), "--username", ADMIN])
-        .args(arguments);
-    let output = command.output().unwrap();
-    let said = String::from_utf8_lossy(&output.stderr);
-    assert!(output.status.success(), "{program}: {said}");
-}
-
-fn dump(it: &Setup, name: &str) -> PathBuf {
-    let file = it.server.folder().join(name);
-    let to = file.to_str().unwrap();
-    postgres(
-        "pg_dump",
-        it.server.folder(),
-        &["-Fc", "-f", to, "open_fatura"],
-    );
-    file
-}
-
-fn put_back(it: &Setup, file: &Path, options: &[&str]) {
-    let mut arguments = options.to_vec();
-    arguments.push(file.to_str().unwrap());
-    postgres("pg_restore", it.server.folder(), &arguments);
-}
 
 async fn is_same(it: &Setup) -> bool {
     let mut owner = it.server.connect(OWNER).await;
