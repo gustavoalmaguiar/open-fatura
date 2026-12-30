@@ -177,6 +177,12 @@ export type Company = {
    * Documents aren't real invoices. The screens always have to say so.
    */
   training: boolean,
+  /**
+   * The year whose VAT rates nobody looked at yet in the records of the products, such as 2027. `null` once someone
+   * did, if every record is from this year, and always for whoever only issues. Never say which products changed: the
+   * program doesn't know (docs/contrato.md).
+   */
+  rates_to_review: number | null,
 };
 
 /**
@@ -2229,6 +2235,16 @@ export type ReturnedUnits = {
   description: string,
   unit: string,
   quantity: Decimal,
+};
+
+/**
+ * What an administrator says after looking at the rates in the records of the products.
+ */
+export type ReviewRates = {
+  /**
+   * The one that the page said, in `rates_to_review`, and not the one of today.
+   */
+  year: number,
 };
 
 export type Role = "admin"

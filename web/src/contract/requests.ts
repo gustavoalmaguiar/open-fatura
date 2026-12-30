@@ -141,7 +141,7 @@ export const getCompany = (entry: string, company: string, signal?: AbortSignal)
     method: 'GET',
     address: path`/app/companies/${company}`,
     statuses: [200],
-    fields: ['id', 'revision', 'nif', 'name', 'address', 'city', 'postal_code', 'time_zone', 'cash_vat', 'role', 'stopped', 'training'],
+    fields: ['id', 'revision', 'nif', 'name', 'address', 'city', 'postal_code', 'time_zone', 'cash_vat', 'role', 'stopped', 'training', 'rates_to_review'],
     errors: ['signed_out', 'other_entry', 'must_change_password', 'not_found'],
     entry, signal,
   })
@@ -158,6 +158,21 @@ export const changeCompany = (entry: string, company: string, revision: number, 
     fields: ['revision'],
     errors: ['signed_out', 'other_entry', 'must_change_password', 'not_allowed', 'not_found', 'invalid_fields', 'precondition_required', 'changed_meanwhile'],
     entry, revision, body, signal,
+  })
+
+/**
+ * Someone looked at the rates in the records of the products. Only for administrators, who can correct them: an
+ * accountant sees `rates_to_review` too, and tells them what to change. Saying it twice is the same as once. Read
+ * the company again afterwards: a page that was open since December said the year before.
+ */
+export const reviewRates = (entry: string, company: string, body: T.ReviewRates, signal?: AbortSignal) =>
+  call<null>()({
+    method: 'POST',
+    address: path`/app/companies/${company}/rates/review`,
+    statuses: [204],
+    fields: [],
+    errors: ['signed_out', 'other_entry', 'must_change_password', 'not_allowed', 'not_found', 'invalid_fields'],
+    entry, body, signal,
   })
 
 /**

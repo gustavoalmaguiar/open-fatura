@@ -259,6 +259,19 @@ pub struct Company {
     pub stopped: bool,
     /// Documents aren't real invoices. The screens always have to say so.
     pub training: bool,
+    /// The year whose VAT rates nobody looked at yet in the records of the products, such as 2027. `null` once someone
+    /// did, if every record is from this year, and always for whoever only issues. Never say which products changed: the
+    /// program doesn't know (docs/contrato.md).
+    pub rates_to_review: Option<i32>,
+}
+
+/// What an administrator says after looking at the rates in the records of the products.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(test, derive(Serialize, ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct ReviewRates {
+    /// The one that the page said, in `rates_to_review`, and not the one of today.
+    pub year: u16,
 }
 
 /// What an administrator can change. Documents that were already issued stay as they are.

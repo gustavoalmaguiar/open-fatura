@@ -560,6 +560,30 @@ O nome também o diz, porque o ficheiro sai do ecrã e pode chegar a quem nunca 
 
 As duas ligações foram abertas a 28 de dezembro de 2026.
 
+### Rever as taxas de IVA, uma vez por ano
+
+Em janeiro, o Orçamento do Estado pode passar produtos de uma taxa para outra. A ficha de cada artigo guarda a categoria que tinha, e continua a propô-la. **O programa conhece as taxas que existem, e não sabe que taxa tem cada produto.** Por isso, uma vez por ano, pede a alguém que veja.
+
+`getCompany` traz o ano por rever em `rates_to_review`, como `2027`. Vem a `null` quando não há nada a mostrar:
+
+| Quem pergunta, e quando | `rates_to_review` |
+|---|---|
+| Quem só emite (`member`) | Sempre `null`: não corrige fichas, e não é a ele que se pede |
+| Uma empresa sem fichas de artigos, ou em que são todas deste ano | `null` |
+| Um administrador, ou quem só consulta, a partir de 1 de janeiro | O ano, até alguém o rever. A hora é a da empresa: nos Açores começa uma hora depois |
+| Quem só volta em março, ou anos depois | O ano em que está, e nunca os que passaram |
+
+**O que o ecrã faz**
+
+- **Mostra-o no início, e nunca ao emitir.** Não impede nada, e fica lá até alguém responder.
+- **Diz** que as taxas de alguns produtos podem ter mudado em janeiro, que o programa não sabe quais, e que se confirmem as fichas com o contabilista. Nunca mostra uma lista de produtos suspeitos.
+- **A um administrador** dá um caminho para os artigos, e um botão para dizer que já os viu. Envia `reviewRates` com **o ano que a página mostrava**, e lê a empresa outra vez. Uma página aberta desde dezembro responde pelo ano anterior, e o novo continua por rever.
+- **A quem só consulta** mostra o mesmo, sem o botão, e pede-lhe que diga ao administrador o que mudar. Deixa de o ver quando ele responder. `reviewRates` só aceita administradores: se o contabilista o pudesse dar por visto, quem corrige as fichas nunca sabia.
+
+Repetir `reviewRates` não faz mal, também depois de uma resposta perdida. Um ano que ainda não começou dá `invalid_fields`, em `/year`.
+
+**O que não apanha:** uma lei que mude taxas a meio do ano. Quem já respondeu em janeiro não volta a ser avisado.
+
 ### Recibos
 
 Não há rascunhos de recibos. O ecrã escolhe o identificador quando a pessoa começa a registar o que recebeu, envia o mesmo conteúdo a `checkReceipt` e a `issueReceipt`, com a data, o valor e a impressão digital que a verificação mostrou, e junta em `confirmed` o que a pessoa confirmou. `checkReceipt` devolve as mesmas três listas de um rascunho. Enquanto a data pedida não for válida, `date` vem a `null`. Se o recibo já existir, dá `already_issued`, mesmo com o mesmo conteúdo: é o que acontece a quem recarrega a página depois de perder a resposta, e o ecrã mostra-o com `getReceipt`.

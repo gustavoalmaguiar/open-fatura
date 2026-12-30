@@ -16,6 +16,7 @@
     "cash_vat": false,
     "role": "admin",
     "stopped": false,
-    "training": true
+    "training": true,
+    "rates_to_review": 2026
   }
 }

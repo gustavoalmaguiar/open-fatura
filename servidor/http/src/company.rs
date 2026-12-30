@@ -115,6 +115,13 @@ pub(crate) async fn require_new_password(
     Ok(Answer::nothing())
 }
 
+pub(crate) async fn review_rates(access: &Access, asked: &Asked) -> Result<Answer, Failure> {
+    let contract::ReviewRates { year } = asked.body()?;
+    let reviewed = access.review_rates(asked.company()?, asked.session()?, year);
+    reviewed.await.map_err(refused_here)?;
+    Ok(Answer::nothing())
+}
+
 pub(crate) async fn change_company(access: &Access, asked: &Asked) -> Result<Answer, Failure> {
     let contract::ChangeCompany {
         name,

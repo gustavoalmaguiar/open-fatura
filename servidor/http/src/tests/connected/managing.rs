@@ -5,7 +5,7 @@ use super::drafting::{alone, lose, since};
 use super::*;
 use open_fatura_servidor_contract::FieldCode;
 
-const ABOUT_PEOPLE: [Request; 8] = [
+const ABOUT_PEOPLE: [Request; 9] = [
     Request::ListPeople,
     Request::InvitePerson,
     Request::WithdrawInvitation,
@@ -14,6 +14,7 @@ const ABOUT_PEOPLE: [Request; 8] = [
     Request::OfferRecovery,
     Request::RequireNewPassword,
     Request::ChangeCompany,
+    Request::ReviewRates,
 ];
 
 fn invited(user_code: &str, name: &str, role: &str) -> Value {
@@ -408,6 +409,40 @@ async fn an_answer_about_people_that_was_lost_is_asked_again() {
 }
 
 /// What someone else may know about the people of a company: nothing, not even who they are.
+#[tokio::test]
+async fn the_rates_are_reviewed_once_a_year() {
+    let server = Connected::usual().await;
+    let mut chefe = Browser::with(&server, &server.company.chefe);
+    let code = chefe.invite("contabilidade", "reader").await;
+    let (mut reader, _, _) = comes_in(&server, &code, "contabilidade").await;
+    let mut ana = Browser::with(&server, &server.company.ana);
+    let mut admin = server.place.postgres.connect(ADMIN).await;
+    let older = "update products set added_at = '2020-06-01'";
+    server.company.run(&mut admin, older).await.unwrap();
+    let nobody = Uuid::nil();
+    let year = chefe.gets(Request::GetCompany, nobody).await["rates_to_review"].clone();
+    assert!(year.is_i64(), "{year}");
+    let seen = reader.gets(Request::GetCompany, nobody).await;
+    assert_eq!(seen["rates_to_review"], year);
+    let seen = ana.gets(Request::GetCompany, nobody).await;
+    assert_eq!(seen["rates_to_review"], Value::Null);
+
+    let review = Request::ReviewRates;
+    let ahead = json!({"year": year.as_i64().unwrap() + 1});
+    let got = chefe.ask_about(review, nobody, ahead).await;
+    let problem = got.refuses(review, Code::InvalidFields);
+    assert_eq!(json!(problem.errors)[0]["pointer"], json!("/year"));
+    // An answer that got lost.
+    for _ in 0..2 {
+        let got = chefe.ask_about(review, nobody, json!({"year": year})).await;
+        assert_eq!(got.status, 204);
+    }
+    for browser in [&mut chefe, &mut reader] {
+        let seen = browser.gets(Request::GetCompany, nobody).await;
+        assert_eq!(seen["rates_to_review"], Value::Null);
+    }
+}
+
 #[tokio::test]
 async fn only_administrators_manage_a_company() {
     let server = Connected::usual().await;

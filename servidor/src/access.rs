@@ -4,7 +4,7 @@
 
 use crate::installing::{check_administrator, check_details, check_name};
 use crate::issue::{begin, refuse_privileges};
-use crate::problem::FieldProblem;
+use crate::problem::{FieldProblem, ProblemCode};
 use argon2::{Algorithm, Argon2, Params, Version};
 use sha2::{Digest, Sha256};
 use sqlx::postgres::{PgConnection, PgPool, PgRow};
@@ -1176,6 +1176,42 @@ impl Access {
             .await?;
         tx.commit().await?;
         Ok(revision)
+    }
+
+    /// Someone looked at the rates of the records for this year, which is the one that they saw. Only an administrator, who
+    /// can correct them. Saying it again changes nothing. The year of a page that has been open since December is the
+    /// one that is saved, and then there is still this one to review.
+    pub async fn review_rates(
+        &self,
+        company: Uuid,
+        session: &Session,
+        year: u16,
+    ) -> Result<(), AccessError> {
+        let mut tx = begin_for(&self.pool, company, session).await?;
+        let (is_admin, this_year): (bool, i32) = sqlx::query_as(
+            "select (current_session()).role = 'admin',
+                 extract(year from statement_timestamp() at time zone time_zone)::integer
+             from companies where id = current_company()",
+        )
+        .fetch_one(&mut *tx)
+        .await?;
+        if !is_admin {
+            return Err(AccessError::NotAllowed);
+        }
+        if !(2000..=this_year).contains(&i32::from(year)) {
+            let invalid = FieldProblem::new(ProblemCode::Invalid, "year");
+            return Err(AccessError::Fields(vec![invalid]));
+        }
+        sqlx::query(
+            "insert into audit_log (company_id, user_code, action, details)
+             values (current_company(), session_code(), 'reviewed the VAT rates', jsonb_build_object('year', $1))
+             on conflict do nothing",
+        )
+        .bind(i32::from(year))
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(())
     }
 }
 

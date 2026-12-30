@@ -39,6 +39,7 @@ pub(crate) async fn get_company(access: &Access, asked: &Asked) -> Result<Answer
         role: role(company.role),
         stopped: company.stopped,
         training: company.training,
+        rates_to_review: company.rates_to_review,
     })
 }
 

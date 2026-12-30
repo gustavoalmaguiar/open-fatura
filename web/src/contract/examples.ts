@@ -175,6 +175,7 @@ export const examples = {
       "name": "Empresa de Exemplo, Lda.",
       "nif": "599999993",
       "postal_code": "4000-001",
+      "rates_to_review": 2026,
       "revision": 2,
       "role": "admin",
       "stopped": false,
@@ -203,6 +204,16 @@ export const examples = {
     "revision": 2,
     "status": 200
   } satisfies Example<null, T.ChangeCompany, T.NewRevision>,
+  reviewRates: {
+    "answer": null,
+    "body": {
+      "year": 2026
+    },
+    "path": "/app/companies/01980000-0000-7000-8000-000000000001/rates/review",
+    "query": null,
+    "revision": null,
+    "status": 204
+  } satisfies Example<null, T.ReviewRates, null>,
   listPeople: {
     "answer": {
       "invitations": [
