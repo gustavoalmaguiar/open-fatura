@@ -467,6 +467,13 @@ test('whoever only gave the NIF gets the right invoice, and the page says that t
   await paper.getByText('Este cliente só tem o NIF, sem nome.').waitFor()
   assert.equal((await paper.textContent())?.match(/123 ?456 ?787/g)?.length, 1)
   await someone.looksRight('so-o-nif')
+  // It was for an activity after all, and the record opens where the name is missing.
+  await paper.getByRole('button', { name: 'É para uma atividade? Juntar nome e morada' }).click()
+  await page.getByRole('heading', { name: 'Dados do NIF 123 456 787' }).waitFor()
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'customer-name')
+  await page.getByRole('button', { name: 'Cancelar' }).click()
+  await page.getByRole('button', { name: 'Rever' }).click()
+  await paper.waitFor()
   const id = newOf(someone)
   await presses(someone, ISSUE)
   await someone.title(/emitido$/)

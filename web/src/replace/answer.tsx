@@ -38,10 +38,11 @@ type Props = {
   /** The address says that someone tried and lost the answer. */
   wasLost: boolean
   isComplete: boolean
+  startsForActivity: boolean
   onReview: () => void
 }
 
-export function AnswerPage({ ids, wrong, answers, onAnswer, check, notes, reason, top, missing, onSeries, failure, onRetry, wasLost, isComplete, onReview }: Props) {
+export function AnswerPage({ ids, wrong, answers, onAnswer, check, notes, reason, top, missing, onSeries, failure, onRetry, wasLost, isComplete, startsForActivity, onReview }: Props) {
   const { company, login, ask } = usePlaceOf()
   const [search, setSearch] = useState<string | null>(null)
   const [isInForm, setInForm] = useState(false)
@@ -140,6 +141,7 @@ export function AnswerPage({ ids, wrong, answers, onAnswer, check, notes, reason
                 search={search}
                 onSearch={setSearch}
                 error={customerError}
+                startsForActivity={startsForActivity}
                 onForm={(isOpen) => {
                   setInForm(isOpen)
                   setWasInForm(false)

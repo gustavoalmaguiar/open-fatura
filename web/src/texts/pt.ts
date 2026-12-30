@@ -448,7 +448,25 @@ export const pt = {
       new: 'Cliente novo',
       newWith: (text: string) => `Cliente novo: «${text}»`,
       newWithNif: (nif: string) => `Cliente novo com o NIF ${nif}`,
+      /** Of a NIF that no record has. The number doesn't say whether that person has an activity, and without a name the invoice doesn't serve them (docs/contrato.md). */
+      unknownNif: (nif: string, asks: boolean) => `Nenhuma ficha tem o NIF ${nif}.${asks ? ' Para quem é a compra?' : ''}`,
+      isNobody: (nif: string) => `${nif} é o número de quem não dá o NIF.`,
+      onlyNif: (nif: string) => `Particular: usar só o NIF ${nif}`,
+      onlyNifSub: 'Sem nome nem morada',
+      forActivity: 'Empresa ou atividade: juntar nome e morada',
+      forActivitySub: 'Precisa deles na fatura para deduzir o IVA',
+      /** Of a condominium or an association, which is neither. */
+      addName: 'Juntar nome e morada',
+      whichOne: 'Escolha se o cliente é um particular, ou se compra para uma empresa ou atividade.',
       nameless: 'Particular, sem nome',
+      isForActivity: 'É para uma atividade? Juntar nome e morada',
+      /** Of who was chosen, and still isn't in the invoice: for whoever asks to review it, and in the place of the name. */
+      waits: {
+        doubtful: { why: 'Falta dizer se o NIF está certo.', name: 'NIF por confirmar' },
+        making: { why: 'A fazer a ficha…', name: 'A fazer a ficha…' },
+      },
+      correctNif: 'Corrigir o número',
+      rightNif: (nif: string) => `Está certo: usar o NIF ${nif}`,
       found: (many: number) => (many === 0 ? 'Nenhum cliente.' : `${count(many, 'cliente', 'clientes')}.`),
       nobody: (text: string) => `Nenhum cliente com «${text}». Experimente só o nome, ou só o número.`,
       many: 'Há mais do que um cliente com este texto. Escolha um da lista.',
@@ -467,6 +485,7 @@ export const pt = {
     customerForm: {
       new: 'Cliente novo',
       edit: (name: string) => `Dados de ${name}`,
+      editNameless: (who: string) => `Dados do ${who}`,
       nif: 'NIF',
       nifHint: 'Só o número, sem o país',
       name: 'Nome',
@@ -475,6 +494,7 @@ export const pt = {
       city: 'Localidade',
       country: 'País',
       countryHint: (name: string | null) => name ?? 'Duas letras, como PT',
+      nameOptional: 'Pode ficar vazio, se só lhe deram o NIF.',
       buysAs: 'Compra como',
       company: 'Empresa ou com atividade aberta',
       private: 'Particular',

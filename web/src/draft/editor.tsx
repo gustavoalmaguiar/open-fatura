@@ -16,7 +16,7 @@ import { useActions } from './actions.ts'
 import { useAttention } from './attention.ts'
 import { Bar } from './bar.tsx'
 import { pairs } from './compare.ts'
-import { customerName, CustomerPart } from './customer.tsx'
+import { customerName, CustomerPart, type Waits } from './customer.tsx'
 import { DatePart } from './date-part.tsx'
 import { DeleteDraft } from './delete-draft.tsx'
 import { at, namelessOf, netsOf, problemsOf } from './found.ts'
@@ -47,6 +47,7 @@ export function Editor({ draft }: { draft: OpenDraft }) {
 
   /** What is half written, and still isn't in the invoice. */
   const [search, setSearch] = useState<string | null>(null)
+  const [waits, setWaits] = useState<Waits | null>(null)
   const [newText, setNewText] = useState('')
   const [wrongDate, setWrongDate] = useState<string | null>(null)
   /** The forms of a record that are open, by the place where they are. */
@@ -79,7 +80,7 @@ export function Editor({ draft }: { draft: OpenDraft }) {
     if (element instanceof HTMLInputElement) element.select()
   }, [wanted])
 
-  const attention = useAttention(draft, state, doubts, { search, newText, wrongDate, openForms })
+  const attention = useAttention(draft, state, doubts, { search, waits, newText, wrongDate, openForms })
   const { typing, setTyping, halfWritten, shown, errorAt, errorsAt, odds } = attention
   // Without an answer about the total, it asks again by itself.
   useEffect(() => {
@@ -170,7 +171,7 @@ export function Editor({ draft }: { draft: OpenDraft }) {
   const isEmpty = written.lines.length === 0
   /** Someone wrote something, and the server is still to say how much it is. */
   const isComing = !isCurrent && state.checkFailures === 0 && (saving.is === 'saving' || (saving.is === 'saved' && state.revision !== null))
-  const name = chosen || t.company.noCustomer
+  const name = waits === null ? chosen || t.company.noCustomer : t.draft.customer.waits[waits].name
   // Whoever only chose the customer chooses another one.
   const canUndo = state.undo !== null && !(isEmpty && state.undo === t.draft.did.customer)
 
@@ -217,6 +218,8 @@ export function Editor({ draft }: { draft: OpenDraft }) {
             onSearch={setSearch}
             error={errorAt(at.customer)}
             onForm={onForm(at.customer)}
+            startsForActivity={start === at.activity}
+            onWait={setWaits}
             nameless={nameless}
           >
             <div id="customer-odd">{oddities(at.customer)}</div>

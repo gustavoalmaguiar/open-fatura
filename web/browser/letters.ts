@@ -211,6 +211,31 @@ for (const [letters, width, height] of [[20, 375, 667], [24, 360, 640], [32, 320
   })
 }
 
+test('the choices of whoever only gives the NIF are all there: letters of 32 px, in 320 px', async () => {
+  const someone = await Someone.signedIn({ letters: 32, size: 'phone' })
+  const { page } = someone
+  await page.setViewportSize({ width: 320, height: 568 })
+  const right = async (name: string) => {
+    assert.deepEqual(await cutOff(someone), [], name)
+    assert.deepEqual(await hiddenByBars(someone), [], name)
+    await someone.looksRight(name)
+  }
+  await page.getByRole('button', { name: 'Nova fatura' }).first().click()
+  const field = page.getByRole('combobox', { name: 'Para quem?' })
+  await field.fill('123456789')
+  await page.getByText('Nenhuma ficha tem o NIF 123 456 789.').waitFor()
+  const cut = await page.getByRole('option').evaluateAll((all) => all.filter((it) => it.scrollWidth > it.clientWidth + 1 || it.scrollHeight > it.clientHeight + 1).map((it) => it.textContent))
+  assert.deepEqual(cut, [])
+  await someone.looksRight('152-escolhas-do-nif')
+  await page.getByRole('option', { name: /^Particular/ }).click()
+  await page.getByRole('button', { name: 'É para uma atividade? Juntar nome e morada' }).waitFor()
+  await right('153-so-o-nif')
+  await page.getByRole('button', { name: 'É para uma atividade? Juntar nome e morada' }).click()
+  await page.getByRole('heading', { name: 'Dados do NIF 123 456 789' }).waitFor()
+  await right('154-e-para-uma-atividade')
+  await someone.leaves()
+})
+
 test('a postal code is never divided between two lines', async () => {
   const someone = await Someone.signedIn({ size: 'phone' })
   const { page } = someone
