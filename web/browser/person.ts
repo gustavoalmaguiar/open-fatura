@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { after, test } from 'node:test'
 import type { People, Person, Role } from '../src/contract/types.ts'
-import { address, close, first, others, password, SECRET, signsInElsewhere, Someone, type Company } from './place.ts'
+import { address, close, first, NOT_PAID, others, password, SECRET, signsInElsewhere, Someone, type Company } from './place.ts'
 
 after(close)
 
@@ -58,7 +58,7 @@ test('what someone may do changes at once, also with a session open', async () =
   await someone.title('Adelia Modelo')
   const now = await personOf(someone, 'adelia')
   assert.deepEqual([now.id, now.name, now.role], [person.id, 'Adelia Modelo', 'reader'])
-  const refused = await adelia.ask<{ code: string }>('PUT', `/app/companies/${first.id}/drafts/${crypto.randomUUID()}`, { series_id: await adelia.series('FT'), date: null, customer: 'final_consumer', lines: [] }, { 'If-None-Match': '*' })
+  const refused = await adelia.ask<{ code: string }>('PUT', `/app/companies/${first.id}/drafts/${crypto.randomUUID()}`, { series_id: await adelia.series('FT'), date: null, customer: 'final_consumer', lines: [], ...NOT_PAID }, { 'If-None-Match': '*' })
   assert.equal(refused.body.code, 'not_allowed')
   await adelia.leaves()
   await someone.leaves()

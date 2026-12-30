@@ -64,7 +64,12 @@ async function begins(someone: Someone, it: Document): Promise<void> {
 async function chooses(someone: Someone, to: Customer, label = 'Quem é o cliente certo?'): Promise<void> {
   const { page } = someone
   await page.getByRole('combobox', { name: label }).fill(to.name)
-  await page.getByRole('option', { name: new RegExp(`^${to.name}`) }).first().click()
+  const found = page.getByRole('option', { name: new RegExp(`^${to.name}`) })
+  await found.first().waitFor()
+  // Every journey asks the same server. With the first of two, the journey goes on with the record of another one.
+  const many = await found.count()
+  assert.equal(many, 1, `${many} customers begin with "${to.name}", and only one is of this journey. Give this one a name that no other has.`)
+  await found.click()
 }
 /** The first press on a button that is new in the page can be of the one before, and it doesn't count. */
 const presses = async (someone: Someone, name: string) => {
@@ -585,7 +590,7 @@ test('with the company stopped, it says why nothing can go out', async () => {
 test('if what changed can not be read, it says so, and never that what is there is how it is', async () => {
   const someone = await Someone.signedIn()
   const { page } = someone
-  const [wrong, right] = [await customer(someone, 'Vidreiro Trocado'), await customer(someone, 'Vidreiro Certo')]
+  const [wrong, right] = [await customer(someone, 'Calceteiro Trocado'), await customer(someone, 'Calceteiro Certo')]
   const it = await invoice(someone, wrong)
   await begins(someone, it)
   await page.getByLabel('Não, a fatura era para outro').check()
