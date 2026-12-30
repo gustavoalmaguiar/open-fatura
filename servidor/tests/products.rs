@@ -417,11 +417,13 @@ async fn whoever_sells_without_vat_now_has_no_rates_to_review() {
     assert_eq!(asks().await, Some(2027));
 }
 
-/// Every page asks it, so it can't take longer because no sale is about it.
+/// Every page asks it, so it can't take longer because of what a company sells.
 #[tokio::test]
 async fn asking_about_the_rates_reads_each_sale_once_at_most() {
     let mut it = setup().await;
     let id = it.company.product;
+    let other = create(&it, &product("O", "Outro", None, None)).await;
+    let taxed = sell(&mut it, other, "2026-11-01", REDUCED).await;
     let abroad = "tax_region = 'ES', vat_category = 'NOR', vat_percent = 21";
     let first = sell(&mut it, id, "2026-12-01", abroad).await;
     let mut admin = it.server.connect(ADMIN).await;
@@ -429,13 +431,9 @@ async fn asking_about_the_rates_reads_each_sale_once_at_most() {
         .execute("set session_replication_role = replica")
         .await
         .unwrap();
-    let thousands = 10_000;
+    let documents = "'id', lpad(to_hex(n), 32, '0'), 'number', n + 10, 'saved_at', now() + n * interval '1 second'";
     for (table, key, change) in [
-        (
-            "documents",
-            "id",
-            "'id', lpad(to_hex(n), 32, '0'), 'number', n + 10",
-        ),
+        ("documents", "id", documents),
         (
             "document_lines",
             "document_id",
@@ -444,39 +442,108 @@ async fn asking_about_the_rates_reads_each_sale_once_at_most() {
     ] {
         let copies = format!(
             "insert into {table}
-             select copy.* from (select * from {table} where {key} = '{first}') as one, generate_series(1, {thousands}) n,
+             select copy.* from (select * from {table} where {key} = '{first}') as one, generate_series(1, 10000) n,
                  jsonb_populate_record(null::{table}, to_jsonb(one) || jsonb_build_object({change})) as copy"
         );
         it.company.run(&mut admin, &copies).await.unwrap();
     }
-    let here = "update document_lines set tax_region = 'PT'";
-    let cancelled = "insert into cancellations (company_id, document_id, user_code, system_entry_date, saved_at, reason, content_hash)
-        select company_id, id, 'ana', now(), now(), 'x', sha256('x') from documents";
-    // All of them abroad, and then here and cancelled. Every one is read then, and none of them stands.
-    for (what, sql, most) in [
-        ("abroad", None, 3000),
-        ("cancelled", Some([here, cancelled]), 200_000),
+    // All of them long ago, whatever the year of the test.
+    let old = "update document_lines set tax_point_date = '2025-06-01'";
+    it.company.run(&mut admin, old).await.unwrap();
+    let year = "select extract(year from now() at time zone 'Europe/Lisbon')::integer";
+    let year: i32 = it.company.get(&mut admin, year).await;
+    let cancel = |which: &str| {
+        format!(
+            "insert into cancellations (company_id, document_id, user_code, system_entry_date, saved_at, reason, content_hash)
+             select company_id, id, 'ana', now(), now(), 'x', sha256('x') from documents where id {which} '{taxed}'"
+        )
+    };
+    let none =
+        "vat_category = 'ISE', vat_percent = 0, exemption_code = 'M07', exemption_mention = 'x'";
+    let clinic = format!(
+        "update document_lines set tax_region = 'PT', {none} where document_id <> '{taxed}'"
+    );
+    let here = format!(
+        "update document_lines set {REDUCED}, exemption_code = null, exemption_mention = null where document_id <> '{taxed}'"
+    );
+    for (what, sql, expected, most) in [
+        (
+            "one product with VAT, and all the others abroad",
+            vec![],
+            Some(year),
+            5000,
+        ),
+        (
+            "the same, and all the others without VAT",
+            vec![clinic],
+            Some(year),
+            5000,
+        ),
+        ("nothing with VAT", vec![cancel("=")], None, 5000),
+        // Each one is read, and nothing stands.
+        (
+            "all of it cancelled",
+            vec![here, cancel("<>")],
+            None,
+            100_000,
+        ),
     ] {
-        for sql in sql.into_iter().flatten() {
-            it.company.run(&mut admin, sql).await.unwrap();
+        for sql in sql {
+            it.company.run(&mut admin, &sql).await.unwrap();
         }
         admin.execute("vacuum analyze").await.unwrap();
         let pool = it.server.pool_of(APP, 1).await;
         let access = Access::new(pool.clone(), SessionLimits::default())
             .await
             .unwrap();
-        // The first one also reads what every connection needs.
         for _ in 0..2 {
             let before = it.rows_read_by(&pool).await;
             let card = access
                 .company(it.company.id, &it.company.chefe)
                 .await
                 .unwrap();
-            assert_eq!(card.rates_to_review, None);
             let read = it.rows_read_by(&pool).await - before;
+            assert_eq!(card.rates_to_review, expected, "{what}");
             assert!((1..most).contains(&read), "{what}: {read}");
         }
     }
+}
+
+/// Someone finds many old invoices of when the company had no VAT. They are the newest ones, and not the last sales.
+#[tokio::test]
+async fn old_invoices_that_were_recovered_hide_no_rates() {
+    let mut it = setup().await;
+    let id = it.company.product;
+    let taxed = sell(&mut it, id, "2026-12-01", REDUCED).await;
+    let mut admin = it.server.connect(ADMIN).await;
+    admin
+        .execute("set session_replication_role = replica")
+        .await
+        .unwrap();
+    for (table, key, change) in [
+        (
+            "documents",
+            "id",
+            "'id', lpad(to_hex(n), 32, '0'), 'number', n + 10, 'saved_at', now() + n * interval '1 second',
+                 'date', '2020-01-01', 'recovers_number', 'FT Z/' || n, 'recovers_atcud', 'ABCD1234-' || n",
+        ),
+        (
+            "document_lines",
+            "document_id",
+            "'document_id', lpad(to_hex(n), 32, '0'), 'vat_category', 'ISE', 'vat_percent', 0, 'exemption_code', 'M10',
+                 'exemption_mention', 'x'",
+        ),
+    ] {
+        let copies = format!(
+            "insert into {table}
+             select copy.* from (select * from {table} where {key} = '{taxed}') as one, generate_series(1, 301) n,
+                 jsonb_populate_record(null::{table}, to_jsonb(one) || jsonb_build_object({change})) as copy"
+        );
+        it.company.run(&mut admin, &copies).await.unwrap();
+    }
+    let asks = "select vat_rates_to_review('2027-02-01')";
+    let asks: Option<i32> = it.company.get(&mut admin, asks).await;
+    assert_eq!(asks, Some(2027));
 }
 
 /// Someone saves the record while it's being read. What it says and what the product has are from the same moment.
@@ -595,6 +662,23 @@ async fn a_page_reads_few_sales_whatever_was_sold() {
             assert!((1..5000).contains(&read), "{name}: {read} the time {time}");
         }
     }
+    // It isn't among the newest any more, and has thousands of sales. Its record says all, so nobody looks for them.
+    let replaced = format!(
+        "update document_lines set product_id = '{rarely}' where document_id in (
+             select id from documents order by saved_at desc limit 500
+         )"
+    );
+    it.company.run(&mut admin, &replaced).await.unwrap();
+    let filled = format!(
+        "update products set usual_price = 5, usual_vat_category = 'NOR' where id = '{often}'"
+    );
+    it.company.run(&mut admin, &filled).await.unwrap();
+    admin.execute("vacuum analyze").await.unwrap();
+    let before = it.rows_read_by(&pool).await;
+    let read = issuer.product(company, ana, often).await.unwrap();
+    assert_eq!(read.price, price("5", Record, None));
+    let read = it.rows_read_by(&pool).await - before;
+    assert!((1..5000).contains(&read), "{read}");
 }
 
 /// Whoever looks at a product without a VAT knows if it was never sold, or if its sales say nothing.
@@ -641,7 +725,7 @@ async fn the_last_sale_is_the_same_as_after_reading_all_of_them() {
     let mut admin = it.server.connect(ADMIN).await;
     let function = "select pg_get_functiondef('newest_documents'::regproc)";
     let function: String = it.company.get(&mut admin, function).await;
-    assert!(function.contains("limit 300"));
+    assert!(function.contains("limit 300") && function.contains("< 300"));
     let products = "insert into products (company_id, id, code, kind, description, unit)
         select current_company(), lpad(to_hex(n), 32, '0')::uuid, n, 'P', 'Artigo', 'h' from generate_series(1, 9) n";
     it.company.run(&mut admin, products).await.unwrap();
@@ -763,7 +847,7 @@ async fn the_last_sale_is_the_same_as_after_reading_all_of_them() {
         // Without it, Postgres makes a plan for empty tables, and takes minutes.
         admin.execute("analyze").await.unwrap();
         for newest in [1, 2, 5, 20, 60, 300] {
-            let fewer = function.replace("limit 300", &format!("limit {newest}"));
+            let fewer = function.replace("300", &newest.to_string());
             admin.execute(sqlx::AssertSqlSafe(fewer)).await.unwrap();
             // The proposal doesn't look in the newest ones first, so once is enough.
             let proposed = (newest == 5).then_some(("proposed", &proposed));

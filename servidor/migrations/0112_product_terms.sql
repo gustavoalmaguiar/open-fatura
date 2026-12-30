@@ -5,7 +5,7 @@
 -- The first is for the sales of the products of a page. The second lets the question of January see if anything was taxed
 -- before a day, without reading every sale.
 create index document_lines_of_product on document_lines (company_id, product_id) where corrects_line is null;
-create index document_lines_taxed on document_lines (company_id, tax_point_date)
+create index document_lines_taxed on document_lines (company_id, tax_point_date) include (product_id)
     where vat_category in ('RED', 'INT', 'NOR') and tax_region in ('PT', 'PT-AC', 'PT-MA');
 
 -- What was sold and still stands, in any document: not what was cancelled, and not what has nothing left. As in
@@ -109,9 +109,9 @@ create function last_price_sales(p_products uuid[], p_documents uuid[]) returns 
 $$;
 
 -- The newest documents, and since when they are. What is sold every day has its last sale here, and nobody has to read the
--- others: no sale in an older document can be newer than `since`.
+-- others: no sale in an older document can be newer than `since`. Without older ones, any sale here is.
 create function newest_documents(out documents uuid[], out since timestamptz) language sql stable as $$
-    select array_agg(n.id), min(n.saved_at) from (
+    select array_agg(n.id), case when count(*) < 300 then '-infinity' else min(n.saved_at) end from (
         select d.id, d.saved_at from documents d where d.company_id = current_company()
         order by d.saved_at desc, d.series_id desc, d.number desc limit 300
     ) n
@@ -124,37 +124,38 @@ create function vat_of_products(p_products uuid[], p_customer_reasons text[]) re
 ) language plpgsql stable as $$
 declare
     newest record;
-    recent uuid[];
-    rest uuid[] := p_products;
-    to_ask uuid[];
+    recent uuid[] := '{}';
+    rest uuid[];
 begin
+    -- The sales of whoever has it in the record don't matter.
     if p_products is not null then
-        newest := newest_documents();
-        recent := array(
-            select s.product_id from last_vat_sales(p_products, newest.documents, p_customer_reasons) s
-            where s.says = 'last_sale' and s.sold_at > newest.since
+        rest := array(
+            select p.id from products p
+            where p.company_id = current_company() and p.id = any(p_products) and p.usual_vat_category is null
         );
-        rest := array(select i from unnest(p_products) i where i <> all(recent));
-        return query select p.id, coalesce(p.usual_vat_category, s.vat_category),
-                case when p.usual_vat_category is null then s.says else 'record' end,
-                case when p.usual_vat_category is null then s.sold_on end
-            from products p join last_vat_sales(recent, newest.documents, p_customer_reasons) s on s.product_id = p.id
-            where p.company_id = current_company();
-    end if;
-    to_ask := rest;
-    if rest is null and not exists (
+    elsif not exists (
         select from products p
         where p.company_id = current_company() and p.usual_vat_category is null and p.has_documents
     ) then
-        -- Every record says it, so nobody reads the sales.
-        to_ask := '{}';
+        rest := '{}';
+    end if;
+    newest := newest_documents();
+    if rest <> '{}' then
+        recent := array(
+            select s.product_id from last_vat_sales(rest, newest.documents, p_customer_reasons) s
+            where s.says = 'last_sale' and s.sold_at > newest.since
+        );
+        rest := array(select i from unnest(rest) i where i <> all(recent));
     end if;
     return query select p.id, case when p.usual_vat_category is not null then p.usual_vat_category
                 when s.says = 'last_sale' then s.vat_category end,
             case when p.usual_vat_category is null then s.says else 'record' end,
             case when p.usual_vat_category is null then s.sold_on end
-        from products p left join last_vat_sales(to_ask, null, p_customer_reasons) s on s.product_id = p.id
-        where p.company_id = current_company() and (rest is null or p.id = any(rest));
+        from products p left join (
+            select * from last_vat_sales(recent, newest.documents, p_customer_reasons)
+            union all select * from last_vat_sales(rest, null, p_customer_reasons)
+        ) s on s.product_id = p.id
+        where p.company_id = current_company() and (p_products is null or p.id = any(p_products));
 end $$;
 
 -- The same for the price, without VAT and before the discount. The last sale may have been in another unit, and then its
@@ -167,10 +168,14 @@ declare
     recent uuid[];
     rest uuid[];
 begin
-    recent := array(
-        select s.product_id from last_price_sales(p_products, newest.documents) s where s.sold_at > newest.since
+    rest := array(
+        select p.id from products p
+        where p.company_id = current_company() and p.id = any(p_products) and p.usual_price is null
     );
-    rest := array(select i from unnest(p_products) i where i <> all(recent));
+    recent := array(
+        select s.product_id from last_price_sales(rest, newest.documents) s where s.sold_at > newest.since
+    );
+    rest := array(select i from unnest(rest) i where i <> all(recent));
     return query select p.id, coalesce(p.usual_price, s.unit_price), case when p.usual_price is null then s.sold_on end
         from products p left join (
             select * from last_price_sales(recent, newest.documents) union all select * from last_price_sales(rest, null)
@@ -184,17 +189,21 @@ create function reasons_of_customers() returns text[] language sql immutable
         'M05', 'M16', 'M30', 'M31', 'M32', 'M33', 'M34', 'M35', 'M40', 'M41', 'M42', 'M43', 'M44', 'M46'
     ];
 
--- Whether a product was sold with a rate before a day, whatever its notes did.
-create function was_taxed_before(p_product uuid, p_day date) returns boolean language sql stable
-    return exists (
-        select from document_lines l
-        where l.company_id = current_company() and l.product_id = p_product and l.corrects_line is null
+-- The products with an empty record that were sold with a rate before a day, whatever their notes did. Only some of them if
+-- `p_products` isn't null.
+create function taxed_before(p_products uuid[], p_day date) returns table (product_id uuid) language sql stable as $$
+    select p.id from products p
+    where p.company_id = current_company() and p.usual_vat_category is null and p.id in (
+        select l.product_id from document_lines l
+        where l.company_id = current_company() and (p_products is null or l.product_id = any(p_products))
+            and l.corrects_line is null
             and l.vat_category in ('RED', 'INT', 'NOR') and l.tax_region in ('PT', 'PT-AC', 'PT-MA')
             and l.tax_point_date < p_day and not exists (
                 select from cancellations x
                 where x.company_id = current_company() and x.document_id = l.document_id
             )
-    );
+    )
+$$;
 
 -- The same as before, and also if something was sold with one of these rates before the year started, and still is sold
 -- with one: its record doesn't say which it has, and its last sale does. The day is the one that decides the rate.
@@ -210,6 +219,7 @@ declare
     its_start date := make_date(this_year, 1, 1);
     newest record;
     reason text;
+    recent uuid[];
 begin
     if zone is null or exists (
         select from audit_log
@@ -223,6 +233,7 @@ begin
     end if;
     newest := newest_documents();
     select s.exemption_code into reason from standing_sales(newest.documents) s
+        where s.sold_at > newest.since
         order by s.sold_at desc, s.saved_at desc, s.series_id desc, s.number desc, s.line_number limit 1;
     if reason = 'M10' then
         return null;
@@ -245,16 +256,17 @@ begin
         return null;
     end if;
     -- What is sold now nearly always says it.
+    recent := array(
+        select s.product_id from last_vat_sales(null, newest.documents, reasons_of_customers()) s
+        where s.sold_at > newest.since and s.says = 'last_sale' and s.vat_category in ('RED', 'INT', 'NOR')
+    );
+    if exists (select from taxed_before(recent, its_start)) then
+        return this_year;
+    end if;
+    -- If not, only the products that ever had one: whoever sells nearly everything without VAT has few of them.
     if exists (
-        select from last_vat_sales(null, newest.documents, reasons_of_customers()) s
-            join products p on p.company_id = current_company() and p.id = s.product_id
-        where s.sold_at > newest.since and p.usual_vat_category is null and s.says = 'last_sale'
-            and s.vat_category in ('RED', 'INT', 'NOR') and was_taxed_before(s.product_id, its_start)
-    ) or exists (
-        select from last_vat_sales(null, null, reasons_of_customers()) s
-            join products p on p.company_id = current_company() and p.id = s.product_id
-        where p.usual_vat_category is null and s.says = 'last_sale' and s.vat_category in ('RED', 'INT', 'NOR')
-            and was_taxed_before(s.product_id, its_start)
+        select from last_vat_sales(array(select b.product_id from taxed_before(null, its_start) b), null, reasons_of_customers()) s
+        where s.says = 'last_sale' and s.vat_category in ('RED', 'INT', 'NOR')
     ) then
         return this_year;
     end if;

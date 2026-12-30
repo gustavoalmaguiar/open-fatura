@@ -666,7 +666,7 @@ Em janeiro, o Orçamento do Estado pode passar produtos de uma taxa para outra. 
 |---|---|
 | Quem só emite (`member`) | Sempre `null`: não corrige fichas, e não é a ele que se pede |
 | Uma empresa sem nenhum artigo de antes deste ano com a taxa reduzida, a intermédia ou a normal, na ficha ou, se ela não a disser, na última venda | `null`: quem só vende sem IVA não tem nada para rever |
-| Uma empresa que passou a vender ao abrigo do artigo 53.º | `null`, também se antes vendia com IVA |
+| Uma empresa que passou a vender ao abrigo do artigo 53.º | `null`, também se antes vendia com IVA ou tem fichas com taxa. Se deixar esse regime, só volta a ser perguntada depois da primeira fatura com IVA |
 | Uma empresa parada | `null`, até voltar a trabalhar |
 | Um administrador, ou quem só consulta, a partir de 1 de janeiro | O ano, até alguém o rever. A hora é a da empresa: nos Açores começa uma hora depois |
 | Quem só volta em março, ou anos depois | O ano em que está, e nunca os que passaram |
