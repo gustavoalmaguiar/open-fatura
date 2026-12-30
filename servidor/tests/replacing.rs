@@ -984,6 +984,34 @@ async fn receipts_and_debit_notes_keep_the_invoice_as_it_is() {
     );
 }
 
+/// The new one would be owed, and the customer already paid.
+#[tokio::test]
+async fn an_invoice_receipt_stays_as_it_is() {
+    let mut it = wrong().await;
+    let series = it.it.company.add_series(&mut it.it.app, "FR", "R").await;
+    let draft = it.it.company.draft(&mut it.it.app).await;
+    let paid = format!(
+        "update drafts set series_id = '{series}'; update draft_lines set tax_point_date = null;
+         insert into draft_payments (company_id, draft_id, line_number, mechanism)
+             select company_id, id, 1, 'NU' from drafts"
+    );
+    run(&mut it.it, &paid).await;
+    // The customer still owes the other one, of the same amount.
+    let other_money = [open_fatura_servidor::DocumentWarning::MayPayInvoice];
+    let paid = it.it.try_issue_confirming(draft, &other_money).await;
+    it.invoice = paid.unwrap();
+    let content = it.content();
+    let check = it.check(&content).await;
+    let expected = [("invoice_receipt_stays", "invoice_id", "")];
+    assert_eq!(told(&check), expected);
+    let result = it.try_issue(Uuid::now_v7(), &content, &check.fingerprint, &[]);
+    let result = result.await;
+    assert!(
+        matches!(result, Err(ReplacementError::Invalid(_))),
+        "{result:?}"
+    );
+}
+
 /// Without the note, the sale would have two invoices.
 #[tokio::test]
 async fn what_came_before_stays_while_the_new_one_counts() {
@@ -1492,6 +1520,15 @@ async fn the_database_refuses_what_is_not_the_same_sale() {
                 it.invoice.id
             )),
             "only the credit notes of the wrong invoice",
+        ),
+        // It was paid, and this one says nothing of that.
+        (
+            format!(
+                "update documents set document_number = 'FR A/1' where id = '{}'; {}",
+                it.invoice.id,
+                head("replaces_document_number = 'FR A/1'")
+            ),
+            "only an invoice takes the place",
         ),
         (
             head("replaces_document_number = 'FT A/9'"),

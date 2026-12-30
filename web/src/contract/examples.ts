@@ -966,6 +966,7 @@ export const examples = {
       "original_printed": false,
       "outstanding": "591.48",
       "outstanding_in_debit_notes": "0.00",
+      "payments": [],
       "replaced_by": null,
       "replaces": null,
       "series_id": "01980000-0000-7000-9000-000000000001",
@@ -997,7 +998,9 @@ export const examples = {
       },
       "training": true,
       "user_code": "ana",
-      "withheld": null
+      "waives_withholding": false,
+      "withheld": null,
+      "withholdings": []
     },
     "body": {
       "confirmed": [
@@ -1136,6 +1139,7 @@ export const examples = {
       "original_printed": true,
       "outstanding": null,
       "outstanding_in_debit_notes": null,
+      "payments": [],
       "replaced_by": null,
       "replaces": null,
       "series_id": "01980000-0000-7000-9000-000000000002",
@@ -1160,7 +1164,9 @@ export const examples = {
       },
       "training": true,
       "user_code": "ana",
-      "withheld": null
+      "waives_withholding": false,
+      "withheld": null,
+      "withholdings": []
     },
     "body": null,
     "path": "/app/companies/01980000-0000-7000-8000-000000000001/documents/01980000-0000-7000-a000-000000000002",
@@ -1383,6 +1389,7 @@ export const examples = {
         "original_printed": false,
         "outstanding": "221.40",
         "outstanding_in_debit_notes": "0.00",
+        "payments": [],
         "replaced_by": null,
         "replaces": {
           "date": "2026-12-20",
@@ -1411,7 +1418,9 @@ export const examples = {
         },
         "training": true,
         "user_code": "ana",
-        "withheld": null
+        "waives_withholding": false,
+        "withheld": null,
+        "withholdings": []
       },
       "note": {
         "atcud": "EFGH5678-3",
@@ -1462,6 +1471,7 @@ export const examples = {
         "original_printed": false,
         "outstanding": null,
         "outstanding_in_debit_notes": null,
+        "payments": [],
         "replaced_by": null,
         "replaces": null,
         "series_id": "01980000-0000-7000-9000-000000000002",
@@ -1486,7 +1496,9 @@ export const examples = {
         },
         "training": true,
         "user_code": "ana",
-        "withheld": null
+        "waives_withholding": false,
+        "withheld": null,
+        "withholdings": []
       }
     },
     "body": {

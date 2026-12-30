@@ -26,6 +26,13 @@ pub enum DocumentWarning {
     /// The draft came with a copy of the database, and may have been issued after the copy was made. Issuing it again
     /// would charge the customer twice.
     FromACopy,
+    /// An invoice-receipt with a date after the day of the sale and of the payment. It was due on that day (Código do IVA,
+    /// article 36(1)(c)).
+    PaidEarlier,
+    /// The customer owes an invoice of the same amount. Our choice, as the next one.
+    MayPayInvoice,
+    /// There is already another invoice-receipt or a receipt with the same money of this customer.
+    RepeatedPayment,
 }
 
 impl DocumentWarning {
@@ -46,6 +53,9 @@ impl DocumentWarning {
             ProblemCode::ClockBehind => Some(Self::ClockBehind),
             ProblemCode::UnusualVatRate => Some(Self::UnusualVatRate),
             ProblemCode::FromACopy => Some(Self::FromACopy),
+            ProblemCode::PaidEarlier => Some(Self::PaidEarlier),
+            ProblemCode::MayPayInvoice => Some(Self::MayPayInvoice),
+            ProblemCode::RepeatedPayment => Some(Self::RepeatedPayment),
             _ => None,
         }
     }

@@ -299,6 +299,11 @@ async fn refuses_what_does_not_match_the_duplicate() {
             with(|it| it.number = "NC A/2".into()),
             OriginalError::OtherType,
         ),
+        // Its duplicate also says how it was paid, and nobody writes that yet.
+        (
+            with(|it| it.number = "FR A/2".into()),
+            OriginalError::OtherType,
+        ),
         (
             with(|it| it.number = "FT A/3".into()),
             OriginalError::WrongAtcud,

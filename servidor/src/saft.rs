@@ -703,8 +703,13 @@ async fn for_each_document(
                 let payments = payments.map_or_else(Vec::new, |Json(it)| it.concat());
                 let payments = payments_in_saft(&payments)?;
                 let invoice = |invoice: &Invoice<'_>| {
+                    // The ones of an invoice-receipt are its own, and no receipt settles it.
+                    let payments = match invoice.payments {
+                        [] => &payments,
+                        of_itself => of_itself,
+                    };
                     then(Listed::Here(&Invoice {
-                        payments: &payments,
+                        payments,
                         ..*invoice
                     }))
                 };
@@ -835,6 +840,9 @@ pub(crate) fn with_invoice<T>(
                 .transpose()?,
         });
     }
+    // A cancelled one keeps them, because nothing changes besides its status (AT, frequently asked question 2798).
+    let payments = payments_in_saft(&document.payments)?;
+    let withholdings = document.withholdings_in_saft()?;
     then(&Invoice {
         number: &document.document_number,
         atcud: &document.atcud,
@@ -864,8 +872,8 @@ pub(crate) fn with_invoice<T>(
         customer_id: &document.customer_code,
         lines: &invoice_lines,
         totals,
-        payments: &[],
-        withholdings: &[],
+        payments: &payments,
+        withholdings: &withholdings,
     })
 }
 

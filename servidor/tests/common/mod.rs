@@ -1571,6 +1571,16 @@ pub fn message(error: sqlx::Error) -> String {
     error.as_database_error().unwrap().message().to_string()
 }
 
+/// The hash of a document, as someone who knows this code would work it out.
+pub fn document_hash(document: &Document) -> String {
+    let content = Document {
+        content_hash: String::new(),
+        ..document.clone()
+    };
+    let hash = Sha256::digest(serde_json::to_vec(&content).unwrap());
+    hash.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
 /// The hash of a cancellation, as someone who knows this code would work it out.
 pub fn cancellation_hash(cancellation: &Cancellation) -> String {
     let content = Cancellation {

@@ -1141,6 +1141,15 @@ pub enum Warning {
     /// Only when issuing a draft that came with a copy of the database that was put back: it may have been issued after
     /// the copy was made.
     FromACopy,
+    /// Only in an invoice-receipt, as the next two: the sale and the payment were before the date of the document. It was
+    /// due on that day (Código do IVA, article 36(1)(c)).
+    PaidEarlier,
+    /// Our choice: the customer owes an invoice or a debit note of the same amount. If it's that money, the sale would be
+    /// invoiced twice. It looks at the last 200 documents of the customer.
+    MayPayInvoice,
+    /// Our choice: there is already a receipt or another invoice-receipt of this customer, that still counts, with the
+    /// same amount received and a payment on the same day. It looks at the last 200 of each. Never asked of a final consumer.
+    RepeatedPayment,
     /// Only when issuing a receipt, and our choice: there is already another one, that still counts, with
     /// the same document, the same amount in its line and the same date in some payment. Without payments,
     /// it's the date of the receipt. Asking again with the same identifier never gives this.
@@ -1341,7 +1350,7 @@ pub struct Document {
     /// What the credit notes and the receipts have above the total. The program doesn't know if it was
     /// already given back.
     pub to_return: Option<Decimal>,
-    /// The tax that the customer withheld of this invoice, in the receipts that count. `null` if they withheld nothing, and never
+    /// The tax that the customer withheld of this invoice, in the receipts that count or in the invoice-receipt itself. `null` if they withheld nothing, and never
     /// zero.
     /// Whoever sold never received it, and it's in `to_return` as if they had. So nobody gives it back without asking an
     /// accountant: how it's put right depends on what the customer did with it, and the program doesn't know that.
@@ -1351,10 +1360,24 @@ pub struct Document {
     /// What is still to be received in all the debit notes of this invoice, as in `InvoiceAfter`. Each one is received by
     /// itself, and isn't in `outstanding`. The screen never adds them up. `null` in a note, and in what was cancelled.
     pub outstanding_in_debit_notes: Option<Decimal>,
+    /// How it was paid, only in an invoice-receipt (`FR`), as the next two. With what was withheld, it gives the total.
+    pub payments: Vec<Payment>,
+    pub withholdings: Vec<DocumentWithholding>,
+    /// As in `ReceiptContent`.
+    pub waives_withholding: bool,
     /// `null` if it still counts. Whoever shows a cancelled one has to say so.
     pub cancellation: Option<Cancellation>,
     /// Someone already asked for the PDF, so the next one won't be the original.
     pub original_printed: bool,
+}
+
+/// As [`Withholding`], but it's always of the document that has it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct DocumentWithholding {
+    pub kind: WithholdingKind,
+    pub description: String,
+    pub amount: Decimal,
 }
 
 /// As it was printed, even if the customer changed since then.
