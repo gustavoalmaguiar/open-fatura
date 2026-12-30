@@ -50,6 +50,8 @@ pub struct Customer<'a> {
     /// `Consumidor final` for final consumers.
     pub name: &'a str,
     pub address: Address<'a>,
+    /// The file has to have it if the program knows it (Portaria n.º 302/2016, annex I, 1(d) and 2.2.10).
+    pub email: Option<&'a str>,
     /// Whether there is a self-billing agreement with this customer.
     pub self_billing: bool,
 }

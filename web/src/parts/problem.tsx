@@ -65,6 +65,8 @@ export const whoActs: Record<Code, Who> = {
   other_entry: 'person',
   invalid_period: 'person',
   nothing_to_export: 'person',
+  year_takes_too_long: 'person',
+  month_takes_too_long: 'installation',
   company_unavailable: 'installation',
   second_copy_stopped: 'installation',
 }
