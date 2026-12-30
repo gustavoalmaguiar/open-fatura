@@ -25,6 +25,11 @@ macro_rules! codes {
             pub fn detail(self) -> &'static str {
                 match self { $(Self::$name => $detail,)* }
             }
+
+            /// Whoever runs the server has to look for this request in the log, so the person gets its number.
+            pub fn has_support_id(self) -> bool {
+                matches!(self, Self::InternalError | Self::MonthTakesTooLong)
+            }
         }
     };
 }
@@ -99,6 +104,10 @@ codes! {
     /// There is no empty file, or someone could send it to the AT. A company that issued nothing says so in another
     /// way (Decreto-Lei n.º 198/2012, article 3(9)).
     NothingToExport 409 "Não há documentos neste período, por isso não há ficheiro. Se a empresa não passou mesmo nenhuma fatura durante um mês, nem noutro programa, tem de o dizer à AT no Portal das Finanças, no prazo da comunicação mensal.",
+    /// Making the file of a whole year took more than the time there is for it. Almost always the company has many
+    /// documents. A file of each month is allowed when the size asks for it (Portaria n.º 302/2016, annex I, 1(i), and AT,
+    /// frequently asked question 2740).
+    YearTakesTooLong 409 "O ficheiro do ano inteiro demorou demais, e o programa desistiu dele. Em princípio, é por haver muitos documentos. Peça um mês de cada vez: quando é pelo tamanho, a AT aceita um ficheiro por mês. Guarde-os todos, sem os juntar num só.",
     /// Someone already made another invoice in the place of this one, or this identifier was used for something
     /// else. Read the wrong invoice again: `replaced_by` says which one it is. It's only a refusal if what was sent
     /// isn't the same.
@@ -141,6 +150,9 @@ codes! {
     /// Postgres waits for another machine to also have each document, and that machine stopped. Nothing is saved until
     /// it comes back, and everything can still be seen. Like `TryAgain`, it says nothing about an earlier request.
     SecondCopyStopped 503 "Este pedido não foi feito. Enquanto a cópia noutra máquina estiver parada, nada se grava, para não se perderem documentos. Avise quem gere este programa e, depois, repita-o tal como estava.",
+    /// The file of a single month took too long too. Each file starts by checking every document of the company, so
+    /// there is nothing smaller to ask for.
+    MonthTakesTooLong 503 "O ficheiro deste mês demorou demais, e o programa desistiu dele. Tente outra vez mais tarde. Se voltar a acontecer, avise quem gere este programa: a empresa pode já ter documentos demais para este servidor.",
     /// Only a new signature can fail like this. This request used no number, and can be made again.
     SigningUnavailable 503 "Não foi possível assinar o documento. Tente outra vez.",
 }
