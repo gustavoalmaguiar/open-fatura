@@ -92,7 +92,7 @@ export function CorrectScreen({ id, why }: { id: string; why: Why | null }) {
   if (canWrite && why && whys.includes(why)) {
     const onBack = () => goBackTo({ at: 'correct', company, id, why: null })
     if (why === 'data' || why === 'mistake' || why === 'exemption') return <Cancel key={why} subject={subject} why={why} onBack={onBack} onReload={reload} />
-    if (why === 'unpaid') return <Unpaid number={number} onBack={onBack} />
+    if (why === 'unpaid') return <Unpaid of={document} onBack={onBack} />
     if (known) return <NoteForm key={why} document={document} start={known} why={why} onBack={onBack} />
   }
   return (
@@ -128,13 +128,17 @@ export function CorrectScreen({ id, why }: { id: string; why: Why | null }) {
 }
 
 /** It isn't a reason to correct anything, but whoever has this problem looks for it here. */
-function Unpaid({ number, onBack }: { number: string; onBack: () => void }) {
+function Unpaid({ of: { id, kind, document_number }, onBack }: { of: Document; onBack: () => void }) {
+  const { company } = usePlaceOf()
+  // It says that it's paid, so without the money it's wrong.
+  const saysPaid = kind === 'FR'
   return (
     <main className="page narrow">
       <Title>{t.correct.unpaid.title}</Title>
-      <p>{t.correct.unpaid.text(number)}</p>
-      <p>{t.correct.unpaid.vat}</p>
+      {saysPaid ? <p>{t.received.didNotCome}</p> : <p>{t.correct.unpaid.text(document_number)}</p>}
+      {!saysPaid && <p>{t.correct.unpaid.vat}</p>}
       <p className="actions">
+        {saysPaid && <Button onClick={() => go({ at: 'correct', company, id, why: 'data' })}>{t.received.cancelIt}</Button>}
         <Button onClick={onBack}>{t.common.back}</Button>
       </p>
     </main>

@@ -55,7 +55,8 @@ export function useAttention(draft: OpenDraft, state: OpenState, doubts: readonl
     if (wasTried) return true
     return !it.isMissing && !(halfWritten.includes(it) && (it.at === focused || it.at === at.date))
   })
-  const errorAt = (id: string) => shown.find((it) => it.at === id)?.text ?? null
+  const errorsAt = (id: string) => shown.filter((it) => it.at === id).map((it) => it.text)
+  const errorAt = (id: string) => errorsAt(id)[0] ?? null
   const odds = oddsOf(state, doubts).filter((it) => it.at !== typing)
   const isOddAt = (id: string) => errorAt(id) === null && odds.some((it) => it.at === id)
 
@@ -63,7 +64,7 @@ export function useAttention(draft: OpenDraft, state: OpenState, doubts: readonl
     if (wasTried && isCurrent && problems.length === 0) draft.setTried(false)
   })
 
-  return { typing, setTyping, arrive, leave, halfWritten, shown, errorAt, odds, isOddAt }
+  return { typing, setTyping, arrive, leave, halfWritten, shown, errorAt, errorsAt, odds, isOddAt }
 }
 
 export type Attention = ReturnType<typeof useAttention>

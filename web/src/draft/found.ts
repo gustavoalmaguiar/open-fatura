@@ -5,8 +5,9 @@ import type { Decimal, FieldProblem, SaveDraft, SaveDraftLine } from '../contrac
 import { readNumber } from '../numbers.ts'
 import { t } from '../texts/index.ts'
 import type { Doubt } from './compare.ts'
-import { contentOf, isSameCustomer, isSameIn, isSameLine, PRICE_PLACES, QUANTITY_PLACES, type Written } from './content.ts'
+import { contentOf, isSameCustomer, isSameIn, isSameLine, isSameReceived, PRICE_PLACES, QUANTITY_PLACES, type Written } from './content.ts'
 import type { Checked, OpenState } from './open.ts'
+import { isAllOfIt } from './received.ts'
 
 /** The `id` of a field in the page. */
 export const at = {
@@ -14,8 +15,11 @@ export const at = {
   date: 'date',
   series: 'series',
   newLine: 'new-line',
+  received: 'received',
   /** The notice of a company that stopped, when this may already be out. */
   stopped: 'stopped',
+  /** What two people changed, and one has to choose. */
+  conflict: 'conflict',
   line: (field: LinePlace, key: string) => `${field}-${key}`,
 }
 export type LinePlace = 'description' | 'quantity' | 'price' | 'vat' | 'exemption' | 'actions'
@@ -60,8 +64,13 @@ type Place = { at: string; text: string }
 
 /** `null` if the person already changed what this is about. */
 function placeOf(problem: FieldProblem, checked: Checked, now: SaveDraft, written: Written): Place | null {
-  const { line, field, code, detail } = problem
+  const { line, field, code, detail, pointer } = problem
   const { missing } = t.problem
+  if (/^\/(payments|withholdings|waives_withholding)/.test(pointer) || code === 'only_in_invoice_receipts') {
+    // The days of the lines count too: they have to be the ones of the payment.
+    const isSame = isSameReceived(checked.content, now) && checked.content.date === now.date && JSON.stringify(checked.content.lines) === JSON.stringify(now.lines)
+    return isSame ? { at: at.received, text: detail } : null
+  }
   if (line !== null) {
     const key = checked.keys[line - 1]
     const index = written.lines.findIndex((it) => it.key === key)
@@ -92,14 +101,33 @@ function placeOf(problem: FieldProblem, checked: Checked, now: SaveDraft, writte
   return { at: at.newLine, text: detail }
 }
 
+/** Of how it was paid, what only this page knows: a part of the total never goes in the draft, and what is half written goes as nothing. */
+export function unsaidOf({ received, wrongReceived }: Written, gross: Decimal | null, asksReceived: boolean, asksSeries: boolean): Found | null {
+  const [first] = wrongReceived
+  if (first) return { at: at.received, text: t.receive.wrong[first.why], isMissing: first.why === 'empty' || first.why === 'choose' || first.why === 'sure' }
+  if (asksReceived && received === null) return { at: at.received, text: t.received.missing, isMissing: true }
+  if (asksSeries) return { at: at.series, text: t.received.whichSeries, isMissing: false }
+  if (received?.is === 'part' && isAllOfIt(received.amount, gross)) return { at: at.received, text: t.received.isAll, isMissing: false }
+  return null
+}
+
+/** The page says it better: what isn't understood goes to the server as nothing. */
+const isSaidHere = ({ code, pointer }: FieldProblem, { wrongReceived }: Written, asksSeries: boolean): boolean => {
+  if (code !== 'required') return false
+  // They did say how it was paid. What is missing is the series of an invoice.
+  if (asksSeries && pointer === '/payments') return true
+  return wrongReceived.some((it) => pointer.startsWith(`/${it.at.split('/').slice(0, 2).join('/')}/`))
+}
+
 /** What is wrong, in the order of the page. */
-export function problemsOf(state: Pick<OpenState, 'checked' | 'written' | 'saving' | 'revision'> & Partial<Pick<OpenState, 'mayBeOut'>>): Found[] {
+export function problemsOf(state: Pick<OpenState, 'checked' | 'written' | 'saving' | 'revision'> & Partial<Pick<OpenState, 'asksReceived' | 'asksSeries' | 'mayBeOut'>>): Found[] {
   const { checked, written, saving, revision } = state
   const now = contentOf(written)
   const found: Found[] = []
   const add = (it: Found) => {
-    // The first one says it better: what isn't a number goes to the server as nothing.
-    if (!found.some((other) => other.at === it.at)) found.push(it)
+    // The first one says it better: what isn't a number goes to the server as nothing. How it was paid has many fields in the same place,
+    // and with a wrong day the amounts can be wrong too.
+    if (!found.some((other) => other.at === it.at && (it.at !== at.received || other.text === it.text))) found.push(it)
   }
   written.lines.forEach((line, index) => {
     for (const [field, places] of [['quantity', QUANTITY_PLACES], ['price', PRICE_PLACES]] as const) {
@@ -109,6 +137,8 @@ export function problemsOf(state: Pick<OpenState, 'checked' | 'written' | 'savin
       }
     }
   })
+  const unsaid = unsaidOf(written, checked?.check.totals?.gross ?? null, state.asksReceived === true, state.asksSeries === true)
+  if (unsaid) add(unsaid)
   // Nothing got to the server yet, so it can't say it.
   if (revision === null && written.customer.is === 'missing') add({ at: at.customer, text: t.problem.missing.customer, isMissing: true })
   if (revision === null && written.lines.length === 0) add({ at: at.newLine, text: t.problem.missing.lines, isMissing: true })
@@ -116,6 +146,7 @@ export function problemsOf(state: Pick<OpenState, 'checked' | 'written' | 'savin
   const sent: Checked = { check: null as never, keys: written.lines.map((it) => it.key), content: now, customer: written.customer }
   for (const [problems, about] of [[refused, sent], [checked?.check.problems ?? [], checked]] as const) {
     for (const problem of problems) {
+      if (isSaidHere(problem, written, state.asksSeries === true)) continue
       // What the server says tells where else to issue, and that is only for what can't have gone out.
       const isUnsure = problem.code === 'company_stopped' && state.mayBeOut === true
       const place = isUnsure ? { at: at.stopped, text: t.review.stoppedBut.invoice } : about && placeOf(problem, about, now, written)
