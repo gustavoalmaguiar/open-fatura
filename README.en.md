@@ -13,7 +13,7 @@ This already works, with made-up data:
 
 - **Calculations:** it adds up the lines and works out VAT. It gives the same as [the demo file of the AT](docs/fontes-da-lei.md#o-que-o-ficheiro-de-demonstração-mostra) (in Portuguese). It also runs in the browser.
 - **Issuing:** it saves customers, products and drafts, and says what a draft is missing. Then it numbers, signs and saves in a single step. What was issued can't be changed or deleted.
-- **Cancelling and correcting:** it cancels with the reason and who did it. It issues credit and debit notes, also for VAT alone, if the rate was wrong. The totals of the credit notes never add up to more than the total of the invoice.
+- **Cancelling and correcting:** it cancels with the reason and who did it. It issues credit and debit notes, also for VAT alone, if the rate was wrong. If the invoice has the wrong customer, who kept it, it credits that one and issues another in its place, in one step, as long as it has no receipts yet. The totals of the credit notes never add up to more than the total of the invoice.
 - **Receipts:** with the tax that the customer withheld. They never receive more than what is outstanding, and they can be cancelled too.
 - **PDF:** of each invoice, note and receipt, with the ATCUD and marked as training. Here it only has text, and has in writing what the QR code would say.
 - **SAF-T:** a year or a month, with the receipts, validated with the official schema. It first checks that nothing was changed.

@@ -13,7 +13,7 @@ Já funciona, com dados inventados:
 
 - **Contas:** soma as linhas e calcula o IVA. Dá o mesmo que [o ficheiro de demonstração da AT](docs/fontes-da-lei.md#o-que-o-ficheiro-de-demonstração-mostra). Também corre no browser.
 - **Emitir:** guarda clientes, artigos e rascunhos, e diz o que falta a um rascunho. Depois numera, assina e grava numa só operação. O que foi emitido não se altera nem se apaga.
-- **Anular e corrigir:** anula com o motivo e quem o fez. Emite notas de crédito e de débito, também só do IVA, se a taxa estava errada. Os totais das notas de crédito, somados, nunca passam o da fatura.
+- **Anular e corrigir:** anula com o motivo e quem o fez. Emite notas de crédito e de débito, também só do IVA, se a taxa estava errada. Se a fatura saiu com o cliente errado e ele ficou com ela, credita-a e emite outra no lugar dela, num só passo, desde que ainda não tenha recibos. Os totais das notas de crédito, somados, nunca passam o da fatura.
 - **Recibos:** com o que o cliente reteve de imposto. Nunca recebem mais do que falta, e também se anulam.
 - **PDF:** de cada fatura, nota e recibo, com o ATCUD e a marca de formação. Aqui só tem texto, e leva escrito o que o código QR diria.
 - **SAF-T:** um ano ou um mês, com os recibos, validado com o esquema oficial. Confere primeiro se nada foi alterado.
