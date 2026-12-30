@@ -206,7 +206,7 @@ impl Access {
         let mut tx = begin_for(&self.pool, company, session).await?;
         let row = sqlx::query(
             "select revision, nif, name, address, city, postal_code, email, time_zone,
-                 kind, registry, capital::text, paid_in::text, has_low_equity, equity::text, in_liquidation,
+                 company_kind, registry, capital::text, paid_in::text, has_low_equity, equity::text, in_liquidation,
                  origin_kind, origin_seat, origin_registry, origin_number, registrations,
                  coalesce(is_equity_due(equity_told_on, (now() at time zone time_zone)::date), false) as equity_due,
                  (current_session()).role,

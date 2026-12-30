@@ -687,7 +687,7 @@ async fn a_company_opens_with_a_registration_that_nobody_here_knows() {
     let server = Connected::usual().await;
     let chefe = Browser::with(&server, &server.company.chefe);
     let mut ana = Browser::with(&server, &server.company.ana);
-    let newer = "update companies set kind = 'sole_trader', registrations = '[
+    let newer = "update companies set company_kind = 'sole_trader', registrations = '[
         {\"activity\": \"space_travel\", \"of\": null, \"number\": \"7\"},
         {\"activity\": \"producer\", \"of\": \"rockets\", \"number\": \"8\"},
         {\"activity\": \"construction\", \"of\": null, \"number\": \"9\"}]' where id = $1";

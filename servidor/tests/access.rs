@@ -1826,19 +1826,19 @@ async fn the_tables_refuse_particulars_that_make_no_sense() {
         .await
         .unwrap();
     for change in [
-        "kind = 'lda'",
-        "kind = 'sole_trader'",
-        "kind = null",
+        "company_kind = 'lda'",
+        "company_kind = 'sole_trader'",
+        "company_kind = null",
         // With only one of them.
-        "kind = 'general_partnership', registry = null, paid_in = null, has_low_equity = null, equity = null,
+        "company_kind = 'general_partnership', registry = null, paid_in = null, has_low_equity = null, equity = null,
             equity_told_on = null",
-        "kind = 'other_entity', capital = null, paid_in = null, has_low_equity = null, equity = null,
+        "company_kind = 'other_entity', capital = null, paid_in = null, has_low_equity = null, equity = null,
             equity_told_on = null",
-        "kind = null, capital = null, paid_in = null, has_low_equity = null, equity = null, equity_told_on = null,
+        "company_kind = null, capital = null, paid_in = null, has_low_equity = null, equity = null, equity_told_on = null,
             in_liquidation = false",
         "registry = ''",
         // This one has no answer about its equity (article 171(2)).
-        "kind = 'cooperative'",
+        "company_kind = 'cooperative'",
         "registry = 'Porto^'",
         "registry = E'Por\\nto'",
         "origin_registry = 'Madrid'",
@@ -1871,7 +1871,7 @@ async fn the_tables_refuse_particulars_that_make_no_sense() {
         assert_eq!(code, "23514", "{change}: {error}");
     }
     // A branch has all of it, or nothing.
-    let branch = "update companies set kind = 'foreign_branch', capital = null, paid_in = null, has_low_equity = null,
+    let branch = "update companies set company_kind = 'foreign_branch', capital = null, paid_in = null, has_low_equity = null,
         equity = null, equity_told_on = null";
     it.admin.execute(branch).await.unwrap();
     let all = "origin_kind = 'S.L.', origin_seat = 'Madrid', origin_registry = 'Madrid', origin_number = 'M-1'";

@@ -266,7 +266,7 @@ impl Particulars {
         };
         let registrations: Option<Json<Vec<Registration>>> = row.try_get("registrations")?;
         Ok(Self {
-            kind: row.try_get("kind")?,
+            kind: row.try_get("company_kind")?,
             registry: row.try_get("registry")?,
             capital: row.try_get("capital")?,
             paid_in: row.try_get("paid_in")?,

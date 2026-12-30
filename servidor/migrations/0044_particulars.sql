@@ -23,7 +23,8 @@ create function are_registrations(p_list jsonb) returns boolean language sql imm
     ) else false end;
 
 alter table companies
-    add column kind text check (kind in (
+    -- Not only `kind`, which other tables have: a query with both would have to say which one.
+    add column company_kind text check (company_kind in (
         'sole_trader', 'general_partnership', 'limited_by_quotas', 'limited_by_shares', 'limited_partnership',
         'partnership_by_shares', 'individual_establishment', 'cooperative', 'foreign_branch', 'other_entity'
     )),
@@ -50,17 +51,17 @@ alter table companies
     add constraint companies_have_what_their_kind_has check (
         -- Someone who works in their own name can also be in the register, and then SAF-T says where (Portaria n.º 302/2016,
         -- annex I, 1.2).
-        (registry is null or kind is not null)
-        and (num_nonnulls(capital, paid_in) = 0 or coalesce(kind in (
+        (registry is null or company_kind is not null)
+        and (num_nonnulls(capital, paid_in) = 0 or coalesce(company_kind in (
             'limited_by_quotas', 'limited_by_shares', 'partnership_by_shares', 'cooperative'
         ), false))
-        and (has_low_equity is null or coalesce(kind in (
+        and (has_low_equity is null or coalesce(company_kind in (
             'limited_by_quotas', 'limited_by_shares', 'partnership_by_shares'
         ), false))
-        and (not in_liquidation or coalesce(kind not in ('sole_trader', 'other_entity'), false))
+        and (not in_liquidation or coalesce(company_kind not in ('sole_trader', 'other_entity'), false))
         and case num_nonnulls(origin_kind, origin_seat, origin_registry, origin_number)
             when 0 then true
-            when 4 then coalesce(kind = 'foreign_branch', false)
+            when 4 then coalesce(company_kind = 'foreign_branch', false)
             else false
         end
     ),
@@ -71,7 +72,7 @@ alter table companies
         and (equity_told_on is null) = (has_low_equity is null)
     );
 grant update (
-    kind, registry, capital, paid_in, has_low_equity, equity, equity_told_on, in_liquidation, origin_kind, origin_seat,
+    company_kind, registry, capital, paid_in, has_low_equity, equity, equity_told_on, in_liquidation, origin_kind, origin_seat,
     origin_registry, origin_number, registrations
 ) on companies to open_fatura_access;
 
@@ -100,7 +101,7 @@ begin
     select * into before from companies where id = current_company();
     today := (now() at time zone before.time_zone)::date;
     after := before;
-    after.kind := p_new ->> 'kind';
+    after.company_kind := p_new ->> 'kind';
     after.registry := p_new ->> 'registry';
     after.capital := (p_new ->> 'capital')::numeric;
     after.paid_in := (p_new ->> 'paid_in')::numeric;
@@ -130,7 +131,7 @@ begin
     end if;
     perform refuse_old_revision(p_revision, before.revision);
     update companies c set
-        kind = after.kind, registry = after.registry, capital = after.capital, paid_in = after.paid_in,
+        company_kind = after.company_kind, registry = after.registry, capital = after.capital, paid_in = after.paid_in,
         has_low_equity = after.has_low_equity, equity = after.equity, equity_told_on = after.equity_told_on,
         in_liquidation = after.in_liquidation, origin_kind = after.origin_kind, origin_seat = after.origin_seat,
         origin_registry = after.origin_registry, origin_number = after.origin_number,
@@ -151,7 +152,7 @@ create function create_company(
 declare
     company uuid := uuidv7();
 begin
-    insert into companies (id, nif, name, address, city, postal_code, time_zone, kind) values (
+    insert into companies (id, nif, name, address, city, postal_code, time_zone, company_kind) values (
         company, p_nif, p_company_name, p_address, p_city, p_postal_code, p_time_zone, p_kind
     );
     perform log_access(company, null, 'created the company', '{}');

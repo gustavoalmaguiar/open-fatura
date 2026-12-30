@@ -623,7 +623,7 @@ async fn whoever_creates_a_company_says_what_it_is() {
     result.unwrap();
     assert!(said.contains("Tipo             Sociedade por quotas ou unipessoal (Lda.)"));
     assert!(!said.contains(warning));
-    let kind: String = sqlx::query_scalar("select kind from companies")
+    let kind: String = sqlx::query_scalar("select company_kind from companies")
         .fetch_one(&mut desk.postgres.connect(ADMIN).await)
         .await
         .unwrap();
