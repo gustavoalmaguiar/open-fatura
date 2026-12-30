@@ -194,7 +194,8 @@ create function reasons_of_customers() returns text[] language sql immutable
         'M05', 'M16', 'M30', 'M31', 'M32', 'M33', 'M34', 'M35', 'M40', 'M41', 'M42', 'M43', 'M44', 'M46'
     ];
 
--- The sales of each product with a rate before a day, whatever their notes did.
+-- The sales of each product with a rate before a day, whatever their notes did. The day of a line is the one of the
+-- operation or of the payment, and says when it was sold. It isn't always the one that decides the rate.
 create function taxed_before(p_day date) returns table (product_id uuid, document_id uuid) language sql stable as $$
     select l.product_id, l.document_id from document_lines l
     where l.company_id = current_company() and l.corrects_line is null
@@ -206,7 +207,7 @@ create function taxed_before(p_day date) returns table (product_id uuid, documen
 $$;
 
 -- The same as before, and also if something was sold with one of these rates before the year started, and still is sold
--- with one: its record doesn't say which it has, and its last sale does. The day is the one that decides the rate.
+-- with one: its record doesn't say which it has, and its last sale does.
 --
 -- Whoever now sells without VAT under article 53 has nothing to look at, whatever they sold before. It's about everything
 -- that the company sells, so its last sale says it.

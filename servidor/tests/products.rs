@@ -365,7 +365,7 @@ async fn what_was_sold_with_a_rate_is_to_review_as_well() {
     sell(&mut it, id, "2026-12-01", abroad).await;
     assert_eq!(asks(2027).await, None);
 
-    // What decides the rate is the day of the operation.
+    // It was already sold in November, whatever the date of the invoice.
     let of_november = format!("{REDUCED}, tax_point_date = '2026-11-30'");
     sell(&mut it, id, "2026-12-10", &of_november).await;
     assert_eq!(asks(2026).await, None);
