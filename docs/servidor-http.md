@@ -599,6 +599,21 @@ Antes da certificação, todos os documentos são de formação e levam no cabe�
 - **Nunca se publica.** Com otimizações, como em `--profile servidor` ou `--release`, nem compila, e o CI confirma-o.
 - **Usa uma base de dados só para isto.** Um documento não se apaga, por isso uma compilação destas não abre uma empresa com documentos de uma versão verdadeira. Uma versão normal também recusa os documentos fictícios, mesmo que ainda não emita: de outra forma, só se descobria quando houvesse uma que emitisse, já com outros dados lá dentro.
 
+**Essa compilação também pode fingir que envia emails**, para se ver cada resposta nos ecrãs. Só o faz com `OPEN_FATURA_EXAMPLE_EMAILS=yes`, e di-lo ao arrancar. Nenhuma mensagem sai do computador. Nas outras compilações a variável não existe, e o programa não arranca com ela.
+
+A resposta depende do que está antes da arroba, em endereços acabados em `.example`, que [nunca são de ninguém](https://www.rfc-editor.org/rfc/rfc2606.html). **Em formação, os emails seguem para a própria empresa**, por isso é o endereço dela que conta.
+
+| Endereço | Resposta |
+|---|---|
+| `aceita@loja.example` | `accepted` |
+| `lento@loja.example` | `accepted`, ao fim de 5 segundos |
+| `perde-se@loja.example` | `unknown` |
+| `recusa@loja.example` | `refused`, com `address` |
+| `mais-tarde@loja.example` | `refused`, com `later` |
+| `mensagem@loja.example` | `refused`, com `message` |
+| `instalacao@loja.example` | `refused`, com `installation` |
+| Qualquer outro | `refused`, com `installation`. `detail` diz porquê |
+
 **Se mudar quem produz o programa, abrem-se séries novas**, e os documentos antigos ficam nas deles. É como lemos a resposta da AT ([dúvida 6.14](duvidas-at.md)). **O programa ainda não o faz:** com a mesma base de dados, arranca, continua as séries antigas e só avisa nos registos. E o SAF-T só leva um produtor no cabeçalho, que é o da versão que o exporta.
 
 ### Emitir uma fatura de formação

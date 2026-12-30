@@ -784,7 +784,7 @@ O texto dos clientes nunca é código, e o desenho não lê ficheiros, rede nem 
 
 ## Enviar por email
 
-O PDF de um documento ou de um recibo envia-se com a sessão de quem pede. Quem fala com o servidor de email está atrás de uma interface (`Mailer`). **Por agora, ninguém está do outro lado:** o programa responde sempre que não tem servidor de email. O que os ecrãs fazem está em [contrato.md](contrato.md#enviar-um-documento-por-email).
+O PDF de um documento ou de um recibo envia-se com a sessão de quem pede. Quem fala com o servidor de email está atrás de uma interface (`Mailer`). **Por agora, ninguém está do outro lado:** o programa responde sempre que não tem servidor de email, a não ser que [se peça para fingir](servidor-http.md#quem-produz-o-programa), ao experimentar. O que os ecrãs fazem está em [contrato.md](contrato.md#enviar-um-documento-por-email).
 
 **São três passos, e o programa pode parar entre quaisquer dois:**
 

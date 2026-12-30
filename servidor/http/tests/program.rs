@@ -421,6 +421,9 @@ async fn a_wrong_start_says_why() {
         ),
         ("OPEN_FATURA_SCREENS", "/nowhere", "index.html"),
         ("OPEN_FATURA_SCREEN", "/nowhere", "não existe"),
+        // Only the version with the made-up producer knows it.
+        #[cfg(not(feature = "example-producer"))]
+        ("OPEN_FATURA_EXAMPLE_EMAILS", "yes", "não existe"),
         ("OPEN_FATURA_KEYS", "/nowhere", "ler a pasta"),
         ("OPEN_FATURA_DATABASE", &elsewhere, "create-company"),
     ] {

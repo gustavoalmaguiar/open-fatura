@@ -14,6 +14,8 @@ mod databases;
 mod documents;
 mod drafts;
 mod emails;
+#[cfg(any(test, feature = "example-producer"))]
+mod example_mailer;
 mod exports;
 mod keys;
 mod listed;
@@ -124,8 +126,18 @@ async fn run(config: Config) -> Result<(), String> {
     let companies = select! {
         biased;
         () = stop.asked() => return Ok(()),
-        companies = Companies::open(&config.outside, producer::producer()) => Arc::new(companies?),
+        companies = Companies::open(&config.outside, producer::producer()) => companies?,
     };
+    #[cfg(feature = "example-producer")]
+    let companies = if config.example_emails {
+        log::note(
+            "EMAILS A FINGIR: nenhum sai deste computador. O endereço diz o que o programa responde.",
+        );
+        companies.sending_by(Arc::new(example_mailer::ExampleMailer))
+    } else {
+        companies
+    };
+    let companies = Arc::new(companies);
     let failed = |error| format!("Não foi possível usar {}: {error}.", config.listen);
     let listener = stream::listen(config.listen).map_err(failed)?;
     log::ready(listener.local_addr().map_err(failed)?);
