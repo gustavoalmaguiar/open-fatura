@@ -185,7 +185,7 @@ def interrupted(*_):
 
 
 def cargo_test(copy, *arguments, limit=None):
-    """The exit code and the output, or nothing if it took too long."""
+    """The exit code, or nothing if it took too long, and the output."""
     environment = {
         **os.environ,
         "RUST_TEST_THREADS": str(THREADS),
@@ -210,8 +210,7 @@ def cargo_test(copy, *arguments, limit=None):
         return process.returncode, output
     except subprocess.TimeoutExpired:
         stop([process])
-        process.communicate()
-        return None, ""
+        return None, process.communicate()[0]
     finally:
         running.discard(process)
 
@@ -227,7 +226,12 @@ def failures(copy, arguments, limit=None):
     (copy / "target").mkdir(exist_ok=True)
     (copy / "target" / "tests.log").write_text(output)
     if code is None:
-        return [], f"HUNG for {limit:.0f} s"
+        # Rust says which ones take more than a minute, and says it again when they end. Without any, the computer
+        # may only be too busy.
+        last = dict(re.findall(r"^test (\S+) (\.\.\.|has been running for over) ", output, re.MULTILINE))
+        stuck = ", ".join(sorted(test for test, said in last.items() if said != "..."))
+        which = f"and these didn't end: {stuck}" if stuck else "but no test was running for more than a minute"
+        return [], f"HUNG for {limit:.0f} s, {which}"
     if not compiles:
         return [], "DOES NOT COMPILE"
     for sign, problem in PROBLEMS.items():

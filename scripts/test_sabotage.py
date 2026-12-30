@@ -45,7 +45,9 @@ case "$code" in
         case "$*" in *no_such_test*|*another_test*) echo "test result: ok. 0 passed; 0 failed"; exit 0;; esac
         printf 'test it_works ... FAILED\\n\\nfailures:\\n\\nthe reason\\n'; exit 101;;
     "not noticed") echo "test it_works ... ok";;
-    hangs) sleep 60;;
+    hangs) echo "test it_works has been running for over 60 seconds"
+        echo "test it_waits has been running for over 60 seconds"
+        echo "test it_works ... ok"; sleep 60;;
     "bad template") echo "the template is wrong"; echo "test it_works ... FAILED"; exit 101;;
     "bad migration"|"Postgres dies") echo "test it_works ... FAILED"
         echo "thread 'it_works' (42) panicked at servidor/tests/common/mod.rs:92:58:"
@@ -151,7 +153,8 @@ class Night(unittest.TestCase):
             "says it in its log": "2 of 2 caught",
             "not noticed": "1 NOT CAUGHT. A test is missing for this. The program did not change. To know which",
             "does not compile": "DOES NOT COMPILE",
-            "hangs": "HUNG",
+            # Not the one that only took long.
+            "hangs": "HUNG for 3 s, and these didn't end: it_waits\n",
             "no Postgres": "POSTGRES DID NOT START",
             "Postgres dies": "POSTGRES STOPPED HALF WAY",
             "bad migration": "POSTGRES REFUSES THE MIGRATION",
@@ -225,7 +228,8 @@ class Night(unittest.TestCase):
         self.assertNotEqual(process.returncode, 0)
         process = self.start(PARTS, "good", before="hangs before")
         said, _ = process.communicate(timeout=60)
-        self.assertIn("THE TESTS ALREADY FAIL WITHOUT IT: HUNG for 3 s", said)
+        slow = "THE TESTS ALREADY FAIL WITHOUT IT: HUNG for 3 s, but no test was running for more than a minute"
+        self.assertIn(slow, said)
         self.assertNotEqual(process.returncode, 0)
 
     def test_a_part_with_nothing_fails(self):
