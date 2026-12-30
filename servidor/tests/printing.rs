@@ -5,10 +5,10 @@ mod common;
 use common::{ADMIN, APP, IssueAsSeen, Setup, setup};
 use open_fatura_motor::saft::SaftError;
 use open_fatura_servidor::{
-    Access, CancelReceiptRequest, CancelRequest, Document, IssueError, Issuer, Keys, PrintRequest,
-    Printed, PrintingError, PrintingProgram, Receipt, ReceiptContent, ReceiptContentLine,
-    ReceiptContentPayment, ReceiptRequest, ReceiptWarning, ReceiptWithholding, Session,
-    SessionLimits,
+    Access, CancelReceiptRequest, CancelRequest, Document, ExportRequest, IssueError, Issuer, Keys,
+    Period, PrintRequest, Printed, PrintingError, PrintingProgram, Receipt, ReceiptContent,
+    ReceiptContentLine, ReceiptContentPayment, ReceiptRequest, ReceiptWarning, ReceiptWithholding,
+    Session, SessionLimits,
 };
 use open_fatura_servidor_protocol::printing::Sheet;
 use sqlx::{AssertSqlSafe, Connection, Executor, Row};
@@ -1851,4 +1851,172 @@ async fn a_changed_receipt_is_not_printed() {
     let result = it.try_print_receipt(receipt.id).await;
     assert!(matches!(result, Err(IssueError::Stopped)), "{result:?}");
     assert!(it.it.is_stopped().await);
+}
+
+fn why<T, E: std::fmt::Debug>(result: Result<T, E>) -> String {
+    result.map_or_else(
+        |error| format!("{error:?}"),
+        |_| "nothing refused it".into(),
+    )
+}
+
+/// Despacho n.º 8632/2014, 1.5 and 2.2.3. Someone who changes the database alone doesn't make the program look like a
+/// certified one. The numbers are only examples.
+#[tokio::test]
+async fn nothing_comes_out_of_a_series_that_is_not_for_training() {
+    let mut it = printer().await;
+    let invoice = it.it.issue().await;
+    let receipt = it.receive(&[(&invoice, "10.00")], |_| ()).await;
+    let mut admin = it.it.server.connect(ADMIN).await;
+    let without_rules = "set session_replication_role = replica;
+        alter table series drop constraint series_only_for_training, drop constraint series_without_certificate";
+    admin.execute(sqlx::raw_sql(without_rules)).await.unwrap();
+    let company = it.it.company.clone();
+    let path = it.it.server.folder().join("saft.xml");
+    let year = invoice.date[..4].parse().unwrap();
+    let export = || ExportRequest {
+        company: company.id,
+        session: &company.chefe,
+        period: Period::Year(year),
+        path: &path,
+    };
+    let content = ReceiptContent {
+        series_id: receipt.series_id,
+        date: Some(invoice.date.clone()),
+        lines: vec![ReceiptContentLine {
+            document_id: invoice.id,
+            received: "5.00".into(),
+        }],
+        payments: vec![ReceiptContentPayment {
+            mechanism: "TB".into(),
+            amount: Some("5.00".into()),
+            date: invoice.date.clone(),
+        }],
+        withholdings: Vec::new(),
+        waives_withholding: false,
+    };
+    let (issuer, id) = (Arc::clone(&it.it.issuer), company.id);
+    let new = Uuid::now_v7();
+    let receive = || ReceiptRequest {
+        company: company.id,
+        session: &company.ana,
+        receipt: new,
+        content: &content,
+        seen: None,
+        confirmed: &[],
+    };
+    let draft = company.draft(&mut it.it.app).await;
+    let saved = "(select id from documents union all select id from receipts union all select id from audit_log) all_of_it";
+    let before = it.count(saved).await;
+    for change in [
+        "update series set training = false",
+        "update series set training = true, certificate = 1",
+        "update series set training = false, certificate = 9999",
+    ] {
+        admin.execute(change).await.unwrap();
+        let refused = [
+            why(it.it.try_issue(draft).await),
+            why(it.try_print(invoice.id).await),
+            why(it.try_print_receipt(receipt.id).await),
+            why(it.it.issuer.export_saft(export()).await),
+            why(it.it.issuer.issue_as_seen(receive()).await),
+            why(issuer.check_receipt(id, &company.ana, new, &content).await),
+            why(issuer.check_draft(id, &company.ana, draft).await),
+        ];
+        for (place, why) in refused.iter().enumerate() {
+            let is_it = why.contains("OnlyTraining");
+            assert!(is_it, "{place} after {change}: {why}");
+        }
+        assert!(!path.exists());
+    }
+    assert_eq!(it.count(saved).await, before);
+    // The other way around, everything is as it was.
+    let change = "update series set training = true, certificate = 0";
+    admin.execute(change).await.unwrap();
+    for (page, is_original) in [
+        it.try_print(invoice.id).await.unwrap(),
+        it.try_print_receipt(receipt.id).await.unwrap(),
+    ] {
+        assert!(is_original);
+        assert_has(&page, &["Documento emitido para fins de Formação"]);
+        assert!(!page.to_lowercase().contains("certificad"), "{page}");
+    }
+    it.it.try_issue(draft).await.unwrap();
+    it.it.issuer.export_saft(export()).await.unwrap();
+}
+
+/// Whatever is about a document is in a series like its own. The numbers are only examples.
+#[tokio::test]
+async fn nothing_new_is_about_a_document_of_another_certificate() {
+    let mut it = printer().await;
+    let real = it.it.issue_in(1).await;
+    let same = it.it.issue().await;
+    let company = it.it.company.clone();
+    let credit = company.add_series(&mut it.it.app, "NC", "N").await;
+    let settled = it.receive(&[(&same, "1.00")], |_| ()).await;
+    let note = |invoice: Uuid| (invoice, [(1, "0.5", "10.01")]);
+    let mut drafts = Vec::new();
+    for (invoice, lines) in [note(real.id), note(same.id)] {
+        let draft = company.note(&mut it.it.app, credit, invoice, &lines);
+        drafts.push(draft.await);
+    }
+    let mut admin = it.it.server.connect(ADMIN).await;
+    let change = format!(
+        "set session_replication_role = replica;
+         alter table series drop constraint series_only_for_training, drop constraint series_without_certificate;
+         update series set certificate = 1 where id = '{}'",
+        company.series[1]
+    );
+    admin
+        .execute(sqlx::raw_sql(AssertSqlSafe(change)))
+        .await
+        .unwrap();
+    let content = |invoices: &[Uuid]| ReceiptContent {
+        series_id: settled.series_id,
+        date: Some(same.date.clone()),
+        lines: invoices
+            .iter()
+            .map(|id| ReceiptContentLine {
+                document_id: *id,
+                received: "5.00".into(),
+            })
+            .collect(),
+        payments: vec![ReceiptContentPayment {
+            mechanism: "TB".into(),
+            amount: Some(format!("{}.00", invoices.len() * 5)),
+            date: same.date.clone(),
+        }],
+        withholdings: Vec::new(),
+        waives_withholding: false,
+    };
+    let (issuer, id) = (Arc::clone(&it.it.issuer), company.id);
+    let mixed = content(&[same.id, real.id]);
+    let new = Uuid::now_v7();
+    let receive = |content| ReceiptRequest {
+        company: id,
+        session: &company.ana,
+        receipt: new,
+        content,
+        seen: None,
+        confirmed: &[],
+    };
+    let saved = "(select id from documents union all select id from receipts) all_of_it";
+    let before = it.count(saved).await;
+    for refused in [
+        why(it.it.try_issue(drafts[0]).await),
+        why(issuer.check_draft(id, &company.ana, drafts[0]).await),
+        why(issuer.issue_as_seen(receive(&mixed)).await),
+        why(issuer.check_receipt(id, &company.ana, new, &mixed).await),
+    ] {
+        assert!(refused.contains("OnlyTraining"), "{refused}");
+    }
+    assert_eq!(it.count(saved).await, before);
+    // About one like it, nothing changes.
+    it.it.try_issue(drafts[1]).await.unwrap();
+    let alone = content(&[same.id]);
+    let request = ReceiptRequest {
+        confirmed: &[ReceiptWarning::RepeatedReceipt],
+        ..receive(&alone)
+    };
+    issuer.issue_as_seen(request).await.unwrap();
 }

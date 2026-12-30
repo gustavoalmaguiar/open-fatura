@@ -430,7 +430,7 @@ export const checkDraft = (entry: string, company: string, id: string, signal?: 
     address: path`/app/companies/${company}/drafts/${id}/check`,
     statuses: [200],
     fields: ['revision', 'fingerprint', 'date', 'problems', 'warnings', 'to_confirm', 'lines', 'totals'],
-    errors: ['signed_out', 'other_entry', 'must_change_password', 'not_found', 'draft_deleted', 'draft_issued', 'company_stopped'],
+    errors: ['signed_out', 'other_entry', 'must_change_password', 'not_found', 'draft_deleted', 'draft_issued', 'series_before_certificate', 'company_stopped'],
     entry, signal,
   })
 
@@ -448,7 +448,7 @@ export const issueDraft = (entry: string, company: string, id: string, body: T.I
     address: path`/app/companies/${company}/drafts/${id}/issue`,
     statuses: [200],
     fields: ['id', 'series_id', 'kind', 'document_number', 'atcud', 'date', 'system_entry_date', 'user_code', 'cash_vat', 'training', 'customer', 'corrects', 'replaces', 'replaced_by', 'lines', 'totals', 'outstanding', 'to_return', 'cancellation', 'original_printed'],
-    errors: ['signed_out', 'other_entry', 'must_change_password', 'not_allowed', 'not_found', 'draft_deleted', 'draft_changed', 'needs_confirmation', 'series_closed', 'company_stopped', 'key_reused', 'key_not_proved', 'no_producer', 'invalid_draft', 'signing_unavailable'],
+    errors: ['signed_out', 'other_entry', 'must_change_password', 'not_allowed', 'not_found', 'draft_deleted', 'draft_changed', 'needs_confirmation', 'series_closed', 'series_before_certificate', 'company_stopped', 'key_reused', 'key_not_proved', 'no_producer', 'invalid_draft', 'signing_unavailable'],
     entry, id, body, signal,
   })
 
@@ -500,7 +500,7 @@ export const checkReplacement = (entry: string, company: string, id: string, bod
     address: path`/app/companies/${company}/replacements/${id}/check`,
     statuses: [200],
     fields: ['fingerprint', 'date', 'problems', 'warnings', 'to_confirm', 'earlier_notes', 'customer', 'wrong_customer', 'lines', 'note', 'invoice'],
-    errors: ['signed_out', 'other_entry', 'must_change_password', 'not_allowed', 'not_found', 'already_replaced', 'company_stopped'],
+    errors: ['signed_out', 'other_entry', 'must_change_password', 'not_allowed', 'not_found', 'already_replaced', 'series_before_certificate', 'company_stopped'],
     entry, body, signal,
   })
 
@@ -516,7 +516,7 @@ export const issueReplacement = (entry: string, company: string, id: string, bod
     address: path`/app/companies/${company}/replacements/${id}/issue`,
     statuses: [200],
     fields: ['id', 'note', 'invoice'],
-    errors: ['signed_out', 'other_entry', 'must_change_password', 'not_allowed', 'not_found', 'already_replaced', 'replacement_changed', 'needs_confirmation', 'company_stopped', 'key_reused', 'key_not_proved', 'no_producer', 'invalid_replacement', 'signing_unavailable'],
+    errors: ['signed_out', 'other_entry', 'must_change_password', 'not_allowed', 'not_found', 'already_replaced', 'replacement_changed', 'needs_confirmation', 'series_before_certificate', 'company_stopped', 'key_reused', 'key_not_proved', 'no_producer', 'invalid_replacement', 'signing_unavailable'],
     entry, id, body, signal,
   })
 
@@ -580,7 +580,7 @@ export const checkReceipt = (entry: string, company: string, id: string, body: T
     address: path`/app/companies/${company}/receipts/${id}/check`,
     statuses: [200],
     fields: ['fingerprint', 'date', 'problems', 'warnings', 'to_confirm', 'lines', 'totals'],
-    errors: ['signed_out', 'other_entry', 'must_change_password', 'not_found', 'already_issued', 'company_stopped'],
+    errors: ['signed_out', 'other_entry', 'must_change_password', 'not_found', 'already_issued', 'series_before_certificate', 'company_stopped'],
     entry, body, signal,
   })
 
@@ -597,7 +597,7 @@ export const issueReceipt = (entry: string, company: string, id: string, body: T
     address: path`/app/companies/${company}/receipts/${id}/issue`,
     statuses: [200],
     fields: ['id', 'series_id', 'document_number', 'atcud', 'date', 'system_entry_date', 'user_code', 'training', 'customer', 'lines', 'payments', 'withholdings', 'waives_withholding', 'totals', 'cancellation', 'original_printed'],
-    errors: ['signed_out', 'other_entry', 'must_change_password', 'not_allowed', 'not_found', 'already_issued', 'receipt_changed', 'needs_confirmation', 'company_stopped', 'no_producer', 'invalid_receipt', 'signing_unavailable', 'key_reused', 'key_not_proved'],
+    errors: ['signed_out', 'other_entry', 'must_change_password', 'not_allowed', 'not_found', 'already_issued', 'receipt_changed', 'needs_confirmation', 'series_before_certificate', 'company_stopped', 'no_producer', 'invalid_receipt', 'signing_unavailable', 'key_reused', 'key_not_proved'],
     entry, id, body, signal,
   })
 

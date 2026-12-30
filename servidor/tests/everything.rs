@@ -423,6 +423,7 @@ async fn the_log_knows_about_what_is_gone() {
         "training = false",
         "cash_vat = true",
         "validation_code = 'FORMACAOFT9'",
+        "certificate = 1",
     ] {
         let change = format!("update series set {change} where code = '2026'");
         cases.push((change, as_created.clone()));
@@ -435,6 +436,15 @@ async fn the_log_knows_about_what_is_gone() {
         );
         restore(&mut admin).await;
     }
+    // The log of an older series doesn't say that there was no certificate.
+    let older =
+        "update audit_log set details = details - 'certificate' where action = 'created a series'";
+    let found = found_after(&it, &mut admin, older).await;
+    assert_eq!(found, Vec::<String>::new());
+    let change = "update series set certificate = 1 where code = '2026'";
+    let found = found_after(&it, &mut admin, change).await;
+    assert_eq!(found, [as_created]);
+    restore(&mut admin).await;
     assert!(it.checker.verify(it.company.id).await.unwrap().is_empty());
 }
 

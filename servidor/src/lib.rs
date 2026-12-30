@@ -12,6 +12,7 @@ mod integrity;
 mod issue;
 mod letters;
 mod list;
+mod mode;
 mod note;
 mod print;
 mod problem;
@@ -96,7 +97,7 @@ use sqlx::migrate::{MigrateError, Migration, MigrationType, Migrator};
 use sqlx::{PgConnection, SqlSafeStr};
 
 /// Never change a migration that is already in `main`. Add another one.
-const MIGRATIONS: [(i64, &str, &str); 31] = [
+const MIGRATIONS: [(i64, &str, &str); 32] = [
     (1, "tables", include_str!("../migrations/0001_tables.sql")),
     (2, "issue", include_str!("../migrations/0002_issue.sql")),
     (3, "cancel", include_str!("../migrations/0003_cancel.sql")),
@@ -200,11 +201,16 @@ const MIGRATIONS: [(i64, &str, &str); 31] = [
         "recovered documents",
         include_str!("../migrations/0031_recovered_documents.sql"),
     ),
+    (
+        32,
+        "certificate",
+        include_str!("../migrations/0032_certificate.sql"),
+    ),
 ];
 
 /// Something that only the last migration makes. Whoever adds a migration changes this too, and
 /// `only_the_last_migration_makes_the_tables_ready` in `tests/migrating.rs` fails until then.
-const LAST_MADE: &str = "check_recovered()";
+const LAST_MADE: &str = "keep_certificate()";
 
 /// Whether [`migrate`] already ran with this version. Any account can ask, because the ones that the
 /// application uses can't read which migrations ran.
