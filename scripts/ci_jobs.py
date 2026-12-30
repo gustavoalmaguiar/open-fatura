@@ -1,11 +1,15 @@
 #!/usr/bin/env -S python3 -I
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Divides the tests between the jobs of .github/workflows/motor.yml, without losing any.
+"""Divides the tests between the jobs of .github/workflows/motor.yml and screens.yml, without losing any.
 
 Usage: scripts/ci_jobs.py test JOB [ARGUMENT ...]   runs the tests of that job. The arguments go to
                                                     the test programs, such as --list
        scripts/ci_jobs.py verdict                   fails unless every job passed. For the job
                                                     `Tests`, which is the one that GitHub requires
+       scripts/ci_jobs.py journeys                  which files of journeys have to run in a browser, for
+                                                    what changed. In the way that GitHub reads it
+       scripts/ci_jobs.py journey FILE              runs one of them, with what is already built
+       scripts/ci_jobs.py screens                   fails unless all of those passed. For the job `Screens`
 
 Every package of the workspace has to be in one job, or all of them fail. For GitHub, a job that is
 skipped counts as a success:
@@ -14,9 +18,12 @@ https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/collab
 
 import json
 import os
+import re
 import subprocess
 import sys
+from pathlib import Path
 
+ROOT = Path(__file__).resolve().parent.parent
 PACKAGES = {
     "engine": [
         "open-fatura-motor",
@@ -39,6 +46,13 @@ JOBS = [*OTHERS, *PACKAGES, *APART]
 
 # What `cargo test` runs in a package, and how to ask only for that.
 OPTIONS = {"lib": "--lib", "bin": "--bins", "example": "--examples"}
+
+# In web/browser, besides the journeys: what they share.
+SHARED = ["claims", "place"]
+# The one that starts where nobody has been yet.
+EMPTY = ["first-invoice"]
+# Only text, or another workflow. Whatever isn't here can break a screen, so a new folder is never forgotten.
+CANNOT_BREAK = re.compile(r"docs/|[^/]+\.md$|LICENSE$|\.claude/|\.github/(?!workflows/screens\.yml$)")
 
 
 def misplaced(workspace):
@@ -93,6 +107,63 @@ def not_passed(needs):
     ]
 
 
+def journeys():
+    """The files of journeys, the longest first, so that none is left alone at the end."""
+    files = [file for file in (ROOT / "web" / "browser").glob("*.ts") if not file.name.endswith(".test.ts")]
+    files = [file for file in files if file.stem not in SHARED]
+    if not files:
+        # An empty list is how the workflow knows that nothing can break a screen.
+        sys.exit("ERROR: there are no journeys in web/browser. If the folder has another name, change it here too")
+    return [file.stem for file in sorted(files, key=lambda file: (-file.stat().st_size, file.stem))]
+
+
+def changed():
+    """What a pull request changes, which GitHub already merged with `main`, or what the last one brought to `main`."""
+    command = ["git", "diff", "--name-only", "--no-renames", "-z", "HEAD^1", "HEAD"]
+    done = subprocess.run(command, cwd=ROOT, stdout=subprocess.PIPE, text=True)
+    return None if done.returncode else done.stdout.split("\0")[:-1]
+
+
+def journeys_to_run(event):
+    """All of them or none. Whoever asks by hand gets them all, and so does whatever nobody can tell."""
+    files = changed() if event in ("pull_request", "push") else None
+    if files and all(CANNOT_BREAK.match(file) for file in files):
+        return []
+    return journeys()
+
+
+def journey(name):
+    """The command for one file of journeys, with a server of its own."""
+    empty = ["--empty"] if name in EMPTY else []
+    test = ["node", "--test", "--test-concurrency=1", "--test-reporter=spec", f"web/browser/{name}.ts"]
+    return ["scripts/try-screens.py", "--built", *empty, "--", *test]
+
+
+def screens_not_passed(needs):
+    """The same as `not_passed`, for the jobs of screens.yml. They only skip when the first one says so."""
+    results = {name: job.get("result") for name, job in needs.items()}
+    wanted = needs.get("changes", {}).get("outputs", {}).get("files")
+    after = "skipped" if wanted == "[]" else "success"
+    expected = {"changes": "success", "build": after, "journeys": after}
+    return [
+        *(f"{name}: {results.get(name, 'missing')}" for name, result in expected.items() if results.get(name) != result),
+        *([] if wanted else ["changes: it didn't say which ones have to run"]),
+        *(f"{name}: not in scripts/ci_jobs.py" for name in sorted(set(results) - set(expected))),
+    ]
+
+
+def say_which_attempt():
+    """Someone can run again what failed, and then it's green. Whoever merges has to see that it wasn't at first."""
+    attempt = os.environ.get("GITHUB_RUN_ATTEMPT", "1")
+    if attempt == "1":
+        return
+    text = f"This is attempt {attempt}. A journey that fails once has a cause: see what the one before says."
+    print(f"::warning title=Attempt {attempt}::{text}")
+    if "GITHUB_STEP_SUMMARY" in os.environ:
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as page:
+            page.write(f"{text}\n")
+
+
 def read_workspace():
     command = ["cargo", "metadata", "--locked", "--no-deps", "--format-version", "1"]
     found = json.loads(subprocess.run(command, check=True, stdout=subprocess.PIPE).stdout)
@@ -113,6 +184,19 @@ def main(arguments):
         if not problems:
             print("Every job passed")
             return 0
+    elif arguments == ["screens"]:
+        needs = json.loads(os.environ["NEEDS"])
+        say_which_attempt()
+        problems = screens_not_passed(needs)
+        if not problems:
+            skipped = needs["journeys"]["result"] == "skipped"
+            print("Nothing that changed can break a screen" if skipped else "Every journey passed")
+            return 0
+    elif arguments == ["journeys"]:
+        print(f"files={json.dumps(journeys_to_run(os.environ['GITHUB_EVENT_NAME']))}")
+        return 0
+    elif len(arguments) == 2 and arguments[0] == "journey" and arguments[1] in journeys():
+        return subprocess.run(journey(arguments[1]), cwd=ROOT).returncode
     elif len(arguments) > 1 and arguments[0] == "test" and arguments[1] in [*PACKAGES, *APART]:
         workspace = read_workspace()
         problems = misplaced(workspace)
