@@ -284,7 +284,7 @@ Uma base de dados apagada, ou que ficou para trás ao mudar de máquina, não de
 
 Uma cópia feita de noite perde as faturas do dia. O Postgres sabe fazer melhor: só dá uma fatura por gravada quando outra máquina também a tem. Se o servidor arder, as faturas que alguém recebeu estão lá todas.
 
-**O preço: se essa outra máquina parar, ninguém emite, nem grava, nem tira um PDF ou um SAF-T até ela voltar.** Consultar continua a funcionar. Se não o quiseres pagar, salta o passo 4: perdem-se os últimos segundos, desde que o programa do passo 2 esteja a correr. Ninguém te avisa se ele parar.
+**O preço: se essa outra máquina parar, ninguém emite, nem anula (mesmo a repetir), nem grava, nem tira um PDF ou um SAF-T até ela voltar.** Consultar continua a funcionar. Se não o quiseres pagar, salta o passo 4: perdem-se os últimos segundos, desde que o programa do passo 2 esteja a correr. Ninguém te avisa se ele parar.
 
 **Só guarda o que está no Postgres.** Copia à parte, sempre que mudarem, as chaves, os ficheiros de configuração do programa e do Postgres, o de `OPEN_FATURA_COMPANIES` e os das palavras-passe.
 
