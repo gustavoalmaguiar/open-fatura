@@ -248,9 +248,9 @@ const MIGRATIONS: [(i64, &str, &str); 41] = [
     ),
     (40, "sheets", include_str!("../migrations/0040_sheets.sql")),
     (
-        100,
+        43,
         "read documents",
-        include_str!("../migrations/0100_read_documents.sql"),
+        include_str!("../migrations/0043_read_documents.sql"),
     ),
 ];
 

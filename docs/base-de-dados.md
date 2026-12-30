@@ -856,6 +856,8 @@ Mediu-se outra vez a 28 de dezembro de 2026, já a ler os documentos um a um e c
 | Conferir, 20 vezes cada uma | 1,8 a 3,5 s, metade até 2,4 s | 1,5 a 4,9 s, metade até 2,1 s |
 | Exportar o ano, 4 vezes cada uma | 7,2 a 11,2 s, metade até 9,0 s | 5,4 a 7,2 s, metade até 6,1 s |
 
+**Uma coluna nova com um número tem de sair de lá como texto.** O resumo de cada documento faz-se desse texto: se sair como número, nenhum documento com ela se volta a conferir. O teste `every_number_is_read_as_text` percorre todas as colunas `numeric`, também as dos recibos, e falha se faltar alguma.
+
 O ganho ao conferir é pequeno: a nova foi mais rápida em 15 dos 20 pares. As tabelas de baixo são de antes disto, e falta repeti-las com a máquina livre.
 
 ### Exportar o SAF-T
