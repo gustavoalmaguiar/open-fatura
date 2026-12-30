@@ -132,7 +132,7 @@ fn next_receipt() -> String {
 }
 
 /// Every table with rows that belong to a company.
-const TABLES: [&str; 30] = [
+const TABLES: [&str; 31] = [
     "companies",
     "users",
     "memberships",
@@ -162,6 +162,7 @@ const TABLES: [&str; 30] = [
     "sent_emails",
     "audit_log",
     "integrity_failures",
+    "failure_reports",
     "restorations",
 ];
 
@@ -245,6 +246,9 @@ async fn two_companies() -> Server {
         run(&mut owner, Some(company), &of(company, copy))
             .await
             .unwrap();
+        let report = "insert into failure_reports (company_id, done_by, failures, statement, signature, key_hash)
+            select company_id, 'x', array[id], '{}', '\\x00', repeat('0', 64) from integrity_failures";
+        run(&mut owner, Some(company), report).await.unwrap();
         // The receipt has to be cancelled before its document.
         let cancellation = "insert into cancellations";
         let (document, cancelled) = DOCUMENT.split_once(cancellation).unwrap();
@@ -770,6 +774,9 @@ async fn a_failure_only_changes_to_be_closed() {
             "update integrity_failures set closed_at = now()",
             "update integrity_failures set closed_at = null",
             "update integrity_failures set closed_at = null, report = null",
+            "update integrity_failures set closed_by = 'x'",
+            "update integrity_failures f set closed_by = 'x',
+                 closing_report = (select id from failure_reports r where f.id = any(r.failures))",
         ] {
             refused(&mut connection, change, reason).await;
         }
@@ -784,6 +791,8 @@ async fn a_failure_only_changes_to_be_closed() {
         "report = 'ok'",
         "closed_at = now(), report = 'ok', problem = 'outro'",
         "closed_at = now(), report = 'ok', found_at = now()",
+        "closed_by = 'x'",
+        "closed_at = now(), report = 'ok', closed_by = 'x', problem = 'outro'",
     ] {
         let change = format!("update integrity_failures set {change} where closed_at is null");
         refused(&mut owner, &change, reason).await;
@@ -797,18 +806,132 @@ async fn a_failure_only_changes_to_be_closed() {
     let without = "update integrity_failures set closed_at = now() where closed_at is null";
     refused(&mut owner, without, "integrity_failures_check").await;
     // The same names mean the same, whoever asks.
-    let names = "select array_to_string(proconfig, ' ') from pg_proc
-        where oid = 'keep_failure()'::regprocedure";
-    let names: String = sqlx::query_scalar(names)
-        .fetch_one(&mut owner)
-        .await
-        .unwrap();
-    assert_eq!(names, "search_path=public, pg_temp");
+    for function in [
+        "keep_failure",
+        "check_failure_report",
+        "check_closing_report",
+    ] {
+        let names = "select array_to_string(proconfig, ' ') from pg_proc where proname = $1";
+        let names: String = sqlx::query_scalar(names)
+            .bind(function)
+            .fetch_one(&mut owner)
+            .await
+            .unwrap();
+        assert_eq!(names, "search_path=public, pg_temp", "{function}");
+    }
     let close =
         "update integrity_failures set closed_at = now(), report = 'ok' where closed_at is null";
     accepted(&mut owner, close).await;
     let again = "update integrity_failures set closed_at = now(), report = 'ok'";
     refused(&mut owner, again, reason).await;
+}
+
+/// The report that whoever makes the program signed. One closes the failure, and another one can come later.
+#[tokio::test]
+async fn a_report_closes_only_what_it_is_about() {
+    let server = two_companies().await;
+    let mut owner = server.connect(OWNER).await;
+    let stop =
+        "insert into integrity_failures (company_id, id, problem) values ('{C}1', '{C}d', 'x')";
+    accepted(&mut owner, stop).await;
+    let report = |id: &str, failures: &str, signature: &str| {
+        format!(
+            "insert into failure_reports (company_id, id, done_by, failures, statement, signature, key_hash)
+             values ('{{C}}1', '{id}', 'Quem instala', {failures}, '{{}}', '{signature}', repeat('0', 64))"
+        )
+    };
+    let unknown = "a report is about failures of its company";
+    // Of nobody, of the other company, and together with a right one.
+    for failures in [
+        "array['{C}e']::uuid[]",
+        "array[replace('{C}d', 'a0', 'b0')]::uuid[]",
+        "array['{C}d', null]::uuid[]",
+    ] {
+        refused(&mut owner, &report("{C}f", failures, "\\x01"), unknown).await;
+    }
+    let none = report("{C}f", "'{}'", "\\x01");
+    refused(&mut owner, &none, "failure_reports_failures_check").await;
+
+    for blank in ["''", "' '", "U&'\\00A0\\3000'", "repeat('x', 101)"] {
+        let right = report("{C}f", "array['{C}d']::uuid[]", "\\x01");
+        let nobody = right.replace("'Quem instala'", blank);
+        refused(&mut owner, &nobody, "failure_reports_done_by_check").await;
+        let close = format!(
+            "update integrity_failures set closed_at = now(), report = 'ok', closed_by = {blank} where closed_at is null"
+        );
+        refused(&mut owner, &close, "integrity_failures_closed_by_check").await;
+    }
+
+    let close = |report: &str| {
+        format!(
+            "update integrity_failures set closed_at = now(), report = 'ok', closed_by = 'Quem instala',
+                 closing_report = {report} where closed_at is null"
+        )
+    };
+    let another = "a failure is closed by a report about it";
+    // The one that is already there is about another failure.
+    refused(
+        &mut owner,
+        &close("(select id from failure_reports)"),
+        another,
+    )
+    .await;
+    refused(&mut owner, &close("'{C}f'"), another).await;
+    accepted(
+        &mut owner,
+        &report("{C}f", "array['{C}d']::uuid[]", "\\x01"),
+    )
+    .await;
+    let still_open = close("'{C}f'").replace("closed_at = now(), ", "");
+    refused(
+        &mut owner,
+        &still_open,
+        "a failure only changes once, to be closed",
+    )
+    .await;
+    let nobody = close("'{C}f'").replace("closed_by = 'Quem instala',", "");
+    refused(&mut owner, &nobody, "a_report_is_brought_by_someone").await;
+    let written = "insert into integrity_failures (company_id, problem, report, closed_at, closed_by, closing_report)
+        values ('{C}1', 'x', 'ok', now(), 'x', '{C}f')";
+    refused(&mut owner, written, another).await;
+    let open =
+        "insert into integrity_failures (company_id, problem, closed_by) values ('{C}1', 'x', 'x')";
+    refused(&mut owner, open, "only_closed_by_someone").await;
+    accepted(&mut owner, &close("'{C}f'")).await;
+
+    // It's already closed, and the new report changes nothing in it.
+    let same = report("{C}e", "array['{C}d']::uuid[]", "\\x01");
+    refused(
+        &mut owner,
+        &same,
+        "failure_reports_company_id_signature_key",
+    )
+    .await;
+    accepted(&mut owner, &same.replace("x01", "x02")).await;
+    let later = "update integrity_failures set closing_report = '{C}e' where id = '{C}d'";
+    refused(
+        &mut owner,
+        later,
+        "a failure only changes once, to be closed",
+    )
+    .await;
+    for account in [OWNER, ADMIN] {
+        let mut connection = server.connect(account).await;
+        for change in [
+            "update failure_reports set statement = 'outro'",
+            "update failure_reports set done_by = 'outro'",
+            "delete from failure_reports",
+            // The failures would go too, and they also refuse it.
+            "truncate failure_reports cascade",
+        ] {
+            let reason = format!("failure_reports {IMMUTABLE}");
+            refused(&mut connection, change, &reason).await;
+        }
+    }
+    let add = report("{C}9", "array['{C}d']::uuid[]", "\\x03");
+    for account in [APP, CHECKS] {
+        refused(&mut server.connect(account).await, &add, DENIED).await;
+    }
 }
 
 #[tokio::test]
@@ -1239,6 +1362,7 @@ async fn the_daily_check_only_reads() {
         ("receipt_sheets", "company_id"),
         ("receipt_cancellations", "company_id"),
         ("integrity_failures", "company_id"),
+        ("failure_reports", "company_id"),
         ("audit_log", "company_id"),
     ] {
         let select = format!("select distinct {column} from {table}");
