@@ -5,8 +5,8 @@
 mod common;
 
 use common::{
-    ADMIN, APP, CHECKS, Company, IssueAsSeen, OWNER, Server, Setup, Signing, assert_intact,
-    hash_of, message, producer, real_producer, saving, setup,
+    ADMIN, APP, CHECKS, Company, IssueAsSeen, OWNER, Server, Setup, Signing, TELL_WHAT_IT_READ,
+    assert_intact, hash_of, message, producer, real_producer, saving, setup,
 };
 use open_fatura_motor::NumberingError;
 use open_fatura_servidor::{
@@ -16,7 +16,7 @@ use open_fatura_servidor::{
     SessionLimits, SignerError, WrongKey,
 };
 use open_fatura_servidor_protocol::signing::SignRequest;
-use sqlx::{AssertSqlSafe, Connection, Executor};
+use sqlx::{AssertSqlSafe, Executor};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
@@ -1349,11 +1349,10 @@ async fn issuing_reads_the_same_in_a_company_with_thousands_of_rows() {
         assert_eq!(it.company.run(&mut admin, &copies).await.unwrap(), 5000);
     }
     admin.execute("vacuum analyze").await.unwrap();
-    // The server counts what each connection read when it closes.
-    admin.close().await.unwrap();
-    let before = it.rows_read().await;
+    admin.execute(TELL_WHAT_IT_READ).await.unwrap();
 
     let pool = it.server.pool_of(APP, 1).await;
+    let before = it.rows_read_by(&pool).await;
     let keys = Keys::from([(1, it.signing.key())]);
     let signer = it.signing.program();
     let issuer = Issuer::new(pool.clone(), keys, signer, producer())
@@ -1384,9 +1383,7 @@ async fn issuing_reads_the_same_in_a_company_with_thousands_of_rows() {
     let copy = Uuid::from_u128(2500);
     let result = it.company.cancel(&issuer, copy, "x").await;
     assert!(matches!(result, Err(IssueError::Stopped)), "{result:?}");
-    pool.close().await;
-    let rows = it.rows_read().await - before;
-    // The other connections may still add a few of their own.
+    let rows = it.rows_read_by(&pool).await - before;
     assert!((1..1000).contains(&rows), "{rows} rows");
 }
 

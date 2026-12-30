@@ -7,7 +7,6 @@ mod common;
 use common::{
     ADMIN, APP, OWNER, Setup, TELL_WHAT_IT_READ, assert_intact, message, producer, setup,
 };
-use open_fatura_motor::{Decimal, parse_decimal};
 use open_fatura_servidor::{
     CancelRequest, CorrectionError, CustomerChoice, CustomerOnPaper, Document, DocumentWarning,
     ExportRequest, FieldProblem, IssueError, IssueReplacement, Issued, Issuer, Keys, NewNote,
@@ -1269,45 +1268,51 @@ async fn nobody_replaces_an_invoice_for_a_customer_that_they_did_not_see() {
     }
 }
 
-/// Someone else goes on correcting the same invoice. What the check says is all from one moment: with a half from before a
-/// note and the other from after, it would refuse what is right, or take twice what the other one took.
+/// Someone else issues another note of the same invoice in the middle of the check. All that it says is from one moment: with
+/// a half from before that note and the other from after, it would refuse what is right.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_check_while_others_correct_the_invoice_adds_up() {
-    let mut it = wrong().await;
-    it.invoice_of(&[("1000", "1")]).await;
-    let company = it.it.company.clone();
-    // In another series, so nobody waits for it.
-    let other = company.add_series(&mut it.it.app, "NC", "O").await;
-    let mut drafts = Vec::new();
-    for _ in 0..80 {
-        let note = company.note(&mut it.it.app, other, it.invoice.id, &[(1, "1", "1")]);
-        drafts.push(note.await);
-        // Whoever uses the series of the new invoice doesn't make the check fail either.
-        drafts.push(company.draft(&mut it.it.app).await);
-    }
-    let issuing = tokio::spawn({
-        let (issuer, company) = (it.it.issuer.clone(), company);
-        async move {
-            for draft in drafts {
-                company.issue(&issuer, draft).await.unwrap();
+async fn a_check_while_another_note_goes_out_is_from_before_it() {
+    // After preparing the credit note, and after the last thing that is checked in it. The new invoice comes next.
+    for (function, types) in [
+        ("shown_draft_json", ("uuid", "jsonb")),
+        ("check_correction", ("jsonb", "void")),
+    ] {
+        let mut it = wrong().await;
+        it.invoice_of(&[("4", "10")]).await;
+        // In another series, so nobody waits for it.
+        let other = it.it.company.add_series(&mut it.it.app, "NC", "O").await;
+        let lines = [(1, "1", "10")];
+        let company = it.it.company.clone();
+        let one = company
+            .note(&mut it.it.app, other, it.invoice.id, &lines)
+            .await;
+        let content = it.content();
+        let held = it.it.server.hold_the_first(function, types).await;
+        let checking = tokio::spawn({
+            let (issuer, content) = (it.it.issuer.clone(), content.clone());
+            async move {
+                let (id, ana) = (Uuid::now_v7(), &company.ana);
+                let check = issuer.check_replacement(company.id, ana, id, &content);
+                check.await.unwrap()
             }
-        }
-    });
-    let mut asked = 0;
-    while !issuing.is_finished() {
-        let check = it.check(&it.content()).await;
-        assert_eq!(told(&check), []);
-        let earlier = check.earlier_notes.iter().map(|it| &*it.gross);
-        let note = check.note.unwrap();
-        let all = earlier.chain([&*note.gross]).filter_map(parse_decimal);
-        assert_eq!(all.sum::<Decimal>().to_string(), it.invoice.gross);
-        // Nothing came between the two.
-        assert_eq!(check.invoice.unwrap().gross, note.gross);
-        asked += 1;
+        });
+        let held = held.until_it_came(&checking).await;
+        // Whoever uses the series of the new invoice doesn't make the check fail either.
+        it.it.try_issue(one).await.unwrap();
+        it.it.issue().await;
+        held.let_go().await;
+
+        let check = checking.await.unwrap();
+        assert_eq!(told(&check), [], "{function}");
+        assert_eq!(check.earlier_notes, [], "{function}");
+        let gross = [check.note, check.invoice].map(|it| it.unwrap().gross);
+        assert_eq!(gross, ["49.20", "49.20"], "{function}");
+        // Whoever asks now hears of the other one.
+        let now = it.check(&content).await;
+        assert_eq!(now.earlier_notes.len(), 1);
+        assert_eq!(now.note.unwrap().gross, "36.90");
+        assert!(!it.it.is_stopped().await);
     }
-    issuing.await.unwrap();
-    assert!(asked > 10, "{asked}");
-    assert!(!it.it.is_stopped().await);
 }
 
 /// It takes the same time in a large company, where thousands of invoices were already replaced.
