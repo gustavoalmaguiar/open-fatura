@@ -6,7 +6,8 @@ use crate::Database;
 use crate::commands::{Command as Name, Ending, Options, Terminal};
 use crate::companies::NoCompany;
 use crate::services::Patience;
-use open_fatura_servidor::AccessError;
+use common::OTHER_NIF;
+use open_fatura_servidor::{AccessError, create_company};
 use std::collections::BTreeSet;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
@@ -493,6 +494,65 @@ async fn a_good_company_is_not_closed_by_its_name() {
         .await
         .unwrap();
     assert!(is_same);
+}
+
+/// A copy from the version before the first one that changed the table of the companies again, made with the programs of
+/// Postgres, and in the place where someone puts it back.
+async fn copy_of_an_older_version(machine: &Machine) -> String {
+    let postgres = &machine.server.place.postgres;
+    postgres
+        .older_database("antiga", "0041_company_email.sql")
+        .await;
+    let mut owner = postgres.connect_to("antiga", OWNER).await;
+    let created = create_company(&mut owner, OTHER_NIF, DETAILS, "chefe", "Chefe").await;
+    let (company, code) = created.unwrap();
+    let login = format!("chefe-{company}");
+    let mut app = postgres.connect_to("antiga", APP).await;
+    common::come_in(&mut app, &code, &login).await;
+    for connection in [owner, app] {
+        sqlx::Connection::close(connection).await.unwrap();
+    }
+    let file = postgres.folder().join("older");
+    machine.postgres("pg_dump", &["-Fc", "-f", file.to_str().unwrap(), "antiga"]);
+    machine.admin("drop database antiga").await;
+    machine.put_back(&file, "reposta").await;
+    format!("reposta\nnão\n{login}\nQuem gere\n{OTHER_NIF}\n")
+}
+
+/// The command looks at the company in one connection, and updates the tables in another. If the first one still held the
+/// table of the companies, it would wait for itself forever.
+#[tokio::test]
+async fn a_copy_of_an_older_version_is_updated_and_used() {
+    let machine = Machine::new().await;
+    let answers = copy_of_an_older_version(&machine).await;
+    let using = timeout(LONG, machine.run(&[], &answers));
+    let (result, said) = using.await.expect("it waits for itself");
+    assert_eq!(result.unwrap(), Ending::Done, "{said}");
+}
+
+#[tokio::test]
+async fn whoever_forgot_a_connection_to_the_copy_finds_out() {
+    let machine = Machine::new().await;
+    let answers = copy_of_an_older_version(&machine).await;
+    let postgres = &machine.server.place.postgres;
+    let mut forgotten = postgres.connect_to("reposta", ADMIN).await;
+    let looking = "begin; select count(*) from companies";
+    forgotten.execute(looking).await.unwrap();
+    let using = timeout(LONG, machine.run(&[], &answers));
+    let (result, _) = using.await.expect("it waits for them forever");
+    let reason = result.unwrap_err();
+    for expected in [
+        "Não se perdeu nada",
+        "reposta",
+        "pg_terminate_backend",
+        "nenhuma série foi encerrada",
+    ] {
+        assert!(reason.contains(expected), "{reason}");
+    }
+    forgotten.execute("rollback").await.unwrap();
+    sqlx::Connection::close(forgotten).await.unwrap();
+    let (result, said) = machine.run(&[], &answers).await;
+    assert_eq!(result.unwrap(), Ending::Done, "{said}");
 }
 
 /// The copy doesn't know the series that came after it, so it can't refuse their codes.

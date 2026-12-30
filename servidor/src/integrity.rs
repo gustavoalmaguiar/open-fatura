@@ -5,6 +5,7 @@ use crate::cancel::Cancellation;
 use crate::document::{Document, Issued};
 use crate::issue::{IssueError, Series, begin, begin_as, refuse_privileges, stop};
 use crate::receipt::{RECEIPT, changed_receipts};
+use crate::restored::read_alone;
 use crate::rows::Rows;
 use crate::sheet::{self, Facts, OfSeries, SheetProblem};
 use open_fatura_motor::{
@@ -14,7 +15,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use sqlx::postgres::{PgConnection, PgPool, PgRow};
 use sqlx::types::Json;
-use sqlx::{AssertSqlSafe, Connection, Executor, PgExecutor, Postgres, Row, Transaction};
+use sqlx::{AssertSqlSafe, Executor, PgExecutor, Postgres, Row, Transaction};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use uuid::Uuid;
@@ -133,29 +134,27 @@ pub async fn has_signed(
     let (Ok(key), Ok(version)) = (PublicKey::from_der(key), i32::try_from(version)) else {
         return Ok(false);
     };
-    let mut tx = checks.begin().await?;
-    sqlx::query("select set_config('open_fatura.company_id', $1, true)")
-        .bind(company.to_string())
-        .execute(&mut *tx)
-        .await?;
-    let mut signed = false;
-    // Apart, because the receipts of an older version have no signature, and then only the documents say it.
-    for table in ["documents", "receipts"] {
-        let ask = format!(
-            "select signature from {table} where company_id = current_company() and key_version = $1 limit 5"
-        );
-        let signatures: Result<Vec<String>, _> = sqlx::query_scalar(AssertSqlSafe(ask))
-            .bind(version)
-            .fetch_all(&mut *tx)
-            .await;
-        match signatures {
-            Ok(signatures) => signed |= signatures.iter().any(|it| key.made(it)),
-            Err(sqlx::Error::Database(why)) if why.code().as_deref() == Some("42703") => break,
-            Err(error) => return Err(error),
+    read_alone(checks, company, async |tx| {
+        let mut signed = false;
+        // Apart, because the receipts of an older version have no signature, and then only the documents say it.
+        for table in ["documents", "receipts"] {
+            let ask = format!(
+                "select signature from {table}
+                 where company_id = current_company() and key_version = $1 limit 5"
+            );
+            let signatures: Result<Vec<String>, _> = sqlx::query_scalar(AssertSqlSafe(ask))
+                .bind(version)
+                .fetch_all(&mut *tx)
+                .await;
+            match signatures {
+                Ok(signatures) => signed |= signatures.iter().any(|it| key.made(it)),
+                Err(sqlx::Error::Database(why)) if why.code().as_deref() == Some("42703") => break,
+                Err(error) => return Err(error),
+            }
         }
-    }
-    tx.rollback().await?;
-    Ok(signed)
+        Ok(signed)
+    })
+    .await
 }
 
 /// The key of each version that already signed a document, in DER. `None` if no document proved it yet.

@@ -10,6 +10,7 @@ use crate::mode::CERTIFICATE;
 use crate::particulars::{COMPANY_KINDS, check_text};
 use crate::problem::{FieldProblem, ProblemCode, text_in, text_problem};
 use crate::receipt::RECEIPT;
+use crate::restored::read_alone;
 use open_fatura_motor::saft::InvoiceType;
 use open_fatura_motor::{is_likely_nif, is_series_identifier};
 use sqlx::postgres::PgConnection;
@@ -129,6 +130,7 @@ pub async fn create_company_once(
         .execute(&mut *tx)
         .await?;
     if let Some(company) = list_companies(&mut tx).await?.pop() {
+        tx.rollback().await?;
         return Ok(Created::AlreadyThere(company));
     }
     let (company, code) =
@@ -150,20 +152,17 @@ pub async fn open_failures(
     owner: &mut PgConnection,
     company: Uuid,
 ) -> Result<Vec<Failure>, AccessError> {
-    let mut tx = owner.begin().await?;
-    sqlx::query("select set_config('open_fatura.company_id', $1, true)")
-        .bind(company.to_string())
-        .execute(&mut *tx)
-        .await?;
-    let failures: Vec<(String, String)> = sqlx::query_as(
-        "select to_char(f.found_at at time zone c.time_zone, 'YYYY-MM-DD HH24:MI'), f.problem
-         from integrity_failures f join companies c on c.id = f.company_id
-         where f.company_id = current_company() and f.closed_at is null
-         order by f.found_at, f.id",
-    )
-    .fetch_all(&mut *tx)
-    .await?;
-    let failures = failures.into_iter();
+    let failures = read_alone(owner, company, async |tx| {
+        sqlx::query_as::<_, (String, String)>(
+            "select to_char(f.found_at at time zone c.time_zone, 'YYYY-MM-DD HH24:MI'), f.problem
+             from integrity_failures f join companies c on c.id = f.company_id
+             where f.company_id = current_company() and f.closed_at is null
+             order by f.found_at, f.id",
+        )
+        .fetch_all(tx)
+        .await
+    });
+    let failures = failures.await?.into_iter();
     Ok(failures
         .map(|(found_at, problem)| Failure { found_at, problem })
         .collect())
@@ -276,6 +275,7 @@ pub async fn create_series(
     .fetch_one(&mut *tx)
     .await?;
     if is_taken {
+        tx.rollback().await?;
         return Err(SeriesError::CodeTaken);
     }
     let id: Uuid = sqlx::query_scalar(

@@ -15,9 +15,10 @@ use open_fatura_servidor::{
 use open_fatura_servidor_protocol::signing::{SignRequest, listen};
 use open_fatura_testes::{Signer, key_to_keep, serve};
 use sha2::{Digest, Sha256};
+use sqlx::migrate::{Migration, MigrationType, Migrator};
 use sqlx::postgres::{PgConnectOptions, PgConnection, PgPool, PgPoolOptions};
 use sqlx::types::Json;
-use sqlx::{AssertSqlSafe, Connection, Executor, Row};
+use sqlx::{AssertSqlSafe, Connection, Executor, Row, SqlSafeStr};
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::fs;
@@ -118,11 +119,21 @@ impl Server {
 
     /// Another database in the same server, with the tables.
     pub async fn another_database(&self, name: &str) {
+        let mut owner = self.empty_database(name).await;
+        open_fatura_servidor::migrate(&mut owner).await.unwrap();
+    }
+
+    /// The same, with the tables of a version from before this migration.
+    pub async fn older_database(&self, name: &str, migration: &str) {
+        let mut owner = self.empty_database(name).await;
+        migrate_before(&mut owner, migration).await;
+    }
+
+    async fn empty_database(&self, name: &str) -> PgConnection {
         let mut admin = self.connect_to("postgres", ADMIN).await;
         let database = format!("create database {name} owner {OWNER}");
         admin.execute(AssertSqlSafe(database)).await.unwrap();
-        let mut owner = self.connect_to(name, OWNER).await;
-        open_fatura_servidor::migrate(&mut owner).await.unwrap();
+        self.connect_to(name, OWNER).await
     }
 
     /// Where it is, as the configuration of the program says it.
@@ -831,9 +842,27 @@ pub fn hash_of(secret: &str) -> String {
     hash.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
+/// The migrations before this one, such as `0040_sheets.sql`.
+pub async fn migrate_before(owner: &mut PgConnection, migration: &str) {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR"));
+    // The tests of the program that answers the screens also use this.
+    let folder = [folder.join("migrations"), folder.join("../migrations")];
+    let folder = folder.iter().find(|it| it.is_dir()).unwrap();
+    let files = fs::read_dir(folder).unwrap();
+    let mut files: Vec<_> = files.map(|file| file.unwrap().path()).collect();
+    files.sort();
+    let before = files.iter().position(|it| it.ends_with(migration)).unwrap();
+    let migrations = (1..).zip(&files[..before]).map(|(version, file)| {
+        let sql = AssertSqlSafe(fs::read_to_string(file).unwrap()).into_sql_str();
+        Migration::new(version, "".into(), MigrationType::Simple, sql, false)
+    });
+    let migrator = Migrator::with_migrations(migrations.collect());
+    migrator.run(owner).await.unwrap();
+}
+
 /// Uses an invitation and signs in, without working out Argon2id, which is slow in the tests. The
 /// database doesn't know the difference.
-async fn come_in(app: &mut PgConnection, code: &Code, login: &str) -> Session {
+pub async fn come_in(app: &mut PgConnection, code: &Code, login: &str) -> Session {
     let session = new_session();
     let sql = format!(
         "select join_company('\\x{}', '{login}', substring(sha256('{login}') for 16), 19456, 2, 1,
