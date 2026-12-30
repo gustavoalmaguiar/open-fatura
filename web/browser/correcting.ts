@@ -106,6 +106,60 @@ test('a part of an invoice comes back, chosen by units on a phone', async () => 
   await someone.leaves()
 })
 
+/** What goes out is what the last page showed, also if they were still writing when they pressed. A screen reader doesn't take the cursor away. */
+for (const how of ['the mouse', 'the cursor still there'] as const) {
+  test(`what someone was still writing is on the page before it goes out: pressed with ${how}`, async () => {
+    const someone = await Someone.signedIn({ size: 'phone' })
+    const { page } = someone
+    const writes = async (field: Locator, text: string, then: string) => {
+      await field.fill('')
+      await field.pressSequentially(text)
+      const button = page.getByRole('button', { name: then, exact: true })
+      await (how === 'the mouse' ? button.click() : button.evaluate((node) => (node as HTMLElement).click()))
+    }
+    // The price of an invoice.
+    const id = await someone.makes({ customer: 'final_consumer' })
+    await someone.goes(`${home(someone)}/rascunhos/${id}`)
+    await writes(page.getByRole('textbox', { name: 'Preço sem IVA' }), '37', 'Rever')
+    await someone.title('Emitir este documento de teste?')
+    assert.equal(await page.locator('.paper .sums .gross dd').first().innerText(), '45,51\u00a0€')
+    await issues(someone, 'Emitir documento de teste')
+    await someone.title(/^Documento de teste .* emitido$/)
+    assert.equal((await reads(someone, hereId(someone))).totals.gross, '45.51')
+
+    // The right price, and how many units, of a note.
+    const it = await invoice(someone, [{ description: 'Pintura', quantity: '10', unit_price: '50.00' }])
+    await opens(someone, it)
+    await says(someone, 'O preço mudou, ou há um desconto')
+    await page.getByLabel('Sim, saiu errado').check()
+    await page.getByRole('button', { name: 'Preço errado na fatura' }).click()
+    await writes(page.getByLabel('Preço certo: Pintura'), '45', 'Rever a nota')
+    await page.getByText(`${it.document_number} fica, e a nota tira-lhe 61,50\u00a0€.`).waitFor()
+    await issues(someone, 'Emitir nota de crédito de teste')
+    await someone.title(/^Nota de crédito de teste .* emitida$/)
+    assert.equal((await reads(someone, hereId(someone))).totals.gross, '61.50')
+    await opens(someone, it)
+    await says(someone, 'O cliente devolveu, ou desistiu')
+    await page.getByRole('button', { name: 'Devolução' }).click()
+    await writes(page.getByLabel('Unidades: Pintura'), '2', 'Rever a nota')
+    await page.getByText(`${it.document_number} fica, e a nota tira-lhe 110,70\u00a0€.`).waitFor()
+    await issues(someone, 'Emitir nota de crédito de teste')
+    await someone.title(/^Nota de crédito de teste .* emitida$/)
+    assert.equal((await reads(someone, hereId(someone))).totals.gross, '110.70')
+
+    // Why something is cancelled. There is no other page, so it goes as it's written there.
+    const wrong = await invoice(someone, [{ description: 'Montagem', unit_price: '33.00' }])
+    await opens(someone, wrong)
+    await says(someone, 'Os dados estão errados')
+    await page.waitForTimeout(1_600)
+    await writes(page.getByRole('textbox', { name: 'Motivo' }), 'Morada trocada com outra', `Anular ${wrong.document_number}`)
+    await someone.title(`Documento de teste ${wrong.document_number}`)
+    await page.getByText('Motivo: Morada trocada com outra').waitFor()
+    assert.equal((await reads(someone, wrong.id)).cancellation?.reason, 'Morada trocada com outra')
+    await someone.leaves()
+  })
+}
+
 test('the right price becomes a note that takes the difference, or one that adds it', async () => {
   const someone = await Someone.signedIn()
   const { page } = someone
@@ -1363,6 +1417,42 @@ async function insists({ page }: Someone, point: Point): Promise<void> {
     await page.touchscreen.tap(...point)
   }
   await page.waitForTimeout(500)
+}
+
+/** Each press is still about the button that was there, however long someone goes on. */
+for (const how of ['a finger', 'Enter'] as const) {
+  test(`whoever goes on pressing "Rever a nota" once a second never issues a note: with ${how}`, async () => {
+    const someone = await Someone.signedIn({ size: 'phone' })
+    const { page } = someone
+    // High enough for nothing to scroll.
+    await page.setViewportSize({ width: 375, height: 3_000 })
+    const it = await invoice(someone, [{ description: 'Candeeiro', quantity: '4' }])
+    const issue = page.getByRole('button', { name: ISSUE, exact: true })
+    await returns(someone, it, 'Candeeiro')
+    const toIssue = await middle(issue)
+    await page.goBack()
+    await page.getByRole('button', { name: 'Mais uma unidade: Candeeiro' }).tap()
+    await page.getByRole('button', { name: 'Devolução' }).tap()
+    let press = () => page.keyboard.press('Enter')
+    if (how === 'Enter') await review(someone).focus()
+    else {
+      const [x, y] = await slides(someone, review(someone), toIssue)
+      press = () => page.touchscreen.tap(x, y)
+    }
+    await press()
+    await issue.waitFor()
+    if (how !== 'Enter') assert.equal(await under(someone, toIssue), ISSUE)
+    for (let times = 0; times < 10; times += 1) {
+      await page.waitForTimeout(1_000)
+      await press()
+    }
+    await page.waitForTimeout(500)
+    assert.equal((await notesOf(someone, it)).notes.length, 0)
+    await issues(someone, ISSUE)
+    await someone.title(/^Nota de crédito de teste .* emitida$/)
+    assert.equal((await notesOf(someone, it)).notes.length, 1)
+    await someone.leaves()
+  })
 }
 
 test('two taps in the same place never issue a note, take an original, nor answer about it', async () => {

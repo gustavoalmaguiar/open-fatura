@@ -85,3 +85,6 @@ export function toCents(amount: Decimal): Decimal {
   const digits = `${cents}`.padStart(3, '0')
   return `${cents === 0n ? '' : sign}${digits.slice(0, -2)}.${digits.slice(-2)}`
 }
+
+/** Compared as they are, without going through a number that loses cents. */
+export const isLess = (a: Decimal, b: Decimal): boolean => (units(a) ?? 0n) < (units(b) ?? 0n)

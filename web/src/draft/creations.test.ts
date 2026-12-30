@@ -12,6 +12,8 @@ const refused = (code: keyof typeof problems) => ({ ok: false, problem: problems
 function server(...says: (AnyAnswer<string> | null)[]) {
   const has = new Map<string, string>()
   const asked: string[] = []
+  /** What reading gives, before the truth. */
+  const reads: AnyAnswer<string>[] = []
   let ids = 0
   const creations = new Creations<string, string>(() => `id ${(ids += 1)}`)
   const create = (content: string) =>
@@ -24,9 +26,9 @@ function server(...says: (AnyAnswer<string> | null)[]) {
         has.set(id, content)
         return said ?? { ok: true, body: content }
       },
-      read: async (id) => ({ ok: true, body: has.get(id) ?? '' }),
+      read: async (id) => reads.shift() ?? { ok: true, body: has.get(id) ?? '' },
     })
-  return { create, creations, has, asked }
+  return { create, creations, has, asked, reads }
 }
 
 test('a refusal proves that nothing was created, so its identifier is never used again', async () => {
@@ -110,5 +112,17 @@ test('a refusal after a request without an answer is only about itself', async (
   has.set('id 1', 'Corte')
   assert.deepEqual(await create('Corte'), { ok: true, body: 'Corte' })
   assert.deepEqual(asked, ['id 1: Corte', 'id 1: Corte', 'id 1: Corte'])
+  assert.equal(has.size, 1)
+})
+
+test('an identifier that the server already has stays, also when it could not be read', async () => {
+  const { create, creations, has, asked, reads } = server()
+  // It got there by a request that this page knows nothing of.
+  has.set('id 1', 'Corte')
+  reads.push(refused('try_again'))
+  assert.equal((await create('Corte')).ok, false)
+  assert.equal(creations.mayExist('Corte'), true)
+  assert.deepEqual(await create('Corte'), { ok: true, body: 'Corte' })
+  assert.deepEqual(asked, ['id 1: Corte', 'id 1: Corte'])
   assert.equal(has.size, 1)
 })

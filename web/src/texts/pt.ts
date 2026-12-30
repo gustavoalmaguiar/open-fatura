@@ -3,12 +3,13 @@
 // nothing else changes. What the server says already comes written in `detail`, and `problems` only has what the
 // screens can say better.
 import type { Effect } from '../correct/change.ts'
-import type { Why } from '../route.ts'
-import type { Code, Day, Decimal, FieldProblem, Problem, Role, Settled } from '../contract/types.ts'
+import type { Why, WhyNot } from '../route.ts'
+import type { Code, Day, Decimal, FieldProblem, PaymentMechanism, Problem, Role, Settled, WithholdingKind } from '../contract/types.ts'
 import type { Doubt, LineField } from '../draft/compare.ts'
 import type { Field } from '../draft/content.ts'
 import type { AskedCode } from '../draft/issuing.ts'
 import { isSameAmount } from '../numbers.ts'
+import type { Law, WrongWhy } from '../receive/content.ts'
 import { formats } from './format.ts'
 
 const f = formats('pt-PT')
@@ -18,6 +19,10 @@ const list = (items: string[]) => new Intl.ListFormat('pt-PT', { type: 'conjunct
 
 /** Nothing can be saved until someone puts the other machine right, and everything can still be seen. */
 const SECOND_COPY = 'Agora não se consegue gravar, porque a cópia de segurança noutra máquina parou. Avise quem gere este programa.'
+
+/** Of the waiver of who earns little (Código do IRS, article 101-B(3)). The one of the expenses has no limit. */
+const WAIVER_LIMIT =
+  'Por esse limite, quem já lá chegou no ano passado não a pode usar, e quem lá chegar durante este ano deixa de a poder usar no mês seguinte. Nas despesas, o limite não conta.'
 
 /** "Oficina Exemplo, Lda." already ends with one. */
 const stop = (text: string) => (text.endsWith('.') ? text : `${text}.`)
@@ -293,7 +298,7 @@ export const pt = {
     },
     unsureText: {
       invoice: 'Pediu para a emitir e mudou de página antes da resposta. Pode ter sido emitida. Abra o rascunho dela para ver, e não faça outra antes disso.',
-      other: 'Pediu para anular um documento ou para emitir uma nota, e mudou de página antes da resposta. Abra esse documento para ver o que aconteceu, antes de fazer outra coisa.',
+      other: 'Pediu para anular um documento, ou para emitir uma nota ou um recibo, e mudou de página antes da resposta. Abra a fatura ou o recibo para ver o que aconteceu, antes de fazer outra coisa.',
     },
     seeUnsure: 'Ver os rascunhos e documentos',
     stuckText: {
@@ -988,6 +993,15 @@ export const pt = {
         again: 'Voltar à nota',
         show: 'Ver a nota',
       },
+      receipt: {
+        going: { title: 'Ainda estamos a emitir o recibo', text: () => 'Pediu este recibo e mudou de página. O pedido já tinha seguido, e ainda não teve resposta. Espere aqui um momento, e não registe o mesmo dinheiro outra vez.' },
+        done: { title: 'O recibo foi emitido', text: () => 'O recibo foi emitido, como pediu, já depois de mudar de página.' },
+        nothing: { title: 'O recibo não foi emitido', text: () => 'O servidor recusou o recibo que pediu.' },
+        unknown: { title: 'Não sabemos se o recibo foi emitido', text: () => 'Pediu este recibo e mudou de página antes da resposta. Pode ter sido emitido.' },
+        seen: (hour: string) => `Às ${hour} ainda não tinha sido emitido.`,
+        again: 'Voltar ao recibo',
+        show: 'Ver o recibo',
+      },
     },
     cancel: {
       button: (number: string) => `Anular ${number}`,
@@ -1011,7 +1025,6 @@ export const pt = {
           end: 'Por isso, os dados errados não se corrigem aqui. Fale com o seu contabilista.',
         },
       },
-      noReceiptScreen: 'Este programa ainda não tem o ecrã para anular recibos.',
       original: {
         label: 'O original ficou com o cliente?',
         never: 'Não, nunca lhe chegou',
@@ -1091,6 +1104,272 @@ export const pt = {
     sameSale: 'Fazer a fatura certa',
     gone: 'Este documento não existe',
     goneText: 'O endereço pode ter um engano.',
+  },
+
+  /** Registering what someone paid. */
+  receive: {
+    title: 'Registar pagamento',
+    receipts: 'Pagamentos',
+    left: (outstanding: Decimal) => `Sem recibo: ${f.euros(outstanding)}.`,
+    toReturn: (amount: Decimal) => `Tem ${f.euros(amount)} creditados a mais do que falta pagar. Se o cliente já pagou, esse dinheiro é dele, a não ser que já lho tenha dado.`,
+    already: (many: number) => (many === 1 ? 'Já tem um recibo' : `Já tem ${many} recibos`),
+    alreadyText: 'Confirme que vai registar outro dinheiro.',
+    /** It changed, and has no receipt now. */
+    none: 'Não tem nenhum recibo',
+    /** Before knowing which ones. */
+    hasSome: 'Já tem recibos',
+    reading: 'A ver quais são…',
+    /** After pressing the button, before anything goes out. */
+    looking: 'A conferir os recibos…',
+    /** The server has something new, and it couldn't be read. */
+    unsure: {
+      title: 'Os recibos que já vimos',
+      some: 'Não conseguimos confirmar se já há outros. Tente outra vez, em baixo.',
+      none: 'Não conseguimos confirmar se já tem recibos. Tente outra vez, em baixo.',
+    },
+    receiptsOf: (number: string) => `Recibos que ${number} já tem:`,
+    /** For who can't see the summary. */
+    heard: (total: Decimal) => `Fica pago: ${f.euros(total)}.`,
+    receiptOf: (day: Day, amount: Decimal) => `de ${f.day(day)}, com ${f.euros(amount)} deste documento`,
+    howMuch: 'Quanto recebeu?',
+    owed: (outstanding: Decimal) => `Falta recibo de ${f.euros(outstanding)}.`,
+    when: 'Quando recebeu?',
+    whenHint: 'Dia, mês e ano, como 27/01/2027',
+    how: 'Como?',
+    amount: 'Quanto, desta maneira?',
+    payment: (at: number) => `${at}.º pagamento`,
+    dropPayment: (at: number) => `Tirar o ${at}.º pagamento`,
+    twoWays: 'Pagou de mais do que uma maneira',
+    otherWay: 'Outra, como MB WAY',
+    whichWay: 'Qual?',
+    /** What SAF-T calls each one, in words that people use (Portaria n.º 302/2016, annex I, 4.4.4.10.1). */
+    mechanisms: {
+      TB: 'Transferência ou débito direto',
+      MB: 'Referência Multibanco',
+      CD: 'Cartão de débito',
+      CC: 'Cartão de crédito',
+      NU: 'Dinheiro',
+      OU: 'MB WAY, ou uma que não está aqui',
+      CH: 'Cheque',
+      CO: 'Cheque ou cartão-oferta',
+      TR: 'Vales de refeição e outros títulos',
+      DE: 'Dinheiro eletrónico, como o de um cartão de pontos',
+      CS: 'Acerto de contas com o cliente',
+      LC: 'Letra',
+      CI: 'Crédito documentário internacional',
+      PR: 'Troca de bens',
+    } satisfies Record<PaymentMechanism, string>,
+    alsoPaid: 'O mesmo dinheiro pagou mais alguma?',
+    other: (number: string, outstanding: Decimal) => `${number}, com ${f.euros(outstanding)} sem recibo`,
+    onlySome: (many: number) => `Só aparecem as ${many} mais antigas. Para as outras, faça depois outro recibo.`,
+    tooLong: 'Não cabe tudo num só recibo',
+    tooLongText: 'Tire alguns documentos deste, e faça a seguir outro recibo com eles. Escreva em cada um só o dinheiro que lhe toca.',
+    summary: 'O que vai no recibo',
+    fillIn: 'Responda ao que falta, e as contas aparecem aqui.',
+    /** While they write an amount that changes what the page asks. */
+    whenDone: 'As contas aparecem aqui quando acabar de escrever o valor.',
+    /** They pressed the button before these amounts were there to be seen, almost always with something that they had just written. */
+    lookFirst: 'O recibo ainda não foi emitido: as contas acabaram de mudar. Confira-as e carregue outra vez.',
+    stays: (number: string) => `Ainda sem recibo em ${number}`,
+    cameIn: 'Entrou',
+    total: 'Fica pago',
+    dated: (day: Day) => `O recibo sai com a data de hoje, ${f.day(day)}.`,
+    issue: 'Emitir recibo de teste',
+    forever: 'Um recibo emitido já não se muda. Se tiver um engano, anula-se e faz-se outro.',
+    changed: 'Entretanto, alguma coisa mudou nestes documentos',
+    wasOld: 'O que tinha escrito sobre este pagamento era de antes disso, e já não conta. Alguém pode ter registado este mesmo dinheiro. Veja, em cada documento, os recibos que há agora, e escreva só o que ainda não tem recibo.',
+    /** `mayBeOut`: someone asked for this receipt, and nobody knows what came of it. */
+    changedText: (mayBeOut: boolean) =>
+      `${mayBeOut ? '' : 'Nada foi emitido. '}Alguém pode ter registado este mesmo dinheiro. Veja, em cada documento, os recibos que há agora e o que falta, e marque que viu.`,
+    /** The box of each document: it changed since they began, or one of its receipts is of the same amount. */
+    seen: {
+      changed: 'Já vi, e este dinheiro ainda não tem recibo.',
+      same: 'Vi os recibos que já existem, e este é de outro dinheiro',
+    },
+    gone: (numbers: string[]) => `${f.list(numbers)} já não ${numbers.length === 1 ? 'está' : 'estão'} à espera de recibo, e ${numbers.length === 1 ? 'saiu' : 'saíram'} daqui.`,
+    /** Instead of the questions, when it happens with the page open. */
+    meanwhile: (mayBeOut: boolean) =>
+      `Entretanto, alguém registou o que faltava ou anulou o documento.${mayBeOut ? '' : ' O que escreveu aqui não saiu em nenhum recibo.'}`,
+    nothing: (many: number) => `${many === 1 ? 'Neste documento' : 'Nestes documentos'}, nada está à espera de recibo.`,
+    silence: 'A resposta está a demorar. Estamos a perguntar outra vez por este mesmo recibo. Não feche a página.',
+    unknown: 'Não sabemos se o recibo foi emitido',
+    unknownText: (login: string, isLater: boolean) =>
+      `${isLater ? 'Depois de resolvido, carregue' : 'Carregue'} outra vez em «Emitir». Se já saiu, aparece o mesmo recibo, e nunca um segundo. ${isLater ? '' : `Se não, sai em nome de ${login}. `}Não registe este pagamento noutra página.`,
+    unknownOutdated: 'Esta página está desatualizada. Recarregue-a, e procuramos logo o recibo. Não registe o pagamento noutra página.',
+    wasTried: (login: string, isOver: boolean) =>
+      `Alguém já carregou em «Emitir» neste recibo. ${isOver ? `Escreva-o outra vez: se já existir, aparece esse, e nunca um segundo. Se não, sai em nome de ${login}.` : 'Pode estar a sair agora. Espere um pouco antes de o escrever outra vez.'}`,
+    /** The page couldn't be read, and whoever loads it again may have asked for the receipt. */
+    unread: 'Se já carregou em «Emitir», o recibo pode ter saído: não registe este pagamento noutra página.',
+    unavailable: 'Esta empresa não abre, e nada foi emitido. Tentar outra vez não resolve: avise quem gere este programa. O que escreveu só está nesta página.',
+    wrong: {
+      empty: 'Falta preencher.',
+      choose: 'Escolha uma resposta.',
+      not_a_number: 'Não percebemos este número. Um exemplo: 12,50.',
+      too_many_places: 'Tem casas decimais a mais.',
+      too_big: 'Não cabe aqui um número tão grande.',
+      day: 'Não percebemos esta data. Um exemplo: 27/01/2027.',
+      sure: 'Confirme primeiro que é mesmo esta lei.',
+    } satisfies Record<WrongWhy, string>,
+    cannot: {
+      reader: 'O seu acesso é só de consulta. Quem regista pagamentos é a empresa.',
+      cancelled: 'Este documento foi anulado, e por isso não leva recibos.',
+      cash_vat: 'Em IVA de caixa, cada pagamento obriga a recibo. Este programa ainda não o faz: fale com o contabilista.',
+      series: 'A empresa não tem uma série de recibos aberta. Peça-a a quem gere este programa.',
+    },
+  },
+
+  /**
+   * Everything that the screens say about tax that a customer keeps, in one place, to be read next to the law. What each
+   * text has to say, and its source, is in docs/contrato.md ("Recibos") and in docs/duvidas-at.md (5.14 and 5.18 to 5.20).
+   */
+  withholding: {
+    /** Only if less came in than what was missing. */
+    ask: 'Entrou menos do que falta. O cliente descontou-lhe imposto (retenção na fonte)?',
+    otherLawThen: 'Este valor foi escrito com outra razão. Confirme se é mesmo o que ficou retido por esta.',
+    sameAmount: 'O valor é este',
+    /** Código do IRS, article 101(1). */
+    who: 'Só retém quem tem contabilidade organizada, como uma empresa. Um particular não retém.',
+    answers: { no: 'Não. O resto ainda falta receber', yes: 'Sim', waived: 'Não, porque tenho dispensa' },
+    /** When it all came in, and there is nothing to ask. */
+    waives: 'Tenho dispensa de retenção',
+    /** Before anyone marks it. The program only knows the NIF, and not what they do (Código do IRS, article 101-B(1)(a) and (b), and (2)). */
+    waivesHint: [
+      'Só para quem trabalha por conta própria ou recebe rendas, e prevê receber no ano menos do que o limite da isenção de IVA. Não serve para comissões.',
+      'Também para despesas com documento, pagas a terceiros por conta deste cliente.',
+      'Se marcar, o recibo leva a frase que a lei manda: «Sem retenção, nos termos do n.º 1 do artigo 101.º-B do Código do IRS.»',
+    ],
+    /** Once it's marked, after the ones above. Here there is no «Não» to choose. */
+    waivesMore: [WAIVER_LIMIT, 'Se só não houve retenção por dar menos de 25 euros, desmarque.'],
+    /** Below the answer, when it's yes and before the laws. Código do IRS, articles 4(1), 101 and 101-B(1)(d), and Código do IRC, article 97(1)(j). */
+    before: [
+      'Em regra, não há retenção na venda de bens, nem em transportes, construção, alojamento ou restauração.',
+      // Not in stamp duty, nor when what is withheld is final, as with many who don't live here.
+      'Em regra, se a retenção de IRS ou IRC desse menos de 25 euros, não se faz. Nesse caso, escolha «Não», e o recibo não diz nada sobre isto.',
+      // Our doubt 5.20: whether they count by invoice, by receipt or by payment.
+      'Não é certo se esses 25 euros se contam em cada fatura ou no pagamento todo. Se pagou várias faturas juntas, siga o que o cliente reteve.',
+    ],
+    /** When there is a waiver. Código do IRS, article 101-B, numbers 1 to 3. */
+    waiver: [
+      'O recibo leva a frase que a lei manda: «Sem retenção, nos termos do n.º 1 do artigo 101.º-B do Código do IRS.»',
+      'Serve para despesas com documento, pagas a terceiros por conta deste cliente, e para quem prevê receber neste ano menos do que o limite do artigo 53.º do Código do IVA.',
+      'Não serve para comissões por mediar contratos.',
+      WAIVER_LIMIT,
+      'Se só não houve retenção por dar menos de 25 euros, escolha antes «Não».',
+    ],
+    /** The two in one receipt, also in the same invoice: expenses with a waiver, and services without it. */
+    also: 'Outra parte não teve retenção, porque tenho dispensa',
+    alsoHint: 'Por exemplo, despesas na mesma fatura. O recibo leva também a frase da dispensa. Em cima, escreva só o que o cliente reteve: não tem de explicar a diferença.',
+    /** Under what came in. */
+    withoutIt: (outstanding: Decimal) => `Só o que entrou na conta. Com o que ficou retido, não passa de ${f.euros(outstanding)}.`,
+    of: 'De que documento?',
+    amount: 'Quanto ficou retido?',
+    law: 'Porquê?',
+    lawHint: 'A lei vai escrita no recibo. A percentagem é a do continente, sobre o valor sem IVA, e na Madeira ou nos Açores pode ser menor. Este programa não faz a conta.',
+    /** The ones of who issues come first, by the first digit of the NIF, and the others are never hidden. */
+    groups: { IRS: 'Quando quem recebe é uma pessoa (IRS)', IRC: 'Quando quem recebe é uma sociedade (IRC)', IS: 'Imposto do selo' },
+    laws: {
+      profession: 'Profissão da lista das Finanças, como programar, dar formação ou traduzir, mesmo com CAE',
+      services: 'Outros serviços, como cabeleireiro, e o código 1519',
+      authorship: 'Direitos de autor ou patentes, de quem os criou',
+      rent: 'Renda de um imóvel de uma pessoa (IRS)',
+      company_rent: 'Renda de um imóvel de uma sociedade (IRC)',
+      company_authorship: 'Direitos de autor ou patentes, da empresa',
+      company_board: 'Cargo nos órgãos sociais de outra empresa',
+    } satisfies Record<Law, string>,
+    usual: (percent: Decimal) => `Em regra, ${f.percent(percent)}`,
+    otherLaw: 'Outra razão',
+    /** In stamp duty there is no law to write, only the code of the item (Portaria n.º 302/2016, annex I, 4.4.4.16.2). */
+    insurance: 'Comissões de mediação de seguros, menos Vida (verba 22.2)',
+    otherItem: 'Outra verba do imposto do selo',
+    item: 'Código da verba',
+    itemHint: 'Só o número, como 22.2. Está na Tabela Geral do Imposto do Selo, e quem lhe reteve o imposto sabe qual é.',
+    notAnItem: 'Isto não é o código de uma verba. Escreva só o número dela, com pontos, como 22.2.',
+    stampHint: 'A verba vai escrita no recibo. Este programa não faz a conta.',
+    /** What the paper says too: the code alone means nothing. */
+    reason: (kind: WithholdingKind, description: string) => (kind === 'IS' ? `verba ${description}` : description),
+    /** A company that chooses a law of the IRS (docs/duvidas-at.md, 5.19). */
+    notForCompanies: {
+      title: 'Esta lei é para pessoas, e o NIF desta empresa parece ser de uma sociedade',
+      text: 'Em regra, ninguém retém imposto nos serviços que uma sociedade presta. Se o cliente reteve, confirme com o seu contabilista antes de emitir o recibo.',
+      sure: 'Confirmei, e é mesmo esta',
+    },
+    words: 'Que artigo da lei?',
+    wordsHint: 'Como deve aparecer no recibo. O contabilista do cliente sabe qual é.',
+    more: 'Ficou outra parte retida, por outra razão',
+    drop: (at: number) => `Tirar a ${at}.ª retenção`,
+    /** In the sums before issuing, and in the receipt. */
+    kept: (kind: WithholdingKind) => (kind === 'IS' ? 'Imposto do selo retido' : `${kind} retido`),
+    cameIn: (received: Decimal) => `Entraram ${f.euros(received)}. O resto ficou retido pelo cliente. Este recibo não prova que ele o entregou às Finanças.`,
+    /** The words of the law, as they come in the receipt (Código do IRS, article 101-B(2)). */
+    waived: 'Sem retenção, nos termos do n.º 1 do artigo 101.º-B do Código do IRS.',
+  },
+
+  receipt: {
+    label: 'Recibo',
+    title: (number: string) => `Recibo de teste ${number}`,
+    issued: (number: string) => `Recibo de teste ${number} emitido`,
+    alreadyIssued: (user: string | null) => (user ? `Este pagamento já tinha recibo, emitido por ${user}. É este.` : 'Este pagamento já tinha recibo. É este.'),
+    byOtherText: 'Outra pessoa emitiu este mesmo recibo antes de si. Só há um, e saiu em nome dela.',
+    cancelled: 'Recibo anulado',
+    settled: 'Pago',
+    paid: 'Documentos pagos',
+    gone: 'Este recibo não existe',
+  },
+
+  cancelReceipt: {
+    /** Crediting it all would undo an invoice that is right. */
+    kept: 'Peça-lhe que o devolva ou apague, e depois anule. Se não der, fale com o contabilista. Não credite a fatura por isto.',
+    open: 'Anular recibo',
+    title: (number: string) => `Anular ${number}`,
+    toReceipt: 'Voltar ao recibo',
+    reader: 'O seu acesso é só de consulta. Para anular este recibo, fale com a empresa.',
+    whys: {
+      bounced: { name: 'O dinheiro afinal não entrou', more: 'O cheque ou o débito voltou para trás. Anula-se.' },
+      wrong: { name: 'Tem um engano', more: 'No valor, no dia, na maneira de pagar ou no documento. Anula-se, e faz-se o certo.' },
+      repeated: { name: 'Está repetido', more: 'Já havia outro recibo deste dinheiro. Anula-se.' },
+      returned: { name: 'Dei o dinheiro de volta', more: 'O recibo está certo. O que muda é a fatura.' },
+    } satisfies Record<WhyNot, { name: string; more: string }>,
+    reasons: {
+      bounced: ['Pagamento devolvido pelo banco', 'O dinheiro não chegou'],
+      wrong: ['Valor errado', 'Data errada', 'Fatura errada', 'Forma de pagamento errada'],
+      repeated: ['Recibo repetido'],
+    },
+    returned: {
+      text: 'Recebeu mesmo este dinheiro, e o recibo diz isso. Não se anula. Se o cliente devolveu alguma coisa ou lhe fez um desconto, corrija a fatura:',
+    },
+    ends: (number: string) => `${number} deixa de contar. Não se pode voltar atrás.`,
+    vat: 'O IVA não muda: vem da fatura, e não do recibo.',
+    again: 'O dinheiro não se mexe. Volta a ficar por receber:',
+    wasRepeated: 'Estava repetido: o recibo certo deste dinheiro é o outro, e não falta fazer nenhum.',
+    /** Of the page of a receipt that was cancelled. */
+    right: 'Algum destes documentos foi mesmo pago?',
+    rightText: 'Se foi, falta o recibo certo. Escolha quais.',
+    rightOne: 'Se foi mesmo pago, falta o recibo certo.',
+    register: 'Registar o pagamento certo',
+  },
+
+  outstanding: {
+    title: 'Falta recibo',
+    text: 'Faturas e notas de débito com algum valor sem recibo. Algumas já podem estar pagas: nesse caso, falta só registar o pagamento.',
+    credited: 'Creditado depois de pago',
+    creditedText: 'O que se creditou em faturas já pagas. Se ainda não devolveu o dinheiro, devolva-o. A fatura continua nesta lista, porque este programa não sabe se ele já voltou.',
+    /** Who has to give one: docs/fontes-da-lei.md, and our reading for companies in docs/duvidas-at.md. */
+    duty: {
+      person: 'Por conta própria, passe sempre recibo do que recebe.',
+      company: 'Uma sociedade só tem de passar recibo se o cliente o pedir, ou se estiver em IVA de caixa.',
+      both: 'Por conta própria, passe sempre recibo do que recebe. Uma sociedade só tem de o passar se o cliente o pedir, ou se estiver em IVA de caixa.',
+    },
+    which: 'Qual das listas',
+    only: (name: string) => `Só de ${stop(name)}`,
+    everyone: 'Ver todos os clientes',
+    none: 'Nada está à espera de recibo.',
+    noneOfOne: 'Deste cliente, nada está à espera de recibo.',
+    noneCreditedOfOne: 'Deste cliente, nada foi creditado depois de pago.',
+    noneCredited: 'Nada foi creditado depois de pago.',
+    of: (total: Decimal) => `de ${f.euros(total)}`,
+    wasCredited: (amount: Decimal) => `${f.euros(amount)} creditados`,
+    wasSettled: (amount: Decimal) => `${f.euros(amount)} já pagos`,
+    cashVat: 'em IVA de caixa, que ainda não tem recibos aqui',
   },
 }
 

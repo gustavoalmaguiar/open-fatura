@@ -9,9 +9,9 @@ import { issueForSure, type IssueRequests, type Outcome } from '../draft/issuing
 import type { Still } from '../parts/turn.ts'
 import { t } from '../texts/index.ts'
 
-type Tries = Pick<IssueRequests, 'find'> & {
+type Tries<Body> = Pick<IssueRequests<Body>, 'find'> & {
   /** What can't be undone goes inside `send`, right before it leaves: before that it may still wait for someone to sign in. */
-  issue: (send: Send) => ReturnType<IssueRequests['issue']>
+  issue: (send: Send) => ReturnType<IssueRequests<Body>['issue']>
   what: Attempt['what']
   /** Of whoever asked, from before they asked. */
   still: Still
@@ -22,7 +22,7 @@ type Tries = Pick<IssueRequests, 'find'> & {
   isProved?: () => boolean
 }
 
-type Send = <Said>(request: () => Promise<Said>) => Promise<Said | typeof NOT_SENT>
+export type Send = <Said>(request: () => Promise<Said>) => Promise<Said | typeof NOT_SENT>
 
 /** Nobody is there to read it. */
 const NOT_SENT = { ok: false, problem: null, outdated: false } as const
@@ -51,7 +51,7 @@ export function useForSure(id: string) {
     },
     [id, shelf],
   )
-  const run = async ({ what, still, issue, find, isProved }: Tries): Promise<Outcome | null> => {
+  const run = async <Body>({ what, still, issue, find, isProved }: Tries<Body>): Promise<Outcome<Body> | null> => {
     if (phase !== 'ready') return null
     setPhase('working')
     setStillUnknown(null)
@@ -68,7 +68,7 @@ export function useForSure(id: string) {
     const said = await issueForSure({ issue: () => issue(send), find, look, wait, onSilence: () => setPhase('silence'), left }, unknown !== null)
     const { problem = null } = said.is === 'unknown' ? said : {}
     const isRefusal = problem !== null && problem.code !== 'internal_error' && problem.code !== 'try_again'
-    const outcome: Outcome = isRefusal && isProved?.() ? { is: 'refused', problem } : said
+    const outcome: Outcome<Body> = isRefusal && isProved?.() ? { is: 'refused', problem } : said
     const isHere = still()
     if (!wasSent) shelf.setAttempt(id, null)
     else if (outcome.is === 'unknown') shelf.setAttempt(id, { what, state: 'unknown', isThere: isHere })

@@ -9,7 +9,7 @@
     "build": "vite build",
     "check": "tsc",
     "test": "node --test",
-    "journey": "node --test --test-concurrency=1 browser/journeys.ts browser/meanwhile.ts browser/two-people.ts browser/companies.ts && node --test browser/correcting.ts",
+    "journey": "node --test --test-concurrency=1 browser/journeys.ts browser/meanwhile.ts browser/two-people.ts browser/companies.ts && node --test --test-concurrency=1 browser/correcting.ts browser/receiving.ts",
     "first-invoice": "node --test browser/first-invoice.ts"
   },
   "devDependencies": {

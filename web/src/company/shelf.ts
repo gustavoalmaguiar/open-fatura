@@ -7,7 +7,8 @@ import { Creations } from '../draft/creations.ts'
 import { draftText } from '../draft/line-text.ts'
 import { OpenDraft } from '../draft/open.ts'
 import type { HowItWentOut } from '../draft/reviewed.ts'
-import type { Why } from '../route.ts'
+import type { Seen, Written as Payment } from '../receive/content.ts'
+import type { Why, WhyNot } from '../route.ts'
 import type { Pending, Stuck } from '../session/keeper.ts'
 import type { Member } from '../session/session.tsx'
 
@@ -16,8 +17,8 @@ import type { Member } from '../session/session.tsx'
  * asked for: whoever leaves and comes back has to see what happened before choosing anything else.
  */
 export type Attempt = {
-  /** To cancel it, or the draft of the note that corrects it. */
-  what: { is: 'cancel'; why: Why } | { is: 'note'; draft: string }
+  /** To cancel it, the draft of the note that corrects it, or a receipt, with the documents that it's of. */
+  what: { is: 'cancel'; why: Why } | { is: 'cancel_receipt'; why: WhyNot } | { is: 'note'; draft: string } | { is: 'receipt'; of: readonly string[] }
   /** `going` until the last request ends. `nothing` is when the server said no, and nothing before that got lost. */
   state: 'going' | 'done' | 'nothing' | 'unknown'
   /** The screen that asked for it is still open, and it's the one that says it. */
@@ -43,6 +44,14 @@ export class Shelf implements Pending {
   readonly products = new Creations<SaveProduct, SavedProduct>()
   /** What the page of a document has to say when someone arrives there. */
   arrival: { id: string; how: HowItWentOut | 'already_issued' | 'cancelled' } | null = null
+
+  /** What was written about payments that have no receipt yet, for whoever comes back. The server keeps no drafts of them. */
+  readonly payments = new Map<string, Payment>()
+  /**
+   * What each document had when someone last wrote about a payment of it. Each visit has another receipt, and if
+   * somebody else registered money since then, they have to say that they saw it, in whichever one they write.
+   */
+  readonly owed = new Map<string, Seen & { mustSee: boolean }>()
 
   /** The notes that an invoice had when someone wrote one more, by the draft of that one. */
   readonly counted = new Map<string, readonly string[]>()
@@ -92,10 +101,24 @@ export class Shelf implements Pending {
     return this.#attempts.get(id) ?? null
   }
 
+  /** The receipt that someone asked for and that may have been issued, of any of these. Another one could be of the same money. */
+  receiptOf(documents: readonly string[]): { id: string; of: string[] } | null {
+    for (const [id, { what, state }] of this.#attempts) {
+      if (what.is === 'receipt' && state !== 'nothing' && what.of.some((it) => documents.includes(it))) return { id, of: [...what.of] }
+    }
+    return null
+  }
+
   setAttempt(id: string, attempt: Attempt | null): void {
     if (attempt) this.#attempts.set(id, attempt)
     else this.#attempts.delete(id)
     for (const listener of this.#listeners) listener()
+  }
+
+  /** The receipt went out, so what they wrote about it is of the past. */
+  received(id: string, documents: readonly string[]): void {
+    this.payments.delete(id)
+    for (const it of documents) this.owed.delete(it)
   }
 
   /** It was corrected or cancelled, so what was written about it is of the past. */

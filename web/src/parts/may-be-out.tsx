@@ -9,5 +9,6 @@ import { t } from '../texts/index.ts'
 export function MayBeOut() {
   const { at } = useRoute()
   if (at === 'draft' || at === 'review') return <p>{t.draft.unread.text}</p>
-  return at === 'correct' ? <p>{t.correct.unread}</p> : null
+  if (at === 'receive') return <p>{t.receive.unread}</p>
+  return at === 'correct' || at === 'cancel_receipt' ? <p>{t.correct.unread}</p> : null
 }

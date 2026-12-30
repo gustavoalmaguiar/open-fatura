@@ -4,7 +4,7 @@
 import { useEffect } from 'react'
 import { usePlaceOf } from '../company/place.tsx'
 import * as requests from '../contract/requests.ts'
-import type { Document, DocumentReference } from '../contract/types.ts'
+import type { Document, DocumentReference, ReceiptSummary } from '../contract/types.ts'
 import type { AnyAnswer } from '../draft/saver.ts'
 import { Button } from '../parts/button.tsx'
 import { Link } from '../parts/link.tsx'
@@ -26,7 +26,7 @@ export type Subject = {
   /** Of an invoice. A note is only cancelled. */
   known: Known | null
   /** The ones that still count, and that keep it from being cancelled. */
-  receipts: DocumentReference[]
+  receipts: ReceiptSummary[]
 }
 
 export function CorrectScreen({ id, why }: { id: string; why: Why | null }) {
@@ -134,20 +134,16 @@ function Unpaid({ number, onBack }: { number: string; onBack: () => void }) {
   )
 }
 
-/** To each document that is in the way, which opens if it has a screen. */
-export function References({ items, haveScreen }: { items: DocumentReference[]; haveScreen: boolean }) {
+/** To each document that is in the way. */
+export function References({ items }: { items: DocumentReference[] }) {
   const { company } = usePlaceOf()
   return (
     <ul>
       {items.map((it) => (
         <li key={it.id}>
-          {haveScreen ? (
-            <Link className="link" to={addressOf({ at: 'document', company, id: it.id })}>
-              {it.document_number}
-            </Link>
-          ) : (
-            it.document_number
-          )}
+          <Link className="link" to={addressOf({ at: 'document', company, id: it.id })}>
+            {it.document_number}
+          </Link>
         </li>
       ))}
     </ul>

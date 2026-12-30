@@ -463,6 +463,55 @@ test('issues on a phone, and two taps in the same place never issue nor take the
   await someone.leaves()
 })
 
+/** Each press is still about the button that was there, however long someone goes on. */
+for (const how of ['a finger', 'Enter'] as const) {
+  test(`whoever goes on pressing "Rever" once a second never issues an invoice: with ${how}`, async () => {
+    const someone = await Someone.signedIn({ size: how === 'Enter' ? 'desk' : 'phone' })
+    const { page } = someone
+    // One total for each, because the other one also issues its own.
+    const [price, gross, shown] = how === 'Enter' ? (['62.62', '77.02', '77,02 €'] as const) : (['61.61', '75.78', '75,78 €'] as const)
+    const id = await someone.makes(await lineOf(someone, price))
+    const address = `${new URL(page.url()).pathname}/rascunhos/${id}`
+    const review = page.getByRole('button', { name: 'Rever' })
+    const issue = page.getByRole('button', { name: ISSUE })
+    const middle = async (what: typeof review) => {
+      const box = (await what.boundingBox()) ?? assert.fail('no button')
+      return [box.x + box.width / 2, box.y + box.height / 2] as const
+    }
+    let press = () => page.keyboard.press('Enter')
+    if (how === 'Enter') {
+      await someone.goes(address)
+      await someone.total(shown)
+      await review.focus()
+    } else {
+      // A phone as high as it takes for "Emitir" to be right below the finger that pressed "Rever".
+      await someone.goes(`${address}/rever`)
+      await someone.title(REVIEW)
+      const [, high] = await middle(issue)
+      await page.setViewportSize({ width: 375, height: Math.round(high) + 32 })
+      await someone.goes(address)
+      await someone.total(shown)
+      const [x, y] = await middle(review)
+      press = () => page.touchscreen.tap(x, y)
+    }
+    await press()
+    await someone.title(REVIEW)
+    for (let times = 0; times < 10; times += 1) {
+      await page.waitForTimeout(1_000)
+      await press()
+    }
+    await page.waitForTimeout(500)
+    await someone.title(REVIEW)
+    assert.equal(await issuedWith(someone, gross), 0)
+    // And whoever stops, and then wants it, isn't kept from it.
+    await page.waitForTimeout(1_600)
+    await issue.click()
+    await someone.title(ISSUED)
+    assert.equal(await issuedWith(someone, gross), 1)
+    await someone.leaves()
+  })
+}
+
 test('lines with an odd VAT are said one by one, and confirmed all at once', async () => {
   const someone = await Someone.signedIn({ size: 'phone' })
   const { page, company } = someone

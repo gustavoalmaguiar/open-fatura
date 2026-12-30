@@ -292,14 +292,19 @@ test('while a request is on its way, nothing from before it says that the docume
   // It issues, and the answer takes its time.
   let arrives = () => {}
   const held = new Promise<void>((resolve) => { arrives = resolve })
+  let goesOut = () => {}
+  const isOut = new Promise<void>((resolve) => { goesOut = resolve })
   await page.route('**/issue', async (route) => {
     const response = await route.fetch()
+    goesOut()
     await held
     await route.fulfill({ response })
   })
   await page.waitForTimeout(1_600)
   await page.getByRole('button', { name: ISSUE }).click()
   await page.getByRole('button', { name: 'A emitir…' }).waitFor()
+  // However long the server takes.
+  await isOut
   await page.waitForTimeout(500)
   assert.deepEqual([await issuedWith(someone, '28.34'), await saidOf(someone), await before.count()], [1, [], 0])
   arrives()

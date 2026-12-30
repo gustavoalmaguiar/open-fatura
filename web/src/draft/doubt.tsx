@@ -57,14 +57,16 @@ type Props = {
   unknown: Unknown | null
   /** What to do to know it, at once or after someone solves what the last refusal was about. */
   how: (isLater: boolean) => string
+  /** The same, if the page is outdated. */
+  reload?: string
   /** What was known before they asked, such as a refusal. It's of another request, and from then on it can be false. */
   children?: ReactNode
 }
 
 /** The same, for what was said somewhere else on the page. */
-export const OnceKnown = ({ isGoing, unknown, children }: Omit<Props, 'how'>) => (isGoing || unknown ? null : children)
+export const OnceKnown = ({ isGoing, unknown, children }: Omit<Props, 'how' | 'reload'>) => (isGoing || unknown ? null : children)
 
-export function Doubt({ isGoing, unknown, how, children }: Props) {
+export function Doubt({ isGoing, unknown, how, reload = t.review.unknownOutdated, children }: Props) {
   if (!unknown) return <OnceKnown {...{ isGoing, unknown }}>{children}</OnceKnown>
   const { problem, outdated, isUnavailable } = unknown
   const lastTry = isUnavailable ? t.review.unknownUnavailable : problem ? (t.review.lastTry as Partial<Record<Code, string>>)[problem.code] : t.review.noAnswer
@@ -73,7 +75,7 @@ export function Doubt({ isGoing, unknown, how, children }: Props) {
     <Notice isUrgent>
       {/* The title says what nobody knows. Here goes why, and then what to do. */}
       {!outdated && lastTry && <p>{lastTry}</p>}
-      <p>{outdated ? t.review.unknownOutdated : how(isLater)}</p>
+      <p>{outdated ? reload : how(isLater)}</p>
       {problem?.support_id && <Support id={problem.support_id} />}
       {outdated && (
         <p className="actions">
