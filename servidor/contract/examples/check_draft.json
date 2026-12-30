@@ -55,6 +55,7 @@
       "lines_add_up": true,
       "totals_add_up": true,
       "settled": null
-    }
+    },
+    "to_receive": null
   }
 }

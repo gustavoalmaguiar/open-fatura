@@ -657,6 +657,42 @@ pub struct SaveDraft {
     pub date: Option<Day>,
     pub customer: CustomerChoice,
     pub lines: Vec<SaveDraftLine>,
+    /// What was already received. An invoice-receipt (`FR`) needs all of it, and nothing else can be issued with it. The
+    /// draft of an invoice also keeps it, because whether everything was paid is the last thing that the screen asks,
+    /// and then only `series_id` changes. Before issuing an invoice, the screen takes it out of the draft, and starts the
+    /// receipt with it afterwards.
+    pub payments: Vec<SaveDraftPayment>,
+    pub withholdings: Vec<SaveDraftWithholding>,
+    /// As in `ReceiptContent`.
+    pub waives_withholding: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct SaveDraftPayment {
+    /// `null` while nobody chose.
+    #[serde(deserialize_with = "nullable")]
+    pub mechanism: Option<PaymentMechanism>,
+    /// `null` for all that is left to pay, without what the customer withheld, and only if it's the only payment.
+    #[serde(deserialize_with = "nullable")]
+    pub amount: Option<Decimal>,
+    /// When it was paid, which has to be the day of the sale in every line. `null` for the date of the document.
+    #[serde(deserialize_with = "nullable")]
+    pub date: Option<Day>,
+}
+
+/// As [`Withholding`], but it's always of this document.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct SaveDraftWithholding {
+    #[serde(deserialize_with = "nullable")]
+    pub kind: Option<WithholdingKind>,
+    #[serde(deserialize_with = "nullable")]
+    pub description: Option<String>,
+    #[serde(deserialize_with = "nullable")]
+    pub amount: Option<Decimal>,
 }
 
 /// Who the invoice is for. A final consumer has to be chosen, so that nobody issues an invoice
@@ -897,6 +933,30 @@ pub struct Draft {
     /// The invoice that a note corrects.
     pub corrects: Option<DraftCorrection>,
     pub lines: Vec<DraftLine>,
+    /// What was already received, as in `SaveDraft`. Whoever saves the draft sends it back, even if it doesn't show it.
+    pub payments: Vec<DraftPayment>,
+    pub withholdings: Vec<DraftWithholding>,
+    pub waives_withholding: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct DraftPayment {
+    /// One of `PaymentMechanism`, unless something other than the screens wrote it.
+    pub mechanism: Option<String>,
+    /// `null` for all that is left to pay.
+    pub amount: Option<Decimal>,
+    /// `null` for the date of the document.
+    pub date: Option<Day>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct DraftWithholding {
+    /// One of `WithholdingKind`, unless something other than the screens wrote it.
+    pub kind: Option<String>,
+    pub description: Option<String>,
+    pub amount: Option<Decimal>,
 }
 
 /// The invoice of a note, and what other notes already took from it.
@@ -1024,6 +1084,10 @@ pub struct DraftCheck {
     pub lines: Vec<LineAmounts>,
     /// `null` while they can't be calculated, and in a note with a line that asks for more than what is left.
     pub totals: Option<Totals>,
+    /// Only in an invoice-receipt: what the payments have to add up to, already without what the customer withheld. It's
+    /// how much a payment with a `null` amount is, so the screen shows it. `null` while nobody can tell, and if there is
+    /// nothing left to receive.
+    pub to_receive: Option<Decimal>,
 }
 
 /// What a line shows for its amount, already rounded: the same in the check of a draft, in the document and in

@@ -2,12 +2,16 @@
 // What someone is writing in an invoice, and what goes to the server. A draft can have a number that nobody
 // understands yet: it stays in the field, and the server gets nothing in that place until it's right.
 import type {
-  Customer, CustomerChoice, Day, Decimal, DocumentLine, Draft, DraftLine, Product, SaveDraft, SaveDraftLine, VatCategory,
+  Customer, CustomerChoice, Day, Decimal, DocumentLine, Draft, DraftLine, PaymentMechanism, Product, SaveDraft, SaveDraftLine,
+  VatCategory, WithholdingKind,
 } from '../contract/types.ts'
 import { isSameAmount, readNumber, withCents } from '../numbers.ts'
 
 /** What nobody here may lose, even if these screens don't let people change it: a discount, for example. */
 type Kept = Pick<SaveDraftLine, 'discount_percent' | 'tax_region' | 'vat_percent' | 'exemption_code' | 'tax_point_date'>
+
+/** The same for the whole draft: what was already received, which only an invoice-receipt can be issued with. */
+type Paid = Pick<SaveDraft, 'payments' | 'withholdings' | 'waives_withholding'>
 
 export type Line = Kept & {
   /** Only for this page, to know which one it is after others come or go. */
@@ -29,6 +33,7 @@ export type Written = {
   date: Day | null
   customer: WrittenCustomer
   lines: readonly Line[]
+  paid: Paid
 }
 
 // The server is who decides. This only keeps out what is certainly a slip of the finger.
@@ -41,7 +46,16 @@ export const NO_NIF = '999999990'
 let lastKey = 0
 export const newKey = (): string => `${++lastKey}`
 
-export const emptyDraft = (series_id: string): Written => ({ series_id, date: null, customer: { is: 'missing' }, lines: [] })
+const NOT_PAID: Paid = { payments: [], withholdings: [], waives_withholding: false }
+
+export const emptyDraft = (series_id: string): Written => ({
+  series_id, date: null, customer: { is: 'missing' }, lines: [], paid: NOT_PAID,
+})
+
+const MECHANISMS = [
+  'CC', 'CD', 'CH', 'CI', 'CO', 'CS', 'DE', 'LC', 'MB', 'NU', 'OU', 'PR', 'TB', 'TR',
+] as const satisfies readonly PaymentMechanism[]
+const KINDS = ['IRS', 'IRC', 'IS'] as const satisfies readonly WithholdingKind[]
 
 const VAT = ['ISE', 'RED', 'INT', 'NOR', 'NS'] as const satisfies readonly VatCategory[]
 
@@ -65,12 +79,18 @@ function lineOf(line: DraftLine): Line {
 }
 
 export function writtenFrom(draft: Draft): Written {
-  const { series_id, date, customer, customer_missing, lines } = draft
+  const { series_id, date, customer, customer_missing, lines, payments, withholdings, waives_withholding } = draft
   return {
     series_id,
     date,
     customer: customer ? { is: 'record', customer } : { is: customer_missing ? 'missing' : 'final_consumer' },
     lines: lines.map(lineOf),
+    paid: {
+      // If another program wrote a code that nobody here knows, the server answers that it's missing.
+      payments: payments.map((it) => ({ ...it, mechanism: MECHANISMS.find((code) => code === it.mechanism) ?? null })),
+      withholdings: withholdings.map((it) => ({ ...it, kind: KINDS.find((code) => code === it.kind) ?? null })),
+      waives_withholding,
+    },
   }
 }
 
@@ -98,7 +118,7 @@ const amount = (text: string, places: number): Decimal | null => {
 }
 
 /** What the server saves. What isn't understood goes as nothing, and the screen says so. */
-export function contentOf({ series_id, date, customer, lines }: Written): SaveDraft {
+export function contentOf({ series_id, date, customer, lines, paid }: Written): SaveDraft {
   const choice: CustomerChoice = customer.is === 'record' ? { record: customer.customer.id } : customer.is
   return {
     series_id,
@@ -117,6 +137,7 @@ export function contentOf({ series_id, date, customer, lines }: Written): SaveDr
       exemption_code: line.exemption_code,
       tax_point_date: line.tax_point_date,
     })),
+    ...paid,
   }
 }
 
@@ -161,7 +182,12 @@ const isSameField: { [F in Field]: (a: SaveDraft[F], b: SaveDraft[F]) => boolean
 
 const isSame = <F extends Field>(field: F, a: SaveDraft, b: SaveDraft) => isSameField[field](a[field], b[field])
 
-export const isSameContent = (a: SaveDraft, b: SaveDraft): boolean => FIELDS.every((field) => isSame(field, a, b))
+const isSamePaid = (a: SaveDraft, b: SaveDraft) => {
+  const of = ({ payments, withholdings, waives_withholding }: SaveDraft) => [payments, withholdings, waives_withholding]
+  return JSON.stringify(of(a)) === JSON.stringify(of(b))
+}
+
+export const isSameContent = (a: SaveDraft, b: SaveDraft): boolean => FIELDS.every((field) => isSame(field, a, b)) && isSamePaid(a, b)
 
 /**
  * Of whom each field is, after someone else saved the same draft (docs/contrato.md): `read` is what this person
@@ -184,6 +210,8 @@ export function joined(mine: Written, theirs: Written, choice: Record<Field, 'mi
     date: from('date').date,
     customer: from('customer').customer,
     lines: from('lines').lines,
+    // Nobody changes it here, so what is there now is always the right one.
+    paid: theirs.paid,
   }
 }
 

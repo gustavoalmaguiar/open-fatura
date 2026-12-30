@@ -1188,6 +1188,7 @@ impl Issuer {
             series_id: content.series,
             date: None,
             customer: content.customer,
+            paid: crate::Paid::default(),
             corrects: None,
             lines,
         };

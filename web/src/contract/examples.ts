@@ -725,9 +725,12 @@ export const examples = {
           "vat_percent": "6"
         }
       ],
+      "payments": [],
       "revision": 4,
       "series_id": "01980000-0000-7000-9000-000000000001",
-      "today": "2026-12-28"
+      "today": "2026-12-28",
+      "waives_withholding": false,
+      "withholdings": []
     },
     "body": null,
     "path": "/app/companies/01980000-0000-7000-8000-000000000001/drafts/01980000-0000-7000-a000-000000000001",
@@ -772,7 +775,10 @@ export const examples = {
           "vat_percent": "6"
         }
       ],
-      "series_id": "01980000-0000-7000-9000-000000000001"
+      "payments": [],
+      "series_id": "01980000-0000-7000-9000-000000000001",
+      "waives_withholding": false,
+      "withholdings": []
     },
     "path": "/app/companies/01980000-0000-7000-8000-000000000001/drafts/01980000-0000-7000-a000-000000000001",
     "query": null,
@@ -849,6 +855,7 @@ export const examples = {
       "to_confirm": [
         "clock_behind"
       ],
+      "to_receive": null,
       "totals": {
         "gross": "591.48",
         "lines_add_up": true,

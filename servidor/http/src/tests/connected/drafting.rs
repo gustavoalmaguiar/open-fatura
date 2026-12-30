@@ -29,6 +29,7 @@ pub(super) fn sale(company: &Company) -> Value {
     json!({
         "series_id": company.series[0], "date": null, "customer": {"record": company.customer},
         "lines": [line(company.product)],
+        "payments": [], "withholdings": [], "waives_withholding": false,
     })
 }
 
@@ -1146,7 +1147,10 @@ async fn a_draft_that_can_not_be_issued_says_why() {
     for change in [
         |body: &mut Value, _: Uuid| body["date"] = json!("2020-01-01"),
         |body: &mut Value, _: Uuid| body["lines"][0]["description"] = json!("Hora 🎉"),
-        |body: &mut Value, series: Uuid| body["series_id"] = json!(series),
+        |body: &mut Value, series: Uuid| {
+            body["series_id"] = json!(series);
+            body["payments"] = json!([{"mechanism": "NU", "amount": null, "date": null}]);
+        },
     ] {
         let (id, mut body) = (Uuid::now_v7(), sale(&server.company));
         change(&mut body, kind);
@@ -1299,4 +1303,81 @@ async fn a_changed_number_does_not_hide_the_list() {
     };
     assert_eq!(shown(0), (json!(second), json!("FT"), json!("FT A/2")));
     assert_eq!(shown(1), (json!(first), json!("FT"), json!("x")));
+}
+
+/// Whether everything was paid is the last question, so the type of the document can change until then.
+#[tokio::test]
+async fn what_was_received_stays_in_the_draft() {
+    let server = Connected::usual().await;
+    let mut it = Issuing::new(&server).await;
+    let receipts = server.company.add_series(&mut it.app, "FR", "R").await;
+    let mut ana = Browser::with(&server, &server.company.ana);
+    let mut body = sale(&server.company);
+    body["series_id"] = json!(receipts);
+    body["payments"] = json!([
+        {"mechanism": "NU", "amount": "4.60", "date": null},
+        {"mechanism": "TB", "amount": "10", "date": "2026-12-01"},
+        {"mechanism": null, "amount": null, "date": null},
+    ]);
+    body["withholdings"] = json!([
+        {"kind": "IRS", "description": "Artigo 101.º do CIRS", "amount": "5"},
+        {"kind": "IS", "description": "Artigo 101.º do CIRS", "amount": "0"},
+    ]);
+    body["waives_withholding"] = json!(true);
+    let draft = Uuid::now_v7();
+    let saved = ana.save(draft, None, &body).await;
+    saved.answers(Request::SaveDraft);
+    let read = ana.gets(Request::GetDraft, draft).await;
+    for name in ["payments", "withholdings", "waives_withholding"] {
+        assert_eq!(read[name], body[name], "{name}");
+    }
+
+    // Each problem is where the screen has the field.
+    let checked = ana.ask_about(Request::CheckDraft, draft, Value::Null).await;
+    let checked = checked.answers(Request::CheckDraft);
+    let problems = checked["problems"].as_array().unwrap();
+    let place = |code: &str| {
+        let found: Vec<_> = problems.iter().filter(|it| it["code"] == code).collect();
+        found
+            .iter()
+            .map(|it| it["pointer"].clone())
+            .collect::<Vec<_>>()
+    };
+    let required = ["/payments/2/mechanism", "/payments/2/amount"];
+    assert_eq!(place("required"), required, "{problems:#?}");
+    assert_eq!(place("paid_before_sale"), ["/payments/1/date"]);
+    assert_eq!(place("not_an_item"), ["/withholdings/1/description"]);
+    assert_eq!(place("zero"), ["/withholdings/1/amount"]);
+    assert_eq!(checked["to_receive"], Value::Null);
+
+    // All on the same day, but before today. Each payment says so in its place.
+    body["lines"][0]["tax_point_date"] = json!("2026-12-01");
+    body["payments"] = json!([
+        {"mechanism": "NU", "amount": "4.60", "date": "2026-12-01"},
+        {"mechanism": "TB", "amount": "15.00", "date": "2026-12-01"},
+    ]);
+    body["withholdings"].as_array_mut().unwrap().pop();
+    let saved = ana.save(draft, Some(1), &body).await;
+    saved.answers(Request::SaveDraft);
+    let checked = ana.ask_about(Request::CheckDraft, draft, Value::Null).await;
+    let checked = checked.answers(Request::CheckDraft);
+    assert_eq!(checked["to_receive"], "19.60");
+    let warnings = checked["warnings"].as_array().unwrap();
+    let late = warnings.iter().filter(|it| it["code"] == "paid_earlier");
+    let late: Vec<_> = late.map(|it| it["pointer"].clone()).collect();
+    assert_eq!(late, ["/payments/0/date", "/payments/1/date"]);
+
+    // It was only a part. As an invoice, the draft still has it, and says why it can't go like that.
+    body["series_id"] = json!(server.company.series[0]);
+    body["payments"] = json!([{"mechanism": "NU", "amount": "4.60", "date": null}]);
+    body["withholdings"] = json!([]);
+    body["waives_withholding"] = json!(false);
+    let saved = ana.save(draft, Some(2), &body).await;
+    saved.answers(Request::SaveDraft);
+    let checked = ana.ask_about(Request::CheckDraft, draft, Value::Null).await;
+    let checked = checked.answers(Request::CheckDraft);
+    assert_eq!(checked["problems"][0]["code"], "only_in_invoice_receipts");
+    assert_eq!(checked["problems"][0]["pointer"], "/payments");
+    let read = ana.gets(Request::GetDraft, draft).await;
+    assert_eq!(read["payments"], body["payments"]);
 }

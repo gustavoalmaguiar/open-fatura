@@ -65,6 +65,8 @@ Repete quase todo o [n.º 25120/2026](https://info.portaldasfinancas.gov.pt/pt/i
 | 2798 | Um documento anulado exporta-se inteiro, só com o estado mudado |
 | 2958 | Uma linha só de imposto usa o campo `TaxBase` e preço zero, com a taxa "que deve ser aplicada" |
 
+**[Perguntas frequentes sobre recibos no IRS](https://info.portaldasfinancas.gov.pt/pt/apoio_contribuinte/questoes_frequentes/pages/faqs-00288.aspx)**, abertas a 30 de dezembro de 2026: a 5813 e a 5855 dizem que uma fatura-recibo serve quando a venda e o recebimento são do mesmo dia. Se não forem, passa-se uma fatura e, ao receber, um recibo. A 5813 diz também que pode ser "processada através de sistemas informáticos". A 5856 inclui os adiantamentos ([dúvida 5.25](duvidas-at.md)).
+
 **[Ofício-Circulado n.º 30154/2013](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/instrucoes_administrativas/Documents/IVA-of%20circ%2030154.pdf)**, sobre o IVA de caixa: o que tira uma fatura do regime não é uma nota, é um documento interno (ponto V, [dúvida 7.5](duvidas-at.md)).
 
 **[Perguntas frequentes sobre o código QR](https://info.portaldasfinancas.gov.pt/pt/apoio_contribuinte/questoes_frequentes/Pages/faqs-00084.aspx):** a 4119 diz em que documentos tem de estar, a 4125 que não pode ficar junto aos limites da página, e a 4443 que não muda numa reimpressão, mesmo que o documento tenha sido anulado.
