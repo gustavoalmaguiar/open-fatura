@@ -2223,6 +2223,40 @@ async fn a_receipt_with_the_identifier_of_an_invoice_has_its_own_original() {
             is_original
         );
     }
+    // Also when the receipt comes out first. Nobody has the invoice yet, so whoever cancels it isn't asked for it.
+    let invoice = it.it.issue().await;
+    let receipt = it
+        .receive_as(invoice.id, &[(&invoice, "10.00")], |_| ())
+        .await;
+    assert!(it.try_print_receipt(receipt.id).await.unwrap().1);
+    let shown = it.it.issuer.document(company.id, &company.ana, invoice.id);
+    assert!(!shown.await.unwrap().original_printed);
+    let cancel = CancelReceiptRequest {
+        company: company.id,
+        session: &company.chefe,
+        receipt: receipt.id,
+        reason: "Engano",
+        original_printed: true,
+        original_recovered: true,
+        confirmed: &[],
+    };
+    it.it.issuer.cancel_receipt(cancel).await.unwrap();
+    company
+        .cancel(&it.it.issuer, invoice.id, "Engano")
+        .await
+        .unwrap();
+    let log = format!(
+        "audit_log where action = 'cancelled a document' and document_id = '{}'
+             and details ->> 'original' = 'nobody took it'",
+        invoice.id
+    );
+    assert_eq!(it.count(&log).await, 1);
+    let invoice = it.it.issue().await;
+    let receipt = it
+        .receive_as(invoice.id, &[(&invoice, "10.00")], |_| ())
+        .await;
+    assert!(it.try_print_receipt(receipt.id).await.unwrap().1);
+    assert!(it.try_print(invoice.id).await.unwrap().1);
     // The database keeps it too, whoever asks.
     let again = format!(
         "insert into audit_log (company_id, user_code, action, details)
