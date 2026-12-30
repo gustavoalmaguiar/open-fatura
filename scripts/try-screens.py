@@ -260,6 +260,10 @@ class Place:
             "OPEN_FATURA_PRINTING": str(PROGRAMS / "open-fatura-impressao-de-teste"),
             "OPEN_FATURA_KEYS": str(keys),
             "OPEN_FATURA_SCREENS": str(ROOT / "web/dist"),
+            # Whom the screens send people to talk to. All of it is made up.
+            "OPEN_FATURA_CONTACT_NAME": "Apoio da Empresa de Exemplo",
+            "OPEN_FATURA_CONTACT_EMAIL": "apoio+programa@exemplo.pt",
+            "OPEN_FATURA_CONTACT_PHONE": "+351 200 000 000",
         }
         log = self.folder / "serve.log"
         self.start(

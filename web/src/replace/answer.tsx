@@ -9,6 +9,7 @@ import { withCents } from '../numbers.ts'
 import { CustomerPart, type Waits } from '../draft/customer.tsx'
 import { Tried } from '../draft/doubt.tsx'
 import { Button } from '../parts/button.tsx'
+import { Contact } from '../parts/contact.tsx'
 import { Radios } from '../parts/field.tsx'
 import { Link } from '../parts/link.tsx'
 import { Notice, Refused, type Refusal } from '../parts/problem.tsx'
@@ -111,6 +112,7 @@ export function AnswerPage({ ids, wrong, answers, onAnswer, check, notes, reason
           {missing && (
             <Notice look="bad" title={missing === 'NC' ? t.correct.noSeries('NC') : t.company.noSeries}>
               <p>{missing === 'NC' ? t.correct.noSeriesText : t.company.noSeriesText}</p>
+              <Contact />
               <p className="actions">
                 <Button onClick={onSeries}>{t.common.retry}</Button>
               </p>

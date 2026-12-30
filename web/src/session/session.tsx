@@ -6,6 +6,7 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyn
 import * as requests from '../contract/requests.ts'
 import type { Role, Session } from '../contract/types.ts'
 import { Button } from '../parts/button.tsx'
+import { IsHidden } from '../parts/contact.tsx'
 import { useAskBeforeLeaving } from '../parts/leaving.ts'
 import { MayBeOut } from '../parts/may-be-out.tsx'
 import { Refused } from '../parts/problem.tsx'
@@ -198,9 +199,11 @@ function Kept({ isAway, children }: { isAway: boolean; children: ReactNode }) {
     wasAway.current = isAway
   }, [isAway])
   return (
-    <div className="kept" hidden={isAway} onFocus={(event) => (lastFocus.current = event.target)}>
-      {children}
-    </div>
+    <IsHidden value={isAway}>
+      <div className="kept" hidden={isAway} onFocus={(event) => (lastFocus.current = event.target)}>
+        {children}
+      </div>
+    </IsHidden>
   )
 }
 

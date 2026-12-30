@@ -136,7 +136,7 @@ export function ReviewPage({ ids, wrong, answers, content, check, isCurrent, fai
     still(() => go({ at: 'replace', company, id, ...ids, step: 'review', wasLost: false }, 'replace'))
     if (outcome.is === 'refused') return deal(outcome.problem, false)
     if (outcome.why === 'silent') setRefusal({ problem: null })
-    if (outcome.why === 'unavailable') setRefusal({ problem: null, text: t.review.notIssued.company_unavailable })
+    if (outcome.why === 'unavailable') setRefusal({ problem: null, isUnavailable: true, text: t.review.notIssued.company_unavailable })
   }
 
   const isBusy = phase !== 'ready' || isReading || !isCurrent
