@@ -1064,11 +1064,6 @@ export type EmailMistake = {
    * Seconds since 1970 (UTC).
    */
   at: number,
-  /**
-   * From this day on, the address has to be erased. It's only kept to know who got it (docs/base-de-dados.md).
-   */
-  erase_from: Day,
-  erased: ErasedAddress | null,
 };
 
 export type EmailOutcome = "sending"
@@ -1105,11 +1100,11 @@ export type EraseCustomerEmail = {
 };
 
 /**
- * Erases the address of something that went to the wrong person.
+ * Erases the address of something that was sent.
  */
 export type EraseSentAddress = {
   /**
-   * The person knows that it's before `erase_from`, and that nobody will know who got it.
+   * Only counts for a mistake. The person knows that it's before `erase_from`, and that nobody will know who got it.
    */
   before_the_day: boolean,
 };
@@ -1695,7 +1690,8 @@ export type NextEmail = {
    */
   revision: number,
   /**
-   * Nothing was ever sent to this customer at this address, so whoever sends it has to say that it's right.
+   * Nothing was ever sent to this customer at this address, so whoever sends it has to say that it's right. The only thing
+   * here that isn't in the fingerprint.
    */
   is_new_address: boolean,
   /**
@@ -2907,6 +2903,12 @@ export type SentEmail = {
    * Someone said that it went to the wrong person.
    */
   mistake: EmailMistake | null,
+  /**
+   * From this day on, nothing asks for the address any longer, and an administrator can erase it: ten whole years after the
+   * one of the document, or three years after someone said that it was a mistake (docs/base-de-dados.md).
+   */
+  erase_from: Day,
+  erased: ErasedAddress | null,
 };
 
 export type Series = {

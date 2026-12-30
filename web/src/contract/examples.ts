@@ -1772,20 +1772,22 @@ export const examples = {
         "reply_to": "geral@empresa.example",
         "revision": 2,
         "subject": "[Teste] Fatura FT FORMACAO/7, de Empresa de Exemplo, Lda.",
-        "text": "Bom dia,\n\nIsto é um teste. O documento em anexo é de formação e não tem valor, e o cliente não recebeu nada.\n\nEm anexo, a fatura FT FORMACAO/7, de Empresa de Exemplo, Lda. Total: 123,00 €, por pagar.\n\nSe tiver alguma dúvida, responda a esta mensagem.\n\nSe não era para si, avise-nos, respondendo, e apague-a.\n",
+        "text": "Bom dia,\n\nIsto é um teste. Não pague nada. O documento em anexo é de formação e não tem valor, e o cliente não recebeu nada.\n\nEm anexo, a fatura FT FORMACAO/7, de Empresa de Exemplo, Lda., NIF 599999993. Total: 123,00 €, por pagar.\n\nSe tiver alguma dúvida, responda a esta mensagem.\n\nSe não era para si, avise-nos, respondendo, e apague-a.\n",
         "to": "geral@empresa.example"
       },
       "problems": [],
       "sent": [
         {
           "at": 1798452960,
+          "erase_from": "2037-01-01",
+          "erased": null,
           "id": "01980000-0000-7000-f000-000000000001",
           "is_original": true,
           "mistake": null,
           "outcome": "refused",
           "refused": {
             "because": "address",
-            "detail": "O servidor de email não aceitou o endereço do cliente (código 550 5.1.1)."
+            "detail": "O servidor de email não aceitou o endereço (código 550 5.1.1)."
           },
           "revision": 2,
           "to": "geral@empresa.example",
@@ -1812,20 +1814,22 @@ export const examples = {
         "reply_to": "geral@empresa.example",
         "revision": 2,
         "subject": "[Teste] Fatura FT FORMACAO/7, de Empresa de Exemplo, Lda.",
-        "text": "Bom dia,\n\nIsto é um teste. O documento em anexo é de formação e não tem valor, e o cliente não recebeu nada.\n\nEm anexo, a fatura FT FORMACAO/7, de Empresa de Exemplo, Lda. É uma 2.ª via. Total: 123,00 €, por pagar.\n\nSe tiver alguma dúvida, responda a esta mensagem.\n\nSe não era para si, avise-nos, respondendo, e apague-a.\n",
+        "text": "Bom dia,\n\nIsto é um teste. Não pague nada. O documento em anexo é de formação e não tem valor, e o cliente não recebeu nada.\n\nEm anexo, a fatura FT FORMACAO/7, de Empresa de Exemplo, Lda., NIF 599999993. É uma 2.ª via. Total: 123,00 €, por pagar.\n\nSe tiver alguma dúvida, responda a esta mensagem.\n\nSe não era para si, avise-nos, respondendo, e apague-a.\n",
         "to": "geral@empresa.example"
       },
       "problems": [],
       "sent": [
         {
           "at": 1798452960,
+          "erase_from": "2037-01-01",
+          "erased": null,
           "id": "01980000-0000-7000-f000-000000000001",
           "is_original": true,
           "mistake": null,
           "outcome": "refused",
           "refused": {
             "because": "address",
-            "detail": "O servidor de email não aceitou o endereço do cliente (código 550 5.1.1)."
+            "detail": "O servidor de email não aceitou o endereço (código 550 5.1.1)."
           },
           "revision": 2,
           "to": "geral@empresa.example",
@@ -1833,6 +1837,8 @@ export const examples = {
         },
         {
           "at": 1798453020,
+          "erase_from": "2037-01-01",
+          "erased": null,
           "id": "01980000-0000-7000-f000-000000000002",
           "is_original": true,
           "mistake": null,
@@ -1857,12 +1863,12 @@ export const examples = {
   markEmailMistake: {
     "answer": {
       "at": 1798453020,
+      "erase_from": "2029-12-28",
+      "erased": null,
       "id": "01980000-0000-7000-f000-000000000002",
       "is_original": true,
       "mistake": {
         "at": 1798456560,
-        "erase_from": "2029-12-28",
-        "erased": null,
         "user_code": "chefe"
       },
       "outcome": "accepted",
@@ -1880,15 +1886,15 @@ export const examples = {
   eraseSentAddress: {
     "answer": {
       "at": 1798453020,
+      "erase_from": "2029-12-28",
+      "erased": {
+        "at": 1798460160,
+        "user_code": "chefe"
+      },
       "id": "01980000-0000-7000-f000-000000000002",
       "is_original": true,
       "mistake": {
         "at": 1798456560,
-        "erase_from": "2029-12-28",
-        "erased": {
-          "at": 1798460160,
-          "user_code": "chefe"
-        },
         "user_code": "chefe"
       },
       "outcome": "accepted",
@@ -2268,13 +2274,15 @@ export const examples = {
         "reply_to": "geral@empresa.example",
         "revision": 2,
         "subject": "[Teste] Recibo RG FORMACAO/2, de Empresa de Exemplo, Lda.",
-        "text": "Bom dia,\n\nIsto é um teste. O documento em anexo é de formação e não tem valor, e o cliente não recebeu nada.\n\nEm anexo, o recibo RG FORMACAO/2, de Empresa de Exemplo, Lda. É uma 2.ª via. Recebemos 123,00 €.\n\nSe tiver alguma dúvida, responda a esta mensagem.\n\nSe não era para si, avise-nos, respondendo, e apague-a.\n",
+        "text": "Bom dia,\n\nIsto é um teste. Não pague nada. O documento em anexo é de formação e não tem valor, e o cliente não recebeu nada.\n\nEm anexo, o recibo RG FORMACAO/2, de Empresa de Exemplo, Lda., NIF 599999993. É uma 2.ª via. Recebemos 123,00 €.\n\nSe tiver alguma dúvida, responda a esta mensagem.\n\nSe não era para si, avise-nos, respondendo, e apague-a.\n",
         "to": "geral@empresa.example"
       },
       "problems": [],
       "sent": [
         {
           "at": 1798452960,
+          "erase_from": "2037-01-01",
+          "erased": null,
           "id": "01980000-0000-7000-f000-000000000003",
           "is_original": true,
           "mistake": null,

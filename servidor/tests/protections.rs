@@ -256,9 +256,9 @@ async fn two_companies() -> Server {
         // Only the migration writes in the first one. Nobody sends a document that was cancelled.
         let before = "set session_replication_role = replica;
             insert into series_before_sheets values ('{C}1', '{C}4', 1);
-            insert into sent_emails (company_id, id, document_id, customer_id, revision, email, is_test,
+            insert into sent_emails (company_id, id, document_id, document_date, customer_id, revision, email, is_test,
                     is_original, user_code, at, outcome)
-                values ('{C}1', '{C}0', '{C}8', '{C}5', 1, 'a@exemplo.pt', true, true, 'u1', now(), 'accepted');
+                values ('{C}1', '{C}0', '{C}8', '2026-03-10', '{C}5', 1, 'a@exemplo.pt', true, true, 'u1', now(), 'accepted');
             set session_replication_role = origin";
         admin
             .execute(sqlx::raw_sql(AssertSqlSafe(of(company, before))))

@@ -16,7 +16,7 @@
       "from": "faturas@alojamento.example",
       "reply_to": "geral@empresa.example",
       "subject": "[Teste] Fatura FT FORMACAO/7, de Empresa de Exemplo, Lda.",
-      "text": "Bom dia,\n\nIsto é um teste. O documento em anexo é de formação e não tem valor, e o cliente não recebeu nada.\n\nEm anexo, a fatura FT FORMACAO/7, de Empresa de Exemplo, Lda. Total: 123,00 €, por pagar.\n\nSe tiver alguma dúvida, responda a esta mensagem.\n\nSe não era para si, avise-nos, respondendo, e apague-a.\n"
+      "text": "Bom dia,\n\nIsto é um teste. Não pague nada. O documento em anexo é de formação e não tem valor, e o cliente não recebeu nada.\n\nEm anexo, a fatura FT FORMACAO/7, de Empresa de Exemplo, Lda., NIF 599999993. Total: 123,00 €, por pagar.\n\nSe tiver alguma dúvida, responda a esta mensagem.\n\nSe não era para si, avise-nos, respondendo, e apague-a.\n"
     },
     "problems": [],
     "sent": [
@@ -30,9 +30,11 @@
         "outcome": "refused",
         "refused": {
           "because": "address",
-          "detail": "O servidor de email não aceitou o endereço do cliente (código 550 5.1.1)."
+          "detail": "O servidor de email não aceitou o endereço (código 550 5.1.1)."
         },
-        "mistake": null
+        "mistake": null,
+        "erase_from": "2037-01-01",
+        "erased": null
       }
     ],
     "may_have_been_sent": false

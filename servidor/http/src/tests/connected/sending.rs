@@ -2,8 +2,12 @@
 //! Documents and receipts by email. Nothing leaves the computer: whoever takes the messages is here. What each case does
 //! is in `servidor/tests/sending.rs`.
 
+use super::companies::{add_company, cookie};
 use super::receiving::{self, Receiving};
+use super::second_copy::wait_for;
 use super::*;
+use crate::services::Patience;
+use common::OTHER_NIF;
 use open_fatura_servidor::{EmailAnswer, EmailContent, Handed, Mailer, Message};
 use std::pin::Pin;
 use tokio::sync::Notify;
@@ -39,9 +43,12 @@ impl Post {
 }
 
 async fn with(post: &Arc<Post>) -> Connected {
+    with_in(Place::shared().await, post, Limits::default()).await
+}
+
+async fn with_in(place: Arc<Place>, post: &Arc<Post>, limits: Limits) -> Connected {
     let post: Arc<dyn Mailer> = Arc::<Post>::clone(post);
-    let place = Place::shared().await;
-    let (producer, limits) = (common::producer(), Limits::default());
+    let producer = common::producer();
     let server = Connected::start_as(producer, place, limits, Screens::default(), |it| {
         it.sending_by(post)
     });
@@ -123,6 +130,149 @@ async fn it_goes_on_without_the_browser() {
     assert_eq!(post.got(), 1);
 }
 
+/// The mail server is someone else's. When it's stuck, whoever issues, looks or signs in doesn't notice, in this company or
+/// in another one.
+#[tokio::test]
+async fn a_stuck_mail_server_stops_nobody() {
+    let usual = Limits::default();
+    // The ones of one company, and then the ones of all of them.
+    let of_all = Limits {
+        mailing_of_company: usual.company,
+        ..usual
+    };
+    for (limits, most) in [(usual, 2), (of_all, 4)] {
+        stuck(limits, most).await;
+    }
+}
+
+async fn stuck(limits: Limits, most: usize) {
+    let post = Arc::<Post>::default();
+    let place = Arc::new(Place::new().await);
+    let server = with_in(place, &post, limits).await;
+    let login = name("rita");
+    let password = made_up("right");
+    let postgres = &server.place.postgres;
+    let other = add_company(postgres, 1, OTHER_NIF, &login, password).await;
+    server.companies.look(Patience::Little).await.unwrap();
+
+    let mut it = Issuing::new(&server).await;
+    let mut ana = Browser::with(&server, &server.company.ana);
+    let get = Request::GetDocumentEmails;
+    let send = Request::SendDocument;
+    let mut documents = Vec::new();
+    for _ in 0..=most {
+        let id = it.issue().await.id;
+        let seen = ana.ask_about(get, id, Value::Null).await.did(get);
+        documents.push((id, agreed(&seen)));
+    }
+    let (last, agreed_last) = documents.pop().unwrap();
+    let mut waiting = Vec::new();
+    for (id, body) in &documents {
+        let before = post.got();
+        let mut one = server.connect().await;
+        let ask = ana.asking(send, *id, body);
+        one.write_all(&ask.bytes()).await.unwrap();
+        let limit = Instant::now() + LONG;
+        while post.got() == before {
+            assert!(Instant::now() < limit, "it never got to the mail server");
+            tokio::time::sleep(SHORT / 10).await;
+        }
+        waiting.push(one);
+    }
+    // There is no place for another one. It hears so at once, and nothing was done.
+    let start = Instant::now();
+    let got = ana.ask_about(send, last, agreed_last.clone()).await;
+    got.refuses(send, Code::TryAgain);
+    assert!(start.elapsed() < limits.room, "{:?}", start.elapsed());
+    let there = ana.ask_about(get, last, Value::Null).await.did(get);
+    assert_eq!(there["sent"], json!([]));
+    // Everything else goes on, also for the same person.
+    for _ in 0..3 {
+        let draft = ana.draft().await;
+        let seen = ana.seen(draft).await;
+        assert_eq!(ana.issue(draft, &seen).await.status, 200);
+        ana.gets(Request::ListDocuments, Uuid::nil()).await;
+    }
+    let body = json!({"login": login, "password": password});
+    let sign_in = asking(other, Request::SignIn, Uuid::nil(), &body);
+    let theirs = cookie(&server.send(&sign_in).await);
+    let look = asking(other, Request::ListDocuments, Uuid::nil(), &Value::Null);
+    assert_eq!(server.send(&look.cookie(&theirs)).await.status, 200);
+    assert_eq!(post.got(), most);
+    // When there is a place, the same request goes.
+    for one in &mut waiting {
+        post.goes.notify_one();
+        let got = read_all(one).await.remove(0).did(send);
+        assert_eq!(got["sent"][0]["outcome"], "accepted");
+    }
+    post.goes.notify_one();
+    let sent = ana.ask_about(send, last, agreed_last).await.did(send);
+    assert_eq!(sent["sent"][0]["outcome"], "accepted");
+}
+
+/// The message left, and Postgres went away before anyone saved what happened.
+#[tokio::test]
+async fn an_error_after_the_message_left_is_not_a_refusal() {
+    let post = Arc::<Post>::default();
+    let place = Arc::new(Place::new().await);
+    let mut server = with_in(place, &post, Limits::default()).await;
+    let document = Issuing::new(&server).await.issue().await;
+    let mut ana = Browser::with(&server, &server.company.ana);
+    let get = Request::GetDocumentEmails;
+    let seen = ana.ask_about(get, document.id, Value::Null).await.did(get);
+    let send = Request::SendDocument;
+    let ask = asking(server.company.id, send, document.id, &agreed(&seen));
+    let ask = ask.cookie(ana.cookie.as_deref().unwrap());
+    let mut connection = server.connect().await;
+    connection.write_all(&ask.bytes()).await.unwrap();
+    let limit = Instant::now() + LONG;
+    while post.got() == 0 {
+        assert!(Instant::now() < limit, "it never got to the mail server");
+        tokio::time::sleep(SHORT / 10).await;
+    }
+    Arc::get_mut(&mut server.place).unwrap().postgres.crash();
+    post.goes.notify_one();
+    let got = read_all(&mut connection).await.remove(0).did(send);
+    assert_eq!(got["sent"][0]["outcome"], "unknown");
+    assert_eq!(got["next"], Value::Null);
+}
+
+/// Whoever saves is told after some seconds that the other machine stopped. A message that already left can't be left alone
+/// like that, or nobody would write down what the mail server says.
+#[tokio::test]
+async fn a_message_on_its_way_waits_for_the_answer_without_the_other_machine() {
+    let post = Arc::<Post>::default();
+    let place = Arc::new(Place::new().await);
+    let server = with_in(place, &post, Limits::default()).await;
+    let document = Issuing::new(&server).await.issue().await;
+    let postgres = &server.place.postgres;
+    let receiver = common::Receiver::start(postgres).await;
+    wait_for(postgres, "other").await;
+    let mut ana = Browser::with(&server, &server.company.ana);
+    let get = Request::GetDocumentEmails;
+    let seen = ana.ask_about(get, document.id, Value::Null).await.did(get);
+    let send = Request::SendDocument;
+    let ask = ana.asking(send, document.id, &agreed(&seen));
+    let mut connection = server.connect().await;
+    connection.write_all(&ask.bytes()).await.unwrap();
+    let limit = Instant::now() + LONG;
+    while post.got() == 0 {
+        assert!(Instant::now() < limit, "it never got to the mail server");
+        tokio::time::sleep(SHORT / 10).await;
+    }
+    drop(receiver);
+    // Longer than whoever saves waits for it.
+    tokio::time::sleep(Duration::from_secs(12)).await;
+    let mut first = [0];
+    let early = timeout(SHORT, connection.peek(&mut first)).await;
+    assert!(early.is_err(), "it was given up");
+    // It comes back, and what the mail server said is saved.
+    wait_for(postgres, "").await;
+    post.goes.notify_one();
+    let got = read_all(&mut connection).await.remove(0).did(send);
+    assert_eq!(got["sent"][0]["outcome"], "accepted");
+}
+
 /// From the page of a document until its address is gone.
 #[tokio::test]
 async fn a_document_goes_by_email() {
@@ -176,14 +326,11 @@ async fn a_document_goes_by_email() {
     let problem = chefe.ask_about(erase, email, later).await;
     let problem = problem.refuses(erase, Code::InvalidFields);
     assert_eq!(pointers(&problem), ["/before_the_day"]);
-    assert_eq!(
-        json!(problem.errors[0].value),
-        marked["mistake"]["erase_from"]
-    );
+    assert_eq!(json!(problem.errors[0].value), marked["erase_from"]);
     let now = json!({"before_the_day": true});
     let erased = chefe.ask_about(erase, email, now).await.did(erase);
     assert_eq!(erased["to"], Value::Null);
-    assert_eq!(erased["mistake"]["erased"]["user_code"], "chefe");
+    assert_eq!(erased["erased"]["user_code"], "chefe");
 }
 
 #[tokio::test]

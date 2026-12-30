@@ -10,6 +10,7 @@ use open_fatura_servidor::{
     EmailProblem, Emails, Handed, IssueError, Issuer, Mailer, Message, PrintRequest,
     PrintingProgram, Receipt, ReceiptContent, ReceiptContentLine, ReceiptContentPayment,
     ReceiptRequest, ReceiptWarning, Refusal, RefusedBecause, SendRequest, SentEmail, Session,
+    ToSend,
 };
 use open_fatura_servidor_protocol::printing::Sheet;
 use sqlx::Executor;
@@ -115,6 +116,51 @@ impl Mailer for Post {
                 }
             }
         })
+    }
+}
+
+/// The two steps, one right after the other, as the program does them.
+trait SendNow {
+    async fn send_document(
+        &self,
+        program: &PrintingProgram,
+        mailer: Option<&dyn Mailer>,
+        request: SendRequest<'_>,
+    ) -> Result<Emails, IssueError>;
+    async fn send_receipt(
+        &self,
+        program: &PrintingProgram,
+        mailer: Option<&dyn Mailer>,
+        request: SendRequest<'_>,
+    ) -> Result<Emails, IssueError>;
+}
+
+async fn finish(issuer: &Issuer, ready: ToSend<'_>) -> Emails {
+    match ready {
+        ToSend::Done(emails) => *emails,
+        ToSend::Ready(ready) => issuer.hand_over(*ready).await,
+    }
+}
+
+impl SendNow for Issuer {
+    async fn send_document(
+        &self,
+        program: &PrintingProgram,
+        mailer: Option<&dyn Mailer>,
+        request: SendRequest<'_>,
+    ) -> Result<Emails, IssueError> {
+        let ready = self.prepare_document(program, mailer, request).await?;
+        Ok(finish(self, ready).await)
+    }
+
+    async fn send_receipt(
+        &self,
+        program: &PrintingProgram,
+        mailer: Option<&dyn Mailer>,
+        request: SendRequest<'_>,
+    ) -> Result<Emails, IssueError> {
+        let ready = self.prepare_receipt(program, mailer, request).await?;
+        Ok(finish(self, ready).await)
     }
 }
 
@@ -350,8 +396,8 @@ async fn a_document_goes_with_its_pdf() {
     assert_eq!(
         got.text,
         "Bom dia,\n\n\
-         Isto é um teste. O documento em anexo é de formação e não tem valor, e o cliente não recebeu nada.\n\n\
-         Em anexo, a fatura FT A/1, de Empresa de Exemplo. Total: 129,17 €, por pagar.\n\n\
+         Isto é um teste. Não pague nada. O documento em anexo é de formação e não tem valor, e o cliente não recebeu nada.\n\n\
+         Em anexo, a fatura FT A/1, de Empresa de Exemplo, NIF 599999993. Total: 129,17 €, por pagar.\n\n\
          Se tiver alguma dúvida, responda a esta mensagem.\n\n\
          Se não era para si, avise-nos, respondendo, e apague-a.\n"
     );
@@ -823,6 +869,119 @@ async fn an_answer_that_comes_too_late_changes_nothing() {
     goes.notify_one();
     let emails = sending.await.unwrap().unwrap();
     assert_eq!(emails.sent[0].outcome, EmailOutcome::Unknown);
+    // It isn't an error either, so the person can already send another.
+    assert!(emails.next.is_some() && emails.problems.is_empty());
+}
+
+/// The message left, and then something else goes wrong. Whoever heard that nothing was done would send another.
+#[tokio::test]
+async fn whatever_goes_wrong_after_the_message_left_says_that_it_may_have_gone() {
+    for goes_away in [false, true] {
+        let mut it = sender().await;
+        let document = it.it.issue().await;
+        let goes = Arc::new(Notify::new());
+        it.next(How::Waits(Arc::clone(&goes)));
+        let id = Uuid::new_v4();
+        let sending = it.start(document.id, id).await;
+        let company = it.it.company.clone();
+        if goes_away {
+            it.it.server.crash();
+        } else {
+            // The person can't write here any more.
+            let revision = "select revision from memberships where code = 'ana'";
+            let revision: i64 = company.get(&mut it.it.app, revision).await;
+            let user = company.user;
+            let change = format!("select change_member('{user}', {revision}, 'Ana', 'reader')");
+            let changed = company.run_as(&company.chefe, &mut it.it.app, &change);
+            changed.await.unwrap();
+        }
+        goes.notify_one();
+        let emails = sending.await.unwrap().unwrap();
+        assert_eq!(emails.sent.len(), 1);
+        assert_eq!(emails.sent[0].id, id);
+        assert_eq!(emails.sent[0].outcome, EmailOutcome::Unknown);
+        assert_eq!(emails.next, None);
+        assert_eq!(emails.problems, [EmailProblem::StillSending]);
+        if goes_away {
+            it.it.server.restart();
+        }
+        it.later(id, "1 minute").await;
+        let emails = it.emails(document.id).await;
+        assert_eq!(emails.sent[0].outcome, EmailOutcome::Unknown);
+        assert!(!emails.next.unwrap().is_original);
+    }
+}
+
+/// Whoever cancels only waits a minute, and it counts from the row. If saving that row takes too long, the message would
+/// still be on its way when someone already could cancel the document.
+#[tokio::test]
+async fn a_message_that_would_go_too_late_never_leaves() {
+    let mut it = sender().await;
+    let document = it.it.issue().await;
+    let mut admin = it.it.server.connect(ADMIN).await;
+    // As when Postgres waits for another machine.
+    let slow = "create function slow() returns trigger language plpgsql as $$
+            begin perform pg_sleep(11); return null; end $$;
+        create constraint trigger slow after insert on sent_emails deferrable initially deferred
+            for each row execute function slow()";
+    admin.execute(slow).await.unwrap();
+    let sent = it.send(document.id).await;
+    assert_eq!(it.got().len(), 0);
+    assert_eq!(sent.outcome, EmailOutcome::Refused);
+    assert_eq!(sent.refused.unwrap().because, RefusedBecause::Later);
+    admin
+        .execute("drop trigger slow on sent_emails")
+        .await
+        .unwrap();
+    // It never left, so the original is still there.
+    assert!(it.send(document.id).await.is_original);
+    assert_eq!(it.got().len(), 1);
+}
+
+/// The next time, someone has to say that it's the right one.
+#[tokio::test]
+async fn an_address_that_was_a_mistake_is_not_known() {
+    let mut it = sender().await;
+    let company = it.it.company.clone();
+    let issuer = Arc::clone(&it.it.issuer);
+    let document = it.it.issue().await;
+    // Also what went there before that one, and nobody said anything about.
+    it.send(document.id).await;
+    let wrong = it.send(document.id).await;
+    assert!(!it.emails(document.id).await.next.unwrap().is_new_address);
+    let marked = issuer.mark_email_mistake(company.id, &company.chefe, wrong.id);
+    marked.await.unwrap();
+    let emails = it.emails(document.id).await;
+    assert!(emails.next.unwrap().is_new_address);
+    let request = SendRequest {
+        address_confirmed: false,
+        ..it.request(document.id, &emails.fingerprint)
+    };
+    let error = it.try_send(request).await.unwrap_err();
+    assert!(
+        matches!(error, IssueError::AddressNotConfirmed),
+        "{error:?}"
+    );
+    // Someone said it since then.
+    it.send(document.id).await;
+    assert!(!it.emails(document.id).await.next.unwrap().is_new_address);
+}
+
+/// Each function of what is sent by email says where it looks for the tables.
+#[tokio::test]
+async fn the_functions_have_a_fixed_search_path() {
+    let it = sender().await;
+    let mut admin = it.it.server.connect(ADMIN).await;
+    let without = "select coalesce(string_agg(p.proname, ' ' order by p.proname), '') from pg_proc p
+        where p.pronamespace = 'public'::regnamespace and p.prosqlbody is null
+            and (p.prosrc like '%sent_emails%' or p.proname in ('follow_the_rules_of_an_email',
+                'only_the_next_step', 'refuse_while_being_sent', 'address_kept_until', 'is_address_due'))
+            and not coalesce(array_to_string(p.proconfig, ' '), '') like '%search_path=public, pg_temp%'";
+    let without: String = sqlx::query_scalar(without)
+        .fetch_one(&mut admin)
+        .await
+        .unwrap();
+    assert_eq!(without, "");
 }
 
 /// Someone is waiting in front of the screen, and the document can't stay locked for ever.
@@ -937,15 +1096,14 @@ async fn whatever_changed_since_the_person_saw_it_stops_it() {
             }
             // The name of the sender.
             _ => {
-                // It's one line in the headers of the message, and ends only once in its text.
+                // It's one line in the headers of the message.
                 let name = "update companies set name = E'Outro\\n Nome, Lda.' where id = current_company()";
                 it.it.as_owner(name).await;
                 let next = it.emails(document.id).await.next.unwrap();
                 assert_eq!(next.from_name, "Outro Nome, Lda.");
                 assert_eq!(next.subject, "[Teste] Fatura FT A/1, de Outro Nome, Lda.");
-                let ends =
-                    "de Outro Nome, Lda. É uma 2.ª via. Total: 129,17 €. Falta pagar 119,17 €.";
-                assert!(next.text.contains(ends), "{}", next.text);
+                let says = "de Outro Nome, Lda., NIF 599999993. É uma 2.ª via. Total: 129,17 €. Falta pagar 119,17 €.";
+                assert!(next.text.contains(says), "{}", next.text);
             }
         }
         let error = it
@@ -1127,7 +1285,9 @@ async fn each_kind_of_document_says_what_it_is() {
     let (subject, text) = says(it.receipt_emails(receipt.id).await);
     assert_eq!(subject, "[Teste] Recibo RG R/1, de Empresa de Exemplo");
     assert!(
-        text.contains("Em anexo, o recibo RG R/1, de Empresa de Exemplo. Recebemos 100,00 €."),
+        text.contains(
+            "Em anexo, o recibo RG R/1, de Empresa de Exemplo, NIF 599999993. Recebemos 100,00 €."
+        ),
         "{text}"
     );
     it.receive(Uuid::now_v7(), &invoice, "29.17").await;
@@ -1151,7 +1311,7 @@ async fn each_kind_of_document_says_what_it_is() {
         "[Teste] Fatura-recibo FR F/1, de Empresa de Exemplo"
     );
     assert!(
-        text.contains("a fatura-recibo FR F/1, de Empresa de Exemplo. Total: 129,17 €, já pago."),
+        text.contains("a fatura-recibo FR F/1, de Empresa de Exemplo, NIF 599999993. Total: 129,17 €, já pago."),
         "{text}"
     );
 
@@ -1171,10 +1331,10 @@ async fn each_kind_of_document_says_what_it_is() {
         text.contains("com estas palavras: Confirmamos a receção da nota de crédito NC N/1."),
         "{text}"
     );
-    assert!(
-        !text.contains("pagar") && !text.contains("dúvida"),
-        "{text}"
-    );
+    assert!(text.contains("NIF 599999993. Creditámos-lhe "), "{text}");
+    for wrong in ["Total", "por pagar", "dúvida"] {
+        assert!(!text.contains(wrong), "{text}");
+    }
 }
 
 /// RGPD, article 33. Whoever got it by mistake is someone else, and only their address can go away.
@@ -1198,19 +1358,23 @@ async fn a_mistake_keeps_its_address_until_its_day() {
     assert!(matches!(nothing.await.unwrap_err(), IssueError::NotFound));
     let nothing = issuer.erase_sent_address(company.id, &company.chefe, Uuid::new_v4(), true);
     assert!(matches!(nothing.await.unwrap_err(), IssueError::NotFound));
+    // Of what wasn't a mistake, not even if they say that they know it.
     let error = erase(&company.chefe, true).await.unwrap_err();
-    assert!(matches!(error, IssueError::NotAMistake), "{error:?}");
+    assert!(
+        matches!(&error, IssueError::NotAMistake(until) if *until == sent.erase_from),
+        "{error:?}"
+    );
 
     let marked = mark(&company.chefe).await.unwrap();
     let mistake = marked.mistake.clone().unwrap();
     assert_eq!(
-        (mistake.user_code.as_str(), &mistake.erased),
+        (mistake.user_code.as_str(), &marked.erased),
         ("chefe", &None)
     );
     let in_three_years =
         "select ((now() at time zone 'Europe/Lisbon')::date + interval '3 years')::date::text";
     let day: String = company.get(&mut it.it.app, in_three_years).await;
-    assert_eq!(mistake.erase_from, day);
+    assert_eq!(marked.erase_from, day);
     assert_eq!(marked.to.as_deref(), Some(COMPANY));
     // The first time is what counts.
     assert_eq!(mark(&company.chefe).await.unwrap(), marked);
@@ -1220,15 +1384,21 @@ async fn a_mistake_keeps_its_address_until_its_day() {
         matches!(&error, IssueError::TooSoonToErase(until) if *until == day),
         "{error:?}"
     );
+    // Not the day before, either.
+    let aged = |time: &str| {
+        format!(
+            "update sent_emails set mistake_at = mistake_at - interval '{time}' where id = '{}'",
+            sent.id
+        )
+    };
+    it.it.tamper(&aged("3 years -1 day")).await;
+    let error = erase(&company.chefe, false).await.unwrap_err();
+    assert!(matches!(error, IssueError::TooSoonToErase(_)), "{error:?}");
     // From its day on, nobody has to say anything.
-    let aged = format!(
-        "update sent_emails set mistake_at = mistake_at - interval '3 years' where id = '{}'",
-        sent.id
-    );
-    it.it.tamper(&aged).await;
+    it.it.tamper(&aged("1 day")).await;
     let erased = erase(&company.chefe, false).await.unwrap();
     assert_eq!(erased.to, None);
-    let (who, _) = erased.mistake.clone().unwrap().erased.unwrap();
+    let (who, _) = erased.erased.clone().unwrap();
     assert_eq!(who, "chefe");
     assert_eq!(erase(&company.chefe, false).await.unwrap(), erased);
     // The rest stays, and the original is still out.
@@ -1248,6 +1418,59 @@ async fn a_mistake_keeps_its_address_until_its_day() {
     assert_eq!(it.count(log).await, 4);
     let addresses = format!("audit_log where details::text like '%{COMPANY}%'");
     assert_eq!(it.count(&addresses).await, 0);
+}
+
+/// Decreto-Lei n.º 28/2019, article 19(1), and RGPD, articles 5(1)(e) and 17(3). The address goes with the document that went
+/// there, and no longer.
+#[tokio::test]
+async fn an_address_goes_ten_years_after_its_document() {
+    let mut it = sender().await;
+    let company = it.it.company.clone();
+    let issuer = Arc::clone(&it.it.issuer);
+    let document = it.it.issue().await;
+    let receipt = it.receive(Uuid::now_v7(), &document, "10.00").await;
+    it.send(document.id).await;
+    let seen = it.receipt_emails(receipt.id).await.fingerprint;
+    let sent = issuer.send_receipt(&it.program, Some(&*it.post), it.request(receipt.id, &seen));
+    sent.await.unwrap();
+    let year: i32 = document.date[..4].parse().unwrap();
+    let this = "select extract(year from now() at time zone 'Europe/Lisbon')::integer";
+    let this: i32 = company.get(&mut it.it.app, this).await;
+    for emails in [
+        it.emails(document.id).await,
+        it.receipt_emails(receipt.id).await,
+    ] {
+        let sent = &emails.sent[0];
+        assert_eq!(sent.erase_from, format!("{}-01-01", year + 11));
+        assert_eq!(sent.erased, None);
+        let erase = || issuer.erase_sent_address(company.id, &company.chefe, sent.id, true);
+        let is_of = |date: String| {
+            let id = sent.id;
+            format!("update sent_emails set document_date = '{date}' where id = '{id}'")
+        };
+        // Its ten years end with this one.
+        it.it.tamper(&is_of(format!("{}-01-01", this - 10))).await;
+        let until = format!("{}-01-01", this + 1);
+        let error = erase().await.unwrap_err();
+        assert!(
+            matches!(&error, IssueError::NotAMistake(day) if *day == until),
+            "{error:?}"
+        );
+        // The database keeps it too, whoever asks.
+        let mut owner = it.it.server.connect(OWNER).await;
+        let gone = format!(
+            "update sent_emails set email = null, erased_by = 'chefe', erased_at = now() where id = '{}'",
+            sent.id
+        );
+        let refused = company.run(&mut owner, &gone).await.unwrap_err();
+        assert!(common::message(refused).contains("doesn't change"));
+        // The last day of the year before.
+        it.it.tamper(&is_of(format!("{}-12-31", this - 11))).await;
+        let erased = erase().await.unwrap();
+        assert_eq!((erased.to, erased.mistake), (None, None));
+        assert_eq!(erased.erased.unwrap().0, "chefe");
+        assert_eq!(erased.outcome, EmailOutcome::Accepted);
+    }
 }
 
 /// Whoever reaches the table, with any account of the program, can't make up what happened.
@@ -1270,6 +1493,7 @@ async fn nobody_rewrites_what_was_sent() {
         "at = now()",
         "user_code = 'chefe'",
         "revision = 2",
+        "document_date = '2000-01-01'",
         "mistake_by = 'chefe', mistake_at = now(), user_code = 'chefe'",
     ] {
         let change = format!("update sent_emails set {change} where id = '{}'", sent.id);

@@ -10,6 +10,7 @@ use crate::document::sha256;
 use crate::emails::{CannotSend, CustomerEmail};
 use crate::integrity::Problem;
 use crate::issue::{IssueError, Issuer, refuse};
+use crate::letters::is_hidden;
 use crate::print::{Kind, PrintRequest, PrintingProgram, euros};
 use crate::writing::{finish_writing, writer};
 use serde::{Deserialize, Serialize};
@@ -19,12 +20,16 @@ use sqlx::{AssertSqlSafe, Row};
 use std::fmt;
 use std::pin::Pin;
 use std::time::Duration;
-use tokio::time::timeout;
+use tokio::time::{Instant, timeout, timeout_at};
 use uuid::Uuid;
 
-/// After this, nobody waits for the mail server any longer. It's well before the minute in which the database still takes
-/// the answer (`waits_for_an_answer`).
+/// From when it's written down until nobody waits for the mail server any longer. With what [`WRITING_TAKES`], it's well
+/// before the minute in which nobody can cancel the document or send another (`waits_for_an_answer`).
 const LONGEST: Duration = Duration::from_secs(40);
+/// With less than this, a message isn't handed over at all.
+const ENOUGH: Duration = Duration::from_secs(30);
+/// For what the mail server said to be saved. After that it goes on being unknown.
+const WRITING_TAKES: Duration = Duration::from_secs(10);
 /// As in `sent_emails`.
 const LONGEST_DETAIL: usize = 500;
 
@@ -116,7 +121,9 @@ pub struct NextEmail {
     pub is_test: bool,
     /// Of the email of the customer.
     pub revision: i64,
-    /// Nothing ever went to this customer at this address.
+    /// Nothing ever went to this customer at this address. It isn't in the fingerprint: it asks for a confirmation of its own,
+    /// and the first invoice that goes would make whoever has the others open look at them again.
+    #[serde(skip)]
     pub is_new_address: bool,
     pub is_original: bool,
     pub from_name: String,
@@ -141,6 +148,10 @@ pub struct SentEmail {
     /// Only with [`EmailOutcome::Refused`].
     pub refused: Option<Refusal>,
     pub mistake: Option<EmailMistake>,
+    /// From this day on, an administrator can erase the address. Of a mistake, also before.
+    pub erase_from: String,
+    /// Who erased it, and when.
+    pub erased: Option<(String, i64)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -160,10 +171,6 @@ pub struct EmailMistake {
     pub user_code: String,
     /// Seconds since 1970 (UTC).
     pub at: i64,
-    /// From this day on, the address has to be erased.
-    pub erase_from: String,
-    /// Who erased it, and when.
-    pub erased: Option<(String, i64)>,
 }
 
 /// Why a document can't go by email. Each one is another thing to do.
@@ -213,6 +220,40 @@ pub struct SendRequest<'a> {
     pub address_confirmed: bool,
 }
 
+/// What comes before the message leaves.
+#[derive(Debug)]
+pub enum ToSend<'a> {
+    /// Someone already asked for this one, and this is what happened to it.
+    Done(Box<Emails>),
+    /// It's written down that it goes. [`Issuer::hand_over`] has to come right after.
+    Ready(Box<ReadyEmail<'a>>),
+}
+
+/// A message that is written down and still didn't leave.
+pub struct ReadyEmail<'a> {
+    mailer: &'a dyn Mailer,
+    company: Uuid,
+    session: &'a Session,
+    document: Uuid,
+    kind: Kind,
+    next: NextEmail,
+    file_name: String,
+    pdf: Vec<u8>,
+    /// What there was before, and the new one.
+    seen: Emails,
+    this: SentEmail,
+    /// Right before it was written down. The minute of the database counts from then, and not from when it was saved, which
+    /// can take long.
+    since: Instant,
+}
+
+/// As with [`Message`].
+impl fmt::Debug for ReadyEmail<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "ReadyEmail({})", self.this.id)
+    }
+}
+
 /// How a row is read, from a table that is `e`.
 const JSON: &str = "jsonb_build_object(
     'id', e.id, 'to', e.email, 'revision', e.revision, 'user_code', e.user_code, 'at', epoch(e.at),
@@ -221,9 +262,9 @@ const JSON: &str = "jsonb_build_object(
     'refused', case when e.outcome = 'refused' then
         jsonb_build_object('because', e.because, 'detail', e.detail) end,
     'mistake', case when e.mistake_at is not null then jsonb_build_object(
-        'user_code', e.mistake_by, 'at', epoch(e.mistake_at), 'erase_from', kept_until(e.mistake_at),
-        'erased', case when e.erased_at is not null then
-            jsonb_build_array(e.erased_by, epoch(e.erased_at)) end) end)";
+        'user_code', e.mistake_by, 'at', epoch(e.mistake_at)) end,
+    'erase_from', address_kept_until(e),
+    'erased', case when e.erased_at is not null then jsonb_build_array(e.erased_by, epoch(e.erased_at)) end)";
 
 /// What the message says of a document or of a receipt.
 struct Facts {
@@ -251,13 +292,13 @@ fn named(number: &str) -> &'static str {
 }
 
 /// What the customer reads. Each part answers something that they would ask.
-fn text(facts: &Facts, company: &str) -> String {
+fn text(facts: &Facts, company: &str, nif: &str) -> String {
     let Facts { number, money, .. } = facts;
     let named = named(number);
     let mut parts = vec!["Bom dia,".to_string()];
     if facts.training {
         parts.push(
-            "Isto é um teste. O documento em anexo é de formação e não tem valor, e o cliente não recebeu nada.".into(),
+            "Isto é um teste. Não pague nada. O documento em anexo é de formação e não tem valor, e o cliente não recebeu nada.".into(),
         );
     }
     let copy = if facts.is_original {
@@ -265,10 +306,9 @@ fn text(facts: &Facts, company: &str) -> String {
     } else {
         " É uma 2.ª via."
     };
-    // As in `Empresa de Exemplo, Lda.`
-    let stop = if company.ends_with('.') { "" } else { "." };
+    // With the NIF, because whoever asks for money from an address that nobody knows looks like a fraud.
     parts.push(format!(
-        "Em anexo, {named} {number}, de {company}{stop}{copy} {money}"
+        "Em anexo, {named} {number}, de {company}, NIF {nif}.{copy} {money}"
     ));
     // The answer is the proof that the VAT needs (Código do IVA, article 78(5), and Ofício-Circulado n.º 25131/2026,
     // example 2), so the number goes with it.
@@ -283,12 +323,13 @@ fn text(facts: &Facts, company: &str) -> String {
     parts.join("\n\n") + "\n"
 }
 
-/// A name in a header of a message is one line.
+/// A name in a header of a message is one line, and has nothing that nobody sees or that turns what comes next around.
 fn one_line(text: &str) -> String {
-    text.split(|it: char| it.is_control() || it.is_whitespace())
-        .filter(|it| !it.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ")
+    let words = text
+        .split(char::is_whitespace)
+        .map(|it| it.chars().filter(|it| !is_hidden(*it)).collect::<String>());
+    let words: Vec<_> = words.filter(|it| !it.is_empty()).collect();
+    words.join(" ")
 }
 
 /// The name of the file with the PDF of a document. Its number only has letters, digits and a few signs, and `/` can't be
@@ -316,25 +357,91 @@ impl Issuer {
         self.emails(mailer, request, Kind::Receipt).await
     }
 
-    /// Sends the PDF of a document, and says what happened. It isn't an error if the mail server refuses it: that is in
-    /// [`Emails::sent`]. The document is issued, whatever happens here.
-    pub async fn send_document(
+    /// Draws the PDF of a document, and writes down that it goes by email. Nothing left yet, so whatever goes wrong here is an
+    /// error.
+    pub async fn prepare_document<'a>(
         &self,
         program: &PrintingProgram,
-        mailer: Option<&dyn Mailer>,
-        request: SendRequest<'_>,
-    ) -> Result<Emails, IssueError> {
-        self.send(program, mailer, request, Kind::Document).await
+        mailer: Option<&'a dyn Mailer>,
+        request: SendRequest<'a>,
+    ) -> Result<ToSend<'a>, IssueError> {
+        self.prepare_email(program, mailer, request, Kind::Document)
+            .await
     }
 
     /// The same for a receipt.
-    pub async fn send_receipt(
+    pub async fn prepare_receipt<'a>(
         &self,
         program: &PrintingProgram,
-        mailer: Option<&dyn Mailer>,
-        request: SendRequest<'_>,
+        mailer: Option<&'a dyn Mailer>,
+        request: SendRequest<'a>,
+    ) -> Result<ToSend<'a>, IssueError> {
+        self.prepare_email(program, mailer, request, Kind::Receipt)
+            .await
+    }
+
+    /// Hands the message to the mail server, and says what happened. It's never an error: the document is issued, and if
+    /// anything goes wrong from here on, nobody can say that it didn't go.
+    pub async fn hand_over(&self, ready: ReadyEmail<'_>) -> Emails {
+        let ReadyEmail { next, .. } = &ready;
+        let until = ready.since + LONGEST;
+        let handed = if until.saturating_duration_since(Instant::now()) < ENOUGH {
+            // The document could be cancelled, or sent again, while this one was still on its way.
+            Handed::Refused(Refusal {
+                because: RefusedBecause::Later,
+                detail: "A base de dados demorou, e a mensagem não chegou a ser entregue ao servidor de email.".into(),
+            })
+        } else {
+            let message = Message {
+                id: ready.this.id,
+                from: &next.from_name,
+                reply_to: &next.reply_to,
+                to: &next.to,
+                subject: &next.subject,
+                text: &next.text,
+                file_name: &ready.file_name,
+                pdf: &ready.pdf,
+            };
+            // Whoever gives up halfway can't know how far it got.
+            let handed = timeout_at(until, ready.mailer.send(message)).await;
+            handed.unwrap_or(Handed::Unknown)
+        };
+        let saved = timeout(WRITING_TAKES, self.save_answer(&ready, handed)).await;
+        if let Ok(Ok(emails)) = saved {
+            return emails;
+        }
+        // It isn't saved, or nobody could read it: the database went away, or the person can't write here any more. Until
+        // someone looks again, this is all that is certain.
+        let ReadyEmail {
+            document,
+            mut seen,
+            mut this,
+            ..
+        } = ready;
+        this.outcome = EmailOutcome::Unknown;
+        seen.next = None;
+        seen.problems = vec![EmailProblem::StillSending];
+        seen.sent.push(this);
+        Emails {
+            fingerprint: fingerprint(document, &seen),
+            ..seen
+        }
+    }
+
+    async fn save_answer(
+        &self,
+        ready: &ReadyEmail<'_>,
+        handed: Handed,
     ) -> Result<Emails, IssueError> {
-        self.send(program, mailer, request, Kind::Receipt).await
+        let mut tx = begin_for(&self.pool, ready.company, ready.session).await?;
+        write_down(&mut tx, ready.this.id, handed).await?;
+        tx.commit().await?;
+        let request = PrintRequest {
+            company: ready.company,
+            session: ready.session,
+            document: ready.document,
+        };
+        self.emails(Some(ready.mailer), request, ready.kind).await
     }
 
     /// An administrator says that it went to the wrong person. The first time is what counts.
@@ -354,7 +461,7 @@ impl Issuer {
         Ok(sent)
     }
 
-    /// An administrator erases the address of a mistake. Before its day, only if they say that they know it.
+    /// An administrator erases an address from its day on. The one of a mistake also before, if they say that they know it.
     pub async fn erase_sent_address(
         &self,
         company: Uuid,
@@ -363,7 +470,7 @@ impl Issuer {
         before_the_day: bool,
     ) -> Result<SentEmail, IssueError> {
         let mut tx = begin_for(&self.pool, company, session).await?;
-        let mistake = one_sent(&mut tx, id).await?.and_then(|it| it.mistake);
+        let day = one_sent(&mut tx, id).await?.map(|it| it.erase_from);
         let erased = sqlx::query("select erase_sent_address($1, $2)")
             .bind(id)
             .bind(before_the_day)
@@ -371,10 +478,9 @@ impl Issuer {
             .await;
         if let Err(error) = erased {
             let rule = error.as_database_error().and_then(|it| it.constraint());
-            return Err(match mistake {
-                Some(it) if rule == Some("too_soon_to_erase") => {
-                    IssueError::TooSoonToErase(it.erase_from)
-                }
+            return Err(match (rule, day) {
+                (Some("too_soon_to_erase"), Some(day)) => IssueError::TooSoonToErase(day),
+                (Some("not_a_mistake"), Some(day)) => IssueError::NotAMistake(day),
                 _ => error.into(),
             });
         }
@@ -400,13 +506,13 @@ impl Issuer {
         }
     }
 
-    async fn send(
+    async fn prepare_email<'a>(
         &self,
         program: &PrintingProgram,
-        mailer: Option<&dyn Mailer>,
-        request: SendRequest<'_>,
+        mailer: Option<&'a dyn Mailer>,
+        request: SendRequest<'a>,
         kind: Kind,
-    ) -> Result<Emails, IssueError> {
+    ) -> Result<ToSend<'a>, IssueError> {
         let SendRequest {
             company,
             session,
@@ -419,7 +525,7 @@ impl Issuer {
             session,
             document,
         };
-        let (next, number, pdf) = loop {
+        loop {
             let mut tx = begin_for(&self.pool, company, session).await?;
             writer(&mut tx).await?;
             let seen = match self.emails_in(&mut tx, mailer, kind, document).await? {
@@ -428,7 +534,7 @@ impl Issuer {
             };
             // Before anything else, or whoever lost the answer could hear that nothing went.
             if seen.sent.iter().any(|it| it.id == id) {
-                return Ok(seen);
+                return Ok(ToSend::Done(Box::new(seen)));
             }
             if one_sent(&mut tx, id).await?.is_some() {
                 return Err(IssueError::NotFound);
@@ -437,7 +543,7 @@ impl Issuer {
                 return Err(IssueError::EmailChanged);
             }
             let agreed = seen.fingerprint;
-            let Some(next) = seen.next else {
+            let (Some(next), Some(mailer)) = (seen.next, mailer) else {
                 return Err(IssueError::CannotEmail(seen.problems));
             };
             if next.is_new_address && !request.address_confirmed {
@@ -454,7 +560,10 @@ impl Issuer {
                 .map_err(IssueError::Printing)?;
             // From here on, whoever cancels, prints or sends it waits.
             let (mut tx, now) = self.look(to_print, kind).await?;
-            let (again, facts) = match self.emails_in(&mut tx, mailer, kind, document).await? {
+            let (again, facts) = match self
+                .emails_in(&mut tx, Some(mailer), kind, document)
+                .await?
+            {
                 Ok(it) => it,
                 Err(problem) => return Err(refuse(tx, company, problem).await?),
             };
@@ -466,51 +575,37 @@ impl Issuer {
             if let Some(customer) = facts.customer {
                 CustomerEmail::lock(&mut tx, customer).await?;
             }
-            sqlx::query(
-                "insert into sent_emails
+            let since = Instant::now();
+            // Safe, because the text is always written in the code.
+            let write = AssertSqlSafe(format!(
+                "insert into sent_emails as e
                      (company_id, id, document_id, receipt_id, customer_id, revision, email)
-                 values (current_company(), $1, $2, $3, $4, $5, $6)",
-            )
-            .bind(id)
-            .bind((kind == Kind::Document).then_some(document))
-            .bind((kind == Kind::Receipt).then_some(document))
-            .bind(facts.customer)
-            .bind(next.revision)
-            .bind(&next.to)
-            .execute(&mut *tx)
-            .await?;
+                 values (current_company(), $1, $2, $3, $4, $5, $6) returning {JSON}"
+            ));
+            let Json(this): Json<SentEmail> = sqlx::query_scalar(write)
+                .bind(id)
+                .bind((kind == Kind::Document).then_some(document))
+                .bind((kind == Kind::Receipt).then_some(document))
+                .bind(facts.customer)
+                .bind(next.revision)
+                .bind(&next.to)
+                .fetch_one(&mut *tx)
+                .await?;
             finish_writing(tx).await?;
-            break (next, facts.number, pdf);
-        };
-
-        let handed = match mailer {
-            Some(mailer) => {
-                let message = Message {
-                    id,
-                    from: &next.from_name,
-                    reply_to: &next.reply_to,
-                    to: &next.to,
-                    subject: &next.subject,
-                    text: &next.text,
-                    file_name: &file_name(&number),
-                    pdf: &pdf,
-                };
-                // Whoever gives up halfway can't know how far it got.
-                let handed = timeout(LONGEST, mailer.send(message)).await;
-                handed.unwrap_or(Handed::Unknown)
-            }
-            // There is no message without one.
-            None => return Err(IssueError::CannotEmail(vec![EmailProblem::NoMailServer])),
-        };
-        let mut tx = begin_for(&self.pool, company, session).await?;
-        write_down(&mut tx, id, handed).await?;
-        let emails = match self.emails_in(&mut tx, mailer, kind, document).await? {
-            Ok((emails, _)) => emails,
-            // What the mail server said is saved first.
-            Err(problem) => return Err(refuse(tx, company, problem).await?),
-        };
-        tx.commit().await?;
-        Ok(emails)
+            return Ok(ToSend::Ready(Box::new(ReadyEmail {
+                mailer,
+                company,
+                session,
+                document,
+                kind,
+                next,
+                file_name: file_name(&facts.number),
+                pdf,
+                seen: again,
+                this,
+                since,
+            })));
+        }
     }
 
     /// In a transaction that already started.
@@ -532,7 +627,7 @@ impl Issuer {
         // Safe, because the text is always written in the code. The seconds of what was issued have no fraction, so one that
         // was put back in the same second also counts.
         let row = sqlx::query(AssertSqlSafe(format!(
-            "select c.name, c.email, company_email_is_from_a_copy() as is_from_a_copy,
+            "select c.name, c.nif, c.email, company_email_is_from_a_copy() as is_from_a_copy,
                  {recovered} as is_recovered,
                  coalesce((
                      select max(r.at) from restorations r where r.company_id = current_company()
@@ -586,9 +681,15 @@ impl Issuer {
                     email.to_string()
                 };
                 let is_known: bool = sqlx::query_scalar(
+                    // What went to the wrong person doesn't count, nor does anything before someone said it.
                     "select exists (
-                         select from sent_emails where company_id = current_company() and customer_id = $1
-                             and lower(email) = lower($2) and outcome is distinct from 'refused'
+                         select from sent_emails e where e.company_id = current_company() and e.customer_id = $1
+                             and lower(e.email) = lower($2) and e.outcome is distinct from 'refused'
+                             and e.at > coalesce((
+                                 select max(m.mistake_at) from sent_emails m
+                                 where m.company_id = current_company() and m.customer_id = $1
+                                     and lower(m.email) = lower($2)
+                             ), '-infinity')
                      )",
                 )
                 .bind(facts.customer)
@@ -608,7 +709,7 @@ impl Issuer {
                     is_original: facts.is_original,
                     from: mailer.address().into(),
                     subject: format!("{test}{title} {}, de {company}", facts.number),
-                    text: text(&facts, &company),
+                    text: text(&facts, &company, row.try_get("nif")?),
                     from_name: company,
                     reply_to,
                     to,
@@ -617,13 +718,17 @@ impl Issuer {
             _ => None,
         };
         let may_have_been_sent = row.try_get("may_have_been_sent")?;
+        let emails = Emails {
+            fingerprint: String::new(),
+            next,
+            problems,
+            sent,
+            may_have_been_sent,
+        };
         Ok(Ok((
             Emails {
-                fingerprint: sha256(&(id, &next, &problems, &sent, may_have_been_sent)),
-                next,
-                problems,
-                sent,
-                may_have_been_sent,
+                fingerprint: fingerprint(id, &emails),
+                ..emails
             },
             facts,
         )))
@@ -671,7 +776,8 @@ impl Issuer {
         let owed = shown.outstanding.as_deref().map(amount).transpose()?;
         let money = match owed {
             _ if document.document_number.starts_with("FR ") => format!("Total: {total}, já pago."),
-            None => format!("Total: {total}."),
+            // Nobody pays a credit note. What was cancelled never goes.
+            None => format!("Creditámos-lhe {total}."),
             Some(owed) if owed == total => format!("Total: {total}, por pagar."),
             Some(owed) if owed == amount("0.00")? => {
                 format!("Total: {total}. Não falta pagar nada.")
@@ -688,6 +794,18 @@ impl Issuer {
             saved_at: document.saved_at,
         }))
     }
+}
+
+/// Of everything that a person sees before sending.
+fn fingerprint(document: Uuid, seen: &Emails) -> String {
+    let Emails {
+        fingerprint: _,
+        next,
+        problems,
+        sent,
+        may_have_been_sent,
+    } = seen;
+    sha256(&(document, next, problems, sent, may_have_been_sent))
 }
 
 /// Everything that was sent of one, the first one first.
@@ -746,6 +864,24 @@ async fn write_down(tx: &mut PgConnection, id: Uuid, handed: Handed) -> Result<(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// With them, `Loja <certo@exemplo.pt>` could look like an address that it isn't.
+    #[test]
+    fn a_name_is_one_line_that_reads_the_right_way() {
+        for (name, expected) in [
+            ("Empresa de Exemplo, Lda.", "Empresa de Exemplo, Lda."),
+            (
+                "  Loja\r\nBcc: outro@exemplo.pt\t ",
+                "Loja Bcc: outro@exemplo.pt",
+            ),
+            ("Loja\u{202e}tp.olpmexe\u{202c}", "Lojatp.olpmexe"),
+            ("Lo\u{200b}ja\u{2066} do \u{2069}Zé\u{200f}", "Loja do Zé"),
+            ("Loja\u{2028}do Zé\u{a0}e filhos", "Loja do Zé e filhos"),
+            ("\u{200e}", ""),
+        ] {
+            assert_eq!(one_line(name), expected);
+        }
+    }
 
     /// The logs of the program are read by whoever runs it, who may be someone else.
     #[test]

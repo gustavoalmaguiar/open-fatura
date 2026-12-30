@@ -765,6 +765,7 @@ Vem da tabela do contrato, por isso um pedido novo não entra sem isto:
 | O corpo é o do contrato, e não há corpo nem parâmetros onde ninguém os lê | `invalid_request` |
 | Nas pesquisas, `limit` vai de 1 a 200, nada se repete e não há U+0000 | `invalid_request` |
 | O corpo chega em 30 segundos. O de um rascunho tem 2 minutos, e não pode parar mais de 15 segundos | `try_again` |
+| Para enviar por email: a empresa tem menos de 2 envios a seguir, e o programa menos de 4. O servidor de email é de outros, e preso demora 40 segundos | `try_again` |
 | Há menos de 128 rascunhos a chegar e memória para este, e menos de 64 pedidos a ser respondidos | `try_again` |
 
 - **Um pedido que começou acaba sempre**, mesmo que a ligação caia ou que a pessoa desista. Ao fim de 55 segundos sem resultado, a resposta é `internal_error`, mas o trabalho continua. A exceção é um [ficheiro SAF-T](#o-ficheiro-saf-t), que só serve a quem o espera. Esse prazo é um só para conferir a sessão, esperar por um lugar e responder, e não conta a chegada do corpo. O que não acabar em 5 minutos já não acaba, porque o Postgres desapareceu: desiste-se, como quando a ligação cai. Se for [a outra máquina](#guardar-tudo-noutra-máquina) que parou, desiste-se ao fim de 10 a 20 segundos.

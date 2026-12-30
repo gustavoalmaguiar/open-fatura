@@ -52,6 +52,9 @@ struct App {
     looked_at_here: Places,
     /// Whoever sees or leaves many companies at once waits for the slowest.
     lists: Arc<Semaphore>,
+    /// The emails on their way, of each company and of all of them.
+    mailing_here: Places,
+    mailing: Arc<Semaphore>,
     /// One file for each person, until it left.
     files: Places,
     exports: Arc<Exports>,
@@ -83,6 +86,9 @@ pub(crate) fn router(
         arriving_here: Places::new(limits.arriving_here, limits.room),
         looked_at_here: Places::new(limits.arriving_here, limits.room),
         lists: Arc::new(Semaphore::new(limits.lists)),
+        // Whoever sends can ask again, and nobody has to wait for the mail server of someone else.
+        mailing_here: Places::new(limits.mailing_of_company, Duration::ZERO),
+        mailing: Arc::new(Semaphore::new(limits.mailing)),
         files: Places::new(1, limits.room),
         exports: Arc::new(Exports::new(&limits)),
         strangers: Arc::new(Semaphore::new(limits.strangers)),
@@ -276,10 +282,19 @@ impl App {
             .and_then(|it| it.company().ok())
             .map(|it| it.to_string());
         if needs_session(request) {
-            return match here {
-                Some(here) => self.answering_here.one_for(&here).await.map(|it| vec![it]),
-                None => Ok(Vec::new()),
+            let Some(here) = here else {
+                return Ok(Vec::new());
             };
+            let mut places = Vec::new();
+            // First, so that whoever has to come back later takes nothing from the others.
+            if [Request::SendDocument, Request::SendReceipt].contains(&request) {
+                let too_many = |_| busy().because("too many emails on their way");
+                places.push(self.mailing_here.one_for(&here).await.map_err(too_many)?);
+                let place = Arc::clone(&self.mailing).try_acquire_owned();
+                places.push(place.map_err(|_| busy().because("too many emails on their way"))?);
+            }
+            places.push(self.answering_here.one_for(&here).await?);
+            return Ok(places);
         }
         let mut places = Vec::new();
         if let Some(here) = here {
@@ -433,11 +448,11 @@ async fn answer(
             Request::GetDocumentEmails => {
                 sending::get_document_emails(issuer, mailer, &asked).await
             }
-            Request::SendDocument => sending::send_document(issuer, printing, mailer, &asked).await,
+            Request::SendDocument => sending::send_document(services, mailer, &asked).await,
             Request::MarkEmailMistake => sending::mark_email_mistake(issuer, &asked).await,
             Request::EraseSentAddress => sending::erase_sent_address(issuer, &asked).await,
             Request::GetReceiptEmails => sending::get_receipt_emails(issuer, mailer, &asked).await,
-            Request::SendReceipt => sending::send_receipt(issuer, printing, mailer, &asked).await,
+            Request::SendReceipt => sending::send_receipt(services, mailer, &asked).await,
             Request::GetCorrectable => documents::get_correctable(issuer, &asked).await,
             Request::CancelDocument => documents::cancel_document(issuer, &asked).await,
             Request::ExportSaft => {
@@ -458,14 +473,12 @@ async fn answer(
     match request.spec().effect {
         Effect::Reads => doing.await,
         Effect::Writes | Effect::Issues => {
-            // These hold no connection while the paper is drawn, or while the mail server answers.
-            let waits = [
-                Request::PrintDocument,
-                Request::PrintReceipt,
-                Request::SendDocument,
-                Request::SendReceipt,
-            ];
-            services.save(!waits.contains(&request), doing).await
+            // Once a message left, nobody can say that nothing was done, so sending looks after itself.
+            if [Request::SendDocument, Request::SendReceipt].contains(&request) {
+                return doing.await;
+            }
+            let draws = [Request::PrintDocument, Request::PrintReceipt].contains(&request);
+            services.save(!draws, doing).await
         }
     }
 }

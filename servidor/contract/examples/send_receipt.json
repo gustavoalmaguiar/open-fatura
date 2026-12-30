@@ -20,7 +20,7 @@
       "from": "faturas@alojamento.example",
       "reply_to": "geral@empresa.example",
       "subject": "[Teste] Recibo RG FORMACAO/2, de Empresa de Exemplo, Lda.",
-      "text": "Bom dia,\n\nIsto é um teste. O documento em anexo é de formação e não tem valor, e o cliente não recebeu nada.\n\nEm anexo, o recibo RG FORMACAO/2, de Empresa de Exemplo, Lda. É uma 2.ª via. Recebemos 123,00 €.\n\nSe tiver alguma dúvida, responda a esta mensagem.\n\nSe não era para si, avise-nos, respondendo, e apague-a.\n"
+      "text": "Bom dia,\n\nIsto é um teste. Não pague nada. O documento em anexo é de formação e não tem valor, e o cliente não recebeu nada.\n\nEm anexo, o recibo RG FORMACAO/2, de Empresa de Exemplo, Lda., NIF 599999993. É uma 2.ª via. Recebemos 123,00 €.\n\nSe tiver alguma dúvida, responda a esta mensagem.\n\nSe não era para si, avise-nos, respondendo, e apague-a.\n"
     },
     "problems": [],
     "sent": [
@@ -33,7 +33,9 @@
         "is_original": true,
         "outcome": "unknown",
         "refused": null,
-        "mistake": null
+        "mistake": null,
+        "erase_from": "2037-01-01",
+        "erased": null
       }
     ],
     "may_have_been_sent": false

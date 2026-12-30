@@ -84,8 +84,8 @@ pub enum IssueError {
     EmailChanged,
     /// Nothing ever went to this address, and nobody said that it's the right one.
     AddressNotConfirmed,
-    /// Nobody said that it went to the wrong person, so its address stays.
-    NotAMistake,
+    /// Nobody said that it went to the wrong person, so its address stays until this day.
+    NotAMistake(String),
     /// The address is kept until this day.
     TooSoonToErase(String),
     /// The invoice with this number came after this credit note, in the place of the one that was wrong. The sale
@@ -289,7 +289,12 @@ impl fmt::Display for IssueError {
             Self::CannotEmail(why) => write!(f, "it can't go by email: {why:?}"),
             Self::EmailChanged => f.write_str("what would go by email isn't what the person saw"),
             Self::AddressNotConfirmed => f.write_str("nobody said that the address is right"),
-            Self::NotAMistake => f.write_str("nobody said that it went to the wrong person"),
+            Self::NotAMistake(day) => {
+                write!(
+                    f,
+                    "nobody said that it was a mistake, so the address is kept until {day}"
+                )
+            }
             Self::TooSoonToErase(day) => write!(f, "the address is kept until {day}"),
             Self::DraftDeleted => f.write_str("the draft was deleted"),
             Self::CustomerMissing => f.write_str("nobody chose the customer"),
@@ -350,7 +355,6 @@ impl From<sqlx::Error> for IssueError {
             Some("needs_an_administrator") => return Self::NotAllowed,
             Some("being_sent") => return Self::BeingSent,
             Some("email_changed") => return Self::EmailChanged,
-            Some("not_a_mistake") => return Self::NotAMistake,
             // Someone sent another document with the same identifier right now.
             Some("sent_emails_pkey") => return Self::Busy,
             Some("key_is_the_same") => return Self::KeyReused,

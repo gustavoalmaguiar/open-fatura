@@ -438,7 +438,7 @@ field_codes! {
     TooManyRegistrations "Só cabem 50 registos. Retire os que já não usa.",
     // Only when sending a document by email. Its number exists, and nothing that happens here changes that.
     /// Whoever installed the program didn't say which mail server to use.
-    NoMailServer "Este programa ainda não sabe enviar email. O documento está emitido: descarregue o PDF e envie-o da sua caixa. Quem gere o programa pode ligar um servidor de email.",
+    NoMailServer "Este programa ainda não sabe enviar email. O documento está emitido: descarregue o PDF e envie-o da sua caixa.",
     /// The answers of the customers would have nowhere to go.
     CompanyWithoutEmail "Falta o email da empresa, para onde respondem os clientes. Peça-o a um administrador. Entretanto, pode descarregar o PDF.",
     /// It came with a copy of the database that was put back, and the answers could go to someone else.
@@ -459,8 +459,9 @@ field_codes! {
     /// Only when cancelling a document or a receipt. Until it's known, nobody can say whether the customer has the original.
     BeingSent "Este documento está a ser enviado por email neste momento. Nada foi anulado. Espere um minuto e veja se seguiu.",
     /// Nothing was ever sent to it.
-    AddressNotConfirmed "É a primeira vez que envia para este endereço. Confirme que é o do cliente.",
-    NotAMistake "Só se apaga o endereço de um envio marcado como engano.",
+    AddressNotConfirmed "É a primeira vez que envia para este endereço. Confirme que está certo.",
+    /// `value` is the day.
+    NotAMistake "Este endereço guarda-se até {}, com o documento que seguiu para lá. Antes disso, só se apaga o de um envio marcado como engano.",
     /// `value` is the day.
     TooSoonToErase "Este endereço guarda-se até {}, para se saber para quem foi. Se o apagar já, deixa de se saber.",
 }
@@ -482,6 +483,7 @@ impl FieldCode {
                 | Self::Replaced
                 | Self::CentsDiffer
                 | Self::LessThanInvoice
+                | Self::NotAMistake
                 | Self::TooSoonToErase
                 | Self::UnitsNotReturned
                 | Self::VatCorrectedSince

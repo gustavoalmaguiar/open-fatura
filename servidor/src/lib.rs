@@ -101,8 +101,8 @@ pub use restored::{
 };
 pub use saft::{Export, ExportRequest, Period};
 pub use sending::{
-    EmailMistake, EmailOutcome, EmailProblem, Emails, Handed, Mailer, Message, NextEmail, Refusal,
-    RefusedBecause, SendRequest, SentEmail, file_name,
+    EmailMistake, EmailOutcome, EmailProblem, Emails, Handed, Mailer, Message, NextEmail,
+    ReadyEmail, Refusal, RefusedBecause, SendRequest, SentEmail, ToSend, file_name,
 };
 pub use signer::{SignerError, SigningProgram};
 pub use similar::finds_mistakes;

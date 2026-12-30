@@ -147,7 +147,7 @@ Os parecidos vêm todos numa página, 10 no máximo. O que tem algarismos, como 
 
 1. Tira-se da ficha, com `email` e `answer` a `null`.
 2. Se ele nunca o aceitou, ou se era de outra pessoa, o ecrã oferece apagá-lo também do histórico (`eraseCustomerEmail`), com a razão.
-3. Se o aceitou, fica (`email_was_accepted`). O ecrã dá as palavras para lhe responder: "O seu email já não se usa. Fica guardado só o registo do que combinámos, enquanto a lei o pedir."
+3. Se o aceitou, fica (`email_was_accepted`). O ecrã dá as palavras para lhe responder: "O seu email já não se usa. Fica guardado só o registo do que combinámos, enquanto a lei o pedir. Fica também para onde enviámos cada documento, porque a lei nos manda guardar os documentos e os seus registos durante 10 anos. Depois disso, pode pedir-nos que o apaguemos."
 
 ### Enviar um documento por email
 
@@ -163,12 +163,12 @@ Os parecidos vêm todos numa página, 10 no máximo. O que tem algarismos, como 
 
 **O texto da mensagem** faz-se no servidor, e vem em `text`. Leva sempre estas partes, por esta ordem:
 
-1. "Em anexo, a fatura FT A/7, de Empresa de Exemplo, Lda." Uma 2.ª via diz que o é.
-2. O valor, e o que falta pagar: "Total: 123,00 €, por pagar.", "Total: 123,00 €. Falta pagar 50,00 €." ou "Total: 123,00 €. Não falta pagar nada.", que também serve se foi creditada. Uma fatura-recibo diz "já pago", e um recibo "Recebemos 123,00 €."
+1. "Em anexo, a fatura FT A/7, de Empresa de Exemplo, Lda., NIF 599999993." O NIF vai porque um endereço desconhecido a pedir dinheiro parece uma burla. Uma 2.ª via diz que o é.
+2. O valor, e o que falta pagar: "Total: 123,00 €, por pagar.", "Total: 123,00 €. Falta pagar 50,00 €." ou "Total: 123,00 €. Não falta pagar nada.", que também serve se foi creditada. Uma fatura-recibo diz "já pago", um recibo "Recebemos 123,00 €", e uma nota de crédito "Creditámos-lhe 23,00 €".
 3. "Se tiver alguma dúvida, responda a esta mensagem."
 4. "Se não era para si, avise-nos, respondendo, e apague-a."
 
-Numa nota de crédito, a terceira é outra: "Precisamos que responda a esta mensagem com estas palavras: Confirmamos a receção da nota de crédito NC A/2." Num documento de formação, a mensagem começa por dizer que é um teste.
+Numa nota de crédito, a terceira é outra: "Precisamos que responda a esta mensagem com estas palavras: Confirmamos a receção da nota de crédito NC A/2." Num documento de formação, a mensagem começa por dizer: "Isto é um teste. Não pague nada."
 
 **Um documento de formação nunca vai para o cliente.** Vai para o email da própria empresa, com `is_test`. É o servidor que o decide, e nenhum pedido o muda. O botão diz que envia um teste, e para que endereço. O resto pede-se como se fosse para o cliente, para quem experimenta ver o caminho inteiro.
 
@@ -176,7 +176,7 @@ Numa nota de crédito, a terceira é outra: "Precisamos que responda a esta mens
 
 | Código | O que se faz |
 |---|---|
-| `no_mail_server` | Descarrega-se o PDF, e a pessoa envia-o. Só quem gere o programa liga um servidor de email |
+| `no_mail_server` | Descarrega-se o PDF, e a pessoa envia-o da sua caixa |
 | `company_without_email`, `company_email_from_a_copy` | Um administrador escreve-o, ou confirma-o, nos [dados da empresa](#dados-da-empresa). Quem emite pede-lho, e entretanto descarrega o PDF |
 | `no_customer_record` | É de um consumidor final, sem ficha. Descarrega-se o PDF |
 | `customer_without_email`, `customer_not_asked`, `email_from_a_copy` | Abre-se a [ficha](#o-email-de-um-cliente), e volta-se aqui |
@@ -189,14 +189,16 @@ Numa nota de crédito, a terceira é outra: "Precisamos que responda a esta mens
 
 - **O ecrã escolhe o `id` quando a pessoa carrega em enviar**, e guarda-o até saber o que aconteceu. Repetir o pedido com o mesmo nunca envia outra vez: diz só o que aconteceu a esse, mesmo que entretanto alguma coisa tenha mudado. Para tentar de novo depois de `refused` ou de `unknown`, escolhe outro.
 - **O pedido leva o `fingerprint` do que a pessoa viu:** o endereço, o texto, para onde vão as respostas, se era o original e o que já tinha seguido. Se alguma dessas coisas mudou, ou se o documento foi anulado, responde `email_changed` e nada segue.
-- **Um endereço usado pela primeira vez confirma-se** (`is_new_address`, `address_confirmed`). Sem isso, `address_not_confirmed`.
-- **A resposta pode demorar meio minuto, e ninguém tem de esperar.** O envio continua mesmo que a pessoa mude de página ou feche o browser. O ecrã di-lo, e deixa seguir para a fatura seguinte. O resultado fica em `sent`, para quem voltar.
+- **Um endereço usado pela primeira vez confirma-se** (`is_new_address`, `address_confirmed`). Sem isso, `address_not_confirmed`. É a única coisa de `next` que não conta para o `fingerprint`: senão, o primeiro envio obrigava a rever todas as outras faturas já abertas para o mesmo cliente.
+- **A resposta pode demorar até 40 segundos, mais o tempo de fazer o PDF, e ninguém tem de esperar.** O envio continua mesmo que a pessoa mude de página ou feche o browser. O ecrã di-lo, e deixa seguir para a fatura seguinte. O resultado fica em `sent`, para quem voltar.
+- **Só seguem dois ao mesmo tempo em cada empresa, e quatro no programa todo.** O seguinte recebe logo `try_again`: nada seguiu, e repete-se com o mesmo `id`. Assim, um servidor de email que não responde nunca pára quem está a emitir.
+- **Depois de a mensagem sair, nenhum erro diz que ela não seguiu.** Se a base de dados falhar nesse momento, a resposta é na mesma `200`, com `unknown`.
 - **Se falhar, a fatura está emitida na mesma**, e o ecrã começa por aí.
 
 | `outcome` | O que o ecrã diz |
 |---|---|
-| `accepted` | "O servidor de email aceitou a mensagem às 10:15. Não sabemos se chegou." Nunca "entregue" nem "lida" |
-| `refused` | "Não seguiu", e o que fazer, segundo `because`: `address`, corrige-se a ficha; `later`, tenta-se mais tarde; `message`, descarrega-se o PDF; `installation`, avisa-se quem gere o programa, com `detail`. Se era o original, continua por entregar |
+| `accepted` | "O servidor de email aceitou a mensagem às 10:15. Não sabemos se chegou. Se o endereço não existir, este programa não o sabe: pergunte ao cliente." Nunca "entregue" nem "lida" |
+| `refused` | "Não seguiu", e o que fazer, segundo `because`: `address`, corrige-se a ficha ou, num teste, o email da empresa, que foi para onde seguia; `later`, tenta-se mais tarde; `message`, descarrega-se o PDF; `installation`, avisa-se quem gere o programa, com `detail`. Se era o original, continua por entregar |
 | `unknown` | "Pode ter seguido." Pergunta-se ao cliente antes de enviar outra vez, e a seguinte é uma 2.ª via. Já não muda |
 | `sending` | "A enviar." Passado um minuto, passa a `unknown` |
 
@@ -204,11 +206,11 @@ Numa nota de crédito, a terceira é outra: "Precisamos que responda a esta mens
 
 **Depois de repor uma cópia de segurança**, `may_have_been_sent` diz que o documento pode ter seguido sem que o programa o saiba. O ecrã di-lo, mesmo com `sent` vazio: "Este documento pode já ter sido enviado, antes de a cópia ser reposta."
 
-**Se foi para a pessoa errada**, quem enviou lê: "Avise já um administrador: há um prazo de 72 horas. Depois, corrija o email na ficha e envie ao cliente certo." Só um administrador marca o envio (`markEmailMistake`), e o ecrã diz-lhe então:
+**Se foi para a pessoa errada**, quem enviou lê: "Avise já um administrador: há um prazo de 72 horas. Depois, corrija o email na ficha e envie ao cliente certo. Ele recebe uma 2.ª via." O programa não volta a dar o original ([dúvida 6.11](duvidas-at.md)). Só um administrador marca o envio (`markEmailMistake`), e o ecrã diz-lhe então:
 
-> "Já não é possível fazer voltar a mensagem. Contacte quem a recebeu e peça que a apague. Se isto puder prejudicar alguém, tem 72 horas para avisar a CNPD, contadas desde que o soube. Aponte o que se passou e o que fez."
+> "Já não é possível fazer voltar a mensagem. Contacte quem a recebeu e peça que a apague. Se isto puder prejudicar alguém, tem 72 horas para avisar a CNPD, contadas desde que o soube. Se o risco para o seu cliente for elevado, avise-o também, sem demora. Aponte o que se passou e o que fez."
 
-O endereço guarda-se até `erase_from`, três anos depois, para se saber para quem foi. A partir desse dia, o ecrã propõe apagá-lo (`eraseSentAddress`). Antes, `too_soon_to_erase`, e só com `before_the_day` a `true`. O resto do registo fica.
+**Cada envio guarda o endereço até `erase_from`:** dez anos completos depois do ano do documento ou, num engano, três anos depois de alguém o marcar. A partir desse dia, um administrador pode apagá-lo (`eraseSentAddress`), e o ecrã propõe-lho. O de um engano também se apaga antes, com `before_the_day` a `true`. Sem isso, responde `too_soon_to_erase`. O dos outros, antes do dia, responde sempre `not_a_mistake`, com a data. O resto do registo fica.
 
 ### Um cliente que só dá o NIF
 

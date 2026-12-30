@@ -5,9 +5,10 @@ use crate::answer::{Answer, Failure};
 use crate::asked::Asked;
 use crate::documents::to_print;
 use crate::refusals::{cannot_email, refused};
+use crate::services::Services;
 use open_fatura_servidor::{
-    EmailMistake, EmailOutcome, Emails, Issuer, Mailer, NextEmail, PrintingProgram, Refusal,
-    RefusedBecause, SendRequest, SentEmail,
+    EmailMistake, EmailOutcome, Emails, Issuer, Mailer, NextEmail, Refusal, RefusedBecause,
+    SendRequest, SentEmail, ToSend,
 };
 use open_fatura_servidor_contract as contract;
 use open_fatura_servidor_contract::Day;
@@ -34,27 +35,45 @@ pub(crate) async fn get_receipt_emails(
 
 /// It goes on, and is written down, even if whoever asked is gone (`work.rs`).
 pub(crate) async fn send_document(
-    issuer: &Issuer,
-    program: &PrintingProgram,
+    services: &Services,
     mailer: Option<&dyn Mailer>,
     asked: &Asked,
 ) -> Result<Answer, Failure> {
-    let body = asked.body()?;
-    let sent = issuer.send_document(program, mailer, to_send(asked, &body)?);
-    let company = asked.company()?;
-    Answer::json(&shown(sent.await.map_err(|error| refused(error, company))?))
+    let (body, company) = (asked.body()?, asked.company()?);
+    let request = to_send(asked, &body)?;
+    let Services {
+        issuer, printing, ..
+    } = services;
+    // It holds no connection while the paper is drawn.
+    let ready = services.save(false, async {
+        let ready = issuer.prepare_document(printing, mailer, request).await;
+        ready.map_err(|error| refused(error, company))
+    });
+    hand_over(issuer, ready.await?).await
 }
 
 pub(crate) async fn send_receipt(
-    issuer: &Issuer,
-    program: &PrintingProgram,
+    services: &Services,
     mailer: Option<&dyn Mailer>,
     asked: &Asked,
 ) -> Result<Answer, Failure> {
-    let body = asked.body()?;
-    let sent = issuer.send_receipt(program, mailer, to_send(asked, &body)?);
-    let company = asked.company()?;
-    Answer::json(&shown(sent.await.map_err(|error| refused(error, company))?))
+    let (body, company) = (asked.body()?, asked.company()?);
+    let request = to_send(asked, &body)?;
+    let Services {
+        issuer, printing, ..
+    } = services;
+    let ready = services.save(false, async {
+        let ready = issuer.prepare_receipt(printing, mailer, request).await;
+        ready.map_err(|error| refused(error, company))
+    });
+    hand_over(issuer, ready.await?).await
+}
+
+async fn hand_over(issuer: &Issuer, ready: ToSend<'_>) -> Result<Answer, Failure> {
+    Answer::json(&shown(match ready {
+        ToSend::Done(emails) => *emails,
+        ToSend::Ready(ready) => issuer.hand_over(*ready).await,
+    }))
 }
 
 pub(crate) async fn mark_email_mistake(issuer: &Issuer, asked: &Asked) -> Result<Answer, Failure> {
@@ -145,6 +164,8 @@ fn one(sent: SentEmail) -> contract::SentEmail {
         outcome,
         refused,
         mistake,
+        erase_from,
+        erased,
     } = sent;
     contract::SentEmail {
         id,
@@ -168,19 +189,9 @@ fn one(sent: SentEmail) -> contract::SentEmail {
             },
             detail,
         }),
-        mistake: mistake.map(|it| {
-            let EmailMistake {
-                user_code,
-                at,
-                erase_from,
-                erased,
-            } = it;
-            contract::EmailMistake {
-                user_code,
-                at,
-                erase_from: Day(erase_from),
-                erased: erased.map(|(user_code, at)| contract::ErasedAddress { user_code, at }),
-            }
-        }),
+        mistake: mistake
+            .map(|EmailMistake { user_code, at }| contract::EmailMistake { user_code, at }),
+        erase_from: Day(erase_from),
+        erased: erased.map(|(user_code, at)| contract::ErasedAddress { user_code, at }),
     }
 }

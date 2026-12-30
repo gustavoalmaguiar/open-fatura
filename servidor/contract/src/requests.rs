@@ -715,7 +715,7 @@ requests! {
         answer: [200] DocumentEmails,
         errors: [SignedOut, OtherEntry, MustChangePassword, NotFound, CompanyStopped],
     }
-    /// Sends the PDF to the customer. The answer comes after the mail server's, in half a minute at most, and `sent` says
+    /// Sends the PDF to the customer. The answer comes after the mail server's: up to 40 seconds, after drawing the PDF. `sent` says
     /// what happened, also when it didn't go: that isn't an error. It goes on even if the browser leaves. If an answer gets
     /// lost, ask again with the same `id`.
     /// It never sends twice.
@@ -738,7 +738,7 @@ requests! {
         answer: [200] SentEmail,
         errors: [SignedOut, OtherEntry, MustChangePassword, NotAllowed, NotFound],
     }
-    /// Only for administrators, and only of a mistake. Everything else about it stays.
+    /// Only for administrators, and from `erase_from` on. Of a mistake, also before. Everything else about it stays.
     EraseSentAddress: Post "/app/companies/{company}/emails/{id}/erase" {
         effect: Writes,
         needs_revision: false,
@@ -824,7 +824,7 @@ requests! {
         answer: [200] DocumentEmails,
         errors: [SignedOut, OtherEntry, MustChangePassword, NotFound, CompanyStopped],
     }
-    /// Sends the PDF to the customer. The answer comes after the mail server's, in half a minute at most, and `sent` says
+    /// Sends the PDF to the customer. The answer comes after the mail server's: up to 40 seconds, after drawing the PDF. `sent` says
     /// what happened, also when it didn't go: that isn't an error. It goes on even if the browser leaves. If an answer gets
     /// lost, ask again with the same `id`.
     /// It never sends twice.

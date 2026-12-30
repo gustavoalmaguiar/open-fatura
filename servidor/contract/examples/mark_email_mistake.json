@@ -15,9 +15,9 @@
     "refused": null,
     "mistake": {
       "user_code": "chefe",
-      "at": 1798456560,
-      "erase_from": "2029-12-28",
-      "erased": null
-    }
+      "at": 1798456560
+    },
+    "erase_from": "2029-12-28",
+    "erased": null
   }
 }

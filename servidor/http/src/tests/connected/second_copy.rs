@@ -8,7 +8,7 @@ use super::*;
 use common::made_up_nif;
 
 /// With nothing there, or without waiting for anyone.
-async fn wait_for(postgres: &common::Server, name: &str) {
+pub(super) async fn wait_for(postgres: &common::Server, name: &str) {
     let mut admin = postgres.connect(ADMIN).await;
     let change = format!("alter system set synchronous_standby_names = '{name}'");
     admin.execute(AssertSqlSafe(change)).await.unwrap();

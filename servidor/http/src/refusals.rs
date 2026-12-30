@@ -109,7 +109,10 @@ pub(crate) fn refused(error: IssueError, company: Uuid) -> Failure {
         IssueError::AddressNotConfirmed => {
             invalid_field("address_confirmed", FieldCode::AddressNotConfirmed)
         }
-        IssueError::NotAMistake => invalid_field("", FieldCode::NotAMistake),
+        IssueError::NotAMistake(day) => {
+            let problem = contract::FieldProblem::in_field("", FieldCode::NotAMistake);
+            invalid_fields(vec![problem.with_value(&day)])
+        }
         IssueError::TooSoonToErase(day) => {
             let problem =
                 contract::FieldProblem::in_field("before_the_day", FieldCode::TooSoonToErase);

@@ -208,8 +208,8 @@ Por agora, a escolha é nossa: as tentativas falhadas apagam-se ao fim de 1 dia,
 Por agora, não. Anulam-se primeiro os recibos, e depois a fatura. Está em `servidor/src/cancel.rs`.
 
 **5.13. Para anular um recibo, também é preciso que o original não tenha ficado com o cliente?** A pergunta frequente 2764 diz que o original de um "documento" anulado "em circunstância alguma pode ficar na posse do cliente". Os exemplos dela são faturas e documentos de conferência ou de transporte, o que deixa pensar que só fala desses. Mas no fim remete também para o campo `PaymentStatus`, que é o estado dos recibos.
-E se o recibo seguiu por email, não há papel para devolver.
-Por agora, sim: quem anula tem de confirmar que o cliente não ficou com ele. Se o recebeu por email, pede-se-lhe que o apague. Está em `servidor/src/receipt.rs`.
+**Uma fatura, uma nota ou um recibo que seguiu por email não tem papel para devolver.** A mesma resposta não diz se basta que o cliente apague a mensagem, nem que prova guarda quem anula. O cliente pode também tê-la reenviado, ou tê-la numa cópia de segurança.
+Por agora, sim, também nos recibos: quem anula tem de confirmar que o cliente não ficou com o original. Se o recebeu por email, pede-se-lhe que o apague. Não sabemos se chega. Enquanto um envio está por resolver, nada se anula. Está em `servidor/src/cancel.rs` e `servidor/src/receipt.rs`.
 
 **5.14. Pode passar-se um recibo só com o imposto que o cliente reteve, sem nenhum valor recebido?** Serve a quem recebeu o resto noutro recibo e se esqueceu da retenção. A Portaria n.º 302/2016 não marca a forma de pagamento como obrigatória (anexo I, 4.4.4.10), embora mande preencher os campos assim quando há informação. O esquema do SAF-T também a deixa faltar, e o total do recibo não desconta a retenção (4.4.4.15.3). Mas a pergunta frequente 2793 diz que os recibos são emitidos "pelas importâncias embolsadas", e aqui não se embolsa nada.
 Por agora, sim. A outra saída é anular o primeiro recibo e passar outro com tudo. Está em `servidor/src/receipt.rs`.

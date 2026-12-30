@@ -681,7 +681,7 @@ export const getDocumentEmails = (entry: string, company: string, id: string, si
   })
 
 /**
- * Sends the PDF to the customer. The answer comes after the mail server's, in half a minute at most, and `sent` says
+ * Sends the PDF to the customer. The answer comes after the mail server's: up to 40 seconds, after drawing the PDF. `sent` says
  * what happened, also when it didn't go: that isn't an error. It goes on even if the browser leaves. If an answer gets
  * lost, ask again with the same `id`.
  * It never sends twice.
@@ -704,20 +704,20 @@ export const markEmailMistake = (entry: string, company: string, id: string, sig
     method: 'POST',
     address: path`/app/companies/${company}/emails/${id}/mistake`,
     statuses: [200],
-    fields: ['id', 'to', 'revision', 'user_code', 'at', 'is_original', 'outcome', 'refused', 'mistake'],
+    fields: ['id', 'to', 'revision', 'user_code', 'at', 'is_original', 'outcome', 'refused', 'mistake', 'erase_from', 'erased'],
     errors: ['signed_out', 'other_entry', 'must_change_password', 'not_allowed', 'not_found'],
     entry, id, signal,
   })
 
 /**
- * Only for administrators, and only of a mistake. Everything else about it stays.
+ * Only for administrators, and from `erase_from` on. Of a mistake, also before. Everything else about it stays.
  */
 export const eraseSentAddress = (entry: string, company: string, id: string, body: T.EraseSentAddress, signal?: AbortSignal) =>
   call<T.SentEmail>()({
     method: 'POST',
     address: path`/app/companies/${company}/emails/${id}/erase`,
     statuses: [200],
-    fields: ['id', 'to', 'revision', 'user_code', 'at', 'is_original', 'outcome', 'refused', 'mistake'],
+    fields: ['id', 'to', 'revision', 'user_code', 'at', 'is_original', 'outcome', 'refused', 'mistake', 'erase_from', 'erased'],
     errors: ['signed_out', 'other_entry', 'must_change_password', 'not_allowed', 'not_found', 'invalid_fields'],
     entry, id, body, signal,
   })
@@ -820,7 +820,7 @@ export const getReceiptEmails = (entry: string, company: string, id: string, sig
   })
 
 /**
- * Sends the PDF to the customer. The answer comes after the mail server's, in half a minute at most, and `sent` says
+ * Sends the PDF to the customer. The answer comes after the mail server's: up to 40 seconds, after drawing the PDF. `sent` says
  * what happened, also when it didn't go: that isn't an error. It goes on even if the browser leaves. If an answer gets
  * lost, ask again with the same `id`.
  * It never sends twice.

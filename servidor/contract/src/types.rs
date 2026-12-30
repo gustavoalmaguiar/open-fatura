@@ -816,7 +816,8 @@ pub struct NextEmail {
     pub is_test: bool,
     /// Of the email of the customer, as in `CustomerEmail`.
     pub revision: i64,
-    /// Nothing was ever sent to this customer at this address, so whoever sends it has to say that it's right.
+    /// Nothing was ever sent to this customer at this address, so whoever sends it has to say that it's right. The only thing
+    /// here that isn't in the fingerprint.
     pub is_new_address: bool,
     /// Whether the PDF would be the original. If not, it says that it's a second copy.
     pub is_original: bool,
@@ -850,6 +851,10 @@ pub struct SentEmail {
     pub refused: Option<EmailRefusal>,
     /// Someone said that it went to the wrong person.
     pub mistake: Option<EmailMistake>,
+    /// From this day on, nothing asks for the address any longer, and an administrator can erase it: ten whole years after the
+    /// one of the document, or three years after someone said that it was a mistake (docs/base-de-dados.md).
+    pub erase_from: Day,
+    pub erased: Option<ErasedAddress>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -897,9 +902,6 @@ pub struct EmailMistake {
     pub user_code: String,
     /// Seconds since 1970 (UTC).
     pub at: i64,
-    /// From this day on, the address has to be erased. It's only kept to know who got it (docs/base-de-dados.md).
-    pub erase_from: Day,
-    pub erased: Option<ErasedAddress>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -924,12 +926,12 @@ pub struct SendByEmail {
     pub address_confirmed: bool,
 }
 
-/// Erases the address of something that went to the wrong person.
+/// Erases the address of something that was sent.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(deny_unknown_fields)]
 pub struct EraseSentAddress {
-    /// The person knows that it's before `erase_from`, and that nobody will know who got it.
+    /// Only counts for a mistake. The person knows that it's before `erase_from`, and that nobody will know who got it.
     pub before_the_day: bool,
 }
 

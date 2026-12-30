@@ -67,6 +67,13 @@ pub struct Limits {
     /// How long someone waits for an answer, without the time of the body. It's shorter than the 60 seconds
     /// that nginx waits, so that people get the `support_id`. A draft can also wait as long as `room`.
     pub answer: Duration,
+    /// Emails on their way at the same time, in all the companies together. The next ones are refused at once. The mail
+    /// server is someone else's, and when it's stuck each one waits 40 seconds. Meanwhile it keeps its company open, and only
+    /// `companies::MOST_OPEN` can be, so these are less than half of them.
+    pub mailing: usize,
+    /// How many of those can be of one company. Even if they are all of one person, most of the places of that person, and of
+    /// the company, are still for everything else.
+    pub mailing_of_company: usize,
     /// SAF-T files being made at the same time, and never two of a company. The next ones wait as long as `room`.
     /// Each one reads every document of a company, which takes Postgres more than anything else here.
     pub making: usize,
@@ -108,6 +115,8 @@ impl Default for Limits {
             strangers: 16,
             checks: 16,
             answer: Duration::from_secs(55),
+            mailing: 4,
+            mailing_of_company: 2,
             making: 2,
             leaving: 8,
             leaving_of_company: 2,
