@@ -800,6 +800,8 @@ Com `--empty`, há uma só empresa, sem clientes nem faturas, e o comando dá o 
 | Quem desiste de criar uma ficha a meio do pedido fica a saber que ela pode existir. Criá-la outra vez não faz duas | O pedido que já partiu não se chama de volta |
 | Quem sai da revisão sem resposta pára as tentativas, saia por onde sair. Ao voltar, vê se o documento saiu antes de poder escrever, e não o pede outra vez enquanto o primeiro pedido vai a caminho | A fatura emitia-se depois, já com outra coisa escrita no rascunho |
 | Se um documento sair enquanto alguém escreve nele, mostram o que tinha escrito, para copiar | O que se escreveu depois não está no documento, e já não há onde o gravar |
+| Antes de entregarem um PDF, confirmam com o servidor que a sessão ainda é a de quem o pediu. Se a rede falhar nesse momento, guardam-no à espera e dizem-no. Se a sessão acabou ou já é outra, deitam-no fora. Trocar de empresa também conta | Os separadores partilham a sessão, e um original só há um |
+| O que uma página tem de quem o pediu, como a ligação para guardar outra vez o mesmo PDF, desaparece quando a sessão acaba, quando entra outra pessoa e quando se sai da página. Quem o faz é [`mine.ts`](../web/src/session/mine.ts) | Um browser pode voltar a mostrar uma página tal como estava |
 | Ao sair de uma empresa, dizem onde ainda há sessão aberta neste browser, e deixam sair de todas | Quem se levanta depois de sair pode pensar que saiu das outras |
 | Ao sair de todas, dizem se alguma não respondeu | A sessão dela continua no browser, e quem se levanta de um computador partilhado tem de o saber |
 | A quem foi retirado da empresa, dizem isso, e deixam copiar o que não se gravou | Pedir-lhe que entre outra vez era mandá-lo tentar o que nunca funciona |
@@ -820,6 +822,7 @@ Com `--empty`, há uma só empresa, sem clientes nem faturas, e o comando dá o 
 | Se algo mudar depois da revisão, dizem o quê, e só emitem depois de a pessoa marcar que viu a versão nova | Um segundo toque no mesmo botão não é uma revisão |
 | Só mostram contas feitas pelo servidor. Enquanto não chegam, dizem "A calcular…" | Um total antigo ao lado de um preço novo é um engano à espera de acontecer |
 | Mostram os valores ao cêntimo, como o PDF, e o preço de cada unidade com as casas que alguém escreveu | O servidor faz a conta com até dez casas, e um total assim não se lê. Um preço de 0,335 € mostrado como 0,34 € era outro preço |
+| Ao corrigir um preço, dizem o da fatura, o desconto e quanto fica com ele, com quatro casas e "cerca de" se tiver mais de seis. O preço certo escreve-se já com o desconto. Quem escrever o que lê diz que está certo, e não sai nota do que se arredondou | Um preço com desconto pode ter dez casas, que ninguém lê. E quem escrevesse o preço sem o desconto fazia uma nota com o valor errado |
 | Se o que se vê não somar, explicam-no ao lado do valor que não bate certo, com as palavras do PDF | Nada está errado, mas quem faz a conta à mão pensa que está |
 | Numa nota que acerta cêntimos, dizem isso, e quanto. Se ainda faltar explicar algum, dizem também que o que se vê está arredondado | O total dela não é o dos valores exatos: leva o cêntimo que faltava às outras |
 | Comparam com a última fatura do mesmo cliente, e avisam do que for muito diferente | É onde se vê um preço com um zero a mais. Nunca impede de emitir |

@@ -13,6 +13,10 @@ export function bytesOf(base64: string): Uint8Array<ArrayBuffer> {
 export const addressOfPdf = ({ pdf }: PrintedDocument): string =>
   URL.createObjectURL(new Blob([bytesOf(pdf)], { type: 'application/pdf' }))
 
+/** The browser reads the file after the press, and some take a while to begin. After that nothing here can open it. */
+const TIME_TO_SAVE = 40_000
+export const letGo = (address: string): void => void setTimeout(() => URL.revokeObjectURL(address), TIME_TO_SAVE)
+
 export function saveFile(address: string, name: string): void {
   const link = document.createElement('a')
   link.href = address

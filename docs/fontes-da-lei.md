@@ -86,3 +86,5 @@ Os textos deixam algumas coisas em aberto, e este ficheiro mostra como a própri
 - o desconto por período não refere nenhuma fatura: o período vai no motivo (`2T A/2`);
 - os totais do ficheiro não são arredondados aos cêntimos;
 - os dois recibos, que não são do IVA de caixa, separam o IVA de cada linha (`PGT 1T1/1` e `PGT 1T1/2`). Nós não o fazemos ([dúvida 5.7](duvidas-at.md)).
+
+**O motor dá o mesmo que ele** (`motor/tests/official_saft.rs`): os totais das 22 faturas com IVA, e as 19 séries, com 36 documentos assinados, completas e por alterar. O texto do código QR foi conferido com os sete exemplos das especificações técnicas (`motor/tests/qr.rs`).

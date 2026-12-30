@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { isSameAmount, readNumber, times, toCents, withCents } from './numbers.ts'
+import { isSameAmount, readNumber, roundedTo, times, toCents, withCents } from './numbers.ts'
 
 const read = (text: string, places = 6) => {
   const it = readNumber(text, places)
@@ -56,4 +56,9 @@ test('says how many times one is the other', () => {
 test('keeps the cents', () => {
   assert.deepEqual(['40', '40.5', '40.500', '19.905'].map((it) => withCents(it)), ['40.00', '40.50', '40.50', '19.905'])
   assert.deepEqual(['10', '10.50', '0.000'].map((it) => withCents(it, 0)), ['10', '10.5', '0'])
+})
+
+test('rounds to the decimals that people read', () => {
+  assert.deepEqual(['0.0823042', '3.3333333333', '9.66666666', '45', '-0.00005'].map((it) => roundedTo(it, 4)), ['0.0823', '3.3333', '9.6667', '45', '-0.0001'])
+  assert.equal(roundedTo('x', 4), 'x')
 })

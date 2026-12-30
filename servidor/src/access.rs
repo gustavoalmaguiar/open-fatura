@@ -464,6 +464,12 @@ pub struct Colleague {
     pub has_left: bool,
     /// Only these count for the administrator that a company always has.
     pub can_sign_in: bool,
+    /// When they came into the company, in seconds since 1970 (UTC). It's the last time, for whoever left and came
+    /// back. `None` for whoever comes from before anyone could sign in.
+    pub joined_at: Option<i64>,
+    /// The user code of whoever made the invitation. `None` if it was whoever runs the installation, and if the log
+    /// doesn't say: whoever comes back is invited with another user code, and keeps the first one.
+    pub invited_by: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -969,9 +975,31 @@ impl Access {
     pub async fn people(&self, company: Uuid, session: &Session) -> Result<Staff, AccessError> {
         let mut tx = begin_for(&self.pool, company, session).await?;
         let rows = sqlx::query(
-            "select is_invitation, id, user_code, name, role, revision, has_left, can_sign_in,
-                 floor(extract(epoch from ends_at))::bigint as ends_at
-             from company_people()",
+            "with entries as materialized (
+                 select action, at, user_code, lower(case action
+                     when 'joined the company' then user_code else details ->> 'user_code'
+                 end) as about
+                 from audit_log
+                 where company_id = current_company()
+                     and action in ('joined the company', 'invited a person')
+             )
+             select p.is_invitation, p.id, p.user_code, p.name, p.role, p.revision, p.has_left,
+                 p.can_sign_in, floor(extract(epoch from p.ends_at))::bigint as ends_at,
+                 floor(extract(epoch from j.at))::bigint as joined_at, (
+                     -- Each invitation takes the place of the one before, and nobody is invited with a code that
+                     -- someone already has. One from before the last time that they were in was for that time.
+                     select i.user_code from entries i
+                     where i.action = 'invited a person' and i.about = lower(p.user_code)
+                         and (j.before is null or i.at > j.before)
+                     order by i.at desc limit 1
+                 ) as invited_by
+             from company_people() p left join lateral (
+                 select max(e.at) as at, (array_agg(e.at order by e.at desc))[2] as before
+                 from entries e
+                 where e.action = 'joined the company' and e.about = lower(p.user_code)
+                     and not p.is_invitation
+             ) j on true
+             order by p.is_invitation, lower(p.user_code), p.id",
         )
         .fetch_all(&mut *tx)
         .await?;
@@ -1000,6 +1028,8 @@ impl Access {
                     role,
                     has_left: row.try_get("has_left")?,
                     can_sign_in: row.try_get("can_sign_in")?,
+                    joined_at: row.try_get("joined_at")?,
+                    invited_by: row.try_get("invited_by")?,
                 });
             }
         }

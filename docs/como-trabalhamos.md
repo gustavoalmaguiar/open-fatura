@@ -70,3 +70,4 @@ As ligações estão em [fontes-da-lei.md](fontes-da-lei.md).
 - Três voltas, com a variação, e o que mais estava a correr na máquina.
 - A memória mede-se num processo só para isso. `scripts/measure-export.py` já o faz.
 - Volta a medir se o código mudar depois.
+- O motor no browser tem 93 KB comprimidos, medidos a 29 de dezembro de 2026. `scripts/build-wasm.sh` diz o tamanho, e falha acima dos 300.

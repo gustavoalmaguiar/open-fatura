@@ -474,3 +474,84 @@ test('after a lost answer, signing in says if the code was used', async () => {
   // A name that someone has proves nothing: it can be from before this code.
   assert.equal((await redeemCode(server(passwords.new, no('login_taken')), ana.company_id, join, 'ana')).is, 'refused')
 })
+
+test('what is only of whoever asked is given while the same entry is here, and to nobody else', async () => {
+  const given = async (during: (it: Awaited<ReturnType<typeof signedIn>>) => void) => {
+    const it = await signedIn()
+    let signal: AbortSignal | undefined
+    const answer = it.person.askMine(async (_, given) => {
+      signal = given
+      during(it)
+      return ok('file')
+    })
+    await settle()
+    return { ...it, answer, signal }
+  }
+  assert.deepEqual(await (await given(() => {})).answer, ok('file'))
+
+  // This page still doesn't know it, and only the server says so.
+  for (const says of [ok(rui), ok(anaAgain), no('signed_out')]) {
+    const { keeper, answer, signal } = await given(({ say }) => say(says))
+    assert.notEqual(keeper.state.is, 'signed_in')
+    assert.equal(signal?.aborted, true)
+    keeper.signedIn({ ...ana, entry: 'ana-3' })
+    assert.deepEqual(await answer, LOST)
+  }
+})
+
+test('it stops at once when the page already knows, also if the same person comes back meanwhile', async () => {
+  const { keeper, person, say } = await signedIn()
+  let arrives = () => {}
+  const signals: AbortSignal[] = []
+  const answer = person.askMine((_, signal) => {
+    signals.push(signal)
+    return new Promise((resolve) => (arrives = () => resolve(ok('file'))))
+  })
+  await settle()
+  say(ok(anaAgain))
+  await keeper.look()
+  assert.equal(signals[0]?.aborted, true)
+  keeper.signedIn(anaAgain)
+  arrives()
+  assert.deepEqual(await answer, LOST)
+})
+
+test('without a word from the server it waits, and only throws it away when someone else is there', async () => {
+  for (const [then, gets] of [[ok(ana), ok('file')], [ok(rui), LOST]] as const) {
+    const { keeper, person, say } = await signedIn()
+    let looks = 0
+    const held: boolean[] = []
+    const ask = async () => (say(LOST), ok('file'))
+    const answer = person.askMine(ask, { setHeld: (it) => (held.push(it), (looks += 1), say(then)) })
+    await settle()
+    if (gets === LOST) keeper.signedIn({ ...ana, entry: 'ana-3' })
+    assert.deepEqual(await answer, gets)
+    assert.deepEqual([held, looks], [[true], 1])
+  }
+})
+
+test('and nobody gets it if the page is no longer where it was', async () => {
+  const { person } = await signedIn()
+  let isAnswered = false
+  void person.askMine(async () => ok('file'), { isThere: () => false }).then(() => (isAnswered = true))
+  await settle()
+  await settle()
+  assert.equal(isAnswered, false)
+})
+
+test('whoever keeps something is told once, as soon as it is no longer theirs', async () => {
+  const { keeper, person, say } = await signedIn()
+  let times = 0
+  const never = person.whenAway(() => (times += 10))
+  never()
+  person.whenAway(() => (times += 1))
+  await keeper.look()
+  assert.equal(times, 0)
+  say(ok(rui))
+  await keeper.look()
+  await keeper.look()
+  assert.equal(times, 1)
+  // They are already away, so there is nothing to wait for.
+  person.whenAway(() => (times += 1))
+  assert.equal(times, 2)
+})

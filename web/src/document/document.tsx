@@ -63,7 +63,7 @@ type ShownProps = {
 }
 
 function Shown({ document, arrival, onReload }: ShownProps) {
-  const { company, details, canWrite, userCode, askOnce } = usePlaceOf()
+  const { company, details, canWrite, userCode, askMine } = usePlaceOf()
   const { customer, cancellation, corrects, kind, document_number: number } = document
   const text = t.document
   const place = [customer.postal_code, customer.city].filter(Boolean).join(' ')
@@ -117,7 +117,7 @@ function Shown({ document, arrival, onReload }: ShownProps) {
       {isInvoice(document) && !cancellation && <Notes id={document.id} />}
       {!cancellation && document.outstanding !== null && <Settled document={document} />}
 
-      <Download isPrinted={document.original_printed} print={() => askOnce((entry) => requests.printDocument(entry, company, document.id))} onReload={onReload} />
+      <Download isPrinted={document.original_printed} print={(setHeld) => askMine((entry, signal) => requests.printDocument(entry, company, document.id, signal), { setHeld })} onReload={onReload} />
 
       <Paper
         label={text.label}
