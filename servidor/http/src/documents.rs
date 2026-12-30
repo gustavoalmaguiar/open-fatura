@@ -8,8 +8,9 @@ use crate::records::USUAL_PAGE;
 use crate::refusals::{confirmed, refused, refused_cancellation};
 use base64ct::{Base64, Encoding};
 use open_fatura_servidor::{
-    Access, CancelRequest, Cancellation, DocumentReference, DocumentTax, IssueError, Issued,
-    Issuer, LineAmounts, Page, PrintRequest, Printed, PrintingProgram, Settled, ShownDocument,
+    Access, CancelRequest, Cancellation, CustomerOnPaper, DocumentReference, DocumentTax,
+    IssueError, Issued, Issuer, LineAmounts, Page, PrintRequest, Printed, PrintingProgram, Settled,
+    ShownDocument,
 };
 use open_fatura_servidor_contract as contract;
 use open_fatura_servidor_contract::{Day, Decimal};
@@ -75,6 +76,18 @@ const UNKNOWN: &str = "Desconhecido";
 
 pub(crate) fn known(text: String) -> Option<String> {
     Some(text).filter(|it| it != UNKNOWN)
+}
+
+pub(crate) fn customer(it: CustomerOnPaper) -> contract::DocumentCustomer {
+    contract::DocumentCustomer {
+        id: it.id,
+        nif: it.nif,
+        name: it.name,
+        address: known(it.address),
+        city: known(it.city),
+        postal_code: known(it.postal_code),
+        country: known(it.country),
+    }
 }
 
 pub(crate) fn tax(tax: DocumentTax) -> Result<contract::Tax, Failure> {
@@ -255,15 +268,15 @@ pub(crate) fn document(shown: ShownDocument) -> Result<contract::Document, Failu
         user_code: document.user_code,
         cash_vat: document.cash_vat,
         training,
-        customer: contract::DocumentCustomer {
+        customer: customer(CustomerOnPaper {
             id: document.customer_id,
             nif: document.customer_nif,
             name: document.customer_name,
-            address: known(document.customer_address),
-            city: known(document.customer_city),
-            postal_code: known(document.customer_postal_code),
-            country: known(document.customer_country),
-        },
+            address: document.customer_address,
+            city: document.customer_city,
+            postal_code: document.customer_postal_code,
+            country: document.customer_country,
+        }),
         corrects,
         replaces,
         replaced_by: replaced_by.map(reference),

@@ -1229,6 +1229,15 @@ export const examples = {
   } satisfies Example<null, null, T.Correctable>,
   checkReplacement: {
     "answer": {
+      "customer": {
+        "address": "Rua Inventada, 1",
+        "city": "Lisboa",
+        "country": "PT",
+        "id": "01980000-0000-7000-b000-000000000001",
+        "name": "Cliente de Exemplo, Lda.",
+        "nif": "599999993",
+        "postal_code": "1000-001"
+      },
       "date": "2026-12-28",
       "earlier_notes": [],
       "fingerprint": "c3a1e07b5d2948f6b0e4d7a9135c8f2e6b7d0a4c9e1f3852d6a8b0c7e5f41239",
@@ -1283,7 +1292,16 @@ export const examples = {
       },
       "problems": [],
       "to_confirm": [],
-      "warnings": []
+      "warnings": [],
+      "wrong_customer": {
+        "address": null,
+        "city": null,
+        "country": null,
+        "id": null,
+        "name": "Consumidor final",
+        "nif": "999999990",
+        "postal_code": null
+      }
     },
     "body": {
       "customer": {

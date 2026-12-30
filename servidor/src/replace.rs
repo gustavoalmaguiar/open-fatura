@@ -122,6 +122,11 @@ pub struct ReplacementCheck {
     pub to_confirm: Vec<ReplacementWarning>,
     /// The credit notes before the last one, from the first. Someone has to say which ones only undid the invoice.
     pub earlier_notes: Vec<EarlierNote>,
+    /// What the new invoice would say about its customer. The fingerprint has it too. `None` if nobody chose one, or if
+    /// it can't be read.
+    pub customer: Option<CustomerOnPaper>,
+    /// What the credit note says, which is what the wrong invoice said.
+    pub wrong_customer: Option<CustomerOnPaper>,
     /// Of the new invoice.
     pub lines: Vec<ReplacementLine>,
     pub note: Option<DraftTotals>,
@@ -319,26 +324,66 @@ async fn left_in_lines(
     rows.into_iter().map(tax).collect()
 }
 
-/// What an invoice says about the customer, whatever the record is.
-fn said_of_customer(draft: &Draft) -> [&str; 6] {
-    let unknown = Address::UNKNOWN;
-    match &draft.customer {
-        Some(it) => [
-            it.nif.as_deref().unwrap_or(FINAL_CONSUMER_NIF),
-            &it.name,
-            &it.address,
-            &it.city,
-            &it.postal_code,
-            &it.country,
-        ],
-        None => [
-            FINAL_CONSUMER_NIF,
-            FINAL_CONSUMER,
-            unknown.detail,
-            unknown.city,
-            unknown.postal_code,
-            unknown.country,
-        ],
+/// What a document says about its customer, whatever the record is.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct CustomerOnPaper {
+    /// `None` for a final consumer.
+    pub id: Option<Uuid>,
+    pub nif: String,
+    pub name: String,
+    pub address: String,
+    pub city: String,
+    pub postal_code: String,
+    pub country: String,
+}
+
+impl CustomerOnPaper {
+    /// Of the document that would come from this draft. `None` if nobody chose the customer yet.
+    fn of_draft(draft: &Draft) -> Option<Self> {
+        let unknown = Address::UNKNOWN;
+        match &draft.customer {
+            Some(it) => Some(Self {
+                id: Some(it.id),
+                nif: it.nif.clone().unwrap_or(FINAL_CONSUMER_NIF.into()),
+                name: it.name.clone(),
+                address: it.address.clone(),
+                city: it.city.clone(),
+                postal_code: it.postal_code.clone(),
+                country: it.country.clone(),
+            }),
+            None if draft.customer_missing => None,
+            None => Some(Self {
+                id: None,
+                nif: FINAL_CONSUMER_NIF.into(),
+                name: FINAL_CONSUMER.into(),
+                address: unknown.detail.into(),
+                city: unknown.city.into(),
+                postal_code: unknown.postal_code.into(),
+                country: unknown.country.into(),
+            }),
+        }
+    }
+
+    async fn of_document(tx: &mut PgConnection, document: Uuid) -> Result<Self, sqlx::Error> {
+        let Json(customer) = sqlx::query_scalar(
+            "select jsonb_build_object(
+                 'id', customer_id, 'nif', customer_nif, 'name', customer_name, 'address', customer_address,
+                 'city', customer_city, 'postal_code', customer_postal_code, 'country', customer_country
+             ) from documents where company_id = current_company() and id = $1",
+        )
+        .bind(document)
+        .fetch_one(tx)
+        .await?;
+        Ok(customer)
+    }
+
+    /// Whether nobody could tell the two documents apart by their customer. Two records can say the same.
+    fn says_the_same(&self, other: &Self) -> bool {
+        let other = Self {
+            id: self.id,
+            ..other.clone()
+        };
+        *self == other
     }
 }
 
@@ -657,18 +702,6 @@ fn together(one: &DraftTotals, other: &DraftTotals) -> DraftTotals {
     }
 }
 
-/// In the order of [`said_of_customer`].
-async fn customer_of(tx: &mut PgConnection, invoice: Uuid) -> Result<Vec<String>, sqlx::Error> {
-    sqlx::query_scalar(
-        "select array[customer_nif, customer_name, customer_address, customer_city,
-             customer_postal_code, customer_country]
-         from documents where company_id = current_company() and id = $1",
-    )
-    .bind(invoice)
-    .fetch_one(tx)
-    .await
-}
-
 impl Issuer {
     /// Makes a draft that nobody keeps, and checks it as any other. The inner one is what keeps it from being a
     /// draft at all.
@@ -947,6 +980,8 @@ impl Issuer {
             warnings: Vec::new(),
             to_confirm: Vec::new(),
             earlier_notes: Vec::new(),
+            customer: None,
+            wrong_customer: None,
             lines: Vec::new(),
             note: None,
             invoice: None,
@@ -973,6 +1008,8 @@ impl Issuer {
             }
             Some(Some(invoice)) => invoice,
         };
+        let wrong_customer = CustomerOnPaper::of_document(&mut tx, content.invoice).await?;
+        check.wrong_customer = Some(wrong_customer.clone());
         if let Some(number) = replaced_by(&mut tx, content.invoice).await? {
             let code = ProblemCode::Correction(Why::Replaced);
             let problem = FieldProblem {
@@ -1023,7 +1060,6 @@ impl Issuer {
         }
 
         let sold = sold_lines(&mut tx, content.invoice).await?;
-        let customer = customer_of(&mut tx, content.invoice).await?;
         let mut fingerprints = Vec::new();
         let mut note = None;
         let mut credits = credit_notes(&mut tx, content.invoice).await?;
@@ -1181,7 +1217,9 @@ impl Issuer {
                     let code = ProblemCode::Correction(Why::OtherVatScheme);
                     check.problems.push(FieldProblem::new(code, "series_id"));
                 }
-                if !shown.customer_missing && customer == said_of_customer(&shown) {
+                check.customer = CustomerOnPaper::of_draft(&shown);
+                let customer = check.customer.as_ref();
+                if customer.is_some_and(|it| it.says_the_same(&wrong_customer)) {
                     let code = ProblemCode::SameCustomer;
                     check.problems.push(FieldProblem::new(code, "customer"));
                 }

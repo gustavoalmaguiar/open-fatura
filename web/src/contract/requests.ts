@@ -499,7 +499,7 @@ export const checkReplacement = (entry: string, company: string, id: string, bod
     method: 'POST',
     address: path`/app/companies/${company}/replacements/${id}/check`,
     statuses: [200],
-    fields: ['fingerprint', 'date', 'problems', 'warnings', 'to_confirm', 'earlier_notes', 'lines', 'note', 'invoice'],
+    fields: ['fingerprint', 'date', 'problems', 'warnings', 'to_confirm', 'earlier_notes', 'customer', 'wrong_customer', 'lines', 'note', 'invoice'],
     errors: ['signed_out', 'other_entry', 'must_change_password', 'not_allowed', 'not_found', 'already_replaced', 'series_before_certificate', 'company_stopped'],
     entry, body, signal,
   })
