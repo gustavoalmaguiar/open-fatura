@@ -1094,10 +1094,11 @@ export const pt = {
     /** A test document goes to nobody. */
     original: (isTest: boolean) =>
       `O primeiro PDF é o original, e só sai uma vez. ${isTest ? 'É para experimentar: não o envie a ninguém.' : 'É o que se envia ao cliente.'} Guarde-o antes de sair desta página. Os seguintes dizem que são 2.ª via.`,
-    second: 'O original já foi descarregado. O próximo PDF diz que é 2.ª via.',
+    second: 'O original já saiu do servidor. Se não o tem, envie a 2.ª via.',
     gotOriginal: (name: string) => `Descarregou o original, ${name}.`,
     gotSecond: (name: string) => `Descarregou uma 2.ª via, ${name}.`,
     again: 'Guardar outra vez este mesmo ficheiro',
+    held: 'O PDF está pronto, mas falhou a ligação. Não feche esta página: guarda-se sozinho quando ela voltar.',
     lost: 'O PDF não chegou, mas pode ter sido feito. Se foi, o próximo já diz que é 2.ª via.',
     reader: (isTest: boolean) =>
       `O original ainda não saiu, e só sai uma vez. ${isTest ? 'É para experimentar, e não vai para ninguém.' : 'É o que vai para o cliente.'} Antes de o descarregar, fale com a empresa.`,

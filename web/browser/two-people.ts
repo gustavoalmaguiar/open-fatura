@@ -331,3 +331,162 @@ test('with two windows side by side, what is of one person goes away when the ot
   await beside.close()
   await someone.leaves()
 })
+
+/** In another tab of the same browser. */
+const signsOutElsewhere = async (someone: Someone) => {
+  const { entry } = (await someone.ask<{ entry: string }>('GET', `${someone.company}/session`)).body
+  const out = await someone.context.request.delete(`${new URL(someone.page.url()).origin}${someone.company}/session`, { headers: { Origin: new URL(someone.page.url()).origin, 'Content-Type': 'application/json', 'Open-Fatura-Entry': entry } })
+  assert.ok(out.ok(), String(out.status()))
+}
+const issues = async (someone: Someone, price: string): Promise<Document> => {
+  const id = await someone.makes(await lineOf(someone, price))
+  const { body } = await someone.ask<{ fingerprint: string; to_confirm: string[] }>('POST', `${someone.company}/drafts/${id}/check`)
+  const issued = await someone.ask<Document>('POST', `${someone.company}/drafts/${id}/issue`, { fingerprint: body.fingerprint, confirmed: body.to_confirm })
+  assert.equal(issued.status, 200, JSON.stringify(issued.body))
+  return issued.body
+}
+
+for (const [what, price] of [['an invoice', '518.10'], ['a receipt', '519.10']] as const) {
+  for (const who of ['someone else came', 'nobody is here', 'someone else came, and the page still does not know'] as const) {
+    test(`a file is only given to whoever asked for it: ${what}, and ${who}`, async () => {
+      const someone = await Someone.signedIn()
+      const { page } = someone
+      const home = new URL(page.url()).pathname
+      const document = await issues(someone, price)
+      const at = what === 'an invoice' ? `documentos/${document.id}` : `recibos/${(await someone.pays([document])).id}`
+      await someone.goes(`${home}/${at}`)
+      const download = page.getByRole('button', { name: 'Descarregar PDF' })
+      await download.waitFor()
+      let files = 0
+      page.on('download', () => (files += 1))
+      let arrived: (() => void) | undefined
+      const isMade = new Promise<void>((resolve) => {
+        void page.route(/\/pdf$/, async (route) => {
+          const response = await route.fetch()
+          resolve()
+          await new Promise<void>((go) => (arrived = go))
+          await route.fulfill({ response }).catch(() => {})
+        }, { times: 1 })
+      })
+      await download.click()
+      await isMade
+      if (who === 'nobody is here') await signsOutElsewhere(someone)
+      else await signsInElsewhere(someone, 'lia')
+      if (who !== 'someone else came, and the page still does not know') {
+        // As when they come back to this tab.
+        await page.evaluate(() => dispatchEvent(new Event('focus')))
+        await someone.title(who === 'nobody is here' ? 'A sua sessão acabou' : 'Entrou outra pessoa neste browser')
+      }
+      arrived?.()
+      await page.locator('h1:visible', { hasText: /A sua sessão acabou|Entrou outra pessoa/ }).waitFor()
+      await page.waitForTimeout(700)
+      assert.equal(files, 0)
+      // Whoever asked for it finds out that it may have been made, and the next one isn't the original.
+      if (who === 'nobody is here') {
+        await page.getByLabel('Palavra-passe', { exact: true }).fill(password)
+        await page.keyboard.press('Enter')
+      } else await signsInAs(someone, 'rita', password)
+      await page.getByText('O PDF não chegou, mas pode ter sido feito.').waitFor()
+      assert.equal(files, 0)
+      await Promise.all([page.waitForEvent('download'), download.click()])
+      await page.getByText('Descarregou uma 2.ª via').waitFor()
+      await someone.leaves()
+    })
+  }
+}
+
+/** An invoice whose PDF is made, and only gets to the page when the journey says so. */
+async function asksForThePdf(price: string) {
+  const someone = await Someone.signedIn()
+  const { page } = someone
+  const home = new URL(page.url()).pathname
+  const document = await issues(someone, price)
+  await someone.goes(`${home}/documentos/${document.id}`)
+  const files: string[] = []
+  page.on('download', (it) => files.push(it.suggestedFilename()))
+  let arrives = () => {}
+  const isMade = new Promise<void>((made) => {
+    void page.route(/\/pdf$/, async (route) => {
+      const response = await route.fetch()
+      const arrived = new Promise<void>((resolve) => (arrives = resolve))
+      made()
+      await arrived
+      await route.fulfill({ response }).catch(() => {})
+    }, { times: 1 })
+  })
+  await page.getByRole('button', { name: 'Descarregar PDF' }).click()
+  await isMade
+  return { someone, page, home, document, files, arrives: () => arrives() }
+}
+
+test('an original waits for the network, and is only thrown away when it is no longer theirs', async () => {
+  const { someone, page, files, arrives } = await asksForThePdf('520.10')
+  await page.route(/\/session$/, (route) => route.abort())
+  arrives()
+  await page.getByText('O PDF está pronto, mas falhou a ligação.').waitFor()
+  assert.deepEqual(files, [])
+  await someone.looksRight('26-pdf-a-espera')
+  await page.unroute(/\/session$/)
+  await page.getByText('Descarregou o original').waitFor()
+  await page.waitForTimeout(300)
+  assert.equal(files.length, 1)
+  assert.equal(await page.getByText('O PDF está pronto, mas falhou a ligação.').count(), 0)
+  await someone.leaves()
+})
+
+test('and if they left while it waited, nobody gets it', async () => {
+  const { someone, page, files, arrives } = await asksForThePdf('521.10')
+  await page.route(/\/session$/, (route) => route.abort())
+  arrives()
+  await page.getByText('O PDF está pronto, mas falhou a ligação.').waitFor()
+  await signsInElsewhere(someone, 'lia')
+  await page.unroute(/\/session$/)
+  await someone.title('Entrou outra pessoa neste browser')
+  await page.waitForTimeout(700)
+  assert.deepEqual(files, [])
+  await signsInAs(someone, 'rita', password)
+  await page.getByText('O PDF não chegou, mas pode ter sido feito.').waitFor()
+  assert.equal(await page.getByText('O PDF está pronto, mas falhou a ligação.').count(), 0)
+  await someone.leaves()
+})
+
+test('another company is another session, and another screen of the same one is not', async () => {
+  const other = await asksForThePdf('522.10')
+  // Without loading the page again, as with the menu.
+  await other.page.getByRole('button', { name: /^A sua conta/ }).click()
+  await other.page.getByRole('menuitem', { name: 'Escolher outra empresa' }).click()
+  await other.page.getByRole('listitem').first().waitFor()
+  other.arrives()
+  await other.page.waitForTimeout(1_000)
+  assert.deepEqual(other.files, [])
+  await other.someone.leaves()
+
+  const same = await asksForThePdf('523.10')
+  await same.page.getByRole('button', { name: 'Rascunhos e documentos' }).click()
+  await same.someone.title('Rascunhos')
+  const file = same.page.waitForEvent('download')
+  same.arrives()
+  await file
+  await same.someone.leaves()
+})
+
+test('what was given to someone is no longer there for whoever comes next', async () => {
+  const { someone, page, arrives } = await asksForThePdf('524.10')
+  const again = page.getByRole('link', { name: 'Guardar outra vez este mesmo ficheiro', includeHidden: true })
+  arrives()
+  await again.waitFor()
+  await signsInElsewhere(someone, 'lia')
+  await page.evaluate(() => dispatchEvent(new Event('focus')))
+  await someone.title('Entrou outra pessoa neste browser')
+  assert.equal(await again.count(), 0)
+  await signsInAs(someone, 'rita', password)
+  await page.getByRole('button', { name: 'Descarregar PDF' }).waitFor()
+  assert.equal(await again.count(), 0)
+  // A browser can bring a page back as it was.
+  await page.getByRole('button', { name: 'Descarregar PDF' }).click()
+  await again.waitFor()
+  await page.evaluate(() => dispatchEvent(new Event('pagehide')))
+  await page.waitForTimeout(100)
+  assert.equal(await again.count(), 0)
+  await someone.leaves()
+})

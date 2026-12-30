@@ -50,7 +50,7 @@ const isRepeated = (reason: string) => t.cancelReceipt.reasons.repeated.some((it
 type Props = { receipt: Receipt; arrival: string | null; onReload: () => void }
 
 function Shown({ receipt, arrival, onReload }: Props) {
-  const { company, details, userCode, askOnce, canWrite } = usePlaceOf()
+  const { company, details, userCode, askMine, canWrite } = usePlaceOf()
   const { customer, document_number: number, lines, payments, withholdings, totals, cancellation } = receipt
   const text = t.receipt
   return (
@@ -74,7 +74,7 @@ function Shown({ receipt, arrival, onReload }: Props) {
       {/* There is already another receipt of this money, so none is missing. */}
       {cancellation && isRepeated(cancellation.reason) && <p>{t.cancelReceipt.wasRepeated}</p>}
       {cancellation && !isRepeated(cancellation.reason) && canWrite && !details.stopped && <RightOne lines={lines} />}
-      <Download isPrinted={receipt.original_printed} print={() => askOnce((entry) => requests.printReceipt(entry, company, receipt.id))} onReload={onReload} />
+      <Download isPrinted={receipt.original_printed} print={(setHeld) => askMine((entry, signal) => requests.printReceipt(entry, company, receipt.id, signal), { setHeld })} onReload={onReload} />
       <section className="panel paper" aria-label={text.label}>
         <div>
           <p className="pair name">

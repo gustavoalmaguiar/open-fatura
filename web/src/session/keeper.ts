@@ -37,6 +37,16 @@ export type Asked<Body, Errors extends Code> = { ok: true; body: Body } | Refuse
 /** A request that says which entry it's from. The server refuses it if the browser already has another one. */
 type Request<Body, Errors extends Code> = (entry: string) => Promise<Answer<Body, Errors>>
 
+/** The same, and it stops as soon as whoever asked is no longer here. */
+type Stoppable<Body, Errors extends Code> = (entry: string, signal: AbortSignal) => Promise<Answer<Body, Errors>>
+
+export type Around = {
+  /** Something else that has to be the same when it comes, such as the company of the page. */
+  isThere?: () => boolean
+  /** It came, and nobody can say whether they are still here: the network failed right then. It waits, and nothing of it is lost. */
+  setHeld?: (isHeld: true) => void
+}
+
 /** Whoever is signed in when it's asked for. After they leave, or someone else goes on, nothing of it goes out. */
 export type Person = {
   /** The name that they sign in with. */
@@ -45,6 +55,13 @@ export type Person = {
   ask: <Body, Errors extends Code>(request: Request<Body, Errors>) => Promise<Asked<Body, Errors>>
   /** The same, but never asks twice without the person. */
   askOnce: <Body, Errors extends Code>(request: Request<Body, Errors>) => Promise<Answer<Body, Errors>>
+  /**
+   * For what is only of whoever asks for it, such as a file. It's asked once, and before giving it the server says that they are still
+   * here, with the same entry. If the session ended or is another one, nobody gets it, and it's as if there was no answer.
+   */
+  askMine: <Body, Errors extends Code>(request: Stoppable<Body, Errors>, around?: Around) => Promise<Answer<Body, Errors>>
+  /** Runs it once, as soon as they are no longer here with the entry that they have now. It gives how to stop waiting for that. */
+  whenAway: (letGo: () => void) => () => void
   /** Whether it's still the same entry, before each request that puts their name somewhere forever. */
   look: () => Promise<Presence>
   /** The same thing each time, for as long as this person is here, whatever is on the screen. */
@@ -229,6 +246,8 @@ export class Keeper {
       login,
       ask: (request) => this.#ask(request, isHere),
       askOnce: (request) => this.#askOnce(request, isHere),
+      askMine: (request, around = {}) => this.#askMine(request, isHere, around),
+      whenAway: (letGo) => this.#whenAway(letGo, isHere),
       look: async () => {
         if (!isHere()) return 'away'
         const presence = await this.look()
@@ -346,6 +365,48 @@ export class Keeper {
     const presence = code ? await this.#deal(code, entry) : isNotFound(answer) ? await this.look() : 'here'
     if (presence === 'away') await this.#entry(isHere)
     return answer
+  }
+
+  #whenAway(letGo: () => void, isHere: IsHere): () => void {
+    const { entry } = this
+    const isStill = () => entry !== null && isHere() && this.#isHere && this.entry === entry
+    if (!isStill()) {
+      letGo()
+      return () => {}
+    }
+    const stop = this.subscribe(() => {
+      if (isStill()) return
+      stop()
+      letGo()
+    })
+    return stop
+  }
+
+  /** What `askMine` in `Person` says. Another tab may have changed the session, and this one doesn't always know it yet. */
+  async #askMine<Body, Errors extends Code>(
+    request: Stoppable<Body, Errors>,
+    isPerson: IsHere,
+    { isThere = () => true, setHeld }: Around,
+  ): Promise<Answer<Body, Errors>> {
+    const isHere = () => isPerson() && isThere()
+    const entry = await this.#entry(isHere)
+    const giveUp = new AbortController()
+    const stop = this.#whenAway(() => giveUp.abort(), isHere)
+    const answer = await request(entry, giveUp.signal)
+    if (!isHere()) return never()
+    const code = sessionCode(answer)
+    let presence = code ? await this.#deal(code, entry) : await this.look()
+    // It may be an original, and there is only one. So it's only thrown away when the server says that they are no longer here.
+    for (let tries = 1; answer.ok && isHere() && (presence === 'silent' || presence === 'unavailable'); tries += 1) {
+      if (tries === 2) setHeld?.(true)
+      await this.#wait(Math.min(tries * 500, 5_000))
+      presence = await this.look()
+    }
+    stop()
+    if (!isHere()) return never()
+    const isMine = presence === 'here' && !giveUp.signal.aborted
+    if (presence === 'away') await this.#entry(isHere)
+    return answer.ok && !isMine ? NO_ANSWER : answer
   }
 }
 
