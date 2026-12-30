@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+use crate::contact;
 use axum::http::Uri;
+use open_fatura_servidor_contract::Contact;
 use std::env;
 use std::ffi::OsString;
 use std::net::{IpAddr, SocketAddr};
@@ -15,6 +17,8 @@ pub struct Config {
     pub listen: SocketAddr,
     /// The folder with the screens.
     pub screens: Option<PathBuf>,
+    /// Whom people talk to when the program can't help them.
+    pub contact: Option<Contact>,
     pub outside: Outside,
 }
 
@@ -100,6 +104,7 @@ struct Variables {
     printing: Option<PathBuf>,
     keys: Option<PathBuf>,
     companies: Option<PathBuf>,
+    contact: Contact,
 }
 
 impl Config {
@@ -144,6 +149,7 @@ impl Config {
             printing: Some(printing),
             keys: Some(keys),
             companies,
+            contact,
         } = variables
         else {
             return Err(format!("Falta:\n  {}.", missing.join(";\n  ")));
@@ -152,6 +158,7 @@ impl Config {
             origin,
             listen: listen.unwrap_or(SocketAddr::from(([127, 0, 0, 1], 8080))),
             screens,
+            contact: (contact != Contact::default()).then_some(contact),
             outside: Outside {
                 database,
                 signing,
@@ -238,6 +245,9 @@ impl Variables {
                 "PRINTING" => read.printing = Some(value.into()),
                 "KEYS" => read.keys = Some(value.into()),
                 "COMPANIES" => read.companies = Some(value.into()),
+                "CONTACT_NAME" => read.contact.name = Some(contact::name(value)?),
+                "CONTACT_EMAIL" => read.contact.email = Some(contact::email(value)?),
+                "CONTACT_PHONE" => read.contact.phone = Some(contact::phone(value)?),
                 _ => others.push((name.to_string(), value)),
             }
         }
@@ -391,6 +401,7 @@ mod tests {
         // Only a proxy in the same machine gets to it, unless someone says otherwise.
         assert_eq!(config.listen, "127.0.0.1:8080".parse().unwrap());
         assert_eq!(config.screens, None);
+        assert_eq!(config.contact, None);
         // All that is missing at once.
         let reason = read_only(&[]).unwrap_err();
         for (name, _) in [NEEDED.as_slice(), &[("OPEN_FATURA_ORIGIN", "")]].concat() {
@@ -510,6 +521,9 @@ mod tests {
         for wrong in [
             ("OPEN_FATURA_LISTEM", "segredo:1"),
             ("OPEN_FATURA_LISTEN", "segredo:1"),
+            ("OPEN_FATURA_CONTACT_NAME", "segredo\n"),
+            ("OPEN_FATURA_CONTACT_EMAIL", "segredo"),
+            ("OPEN_FATURA_CONTACT_PHONE", "segredo"),
             (
                 "OPEN_FATURA_ORIGIN",
                 "https://ana:segredo@faturas.exemplo.pt",
@@ -518,6 +532,29 @@ mod tests {
             let reason = read(&[origin, wrong]).unwrap_err();
             assert!(reason.contains(wrong.0), "{reason}");
             assert!(!reason.contains("segredo"), "{reason}");
+        }
+    }
+
+    /// Someone may only have a phone, and a name says who that is.
+    #[test]
+    fn any_of_the_three_is_a_contact() {
+        let origin = ("OPEN_FATURA_ORIGIN", "https://faturas.exemplo.pt");
+        let name = ("OPEN_FATURA_CONTACT_NAME", "Ana");
+        let email = ("OPEN_FATURA_CONTACT_EMAIL", "apoio@exemplo.pt");
+        let phone = ("OPEN_FATURA_CONTACT_PHONE", "+351 200 000 000");
+        let some = |(_, value): (&str, &str)| Some(value.to_string());
+        for (variables, expected) in [
+            (vec![name], [some(name), None, None]),
+            (vec![email], [None, some(email), None]),
+            (vec![phone], [None, None, some(phone)]),
+            (
+                vec![name, email, phone],
+                [some(name), some(email), some(phone)],
+            ),
+        ] {
+            let [name, email, phone] = expected;
+            let config = read(&[&[origin], &variables[..]].concat()).unwrap();
+            assert_eq!(config.contact, Some(Contact { name, email, phone }));
         }
     }
 

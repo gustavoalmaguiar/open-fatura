@@ -114,6 +114,27 @@ pub struct Session {
     pub membership: Option<Membership>,
 }
 
+/// What whoever installed the program says of it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct Installation {
+    /// `null` if nobody wrote one. Then the screens only say whoever runs the program.
+    pub contact: Option<Contact>,
+}
+
+/// Whoever runs the program, or helps the people who use it. At least one of these isn't `null`. A page shows them as
+/// text, and only makes a link of the email and of the phone.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct Contact {
+    pub name: Option<String>,
+    /// Only letters, digits and `@._+-`. The link is `mailto:` and this, with `%2B` for each `+`: some programs read it
+    /// as a space (RFC 6068, 5).
+    pub email: Option<String>,
+    /// Digits, with a space between some of them, and maybe a `+` first. The link is `tel:` and this without the spaces.
+    pub phone: Option<String>,
+}
+
 /// The companies where this browser has a session that still works.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]

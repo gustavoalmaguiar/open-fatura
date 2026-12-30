@@ -30,7 +30,7 @@ use common::{Company, Signing};
 use hyper::body::Frame;
 use open_fatura_servidor::{Producer, Session};
 use open_fatura_servidor_contract::{
-    COMMON_ERRORS, Code, Method, Problem, Request, SavedDraft, WITHHOLDING_LAWS,
+    COMMON_ERRORS, Code, Contact, Method, Problem, Request, SavedDraft, WITHHOLDING_LAWS,
 };
 use serde_json::{Value, json};
 use std::collections::{HashMap, VecDeque};
@@ -43,13 +43,14 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::pin::{Pin, pin};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 use std::task::{Context, Poll, Waker};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpSocket, TcpStream};
 use tokio::sync::{Mutex, Notify, oneshot};
-use tokio::task::{JoinHandle, yield_now};
+use tokio::task::{JoinHandle, JoinSet, yield_now};
 use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
@@ -172,7 +173,8 @@ impl Connected {
         let services = companies.of(company.id).await.unwrap();
         let origin = Origin::parse(HERE).unwrap();
         let server = Server::with(limits, |work| {
-            router(origin, screens, limits, work, Arc::clone(&companies))
+            let companies = Arc::clone(&companies);
+            router(origin, screens, Some(contact()), limits, work, companies)
         });
         Self {
             server: server.await,
@@ -204,6 +206,15 @@ impl Connected {
             }
             _ => asking.signed_in(session),
         }
+    }
+}
+
+/// The one of the example of the contract.
+fn contact() -> Contact {
+    Contact {
+        name: Some("Apoio da Empresa de Exemplo".into()),
+        email: Some("apoio@exemplo.pt".into()),
+        phone: Some("+351 200 000 000".into()),
     }
 }
 
@@ -359,7 +370,13 @@ impl Got {
         };
         assert_eq!(self.header("content-type"), kind);
         self.is_protected();
-        assert_eq!(self.header("cache-control"), Some("no-store"));
+        let is_for_everyone = request == Request::GetInstallation && self.status == 200;
+        let cache = if is_for_everyone {
+            "max-age=300"
+        } else {
+            "no-store"
+        };
+        assert_eq!(self.header("cache-control"), Some(cache));
         let seconds = content["retry_after"].as_u64().map(|it| it.to_string());
         assert_eq!(self.header("retry-after"), seconds.as_deref());
         let code: Option<Code> = serde_json::from_value(content["code"].clone()).unwrap_or(None);
@@ -600,7 +617,8 @@ async fn every_request_of_the_contract_has_an_answer() {
             Request::IssueReceipt => "receipt_changed",
             // The content comes before what the person saw.
             Request::IssueReplacement => "replacement_changed",
-            Request::GetSession
+            Request::GetInstallation
+            | Request::GetSession
             | Request::ListSessions
             | Request::SignOutOfAll
             | Request::GetCompany
@@ -771,6 +789,7 @@ async fn a_refused_request_leaves_the_connection_clean() {
 async fn without_a_session_only_some_requests_get_through() {
     let server = Connected::usual().await;
     let open = [
+        Request::GetInstallation,
         Request::SignIn,
         Request::SignOut,
         Request::AboutCode,
@@ -832,8 +851,8 @@ async fn only_the_session_that_the_screen_says_gets_through() {
         other.path += "?surprise=1";
         server.send(&other).await.refuses(request, Code::OtherEntry);
     }
-    // All but the ones about the session itself, the codes and signing in.
-    assert_eq!(checked, Request::ALL.len() - 7);
+    // All but the ones about the session itself, the codes, signing in and whom to talk to.
+    assert_eq!(checked, Request::ALL.len() - 8);
     // Nobody signed out.
     for session in [ana, chefe] {
         let get = server.example(Request::GetSession).signed_in(session);
@@ -1341,6 +1360,61 @@ async fn all_the_drafts_share_the_same_memory() {
         let wrong = large.clone().body(vec![b'['; 3 * block]);
         let got = server.send(&wrong).await;
         got.refuses(request, Code::InvalidRequest);
+    }
+}
+
+/// It's when nobody gets in that they need to know whom to talk to.
+#[tokio::test]
+async fn the_contact_is_there_when_nothing_else_is() {
+    let limits = Limits {
+        requests: 0,
+        strangers: 0,
+        checks: 0,
+        room: SHORT,
+        ..Limits::default()
+    };
+    let server = Connected::start(limits, Screens::default()).await;
+    let asking = server.example(Request::GetInstallation).without("Cookie");
+    let is_there = async || {
+        let got = server.send(&asking).await.did(Request::GetInstallation);
+        assert_eq!(got["contact"], serde_json::to_value(contact()).unwrap());
+    };
+    for request in [Request::SignIn, Request::SignInByNif, Request::GetCompany] {
+        let got = server.send(&server.example(request)).await;
+        got.refuses(request, Code::TryAgain);
+    }
+    is_there().await;
+    // Nor any database.
+    server.companies.close().await;
+    is_there().await;
+}
+
+/// Anyone can ask for it, as many times as they want.
+#[tokio::test]
+async fn whoever_asks_for_the_contact_takes_nothing_from_the_others() {
+    let server = Arc::new(Connected::usual().await);
+    let is_over = Arc::new(AtomicBool::new(false));
+    let mut asking = JoinSet::new();
+    // Below the 128 connections that macOS lets wait. Over that, it refuses them before the program knows.
+    for _ in 0..100 {
+        let (server, is_over) = (Arc::clone(&server), Arc::clone(&is_over));
+        asking.spawn(async move {
+            let request = server.example(Request::GetInstallation).without("Cookie");
+            while !is_over.load(Ordering::Relaxed) {
+                server.send(&request).await.did(Request::GetInstallation);
+            }
+        });
+    }
+    // Someone who is there, and someone who is trying to get in.
+    for _ in 0..20 {
+        for request in [Request::GetCompany, Request::AboutCode] {
+            let got = server.send(&server.example(request)).await;
+            got.got_through(request);
+        }
+    }
+    is_over.store(true, Ordering::Relaxed);
+    while let Some(ended) = asking.join_next().await {
+        ended.unwrap();
     }
 }
 

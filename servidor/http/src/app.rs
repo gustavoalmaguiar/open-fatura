@@ -6,6 +6,7 @@ use crate::asked::{Asked, Memory, Pace, needs_session, read_body};
 use crate::companies::{Companies, NoCompany};
 use crate::company;
 use crate::config::Origin;
+use crate::contact::Ready;
 use crate::documents;
 use crate::drafts;
 use crate::emails;
@@ -26,7 +27,7 @@ use axum::http::Method as HttpMethod;
 use axum::middleware::map_response;
 use axum::response::Response;
 use axum::routing::{MethodFilter, get, on};
-use open_fatura_servidor_contract::{Code, Effect, ExportSaft, Method, Problem, Request};
+use open_fatura_servidor_contract::{Code, Contact, Effect, ExportSaft, Method, Problem, Request};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
@@ -38,6 +39,7 @@ const SOONER: Duration = Duration::from_secs(1);
 
 struct App {
     origin: Origin,
+    installation: Ready,
     limits: Limits,
     memory: Memory,
     /// A place for each draft that is getting here.
@@ -65,12 +67,14 @@ struct App {
 pub(crate) fn router(
     origin: Origin,
     screens: Screens,
+    contact: Option<Contact>,
     limits: Limits,
     work: Arc<Work>,
     companies: Arc<Companies>,
 ) -> Router {
     let app = Arc::new(App {
         origin,
+        installation: Ready::new(contact),
         memory: Memory::new(limits.bodies, limits.room),
         arriving: Semaphore::new(limits.arriving),
         places: Places::new(limits.person, limits.room),
@@ -124,6 +128,13 @@ pub(crate) fn router(
 }
 
 async fn handle(app: Arc<App>, request: Request, http: HttpRequest) -> Response {
+    // Before every place and the log, because it's for when there is no room for anything else.
+    if request == Request::GetInstallation {
+        return match Asked::check(request, &http.into_parts().0, &app.origin) {
+            Ok(_) => app.installation.answer(),
+            Err(failure) => refuse(&failure.problem),
+        };
+    }
     let entry = Entry::new(request.spec(), &app.origin);
     let started = Instant::now();
     let (parts, body) = http.into_parts();
@@ -373,7 +384,8 @@ async fn answer(
     } = &**services;
     let doing = async {
         match request {
-            Request::SignIn
+            Request::GetInstallation
+            | Request::SignIn
             | Request::SignInByNif
             | Request::SignOut
             | Request::ListSessions

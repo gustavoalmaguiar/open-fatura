@@ -50,7 +50,7 @@ Sem o passo 3, o teste `the_files_of_the_screens_are_up_to_date` falha.
   - **Vale também para ler** e para pedir o PDF, que só na primeira vez é o original.
   - **É uma entrada, e não uma pessoa.** Quem sai e volta a entrar tem outra. Mudar a palavra-passe também dá outra. **Toda a resposta que muda o cookie traz o `entry` novo**, e o ecrã passa logo a usá-lo. Nem usar um código nem o passar do tempo o mudam.
   - **Não é segredo.** Não serve para entrar, e dele não se chega ao cookie. Mesmo assim, não aparece nos registos.
-  - **Só não o levam** `signIn`, `signInByNif`, `getSession`, `listSessions`, `aboutCode` e `redeemCode`, que não precisam de sessão ou servem para a ver, e `signOutOfAll`, que só pode fazer sair.
+  - **Só não o levam** `getInstallation`, `signIn`, `signInByNif`, `getSession`, `listSessions`, `aboutCode` e `redeemCode`, que não precisam de sessão ou servem para a ver, e `signOutOfAll`, que só pode fazer sair.
   - **Nada se abre por ligação direta**, porque um endereço aberto pelo browser não leva cabeçalhos. Um ficheiro, como o PDF, pede-se com `fetch`.
   - **Só vale em `/app`.** Quando houver `/api`, não usa o cookie nem este cabeçalho: cada pedido traz a sua credencial, e nenhum separador a partilha.
   - **Depois de `other_entry`, o ecrã nunca repete sozinho com a entrada nova.** Guarda o que a pessoa escreveu, lê a sessão e mostra o nome com que está agora. Se for o mesmo, continua com a entrada nova. Se for outro, é a pessoa que decide se continua com ele ou se entra com o seu.
@@ -469,7 +469,7 @@ Um pedido que já tinha começado pode acabar. Quem deixa de ser administrador, 
 
 **Recuperar o acesso ou pedir outra palavra-passe?** `offerRecovery` é para quem se esqueceu. `requireNewPassword` é para quando chegou a altura de a mudar, e a pessoa tem de saber a antiga. Nenhum dos dois serve se outra pessoa puder conhecer a palavra-passe. Nesse caso, um administrador retira logo a pessoa da empresa e pede a [quem gere a instalação](base-de-dados.md#entrar) que lhe reponha o acesso. Com o código, ela escolhe outra palavra-passe, e só volta a entrar com um convite novo, usado com o mesmo nome e a palavra-passe nova. O ecrã pergunta o que aconteceu, e não qual dos pedidos fazer.
 
-**Quem se esqueceu da palavra-passe não consegue entrar para pedir ajuda**, e pode ser a única pessoa que administra a empresa. Por isso, o ecrã de entrada diz sempre a quem a pedir: "Esqueceu-se da palavra-passe? Peça um código a um administrador da sua empresa. Se não houver outro, fale com quem gere este programa." É igual para toda a gente e não depende do nome que se escreveu, ou dizia quem existe. Falta um [contacto que quem aloja o programa possa configurar](servidor-http.md#o-que-falta-ligar): até lá, o ecrã não sabe dizer quem é essa pessoa.
+**Quem se esqueceu da palavra-passe não consegue entrar para pedir ajuda**, e pode ser a única pessoa que administra a empresa. Por isso, o ecrã de entrada diz sempre a quem a pedir: "Esqueceu-se da palavra-passe? Peça um código a um administrador da sua empresa. Se não houver outro, fale com quem gere este programa." É igual para toda a gente e não depende do nome que se escreveu, ou dizia quem existe. A seguir mostra [com quem falar](#com-quem-falar), se quem aloja o programa o tiver dito.
 
 **O que cada recusa quer dizer**
 
@@ -485,6 +485,24 @@ Um pedido que já tinha começado pode acabar. Quem deixa de ser administrador, 
 **Se um administrador se retirar a si próprio** e a resposta se perder, repetir dá `not_found`, porque já não está na empresa. Se deixou de ser administrador, dá `not_allowed`. Nos dois casos, o ecrã lê a sessão e mostra o que ela tiver. Retirar um convite que já não existe é um sucesso, mesmo que nunca tenha existido: o que se queria já é verdade. Mas outro administrador pode tê-lo retirado antes e ter convidado a mesma pessoa de novo, com um código que ainda serve. Por isso, depois de retirar um convite, o ecrã lê a lista outra vez. Se o código de utilizador ainda lá estiver, diz: "Esta pessoa tem outro convite."
 
 **Retirar uma pessoa leva a revisão que se leu**, tal como mudá-la. Se a resposta se perder, repetir com a mesma revisão é um sucesso enquanto ela estiver fora. Se entretanto voltou à empresa, a revisão é outra: a resposta é `changed_meanwhile`, e ninguém a retira sem querer. O mesmo acontece se outro administrador lhe mudou o papel ou o nome. Nesse caso, o ecrã mostra a pessoa como está agora e pergunta outra vez.
+
+### Com quem falar
+
+Vários textos mandam falar com quem gere o programa. `getInstallation` diz quem é: um nome, um email e um telefone, ou só alguns deles. É o único sítio de onde os ecrãs o leem. Quem aloja [escreve-o na configuração](servidor-http.md#com-quem-falar), e `contact` é `null` se não o fez.
+
+- **Pede-se ao abrir a página, e guarda-se.** Quando fizer falta, pode já não haver rede. Se falhar, os textos ficam como se não houvesse contacto, e não se mostra nenhum erro.
+- **Não precisa de sessão nem de base de dados**, nem espera por lugar. Responde mesmo quando uma empresa não abre ou quando mais ninguém consegue entrar.
+- **Mostra-se uma só vez por página**, mesmo que dois textos mandem falar com essa pessoa. O `detail` das recusas não muda.
+
+  | Onde | Quando |
+  |---|---|
+  | No ecrã de entrada, por baixo de "Esqueceu-se da palavra-passe?" | Sempre |
+  | Falta uma série, de faturas, de notas ou de recibos | Sempre. Só quem gere o programa a pode criar, por agora |
+  | `code_for_oneself`, `company_unavailable`, `company_stopped`, `key_reused`, `key_not_proved`, `second_copy_stopped`, `series_before_certificate`, `newer_document` e `not_the_same_amount` | Logo, porque só repetir não resolve |
+  | `internal_error`, `signing_unavailable` e `month_takes_too_long` | Só quando volta a acontecer. Da primeira vez, basta tentar outra vez |
+
+- **O ecrã é que faz as ligações**, e só duas: `mailto:` seguido do email, com `%2B` em vez de cada `+`, que alguns programas leem como um espaço ([RFC 6068](https://www.rfc-editor.org/rfc/rfc6068.html#section-5)), e `tel:` seguido do telefone sem os espaços. O servidor só aceita caracteres que não mudam nada nelas. O nome é texto, e nunca HTML nem uma ligação.
+- **É o mesmo para todas as empresas da instalação.** O ecrã não o mostra como se fosse da empresa onde a pessoa trabalha.
 
 ### Exportar o SAF-T
 
