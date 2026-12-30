@@ -29,8 +29,10 @@ import os
 import re
 import runpy
 import shutil
+import signal
 import subprocess
-import tempfile
+import sys
+import time
 from pathlib import Path
 
 # Of this copy, or of the one that someone says, as in scripts/sabotage.py.
@@ -45,13 +47,56 @@ KINDS = r"(?:function|procedure|view|trigger|rule|policy|constraint)"
 MAKES = rf"\b(create|add|alter|drop)\s+(?:or\s+replace\s+)?{KINDS}"
 
 
+def left_in(folder, program):
+    """The processes of this program that use the database in this folder."""
+    found = subprocess.run(["pgrep", "-f", f"{program} -D {folder}/data"], stdout=subprocess.PIPE, text=True)
+    return [int(process) for process in found.stdout.split()]
+
+
+def guard(folder):
+    """Waits for the end of whoever made this folder, however it ends, and then stops what is still there. A server that
+    nobody stops takes one of the few places that a Mac has, as in servidor/tests/common/mod.rs."""
+    # Only that process has the other end, and the system closes it.
+    sys.stdin.read()
+
+    def gone(program):
+        until = time.monotonic() + 20
+        while left_in(folder, program) and time.monotonic() < until:
+            time.sleep(0.05)
+
+    # These end by themselves. Without its folder, the first one would leave the memory of the server that it uses.
+    gone("initdb")
+    gone("pg_ctl")
+    for server in left_in(folder, "postgres"):
+        os.kill(server, signal.SIGQUIT)
+    gone("postgres")
+    shutil.rmtree(folder)
+
+
 class Server:
     """A Postgres that only this program can use, and that keeps nothing."""
 
-    def __init__(self, folder):
-        self.folder, self.numbers = folder, itertools.count()
+    def __init__(self):
+        # Named as the ones of the tests, with the number of who made it.
+        self.folder, self.numbers = Path(f"/tmp/ofs-{os.getpid()}-0"), itertools.count()
 
     def __enter__(self):
+        self.folder.mkdir(mode=0o700)
+        # In a group of its own, because Ctrl+C stops everything that is in the one of this program.
+        guardian = [sys.executable, "-I", __file__, "--guard", self.folder]
+        self.guardian = subprocess.Popen(guardian, stdin=subprocess.PIPE, start_new_session=True)
+        try:
+            self.start()
+        except BaseException:
+            self.__exit__()
+            raise
+        return self
+
+    def __exit__(self, *_):
+        self.guardian.stdin.close()
+        self.guardian.wait()
+
+    def start(self):
         data = ["-D", self.folder / "data"]
         # Nothing has to survive a failure, and to write it all again to the log takes most of the time.
         fast = ["fsync=off", "full_page_writes=off", "wal_level=minimal", "max_wal_senders=0", "max_wal_size=8GB"]
@@ -62,10 +107,6 @@ class Server:
             self.run("pg_ctl", *data, "-l", self.folder / "log", "-o", options, "-w", "start")
         except RuntimeError as error:
             raise SystemExit(f"ERROR: Postgres did not start. A Mac only has room for 32 at a time. {error}") from None
-        return self
-
-    def __exit__(self, *_):
-        self.run("pg_ctl", "-D", self.folder / "data", "-m", "immediate", "-w", "stop")
 
     def run(self, program, *arguments, text=None):
         # Not the settings of whoever runs this, which could be of a server with something in it.
@@ -132,7 +173,7 @@ def today(files, file, old, new):
 def check(entries, files, workers):
     """What is wrong with each entry, by its name. The ones that are well have nothing."""
     order, texts = list(files), list(files.values())
-    with tempfile.TemporaryDirectory(prefix="of-", dir="/tmp") as folder, Server(Path(folder)) as server:
+    with Server() as server:
         server.write("postgres", [(ROOT / "servidor" / "setup.sql").read_text()], "postgres")
         # One with the migrations before each file, so that each sabotage only runs the rest.
         server.create("before_0")
@@ -205,4 +246,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:2] == ["--guard"]:
+        guard(sys.argv[2])
+    else:
+        main()

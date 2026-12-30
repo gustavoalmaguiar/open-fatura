@@ -4,7 +4,9 @@
 
 import os
 import re
+import signal
 import subprocess
+import time
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -108,14 +110,42 @@ class Migrations(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertRegex(said, r"\AERROR: Postgres did not start\..* could not create shared memory segment\n\Z")
 
-    def look(self, *names, only=(), entries=None, **more):
+    def start(self, *names, only=(), entries=None, **more):
         entries = entries or [(name, file, old, new, []) for name, (file, old, new, _) in CASES.items()]
         self.write("servidor/sabotages.py", f"ONLY_WHILE_MIGRATING = {set(only)!r}\nSABOTAGES = {entries!r}\n")
         # With the settings of someone who uses another server.
         environment = {**os.environ, "SABOTAGE_ROOT": str(self.folder), "PGHOST": "/nowhere", "PGDATABASE": "theirs", **more}
-        options = {"stdout": subprocess.PIPE, "stderr": subprocess.STDOUT, "text": True, "timeout": 300}
-        done = subprocess.run([PROGRAM, *names], env=environment, **options)
-        return done.returncode, done.stdout
+        options = {"stdout": subprocess.PIPE, "stderr": subprocess.STDOUT, "text": True}
+        return subprocess.Popen([PROGRAM, *names], env=environment, **options)
+
+    def look(self, *names, **more):
+        with self.start(*names, **more) as program:
+            said, _ = program.communicate(timeout=300)
+        return program.returncode, said
+
+    def wait(self, is_so):
+        until = time.monotonic() + 30
+        while not is_so():
+            self.assertLess(time.monotonic(), until)
+            time.sleep(0.01)
+
+    def test_leaves_no_server_behind_however_it_ends(self):
+        def is_there(state):
+            return state.exists() and "ready" in state.read_text()
+
+        for way in [signal.SIGTERM, signal.SIGINT, signal.SIGHUP, signal.SIGKILL]:
+            for is_ready in [True, False]:
+                with self.subTest(way=way, is_ready=is_ready), self.start("--workers=1") as program:
+                    folder = Path(f"/tmp/ofs-{program.pid}-0")
+                    state = folder / "data" / "postmaster.pid"
+                    # The other one is while `initdb` still makes the database.
+                    self.wait(lambda: is_there(state) if is_ready else (folder / "data").exists())
+                    program.send_signal(way)
+                    program.communicate(timeout=60)
+                    self.assertNotEqual(program.returncode, 0)
+                    self.wait(lambda: not folder.exists())
+                    left = subprocess.run(["pgrep", "-f", f"{folder}/data"], stdout=subprocess.PIPE, text=True)
+                    self.assertEqual(left.stdout, "")
 
     def test_says_which_ones_break_nothing_and_where_to_break_it_today(self):
         code, said = self.look()
