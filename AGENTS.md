@@ -150,13 +150,15 @@ scripts/try-screens.py -- pnpm --dir web journey
 scripts/try-screens.py --empty -- pnpm --dir web first-invoice
 ```
 
-Também correm no Firefox e no WebKit que o Playwright traz, sem tocar nos browsers de quem usa o computador. O WebKit só guarda a sessão em HTTPS, e por isso leva `--https`. Não é o Safari: o que passa nele ainda se confirma num Mac e num iPhone. O CI só corre o Chrome.
+Também correm no Firefox e no WebKit que o Playwright traz, sem tocar nos browsers de quem usa o computador. O WebKit só guarda a sessão em HTTPS, e por isso leva `--https`. Não é o Safari: o que passa nele ainda se confirma num Mac e num iPhone.
 
 ```sh
 web/node_modules/.bin/playwright-core install firefox webkit
 OPEN_FATURA_BROWSER=firefox scripts/try-screens.py -- pnpm --dir web journey
 OPEN_FATURA_BROWSER=webkit scripts/try-screens.py --https -- pnpm --dir web journey
 ```
+
+Num pull request, o CI só corre o Chrome. De noite, o GitHub corre-os na `main` num dos outros dois, um por noite (`.github/workflows/other-browsers.yml`). Uma noite que falha deixa uma cruz no commit da `main`, e o resumo da corrida diz em que browser foi e que ficheiros falharam. Se for uma coisa que esse browser faz de outra maneira, põe o Chrome a fazê-la também em `web/browser/browsers.ts`: a partir daí, cada pull request dá por ela.
 
 O CI corre-os em cada pull request e na `main` (`.github/workflows/screens.yml`), em Linux, com um servidor para cada ficheiro. Só não os corre quando tudo o que mudou é documentação ou outro workflow. Um ficheiro novo em `web/browser` corre sem ninguém o acrescentar, e um teste falha se faltar no `journey` de `web/package.json`, se estiver numa subpasta ou se não acabar em `.ts`. Numa cópia privada, gasta os minutos da tua conta. Para repetir aqui um dos ficheiros, com os programas já compilados:
 

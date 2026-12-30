@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { after, test } from 'node:test'
 import type { Locator } from 'playwright-core'
 import type { Document } from '../src/contract/types.ts'
-import { BROWSER, close, first, hiddenByBars, home, lineOf, login, others, password, Someone, TAB } from './place.ts'
+import { BROWSER, close, first, heardIn, hears, hiddenByBars, home, lineOf, login, others, password, Someone, TAB } from './place.ts'
 
 after(close)
 
@@ -386,5 +386,40 @@ test('a description that takes more lines in a narrow screen is no error of the 
     heights.push(height)
   }
   assert.ok(heights[1]! > heights[0]!, `${heights}`)
+  await someone.leaves()
+})
+
+test('what stays of a page that failed never has what was written in it, also after they asked to see the password', async () => {
+  const someone = await Someone.arrives()
+  const { page, context } = someone
+  await context.addInitScript(hears)
+  const secret = 'inventada-e-nunca-usada'
+  // A code that lets someone in, and a password that is there to be read.
+  await someone.goes(`${home(first)}/codigo`)
+  await page.getByLabel('Código').fill(secret)
+  const heard = [await heardIn(page)]
+  await someone.goes(home(first))
+  await page.getByLabel('Nome de entrada').fill(login)
+  const field = page.getByLabel('Palavra-passe', { exact: true })
+  await field.fill(secret)
+  await page.getByRole('button', { name: 'Mostrar' }).click()
+  assert.equal(await field.getAttribute('type'), 'text')
+  // One letter at a time, as people write: a line for each one would say how many they are.
+  await field.pressSequentially('-e-mais')
+  heard.push(await heardIn(page))
+  await field.fill(password)
+  await page.getByRole('button', { name: 'Entrar', exact: true }).click()
+  await someone.title('Rascunhos')
+  await page.getByRole('button', { name: 'Nova fatura' }).first().click()
+  await page.getByRole('combobox', { name: 'Para quem?' }).fill('Pessoa Inventada')
+  heard.push(await heardIn(page))
+  // It says that the text got there, and how long it was.
+  assert.match(heard[2] ?? '', /beforeinput customer, which has 0, with 16\n.*input customer, which has 16, with 16$/m)
+  const all = heard.join('\n')
+  for (const written of [secret, login, password, 'Pessoa', 'Inventada']) assert.ok(!all.includes(written), written)
+  // Of these, not even that someone wrote there.
+  const [code = '', signIn = '', customer = ''] = heard
+  for (const it of [code, signIn]) assert.doesNotMatch(it, /input|, which has/)
+  assert.match(customer, /beforeinput customer/)
   await someone.leaves()
 })

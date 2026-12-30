@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { mkdirSync, readFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { afterEach } from 'node:test'
@@ -46,7 +46,7 @@ const USUAL = 16
 /** The Chrome of the machine, but never with the profile of whoever uses it. `webkit` and `firefox` are the ones that Playwright brings. */
 export const BROWSER = process.env.OPEN_FATURA_BROWSER ?? 'chrome'
 /** In a Mac, WebKit only stops at the buttons with this one, unless the person changes it in the settings. */
-export const TAB = BROWSER === 'webkit' ? 'Alt+Tab' : 'Tab'
+export const TAB = BROWSER === 'webkit' && process.platform === 'darwin' ? 'Alt+Tab' : 'Tab'
 /** Why a journey with bigger letters doesn't run, or `false`: nothing from outside changes their size in WebKit. */
 export const noLetters = (letters: number): string | false => BROWSER === 'webkit' && letters !== USUAL && 'the size of the letters can not be asked for in this browser'
 /** Whether a journey can see what was copied. Firefox lets nobody read it, and copies the same. */
@@ -69,6 +69,31 @@ function launch(letters: number): Promise<Browser> {
   return chromium.launch({ channel: BROWSER, headless: true, args: letters === USUAL ? [] : [`--blink-settings=defaultFontSize=${letters}`] })
 }
 
+/**
+ * Still not explained: in WebKit, now and then, a text that is written right after a press never gets to its field. If a journey fails, what
+ * its page heard stays next to the picture, and says if the page got the text and lost it, or never got it. Anyone can read what stays, so
+ * it only has how many letters there were. A field for a password or a code leaves no line, because one for each letter would say how many
+ * they are. Its type doesn't say which ones are, because it changes when someone asks to see what they wrote.
+ */
+const keepsWhatIsHeard = failed !== undefined && BROWSER === 'webkit'
+export function hears(): void {
+  const heard: string[] = []
+  Object.assign(globalThis, { heard })
+  for (const type of ['beforeinput', 'input', 'focusin', 'focusout', 'click'] as const) {
+    addEventListener(type, (event) => {
+      const it = event.target
+      if (!(it instanceof HTMLElement)) return
+      const isField = it instanceof HTMLInputElement || it instanceof HTMLTextAreaElement
+      if (isField && !(it.type.startsWith('text') && it.autocomplete === 'off')) return
+      const has = isField ? `, which has ${it.value.length}` : ''
+      const gets = event instanceof InputEvent ? `, with ${event.data?.length ?? 0}` : ''
+      heard.push(`${Math.round(performance.now())} ${type} ${it.id || it.tagName}${has}${gets}`)
+      if (heard.length > 300) heard.shift()
+    }, true)
+  }
+}
+export const heardIn = (page: Page): Promise<string> => page.evaluate(() => (globalThis as unknown as { heard: string[] }).heard.join('\n'))
+
 export async function open(letters = USUAL): Promise<Browser> {
   const known = browsers.get(letters)
   if (known) return known
@@ -88,6 +113,10 @@ afterEach(async (journey) => {
   for (const [number, page] of contexts.flatMap((it) => it.pages()).entries()) {
     // The journey already says why it failed, and a page that doesn't answer has nothing to add.
     if (failed) await page.screenshot({ path: join(failed, `${name}-${number + 1}.png`), timeout: 5_000 }).catch(() => {})
+    if (failed && keepsWhatIsHeard) {
+      const heard = await heardIn(page).catch(() => 'the page no longer answers')
+      writeFileSync(join(failed, `${name}-${number + 1}.txt`), `${heard}\n`)
+    }
   }
   // What it left open would go on asking the server while the next ones run, and be in their pictures.
   await Promise.all(contexts.map((it) => it.close()))
@@ -145,6 +174,7 @@ export class Someone {
       requestAnimationFrame(look)
     })
     await context.addInitScript(axe)
+    if (keepsWhatIsHeard) await context.addInitScript(hears)
     // Here, and not in the browser, where nothing can stay.
     let asked: string[] = []
     const memory: Memory = { askedBefore: async () => asked, stillAsked: async (all) => void (asked = all) }
