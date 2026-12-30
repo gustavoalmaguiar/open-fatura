@@ -122,8 +122,8 @@ function NoteHere(props: ComponentProps<typeof NoteScreen>) {
 }
 
 function Opened({ draft, step, isNew, wasLost }: Omit<Props, 'id'> & { draft: OpenDraft }) {
-  const { company, details } = usePlaceOf()
-  const { saving, revision, isAsking, isIssued, hasAsker, wasLost: isUnsure, wasLooked, wasAskedBefore, mayBeOut, checked } = useOpen(draft)
+  const { company, details, paidSeries } = usePlaceOf()
+  const { written, saving, revision, isAsking, isIssued, hasAsker, wasLost: isUnsure, wasLooked, wasAskedBefore, mayBeOut, checked } = useOpen(draft)
   const exists = revision !== null
 
   // Once it's saved, the address stops saying that it's new.
@@ -136,6 +136,10 @@ function Opened({ draft, step, isNew, wasLost }: Omit<Props, 'id'> & { draft: Op
     // Once it's out, they are on the way to its page, and this would bring them back.
     if (step === 'write' && !isNew && !isIssued && wasLost !== mayBeOut) go({ at: 'draft', company, id: draft.id, isNew: false, wasLost: mayBeOut }, 'replace')
   }, [step, isNew, isIssued, wasLost, mayBeOut, company, draft.id])
+  const asksHow = paidSeries.length > 0 || written.received !== null
+  // As a text, because the list is another one each time that the company is read.
+  const paid = paidSeries.map((it) => it.id).join()
+  useEffect(() => draft.asksHow(asksHow, paid === '' ? [] : paid.split(',')), [draft, asksHow, paid])
   // What it said while the company was stopped isn't true once it's open again.
   useEffect(() => {
     if (!details.stopped && saysStopped(draft.state.checked?.check)) draft.recordChanged()

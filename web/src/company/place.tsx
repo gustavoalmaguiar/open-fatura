@@ -18,6 +18,8 @@ export type Place = Member & {
   details: Company
   /** The series of invoices that are open. */
   series: Series[]
+  /** The ones of invoice-receipts. Without any, nobody hears of them while writing an invoice. In cash accounting they aren't issued yet. */
+  paidSeries: Series[]
   /** Also the ones of notes and receipts. */
   allSeries: Series[]
   canWrite: boolean
@@ -66,6 +68,7 @@ export function CompanyGate({ children }: { children: ReactNode }) {
         ...member,
         details: body.details,
         series: body.series.filter((it) => it.kind === 'FT'),
+        paidSeries: body.series.filter((it) => it.kind === 'FR' && !it.cash_vat),
         allSeries: body.series,
         canWrite: role !== 'reader',
         shelf,

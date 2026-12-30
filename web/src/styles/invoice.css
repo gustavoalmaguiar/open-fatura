@@ -195,6 +195,35 @@
   padding: 0 20px 16px;
 }
 
+/* How it was paid, right after the total */
+.received {
+  display: grid;
+  gap: 16px;
+  padding: 20px;
+}
+.received > *,
+.received .question > *,
+.received .way > * {
+  margin-block: 0;
+}
+.received .question,
+.received .way {
+  display: grid;
+  gap: 16px;
+}
+/* In columns, so that eight answers are read as a list, and not as a paragraph. */
+.received > .radios:first-child > div {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr));
+  gap: 0 12px;
+}
+.received .field {
+  max-width: 20rem;
+}
+.received .tools {
+  padding: 0;
+}
+
 .foot {
   display: flex;
   flex-wrap: wrap;
@@ -258,8 +287,8 @@
   line-height: 28px;
   font-weight: 600;
 }
-/* The name of a law is long, and the amount stays next to it. */
-.sums .with-law dt {
+/* The name of a law or of a way of paying is long, and the amount stays next to it. */
+.sums .long dt {
   flex: 1 1 60%;
 }
 .totals .gross dt {
@@ -530,6 +559,9 @@ mark {
     padding-inline: 16px;
   }
   .tools {
+    padding-inline: 16px;
+  }
+  .received {
     padding-inline: 16px;
   }
   .record .fields {

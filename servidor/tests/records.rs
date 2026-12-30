@@ -1158,7 +1158,7 @@ async fn pages_of(it: &Setup, search: Option<&str>, limit: u16) -> Vec<String> {
             .await;
         let page = page.unwrap();
         assert!(page.items.len() <= limit.into());
-        names.extend(page.items.into_iter().filter_map(|it| it.content.name));
+        names.extend(page.items.into_iter().map(|it| it.content.name.unwrap()));
         after = page.next;
         if after.is_none() {
             return names;

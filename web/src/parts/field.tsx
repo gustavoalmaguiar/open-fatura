@@ -66,13 +66,15 @@ type RadioProps<Value extends string> = {
   value: Value | null
   options: { value: Value; label: string }[]
   onChange: (value: Value) => void
-  error?: string | null | undefined
+  /** One under the other. */
+  error?: string | readonly string[] | null | undefined
 }
 
 export function Radios<Value extends string>({ label, hint, value, options, onChange, error }: RadioProps<Value>) {
   const id = useId()
+  const errors = typeof error === 'string' ? [error] : (error ?? [])
   return (
-    <fieldset className="radios" aria-describedby={hint || error ? `${id}-note` : undefined}>
+    <fieldset className="radios" aria-describedby={hint || errors.length > 0 ? `${id}-note` : undefined}>
       <legend>{label}</legend>
       <div>
         {options.map((it) => (
@@ -82,9 +84,9 @@ export function Radios<Value extends string>({ label, hint, value, options, onCh
           </label>
         ))}
       </div>
-      {(hint || error) && (
+      {(hint || errors.length > 0) && (
         <p id={`${id}-note`} className="note">
-          {error ? <span className="error">{error}</span> : hint}
+          {errors.length > 0 ? errors.map((it) => <span key={it} className="error">{it} </span>) : hint}
         </p>
       )}
     </fieldset>
