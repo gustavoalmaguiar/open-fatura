@@ -570,7 +570,7 @@ async fn the_log_says_the_code_of_a_busy_postgres() {
     assert!(child.wait().unwrap().success());
     assert!(said.contains("À espera do Postgres."), "{said}");
     assert!(
-        said.trim_end().ends_with("O código do Postgres é 53300."),
+        said.trim_end().ends_with("O código do erro é 53300."),
         "{said}"
     );
     assert!(!said.contains("too many"), "{said}");

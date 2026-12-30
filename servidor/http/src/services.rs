@@ -729,13 +729,20 @@ const NOBODY_THERE: &str = "Nada responde no endereço em OPEN_FATURA_DATABASE. 
 const NOT_READY: &str =
     "Ele responde, mas não aceita ligações. Pode estar a arrancar, a parar ou cheio.";
 
-/// With the code of the error, which says what was missing. Never its text, which can have what is in the tables.
+/// The code of an error, as Postgres writes them: five digits or capital letters. Something else that answers in its place can
+/// send any text there, and then there is no code.
+fn code_of(error: &Error) -> Option<String> {
+    let code = error.as_database_error()?.code()?;
+    let is_right = |byte: u8| byte.is_ascii_digit() || byte.is_ascii_uppercase();
+    (code.len() == 5 && code.bytes().all(is_right)).then(|| code.into_owned())
+}
+
+/// With the code of the error, and where to read the rest: its text can have what is in the tables. By the time, because the
+/// log of Postgres only has the code if someone asked for it.
 fn not_ready(error: &Error) -> String {
-    let code = error.as_database_error().and_then(|error| error.code());
-    let code = code.filter(|it| it.bytes().all(|byte| byte.is_ascii_alphanumeric()));
-    code.map_or_else(
+    code_of(error).map_or_else(
         || NOT_READY.into(),
-        |code| format!("{NOT_READY} O código do Postgres é {code}."),
+        |code| format!("{NOT_READY} Veja porquê nos registos do Postgres, a esta hora. O código do erro é {code}."),
     )
 }
 
@@ -851,8 +858,7 @@ pub(crate) const SETUP: &str = "psql -d postgres -f servidor/setup.sql";
 
 /// What to do about it.
 pub(crate) fn refused(error: &Error, account: &str) -> String {
-    let code = error.as_database_error().and_then(|error| error.code());
-    match (error, code.as_deref()) {
+    match (error, code_of(error).as_deref()) {
         (error, _) if may_come_back(error) => not_ready(error),
         // The library refuses an account that gets around the protections.
         (Error::Configuration(_), _) => format!(
@@ -876,7 +882,7 @@ pub(crate) fn refused(error: &Error, account: &str) -> String {
         (_, Some("42501")) => format!(
             "A conta {account} não tem os direitos de que precisa. Corra: open-fatura migrate"
         ),
-        (_, Some(code)) if code.bytes().all(|byte| byte.is_ascii_alphanumeric()) => {
+        (_, Some(code)) => {
             format!("O Postgres recusou a ligação da conta {account}, com o código {code}.")
         }
         _ => format!("Não foi possível usar o Postgres com a conta {account}."),
