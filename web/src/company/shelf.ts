@@ -144,7 +144,8 @@ export class Shelf implements Pending {
   #look(draft: OpenDraft): void {
     if (this.#drafts.get(draft.id) !== draft) return
     const { is } = draft.state.saving
-    this.#markUnsure(draft.id, draft.state.wasLost || draft.state.isAsking)
+    // Also what someone asked for before this page was loaded.
+    this.#markUnsure(draft.id, draft.state.mayBeOut)
     if (!draft.hasUnsaved) this.#mark(draft.id, null)
     else if (is !== 'saving') this.#mark(draft.id, is === 'waiting' ? 'waiting' : 'person')
   }

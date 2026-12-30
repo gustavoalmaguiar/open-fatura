@@ -59,14 +59,7 @@ export function CompanyGate({ children }: { children: ReactNode }) {
     last.current = screen
     if (isStopped) void reload()
   }, [screen, isStopped, reload])
-  useEffect(() => {
-    if (!isStopped) return
-    const look = () => {
-      if (document.visibilityState === 'visible') void reload()
-    }
-    document.addEventListener('visibilitychange', look)
-    return () => document.removeEventListener('visibilitychange', look)
-  }, [isStopped, reload])
+  useReadOnReturn(isStopped, reload)
   const place = useMemo<Place | null>(
     () =>
       body && {
@@ -92,15 +85,38 @@ export function CompanyGate({ children }: { children: ReactNode }) {
   )
 }
 
+/** Reads the company each time that they come back to the tab, for as long as someone has to know if it's open. */
+function useReadOnReturn(isNeeded: boolean, reload: () => void): void {
+  useEffect(() => {
+    if (!isNeeded) return
+    const read = () => {
+      if (document.visibilityState === 'visible') reload()
+    }
+    document.addEventListener('visibilitychange', read)
+    return () => document.removeEventListener('visibilitychange', read)
+  }, [isNeeded, reload])
+}
+
+/**
+ * A page can hear that the company is stopped when the company itself doesn't say it: from a refusal, if reading it after that failed,
+ * or from a check. Then it's this page that asks when they come back to the tab.
+ */
+export function useAskIfOpen(hasHeard: boolean): void {
+  const { details, reload } = usePlaceOf()
+  useReadOnReturn(hasHeard && !details.stopped, reload)
+}
+
 /** What the server said because the company was stopped. */
 export const isOfStopped = (said: { problem?: Problem | null } | null | undefined): boolean => said?.problem?.code === 'company_stopped'
+export const saysStopped = (check: { problems: readonly { code: string }[] } | null | undefined): boolean => check?.problems.some((it) => it.code === 'company_stopped') ?? false
 
 /**
  * Each time that the company is read again and is open. What was refused because it was stopped isn't true any more, and it can be
- * open even before the first time that it's read.
+ * open even before the first time that it's read. `hasHeard` while the page still shows it.
  */
-export function useOnceOpen(then: () => void): void {
+export function useOnceOpen(hasHeard: boolean, then: () => void): void {
   const { details } = usePlaceOf()
+  useAskIfOpen(hasHeard)
   const latest = useRef(then)
   latest.current = then
   const last = useRef(details)

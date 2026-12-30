@@ -2,7 +2,7 @@
 // Both documents before they go out, or only the invoice if the note already did. There is nothing to write here. They go out
 // together or none does, and asking again gives the same two.
 import { useEffect, useState } from 'react'
-import { isOfStopped, useOnceOpen, usePlaceOf } from '../company/place.tsx'
+import { isOfStopped, saysStopped, useOnceOpen, usePlaceOf } from '../company/place.tsx'
 import * as requests from '../contract/requests.ts'
 import type { DocumentCustomer, FieldProblem, Problem, ReplacementCheck, ReplacementContent, Warning } from '../contract/types.ts'
 import { exemptionReasons } from '../contract/tax.ts'
@@ -63,9 +63,9 @@ export function ReviewPage({ ids, wrong, answers, content, check, isCurrent, fai
   const both = last === null
   const fingerprint = check?.fingerprint ?? null
   useEffect(() => setConfirmed(new Set()), [fingerprint])
-  useOnceOpen(() => {
+  useOnceOpen(isOfStopped(refusal) || saysStopped(check), () => {
     if (isOfStopped(refusal)) setRefusal(null)
-    if (check?.problems.some((it) => it.code === 'company_stopped')) void onReload()
+    if (saysStopped(check)) void onReload()
   })
   const toConfirm = [...new Set([...(check?.to_confirm ?? []), ...found.map((it) => it.code as Warning)])].filter((it) => it !== ALREADY_SAID)
   const detailsOf = (code: Warning) => [...(check?.warnings ?? []), ...found].filter((it) => it.code === code).map((it) => it.detail)

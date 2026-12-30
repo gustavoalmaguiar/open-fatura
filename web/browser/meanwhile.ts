@@ -2128,6 +2128,8 @@ test('if it did not go out, whoever comes back to it is not sent to issue it the
   // It ends later, and whoever comes back finds it without loading the page again.
   await page.getByRole('link', { name: 'Atelier Modelo, Lda.' }).click()
   await someone.title('Rascunhos')
+  // The list still knows it, although it was asked for before the page was loaded.
+  await page.getByText('Há uma fatura que talvez já tenha saído. Abra-a primeiro, para o confirmar.').waitFor()
   const { body: check } = await someone.ask<DraftCheck>('POST', `${someone.company}/drafts/${id}/check`)
   await page.unroute('**/issue')
   const issued = await someone.ask('POST', `${someone.company}/drafts/${id}/issue`, { fingerprint: check.fingerprint, confirmed: check.to_confirm })
@@ -2240,5 +2242,46 @@ test('a company that is open again before the page knew that it stopped stops no
   await page.waitForTimeout(1_600)
   await button.click()
   await someone.title(/^Documento de teste FT /)
+  await someone.leaves()
+})
+
+test('coming back to the tab asks again, also if only this page heard that the company stopped', async () => {
+  const someone = await Someone.signedIn()
+  const { page, company } = someone
+  const comesBack = () => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+  // What was said to a screen reader stays there for a moment, outside of the page.
+  const portal = page.locator('main').getByText('Portal das Finanças')
+  const id = await someone.makes(await lineOf(someone, '47.16'))
+  const address = `/empresas/${company.split('/').at(-1)}/rascunhos/${id}`
+  // Only the check says it.
+  let isStopped = true
+  await page.route('**/check', async (route) => {
+    const response = await route.fetch()
+    const body = (await response.json()) as DraftCheck
+    const { detail } = JSON.parse(refusal('company_stopped').body) as { detail: string }
+    const problem = { pointer: '', line: null, field: null, code: 'company_stopped', detail, value: null }
+    await route.fulfill({ response, json: isStopped ? { ...body, problems: [problem], to_confirm: [] } : body })
+  })
+  await someone.goes(address)
+  await page.getByRole('button', { name: 'Rever' }).first().click()
+  await portal.first().waitFor()
+  isStopped = false
+  await comesBack()
+  await portal.first().waitFor({ state: 'detached' })
+  // It was refused, and nobody could read the company after that.
+  await page.getByRole('button', { name: 'Rever' }).first().click()
+  await someone.title(REVIEW)
+  await page.waitForTimeout(1_600)
+  let isDown = true
+  await page.route(`**${company}`, (route) => (isDown ? route.abort() : route.continue()))
+  await page.route('**/issue', (route) => route.fulfill(refusal('company_stopped')))
+  const wasLost = page.waitForEvent('requestfailed', (it) => new URL(it.url()).pathname === company)
+  await page.getByRole('button', { name: ISSUE, exact: true }).click()
+  await portal.waitFor()
+  await wasLost
+  isDown = false
+  await comesBack()
+  await portal.waitFor({ state: 'detached' })
+  await page.getByRole('button', { name: ISSUE, exact: true }).waitFor()
   await someone.leaves()
 })

@@ -153,8 +153,9 @@ function Fresh({ id, of, wasLost }: ScreenProps) {
     }
   }
   const [loaded, reload] = useLoaded<Subject>(`receive ${id}`, () => read((shelf.payments.get(id)?.lines ?? []).map((it) => it.document)))
-  useOnceOpen(() => {
-    if (loaded.is === 'failed' && isOfStopped(loaded.refusal)) void reload()
+  const wasStopped = loaded.is === 'failed' && isOfStopped(loaded.refusal)
+  useOnceOpen(wasStopped, () => {
+    if (wasStopped) void reload()
   })
   /** There was something to receive when they arrived, and by now there isn't. */
   const [over, setOver] = useState<Over | null>(null)
@@ -447,7 +448,7 @@ function Receive({ id, of, series, subject: start, wasLost, onBack, read, onOver
   const isBusy = phase !== 'ready' || isLooking
   const failure = checked.is === 'failed' ? checked.refusal : null
   const isStopped = details.stopped || isOfStopped(refusal) || isOfStopped(unknown) || isOfStopped(failure)
-  useOnceOpen(() => {
+  useOnceOpen(isOfStopped(refusal) || isOfStopped(failure), () => {
     if (isOfStopped(refusal)) setRefusal(null)
     if (isOfStopped(failure)) void checkAgain()
   })

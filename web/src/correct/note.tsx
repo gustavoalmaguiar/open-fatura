@@ -3,7 +3,7 @@
 // wants something else deletes it and answers again. If someone corrects the same invoice first, nothing goes out until
 // the person says that they saw it.
 import { useEffect, useState } from 'react'
-import { isOfStopped, useOnceOpen, usePlaceOf } from '../company/place.tsx'
+import { isOfStopped, saysStopped, useOnceOpen, usePlaceOf } from '../company/place.tsx'
 import * as requests from '../contract/requests.ts'
 import type { Decimal, Draft, DraftCheck, FieldProblem, Problem, Warning } from '../contract/types.ts'
 import { ofDraft, Paper } from '../document/paper.tsx'
@@ -66,9 +66,9 @@ export function NoteScreen({ draft, check, known, kind, wasLost, onReload }: Pro
   const detailsOf = (code: Warning) => [...check.warnings, ...found].filter((it) => it.code === code).map((it) => it.detail)
   const mustSee = isChanged && !hasSeen
   useEffect(() => setConfirmed(new Set()), [check.fingerprint])
-  useOnceOpen(() => {
+  useOnceOpen(isOfStopped(refusal) || saysStopped(check), () => {
     if (isOfStopped(refusal)) setRefusal(null)
-    if (check.problems.some((it) => it.code === 'company_stopped')) void onReload()
+    if (saysStopped(check)) void onReload()
   })
   if (!corrects) return null
 

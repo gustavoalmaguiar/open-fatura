@@ -74,7 +74,7 @@ export function Review({ draft, wasLost: isInAddress }: Props) {
   /** What only issuing found. */
   const [toConfirmToo, setToConfirmToo] = useState<FieldProblem[]>([])
   const [mustConfirm, setMustConfirm] = useState(false)
-  useOnceOpen(() => {
+  useOnceOpen(isOfStopped(refusal) || isOfStopped(unknown), () => {
     if (isOfStopped(refusal)) setRefusal(null)
     if (isOfStopped(unknown)) setUnknown({ is: 'unknown', problem: null, outdated: false })
   })
@@ -206,7 +206,8 @@ export function Review({ draft, wasLost: isInAddress }: Props) {
     return false
   }
 
-  const settle = async (outcome: Outcome, still: Still) => {
+  /** `hour` is of when it was asked: with a slow answer it could have gone out in the meantime. */
+  const settle = async (outcome: Outcome, still: Still, hour: string) => {
     if (outcome.is === 'issued') {
       const { document } = outcome
       const how = howItWentOut(reviewed, document, userCode)
@@ -221,7 +222,7 @@ export function Review({ draft, wasLost: isInAddress }: Props) {
     if (!still()) return
     if (outcome.is === 'unknown') {
       setLost(true, still)
-      const again = unknown ? t.review.stillUnknown(t.hour(Date.now() / 1000, details.time_zone)) : null
+      const again = unknown ? t.review.stillUnknown(hour) : null
       setStillUnknown(again)
       setUnknown(outcome)
       say(again)
@@ -292,6 +293,7 @@ export function Review({ draft, wasLost: isInAddress }: Props) {
       return document.getElementById(`confirm-${left[0]}`)?.focus()
     }
     const wasLost = draft.state.wasLost
+    const hour = t.hour(Date.now() / 1000, details.time_zone)
     setRefusal(null)
     setStillUnknown(null)
     setPhase('issuing')
@@ -301,7 +303,7 @@ export function Review({ draft, wasLost: isInAddress }: Props) {
     leaving.current = new AbortController()
     draft.setAsker(true)
     const outcome = await issueForSure(requestsOf(leaving.current.signal), wasLost)
-    await settle(outcome, still)
+    await settle(outcome, still, hour)
     // Whoever left already said it, and another screen may be asking by now.
     if (still()) draft.setAsker(false)
   }
