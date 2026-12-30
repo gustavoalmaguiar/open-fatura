@@ -447,6 +447,59 @@ async fn a_long_line_can_be_credited_in_full() {
     it.everything().await;
 }
 
+/// Someone else goes on correcting the same invoice. What a check says is all from one moment, or it would take from the
+/// invoice twice what the other one took.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_check_while_others_correct_the_invoice_adds_up() {
+    let mut it = notes(&[
+        ("1000", "1", "0", "NOR", "23"),
+        ("1000", "1", "0", "RED", "6"),
+    ])
+    .await;
+    let mut drafts = Vec::new();
+    for _ in 0..80 {
+        let lines = [(1, "1", "1"), (2, "1", "1")];
+        let (company, series) = (it.it.company.clone(), it.credit);
+        drafts.push(
+            company
+                .note(&mut it.it.app, series, it.invoice, &lines)
+                .await,
+        );
+    }
+    // In another series, so nobody waits for it.
+    let other = it.it.company.add_series(&mut it.it.app, "NC", "O").await;
+    let part = Uuid::now_v7();
+    it.save(other, part, returned(1, "2")).await.unwrap();
+    let issuing = tokio::spawn({
+        let (issuer, company) = (it.it.issuer.clone(), it.it.company.clone());
+        async move {
+            for draft in drafts {
+                company.issue(&issuer, draft).await.unwrap();
+            }
+        }
+    });
+    let (mut parts, mut all) = (0, 0);
+    while !issuing.is_finished() {
+        // Two units at 23%.
+        let checked = it.check(part).await;
+        assert_eq!(checked.problems, []);
+        assert_eq!(checked.totals.unwrap().gross, "2.46");
+        parts += 1;
+        let draft = Uuid::now_v7();
+        it.save(other, draft, ALL).await.unwrap();
+        let checked = it.check(draft).await;
+        // If the other one was faster, some line asks for too much.
+        if checked.problems.is_empty() {
+            let after = checked.invoice_after.unwrap();
+            assert_eq!((&*after.total, &*after.outstanding), ("0.00", "0.00"));
+            all += 1;
+        }
+    }
+    issuing.await.unwrap();
+    assert!(parts > 20 && all > 10, "{parts} {all}");
+    assert!(!it.it.is_stopped().await);
+}
+
 /// A note is cancelled, and never corrected.
 #[tokio::test]
 async fn a_note_over_a_note_is_never_saved() {

@@ -10,7 +10,10 @@ mod reading;
 #[path = "receipts/withholding.rs"]
 mod withholding;
 
-use common::{ADMIN, APP, CHECKS, IssueAsSeen, OWNER, Setup, Signing, issuer, message, setup};
+use common::{
+    ADMIN, APP, CHECKS, IssueAsSeen, OWNER, Setup, Signing, TELL_WHAT_IT_READ, issuer, message,
+    setup,
+};
 use open_fatura_motor::saft::SaftError;
 use open_fatura_motor::{Decimal, parse_decimal, to_cents};
 use open_fatura_servidor::{
@@ -2185,6 +2188,76 @@ async fn whoever_writes_a_note_knows_what_the_invoice_has_after_it() {
     let checked = check(note).await;
     assert!(checked.totals.is_some());
     assert_eq!(checked.invoice_after, None);
+}
+
+/// In the wrong kind of series, a correction of VAT would go the other way. Whoever sees an amount has to be able to
+/// trust it, so there is none until the lines are right.
+#[tokio::test]
+async fn a_note_with_something_wrong_in_its_lines_says_nothing_of_the_invoice() {
+    let mut it = receipts().await;
+    let company = it.it.company.clone();
+    let invoice = it.at_reduced_rate().await;
+    let debit = company.add_series(&mut it.it.app, "ND", "D").await;
+    let credit = company.add_series(&mut it.it.app, "NC", "N").await;
+    for (series, to, problem) in [
+        (credit, ("NOR", "23"), Some("other_kind_of_note")),
+        (debit, ("NOR", "23"), None),
+        (debit, ("ISE", "0"), Some("other_kind_of_note")),
+        (credit, ("ISE", "0"), None),
+        (credit, ("RED", "6"), Some("same_rate")),
+    ] {
+        let draft = it.vat_draft(series, &invoice, &[(1, to.0, to.1)]).await;
+        let check = it.it.issuer.check_draft(company.id, &company.ana, draft);
+        let check = check.await.unwrap();
+        let found: Vec<_> = check.problems.iter().map(|it| it.code.code()).collect();
+        assert_eq!(found, problem.into_iter().collect::<Vec<_>>());
+        assert_eq!(check.invoice_after.is_some(), problem.is_none(), "{to:?}");
+    }
+}
+
+/// `document_balance` reads all the notes of the invoice each time. However many debit notes there are, the check of
+/// another note asks for it once, as whoever reads the invoice.
+#[tokio::test]
+async fn the_check_of_a_note_works_out_what_is_owed_only_once() {
+    let mut it = receipts().await;
+    let company = it.it.company.clone();
+    let invoice = it.at_reduced_rate().await;
+    let debit = company.add_series(&mut it.it.app, "ND", "D").await;
+    let credit = company.add_series(&mut it.it.app, "NC", "N").await;
+    for _ in 0..3 {
+        it.correct_vat(debit, &invoice, &[(1, "NOR", "23")]).await;
+        it.correct_vat(credit, &invoice, &[(1, "RED", "6")]).await;
+        let more = company
+            .note(&mut it.it.app, debit, invoice.id, &[(2, "1", "1")])
+            .await;
+        it.issue_note(more).await.unwrap();
+    }
+    let draft = company
+        .note(&mut it.it.app, credit, invoice.id, &[(2, "1", "1")])
+        .await;
+    let mut admin = it.it.server.connect(ADMIN).await;
+    let count = "alter role open_fatura_app set track_functions = 'pl'";
+    admin.execute(count).await.unwrap();
+    let mut calls = Vec::new();
+    for asks in ["document", "check"] {
+        admin.execute("select pg_stat_reset()").await.unwrap();
+        let pool = it.it.server.pool_of(APP, 1).await;
+        let keys = Keys::from([(1, it.it.signing.key())]);
+        let signer = it.it.signing.program();
+        let issuer = Issuer::new(pool.clone(), keys, signer, common::producer());
+        let issuer = issuer.await.unwrap();
+        if asks == "document" {
+            let shown = issuer.document(company.id, &company.ana, invoice.id);
+            assert!(shown.await.unwrap().outstanding.is_some());
+        } else {
+            let check = issuer.check_draft(company.id, &company.ana, draft).await;
+            assert!(check.unwrap().invoice_after.is_some());
+        }
+        pool.execute(TELL_WHAT_IT_READ).await.unwrap();
+        let called = "select calls from pg_stat_user_functions where funcname = 'document_balance'";
+        calls.push(company.get::<i64>(&mut admin, called).await);
+    }
+    assert_eq!(calls, [1, 1]);
 }
 
 /// Notes of every kind, receipts and cancellations, in any order. [`Receipts::issue_note`] compares each one with what is

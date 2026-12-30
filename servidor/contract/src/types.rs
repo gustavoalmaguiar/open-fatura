@@ -1024,8 +1024,8 @@ pub struct DraftCheck {
     pub lines: Vec<LineAmounts>,
     /// `null` while they can't be calculated, and in a note with a line that asks for more than what is left.
     pub totals: Option<Totals>,
-    /// Only in a note. `null` in an invoice, without `totals`, and if what it corrects isn't an invoice that still
-    /// counts.
+    /// Only in a note. `null` in an invoice, without `totals`, and while there is a problem that can change it: in the
+    /// lines, in the series or in what the note corrects.
     pub invoice_after: Option<InvoiceAfter>,
 }
 

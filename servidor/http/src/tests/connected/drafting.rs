@@ -1176,15 +1176,21 @@ async fn a_draft_that_can_not_be_issued_says_why() {
     got.refuses(Request::IssueDraft, Code::SeriesClosed);
 }
 
-/// Gives this the first time that someone reads the draft, and `then` the next ones.
+/// Gives this the first time that someone reads the draft, and `then` the next ones. Whoever only reads can't write
+/// anything, so what says that it was read is a lock, which stays with the connection.
 async fn read_first(server: &Connected, first: &str, then: &str) {
     let mut owner = server.place.postgres.connect(OWNER).await;
     let change = format!(
-        "create sequence times_read;
-         grant usage on times_read to open_fatura_app;
-         alter function shown_draft_json rename to draft_now;
-         create function shown_draft_json(p_draft uuid) returns jsonb language sql volatile
-             return case nextval('times_read') when 1 then {first} else {then} end"
+        "alter function shown_draft_json rename to draft_now;
+         create function shown_draft_json(p_draft uuid) returns jsonb language plpgsql volatile as $$
+         declare
+             was_read boolean := exists (
+                 select from pg_locks where locktype = 'advisory' and objid = 1
+             );
+         begin
+             perform pg_try_advisory_lock(1);
+             return case when was_read then {then} else {first} end;
+         end $$"
     );
     owner.execute(AssertSqlSafe(change)).await.unwrap();
 }

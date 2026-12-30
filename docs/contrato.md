@@ -290,7 +290,7 @@ O ecrã parte de uma fatura e nunca copia valores. `getCorrectable` diz o que re
 
   De `outstanding` e `to_return`, um vem sempre a zero. Quanto de `to_return` é imposto retido não vem em nenhum campo: sabe-se quanto o cliente reteve na fatura, mas, numa nota de uma parte, nada diz quanto do que se devolve é desse imposto.
 
-  `invoice_after` vem `null` numa fatura, sem `totals` e quando o que se corrige foi anulado ou não é uma fatura. Um recibo passado entretanto muda estes valores e não muda `fingerprint`: ao emitir, o que conta é o que se lê do documento.
+  `invoice_after` vem `null` numa fatura e sempre que o valor pudesse não ser o certo: sem `totals`, e enquanto houver um problema nas linhas, na série ou no que se corrige. Se só faltar o motivo, a data ou a confirmação do preço sem IVA, já vem. Um recibo passado entretanto muda estes valores e não muda `fingerprint`: ao emitir, o que conta é o que se lê do documento.
 - **Se uma linha pedir mais do que resta, `totals` vem `null`**, em qualquer nota. O problema diz qual é a linha (`too_much_quantity`, `price_too_high` ou `too_much_value`).
 - **Um desconto que não chega a tirar um cêntimo é recusado** (`too_little`), e a nota não sai sem valor. Também acontece se as notas anteriores já levaram esse cêntimo. Uma linha que não tira mesmo nada, com o preço a zero, dá `changes_nothing`. Se voltarem unidades, a nota sai na mesma a 0,00 €.
 - **Se a pessoa devolver o que falta, o ecrã sugere `everything`.** Também o sugere quando ela escolhe uma parte: se o resto também for para devolver, mais vale ir já tudo.

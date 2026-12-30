@@ -603,8 +603,8 @@ export type DraftCheck = {
    */
   totals: Totals | null,
   /**
-   * Only in a note. `null` in an invoice, without `totals`, and if what it corrects isn't an invoice that still
-   * counts.
+   * Only in a note. `null` in an invoice, without `totals`, and while there is a problem that can change it: in the
+   * lines, in the series or in what the note corrects.
    */
   invoice_after: InvoiceAfter | null,
 };
