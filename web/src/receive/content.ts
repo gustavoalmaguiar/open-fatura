@@ -12,7 +12,7 @@ export type Paid = { key: string; how: PaymentMechanism | null; amount: string; 
 /** `other` when none of ours fits. In stamp duty there is no law to choose, but an item of its table: the one that we know, or another. */
 export type Reason = Law | 'insurance' | 'stamp' | 'other'
 /** The item for mediating insurance, except of life (Código do Imposto do Selo, Tabela Geral). */
-const INSURANCE = '22.2'
+export const INSURANCE = '22.2'
 /** `words` has the article of `other`, and `item` the code of `stamp`, where a comma is a dot written by a hand used to amounts. `isSure` answers `needsSure`. */
 /** `document` is empty until someone says which one, if there are several. `lawThen` is the one that the amount is of. */
 export type Kept = { key: string; document: string; amount: string; law: Reason | null; lawThen: Reason | null; words: string; item: string; isSure: boolean }
@@ -77,7 +77,13 @@ type Read = {
   isTooLong: boolean
 }
 
-export function contentOf(written: Written, { series, today, company, owedOf }: Around): Read {
+export function contentOf(written: Written, around: Around): Read {
+  const { withholdings: _, ...read } = readAll(written, around)
+  return read
+}
+
+/** Also what was withheld, while something else is missing. */
+export function readAll(written: Written, { series, today, company, owedOf }: Around): Read & { withholdings: ReceiptContent['withholdings'] } {
   const wrong: Wrong[] = []
   const amount = (text: string, at: string): Decimal => {
     const read = readNumber(text, CENTS)
@@ -117,7 +123,7 @@ export function contentOf(written: Written, { series, today, company, owedOf }: 
     series_id: series, date: null, lines, payments, withholdings, waives_withholding: withheld === 'waived' || (withheld === 'yes' && written.alsoWaived), seen: null, confirmed: [],
   }
   const isTooLong = new TextEncoder().encode(JSON.stringify(content)).length > MOST_BYTES
-  return { content: wrong.length === 0 && !isTooLong ? content : null, wrong, isTooLong }
+  return { content: wrong.length === 0 && !isTooLong ? content : null, wrong, withholdings, isTooLong }
 }
 
 /** What goes out is what the check showed: its day, its amounts and what was still missing. */

@@ -4,7 +4,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { isOfStopped, useOnceOpen, useOpen, usePlaceOf } from '../company/place.tsx'
 import * as requests from '../contract/requests.ts'
-import type { DocumentLine, DraftLine, FieldProblem, Problem, Warning } from '../contract/types.ts'
+import type { Decimal, DocumentLine, DraftLine, FieldProblem, PaymentMechanism, Problem, Warning, WithholdingKind } from '../contract/types.ts'
+import { HowPaid } from '../document/how-paid.tsx'
 import { ofDraft, Paper, type Part } from '../document/paper.tsx'
 import { isSameAmount, withCents } from '../numbers.ts'
 import { Button } from '../parts/button.tsx'
@@ -20,10 +21,12 @@ import { Confirm, withIt } from './confirm.tsx'
 import { contentOf } from './content.ts'
 import { customerDetails } from './customer.tsx'
 import { Doubt, Stopped, Tried, Unreadable, type Unknown } from './doubt.tsx'
-import { at, oddsOf } from './found.ts'
+import { at, oddsOf, unsaidOf } from './found.ts'
 import { issueForSure, type IssueRequests, type Outcome } from './issuing.ts'
 import { useDoubts, useHistory } from './last.ts'
 import type { OpenDraft } from './open.ts'
+import { partOf } from './received.ts'
+import { PayThat } from './received-part.tsx'
 import { differences, howItWentOut, type Reviewed } from './reviewed.ts'
 import { againstLast } from './totals.tsx'
 
@@ -55,8 +58,13 @@ type Props = {
 const NOT_SENT = { ok: false, problem: null, outdated: false } as const
 
 export function Review({ draft, wasLost: isInAddress }: Props) {
-  const { company, login, userCode, ask, askOnce, look, details, shelf, reload } = usePlaceOf()
+  const { company, login, userCode, ask, askOnce, look, details, paidSeries, shelf, reload } = usePlaceOf()
   const state = useOpen(draft)
+  const asksHow = paidSeries.length > 0
+  // These change while it's being issued: the address says that someone asked, and the company can be read again. Reading the invoice again
+  // because of that would give up what is being asked, so `read` only looks at what they are when it runs.
+  const latest = useRef({ isInAddress, asksHow })
+  latest.current = { isInAddress, asksHow }
   const { id } = draft
   const [reviewed, setReviewed] = useState<Reviewed | null>(null)
   /** What is no longer as the person saw it. It has to be seen before anything is issued. */
@@ -112,8 +120,23 @@ export function Review({ draft, wasLost: isInAddress }: Props) {
     setFailure(null)
     const still = reading.begin()
     await draft.settle()
-    // Something is in the way of saving, and it's there that the person sees what.
-    if (draft.state.saving.is !== 'saved') {
+    // Something is in the way of saving, and it's there that the person sees what. How it was paid is only in the page where they said it,
+    // so whoever loads this one says it again, unless someone already asked to issue it. What they said has to make sense however they came
+    // here: the browser goes forward without pressing any button of ours, and the server knows nothing of it.
+    const isInTheWay = (gross: Decimal | null) => {
+      if (draft.state.saving.is !== 'saved') {
+        if (draft.state.saving.is === 'conflict') draft.goTo = at.conflict
+        return true
+      }
+      const { current: now } = latest
+      const wasAsked = now.isInAddress || draft.state.wasLost
+      const unsaid = unsaidOf(draft.state.written, gross, now.asksHow && !wasAsked, draft.state.asksSeries)
+      if (!unsaid) return false
+      draft.setTried(true)
+      draft.goTo = unsaid.at
+      return true
+    }
+    if (isInTheWay(draft.state.checked?.check.totals?.gross ?? null)) {
       still(edit)
       return null
     }
@@ -136,6 +159,11 @@ export function Review({ draft, wasLost: isInAddress }: Props) {
       }
       if (content.ok && check.ok && content.body.fingerprint === check.body.fingerprint) {
         draft.saver.take(content.body)
+        // Someone else took it out, or answered another thing, while this was being read.
+        if (isInTheWay(check.body.totals?.gross ?? null)) {
+          still(edit)
+          return null
+        }
         if (check.body.problems.length > 0) {
           draft.setTried(true)
           draft.recordChanged()
@@ -212,9 +240,12 @@ export function Review({ draft, wasLost: isInAddress }: Props) {
       const { document } = outcome
       const how = howItWentOut(reviewed, document, userCode)
       shelf.drop(id)
+      const part = shelf.parts.get(id)
       still(() => {
         shelf.arrival = { id, how }
-        go({ at: 'document', company, id }, 'replace')
+        // What they already have in hand comes next, unless there is something to read first in the page of the invoice.
+        if (!part || how === 'different' || isSameAmount(document.outstanding, '0')) return go({ at: 'document', company, id }, 'replace')
+        go({ at: 'receive', company, id: part.receipt, of: [id], wasLost: false }, 'replace')
       })
       return
     }
@@ -252,7 +283,9 @@ export function Review({ draft, wasLost: isInAddress }: Props) {
   // still there, so nothing went out. It's a question again, and it can be of someone else.
   const wasTried = isInAddress && !state.wasLost && !unknown
   // Nobody knows if this is still a question.
-  const title = unknown ? t.review.unknown : t.review.title
+  const isPaid = (reviewed?.draft.payments.length ?? 0) > 0
+  const part = partOf(state.written.received)
+  const title = unknown ? t.review.unknown : isPaid ? t.received.title : t.review.title
   if (!reviewed || !isReady) {
     return (
       <main className="page narrow">
@@ -270,6 +303,8 @@ export function Review({ draft, wasLost: isInAddress }: Props) {
   const { customer, lines } = reviewed.draft
   const warnings = [...check.warnings, ...toConfirmToo.filter((it) => !check.warnings.some((other) => other.code === it.code))]
   const toConfirm = [...new Set([...check.to_confirm, ...toConfirmToo.map((it) => it.code as Warning)])]
+  /** The invoice that this money may be of. */
+  const thatOne = [...check.warnings, ...toConfirmToo].find((it) => it.code === 'may_pay_invoice')?.value ?? null
   const left = [...(changes && !hasSeen ? ['changed'] : []), ...toConfirm.filter((it) => !confirmed.has(it))]
 
   const requestsOf = (left: AbortSignal): IssueRequests => ({
@@ -429,6 +464,23 @@ export function Review({ draft, wasLost: isInAddress }: Props) {
         dayValue={(text) => (isOdd(at.date) ? <mark>{text}</mark> : text)}
       />
 
+      <HowPaid
+        payments={reviewed.draft.payments.flatMap((it) => {
+          const amount = it.amount ?? check.to_receive
+          const mechanism = it.mechanism as PaymentMechanism | null
+          return amount === null || mechanism === null ? [] : [{ mechanism, amount, date: it.date ?? check.date }]
+        })}
+        withholdings={reviewed.draft.withholdings.flatMap((it) => (it.kind === null || it.description === null || it.amount === null ? [] : [{ kind: it.kind as WithholdingKind, description: it.description, amount: it.amount }]))}
+        waives={reviewed.draft.waives_withholding}
+        isMbWay={state.written.received?.is === 'all' && state.written.received.ways.some((it) => it.how === 'OU' && !it.isRare)}
+      />
+      {part !== null && <p>{t.received.next(part)}</p>}
+      {asksHow && state.written.received === null && (
+        <Notice>
+          <p>{t.received.forgotten}</p>
+        </Notice>
+      )}
+
       <p>{t.review.forever}</p>
       <p className="soft">{t.review.number}</p>
 
@@ -466,6 +518,7 @@ export function Review({ draft, wasLost: isInAddress }: Props) {
             <p>{t.review.askAboutVat}</p>
           </div>
         )}
+        {!isBusy && !unknown && thatOne && <PayThat number={thatOne} customer={reviewed.draft.customer?.id ?? null} />}
         {toConfirm.map((it) => (
           <Confirm
             key={it}

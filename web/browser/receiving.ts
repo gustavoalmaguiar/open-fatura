@@ -147,7 +147,7 @@ test('a person keeps a waiver for a part, and the customer keeps tax of the othe
   assert.deepEqual([await waives.isChecked(), await page.getByText('O cliente descontou-lhe imposto').count()], [false, 0])
   await page.getByText('Só para quem trabalha por conta própria ou recebe rendas, e prevê receber no ano menos do que o limite da isenção de IVA. Não serve para comissões.').waitFor()
   await page.getByText('Também para despesas com documento, pagas a terceiros por conta deste cliente.').waitFor()
-  await page.getByText('Se marcar, o recibo leva a frase que a lei manda: «Sem retenção, nos termos do n.º 1 do artigo 101.º-B do Código do IRS.»').waitFor()
+  await page.getByText('Se marcar, o documento leva a frase que a lei manda: «Sem retenção, nos termos do n.º 1 do artigo 101.º-B do Código do IRS.»').waitFor()
   await waives.check()
   await page.getByText(LIMIT).waitFor()
   // It's a box, and not a question, so nothing sends them to an answer that isn't there.

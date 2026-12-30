@@ -52,11 +52,13 @@ export function Notices({ draft, state, refusal, cannotReview, shown, onReview, 
         <Refused problem={saving.problem} onRetry={() => void draft.saver.retry()} />
       )}
       {saving.is === 'conflict' && (
-        <Conflict key={saving.theirs.revision} written={written} theirs={saving.theirs} fields={saving.fields} onChoose={(it) => void draft.saver.choose(it)} />
+        <div id={at.conflict} tabIndex={-1}>
+          <Conflict key={saving.theirs.revision} written={written} theirs={saving.theirs} fields={saving.fields} onChoose={(it) => void draft.saver.choose(it)} />
+        </div>
       )}
       {state.joinedFrom && saving.is !== 'conflict' && (
         <Notice look="plain">
-          <p role="status">{t.draft.joined(whoChanged(state.joinedFrom.draft, userCode), state.joinedFrom.fields)}</p>
+          <p role="status">{t.draft.joined(whoChanged(state.joinedFrom.draft, userCode), state.joinedFrom.fields, state.asksReceived)}</p>
           <Button look="link" onClick={() => draft.dismissJoined()}>
             {t.draft.dismiss}
           </Button>
@@ -73,7 +75,7 @@ export function Notices({ draft, state, refusal, cannotReview, shown, onReview, 
           </h2>
           <ul>
             {shown.map((it) => (
-              <li key={it.at}>
+              <li key={it.at + it.text}>
                 <Button look="link" onClick={() => onGo(it.at)}>
                   {it.text}
                 </Button>

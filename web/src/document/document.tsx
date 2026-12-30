@@ -12,6 +12,8 @@ import { References } from '../correct/correct.tsx'
 import { isSameAmount } from '../numbers.ts'
 import { Button } from '../parts/button.tsx'
 import { Link } from '../parts/link.tsx'
+import { useFocusNext } from '../parts/focus.ts'
+import { useAskBeforeLeaving } from '../parts/leaving.ts'
 import { useLoaded } from '../parts/loaded.ts'
 import { Notice, Refused } from '../parts/problem.tsx'
 import { Loading, Title } from '../parts/title.tsx'
@@ -21,6 +23,7 @@ import { t } from '../texts/index.ts'
 import { replaceIt } from '../correct/cancel.tsx'
 import { InPlaceOf } from '../replace/next.tsx'
 import { sameSale, useRepeat } from '../draft/repeat.ts'
+import { HowPaid } from './how-paid.tsx'
 import { ofDocument, Paper } from './paper.tsx'
 import { Download } from './download.tsx'
 
@@ -76,6 +79,7 @@ function Shown({ document, arrival, onReload }: ShownProps) {
   // What has another one in its place takes no more notes, and isn't cancelled before that one.
   const canCorrect = canWrite && !details.stopped && !cancellation && !replaced_by
   const attempt = useAttempt(document.id)
+  const settled = useSettled(document)
   const note = kind === 'NC' || kind === 'ND' ? t.company.kinds[kind] : null
   return (
     <main className="page narrow">
@@ -99,6 +103,7 @@ function Shown({ document, arrival, onReload }: ShownProps) {
         <Notice look="bad" title={t.company.cancelled}>
           <p>{text.cancelled(t.day(cancellation.system_entry_date.slice(0, 10) as Day), cancellation.reason)}</p>
           {repeat && <p>{text.afterCancelled}</p>}
+          {repeat && kind === 'FR' && <p>{t.received.ifKept(onlyAmount(document))}</p>}
         </Notice>
       )}
       {corrects && (
@@ -129,10 +134,10 @@ function Shown({ document, arrival, onReload }: ShownProps) {
           </p>
         </Notice>
       )}
-      {isInvoice(document) && !cancellation && <Notes id={document.id} isReplaced={replaced_by !== null} />}
-      {!cancellation && document.outstanding !== null && <Settled document={document} />}
+      {isInvoice(document) && !cancellation && <Notes document={document} />}
+      {!cancellation && document.outstanding !== null && <Settled document={document} arrival={arrival} settled={settled} />}
 
-      <Download isPrinted={document.original_printed} print={(setHeld) => askMine((entry, signal) => requests.printDocument(entry, company, document.id, signal), { setHeld })} onReload={onReload} />
+      <Download isPrinted={document.original_printed} isSecond={settled.canRegister && settled.part !== null && settled.hasNone} print={(setHeld) => askMine((entry, signal) => requests.printDocument(entry, company, document.id, signal), { setHeld })} onReload={onReload} />
 
       <Paper
         label={text.label}
@@ -142,6 +147,7 @@ function Shown({ document, arrival, onReload }: ShownProps) {
         totals={document.totals}
         day={document.date}
       />
+      <HowPaid payments={document.payments} withholdings={document.withholdings} waives={document.waives_withholding} />
       <p className="soft">
         {text.by(details.name, document.user_code, moment(document.system_entry_date))}
         {'. '}
@@ -164,17 +170,43 @@ function Shown({ document, arrival, onReload }: ShownProps) {
   )
 }
 
-/** What has no receipt yet, the receipts that there are, and the way to another one. */
-function Settled({ document }: { document: Document }) {
-  const { company, ask, canWrite, details, shelf } = usePlaceOf()
-  const asked = useSyncExternalStore(shelf.subscribe, () => shelf.receiptOf([document.id])?.id ?? null)
-  const attempt = useAttempt(asked ?? '')
-  const [loaded] = useLoaded(`receipts ${document.id}`, () =>
+/** What came in, if it was in one way. Nobody adds them up here. */
+const onlyAmount = ({ payments: [first, ...more] }: Document) => (more.length > 0 ? null : (first?.amount ?? null))
+
+/** What came in of an invoice, as the server and this page know it. */
+function useSettled(document: Document) {
+  const { ask, canWrite, company, details, shelf } = usePlaceOf()
+  const isAsked = !document.cancellation && document.outstanding !== null
+  const [loaded, reload] = useLoaded(isAsked ? `receipts ${document.id}` : null, () =>
     ask((entry) => requests.listReceipts(entry, company, { customer_id: null, document_id: document.id, after: null, limit: null })),
   )
+  const [part, setPart] = useState(() => shelf.parts.get(document.id) ?? null)
   const receipts = (loaded.body?.items ?? []).filter((it) => !it.is_cancelled)
+  const isLeft = isAsked && !isSameAmount(document.outstanding, '0')
+  // Only this page knows that it came in.
+  useAskBeforeLeaving(() => isLeft && part !== null)
+  return {
+    receipts, isLeft, part, reload, failed: loaded.is === 'failed',
+    /** Nobody registered anything of it. */
+    hasNone: loaded.is === 'ready' && receipts.length === 0,
+    canRegister: isLeft && canWrite && !details.stopped,
+    forget: () => {
+      shelf.parts.delete(document.id)
+      setPart(null)
+    },
+  }
+}
+
+/** What has no receipt yet, the receipts that there are, and the way to another one. */
+function Settled({ document, arrival, settled }: Pick<ShownProps, 'document' | 'arrival'> & { settled: ReturnType<typeof useSettled> }) {
+  const { company, shelf, paidSeries, userCode } = usePlaceOf()
+  const { receipts, isLeft, part, hasNone, canRegister } = settled
+  const focusNext = useFocusNext()
+  const asked = useSyncExternalStore(shelf.subscribe, () => shelf.receiptOf([document.id])?.id ?? null)
+  const attempt = useAttempt(asked ?? '')
   const { outstanding, to_return, withheld } = document
-  const isLeft = !isSameAmount(outstanding, '0')
+  // They asked for it from a page that loaded again since then, so nobody knows if a part of it came in.
+  const wasForgotten = paidSeries.length > 0 && document.kind === 'FT' && document.user_code === userCode && arrival !== null && !part && !shelf.notPaid.has(document.id)
   const text = t.receive
   return (
     <section className="settled" aria-label={text.receipts}>
@@ -185,21 +217,60 @@ function Settled({ document }: { document: Document }) {
           </p>
         </Notice>
       )}
+      {/* Somebody else may have registered it meanwhile, so nobody hears that it's missing before the receipts are here. */}
+      {isLeft && part && settled.failed && (
+        <Notice>
+          <p>{t.received.cannotTell(part.amount)}</p>
+          <p className="actions">
+            <Button onClick={() => void settled.reload()}>{t.common.retry}</Button>
+          </p>
+        </Notice>
+      )}
+      {isLeft && part && hasNone && (
+        <Notice>
+          <p>{t.received.leftToDo(document.document_number, part.amount)}</p>
+        </Notice>
+      )}
+      {isLeft && wasForgotten && hasNone && (
+        <Notice look="plain">
+          <p>{t.received.registerNow}</p>
+        </Notice>
+      )}
       {isLeft && outstanding !== null && <p>{text.left(outstanding)}</p>}
       {receipts.length > 0 && (
         <>
-          <p className="soft">{text.already(receipts.length)}</p>
+          <p className="soft" id="has-receipts" tabIndex={-1}>
+            {text.already(receipts.length)}
+          </p>
           <Receipts items={receipts} />
         </>
+      )}
+      {isLeft && part && receipts.length > 0 && (
+        <Notice>
+          <p>{t.received.maybeThat(receipts.length, part.amount)}</p>
+          <p className="actions">
+            <Button
+              onClick={() => {
+                settled.forget()
+                // The button goes away with what it's about.
+                focusNext('has-receipts')
+              }}
+            >
+              {t.received.itIs}
+            </Button>
+          </p>
+        </Notice>
       )}
       {to_return !== null && !isSameAmount(to_return, '0') && (
         <p>
           {text.toReturn(to_return)} {withheld !== null && t.correct.note.after.withheld(withheld)}
         </p>
       )}
-      {isLeft && canWrite && !details.stopped && (
+      {canRegister && (
         <p className="actions">
-          <Button onClick={() => go({ at: 'receive', company, id: crypto.randomUUID(), of: [document.id], wasLost: false })}>{text.title}</Button>
+          <Button look={part && hasNone ? 'main' : 'neutral'} onClick={() => go({ at: 'receive', company, id: part?.receipt ?? crypto.randomUUID(), of: [document.id], wasLost: false })}>
+            {part && hasNone ? t.received.register(part.amount) : text.title}
+          </Button>
         </p>
       )}
     </section>
@@ -207,7 +278,8 @@ function Settled({ document }: { document: Document }) {
 }
 
 /** What already changed this invoice, and whether anything is left. */
-function Notes({ id, isReplaced }: { id: string; isReplaced: boolean }) {
+function Notes({ document }: { document: Document }) {
+  const { id, kind, replaced_by } = document
   const { company, ask, canWrite, details } = usePlaceOf()
   const [loaded] = useLoaded(`notes ${id}`, () => ask((entry) => requests.getCorrectable(entry, company, id)))
   const it = loaded.body
@@ -217,7 +289,8 @@ function Notes({ id, isReplaced }: { id: string; isReplaced: boolean }) {
       <References items={it.notes} />
       {/* Everything was credited and nothing came back, so the sale may have no invoice. The new one has to say which one it
           replaces (Ofício-Circulado n.º 25131/2026, 66). */}
-      {it.credited && !isReplaced && it.lines.some((line) => leftOf(line) !== null) && (
+      {it.credited && kind === 'FR' && it.lines.some((line) => leftOf(line) !== null) && <p>{t.received.ifCredited(onlyAmount(document))}</p>}
+      {it.credited && kind !== 'FR' && !replaced_by && it.lines.some((line) => leftOf(line) !== null) && (
         <>
           <p>{t.document.afterCredited}</p>
           {canWrite && !details.stopped && (

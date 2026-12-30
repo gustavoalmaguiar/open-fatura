@@ -5,6 +5,7 @@ import { test } from 'node:test'
 import { examples, problems } from '../contract/examples.ts'
 import type { Code, Draft, Problem, SaveDraft } from '../contract/types.ts'
 import { contentOf, emptyDraft, isSameContent, newKey, repeated, whose, writtenFrom, type Line, type Written } from './content.ts'
+import { newWay, paidOf, type Received } from './received.ts'
 import { Saver, type Requests } from './saver.ts'
 
 const example = examples.getDraft.answer as Draft
@@ -396,4 +397,79 @@ test('a customer record that was corrected shows, without being a change of the 
   assert.ok(customer.is === 'record' && customer.customer.address === 'Rua Nova, 2')
   assert.equal(saver.isDirty, false)
   assert.equal(saver.state.joinedFrom, null)
+})
+
+test('the same amount written in another way is not another answer', () => {
+  const of = (amount: string | null) => ({ payments: [{ mechanism: 'NU', amount, date: null }], withholdings: [], waives_withholding: false }) as const
+  const read = contentOf(writtenFrom(example))
+  assert.ok(isSameContent({ ...read, ...of('60') }, { ...read, ...of('60.00') }))
+  assert.ok(!isSameContent({ ...read, ...of('60') }, { ...read, ...of('61') }))
+  assert.ok(!isSameContent({ ...read, ...of('60') }, { ...read, ...of(null) }))
+})
+
+test('what two people say of how it was paid is never replaced in silence', async () => {
+  const paidIn = (how: 'NU' | 'CD'): Received => ({ is: 'all', ways: [newWay(how)], withheld: null, alsoWaived: false, kept: [] })
+  const all = {
+    nothing: null, 'not yet': { is: 'not_yet' }, part: { is: 'part', amount: '50' }, cash: paidIn('NU'), card: paidIn('CD'),
+    // Someone chose another series, and an invoice has nothing else to say of it.
+    'other series': null,
+  } satisfies Record<string, Received | null>
+  type Said = keyof typeof all
+  const says = (written: Written, said: Said): Written => {
+    const received = all[said]
+    const { paid, wrong } = paidOf(received, { today: '2026-12-30' as never, company: { nif: '599999993' } })
+    const series_id = received?.is === 'all' ? 'receipts' : said === 'other series' ? 'other' : 'invoices'
+    return { ...written, series_id, paid, received, wrongReceived: wrong }
+  }
+  const nameOf = ({ received }: Written) => (received?.is !== 'all' ? (received?.is ?? null) : received.ways.map((it) => it.how).join())
+  // What this person read, what they say, and what comes of what somebody else saved meanwhile.
+  type Comes = 'mine' | 'theirs' | 'ask'
+  const theirs = ['nothing', 'cash', 'card', 'other series'] as const
+  const table: [Said, Said, [Comes, Comes, Comes, Comes]][] = [
+    ['nothing', 'nothing', ['mine', 'theirs', 'theirs', 'theirs']],
+    ['nothing', 'not yet', ['mine', 'ask', 'ask', 'mine']],
+    ['nothing', 'part', ['mine', 'ask', 'ask', 'mine']],
+    ['nothing', 'cash', ['mine', 'mine', 'ask', 'ask']],
+    ['cash', 'cash', ['theirs', 'mine', 'theirs', 'theirs']],
+    ['cash', 'not yet', ['mine', 'mine', 'ask', 'ask']],
+    ['cash', 'part', ['mine', 'mine', 'ask', 'ask']],
+    ['cash', 'card', ['ask', 'mine', 'mine', 'ask']],
+  ]
+  const meets = async (read: Said, mine: Said, other: Said) => {
+    const server = new Server(null)
+    server.put(contentOf(says(writtenFrom(example), read)))
+    const saver = new Saver(server, server.draft!)
+    server.put(contentOf(says(writtenFrom(example), other)), 'rui')
+    if (mine !== read) saver.write(says(saver.state.written, mine))
+    // As the page does before it reviews. Coming back to it does the second one alone.
+    await saver.flush()
+    await saver.refresh()
+    await saver.retry()
+    return { server, saver }
+  }
+  for (const [read, mine, comes] of table) {
+    for (const [i, other] of theirs.entries()) {
+      const name = `read ${read}, says ${mine}, somebody else saved ${other}`
+      const expected = comes[i] as Comes
+      const nameOfMine = nameOf(says(writtenFrom(example), mine))
+      const nameOfTheirs = nameOf(says(writtenFrom(example), other))
+      const { server, saver } = await meets(read, mine, other)
+      if (expected !== 'ask') {
+        assert.equal(saver.state.saving.is, 'saved', name)
+        assert.equal(nameOf(saver.state.written), expected === 'mine' ? nameOfMine : nameOfTheirs, name)
+        assert.ok(isSameContent(contentOf(saver.state.written), contentOf(writtenFrom(server.draft!))), name)
+        continue
+      }
+      for (const choice of ['mine', 'theirs'] as const) {
+        const { server, saver } = await meets(read, mine, other)
+        const { saving } = saver.state
+        assert.ok(saving.is === 'conflict' && saving.fields.join() === 'series_id', `${name}: ${saving.is}`)
+        assert.equal(nameOf(saver.state.written), nameOfMine, name)
+        await saver.choose({ series_id: choice })
+        assert.equal(saver.state.saving.is, 'saved', name)
+        assert.equal(nameOf(saver.state.written), choice === 'mine' ? nameOfMine : nameOfTheirs, `${name}, chooses ${choice}`)
+        assert.ok(isSameContent(contentOf(saver.state.written), contentOf(writtenFrom(server.draft!))), name)
+      }
+    }
+  }
 })

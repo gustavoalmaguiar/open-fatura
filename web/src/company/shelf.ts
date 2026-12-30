@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // What is open in a company. It goes on being saved after the person goes to another screen, or to another company.
 import * as requests from '../contract/requests.ts'
-import type { Document, DocumentSummary, Draft, SaveProduct, SavedProduct } from '../contract/types.ts'
+import type { Decimal, Document, DocumentSummary, Draft, SaveProduct, SavedProduct } from '../contract/types.ts'
 import type { Written } from '../draft/content.ts'
 import { Creations } from '../draft/creations.ts'
 import { draftText } from '../draft/line-text.ts'
 import { OpenDraft } from '../draft/open.ts'
+import { partOf } from '../draft/received.ts'
 import type { HowItWentOut } from '../draft/reviewed.ts'
 import type { Seen, Written as Payment } from '../receive/content.ts'
 import type { Why, WhyNot } from '../route.ts'
@@ -47,6 +48,10 @@ export class Shelf implements Pending {
 
   /** What was written about payments that have no receipt yet, for whoever comes back. The server keeps no drafts of them. */
   readonly payments = new Map<string, Payment>()
+  /** The invoices of which only a part came in and still has no receipt, with the one that is for it. Nobody else knows of it. */
+  readonly parts = new Map<string, { receipt: string; amount: Decimal }>()
+  /** The invoices of which they said that nothing came in. Of the others that went out, this page may have forgotten what they said. */
+  readonly notPaid = new Set<string>()
   /**
    * What each document had when someone last wrote about a payment of it. Each visit has another receipt, and if
    * somebody else registered money since then, they have to say that they saw it, in whichever one they write.
@@ -94,6 +99,11 @@ export class Shelf implements Pending {
 
   /** It was issued, deleted, or has to be read again. */
   drop(id: string): void {
+    // What came in of it isn't in the draft nor in the document, so whoever finds that it went out still has to hear of it.
+    const received = this.#drafts.get(id)?.state.written.received ?? null
+    if (received?.is === 'not_yet') this.notPaid.add(id)
+    const amount = partOf(received)
+    if (amount !== null) this.parts.set(id, { receipt: crypto.randomUUID(), amount })
     this.#drafts.delete(id)
     this.#mark(id, null)
     this.#markUnsure(id, false)
@@ -120,7 +130,10 @@ export class Shelf implements Pending {
   /** The receipt went out, so what they wrote about it is of the past. */
   received(id: string, documents: readonly string[]): void {
     this.payments.delete(id)
-    for (const it of documents) this.owed.delete(it)
+    for (const it of documents) {
+      this.owed.delete(it)
+      this.parts.delete(it)
+    }
   }
 
   /** It was corrected or cancelled, so what was written about it is of the past. */

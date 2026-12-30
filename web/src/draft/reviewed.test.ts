@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { examples } from '../contract/examples.ts'
 import type { Document, DocumentLine, Draft, DraftCheck } from '../contract/types.ts'
-import { howItWentOut, isWhatWasReviewed, type Reviewed } from './reviewed.ts'
+import { differences, howItWentOut, isWhatWasReviewed, type Reviewed } from './reviewed.ts'
 
 const draft = examples.getDraft.answer as Draft
 const check = examples.checkDraft.answer as DraftCheck
@@ -64,6 +64,27 @@ test('anything else that goes in the document makes it another one', () => {
     { totals: { ...issued.totals, gross: '1' } },
   ]
   for (const change of changes) assert.equal(isWhatWasReviewed(reviewed, { ...issued, ...change }), false, JSON.stringify(change))
+})
+
+test('how it was paid is also what was reviewed', () => {
+  const one = { mechanism: 'TB', amount: '123.00', date: check.date } as const
+  const kept = { kind: 'IRS', description: 'artigo 101.º', amount: '23.00' } as const
+  // Without an amount or a day, it's all that there was to receive, on the day of the document.
+  const paid: Reviewed = {
+    draft: { ...reviewed.draft, payments: [{ mechanism: 'TB', amount: null, date: null }], withholdings: [kept] }, check: { ...check, to_receive: '123.0' },
+  }
+  const same = { ...issued, payments: [one], withholdings: [kept] }
+  assert.equal(isWhatWasReviewed(paid, same), true)
+  const changes: Partial<Document>[] = [
+    { payments: [] }, { payments: [one, one] }, { payments: [{ ...one, mechanism: 'NU' }] }, { payments: [{ ...one, amount: '122.99' }] }, { payments: [{ ...one, date: '2020-01-01' }] },
+    { withholdings: [] }, { withholdings: [{ ...kept, kind: 'IRC' }] }, { withholdings: [{ ...kept, amount: '1' }] }, { withholdings: [{ ...kept, description: 'outro' }] },
+    { waives_withholding: true },
+  ]
+  for (const change of changes) assert.equal(isWhatWasReviewed(paid, { ...same, ...change }), false, JSON.stringify(change))
+  const said = (after: Partial<Draft>) => differences(paid, { ...paid, draft: { ...paid.draft, ...after } })
+  assert.deepEqual(said({ payments: [{ mechanism: 'NU', amount: null, date: null }] }), ['Como foi pago'])
+  // The same thing, written by whoever chose it one by one.
+  assert.deepEqual(said({ payments: [{ mechanism: 'TB', amount: '123.0', date: check.date }] }), ['Os dados de uma ficha'])
 })
 
 test('a document that someone else issued first says so, even if it is the same', () => {
