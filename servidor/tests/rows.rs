@@ -250,8 +250,39 @@ async fn every_number_is_read_as_text() {
         ("receipt_payments", Some("payments")),
         ("receipt_withholdings", Some("withholdings")),
     ];
-    let one = "(select document from document_read(one)) from documents one";
+    // Everything else that has something of a document or of a receipt, and why its numbers don't matter here. A new
+    // table fails until someone says which of the two it is.
+    let not_in_the_hash = [
+        ("audit_log", "what happened, and not what the document says"),
+        ("drafts", "goes away when the document is issued"),
+        ("draft_lines", "goes away when the document is issued"),
+        ("cancellations", "has a hash of its own"),
+        ("receipt_cancellations", "has a hash of its own"),
+        ("document_sheets", "is text, and the document has its hash"),
+        ("receipt_sheets", "is text, and the receipt has its hash"),
+    ];
     let mut admin = it.server.connect(ADMIN).await;
+    // Also what only has something of one of their lines.
+    let tables = documents.iter().chain(&receipts).map(|it| it.0);
+    let tables = tables.collect::<Vec<_>>().join(",");
+    let linked = format!(
+        "select coalesce(array_agg(distinct it::text), '{{}}') from (
+             select conrelid::regclass as it from pg_constraint
+             where contype = 'f' and confrelid = any('{{{tables}}}'::regclass[])
+             union all select attrelid::regclass from pg_attribute join pg_class c on c.oid = attrelid
+             where c.relkind in ('r', 'p') and c.relnamespace = 'public'::regnamespace
+                 and attname in ('document_id', 'receipt_id')
+         ) as all_of_them"
+    );
+    let linked: Vec<String> = it.company.get(&mut admin, &linked).await;
+    let known = documents.iter().chain(&receipts).map(|it| it.0);
+    let known: Vec<_> = known.chain(not_in_the_hash.map(|it| it.0)).collect();
+    let unknown: Vec<_> = linked
+        .iter()
+        .filter(|it| !known.contains(&&***it))
+        .collect();
+    assert!(unknown.is_empty(), "is it in the hash? {unknown:?}");
+    let one = "(select document from document_read(one)) from documents one";
     let without_rules = "set session_replication_role = replica";
     admin.execute(without_rules).await.unwrap();
     for (tables, read, id) in [
@@ -266,6 +297,18 @@ async fn every_number_is_read_as_text() {
             );
             let columns: Vec<String> = it.company.get(&mut admin, &columns).await;
             assert!(!columns.is_empty(), "{table}");
+            // These can't be written as text by one column, or have no exact value.
+            let others = format!(
+                "select coalesce(string_agg(attname, ', '), '') from pg_attribute
+                 where attrelid = '{table}'::regclass and attnum > 0 and not attisdropped
+                     and atttypid in ('numeric[]'::regtype, 'real'::regtype, 'double precision'::regtype,
+                         'real[]'::regtype, 'double precision[]'::regtype, 'money'::regtype)"
+            );
+            let others: String = it.company.get(&mut admin, &others).await;
+            assert_eq!(
+                others, "",
+                "{table}: keep each number in a column of its own"
+            );
             // Any value will do, also where only a note or another kind of document has one.
             let filled = columns.iter().map(|it| format!("{it} = 1234.50"));
             let fill = format!(
