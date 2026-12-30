@@ -121,6 +121,40 @@ async fn found_after(it: &Setup, admin: &mut PgConnection, change: &str) -> Vec<
         .await
         .unwrap();
     assert_eq!(stopped, problems);
+    // Whoever makes the program reads the same, whatever is in the tables. These series weren't made by the command, that
+    // also writes in the log how each one was created.
+    let logged = format!(
+        "insert into audit_log (company_id, action, details)
+         select '{id}', 'created a series',
+             jsonb_build_object('series_id', s.id, 'kind', coalesce(s.kind, 'FT'), 'code', s.code)
+         from series s where s.company_id = '{id}'
+         returning id::text",
+        id = it.company.id
+    );
+    let logged: Vec<String> = sqlx::query_scalar(AssertSqlSafe(logged))
+        .fetch_all(&mut *admin)
+        .await
+        .unwrap();
+    let described = it.checker.describe(it.company.id, "599999993", 40).await;
+    let told = described
+        .unwrap()
+        .map_or(Vec::new(), |it| it.check.problems);
+    // One without a kind isn't as in that log, which wasn't there for the check.
+    let is_of_that_log = |it: &Option<String>| {
+        let text = it
+            .as_ref()
+            .filter(|it| it.ends_with(" isn't as it was created"));
+        text.is_some_and(|it| !problems.contains(it))
+    };
+    let told = told.into_iter().map(|it| it.said.text);
+    let told: Vec<_> = told.filter(|it| !is_of_that_log(it)).collect();
+    let expected: Vec<_> = problems.iter().cloned().map(Some).collect();
+    assert_eq!(told, expected, "{problems:?}");
+    sqlx::query("delete from audit_log where id::text = any($1)")
+        .bind(logged)
+        .execute(&mut *admin)
+        .await
+        .unwrap();
     problems
 }
 

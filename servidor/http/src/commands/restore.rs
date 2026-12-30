@@ -308,7 +308,7 @@ impl Terminal<'_> {
         check_whole(&copy, &keys, company.company)
             .await
             .map_err(halfway)?;
-        let kept = options.code_file.as_deref().map(Kept::new).transpose()?;
+        let kept = options.place_for_the_code().transpose()?;
         let asked = RestoredCopy {
             company: company.company,
             done_by: answers.done_by.trim(),

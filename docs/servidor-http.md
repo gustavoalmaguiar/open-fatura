@@ -187,6 +187,7 @@ Uma variável começada por `OPEN_FATURA_` que o programa não conheça é recus
 | `use-restored-copy` | [Põe a uso uma base de dados reposta de uma cópia](#repor-uma-cópia), com séries novas | `open_fatura_owner` e `open_fatura_checks` |
 | `recover-keys` | [Recupera as chaves públicas](#recuperar-as-chaves-públicas) que faltam em `OPEN_FATURA_KEYS` | `open_fatura_checks` |
 | `list-companies` | Mostra as empresas, quem lá trabalha, com que nome entra, e as que estão paradas, com os documentos alterados | `open_fatura_owner` |
+| `describe-stopped-company` | [Escreve num ficheiro o que se encontrou](#descrever-uma-empresa-parada) numa empresa parada, para quem produz o programa. Só lê | `open_fatura_owner` e `open_fatura_checks` |
 
 - **Ninguém pede nem mostra uma palavra-passe.** Um código aparece uma só vez, e só num terminal. Nada disto se escreve nos argumentos, que qualquer pessoa na mesma máquina consegue ver.
 - **O NIF não se corrige depois**, nem o código de utilizador. Se o último algarismo do NIF não for o esperado, o comando avisa antes de continuar.
@@ -197,7 +198,7 @@ Uma variável começada por `OPEN_FATURA_` que o programa não conheça é recus
 
 **Se a resposta se perder, corre o comando outra vez.** `create-company` não cria uma segunda empresa com o mesmo NIF: diz qual já existe. Se parou depois de criar a base de dados, com ou sem tabelas, acaba essa. Se houver uma base que não se consegue ler, não cria nenhuma empresa, porque ela pode já ter esse NIF. Se o que se perdeu foi o código, `invite-administrator`, com o mesmo código de utilizador, dá outro, e o anterior deixa de servir. `reset-access` também dá um código novo no lugar do anterior. `create-series` diz que a série já existe, e `expire-password` pode repetir-se sem mudar nada.
 
-**Como acabam:** com `0` se ficou feito, `1` se falhou, `2` se o comando está mal escrito, `3` se a empresa ou a série já existe, e então não fazem nada, e `4` se ficou feito, mas depois não foi possível guardar o código, escrever no ecrã ou juntar a empresa ao ficheiro de `OPEN_FATURA_COMPANIES`. Com `4`, lê o que diz antes de repetir: outro `reset-access` faz o código anterior deixar de servir. `list-companies --json` escreve a lista para outro programa a ler. Os caracteres que não se veem, ou que mudam a direção do texto, vão como `\u202e`.
+**Como acabam:** com `0` se ficou feito, `1` se falhou, `2` se o comando está mal escrito, `3` se a empresa ou a série já existe, ou se a empresa a descrever não está parada, e então não fazem nada, e `4` se ficou feito, mas depois não foi possível guardar o código, escrever no ecrã ou juntar a empresa ao ficheiro de `OPEN_FATURA_COMPANIES`. Com `4`, lê o que diz antes de repetir: outro `reset-access` faz o código anterior deixar de servir. `list-companies --json` escreve a lista para outro programa a ler. Os caracteres que não se veem, ou que mudam a direção do texto, vão como `\u202e`.
 
 **Sem ninguém a responder**, as respostas vão num ficheiro JSON e o código fica noutro, que o comando cria e só o dono lê:
 
@@ -234,6 +235,27 @@ open-fatura create-company --from empresa.json --yes --code-file codigo
 | Grava | A ligação cai a meio | Diz que não se sabe, e o que fazer |
 | Entrega | O ecrã desaparece depois de gravar, como com `\| head` | O código já está no ficheiro. Diz o que ficou feito e, sem ficheiro, como pedir outro código. Acaba com `4` |
 | Entrega | O código perde-se ou passa do prazo | Outro comando dá outro, e o anterior deixa de servir |
+
+### Descrever uma empresa parada
+
+Quem produz o programa tem de dizer o que aconteceu, e não vê a tua base de dados. `describe-stopped-company` pergunta a empresa e onde escrever, confere outra vez todos os documentos e escreve um ficheiro JSON, que só o dono lê. Precisa de `OPEN_FATURA_KEYS`. Não muda nada na base de dados: se encontrar uma diferença que ainda não estava gravada, di-lo no ficheiro e no ecrã, e é a verificação diária que a grava. Sem ninguém a responder, `--from` leva um ficheiro com `company` e `file`, e não há `--yes`, porque não há nada a confirmar.
+
+| O que leva | Em |
+|---|---|
+| A versão do formato, a do programa, a última migração das tabelas e a última que este programa conhece | `format`, `program`, `tables`, `known_tables` |
+| O NIF e o identificador da empresa, e a hora em que se escreveu, em UTC | `nif`, `company`, `at` |
+| Cada paragem por resolver, com o que a verificação escreveu. Das outras, só as datas | `open`, `closed` |
+| O que esta versão encontra agora, se já estava gravado e se a conferência chegou ao fim | `check` |
+| De cada documento nomeado: o número, a data, a hora, a versão da chave, se está completo e quantos campos tem que esta versão não conhece | `documents` |
+| De cada série: o tipo e o código com que foi criada, se está fechada, o último número, quantos documentos tem e a última assinatura, se a chave a confere. Se não confere, ou se falta a chave, di-lo em vez dela | `series` |
+| Se cada chave pública é a que a base de dados conhece, e quando se repôs uma cópia | `keys`, `restorations` |
+
+- **Não é o relato técnico que a lei pede.** Esse é quem produz o programa que o faz, e o ficheiro serve para ele o poder fazer. A empresa continua parada, e o ecrã diz o que há [entretanto](#sem-ninguém-pedir).
+- **Não leva nada dos clientes,** nem valores, artigos, motivos ou nomes de pessoas. Também não leva o nome da empresa.
+- **Só sai o que o programa escreve.** Um texto que não seja uma frase da verificação, ou um código que não seja aquele com que a série foi criada, vai a `null`. De um texto, ficam os números dos documentos que ele nomeia.
+- **O NIF de quem trabalha em nome individual é um dado dessa pessoa.** Entrega o ficheiro só a quem mantém o programa, por um meio em que confies, e guarda-o com a cópia da base de dados. **Nunca o ponhas num issue,** nem noutro sítio público.
+- **Só vem a primeira diferença de cada série,** como na verificação diária. Pode haver outras depois dela.
+- **Se as tabelas forem mais novas do que este programa,** ou um documento tiver campos que ele não conhece, uma versão mais nova escreveu nesta base de dados. O ecrã di-lo, e pede que se corra o comando com essa versão: o que esta dá por alterado pode estar certo.
 
 ### Outra empresa
 
@@ -497,7 +519,7 @@ O documento seguinte já sai com a chave nova, na mesma série. A chave pública
 
 ### Sem ninguém pedir
 
-Ao arrancar e uma vez por dia, confere os documentos de todas as empresas, apaga as sessões e tentativas antigas e os [ficheiros SAF-T](#o-ficheiro-saf-t) que ficaram de um programa que morreu. Se um documento foi alterado, a empresa pára e o motivo fica na base de dados, em `integrity_failures`. O mesmo acontece quase sempre se alguém abrir esse documento antes: [a exceção](base-de-dados.md#uma-chave-trocada-ou-um-documento-alterado) é uma chave que nunca foi registada. Os registos só ajudam a dar por isso mais cedo: `company ... is stopped`. Se a verificação não chegar ao fim, repete passados 15 minutos. O prazo de um dia conta-se desde a última vez, e não depende das horas do relógio.
+Ao arrancar e uma vez por dia, confere os documentos de todas as empresas, apaga as sessões e tentativas antigas e os [ficheiros SAF-T](#o-ficheiro-saf-t) que ficaram de um programa que morreu. Se um documento foi alterado, a empresa pára e o motivo fica na base de dados, em `integrity_failures`. O mesmo acontece quase sempre se alguém abrir esse documento antes: [a exceção](base-de-dados.md#uma-chave-trocada-ou-um-documento-alterado) é uma chave que nunca foi registada. Os registos só ajudam a dar por isso mais cedo: `company ... is stopped`, com o comando que [descreve a paragem](#descrever-uma-empresa-parada). Se a verificação não chegar ao fim, repete passados 15 minutos. O prazo de um dia conta-se desde a última vez, e não depende das horas do relógio.
 
 No fim, confere outra vez o que também conferiu ao abrir a empresa: que a base de dados tem a empresa dos seus documentos, e que as chaves em `OPEN_FATURA_KEYS` são as que ela conhece. Se não, só essa empresa deixa de abrir, com `company_unavailable`, e as outras continuam. Os registos dizem porquê, em `A base de dados ... não se pode usar`. O programa volta a tentar a cada minuto.
 
@@ -507,7 +529,7 @@ Conferir demora cerca de 13 segundos por cada 100 mil documentos, numa máquina 
 
 A verificação não tem um prazo, porque uma empresa grande pode demorar muito e tem de ser conferida até ao fim. Em vez disso, uma segunda ligação pergunta ao Postgres, a cada minuto, se a primeira ainda está a trabalhar. Se ele não responder ou já não a conhecer três vezes seguidas, a verificação desiste e volta a tentar.
 
-**Se uma empresa parar**, não emite nem anula, mas os outros documentos continuam a ver-se. Não apagues nada, guarda uma cópia da base de dados como está e avisa quem produz o programa. A lei só deixa voltar a usá-lo depois de o **produtor** fazer um relato técnico a identificar o que aconteceu ([Decreto-Lei n.º 28/2019](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Decreto_Lei_28_2019.pdf), artigo 11.º, n.º 2, alínea c)): quem instala não o pode fazer por ele. O relato envia-se à AT, pelo e-Balcão ([dúvida 4.5](duvidas-at.md)). O que é preciso repor está em [Encontrar alterações](base-de-dados.md#encontrar-alterações). Ainda não há um comando para voltar a abrir a empresa, e [a razão está no fim](#o-que-falta-ligar). Enquanto só houver documentos de formação, continua noutra base de dados e guarda esta como está.
+**Se uma empresa parar**, não emite nem anula, mas os outros documentos continuam a ver-se. Não apagues nada, guarda uma cópia da base de dados como está e avisa quem produz o programa, com o que o [`describe-stopped-company`](#descrever-uma-empresa-parada) escreve. A lei só deixa voltar a usá-lo depois de o **produtor** fazer um relato técnico a identificar o que aconteceu ([Decreto-Lei n.º 28/2019](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Decreto_Lei_28_2019.pdf), artigo 11.º, n.º 2, alínea c)): quem instala não o pode fazer por ele. O relato envia-se à AT, pelo e-Balcão ([dúvida 4.5](duvidas-at.md)). O que é preciso repor está em [Encontrar alterações](base-de-dados.md#encontrar-alterações). Ainda não há um comando para voltar a abrir a empresa, e [a razão está no fim](#o-que-falta-ligar). Enquanto só houver documentos de formação, continua noutra base de dados e guarda esta como está.
 
 **Depois da certificação, uma empresa parada continua a ter de passar faturas.** Pode passá-las no Portal das Finanças ([Decreto-Lei n.º 28/2019](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Decreto_Lei_28_2019.pdf), artigo 4.º-A, n.º 1) ou em impressos de uma tipografia autorizada, que depois se recuperam para o programa (artigo 4.º, n.º 4; [Despacho n.º 8632/2014](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf), 2.4). Lemos que os dois servem durante a paragem ([dúvida 4.10](duvidas-at.md)). O programa di-lo a quem tenta emitir, mas nessa altura é tarde para os preparar. Por isso, garante antes que cada empresa:
 
@@ -1036,6 +1058,7 @@ Todos os pedidos estão ligados. Falta ainda:
 
 - [os dados do produtor](#quem-produz-o-programa), sem os quais nada se emite;
 - um contacto de quem gere a instalação, configurado por quem a aloja, para o ecrã de entrada e as recusas que mandam falar com essa pessoa (`code_for_oneself`, `company_unavailable`, `company_stopped`, `key_reused`, `key_not_proved`). Por agora, os textos só dizem "quem gere esta instalação" ou "quem gere o programa";
+- um contacto de quem mantém o programa, que não seja público, para onde enviar a [descrição de uma empresa parada](#descrever-uma-empresa-parada);
 - quando uma empresa volta a abrir, gravar logo o que se escreveu entretanto. Por agora, só se grava ao mexer no rascunho, ao rever ou ao ir à lista;
 - avisar do mês também quando a descrição tem o número de um contrato ou de uma proposta. "Contrato n.º 11/2026 - dezembro", repetido em janeiro, não dá aviso nenhum;
 - experimentar os ecrãs com um gestor de palavras-passe a sério, com duas empresas onde a mesma pessoa tem o mesmo nome. Todas ficam no mesmo endereço, e ele pode propor numa a palavra-passe da outra. Se o fizer, juntar o NIF ao nome no campo que ele guarda não chega: ao entrar, devolvia os dois juntos, e o servidor só espera o nome;

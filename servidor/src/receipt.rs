@@ -372,7 +372,7 @@ impl Receipt {
 
     /// The same fields as in an invoice. The total also has what was withheld, as `GrossTotal` does (Portaria
     /// n.º 302/2016, annex I, 4.4.4.15.3). `previous` is the signature of the one before it in the series.
-    fn signed<'a>(&'a self, previous: Option<&'a str>) -> Option<SignedFields<'a>> {
+    pub(crate) fn signed<'a>(&'a self, previous: Option<&'a str>) -> Option<SignedFields<'a>> {
         Some(SignedFields {
             date: &self.date,
             system_entry_date: &self.system_entry_date,

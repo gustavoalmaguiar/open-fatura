@@ -26,9 +26,12 @@ Uso:
   open-fatura expire-password       Obriga alguém a mudar a palavra-passe quando entrar
   open-fatura use-restored-copy     Põe a uso uma base de dados reposta de uma cópia, com séries novas
   open-fatura list-companies        Mostra as empresas, quem lá trabalha e as que estão paradas
+  open-fatura describe-stopped-company
+                                    Escreve num ficheiro o que se encontrou numa empresa parada, para quem
+                                    produz o programa. Só lê
 
 O serve usa as contas open_fatura_app e open_fatura_checks, e o recover-keys só a segunda. Todos os outros
-usam open_fatura_owner.
+usam open_fatura_owner. O use-restored-copy e o describe-stopped-company também usam open_fatura_checks.
 
 Os que mudam alguma coisa fazem perguntas e pedem confirmação. Para os usar sem ninguém:
   --from <ficheiro>       As respostas, em JSON
@@ -44,8 +47,9 @@ Lê a configuração destas variáveis de ambiente:
   OPEN_FATURA_LISTEN    Onde espera pelos pedidos. Se faltar, 127.0.0.1:8080.
   OPEN_FATURA_SCREENS   A pasta com os ecrãs. Se faltar, não os serve.
   OPEN_FATURA_DATABASE  A base de dados, como postgres://localhost/open_fatura. Sem palavras-passe: ficam
-                        no ficheiro de palavras-passe do Postgres (PGPASSFILE). O recover-keys e o
-                        use-restored-copy também precisam de OPEN_FATURA_KEYS. Com a
+                        no ficheiro de palavras-passe do Postgres (PGPASSFILE). O recover-keys, o
+                        use-restored-copy e o describe-stopped-company também precisam de
+                        OPEN_FATURA_KEYS. Com a
                         OPEN_FATURA_ORIGIN, os comandos que dão um código dizem onde se usa.
   OPEN_FATURA_SIGNING   O socket do programa de assinatura.
   OPEN_FATURA_PRINTING  O programa que faz os PDF.
