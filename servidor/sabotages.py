@@ -2321,7 +2321,7 @@ SABOTAGES = [
     ("the same request sends twice", "servidor/src/sending.rs", "if seen.sent.iter().any(|it| it.id == id) {", "if false {", ["-p", "open-fatura-servidor", "--test", "sending"]),
     ("the identifier of one says something about another", "servidor/src/sending.rs", "if one_sent(&mut tx, id).await?.is_some() {", "if false {", ["-p", "open-fatura-servidor", "--test", "sending"]),
     ("sends what nobody saw", "servidor/src/sending.rs", "if seen.fingerprint != request.seen {", "if false {", ["-p", "open-fatura-servidor", "--test", "sending"]),
-    ("sends what changed while it was drawn", "servidor/src/sending.rs", "if !now.is_like(&before) || again.fingerprint != request.seen {", "if !now.is_like(&before) {", ["-p", "open-fatura-servidor", "--test", "sending"]),
+    ("sends what changed while it was drawn", "servidor/src/sending.rs", "if !now.is_like(&before) || again.fingerprint != agreed {", "if !now.is_like(&before) {", ["-p", "open-fatura-servidor", "--test", "sending"]),
     ("nobody sees that the message changed", "servidor/src/sending.rs", "sha256(&(id, &next, &problems", "sha256(&(id, &problems", ["-p", "open-fatura-servidor", "--test", "sending"]),
     ("a new address without asking", "servidor/src/sending.rs", "if next.is_new_address && !request.address_confirmed {", "if false {", ["-p", "open-fatura-servidor", "--test", "sending"]),
     ("what was refused makes an address known", "servidor/src/sending.rs", "and lower(email) = lower($2) and outcome is distinct from 'refused'", "and lower(email) = lower($2)", ["-p", "open-fatura-servidor", "--test", "sending"]),

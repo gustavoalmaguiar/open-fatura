@@ -436,6 +436,7 @@ impl Issuer {
             if seen.fingerprint != request.seen {
                 return Err(IssueError::EmailChanged);
             }
+            let agreed = seen.fingerprint;
             let Some(next) = seen.next else {
                 return Err(IssueError::CannotEmail(seen.problems));
             };
@@ -457,7 +458,7 @@ impl Issuer {
                 Ok(it) => it,
                 Err(problem) => return Err(refuse(tx, company, problem).await?),
             };
-            if !now.is_like(&before) || again.fingerprint != request.seen {
+            if !now.is_like(&before) || again.fingerprint != agreed {
                 // The start of the loop says what changed. This PDF is never given to anyone.
                 continue;
             }
