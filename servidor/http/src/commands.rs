@@ -1568,6 +1568,17 @@ mod tests {
         assert_eq!(serde_json::from_str::<[String; 1]>(&text).unwrap(), [name]);
     }
 
+    /// Whoever installs the program copies this file.
+    #[test]
+    fn the_example_of_the_guide_creates_a_company() {
+        let guide = include_str!("../../../docs/servidor-http.md");
+        let (_, after) = guide.split_once("--from empresa.json").unwrap();
+        let (_, file) = after.split_once("```json\n").unwrap();
+        let (file, _) = file.split_once("```").unwrap();
+        let company: NewCompany = serde_json::from_str(file).unwrap();
+        assert_eq!(company.problems(), Vec::<String>::new());
+    }
+
     #[test]
     fn two_companies_with_the_same_nif_are_told_apart() {
         let company = |id, nif: &str| CompanyPeople {
