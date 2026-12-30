@@ -177,6 +177,13 @@ pub struct Person {
     /// `false` for whoever left, for whoever has to use a code first, and for whoever never chose a name to sign
     /// in with. The last administrator who can has to stay.
     pub can_sign_in: bool,
+    /// When they came into the company, in seconds since 1970 (UTC), so that someone new stands out. It isn't when
+    /// they last signed in. For whoever left and came back, it's the last time. `null` for whoever comes from before
+    /// there were names to sign in with.
+    pub joined_at: Option<i64>,
+    /// The `user_code` of whoever invited them. `null` if it was whoever runs the installation, or if nobody knows: who
+    /// comes back is invited with another user code and keeps the first one.
+    pub invited_by: Option<String>,
 }
 
 /// One that nobody accepted. It doesn't have the code: nobody can read it again.

@@ -47,6 +47,8 @@ pub(crate) async fn list_people(access: &Access, asked: &Asked) -> Result<Answer
         role: role(it.role),
         has_left: it.has_left,
         can_sign_in: it.can_sign_in,
+        joined_at: it.joined_at,
+        invited_by: it.invited_by,
     };
     let invitation = |it: PendingInvitation| contract::Invitation {
         id: it.id,

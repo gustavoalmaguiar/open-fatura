@@ -1884,4 +1884,8 @@ SABOTAGES = [
     ("a text that XML can't have in the original", "motor/src/saft/mod.rs", "Xml::new(io::sink())?.text(\"HashControl\", original, 60)", "Ok(())", ["-p", "open-fatura-motor", "--test", "saft"]),
     ("a recovered document doesn't say which one it was", "motor/src/saft/mod.rs", "Some(original) => format!(\"{key_version}-{}D {original}\", invoice.kind.code()),", "Some(_) => key_version.to_string(),", ["-p", "open-fatura-motor", "--test", "saft"]),
     ("a reference that the schema refuses", "motor/src/saft/mod.rs", "key_version > 0 && fits(&control, 70)", "key_version > 0", ["-p", "open-fatura-motor", "--test", "saft"]),
+    ("whoever comes back was invited by who did it the first time", "servidor/src/access.rs", " and (j.before is null or i.at > j.before)", "", ["--test", "access"]),
+    ("the first invitation counts, and not the last", "servidor/src/access.rs", "order by i.at desc limit 1", "order by i.at limit 1", ["--test", "access"]),
+    ("the first time that someone came in counts", "servidor/src/access.rs", "select max(e.at) as at", "select min(e.at) as at", ["--test", "access"]),
+    ("whoever came in has to have the same capital letters", "servidor/src/access.rs", "i.about = lower(p.user_code)", "i.about = p.user_code", ["--test", "access"]),
 ]

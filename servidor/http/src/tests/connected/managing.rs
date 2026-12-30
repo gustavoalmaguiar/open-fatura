@@ -127,13 +127,19 @@ async fn a_person_from_the_invitation_until_they_leave() {
     let (mut rita, login, id) = comes_in(&server, code, "rita").await;
     let people = chefe.people().await;
     assert_eq!(people["invitations"], json!([]));
+    let there = chefe.person("rita").await;
     assert_eq!(
-        chefe.person("rita").await,
+        there,
         json!({
             "id": id, "revision": 1, "user_code": "rita", "name": "Rita Exemplo", "role": "member",
-            "has_left": false, "can_sign_in": true,
+            "has_left": false, "can_sign_in": true, "joined_at": there["joined_at"],
+            "invited_by": "chefe",
         })
     );
+    // The invitation works for 72 hours, so she came in after it was made.
+    let invited_at = new["ends_at"].as_i64().unwrap() - 72 * 3600;
+    let joined_at = there["joined_at"].as_i64().unwrap();
+    assert!((invited_at..invited_at + 3600).contains(&joined_at));
     // The name to sign in with is only hers.
     assert!(!people.to_string().contains(&login));
     let got = rita.about(Request::ListPeople, Uuid::nil()).await;
