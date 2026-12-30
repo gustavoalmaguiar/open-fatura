@@ -97,12 +97,16 @@ async function hiddenByBars({ page }: Someone): Promise<string[]> {
 /** Opens each list, with its field near the top of the screen and near the end, and says which one goes on below a bar. */
 async function listsBelowBars({ page }: Someone): Promise<string[]> {
   const found: string[] = []
-  for (const field of await page.locator('main button[role=combobox]').all()) {
+  // The customer is one of them, with nobody who has that name, so that there is also a text above the options.
+  for (const field of await page.locator('main button[role=combobox], main #customer[role=combobox]').all()) {
+    const isText = await field.evaluate((it) => it instanceof HTMLInputElement)
     for (const place of [0.3, 0.6]) {
       await field.evaluate((it, place) => scrollTo(0, scrollY + it.getBoundingClientRect().bottom - innerHeight * place), place)
-      await field.click()
+      if (isText) await field.fill('Ninguém com este nome')
+      else await field.click()
       const list = page.locator('.list.floating')
       await list.waitFor()
+      if (isText) await list.getByText('Nenhum cliente com').waitFor()
       const hidden = await list.evaluate((it) => {
         const { top, bottom } = it.getBoundingClientRect()
         return [...document.querySelectorAll('.top, .bar')].filter((bar) => getComputedStyle(bar).position === 'sticky').some((bar) => {
@@ -110,7 +114,7 @@ async function listsBelowBars({ page }: Someone): Promise<string[]> {
           return bottom > mine.top + 1 && top < mine.bottom - 1
         })
       })
-      if (hidden) found.push(`${await field.innerText()}, at ${place}`)
+      if (hidden) found.push(`${isText ? 'the customer' : await field.innerText()}, at ${place}`)
       await page.keyboard.press('Escape')
       await list.waitFor({ state: 'detached' })
     }
@@ -118,16 +122,16 @@ async function listsBelowBars({ page }: Someone): Promise<string[]> {
   return found
 }
 
-// The last one is what some browsers leave of a phone that lies down, with its keyboard open.
-for (const [letters, width, height] of [[20, 375, 667], [24, 360, 640], [32, 320, 568], [32, 375, 812], [16, 320, 568], [16, 667, 200]] as const) {
-  test(`the bars never hide where someone is, nor divide the total: letters of ${letters} px, in ${width} px`, async () => {
+// The last two are a phone that lies down, and what some browsers leave of it with the keyboard open.
+for (const [letters, width, height] of [[20, 375, 667], [24, 360, 640], [32, 320, 568], [32, 375, 812], [16, 320, 568], [16, 667, 375], [16, 667, 200]] as const) {
+  test(`the bars never hide where someone is, nor divide the total: letters of ${letters} px, in ${width} x ${height} px`, async () => {
     const someone = await Someone.signedIn({ letters, size: 'phone' })
     const { page } = someone
     await page.setViewportSize({ width, height })
     // A company without a NIF is something to look at, so the bar has one more button.
     const customer = randomUUID()
     const saved = await someone.ask('PUT', `${someone.company}/customers/${customer}`, {
-      code: null, nif: null, name: `Sociedade Com Um Nome Comprido ${letters} ${width}, Lda.`, address: 'Rua do Exemplo, 9', city: 'Porto', postal_code: '4000-009', country: 'PT', is_taxable_person: true,
+      code: null, nif: null, name: `Sociedade Com Um Nome Comprido ${letters} ${width} ${height}, Lda.`, address: 'Rua do Exemplo, 9', city: 'Porto', postal_code: '4000-009', country: 'PT', is_taxable_person: true,
     }, { 'If-None-Match': '*' })
     assert.ok(saved.status < 300, JSON.stringify(saved.body))
     const id = await someone.makes({ customer: { record: customer }, ...(await lineOf(someone, '22497.06')) })
@@ -154,13 +158,15 @@ for (const [letters, width, height] of [[20, 375, 667], [24, 360, 640], [32, 320
     assert.ok(taken < height * 0.45, `the bars take ${taken} of ${height} px`)
     assert.deepEqual(await hiddenByBars(someone), [], 'in the draft')
     assert.deepEqual(await listsBelowBars(someone), [], 'the lists of the draft')
-    await someone.looksRight(`147-barra-${letters}-em-${width}`)
+    // There the bar at the bottom is over nothing. Anywhere else, what is half below it counts as too small to be pressed.
+    await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight))
+    await someone.looksRight(`147-barra-${letters}-em-${width}x${height}`)
     // The record of the customer has the most fields.
     await page.getByRole('button', { name: 'Completar os dados' }).click()
     await page.getByLabel('Localidade').waitFor()
     assert.deepEqual((await cutOff(someone)).filter(isShort), [], 'in the record')
     assert.deepEqual(await hiddenByBars(someone), [], 'in the record')
-    await someone.looksRight(`148-ficha-${letters}-em-${width}`)
+    await someone.looksRight(`148-ficha-${letters}-em-${width}x${height}`)
     await someone.goes(home(first))
     await someone.title('Rascunhos')
     assert.deepEqual(await hiddenByBars(someone), [], 'in the list')

@@ -467,13 +467,21 @@ test('after the time that a request can take, the page says what happens to whoe
   })
   const said = () => page.evaluate(() => (globalThis as unknown as { told: string[] }).told.join(' '))
   const looked: string[] = []
+  let answered = 0
   page.on('request', (request) => void (request.url().endsWith(`/documents/${id}`) && looked.push(request.url())))
+  for (const end of ['requestfinished', 'requestfailed'] as const) page.on(end as 'requestfinished', (request) => void (request.url().endsWith(`/documents/${id}`) && (answered += 1)))
   for (let i = 0; i < 20; i += 1) {
     await page.clock.runFor(5_100)
-    await page.waitForTimeout(60)
+    // The next look only begins to count after this one has its answer, however long it takes.
+    for (let waits = 0; waits === 0 || answered < looked.length; waits += 1) {
+      assert.ok(waits < 100, 'one of them never ends')
+      await page.waitForTimeout(60)
+    }
   }
   await page.getByText('Se carregar em «Emitir documento de teste», aparece o mesmo documento, e nunca um segundo. Se ainda não existir, sai em nome de rita.').waitFor()
   assert.equal(await page.getByText('Pode estar a sair agora.').count(), 0)
+  // It shows at once, and it's said a moment later.
+  await page.clock.runFor(1_000)
   assert.ok((await said()).includes('Se ainda não existir, sai em nome de rita.'))
   // Slowly, and not forever.
   assert.ok(looked.length >= 10 && looked.length <= 20, `${looked.length} times`)
@@ -1035,6 +1043,36 @@ test('correcting a customer never brings them back after another one was chosen'
   assert.equal(await customer.inputValue(), 'Padaria Exemplo')
   await someone.saved()
   assert.equal((await read(someone, id)).customer?.name, 'Padaria Exemplo')
+  await someone.leaves()
+})
+
+test('going back to a customer shows what their record has by now, also if it was only saved after another one was chosen', async () => {
+  const someone = await Someone.signedIn()
+  const { page } = someone
+  const id = crypto.randomUUID()
+  const made = await someone.ask('PUT', `${someone.company}/customers/${id}`, {
+    code: null, nif: null, name: 'Vidraria Que Muda', address: 'Rua do Exemplo, 9', city: 'Porto', postal_code: '4000-009', country: 'PT', is_taxable_person: false,
+  }, { 'If-None-Match': '*' })
+  assert.ok(made.status < 300, JSON.stringify(made.body))
+  await opens(someone, await someone.makes({ customer: { record: id }, ...(await lineOf(someone, '10.00')) }))
+  const details = page.locator('#customer-details')
+  await details.getByText('Porto').waitFor()
+  await page.getByRole('button', { name: 'Completar os dados' }).click()
+  await page.getByLabel('Localidade').fill('Gaia')
+  await slow(someone, /\/customers\/[^/]+$/, 'PUT', 2_000)
+  const isSaved = page.waitForResponse((it) => it.request().method() === 'PUT' && it.url().includes('/customers/'))
+  await page.getByRole('button', { name: 'Gravar os dados' }).click()
+  await page.getByRole('button', { name: 'Cancelar' }).click()
+  const customer = page.getByRole('combobox', { name: 'Para quem?' })
+  await customer.fill('padaria')
+  await page.getByRole('option', { name: /Padaria Exemplo/ }).click()
+  await isSaved
+  await page.waitForTimeout(500)
+  assert.equal(await customer.inputValue(), 'Padaria Exemplo')
+  await page.getByRole('button', { name: /^Desfazer/ }).click()
+  while ((await customer.inputValue()) !== 'Vidraria Que Muda') await page.waitForTimeout(50)
+  // The invoice goes out with this one.
+  assert.match(await details.innerText(), /Gaia/)
   await someone.leaves()
 })
 

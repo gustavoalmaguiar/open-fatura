@@ -137,6 +137,25 @@ test('goes back one thing at a time, and letters in the same field are one', () 
   assert.equal(draft.undo(), null)
 })
 
+test('going back never brings what a record had before someone corrected it', () => {
+  const before = { id: 'one', code: null, nif: '123456788', name: null, address: null, city: null, postal_code: null, country: null, is_taxable_person: false }
+  const draft = new OpenDraft(example.id, server(), { ...withLines(1), customer: { is: 'record', customer: before } })
+  draft.write({ ...draft.state.written, lines: [] }, 'linha')
+  const now = { ...before, nif: '123456789' }
+  draft.write({ ...draft.state.written, customer: { is: 'record', customer: now } })
+  draft.recordChanged(now)
+  assert.equal(draft.undo(), 'linha')
+  // The lines come back, and the customer is as the invoice goes out.
+  assert.deepEqual([draft.state.written.lines.length, draft.state.written.customer], [1, { is: 'record', customer: now }])
+  // Also when the answer only comes after someone else was chosen, who stays.
+  draft.write({ ...draft.state.written, customer: { is: 'final_consumer' } }, 'cliente')
+  const last = { ...now, name: 'Rui Exemplo' }
+  draft.recordChanged(last)
+  assert.deepEqual(draft.state.written.customer, { is: 'final_consumer' })
+  assert.equal(draft.undo(), 'cliente')
+  assert.deepEqual(draft.state.written.customer, { is: 'record', customer: last })
+})
+
 const LOST = { ok: false, problem: null, outdated: false } as const
 
 /** Requests to issue that are answered when the test says. */

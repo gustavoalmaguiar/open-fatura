@@ -6,7 +6,7 @@ import * as requests from '../contract/requests.ts'
 import type { EarlierNote, FieldProblem, ReplacementCheck } from '../contract/types.ts'
 import { Reason } from '../correct/reason.tsx'
 import { withCents } from '../numbers.ts'
-import { CustomerPart } from '../draft/customer.tsx'
+import { CustomerPart, type Waits } from '../draft/customer.tsx'
 import { Tried } from '../draft/doubt.tsx'
 import { Button } from '../parts/button.tsx'
 import { Radios } from '../parts/field.tsx'
@@ -49,6 +49,9 @@ export function AnswerPage({ ids, wrong, answers, onAnswer, check, notes, reason
   /** They asked to review with the record open, or while it was still being saved. */
   const [wasInForm, setWasInForm] = useState(false)
   const [wasTried, setTried] = useState(false)
+  const [waits, setWaits] = useState<Waits | null>(null)
+  /** What they had searched for, without choosing anyone, when they asked to review it. */
+  const [triedWith, setTriedWith] = useState<string | null>(null)
   const { document, receipts, last } = wrong
   const { id, document_number: number } = document
   const text = t.replace
@@ -56,7 +59,8 @@ export function AnswerPage({ ids, wrong, answers, onAnswer, check, notes, reason
   const ofCustomer = problems.find((it) => placeOf(it) === 'customer')
   const isMissing = answers.customer.is === 'missing'
   const isSame = ofCustomer?.code === 'same_customer'
-  const customerError = wasInForm ? t.draft.openForm : isSame ? text.sameRecord : isMissing ? (wasTried ? t.common.choose : null) : (ofCustomer?.detail ?? null)
+  const isHalf = search !== null && search === triedWith
+  const customerError = wasInForm ? t.draft.openForm : isHalf ? (waits !== null ? t.draft.customer.waits[waits].why : search.trim() === '' ? t.problem.missing.customer : t.draft.customer.onlySearch(search.trim())) : isSame ? text.sameRecord : isMissing ? (wasTried ? t.common.choose : null) : (ofCustomer?.detail ?? null)
   const ofReason = problems.find((it) => placeOf(it) === 'reason')
   const back = () => goBackTo({ at: 'document', company, id })
   /** They pressed the button before the server said anything of what is written, and did nothing since then. */
@@ -67,7 +71,10 @@ export function AnswerPage({ ids, wrong, answers, onAnswer, check, notes, reason
   }, [isWaiting, isReady])
   const review = () => {
     setTried(true)
+    setTriedWith(search)
     if (isInForm) return setWasInForm(true)
+    // What they go on doing in the search isn't a yes to the review.
+    if (search !== null) return
     if (isReady) onReview()
     else setWaiting(check === null)
   }
@@ -142,6 +149,7 @@ export function AnswerPage({ ids, wrong, answers, onAnswer, check, notes, reason
                 onSearch={setSearch}
                 error={customerError}
                 startsForActivity={startsForActivity}
+                onWait={setWaits}
                 onForm={(isOpen) => {
                   setInForm(isOpen)
                   setWasInForm(false)

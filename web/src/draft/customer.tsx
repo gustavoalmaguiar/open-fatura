@@ -52,6 +52,8 @@ type Props = {
   onChoose: (customer: WrittenCustomer) => void
   /** The same customer, with other data. */
   onChange: (customer: Customer) => void
+  /** What the record of another one has now. It isn't chosen any more, and going back can still bring it. */
+  onPast?: (customer: Customer) => void
   /** A search that is half written. `null` if there is none. */
   search: string | null
   onSearch: (text: string | null) => void
@@ -69,7 +71,7 @@ type Props = {
 /** How many show before anyone searches. */
 const LATELY = 5
 
-export function CustomerPart({ label = t.draft.customer.label, customer, onChoose, onChange, search, onSearch, error, onForm, startsForActivity = false, onWait, nameless: warning = null, children }: Props) {
+export function CustomerPart({ label = t.draft.customer.label, customer, onChoose, onChange, onPast, search, onSearch, error, onForm, startsForActivity = false, onWait, nameless: warning = null, children }: Props) {
   const { company, ask } = usePlaceOf()
   const [form, setForm] = useState<Form>(() => (startsForActivity && customer.is === 'record' ? forActivity(customer.customer) : null))
   useEffect(() => {
@@ -174,6 +176,7 @@ export function CustomerPart({ label = t.draft.customer.label, customer, onChoos
           onRecord={(it) => {
             const { current: now } = latest
             if (now.is === 'record' && now.customer.id === it.id) onChange(it)
+            else onPast?.(it)
           }}
         />
       </section>

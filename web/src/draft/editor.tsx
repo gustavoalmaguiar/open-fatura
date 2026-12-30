@@ -214,6 +214,7 @@ export function Editor({ draft }: { draft: OpenDraft }) {
             customer={written.customer}
             onChoose={actions.choose}
             onChange={actions.customerChanged}
+            onPast={actions.customerChanged}
             search={search}
             onSearch={setSearch}
             error={errorAt(at.customer)}
