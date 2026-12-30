@@ -21,7 +21,7 @@ const NOBODY: &str = "00000000-0000-0000-0000-000000000000";
 
 /// Everything that a company issues, what says that it did, and what its customers agreed to. Nothing in them ever goes
 /// away.
-const TABLES: [&str; 19] = [
+const TABLES: [&str; 20] = [
     "audit_log",
     "cancellations",
     "customer_emails",
@@ -30,6 +30,7 @@ const TABLES: [&str; 19] = [
     "document_sheets",
     "document_withholdings",
     "documents",
+    "failure_reports",
     "integrity_failures",
     "receipt_cancellations",
     "receipt_lines",
