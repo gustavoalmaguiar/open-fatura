@@ -7,8 +7,9 @@ mod common;
 use common::made_up::made_up;
 use common::{ADMIN, APP, OWNER, Setup, dump, hash_of, put_back, setup};
 use open_fatura_servidor::{
-    Access, AccessError, DocumentWarning, IssueError, Restored, RestoredCopy, SessionLimits,
-    is_same_database, migrate_copy, restorations, series_in_use, use_restored_copy,
+    Access, AccessError, CannotSend, DocumentWarning, EmailAnswer, EmailContent, IssueError,
+    RecordError, Restored, RestoredCopy, Session, SessionLimits, is_same_database, migrate_copy,
+    restorations, series_in_use, use_restored_copy,
 };
 use sqlx::{AssertSqlSafe, Connection, Executor};
 
@@ -330,6 +331,62 @@ async fn a_draft_from_a_copy_waits_for_someone_to_confirm_it() {
     let choose = format!("update drafts set series_id = '{new}' where id = '{draft}'");
     company.run(&mut app, &choose).await.unwrap();
     assert_eq!(company.issue(&it.issuer, draft).await.unwrap().number, 2);
+}
+
+/// The customer may have taken it back after the copy was made, and nobody would know. Someone has to say that it's still
+/// right, and only once.
+#[tokio::test]
+async fn an_email_from_a_copy_has_to_be_confirmed() {
+    let it = setup().await;
+    let mut app = it.server.connect(APP).await;
+    let agreed = EmailContent {
+        email: Some("faturas@cliente.example".into()),
+        answer: Some(EmailAnswer::Word),
+    };
+    let (id, customer) = (it.company.id, it.company.customer);
+    let save = async |session: &Session, revision| {
+        it.issuer
+            .save_customer_email(id, session, customer, revision, &agreed)
+            .await
+    };
+    save(&it.company.ana, None).await.unwrap();
+    let mut before = Vec::new();
+    for time in 0..2 {
+        let file = dump(&it, &format!("copy-{time}"));
+        put_back(&it, &file, &["--clean", "--dbname", "open_fatura"]);
+        let restored = use_it(&it, 0).await.unwrap();
+        let access = Access::new(it.server.pool(APP).await, SessionLimits::default());
+        let access = access.await.unwrap();
+        let password = || made_up(["other", "third"][time]);
+        access.recover(&restored.code, password()).await.unwrap();
+        let login = format!("chefe-{id}");
+        let session = access.sign_in(&login, password()).await.unwrap();
+
+        let revision = i64::try_from(time).unwrap() + 1;
+        let found = it.issuer.customer_email(id, &session, customer).await;
+        let found = found.unwrap();
+        assert!(found.is_from_a_copy);
+        assert_eq!(found.to_send(), Err(CannotSend::FromACopy));
+        assert_eq!(found.last.as_ref().unwrap().revision, revision);
+        // Whoever saw nothing yet confirms nothing, even with the same content.
+        for unseen in [None, Some(revision - 1)] {
+            let result = save(&session, unseen).await;
+            assert!(matches!(result, Err(RecordError::Changed(_))), "{result:?}");
+        }
+        let confirmed = save(&session, Some(revision)).await.unwrap();
+        assert!(!confirmed.is_from_a_copy && confirmed.to_send().is_ok());
+        let last = confirmed.last.as_ref().unwrap();
+        assert_eq!((last.revision, &last.content), (revision + 1, &agreed));
+        // The answer got lost.
+        assert_eq!(save(&session, Some(revision)).await.unwrap(), confirmed);
+        before.push(session);
+    }
+    let count = "select count(*) from customer_emails";
+    let company = common::Company {
+        ana: before.pop().unwrap(),
+        ..it.company.clone()
+    };
+    assert_eq!(company.get::<i64>(&mut app, count).await, 3);
 }
 
 #[tokio::test]

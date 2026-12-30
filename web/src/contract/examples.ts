@@ -455,6 +455,89 @@ export const examples = {
     "revision": 1,
     "status": 200
   } satisfies Example<null, T.SaveCustomer, T.SavedCustomer>,
+  getCustomerEmail: {
+    "answer": {
+      "answer": {
+        "at": 1798452900,
+        "said": "writing",
+        "user_code": "ana"
+      },
+      "email": "faturas@cliente.example",
+      "is_from_a_copy": false,
+      "revision": 2
+    },
+    "body": null,
+    "path": "/app/companies/01980000-0000-7000-8000-000000000001/customers/01980000-0000-7000-b000-000000000001/email",
+    "query": null,
+    "revision": null,
+    "status": 200
+  } satisfies Example<null, null, T.CustomerEmail>,
+  saveCustomerEmail: {
+    "answer": {
+      "answer": {
+        "at": 1798452900,
+        "said": "writing",
+        "user_code": "ana"
+      },
+      "email": "faturas@cliente.example",
+      "is_from_a_copy": false,
+      "revision": 2
+    },
+    "body": {
+      "answer": "writing",
+      "email": "faturas@cliente.example"
+    },
+    "path": "/app/companies/01980000-0000-7000-8000-000000000001/customers/01980000-0000-7000-b000-000000000001/email",
+    "query": null,
+    "revision": 1,
+    "status": 200
+  } satisfies Example<null, T.SaveCustomerEmail, T.CustomerEmail>,
+  listCustomerEmails: {
+    "answer": {
+      "items": [
+        {
+          "answer": "writing",
+          "at": 1798452900,
+          "email": "faturas@cliente.example",
+          "erased": null,
+          "revision": 2,
+          "user_code": "ana"
+        },
+        {
+          "answer": "not_asked",
+          "at": 1798366500,
+          "email": null,
+          "erased": {
+            "at": 1798453000,
+            "because": "never_accepted",
+            "user_code": "ana"
+          },
+          "revision": 1,
+          "user_code": "ana"
+        }
+      ],
+      "next": null
+    },
+    "body": null,
+    "path": "/app/companies/01980000-0000-7000-8000-000000000001/customers/01980000-0000-7000-b000-000000000001/email/changes",
+    "query": {
+      "after": null,
+      "limit": null
+    },
+    "revision": null,
+    "status": 200
+  } satisfies Example<T.List, null, T.Page<T.CustomerEmailChange>>,
+  eraseCustomerEmail: {
+    "answer": null,
+    "body": {
+      "because": "never_accepted",
+      "revision": 1
+    },
+    "path": "/app/companies/01980000-0000-7000-8000-000000000001/customers/01980000-0000-7000-b000-000000000001/email/erase",
+    "query": null,
+    "revision": null,
+    "status": 204
+  } satisfies Example<null, T.EraseCustomerEmail, null>,
   listProducts: {
     "answer": {
       "approximate": false,

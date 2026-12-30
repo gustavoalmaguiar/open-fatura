@@ -308,6 +308,18 @@ export type Customer = {
   is_taxable_person: boolean | null,
 };
 
+export type CustomerAnswer = {
+  said: EmailAnswer,
+  /**
+   * Of whoever wrote it down.
+   */
+  user_code: string,
+  /**
+   * When they wrote it down, in seconds since 1970 (UTC). The customer may have said it before.
+   */
+  at: number,
+};
+
 /**
  * Who the invoice is for. A final consumer has to be chosen, so that nobody issues an invoice
  * without a customer by mistake.
@@ -316,6 +328,54 @@ export type CustomerChoice = "missing"
   | "final_consumer"
   | {
   "record": string
+};
+
+/**
+ * Where a customer receives documents by email, and what they said about it. It's never in a document, in a list or in
+ * the logs.
+ */
+export type CustomerEmail = {
+  /**
+   * To send when saving it. It isn't the one of the record. `null` while nobody ever wrote one, and then whoever saves
+   * it sends `If-None-Match: *`.
+   */
+  revision: number | null,
+  email: string | null,
+  /**
+   * Only for this address: with another one, someone has to ask again. `null` without an address.
+   */
+  answer: CustomerAnswer | null,
+  /**
+   * Nothing can be sent, even if they accepted. This came with a copy of the database that was put back, and the
+   * customer may have changed the address or taken it back after the copy was made. Saving it again, also with the same
+   * content, says that it's still right.
+   */
+  is_from_a_copy: boolean,
+};
+
+/**
+ * What someone saved once. It never goes away: the agreements have to be available to the AT (Decreto-Lei n.º 28/2019,
+ * article 14). Only the address in it can be erased.
+ */
+export type CustomerEmailChange = {
+  revision: number,
+  /**
+   * `null` if they took it away, or if it was `erased`.
+   */
+  email: string | null,
+  /**
+   * `null` if they took the address away.
+   */
+  answer: EmailAnswer | null,
+  user_code: string,
+  /**
+   * Seconds since 1970 (UTC).
+   */
+  at: number,
+  /**
+   * The address was there, and someone erased it.
+   */
+  erased: ErasedEmail | null,
 };
 
 /**
@@ -828,6 +888,39 @@ export type EarlierNote = {
 };
 
 /**
+ * What a customer said about receiving documents by email. They have to accept it (Código do IVA, article 36(10), and
+ * Decreto-Lei n.º 28/2019, article 12(1)), and the law doesn't say in which way.
+ */
+export type EmailAnswer = "not_asked"
+  | "refused"
+  | "word"
+  | "writing"
+  | "contract";
+
+export type EraseCustomerEmail = {
+  /**
+   * Of the change with the address, as in `ListCustomerEmails`.
+   */
+  revision: number,
+  because: ErasedBecause,
+};
+
+/**
+ * An address that proves nothing can't stay forever (RGPD, article 5(1)(e)).
+ */
+export type ErasedBecause = "never_accepted"
+  | "wrong_person";
+
+export type ErasedEmail = {
+  because: ErasedBecause,
+  user_code: string,
+  /**
+   * Seconds since 1970 (UTC).
+   */
+  at: number,
+};
+
+/**
  * A whole year, or one of its months. Nobody can leave out anything else (Portaria n.º 302/2016, annex I, 1(c)
  * and 1(i), and Despacho n.º 8632/2014, 2.6.4). A period that isn't over yet goes until today.
  */
@@ -906,6 +999,9 @@ export type FieldCode = "required"
   | "password_is_login"
   | "invalid_user_code"
   | "invalid_company_nif"
+  | "invalid_email"
+  | "email_in_use"
+  | "email_was_accepted"
   | "invalid_login"
   | "does_not_add_up"
   | "not_in_receipt"
@@ -2166,6 +2262,18 @@ export type SaveCustomer = {
    * the screen didn't show: that would erase it.
    */
   is_taxable_person: boolean | null,
+};
+
+export type SaveCustomerEmail = {
+  /**
+   * Only one. `null` to take it away, and then `answer` is `null` too.
+   */
+  email: string | null,
+  /**
+   * `required` with an address. The screen never fills in an acceptance by itself: with another address, it goes back
+   * to `not_asked`.
+   */
+  answer: EmailAnswer | null,
 };
 
 /**

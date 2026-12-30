@@ -272,6 +272,11 @@ field_codes! {
     InvalidUserCode "Use entre 1 e 30 caracteres: letras sem acentos, algarismos e ._@-.",
     /// Of the company, when signing in with it.
     InvalidCompanyNif "O NIF de uma empresa tem 9 algarismos. Confirme se não falta nenhum.",
+    /// Only one address, without a name around it. Letters with accents too, because not every server takes them.
+    InvalidEmail "Escreva um só endereço de email, como nome@exemplo.pt, sem espaços, vírgulas nem letras com acentos.",
+    EmailInUse "Este é o endereço que está na ficha. Mude-o ou tire-o primeiro, e só depois o apague do histórico.",
+    /// Only with `never_accepted`.
+    EmailWasAccepted "O cliente aceitou receber faturas neste endereço, e esse registo guarda-se enquanto a lei o pedir. Só se apaga se o endereço estava errado e era de outra pessoa.",
     InvalidLogin "Use entre 3 e 100 caracteres: letras sem acentos, algarismos e ._@+-.",
     // Only in receipts.
     /// `value` is what was received in the lines.

@@ -1,0 +1,11 @@
+{
+  "path": "/app/companies/01980000-0000-7000-8000-000000000001/customers/01980000-0000-7000-b000-000000000001/email/erase",
+  "revision": null,
+  "query": null,
+  "body": {
+    "revision": 1,
+    "because": "never_accepted"
+  },
+  "status": 204,
+  "answer": null
+}

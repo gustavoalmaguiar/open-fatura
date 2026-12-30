@@ -122,6 +122,32 @@ Os parecidos vêm todos numa página, 10 no máximo. O que tem algarismos, como 
 
 **Limite conhecido:** com um erro numa palavra, alguns números certos também não se encontram. Acontece quando o nome tem vários e, por acaso, os pedaços de dois somam 9 algarismos, como num telefone: em `Hospedaria 101 912 345 678`, lê-se 101912345. O mesmo se passa com `2026 - 12345` e `2026/123`, e ao escrever na pesquisa um código antes de um NIF com espaços. Sem erros nas palavras, encontram-se todos, desde que cada número esteja escrito como na ficha. Guardar também cada pedaço sozinho resolvia isto, mas um telefone a que faltasse um pedaço passava a encontrar alguém. Experimente só o nome, ou só o número.
 
+### O email de um cliente
+
+`getCustomerEmail` diz onde o cliente recebe documentos, e o que respondeu. Não vem na ficha nem nas listas.
+
+**Com um endereço, o ecrã pergunta sempre:** "O cliente aceitou receber as faturas por email?"
+
+| Resposta | `answer` |
+|---|---|
+| Disse que sim | `word` |
+| Escreveu-o | `writing` |
+| Está no contrato | `contract` |
+| Não quer | `refused` |
+| Ainda não perguntei | `not_asked` |
+
+- **"Ainda não perguntei" não é um não.** É o que fica escolhido enquanto ninguém disser outra coisa, e o ecrã volta a perguntar antes de enviar alguma coisa. Nunca escolhe sozinho uma das três primeiras. Quando alguém muda o endereço, volta a esta.
+- **`revision` é a do email, e não a da ficha.** Enquanto for `null`, o primeiro pedido leva `If-None-Match: *`.
+- **Gravar o mesmo não regista nada.** Carregar no botão sem mudar nada não é outro acordo, e não fica em nome de quem carregou.
+- **Com `is_from_a_copy`, não se envia nada.** O ecrã diz: "Este email vem de uma cópia de segurança. Ainda está certo, e o cliente ainda o aceita?" Se sim, grava o mesmo. É o único caso em que isso fica registado.
+- **`listCustomerEmails` mostra tudo o que já se gravou**, com quem e quando. Também para quem só lê, porque é um contabilista quem o mostra à AT. Onde vier `erased`, o endereço estava lá e alguém o apagou.
+
+**Se um cliente pedir para lhe apagarem o email:**
+
+1. Tira-se da ficha, com `email` e `answer` a `null`.
+2. Se ele nunca o aceitou, ou se era de outra pessoa, o ecrã oferece apagá-lo também do histórico (`eraseCustomerEmail`), com a razão.
+3. Se o aceitou, fica (`email_was_accepted`). O ecrã dá as palavras para lhe responder: "O seu email já não se usa. Fica guardado só o registo do que combinámos, enquanto a lei o pedir."
+
 ### Um cliente que só dá o NIF
 
 Um particular pode pedir o NIF na fatura e não dizer mais nada. O NIF tem então de lá estar ([Código do IVA](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/codigos_tributarios/civa_rep/Pages/iva36.aspx), artigo 36.º, n.º 16), e o nome e a morada só são obrigatórios para um sujeito passivo (n.º 5, alínea a)). O número não diz qual dos dois é: quem trabalha por conta própria usa o NIF de pessoa.

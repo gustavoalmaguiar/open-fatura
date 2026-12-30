@@ -400,6 +400,50 @@ requests! {
             PreconditionRequired, ChangedMeanwhile
         ],
     }
+    /// Where the customer receives documents by email. Without any, everything is `null`, and it isn't an error. Whoever
+    /// only reads sees it too.
+    GetCustomerEmail: Get "/app/companies/{company}/customers/{id}/email" {
+        effect: Reads,
+        needs_revision: false,
+        query: (),
+        body: (),
+        answer: [200] CustomerEmail,
+        errors: [SignedOut, OtherEntry, MustChangePassword, NotFound],
+    }
+    /// Writes down the address, and what the customer said. The two always go together, so nobody can change one and leave
+    /// the answer of the other. As with the record, saving the same content twice gives the same answer. It
+    /// doesn't move the revision of the record.
+    SaveCustomerEmail: Put "/app/companies/{company}/customers/{id}/email" {
+        effect: Writes,
+        needs_revision: true,
+        query: (),
+        body: SaveCustomerEmail,
+        answer: [200, 201] CustomerEmail,
+        errors: [
+            SignedOut, OtherEntry, MustChangePassword, NotAllowed, NotFound, InvalidFields,
+            PreconditionRequired, ChangedMeanwhile
+        ],
+    }
+    /// All that was ever written, the last one first.
+    ListCustomerEmails: Get "/app/companies/{company}/customers/{id}/email/changes" {
+        effect: Reads,
+        needs_revision: false,
+        query: List,
+        body: (),
+        answer: [200] Page<CustomerEmailChange>,
+        errors: [SignedOut, OtherEntry, MustChangePassword, NotFound],
+    }
+    /// Takes an address out of the history, from every change of this customer that has it. What the customer said, who wrote
+    /// it down and when stay. Not the address that counts now (`email_in_use`), nor one that the customer accepted
+    /// (`email_was_accepted`), unless it was someone else's. Asking twice changes nothing.
+    EraseCustomerEmail: Post "/app/companies/{company}/customers/{id}/email/erase" {
+        effect: Writes,
+        needs_revision: false,
+        query: (),
+        body: EraseCustomerEmail,
+        answer: [204] (),
+        errors: [SignedOut, OtherEntry, MustChangePassword, NotAllowed, NotFound, InvalidFields],
+    }
     /// By description.
     ListProducts: Get "/app/companies/{company}/products" {
         effect: Reads,

@@ -451,6 +451,109 @@ pub struct SavedCustomer {
     pub warnings: Vec<FieldProblem>,
 }
 
+/// What a customer said about receiving documents by email. They have to accept it (Código do IVA, article 36(10), and
+/// Decreto-Lei n.º 28/2019, article 12(1)), and the law doesn't say in which way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum EmailAnswer {
+    /// Nobody asked yet. It isn't a no, and the screen asks before sending anything.
+    NotAsked,
+    /// They don't want it, or took back what they had said.
+    Refused,
+    /// They said yes, in person or on the phone.
+    Word,
+    /// They wrote it, in an email or a message.
+    Writing,
+    Contract,
+}
+
+/// Where a customer receives documents by email, and what they said about it. It's never in a document, in a list or in
+/// the logs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct CustomerEmail {
+    /// To send when saving it. It isn't the one of the record. `null` while nobody ever wrote one, and then whoever saves
+    /// it sends `If-None-Match: *`.
+    pub revision: Option<i64>,
+    pub email: Option<String>,
+    /// Only for this address: with another one, someone has to ask again. `null` without an address.
+    pub answer: Option<CustomerAnswer>,
+    /// Nothing can be sent, even if they accepted. This came with a copy of the database that was put back, and the
+    /// customer may have changed the address or taken it back after the copy was made. Saving it again, also with the same
+    /// content, says that it's still right.
+    pub is_from_a_copy: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct CustomerAnswer {
+    pub said: EmailAnswer,
+    /// Of whoever wrote it down.
+    pub user_code: String,
+    /// When they wrote it down, in seconds since 1970 (UTC). The customer may have said it before.
+    pub at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct SaveCustomerEmail {
+    /// Only one. `null` to take it away, and then `answer` is `null` too.
+    #[serde(deserialize_with = "nullable")]
+    pub email: Option<String>,
+    /// `required` with an address. The screen never fills in an acceptance by itself: with another address, it goes back
+    /// to `not_asked`.
+    #[serde(deserialize_with = "nullable")]
+    pub answer: Option<EmailAnswer>,
+}
+
+/// What someone saved once. It never goes away: the agreements have to be available to the AT (Decreto-Lei n.º 28/2019,
+/// article 14). Only the address in it can be erased.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct CustomerEmailChange {
+    pub revision: i64,
+    /// `null` if they took it away, or if it was `erased`.
+    pub email: Option<String>,
+    /// `null` if they took the address away.
+    pub answer: Option<EmailAnswer>,
+    pub user_code: String,
+    /// Seconds since 1970 (UTC).
+    pub at: i64,
+    /// The address was there, and someone erased it.
+    pub erased: Option<ErasedEmail>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct ErasedEmail {
+    pub because: ErasedBecause,
+    pub user_code: String,
+    /// Seconds since 1970 (UTC).
+    pub at: i64,
+}
+
+/// An address that proves nothing can't stay forever (RGPD, article 5(1)(e)).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum ErasedBecause {
+    /// The customer never accepted it.
+    NeverAccepted,
+    /// It was wrong, and someone else's. Also if someone had written down that the customer accepted it.
+    WrongPerson,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct EraseCustomerEmail {
+    /// Of the change with the address, as in `ListCustomerEmails`.
+    pub revision: i64,
+    pub because: ErasedBecause,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Product {
