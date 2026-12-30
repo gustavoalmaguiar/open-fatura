@@ -116,6 +116,8 @@ PROBLEMS = {
 }
 
 NOT_CAUGHT = "*** NOT CAUGHT ***"
+# With --own. The others can still notice it, so this isn't an answer.
+WAITS = "WAITS FOR ALL THE TESTS"
 # Also for who only looks at the project, and could take it for a fault of the program.
 MISSED = "NOT CAUGHT. A test is missing for this. The program did not change."
 MOVED = "Say where that protection is now. Only take the entry out if the protection no longer exists"
@@ -261,8 +263,10 @@ def patience(copy, arguments):
         return max(SHORTEST_WAIT, PATIENCE * times[tuple(arguments)]), None
 
 
-def sabotage(entry, copies):
+def sabotage(entry, copies, own=False):
     name, file, old, new, arguments = entry
+    if own and not arguments:
+        return WAITS
     copy = copies.get()
     path = copy / file
     original = None
@@ -273,7 +277,8 @@ def sabotage(entry, copies):
         note = ""
         # First the test that noticed the last time, then the ones in the list, and then all of them.
         attempts = [([*arguments, "--", "--exact", CAUGHT[name]], arguments)] if name in CAUGHT else []
-        for attempt, group in [*attempts, *([(arguments, arguments)] if arguments else []), ([], [])]:
+        everything = [] if own else [([], [])]
+        for attempt, group in [*attempts, *([(arguments, arguments)] if arguments else []), *everything]:
             path.write_text(original)
             limit, problem = patience(copy, group)
             if problem:
@@ -298,7 +303,7 @@ def sabotage(entry, copies):
             else:
                 missing = "it isn't noticed by" if passed[tuple(attempt)] else "there is no such test as"
                 note = f". But {missing} what the entry says: {' '.join(attempt)}"
-        return NOT_CAUGHT
+        return WAITS if own else NOT_CAUGHT
     finally:
         if original is not None:
             path.write_text(original)
@@ -516,6 +521,7 @@ def main():
     parser.add_argument("--part", type=turn_and_parts, metavar="TURN/PARTS", help="run only this part of them")
     parser.add_argument("--results", type=Path, metavar="FILE", help="write them here too")
     parser.add_argument("--exactly", action="store_true", help="the names are whole")
+    parser.add_argument("--own", action="store_true", help="when its own tests don't notice one, don't run all the others")
     parser.add_argument("--learn", nargs="+", type=Path, metavar="FILE", help="keep which test caught each one")
     parser.add_argument("--discreet", action="store_true", help="don't say which ones aren't caught")
     parser.add_argument("--summary", type=Path, help="only say how a part went, from its results")
@@ -570,7 +576,7 @@ def main():
     copies = prepare(workers)
     start, caught, results = time.monotonic(), 0, {}
     with ThreadPoolExecutor(workers) as pool:
-        jobs = {pool.submit(timed, entry, copies): entry[0] for entry in entries}
+        jobs = {pool.submit(timed, entry, copies, options.own): entry[0] for entry in entries}
         for job in as_completed(jobs):
             try:
                 result, seconds = job.result()
@@ -590,8 +596,11 @@ def main():
     print(f"{caught} of {len(entries)} caught, in {time.monotonic() - start:.0f} s")
     if options.discreet:
         for name, found in sorted(results.items()):
-            if found["result"] != NOT_CAUGHT and not found["result"].startswith("caught by"):
+            if found["result"] not in (NOT_CAUGHT, WAITS) and not found["result"].startswith("caught by"):
                 print(f"{name}: {for_everyone(found['result'])}")
+        waiting = sum(found["result"] == WAITS for found in results.values())
+        if waiting:
+            print(f"{waiting} wait for all the tests, because their own didn't notice them. That isn't an answer yet")
         missed = sum(found["result"] == NOT_CAUGHT for found in results.values())
         if missed:
             print(f"{missed} {MISSED} To know which, run the same on your computer without --discreet")

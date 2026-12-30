@@ -99,7 +99,7 @@ jobs:
         # With the commit in the name, because it's there even when the job stops half way.
         run: |
           mkdir results
-          SABOTAGE_ROOT="$PWD/code" tools/scripts/sabotage_branch.py run "results/$COMMIT-$NUMBER.json"
+          SABOTAGE_ROOT="$PWD/code" tools/scripts/sabotage_branch.py own "results/$COMMIT-$NUMBER.json"
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -108,9 +108,95 @@ jobs:
           path: results
           if-no-files-found: ignore
 
+  # The page of the run shows this as soon as it ends, while the others are still running.
+  first:
+    name: Say how many are caught
+    needs: [plan, run]
+    # Also when a machine failed, because the others found something.
+    if: always() && needs.plan.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      rest: ${{ steps.look.outputs.rest }}
+      # Whoever repeats only the jobs after this one still needs the file of this attempt.
+      waiting: waiting-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: results-*
+          path: results
+      - id: look
+        env:
+          COMMIT: ${{ needs.plan.outputs.commit }}
+          JOBS: ${{ needs.plan.outputs.jobs }}
+        run: scripts/sabotage_branch.py first results waiting.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: waiting-${{ github.run_attempt }}
+          path: waiting.json
+
+  rest:
+    name: Run all the tests (${{ matrix.number }})
+    needs: [plan, first]
+    # Without `always()`, one machine that failed before would leave all of these out.
+    if: always() && needs.first.result == 'success' && needs.first.outputs.rest != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        number: ${{ fromJSON(needs.first.outputs.rest) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: tools
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: code
+          ref: ${{ needs.plan.outputs.commit }}
+          persist-credentials: false
+      - name: Install the Rust version in rust-toolchain.toml
+        working-directory: code
+        run: rustup toolchain install
+      - name: Download the official AT files
+        run: code/scripts/fetch-official-files.sh
+      - name: Get Postgres 18
+        run: |
+          sudo apt-get install --yes --no-install-recommends libnuma1 liburing2
+          code/scripts/fetch-postgres-for-ci.sh "$RUNNER_TEMP/postgres"
+          echo "$RUNNER_TEMP/postgres/usr/lib/postgresql/18/bin" >> "$GITHUB_PATH"
+      # Which ones each job has was decided once, so it doesn't matter which of them ends first.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.first.outputs.waiting }}
+          path: waiting
+      # Of the attempts before, to not repeat what already has an answer.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: results-*
+          path: before
+      - timeout-minutes: 100 # As in the other one.
+        name: Run the ones of this job
+        env:
+          NUMBER: ${{ matrix.number }}
+          COMMIT: ${{ needs.plan.outputs.commit }}
+        run: |
+          mkdir results
+          SABOTAGE_ROOT="$PWD/code" tools/scripts/sabotage_branch.py rest before waiting/waiting.json "results/$COMMIT-all-$NUMBER.json"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: results-all-${{ matrix.number }}-${{ github.run_attempt }}
+          path: results
+          if-no-files-found: ignore
+
   report:
     name: Say what happened
-    needs: [plan, run]
+    needs: [plan, run, first, rest]
     # Also when one of them isn't caught, or when a job stops half way.
     if: always() && needs.plan.result == 'success'
     runs-on: ubuntu-24.04

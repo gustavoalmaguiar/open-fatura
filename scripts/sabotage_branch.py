@@ -5,8 +5,13 @@
 For .github/workflows/sabotage-branch.yml, which runs each of these in a job:
 
     BRANCH=... NAMES=... WHOLE_FILES=... scripts/sabotage_branch.py plan      which ones, and in which job
-    JOB=... scripts/sabotage_branch.py run FILE               the ones of a job, with sabotage.py
+    JOB=... scripts/sabotage_branch.py own FILE               the ones of a job, only with their own tests
+    COMMIT=... JOBS=... scripts/sabotage_branch.py first FOLDER WAITING      how many are caught, and which ones wait
+    COMMIT=... NUMBER=... scripts/sabotage_branch.py rest FOLDER WAITING FILE      those, with all the tests
     COMMIT=... JOBS=... scripts/sabotage_branch.py report FOLDER     one table with all of them
+
+Almost all of them are caught by their own tests, in some minutes. One that isn't takes half an hour, because all the
+tests have to run without it and with it. So those run apart, and nobody waits for them to know about the others.
 
 What whoever asks writes only comes in variables, never in a command.
 """
@@ -230,7 +235,12 @@ def choose(commit, names, whole_files=False):
 def divide(entries):
     """The names for each job. The ones that run the same tests stay together, and build and check them once."""
     names = [entry[0] for entry in sorted(entries, key=lambda entry: (entry[4], entry[1]))]
-    jobs = min(JOBS, -(-len(names) // LEAST))
+    return share(names, -(-len(names) // LEAST))
+
+
+def share(names, jobs):
+    """The same names, in this many jobs or as many as there can be."""
+    jobs = min(JOBS, jobs)
     return [
         {"number": number + 1, "names": names[number * len(names) // jobs : (number + 1) * len(names) // jobs]}
         for number in range(jobs)
@@ -282,18 +292,61 @@ def says_something(found):
     return found is not None and not found["result"].startswith(PASSING)
 
 
-def run(file):
-    """Runs the ones of a job, which only fails when it has to be repeated.
+def run(names, file, *more):
+    """Runs these, and only fails when some have to be repeated.
 
     The last job is the one that fails when something isn't caught. So whoever asks GitHub for the failed jobs again
     repeats what is missing, and nothing else.
     """
-    names = json.loads(os.environ["JOB"])["names"]
-    options = ["--workers", "1", "--results", file, "--exactly"]
+    options = ["--workers", "1", "--results", file, *more, "--exactly"]
     execute([SCRIPTS / "sabotage.py", *options, "--", *names])
     found = json.loads(Path(file).read_text()) if Path(file).exists() else {}
     missing = [name for name in names if not says_something(found.get(name))]
     return f"ERROR: {len(missing)} of {len(names)} have to run again" if missing else 0
+
+
+def own(file):
+    """The ones of a job, with the tests of each one. Its log is public, and doesn't say which ones wait: whoever saw them
+    there would take them for ones that escaped."""
+    return run(json.loads(os.environ["JOB"])["names"], file, "--own", "--discreet")
+
+
+def first(folder, file):
+    """How many are already known, for whoever is waiting, and which ones need all the tests, for the next jobs."""
+    results, _ = read(folder)
+    names = [name for job in json.loads(os.environ["JOBS"]) for name in job["names"]]
+    found = {name: results.get(name) for name in names}
+    waiting = [name for name in names if waits(found[name])]
+    again = sum(not says_something(it) for it in found.values())
+    caught = sum(says_something(it) and is_caught(it) for it in found.values())
+    others = len(names) - len(waiting) - again - caught
+    jobs = share(waiting, len(waiting))
+    Path(file).write_text(json.dumps(jobs))
+    write("GITHUB_OUTPUT", f"rest={json.dumps([job['number'] for job in jobs])}\n")
+    said = [f"**{caught} of {len(names)} caught so far, in {os.environ['COMMIT']}**"]
+    if waiting:
+        said.append(
+            f"{len(waiting)} not yet: their own tests didn't notice them, and now all the others run. It takes some 40 "
+            "minutes, and only then does anyone know if they escaped."
+        )
+    if others:
+        said.append(f"{others} with something to look at. The table at the end says which.")
+    if again:
+        said.append(f"{again} have to run again, because the machine failed. Nobody knows anything about those.")
+    text = "\n\n".join(said)
+    print(text)
+    if waiting:
+        # Without any, the table comes right after this.
+        write("GITHUB_STEP_SUMMARY", f"{text}\n")
+    return 0
+
+
+def rest(folder, waiting, file):
+    """The ones that wait and are of this job, with all the tests. If the job is repeated, only what is still missing."""
+    results, _ = read(folder)
+    [names] = [it["names"] for it in json.loads(Path(waiting).read_text()) if str(it["number"]) == os.environ["NUMBER"]]
+    names = [name for name in names if not is_known(results.get(name))]
+    return run(names, file) if names else 0
 
 
 def cell(text):
@@ -304,14 +357,24 @@ def is_caught(found):
     return found["result"].startswith("caught by ")
 
 
+def waits(found):
+    """Whether its own tests didn't notice it, and nobody ran the others yet."""
+    return says_something(found) and found["result"].startswith("WAITS FOR ALL THE TESTS")
+
+
+def is_known(found):
+    return says_something(found) and not waits(found)
+
+
 def weight(found):
     """Which result counts when there are many. One that escaped once is never forgotten, whatever comes later."""
-    if not says_something(found):
-        return 0
-    return 1 if is_caught(found) else 3 if found["result"].startswith("*** NOT CAUGHT") else 2
+    if not is_known(found):
+        return 1 if waits(found) else 0
+    return 2 if is_caught(found) else 4 if found["result"].startswith("*** NOT CAUGHT") else 3
 
 
-def report(folder):
+def read(folder):
+    """What every job found, and the files that nobody can read."""
     results, unread = {}, []
     # Someone can repeat everything after the branch goes on, and what was found in the old code isn't about this.
     for file in sorted(Path(folder).glob(f"**/{os.environ['COMMIT']}-*.json")):
@@ -321,10 +384,17 @@ def report(folder):
                     results[name] = found
         except (ValueError, AttributeError, KeyError, TypeError) as error:
             unread.append(f"{file.name}: {type(error).__name__}")
+    return results, unread
+
+
+def report(folder):
+    results, unread = read(folder)
     names = [name for job in json.loads(os.environ["JOBS"]) for name in job["names"]]
     rows, missed = [], 0
     for name in names:
         found = results.get(name, {"result": "NO RESULT, its job stopped before", "seconds": 0})
+        if waits(found):
+            found = {**found, "result": "NO ANSWER YET, the job with all the tests stopped before"}
         first, *others = found["result"].splitlines()
         caught = is_caught(found)
         missed += not caught
@@ -334,7 +404,7 @@ def report(folder):
     total = f"{len(names) - missed} of {len(names)} caught, in {os.environ['COMMIT']}{os.environ['LEFT']}"
     for file in unread:
         total += f". Could not read {file}"
-    missing = sum(not says_something(results.get(name)) for name in names)
+    missing = sum(not is_known(results.get(name)) for name in names)
     if missing:
         again = f"gh run rerun {os.environ['GITHUB_RUN_ID']} --failed"
         total += f". {missing} have to run again. To repeat only their jobs, and keep the others: {again}"
@@ -349,9 +419,10 @@ def report(folder):
 def main(arguments):
     if arguments == ["plan"]:
         return plan(os.environ["BRANCH"], os.environ["NAMES"], os.environ["WHOLE_FILES"] == "true")
-    if len(arguments) == 2 and arguments[0] in ("run", "report"):
-        return {"run": run, "report": report}[arguments[0]](arguments[1])
-    return __doc__
+    # How many files or folders each one takes.
+    steps = {"own": (own, 1), "first": (first, 2), "rest": (rest, 3), "report": (report, 1)}
+    step, count = steps.get(arguments[0], (None, 0)) if arguments else (None, 0)
+    return step(*arguments[1:]) if step and len(arguments) == count + 1 else __doc__
 
 
 if __name__ == "__main__":
