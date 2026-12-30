@@ -26,7 +26,7 @@ use uuid::Uuid;
 
 /// How many companies have connections at the same time, with up to `services::CONNECTIONS` each. Postgres takes 100
 /// in all, and for a moment a new version runs at the same time as the old one.
-const MOST_OPEN: usize = 9;
+pub(crate) const MOST_OPEN: usize = 9;
 /// How long a request waits for the connections of its company, and for another one to let go of its own.
 const WAIT_FOR_ROOM: Duration = Duration::from_secs(5);
 /// How long opening one can take. Whoever asked gave up before.
