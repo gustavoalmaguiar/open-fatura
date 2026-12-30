@@ -60,6 +60,7 @@ QUESTIONS = [
     (r"Código postal, .*: ", "1000-001"),
     (r"Localidade: ", "Lisboa"),
     (r"Onde fica: .*: ", ""),
+    (r"Escreva o número, de 1 a \d+: ", "2"),
     (r"Nome da pessoa: ", "Rita Exemplo"),
     (r"Código de utilizador, .*: ", "rita"),
     # create-series
