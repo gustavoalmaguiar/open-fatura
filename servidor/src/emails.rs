@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Where a customer receives documents by email, and whether they accepted it. It's never in a document, in a list or in
-//! the logs (docs/base-de-dados.md).
+//! the logs. SAF-T has the address (docs/base-de-dados.md).
 
 use crate::access::{Session, begin_for};
 use crate::issue::{IssueError, Issuer};
