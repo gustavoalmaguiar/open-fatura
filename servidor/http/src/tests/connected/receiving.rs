@@ -318,7 +318,7 @@ async fn cash_in_a_large_sale_can_be_confirmed() {
     assert_eq!(told(&errors(&problem)), expected);
     body["confirmed"] = json!(["large_sale_in_cash"]);
     let got = issue(&mut ana, id, body).await;
-    got.answers(Request::IssueReceipt);
+    got.did(Request::IssueReceipt);
 }
 
 /// Someone presses the button twice, or the browser repeats the request.

@@ -312,7 +312,7 @@ field_codes! {
     RepeatedPayment "Já registou este valor, deste cliente e deste dia: {}. Se é outra venda, continue.",
     /// Someone has to confirm it, also in a receipt. Nobody has to have done anything wrong (Lei Geral Tributária, article
     /// 63-E(1), (3) and (6)).
-    LargeSaleInCash "A lei proíbe pagar ou receber em numerário em transações de 3000 € ou mais. Para particulares não residentes, o limite é de 10 000 €. Confirme com o contabilista.",
+    LargeSaleInCash "A lei proíbe pagar ou receber em numerário em transações de 3000 € ou mais. Para particulares não residentes, o limite é de 10 000 €. Se ainda puder, peça transferência. Se já o recebeu, registe-o como foi e fale com o contabilista.",
     /// It would have to separate what the law asks for (Decreto-Lei n.º 71/2013, annex, article 6(3)).
     CashVatReceipt "O programa ainda não passa faturas-recibo no regime de IVA de caixa. Passe uma fatura e fale com o contabilista: o recibo ainda não se faz aqui.",
     // Only when cancelling.
