@@ -5,6 +5,7 @@ mod companies;
 mod correcting;
 mod drafting;
 mod exporting;
+mod leaving;
 mod managing;
 mod proposing;
 mod receiving;

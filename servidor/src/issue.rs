@@ -6,6 +6,7 @@ use crate::integrity::{Keys, Problem, Stored};
 use crate::letters::{blank_field, unprintable};
 use crate::print::PrintingError;
 use crate::problem::FieldProblem;
+use crate::reading::ShownDocument;
 use crate::recover::{Original, OriginalError, log_original};
 use crate::rows::Rows;
 use crate::saft::{is_generated, product, with_invoice};
@@ -88,6 +89,9 @@ pub enum IssueError {
     /// Another key already signed documents with this version. A new key always has a new number
     /// (Despacho n.º 8632/2014, 2.1.3).
     KeyReused,
+    /// What was about to be issued couldn't be read, so nothing was. This says why, for the log, and has nothing of the
+    /// document.
+    CannotShow(&'static str),
     /// The version signed documents before the database kept which key each one is, and no document proved it
     /// yet. [`Checker::wrong_keys`](crate::Checker::wrong_keys) looks for one.
     KeyNotProved,
@@ -279,6 +283,7 @@ impl fmt::Display for IssueError {
             Self::Signer(error) => error.fmt(f),
             Self::UnknownKey(version) => SignerError::UnknownKey(*version).fmt(f),
             Self::KeyReused => f.write_str("another key already has this version"),
+            Self::CannotShow(why) => f.write_str(why),
             Self::KeyNotProved => f.write_str("no document proved which key has this version"),
             Self::Stopped => f.write_str("the company is stopped, because its documents changed"),
             Self::RestoredCopy => f.write_str("this database is a copy that was put back"),
@@ -471,6 +476,17 @@ impl Issuer {
     /// The number, the time, the signature and the saving are in the same transaction, with the
     /// series locked. If anything fails, nothing is saved and the number isn't used.
     pub async fn issue(&self, request: IssueRequest<'_>) -> Result<Issued, IssueError> {
+        self.issue_to_show(request).await.map(|it| it.issued)
+    }
+
+    /// The same, with all that whoever asked has to see.
+    ///
+    /// It's read before the end of the transaction. Someone can leave the company right after issuing it, and then
+    /// nothing would tell them what they did.
+    pub async fn issue_to_show(
+        &self,
+        request: IssueRequest<'_>,
+    ) -> Result<ShownDocument, IssueError> {
         self.issue_or_recover(request, None).await
     }
 
@@ -478,7 +494,7 @@ impl Issuer {
         &self,
         request: IssueRequest<'_>,
         original: Option<&Original>,
-    ) -> Result<Issued, IssueError> {
+    ) -> Result<ShownDocument, IssueError> {
         let IssueRequest {
             company,
             session,
@@ -496,18 +512,16 @@ impl Issuer {
         if content.fingerprint() != request.seen {
             return Err(IssueError::DraftChanged);
         }
-        let (tx, document) = self
+        let (mut tx, document) = self
             .issue_in(tx, company, draft, &content, request.confirmed, original)
             .await?;
-        let document = match document {
-            Ok(document) => document,
-            Err(problem) => return Err(refuse(tx, company, problem).await?),
-        };
+        if let Err(problem) = document {
+            return Err(refuse(tx, company, problem).await?);
+        }
+        let shown = self.show_in(&mut tx, draft).await?;
+        let shown = just_saved(&mut tx, shown).await?;
         tx.commit().await?;
-        Ok(Issued {
-            document,
-            cancellation: None,
-        })
+        Ok(shown)
     }
 
     /// The same, for a draft that whoever asked already saw. Nothing is issued until the end of the transaction.
@@ -792,17 +806,11 @@ impl Issuer {
         mut tx: Transaction<'static, Postgres>,
         company: Uuid,
         draft: Uuid,
-    ) -> Result<Issued, IssueError> {
-        let stored: Option<Json<Stored>> = sqlx::query_scalar("select issued_json($1)")
-            .bind(draft)
-            .fetch_one(&mut *tx)
-            .await?;
-        let Some(Json(stored)) = stored else {
-            return Err(Self::not_there(&mut tx, draft).await?);
-        };
-        match stored.check(&self.keys) {
-            Ok(issued) => Ok(issued),
-            Err(problem) => Err(refuse(tx, company, problem).await?),
+    ) -> Result<ShownDocument, IssueError> {
+        match self.show_in(&mut tx, draft).await? {
+            None => Err(Self::not_there(&mut tx, draft).await?),
+            Some(Ok(shown)) => Ok(shown),
+            Some(Err(problem)) => Err(refuse(tx, company, problem).await?),
         }
     }
 
@@ -894,6 +902,27 @@ pub(crate) async fn begin_as(
         .execute(&mut *tx)
         .await?;
     Ok(tx)
+}
+
+/// What this transaction has just saved, to answer whoever asked. If it can't be read, nothing is saved: they left the
+/// company meanwhile, or it would be something that nobody can see.
+pub(crate) async fn just_saved<T>(
+    tx: &mut PgConnection,
+    shown: Option<Result<T, Problem>>,
+) -> Result<T, IssueError> {
+    let why = match shown {
+        Some(Ok(shown)) => return Ok(shown),
+        None => "nothing was issued, because the document isn't where it was saved",
+        // What it says is about a document that nobody will ever see.
+        Some(Err(Problem::Changed(_))) => {
+            "nothing was issued, because the document doesn't read as it was saved"
+        }
+        Some(Err(Problem::UnknownKey(_))) => {
+            "nothing was issued, because the key of the document isn't here"
+        }
+    };
+    sqlx::query("select may_write()").execute(tx).await?;
+    Err(IssueError::CannotShow(why))
 }
 
 /// Nothing goes on until someone confirms every warning.

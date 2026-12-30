@@ -187,21 +187,11 @@ pub(crate) async fn issue_replacement(issuer: &Issuer, asked: &Asked) -> Result<
         seen: &fingerprint,
         confirmed: &warnings.iter().filter_map(confirmed).collect::<Vec<_>>(),
     };
-    let issued = issuer.issue_replacement(request).await;
-    issued.map_err(|error| refused_replacement(error, company))?;
-    // Apart, because they also have what changed since they were issued.
-    let shown = async |id| {
-        let shown = issuer.document(company, session, id).await;
-        let shown = shown.map_err(|error| {
-            // Only for the log, if the company has just stopped.
-            let _ = refused(error, company);
-            Failure::internal("it was issued, but can't be shown now")
-        });
-        document(shown?)
-    };
+    let shown = issuer.issue_replacement_to_show(request).await;
+    let shown = shown.map_err(|error| refused_replacement(error, company))?;
     Answer::json(&contract::IssuedReplacement {
         id: invoice,
-        note: shown(content.note_id()).await?,
-        invoice: shown(invoice).await?,
+        note: document(shown.note)?,
+        invoice: document(shown.invoice)?,
     })
 }

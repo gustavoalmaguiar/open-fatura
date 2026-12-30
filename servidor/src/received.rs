@@ -3,11 +3,13 @@
 //! a company whose receipt was changed.
 
 use crate::access::{Session, begin_for};
+use crate::integrity::Problem;
 use crate::issue::{IssueError, Issuer, refuse};
 use crate::list::{DocumentReference, LONGEST_PAGE, Page};
 use crate::receipt::{IssuedReceipt, StoredReceipt};
 use open_fatura_motor::is_date;
 use serde::{Deserialize, Serialize};
+use sqlx::postgres::PgConnection;
 use sqlx::types::Json;
 use sqlx::{AssertSqlSafe, Row};
 use uuid::Uuid;
@@ -106,6 +108,19 @@ impl Issuer {
         receipt: Uuid,
     ) -> Result<ShownReceipt, IssueError> {
         let mut tx = begin_for(&self.pool, company, session).await?;
+        match self.show_receipt_in(&mut tx, receipt).await? {
+            None => Err(IssueError::NotFound),
+            Some(Ok(shown)) => Ok(shown),
+            Some(Err(problem)) => Err(refuse(tx, company, problem).await?),
+        }
+    }
+
+    /// The same, in a transaction that already started. `None` if it isn't there.
+    pub(crate) async fn show_receipt_in(
+        &self,
+        tx: &mut PgConnection,
+        receipt: Uuid,
+    ) -> Result<Option<Result<ShownReceipt, Problem>>, IssueError> {
         let row = sqlx::query(
             "select issued_receipt_json(r.id) as issued,
                  (select training from series s
@@ -116,19 +131,22 @@ impl Issuer {
         .bind(receipt)
         .fetch_optional(&mut *tx)
         .await?;
-        let row = row.ok_or(IssueError::NotFound)?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
         let Json(stored): Json<StoredReceipt> = row.try_get("issued")?;
         // As in a document, without its series it's shown as what every receipt is for now.
         let training: Option<bool> = row.try_get("training")?;
-        match stored.check(&self.keys) {
-            Ok(issued) => Ok(ShownReceipt {
-                totals: issued.receipt.totals(),
-                issued,
-                training: training.unwrap_or(true),
-                original_printed: row.try_get("original_printed")?,
-            }),
-            Err(problem) => Err(refuse(tx, company, problem).await?),
-        }
+        let issued = match stored.check(&self.keys) {
+            Ok(issued) => issued,
+            Err(problem) => return Ok(Some(Err(problem))),
+        };
+        Ok(Some(Ok(ShownReceipt {
+            totals: issued.receipt.totals(),
+            issued,
+            training: training.unwrap_or(true),
+            original_printed: row.try_get("original_printed")?,
+        })))
     }
 
     /// The receipts of a company, from the newest to the oldest, in the order they were saved. The cancelled

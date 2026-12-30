@@ -15,10 +15,11 @@ use crate::document::{Document, DocumentTax, LineAmounts, MotorLine, sha256};
 use crate::draft::{Draft, DraftLine, DraftProduct, Replaced, ReplacedLine};
 use crate::issue::{
     CorrectionError, FINAL_CONSUMER, FINAL_CONSUMER_NIF, IssueError, Issuer, Series, begin_as,
-    refuse,
+    just_saved, refuse,
 };
 use crate::note::{Correctable, CorrectableLine, NoteContent, NoteCorrection, debit_notes};
 use crate::problem::{FieldProblem, ProblemCode, decimal};
+use crate::reading::ShownDocument;
 use crate::warning::DocumentWarning;
 use crate::writing::{
     CustomerChoice, DraftContent, DraftError, LineContent, begin_to_write, finish_writing, writer,
@@ -173,6 +174,13 @@ pub struct IssueReplacement<'a> {
     /// [`ReplacementCheck::fingerprint`] of what they saw.
     pub seen: &'a str,
     pub confirmed: &'a [ReplacementWarning],
+}
+
+/// The two documents that were issued, for whoever asked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShownReplacement {
+    pub note: ShownDocument,
+    pub invoice: ShownDocument,
 }
 
 #[derive(Debug)]
@@ -728,12 +736,34 @@ impl Issuer {
         Ok(prepared.check)
     }
 
+    /// One of the two, when the same request comes again.
+    async fn show_again(
+        &self,
+        mut tx: Transaction<'static, Postgres>,
+        company: Uuid,
+        document: Uuid,
+    ) -> Result<(Transaction<'static, Postgres>, ShownDocument), IssueError> {
+        match self.show_in(&mut tx, document).await? {
+            None => Err(IssueError::NotFound),
+            Some(Ok(shown)) => Ok((tx, shown)),
+            Some(Err(problem)) => Err(refuse(tx, company, problem).await?),
+        }
+    }
+
     /// Issues the credit note and the new invoice, or none of them. Asking again gives the same two: the answer is
     /// only that they exist.
     pub async fn issue_replacement(
         &self,
         request: IssueReplacement<'_>,
     ) -> Result<(), ReplacementError> {
+        self.issue_replacement_to_show(request).await.map(drop)
+    }
+
+    /// The same, with all that whoever asked has to see, as in [`Self::issue_to_show`].
+    pub async fn issue_replacement_to_show(
+        &self,
+        request: IssueReplacement<'_>,
+    ) -> Result<ShownReplacement, ReplacementError> {
         let IssueReplacement {
             company,
             session,
@@ -787,7 +817,11 @@ impl Issuer {
         .await?;
         match done {
             // It was this same request.
-            Some(true) => return Ok(()),
+            Some(true) => {
+                let (tx, note) = self.show_again(tx, company, content.note_id()).await?;
+                let (_, invoice) = self.show_again(tx, company, invoice).await?;
+                return Ok(ShownReplacement { note, invoice });
+            }
             Some(false) => return Err(ReplacementError::AlreadyReplaced),
             None => {}
         }
@@ -879,8 +913,12 @@ impl Issuer {
                 .execute(&mut *tx)
                 .await?;
         }
+        let note = self.show_in(&mut tx, content.note_id()).await?;
+        let note = just_saved(&mut tx, note).await?;
+        let invoice = self.show_in(&mut tx, invoice).await?;
+        let invoice = just_saved(&mut tx, invoice).await?;
         finish_writing(tx).await?;
-        Ok(())
+        Ok(ShownReplacement { note, invoice })
     }
 
     /// Makes the drafts of the two with these identifiers, and checks them as any other. The transaction goes on

@@ -1025,6 +1025,30 @@ async fn nobody_waits_for_a_series_for_ever() {
     assert_eq!(it.try_issue(draft).await.unwrap().number, 1);
 }
 
+/// Whoever looks after the program has to know why, from the log, which never has anything of a document.
+#[tokio::test]
+async fn what_can_not_be_read_is_not_issued_and_says_why() {
+    let mut it = setup().await;
+    let draft = it.company.draft(&mut it.app).await;
+    let mut admin = it.server.connect(ADMIN).await;
+    let right = "select pg_get_functiondef('issued_json'::regproc)";
+    let right: String = it.company.get(&mut admin, right).await;
+    let wrong = "create or replace function issued_json(p_document uuid) returns jsonb
+        language sql stable as $$ select '{\"document\": {\"document_number\": \"FT A/1\"}}'::jsonb $$";
+    admin.execute(wrong).await.unwrap();
+    let refused = it.try_issue(draft).await;
+    let Err(IssueError::CannotShow(why)) = refused else {
+        panic!("{refused:?}");
+    };
+    assert_eq!(
+        why,
+        "nothing was issued, because the document doesn't read as it was saved"
+    );
+    admin.execute(AssertSqlSafe(right)).await.unwrap();
+    // It isn't there, and it didn't stop the company.
+    assert_eq!(it.try_issue(draft).await.unwrap().number, 1);
+}
+
 /// The series can be busy for some seconds, and people can leave the company in the meantime.
 #[tokio::test]
 async fn whoever_left_while_waiting_issues_nothing() {
