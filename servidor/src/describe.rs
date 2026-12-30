@@ -47,6 +47,18 @@ pub struct Description {
     /// What the database couldn't give: tables, such as `document_lines`, and parts of the check, such as `the lines`. What
     /// was there may be missing from the rest of this, and then the check isn't whole.
     pub unread: BTreeSet<String>,
+    /// The tables that nobody looked at, because the account that checks the documents can't see them, such as `customers`.
+    /// `is_whole` says nothing about them.
+    pub not_seen: BTreeSet<String>,
+    /// The ones that this program didn't make.
+    pub other_tables: OtherTables,
+}
+
+/// Only how many: whoever made them chose their names, which can say anything.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct OtherTables {
+    pub unread: usize,
+    pub not_seen: usize,
 }
 
 /// What the check wrote, or writes now. `text` is `None` if it has something that the program never writes.
@@ -228,11 +240,11 @@ impl Checker {
         for number in named {
             documents.push(document(&mut tx, number, &mut unread).await?);
         }
-        unread.look_at_tables(&mut tx).await?;
+        let (not_seen, other_tables) = unread.look_at_tables(&mut tx).await?;
         unread
             .0
             .extend(found.unread.iter().map(|it| known.part(it)));
-        check.is_whole &= unread.0.is_empty();
+        check.is_whole &= unread.0.is_empty() && other_tables.unread == 0;
         tx.rollback().await?;
         Ok(Some(Description {
             format: FORMAT,
@@ -250,6 +262,8 @@ impl Checker {
             keys,
             restorations: restorations.unwrap_or_default(),
             unread: unread.0,
+            not_seen,
+            other_tables,
         }))
     }
 }
@@ -283,22 +297,36 @@ impl Unread {
     }
 
     /// Reads every row of every table that this account sees, whatever it's for. The rest only says which part of the check
-    /// didn't end, and nothing else reads what it doesn't need.
-    async fn look_at_tables(&mut self, tx: &mut PgConnection) -> Result<(), sqlx::Error> {
-        let tables: Vec<(String, String)> = sqlx::query_as(
+    /// didn't end, and nothing else reads what it doesn't need. Gives the tables that it can't see, and
+    /// how many others there are.
+    async fn look_at_tables(
+        &mut self,
+        tx: &mut PgConnection,
+    ) -> Result<(BTreeSet<String>, OtherTables), sqlx::Error> {
+        let tables: Vec<(String, Option<String>)> = sqlx::query_as(
             "select c.relname::text,
-                 format(
-                     'select count(row(%s)::text) from %I',
-                     string_agg(quote_ident(a.attname), ', ' order by a.attnum), c.relname
-                 )
+                 'select count(row(' || string_agg(quote_ident(a.attname), ', ' order by a.attnum)
+                     filter (where has_column_privilege(c.oid, a.attnum, 'select'))
+                     || ')::text) from ' || quote_ident(c.relname)
              from pg_class c join pg_attribute a on a.attrelid = c.oid
              where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'p', 'v')
-                 and a.attnum > 0 and not a.attisdropped and has_column_privilege(c.oid, a.attnum, 'select')
+                 and a.attnum > 0 and not a.attisdropped
              group by c.relname order by c.relname",
         )
         .fetch_all(&mut *tx)
         .await?;
+        let own: BTreeSet<_> = crate::own_tables().collect();
+        let (mut not_seen, mut others) = (BTreeSet::new(), OtherTables::default());
         for (table, all) in tables {
+            let is_own = own.contains(&*table);
+            let Some(all) = all else {
+                if is_own {
+                    not_seen.insert(table);
+                } else {
+                    others.not_seen += 1;
+                }
+                continue;
+            };
             // An index can answer without opening the pages. Each time, because going on after an error forgets it.
             let pages = "set local enable_indexscan = off; set local enable_bitmapscan = off;
                 set local enable_indexonlyscan = off";
@@ -306,9 +334,14 @@ impl Unread {
             let read: Result<i64, _> = sqlx::query_scalar(sqlx::AssertSqlSafe(all))
                 .fetch_one(&mut *tx)
                 .await;
-            self.or_none(tx, &table, read).await?;
+            if is_own {
+                self.or_none(tx, &table, read).await?;
+            } else {
+                let read = Self::default().or_none(tx, "", read).await?;
+                others.unread += usize::from(read.is_none());
+            }
         }
-        Ok(())
+        Ok((not_seen, others))
     }
 }
 
@@ -587,7 +620,6 @@ struct Known {
     created: BTreeMap<String, Vec<(String, String)>>,
     /// Such as `FT A`, as the log says that they were created.
     series: BTreeSet<String>,
-    tables: BTreeSet<String>,
 }
 
 impl Known {
@@ -597,7 +629,7 @@ impl Known {
             "select details ->> 'series_id', details ->> 'kind', details ->> 'code' from audit_log
              where company_id = current_company() and action = 'created a series'",
         )
-        .fetch_all(&mut *tx)
+        .fetch_all(tx)
         .await?;
         let mut series = BTreeSet::new();
         let mut created: BTreeMap<String, Vec<_>> = BTreeMap::new();
@@ -611,17 +643,7 @@ impl Known {
                 .or_default()
                 .push((kind, code));
         }
-        let tables: Vec<String> = sqlx::query_scalar(
-            "select relname::text from pg_class
-             where relnamespace = 'public'::regnamespace and relkind = 'r'",
-        )
-        .fetch_all(tx)
-        .await?;
-        Ok(Self {
-            created,
-            series,
-            tables: tables.into_iter().collect(),
-        })
+        Ok(Self { created, series })
     }
 
     /// If the log has the series, and says this of it each time.
@@ -684,7 +706,9 @@ impl Known {
             return false;
         };
         let table = table.strip_suffix(':').unwrap_or_default();
-        self.tables.contains(table) && is_short(number) && rest.join(" ") == OF_ANOTHER_COMPANY
+        crate::own_tables().any(|it| it == table)
+            && is_short(number)
+            && rest.join(" ") == OF_ANOTHER_COMPANY
     }
 
     /// The check writes `?` for what isn't there.
@@ -866,7 +890,6 @@ mod tests {
         Known {
             created: BTreeMap::new(),
             series: series.map(str::to_string).into(),
-            tables: ["document_lines".to_string()].into(),
         }
     }
 

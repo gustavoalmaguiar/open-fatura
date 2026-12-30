@@ -27,6 +27,7 @@ open-fatura-motor = { path = "../motor" }
 open-fatura-servidor-protocol = { path = "../servidor/protocol" }
 rsa = { version = "=0.10.0", default-features = false, features = ["encoding", "pkcs1v15", "sha1"] }
 sha1 = { version = "=0.11.0", default-features = false }
+sha2 = { version = "=0.11.3", default-features = false, features = ["oid"] }
 
 [dev-dependencies]
 open-fatura-servidor-protocol = { path = "../servidor/protocol", features = ["checks"] }

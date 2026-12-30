@@ -142,6 +142,7 @@ pub async fn create_company_once(
 /// Why a company is stopped. It has no personal data.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Failure {
+    pub id: Uuid,
     /// The local time of the company, such as `2026-12-28 10:30`.
     pub found_at: String,
     pub problem: String,
@@ -153,8 +154,8 @@ pub async fn open_failures(
     company: Uuid,
 ) -> Result<Vec<Failure>, AccessError> {
     let failures = read_alone(owner, company, async |tx| {
-        sqlx::query_as::<_, (String, String)>(
-            "select to_char(f.found_at at time zone c.time_zone, 'YYYY-MM-DD HH24:MI'), f.problem
+        sqlx::query_as::<_, (Uuid, String, String)>(
+            "select f.id, to_char(f.found_at at time zone c.time_zone, 'YYYY-MM-DD HH24:MI'), f.problem
              from integrity_failures f join companies c on c.id = f.company_id
              where f.company_id = current_company() and f.closed_at is null
              order by f.found_at, f.id",
@@ -164,7 +165,11 @@ pub async fn open_failures(
     });
     let failures = failures.await?.into_iter();
     Ok(failures
-        .map(|(found_at, problem)| Failure { found_at, problem })
+        .map(|(id, found_at, problem)| Failure {
+            id,
+            found_at,
+            problem,
+        })
         .collect())
 }
 

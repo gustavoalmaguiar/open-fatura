@@ -4,9 +4,11 @@
 //! an invoice.
 
 mod printing;
+mod reporting;
 mod signing;
 
 pub use printing::{WARNING, print};
+pub use reporting::ReportSigner;
 pub use signing::{Signer, key_to_keep, serve};
 
 /// The programs are only for whoever develops open-fatura, as the version of the server with a made-up

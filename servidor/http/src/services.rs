@@ -14,8 +14,9 @@ use crate::serve::Limits;
 use open_fatura_motor::{PublicKey, SignatureError};
 use open_fatura_servidor::{
     Access, CheckError, Checker, CompanyPeople, Description, IssueError, Issuer, Keys, Passwords,
-    PrintingProgram, Producer, SecondCopy, SessionLimits, SigningProgram, WrongKey, finds_mistakes,
-    has_signed, is_migrated, migrate, migrate_copy, registered_keys, restorations, second_copy,
+    PrintingProgram, Producer, ProvedStatement, ReopenError, Reopened, SecondCopy, SessionLimits,
+    SigningProgram, WrongKey, finds_mistakes, has_signed, is_migrated, migrate, migrate_copy,
+    registered_keys, restorations, second_copy,
 };
 use open_fatura_servidor_contract::Code;
 use sqlx::migrate::MigrateError;
@@ -719,6 +720,33 @@ pub(crate) async fn check_whole(copy: &Database, keys: &Path, company: Uuid) -> 
         Err(IssueError::Database(error)) => Err(refused(&error, CHECKS)),
         Err(_) => Err("Não foi possível conferir a cópia.".into()),
     }
+}
+
+/// Checking 100,000 documents takes some seconds. After this, something is wrong, and the company is let go of.
+const REOPENING_TAKES: Duration = Duration::from_secs(30 * 60);
+
+/// The documents are checked by the account that always does it, and the rest is of `owner`.
+pub(crate) async fn reopen(
+    place: &Database,
+    keys: &Path,
+    owner: &mut PgConnection,
+    proved: &ProvedStatement,
+    company: &CompanyPeople,
+    done_by: &str,
+) -> Result<Result<Reopened, ReopenError>, String> {
+    let pool = pool_with(
+        options(place, CHECKS)?,
+        CONNECTIONS_TO_CHECK,
+        WAIT_FOR_CONNECTION,
+    );
+    let checker = Checker::new(pool, read_keys(keys)?).await;
+    let checker = checker.map_err(|error| refused(&error, CHECKS))?;
+    let company = (company.company, &*company.nif);
+    let done =
+        open_fatura_servidor::reopen(owner, &checker, proved, company, done_by, REOPENING_TAKES)
+            .await;
+    checker.close().await;
+    Ok(done)
 }
 
 /// `None` if the company isn't stopped. It writes nothing.

@@ -7,7 +7,7 @@ mod common;
 
 use common::{ADMIN, CHECKS, OWNER, Setup, checker, setup};
 use open_fatura_servidor::{
-    Checker, Description, KeyState, Keys, Said, SignatureState, last_migration,
+    Checker, Description, KeyState, Keys, OtherTables, Said, SignatureState, last_migration,
 };
 use sqlx::{AssertSqlSafe, Executor};
 use std::collections::BTreeMap;
@@ -398,6 +398,56 @@ async fn it_says_which_part_of_the_check_did_not_end() {
     let described = describe(&it).await;
     assert_eq!(described.unread, ["every table".to_string()].into());
     assert!(!described.check.is_whole);
+}
+
+/// Someone keeps something of theirs in the same database, with a name that says who it's about.
+#[tokio::test]
+async fn it_never_says_the_name_of_a_table_that_is_not_ours() {
+    let mut it = setup().await;
+    created(&it).await;
+    it.issue().await;
+    stop(&it, CHANGED).await;
+    let before = describe(&it).await;
+    assert_eq!(before.other_tables, OtherTables::default());
+    assert!(before.check.is_whole);
+    let mut admin = it.server.connect(ADMIN).await;
+    let theirs = "create table clientes_rita_exemplo (nif text);
+        create table \"Outra, da Rita\" (nif text);
+        create table rita_lida (nif text);
+        grant select on rita_lida to open_fatura_checks";
+    admin.execute(sqlx::raw_sql(theirs)).await.unwrap();
+    // Nor in what someone wrote by hand, as if it was the check.
+    stop(&it, "rita_lida: 3 rows aren't of this company").await;
+    let after = describe(&it).await;
+    let two = OtherTables {
+        unread: 0,
+        not_seen: 2,
+    };
+    assert_eq!((&after.other_tables, after.check.is_whole), (&two, true));
+    let texts: Vec<_> = after
+        .open
+        .iter()
+        .map(|it| it.said.text.as_deref())
+        .collect();
+    assert_eq!(texts, [Some(CHANGED), None]);
+    let broken = "create function broken() returns boolean language plpgsql stable as $$
+         begin raise exception 'broken' using errcode = 'XX001'; end $$;
+         create view vista_da_rita as select * from rita_lida where broken();
+         insert into rita_lida values ('x');
+         grant select on vista_da_rita to open_fatura_checks";
+    admin.execute(sqlx::raw_sql(broken)).await.unwrap();
+    let after = describe(&it).await;
+    let three = OtherTables {
+        unread: 1,
+        not_seen: 2,
+    };
+    assert_eq!((&after.other_tables, after.check.is_whole), (&three, false));
+    assert_eq!(
+        (&after.unread, &after.not_seen),
+        (&before.unread, &before.not_seen)
+    );
+    let text = serde_json::to_string(&after).unwrap().to_lowercase();
+    assert!(!text.contains("rita"), "{text}");
 }
 
 /// Each table by itself, and the others are still there.

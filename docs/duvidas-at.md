@@ -159,7 +159,7 @@ Por agora, a empresa fica parada.
 3. Os impressos também servem, ou esta paragem não conta como "inoperacionalidade"?
 
 Lemos que pode emitir logo, porque a lei só pede que o relato exista. Lemos também que os dois meios servem: o artigo 4.º-A não depende de o programa funcionar, e a empresa continua obrigada a faturar.
-Por agora, o programa indica os dois a quem tenta emitir, e ainda não há maneira de reabrir uma empresa.
+Por agora, o programa indica os dois a quem tenta emitir, e o comando que reabre uma empresa ainda não aceita relatos.
 
 **4.11. Um documento já comunicado, que depois se integra pelo duplicado numa série de recuperação, conta duas vezes no e-Fatura?** O Despacho manda integrar assim os que não estão na cópia reposta (2.5.2). Não encontrámos o que acontece ao que já tinha sido comunicado.
 O programa já sabe integrar faturas, mas ainda não há ecrã nem PDF para isso. Não avisa de que o mês pode já estar comunicado.
