@@ -1908,10 +1908,12 @@ async fn nothing_comes_out_of_a_series_that_is_not_for_training() {
     let draft = company.draft(&mut it.it.app).await;
     let saved = "(select id from documents union all select id from receipts union all select id from audit_log) all_of_it";
     let before = it.count(saved).await;
-    for (training, certificate) in [(false, 0), (true, 1), (false, 9999)] {
-        let change =
-            format!("update series set training = {training}, certificate = {certificate}");
-        admin.execute(AssertSqlSafe(change)).await.unwrap();
+    for change in [
+        "update series set training = false",
+        "update series set training = true, certificate = 1",
+        "update series set training = false, certificate = 9999",
+    ] {
+        admin.execute(change).await.unwrap();
         let refused = [
             why(it.it.try_issue(draft).await),
             why(it.try_print(invoice.id).await),
@@ -1923,7 +1925,7 @@ async fn nothing_comes_out_of_a_series_that_is_not_for_training() {
         ];
         for (place, why) in refused.iter().enumerate() {
             let is_it = why.contains("OnlyTraining");
-            assert!(is_it, "{place} of {training} and {certificate}: {why}");
+            assert!(is_it, "{place} after {change}: {why}");
         }
         assert!(!path.exists());
     }

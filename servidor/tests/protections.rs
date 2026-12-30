@@ -251,13 +251,13 @@ async fn only_training_series_exist() {
         let real = "insert into series (company_id, kind, code, validation_code, training)
             values ('{C}1', 'FT', 'REAL', 'AAAA3333', false)";
         refused(&mut connection, real, "series_only_for_training").await;
-        let certified = "insert into series (company_id, kind, code, validation_code, certificate)
+        let numbered = "insert into series (company_id, kind, code, validation_code, certificate)
             values ('{C}1', 'FT', 'REAL', 'AAAA3333', 1)";
         let expected = match role {
             APP => DENIED,
             _ => "series_without_certificate",
         };
-        refused(&mut connection, certified, expected).await;
+        refused(&mut connection, numbered, expected).await;
     }
     let mut owner = server.connect(OWNER).await;
     let change = "update series set training = false where id = '{C}3'";
