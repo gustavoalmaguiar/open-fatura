@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { after, test } from 'node:test'
 import type { Document, Draft, Receipt } from '../src/contract/types.ts'
-import { close, first, home, lineOf, login, others, password, Someone } from './place.ts'
+import { close, NOT_PAID, first, home, lineOf, login, others, password, Someone } from './place.ts'
 
 after(close)
 
@@ -708,5 +708,32 @@ test('cash in a sale of 3000 euros or more asks to be confirmed, in the invoice-
   await page.waitForTimeout(1_600)
   await page.getByRole('button', { name: 'Emitir recibo de teste' }).click()
   await someone.title(/^Recibo de teste .* emitido$/)
+  await someone.leaves()
+})
+
+test('two answers without any payment say which series each one is in, also when both have the same name', async () => {
+  const someone = await atTheCounter()
+  const { page } = someone
+  const id = await sale(someone, '100.22')
+  await page.getByLabel('Dinheiro', { exact: true }).check()
+  await someone.saved()
+  // From another program, that takes out how it was paid and leaves the series.
+  const before = await draftOf(someone, id)
+  const { status, body } = await someone.ask('PUT', `${someone.company}/drafts/${id}`, {
+    series_id: before.series_id, date: before.date, customer: 'final_consumer', ...NOT_PAID,
+    lines: before.lines.map(({ product, description, quantity, unit_price, discount_percent, tax_region, vat_category, vat_percent, exemption_code, tax_point_date }) => ({
+      product_id: product?.id ?? null, description, quantity, unit_price, discount_percent, tax_region, vat_category, vat_percent, exemption_code, tax_point_date,
+    })),
+  }, { 'If-Match': `"${before.revision}"` })
+  assert.equal(status, 200, JSON.stringify(body))
+  await page.getByLabel('Ainda não recebi').check()
+  const conflict = page.getByRole('group', { name: 'Como recebeu', exact: true })
+  await conflict.getByText('Ainda não recebi\nSérie FORM2026, de faturas').first().waitFor()
+  await conflict.getByText('Ainda sem pagamento\nSérie FORM2026, de faturas-recibo').waitFor()
+  await conflict.getByRole('radio').first().check()
+  await page.getByRole('button', { name: 'Ficar com isto' }).click()
+  await someone.saved()
+  await review(someone)
+  await someone.title('Emitir este documento de teste?')
   await someone.leaves()
 })

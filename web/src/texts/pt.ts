@@ -671,6 +671,7 @@ export const pt = {
       /** The series goes with it. */
       received: 'Como recebeu',
       notReceived: 'Ainda sem pagamento',
+      kindOf: (isPaid: boolean) => (isPaid ? 'de faturas-recibo' : 'de faturas'),
       done: 'Ficar com isto',
     },
     joined: (who: Who, what: Field[], asksReceived = false) => {
@@ -1462,14 +1463,14 @@ export const pt = {
       'Se marcar, o documento leva a frase que a lei manda: «Sem retenção, nos termos do n.º 1 do artigo 101.º-B do Código do IRS.»',
     ],
     /** Once it's marked, after the ones above. Here there is no «Não» to choose. */
-    waivesMore: [WAIVER_LIMIT, 'Se só não houve retenção por dar menos de 25 euros, desmarque.'],
+    waivesMore: [WAIVER_LIMIT, 'Se só não houve retenção por dar menos de 25\u00a0euros, desmarque.'],
     /** Below the answer, when it's yes and before the laws. Código do IRS, articles 4(1), 101 and 101-B(1)(d), and Código do IRC, article 97(1)(j). */
     before: [
       'Em regra, não há retenção na venda de bens, nem em transportes, construção, alojamento ou restauração.',
       // Not in stamp duty, nor when what is withheld is final, as with many who don't live here.
-      'Em regra, se a retenção de IRS ou IRC desse menos de 25 euros, não se faz. Nesse caso, escolha «Não», e o documento não diz nada sobre isto.',
+      'Em regra, se a retenção de IRS ou IRC desse menos de 25\u00a0euros, não se faz. Nesse caso, escolha «Não», e o documento não diz nada sobre isto.',
       // Our doubt 5.20: whether they count by invoice, by receipt or by payment.
-      'Não é certo se esses 25 euros se contam em cada fatura ou no pagamento todo. Se pagou várias faturas juntas, siga o que o cliente reteve.',
+      'Não é certo se esses 25\u00a0euros se contam em cada fatura ou no pagamento todo. Se pagou várias faturas juntas, siga o que o cliente reteve.',
     ],
     /** When there is a waiver. Código do IRS, article 101-B, numbers 1 to 3. */
     waiver: [
@@ -1477,7 +1478,7 @@ export const pt = {
       'Serve para despesas com documento, pagas a terceiros por conta deste cliente, e para quem prevê receber neste ano menos do que o limite do artigo 53.º do Código do IVA.',
       'Não serve para comissões por mediar contratos.',
       WAIVER_LIMIT,
-      'Se só não houve retenção por dar menos de 25 euros, escolha antes «Não».',
+      'Se só não houve retenção por dar menos de 25\u00a0euros, escolha antes «Não».',
     ],
     /** The two in one receipt, also in the same invoice: expenses with a waiver, and services without it. */
     also: 'Outra parte não teve retenção, porque tenho dispensa',
