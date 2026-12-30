@@ -111,6 +111,9 @@ def journeys():
     """The files of journeys, the longest first, so that none is left alone at the end."""
     files = [file for file in (ROOT / "web" / "browser").glob("*.ts") if not file.name.endswith(".test.ts")]
     files = [file for file in files if file.stem not in SHARED]
+    if not files:
+        # An empty list is how the workflow knows that nothing can break a screen.
+        sys.exit("ERROR: there are no journeys in web/browser. If the folder has another name, change it here too")
     return [file.stem for file in sorted(files, key=lambda file: (-file.stat().st_size, file.stem))]
 
 
@@ -149,6 +152,18 @@ def screens_not_passed(needs):
     ]
 
 
+def say_which_attempt():
+    """Someone can run again what failed, and then it's green. Whoever merges has to see that it wasn't at first."""
+    attempt = os.environ.get("GITHUB_RUN_ATTEMPT", "1")
+    if attempt == "1":
+        return
+    text = f"This is attempt {attempt}. A journey that fails once has a cause: see what the one before says."
+    print(f"::warning title=Attempt {attempt}::{text}")
+    if "GITHUB_STEP_SUMMARY" in os.environ:
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as page:
+            page.write(f"{text}\n")
+
+
 def read_workspace():
     command = ["cargo", "metadata", "--locked", "--no-deps", "--format-version", "1"]
     found = json.loads(subprocess.run(command, check=True, stdout=subprocess.PIPE).stdout)
@@ -171,6 +186,7 @@ def main(arguments):
             return 0
     elif arguments == ["screens"]:
         needs = json.loads(os.environ["NEEDS"])
+        say_which_attempt()
         problems = screens_not_passed(needs)
         if not problems:
             skipped = needs["journeys"]["result"] == "skipped"

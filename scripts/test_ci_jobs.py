@@ -48,11 +48,13 @@ WITHOUT_A_PULL_REQUEST = {
 }
 
 
-def verdict(needs, of="verdict"):
+def verdict(needs, of="verdict", attempt="1", page=os.devnull):
     """As the job `Tests` runs it, or the job `Screens`."""
+    # These tests also run in GitHub, and not always at the first attempt.
+    run = {"GITHUB_RUN_ATTEMPT": attempt, "GITHUB_STEP_SUMMARY": str(page)}
     return subprocess.run(
         [HERE / "ci_jobs.py", of],
-        env={**os.environ, "NEEDS": json.dumps(needs)},
+        env={**os.environ, **run, "NEEDS": json.dumps(needs)},
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
@@ -251,9 +253,11 @@ class Screens(unittest.TestCase):
 
     def test_every_file_of_journeys_runs_here_and_in_a_computer(self):
         browser = HERE.parent / "web" / "browser"
-        everything = {file.stem for file in browser.glob("*.ts") if not file.name.endswith(".test.ts")}
-        self.assertEqual(everything - set(ci_jobs.journeys()), set(ci_jobs.SHARED))
-        self.assertEqual(sorted(ci_jobs.journeys()), sorted(set(ci_jobs.journeys())))
+        # Whatever is there, or one with another ending, or in a folder, would be left out without anyone knowing.
+        everything = {str(file.relative_to(browser)) for file in browser.rglob("*") if file.is_file()}
+        known = [f"{name}.ts" for name in [*ci_jobs.journeys(), *ci_jobs.SHARED]]
+        self.assertEqual({name for name in everything if not name.endswith(".test.ts")}, set(known))
+        self.assertEqual(len(known), len(set(known)))
         commands = json.loads((HERE.parent / "web" / "package.json").read_text())["scripts"]
         asked = {name: re.findall(r"browser/([\w-]+)\.ts", commands[name]) for name in ["journey", "first-invoice"]}
         self.assertEqual(asked["first-invoice"], ci_jobs.EMPTY)
@@ -280,6 +284,35 @@ class Screens(unittest.TestCase):
         # By hand, the commit before is only the last one of the branch.
         with mock.patch.object(ci_jobs, "changed", return_value=["README.md"]):
             self.assertEqual(ci_jobs.journeys_to_run("workflow_dispatch"), every)
+
+    def test_having_no_journeys_is_never_having_nothing_to_run(self):
+        """As when someone gives another name to their folder."""
+        with TemporaryDirectory() as folder, mock.patch.object(ci_jobs, "ROOT", Path(folder)):
+            for files in [["web/journeys/companies.ts"], None]:
+                with mock.patch.object(ci_jobs, "changed", return_value=files):
+                    with self.assertRaisesRegex(SystemExit, "no journeys in web/browser"):
+                        ci_jobs.journeys_to_run("pull_request")
+        # Without the `pipefail` of this shell, what comes after the `|` would hide it.
+        look = "      - id: look\n        shell: bash\n        run: scripts/ci_jobs.py journeys | tee \"$GITHUB_OUTPUT\"\n"
+        self.assertIn(look, WORKFLOWS["screens.yml"])
+
+    def test_says_when_it_is_not_the_first_time(self):
+        for attempt, expected in [("1", False), ("2", True), ("3", True)]:
+            with self.subTest(attempt), TemporaryDirectory() as folder:
+                page = Path(folder, "page")
+                done = verdict(self.needs(), "screens", attempt, page)
+                self.assertEqual(done.returncode, 0)
+                self.assertEqual(f"::warning title=Attempt {attempt}::" in done.stdout, expected, done.stdout)
+                self.assertEqual(page.exists() and f"attempt {attempt}" in page.read_text(), expected)
+
+    def test_a_new_commit_only_stops_the_same_pull_request(self):
+        """In `main` each commit keeps its result, because no other run has the same number."""
+        lines = [
+            "concurrency:",
+            "  group: screens-${{ github.event_name == 'pull_request' && github.event.number || github.run_id }}",
+            "  cancel-in-progress: true",
+        ]
+        self.assertIn("\n".join(["", *lines, ""]), WORKFLOWS["screens.yml"])
 
     def test_what_changed_is_what_the_merge_brought(self):
         with TemporaryDirectory() as folder:

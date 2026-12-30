@@ -17,6 +17,13 @@ on:
 permissions:
   contents: read
 
+# These take more machines than the other workflows. Whoever pushes again to a pull request no longer needs the answer
+# from before. In `main` each commit keeps its own, so each run is in a group by itself, with nothing to cancel. In the
+# same one, even without cancelling, GitHub only lets one wait, and another would take its place.
+concurrency:
+  group: screens-${{ github.event_name == 'pull_request' && github.event.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   # GitHub leaves waiting, for ever, a required check of a workflow that didn't start. So this one always starts, and
   # it's here that it finds out if there is anything to run.
@@ -32,7 +39,9 @@ jobs:
           # With the commit before, to see what changed.
           fetch-depth: 2
           persist-credentials: false
+      # In this shell what fails before the `|` also counts.
       - id: look
+        shell: bash
         run: scripts/ci_jobs.py journeys | tee "$GITHUB_OUTPUT"
 
   build:

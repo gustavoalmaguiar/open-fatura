@@ -150,14 +150,14 @@ scripts/try-screens.py -- pnpm --dir web journey
 scripts/try-screens.py --empty -- pnpm --dir web first-invoice
 ```
 
-O CI corre-os em cada pull request e na `main` (`.github/workflows/screens.yml`), em Linux, com um servidor para cada ficheiro. Só não os corre quando tudo o que mudou é documentação ou outro workflow. Um ficheiro novo em `web/browser` corre sem ninguém o acrescentar, e um teste falha se faltar no `journey` de `web/package.json`. Para repetir aqui um dos ficheiros, com os programas já compilados:
+O CI corre-os em cada pull request e na `main` (`.github/workflows/screens.yml`), em Linux, com um servidor para cada ficheiro. Só não os corre quando tudo o que mudou é documentação ou outro workflow. Um ficheiro novo em `web/browser` corre sem ninguém o acrescentar, e um teste falha se faltar no `journey` de `web/package.json`, se estiver numa subpasta ou se não acabar em `.ts`. Numa cópia privada, gasta os minutos da tua conta. Para repetir aqui um dos ficheiros, com os programas já compilados:
 
 ```sh
 scripts/try-screens.py --only-build
 scripts/ci_jobs.py journey correcting
 ```
 
-- **Nada se repete sozinho.** Se falhar uma vez, há uma causa, mesmo que depois passe: procura-a antes de o correr de novo. Para um percurso que depende do tempo, espera pelo que aparece no ecrã, em vez de aumentar a espera.
+- **Nada se repete sozinho.** Se falhar uma vez, há uma causa, mesmo que depois passe: procura-a antes de o correr de novo. Quem o repetir à mão fica com um aviso que diz que não foi à primeira. Para um percurso que depende do tempo, espera pelo que aparece no ecrã, em vez de aumentar a espera.
 - **Dois ficheiros nunca se encontram aqui**, porque cada um tem o seu servidor. Se convidarem alguém com o mesmo nome, só o `pnpm journey`, num computador, dá por isso.
 - **Quando um falha**, a página da corrida guarda durante 5 dias uma imagem de cada página que estava aberta e o que os programas disseram (`failed-<ficheiro>-<tentativa>`). Os dados são inventados. Vêm de pull requests de qualquer pessoa: são para se ver, e nenhum workflow os pode ler.
 - **O `Screens` ainda não é obrigatório na `main`.** Até ser, quem junta olha para ele. Para o exigir, quem mantém o projeto acrescenta `Screens` às verificações obrigatórias, ao lado de `Tests`. Quando nada pode estragar um ecrã, ele corre na mesma e passa.
