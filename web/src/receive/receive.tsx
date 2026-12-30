@@ -2,7 +2,7 @@
 // Someone paid, and this says how much, when and how. There are no drafts of receipts: what is written here is only
 // here. The server adds up, and says what each invoice still has to receive.
 import { useEffect, useRef, useState } from 'react'
-import { usePlaceOf } from '../company/place.tsx'
+import { isOfStopped, useOnceOpen, usePlaceOf } from '../company/place.tsx'
 import * as requests from '../contract/requests.ts'
 import type { Day, Decimal, DocumentKind, FieldProblem, ListReceipts, OutstandingDocument, ReceiptCheck, ReceiptSummary, Warning } from '../contract/types.ts'
 import { News } from '../correct/news.tsx'
@@ -10,7 +10,7 @@ import { Attempted, useAttempt } from '../correct/attempted.tsx'
 import { useForSure } from '../correct/sure.ts'
 import { writeDay } from '../days.ts'
 import { Confirm, withIt } from '../draft/confirm.tsx'
-import { Doubt, OnceKnown, Tried } from '../draft/doubt.tsx'
+import { Doubt, OnceKnown, Stopped, Tried } from '../draft/doubt.tsx'
 import { inField } from '../draft/content.ts'
 import type { AnyAnswer } from '../draft/saver.ts'
 import { isSameAmount } from '../numbers.ts'
@@ -25,7 +25,7 @@ import { Notice, Refused, type Refusal } from '../parts/problem.tsx'
 import { say as speak } from '../parts/say.tsx'
 import { Loading, Title } from '../parts/title.tsx'
 import { beginTurn, useTurn } from '../parts/turn.ts'
-import { go, goBackTo } from '../route.ts'
+import { addressOf, go, goBackTo } from '../route.ts'
 import { t } from '../texts/index.ts'
 import { amountIn, canWaive, contentOf, isOther, lessIn, newPaid, placeOf, saidOf, toIssue, whyAsk, withoutDocuments, type Seen, type Written } from './content.ts'
 import { Others, PaymentPart, ReceivedPart, WithheldPart, type Say } from './parts.tsx'
@@ -153,6 +153,9 @@ function Fresh({ id, of, wasLost }: ScreenProps) {
     }
   }
   const [loaded, reload] = useLoaded<Subject>(`receive ${id}`, () => read((shelf.payments.get(id)?.lines ?? []).map((it) => it.document)))
+  useOnceOpen(() => {
+    if (loaded.is === 'failed' && isOfStopped(loaded.refusal)) void reload()
+  })
   /** There was something to receive when they arrived, and by now there isn't. */
   const [over, setOver] = useState<Over | null>(null)
   const back = () => (first ? goBackTo({ at: 'document', company, id: first }) : go({ at: 'company', company }))
@@ -167,7 +170,7 @@ function Fresh({ id, of, wasLost }: ScreenProps) {
         <>
           <Title>{t.receive.title}</Title>
           {over && <p>{t.receive.meanwhile(over.mayBeOut)}</p>}
-          {why ? <p>{why === 'nothing' ? t.receive.nothing(of.length) : t.receive.cannot[why]}</p> : loaded.is === 'failed' && <Refused {...loaded.refusal} onRetry={reload}><MayBeOut /></Refused>}
+          {why ? <p>{why === 'nothing' ? t.receive.nothing(of.length) : t.receive.cannot[why]}</p> : loaded.is === 'failed' && (isOfStopped(loaded.refusal) ? <StoppedReceipt of={first} mayBeOut={wasLost} /> : <Refused {...loaded.refusal} onRetry={reload}><MayBeOut /></Refused>)}
           {subject && <Listing of={of.map((document) => ({ document, items: itemsOf(knownOf(subject, document)) ?? [] }))} main={of} nameOf={(id) => subject.documents.find((it) => it.id === id)?.number ?? ''} />}
           <p className="actions">
             <Button onClick={back}>{t.common.back}</Button>
@@ -180,6 +183,13 @@ function Fresh({ id, of, wasLost }: ScreenProps) {
       )}
     </main>
   )
+}
+
+/** What the server says of a stopped company tells where else to issue an invoice, and a receipt of these is made nowhere else. */
+const StoppedReceipt = ({ of, mayBeOut }: { of: string | undefined; mayBeOut: boolean }) => {
+  const { company } = usePlaceOf()
+  const to = addressOf(of ? { at: 'document', company, id: of } : { at: 'company', company })
+  return <Stopped mayBeOut={mayBeOut} what="receipt" see={{ to, label: t.review.stoppedBut.invoiceOf }} />
 }
 
 /** In our words where the screen has the list that it speaks of. */
@@ -435,6 +445,12 @@ function Receive({ id, of, series, subject: start, wasLost, onBack, read, onOver
   const [isLooking, setLooking] = useState(false)
   const pressing = useTurn('anything')
   const isBusy = phase !== 'ready' || isLooking
+  const failure = checked.is === 'failed' ? checked.refusal : null
+  const isStopped = details.stopped || isOfStopped(refusal) || isOfStopped(unknown) || isOfStopped(failure)
+  useOnceOpen(() => {
+    if (isOfStopped(refusal)) setRefusal(null)
+    if (isOfStopped(failure)) void checkAgain()
+  })
   const warnings = [...(check?.warnings ?? []), ...found.filter((it) => !check?.warnings.some((other) => other.code === it.code && other.pointer === it.pointer))]
   const toConfirm = [...new Set([...(check?.to_confirm ?? []), ...found.map((it) => it.code as Warning)])]
   /** What each line pays with what was withheld of it, as the server said it. It's kept while something of another one is worked out. */
@@ -609,7 +625,7 @@ function Receive({ id, of, series, subject: start, wasLost, onBack, read, onOver
         <h2 id="summary">{text.summary}</h2>
         {!content && !isTooLong && <p className="soft">{isHeld && ready ? text.whenDone : text.fillIn}</p>}
         {isComing && <p className="soft">{t.draft.totals.updating}</p>}
-        {content && checked.is === 'failed' && <Refused {...checked.refusal} onRetry={checkAgain} />}
+        {content && checked.is === 'failed' && !isStopped && <Refused {...checked.refusal} onRetry={checkAgain} />}
         {trouble && <Refused {...trouble.refusal} onRetry={trouble.again} />}
         {check?.totals && (
           <dl className="sums">
@@ -665,7 +681,8 @@ function Receive({ id, of, series, subject: start, wasLost, onBack, read, onOver
       ))}
       {isTried && (isUnseen || asksToo.some((it) => !confirmed.has(it))) && <p className="error">{t.review.confirmFirst}</p>}
       {phase === 'silence' && <p role="status">{text.silence}</p>}
-      <OnceKnown isGoing={phase !== 'ready'} unknown={unknown}>{refusal && <Refused {...refusal} isAside={wasLost} />}</OnceKnown>
+      {isStopped && phase === 'ready' && <StoppedReceipt of={of[0]} mayBeOut={unknown !== null || wasLost} />}
+      <OnceKnown isGoing={phase !== 'ready'} unknown={unknown}>{refusal && !isStopped && <Refused {...refusal} isAside={wasLost} />}</OnceKnown>
       {stillUnknown && <p role="status">{stillUnknown}</p>}
       <p>
         {t.review.issuer} <b>{details.name}</b> · {t.companies.nif(details.nif)}
@@ -674,7 +691,7 @@ function Receive({ id, of, series, subject: start, wasLost, onBack, read, onOver
       {isNewSum && <p role="status">{text.lookFirst}</p>}
       <p className="actions">
         <Button isOff={isBusy} onClick={onBack}>{t.common.back}</Button>
-        {!unknown?.outdated && (
+        {!unknown?.outdated && !isStopped && (
           <Button
             look="main"
             working={isBusy && (isLooking ? text.looking : t.review.issuing)}

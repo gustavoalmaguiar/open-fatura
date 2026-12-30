@@ -6,7 +6,7 @@ import { after, test } from 'node:test'
 import type { Locator, Route } from 'playwright-core'
 import type { Draft, DraftCheck, People } from '../src/contract/types.ts'
 import { claims, refusal, unissued } from './claims.ts'
-import { another, close, hasPrice, issuedWith, lineOf, losesASale, NOT_PAID, password, SECRET, signsInElsewhere, Someone } from './place.ts'
+import { another, close, goesOnOnceOpen, hasPrice, issuedWith, lineOf, losesASale, NOT_PAID, password, SECRET, signsInElsewhere, Someone, stopsAfter, stopsOnce } from './place.ts'
 
 after(close)
 
@@ -2075,5 +2075,170 @@ test('the second half of a double click never issues, not even in another place'
   await page.mouse.up({ clickCount: 2 })
   await page.waitForTimeout(1_200)
   assert.equal((await someone.ask('GET', `${company}/documents/${id}`)).status, 404)
+  await someone.leaves()
+})
+
+test('if the company stops while nobody knows if an invoice went out, it says to look before issuing anywhere else', async () => {
+  const someone = await Someone.signedIn()
+  const { page } = someone
+  const id = await someone.makes(await lineOf(someone, '47.11'))
+  await someone.goes(`/empresas/${someone.company.split('/').at(-1)}/rascunhos/${id}/rever`)
+  await someone.title(REVIEW)
+  await stopsAfter(someone, '**/issue')
+  await page.getByRole('button', { name: ISSUE, exact: true }).click()
+  await page.getByRole('heading', { level: 1, name: 'Não sabemos se o documento foi emitido' }).waitFor({ timeout: 40_000 })
+  await page.getByRole('heading', { name: 'Não sabemos se a fatura saiu. Não fature outra vez antes de o confirmar.' }).waitFor()
+  assert.equal(await page.getByText('Portal das Finanças').count(), 1)
+  assert.equal(await page.getByRole('button', { name: 'Emitir', exact: true }).count(), 0)
+  await page.getByText('Se continuar sem sair, use o Portal das Finanças').waitFor()
+  await page.unroute(new RegExp(`/(documents|receipts)/${id}$`))
+  await page.getByRole('button', { name: 'Ver se já saiu' }).click()
+  // It did go out.
+  await someone.title(/^Documento de teste FT /)
+  await someone.leaves()
+})
+
+test('if it did not go out, whoever comes back to it is not sent to issue it there, and it is asked about again', async () => {
+  const someone = await Someone.signedIn()
+  const { page } = someone
+  const home = `/empresas/${someone.company.split('/').at(-1)}`
+  const id = await someone.makes(await lineOf(someone, '47.12'))
+  await someone.goes(`${home}/rascunhos/${id}/rever`)
+  await someone.title(REVIEW)
+  await stopsAfter(someone, '**/issue', false)
+  await page.getByRole('button', { name: ISSUE, exact: true }).click()
+  await page.getByRole('heading', { level: 1, name: 'Não sabemos se o documento foi emitido' }).waitFor({ timeout: 40_000 })
+  await page.unroute(new RegExp(`/(documents|receipts)/${id}$`))
+  await page.getByRole('button', { name: 'Ver se já saiu' }).click()
+  await page.getByText(/^Às .* ainda não tinha saído\. Veja outra vez daqui a uns minutos/).waitFor()
+  await someone.looksRight('55-parada-ainda-nao-saiu')
+  // From the list, before anything else.
+  await page.getByRole('link', { name: 'Atelier Modelo, Lda.' }).click()
+  await someone.title('Rascunhos')
+  await page.getByText('Há uma fatura que talvez já tenha saído. Abra-a primeiro, para o confirmar.').waitFor()
+  await page.locator(`a[href$="/rascunhos/${id}"]`).click()
+  await page.getByRole('heading', { name: 'Não sabemos se a fatura saiu. Não fature outra vez antes de o confirmar.' }).waitFor()
+  assert.equal(await page.getByText('emita este mesmo rascunho outra vez').count(), 0)
+  assert.equal(await page.getByText('Portal das Finanças').count(), 1)
+  // Also after loading the page here, and as many times as they do it.
+  for (const _ of [1, 2]) {
+    await page.reload()
+    await page.getByRole('heading', { name: 'Não sabemos se a fatura saiu. Não fature outra vez antes de o confirmar.' }).waitFor()
+  }
+  // It ends later, and whoever comes back finds it without loading the page again.
+  await page.getByRole('link', { name: 'Atelier Modelo, Lda.' }).click()
+  await someone.title('Rascunhos')
+  const { body: check } = await someone.ask<DraftCheck>('POST', `${someone.company}/drafts/${id}/check`)
+  await page.unroute('**/issue')
+  const issued = await someone.ask('POST', `${someone.company}/drafts/${id}/issue`, { fingerprint: check.fingerprint, confirmed: check.to_confirm })
+  assert.equal(issued.status, 200, JSON.stringify(issued.body))
+  await page.locator(`a[href$="/rascunhos/${id}"]`).click()
+  await someone.title(/^Documento de teste FT /)
+  await someone.leaves()
+})
+
+test('whoever loads the page again in a stopped company also hears first that it may be out', async () => {
+  const someone = await Someone.signedIn()
+  const { page } = someone
+  const id = await someone.makes(await lineOf(someone, '47.13'))
+  await page.route(`**${someone.company}`, async (route) => {
+    const response = await route.fetch()
+    await route.fulfill({ response, json: { ...(await response.json()), stopped: true } })
+  })
+  await page.route('**/check', async (route) => {
+    const response = await route.fetch()
+    const body = (await response.json()) as DraftCheck
+    const { detail } = JSON.parse(refusal('company_stopped').body) as { detail: string }
+    const stopped = { pointer: '', line: null, field: null, code: 'company_stopped', detail, value: null }
+    await route.fulfill({ response, json: { ...body, problems: [stopped], to_confirm: [] } })
+  })
+  await someone.goes(`/empresas/${someone.company.split('/').at(-1)}/rascunhos/${id}/rever?sem-resposta`)
+  await page.getByRole('heading', { name: 'Não sabemos se a fatura saiu. Não fature outra vez antes de o confirmar.' }).waitFor()
+  assert.equal(await page.getByText('Portal das Finanças').count(), 1)
+  // It's about when it was asked: whoever hears it late could already have it issued.
+  await page.clock.setFixedTime(new Date('2026-12-30T10:15:50Z'))
+  await page.route(`**/documents/${id}`, async (route) => {
+    await page.clock.setFixedTime(new Date('2026-12-30T10:16:10Z'))
+    await route.continue()
+  })
+  await page.getByRole('button', { name: 'Ver se já saiu' }).click()
+  await page.getByText('Às 10:15 ainda não tinha saído.').waitFor()
+  // Another content can't be what was asked for, so from then on it can be issued somewhere else.
+  await page.getByLabel('Quantidade').fill('2')
+  await someone.saved()
+  await page.getByRole('heading', { name: 'Não sabemos se a fatura saiu.' }).waitFor({ state: 'detached' })
+  await page.reload()
+  await someone.title(/^Fatura/)
+  await page.getByText('115,94\u00a0€').first().waitFor()
+  assert.equal(await page.getByRole('heading', { name: 'Não sabemos se a fatura saiu.' }).count(), 0)
+  await someone.leaves()
+})
+
+test('once the company is open again, nobody is sent to issue somewhere else', async () => {
+  const someone = await Someone.signedIn()
+  const { page } = someone
+  let [stopped, asked] = [true, 0]
+  await page.route(`**${someone.company}`, async (route) => {
+    asked += 1
+    const response = await route.fetch()
+    await route.fulfill({ response, json: { ...(await response.json()), stopped } })
+  })
+  const portal = page.getByText('Portal das Finanças')
+  await page.reload()
+  await portal.waitFor()
+  // They come back to the tab.
+  stopped = false
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+  await portal.waitFor({ state: 'detached' })
+  // While it's open nobody asks, whatever they do.
+  const before = asked
+  const goes = async (name: string, title: string) => {
+    await page.getByRole('link', { name }).first().click()
+    await someone.title(title)
+  }
+  await goes('Falta recibo', 'Falta recibo')
+  await goes('Atelier Modelo, Lda.', 'Rascunhos')
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+  await page.waitForTimeout(300)
+  assert.equal(asked, before)
+  // And when they only change to another screen.
+  stopped = true
+  await page.reload()
+  await portal.waitFor()
+  await goes('Falta recibo', 'Falta recibo')
+  stopped = false
+  await goes('Atelier Modelo, Lda.', 'Rascunhos')
+  await portal.waitFor({ state: 'detached' })
+  await someone.leaves()
+})
+
+test('whoever was reviewing when the company stopped goes on there once it is open again', async () => {
+  const someone = await Someone.signedIn()
+  const id = await someone.makes(await lineOf(someone, '47.14'))
+  await someone.goes(`/empresas/${someone.company.split('/').at(-1)}/rascunhos/${id}/rever`)
+  await someone.title(REVIEW)
+  await goesOnOnceOpen(someone, '**/issue', ISSUE)
+  await someone.title(/^Documento de teste FT /)
+  await someone.leaves()
+})
+
+test('a company that is open again before the page knew that it stopped stops nobody', async () => {
+  const someone = await Someone.signedIn()
+  const { page } = someone
+  const id = await someone.makes(await lineOf(someone, '47.15'))
+  await someone.goes(`/empresas/${someone.company.split('/').at(-1)}/rascunhos/${id}/rever`)
+  await someone.title(REVIEW)
+  await stopsOnce(someone, '**/issue', false)
+  const button = page.getByRole('button', { name: ISSUE, exact: true })
+  await page.waitForTimeout(1_600)
+  const isRefused = page.waitForResponse('**/issue')
+  const isRead = page.waitForResponse((it) => new URL(it.url()).pathname === someone.company)
+  await button.click()
+  await isRefused
+  await isRead
+  await page.getByText('Portal das Finanças').waitFor({ state: 'detached' })
+  await page.waitForTimeout(1_600)
+  await button.click()
+  await someone.title(/^Documento de teste FT /)
   await someone.leaves()
 })

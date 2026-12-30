@@ -42,7 +42,11 @@ export function DraftScreen({ id, step, isNew, wasLost }: Props) {
     const answer = await ask((entry) => requests.getDraft(entry, company, id))
     if (answer.ok) {
       const draft = answer.body
-      if (canWrite && draft.corrects === null) return { ok: true, body: { is: 'open', draft: shelf.put(id, draft) } }
+      if (canWrite && draft.corrects === null) {
+        const open = shelf.put(id, draft)
+        if (wasLost) open.setAskedBefore()
+        return { ok: true, body: { is: 'open', draft: open } }
+      }
       const check = await ask((entry) => requests.checkDraft(entry, company, id))
       if (!canWrite || !draft.corrects) return { ok: true, body: { is: 'read', draft, check: check.ok ? check.body : null, note: null } }
       if (!check.ok) return check
@@ -117,14 +121,24 @@ function NoteHere(props: ComponentProps<typeof NoteScreen>) {
 }
 
 function Opened({ draft, step, isNew, wasLost }: Omit<Props, 'id'> & { draft: OpenDraft }) {
-  const { company } = usePlaceOf()
-  const { saving, revision, isAsking, isIssued, hasAsker, wasLost: isUnsure, wasLooked, wasAskedBefore } = useOpen(draft)
+  const { company, details } = usePlaceOf()
+  const { saving, revision, isAsking, isIssued, hasAsker, wasLost: isUnsure, wasLooked, wasAskedBefore, mayBeOut } = useOpen(draft)
   const exists = revision !== null
 
   // Once it's saved, the address stops saying that it's new.
   useEffect(() => {
     if (isNew && exists) go({ at: 'draft', company, id: draft.id, isNew: false }, 'replace')
   }, [isNew, exists, company, draft.id])
+  // Whoever loads the page again finds the same doubt, until the server says that it went out or what is saved is another thing. The
+  // review does it by itself, before it asks.
+  useEffect(() => {
+    // Once it's out, they are on the way to its page, and this would bring them back.
+    if (step === 'write' && !isNew && !isIssued && wasLost !== mayBeOut) go({ at: 'draft', company, id: draft.id, isNew: false, wasLost: mayBeOut }, 'replace')
+  }, [step, isNew, isIssued, wasLost, mayBeOut, company, draft.id])
+  // What it said while the company was stopped isn't true once it's open again.
+  useEffect(() => {
+    if (!details.stopped && draft.state.checked?.check.problems.some((it) => it.code === 'company_stopped')) draft.recordChanged()
+  }, [details, draft])
   // Someone else may have changed it while this was in the back, or issued it while it was being reviewed.
   useEffect(() => {
     const look = () => {
