@@ -2224,6 +2224,15 @@ export const problems: Record<T.Code, T.Problem> = {
     "support_id": null,
     "to_confirm": []
   },
+  year_takes_too_long: {
+    "code": "year_takes_too_long",
+    "detail": "O ficheiro do ano inteiro demorou demais, e o programa desistiu dele. Em princípio, é por haver muitos documentos. Peça um mês de cada vez: juntos, esses ficheiros têm os mesmos documentos.",
+    "errors": [],
+    "retry_after": null,
+    "status": 409,
+    "support_id": null,
+    "to_confirm": []
+  },
   already_replaced: {
     "code": "already_replaced",
     "detail": "Já saiu uma fatura no lugar desta. Abra-a antes de continuar.",
@@ -2480,6 +2489,15 @@ export const problems: Record<T.Code, T.Problem> = {
   second_copy_stopped: {
     "code": "second_copy_stopped",
     "detail": "Este pedido não foi feito. Enquanto a cópia noutra máquina estiver parada, nada se grava, para não se perderem documentos. Avise quem gere este programa e, depois, repita-o tal como estava.",
+    "errors": [],
+    "retry_after": null,
+    "status": 503,
+    "support_id": null,
+    "to_confirm": []
+  },
+  month_takes_too_long: {
+    "code": "month_takes_too_long",
+    "detail": "O ficheiro deste mês demorou demais, e o programa desistiu dele. Tente outra vez mais tarde. Se voltar a acontecer, avise quem gere este programa: a empresa pode já ter documentos demais para este servidor.",
     "errors": [],
     "retry_after": null,
     "status": 503,

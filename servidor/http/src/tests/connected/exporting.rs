@@ -282,23 +282,55 @@ async fn a_file_that_takes_too_long_is_given_up() {
     Issuing::new(&server).await.issue_on("2026-01-31", "").await;
     let ask = export(&server, &server.company.chefe, 2026, None);
     let mut admin = stop_exports(&server).await;
-    let before = log::WRITTEN.with_borrow(Vec::len);
-    let got = server.send(&ask).await;
-    got.refuses(Request::ExportSaft, Code::InternalError);
-    // Whoever reads the log sees it once. A busy machine can choose who says it.
-    let written = log::WRITTEN.with_borrow(|it| it[before..].to_vec());
-    assert_eq!(written.len(), 1, "{written:?}");
-    let either = ["was given up", "says how it ends"];
-    assert!(
-        either.iter().any(|it| written[0].ends_with(it)),
-        "{written:?}"
-    );
-    // What stopped it is still there. By itself, it would only end after waiting for Postgres for 10 seconds.
-    is_empty_in(&server, LONG / 4).await;
+    for (month, code) in [
+        (None, Code::YearTakesTooLong),
+        (Some(1), Code::MonthTakesTooLong),
+    ] {
+        let before = log::WRITTEN.with_borrow(Vec::len);
+        let ask = export(&server, &server.company.chefe, 2026, month);
+        server.send(&ask).await.refuses(Request::ExportSaft, code);
+        // Whoever reads the log sees it once. A busy machine can choose who says it.
+        let written = log::WRITTEN.with_borrow(|it| it[before..].to_vec());
+        assert_eq!(written.len(), 1, "{written:?}");
+        let either = ["was given up", "says how it ends"];
+        assert!(
+            either.iter().any(|it| written[0].ends_with(it)),
+            "{written:?}"
+        );
+        // What stopped it is still there. By itself, it would only end after waiting for Postgres for 10 seconds.
+        is_empty_in(&server, LONG / 4).await;
+    }
     admin.execute("rollback").await.unwrap();
     assert_eq!(server.send_until(&ask, 200).await.status, 200);
     // The log never says that there was a file if there wasn't.
     assert_eq!(exports_in_log(&server).await, 1);
+}
+
+/// A machine with too much to do doesn't even give up in time, and that is when people need to know what to do.
+#[tokio::test]
+async fn whoever_waits_for_a_file_says_the_same() {
+    let limits = Limits {
+        answer: 10 * SHORT,
+        ..Limits::default()
+    };
+    let server = alone(limits).await;
+    Issuing::new(&server).await.issue_on("2026-01-31", "").await;
+    let held = server.place.outside.temporary.join(HELD);
+    for (month, code) in [
+        (None, Code::YearTakesTooLong),
+        (Some(1), Code::MonthTakesTooLong),
+    ] {
+        fs::write(&held, "").unwrap();
+        let before = log::WRITTEN.with_borrow(Vec::len);
+        let ask = export(&server, &server.company.chefe, 2026, month);
+        server.send(&ask).await.refuses(Request::ExportSaft, code);
+        assert!(held.exists(), "whoever makes it said it");
+        let written = log::WRITTEN.with_borrow(|it| it[before..].to_vec());
+        assert!(written[0].ends_with("says how it ends"), "{written:?}");
+        fs::remove_file(&held).unwrap();
+        is_empty_soon(&server).await;
+    }
+    assert_eq!(exports_in_log(&server).await, 0);
 }
 
 /// Making them takes Postgres from everybody else, and one company never keeps the others from theirs.

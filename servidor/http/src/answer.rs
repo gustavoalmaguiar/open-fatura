@@ -152,6 +152,14 @@ impl Failure {
         }
     }
 
+    /// The same, when there is more to say than that something failed.
+    pub fn saying(self, code: Code) -> Self {
+        Self {
+            problem: Box::new(code.into()),
+            ..self
+        }
+    }
+
     pub fn because(self, cause: impl Into<Cause>) -> Self {
         Self {
             cause: Some(cause.into()),
