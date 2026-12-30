@@ -163,6 +163,7 @@ export const pt = {
       code_for_oneself: null,
       needs_invitation: null,
       already_issued: null,
+      series_already_created: null,
       already_replaced: null,
       draft_deleted: null,
       draft_issued: null,

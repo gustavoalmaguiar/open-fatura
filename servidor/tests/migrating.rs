@@ -415,7 +415,7 @@ async fn drafts_from_before_their_checks_can_be_corrected() {
     first_tables(&server, 6).await;
     let signing = Signing::start(&server);
     let mut app = server.connect(APP).await;
-    let company = Company::before_access(&mut app, 1).await;
+    let company = Company::before_access(&server, &mut app, 1).await;
     let draft = company.draft(&mut app).await;
     let not_a_number = "update draft_lines set quantity = 'NaN' where line_number = 1;
         update drafts set customer_id = null";
@@ -573,7 +573,7 @@ async fn an_old_company_gets_people_who_can_sign_in() {
     let server = Server::empty().await;
     first_tables(&server, 6).await;
     let mut app = server.connect(APP).await;
-    let old = Company::before_access(&mut app, 1).await;
+    let old = Company::before_access(&server, &mut app, 1).await;
     let mut owner = server.connect(OWNER).await;
     open_fatura_servidor::migrate(&mut owner).await.unwrap();
 
@@ -728,7 +728,7 @@ async fn documents_are_still_intact(migrations: usize, name: &str) {
     let signing = Signing::start(&server);
     let signer = signing.signer();
     let mut app = server.connect(APP).await;
-    let company = Company::before_access(&mut app, 1).await;
+    let company = Company::before_access(&server, &mut app, 1).await;
     let renamed = |name: &str, unit: &str| {
         format!("update customers set name = '{name}'; update products set unit = '{unit}'")
     };
@@ -985,7 +985,7 @@ async fn invoices_and_notes_in_cents_can_be_finished() {
     let signing = Signing::start(&server);
     let signer = signing.signer();
     let mut app = server.connect(APP).await;
-    let company = Company::before_access(&mut app, 1).await;
+    let company = Company::before_access(&server, &mut app, 1).await;
     let series = company.add_series(&mut app, "NC", "V").await;
     let (mut invoices, mut notes): (Vec<Uuid>, Vec<Uuid>) = (Vec::new(), Vec::new());
     let mut previous: [Option<String>; 2] = [None, None];

@@ -2602,9 +2602,12 @@ async fn the_total_of_an_invoice_receipt_is_on_its_last_page() {
     let (company, series) = (it.it.company.id, Uuid::now_v7());
     let long = format!(
         "insert into series (company_id, id, kind, code, validation_code)
-             values ('{company}', '{series}', 'FR', '{}', 'FRLONGA00');
-         update customers set name = '{}', address = '{}', city = '{}'",
+             values ('{company}', '{series}', 'FR', '{}', 'FRLONGA00')",
         "W".repeat(35),
+    );
+    it.it.company.by_owner(&long).await.unwrap();
+    let long = format!(
+        "update customers set name = '{}', address = '{}', city = '{}'",
         "W".repeat(100),
         "W".repeat(210),
         "W".repeat(50)

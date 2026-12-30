@@ -445,7 +445,32 @@ export const examples = {
           "kind": "RG",
           "training": true
         }
-      ]
+      ],
+      "to_create": {
+        "asks_if_used": "never",
+        "codes": [
+          {
+            "code": "FORM2027",
+            "kind": "FT"
+          },
+          {
+            "code": "FORM2027",
+            "kind": "FR"
+          },
+          {
+            "code": "FORM2027",
+            "kind": "NC"
+          },
+          {
+            "code": "FORM2027",
+            "kind": "ND"
+          },
+          {
+            "code": "FORM2027",
+            "kind": "RG"
+          }
+        ]
+      }
     },
     "body": null,
     "path": "/app/companies/01980000-0000-7000-8000-000000000001/series",
@@ -453,6 +478,25 @@ export const examples = {
     "revision": null,
     "status": 200
   } satisfies Example<null, null, T.SeriesList>,
+  createSeries: {
+    "answer": {
+      "cash_vat": false,
+      "code": "FORM2027",
+      "id": "01980000-0000-7000-9000-000000000005",
+      "kind": "NC",
+      "training": true
+    },
+    "body": {
+      "code": "FORM2027",
+      "confirms_never_used": false,
+      "kind": "NC",
+      "validation_code": null
+    },
+    "path": "/app/companies/01980000-0000-7000-8000-000000000001/series/01980000-0000-7000-9000-000000000005",
+    "query": null,
+    "revision": null,
+    "status": 200
+  } satisfies Example<null, T.CreateSeries, T.Series>,
   listCustomers: {
     "answer": {
       "approximate": false,
@@ -2688,6 +2732,15 @@ export const problems: Record<T.Code, T.Problem> = {
   email_changed: {
     "code": "email_changed",
     "detail": "Alguma coisa mudou desde que abriu esta mensagem: o documento, o endereço, o texto ou o que já seguiu. Nada foi enviado agora. Veja outra vez antes de enviar.",
+    "errors": [],
+    "retry_after": null,
+    "status": 409,
+    "support_id": null,
+    "to_confirm": []
+  },
+  series_already_created: {
+    "code": "series_already_created",
+    "detail": "Esta série já foi criada, com outro tipo ou outro código. Veja as séries da empresa antes de criar outra.",
     "errors": [],
     "retry_after": null,
     "status": 409,

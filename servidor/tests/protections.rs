@@ -18,12 +18,12 @@ const PEOPLE: &str = "
         values ('{C}1', '599999993', 'Empresa', 'Rua', 'Lisboa', '1000-001');
     insert into users (id) values ('{C}2');
     insert into memberships (company_id, user_id, code, name, role)
-        values ('{C}1', '{C}2', 'u1', 'Pessoa', 'admin');";
+        values ('{C}1', '{C}2', 'u1', 'Pessoa', 'admin');
+    insert into series (company_id, id, kind, code, validation_code) values
+        ('{C}1', '{C}3', 'FT', 'A', 'AAAA1111'), ('{C}1', '{C}4', 'NC', 'A', 'AAAA2222');";
 
 /// The rest, as the application writes it.
 const COMPANY: &str = "
-    insert into series (company_id, id, kind, code, validation_code) values
-        ('{C}1', '{C}3', 'FT', 'A', 'AAAA1111'), ('{C}1', '{C}4', 'NC', 'A', 'AAAA2222');
     insert into customers (company_id, id, code, nif, name, address, city, postal_code, country)
         values ('{C}1', '{C}5', 'C1', '599999993', 'Cliente', 'Rua', 'Porto', '4000-001', 'PT');
     insert into customer_emails (company_id, customer_id, revision, email, answer)
@@ -295,18 +295,14 @@ const STRANGER: &str = "the person doesn't work in this company";
 #[tokio::test]
 async fn only_training_series_exist() {
     let server = two_companies().await;
-    for role in [APP, OWNER, ADMIN] {
+    for role in [OWNER, ADMIN] {
         let mut connection = server.connect(role).await;
         let real = "insert into series (company_id, kind, code, validation_code, training)
             values ('{C}1', 'FT', 'REAL', 'AAAA3333', false)";
         refused(&mut connection, real, "series_only_for_training").await;
         let numbered = "insert into series (company_id, kind, code, validation_code, certificate)
             values ('{C}1', 'FT', 'REAL', 'AAAA3333', 1)";
-        let expected = match role {
-            APP => DENIED,
-            _ => "series_without_certificate",
-        };
-        refused(&mut connection, numbered, expected).await;
+        refused(&mut connection, numbered, "series_without_certificate").await;
     }
     let mut owner = server.connect(OWNER).await;
     let change = "update series set training = false where id = '{C}3'";
@@ -770,8 +766,8 @@ async fn the_application_cannot_write_documents_or_numbers() {
         "insert into document_lines select * from document_lines",
         "insert into cancellations select * from cancellations",
         "update series set last_number = 1, last_saved_at = now()",
-        "insert into series (company_id, kind, code, validation_code, last_number)
-            values ('{C}1', 'FT', 'B', 'AAAA3333', 5)",
+        "insert into series (company_id, kind, code, validation_code) values ('{C}1', 'FT', 'B', 'AAAA3333')",
+        "select add_series('{C}9', 'u1', 'FT', 'B', null, false, null, 0)",
         "update customers set has_documents = true",
         "update products set has_documents = true",
         "insert into companies (nif, name, address, city, postal_code)
@@ -1041,7 +1037,6 @@ async fn a_company_never_writes_in_another() {
         refused(&mut app, &insert, "row-level security").await;
     }
     for change in [
-        "update series set closed_at = now() where company_id = '{C}1' and kind = 'FT'",
         "update customers set name = 'Outro' where company_id = '{C}1'",
         "update products set unit = 'd' where company_id = '{C}1'",
         "update given_codes set last = 2 where company_id = '{C}1'",
@@ -1348,13 +1343,14 @@ async fn functions_with_more_privileges_also_need_a_session() {
     // Whoever adds one has to try it here.
     assert_eq!(
         names,
-        "cancel_document cancel_receipt draft_fate hold_document \
+        "cancel_document cancel_receipt create_series draft_fate hold_document \
          issue_document_with_sheet issue_receipt_with_sheet lock_document lock_receipt log_replacement"
     );
     let mut app = server.connect(APP).await;
     let set = of('a', "set local open_fatura.company_id = '{C}1';");
     for (call, works) in [
         ("select hold_document('{C}8')", true),
+        ("select create_series('{C}9', 'FT', 'B', true, 0)", true),
         ("select draft_fate('{C}8')", true),
         ("select from lock_document('{C}8')", true),
         // Before looking at anything that they get.
@@ -1650,14 +1646,15 @@ async fn a_series_only_moves_forward() {
     )
     .await;
 
+    // The application waits for a series, and doesn't change it.
     let mut app = server.connect(APP).await;
-    accepted(
-        &mut app,
-        "update series set closed_at = now() where id = '{C}3'",
-    )
-    .await;
+    let close = "update series set closed_at = now() where id = '{C}3'";
+    refused(&mut app, close, "\"only_functions_change_it\"").await;
+    let lock = "select from series where id = '{C}3' for no key update";
+    accepted(&mut app, lock).await;
+    accepted(&mut owner, close).await;
     let open = "update series set closed_at = null where id = '{C}3'";
-    refused(&mut app, open, "the series is closed").await;
+    refused(&mut owner, open, "the series is closed").await;
     refused(
         &mut owner,
         &next.replace("{n}", "3"),
@@ -1669,7 +1666,7 @@ async fn a_series_only_moves_forward() {
 #[tokio::test]
 async fn series_have_identifiers_the_at_accepts() {
     let server = two_companies().await;
-    let mut app = server.connect(APP).await;
+    let mut owner = server.connect(OWNER).await;
     let insert = "insert into series (company_id, kind, code, validation_code)
         values ('{C}1', 'FT', '{code}', '{validation}')";
     let longest = "a".repeat(35);
@@ -1678,14 +1675,14 @@ async fn series_have_identifiers_the_at_accepts() {
     for (number, code) in ["2026", "2026.A_b-1", &longest].into_iter().enumerate() {
         assert!(is_series_identifier(code));
         let insert = insert.replace("{validation}", &format!("AAAA333{number}"));
-        accepted(&mut app, &insert.replace("{code}", code)).await;
+        accepted(&mut owner, &insert.replace("{code}", code)).await;
     }
     // Otherwise two documents would have the same ATCUD.
     let same_atcud = insert
         .replace("{validation}", "AAAA3330")
         .replace("{code}", "C");
     refused(
-        &mut app,
+        &mut owner,
         &same_atcud,
         "series_company_id_validation_code_key",
     )
@@ -1697,14 +1694,14 @@ async fn series_have_identifiers_the_at_accepts() {
     ] {
         assert!(!is_series_identifier(code));
         refused(
-            &mut app,
+            &mut owner,
             &insert.replace("{code}", code),
             "series_code_check",
         )
         .await;
     }
     // The AT doesn't tell upper from lower case.
-    refused(&mut app, &insert.replace("{code}", "a"), "series_code").await;
+    refused(&mut owner, &insert.replace("{code}", "a"), "series_code").await;
 }
 
 /// Despacho n.º 8632/2014, 3.3.6.

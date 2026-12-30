@@ -200,7 +200,7 @@ O programa dá-o em [`getInstallation`](contrato.md#com-quem-falar). A resposta 
 | `migrate` | Atualiza as tabelas de todas as empresas. Se uma falhar, as outras seguem | `open_fatura_owner` |
 | `create-company` | Cria uma empresa, com uma base de dados só para ela, e dá o código do primeiro administrador | `open_fatura_owner` |
 | `invite-administrator` | Dá o código de outro administrador, ou outro código a quem perdeu o primeiro | `open_fatura_owner` |
-| `create-series` | Cria uma série de formação | `open_fatura_owner` |
+| `create-series` | Cria uma série de formação. Um administrador da empresa também a pode criar, sem este comando ([`createSeries`](contrato.md#criar-uma-série)) | `open_fatura_owner` |
 | `reset-access` | Repõe o acesso de quem se esqueceu da palavra-passe, ou se outra pessoa a souber. A antiga deixa logo de servir | `open_fatura_owner` |
 | `expire-password` | Termina as sessões de alguém, que tem de mudar a palavra-passe quando voltar a entrar | `open_fatura_owner` |
 | `use-restored-copy` | [Põe a uso uma base de dados reposta de uma cópia](#repor-uma-cópia), com séries novas | `open_fatura_owner` e `open_fatura_checks` |
