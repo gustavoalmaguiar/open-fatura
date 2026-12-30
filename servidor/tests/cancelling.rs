@@ -30,7 +30,7 @@ impl Setup {
         assert!(matches!(again.await, Err(IssueError::Stopped)));
         assert!(self.is_stopped().await);
         let mut owner = self.server.connect(OWNER).await;
-        let close = "update integrity_failures set closed_at = now(), report = 'Relatório'";
+        let close = "update integrity_failures set closed_at = now(), report = 'Relatório' where closed_at is null";
         self.company.run(&mut owner, close).await.unwrap();
         assert!(!self.is_stopped().await);
         let problems = self.checker.verify(self.company.id).await.unwrap();
@@ -617,7 +617,7 @@ async fn a_new_hash_does_not_hide_a_changed_cancellation() {
     ))
     .await;
     let mut owner = it.server.connect(OWNER).await;
-    let close = "update integrity_failures set closed_at = now(), report = 'Relatório'";
+    let close = "update integrity_failures set closed_at = now(), report = 'Relatório' where closed_at is null";
     it.company.run(&mut owner, close).await.unwrap();
     assert_eq!(it.stops_for(&second).await.len(), 1);
     assert_eq!(it.count("select count(*) from cancellations").await, 1);
