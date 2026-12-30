@@ -150,6 +150,13 @@ Os parecidos vêm todos numa página, 10 no máximo. O que tem algarismos, como 
 | `null`: é a linha toda | A taxa só existe mudando a região e o tipo, ou há hipóteses das duas maneiras | A região e o tipo, como `PT-AC INT`, ou `PT-AC RED, PT-MA RED` |
 | `vat_percent` | Não a conhecemos em nenhuma região nem tipo | A taxa que conhecemos para aquela região e aquele tipo |
 
+**O que já se recebeu vai no rascunho**, em `payments`, `withholdings` e `waives_withholding`, com as regras em [base-de-dados.md](base-de-dados.md#rascunhos). O programa ainda não emite faturas-recibo, mas já as valida.
+
+- **"Já recebeu tudo?" é a última pergunta.** Com um sim, o ecrã põe a série de faturas-recibo e pergunta só como: o valor e o dia já vêm escritos. Com `amount` a `null`, um só pagamento é tudo o que falta, e `to_receive`, em `checkDraft`, diz quanto é.
+- **Se afinal for só uma parte** (`paid_too_little`, com o que falta em `value`), o ecrã muda `series_id` para uma série de faturas e guarda. Os pagamentos ficam no rascunho. Ao emitir, tira-os e começa com eles o recibo dessa fatura. **Quem fechar a página nessa altura perde-os**, porque os ecrãs não guardam nada no browser. Por isso, passa logo da fatura para o recibo, já preenchido, e enquanto ele não sair diz: "Falta o recibo dos 50,00 € que recebeu." Se a página se fechar, a fatura continua na lista do que falta receber. Uma fatura com pagamentos não se emite (`only_in_invoice_receipts`).
+- **O dia da venda e o do pagamento têm de ser o mesmo** (`sold_before` e `paid_before_sale`, no pagamento). Os textos já dizem o que fazer, também a quem recebeu um adiantamento.
+- **Quem grava um rascunho devolve o que leu nestes três campos**, mesmo que o ecrã não os mostre. Senão, apagava-os.
+
 **Uma linha a zero só avisa** (`free_line`, em `unit_price` ou em `discount_percent`). O ecrã mostra o aviso ao pé da linha, **uma só vez por artigo**, e deixa emitir. Quem dá sempre a mesma amostra deixava de o ler, e deixava também de ler os outros.
 
 Se a pessoa recebeu antes de passar a fatura, conta a taxa do dia em que recebeu, e a que escreveu pode ser a certa. O texto do aviso di-lo. Com esse dia em `tax_point_date`, o aviso só aparece se a taxa também não for a dele.
@@ -180,7 +187,7 @@ O programa não sabe o que aconteceu. **O ecrã pergunta-o primeiro**, com as pa
 | Faturaram-se unidades a mais, que nunca foram entregues | "Faturei unidades a mais" | `saveNote`, com `returned`, por agora ([dúvida 7.18](duvidas-at.md)). A pessoa escreve no motivo que foram faturadas a mais |
 | Ficaram unidades por faturar | "Faltaram unidades": fazer outra fatura | `saveDraft` ([dúvida 7.6](duvidas-at.md)) |
 | A taxa de IVA está errada, e o preço certo | "Corrigir o IVA" | `saveNote`, com `vat` (ofício, 23 e 25) |
-| Era para anular por causa dos dados do cliente, mas ele ficou com o original | Que o recupere ou, se não der, "Creditar tudo e faturar de novo" | `issueReplacement`, que emite as duas de uma vez. Só se não tiver recibos. A AT aceita-o por agora (ofício, 65 e 66). Vê [Uma fatura no lugar de outra](#uma-fatura-no-lugar-de-outra). O ecrã ainda não o tem: por agora, diz à pessoa que fale com o contabilista e pergunte se pode creditar tudo e faturar de novo |
+| Era para anular por causa dos dados do cliente, mas ele ficou com o original | Que o recupere ou, se não der, "Creditar tudo e faturar de novo" | `issueReplacement`, que emite as duas de uma vez. Só se não tiver recibos. A AT aceita-o por agora (ofício, 65 e 66). Vê [Uma fatura no lugar de outra](#uma-fatura-no-lugar-de-outra). O ecrã pede primeiro o original de volta, e só depois propõe este caminho |
 | Era para anular por outra razão, e o original ficou com o cliente | Que o recupere ou, se não der, que fale com o contabilista | Nada. `issueReplacement` só muda o cliente |
 
 **Uma nota verdadeira também não se anula.** Só se anula o que foi "invalidamente emitido" ([pergunta frequente 2764](https://info.portaldasfinancas.gov.pt/pt/apoio_contribuinte/questoes_frequentes/Pages/faqs-00082.aspx) da AT), e a nota de uma devolução que aconteceu não o foi. O ecrã nunca propõe anular notas para arrumar contas.

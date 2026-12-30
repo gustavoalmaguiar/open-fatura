@@ -38,15 +38,15 @@ use uuid::Uuid;
 /// `PaymentType` in SAF-T for receipts outside the cash accounting scheme.
 pub(crate) const RECEIPT: &str = "RG";
 /// `PaymentMechanism` (Portaria n.º 302/2016, annex I, 4.4.4.10.1).
-const MECHANISMS: [&str; 14] = [
+pub(crate) const MECHANISMS: [&str; 14] = [
     "CC", "CD", "CH", "CI", "CO", "CS", "DE", "LC", "MB", "NU", "OU", "PR", "TB", "TR",
 ];
 /// `WithholdingTaxType` (4.4.4.16.1).
-const WITHHOLDINGS: [&str; 3] = ["IRS", "IRC", STAMP_DUTY];
+pub(crate) const WITHHOLDINGS: [&str; 3] = ["IRS", "IRC", STAMP_DUTY];
 
 const STAMP_DUTY: &str = "IS";
 /// As in the documents (docs/base-de-dados.md).
-const LONGEST: usize = 2000;
+pub(crate) const LONGEST: usize = 2000;
 /// How many receipts each query reads. Only one is in memory at a time.
 const PAGE: i64 = 1000;
 
@@ -864,7 +864,7 @@ fn sum<'a>(amounts: impl Iterator<Item = &'a String>) -> Option<Decimal> {
 }
 
 /// An amount in euros and cents, always written in the same way.
-fn cents(text: &str) -> Result<Decimal, ReceiptProblemCode> {
+pub(crate) fn cents(text: &str) -> Result<Decimal, ReceiptProblemCode> {
     match cents_or_none(text) {
         Ok(amount) if amount.is_zero() => Err(ReceiptProblemCode::Zero),
         result => result,
@@ -901,8 +901,27 @@ pub(crate) fn is_item(text: &str) -> bool {
     text.split('.').count() <= 4 && text.split('.').all(is_part)
 }
 
+/// What is wrong with the law that something was withheld by, and what has to be mentioned.
+pub(crate) fn wrong_law(kind: &str, text: &str) -> Option<(ReceiptProblemCode, Option<String>)> {
+    use ReceiptProblemCode as Code;
+    let missing = missing_from_font(text);
+    if text.is_empty() || is_blank(text) {
+        Some((Code::Required, None))
+    } else if text.chars().any(char::is_control) {
+        Some((Code::InvalidCharacters, None))
+    } else if !missing.is_empty() {
+        Some((Code::CannotPrint, Some(missing)))
+    } else if text.chars().count() > 60 {
+        Some((Code::TooLong, None))
+    } else if kind == STAMP_DUTY && !is_item(text) {
+        Some((Code::NotAnItem, None))
+    } else {
+        None
+    }
+}
+
 /// What is wrong with a date, by itself.
-fn wrong_date(text: &str) -> Option<ReceiptProblemCode> {
+pub(crate) fn wrong_date(text: &str) -> Option<ReceiptProblemCode> {
     if !is_date(text) {
         Some(ReceiptProblemCode::Invalid)
     } else if text < "2000-01-01" {
@@ -1168,19 +1187,8 @@ impl Found {
             if !WITHHOLDINGS.contains(&&*withheld.kind) {
                 self.add(Code::Invalid, "withholdings.kind", Some(number));
             }
-            let field = "withholdings.description";
-            let text = &withheld.description;
-            let missing = missing_from_font(text);
-            if text.is_empty() || is_blank(text) {
-                self.add(Code::Required, field, Some(number));
-            } else if text.chars().any(char::is_control) {
-                self.add(Code::InvalidCharacters, field, Some(number));
-            } else if !missing.is_empty() {
-                self.with(Code::CannotPrint, field, Some(number), Some(missing));
-            } else if text.chars().count() > 60 {
-                self.add(Code::TooLong, field, Some(number));
-            } else if withheld.kind == STAMP_DUTY && !is_item(text) {
-                self.add(Code::NotAnItem, field, Some(number));
+            if let Some((code, value)) = wrong_law(&withheld.kind, &withheld.description) {
+                self.with(code, "withholdings.description", Some(number), value);
             }
             withheld_amounts.extend(self.amount(&withheld.amount, "withholdings.amount", number));
         }
@@ -1209,7 +1217,7 @@ fn total(amounts: &[Decimal]) -> Option<Decimal> {
 }
 
 /// What a receipt would have, and everything that keeps it from being issued.
-struct Review {
+pub(crate) struct Review {
     fingerprint: String,
     /// What each line settles, and what would still be outstanding.
     lines: Vec<Line>,
@@ -1708,11 +1716,31 @@ impl Issuer {
                 value: None,
             });
         }
+        self.save_receipt(&mut tx, review, confirmed).await?;
+        let shown = self.show_receipt_in(&mut tx, id).await?;
+        let shown = just_saved(&mut tx, shown).await?;
+        tx.commit().await?;
+        Ok(shown)
+    }
+
+    /// Signs and saves a receipt that was already examined, in a transaction that someone else ends.
+    ///
+    /// Whoever calls it did the rest in this same transaction: held the documents and then the series, examined it only
+    /// after that, and compared what someone saw. Afterwards it reads what was saved, with [`just_saved`]. After an error,
+    /// the whole transaction goes: a savepoint doesn't work, because the lines have to be from the same (sub)transaction as
+    /// the receipt.
+    pub(crate) async fn save_receipt(
+        &self,
+        tx: &mut PgConnection,
+        review: Review,
+        confirmed: &[ReceiptWarning],
+    ) -> Result<(), ReceiptError> {
         let warnings = review.warnings();
         // Never missing if nothing is wrong.
         let Some(mut receipt) = review.receipt else {
             return Err(ReceiptError::Invalid(review.problems));
         };
+        let (company, id) = (receipt.company_id, receipt.id);
         let missing: Vec<_> = warnings
             .iter()
             .copied()
@@ -1752,7 +1780,7 @@ impl Issuer {
         };
         let user_code = &receipt.user_code;
         let clock: Vec<_> = review.clock.into_iter().map(FieldProblem::from).collect();
-        log_confirmed(&mut tx, company, user_code, id, &clock).await?;
+        log_confirmed(tx, company, user_code, id, &clock).await?;
         if warnings.contains(&ReceiptWarning::RepeatedReceipt) {
             sqlx::query(
                 "insert into audit_log (company_id, user_code, action, details)
@@ -1765,10 +1793,7 @@ impl Issuer {
             .execute(&mut *tx)
             .await?;
         }
-        let shown = self.show_receipt_in(&mut tx, id).await?;
-        let shown = just_saved(&mut tx, shown).await?;
-        tx.commit().await?;
-        Ok(shown)
+        Ok(())
     }
 
     /// Cancels a receipt, and what it settled is outstanding again. If it already is, gives the
@@ -1777,10 +1802,32 @@ impl Issuer {
         &self,
         request: CancelReceiptRequest<'_>,
     ) -> Result<ReceiptCancellation, IssueError> {
+        let company = request.company;
+        let mut tx = begin_for(&self.pool, company, request.session).await?;
+        match self.cancel_receipt_in(&mut tx, request).await? {
+            Ok(cancellation) => {
+                tx.commit().await?;
+                Ok(cancellation)
+            }
+            Err(problem) => Err(refuse_to_save(tx, company, problem).await?),
+        }
+    }
+
+    /// The same, in a transaction of the same company that someone else ends, by whoever is signed in there. `session` isn't
+    /// used.
+    ///
+    /// It holds the documents of the receipt, so whoever needs a series only locks it afterwards. If it was already
+    /// cancelled, it gives that cancellation, whatever its reason. If the receipt was changed, or its key isn't here, that is
+    /// what it gives, and this call did nothing. [`refuse_to_save`] saves the transaction, so whoever already did something
+    /// else in it has to undo it all before, and refuse in a new one.
+    pub(crate) async fn cancel_receipt_in(
+        &self,
+        tx: &mut PgConnection,
+        request: CancelReceiptRequest<'_>,
+    ) -> Result<Result<ReceiptCancellation, Problem>, IssueError> {
         let CancelReceiptRequest {
             company, receipt, ..
         } = request;
-        let mut tx = begin_for(&self.pool, company, request.session).await?;
         // Whoever is receiving from one of its documents, or cancelling it, has already read the clock.
         sqlx::query(
             "select hold_settled(array(
@@ -1803,10 +1850,10 @@ impl Issuer {
         let Json(stored) = stored.ok_or(IssueError::NotFound)?;
         let issued = match stored.check(&self.keys) {
             Ok(issued) => issued,
-            Err(problem) => return Err(refuse_to_save(tx, company, problem).await?),
+            Err(problem) => return Ok(Err(problem)),
         };
         if let Some(cancellation) = issued.cancellation {
-            return Ok(cancellation);
+            return Ok(Ok(cancellation));
         }
         if row.try_get("stopped")? {
             return Err(IssueError::Stopped);
@@ -1848,9 +1895,8 @@ impl Issuer {
         .execute(&mut *tx)
         .await?;
         let user_code = &cancellation.user_code;
-        log_confirmed(&mut tx, company, user_code, receipt, warnings).await?;
-        tx.commit().await?;
-        Ok(cancellation)
+        log_confirmed(tx, company, user_code, receipt, warnings).await?;
+        Ok(Ok(cancellation))
     }
 }
 

@@ -370,7 +370,7 @@ export const getDraft = (entry: string, company: string, id: string, signal?: Ab
     method: 'GET',
     address: path`/app/companies/${company}/drafts/${id}`,
     statuses: [200],
-    fields: ['id', 'revision', 'created_by', 'changed_by', 'changed_at', 'fingerprint', 'series_id', 'cash_vat', 'date', 'today', 'customer', 'customer_missing', 'corrects', 'lines'],
+    fields: ['id', 'revision', 'created_by', 'changed_by', 'changed_at', 'fingerprint', 'series_id', 'cash_vat', 'date', 'today', 'customer', 'customer_missing', 'corrects', 'lines', 'payments', 'withholdings', 'waives_withholding'],
     errors: ['signed_out', 'other_entry', 'must_change_password', 'not_found', 'draft_deleted', 'draft_issued', 'company_stopped'],
     entry, id, signal,
   })
@@ -429,7 +429,7 @@ export const checkDraft = (entry: string, company: string, id: string, signal?: 
     method: 'POST',
     address: path`/app/companies/${company}/drafts/${id}/check`,
     statuses: [200],
-    fields: ['revision', 'fingerprint', 'date', 'problems', 'warnings', 'to_confirm', 'lines', 'totals', 'invoice_after'],
+    fields: ['revision', 'fingerprint', 'date', 'problems', 'warnings', 'to_confirm', 'lines', 'totals', 'to_receive', 'invoice_after'],
     errors: ['signed_out', 'other_entry', 'must_change_password', 'not_found', 'draft_deleted', 'draft_issued', 'series_before_certificate', 'company_stopped'],
     entry, signal,
   })

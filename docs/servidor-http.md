@@ -284,7 +284,7 @@ Uma base de dados apagada, ou que ficou para trás ao mudar de máquina, não de
 
 Uma cópia feita de noite perde as faturas do dia. O Postgres sabe fazer melhor: só dá uma fatura por gravada quando outra máquina também a tem. Se o servidor arder, as faturas que alguém recebeu estão lá todas.
 
-**O preço: se essa outra máquina parar, ninguém emite, nem grava, nem tira um PDF ou um SAF-T até ela voltar.** Consultar continua a funcionar. Se não o quiseres pagar, salta o passo 4: perdem-se os últimos segundos, desde que o programa do passo 2 esteja a correr. Ninguém te avisa se ele parar.
+**O preço: se essa outra máquina parar, ninguém emite, nem anula (mesmo a repetir), nem grava, nem tira um PDF ou um SAF-T até ela voltar.** Consultar continua a funcionar. Se não o quiseres pagar, salta o passo 4: perdem-se os últimos segundos, desde que o programa do passo 2 esteja a correr. Ninguém te avisa se ele parar.
 
 **Só guarda o que está no Postgres.** Copia à parte, sempre que mudarem, as chaves, os ficheiros de configuração do programa e do Postgres, o de `OPEN_FATURA_COMPANIES` e os das palavras-passe.
 
@@ -557,7 +557,7 @@ Depois dos passos de [Experimentar](#experimentar), com a empresa, a sessão e a
    FATURA=01980000-0000-7000-a000-000000000001
    pede -X PUT -H 'If-None-Match: *' $EMPRESA/customers/$CLIENTE --data '{"code": null, "nif": "599999993", "name": "Cliente de Exemplo", "address": "Rua Inventada, 1", "city": "Lisboa", "postal_code": "1000-001", "country": "PT", "is_taxable_person": true}'
    pede -X PUT -H 'If-None-Match: *' $EMPRESA/products/$ARTIGO --data '{"code": null, "kind": "S", "description": "Hora de trabalho", "unit": "h", "usual": null}'
-   pede -X PUT -H 'If-None-Match: *' $EMPRESA/drafts/$FATURA --data '{"series_id": "'$SERIE'", "date": null, "customer": {"record": "'$CLIENTE'"}, "lines": [{"product_id": "'$ARTIGO'", "description": null, "quantity": "2", "unit_price": "10.00", "discount_percent": "0", "tax_region": "PT", "vat_category": "NOR", "vat_percent": "23", "exemption_code": null, "tax_point_date": null}]}'
+   pede -X PUT -H 'If-None-Match: *' $EMPRESA/drafts/$FATURA --data '{"series_id": "'$SERIE'", "date": null, "customer": {"record": "'$CLIENTE'"}, "lines": [{"product_id": "'$ARTIGO'", "description": null, "quantity": "2", "unit_price": "10.00", "discount_percent": "0", "tax_region": "PT", "vat_category": "NOR", "vat_percent": "23", "exemption_code": null, "tax_point_date": null}], "payments": [], "withholdings": [], "waives_withholding": false}'
    ```
 
 4. Procura o artigo com um erro de escrita. Se não aparecer nada, falta a extensão `fuzzystrmatch` ao Postgres ([o que instalar](#procurar-com-erros-de-escrita)):
@@ -810,6 +810,9 @@ Com `--empty`, há uma só empresa, sem clientes nem faturas, e o comando dá o 
 | Antes de emitir uma nota ou de anular, dizem o que acontece à fatura, ao cliente e ao IVA, e até quando | Não se desfaz, e o prazo e a prova são de quem emite |
 | Relêem a fatura antes de gravar uma nota. Se alguém a corrigiu entretanto, param e mostram as notas que já contam, com o valor e quem as emitiu. Não refazem a conta sozinhos | Duas pessoas davam o mesmo desconto, ou creditavam duas vezes a mesma devolução, e o servidor não sabe que é a mesma |
 | Ao anular, perguntam se o original ficou com o cliente, se já saiu, e nunca respondem pela pessoa. Se não houver registo de ter saído, deixam-na dizer que o cliente o recebeu, porque uma cópia de segurança reposta pode não o saber. Se ele for descarregado entretanto, nada se anula e perguntam | Um documento anulado não pode ficar com o cliente, e só ela sabe onde está |
+| Se só o cliente está errado e ele ficou com o original, pedem-no primeiro de volta, e só depois propõem outra fatura no lugar desta. Perguntam se quem a recebeu é o cliente certo, sem responder por ninguém | Um nome ou um NIF errado também é "o cliente errado", e aí os dois documentos são para a mesma pessoa |
+| Antes de emitirem uma fatura no lugar de outra, perguntam por cada nota anterior se foi verdadeira ou se só servia para corrigir a fatura. Se sair outra nota entretanto, voltam a perguntar | O programa não o sabe, e cobrava o que já tinha voltado |
+| Depois de sair uma fatura no lugar de outra, a página dela diz a quem falta enviar cada documento, com o texto para copiar. Diz que a nota credita a fatura errada, e nunca que a anula | Quem recebeu a fatura errada não sabe porque lhe chega uma nota, e não tem de saber de quem era a compra |
 | A quem não pode anular, dizem-no no fim, com o endereço para enviar a um administrador. Nunca propõem uma nota no lugar disso | Uma nota de crédito para desfazer um engano deixa a contabilidade errada |
 | Para um recibo, perguntam quanto entrou, quando e como, e propõem o que falta. Os totais vêm do servidor | Quem recebe olha para a conta do banco, e não para uma fatura |
 | Se entrar um recibo ou uma nota enquanto alguém escreve o seu, nada se emite sem a pessoa marcar que viu, também se recomeçar noutra página. O que tinha escrito antes já não conta | Duas pessoas registavam o mesmo dinheiro, e o servidor não sabe se é outro |

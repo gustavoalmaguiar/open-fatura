@@ -9,7 +9,8 @@ use std::fmt;
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 pub struct FieldProblem {
     pub code: ProblemCode,
-    /// The line of the draft, from 1. `None` if it isn't in the lines.
+    /// The line of the draft, from 1. `None` if it isn't in the lines. If the field starts with `payments.` or
+    /// `withholdings.`, it's the place in that list.
     pub line: Option<u16>,
     /// The field, with the name it has in [`crate::DraftContent`], [`crate::LineContent`],
     /// [`crate::CustomerContent`] or [`crate::ProductContent`]. The ones of a record start with its
@@ -18,7 +19,8 @@ pub struct FieldProblem {
     /// What whoever explains it has to mention: the least number of characters in
     /// [`ProblemCode::TooShort`], the first day in [`ProblemCode::DateBeforeLast`], and the characters
     /// in [`ProblemCode::CannotPrint`], the notes in [`ProblemCode::DebitNotesStay`], how much in
-    /// [`ProblemCode::BaseMoves`] and [`ProblemCode::VatDoesNotFit`], and what would go in that field in [`ProblemCode::UnusualVatRate`].
+    /// [`ProblemCode::BaseMoves`], [`ProblemCode::VatDoesNotFit`], [`ProblemCode::PaidTooLittle`] and
+    /// [`ProblemCode::PaidTooMuch`], and what would go in that field in [`ProblemCode::UnusualVatRate`].
     pub value: Option<String>,
 }
 
@@ -171,6 +173,30 @@ pub enum ProblemCode {
     /// Only a warning: the note takes this much less VAT than was left, because its total has no room for more
     /// (docs/duvidas-at.md, 7.1).
     VatDoesNotFit,
+    // What was received for a sale, in the payments and the withholdings of the draft.
+    /// Only an invoice-receipt can be issued with it.
+    OnlyInInvoiceReceipts,
+    Zero,
+    /// In stamp duty, SAF-T only takes the code of the item (Portaria n.º 302/2016, annex I, 4.1.4.21.2).
+    NotAnItem,
+    /// The payments and what was withheld are less than the total. An invoice-receipt is of all of it, which is
+    /// our choice.
+    PaidTooLittle,
+    PaidTooMuch,
+    /// The total is zero, so there is nothing to receive.
+    NothingToPay,
+    /// The payment is of a day after the sale, which takes an invoice and a receipt (AT, frequently asked
+    /// questions 5813 and 5855).
+    SoldBefore,
+    /// The payment is of a day before the sale.
+    PaidBeforeSale,
+    PaymentInFuture,
+    PaymentAfterDocument,
+    /// Only a warning: the sale and the payment are of the same day, but before the document. It's late, or it takes
+    /// the place of one that was cancelled.
+    PaidEarlier,
+    /// Receipts in the cash accounting scheme aren't supported yet.
+    CashVatReceipt,
     /// The note doesn't fit in its invoice.
     Correction(CorrectionError),
 }
@@ -240,6 +266,18 @@ impl ProblemCode {
             Self::NotTheSameAmount => "not_the_same_amount",
             Self::BaseMoves => "base_moves",
             Self::VatDoesNotFit => "vat_does_not_fit",
+            Self::OnlyInInvoiceReceipts => "only_in_invoice_receipts",
+            Self::Zero => "zero",
+            Self::NotAnItem => "not_an_item",
+            Self::PaidTooLittle => "paid_too_little",
+            Self::PaidTooMuch => "paid_too_much",
+            Self::NothingToPay => "nothing_to_pay",
+            Self::SoldBefore => "sold_before",
+            Self::PaidBeforeSale => "paid_before_sale",
+            Self::PaymentInFuture => "payment_in_future",
+            Self::PaymentAfterDocument => "payment_after_document",
+            Self::PaidEarlier => "paid_earlier",
+            Self::CashVatReceipt => "cash_vat_receipt",
             Self::Correction(why) => why.code(),
         }
     }
@@ -318,6 +356,18 @@ impl fmt::Display for ProblemCode {
             Self::NotTheSameAmount => "it isn't what was left in the lines of the invoice",
             Self::BaseMoves => "its base is some cents away from its lines, for the total",
             Self::VatDoesNotFit => "its total has no room for all the VAT that was left",
+            Self::OnlyInInvoiceReceipts => "only an invoice-receipt says that it was paid",
+            Self::Zero => "it has to be more than zero",
+            Self::NotAnItem => "stamp duty takes the code of the item",
+            Self::PaidTooLittle => "what was received is less than the total",
+            Self::PaidTooMuch => "what was received is more than the total",
+            Self::NothingToPay => "the total is zero, so nothing was received",
+            Self::SoldBefore => "the sale was before the payment",
+            Self::PaidBeforeSale => "the payment was before the sale",
+            Self::PaymentInFuture => "the payment has a day that hasn't come yet",
+            Self::PaymentAfterDocument => "the payment is after the date of the document",
+            Self::PaidEarlier => "the sale and the payment were before the date of the document",
+            Self::CashVatReceipt => "receipts in the cash accounting scheme aren't supported yet",
             Self::Correction(why) => return why.fmt(f),
         })
     }

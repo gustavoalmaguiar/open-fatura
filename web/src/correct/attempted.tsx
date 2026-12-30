@@ -39,9 +39,9 @@ export function Attempted({ id, number, attempt, onReload }: Props) {
   const text = saidOf(attempt)
   useEffect(() => setSeenAt(null), [state])
 
-  const isDone = (found: Document | Receipt) => what.is === 'note' || what.is === 'receipt' || found.cancellation !== null
+  const isDone = (found: Document | Receipt) => what.is === 'note' || what.is === 'receipt' || what.is === 'replacement' || found.cancellation !== null
   const isOfReceipt = what.is === 'receipt' || what.is === 'cancel_receipt'
-  const place = isOfReceipt ? ({ at: 'receipt', company, id } as const) : ({ at: 'document', company, id: what.is === 'note' ? what.draft : id } as const)
+  const place = isOfReceipt ? ({ at: 'receipt', company, id } as const) : ({ at: 'document', company, id: what.is === 'note' ? what.draft : what.is === 'replacement' ? what.invoice : id } as const)
   const look = async () => {
     if (isWorking) return
     setWorking(true)
@@ -92,7 +92,9 @@ export function Attempted({ id, number, attempt, onReload }: Props) {
     go(
       what.is === 'note' ? { at: 'draft', company, id: what.draft, isNew: false }
         : what.is === 'receipt' ? { at: 'receive', company, id, of: [...what.of], wasLost: true }
-          : what.is === 'cancel_receipt' ? { at: 'cancel_receipt', company, id, why: what.why } : { at: 'correct', company, id, why: what.why },
+          : what.is === 'cancel_receipt' ? { at: 'cancel_receipt', company, id, why: what.why }
+            : what.is === 'replacement' ? { at: 'replace', company, id, invoice: what.invoice, note: what.note, step: 'answer', wasLost: true }
+              : { at: 'correct', company, id, why: what.why },
       'replace',
     )
   }

@@ -9,6 +9,7 @@ use crate::document::DocumentTax;
 use crate::draft::{added_up, so_far};
 use crate::issue::{CorrectionError, IssueError, Issuer, LONGEST_DOCUMENT, refuse};
 use crate::list::DocumentReference;
+use crate::paid::Paid;
 use crate::problem::{FieldProblem, ProblemCode, decimal};
 use crate::writing::{
     CorrectionContent, CustomerChoice, DraftContent, DraftError, LineContent, SavedDraft,
@@ -804,6 +805,7 @@ impl NoteContent {
                 price_without_vat,
             }),
             lines,
+            paid: Paid::default(),
         })
     }
 }

@@ -33,7 +33,10 @@
         "exemption_code": null,
         "tax_point_date": "2026-12-20"
       }
-    ]
+    ],
+    "payments": [],
+    "withholdings": [],
+    "waives_withholding": false
   },
   "status": 200,
   "answer": {

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use crate::document::{DocumentLine, DocumentTax, MotorLine, sha256, vat_only_line};
 use crate::issue::{CorrectionError, FINAL_CONSUMER_NIF, IssueError};
+use crate::paid::Paid;
 use open_fatura_motor::saft::{InvoiceType, SaftError};
 use open_fatura_motor::{
     Credited, Decimal, ExemptionReason, Left, Line, LineTax, TaxRegion, Totals, TotalsError,
@@ -38,6 +39,9 @@ pub struct Draft {
     #[serde(skip)]
     pub replaces: Option<Replaced>,
     pub lines: Vec<DraftLine>,
+    /// What was already received. Drafts without it keep the fingerprint they always had.
+    #[serde(default, skip_serializing_if = "Paid::is_empty")]
+    pub paid: Paid,
 }
 
 /// The invoice that another one replaces, and the credit note that took what was left of it.
@@ -286,9 +290,13 @@ impl Draft {
         }
     }
 
-    /// If this is a note, every line has to correct one of the invoice (Despacho n.º 8632/2014, 1.4),
+    /// Whether the document has room for all that is here. If this is a note, every line has to correct one of the invoice (Despacho n.º 8632/2014, 1.4),
     /// and it has to say why (Portaria n.º 302/2016, annex I, 4.1.4.19.10.2).
     pub(crate) fn check_corrections(&self) -> Result<(), IssueError> {
+        // No document keeps it yet, and nobody would notice that it was gone.
+        if !self.paid.is_empty() {
+            return Err(SaftError::InvalidField("Payment").into());
+        }
         let Some(invoice) = &self.corrects else {
             return Ok(());
         };
@@ -513,6 +521,7 @@ mod tests {
             corrects: None,
             replaces: None,
             lines: vec![line],
+            paid: Paid::default(),
         };
         assert_eq!(
             draft.fingerprint(),

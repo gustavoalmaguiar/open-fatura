@@ -47,6 +47,8 @@ const lineFields: Record<LineField | 'discount' | 'exemption' | 'product', strin
   product: 'artigo',
 }
 
+const credits = (notes: string[]) => (notes.length === 1 ? `A nota de crédito ${notes[0]} credita-a toda` : `As notas de crédito ${notes.join(' e ')}, juntas, creditam-na toda`)
+
 /** Of a code to send to someone. */
 type Letter = { inviter: string; company: string; address: string; everyCompany: string; code: string; until: string; isReader: boolean; isTraining: boolean }
 const ONLY_TEST = 'Só para desenvolver, com dados inventados. Os documentos não são faturas.'
@@ -82,6 +84,7 @@ export const pt = {
     loading: 'A abrir…',
     retry: 'Tentar outra vez',
     cancel: 'Cancelar',
+    chooseOne: 'Escolha uma resposta.',
     working: 'Um momento…',
     back: 'Voltar',
     close: 'Fechar',
@@ -726,7 +729,13 @@ export const pt = {
     unknownUnavailable: 'Esta empresa não abre, e por isso não o conseguimos saber agora. Avise quem gere este programa.',
     checks: {
       /** What to say in the box of the ones that come with the words of the server, by their code. */
-      others: { from_a_copy: 'Procurei no e-mail e nos PDF, e não o encontrei.' } as Readonly<Record<string, string>>,
+      others: {
+        from_a_copy: 'Procurei no e-mail e nos PDF, e não o encontrei.',
+        sale_stands: 'A venda aconteceu, e mantém-se.',
+        less_than_invoice: 'Foram devoluções ou descontos verdadeiros.',
+        cents_differ: 'Vi a diferença, e é dos arredondamentos.',
+        vat_corrected_since: 'O IVA certo é o que está na fatura nova.',
+      } as Readonly<Record<string, string>>,
       /** The same, for the ones that these screens don't know. */
       read: 'Li este aviso, e quero continuar.',
       /** For all of them at once: the server takes one answer. */
@@ -794,6 +803,9 @@ export const pt = {
       receipt_changed: 'Alguma coisa mudou nestes documentos. Veja-a em baixo antes de carregar.',
       invalid_fields: 'Há campos por corrigir.',
       already_issued: 'Este recibo já existe.',
+      already_replaced: 'Já saiu uma fatura no lugar desta.',
+      replacement_changed: 'Alguma coisa mudou na fatura, nas notas ou na ficha do cliente. Veja-a em baixo antes de carregar.',
+      invalid_replacement: 'A fatura nova tem campos por corrigir.',
       invalid_request: 'Esta página está desatualizada. Recarregue-a para continuar.',
       other_site: 'Abra o programa no endereço habitual para continuar.',
       too_large: 'O pedido é demasiado grande.',
@@ -985,7 +997,7 @@ export const pt = {
         ],
         replaced: (number: string, gross: Decimal) => [
           `${number} fica creditada por inteiro. A nota tira-lhe ${f.euros(gross)}.`,
-          'Se é para a trocar por outra, pare aqui. Este programa ainda não faz a fatura que substitui esta. Fale com o contabilista.',
+          'Se é para a trocar por outra com o cliente certo, pare aqui. Volte atrás e escolha «Os dados estão errados».',
           'Se não é, e o cliente já pagou, devolva-lhe o dinheiro.',
           'Envie a nota ao cliente. Se já declarou o IVA, fale com o contabilista.',
         ],
@@ -1017,6 +1029,15 @@ export const pt = {
         again: 'Voltar à nota',
         show: 'Ver a nota',
       },
+      replacement: {
+        going: { title: 'Ainda estamos a emitir a fatura certa', text: (number: string) => `Pediu outra fatura no lugar de ${number} e mudou de página. O pedido já tinha seguido, e ainda não teve resposta. Espere aqui um momento.` },
+        done: { title: 'A fatura certa foi emitida', text: (number: string) => `A fatura no lugar de ${number} foi emitida, como pediu, já depois de mudar de página.` },
+        nothing: { title: 'A fatura certa não foi emitida', text: (number: string) => `O servidor recusou a fatura no lugar de ${number}.` },
+        unknown: { title: 'Não sabemos se a fatura certa foi emitida', text: (number: string) => `Pediu outra fatura no lugar de ${number} e mudou de página antes da resposta. Pode ter sido emitida. Veja como está antes de escolher outra coisa.` },
+        seen: (hour: string) => `Às ${hour} ainda não tinha sido emitida. Se escolher outra coisa, confirme no fim que continua assim.`,
+        again: 'Voltar à fatura certa',
+        show: 'Ver a fatura certa',
+      },
       receipt: {
         going: { title: 'Ainda estamos a emitir o recibo', text: () => 'Pediu este recibo e mudou de página. O pedido já tinha seguido, e ainda não teve resposta. Espere aqui um momento, e não registe o mesmo dinheiro outra vez.' },
         done: { title: 'O recibo foi emitido', text: () => 'O recibo foi emitido, como pediu, já depois de mudar de página.' },
@@ -1045,7 +1066,7 @@ export const pt = {
         },
         data: {
           notes: 'A venda existiu, e estas notas corrigem-na. Não foram um engano, por isso não se anulam, e enquanto contarem a fatura também não:',
-          receipts: 'Os recibos podem anular-se primeiro, e depois a fatura. São estes:',
+          receipts: 'Se tudo voltar, comece por anular o recibo, que tem o mesmo engano, e só depois a fatura. Se não voltar, fale com o contabilista: este programa ainda não passa para outra fatura o que já foi pago. Os recibos são estes:',
           end: 'Por isso, os dados errados não se corrigem aqui. Fale com o seu contabilista.',
         },
       },
@@ -1063,7 +1084,7 @@ export const pt = {
       },
       kept: {
         title: 'Enquanto o cliente o tiver, não se pode anular',
-        data: 'Peça-lhe que o devolva ou apague, e anule só depois. Este programa ainda não faz a fatura que toma o lugar de uma que o cliente guardou. Uma nota de crédito, sozinha, deixava a venda sem fatura nenhuma. Se não der, fale com o contabilista. Pergunte se pode creditar tudo e faturar de novo.',
+        data: 'Peça-lhe que o devolva ou apague, e anule só depois. Foi por email? Basta que o apague e lho confirme.',
         /** There is no sale to invoice again. */
         mistake: 'Peça-lhe que o devolva ou apague, e depois anule. Se não der, fale com o contabilista antes de fazer outra coisa. Pergunte se pode creditar tudo.',
         exemption: 'Peça-lhe que o devolva ou apague. Depois anule, e faça outra com o motivo certo. Se não der, fale com o contabilista antes de fazer outra coisa. Pergunte se pode creditar tudo e faturar de novo.',
@@ -1125,7 +1146,7 @@ export const pt = {
     /** The new one says when the sale really was (docs/contrato.md). */
     afterCancelled:
       'Se esta venda não tem outra fatura e é desta empresa, falta a fatura certa. O rascunho copia o cliente e a data da entrega desta, que podem ser o que estava errado: confira-os.',
-    afterCredited: 'Se a creditou para a trocar por outra, a venda está sem fatura. Este programa ainda não faz a fatura que substitui esta. Fale com o contabilista.',
+    afterCredited: 'Se a creditou por ter o cliente errado, e a venda se mantém, falta a fatura certa.',
     sameSale: 'Fazer a fatura certa',
     gone: 'Este documento não existe',
     goneText: 'O endereço pode ter um engano.',
@@ -1497,6 +1518,87 @@ export const pt = {
     cameBack: (code: string) => `Já esteve na empresa alguém com este nome, com o código ${code}. Se é a mesma pessoa, convide-a, e ela entra com o nome e a palavra-passe que tinha.`,
     gone: 'O código já não está nesta página. Carregue outra vez em «Convidar», sem mudar nada: recebe outro, e o anterior deixa de servir.',
     lost: 'O servidor não respondeu, e o convite pode já existir. Carregue outra vez em «Convidar», sem mudar nada: recebe outro código, e o anterior deixa de servir.',
+  },
+  /** docs/contrato.md, "Uma fatura no lugar de outra". */
+  replace: {
+    title: 'A fatura certa, no lugar desta',
+    of: 'No lugar de',
+    credited: (note: string) => `A ${note} já creditou tudo. Falta a fatura certa, no lugar de`,
+    replacedBy: (number: string) => `No lugar de ${number} saiu a`,
+    already: 'Já saiu a fatura certa',
+    onlyInvoices: 'Só uma fatura pode ter outra no lugar dela.',
+    goesFirst: 'Esta nota creditou a fatura errada, e a que saiu no lugar dela conta com isso. Só se anula depois de anular essa:',
+    start: {
+      cannotGetIt: 'Não consigo recuperá-lo',
+      whatHappens: 'A fatura errada não se anula: sai uma nota de crédito e uma fatura nova.',
+      rightOne: 'Passar a fatura certa',
+      /** With true notes it isn't cancelled either, also with the original back. */
+      onlyCustomer: 'Se só o cliente está errado, pode sair a fatura certa no lugar desta. Se for a data ou o serviço, fale com o seu contabilista.',
+    },
+    onlyCustomer: 'Só muda o cliente. O que vendeu, os preços e a data ficam como estão.',
+    /** docs/base-de-dados.md, the reasons that depend on who buys. */
+    otherVat: 'Se o cliente certo for de outro país, ou se a venda passar a ter autoliquidação, como numa obra, o IVA também muda. Pare aqui e fale com o contabilista.',
+    isSame: 'Quem recebeu a fatura é o cliente certo?',
+    same: { yes: 'É, mas o nome, o NIF ou a morada estão errados ou em falta', no: 'Não, a fatura era para outro' },
+    /** A NIF that is in a document doesn't change (`lockedNif`), so it's said before anyone tries. */
+    fixRecord: 'Se o NIF da ficha está errado, crie outra com o certo, e não volte a usar a antiga. O resto corrige-se aqui.',
+    who: { yes: 'Quem é o cliente?', no: 'Quem é o cliente certo?' },
+    sameRecord: 'Esta ficha tem os mesmos dados da fatura errada.',
+    reasons: { same: 'Dados do cliente errados', other: 'Cliente errado' },
+    reasonHint: 'Vai na nota de crédito, e o cliente lê-o.',
+    earlier: {
+      label: (number: string, gross: Decimal) => `${number}, de ${f.euros(gross)}: o cliente devolveu alguma coisa ou teve um desconto?`,
+      about: (day: Day, reason: string) => `${f.day(day)}, «${reason}»`,
+      real: 'Sim',
+      undone: 'Não, só servia para corrigir a fatura',
+      units: (count: Decimal, unit: string, description: string) => `${f.number(count)} ${unit} de ${description}`,
+      cameBack: (units: string[]) => `Esta nota diz que o cliente devolveu ${units.join(', ')}. Não voltaram mesmo?`,
+      came: { no: 'Não voltaram', yes: 'Voltaram' },
+      thenItCounts: 'Então a nota conta, e a fatura nova não leva o que voltou.',
+    },
+    cannot: 'A fatura certa ainda não pode sair',
+    review: 'Rever',
+    ask: { both: 'Emitir estes dois documentos de teste?', one: 'Emitir esta fatura de teste?' },
+    issue: { both: 'Emitir a nota e a fatura de teste', one: 'Emitir a fatura de teste' },
+    unknown: { both: 'Não sabemos se os dois documentos foram emitidos', one: 'Não sabemos se a fatura foi emitida' },
+    unknownText: (login: string, isLater: boolean) =>
+      `${isLater ? 'Depois de resolvido, carregue' : 'Carregue'} outra vez em «Emitir». Se já saiu, aparece a mesma fatura, e nunca uma segunda. ${isLater ? '' : `Se não, sai em nome de ${login}. `}Não faça outra fatura nem outra nota desta venda.`,
+    wasTried: (login: string, isOver: boolean) =>
+      `Alguém já carregou em «Emitir» nesta página. ${isOver ? `Se responder outra vez e carregar em «Emitir», aparece a mesma fatura, e nunca uma segunda. Se ainda não existir, sai em nome de ${login}.` : 'Pode estar a sair agora.'}`,
+    silence: 'A resposta está a demorar. Estamos a perguntar outra vez pelos mesmos documentos. Não feche a página.',
+    changed: 'Alguma coisa mudou desde que reviu',
+    changedText: 'A fatura errada, as notas dela, a ficha do cliente ou o dia. Está aqui como ficou.',
+    seen: 'Vi como está agora, e é isto que quero emitir',
+    newNote: 'Saiu entretanto outra nota sobre a fatura errada. Volte atrás e diga o que ela foi.',
+    newOne: 'A fatura nova',
+    effects: {
+      credits: (number: string, gross: Decimal | null) => `Sai uma nota de crédito que tira ${gross === null ? 'tudo o que resta' : f.euros(gross)} a ${number}, que fica toda creditada.`,
+      credited: (number: string, note: string) => `${number} já está toda creditada, com a ${note}. Agora sai só a fatura.`,
+      toEach: (both: boolean, wrong: string, right: string) => (both ? `A nota é para ${wrong}, e a fatura para ${stop(right)}` : `A fatura é para ${stop(right)}`),
+      toTheSame: (both: boolean) => (both ? 'São os dois para o mesmo cliente.' : 'A fatura é para o mesmo cliente.'),
+      sale: 'A fatura nova diz que corrige a primeira, e leva a data da venda.',
+      vat: 'O IVA continua a ser do período da venda. Confirme com o contabilista como declarar os dois.',
+    },
+    /** What to say to each one, and never that the note cancels the invoice: it doesn't. */
+    next: {
+      corrects: 'Saiu no lugar de',
+      of: (day: Day) => `, de ${f.day(day)}.`,
+      /** Nobody is told to send a test to a customer. */
+      title: (isTest: boolean) => (isTest ? 'O que faltaria enviar, se não fosse um teste' : 'Falta enviar'),
+      isSame: (number: string) => `Quem recebeu a ${number} é este mesmo cliente?`,
+      yes: 'Sim, e estava com os dados errados',
+      no: 'Não, a fatura era para outro',
+      both: 'Os dois documentos, ao cliente',
+      wrong: (name: string) => `A nota de crédito, a ${name}`,
+      right: (name: string) => `A fatura nova, a ${name}`,
+      toWrong: (number: string, notes: string[]) => `A ${number} não é sua. ${credits(notes)}, e não tem nada a pagar. Se deduziu o IVA, corrija-o. Confirme, por favor, que recebeu ${notes.length === 1 ? `a nota de crédito ${notes[0]}` : `as notas de crédito ${notes.join(' e ')}`}.`,
+      toRight: 'Esta é a fatura certa da sua compra. Se já pagou, não pague outra vez.',
+      toBoth: (number: string, notes: string[], right: string) => `A ${number} tinha os seus dados errados. ${credits(notes)}, e a ${right} é a certa. Se já pagou, não pague outra vez. Se deduziu o IVA da primeira, corrija-o. Confirme, por favor, que recebeu os dois documentos.`,
+      then: [
+        'Guarde a prova de que quem recebeu a fatura errada soube da nota. Sem ela, o IVA não se recupera.',
+        'O IVA continua a ser do período da venda, e não do desta fatura. Confirme com o contabilista como declarar as duas.',
+      ],
+    },
   },
   person: {
     nobody: 'Esta pessoa não está na lista',

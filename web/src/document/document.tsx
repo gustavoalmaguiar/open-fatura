@@ -18,6 +18,8 @@ import { Loading, Title } from '../parts/title.tsx'
 import { Receipts } from '../receive/receipts.tsx'
 import { addressOf, go } from '../route.ts'
 import { t } from '../texts/index.ts'
+import { replaceIt } from '../correct/cancel.tsx'
+import { InPlaceOf } from '../replace/next.tsx'
 import { sameSale, useRepeat } from '../draft/repeat.ts'
 import { ofDocument, Paper } from './paper.tsx'
 import { Download } from './download.tsx'
@@ -64,14 +66,15 @@ type ShownProps = {
 
 function Shown({ document, arrival, onReload }: ShownProps) {
   const { company, details, canWrite, userCode, askMine } = usePlaceOf()
-  const { customer, cancellation, corrects, kind, document_number: number } = document
+  const { customer, cancellation, corrects, replaces, replaced_by, kind, document_number: number } = document
   const text = t.document
   const place = [customer.postal_code, customer.city].filter(Boolean).join(' ')
   const address = [customer.address, place].filter(Boolean).join(', ')
   const isNew = arrival !== null && arrival !== 'already_issued' && arrival !== 'cancelled'
   // What was cancelled for a mistake needs another one, of the same day. The others are repeated for the next month.
   const { repeat, isRepeating, refusal } = useRepeat(document, cancellation ? sameSale : undefined)
-  const canCorrect = canWrite && !details.stopped && !cancellation
+  // What has another one in its place takes no more notes, and isn't cancelled before that one.
+  const canCorrect = canWrite && !details.stopped && !cancellation && !replaced_by
   const attempt = useAttempt(document.id)
   const note = kind === 'NC' || kind === 'ND' ? t.company.kinds[kind] : null
   return (
@@ -107,6 +110,18 @@ function Shown({ document, arrival, onReload }: ShownProps) {
           . {text.reason(corrects.reason)}
         </p>
       )}
+      {replaces && <InPlaceOf document={document} replaces={replaces} />}
+      {replaced_by && (
+        <Notice look="plain">
+          <p>
+            {t.replace.replacedBy(number)}{' '}
+            <Link className="link" to={addressOf({ at: 'document', company, id: replaced_by.id })}>
+              {replaced_by.document_number}
+            </Link>
+            .
+          </p>
+        </Notice>
+      )}
       {attempt && (
         <Notice title={saidOf(attempt)[attempt.state].title} isUrgent>
           <p className="actions">
@@ -114,7 +129,7 @@ function Shown({ document, arrival, onReload }: ShownProps) {
           </p>
         </Notice>
       )}
-      {isInvoice(document) && !cancellation && <Notes id={document.id} />}
+      {isInvoice(document) && !cancellation && <Notes id={document.id} isReplaced={replaced_by !== null} />}
       {!cancellation && document.outstanding !== null && <Settled document={document} />}
 
       <Download isPrinted={document.original_printed} print={(setHeld) => askMine((entry, signal) => requests.printDocument(entry, company, document.id, signal), { setHeld })} onReload={onReload} />
@@ -188,17 +203,26 @@ function Settled({ document }: { document: Document }) {
 }
 
 /** What already changed this invoice, and whether anything is left. */
-function Notes({ id }: { id: string }) {
-  const { company, ask } = usePlaceOf()
+function Notes({ id, isReplaced }: { id: string; isReplaced: boolean }) {
+  const { company, ask, canWrite, details } = usePlaceOf()
   const [loaded] = useLoaded(`notes ${id}`, () => ask((entry) => requests.getCorrectable(entry, company, id)))
   const it = loaded.body
   if (!it || it.notes.length === 0) return null
   return (
     <Notice title={it.credited ? t.document.allCredited : t.document.hasNotes}>
       <References items={it.notes} />
-      {/* Everything was credited and nothing came back. The new invoice has to say which one it replaces (Ofício-Circulado n.º
-          25131/2026, 66). The server does it with `issueReplacement`, and the button to make it goes here. */}
-      {it.credited && it.lines.some((line) => leftOf(line) !== null) && <p>{t.document.afterCredited}</p>}
+      {/* Everything was credited and nothing came back, so the sale may have no invoice. The new one has to say which one it
+          replaces (Ofício-Circulado n.º 25131/2026, 66). */}
+      {it.credited && !isReplaced && it.lines.some((line) => leftOf(line) !== null) && (
+        <>
+          <p>{t.document.afterCredited}</p>
+          {canWrite && !details.stopped && (
+            <p className="actions">
+              <Button onClick={() => replaceIt(company, id)}>{t.replace.start.rightOne}</Button>
+            </p>
+          )}
+        </>
+      )}
     </Notice>
   )
 }

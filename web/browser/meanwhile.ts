@@ -6,7 +6,7 @@ import { after, test } from 'node:test'
 import type { Locator, Route } from 'playwright-core'
 import type { Draft, DraftCheck, People } from '../src/contract/types.ts'
 import { claims, refusal, unissued } from './claims.ts'
-import { another, close, hasPrice, issuedWith, lineOf, losesASale, password, SECRET, signsInElsewhere, Someone } from './place.ts'
+import { another, close, hasPrice, issuedWith, lineOf, losesASale, NOT_PAID, password, SECRET, signsInElsewhere, Someone } from './place.ts'
 
 after(close)
 
@@ -34,7 +34,7 @@ const read = async (someone: Someone, id: string) => (await someone.ask<Draft>('
 /** Someone else saves the same draft. */
 async function changes(someone: Someone, id: string, change: object): Promise<void> {
   const { series_id, revision } = await read(someone, id)
-  const body = { series_id, date: null, customer: 'final_consumer', ...change }
+  const body = { series_id, date: null, customer: 'final_consumer', ...NOT_PAID, ...change }
   const saved = await someone.ask('PUT', `${someone.company}/drafts/${id}`, body, { 'If-Match': `"${revision}"` })
   assert.equal(saved.status, 200, JSON.stringify(saved.body))
 }
