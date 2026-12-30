@@ -136,6 +136,7 @@ export const pt = {
       changed_meanwhile: 'Isto mudou entretanto. Tente outra vez.',
       receipt_changed: 'Alguma coisa mudou nestes documentos. Tente outra vez.',
       replacement_changed: 'Alguma coisa mudou nestes documentos. Veja-os outra vez antes de emitir.',
+      email_changed: 'Alguma coisa mudou desde que abriu esta mensagem',
       invalid_replacement: 'A fatura nova ainda não pode ser emitida. Corrija os campos assinalados.',
       second_copy_stopped: SECOND_COPY,
       invalid_request: null,

@@ -183,7 +183,70 @@ Vê isto quem já vê a lista de artigos, incluindo quem só consulta.
 
 1. Tira-se da ficha, com `email` e `answer` a `null`.
 2. Se ele nunca o aceitou, ou se era de outra pessoa, o ecrã oferece apagá-lo também do histórico (`eraseCustomerEmail`), com a razão.
-3. Se o aceitou, fica (`email_was_accepted`). O ecrã dá as palavras para lhe responder: "O seu email já não se usa. Fica guardado só o registo do que combinámos, enquanto a lei o pedir."
+3. Se o aceitou, fica (`email_was_accepted`). O ecrã dá as palavras para lhe responder: "O seu email já não se usa. Fica guardado só o registo do que combinámos, enquanto a lei o pedir. Fica também para onde enviámos cada documento, porque a lei nos manda guardar os documentos e os seus registos durante 10 anos. Depois disso, pode pedir-nos que o apaguemos."
+
+### Enviar um documento por email
+
+`getDocumentEmails` diz o que seguia agora (`next`), o que o impede (`problems`) e o que já seguiu (`sent`). Para um recibo é igual, com `getReceiptEmails`. Lê-se ao abrir o documento. Não faz nenhum PDF, por isso o original continua por sair.
+
+**Antes de enviar, o ecrã mostra o endereço inteiro, ao lado do nome do cliente**, a mensagem tal como ele a vai ler, e se o PDF é o original.
+
+| O que o cliente vê | De onde vem |
+|---|---|
+| **De:** "Empresa de Exemplo, Lda." e um endereço | O nome é o da empresa. O endereço é o de quem aloja o programa. Com o da empresa, o servidor do cliente podia tomar a mensagem por falsa |
+| **Responder a** | O email da empresa, em [Dados da empresa](#dados-da-empresa) |
+| **O texto** | Está em baixo |
+
+**O texto da mensagem** faz-se no servidor, e vem em `text`. Leva sempre estas partes, por esta ordem:
+
+1. "Em anexo, a fatura FT A/7, de Empresa de Exemplo, Lda., NIF 599999993." O NIF vai porque um endereço desconhecido a pedir dinheiro parece uma burla. Uma 2.ª via diz que o é.
+2. O valor, e o que falta pagar: "Total: 123,00 €, por pagar.", "Total: 123,00 €. Falta pagar 50,00 €." ou "Total: 123,00 €. Não falta pagar nada.", que também serve se foi creditada. Uma fatura-recibo diz "já pago", um recibo "Recebemos 123,00 €", e uma nota de crédito "Creditámos-lhe 23,00 €".
+3. "Se tiver alguma dúvida, responda a esta mensagem."
+4. "Se não era para si, avise-nos, respondendo, e apague-a."
+
+Numa nota de crédito, a terceira é outra: "Precisamos que responda a esta mensagem com estas palavras: Confirmamos a receção da nota de crédito NC A/2." Num documento de formação, a mensagem começa por dizer: "Isto é um teste. Não pague nada."
+
+**Um documento de formação nunca vai para o cliente.** Vai para o email da própria empresa, com `is_test`. É o servidor que o decide, e nenhum pedido o muda. O botão diz que envia um teste, e para que endereço. O resto pede-se como se fosse para o cliente, para quem experimenta ver o caminho inteiro.
+
+**Porque não se pode enviar,** e o que o ecrã oferece. Vêm todas de uma vez:
+
+| Código | O que se faz |
+|---|---|
+| `no_mail_server` | Descarrega-se o PDF, e a pessoa envia-o da sua caixa |
+| `company_without_email`, `company_email_from_a_copy` | Um administrador escreve-o, ou confirma-o, nos [dados da empresa](#dados-da-empresa). Quem emite pede-lho, e entretanto descarrega o PDF |
+| `no_customer_record` | É de um consumidor final, sem ficha. Descarrega-se o PDF |
+| `customer_without_email`, `customer_not_asked`, `email_from_a_copy` | Abre-se a [ficha](#o-email-de-um-cliente), e volta-se aqui |
+| `customer_refused` | Entrega-se o papel. O cliente tem de aceitar ([Código do IVA](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/codigos_tributarios/civa_rep/Pages/iva36.aspx), artigo 36.º, n.º 10) |
+| `cancelled_is_not_sent` | Foi anulado, e já não conta |
+| `recovered_is_not_sent` | O programa ainda não faz o PDF de um documento recuperado |
+| `still_sending` | Alguém o está a enviar. Espera-se um minuto |
+
+**Ao enviar:**
+
+- **O ecrã escolhe o `id` quando a pessoa carrega em enviar**, e guarda-o até saber o que aconteceu. Repetir o pedido com o mesmo nunca envia outra vez: diz só o que aconteceu a esse, mesmo que entretanto alguma coisa tenha mudado. Para tentar de novo depois de `refused` ou de `unknown`, escolhe outro.
+- **O pedido leva o `fingerprint` do que a pessoa viu:** o endereço, o texto, para onde vão as respostas, se era o original e o que já tinha seguido. Se alguma dessas coisas mudou, ou se o documento foi anulado, responde `email_changed` e nada segue.
+- **Um endereço usado pela primeira vez confirma-se** (`is_new_address`, `address_confirmed`). Sem isso, `address_not_confirmed`. É a única coisa de `next` que não conta para o `fingerprint`: senão, o primeiro envio obrigava a rever todas as outras faturas já abertas para o mesmo cliente.
+- **A resposta pode demorar até 40 segundos, mais o tempo de fazer o PDF, e ninguém tem de esperar.** O envio continua mesmo que a pessoa mude de página ou feche o browser. O ecrã di-lo, e deixa seguir para a fatura seguinte. O resultado fica em `sent`, para quem voltar.
+- **Só seguem dois ao mesmo tempo em cada empresa, e quatro no programa todo.** O seguinte recebe logo `try_again`, e repete-se com o mesmo `id`. Repetir um que já ia a caminho diz sempre o que se sabe dele. Assim, um servidor de email que não responde nunca pára quem está a emitir.
+- **Depois de a mensagem sair, nenhum erro diz que ela não seguiu.** Se a base de dados falhar nesse momento, a resposta é na mesma `200`, com `unknown`.
+- **Se falhar, a fatura está emitida na mesma**, e o ecrã começa por aí.
+
+| `outcome` | O que o ecrã diz |
+|---|---|
+| `accepted` | "O servidor de email aceitou a mensagem às 10:15. Não sabemos se chegou. Se o endereço não existir, este programa não o sabe: pergunte ao cliente." Nunca "entregue" nem "lida" |
+| `refused` | "Não seguiu", e o que fazer, segundo `because`: `address`, corrige-se a ficha ou, num teste, o email da empresa, que foi para onde seguia; `later`, tenta-se mais tarde; `message`, descarrega-se o PDF; `installation`, avisa-se quem gere o programa, com `detail`. Se era o original, continua por entregar |
+| `unknown` | "Pode ter seguido. Pergunte ao cliente se o recebeu. Se não o recebeu, envie outra vez: segue como 2.ª via." Já não muda, nem quando o servidor de email o tinha recusado e o programa não chegou a gravá-lo |
+| `sending` | "A enviar." Passado um minuto, passa a `unknown` |
+
+**O envio, sozinho, não dá direito a recuperar o IVA de uma nota de crédito.** A empresa tem de poder mostrar que o cliente a conheceu, ou que recebeu o imposto de volta ([Código do IVA](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/codigos_tributarios/civa_rep/Pages/iva78.aspx), artigo 78.º, n.º 5). Basta que ele responda ao email a confirmar aquele número. Se não disser nada, não conta ([ofício](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/instrucoes_administrativas/Documents/Oficio-circulado-25131-2026.pdf), exemplo 2 e ponto 14). O ecrã avisa: "Guarde a resposta do cliente a confirmar que recebeu esta nota, ou o comprovativo de que lhe devolveu o dinheiro, com o número da nota. Este programa não os vê."
+
+**Depois de repor uma cópia de segurança**, `may_have_been_sent` diz que o documento pode ter seguido sem que o programa o saiba. O ecrã di-lo, mesmo com `sent` vazio: "Este documento pode já ter sido enviado, antes de a cópia ser reposta."
+
+**Se foi para a pessoa errada**, quem enviou lê: "Avise já um administrador: há um prazo de 72 horas. Depois, corrija o email na ficha e envie ao cliente certo. Ele recebe uma 2.ª via." O programa não volta a dar o original ([dúvida 6.11](duvidas-at.md)). Só um administrador marca o envio (`markEmailMistake`), e o ecrã diz-lhe então:
+
+> "Já não é possível fazer voltar a mensagem. Contacte quem a recebeu e peça que a apague. Se isto puder prejudicar alguém, tem 72 horas para avisar a CNPD, contadas desde que o soube. Se o risco para o seu cliente for elevado, avise-o também, sem demora. Aponte o que se passou e o que fez."
+
+**Cada envio guarda o endereço até `erase_from`:** dez anos completos depois do ano do documento ou, num engano, três anos depois de alguém o marcar. A partir desse dia, um administrador pode apagá-lo (`eraseSentAddress`), e o ecrã propõe-lho. O de um engano também se apaga antes, com `before_the_day` a `true`. Sem isso, responde `too_soon_to_erase`. O dos outros, antes do dia, responde sempre `not_a_mistake`, com a data. O resto do registo fica.
 
 ### Um cliente que só dá o NIF
 
@@ -411,6 +474,8 @@ O ecrã parte de uma fatura e nunca copia valores. `getCorrectable` diz o que re
 
 ### Anular uma fatura ou uma nota
 
+**Enquanto um documento está a ser enviado por email, não se anula** (`being_sent`): ainda não se sabe se o original saiu. Dura um minuto, no máximo.
+
 `cancelDocument` é só para administradores. Leva o mesmo que anular um recibo: o motivo, se a pessoa viu que o original já tinha saído (`original_printed`), a confirmação de que ele não ficou com o cliente e os avisos confirmados.
 
 | Recusa | O que a pessoa faz |
@@ -565,7 +630,7 @@ Vários textos mandam falar com quem gere o programa. `getInstallation` diz quem
 
 O que se comunica em agosto pode seguir até ao último dia desse mês, sem penalidade ([pergunta frequente 4944](https://info.portaldasfinancas.gov.pt/pt/faturas/Pages/faqs-00978.aspx)). O ecrã mostra o prazo normal e diz isto ao lado.
 
-**A via não se muda a meio do ano**, a partir de 1 de janeiro de 2027: o mesmo artigo 123.º não deixa "alterar a via da comunicação no decurso do ano civil". Quem começou o ano a comunicar por webservice, noutro programa, pode ter de esperar por janeiro para passar a entregar o ficheiro. O ecrã pergunta como comunicou até ali antes de propor o ficheiro para esse fim.
+**A via não se muda a meio do ano**, a partir de 1 de janeiro de 2027: o mesmo artigo 123.º não deixa "alterar a via da comunicação no decurso do ano civil". Quem comunicava por webservice, noutro programa, pode passar a entregar o ficheiro a meio do ano? **Não sabemos** ([dúvida 6.19](duvidas-at.md)). O ecrã pergunta quem enviava as faturas às Finanças nesse ano. Se era o outro programa, diz para o confirmar com o contabilista antes de entregar o ficheiro. Avisa, e não impede.
 
 **O que fazer com o ficheiro.** Entrega-se no Portal das Finanças, no e-Fatura, como "ficheiro multidocumento" ([pergunta frequente 4937](https://info.portaldasfinancas.gov.pt/pt/faturas/Pages/faqs-00978.aspx)), e não por email à AT. Depois confere-se em Faturação, Emitente, Consultar Documentos (4954). Nada disto vale para um ficheiro de teste.
 

@@ -652,7 +652,7 @@ export const issueReplacement = (entry: string, company: string, id: string, bod
  *
  * `invalid_fields` says one of `has_notes`, `has_receipts`, `has_later_notes` and `has_replacement`, which are about the whole
  * request, or what is wrong with the reason and with the original (`original_not_recovered` or
- * `original_was_printed`), these two together. Asking again gives the cancellation that exists, even with
+ * `original_was_printed`), these two together. `being_sent` is said by itself. Asking again gives the cancellation that exists, even with
  * another reason. If an answer gets lost, no refusal afterwards proves that it wasn't cancelled: read the
  * document, and look at `cancellation`.
  */
@@ -679,6 +679,61 @@ export const printDocument = (entry: string, company: string, id: string, signal
     fields: ['pdf', 'is_original', 'file_name'],
     errors: ['signed_out', 'other_entry', 'must_change_password', 'not_found', 'company_stopped', 'newer_document'],
     entry, signal,
+  })
+
+/**
+ * What would go to the customer by email, and what already did. It draws nothing, so the original stays where it is.
+ */
+export const getDocumentEmails = (entry: string, company: string, id: string, signal?: AbortSignal) =>
+  call<T.DocumentEmails>()({
+    method: 'GET',
+    address: path`/app/companies/${company}/documents/${id}/emails`,
+    statuses: [200],
+    fields: ['fingerprint', 'next', 'problems', 'sent', 'may_have_been_sent'],
+    errors: ['signed_out', 'other_entry', 'must_change_password', 'not_found', 'company_stopped'],
+    entry, signal,
+  })
+
+/**
+ * Sends the PDF to the customer. The answer comes after the mail server's: up to 40 seconds, after drawing the PDF. `sent` says
+ * what happened, also when it didn't go: that isn't an error. It goes on even if the browser leaves. If an answer gets
+ * lost, ask again with the same `id`.
+ * It never sends twice.
+ */
+export const sendDocument = (entry: string, company: string, id: string, body: T.SendByEmail, signal?: AbortSignal) =>
+  call<T.DocumentEmails>()({
+    method: 'POST',
+    address: path`/app/companies/${company}/documents/${id}/emails`,
+    statuses: [200],
+    fields: ['fingerprint', 'next', 'problems', 'sent', 'may_have_been_sent'],
+    errors: ['signed_out', 'other_entry', 'must_change_password', 'not_allowed', 'not_found', 'invalid_fields', 'email_changed', 'company_stopped'],
+    entry, body, signal,
+  })
+
+/**
+ * Someone says that it went to the wrong person. Only for administrators. Asking twice gives the same.
+ */
+export const markEmailMistake = (entry: string, company: string, id: string, signal?: AbortSignal) =>
+  call<T.SentEmail>()({
+    method: 'POST',
+    address: path`/app/companies/${company}/emails/${id}/mistake`,
+    statuses: [200],
+    fields: ['id', 'to', 'revision', 'user_code', 'at', 'is_original', 'outcome', 'refused', 'mistake', 'erase_from', 'erased'],
+    errors: ['signed_out', 'other_entry', 'must_change_password', 'not_allowed', 'not_found'],
+    entry, id, signal,
+  })
+
+/**
+ * Only for administrators, and from `erase_from` on. Of a mistake, also before. Everything else about it stays.
+ */
+export const eraseSentAddress = (entry: string, company: string, id: string, body: T.EraseSentAddress, signal?: AbortSignal) =>
+  call<T.SentEmail>()({
+    method: 'POST',
+    address: path`/app/companies/${company}/emails/${id}/erase`,
+    statuses: [200],
+    fields: ['id', 'to', 'revision', 'user_code', 'at', 'is_original', 'outcome', 'refused', 'mistake', 'erase_from', 'erased'],
+    errors: ['signed_out', 'other_entry', 'must_change_password', 'not_allowed', 'not_found', 'invalid_fields'],
+    entry, id, body, signal,
   })
 
 /**
@@ -763,6 +818,35 @@ export const printReceipt = (entry: string, company: string, id: string, signal?
     fields: ['pdf', 'is_original', 'file_name'],
     errors: ['signed_out', 'other_entry', 'must_change_password', 'not_found', 'company_stopped', 'newer_document'],
     entry, signal,
+  })
+
+/**
+ * The same as with documents.
+ */
+export const getReceiptEmails = (entry: string, company: string, id: string, signal?: AbortSignal) =>
+  call<T.DocumentEmails>()({
+    method: 'GET',
+    address: path`/app/companies/${company}/receipts/${id}/emails`,
+    statuses: [200],
+    fields: ['fingerprint', 'next', 'problems', 'sent', 'may_have_been_sent'],
+    errors: ['signed_out', 'other_entry', 'must_change_password', 'not_found', 'company_stopped'],
+    entry, signal,
+  })
+
+/**
+ * Sends the PDF to the customer. The answer comes after the mail server's: up to 40 seconds, after drawing the PDF. `sent` says
+ * what happened, also when it didn't go: that isn't an error. It goes on even if the browser leaves. If an answer gets
+ * lost, ask again with the same `id`.
+ * It never sends twice.
+ */
+export const sendReceipt = (entry: string, company: string, id: string, body: T.SendByEmail, signal?: AbortSignal) =>
+  call<T.DocumentEmails>()({
+    method: 'POST',
+    address: path`/app/companies/${company}/receipts/${id}/emails`,
+    statuses: [200],
+    fields: ['fingerprint', 'next', 'problems', 'sent', 'may_have_been_sent'],
+    errors: ['signed_out', 'other_entry', 'must_change_password', 'not_allowed', 'not_found', 'invalid_fields', 'email_changed', 'company_stopped'],
+    entry, body, signal,
   })
 
 /**

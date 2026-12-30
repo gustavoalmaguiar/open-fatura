@@ -1833,6 +1833,158 @@ export const examples = {
     "revision": null,
     "status": 200
   } satisfies Example<null, null, T.PrintedDocument>,
+  getDocumentEmails: {
+    "answer": {
+      "fingerprint": "9f2c000000000000000000000000000000000000000000000000000000000000",
+      "may_have_been_sent": false,
+      "next": {
+        "from": "faturas@alojamento.example",
+        "from_name": "Empresa de Exemplo, Lda.",
+        "is_new_address": true,
+        "is_original": true,
+        "is_test": true,
+        "reply_to": "geral@empresa.example",
+        "revision": 2,
+        "subject": "[Teste] Fatura FT FORMACAO/7, de Empresa de Exemplo, Lda.",
+        "text": "Bom dia,\n\nIsto é um teste. Não pague nada. O documento em anexo é de formação e não tem valor, e o cliente não recebeu nada.\n\nEm anexo, a fatura FT FORMACAO/7, de Empresa de Exemplo, Lda., NIF 599999993. Total: 123,00 €, por pagar.\n\nSe tiver alguma dúvida, responda a esta mensagem.\n\nSe não era para si, avise-nos, respondendo, e apague-a.\n",
+        "to": "geral@empresa.example"
+      },
+      "problems": [],
+      "sent": [
+        {
+          "at": 1798452960,
+          "erase_from": "2037-01-01",
+          "erased": null,
+          "id": "01980000-0000-7000-f000-000000000001",
+          "is_original": true,
+          "mistake": null,
+          "outcome": "refused",
+          "refused": {
+            "because": "address",
+            "detail": "O servidor de email não aceitou o endereço (código 550 5.1.1)."
+          },
+          "revision": 2,
+          "to": "geral@empresa.example",
+          "user_code": "ana"
+        }
+      ]
+    },
+    "body": null,
+    "path": "/app/companies/01980000-0000-7000-8000-000000000001/documents/01980000-0000-7000-a000-000000000001/emails",
+    "query": null,
+    "revision": null,
+    "status": 200
+  } satisfies Example<null, null, T.DocumentEmails>,
+  sendDocument: {
+    "answer": {
+      "fingerprint": "51ab000000000000000000000000000000000000000000000000000000000000",
+      "may_have_been_sent": false,
+      "next": {
+        "from": "faturas@alojamento.example",
+        "from_name": "Empresa de Exemplo, Lda.",
+        "is_new_address": false,
+        "is_original": false,
+        "is_test": true,
+        "reply_to": "geral@empresa.example",
+        "revision": 2,
+        "subject": "[Teste] Fatura FT FORMACAO/7, de Empresa de Exemplo, Lda.",
+        "text": "Bom dia,\n\nIsto é um teste. Não pague nada. O documento em anexo é de formação e não tem valor, e o cliente não recebeu nada.\n\nEm anexo, a fatura FT FORMACAO/7, de Empresa de Exemplo, Lda., NIF 599999993. É uma 2.ª via. Total: 123,00 €, por pagar.\n\nSe tiver alguma dúvida, responda a esta mensagem.\n\nSe não era para si, avise-nos, respondendo, e apague-a.\n",
+        "to": "geral@empresa.example"
+      },
+      "problems": [],
+      "sent": [
+        {
+          "at": 1798452960,
+          "erase_from": "2037-01-01",
+          "erased": null,
+          "id": "01980000-0000-7000-f000-000000000001",
+          "is_original": true,
+          "mistake": null,
+          "outcome": "refused",
+          "refused": {
+            "because": "address",
+            "detail": "O servidor de email não aceitou o endereço (código 550 5.1.1)."
+          },
+          "revision": 2,
+          "to": "geral@empresa.example",
+          "user_code": "ana"
+        },
+        {
+          "at": 1798453020,
+          "erase_from": "2037-01-01",
+          "erased": null,
+          "id": "01980000-0000-7000-f000-000000000002",
+          "is_original": true,
+          "mistake": null,
+          "outcome": "accepted",
+          "refused": null,
+          "revision": 2,
+          "to": "geral@empresa.example",
+          "user_code": "ana"
+        }
+      ]
+    },
+    "body": {
+      "address_confirmed": true,
+      "fingerprint": "9f2c000000000000000000000000000000000000000000000000000000000000",
+      "id": "01980000-0000-7000-f000-000000000002"
+    },
+    "path": "/app/companies/01980000-0000-7000-8000-000000000001/documents/01980000-0000-7000-a000-000000000001/emails",
+    "query": null,
+    "revision": null,
+    "status": 200
+  } satisfies Example<null, T.SendByEmail, T.DocumentEmails>,
+  markEmailMistake: {
+    "answer": {
+      "at": 1798453020,
+      "erase_from": "2029-12-28",
+      "erased": null,
+      "id": "01980000-0000-7000-f000-000000000002",
+      "is_original": true,
+      "mistake": {
+        "at": 1798456560,
+        "user_code": "chefe"
+      },
+      "outcome": "accepted",
+      "refused": null,
+      "revision": 2,
+      "to": "geral@empresa.example",
+      "user_code": "ana"
+    },
+    "body": null,
+    "path": "/app/companies/01980000-0000-7000-8000-000000000001/emails/01980000-0000-7000-f000-000000000002/mistake",
+    "query": null,
+    "revision": null,
+    "status": 200
+  } satisfies Example<null, null, T.SentEmail>,
+  eraseSentAddress: {
+    "answer": {
+      "at": 1798453020,
+      "erase_from": "2029-12-28",
+      "erased": {
+        "at": 1798460160,
+        "user_code": "chefe"
+      },
+      "id": "01980000-0000-7000-f000-000000000002",
+      "is_original": true,
+      "mistake": {
+        "at": 1798456560,
+        "user_code": "chefe"
+      },
+      "outcome": "accepted",
+      "refused": null,
+      "revision": 2,
+      "to": null,
+      "user_code": "ana"
+    },
+    "body": {
+      "before_the_day": true
+    },
+    "path": "/app/companies/01980000-0000-7000-8000-000000000001/emails/01980000-0000-7000-f000-000000000002/erase",
+    "query": null,
+    "revision": null,
+    "status": 200
+  } satisfies Example<null, T.EraseSentAddress, T.SentEmail>,
   exportSaft: {
     "answer": {
       "file_name": "TESTE-SAFT-599999993-2026-11.xml"
@@ -2160,6 +2312,72 @@ export const examples = {
     "revision": null,
     "status": 200
   } satisfies Example<null, null, T.PrintedDocument>,
+  getReceiptEmails: {
+    "answer": {
+      "fingerprint": "9f2c000000000000000000000000000000000000000000000000000000000000",
+      "may_have_been_sent": false,
+      "next": null,
+      "problems": [
+        {
+          "code": "customer_not_asked",
+          "detail": "Falta perguntar ao cliente se aceita receber documentos por email. Escreva a resposta na ficha.",
+          "field": null,
+          "line": null,
+          "pointer": "",
+          "value": null
+        }
+      ],
+      "sent": []
+    },
+    "body": null,
+    "path": "/app/companies/01980000-0000-7000-8000-000000000001/receipts/01980000-0000-7000-e000-000000000002/emails",
+    "query": null,
+    "revision": null,
+    "status": 200
+  } satisfies Example<null, null, T.DocumentEmails>,
+  sendReceipt: {
+    "answer": {
+      "fingerprint": "51ab000000000000000000000000000000000000000000000000000000000000",
+      "may_have_been_sent": false,
+      "next": {
+        "from": "faturas@alojamento.example",
+        "from_name": "Empresa de Exemplo, Lda.",
+        "is_new_address": false,
+        "is_original": false,
+        "is_test": true,
+        "reply_to": "geral@empresa.example",
+        "revision": 2,
+        "subject": "[Teste] Recibo RG FORMACAO/2, de Empresa de Exemplo, Lda.",
+        "text": "Bom dia,\n\nIsto é um teste. Não pague nada. O documento em anexo é de formação e não tem valor, e o cliente não recebeu nada.\n\nEm anexo, o recibo RG FORMACAO/2, de Empresa de Exemplo, Lda., NIF 599999993. É uma 2.ª via. Recebemos 123,00 €.\n\nSe tiver alguma dúvida, responda a esta mensagem.\n\nSe não era para si, avise-nos, respondendo, e apague-a.\n",
+        "to": "geral@empresa.example"
+      },
+      "problems": [],
+      "sent": [
+        {
+          "at": 1798452960,
+          "erase_from": "2037-01-01",
+          "erased": null,
+          "id": "01980000-0000-7000-f000-000000000003",
+          "is_original": true,
+          "mistake": null,
+          "outcome": "unknown",
+          "refused": null,
+          "revision": 2,
+          "to": "geral@empresa.example",
+          "user_code": "ana"
+        }
+      ]
+    },
+    "body": {
+      "address_confirmed": false,
+      "fingerprint": "9f2c000000000000000000000000000000000000000000000000000000000000",
+      "id": "01980000-0000-7000-f000-000000000003"
+    },
+    "path": "/app/companies/01980000-0000-7000-8000-000000000001/receipts/01980000-0000-7000-e000-000000000002/emails",
+    "query": null,
+    "revision": null,
+    "status": 200
+  } satisfies Example<null, T.SendByEmail, T.DocumentEmails>,
   cancelReceipt: {
     "answer": {
       "reason": "Passado ao cliente errado",
@@ -2535,6 +2753,15 @@ export const problems: Record<T.Code, T.Problem> = {
   replacement_changed: {
     "code": "replacement_changed",
     "detail": "Alguma coisa mudou desde que reviu: a fatura, as notas, a ficha do cliente ou o dia. Nada foi emitido. Reveja antes de continuar.",
+    "errors": [],
+    "retry_after": null,
+    "status": 409,
+    "support_id": null,
+    "to_confirm": []
+  },
+  email_changed: {
+    "code": "email_changed",
+    "detail": "Alguma coisa mudou desde que abriu esta mensagem: o documento, o endereço, o texto ou o que já seguiu. Nada foi enviado agora. Veja outra vez antes de enviar.",
     "errors": [],
     "retry_after": null,
     "status": 409,

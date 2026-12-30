@@ -1936,6 +1936,13 @@ impl Issuer {
         if row.try_get("stopped")? {
             return Err(IssueError::Stopped);
         }
+        if sqlx::query_scalar("select is_receipt_being_sent($1)")
+            .bind(receipt)
+            .fetch_one(&mut *tx)
+            .await?
+        {
+            return Err(IssueError::BeingSent);
+        }
         let was_printed = sqlx::query_scalar("select is_receipt_printed($1)")
             .bind(receipt)
             .fetch_one(&mut *tx)

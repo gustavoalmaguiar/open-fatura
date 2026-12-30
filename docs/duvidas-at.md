@@ -9,7 +9,7 @@ Os textos oficiais não respondem a estas perguntas ou deixam mais do que uma le
 | 3 | Arredondamento e ordem dos documentos | Respondido a 28 de dezembro de 2026. A 3.7 está por enviar |
 | 4 | Horas, falhas e cópias de segurança | Respondido a 28 de dezembro de 2026, menos a 4.6. Da 4.7 à 4.12, por enviar |
 | 5 | Credenciais, acessos, modelos de impressão e recibos | Respondido a 28 de dezembro de 2026, em parte. Da 5.7 em diante, por enviar |
-| 6 | Modo de formação e ficheiros da AT | Respondido a 28 de dezembro de 2026, em parte. Da 6.7 à 6.13 e da 6.15 à 6.18, por enviar |
+| 6 | Modo de formação e ficheiros da AT | Respondido a 28 de dezembro de 2026, em parte. Da 6.7 à 6.13 e da 6.15 à 6.19, por enviar |
 | 7 | Notas de crédito e de débito | Por enviar |
 
 **O que as respostas mudam, e ainda não está feito:** séries novas se mudar quem produz o programa (6.14). E nada se abre ao público antes da certificação (6.1).
@@ -208,8 +208,8 @@ Por agora, a escolha é nossa: as tentativas falhadas apagam-se ao fim de 1 dia,
 Por agora, não. Anulam-se primeiro os recibos, e depois a fatura. Está em `servidor/src/cancel.rs`.
 
 **5.13. Para anular um recibo, também é preciso que o original não tenha ficado com o cliente?** A pergunta frequente 2764 diz que o original de um "documento" anulado "em circunstância alguma pode ficar na posse do cliente". Os exemplos dela são faturas e documentos de conferência ou de transporte, o que deixa pensar que só fala desses. Mas no fim remete também para o campo `PaymentStatus`, que é o estado dos recibos.
-E se o recibo seguiu por email, não há papel para devolver.
-Por agora, sim: quem anula tem de confirmar que o cliente não ficou com ele. Se o recebeu por email, pede-se-lhe que o apague. Está em `servidor/src/receipt.rs`.
+**Uma fatura, uma nota ou um recibo que seguiu por email não tem papel para devolver.** A mesma resposta não diz se basta que o cliente apague a mensagem, nem que prova guarda quem anula. O cliente pode também tê-la reenviado, ou tê-la numa cópia de segurança.
+Por agora, sim, também nos recibos: quem anula tem de confirmar que o cliente não ficou com o original. Se o recebeu por email, pede-se-lhe que o apague. Não sabemos se chega. Enquanto um envio está por resolver, nada se anula. Está em `servidor/src/cancel.rs` e `servidor/src/receipt.rs`.
 
 **5.14. Pode passar-se um recibo só com o imposto que o cliente reteve, sem nenhum valor recebido?** Serve a quem recebeu o resto noutro recibo e se esqueceu da retenção. A Portaria n.º 302/2016 não marca a forma de pagamento como obrigatória (anexo I, 4.4.4.10), embora mande preencher os campos assim quando há informação. O esquema do SAF-T também a deixa faltar, e o total do recibo não desconta a retenção (4.4.4.15.3). Mas a pergunta frequente 2793 diz que os recibos são emitidos "pelas importâncias embolsadas", e aqui não se embolsa nada.
 Por agora, sim. A outra saída é anular o primeiro recibo e passar outro com tudo. Está em `servidor/src/receipt.rs`.
@@ -332,6 +332,11 @@ Por agora, os PDF saem sem assinatura. O formato, PDF/A-2a, deixa que se junte u
 **6.18. Quando o programa envia uma fatura em PDF por email, basta-lhe guardar que o servidor de email aceitou a mensagem?** Entre o que o [Decreto-Lei n.º 28/2019](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Decreto_Lei_28_2019.pdf) exige a um programa de faturação eletrónica está que ninguém possa negar que enviou nem que recebeu (artigo 13.º, alínea b)). Pelo correio eletrónico normal, só se fica a saber que um servidor tomou conta da mensagem ([RFC 5321](https://www.rfc-editor.org/rfc/rfc5321.html), 6.1), e não que ela chegou ao cliente.
 Numa nota de crédito, isso não basta, e a AT já respondeu. Para recuperar o IVA, é preciso ter prova de que o cliente soube dela, ou de que o imposto lhe foi devolvido (Código do IVA, artigo 78.º, n.º 5). O [Ofício-Circulado n.º 25131/2026](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/instrucoes_administrativas/Documents/Oficio-circulado-25131-2026.pdf), de 21 de dezembro, dá este caso como exemplo: chega que o destinatário do email responda "Confirmamos a receção da nota de crédito n.º X" (exemplo 2). Também serve o registo de quem a abriu num portal com entrada própria (exemplo 3), ou o comprovativo do reembolso, se disser de que nota é (ponto 12 e exemplo 4). O silêncio do cliente não serve, mesmo que um contrato diga que sim (ponto 14). Em abril, a uma empresa que perguntou, a AT tinha pedido também que o cliente aceitasse cada nota ([informação vinculativa 29882](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/informacoes_vinculativas/despesa/civa/Documents/PIV_29882.pdf), ponto 34). O ofício não o pede, é mais recente e vale para todos, por isso seguimo-lo.
 Por agora, o programa não envia documentos.
+
+**6.19. Em 2027, quem muda de programa a meio do ano pode mudar a via por que comunica as faturas?** O Orçamento do Estado para 2027 diz "não sendo possível alterar a via da comunicação no decurso do ano civil" (Decreto da Assembleia n.º 124/XVII, artigo 123.º). Está promulgado, e a 30 de dezembro de 2026 não o encontrámos no Diário da República.
+Um caso, para responder com sim ou não: uma empresa comunica por webservice com um programa, e em junho troca-o por outro, que só faz o ficheiro. Pode passar a entregar o ficheiro?
+A lei já teve uma regra destas, e em 2015 a AT dava duas respostas, na [mesma página do Arquivo.pt](https://arquivo.pt/wayback/20150416150442/https://info.portaldasfinancas.gov.pt/pt/faturas/faqs_agentes.html), aberta a 30 de dezembro de 2026. A pergunta 2 não abria exceções: a via "deverá ser mantida ao longo de todo o ano civil, não se devendo proceder a alteração para outra modalidade". A pergunta 27 abria uma: a via não mudava dentro do mesmo programa, nem com outra série, mas podia mudar para séries de outro programa. O exemplo era quem deixava o livro de papel e passava a usar um programa. É um precedente, e não uma resposta: não sabemos se a AT o mantém.
+Por agora, o programa ainda não faz faturas verdadeiras. O que o ecrã vai dizer está no [contrato](contrato.md#exportar-o-saf-t).
 
 ## Pedido 7: notas de crédito e de débito
 

@@ -5,14 +5,14 @@ use super::drafting::{alone, everything, know_key, sale, told};
 use super::*;
 
 /// The invoices are of 129.17.
-struct Receiving<'a> {
-    it: Issuing<'a>,
+pub(super) struct Receiving<'a> {
+    pub it: Issuing<'a>,
     series: Uuid,
     today: String,
 }
 
 impl<'a> Receiving<'a> {
-    async fn new(server: &'a Connected) -> Self {
+    pub async fn new(server: &'a Connected) -> Self {
         let mut it = Issuing::new(server).await;
         let series = server.company.add_series(&mut it.app, "RG", "R").await;
         let today = "select (statement_timestamp() at time zone 'Europe/Lisbon')::date::text";
@@ -21,7 +21,7 @@ impl<'a> Receiving<'a> {
     }
 
     /// What the screen sends, all by bank transfer today.
-    fn body(&self, lines: &[(Uuid, &str)], received: &str) -> Value {
+    pub fn body(&self, lines: &[(Uuid, &str)], received: &str) -> Value {
         let lines: Vec<_> = lines
             .iter()
             .map(|(id, amount)| json!({"document_id": id, "received": amount}))
@@ -46,7 +46,7 @@ async fn as_seen(browser: &mut Browser<'_>, id: Uuid, mut body: Value) -> Value 
 }
 
 /// Asks before issuing, as the screen does.
-async fn issue(browser: &mut Browser<'_>, id: Uuid, body: Value) -> Got {
+pub(super) async fn issue(browser: &mut Browser<'_>, id: Uuid, body: Value) -> Got {
     let body = as_seen(browser, id, body).await;
     browser.ask_about(Request::IssueReceipt, id, body).await
 }

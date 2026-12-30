@@ -32,6 +32,7 @@ mod replace;
 mod restored;
 mod rows;
 mod saft;
+mod sending;
 mod sheet;
 mod signer;
 mod similar;
@@ -106,6 +107,10 @@ pub use restored::{
     restorations, series_in_use, use_restored_copy,
 };
 pub use saft::{Export, ExportRequest, Period};
+pub use sending::{
+    EmailMistake, EmailOutcome, EmailProblem, Emails, Handed, Mailer, Message, NextEmail,
+    ReadyEmail, Refusal, RefusedBecause, SendRequest, SentEmail, ToSend, file_name,
+};
 pub use signer::{SignerError, SigningProgram};
 pub use similar::finds_mistakes;
 pub use warning::DocumentWarning;
@@ -118,7 +123,7 @@ use sqlx::migrate::{MigrateError, Migration, MigrationType, Migrator};
 use sqlx::{PgConnection, SqlSafeStr};
 
 /// Never change a migration that is already in `main`. Add another one.
-const MIGRATIONS: [(i64, &str, &str); 47] = [
+const MIGRATIONS: [(i64, &str, &str); 48] = [
     (1, "tables", include_str!("../migrations/0001_tables.sql")),
     (2, "issue", include_str!("../migrations/0002_issue.sql")),
     (3, "cancel", include_str!("../migrations/0003_cancel.sql")),
@@ -288,6 +293,11 @@ const MIGRATIONS: [(i64, &str, &str); 47] = [
         46,
         "originals",
         include_str!("../migrations/0046_originals.sql"),
+    ),
+    (
+        47,
+        "sent emails",
+        include_str!("../migrations/0047_sent_emails.sql"),
     ),
     (
         112,

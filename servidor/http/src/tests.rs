@@ -168,9 +168,20 @@ impl Connected {
         limits: Limits,
         screens: Screens,
     ) -> Self {
+        Self::start_as(producer, place, limits, screens, |it| it).await
+    }
+
+    /// With something that nobody can choose yet when starting the program.
+    async fn start_as(
+        producer: Producer,
+        place: Arc<Place>,
+        limits: Limits,
+        screens: Screens,
+        change: impl FnOnce(Companies) -> Companies,
+    ) -> Self {
         let company = Company::new(&place.postgres, 2).await;
         let companies = Companies::open(&place.outside, producer).await;
-        let companies = Arc::new(companies.unwrap());
+        let companies = Arc::new(change(companies.unwrap()));
         let services = companies.of(company.id).await.unwrap();
         let origin = Origin::parse(HERE).unwrap();
         let server = Server::with(limits, |work| {
@@ -593,6 +604,8 @@ async fn every_request_of_the_contract_has_an_answer() {
             | Request::OfferRecovery
             | Request::RequireNewPassword
             | Request::CancelReceipt
+            | Request::MarkEmailMistake
+            | Request::EraseSentAddress
             | Request::ExportSaft => "not_allowed",
             Request::GetCustomer
             | Request::SaveCustomer
@@ -612,6 +625,10 @@ async fn every_request_of_the_contract_has_an_answer() {
             | Request::GetDocument
             | Request::PrintDocument
             | Request::PrintReceipt
+            | Request::GetDocumentEmails
+            | Request::SendDocument
+            | Request::GetReceiptEmails
+            | Request::SendReceipt
             | Request::GetCorrectable
             | Request::CancelDocument
             | Request::GetReceipt => "not_found",

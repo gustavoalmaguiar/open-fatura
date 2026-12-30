@@ -14,7 +14,7 @@ use crate::services::{
     Check, Common, Done, GLANCE_IS_GONE, Patience, Rhythm, Services, TOO_SLOW, connect_to_all,
     glance,
 };
-use open_fatura_servidor::{Access, AccessError, Passwords, Producer};
+use open_fatura_servidor::{Access, AccessError, Mailer, Passwords, Producer};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -277,6 +277,8 @@ pub(crate) struct Companies {
     /// Someone asked for a company that isn't known.
     wanted: Arc<Notify>,
     looks: watch::Sender<u64>,
+    /// `None` if nobody chose a mail server.
+    mailer: Option<Arc<dyn Mailer>>,
 }
 
 fn locked<T>(what: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -284,6 +286,23 @@ fn locked<T>(what: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Companies {
+    /// Whoever hands the emails to the mail server that whoever installed the program chose.
+    #[must_use]
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "nobody can choose a mail server yet")
+    )]
+    pub fn sending_by(self, mailer: Arc<dyn Mailer>) -> Self {
+        Self {
+            mailer: Some(mailer),
+            ..self
+        }
+    }
+
+    pub fn mailer(&self) -> Option<&dyn Mailer> {
+        self.mailer.as_deref()
+    }
+
     /// Waits for Postgres, if it isn't there yet. It refuses to start if something is wrong for every company.
     pub async fn open(outside: &Outside, producer: Producer) -> Result<Self, String> {
         let companies = Self {
@@ -299,6 +318,7 @@ impl Companies {
             looking: Turn::default(),
             wanted: Arc::default(),
             looks: watch::Sender::new(0),
+            mailer: None,
         };
         companies.look(Patience::Forever).await?;
         if companies.places().is_empty() {

@@ -117,6 +117,9 @@ codes! {
     AlreadyReplaced 409 "Já saiu uma fatura no lugar desta. Abra-a antes de continuar.",
     /// What the check showed isn't what would be issued now. Check again and show it.
     ReplacementChanged 409 "Alguma coisa mudou desde que reviu: a fatura, as notas, a ficha do cliente ou o dia. Nada foi emitido. Reveja antes de continuar.",
+    /// What would go, or what was already sent, isn't what the person saw. This request sent nothing, and an identifier that
+    /// was already used never gets this. Read it again, and show it.
+    EmailChanged 409 "Alguma coisa mudou desde que abriu esta mensagem: o documento, o endereço, o texto ou o que já seguiu. Nada foi enviado agora. Veja outra vez antes de enviar.",
     /// It doesn't come back.
     DraftDeleted 410 "O rascunho foi apagado. Se ainda precisa dele, crie outro.",
     /// It's a document now, with the same identifier.
@@ -435,6 +438,34 @@ field_codes! {
     UnknownRegistration "A empresa tem um registo que esta versão do programa não conhece. Não se pode mudar nem retirar aqui.",
     /// Our choice.
     TooManyRegistrations "Só cabem 50 registos. Retire os que já não usa.",
+    // Only when sending a document by email. Its number exists, and nothing that happens here changes that.
+    /// Whoever installed the program didn't say which mail server to use.
+    NoMailServer "Este programa ainda não sabe enviar email. O documento está emitido: descarregue o PDF e envie-o da sua caixa.",
+    /// The answers of the customers would have nowhere to go.
+    CompanyWithoutEmail "Falta o email da empresa, para onde respondem os clientes. Peça-o a um administrador. Entretanto, pode descarregar o PDF.",
+    /// It came with a copy of the database that was put back, and the answers could go to someone else.
+    CompanyEmailFromACopy "O email da empresa, para onde respondem os clientes, veio de uma cópia de segurança. Peça a um administrador que confirme que ainda está certo. Entretanto, pode descarregar o PDF.",
+    /// It has no record, so nobody could have written an email in it.
+    NoCustomerRecord "Este documento é de um consumidor final, sem ficha. Descarregue o PDF.",
+    CustomerWithoutEmail "Este cliente não tem email na ficha.",
+    /// The law wants the acceptance of whoever gets it (Código do IVA, article 36(10)).
+    CustomerNotAsked "Falta perguntar ao cliente se aceita receber documentos por email. Escreva a resposta na ficha.",
+    CustomerRefused "Este cliente não quer receber documentos por email. Entregue-lhe o papel.",
+    EmailFromACopy "O email deste cliente veio de uma cópia de segurança. Confirme na ficha que ainda está certo.",
+    /// The customer would get something that no longer counts.
+    CancelledIsNotSent "Este documento foi anulado, por isso não se envia.",
+    /// The program can't make the PDF of one of these yet.
+    RecoveredIsNotSent "Este documento foi recuperado depois de repor uma cópia de segurança, e o programa ainda não faz o PDF dele. O cliente já tem o original. Se precisar de outro, fale com quem gere o programa.",
+    /// Someone else, or this person in another window.
+    StillSending "Este documento está a ser enviado neste momento. Espere um minuto e veja o que aconteceu.",
+    /// Only when cancelling a document or a receipt. Until it's known, nobody can say whether the customer has the original.
+    BeingSent "Este documento está a ser enviado por email neste momento. Nada foi anulado. Espere um minuto e veja se seguiu.",
+    /// Nothing was ever sent to it.
+    AddressNotConfirmed "É a primeira vez que envia para este endereço. Confirme que está certo.",
+    /// `value` is the day.
+    NotAMistake "Este endereço guarda-se até {}, com o documento que seguiu para lá. Antes disso, só se apaga o de um envio marcado como engano.",
+    /// `value` is the day.
+    TooSoonToErase "Este endereço guarda-se até {}, para se saber para quem foi. Se o apagar já, deixa de se saber.",
 }
 
 impl FieldCode {
@@ -454,6 +485,8 @@ impl FieldCode {
                 | Self::Replaced
                 | Self::CentsDiffer
                 | Self::LessThanInvoice
+                | Self::NotAMistake
+                | Self::TooSoonToErase
                 | Self::UnitsNotReturned
                 | Self::VatCorrectedSince
                 | Self::DebitNotesOfOther

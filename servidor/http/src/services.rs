@@ -29,7 +29,7 @@ use std::str::FromStr;
 use std::sync::{Arc, Once};
 use std::time::{Duration, Instant};
 use tokio::select;
-use tokio::sync::Semaphore;
+use tokio::sync::{Semaphore, SemaphorePermit};
 use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
@@ -261,6 +261,34 @@ impl Services {
         self.access.close().await;
     }
 
+    /// Whether what is saved waits for another machine, or a refusal if that one isn't there.
+    async fn waits_for_a_copy(&self) -> Result<bool, Failure> {
+        match self.access.second_copy().await {
+            Ok(SecondCopy::There) => Ok(true),
+            Ok(SecondCopy::Stopped) => Err(Failure::from(Code::SecondCopyStopped)
+                .because("Postgres waits for another machine, and it isn't there")),
+            // If nobody can tell, saving finds out.
+            Ok(SecondCopy::NotNeeded) | Err(_) => Ok(false),
+        }
+    }
+
+    async fn place_to_save(&self) -> Result<SemaphorePermit<'_>, Failure> {
+        let place = timeout(WAIT_FOR_CONNECTION, self.writing.acquire()).await;
+        let Ok(Ok(place)) = place else {
+            return Err(busy().because("others are saving in this company"));
+        };
+        Ok(place)
+    }
+
+    /// For whoever still has something to save after it can't be refused any more, as when a message left. It's kept from
+    /// before that until everything is saved, and only when `save` would also ask for one.
+    pub async fn keep_a_place(&self) -> Result<Option<SemaphorePermit<'_>>, Failure> {
+        if self.waits_for_a_copy().await? {
+            return self.place_to_save().await.map(Some);
+        }
+        Ok(None)
+    }
+
     /// Does something that saves. If Postgres waits for another machine, and it stops, never for long: only some companies
     /// can be open, and the others need the place. Postgres still waits, and ends it when that machine comes back.
     ///
@@ -270,21 +298,11 @@ impl Services {
         holds: bool,
         saving: impl Future<Output = Result<T, Failure>>,
     ) -> Result<T, Failure> {
-        match self.access.second_copy().await {
-            Ok(SecondCopy::There) => {}
-            Ok(SecondCopy::Stopped) => {
-                return Err(Failure::from(Code::SecondCopyStopped)
-                    .because("Postgres waits for another machine, and it isn't there"));
-            }
-            // If nobody can tell, saving finds out.
-            Ok(SecondCopy::NotNeeded) | Err(_) => return saving.await,
+        if !self.waits_for_a_copy().await? {
+            return saving.await;
         }
         let _place = if holds {
-            let place = timeout(WAIT_FOR_CONNECTION, self.writing.acquire()).await;
-            let Ok(Ok(place)) = place else {
-                return Err(busy().because("others are saving in this company"));
-            };
-            Some(place)
+            Some(self.place_to_save().await?)
         } else {
             None
         };

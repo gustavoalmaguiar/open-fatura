@@ -3000,8 +3000,8 @@ async fn only_these_functions_see_how_people_sign_in() {
             APP,
             "about_code about_session accept_invite change_company change_company_email change_member \
              change_particulars change_password code_deadline company_people current_session end_session \
-             forget_old_access invite is_name_taken join_company \
-             my_companies offer_recovery recover_access remove_member require_new_password sign_in \
+             erase_sent_address forget_old_access invite is_name_taken join_company \
+             mark_email_mistake my_companies offer_recovery recover_access remove_member require_new_password sign_in \
              sign_in_parameters use_session withdraw_invitation",
         ),
         (
