@@ -105,12 +105,13 @@ Sem o passo 3, o teste `the_files_of_the_screens_are_up_to_date` falha.
 
   | Código | O que falta | Motivos |
   |---|---|---|
-  | `needs_taxable_person` | Um cliente com NIF que a ficha não diga ser particular | A autoliquidação: `M30` a `M35`, `M41`, `M42` e `M43`. Em `M40`, um cliente sem NIF passa, com o aviso `customer_without_nif`, porque uma empresa de fora da União Europeia pode não o ter |
+  | `needs_taxable_person` | Um cliente com NIF que a ficha não diga ser particular | A autoliquidação: `M30` a `M35`, `M41`, `M42` e `M43`. Em `M40`, um cliente sem NIF passa, com o aviso `customer_without_nif`, porque uma empresa de fora da União Europeia pode não o ter. Uma pessoa coletiva que só está registada para as aquisições intracomunitárias também conta, com `is_taxable_person` a `true` |
   | `needs_customer_nif` | O NIF do cliente, mesmo que seja particular | `M16`, uma venda para outro país da União Europeia |
   | `needs_customer_address` | O nome e a morada | `M46`, uma venda a um viajante |
 
-  As razões e as fontes estão em [validar sem emitir](base-de-dados.md#validar-sem-emitir). Emitir recusa o mesmo, também numa fatura-recibo. Ao substituir uma fatura, as linhas não mudam, e o problema vem em `customer`. Numa nota nunca vem: é ela que corrige o que já saiu.
-- **`may_be_private` é uma pergunta para fazer ao cliente**, e não para confirmar. O NIF é de uma pessoa, há uma linha com autoliquidação, e a ficha não diz se ela tem atividade aberta. O ecrã mostra-a ao pé do cliente, com as duas respostas. "Tem atividade" grava `is_taxable_person` a `true`, e o aviso desaparece. "É particular" grava `false`, e a linha passa a ter de levar IVA.
+  As razões e as fontes estão em [validar sem emitir](base-de-dados.md#validar-sem-emitir). Emitir recusa o mesmo, também numa fatura-recibo. Ao substituir uma fatura, as linhas não mudam, e o problema vem em `customer`. Numa nota, só vem nas linhas que corrigem o IVA, porque nas outras o motivo é o da fatura.
+- **`may_be_private` é uma pergunta para fazer ao cliente**, e não para confirmar. O NIF é de uma pessoa, há uma linha com autoliquidação, e a ficha não diz se ela tem atividade aberta. O ecrã mostra-a ao pé do cliente, com as duas respostas. "Tem atividade" grava `is_taxable_person` a `true`, e o aviso desaparece. "É particular" grava `false`, e a linha passa a ter de levar IVA. Também pode vir numa nota que corrige o IVA.
+- **Nas obras (`M31` e `M35`), falta ainda outra pergunta**, em cada fatura, a uma pessoa com atividade aberta e a uma entidade pública: se a obra é para a atividade sujeita a IVA. A ficha não o diz, e `checkDraft` não o recusa. As fontes estão em [validar sem emitir](base-de-dados.md#validar-sem-emitir).
 - **O desconto da última venda** está em `sale.discount_percent`, à parte. Se não for zero e o preço for o dessa venda, o ecrã oferece "Aplicar também o desconto de 10%". Nunca o aplica sozinho.
 - **A quantidade** também vem em `sale`, para a pessoa perceber um preço fora do normal, como o de mil unidades.
 - **`vat_percent` a `null`** é uma venda para outro país, cuja taxa o programa não conhece. O ecrã pede-a.

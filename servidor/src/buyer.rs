@@ -7,12 +7,9 @@ use crate::problem::{FieldProblem, ProblemCode};
 use crate::records::{OMITTED, UNKNOWN};
 use open_fatura_motor::{Buyer, ExemptionReason};
 
-/// The lines of a sale whose reason isn't for this customer.
-///
-/// A note has the customer and the reasons of its invoice, and it's how one that is wrong is corrected. While nobody chose
-/// the customer, that is what is missing.
+/// The lines whose reason isn't for this customer. While nobody chose one, that is what is missing.
 pub(crate) fn buyer_problems(draft: &Draft) -> Vec<FieldProblem> {
-    if draft.corrects.is_some() || draft.customer_missing {
+    if draft.customer_missing {
         return Vec::new();
     }
     let customer = draft.customer.as_ref();
@@ -35,13 +32,17 @@ pub(crate) fn may_be_private(draft: &Draft) -> Option<FieldProblem> {
         && [UNKNOWN, "PT"].contains(&customer.country.as_str())
         && nif(customer).is_some_and(is_of_a_person);
     let is_asked = |(_, reason): (u16, ExemptionReason)| is_for_taxable_persons(reason.buyer());
-    let asks = is_of_a_person && draft.corrects.is_none() && reasons(draft).any(is_asked);
+    let asks = is_of_a_person && reasons(draft).any(is_asked);
     asks.then(|| FieldProblem::new(ProblemCode::MayBePrivate, "customer.nif"))
 }
 
+/// The reasons that someone chose for this document. The other lines of a note have the one of the invoice, and they are how
+/// an invoice with a wrong one is corrected.
 fn reasons(draft: &Draft) -> impl Iterator<Item = (u16, ExemptionReason)> + '_ {
+    let is_note = draft.corrects.is_some();
     let lines = (1..).zip(&draft.lines);
-    lines.filter_map(|(number, line)| {
+    let chosen = lines.filter(move |(_, line)| !is_note || line.vat_correction.is_some());
+    chosen.filter_map(|(number, line)| {
         let reason = ExemptionReason::from_code(line.exemption_code.as_deref()?)?;
         Some((number, reason))
     })

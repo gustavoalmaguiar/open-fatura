@@ -633,9 +633,75 @@ async fn asks_whether_a_person_has_a_business() {
     assert!(!told(&checked.warnings).contains(&asked));
 }
 
+/// From VAT that was charged to a reverse charge, which someone has to be able to pay.
+#[tokio::test]
+async fn a_note_that_only_corrects_the_vat_asks_who_buys() {
+    let mut it = setup().await;
+    let credit = it.company.add_series(&mut it.app, "NC", "N").await;
+    let debit = it.company.add_series(&mut it.app, "ND", "D").await;
+    let with_vat =
+        "update draft_lines set vat_category = 'NOR', vat_percent = 23, exemption_code = null";
+    let reversed =
+        "update draft_lines set vat_category = 'ISE', vat_percent = 0, exemption_code = 'M31'";
+    let refused = [("needs_taxable_person", 1, "exemption_code")];
+    let asked = ("may_be_private", 0, "customer.nif");
+    for (buyer, may_pay) in [
+        ("nobody", false),
+        ("company", true),
+        ("person", false),
+        ("worker", true),
+        ("without a NIF", false),
+    ] {
+        let draft = draft_for(&mut it, buyer, "M07").await;
+        run(&mut it, with_vat).await;
+        let invoice = agree(&it, draft).await.1.unwrap();
+        let note = correct_vat(&mut it, credit, invoice.id, &[1]).await;
+        run(&mut it, reversed).await;
+        let (checked, issued) = agree(&it, note).await;
+        assert_eq!(issued.is_some(), may_pay, "{buyer}");
+        assert!(!told(&checked.warnings).contains(&asked), "{buyer}");
+        if may_pay {
+            continue;
+        }
+        assert_eq!(told(&checked.problems), refused, "{buyer}");
+        assert_eq!(checked.problems[0].value.as_deref(), Some("M31"));
+        // To give back what they bought is still possible, and so is another rate.
+        let less =
+            "update draft_lines set vat_category = 'RED', vat_percent = 6, exemption_code = null";
+        run(&mut it, less).await;
+        assert_eq!(told(&agree(&it, note).await.0.problems), [], "{buyer}");
+        let back = it
+            .company
+            .note(&mut it.app, credit, invoice.id, &[(2, "1", "45")]);
+        let back = back.await;
+        assert_eq!(told(&agree(&it, back).await.0.problems), [], "{buyer}");
+    }
+
+    // Nobody said it yet, and the record can.
+    let draft = draft_for(&mut it, "person", "M07").await;
+    run(&mut it, with_vat).await;
+    let nobody_knows = "update customers set is_taxable_person = null where nif = '123456789'";
+    run(&mut it, nobody_knows).await;
+    let invoice = agree(&it, draft).await.1.unwrap();
+    let note = correct_vat(&mut it, credit, invoice.id, &[1]).await;
+    run(&mut it, reversed).await;
+    let (checked, issued) = agree(&it, note).await;
+    assert!(told(&checked.warnings).contains(&asked));
+    assert!(issued.is_some());
+
+    // The VAT goes back to who sold, whoever bought.
+    let private = "update customers set is_taxable_person = false where nif = '123456789'";
+    let draft = draft_for(&mut it, "worker", "M31").await;
+    let invoice = agree(&it, draft).await.1.unwrap();
+    run(&mut it, private).await;
+    let note = correct_vat(&mut it, debit, invoice.id, &[2]).await;
+    let (checked, _) = agree(&it, note).await;
+    assert_eq!(told(&checked.problems), []);
+}
+
 /// It's how what already came out is corrected, whatever the record says by now.
 #[tokio::test]
-async fn a_note_never_asks_who_buys() {
+async fn a_note_with_the_reason_of_its_invoice_does_not_ask_who_buys() {
     let mut it = setup().await;
     let credit = it.company.add_series(&mut it.app, "NC", "N").await;
     let draft = draft_for(&mut it, "company", "M31").await;

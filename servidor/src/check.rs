@@ -265,8 +265,9 @@ impl Issuer {
         // In a note, the customer is the one of the invoice, and nobody can change it.
         if let (None, Some(customer)) = (&shown.corrects, &shown.customer) {
             warnings.extend(customer_warnings(customer));
-            warnings.extend(may_be_private(shown));
         }
+        // The record can still say it.
+        warnings.extend(may_be_private(shown));
         // Nothing is wrong, but in several notes it would be less.
         if let (true, Some(sums), Ok(lines)) = (series.kind == "NC", &sums, shown.motor_lines()) {
             warnings.extend(base_moves(&lines, sums).map(|moves| FieldProblem {

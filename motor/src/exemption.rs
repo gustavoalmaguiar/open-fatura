@@ -73,7 +73,9 @@ pub enum Buyer {
 /// is ([`ExemptionReason::depends_on_customer`]) but not on who they are: M05, as in a journey to another country (Código do
 /// IVA, article 14(1)(r)), and M44, as in the work of an architect for a house abroad (article 6(7)(a)).
 const BUYERS: [(&str, Buyer); 12] = [
-    // Código do IVA, article 2(1), in this order: (i), (j), (l), (m) and (n). M35 is a rate of (j).
+    // Código do IVA, article 2(1), in this order: (i), (j), (l), (m) and (n). M35 is a rate of (j). In both of (j), a person
+    // or a public body also has to say that the work is for what they do with VAT (Ofício-Circulado n.º 25117/2026, 24, 27
+    // and 38), which nobody asks here.
     ("M30", Buyer::TaxablePerson),
     ("M31", Buyer::TaxablePerson),
     ("M32", Buyer::TaxablePerson),
@@ -82,17 +84,18 @@ const BUYERS: [(&str, Buyer); 12] = [
     ("M35", Buyer::TaxablePerson),
     // Regime do IVA nas Transações Intracomunitárias, article 8(3)(b).
     ("M41", Buyer::TaxablePerson),
-    // Decreto-Lei n.º 21/2007, annex, article 3(1).
+    // Decreto-Lei n.º 21/2007, annex, article 6(2). Article 3(1) says who can buy like that.
     ("M42", Buyer::TaxablePerson),
     // Decreto-Lei n.º 362/99, article 10(1).
     ("M43", Buyer::TaxablePerson),
-    // Código do IVA, article 6(6)(a). That a missing NIF isn't refused is our reading: a company from outside of the
-    // European Union may not have one.
+    // Código do IVA, article 6(6)(a). By article 2(5), a legal person that is only registered for its intra-Community
+    // acquisitions also counts. That a missing NIF isn't refused is our reading: a company from outside of the European
+    // Union may not have one.
     ("M40", Buyer::TaxablePersonAnywhere),
     // Regime do IVA nas Transações Intracomunitárias, article 27(5). A new vehicle can be for a private person, and then
     // article 28(1)(a) asks for the NIF.
     ("M16", Buyer::WithNif),
-    // Decreto-Lei n.º 19/2017, article 4(1).
+    // Decreto-Lei n.º 19/2017, article 4.
     ("M46", Buyer::WithAddress),
 ];
 
