@@ -7,13 +7,81 @@ use super::drafting::since;
 use super::*;
 use common::made_up_nif;
 
-/// With nothing there, or without waiting for anyone.
+/// With nothing there, or without waiting for anyone. When it ends, Postgres already does what this says.
 pub(super) async fn wait_for(postgres: &common::Server, name: &str) {
     let mut admin = postgres.connect(ADMIN).await;
-    let change = format!("alter system set synchronous_standby_names = '{name}'");
-    admin.execute(AssertSqlSafe(change)).await.unwrap();
-    admin.execute("select pg_reload_conf()").await.unwrap();
-    sleep(5 * SHORT).await;
+    let mut say = async |name: &str| {
+        let change = format!("alter system set synchronous_standby_names = '{name}'");
+        admin.execute(AssertSqlSafe(change)).await.unwrap();
+        admin.execute("select pg_reload_conf()").await.unwrap();
+    };
+    let mut look = postgres.connect(ADMIN).await;
+    if name.is_empty() {
+        say(name).await;
+        // With nobody waiting, only something that is saved can tell that it changed.
+        let save = "select pg_logical_emit_message(true, 'probe', '')";
+        let saved = timeout(3 * LONG, look.execute(save)).await;
+        saved
+            .expect("Postgres still waits for the other machine")
+            .unwrap();
+        until_nobody_waits_for_it(postgres).await;
+        return;
+    }
+    // Postgres doesn't say when it starts to wait, and with the machine there nobody notices. So first it waits for one that
+    // doesn't exist, until something that is saved has to wait.
+    say("nobody").await;
+    let limit = Instant::now() + 3 * LONG;
+    let saving = 'found: loop {
+        let mut probe = postgres.connect(ADMIN).await;
+        let id: i32 = sqlx::query_scalar("select pg_backend_pid()")
+            .fetch_one(&mut probe)
+            .await
+            .unwrap();
+        let saving = tokio::spawn(async move {
+            let save = "select pg_logical_emit_message(true, 'probe', '')";
+            let _ = probe.execute(save).await;
+        });
+        while !saving.is_finished() {
+            let waits = "select exists (select from pg_stat_activity where pid = $1 and wait_event = 'SyncRep')";
+            let waits = sqlx::query_scalar(waits).bind(id);
+            if waits.fetch_one(&mut look).await.unwrap() {
+                break 'found (id, saving);
+            }
+        }
+        assert!(Instant::now() < limit, "nothing that is saved waits");
+        sleep(SHORT / 10).await;
+    };
+    say(name).await;
+    // With the machine there, this ends by itself, and then it's the right one that Postgres waits for.
+    let (id, saving) = saving;
+    let is_there = "select exists (select from pg_stat_replication where application_name = $1)";
+    let is_there = sqlx::query_scalar(is_there).bind(name);
+    if is_there.fetch_one(&mut look).await.unwrap() {
+        timeout(3 * LONG, saving)
+            .await
+            .expect("Postgres never knew that the machine is there")
+            .unwrap();
+    } else {
+        let cut = sqlx::query("select pg_terminate_backend($1)").bind(id);
+        cut.execute(&mut look).await.unwrap();
+        saving.await.unwrap();
+    }
+}
+
+async fn until_nobody_waits_for_it(postgres: &common::Server) {
+    let mut admin = postgres.connect(ADMIN).await;
+    let limit = Instant::now() + 3 * LONG;
+    loop {
+        let (_, stuck) = connections(&mut admin).await;
+        if stuck == 0 {
+            return;
+        }
+        assert!(
+            Instant::now() < limit,
+            "{stuck} still wait for the other machine"
+        );
+        sleep(SHORT / 10).await;
+    }
 }
 
 /// The others can't share this Postgres, because it waits for another machine.
@@ -30,11 +98,20 @@ async fn connections(admin: &mut PgConnection) -> (i64, i64) {
     sqlx::query_as(count).fetch_one(admin).await.unwrap()
 }
 
-/// How many of ours wait for what another connection has.
-async fn at_the_lock(admin: &mut PgConnection) -> i64 {
-    let count = "select count(*) from pg_stat_activity
-        where usename = 'open_fatura_app' and wait_event_type = 'Lock'";
-    sqlx::query_scalar(count).fetch_one(admin).await.unwrap()
+/// How many of ours wait for what this connection has, or for one that does. Not the ones that only wait for each other, such
+/// as many requests of one session: they still have to do everything else.
+pub(in crate::tests) async fn at_the_lock(holding: &mut PgConnection) -> i64 {
+    // Inside a transaction, Postgres always says what it said the first time.
+    let again = sqlx::query("select pg_stat_clear_snapshot()");
+    again.execute(&mut *holding).await.unwrap();
+    let count = "with recursive ours as materialized (
+            select pid, pg_blocking_pids(pid) as behind from pg_stat_activity
+            where usename like 'open_fatura%'
+        ), there as (
+            select pid from ours where pg_backend_pid() = any(behind)
+            union select o.pid from ours o join there t on t.pid = any(o.behind)
+        ) select count(*) from there";
+    sqlx::query_scalar(count).fetch_one(holding).await.unwrap()
 }
 
 /// Some were already saving when it stopped, and wait until it comes back. The others hear why at once, and whoever only
@@ -71,20 +148,8 @@ async fn looking_goes_on_when_the_other_machine_stops() {
             read_all(&mut connection).await.remove(0).status
         });
     }
-    // One connection is left for whoever looks, so the other three requests wait for their turn. After some time instead, a
-    // slow computer would stop the machine before anyone got there.
-    let limit = Instant::now() + 3 * LONG;
-    loop {
-        let there = at_the_lock(&mut admin).await;
-        if there >= 3 {
-            break;
-        }
-        assert!(
-            Instant::now() < limit,
-            "only {there} of the 3 got to the lock"
-        );
-        sleep(SHORT / 10).await;
-    }
+    // One connection is left for whoever looks, so the other three requests wait for their turn.
+    until_they_wait(&mut holding, 3).await;
     drop(receiver);
     holding.execute("rollback").await.unwrap();
     let limit = Instant::now() + LONG;
@@ -193,10 +258,38 @@ async fn many_companies_leave_connections_for_the_others() {
             saving.spawn(send(&since(ask.cookie(cookie), None)));
         }
     }
-    sleep(8 * SHORT).await;
+    // Eight of these companies are open, and three of each can save: the fourth connection is for whoever looks.
+    let limit = Instant::now() + 3 * LONG;
+    loop {
+        let mut there = 0;
+        for inside in &mut holding {
+            there += at_the_lock(inside).await;
+        }
+        if there >= 8 * 3 {
+            break;
+        }
+        assert!(
+            Instant::now() < limit,
+            "only {there} of the 24 got to the lock"
+        );
+        sleep(SHORT / 10).await;
+    }
     drop(receiver);
     for inside in &mut holding {
         inside.execute("rollback").await.unwrap();
+    }
+    // One of each. The other two of its company wait for that one.
+    let limit = Instant::now() + 3 * LONG;
+    loop {
+        let (_, stuck) = connections(&mut admin).await;
+        if stuck >= 8 {
+            break;
+        }
+        assert!(
+            Instant::now() < limit,
+            "only {stuck} of the 8 wait for the other machine"
+        );
+        sleep(SHORT / 10).await;
     }
     // Only some companies can be open, so the others wait until the program gives up on what was being saved.
     let start = Instant::now();
@@ -221,9 +314,8 @@ async fn many_companies_leave_connections_for_the_others() {
     for status in saving.join_all().await {
         assert!([500, 503].contains(&status), "{status}");
     }
+    // It ends when nobody waits any longer.
     wait_for(&place.postgres, "").await;
-    sleep(5 * SHORT).await;
-    assert_eq!(connections(&mut admin).await.1, 0);
 }
 
 /// Whoever installs the program hears it before any question, and nothing waits forever.

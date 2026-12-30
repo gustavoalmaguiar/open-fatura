@@ -14,6 +14,7 @@ mod restoring;
 mod second_copy;
 mod sending;
 
+pub(super) use self::second_copy::at_the_lock;
 use super::common::made_up::made_up;
 use super::common::{ADMIN, APP, DETAILS, IssueAsSeen, OWNER, PERSON_NIF};
 use super::*;
@@ -792,7 +793,7 @@ async fn a_company_that_was_not_checked_is_checked_again_soon() {
     admin.execute(lock).await.unwrap();
     let companies = Arc::clone(&server.companies);
     let checking = tokio::spawn(async move { companies.check_all(LONG).await });
-    sleep(5 * SHORT).await;
+    until_they_wait(&mut admin, 1).await;
     let cut = "select pg_terminate_backend(pid) from pg_stat_activity
         where usename = 'open_fatura_checks'";
     admin.execute(cut).await.unwrap();
@@ -1077,7 +1078,26 @@ async fn requests_without_a_session_have_places_of_their_own() {
         one.write_all(&ask.bytes()).await.unwrap();
         waiting.push(one);
     }
-    sleep(5 * SHORT).await;
+    // Each one has a place or was refused. With only some of them there, one place too many wouldn't be noticed.
+    until_they_wait(&mut admin, limits.strangers as i64).await;
+    let limit = Instant::now() + 3 * LONG;
+    loop {
+        let mut answered = 0;
+        for one in &waiting {
+            let said = timeout(SHORT / 100, one.peek(&mut [0])).await;
+            answered += i64::from(said.is_ok());
+        }
+        let there = at_the_lock(&mut admin).await;
+        if there + answered == waiting.len() as i64 {
+            break;
+        }
+        assert!(
+            Instant::now() < limit,
+            "{there} got to the lock and {answered} were answered, of {}",
+            waiting.len()
+        );
+        sleep(SHORT / 10).await;
+    }
     let get = server.example(Request::GetCompany);
     assert_eq!(server.send(&get).await.status, 200);
     let about = server.example(Request::AboutCode);
@@ -1096,7 +1116,7 @@ async fn requests_without_a_session_have_places_of_their_own() {
     let mut first = server.connect().await;
     let ask = get.clone().cookie(&made_up_cookie(server.company.id));
     first.write_all(&ask.bytes()).await.unwrap();
-    sleep(SHORT).await;
+    until_they_wait(&mut admin, limits.checks as i64).await;
     let got = server.send(&get).await;
     got.refuses(Request::GetCompany, Code::TryAgain);
     let got = server.send(&server.example(Request::SignOut)).await;

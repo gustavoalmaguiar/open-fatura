@@ -1048,7 +1048,7 @@ async fn postgres_goes_away_in_the_middle_of_issuing() {
         .unwrap();
     let mut waiting = server.connect().await;
     waiting.write_all(&issue.bytes()).await.unwrap();
-    sleep(5 * SHORT).await;
+    until_they_wait(&mut admin, 1).await;
     Arc::get_mut(&mut server.place).unwrap().postgres.crash();
     let got = read_all(&mut waiting).await.remove(0);
     got.refuses(Request::IssueDraft, Code::InternalError);
