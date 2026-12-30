@@ -5,7 +5,8 @@
 mod common;
 
 use common::{
-    ADMIN, APP, OWNER, Setup, TELL_WHAT_IT_READ, assert_intact, message, producer, setup,
+    ADMIN, APP, NAMELESS, OWNER, Setup, TELL_WHAT_IT_READ, THIRD_NIF, assert_intact, message,
+    producer, setup,
 };
 use open_fatura_motor::{Decimal, parse_decimal};
 use open_fatura_servidor::{
@@ -404,6 +405,37 @@ async fn the_new_invoice_only_changes_the_customer() {
 }
 
 /// The answer gets lost, and the screen sends it again.
+/// The invoice was for someone who only gave the NIF, and it should have had the name of a company. Or the other way.
+#[tokio::test]
+async fn whoever_has_no_name_can_be_the_wrong_one_or_the_right_one() {
+    let mut it = wrong().await;
+    let nameless = format!("{NAMELESS} where id = '{}'", it.right);
+    run(&mut it.it, &nameless).await;
+    let content = it.content();
+    let check = it.check(&content).await;
+    assert_eq!(told(&check), []);
+    assert_eq!(check.customer.as_ref().unwrap().name, "Omisso");
+    let (note, new) = it.replace(&content).await;
+    assert_eq!(note.customer_name, it.invoice.customer_name);
+    assert_eq!(
+        (&*new.customer_name, &*new.customer_nif),
+        ("Omisso", THIRD_NIF)
+    );
+    // They have the same NIF, and only one of them says the name.
+    let named = customer(&mut it.it, "C3", "Pessoa de Exemplo").await;
+    let nif = format!("update customers set nif = '{THIRD_NIF}' where id = '{named}'");
+    run(&mut it.it, &nif).await;
+    let mut again = it;
+    again.invoice = new;
+    again.right = named;
+    let (note, new) = again.replace(&again.content()).await;
+    assert_eq!(
+        (&*note.customer_name, &*new.customer_name),
+        ("Omisso", "Pessoa de Exemplo")
+    );
+    assert_intact(&again.it.server, &again.it.signing, 5).await;
+}
+
 #[tokio::test]
 async fn asking_again_gives_the_same_two() {
     let mut it = wrong().await;

@@ -122,6 +122,23 @@ Os parecidos vêm todos numa página, 10 no máximo. O que tem algarismos, como 
 
 **Limite conhecido:** com um erro numa palavra, alguns números certos também não se encontram. Acontece quando o nome tem vários e, por acaso, os pedaços de dois somam 9 algarismos, como num telefone: em `Hospedaria 101 912 345 678`, lê-se 101912345. O mesmo se passa com `2026 - 12345` e `2026/123`, e ao escrever na pesquisa um código antes de um NIF com espaços. Sem erros nas palavras, encontram-se todos, desde que cada número esteja escrito como na ficha. Guardar também cada pedaço sozinho resolvia isto, mas um telefone a que faltasse um pedaço passava a encontrar alguém. Experimente só o nome, ou só o número.
 
+### Um cliente que só dá o NIF
+
+Um particular pode pedir o NIF na fatura e não dizer mais nada. O NIF tem então de lá estar ([Código do IVA](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/codigos_tributarios/civa_rep/Pages/iva36.aspx), artigo 36.º, n.º 16), e o nome e a morada só são obrigatórios para um sujeito passivo (n.º 5, alínea a)). O número não diz qual dos dois é: quem trabalha por conta própria usa o NIF de pessoa.
+
+**Por isso, a pergunta vai nas escolhas.** Quando alguém procura um NIF e nenhuma ficha o tem, a lista oferece duas:
+
+| O que o ecrã diz | O que faz |
+|---|---|
+| "Particular: usar só o NIF 123 456 789" | `saveCustomer` com o NIF, `is_taxable_person` a `false` e o resto a `null`. Fica logo escolhido |
+| "Empresa ou atividade: juntar nome e morada" | Abre a ficha, com o NIF já escrito e `is_taxable_person` a `true` |
+
+- **`name` a `null` só se aceita com um NIF e com `is_taxable_person` a `false`.** Sem NIF, com `999999990`, para uma empresa ou enquanto ninguém souber, a resposta é `required` em `name`.
+- **Um NIF com um engano é outra pessoa**, e aqui nada mais diz quem é. `saveCustomer` avisa com `nif_check_digit`, mesmo sem país. O ecrã mostra o aviso antes de seguir: depois da primeira fatura, o NIF já não muda.
+- **`checkDraft` avisa com `customer_without_name`**, porque o nome é obrigatório no SAF-T e ninguém o preencheu (Despacho n.º 8632/2014, 3.4.1). Não se confirma, para não pedir mais um toque em cada venda.
+- **Onde o nome vier a `null`, o ecrã mostra "NIF 123 456 789"**, com o NIF que vem ao lado. Vale nas listas, nos documentos, nos recibos e nos rascunhos. Num rascunho da lista, `customer_name` e `customer_nif` a `null` são um consumidor final, ou um cliente por escolher (`customer_missing`). Nunca se escreve "Consumidor final" a quem deu o NIF.
+- **O nome pode juntar-se depois**, também quando já há faturas, porque a ficha tem NIF (Despacho, 3.3.4). As que já saíram ficam como estavam.
+
 ### Validar um rascunho
 
 `checkDraft` devolve três listas:

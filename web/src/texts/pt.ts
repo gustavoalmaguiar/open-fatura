@@ -472,7 +472,7 @@ export const pt = {
         'Já há documentos com este NIF, e por isso não se muda. Se estiver errado, crie outra ficha com o certo.',
       lockedName: 'Sem NIF, o nome já não se muda, porque há documentos com ele. Acrescente o NIF para o corrigir.',
       another: 'Criar outra ficha com estes dados',
-      sameNif: (name: string) => `Este NIF já é de ${stop(name)}`,
+      sameNif: (name: string | null) => (name === null ? 'Este NIF já tem ficha, sem nome.' : `Este NIF já é de ${stop(name)}`),
       sameName: (name: string) => `Já tem um cliente chamado ${stop(name)}`,
       use: (name: string) => `Usar ${name}`,
       createAnyway: 'Criar outra ficha à mesma',

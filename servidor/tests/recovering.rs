@@ -5,7 +5,7 @@
 mod common;
 
 use common::made_up::made_up;
-use common::{ADMIN, APP, OWNER, Setup, assert_intact, made_up_nif, setup};
+use common::{ADMIN, APP, NAMELESS, OWNER, Setup, THIRD_NIF, assert_intact, made_up_nif, setup};
 use open_fatura_servidor::{
     Access, CustomerChoice, Document, DocumentTax, DocumentWarning, ExportRequest, Invitation,
     IssueError, IssueReplacement, IssueRequest, NewNote, NewSeries, Original, OriginalError,
@@ -247,6 +247,29 @@ async fn an_invoice_comes_back_from_its_duplicate() {
     let company = lost.it.company.id;
     let checked = lost.it.checker.verify(company).await.unwrap();
     assert!(checked.is_empty(), "{checked:?}");
+}
+
+/// The duplicate only has the NIF, so that is all that anyone can write.
+#[tokio::test]
+async fn an_invoice_without_a_name_also_comes_back() {
+    let mut lost = lose_an_invoice().await;
+    let draft = lost.draft(lost.series).await;
+    let someone = lost.someone_else().await;
+    let chosen = format!(
+        "{NAMELESS} where id = '{someone}';
+         update drafts set customer_id = '{someone}' where id = '{draft}'"
+    );
+    let it = &mut lost.it;
+    it.company.run(&mut it.app, &chosen).await.unwrap();
+    lost.invoice.customer_nif = THIRD_NIF.into();
+    let original = Original {
+        is_of_a_new_series: true,
+        ..lost.original()
+    };
+    let recovered = lost.recover(draft, &original).await.unwrap();
+    assert_eq!(recovered.customer_name, "Omisso");
+    assert_eq!(recovered.customer_nif, THIRD_NIF);
+    assert_intact(&lost.it.server, &lost.it.signing, 2).await;
 }
 
 #[tokio::test]

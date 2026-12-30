@@ -14,7 +14,7 @@ mod restoring;
 mod second_copy;
 
 use super::common::made_up::made_up;
-use super::common::{ADMIN, APP, DETAILS, IssueAsSeen, OWNER};
+use super::common::{ADMIN, APP, DETAILS, IssueAsSeen, OWNER, THIRD_NIF};
 use super::*;
 use open_fatura_servidor::{
     CancelReceiptRequest, CancelRequest, Document, Issuer, ReceiptContent, ReceiptContentLine,

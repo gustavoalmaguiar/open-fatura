@@ -2,7 +2,7 @@
 #![allow(clippy::unwrap_used)]
 mod common;
 
-use common::{ADMIN, APP, IssueAsSeen, Setup, setup};
+use common::{ADMIN, APP, IssueAsSeen, NAMELESS, Setup, THIRD_NIF, setup};
 use open_fatura_motor::saft::SaftError;
 use open_fatura_servidor::{
     Access, CancelReceiptRequest, CancelRequest, Document, ExportRequest, IssueError, Issuer, Keys,
@@ -402,6 +402,63 @@ async fn a_final_consumer_has_no_made_up_data() {
         &["Pessoa de Exemplo", "Rua Dois", "Consumidor final"],
     );
     assert!(!without_qr(&page).contains("999999990"), "{page}");
+}
+
+/// Código do IVA, article 36(16). Neither the word that SAF-T needs, nor "Consumidor final", which is for whoever doesn't
+/// give the NIF (Despacho n.º 8632/2014, 2.2.5).
+#[tokio::test]
+async fn whoever_only_gave_the_nif_has_only_that_on_paper() {
+    let mut it = printer().await;
+    it.run(NAMELESS).await;
+    let invoice = it.it.issue().await;
+    let credit = it.it.company.add_series(&mut it.it.app, "NC", "N").await;
+    let company = it.it.company.clone();
+    let back = company.note(&mut it.it.app, credit, invoice.id, &[(1, "1", "10.01")]);
+    let note = back.await;
+    let note = it.it.try_issue(note).await.unwrap();
+    let receipt = it.receive(&[(&invoice, "10.00")], |_| {}).await;
+    // Most of them pay right there.
+    let series = it.it.company.add_series(&mut it.it.app, "FR", "B").await;
+    let draft = it.it.company.draft(&mut it.it.app).await;
+    it.run(&format!(
+        "update drafts set series_id = '{series}';
+         update draft_lines set tax_point_date = null;
+         insert into draft_payments select company_id, id, 1, 'NU' from drafts"
+    ))
+    .await;
+    let paid = it.it.try_issue(draft).await.unwrap();
+    // Whoever says it later has it in the next one, and the ones from before stay as they were.
+    it.run("update customers set name = 'Pessoa de Exemplo'")
+        .await;
+    for is_original in [true, false] {
+        for (title, printed) in [
+            ("Fatura FT A/1", it.try_print(invoice.id).await),
+            ("Fatura-recibo FR B/1", it.try_print(paid.id).await),
+            ("Nota de crédito NC N/1", it.try_print(note.id).await),
+            ("Recibo RG R/1", it.try_print_receipt(receipt.id).await),
+        ] {
+            let (page, original) = printed.unwrap();
+            assert_eq!(original, is_original, "{title}");
+            assert_has(&page, &[title, &format!("NIF {THIRD_NIF}")]);
+            let page = without_qr(&page);
+            for word in ["Omisso", "Desconhecido", "Consumidor", "Pessoa"] {
+                assert!(!page.contains(word), "{word}: {page}");
+            }
+        }
+    }
+    let next = it.it.issue().await;
+    assert_has(&it.print(&next).await, &["Pessoa de Exemplo"]);
+    // It was the name of someone, before it was the one of nobody.
+    it.run(
+        "insert into customers (company_id, code, name, address, city, postal_code, country)
+             select id, 'C2', 'Omisso, Lda.', 'Rua Dois', 'Faro', '8000-001', 'PT' from companies",
+    )
+    .await;
+    let draft = it.it.company.draft(&mut it.it.app).await;
+    it.run("update drafts set customer_id = (select id from customers where code = 'C2')")
+        .await;
+    let document = it.it.try_issue(draft).await.unwrap();
+    assert_has(&it.print(&document).await, &["Omisso, Lda."]);
 }
 
 /// Código do IVA, article 36(6). The reason isn't mandatory, but helps.

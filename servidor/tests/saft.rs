@@ -5,7 +5,9 @@
 
 mod common;
 
-use common::{ADMIN, APP, Company, IssueAsSeen, OWNER, Setup, producer, setup};
+use common::{
+    ADMIN, APP, Company, IssueAsSeen, NAMELESS, OWNER, Setup, THIRD_NIF, producer, setup,
+};
 use open_fatura_motor::saft::SaftError;
 use open_fatura_servidor::{
     Access, AccessError, CancelReceiptRequest, CustomerContent, Document, DocumentTax,
@@ -628,7 +630,7 @@ async fn an_address_that_nobody_wrote() {
     let customer = CustomerContent {
         code: None,
         nif: Some("599999993".into()),
-        name: "Sem morada".into(),
+        name: Some("Sem morada".into()),
         address: None,
         city: None,
         postal_code: None,
@@ -652,6 +654,27 @@ async fn an_address_that_nobody_wrote() {
         let field = format!("<{name}>Desconhecido</{name}>");
         assert!(address[0].contains(&field), "{name}: {}", address[0]);
     }
+}
+
+/// AT, frequently asked question 2755: the file has to have a name, and says that there is none.
+#[tokio::test]
+async fn whoever_only_gave_the_nif_has_a_word_in_the_place_of_the_name() {
+    let mut it = setup().await;
+    let first = issue(&mut it, "2026-01-01", NAMELESS).await;
+    let named = "update customers set name = 'Pessoa de Exemplo'";
+    let second = issue(&mut it, "2026-02-01", named).await;
+    for (number, document, name) in [(1, &first, "Omisso"), (2, &second, "Pessoa de Exemplo")] {
+        let (_, text) = export(&it, month(number)).await.unwrap();
+        assert_eq!(all(&text, "Customer").len(), 1);
+        assert_eq!(all(all(&text, "Customer")[0], "CompanyName"), [name]);
+        let customer = customer_of(&text, document);
+        assert_eq!(customer, ["C1", THIRD_NIF, "Desconhecido"]);
+    }
+    // It's the same customer, and the file has the last one.
+    let (_, year) = export(&it, YEAR).await.unwrap();
+    let customers = all(&year, "Customer");
+    assert_eq!(customers.len(), 1);
+    assert_eq!(all(customers[0], "CompanyName"), ["Pessoa de Exemplo"]);
 }
 
 /// AT, frequently asked question 2753: without a NIF, each identification in the documents has a

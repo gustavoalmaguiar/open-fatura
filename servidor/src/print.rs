@@ -6,6 +6,7 @@ use crate::issue::{FINAL_CONSUMER, FINAL_CONSUMER_NIF, IssueError, Issuer, qr_me
 use crate::mode::Mode;
 use crate::paid::withholds_income;
 use crate::receipt::{IssuedReceipt, Receipt, ReceiptPayment, StoredReceipt, is_item, sum};
+use crate::records::OMITTED;
 use crate::recover::OriginalError;
 use crate::saft::decimal;
 use open_fatura_motor::saft::{Address, Customer, InvoiceType, SaftError};
@@ -922,7 +923,8 @@ fn paid_on(date: &str, has_withheld: bool) -> String {
     }
 }
 
-/// Without the words that only SAF-T needs for what isn't known.
+/// Without the words that only SAF-T needs for what isn't known. Whoever only gave their NIF has only that. They aren't a
+/// "Consumidor final", which is for the ones who don't give it (Despacho n.º 8632/2014, 2.2.5).
 fn customer(customer: &Customer<'_>) -> Vec<String> {
     let unknown = Address::UNKNOWN;
     let known = |text: &str, unknown: &str| (text != unknown).then(|| text.to_string());
@@ -935,7 +937,7 @@ fn customer(customer: &Customer<'_>) -> Vec<String> {
     ];
     let place = place.into_iter().flatten().collect::<Vec<_>>().join(" ");
     let mut lines: Vec<_> = [
-        known(customer.name, FINAL_CONSUMER),
+        known(customer.name, FINAL_CONSUMER).filter(|it| it != OMITTED),
         known(customer.address.detail, unknown.detail),
         Some(place).filter(|it| !it.is_empty()),
     ]

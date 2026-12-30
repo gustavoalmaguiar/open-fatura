@@ -24,6 +24,15 @@ use uuid::Uuid;
 /// What SAF-T has when an address isn't known.
 const UNKNOWN: &str = "Desconhecido";
 
+/// What SAF-T has when nobody said the name, which is mandatory there. The AT gives this word for a record with only a
+/// NIF (frequently asked question 2755). The same as `known_name` in the database.
+pub(crate) const OMITTED: &str = "Omisso";
+
+/// The name of a customer as the documents have it, or `None` if they only gave a NIF.
+pub fn known_name(name: String) -> Option<String> {
+    Some(name).filter(|it| it != OMITTED)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CustomerContent {
@@ -34,7 +43,10 @@ pub struct CustomerContent {
     /// Without the country. `None` if it isn't known.
     #[serde(default)]
     pub nif: Option<String>,
-    pub name: String,
+    /// `None` if they only gave the NIF. Only for whoever isn't a taxable person, and someone has to say so. Documents
+    /// have `Omisso`.
+    #[serde(default)]
+    pub name: Option<String>,
     /// `None` if it isn't known, as in the other three. Documents have `Desconhecido`.
     #[serde(default)]
     pub address: Option<String>,
@@ -151,6 +163,7 @@ impl<T> From<sqlx::Error> for RecordError<T> {
             }
             Some("customer_keeps_nif") => (ProblemCode::HasDocuments, "nif"),
             Some("customer_keeps_name") => (ProblemCode::HasDocuments, "name"),
+            Some("customers_have_name") => (ProblemCode::Required, "name"),
             Some("product_keeps_description") => (ProblemCode::HasDocuments, "description"),
             _ => return Self::Other(error.into()),
         };
@@ -218,7 +231,8 @@ impl Record for SavedCustomer {
     const INSERT: &'static str = "
         insert into customers (company_id, id, code, nif, name, address, city, postal_code, country,
                 is_taxable_person)
-            select current_company(), $1, c.code, c.nif, c.name, coalesce(c.address, 'Desconhecido'),
+            select current_company(), $1, c.code, c.nif, coalesce(c.name, 'Omisso'),
+                coalesce(c.address, 'Desconhecido'),
                 coalesce(c.city, 'Desconhecido'), coalesce(c.postal_code, 'Desconhecido'),
                 coalesce(c.country, 'Desconhecido'), c.is_taxable_person
             from jsonb_to_record($2) as c(
@@ -227,8 +241,8 @@ impl Record for SavedCustomer {
             )
             on conflict do nothing";
     const UPDATE: &'static str = "
-        update customers set code = coalesce(c.code, customers.code), nif = c.nif, name = c.name,
-                address = coalesce(c.address, 'Desconhecido'),
+        update customers set code = coalesce(c.code, customers.code), nif = c.nif,
+                name = coalesce(c.name, 'Omisso'), address = coalesce(c.address, 'Desconhecido'),
                 city = coalesce(c.city, 'Desconhecido'),
                 postal_code = coalesce(c.postal_code, 'Desconhecido'),
                 country = coalesce(c.country, 'Desconhecido'),
@@ -242,7 +256,7 @@ impl Record for SavedCustomer {
     const TABLE: &'static str = "customers";
     const JSON: &'static str = "
         jsonb_build_object('id', id, 'revision', revision, 'has_documents', has_documents, 'content',
-                jsonb_build_object('code', code, 'nif', nif, 'name', name,
+                jsonb_build_object('code', code, 'nif', nif, 'name', known_name(name),
                     'address', nullif(address, 'Desconhecido'),
                     'city', nullif(city, 'Desconhecido'),
                     'postal_code', nullif(postal_code, 'Desconhecido'),
@@ -391,10 +405,12 @@ pub(crate) fn customer_problems(customer: &DraftCustomer) -> Vec<FieldProblem> {
     let country = text_problem(country, 1, 12)
         .or((!is_country && country != UNKNOWN).then_some(ProblemCode::Invalid));
     let reserved = FieldProblem::new(ProblemCode::Reserved, "customer.code");
+    let missing_name =
+        lacks_name(customer).then(|| FieldProblem::new(ProblemCode::Required, "customer.name"));
     let problems = [
         text_in("customer.code", code, 1, 30).or(is_reserved.then_some(reserved)),
         nif,
-        text_in("customer.name", &customer.name, 1, 100),
+        text_in("customer.name", &customer.name, 1, 100).or(missing_name),
         text_in("customer.address", &customer.address, 1, 210),
         text_in("customer.city", &customer.city, 1, 50),
         text_in("customer.postal_code", &customer.postal_code, 1, 20),
@@ -412,6 +428,14 @@ pub(crate) fn customer_problems(customer: &DraftCustomer) -> Vec<FieldProblem> {
     problems
 }
 
+/// Whether there is no name, and the NIF isn't enough. Whoever isn't a taxable person can ask for theirs in an invoice
+/// (Código do IVA, article 36(16)), and the name is only mandatory for the ones who are (article 36(5)(a)). While nobody
+/// says which one it is, the name is still missing. The same as `customers_have_name` in the database.
+pub(crate) fn lacks_name(customer: &DraftCustomer) -> bool {
+    let has_nif = !matches!(customer.nif.as_deref(), None | Some(FINAL_CONSUMER_NIF));
+    customer.name == OMITTED && !(has_nif && customer.is_taxable_person == Some(false))
+}
+
 /// What may be a mistake in a customer. The names of the fields are as in [`customer_problems`].
 ///
 /// An invoice to a taxable person has their name, address and NIF (Código do IVA, article 36(5)(a)).
@@ -420,6 +444,9 @@ pub(crate) fn customer_problems(customer: &DraftCustomer) -> Vec<FieldProblem> {
 pub(crate) fn customer_warnings(customer: &DraftCustomer) -> Vec<FieldProblem> {
     let mut warnings = Vec::new();
     let may_need_it = customer.is_taxable_person != Some(false);
+    let is_nameless = customer.name == OMITTED;
+    // Without a name, nothing else says who it is, and nobody asks for the country.
+    let is_portuguese = customer.country == "PT" || (is_nameless && customer.country == UNKNOWN);
     match customer.nif.as_deref() {
         None | Some(FINAL_CONSUMER_NIF) if !may_need_it => {}
         None | Some(FINAL_CONSUMER_NIF) => warnings.push(FieldProblem::new(
@@ -427,9 +454,10 @@ pub(crate) fn customer_warnings(customer: &DraftCustomer) -> Vec<FieldProblem> {
             "customer.nif",
         )),
         // The sum isn't in any official text that we found (docs/duvidas-at.md, 6.13).
-        Some(nif) if customer.country == "PT" && !is_likely_nif(nif) => warnings.push(
-            FieldProblem::new(ProblemCode::NifCheckDigit, "customer.nif"),
-        ),
+        Some(nif) if is_portuguese && !is_likely_nif(nif) => warnings.push(FieldProblem::new(
+            ProblemCode::NifCheckDigit,
+            "customer.nif",
+        )),
         Some(_) => {}
     }
     let address = [
@@ -442,6 +470,12 @@ pub(crate) fn customer_warnings(customer: &DraftCustomer) -> Vec<FieldProblem> {
         warnings.push(FieldProblem::new(
             ProblemCode::CustomerWithoutAddress,
             "customer.address",
+        ));
+    }
+    if is_nameless {
+        warnings.push(FieldProblem::new(
+            ProblemCode::CustomerWithoutName,
+            "customer.name",
         ));
     }
     warnings
@@ -557,6 +591,7 @@ impl CustomerContent {
     fn as_saved(&self) -> Self {
         let known = |value: &Option<String>| value.clone().filter(|it| it != UNKNOWN);
         Self {
+            name: self.name.clone().and_then(known_name),
             address: known(&self.address),
             city: known(&self.city),
             postal_code: known(&self.postal_code),
@@ -572,7 +607,7 @@ impl CustomerContent {
             // Whatever the server chooses is right.
             code: self.code.clone().unwrap_or("1".to_string()),
             nif: self.nif.clone(),
-            name: self.name.clone(),
+            name: self.name.clone().unwrap_or(OMITTED.to_string()),
             address: or_unknown(&self.address),
             city: or_unknown(&self.city),
             postal_code: or_unknown(&self.postal_code),

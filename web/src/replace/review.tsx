@@ -20,6 +20,7 @@ import { Notice, Refused, type Refusal } from '../parts/problem.tsx'
 import { Loading, Title } from '../parts/title.tsx'
 import { useTurn } from '../parts/turn.ts'
 import { addressOf, go } from '../route.ts'
+import { whoIs } from '../parts/who.ts'
 import { t } from '../texts/index.ts'
 import { isUndone, type Answers } from './content.ts'
 import type { Wrong } from './replace.tsx'
@@ -142,7 +143,7 @@ export function ReviewPage({ ids, wrong, answers, content, check, isCurrent, fai
   const isStopped = details.stopped || isOfStopped(refusal) || isOfStopped(unknown)
   const canIssue = check !== null && problems.length === 0 && !hasUnanswered && !isStopped
   // The ones that the documents have, and never what a search had found of them.
-  const nameOf = (it: DocumentCustomer | null) => (it === null ? '' : it.id === null ? t.draft.customer.final : it.name)
+  const nameOf = (it: DocumentCustomer | null) => (it === null ? '' : it.id === null ? t.draft.customer.final : whoIs(it))
   const { customer = null, wrong_customer = null } = check ?? {}
   const right = nameOf(customer)
   const lines = (check?.lines ?? []).map((it): PaperLine => ({

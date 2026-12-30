@@ -40,6 +40,8 @@ pub struct DraftSummary {
     /// In a note, the one in the invoice. In others, `None` for a final consumer, or if nobody chose
     /// it yet.
     pub customer_name: Option<String>,
+    /// As in the name. `None` also if the record has none, and `999999990` in a note to a final consumer.
+    pub customer_nif: Option<String>,
     pub customer_missing: bool,
     /// The number of the invoice that a note corrects.
     pub corrects: Option<String>,
@@ -128,6 +130,10 @@ impl Issuer {
                      'date', d.date,
                      'customer_name', coalesce(i.customer_name, (
                          select c.name from customers c
+                         where c.company_id = current_company() and c.id = d.customer_id
+                     )),
+                     'customer_nif', coalesce(i.customer_nif, (
+                         select c.nif from customers c
                          where c.company_id = current_company() and c.id = d.customer_id
                      )),
                      'customer_missing', customer_is_missing(

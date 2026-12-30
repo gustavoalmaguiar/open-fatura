@@ -17,6 +17,7 @@ import { Notice, Refused } from '../parts/problem.tsx'
 import { Loading, Title } from '../parts/title.tsx'
 import { Receipts } from '../receive/receipts.tsx'
 import { addressOf, go } from '../route.ts'
+import { whoIs } from '../parts/who.ts'
 import { t } from '../texts/index.ts'
 import { replaceIt } from '../correct/cancel.tsx'
 import { InPlaceOf } from '../replace/next.tsx'
@@ -136,7 +137,7 @@ function Shown({ document, arrival, onReload }: ShownProps) {
 
       <Paper
         label={text.label}
-        name={customer.id === null ? t.draft.customer.final : customer.name}
+        name={customer.id === null ? t.draft.customer.final : whoIs(customer)}
         details={customer.id === null ? null : [t.draft.customer.nif(customer.nif), address].filter(Boolean).join(' · ')}
         lines={document.lines.map((it) => ofDocument(it, document.date))}
         totals={document.totals}

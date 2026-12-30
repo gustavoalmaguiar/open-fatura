@@ -4,7 +4,7 @@
 
 mod common;
 
-use common::{ADMIN, Company, OWNER, Setup, message, setup};
+use common::{ADMIN, Company, NAMELESS, OWNER, Setup, THIRD_NIF, message, setup};
 use open_fatura_servidor::{
     Document, DocumentWarning as Warning, DraftCheck, DraftError, FieldProblem, IssueError,
     IssueRequest, LineAmounts, ProblemCode,
@@ -489,6 +489,37 @@ async fn warns_without_refusing() {
         [("future_date", 0, "date"), ("clock_behind", 0, "")]
     );
     assert!(issue(&it, &checked).await.is_ok());
+}
+
+/// Despacho n.º 8632/2014, 3.4.1: the program says that the name wasn't filled in, and it isn't something to confirm.
+#[tokio::test]
+async fn says_that_the_customer_has_no_name() {
+    let mut it = setup().await;
+    run(&mut it, NAMELESS).await;
+    let draft = it.company.draft(&mut it.app).await;
+    let checked = check(&it, draft).await;
+    assert_eq!(checked.problems, []);
+    let without_name = ("customer_without_name", 0, "customer.name");
+    assert_eq!(told(&checked.warnings), [without_name]);
+    assert_eq!(checked.to_confirm, []);
+    let document = issue(&it, &checked).await.unwrap();
+    assert_eq!(document.customer_nif, THIRD_NIF);
+
+    // A record from before could have that name, and then it isn't one.
+    let drop = "alter table customers drop constraint customers_have_name";
+    it.server.connect(OWNER).await.execute(drop).await.unwrap();
+    for wrong in [
+        "is_taxable_person = null",
+        "is_taxable_person = true",
+        "is_taxable_person = false, nif = null",
+        "nif = '999999990'",
+    ] {
+        let draft = it.company.draft(&mut it.app).await;
+        it.tamper(&format!("update customers set {wrong}")).await;
+        let (checked, issued) = agree(&it, draft).await;
+        assert_eq!(checked.problems[0].field, Some("customer.name"), "{wrong}");
+        assert!(issued.is_none(), "{wrong}");
+    }
 }
 
 /// Código do IVA, article 18. It's never a refusal, because our list may be missing a regional budget.

@@ -150,6 +150,29 @@ async fn withholdings_without_a_document_stop_the_update() {
     assert!(error.contains("withholdings_have_a_document"), "{error}");
 }
 
+/// Someone could have written the word that now stands for no name. It stops nothing, and the record stays as it was until
+/// someone says who it is.
+#[tokio::test]
+async fn a_record_with_the_word_for_no_name_does_not_stop_the_update() {
+    let server = before_migration("0035_nameless.sql").await;
+    let mut admin = server.connect(ADMIN).await;
+    let old = "set session_replication_role = replica;
+        insert into customers (company_id, code, name, address, city, postal_code, country)
+            values (uuidv7(), 'C1', 'Omisso', 'Rua Um', 'Porto', '4000-001', 'PT')";
+    admin.execute(old).await.unwrap();
+    let mut owner = server.connect(OWNER).await;
+    open_fatura_servidor::migrate(&mut owner).await.unwrap();
+    let refused = admin.execute("update customers set city = 'Faro'").await;
+    let refused = refused.unwrap_err().to_string();
+    assert!(refused.contains("customers_have_name"), "{refused}");
+    let named = "update customers set name = 'Loja', city = 'Faro' returning sorted_by";
+    let place: String = sqlx::query_scalar(named)
+        .fetch_one(&mut admin)
+        .await
+        .unwrap();
+    assert_eq!(place, "loja");
+}
+
 /// The program asks this before it starts. The folder has every migration, so a new one that forgets to
 /// change what `is_migrated` looks for fails here.
 #[tokio::test]

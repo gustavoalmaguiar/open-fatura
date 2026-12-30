@@ -12,13 +12,14 @@ import { Refused, type Refusal } from '../parts/problem.tsx'
 import { say } from '../parts/say.tsx'
 import { Search, type Option } from '../parts/search.tsx'
 import { useTurn } from '../parts/turn.ts'
+import { whoIs } from '../parts/who.ts'
 import { t } from '../texts/index.ts'
 import { NO_NIF, type WrittenCustomer } from './content.ts'
 import { CustomerForm, type Sent } from './customer-form.tsx'
 import { at } from './found.ts'
 
 export const customerName = (customer: WrittenCustomer): string =>
-  customer.is === 'record' ? customer.customer.name : customer.is === 'final_consumer' ? t.draft.customer.final : ''
+  customer.is === 'record' ? whoIs(customer.customer) : customer.is === 'final_consumer' ? t.draft.customer.final : ''
 
 /** The NIF and the address, in one line. A document has a number also for whoever gave none. */
 export function customerDetails({ nif, address, postal_code, city, is_taxable_person }: Pick<Customer, 'nif' | 'address' | 'postal_code' | 'city'> & Partial<Pick<Customer, 'is_taxable_person'>>): string {
@@ -169,7 +170,7 @@ export function CustomerPart({ label = t.draft.customer.label, customer, onChoos
     return {
       id: it.id,
       is: 'found',
-      title: it.name,
+      title: whoIs(it),
       // Two names can be the same, or read too much like each other. Without the record nobody says that it has no place.
       sub: [
         it.nif ? t.draft.customer.nif(it.nif) : t.draft.customer.noNif,

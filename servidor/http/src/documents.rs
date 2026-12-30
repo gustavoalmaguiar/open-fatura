@@ -10,7 +10,7 @@ use base64ct::{Base64, Encoding};
 use open_fatura_servidor::{
     Access, CancelRequest, Cancellation, CustomerOnPaper, DocumentReference, DocumentTax,
     IssueError, Issued, Issuer, LineAmounts, Page, PrintRequest, Printed, PrintingProgram, Settled,
-    ShownDocument,
+    ShownDocument, known_name,
 };
 use open_fatura_servidor_contract as contract;
 use open_fatura_servidor_contract::{Day, Decimal};
@@ -82,7 +82,7 @@ pub(crate) fn customer(it: CustomerOnPaper) -> contract::DocumentCustomer {
     contract::DocumentCustomer {
         id: it.id,
         nif: it.nif,
-        name: it.name,
+        name: known_name(it.name),
         address: known(it.address),
         city: known(it.city),
         postal_code: known(it.postal_code),
@@ -207,7 +207,7 @@ pub(crate) async fn list_documents(issuer: &Issuer, asked: &Asked) -> Result<Ans
             date: Day(it.date),
             saved_at: it.saved_at,
             customer_id: it.customer_id,
-            customer_name: it.customer_name,
+            customer_name: known_name(it.customer_name),
             customer_nif: it.customer_nif,
             net: Decimal(it.net),
             vat: Decimal(it.vat),

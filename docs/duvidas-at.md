@@ -9,7 +9,7 @@ Os textos oficiais não respondem a estas perguntas ou deixam mais do que uma le
 | 3 | Arredondamento e ordem dos documentos | Respondido a 28 de dezembro de 2026. A 3.7 está por enviar |
 | 4 | Horas, falhas e cópias de segurança | Respondido a 28 de dezembro de 2026, menos a 4.6. Da 4.7 à 4.12, por enviar |
 | 5 | Credenciais, acessos, modelos de impressão e recibos | Respondido a 28 de dezembro de 2026, em parte. Da 5.7 em diante, por enviar |
-| 6 | Modo de formação e ficheiros da AT | Respondido a 28 de dezembro de 2026, em parte. Da 6.7 à 6.13 e a 6.15, por enviar |
+| 6 | Modo de formação e ficheiros da AT | Respondido a 28 de dezembro de 2026, em parte. Da 6.7 à 6.13, a 6.15 e a 6.16, por enviar |
 | 7 | Notas de crédito e de débito | Por enviar |
 
 **O que as respostas mudam, e ainda não está feito:** séries novas se mudar quem produz o programa (6.14). E nada se abre ao público antes da certificação (6.1).
@@ -318,6 +318,9 @@ Por agora, usamos a conta conhecida, de módulo 11, para todos, e só para avisa
 
 **6.15. O portal da AT recusa um ficheiro SAF-T de formação, se alguém o entregar por engano?** O ficheiro leva no cabeçalho o NIF de quem produz o programa, e não o da empresa, e `0` no número do certificado (6.2 e 6.6). Antes do certificado, não se comunica nenhuma série (6.2), por isso não há nada na AT com que o comparar. Não encontrámos nenhum texto que diga o que o e-Fatura faz a um ficheiro assim, nem um campo do SAF-T feito para o dizer.
 Por agora, não contamos com isso. O ecrã avisa antes de descarregar, e o nome do ficheiro começa por `TESTE`. O mesmo aviso vai dentro do ficheiro, nos comentários do cabeçalho (`HeaderComment`; Portaria n.º 302/2016, anexo I, 1.18), que é um campo livre com 255 caracteres. Este último perde-se se o programa do contabilista importar só os documentos: cada fatura tem lá um número igual aos outros e o estado `N`, de normal. Está em `servidor/http/src/exports.rs` e em `servidor/src/saft.rs`.
+
+**6.16. Que nome leva no SAF-T um cliente que só deu o NIF, numa fatura que não é simplificada?** `CompanyName` é obrigatório (Portaria n.º 302/2016, anexo I, 2.2.4). A pergunta frequente 2755 trata de uma ficha só com o NIF e manda preencher estes campos "com uma expressão que indicie a sua inexistência, por ex. 'Omisso'". Mas fala de fichas "para o qual foram emitidas exclusivamente faturas simplificadas". Numa fatura, o nome também só é obrigatório se o cliente for sujeito passivo (Código do IVA, artigo 36.º, n.º 5, alínea a)).
+Por agora, usamos "Omisso" também nas faturas, porque o campo e a falta são os mesmos. A morada vai com "Desconhecido", como nas outras fichas em que ninguém a escreveu. No papel fica só o NIF. Está em `servidor/src/records.rs`.
 
 ## Pedido 7: notas de crédito e de débito
 
