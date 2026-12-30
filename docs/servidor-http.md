@@ -473,6 +473,36 @@ local   postgres,"/^open_fatura"   open_fatura_owner,open_fatura_app,open_fatura
 
 Só uma instalação com documentos de antes disso pode ficar em dúvida. Como cada base só tem uma empresa, ela não abre enquanto a dúvida durar. Confirma então que a chave dessa versão, em `OPEN_FATURA_KEYS`, é a certa. **Se for, alguém alterou o documento: trata a empresa como parada**, como se diz [mais à frente](#sem-ninguém-pedir), e não emitas mais nada nela. Se nenhum outro documento provar a chave, a dúvida não acaba, nem com uma chave nova: guarda esta base como está e começa outra. Só há dados inventados, por isso não se perde nada.
 
+### Atualizar
+
+As bases de dados mudam com o programa, e só num sentido: uma versão antiga não sabe trabalhar com as tabelas de uma mais nova. **Por isso a ordem conta, e o passo 4 não tem volta.** O programa fica parado do passo 2 ao 5. Quase todo esse tempo é o das cópias.
+
+1. **Compila a versão nova noutra pasta**, como no [passo 1 da instalação](#experimentar), sem mexer na que está a trabalhar.
+2. **Pára a antiga**, com Ctrl-C ou SIGTERM, e espera que escreva `stopped`. Se alguma coisa a arranca sozinha, como o systemd, desliga também isso, em todas as máquinas onde ela esteja. **O programa que assina fica a correr:** o novo fala com ele pelo mesmo socket. Se o parares, o de testes faz outra chave.
+3. **Faz uma [cópia de cada base de dados](#repor-uma-cópia)**, já com o programa parado, para não faltar nenhum documento. Guarda com elas a pasta de `OPEN_FATURA_KEYS` e o ficheiro de `OPEN_FATURA_COMPANIES`.
+4. **Atualiza as tabelas**, com o programa novo e as mesmas variáveis:
+
+   ```text
+   open-fatura migrate
+   ```
+
+   Está feito quando disser `Bases de dados atualizadas:` e o número das tuas empresas. Se pedir o `servidor/setup.sql`, corre o da versão nova e repete. Se uma empresa falhar, as outras ficam atualizadas, e o comando diz qual foi e porquê: resolve isso e corre-o outra vez, que ele não repete o que já fez. Se ficar parado sem dizer nada, pode haver alguém a prender uma tabela: [vê quem é](#outra-empresa).
+5. **Arranca a nova**, com `OPEN_FATURA_PRINTING` e, se a usares, `OPEN_FATURA_SCREENS` a apontar para o que veio com ela:
+
+   ```text
+   open-fatura serve
+   ```
+
+6. **Confere antes de deixar alguém trabalhar.** Os registos têm de dizer `ready at` e, logo a seguir, `checked the documents of` com o número das tuas empresas. O `open-fatura list-companies` não pode mostrar nenhuma `PARADA` que não o estivesse antes.
+
+Quem estava a meio de um rascunho continua nele, e as sessões também continuam.
+
+**Não voltes a arrancar a versão antiga, nem por um instante.** Se a nova já tiver emitido um documento, a antiga lê-o como se alguém o tivesse alterado, e **pára a empresa**. Voltar à nova não a solta, e [ainda não há maneira de a reabrir](#o-que-falta-ligar). Quando o passo 6 estiver certo, apaga só o programa dela, `target/servidor/open-fatura`, na pasta antiga. **Não apagues a pasta toda:** se seguiste este guia, o programa que assina está a correr a partir dela.
+
+**Se já a arrancaste por engano,** pára-a, arranca a nova e corre `open-fatura list-companies`. Se aparecer uma empresa `PARADA`, segue o que se diz em [Sem ninguém pedir](#sem-ninguém-pedir), em "Se uma empresa parar". Se não aparecer nenhuma, não aconteceu nada.
+
+**Se a nova não servir**, deixa-a parada e fala com quem produz o programa. Voltar atrás é [repor as cópias](#repor-uma-cópia) do passo 3, com a versão antiga: perde-se o que se fez depois delas, todas as séries fecham e as palavras-passe deixam de servir.
+
 ### Recuperar as chaves públicas
 
 Se perderes a pasta em `OPEN_FATURA_KEYS`, por exemplo ao mudar de máquina, as empresas que já assinaram documentos não abrem, e o programa diz que versões faltam. Há três maneiras de as repor, da melhor para a pior:
@@ -1025,10 +1055,10 @@ O programa compila-se com um perfil próprio, `servidor`. No `release`, um `pani
 - **No Docker, `127.0.0.1` é só o próprio contentor.** Lá dentro é preciso `OPEN_FATURA_LISTEN=0.0.0.0:8080`. Cá fora, publica a porta só para a máquina, com `-p 127.0.0.1:8080:8080`: sem isso, [fica aberta a toda a gente](https://docs.docker.com/engine/network/port-publishing/), e sem HTTPS.
 - **Os 64 lugares são de todas as empresas.** Cada pessoa só ocupa 8 em cada empresa, e cada empresa só ocupa 16. Mas quatro empresas com muita gente a fazer pedidos lentos ainda podem ocupar os das outras, que recebem `try_again`.
 - **Um só endereço pode ocupar os 16 lugares sem sessão.** Enquanto isso durar, ninguém consegue entrar nem usar um código, e recebe `try_again`. Quem já entrou não é afetado, nem ao ver em que empresas entrou ou ao sair de todas. O limite por endereço do servidor web à frente ajuda, mas não o impede.
-- **Uma base de dados de uma versão mais nova** não é recusada, mas uma versão de antes de o papel se guardar já não emite nela: responde `internal_error`. Não voltes a uma versão antiga depois do `migrate`: instala outra vez a nova, ou repõe a cópia de segurança.
+- **Uma base de dados de uma versão mais nova** não é recusada. Uma versão de antes de o papel se guardar já não emite nela: responde `internal_error`. Pior, se a nova já tiver emitido, [a antiga pára a empresa](#atualizar) ao conferir os documentos, e ninguém a consegue reabrir.
 - **Uma imagem do disco posta de volta não se nota**, nem uma cópia dos ficheiros do Postgres que arranque como se nada fosse. [As outras cópias](#repor-uma-cópia) sim. Só um registo fora da máquina o resolvia, e ainda não há.
 - **Os documentos emitidos depois de uma cópia ainda não se recuperam no programa.** A base de dados já [sabe recuperar faturas](base-de-dados.md#recuperar-uma-fatura-que-a-cópia-perdeu), mas faltam o ecrã, o PDF, as notas e os recibos. O Despacho manda integrá-los a partir dos duplicados, em séries próprias ([2.5.2](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Despacho_n%C2%BA_8632_2014_03_07.pdf)). Sem isso, repor uma cópia ainda não serve para faturas verdadeiras.
-- **Atualizar tem alguns segundos sem programa.** O que já começou acaba, mas os pedidos novos não têm quem os receba. Com `lb_try_duration`, o Caddy fica com eles e volta a tentar. O nginx responde `502`. Para o evitar, se a versão nova não mudar as tabelas, arranca-a noutra porta, muda o `proxy_pass`, [recarrega a configuração](https://nginx.org/en/docs/control.html) e só depois pára a antiga. Se for preciso correr o `migrate`, pára a antiga primeiro: as funções da base de dados mudam com ele, e ela pode deixar de conseguir emitir.
+- **Atualizar tem alguns segundos sem programa.** O que já começou acaba, mas os pedidos novos não têm quem os receba. Com `lb_try_duration`, o Caddy fica com eles e volta a tentar. O nginx responde `502`. Para o evitar, se a versão nova não mudar as tabelas, arranca-a noutra porta, muda o `proxy_pass`, [recarrega a configuração](https://nginx.org/en/docs/control.html) e só depois pára a antiga. Se for preciso correr o `migrate`, isto não serve: pára a antiga primeiro, e segue [os passos por ordem](#atualizar).
 - **Ninguém sai de uma empresa por sua vontade.** Só um administrador retira alguém. Um contabilista que deixou um cliente tem de lho pedir, e continua a ver a faturação até lá. O único administrador nem isso pode fazer.
 - **Um gabinete com vários colegas e muitos clientes convida-os um a um.** Não há grupos: cinco colegas e quarenta clientes são duzentos convites, e outros tantos passos quando um colega sai. Partilhar uma conta não é solução, porque deixa de se saber quem fez o quê, e retirar uma pessoa retirava todas.
 - **A lista de empresas de uma pessoa só tem aquelas em que entrou neste browser**, com o nome, o NIF, o código e o papel. Não diz quais estão paradas: só se vê ao abrir cada uma.
