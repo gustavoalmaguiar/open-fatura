@@ -26,7 +26,7 @@ use axum::http::Method as HttpMethod;
 use axum::middleware::map_response;
 use axum::response::Response;
 use axum::routing::{MethodFilter, get, on};
-use open_fatura_servidor_contract::{Code, Effect, Method, Problem, Request};
+use open_fatura_servidor_contract::{Code, Effect, ExportSaft, Method, Problem, Request};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
@@ -171,6 +171,11 @@ async fn handle(app: Arc<App>, request: Request, http: HttpRequest) -> Response 
     // machine is too busy for that, whoever gives up first says it, and the other one is silent.
     let until = Instant::now() + left.saturating_sub(SOONER);
     let files = (Arc::clone(&app.exports), until);
+    // Whoever makes the file may be too busy to give up, and then this is the answer. It has to say the same.
+    let too_long = (request == Request::ExportSaft)
+        .then(|| asked.body::<ExportSaft>().ok())
+        .flatten()
+        .map(|it| exports::too_long(it.month));
     let task = async move {
         let _kept = kept;
         let places = std::mem::take(&mut asked.places);
@@ -188,7 +193,15 @@ async fn handle(app: Arc<App>, request: Request, http: HttpRequest) -> Response 
             }
             response
         }
-        Err(why) => finish(&entry, Err(why.into()), &limits),
+        Err(why) => {
+            let code = too_long.filter(|_| matches!(why, NoResult::TooLong));
+            let failure = Failure::from(why);
+            let failure = match code {
+                Some(code) => failure.saying(code),
+                None => failure,
+            };
+            finish(&entry, Err(failure), &limits)
+        }
     }
 }
 

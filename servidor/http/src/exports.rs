@@ -179,7 +179,7 @@ pub(crate) async fn export_saft(
         match runtime.block_on(exporting) {
             Ok(Ok(_)) => File::open(&path).map_err(|error| no_file(&error)),
             Ok(Err(error)) => Err(refused(error, company)),
-            Err(_) => Err(took_too_long()),
+            Err(_) => Err(took_too_long().saying(too_long(month))),
         }
     });
     let file = made.await.map_err(|_| Failure::internal("it panicked"))??;
@@ -204,6 +204,14 @@ fn hold(temporary: &Path) {
             let _ = fs::remove_file(&held);
         }
         std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// A year can be asked for month by month. After that there is nothing smaller.
+pub(crate) fn too_long(month: Option<u8>) -> contract::Code {
+    match month {
+        None => contract::Code::YearTakesTooLong,
+        Some(_) => contract::Code::MonthTakesTooLong,
     }
 }
 
