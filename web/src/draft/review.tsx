@@ -267,7 +267,7 @@ export function Review({ draft, wasLost: isInAddress }: Props) {
     if (outcome.is === 'not_asked') {
       // Whoever comes back finds everything as it was.
       if (outcome.why === 'silent') setRefusal({ problem: null })
-      if (outcome.why === 'unavailable') setRefusal({ problem: null, text: t.review.notIssued.company_unavailable })
+      if (outcome.why === 'unavailable') setRefusal({ problem: null, isUnavailable: true, text: t.review.notIssued.company_unavailable })
       return setPhase('ready')
     }
     const { problem } = outcome

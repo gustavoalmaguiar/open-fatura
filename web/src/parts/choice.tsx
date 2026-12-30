@@ -20,6 +20,25 @@ type Props = {
   isOdd?: boolean
 }
 
+type FieldProps = Omit<Props, 'labelledBy' | 'describedBy' | 'isWrong'> & { label: string; hint?: string | null | undefined; error?: string | null | undefined }
+
+/** One with its name on top and what is wrong with it right below, as in a `Field`. */
+export function ChoiceField({ label, hint, error, id, ...choice }: FieldProps) {
+  return (
+    <div className="field">
+      <span id={`${id}-label`} className="label-always">
+        {label}
+      </span>
+      <Choice {...choice} id={id} labelledBy={`${id}-label`} describedBy={hint || error ? `${id}-note` : undefined} isWrong={!!error} />
+      {(hint || error) && (
+        <p id={`${id}-note`} className="note">
+          {error ? <span className="error">{error}</span> : hint}
+        </p>
+      )}
+    </div>
+  )
+}
+
 const plain = (text: string) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
 
 export function Choice({ id, labelledBy, value, groups, onChange, onNext, describedBy, isWrong, isOdd }: Props) {

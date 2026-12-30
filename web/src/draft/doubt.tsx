@@ -10,6 +10,7 @@ import { getDocument } from '../contract/requests.ts'
 import type * as requests from '../contract/requests.ts'
 import type { Code } from '../contract/types.ts'
 import { Button } from '../parts/button.tsx'
+import { Contact, ContactFor } from '../parts/contact.tsx'
 import { Link } from '../parts/link.tsx'
 import { MayBeOut } from '../parts/may-be-out.tsx'
 import { Notice, problemText, Support, type Refusal } from '../parts/problem.tsx'
@@ -85,6 +86,7 @@ export function Doubt({ isGoing, unknown, how, reload = t.review.unknownOutdated
       {!outdated && lastTry && <p>{lastTry}</p>}
       <p>{outdated ? reload : how(isLater)}</p>
       {problem?.support_id && <Support id={problem.support_id} />}
+      {isUnavailable ? <Contact /> : <ContactFor refusal={problem} />}
       {outdated && (
         <p className="actions">
           <Button onClick={() => location.reload()}>{t.common.reload}</Button>
@@ -101,7 +103,14 @@ export function Doubt({ isGoing, unknown, how, reload = t.review.unknownOutdated
 export function Stopped({ mayBeOut, what, see }: { mayBeOut: boolean; what: 'invoice' | 'note' | 'both' | 'receipt'; see: { to: string; label: string } | { draft: string } }) {
   // Nobody makes a note or a receipt of these anywhere else.
   const isOnlyHere = what === 'note' || what === 'receipt'
-  if (!mayBeOut) return <p className="error">{isOnlyHere ? t.company.stoppedOnly : t.company.stoppedText}</p>
+  if (!mayBeOut) {
+    return (
+      <>
+        <p className="error">{isOnlyHere ? t.company.stoppedOnly : t.company.stoppedText}</p>
+        <Contact />
+      </>
+    )
+  }
   return (
     <Notice isUrgent title={t.review.stoppedBut[what]}>
       {'draft' in see ? (
@@ -116,6 +125,7 @@ export function Stopped({ mayBeOut, what, see }: { mayBeOut: boolean; what: 'inv
       {'to' in see && <p>{t.review.stoppedBut.look}</p>}
       {!isOnlyHere && <p>{'draft' in see ? t.review.stoppedBut.thenAsked : t.review.stoppedBut.then}</p>}
       <p>{t.company.stoppedOnly}</p>
+      <Contact />
     </Notice>
   )
 }
@@ -173,6 +183,7 @@ export function Unreadable({ failure: { problem, outdated }, onRetry }: { failur
       <MayBeOut />
       <p>{isOld ? whyUnread.invalid_request : problem ? (whyUnread as Partial<Record<Code, string>>)[problem.code] : t.review.noAnswer}</p>
       {problem?.support_id && <Support id={problem.support_id} />}
+      <ContactFor refusal={problem} />
       <p className="actions">
         <Button onClick={isOld ? () => location.reload() : onRetry}>{isOld ? t.common.reload : t.common.retry}</Button>
       </p>

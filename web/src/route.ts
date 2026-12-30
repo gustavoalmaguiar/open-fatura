@@ -30,6 +30,9 @@ export type Route =
   | { at: 'people'; company: string }
   | { at: 'invite'; company: string }
   | { at: 'person'; company: string; id: string }
+  /** What the company says of itself. `part` is what someone is changing, and `line` is of which registration, from 1, or `null` for one more. */
+  | { at: 'company_data'; company: string; part: null | 'name' | 'kind' }
+  | { at: 'company_data'; company: string; part: 'registration'; line: number | null }
   /**
    * The right invoice in the place of the one of `id`. `invoice` and `note` are of what goes out, also before there is any, so an answer
    * that got lost is found by them. `wasLost` as in `review`.
@@ -72,6 +75,10 @@ const SAFT = pattern('/empresas/:id/saft')
 const PEOPLE = pattern('/empresas/:id/pessoas')
 const INVITE = pattern('/empresas/:id/pessoas/convidar')
 const PERSON = pattern('/empresas/:id/pessoas/:id')
+const DATA = pattern('/empresas/:id/dados')
+const DATA_NAME = pattern('/empresas/:id/dados/nome-e-morada')
+const DATA_KIND = pattern('/empresas/:id/dados/tipo')
+const DATA_REGISTRATION = pattern('/empresas/:id/dados/licenca')
 const REPLACE = pattern('/empresas/:id/documentos/:id/substituir')
 
 export function readRoute(address: string): Route {
@@ -120,6 +127,17 @@ export function readRoute(address: string): Route {
   if (people) return { at: 'people', company: people }
   const [invite] = of(INVITE) ?? []
   if (invite) return { at: 'invite', company: invite }
+  const [data] = of(DATA) ?? []
+  if (data) return { at: 'company_data', company: data, part: null }
+  const [dataName] = of(DATA_NAME) ?? []
+  if (dataName) return { at: 'company_data', company: dataName, part: 'name' }
+  const [dataKind] = of(DATA_KIND) ?? []
+  if (dataKind) return { at: 'company_data', company: dataKind, part: 'kind' }
+  const [registration] = of(DATA_REGISTRATION) ?? []
+  if (registration) {
+    const line = /^[1-9]\d?$/.exec(marks.get('linha') ?? '')
+    return { at: 'company_data', company: registration, part: 'registration', line: line && Number(line[0]) }
+  }
   const replace = of(REPLACE)
   if (replace) {
     const [invoice, note] = ['fatura', 'nota'].map((it) => marks.get(it)?.toLowerCase() ?? '') as [string, string]
@@ -162,6 +180,9 @@ export function addressOf(route: Exclude<Route, { at: 'nowhere' }>): string {
       return `${company}/pessoas`
     case 'invite':
       return `${company}/pessoas/convidar`
+    case 'company_data':
+      if (route.part === 'registration') return `${company}/dados/licenca${route.line === null ? '' : `?linha=${route.line}`}`
+      return `${company}/dados${route.part === 'name' ? '/nome-e-morada' : route.part === 'kind' ? '/tipo' : ''}`
     case 'replace':
       return `${company}/documentos/${route.id}/substituir?fatura=${route.invoice}&nota=${route.note}${route.step === 'review' ? '&rever' : ''}${route.wasLost ? '&sem-resposta' : ''}`
     case 'person':

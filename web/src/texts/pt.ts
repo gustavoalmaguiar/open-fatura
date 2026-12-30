@@ -3,8 +3,9 @@
 // nothing else changes. What the server says already comes written in `detail`, and `problems` only has what the
 // screens can say better.
 import type { AtRisk, Effect } from '../correct/change.ts'
+import type { Trade } from '../company/particulars.ts'
 import type { Why, WhyNot } from '../route.ts'
-import type { Code, Day, Decimal, FieldProblem, PaymentMechanism, Problem, Role, SaveDraft, Settled, WithholdingKind } from '../contract/types.ts'
+import type { Code, CompanyKind, Day, Decimal, FieldProblem, PaymentMechanism, Problem, ProducerOf, Role, SaveDraft, Settled, WithholdingKind } from '../contract/types.ts'
 import type { Doubt, LineField } from '../draft/compare.ts'
 import type { Field } from '../draft/content.ts'
 import type { AskedCode } from '../draft/issuing.ts'
@@ -208,6 +209,13 @@ export const pt = {
     date: 'Não percebemos esta data. Um exemplo: 27/01/2027.',
   },
 
+  /** docs/contrato.md, "Com quem falar". It's of the whole installation, and not of the company. */
+  contact: {
+    is: 'Quem gere este programa:',
+    /** Only when nobody wrote one. If it couldn't be read, nobody knows. */
+    none: 'Se não sabe quem é, pergunte a quem lhe deu acesso.',
+  },
+
   /** Instead of the text of the server, where the screen knows more. */
   problems: {
     internal_error: () => 'Algo falhou no servidor, e não sabemos se ficou feito. Tente outra vez. Se continuar, fale com quem gere este programa.',
@@ -370,7 +378,7 @@ export const pt = {
     /** Before it says where else to issue. */
     stoppedUnsure: 'Há uma fatura que talvez já tenha saído. Abra-a primeiro, para o confirmar.',
     noSeries: 'Falta uma série de faturas',
-    noSeriesText: 'Sem ela não se pode começar uma fatura. Quem a cria é quem gere este programa.',
+    noSeriesText: 'Sem ela não se pode começar uma fatura. Peça-a a quem gere este programa.',
     noCustomer: 'Sem cliente',
     finalConsumer: 'Consumidor final',
     lines: (many: number) => (many === 0 ? 'Sem linhas' : count(many, 'linha', 'linhas')),
@@ -1023,7 +1031,7 @@ export const pt = {
       confirm: 'Confirme com o seu contabilista.',
     },
     noSeries: (kind: 'NC' | 'ND') => `Falta uma série de ${kind === 'NC' ? 'notas de crédito' : 'notas de débito'}`,
-    noSeriesText: 'Sem ela não se pode fazer esta nota. Quem a cria é quem gere este programa.',
+    noSeriesText: 'Sem ela não se pode fazer esta nota. Peça-a a quem gere este programa.',
     review: 'Rever a nota',
     /** A test document goes to nobody and takes no VAT, so what follows is about a real one. */
     whatHappens: (isTest: boolean) => (isTest ? 'O que aconteceria, se não fosse um teste' : 'O que acontece'),
@@ -1714,6 +1722,192 @@ export const pt = {
     cameBack: (code: string) => `Já esteve na empresa alguém com este nome, com o código ${code}. Se é a mesma pessoa, convide-a, e ela entra com o nome e a palavra-passe que tinha.`,
     gone: 'O código já não está nesta página. Carregue outra vez em «Convidar», sem mudar nada: recebe outro, e o anterior deixa de servir.',
     lost: 'O servidor não respondeu, e o convite pode já existir. Carregue outra vez em «Convidar», sem mudar nada: recebe outro código, e o anterior deixa de servir.',
+  },
+  /** docs/contrato.md, "Dados da empresa". */
+  data: {
+    title: 'Dados da empresa',
+    onlyAdmin: 'Só um administrador muda estes dados.',
+    correct: 'Corrigir',
+    fill: 'Preencher',
+    save: 'Gravar',
+    working: 'A gravar…',
+    blank: 'Por preencher',
+    unanswered: 'Por responder',
+    saved: 'Ficou gravado.',
+    savedName: {
+      documents: 'Os documentos já emitidos não mudam. Os rascunhos também ficam como estão.',
+      training: 'Nos documentos de formação os dados novos não aparecem, porque o cabeçalho deles é de quem faz o programa.',
+      finance: 'Esta mudança só fica no programa. Pode ter de a comunicar também às Finanças, e há prazos. Confirme com o seu contabilista.',
+    },
+    behind: 'Ficou gravado, mas não conseguimos ler como ficou. O que está em baixo é de antes.',
+    /** Asking for the same twice does no harm. */
+    lost: 'O servidor não respondeu, e não sabemos se ficou gravado. Tente outra vez: repetir não faz mal.',
+    changed: 'Entretanto, alguém mudou isto. Está aqui como ficou.',
+    changedHere: 'Alguém mudou estes dados entretanto. O que tem agora:',
+    keepTheirs: 'Ficar com o que lá está',
+    notSaved: (button: string) => `O que escreveu não se gravou. Se é o que está certo, carregue outra vez em «${button}».`,
+    missing: 'Falta preencher isto.',
+    confirm: 'Confirme aqui, ou corrija o que está em cima.',
+
+    name: {
+      title: 'Nome e morada',
+      name: 'Nome',
+      nif: 'NIF',
+      nifHint: 'Não se muda: outro NIF é outra empresa.',
+      address: 'Morada',
+      addressHint: 'Numa sociedade, é a da sede.',
+      postalCode: 'Código postal',
+      city: 'Localidade',
+      zone: 'Hora',
+      zones: { 'Europe/Lisbon': 'Continente', 'Atlantic/Madeira': 'Madeira', 'Atlantic/Azores': 'Açores' } as Record<string, string>,
+      hourOf: { 'Europe/Lisbon': 'Hora do continente', 'Atlantic/Madeira': 'Hora da Madeira', 'Atlantic/Azores': 'Hora dos Açores' } as Record<string, string>,
+      /** Only the Azores have another hour. */
+      zoneBack: 'Nos Açores é menos uma hora. Perto da meia-noite, o dia de um rascunho pode mudar, e na mesma série a hora de uma fatura nova pode ser anterior à da última.',
+      zoneAhead: 'É mais uma hora do que nos Açores. Perto da meia-noite, o dia de um rascunho pode mudar.',
+      zoneVat: (zone: string) =>
+        `O IVA do que já está escrito não muda. Nos artigos que um cliente ainda não comprou, passamos a propor as taxas ${zone === 'Europe/Lisbon' ? 'do continente' : zone === 'Atlantic/Madeira' ? 'da Madeira' : 'dos Açores'}.`,
+      zoneSure: 'Percebi, e quero mudar a hora',
+    },
+    odd: (name: string) => `O nome «${name}» parece o de uma sociedade, mas o tipo é nome individual. Um deles deve estar errado.`,
+    oddSure: 'Vi os dois, e estão certos',
+
+    kind: {
+      title: 'Tipo de empresa',
+      label: 'Que tipo de empresa é?',
+      noKind: 'Diga que tipo de empresa é, para sabermos o que a lei quer nas faturas. Pode emitir na mesma, enquanto não responder.',
+      kinds: {
+        sole_trader: { label: 'Trabalho em nome individual', sub: 'Também quem passa recibos verdes' },
+        limited_by_quotas: { label: 'Sociedade por quotas (Lda.)', sub: 'Também unipessoal' },
+        limited_by_shares: { label: 'Sociedade anónima (S.A.)' },
+        general_partnership: { label: 'Sociedade em nome coletivo' },
+        limited_partnership: { label: 'Sociedade em comandita simples' },
+        partnership_by_shares: { label: 'Sociedade em comandita por ações' },
+        individual_establishment: { label: 'Estabelecimento individual de responsabilidade limitada' },
+        cooperative: { label: 'Cooperativa' },
+        foreign_branch: { label: 'Sucursal de uma sociedade de outro país' },
+        other_entity: { label: 'Outra entidade', sub: 'Por exemplo, uma associação' },
+      } as Record<CompanyKind, { label: string; sub?: string }>,
+      alone: 'Trabalha em nome individual',
+      nothing: 'Não falta preencher nada.',
+      law: 'A lei quer estes dados nas faturas de uma sociedade. Pode emitir na mesma, enquanto não os tem.',
+
+      registry: 'Conservatória do registo comercial',
+      registryIfAny: 'Conservatória do registo comercial (se tiver)',
+      registryIfAnyHint: 'Só se estiver no registo comercial. Se não sabe, deixe em branco.',
+      certificate: 'Está na certidão permanente da empresa.',
+      certificateOfBranch: 'Está na certidão permanente da sucursal.',
+      capital: 'Capital social',
+      capitalIfAny: 'Capital social (se o quiser nas faturas)',
+      zero: 'O capital social não pode ser zero. Se não o sabe, deixe-o em branco.',
+      isAllPaid: 'Os sócios já o pagaram todo?',
+      paidAgain: 'Mudou o capital. Responda outra vez.',
+      allPaid: 'Sim',
+      partPaid: 'Ainda falta uma parte',
+      dontKnowPaid: (hasEquity: boolean) =>
+        `Se não sabe, deixe o capital em branco e pergunte ao contabilista. ${hasEquity ? 'A resposta sobre o capital próprio também não se grava, e o resto fica.' : 'O resto fica gravado.'}`,
+      paidIn: 'Quanto já pagaram?',
+      equity: 'No último balanço aprovado, o capital próprio passava de metade do capital social?',
+      above: 'Sim, passava de metade',
+      low: 'Não, era metade ou menos',
+      dontKnow: 'Ainda não sei, ou ainda não há balanço',
+      equityHint: 'Só aparece nas faturas se for metade ou menos. É a lei que o manda.',
+      equityAgain: 'Mudou o capital, e a pergunta é sobre metade dele. Responda outra vez. Também pode dizer que ainda não sabe.',
+      howMuch: 'Quanto era o capital próprio?',
+      howMuchHint: 'Se era negativo, escreva o sinal menos.',
+      liquidation: 'A empresa está em liquidação',
+      liquidationOfBranch: 'A sucursal está em liquidação',
+      origin: 'A sociedade, no país dela',
+      originKind: 'Tipo de sociedade',
+      originKindHint: 'Como lá se escreve, por exemplo «S.L.».',
+      seat: 'Sede',
+      seatHint: 'A morada da sucursal é a da empresa, e não esta.',
+      originRegistry: 'Onde está registada',
+      originNumber: 'Número do registo',
+
+      facts: {
+        registry: 'Conservatória',
+        capital: 'Capital social',
+        allPaid: (capital: Decimal) => `${f.euros(capital)}, todo pago`,
+        partPaid: (capital: Decimal, paid: Decimal) => `${f.euros(capital)}, com ${f.euros(paid)} já pagos`,
+        equity: 'Capital próprio',
+        above: 'Passa de metade do capital social',
+        /** Whoever has no balance yet, whoever doesn't know and whoever never answered have the same. */
+        notYet: 'Ainda sem balanço, ou por saber',
+        low: (amount: Decimal) => `${f.euros(amount)}, metade do capital social ou menos`,
+        state: 'Situação',
+        liquidation: 'Em liquidação',
+        origin: 'Sociedade de origem',
+      },
+      /** The answer is of another balance, and until someone says otherwise it still counts. */
+      due: {
+        above: 'Esta resposta sobre o capital próprio é de um balanço anterior. No último que foi aprovado, continua a passar de metade do capital social?',
+        low: (amount: Decimal) => `Esta resposta sobre o capital próprio é de um balanço anterior. No último que foi aprovado, continua a ser de ${f.euros(amount)}?`,
+        same: 'Sim, continua',
+        other: 'Mudou, ou ainda não sei',
+      },
+    },
+
+    registrations: {
+      title: 'Licenças e registos',
+      ask: 'Há atividades que têm de mostrar um número nas faturas. Por exemplo, obras, alojamento local, ou quem embala o que vende.',
+      noneButton: 'Não tenho nenhum',
+      none: 'Não tem nenhum.',
+      addOne: 'Juntar um',
+      addAnother: 'Juntar outro',
+      most: (count: number) => `Tem ${count}, que é o máximo.`,
+      newer: 'Registo que esta versão não conhece',
+      newerText: 'Foi gravado por uma versão mais nova do programa. Fica como está, e aqui não se muda nem se retira.',
+      remove: 'Retirar',
+      removeText: 'Este número deixa de sair nas faturas novas. As que já emitiu ficam como estão.',
+      keep: 'Deixar ficar',
+      removed: 'Retirado.',
+      add: 'Juntar uma licença ou um registo',
+      change: 'Corrigir uma licença ou um registo',
+      addButton: 'Juntar',
+      trade: 'Para que atividade?',
+      trades: {
+        construction: 'Obras',
+        local_lodging: 'Alojamento local',
+        producer: 'Produtor de embalagens, pilhas e outros resíduos',
+        real_estate: 'Mediação imobiliária',
+        travel_agency: 'Agência de viagens',
+        tourist_activities: 'Animação turística',
+        private_security: 'Segurança privada',
+        freight_forwarder: 'Transitário',
+        other: 'Outra',
+      } as Record<Trade, string>,
+      producerHint: 'Também o é quem embala o que vende, e quem traz de fora do país o que é o primeiro a vender cá, mesmo sem fabricar nada.',
+      producerOf: 'De quê?',
+      products: {
+        packaging: { label: 'Embalagens' },
+        electrical_equipment: { label: 'Equipamentos elétricos e eletrónicos' },
+        batteries: { label: 'Pilhas e baterias' },
+        tyres: { label: 'Pneus' },
+        oils: { label: 'Óleos' },
+        vehicles: { label: 'Veículos' },
+        fishing_gear: { label: 'Artes de pesca' },
+        tobacco: { label: 'Produtos do tabaco' },
+        plastic_cups: { label: 'Copos de plástico' },
+        wet_wipes: { label: 'Toalhetes' },
+        balloons: { label: 'Balões' },
+        furniture: { label: 'Mobílias e colchões' },
+        self_care: { label: 'Autocuidados de saúde', sub: 'Este registo ainda não abriu. Só se já tiver o número.' },
+      } as Record<ProducerOf, { label: string; sub?: string }>,
+      producerNumber: 'Número de registo de produtor',
+      producerNumberHint: 'Cada tipo tem o seu número. Junte um de cada vez.',
+      lodging: 'Nome do estabelecimento',
+      lodgingHint: 'O que está no registo do estabelecimento. Se tem vários, junte um de cada vez.',
+      otherName: 'Que licença ou registo é?',
+      otherNameHint: 'Sai assim nas faturas, seguido do número.',
+      number: 'Número',
+      missing: { trade: 'Escolha a atividade.', of: 'Falta preencher isto.', number: 'Escreva o número.' },
+      producer: (of: string) => `Produtor: ${inside(of)}`,
+    },
+
+    paper: {
+      title: 'Como vai sair nas faturas',
+      text: 'As faturas da sua empresa vão levar estas linhas. Os documentos de formação não as têm, porque não são faturas.',
+    },
   },
   /** docs/contrato.md, "Uma fatura no lugar de outra". */
   replace: {

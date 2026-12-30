@@ -2,6 +2,7 @@
 //! Finds documents and cancellations that were changed after they were saved.
 
 use crate::cancel::Cancellation;
+use crate::describe::KeyState;
 use crate::document::{Document, Issued};
 use crate::issue::{IssueError, Series, begin, begin_as, refuse_privileges, stop};
 use crate::receipt::{RECEIPT, changed_receipts};
@@ -279,13 +280,7 @@ fn check_cancellation(
 /// one before it in the series.
 fn check(document: &Value, previous: Option<&str>, keys: &Keys) -> Result<Document, Problem> {
     let document = read(document).map_err(Problem::Changed)?;
-    let fields = document.signed().map(|signed| SignedFields {
-        date: signed.date,
-        system_entry_date: signed.system_entry_date,
-        number: signed.number,
-        gross: signed.gross,
-        previous_signature: previous,
-    });
+    let fields = document.signed_after(previous);
     keys.check(
         &document.document_number,
         document.key_version,
@@ -327,6 +322,8 @@ pub(crate) struct Found {
     pub problems: Vec<String>,
     /// Every version that isn't here, or that nothing proves yet, with the first of each series that has it.
     pub unknown_keys: Vec<(u32, String)>,
+    /// The parts that the tables couldn't give to the end. Each one is also a problem.
+    pub unread: Vec<String>,
     /// What kept the rest from being checked.
     ended: Option<sqlx::Error>,
 }
@@ -362,6 +359,7 @@ impl Found {
         };
         let problem = format!("{what}: can't be read to the end ({why})");
         self.problems.push(problem);
+        self.unread.push(what.into());
         Ok(())
     }
 
@@ -404,6 +402,11 @@ impl Found {
         self.answer()
     }
 
+    /// Whether there is nothing else to look at, except for what needs a key that isn't here.
+    pub fn is_whole(&self) -> bool {
+        self.ended.is_none() && self.unread.is_empty()
+    }
+
     /// The problems, unless something wasn't checked.
     fn answer(self) -> Result<Vec<String>, IssueError> {
         if let Some(error) = self.ended {
@@ -441,7 +444,7 @@ impl From<sqlx::Error> for CheckError {
 #[derive(Debug)]
 pub struct Checker {
     pool: PgPool,
-    keys: Keys,
+    pub(crate) keys: Keys,
 }
 
 impl Checker {
@@ -660,6 +663,48 @@ impl Checker {
         }
     }
 
+    /// The same, in a transaction that goes on afterwards. It only reads.
+    pub(crate) async fn look_at(&self, tx: &mut PgConnection) -> Result<Found, sqlx::Error> {
+        let mut found = Found::default();
+        found.ended = check_everything(&self.keys, tx, &mut found, Reach::Database)
+            .await
+            .err();
+        // After an error, Postgres only goes on from here. Without the connection, this one fails too.
+        sqlx::query("rollback to savepoint checking")
+            .execute(&mut *tx)
+            .await?;
+        let read = sqlx::query_scalar("select version from signing_keys")
+            .fetch_all(&mut *tx)
+            .await;
+        let registered: Vec<Option<i32>> = match read {
+            Ok(registered) => registered,
+            Err(error) => {
+                found.go_on(tx, "the registered keys", Err(error)).await?;
+                return Ok(found);
+            }
+        };
+        found.blame_unregistered(&registered);
+        Ok(found)
+    }
+
+    pub(crate) async fn snapshot(
+        &self,
+        company: Uuid,
+    ) -> Result<Transaction<'static, Postgres>, sqlx::Error> {
+        snapshot(&self.pool, company).await
+    }
+
+    /// Whether the key that is here is the one that the database knows, if it knows it.
+    pub(crate) fn state_of(&self, version: u32, known: Option<Vec<u8>>) -> KeyState {
+        let ours = self.keys.get(&version).map(PublicKey::to_der);
+        match (ours, known) {
+            (None, _) => KeyState::Missing,
+            (_, None) => KeyState::Unproved,
+            (Some(Ok(ours)), Some(known)) if ours == known => KeyState::Right,
+            _ => KeyState::Another,
+        }
+    }
+
     async fn look_over(&self, company: Uuid) -> Result<Option<Found>, IssueError> {
         let tx = snapshot(&self.pool, company).await?;
         let Err(mut found) = check_snapshot(&self.keys, tx, Reach::Database).await else {
@@ -716,7 +761,7 @@ pub(crate) async fn check_snapshot(
 /// Whether only what is in the tables can give this error. The program never writes it, and the tables don't take
 /// it, so someone changed them. The other errors come from the connection, from the machine, or from a query that
 /// can't run, and say nothing about the documents.
-fn comes_from_the_tables(error: &sqlx::Error) -> bool {
+pub(crate) fn comes_from_the_tables(error: &sqlx::Error) -> bool {
     match error {
         // It isn't of the type that it has to be, such as null in a column that never is.
         sqlx::Error::ColumnDecode { .. } | sqlx::Error::Decode(_) => true,

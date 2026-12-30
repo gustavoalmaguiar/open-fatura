@@ -6,6 +6,7 @@ mod access;
 mod cancel;
 mod check;
 mod company_lines;
+mod describe;
 mod document;
 mod draft;
 mod emails;
@@ -46,6 +47,10 @@ pub use access::{
 pub use cancel::{CancelRequest, Cancellation, check_reason};
 pub use check::{DraftCheck, DraftTotals};
 pub use company_lines::CompanyLines;
+pub use describe::{
+    Check, ClosedFailure, Description, Finding, KeyState, NamedDocument, OpenFailure, Restoration,
+    Said, SeriesState, SignatureState, last_migration,
+};
 pub use document::{
     Document, DocumentLine, DocumentTax, DocumentWithholding, Issued, LineAmounts, Settled,
 };
@@ -302,6 +307,10 @@ pub async fn is_migrated(connection: &mut PgConnection) -> Result<bool, sqlx::Er
         .bind(LAST_MADE)
         .fetch_one(connection)
         .await
+}
+
+pub(crate) fn last_known_migration() -> i64 {
+    MIGRATIONS.last().map_or(0, |(version, _, _)| *version)
 }
 
 /// Creates or updates the tables. Connect with the account `open_fatura_owner`. The accounts come

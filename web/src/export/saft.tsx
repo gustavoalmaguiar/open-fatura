@@ -11,6 +11,7 @@ import * as requests from '../contract/requests.ts'
 import { dayOf, monthOf } from '../days.ts'
 import { letGo, saveFile } from '../document/pdf.ts'
 import { Button } from '../parts/button.tsx'
+import { Contact } from '../parts/contact.tsx'
 import { Choice } from '../parts/choice.tsx'
 import { isSecondHalf } from '../parts/echo.ts'
 import { Radios } from '../parts/field.tsx'
@@ -149,6 +150,7 @@ export function SaftScreen() {
       {isStopped ? (
         <Notice look="bad" title={text.stopped} isUrgent={refusal !== null}>
           <p>{text.stoppedText}</p>
+          <Contact />
         </Notice>
       ) : (
         <>

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Many companies in one program, each with a database of its own.
 
+use super::super::through::Through;
 use super::common::{CHECKS, OTHER_NIF, THIRD_NIF, made_up_nif};
 use super::*;
 use crate::companies::NoCompany;
@@ -714,7 +715,16 @@ async fn the_list_keeps_nothing_alive() {
 /// More than can be open at once. Nobody waits, and Postgres never has more connections than we said.
 #[tokio::test]
 async fn the_connections_have_a_limit_for_all_the_companies() {
-    let place = Arc::new(Place::new().await);
+    let mut place = Place::new().await;
+    let folder = place.postgres.folder().to_path_buf();
+    let starts = Through::new(&folder, &place.outside, "starts");
+    let serves = Through::new(&folder, &place.outside, "serves");
+    let another = Outside {
+        database: starts.database(),
+        ..place.outside.clone()
+    };
+    place.outside.database = serves.database();
+    let place = Arc::new(place);
     let limits = Limits {
         checks: 2,
         ..Limits::default()
@@ -735,31 +745,12 @@ async fn the_connections_have_a_limit_for_all_the_companies() {
     let companies = &server.companies;
     all.push(server.company.id);
     // Only some are looked at together, or starting would take every connection.
-    let mut admin = place.postgres.connect(ADMIN).await;
-    let outside = place.outside.clone();
-    let starting = tokio::spawn(async move {
-        let companies = Companies::open(&outside, common::producer()).await;
-        companies.map(drop)
-    });
-    let mut most = 0;
-    let mut before = BTreeSet::new();
-    while !starting.is_finished() {
-        let looked = "select distinct datname::text from pg_stat_activity
-            where usename in ('open_fatura_app', 'open_fatura_checks')
-                and datname like 'open\\_fatura\\_%'";
-        let looked: Vec<String> = sqlx::query_scalar(looked)
-            .fetch_all(&mut admin)
-            .await
-            .unwrap();
-        let looked = BTreeSet::from_iter(looked);
-        // Postgres still shows a connection for a moment after it's closed, when the next one is already open.
-        most = most.max(before.intersection(&looked).count());
-        before = looked;
-        sleep(Duration::from_millis(2)).await;
-    }
-    starting.await.unwrap().unwrap();
+    let started = Companies::open(&another, common::producer()).await;
+    drop(started.unwrap());
+    let accounts = ["open_fatura_app", "open_fatura_checks"];
+    let most = starts.most(&accounts, 0);
     assert!((2..=8).contains(&most), "{most}");
-    let mut most = 0;
+    let from = serves.now();
     for _ in 0..2 {
         for company in &all[..11] {
             let services = companies.of(*company).await.unwrap();
@@ -770,15 +761,9 @@ async fn the_connections_have_a_limit_for_all_the_companies() {
                     .await
                     .is_err()
             );
-            let count = "select count(distinct datname) from pg_stat_activity
-                where usename = 'open_fatura_app'";
-            let open: i64 = sqlx::query_scalar(count)
-                .fetch_one(&mut admin)
-                .await
-                .unwrap();
-            most = most.max(open);
         }
     }
+    let most = serves.most(&["open_fatura_app"], from);
     assert!((8..=9).contains(&most), "{most}");
     // Whoever is still sending something, or waits for a wrong password, holds none of them.
     let mut cookies = Vec::new();

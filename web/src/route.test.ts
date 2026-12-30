@@ -31,6 +31,11 @@ test('an address brings back the same place', () => {
     { at: 'people', company },
     { at: 'invite', company },
     { at: 'person', company, id },
+    { at: 'company_data', company, part: null },
+    { at: 'company_data', company, part: 'name' },
+    { at: 'company_data', company, part: 'kind' },
+    { at: 'company_data', company, part: 'registration', line: null },
+    { at: 'company_data', company, part: 'registration', line: 12 },
     { at: 'replace', company, id, invoice: company, note: id, step: 'answer', wasLost: false },
     { at: 'replace', company, id, invoice: company, note: id, step: 'review', wasLost: true },
   ]

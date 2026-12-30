@@ -6,6 +6,7 @@ import type { DocumentSummary, DraftSummary } from '../contract/types.ts'
 import { dayOf } from '../days.ts'
 import { customerName } from '../draft/customer.tsx'
 import { Button } from '../parts/button.tsx'
+import { Contact } from '../parts/contact.tsx'
 import { Link } from '../parts/link.tsx'
 import { Notice } from '../parts/problem.tsx'
 import { Title } from '../parts/title.tsx'
@@ -111,11 +112,13 @@ export function Home() {
             </p>
           )}
           <p>{t.company.stoppedText}</p>
+          <Contact />
         </Notice>
       )}
       {canWrite && series.length === 0 && (
         <Notice title={t.company.noSeries}>
           <p>{t.company.noSeriesText}</p>
+          <Contact />
         </Notice>
       )}
       {isLate ? (

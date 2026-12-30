@@ -335,7 +335,7 @@ fn cents(text: &str) -> Result<Decimal, ProblemCode> {
     let amount = decimal(text)?.normalize();
     match amount.scale() <= 2 && amount.abs() < Decimal::from(10_000_000_000_000_i64) {
         true => Ok(amount),
-        false => Err(ProblemCode::TooPrecise),
+        false => Err(ProblemCode::NotAnAmount),
     }
 }
 

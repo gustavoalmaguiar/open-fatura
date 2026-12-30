@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'rea
 import * as requests from '../contract/requests.ts'
 import type { Session } from '../contract/types.ts'
 import { Button } from '../parts/button.tsx'
+import { Contact } from '../parts/contact.tsx'
 import { Field, PasswordField } from '../parts/field.tsx'
 import { cursorAfter } from '../parts/focus.ts'
 import { Notice, Refused, unsure, type Refusal } from '../parts/problem.tsx'
@@ -148,6 +149,7 @@ export function SignIn({ company, before, onSession, onLeave, onBack, onList, on
             </p>
           )}
           <p className="soft">{t.signIn.forgot}</p>
+          <Contact />
           {!onCode && <p className="soft">{t.signIn.codeElsewhere}</p>}
         </>
       )}

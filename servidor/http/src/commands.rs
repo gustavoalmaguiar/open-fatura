@@ -24,6 +24,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
+mod describe;
 mod restore;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,6 +36,7 @@ pub enum Command {
     ExpirePassword,
     UseRestoredCopy,
     ListCompanies,
+    DescribeStoppedCompany,
 }
 
 impl Command {
@@ -47,6 +49,7 @@ impl Command {
             "expire-password" => Self::ExpirePassword,
             "use-restored-copy" => Self::UseRestoredCopy,
             "list-companies" => Self::ListCompanies,
+            "describe-stopped-company" => Self::DescribeStoppedCompany,
             _ => return None,
         })
     }
@@ -57,8 +60,16 @@ impl Command {
             | Self::InviteAdministrator
             | Self::ResetAccess
             | Self::UseRestoredCopy => true,
-            Self::CreateSeries | Self::ExpirePassword | Self::ListCompanies => false,
+            Self::CreateSeries
+            | Self::ExpirePassword
+            | Self::ListCompanies
+            | Self::DescribeStoppedCompany => false,
         }
+    }
+
+    /// Nobody has to confirm it.
+    fn only_reads(self) -> bool {
+        matches!(self, Self::ListCompanies | Self::DescribeStoppedCompany)
     }
 }
 
@@ -88,6 +99,11 @@ pub enum Ending {
 }
 
 impl Options {
+    fn place_for_the_code(&self) -> Option<Result<Kept<'_>, String>> {
+        let path = self.code_file.as_deref()?;
+        Some(Kept::new(path, FOR_THE_CODE))
+    }
+
     /// `None` if the command doesn't take them, or doesn't exist.
     pub fn parse(command: Command, arguments: &[&str]) -> Option<Self> {
         let mut options = Self::default();
@@ -103,7 +119,7 @@ impl Options {
                 "--code-file" if options.code_file.is_none() && command.gives_a_code() => {
                     options.code_file = Some(arguments.next()?.into());
                 }
-                "--yes" if !options.yes => options.yes = true,
+                "--yes" if !options.yes && !command.only_reads() => options.yes = true,
                 _ => return None,
             }
         }
@@ -148,7 +164,7 @@ pub(crate) async fn run(
     };
     terminal.can_do(command, &options)?;
     // Before any question. Without a connection, the command says why better than this.
-    if command != Command::ListCompanies
+    if !command.only_reads()
         && let Ok(mut owner) = owner_of_any(&database.named(COMMON)).await
     {
         let copy = has_copy(&mut owner).await;
@@ -463,15 +479,16 @@ fn read_file<T: DeserializeOwned>(path: &Path) -> Result<T, String> {
     })
 }
 
-/// The place for a code, which exists before anything is done, or the code could be lost. Nobody else can
-/// read it.
+/// The place for a code, which exists before anything is done, or the code could be lost. Or for the description of a
+/// company. Nobody else can read it.
 struct Kept<'a> {
     path: &'a Path,
     file: File,
 }
 
 impl<'a> Kept<'a> {
-    fn new(path: &'a Path) -> Result<Self, String> {
+    /// `what` is what goes there, such as `para o código`.
+    fn new(path: &'a Path, what: &str) -> Result<Self, String> {
         let mut options = OpenOptions::new();
         let file = options.write(true).create_new(true).mode(0o600).open(path);
         let file = file.map_err(|error| {
@@ -484,7 +501,7 @@ impl<'a> Kept<'a> {
                 );
             }
             format!(
-                "Não foi possível criar {} para o código: {}. {NOTHING_DONE}",
+                "Não foi possível criar {} {what}: {}. {NOTHING_DONE}",
                 path.display(),
                 error.kind()
             )
@@ -492,9 +509,9 @@ impl<'a> Kept<'a> {
         Ok(Self { path, file })
     }
 
-    /// Half a code is of no use, so then there is no file.
-    fn keep(mut self, code: &Code) -> Result<&'a Path, io::Error> {
-        let kept = writeln!(self.file, "{}", code.expose()).and_then(|()| self.file.sync_all());
+    /// Half of it is of no use, so then there is no file.
+    fn keep(mut self, text: &str) -> Result<&'a Path, io::Error> {
+        let kept = writeln!(self.file, "{text}").and_then(|()| self.file.sync_all());
         let path = self.path;
         if kept.is_err() {
             forget(Some(self));
@@ -513,6 +530,8 @@ struct Given<'a> {
     /// How to have another one, if this one gets lost here.
     another: &'a str,
 }
+
+const FOR_THE_CODE: &str = "para o código";
 
 const USED_AFTER: &str =
     "esta empresa foi reposta de uma cópia, que não sabe que séries se criaram depois dela.";
@@ -551,7 +570,7 @@ impl Terminal<'_> {
                     .into(),
             );
         }
-        if !options.yes && !self.answers {
+        if !options.yes && !self.answers && !command.only_reads() {
             return Err("Não há um terminal para confirmar. Se tem a certeza, use --yes.".into());
         }
         if command.gives_a_code() && options.code_file.is_none() && !self.is_screen {
@@ -580,6 +599,9 @@ impl Terminal<'_> {
             Command::ListCompanies => {
                 self.list_companies(options, database).await?;
                 Ok(Ending::Done)
+            }
+            Command::DescribeStoppedCompany => {
+                self.describe_stopped_company(options, database).await
             }
         }
     }
@@ -686,7 +708,7 @@ impl Terminal<'_> {
             };
         };
         let path = kept.path.display();
-        if let Err(error) = kept.keep(code) {
+        if let Err(error) = kept.keep(&code.expose()) {
             return Ending::DoneBut(format!(
                 "{done} Mas não foi possível guardar o código: {}. {another}",
                 error.kind()
@@ -770,7 +792,7 @@ impl Terminal<'_> {
             }
         }
         self.confirm(options)?;
-        let kept = options.code_file.as_deref().map(Kept::new).transpose()?;
+        let kept = options.place_for_the_code().transpose()?;
         let room = room_for(database, &company.nif).await;
         let (alone, mut owner) = match room {
             Ok(Ok(room)) => room,
@@ -960,7 +982,7 @@ impl Terminal<'_> {
         ))?;
         self.confirm(options)?;
         let mut owner = found.owner_of(company).await?;
-        let kept = options.code_file.as_deref().map(Kept::new).transpose()?;
+        let kept = options.place_for_the_code().transpose()?;
         let invited = invite_administrator(&mut owner, company.company, user_code, name).await;
         let again = "O código novo toma o lugar do anterior.";
         let is_taken = matches!(invited, Err(AccessError::UserCodeTaken));
@@ -1180,7 +1202,7 @@ impl Terminal<'_> {
              administra a mesma empresa, retire-o antes: podia gerar outro código.",
         )?;
         self.confirm(options)?;
-        let kept = options.code_file.as_deref().map(Kept::new).transpose()?;
+        let kept = options.place_for_the_code().transpose()?;
         let again = "O código novo toma o lugar do anterior.";
         let reset = reset_access(&mut owner, &login).await;
         let (kept, code) = undo_kept(kept, reset, again)?;
@@ -1306,7 +1328,8 @@ impl Terminal<'_> {
             if !company.stopped.is_empty() {
                 self.say(
                     "  Não emite nem anula. Não apague nada, guarde uma cópia da base de dados como está e fale \
-                     com quem produz o programa. O resto está em docs/servidor-http.md, em Se uma empresa parar.",
+                     com quem produz o programa. O que lhe entregar escreve-se com: open-fatura \
+                     describe-stopped-company\n  O resto está em docs/servidor-http.md, em Se uma empresa parar.",
                 )?;
             }
             if company.restored > 0 {
@@ -1612,7 +1635,7 @@ mod tests {
         let path = env::temp_dir().join(format!("open-fatura-{}", Uuid::now_v7()));
         let code = Code::parse(&"ab".repeat(16)).unwrap();
         for with_file in [true, false] {
-            let kept = with_file.then(|| Kept::new(&path).ok().unwrap());
+            let kept = with_file.then(|| Kept::new(&path, FOR_THE_CODE).ok().unwrap());
             // Nothing fits in this screen.
             let mut nothing = [];
             let mut terminal = Terminal {
@@ -1650,7 +1673,7 @@ mod tests {
         let path = env::temp_dir().join(format!("open-fatura-{}", Uuid::now_v7()));
         for (content, says_so) in [("", true), ("código", false)] {
             fs::write(&path, content).unwrap();
-            let reason = Kept::new(&path).err().unwrap();
+            let reason = Kept::new(&path, FOR_THE_CODE).err().unwrap();
             for told in ["nenhum outro comando está a correr", "pode apagá-lo"] {
                 assert_eq!(reason.contains(told), says_so, "{reason}");
             }

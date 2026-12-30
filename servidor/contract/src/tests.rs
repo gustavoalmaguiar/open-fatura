@@ -397,6 +397,7 @@ fn tax() -> String {
             "law": it.law(),
             "first_day": it.period().map(|(first, _)| first),
             "last_day": it.period().map(|(_, last)| last),
+            "depends_on_customer": it.depends_on_customer(),
         })
     });
     let rows = |rows: Vec<Value>| -> String {
@@ -415,7 +416,10 @@ fn tax() -> String {
          export const vatRates: readonly VatRate[] = [\n{}]\n\n\
          export type ExemptionReason = {{\n  code: string\n  /** What the document says. */\n  \
          mention: string\n  law: string\n  /** `null`, as the last one, if it applies on any day. */\n  \
-         first_day: Day | null\n  last_day: Day | null\n}}\n\n\
+         first_day: Day | null\n  last_day: Day | null\n  \
+         /** It's about who buys, and not about what is sold: choose it in the line. The record of a product refuses it, with\n   \
+         * the problem of the same name. */\n  \
+         depends_on_customer: boolean\n}}\n\n\
          /** Why a line has no VAT, from motor/src/exemption.rs. The ones that can't be issued yet aren't here. */\n\
          export const exemptionReasons: readonly ExemptionReason[] = [\n{}]\n",
         rows(rates.collect()),
@@ -455,6 +459,30 @@ fn the_files_of_the_screens_are_up_to_date() {
             "{name} is out of date, see docs/contrato.md"
         );
     }
+}
+
+/// The screens only offer to keep a reason in the record of a product when the server takes it there. The file only has
+/// to be the same as [`tax`], so this finds a mistake there.
+#[test]
+fn the_screens_know_which_reasons_the_record_of_a_product_refuses() {
+    let file = tax();
+    let (_, table) = file.split_once("exemptionReasons:").unwrap();
+    let rows = table.lines().filter_map(|line| line.strip_prefix("  "));
+    let in_screens: Vec<_> = rows
+        .map(|row| serde_json::from_str::<Value>(row.trim_end_matches(',')).unwrap())
+        .map(|row| {
+            let code = row["code"].as_str().unwrap().to_string();
+            (code, row["depends_on_customer"].as_bool().unwrap())
+        })
+        .collect();
+    // The record also refuses the ones of the profit margin schemes, and the screens don't have them at all.
+    let in_motor = motor::ExemptionReason::all().filter(|it| !it.is_margin_scheme());
+    let in_motor: Vec<_> = in_motor
+        .map(|it| (it.code().to_string(), it.depends_on_customer()))
+        .collect();
+    assert_eq!(in_screens, in_motor);
+    assert!(in_screens.contains(&("M10".into(), false)));
+    assert!(in_screens.contains(&("M40".into(), true)));
 }
 
 /// Each problem of a list of requests that breaks a rule about where a request can be.

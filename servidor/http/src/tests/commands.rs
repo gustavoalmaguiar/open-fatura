@@ -51,6 +51,11 @@ impl Desk {
         self.postgres.folder().join("empresas")
     }
 
+    /// Where the public keys are, if the test puts them there.
+    fn keys(&self) -> PathBuf {
+        self.postgres.folder().join("chaves")
+    }
+
     async fn run_to(
         &mut self,
         output: &mut dyn Write,
@@ -66,7 +71,7 @@ impl Desk {
             is_screen: true,
             origin: Origin::parse("https://faturas.exemplo.pt").ok(),
             companies: Some(self.list()),
-            keys: None,
+            keys: Some(self.keys()).filter(|it| it.exists()),
         };
         terminal.run(command, &options, &self.database()).await
     }
@@ -872,6 +877,7 @@ fn a_code_is_only_shown_in_a_terminal() {
     for (command, options) in [
         (Name::ExpirePassword, &["--code-file", "a"][..]),
         (Name::ListCompanies, &["--yes"]),
+        (Name::DescribeStoppedCompany, &["--from", "a", "--yes"]),
         (Name::ListCompanies, &["--json", "--json"]),
         (Name::CreateCompany, &["--json"]),
         (Name::ResetAccess, &["rita"]),
@@ -992,6 +998,128 @@ async fn the_companies_and_what_stopped_them_can_be_seen() {
             "people": [{"user_code": "rita", "name": "Rita", "role": "admin", "login": "rita"}],
         }])
     );
+}
+
+/// Whoever makes the program has to say what happened, and has nothing but this.
+#[tokio::test]
+async fn a_stopped_company_is_described_in_a_file() {
+    let mut desk = Desk::new().await;
+    desk.create().await;
+    let folder = Folder::new(&[("taken", "de outra pessoa"), ("bad.json", "{}")]);
+    let file = |name: &str| folder.0.join(name).to_str().unwrap().to_string();
+    let answers = |name: &str| format!("599999993\n{}\n", file(name));
+    let describe = Name::DescribeStoppedCompany;
+    let (result, _) = desk.run(describe, &[], &answers("report")).await;
+    let reason = result.unwrap_err();
+    assert!(reason.contains("Falta OPEN_FATURA_KEYS"), "{reason}");
+    let signing = common::Signing::start(&desk.postgres);
+    fs::create_dir(desk.keys()).unwrap();
+    fs::copy(signing.keys().join("1.txt"), desk.keys().join("1.txt")).unwrap();
+    let (result, _) = desk.run(describe, &[], &answers("report")).await;
+    assert!(already(result).starts_with("Esta empresa não está parada"));
+    assert!(!Path::new(&file("report")).exists());
+
+    let mut admin = desk.postgres.connect(ADMIN).await;
+    let company = list_companies(&mut desk.owner).await.unwrap()[0].company;
+    let stop = format!(
+        "insert into integrity_failures (company_id, problem) values
+             ('{company}', 'FT A/1: its sheet isn''t the one that was issued'),
+             ('{company}', 'FT A/1: Cliente de Exemplo');
+         insert into series (company_id, kind, code, validation_code, training)
+             values ('{company}', 'FT', 'A', 'FORMACAOFT1', true);
+         insert into audit_log (company_id, action, details)
+             select company_id, 'created a series', jsonb_build_object('series_id', id, 'kind', kind, 'code', code)
+             from series where company_id = '{company}'"
+    );
+    admin.execute(AssertSqlSafe(stop)).await.unwrap();
+    let (result, _) = desk.run(describe, &[], &answers("taken")).await;
+    let reason = result.unwrap_err();
+    assert!(reason.contains("Não foi possível criar") && reason.contains("para a descrição"));
+    assert_eq!(
+        fs::read_to_string(file("taken")).unwrap(),
+        "de outra pessoa"
+    );
+    let (result, _) = desk.run(describe, &["--from", &file("bad.json")], "").await;
+    let reason = result.unwrap_err();
+    assert!(reason.contains("o ficheiro: falta") && reason.contains("a empresa: "));
+
+    // Someone reads who can have it before there is anything to send, and again at the end.
+    let (result, said) = desk.run(describe, &[], &answers("report")).await;
+    assert_eq!(result, Ok(Ending::Done));
+    let warning = "O NIF de quem trabalha em nome individual é um dado dessa pessoa";
+    assert_eq!(said.matches(warning).count(), 2, "{said}");
+    assert!(said.find(warning).unwrap() < said.find("A descrição está em").unwrap());
+    assert_eq!(said.matches("nunca o ponha num issue").count(), 2);
+    // It isn't what the law asks for, and the company is as it was.
+    for told in [
+        "A EMPRESA CONTINUA PARADA",
+        "não é esse relato",
+        "Portal das Finanças",
+        "falta a AT confirmá-la",
+    ] {
+        assert!(said.contains(told), "{said}");
+    }
+    assert!(!said.contains("uma versão mais nova"), "{said}");
+    // The first one that was written by hand is told as what isn't known, and the document that it names isn't there.
+    assert!(said.contains("Paragens por resolver: 2."), "{said}");
+    assert!(!said.contains("Cliente de Exemplo"));
+    let text = fs::read_to_string(file("report")).unwrap();
+    assert!(!text.contains("Cliente de Exemplo") && !text.contains("Empresa de Exemplo"));
+    let told: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(told["format"], 1);
+    assert_eq!(
+        (&told["nif"], &told["company"]),
+        (&json!("599999993"), &json!(company))
+    );
+    let found: Vec<_> = told["open"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|it| &it["text"])
+        .collect();
+    assert_eq!(
+        found,
+        [
+            &json!("FT A/1: its sheet isn't the one that was issued"),
+            &Value::Null
+        ]
+    );
+    let mode = fs::metadata(file("report")).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+    let failures: i64 = sqlx::query_scalar("select count(*) from integrity_failures")
+        .fetch_one(&mut admin)
+        .await
+        .unwrap();
+    assert_eq!(failures, 2);
+
+    // Whoever has an older program hears it there, before sending anything.
+    let newer =
+        "insert into _sqlx_migrations (version, description, success, checksum, execution_time)
+        values (9000, 'newer', true, '', 0)";
+    admin.execute(newer).await.unwrap();
+    let (result, said) = desk.run(describe, &[], &answers("newer")).await;
+    assert_eq!(result, Ok(Ending::Done));
+    let known = told["known_tables"].as_i64().unwrap();
+    assert_eq!(told["tables"], known);
+    let warning = format!("até à migração 9000, e esta só conhece até à {known}");
+    assert!(said.contains(&warning), "{said}");
+
+    // Whatever can't be read is only one part of it.
+    assert!(!said.contains("não se conseguiu ler"), "{said}");
+    let broken = "create function broken() returns boolean language plpgsql stable as $$
+            begin raise exception 'broken' using errcode = 'XX001'; end $$;
+        alter table restorations rename to before;
+        create view restorations as select * from before where broken();
+        grant select on restorations to open_fatura_checks";
+    admin.execute(sqlx::raw_sql(broken)).await.unwrap();
+    let (result, said) = desk.run(describe, &[], &answers("broken")).await;
+    assert_eq!(result, Ok(Ending::Done));
+    assert!(
+        said.contains("Parte da base de dados não se conseguiu ler"),
+        "{said}"
+    );
+    let told = fs::read_to_string(file("broken")).unwrap();
+    assert!(told.contains("restorations"));
 }
 
 /// Nobody can tell, so it says what to do.

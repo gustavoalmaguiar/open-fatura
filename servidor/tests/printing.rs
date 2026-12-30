@@ -9,7 +9,7 @@ use open_fatura_servidor::{
     Access, CancelReceiptRequest, CancelRequest, Document, ExportRequest, IssueError, Issuer, Keys,
     Period, PrintRequest, Printed, PrintingError, PrintingProgram, Receipt, ReceiptContent,
     ReceiptContentLine, ReceiptContentPayment, ReceiptRequest, ReceiptWarning, ReceiptWithholding,
-    RestoredCopy, Session, SessionLimits, use_restored_copy,
+    RestoredCopy, Session, SessionLimits, SignatureState, use_restored_copy,
 };
 use open_fatura_servidor_protocol::printing::Sheet;
 use sha2::{Digest, Sha256};
@@ -1234,6 +1234,25 @@ async fn whatever_is_issued_has_its_sheet() {
         }
     }
     assert!(it.it.checker.verify(company.id).await.unwrap().is_empty());
+    // Whoever describes a stopped company knows everything that each kind of document has.
+    let stop = "insert into audit_log (company_id, action, details)
+            select company_id, 'created a series', jsonb_build_object('kind', kind, 'code', code) from series;
+        insert into integrity_failures (company_id, problem) select id,
+            'FR R/1 FR R/2 FT A/1 NC N/1 ND N/1 RG R/1' from companies";
+    admin.execute(stop).await.unwrap();
+    let described = it.it.checker.describe(company.id, "599999993", 40).await;
+    let described = described.unwrap().unwrap();
+    // Also the one of a receipt.
+    let used = described.series.iter().filter(|it| it.documents > Some(0));
+    let states: Vec<_> = used.map(|it| it.last_signature_state).collect();
+    assert_eq!(states, vec![Some(SignatureState::Right); states.len()]);
+    assert!(states.len() >= 5, "{states:?}");
+    let documents = described.documents;
+    assert_eq!(documents.len(), 6);
+    for document in documents {
+        assert!(document.is_complete, "{document:?}");
+        assert_eq!(document.unknown_fields, 0, "{document:?}");
+    }
 }
 
 #[tokio::test]

@@ -8,6 +8,7 @@ import type { Customer, Problem, SaveCustomer, SavedCustomer } from '../contract
 import { Button } from '../parts/button.tsx'
 import { Field, Radios } from '../parts/field.tsx'
 import { cursorAfter } from '../parts/focus.ts'
+import { fullPostalCode } from '../parts/postal-code.tsx'
 import { Notice, Refused, type Refusal } from '../parts/problem.tsx'
 import { Loading } from '../parts/title.tsx'
 import { useTurn, type Still } from '../parts/turn.ts'
@@ -32,10 +33,6 @@ const valuesOf = (it: Customer): Values => ({
   buysAs: it.is_taxable_person === null ? 'unknown' : it.is_taxable_person ? 'company' : 'private',
 })
 
-/** `1000001` is `1000-001`, in Portugal. */
-const postalCode = (text: string, country: string) =>
-  country === 'PT' && /^\d{7}$/.test(text) ? `${text.slice(0, 4)}-${text.slice(4)}` : text
-
 function bodyOf(values: Values, code: string | null): SaveCustomer {
   const text = (it: string) => it.trim() || null
   const country = values.country.trim().toUpperCase()
@@ -45,7 +42,7 @@ function bodyOf(values: Values, code: string | null): SaveCustomer {
     name: text(values.name),
     address: text(values.address),
     city: text(values.city),
-    postal_code: text(postalCode(values.postal_code.trim(), country)),
+    postal_code: text(country === 'PT' ? fullPostalCode(values.postal_code.trim()) : values.postal_code),
     country: country || null,
     is_taxable_person: values.buysAs === 'unknown' ? null : values.buysAs === 'company',
   }

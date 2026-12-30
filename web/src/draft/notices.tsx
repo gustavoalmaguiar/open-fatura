@@ -3,6 +3,7 @@
 // what is missing.
 import { usePlaceOf } from '../company/place.tsx'
 import { Button } from '../parts/button.tsx'
+import { ContactFor } from '../parts/contact.tsx'
 import { Notice, Refused, type Refusal } from '../parts/problem.tsx'
 import { t } from '../texts/index.ts'
 import { Conflict, whoChanged } from './conflict.tsx'
@@ -42,6 +43,7 @@ export function Notices({ draft, state, refusal, cannotReview, shown, onReview, 
       {saving.is === 'waiting' && (
         <Notice look="bad">
           <p>{t.draft.waiting(saving.problem?.code ?? null)}</p>
+          <ContactFor refusal={saving.problem} />
           <p className="actions">
             <Button onClick={() => void draft.saver.retry()}>{t.common.retry}</Button>
           </p>

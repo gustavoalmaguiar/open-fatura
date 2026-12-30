@@ -48,6 +48,9 @@ export class Shelf implements Pending {
   /** What the page of a document has to say when someone arrives there. */
   arrival: { id: string; how: HowItWentOut | 'already_issued' | 'cancelled' } | null = null
 
+  /** What was just saved of what the company says of itself, for its page to say it, and the revision that it has since then. */
+  saved: { part: 'name' | 'kind' | 'registration'; isAddress: boolean; revision: number } | null = null
+
   /** What was written about payments that have no receipt yet, for whoever comes back. The server keeps no drafts of them. */
   readonly payments = new Map<string, Payment>()
   /** The invoices of which only a part came in and still has no receipt, with the one that is for it. Nobody else knows of it. */

@@ -110,7 +110,7 @@ export function Cancelling<Body extends { cancellation: Cancellation | null }>(p
     }
     if (outcome.is === 'not_asked') {
       if (outcome.why === 'silent') setRefusal({ problem: null })
-      if (outcome.why === 'unavailable') setRefusal({ problem: null, text: text.unavailable })
+      if (outcome.why === 'unavailable') setRefusal({ problem: null, isUnavailable: true, text: text.unavailable })
       return
     }
     const { problem } = outcome

@@ -27,9 +27,9 @@ async fn the_tables_come_first() {
     };
     let reason = refused(outside.clone()).await;
     assert!(reason.contains("open-fatura migrate"), "{reason}");
-    update(&outside.database).await.unwrap();
+    assert!(!update(&outside.database).await.unwrap());
     // Again changes nothing.
-    update(&outside.database).await.unwrap();
+    assert!(update(&outside.database).await.unwrap());
     let reason = refused(outside.clone()).await;
     assert!(reason.contains("open-fatura create-company"), "{reason}");
     common::Company::new(&postgres, 1).await;

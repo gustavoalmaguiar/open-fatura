@@ -5,12 +5,13 @@
 
 mod common;
 
-use common::{ADMIN, Company, IssueAsSeen, OWNER, Server, Setup, Signing, setup};
+use common::{ADMIN, Company, IssueAsSeen, OWNER, Server, Setup, Signing, checker, setup};
 use open_fatura_servidor::{
     CancelReceiptRequest, CheckError, Document, IssueError, NewSeries, ReceiptContent,
     ReceiptContentLine, ReceiptContentPayment, ReceiptRequest, ReceiptWarning, create_series,
 };
 use sqlx::{AssertSqlSafe, Executor, PgConnection};
+use std::sync::Arc;
 use uuid::Uuid;
 
 /// The rows that a test adds, to take them away before the next ones.
@@ -121,6 +122,40 @@ async fn found_after(it: &Setup, admin: &mut PgConnection, change: &str) -> Vec<
         .await
         .unwrap();
     assert_eq!(stopped, problems);
+    // Whoever makes the program reads the same, whatever is in the tables. These series weren't made by the command, that
+    // also writes in the log how each one was created.
+    let logged = format!(
+        "insert into audit_log (company_id, action, details)
+         select '{id}', 'created a series',
+             jsonb_build_object('series_id', s.id, 'kind', coalesce(s.kind, 'FT'), 'code', s.code)
+         from series s where s.company_id = '{id}'
+         returning id::text",
+        id = it.company.id
+    );
+    let logged: Vec<String> = sqlx::query_scalar(AssertSqlSafe(logged))
+        .fetch_all(&mut *admin)
+        .await
+        .unwrap();
+    let described = it.checker.describe(it.company.id, "599999993", 40).await;
+    let told = described
+        .unwrap()
+        .map_or(Vec::new(), |it| it.check.problems);
+    // One without a kind isn't as in that log, which wasn't there for the check.
+    let is_of_that_log = |it: &Option<String>| {
+        let text = it
+            .as_ref()
+            .filter(|it| it.ends_with(" isn't as it was created"));
+        text.is_some_and(|it| !problems.contains(it))
+    };
+    let told = told.into_iter().map(|it| it.said.text);
+    let told: Vec<_> = told.filter(|it| !is_of_that_log(it)).collect();
+    let expected: Vec<_> = problems.iter().cloned().map(Some).collect();
+    assert_eq!(told, expected, "{problems:?}");
+    sqlx::query("delete from audit_log where id::text = any($1)")
+        .bind(logged)
+        .execute(&mut *admin)
+        .await
+        .unwrap();
     problems
 }
 
@@ -857,4 +892,75 @@ async fn finds_payments_without_a_document() {
         let add = copy(table, "true", &with);
         finds(&it, &mut admin, &add, "", &[&expected]).await;
     }
+}
+
+/// The pages themselves, in the disk, and every table that the account of the checks reads, also the next ones that someone
+/// adds. Whatever is lost, it never looks complete.
+#[tokio::test]
+async fn a_lost_page_of_any_table_is_told() {
+    let (mut it, _) = receipts().await;
+    let stopped = "insert into integrity_failures (company_id, problem)
+            select id, 'FT A/1: the content isn''t the one that was issued' from companies;
+        insert into audit_log (company_id, action, details)
+            select company_id, 'created a series', jsonb_build_object('series_id', id, 'kind', kind, 'code', code)
+            from series";
+    let mut admin = it.server.connect(ADMIN).await;
+    admin.execute(stopped).await.unwrap();
+    let describe = async |it: &Setup| it.checker.describe(it.company.id, "599999993", 40).await;
+    let whole = describe(&it).await.unwrap().unwrap();
+    assert!(whole.check.is_whole && whole.unread.is_empty(), "{whole:?}");
+    let tables: Vec<(String, String)> = {
+        let tables = "select c.relname::text, pg_relation_filepath(c.oid) from pg_class c
+            where c.relnamespace = 'public'::regnamespace and c.relkind = 'r' and exists (
+                select from pg_attribute a where a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped
+                    and has_column_privilege('open_fatura_checks', c.oid, a.attnum, 'select')
+            ) order by 1";
+        sqlx::query_as(tables).fetch_all(&mut admin).await.unwrap()
+    };
+    for known in [
+        "document_lines",
+        "document_sheets",
+        "receipt_lines",
+        "receipts",
+    ] {
+        assert!(tables.iter().any(|it| it.0 == known), "{known}");
+    }
+    for (table, file) in tables {
+        it.checker.close().await;
+        it.server.stop();
+        let file = it.server.folder().join("data").join(file);
+        let before = std::fs::read(&file).unwrap();
+        // One that is empty also gets a page.
+        let lost = vec![7; before.len().max(8192)];
+        std::fs::write(&file, lost).unwrap();
+        it.server.restart();
+        it.checker = Arc::new(checker(&it.server, it.signing.key()).await);
+        let described = describe(&it).await;
+        match described {
+            // Then nobody can know if it's stopped, and nothing is written.
+            Err(_) => assert_eq!(table, "integrity_failures"),
+            Ok(described) => {
+                let described = described.unwrap();
+                assert!(
+                    described.unread.contains(&table),
+                    "{table}: {:?}",
+                    described.unread
+                );
+                assert!(!described.check.is_whole, "{table}");
+                // Without the log, nobody knows the name of a series, so it isn't told.
+                let mut problems = described.check.problems.iter();
+                assert!(
+                    problems.all(|it| it.said.text.is_some() || table == "audit_log"),
+                    "{table}: {:?}",
+                    described.check
+                );
+            }
+        }
+        it.checker.close().await;
+        it.server.stop();
+        std::fs::write(&file, before).unwrap();
+        it.server.restart();
+        it.checker = Arc::new(checker(&it.server, it.signing.key()).await);
+    }
+    assert_eq!(describe(&it).await.unwrap().unwrap().check, whole.check);
 }

@@ -106,7 +106,7 @@ Sem o passo 3, o teste `the_files_of_the_screens_are_up_to_date` falha.
 - **`vat_percent` a `null`** é uma venda para outro país, cuja taxa o programa não conhece. O ecrã pede-a.
 - **`ended_exemption`** é um motivo de isenção que a lei já não tem na data do rascunho. Só vem quando é por causa dele que a proposta muda, ou que não há nenhuma. Não vem em `vat_options`, onde só pode ficar o que diz a outra origem. O ecrã diz qual era.
 - **Se a unidade do artigo mudar**, o preço da venda anterior não se propõe, porque uma hora não é um dia. O da ficha apaga-se ao gravar, a não ser que a pessoa escreva outro ao mesmo tempo. A resposta traz o que saiu em `dropped_price`, e o ecrã diz: "O preço de 60 € era por hora, e foi retirado. Escreva o novo."
-- **A ficha recusa os motivos que dependem de quem compra** (`depends_on_customer`): a autoliquidação, as vendas para fora do país e as regras do artigo 6.º do Código do IVA. Senão, propunham-se também a um consumidor final. Escolhem-se na linha, e a partir daí vêm da última venda.
+- **A ficha recusa os motivos que dependem de quem compra** (`depends_on_customer`): a autoliquidação, as vendas para fora do país e as regras do artigo 6.º do Código do IVA. Senão, propunham-se também a um consumidor final. Escolhem-se na linha, e a partir daí vêm da última venda. Quais são vem em `depends_on_customer`, em cada motivo de `tax.ts`: o ecrã só propõe guardar os outros na ficha.
 - **Se o dia mudar depois**, a taxa também pode mudar. O ecrã pede outra vez a proposta, ou calcula a taxa com a mesma tabela. O que a pessoa já escreveu fica como está.
 - **Em `saveProduct`, `usual` a `null` deixa tudo como está**, para um ecrã que não o mostre. Para apagar, cada campo vai a `null`.
 
@@ -526,8 +526,9 @@ Um pedido que já tinha começado pode acabar. Quem deixa de ser administrador, 
 
 Vários textos mandam falar com quem gere o programa. `getInstallation` diz quem é: um nome, um email e um telefone, ou só alguns deles. É o único sítio de onde os ecrãs o leem. Quem aloja [escreve-o na configuração](servidor-http.md#com-quem-falar), e `contact` é `null` se não o fez.
 
-- **Pede-se ao abrir a página, e guarda-se.** Quando fizer falta, pode já não haver rede. Se falhar, os textos ficam como se não houvesse contacto, e não se mostra nenhum erro.
+- **Pede-se ao abrir a página, e guarda-se.** Quando fizer falta, pode já não haver rede. Se falhar, os textos ficam como estão, e não se mostra nenhum erro.
 - **Não precisa de sessão nem de base de dados**, nem espera por lugar. Responde mesmo quando uma empresa não abre ou quando mais ninguém consegue entrar.
+- **Se não houver contacto** (`null`), aparece no lugar dele: "Se não sabe quem é, pergunte a quem lhe deu acesso." Nunca se diz enquanto não houver resposta, nem se ela falhar: aí ninguém sabe se há.
 - **Mostra-se uma só vez por página**, mesmo que dois textos mandem falar com essa pessoa. O `detail` das recusas não muda.
 
   | Onde | Quando |
@@ -628,7 +629,7 @@ O nome também o diz, porque o ficheiro sai do ecrã e pode chegar a quem nunca 
 - **Um `producer` tem um número por cada tipo de resíduo,** e tem de o pôr nas faturas ([Decreto-Lei n.º 152-D/2017](https://faolex.fao.org/docs/pdf/por215351.pdf), artigo 19.º, n.º 6, e [perguntas da APA](https://apambiente.pt/sites/default/files/_Residuos/FluxosEspecificosResiduos/FAQ_visible_fee_numero_registo_produtores.pdf)). A lista junta os tipos desse diploma (artigo 2.º, n.º 1) aos dos plásticos de utilização única, como os [toalhetes e os balões](https://apambiente.pt/sites/default/files/_Residuos/FluxosEspecificosResiduos/ERE/Plasticos_utilizacao_unica/faq_toalhetes_baloes.pdf). Um tipo novo acrescenta-se ao programa e ao contrato, sem mudar a base de dados.
 - **Em `self_care` ainda não há onde pedir o número:** a APA não abriu esse registo ([perguntas da APA](https://apambiente.pt/sites/default/files/_Residuos/FluxosEspecificosResiduos/Autocuidados/faq_autocuidados.pdf), C1). O ecrã aceita-o de quem já o tenha, mas não o exige nem diz que falta.
 - **O capital próprio volta a perguntar-se todos os anos.** Quase todas as sociedades apresentam as contas nos três meses a seguir ao fim do ano (artigo 65.º, n.º 5), por isso a partir de 1 de abril `equity_due` vem `true`, e até lá vale a resposta que havia. Quem responder o mesmo manda `confirms_equity`. Sem isso, mudar outro campo não rejuvenesce a resposta.
-- **Mudar o capital pede outra vez o capital próprio,** porque a pergunta é sobre metade dele. Se a resposta for a mesma e faltar `confirms_equity`, o servidor recusa com `capital_changed`, em `/particulars/equity`. O ecrã pergunta logo que a pessoa muda o capital, e lembra que ela também pode responder que ainda não sabe (`null`).
+- **Mudar o capital pede outra vez o capital próprio,** porque a pergunta é sobre metade dele. Se a resposta for a mesma e faltar `confirms_equity`, o servidor recusa com `capital_changed`, em `/particulars/equity`. O ecrã pergunta logo que a pessoa muda o capital, e lembra que ela também pode responder que ainda não sabe (`null`). Pergunta também outra vez se está todo pago: o servidor não o recusa, e `paid_in` a `null` dizia-o de um capital sobre o qual ninguém respondeu.
 - **Nenhum destes textos pode ter mais de uma linha,** nem caracteres que ninguém vê: são para ir no meio de uma linha do papel.
 - **A sede é a morada da empresa,** a de `changeCompany`. Quem tem a loja noutro sítio escreve lá a sede.
 - **Um campo que não é daquele tipo de empresa** é `not_of_this_kind`. O ecrã limpa-o quando a pessoa muda o tipo.
@@ -640,11 +641,12 @@ O nome também o diz, porque o ficheiro sai do ecrã e pode chegar a quem nunca 
 O ecrã destes campos tem de dizer, ao lado de cada um:
 
 - **Na conservatória e no capital:** que a resposta está na certidão permanente da empresa.
-- **No capital próprio:** que só vai aparecer nas faturas se for metade do capital social ou menos, e que é a lei que o manda. Tem três respostas: mais de metade, metade ou menos, com o valor, e uma para quem ainda não sabe e vai perguntar ao contabilista. Esta última manda `null`.
-- **Nos registos:** uma resposta para quem não tem nenhum, que manda a lista vazia. Sem ela, fica por responder.
+- **Em quanto do capital já está pago:** que quem não sabe deixa o capital em branco e pergunta ao contabilista. `paid_in` não tem como dizer que ninguém sabe, porque o papel também não podia: um capital sozinho lê-se como todo pago. Com o capital em branco, o ecrã não pergunta quanto está pago nem pelo capital próprio, e diz antes que essa resposta também não se grava.
+- **No capital próprio:** que só vai aparecer nas faturas se for metade do capital social ou menos, e que é a lei que o manda. Tem três respostas: mais de metade, metade ou menos, com o valor, e uma para quem ainda não sabe, ou ainda não tem balanço, como uma empresa nova. Esta última manda `null`.
+- **Nos registos:** uma resposta para quem não tem nenhum, que manda a lista vazia. Sem ela, fica por responder. Retirar o único que havia não é essa resposta: manda `null`, e o ecrã volta a perguntar.
 - **No alojamento local:** que o nome é o que está no registo do estabelecimento. Quem tem vários junta um registo por cada um.
 - **Nos produtores:** que também o é quem embala o que vende, e quem traz de fora do país o que é o primeiro a vender cá, mesmo sem fabricar nada. Há muita gente que não o sabe.
-- **A quem deixou campos por preencher:** que a lei quer esses dados nas faturas de uma sociedade, e que a falta deles não impede ninguém de emitir. O aviso aparece se `kind` ou `registry` forem `null` e, onde há `equity`, também se `capital` ou `equity` o forem. Em nome individual, e nas outras entidades, a conservatória em branco não o faz aparecer.
+- **A quem deixou campos por preencher:** que a lei quer esses dados nas faturas de uma sociedade, e que a falta deles não impede ninguém de emitir. O aviso aparece se `kind` ou `registry` forem `null`, onde há `equity` também se `capital` o for, e numa sucursal também se `origin` o for. `equity` a `null` não o faz aparecer: é também a resposta de quem ainda não tem balanço. Nesse caso, a linha diz "Ainda sem balanço, ou por saber". Em nome individual, e nas outras entidades, a conservatória em branco não o faz aparecer.
 - **A quem diz que trabalha em nome individual, com um nome que acaba em "Lda." ou "S.A.":** que confirme os dois antes de gravar. O servidor aceita-os.
 
 **Mudar aqui não avisa as Finanças.** Depois de gravar um nome ou uma morada, o ecrã diz: "Esta mudança só fica no programa. Pode ter de a comunicar também às Finanças, e há prazos. Confirme com o seu contabilista." O ecrã não diz se é preciso, porque depende da empresa:

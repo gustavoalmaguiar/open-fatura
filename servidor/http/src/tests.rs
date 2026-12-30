@@ -8,6 +8,7 @@ mod commands;
 mod common;
 mod connected;
 mod starting;
+mod through;
 
 use crate::answer::{Answer, Failure};
 use crate::app::router;
