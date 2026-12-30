@@ -115,6 +115,17 @@ pub(crate) async fn require_new_password(
     Ok(Answer::nothing())
 }
 
+pub(crate) async fn change_company_email(
+    access: &Access,
+    asked: &Asked,
+) -> Result<Answer, Failure> {
+    let contract::ChangeCompanyEmail { email } = asked.body()?;
+    let (company, session, revision) = (asked.company()?, asked.session()?, read_revision(asked)?);
+    let changed = access.change_company_email(company, session, revision, email.as_deref());
+    let revision = changed.await.map_err(refused_here)?;
+    Answer::json(&contract::NewRevision { revision })
+}
+
 pub(crate) async fn change_company(access: &Access, asked: &Asked) -> Result<Answer, Failure> {
     let contract::ChangeCompany {
         name,

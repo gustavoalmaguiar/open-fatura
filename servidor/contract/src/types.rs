@@ -250,6 +250,12 @@ pub struct Company {
     pub address: String,
     pub city: String,
     pub postal_code: String,
+    /// Where the customers answer, when they get a document by email. `null` while nobody wrote it, and then nothing can be
+    /// sent. `ChangeCompanyEmail` changes it.
+    pub email: Option<String>,
+    /// Whoever changed it last, or took it away. The screen says it beside the address: whoever changes it gets the answers.
+    /// `null` if nobody ever did.
+    pub email_changed: Option<CompanyEmailChange>,
     /// Such as `Europe/Lisbon`. Documents have the local time of the company.
     pub time_zone: String,
     pub cash_vat: bool,
@@ -259,6 +265,14 @@ pub struct Company {
     pub stopped: bool,
     /// Documents aren't real invoices. The screens always have to say so.
     pub training: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct CompanyEmailChange {
+    pub user_code: String,
+    /// Seconds since 1970 (UTC).
+    pub at: i64,
 }
 
 /// What an administrator can change. Documents that were already issued stay as they are.
@@ -272,6 +286,17 @@ pub struct ChangeCompany {
     pub postal_code: String,
     /// `Europe/Lisbon`, `Atlantic/Madeira` or `Atlantic/Azores`.
     pub time_zone: String,
+}
+
+/// The screen says that this is where the customers answer. By itself, so that a screen that doesn't show it never erases
+/// it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(test, derive(Serialize, ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct ChangeCompanyEmail {
+    /// Only one. `null` to take it away.
+    #[serde(deserialize_with = "nullable")]
+    pub email: Option<String>,
 }
 
 /// Only the ones that are open.

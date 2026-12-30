@@ -233,6 +233,13 @@ async fn only_administrators_change_who_is_in_the_company() {
                     .await
                     .map(drop),
             ),
+            (
+                "email",
+                access
+                    .change_company_email(company, session, 1, Some("a@x.example"))
+                    .await
+                    .map(drop),
+            ),
         ] {
             let error = result.unwrap_err().to_string();
             assert!(error.starts_with(expected), "{what}: {error}");
@@ -1323,6 +1330,76 @@ async fn an_old_screen_puts_no_address_back() {
     );
 }
 
+/// Whoever changes it gets the answers of the customers.
+#[tokio::test]
+async fn only_an_administrator_says_where_the_customers_answer() {
+    let mut it = world().await;
+    let (company, chefe) = it.company("rita").await;
+    let access = Arc::clone(&it.access);
+    let card = access.company(company, &chefe).await.unwrap();
+    assert_eq!(
+        (card.revision, card.email, card.email_changed),
+        (1, None, None)
+    );
+    let first = Some("geral@empresa.example");
+    let change = |revision, email| access.change_company_email(company, &chefe, revision, email);
+    assert_eq!(change(1, first).await.unwrap(), 2);
+    // The first answer was lost.
+    assert_eq!(change(1, first).await.unwrap(), 2);
+    // An old screen doesn't put another one, and the other way around.
+    let other = Some("outra@empresa.example");
+    assert!(matches!(change(1, other).await, Err(AccessError::Changed)));
+    let old = access.change_company(company, &chefe, 1, DETAILS).await;
+    assert!(old.is_ok_and(|it| it == 2), "there was nothing to change");
+    let moved = CompanyDetails {
+        address: "Rua Inventada, 10",
+        ..DETAILS
+    };
+    let old = access.change_company(company, &chefe, 1, moved).await;
+    assert!(matches!(old, Err(AccessError::Changed)));
+    assert_eq!(
+        access
+            .change_company(company, &chefe, 2, moved)
+            .await
+            .unwrap(),
+        3
+    );
+    // Changing the rest leaves it there.
+    let card = access.company(company, &chefe).await.unwrap();
+    assert_eq!(card.email.as_deref(), first);
+    let who = |card: open_fatura_servidor::CompanyCard| card.email_changed.map(|(who, _)| who);
+    assert_eq!(who(card).as_deref(), Some("chefe"));
+
+    // Another recipient, or another header.
+    for wrong in [
+        "",
+        "geral",
+        "a@x.example, b@x.example",
+        "a@x.example\r\nBcc: b@x.example",
+        "-a@x.example",
+    ] {
+        match change(3, Some(wrong)).await {
+            Err(AccessError::Fields(problems)) => {
+                let told = (problems[0].field, problems[0].code.code());
+                assert_eq!(told, (Some("email"), "invalid_email"), "{wrong}");
+            }
+            other => panic!("{wrong}: {other:?}"),
+        }
+    }
+    assert_eq!(change(3, None).await.unwrap(), 4);
+    // Whoever takes it away is also someone to ask.
+    let card = access.company(company, &chefe).await.unwrap();
+    assert_eq!(card.email, None);
+    assert_eq!(who(card).as_deref(), Some("chefe"));
+    let log = "audit_log where action = 'changed the email of the company' and user_code = 'chefe'
+                   and details = '{}'";
+    assert_eq!(it.count(log).await, 2);
+    // Without the application in the way.
+    let wrong = "update companies set email = E'a@x.example\\nBcc: b@x.example'";
+    let mut admin = it.server.connect(common::ADMIN).await;
+    assert!(admin.execute(wrong).await.is_err());
+}
+
 /// One day these go in every document.
 #[tokio::test]
 async fn the_data_of_a_company_can_be_printed() {
@@ -2326,7 +2403,7 @@ async fn only_these_functions_see_how_people_sign_in() {
     for (role, expected) in [
         (
             APP,
-            "about_code about_session accept_invite change_company change_member change_password code_deadline \
+            "about_code about_session accept_invite change_company change_company_email change_member change_password code_deadline \
              company_people current_session end_session forget_old_access invite is_name_taken join_company \
              my_companies offer_recovery recover_access remove_member require_new_password sign_in \
              sign_in_parameters use_session withdraw_invitation",

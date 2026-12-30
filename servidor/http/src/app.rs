@@ -371,6 +371,7 @@ async fn answer(
             Request::ChangePassword => people::change_password(access, &asked).await,
             Request::GetCompany => documents::get_company(access, &asked).await,
             Request::ChangeCompany => company::change_company(access, &asked).await,
+            Request::ChangeCompanyEmail => company::change_company_email(access, &asked).await,
             Request::ListPeople => company::list_people(access, &asked).await,
             Request::InvitePerson => company::invite_person(access, &asked).await,
             Request::WithdrawInvitation => company::withdraw_invitation(access, &asked).await,
