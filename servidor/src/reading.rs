@@ -3,6 +3,7 @@
 //! was already issued. It changes nothing, except to stop a company whose document was changed.
 
 use crate::access::{Access, AccessError, Role, Session, begin_for};
+use crate::company_lines::CompanyLines;
 use crate::document::Issued;
 use crate::integrity::{Problem, Stored};
 use crate::issue::{IssueError, Issuer, refuse};
@@ -33,6 +34,8 @@ pub struct CompanyCard {
     /// Such as `Europe/Lisbon`.
     pub time_zone: String,
     pub particulars: Particulars,
+    /// The same, in the words of the paper.
+    pub lines: CompanyLines,
     /// The answer about the equity is of the balance of another year.
     pub equity_due: bool,
     /// Some open series is in the cash accounting scheme. The company itself can't be, because it also has
@@ -231,9 +234,12 @@ impl Access {
         )
         .fetch_one(&mut *tx)
         .await?;
+        let nif: String = row.try_get("nif")?;
+        let particulars = Particulars::of_row(&row)?;
         Ok(CompanyCard {
             revision: row.try_get("revision")?,
-            nif: row.try_get("nif")?,
+            lines: CompanyLines::new(&nif, &particulars),
+            nif,
             name: row.try_get("name")?,
             address: row.try_get("address")?,
             city: row.try_get("city")?,
@@ -244,7 +250,7 @@ impl Access {
                 .map(|Json(it)| it),
             email_is_from_a_copy: row.try_get("email_is_from_a_copy")?,
             time_zone: row.try_get("time_zone")?,
-            particulars: Particulars::of_row(&row)?,
+            particulars,
             equity_due: row.try_get("equity_due")?,
             cash_vat: row.try_get("cash_vat")?,
             role: Role::from_name(row.try_get("role")?)?,

@@ -44,7 +44,7 @@ const BRANCH: &str = "foreign_branch";
 
 /// What each producer puts in the market. There is a register for each one (Decreto-Lei n.º 152-D/2017, article 19(6), and
 /// Decreto-Lei n.º 78/2021, article 8-A). The tables take any, so another one is only added here and in the contract.
-const PRODUCER_OF: [&str; 13] = [
+pub(crate) const PRODUCER_OF: [&str; 13] = [
     "packaging",
     "electrical_equipment",
     "batteries",
@@ -61,10 +61,10 @@ const PRODUCER_OF: [&str; 13] = [
 ];
 
 /// Its papers also have its name (Decreto-Lei n.º 128/2014, article 17(2)).
-const LOCAL_LODGING: &str = "local_lodging";
+pub(crate) const LOCAL_LODGING: &str = "local_lodging";
 
 /// The ones that only have a number.
-const ACTIVITIES: [&str; 6] = [
+pub(crate) const ACTIVITIES: [&str; 6] = [
     "private_security",
     "construction",
     "real_estate",
