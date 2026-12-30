@@ -33,6 +33,7 @@ export const whoActs: Record<Code, Who> = {
   replacement_changed: 'person',
   needs_confirmation: 'person',
   series_closed: 'person',
+  series_before_certificate: 'person',
   company_stopped: 'installation',
   key_reused: 'installation',
   key_not_proved: 'installation',

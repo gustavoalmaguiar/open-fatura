@@ -39,6 +39,7 @@ const isEnough = {
   not_allowed: false,
   not_found: false,
   series_closed: false,
+  series_before_certificate: false,
   draft_deleted: false,
   invalid_draft: false,
   invalid_receipt: false,

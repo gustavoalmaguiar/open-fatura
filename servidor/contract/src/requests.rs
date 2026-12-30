@@ -509,7 +509,7 @@ requests! {
         body: (),
         answer: [200] DraftCheck,
         errors: [
-            SignedOut, OtherEntry, MustChangePassword, NotFound, DraftDeleted, DraftIssued, CompanyStopped
+            SignedOut, OtherEntry, MustChangePassword, NotFound, DraftDeleted, DraftIssued, SeriesBeforeCertificate, CompanyStopped
         ],
     }
     /// Asking again to issue the same draft is always safe: it gives the same document, and never makes
@@ -526,7 +526,7 @@ requests! {
         answer: [200] Document,
         errors: [
             SignedOut, OtherEntry, MustChangePassword, NotAllowed, NotFound, DraftDeleted, DraftChanged,
-            NeedsConfirmation, SeriesClosed, CompanyStopped, KeyReused, KeyNotProved, NoProducer,
+            NeedsConfirmation, SeriesClosed, SeriesBeforeCertificate, CompanyStopped, KeyReused, KeyNotProved, NoProducer,
             InvalidDraft, SigningUnavailable
         ],
     }
@@ -568,7 +568,7 @@ requests! {
         answer: [200] ReplacementCheck,
         errors: [
             SignedOut, OtherEntry, MustChangePassword, NotAllowed, NotFound, AlreadyReplaced,
-            CompanyStopped
+            SeriesBeforeCertificate, CompanyStopped
         ],
     }
     /// Issues the credit note for what is left of the wrong invoice and the new invoice, in this order, or none of
@@ -583,7 +583,7 @@ requests! {
         answer: [200] IssuedReplacement,
         errors: [
             SignedOut, OtherEntry, MustChangePassword, NotAllowed, NotFound, AlreadyReplaced,
-            ReplacementChanged, NeedsConfirmation, CompanyStopped, KeyReused, KeyNotProved, NoProducer,
+            ReplacementChanged, NeedsConfirmation, SeriesBeforeCertificate, CompanyStopped, KeyReused, KeyNotProved, NoProducer,
             InvalidReplacement, SigningUnavailable
         ],
     }
@@ -639,7 +639,7 @@ requests! {
         query: (),
         body: ReceiptContent,
         answer: [200] ReceiptCheck,
-        errors: [SignedOut, OtherEntry, MustChangePassword, NotFound, AlreadyIssued, CompanyStopped],
+        errors: [SignedOut, OtherEntry, MustChangePassword, NotFound, AlreadyIssued, SeriesBeforeCertificate, CompanyStopped],
     }
     /// The screen chooses the identifier when someone starts to write down what was received, and it's
     /// always the same one until there is a receipt. Asking again with the same content gives the same
@@ -654,7 +654,7 @@ requests! {
         answer: [200] Receipt,
         errors: [
             SignedOut, OtherEntry, MustChangePassword, NotAllowed, NotFound, AlreadyIssued, ReceiptChanged, NeedsConfirmation,
-            CompanyStopped, NoProducer, InvalidReceipt, SigningUnavailable, KeyReused, KeyNotProved
+            SeriesBeforeCertificate, CompanyStopped, NoProducer, InvalidReceipt, SigningUnavailable, KeyReused, KeyNotProved
         ],
     }
     /// The last issued comes first. The cancelled ones are also here, and say so.

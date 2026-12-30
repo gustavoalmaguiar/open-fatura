@@ -52,6 +52,8 @@ pub enum IssueError {
     NoProducer,
     /// A series isn't for training, or has a certificate. This version of the program knows no others.
     OnlyTraining,
+    /// The series is from before the program had a certificate, and nothing new goes there.
+    SeriesBeforeCertificate,
     /// Somebody deleted the draft, and it doesn't come back.
     DraftDeleted,
     /// Nobody chose the customer of the draft, not even a final consumer.
@@ -267,6 +269,9 @@ impl fmt::Display for IssueError {
             Self::SeriesClosed => f.write_str("the series is closed"),
             Self::NoProducer => f.write_str("this version doesn't say who makes it"),
             Self::OnlyTraining => f.write_str("this version only has series for training"),
+            Self::SeriesBeforeCertificate => {
+                f.write_str("the series is from before the certificate")
+            }
             Self::UnsupportedType(kind) => write!(f, "{kind} can't be issued yet"),
             Self::CannotCorrect(error) => error.fmt(f),
             Self::HasCorrections => f.write_str("the document has notes that still count"),

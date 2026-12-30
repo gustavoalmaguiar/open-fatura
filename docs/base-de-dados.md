@@ -58,7 +58,7 @@ Os documentos antigos ficam com o código de quem os emitiu.
 ## Proteções
 
 - **Só séries de formação, sem certificado.** `series.training` só aceita verdadeiro, e `series.certificate` só aceita `0`. Para emitir faturas reais, depois da certificação, é preciso uma migração nova.
-- **O que um documento diz de si vem da série, e não do programa que o imprime** (`servidor/src/mode.rs`): o aviso e a marca de formação, de quem são os dados do cabeçalho, e o certificado do QR e do SAF-T. A série guarda o certificado que o programa tinha quando a criou, e isso nunca muda. Assim, a 2.ª via repete o original (Despacho, 2.2.15). O programa só conhece um caso, a formação sem certificado: se alguém mudar a série na base de dados, nada se emite, imprime nem exporta.
+- **O que um documento diz de si vem da série, e não do programa que o imprime** (`servidor/src/mode.rs`): o aviso e a marca de formação, de quem são os dados do cabeçalho, e o certificado do QR. A série guarda o certificado que o programa tinha quando a criou, e isso nunca muda. Assim, a 2.ª via repete o original (Despacho, 2.2.15). O programa só conhece um caso, a formação sem certificado: se alguém mudar a série na base de dados, nada se emite, imprime nem exporta. O que falta está em [Antes de haver certificado](#antes-de-haver-certificado).
 - **Numeração sem falhas.** Um documento só entra se levar o número a seguir ao último da sua série, e é essa entrada que faz avançar a série. Vale para qualquer conta.
 - **Documentos que não mudam.** Um gatilho recusa alterar, apagar ou esvaziar as tabelas, seja qual for a conta. Outro recusa juntar linhas a um documento que já existe.
 - **IVA de caixa numa série própria.** As faturas deste regime "devem ter uma série especial" ([Decreto-Lei n.º 71/2013](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Decreto_Lei_71_2013.pdf), anexo, artigo 6.º, n.º 1). O regime é da série e não da empresa, porque há vendas que ficam de fora, como as feitas a consumidores (artigo 1.º, n.º 3). Escolher a série certa para cada venda fica para os ecrãs.
@@ -670,6 +670,16 @@ O primeiro PDF fica em `audit_log`, e um índice da base de dados recusa um segu
 **O que ninguém vê não se imprime.** Tabulações, marcas de direção e espaços que não partem a linha podem estar gravados, porque o SAF-T os aceita. O PDF tira-os ou troca-os por espaços normais. Um fim de linha também passa a espaço: uma descrição pode ter cem, e ocupava mais do que uma página.
 
 O texto dos clientes nunca é código, e o desenho não lê ficheiros, rede nem relógio. O ficheiro é um PDF/A-2a: traz as letras, não tem código (Decreto-Lei n.º 28/2019, artigo 29.º) e pode ser lido em voz alta. A lei não pede esse formato. O mesmo documento dá sempre os mesmos bytes.
+
+## Antes de haver certificado
+
+Hoje o programa só tem formação, e recusa tudo o resto. **A versão que vier a ter um certificado não pode sair sem isto:**
+
+- **O certificado de um documento é sempre o da série dele, e nunca o que o programa tem nesse dia.** Só emitir compara os dois: um documento novo precisa de uma série com o certificado do programa. Imprimir, exportar e conferir usam o da série. Se o número do certificado mudar um dia, as faturas verdadeiras de antes continuam a imprimir-se e a exportar-se, com o número que tinham. Hoje `Mode::of` recusa qualquer diferença também ao imprimir e ao exportar, porque só há um caso. Isso tem de mudar.
+- **Uma série de antes do certificado não pode impedir o SAF-T das outras.** Hoje uma só série que o programa não conheça impede o ficheiro da empresa inteira (`Mode::of_company`). O ficheiro das séries verdadeiras tem de sair, sem as de formação ou com o que a AT disser delas ([dúvida 6.6](duvidas-at.md)).
+- **Quem estava em formação precisa de séries novas.** Ao emitir ou validar numa antiga, a recusa é `series_before_certificate`: "Esta série é de antes do certificado. Crie outra para faturar." Já existe, mas hoje ninguém a recebe. As séries criam-se com um comando no servidor, por isso quem aloja tem de saber disto antes de atualizar.
+- **O cabeçalho das faturas verdadeiras é o da empresa**, e não o de quem produz o programa. O do SAF-T também.
+- **O nome do ficheiro e os avisos da exportação** têm de depender do certificado, e não de `training` ([servidor-http.md](servidor-http.md)).
 
 ## Medições
 

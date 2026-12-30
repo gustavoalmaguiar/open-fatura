@@ -19,17 +19,20 @@ pub(crate) enum Mode {
 }
 
 impl Mode {
-    /// From what the series says, and what the program has. All but training without a certificate is refused. So a program
-    /// that gets one starts by refusing its older series: a series never mixes both (2.3.3), and it may not be allowed to
-    /// print again what came before (2.3.4, docs/duvidas-at.md, 6.6).
+    /// From the series, and from the number that the program has now. All but training without a certificate is refused.
+    ///
+    /// Once there is a certificate, only a new document compares the two numbers, because a series never mixes them (2.3.3).
+    /// Whatever was already issued goes by the number of its series, and never by the one that the program has by then.
+    /// What else has to change is in docs/base-de-dados.md.
     fn of(training: bool, certificate: i16, program: u16) -> Result<Self, IssueError> {
         match (training, certificate, program) {
             (true, 0, 0) => Ok(Self::Training),
+            (true, 0, _) => Err(IssueError::SeriesBeforeCertificate),
             _ => Err(IssueError::OnlyTraining),
         }
     }
 
-    /// Neither of the two ever changes, so nobody has to lock the series.
+    /// For a new document. Neither of the two ever changes, so nobody has to lock the series.
     pub async fn of_series(tx: &mut PgConnection, series: Uuid) -> Result<Self, IssueError> {
         let (training, certificate) = sqlx::query_as(
             "select training, certificate from series where company_id = current_company() and id = $1",
@@ -40,6 +43,14 @@ impl Mode {
         Self::of(training, certificate, CERTIFICATE)
     }
 
+    /// For one that was already issued. Another series wouldn't help whoever asks for it.
+    pub async fn of_issued(tx: &mut PgConnection, series: Uuid) -> Result<Self, IssueError> {
+        match Self::of_series(tx, series).await {
+            Err(IssueError::SeriesBeforeCertificate) => Err(IssueError::OnlyTraining),
+            mode => mode,
+        }
+    }
+
     /// For a file with documents of all of them.
     pub async fn of_company(tx: &mut PgConnection) -> Result<Self, IssueError> {
         let all: Vec<(bool, i16)> = sqlx::query_as(
@@ -48,7 +59,7 @@ impl Mode {
         .fetch_all(tx)
         .await?;
         for (training, certificate) in all {
-            Self::of(training, certificate, CERTIFICATE)?;
+            Self::of(training, certificate, CERTIFICATE).map_err(|_| IssueError::OnlyTraining)?;
         }
         Ok(Self::Training)
     }
@@ -93,9 +104,14 @@ mod tests {
         for training in [true, false] {
             for series in [0, 1, 9999] {
                 for program in [0, 1, 9999] {
-                    let expected = training && series == 0 && program == 0;
                     let found = Mode::of(training, series, program);
-                    assert_eq!(found.is_ok(), expected, "{training}, {series}, {program}");
+                    let is_right = match (training, series, program) {
+                        (true, 0, 0) => matches!(found, Ok(Mode::Training)),
+                        // Whoever is issuing can create another series.
+                        (true, 0, _) => matches!(found, Err(IssueError::SeriesBeforeCertificate)),
+                        _ => matches!(found, Err(IssueError::OnlyTraining)),
+                    };
+                    assert!(is_right, "{training}, {series}, {program}: {found:?}");
                 }
             }
         }

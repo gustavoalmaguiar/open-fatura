@@ -314,7 +314,7 @@ impl Issuer {
             Ok(paper) => paper,
             Err(problem) => return Err(refuse(tx, company, problem).await?),
         };
-        let mode = Mode::of_series(&mut tx, paper.series()).await?;
+        let mode = Mode::of_issued(&mut tx, paper.series()).await?;
         // A recovered one has to say `Cópia do documento original - FTD FT A/6` (Despacho n.º 8632/2014, 2.2.10), and
         // whatever is about it has the number of the original (2.5.7). Nothing here writes that yet, and what the
         // original says never changes. So nothing comes out until then.
