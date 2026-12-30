@@ -2322,7 +2322,12 @@ SABOTAGES = [
     ("a stopped company is asked about the rates", "servidor/migrations/0045_review_rates.sql", "            where company_id = current_company() and closed_at is null\n", "            where false\n", ["--test", "records"]),
     ("whoever loses the role half way gets an internal error", "servidor/migrations/0045_review_rates.sql", ", constraint = 'needs_an_administrator'", "", ["--test", "records"]),
     ("the screens never hear of the rates", "servidor/http/src/documents.rs", "rates_to_review: company.rates_to_review,", "rates_to_review: None,", ["--lib"]),
-    ("older tables look ready", "servidor/src/lib.rs", "const LAST_MADE: &str = \"check_closing_report()\";", "const LAST_MADE: &str = \"erase_sent_address(uuid, boolean)\";", ["--test", "migrating"]),
+    ("a real series doesn't need a certificate", "servidor/migrations/0050_real_series.sql", "check (training or certificate > 0)", "check (true)", ["-p", "open-fatura-servidor", "--test", "protections"]),
+    ("a negative number passes for a certificate", "servidor/migrations/0050_real_series.sql", "certificate > 0", "certificate <> 0", ["-p", "open-fatura-servidor", "--test", "protections"]),
+    ("the tables look ready before the last rule", "servidor/src/lib.rs", "conname = $1 and conrelid = to_regclass('series') and convalidated", "true", ["-p", "open-fatura-servidor", "--test", "migrating"]),
+    ("the rule of another table makes the tables look ready", "servidor/src/lib.rs", "and conrelid = to_regclass('series') and convalidated", "and convalidated", ["-p", "open-fatura-servidor", "--test", "migrating"]),
+    ("a rule that nobody checked makes the tables look ready", "servidor/src/lib.rs", "and conrelid = to_regclass('series') and convalidated", "and conrelid = to_regclass('series')", ["-p", "open-fatura-servidor", "--test", "migrating"]),
+    ("older tables look ready", "servidor/src/lib.rs", "const LAST_MADE: &str = \"series_real_with_certificate\";", "const LAST_MADE: &str = \"check_closing_report()\";", ["--test", "migrating"]),
     # By email
     ("a test goes to the customer", "servidor/src/sending.rs", "let to = if facts.training {", "let to = if false {", ["-p", "open-fatura-servidor", "--test", "sending"]),
     ("the database lets a test go to the customer", "servidor/migrations/0047_sent_emails.sql", "    if new.is_test then\n", "    if false then\n", ["-p", "open-fatura-servidor", "--test", "sending"]),

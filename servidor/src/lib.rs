@@ -121,7 +121,7 @@ use sqlx::migrate::{MigrateError, Migration, MigrationType, Migrator};
 use sqlx::{PgConnection, SqlSafeStr};
 
 /// Never change a migration that is already in `main`. Add another one.
-const MIGRATIONS: [(i64, &str, &str); 48] = [
+const MIGRATIONS: [(i64, &str, &str); 49] = [
     (1, "tables", include_str!("../migrations/0001_tables.sql")),
     (2, "issue", include_str!("../migrations/0002_issue.sql")),
     (3, "cancel", include_str!("../migrations/0003_cancel.sql")),
@@ -302,17 +302,33 @@ const MIGRATIONS: [(i64, &str, &str); 48] = [
         "failure reports",
         include_str!("../migrations/0048_failure_reports.sql"),
     ),
+    (
+        50,
+        "real series",
+        include_str!("../migrations/0050_real_series.sql"),
+    ),
 ];
 
-/// Something that only the last migration makes. Whoever adds a migration changes this too, and
-/// `only_the_last_migration_makes_the_tables_ready` in `tests/migrating.rs` fails until then.
-const LAST_MADE: &str = "check_closing_report()";
+/// Something that only the last migration makes: a function with its arguments, or the name of a rule of `series`. Whoever adds
+/// a migration changes this too, and `only_the_last_migration_makes_the_tables_ready` in `tests/migrating.rs` fails until then.
+const LAST_MADE: &str = "series_real_with_certificate";
 
 /// Whether [`migrate`] already ran with this version. Any account can ask, because the ones that the
 /// application uses can't read which migrations ran.
 pub async fn is_migrated(connection: &mut PgConnection) -> Result<bool, sqlx::Error> {
-    sqlx::query_scalar("select to_regprocedure($1) is not null")
-        .bind(LAST_MADE)
+    is_made(connection, LAST_MADE).await
+}
+
+/// Whether the tables have this function, or this rule of `series`. Only for [`is_migrated`] and its tests.
+#[doc(hidden)]
+pub async fn is_made(connection: &mut PgConnection, name: &str) -> Result<bool, sqlx::Error> {
+    let is_made = "select to_regprocedure($1) is not null
+        or exists (
+            select from pg_constraint
+            where conname = $1 and conrelid = to_regclass('series') and convalidated
+        )";
+    sqlx::query_scalar(is_made)
+        .bind(name)
         .fetch_one(connection)
         .await
 }

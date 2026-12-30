@@ -2337,7 +2337,8 @@ async fn nothing_comes_out_of_a_series_that_is_not_for_training() {
     let receipt = it.receive(&[(&invoice, "10.00")], |_| ()).await;
     let mut admin = it.it.server.connect(ADMIN).await;
     let without_rules = "set session_replication_role = replica;
-        alter table series drop constraint series_only_for_training, drop constraint series_without_certificate";
+        alter table series drop constraint series_only_for_training, drop constraint series_without_certificate,
+            drop constraint series_real_with_certificate";
     admin.execute(sqlx::raw_sql(without_rules)).await.unwrap();
     // Without a sheet to compare, so that only this refuses them.
     for (one, name) in [("document", "FT A/1"), ("receipt", "RG R/1")] {
@@ -2426,7 +2427,8 @@ async fn a_paper_for_training_is_not_of_another_series() {
     let company = it.it.company.id;
     let mut admin = it.it.server.connect(ADMIN).await;
     let without_rules = "set session_replication_role = replica;
-        alter table series drop constraint series_only_for_training, drop constraint series_without_certificate";
+        alter table series drop constraint series_only_for_training, drop constraint series_without_certificate,
+            drop constraint series_real_with_certificate";
     admin.execute(sqlx::raw_sql(without_rules)).await.unwrap();
     for change in ["training = false", "certificate = 1"] {
         let change = format!("update series set {change}");
@@ -2461,7 +2463,8 @@ async fn nothing_new_is_about_a_document_of_another_certificate() {
     let mut admin = it.it.server.connect(ADMIN).await;
     let change = format!(
         "set session_replication_role = replica;
-         alter table series drop constraint series_only_for_training, drop constraint series_without_certificate;
+         alter table series drop constraint series_only_for_training, drop constraint series_without_certificate,
+            drop constraint series_real_with_certificate;
          update series set certificate = 1 where id = '{}'",
         company.series[1]
     );

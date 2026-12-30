@@ -323,6 +323,41 @@ async fn only_training_series_exist() {
     .await;
 }
 
+/// The other two rules go away once the program is certified, and then only this one keeps a real series from being created
+/// without a certificate. The numbers are only examples.
+#[tokio::test]
+async fn a_real_series_always_has_a_certificate() {
+    let server = two_companies().await;
+    let mut admin = server.connect(ADMIN).await;
+    let without = "alter table series drop constraint series_only_for_training,
+        drop constraint series_without_certificate";
+    admin.execute(without).await.unwrap();
+    let rule = "series_real_with_certificate";
+    for role in [OWNER, ADMIN] {
+        let mut connection = server.connect(role).await;
+        let series = |code: &str, training: bool, certificate: i16| {
+            format!(
+                "insert into series (company_id, kind, code, validation_code, training, certificate)
+                 values ('{{C}}1', 'FT', '{role}.{code}', '{code}00000{}', {training}, {certificate})",
+                role.len()
+            )
+            .replace("open_fatura_", "")
+        };
+        // Real ones.
+        refused(&mut connection, &series("AAA", false, 0), rule).await;
+        refused(&mut connection, &series("AAA", false, -1), rule).await;
+        accepted(&mut connection, &series("BBB", false, 1)).await;
+        // The ones for training, before the certificate and after it.
+        accepted(&mut connection, &series("CCC", true, 0)).await;
+        accepted(&mut connection, &series("DDD", true, 1)).await;
+    }
+    // Nor does one become real, even for whoever turns off what keeps a series from changing.
+    let off = "set session_replication_role = replica";
+    admin.execute(off).await.unwrap();
+    let change = "update series set training = false where id = '{C}3'";
+    refused(&mut admin, change, rule).await;
+}
+
 /// Despacho n.º 8632/2014, 1.6.
 #[tokio::test]
 async fn documents_take_the_next_number_of_their_series() {
