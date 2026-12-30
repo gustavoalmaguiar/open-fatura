@@ -2,9 +2,11 @@
 //! What was already received for a sale that is still a draft. An invoice-receipt is an invoice that says it was paid, so
 //! it only fits when the sale and the payment are of the same day (AT, frequently asked questions 5813 and 5855).
 
+use crate::document::{Document, DocumentWithholding};
 use crate::problem::{FieldProblem, ProblemCode, amount, date, storable};
 use crate::receipt::{
-    LONGEST, MECHANISMS, ReceiptProblemCode, WITHHOLDINGS, cents, wrong_date, wrong_law,
+    LONGEST, MECHANISMS, ReceiptPayment, ReceiptProblemCode, WITHHOLDINGS, cents, wrong_date,
+    wrong_law,
 };
 use open_fatura_motor::Decimal;
 use open_fatura_motor::saft::InvoiceType;
@@ -141,6 +143,33 @@ impl Paid {
         Ok(())
     }
 
+    /// What goes to the document, once nothing is wrong. It always says how much and when.
+    pub(crate) fn as_issued(&self, date: &str, to_receive: Option<Decimal>) -> Option<Issued> {
+        let amount = |it: &Option<String>| match it {
+            Some(amount) => cents(amount).ok(),
+            None => to_receive,
+        };
+        let payments = self.payments.iter().map(|it| {
+            Some(ReceiptPayment {
+                mechanism: it.mechanism.clone()?,
+                amount: amount(&it.amount)?.to_string(),
+                date: it.date.clone().unwrap_or_else(|| date.to_string()),
+            })
+        });
+        let withholdings = self.withholdings.iter().map(|it| {
+            Some(DocumentWithholding {
+                kind: it.kind.clone()?,
+                description: it.description.clone()?,
+                amount: cents(it.amount.as_deref()?).ok()?.to_string(),
+            })
+        });
+        Some(Issued {
+            payments: payments.collect::<Option<_>>()?,
+            withholdings: withholdings.collect::<Option<_>>()?,
+            waives_withholding: self.waives_withholding.then_some(true),
+        })
+    }
+
     /// What keeps the document from being issued, and what may be a mistake.
     pub(crate) fn examine(&self, sale: &Sale<'_>) -> Examined {
         let mut found = Found::default();
@@ -186,14 +215,29 @@ impl Paid {
         let late = (1..).zip(&self.payments);
         let late = late.filter(|(_, it)| are_days_right && is_late(it));
         let earlier = FieldProblem::new(ProblemCode::PaidEarlier, "payments.date");
+        let late = late.map(|(line, _)| earlier.clone().in_line(line));
+        let both = FieldProblem::new(ProblemCode::WithheldAndWaived, "waives_withholding");
+        let has_both = self.waives_withholding
+            && withholds_income(self.withholdings.iter().filter_map(|it| it.kind.as_deref()));
         Examined {
             problems: found.0,
-            warnings: late
-                .map(|(line, _)| earlier.clone().in_line(line))
-                .collect(),
+            warnings: late.chain(has_both.then_some(both)).collect(),
             to_receive: left.filter(|it| *it > Decimal::ZERO),
         }
     }
+}
+
+/// Whether one of these taxes is the one that the words of article 101-B(2) waive. Stamp duty isn't.
+pub(crate) fn withholds_income<'a>(mut kinds: impl Iterator<Item = &'a str>) -> bool {
+    kinds.any(|it| it != "IS")
+}
+
+/// What an invoice-receipt says of how it was paid.
+#[derive(Debug, Default)]
+pub(crate) struct Issued {
+    pub(crate) payments: Vec<ReceiptPayment>,
+    pub(crate) withholdings: Vec<DocumentWithholding>,
+    pub(crate) waives_withholding: Option<bool>,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -203,6 +247,105 @@ pub(crate) struct Examined {
     /// What the payments of an invoice-receipt have to add up to, which is also how much a payment without an amount is.
     /// `None` while nobody can tell, and if there is nothing left.
     pub(crate) to_receive: Option<Decimal>,
+}
+
+/// How many documents of the customer it looks at, and as many receipts.
+const LATEST: i64 = 200;
+
+/// The same money may already be somewhere else. Nobody asks it of a final consumer: two sales that are the same on the
+/// same day are normal in a shop.
+pub(crate) async fn same_money(
+    tx: &mut PgConnection,
+    document: &Document,
+) -> Result<Vec<FieldProblem>, sqlx::Error> {
+    let Some(customer) = document
+        .customer_id
+        .filter(|_| !document.payments.is_empty())
+    else {
+        return Ok(Vec::new());
+    };
+    // The customer owes an invoice of the same amount, and this may be the money of that one. Then the sale would be
+    // invoiced twice, with the VAT too. Nobody else issues in the series while this looks, so both only see the last ones
+    // of the customer.
+    let owed: Option<String> = sqlx::query_scalar(
+        "with latest as materialized (
+             select d.id, d.document_number, d.gross, d.saved_at from documents d
+             where d.company_id = current_company() and d.customer_id = $1
+             order by d.saved_at desc, d.series_id desc, d.number desc limit $3
+         )
+         select d.document_number from latest d cross join lateral document_balance(d.id) b
+         where d.document_number ~ '^(FT|ND) ' and d.gross >= $2::text::numeric
+             and b.outstanding = $2::text::numeric
+             and not exists (
+                 select from cancellations c
+                 where c.company_id = current_company() and c.document_id = d.id
+             )
+         order by d.saved_at desc, d.id limit 1",
+    )
+    .bind(customer)
+    .bind(&document.gross)
+    .bind(LATEST)
+    .fetch_optional(&mut *tx)
+    .await?;
+    // Another one that still counts, with the same money on the same day.
+    let received: Vec<_> = document.payments.iter().map(|it| &it.amount).collect();
+    let days: Vec<_> = document.payments.iter().map(|it| &it.date).collect();
+    let repeated: Option<String> = sqlx::query_scalar(
+        "with documents_of as materialized (
+             select d.id, d.document_number, d.system_entry_date, d.saved_at from documents d
+             where d.company_id = current_company() and d.customer_id = $1
+             order by d.saved_at desc, d.series_id desc, d.number desc limit $4
+         ),
+         receipts_of as materialized (
+             select r.id, r.document_number, r.system_entry_date, r.saved_at from receipts r
+             where r.company_id = current_company() and r.customer_id = $1
+             order by r.saved_at desc, r.series_id desc, r.number desc limit $4
+         ),
+         -- One at a time, or Postgres could read every payment of the company.
+         others as (
+             select d.document_number, d.system_entry_date, d.saved_at, p.amount, p.same_day
+             from documents_of d cross join lateral (
+                 select sum(p.amount) as amount,
+                     bool_or(p.date = any($3::text[]::date[])) as same_day
+                 from document_payments p
+                 where p.company_id = current_company() and p.document_id = d.id
+             ) p
+             where not exists (
+                 select from cancellations c
+                 where c.company_id = current_company() and c.document_id = d.id
+             )
+             union all
+             select r.document_number, r.system_entry_date, r.saved_at, p.amount, p.same_day
+             from receipts_of r cross join lateral (
+                 select sum(p.amount) as amount,
+                     bool_or(p.date = any($3::text[]::date[])) as same_day
+                 from receipt_payments p
+                 where p.company_id = current_company() and p.receipt_id = r.id
+             ) p
+             where not exists (
+                 select from receipt_cancellations c
+                 where c.company_id = current_company() and c.receipt_id = r.id
+             )
+         )
+         select document_number || ' ' || to_char(system_entry_date, 'HH24:MI') from others
+         where same_day and amount = (select sum(a::numeric) from unnest($2::text[]) a)
+         order by saved_at desc, document_number limit 1",
+    )
+    .bind(customer)
+    .bind(received)
+    .bind(days)
+    .bind(LATEST)
+    .fetch_optional(tx)
+    .await?;
+    let told = |code, value: Option<String>| {
+        value.map(|value| FieldProblem {
+            value: Some(value),
+            ..FieldProblem::new(code, "payments")
+        })
+    };
+    let owed = told(ProblemCode::MayPayInvoice, owed);
+    let repeated = told(ProblemCode::RepeatedPayment, repeated);
+    Ok(owed.into_iter().chain(repeated).collect())
 }
 
 #[derive(Default)]
@@ -427,7 +570,7 @@ mod tests {
             Paid {
                 payments: vec![payment("TB", None, None)],
                 waives_withholding: true,
-                ..with_tax
+                withholdings: vec![withheld("IS", "17.3.4", "23")],
             },
         ] {
             let examined = right.examine(&sale());
@@ -451,6 +594,26 @@ mod tests {
         };
         let over = one("paid_too_much", 0, "payments", Some("0.01"));
         assert_eq!(problems(&all_kept, &sale()), [over]);
+    }
+
+    /// It can still go: a part can be the reimbursement of expenses.
+    #[test]
+    fn warns_of_tax_that_was_withheld_and_waived() {
+        let told = |kind, waives_withholding| {
+            let both = Paid {
+                withholdings: vec![withheld(kind, LAW, "23")],
+                waives_withholding,
+                ..paid(vec![cash("100")])
+            };
+            let warnings = both.examine(&sale()).warnings;
+            let warnings = warnings.into_iter().map(|it| (it.code, it.field));
+            warnings.collect::<Vec<_>>()
+        };
+        let both = (ProblemCode::WithheldAndWaived, Some("waives_withholding"));
+        assert_eq!(told("IRS", true), [both]);
+        assert_eq!(told("IRC", true), [both]);
+        assert_eq!(told("IS", true), []);
+        assert_eq!(told("IRS", false), []);
     }
 
     #[test]

@@ -20,7 +20,8 @@ pub struct FieldProblem {
     /// [`ProblemCode::TooShort`], the first day in [`ProblemCode::DateBeforeLast`], and the characters
     /// in [`ProblemCode::CannotPrint`], the notes in [`ProblemCode::DebitNotesStay`], how much in
     /// [`ProblemCode::BaseMoves`], [`ProblemCode::VatDoesNotFit`], [`ProblemCode::PaidTooLittle`] and
-    /// [`ProblemCode::PaidTooMuch`], and what would go in that field in [`ProblemCode::UnusualVatRate`].
+    /// [`ProblemCode::PaidTooMuch`], which one it is in [`ProblemCode::MayPayInvoice`] and
+    /// [`ProblemCode::RepeatedPayment`], and what would go in that field in [`ProblemCode::UnusualVatRate`].
     pub value: Option<String>,
 }
 
@@ -142,6 +143,8 @@ pub enum ProblemCode {
     DebitNotesStay,
     /// The invoice has receipts, and another one can't take them yet.
     ReceiptsStay,
+    /// The invoice to replace is an invoice-receipt, and nobody can say yet how the new one was paid.
+    InvoiceReceiptStays,
     /// Another invoice would say the same about the customer.
     SameCustomer,
     /// Units came back for less than they cost, and an invoice can't have only what is left of them.
@@ -192,11 +195,20 @@ pub enum ProblemCode {
     PaidBeforeSale,
     PaymentInFuture,
     PaymentAfterDocument,
-    /// Only a warning: the sale and the payment are of the same day, but before the document. It's late, or it takes
+    /// Only a warning, but someone has to confirm it: the sale and the payment are of the same day, but before the document. It's late, or it takes
     /// the place of one that was cancelled.
     PaidEarlier,
+    /// Only a warning: something was withheld, and the invoice-receipt also has the words that waive it. Both are right only
+    /// if a part is the reimbursement of expenses (Código do IRS, article 101-B(1)(b)): whoever expects to earn little in
+    /// the year has everything waived (101-B(1)(a)).
+    WithheldAndWaived,
     /// Receipts in the cash accounting scheme aren't supported yet.
     CashVatReceipt,
+    /// Only a warning, but someone has to confirm it: the customer owes an invoice of the same amount. If this is that
+    /// money, the sale would be invoiced twice.
+    MayPayInvoice,
+    /// Only a warning, but someone has to confirm it: there is already something with the same money of this customer.
+    RepeatedPayment,
     /// The note doesn't fit in its invoice.
     Correction(CorrectionError),
 }
@@ -253,6 +265,7 @@ impl ProblemCode {
             Self::TooLittle => "too_little",
             Self::DebitNotesStay => "debit_notes_stay",
             Self::ReceiptsStay => "receipts_stay",
+            Self::InvoiceReceiptStays => "invoice_receipt_stays",
             Self::SameCustomer => "same_customer",
             Self::ValueWithoutUnits => "value_without_units",
             Self::DebitNotesOfOther => "debit_notes_of_other",
@@ -277,7 +290,10 @@ impl ProblemCode {
             Self::PaymentInFuture => "payment_in_future",
             Self::PaymentAfterDocument => "payment_after_document",
             Self::PaidEarlier => "paid_earlier",
+            Self::WithheldAndWaived => "withheld_and_waived",
             Self::CashVatReceipt => "cash_vat_receipt",
+            Self::MayPayInvoice => "may_pay_invoice",
+            Self::RepeatedPayment => "repeated_payment",
             Self::Correction(why) => why.code(),
         }
     }
@@ -343,6 +359,7 @@ impl fmt::Display for ProblemCode {
             Self::TooLittle => "it's less than a cent, or the notes before it already took it",
             Self::DebitNotesStay => "it doesn't take what the debit notes added",
             Self::ReceiptsStay => "the program can't move the receipts to another invoice",
+            Self::InvoiceReceiptStays => "the program can't move what was paid to another invoice",
             Self::SameCustomer => "the new invoice would say the same about the customer",
             Self::ValueWithoutUnits => "what is left isn't of any unit",
             Self::DebitNotesOfOther => "the invoice has debit notes",
@@ -367,7 +384,12 @@ impl fmt::Display for ProblemCode {
             Self::PaymentInFuture => "the payment has a day that hasn't come yet",
             Self::PaymentAfterDocument => "the payment is after the date of the document",
             Self::PaidEarlier => "the sale and the payment were before the date of the document",
+            Self::WithheldAndWaived => "it has tax withheld and the words that waive it",
             Self::CashVatReceipt => "receipts in the cash accounting scheme aren't supported yet",
+            Self::MayPayInvoice => "the customer owes an invoice of the same amount",
+            Self::RepeatedPayment => {
+                "the same money of this customer is already in another document"
+            }
             Self::Correction(why) => return why.fmt(f),
         })
     }

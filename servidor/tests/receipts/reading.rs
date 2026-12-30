@@ -329,7 +329,7 @@ async fn a_debit_note_that_is_owed_says_what_it_corrects() {
         (corrects.id, &*corrects.document_number),
         (invoice.id, "FT A/1")
     );
-    // Whatever is paid as it's issued isn't owed, although nothing issues one of these yet.
+    // Whatever is paid as it's issued isn't owed.
     it.tamper("update series set kind = 'FR' where kind = 'ND'; update documents set document_number = 'FR D/1' where document_number like 'ND %'").await;
     assert_eq!(it.owed(Owed::Outstanding, None, 9).await.items, []);
 }

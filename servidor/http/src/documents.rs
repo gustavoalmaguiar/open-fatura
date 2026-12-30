@@ -223,6 +223,16 @@ pub(crate) async fn list_documents(issuer: &Issuer, asked: &Asked) -> Result<Ans
     Answer::json(&contract::Page { items, next })
 }
 
+pub(crate) fn payment(
+    it: open_fatura_servidor::ReceiptPayment,
+) -> Result<contract::Payment, Failure> {
+    Ok(contract::Payment {
+        mechanism: named(&it.mechanism)?,
+        amount: Decimal(it.amount),
+        date: Day(it.date),
+    })
+}
+
 pub(crate) fn document(shown: ShownDocument) -> Result<contract::Document, Failure> {
     let ShownDocument {
         issued: Issued {
@@ -258,6 +268,14 @@ pub(crate) fn document(shown: ShownDocument) -> Result<contract::Document, Failu
     let totals_add_up = document.totals_add_up();
     let settles = document.settled();
     let taxes = document.taxes.into_iter().map(tax);
+    let payments = document.payments.into_iter().map(payment);
+    let withholdings = document.withholdings.into_iter().map(|it| {
+        Ok(contract::DocumentWithholding {
+            kind: named(&it.kind)?,
+            description: it.description,
+            amount: Decimal(it.amount),
+        })
+    });
     let kind = document.document_number.split(' ').next();
     Ok(contract::Document {
         id: document.id,
@@ -297,6 +315,9 @@ pub(crate) fn document(shown: ShownDocument) -> Result<contract::Document, Failu
             .zip(line_amounts)
             .map(line)
             .collect::<Result<_, _>>()?,
+        payments: payments.collect::<Result<_, Failure>>()?,
+        withholdings: withholdings.collect::<Result<_, Failure>>()?,
+        waives_withholding: document.waives_withholding.unwrap_or(false),
         cancellation: cancellation.map(cancelled),
         original_printed,
         outstanding: outstanding.map(Decimal),

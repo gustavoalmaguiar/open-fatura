@@ -290,13 +290,9 @@ impl Draft {
         }
     }
 
-    /// Whether the document has room for all that is here. If this is a note, every line has to correct one of the invoice (Despacho n.º 8632/2014, 1.4),
+    /// If this is a note, every line has to correct one of the invoice (Despacho n.º 8632/2014, 1.4),
     /// and it has to say why (Portaria n.º 302/2016, annex I, 4.1.4.19.10.2).
     pub(crate) fn check_corrections(&self) -> Result<(), IssueError> {
-        // No document keeps it yet, and nobody would notice that it was gone.
-        if !self.paid.is_empty() {
-            return Err(SaftError::InvalidField("Payment").into());
-        }
         let Some(invoice) = &self.corrects else {
             return Ok(());
         };

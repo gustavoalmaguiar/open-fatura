@@ -1139,7 +1139,8 @@ async fn a_draft_that_can_not_be_issued_says_why() {
     let mut ana = Browser::with(&server, &server.company.ana);
     let invoice = issue_one(&server).await;
     let app = &mut server.place.postgres.connect(APP).await;
-    let kind = server.company.add_series(app, "FR", "R").await;
+    // A simplified invoice, that nobody can issue yet.
+    let kind = server.company.add_series(app, "FS", "S").await;
     let notes = server.company.add_series(app, "NC", "N").await;
     let lines = [(1, "99", "10.00")];
     let note = server.company.note(app, notes, invoice, &lines).await;
@@ -1147,10 +1148,7 @@ async fn a_draft_that_can_not_be_issued_says_why() {
     for change in [
         |body: &mut Value, _: Uuid| body["date"] = json!("2020-01-01"),
         |body: &mut Value, _: Uuid| body["lines"][0]["description"] = json!("Hora 🎉"),
-        |body: &mut Value, series: Uuid| {
-            body["series_id"] = json!(series);
-            body["payments"] = json!([{"mechanism": "NU", "amount": null, "date": null}]);
-        },
+        |body: &mut Value, series: Uuid| body["series_id"] = json!(series),
     ] {
         let (id, mut body) = (Uuid::now_v7(), sale(&server.company));
         change(&mut body, kind);
@@ -1386,4 +1384,59 @@ async fn what_was_received_stays_in_the_draft() {
     assert_eq!(checked["problems"][0]["pointer"], "/payments");
     let read = ana.gets(Request::GetDraft, draft).await;
     assert_eq!(read["payments"], body["payments"]);
+}
+
+#[tokio::test]
+async fn an_invoice_receipt_answers_how_it_was_paid() {
+    let server = Connected::usual().await;
+    let mut it = Issuing::new(&server).await;
+    let receipts = server.company.add_series(&mut it.app, "FR", "R").await;
+    let mut ana = Browser::with(&server, &server.company.ana);
+    let mut body = sale(&server.company);
+    body["series_id"] = json!(receipts);
+    body["payments"] = json!([{"mechanism": "MB", "amount": null, "date": null}]);
+    body["withholdings"] = json!([
+        {"kind": "IRS", "description": "Artigo 101.º do CIRS", "amount": "4.60"},
+    ]);
+    body["waives_withholding"] = json!(true);
+    let first = Uuid::now_v7();
+    ana.save(first, None, &body)
+        .await
+        .answers(Request::SaveDraft);
+    let seen = ana.seen(first).await;
+    let issued = ana.issue(first, &seen).await;
+    let issued = issued.answers(Request::IssueDraft);
+    let read = ana.gets(Request::GetDocument, first).await;
+    for shown in [&issued, &read] {
+        assert_eq!(shown["kind"], "FR", "{shown:#}");
+        let paid = json!([{"mechanism": "MB", "amount": "20.00", "date": shown["date"]}]);
+        assert_eq!(shown["payments"], paid);
+        let withheld = json!([
+            {"kind": "IRS", "description": "Artigo 101.º do CIRS", "amount": "4.60"},
+        ]);
+        assert_eq!(shown["withholdings"], withheld);
+        assert_eq!(shown["waives_withholding"], true);
+        assert_eq!(shown["totals"]["gross"], "24.60");
+        assert_eq!(shown["outstanding"], "0.00");
+    }
+
+    // The same money again. It says of which one, and only goes on if someone confirms it.
+    let second = Uuid::now_v7();
+    ana.save(second, None, &body)
+        .await
+        .answers(Request::SaveDraft);
+    let checked = ana
+        .ask_about(Request::CheckDraft, second, Value::Null)
+        .await;
+    let checked = checked.answers(Request::CheckDraft);
+    assert_eq!(checked["to_confirm"], json!(["repeated_payment"]));
+    let warning = &checked["warnings"][0];
+    assert_eq!(warning["pointer"], "/payments");
+    let detail = warning["detail"].as_str().unwrap();
+    assert!(detail.contains("FR R/1, às "), "{detail}");
+    let mut seen = json!({"fingerprint": checked["fingerprint"], "confirmed": []});
+    let refused = ana.issue(second, &seen).await;
+    refused.refuses(Request::IssueDraft, Code::NeedsConfirmation);
+    seen["confirmed"] = json!(["repeated_payment"]);
+    ana.issue(second, &seen).await.answers(Request::IssueDraft);
 }

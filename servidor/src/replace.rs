@@ -1025,6 +1025,9 @@ impl Issuer {
             };
             return nothing(tx, check, problem);
         }
+        if invoice.invoice.document_number.starts_with("FR ") {
+            check.problems.push(wrong(ProblemCode::InvoiceReceiptStays));
+        }
         let has_receipts = "select exists (select from active_receipt_lines($1)) or exists (
                  select from active_notes($1) n cross join lateral active_receipt_lines(n.id)
              )";

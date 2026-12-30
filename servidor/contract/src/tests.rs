@@ -1554,6 +1554,10 @@ fn whoever_was_paid_is_not_told_to_cancel_the_receipt() {
     assert!(detail.contains("Não anule um recibo"));
     assert!(detail.contains("nem credite a fatura sem passar a nova"));
     assert!(detail.ends_with("Fale com o contabilista."));
+    // Nor to do by hand what has to say which invoice it corrects.
+    let detail = FieldCode::InvoiceReceiptStays.detail(None);
+    assert!(!detail.contains("nota de crédito"));
+    assert!(detail.ends_with("Se o original não voltou, fale com o contabilista."));
 }
 
 /// Every object in the examples that has this field, wherever it is.

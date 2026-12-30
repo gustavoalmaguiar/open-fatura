@@ -1949,3 +1949,71 @@ async fn a_file_has_the_totals_of_the_duplicate() {
         (vec!["105.02"], vec!["24.16"])
     );
 }
+
+/// Its payments and what was withheld are its own, and they stay when it's cancelled: nothing changes in the file besides
+/// the status (AT, frequently asked question 2798).
+#[tokio::test]
+async fn an_invoice_receipt_says_how_it_was_paid() {
+    let mut it = setup().await;
+    let series = it.company.add_series(&mut it.app, "FR", "R").await;
+    let notes = it.company.add_series(&mut it.app, "NC", "N").await;
+    let paid = |amount: &str| {
+        format!(
+            "update drafts set series_id = '{series}', waives_withholding = true;
+             update draft_lines set tax_point_date = null;
+             insert into draft_payments select company_id, id, 1, 'CC', {amount} from drafts;
+             insert into draft_payments select company_id, id, 2, 'MB', 20 from drafts;
+             insert into draft_withholdings
+                 select company_id, id, n, 'IRS', law, 5 from drafts,
+                     (values (1, 'Lei 1'), (2, 'Lei 2'), (3, 'Lei 1')) l(n, law)"
+        )
+    };
+    // 129.17 with what was withheld.
+    let sale = issue(&mut it, "2026-01-10", &paid("94.17")).await;
+    let draft = it.company.draft(&mut it.app).await;
+    let change = format!("update drafts set date = '2026-01-10'; {}", paid("94.17"));
+    it.company.run(&mut it.app, &change).await.unwrap();
+    let again = [open_fatura_servidor::DocumentWarning::RepeatedPayment];
+    let wrong = it.try_issue_confirming(draft, &again).await.unwrap();
+    let before = export(&it, month(1)).await.unwrap().1;
+    it.company
+        .cancel(&it.issuer, wrong.id, "Engano")
+        .await
+        .unwrap();
+    let note = it
+        .company
+        .note(&mut it.app, notes, sale.id, &[(1, "1", "10.01")])
+        .await;
+    issue_draft(&mut it, note, "2026-01-11", "").await;
+
+    let (_, text) = export(&it, month(1)).await.unwrap();
+    let invoices = all(all(&text, "SalesInvoices")[0], "Invoice");
+    assert_eq!(invoices.len(), 3);
+    for invoice in &invoices[..2] {
+        assert_eq!(all(invoice, "InvoiceType"), ["FR"]);
+        assert_eq!(all(invoice, "PaymentMechanism"), ["CC", "MB"]);
+        assert_eq!(all(invoice, "PaymentAmount"), ["94.17", "20.00"]);
+        assert_eq!(all(invoice, "PaymentDate"), ["2026-01-10"; 2]);
+        assert_eq!(
+            all(invoice, "WithholdingTaxDescription"),
+            ["Lei 1", "Lei 2"]
+        );
+        assert_eq!(all(invoice, "WithholdingTaxAmount"), ["10.00", "5.00"]);
+        // What was withheld doesn't change it (Portaria n.º 302/2016, annex I, 4.1.4.20.3).
+        assert_eq!(all(invoice, "GrossTotal"), ["129.17"]);
+    }
+    let statuses: Vec<_> = invoices
+        .iter()
+        .map(|it| all(it, "InvoiceStatus")[0])
+        .collect();
+    assert_eq!(statuses, ["N", "A", "N"]);
+    // The cancelled one is as it was, without what says that it's cancelled.
+    let of_before = all(all(&before, "SalesInvoices")[0], "Invoice")[1];
+    let after = |invoice: &str| invoice[invoice.find("</DocumentStatus>").unwrap()..].to_string();
+    assert_eq!(after(invoices[1]), after(of_before));
+    // And it's out of the control totals.
+    let credit = all(all(&text, "SalesInvoices")[0], "TotalCredit")[0];
+    assert_eq!(credit, sale.net);
+    // It has no receipt of its own.
+    assert_eq!(all(&text, "Payments"), Vec::<&str>::new());
+}

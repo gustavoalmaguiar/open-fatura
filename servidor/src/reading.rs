@@ -109,12 +109,17 @@ const OWED_WITH_NOTES: &str = "
                 ) r
         ) n";
 
-/// What the customer withheld of the document `d`, or null. Only in the receipts that count, and only what each one says that
-/// is of this document. Whatever is withheld in the document itself, as in an invoice-receipt, has to be added here.
+/// What the customer withheld of the document `d`, or null. In the receipts that count, only what each one says that is of
+/// this document. An invoice-receipt says it itself.
 const WITHHELD: &str = "(
-    select sum(w.amount)::text from active_receipt_lines(d.id) l
-        join receipt_withholdings w on w.company_id = current_company() and w.receipt_id = l.receipt_id
-            and w.document_id = d.id
+    select sum(kept.amount)::text from (
+        select w.amount from active_receipt_lines(d.id) l
+            join receipt_withholdings w on w.company_id = current_company() and w.receipt_id = l.receipt_id
+                and w.document_id = d.id
+        union all
+        select w.amount from document_withholdings w
+        where w.company_id = current_company() and w.document_id = d.id
+    ) kept
 )";
 
 /// What an invoice would have after a note that isn't issued yet. All of it can be read afterwards: the total is the one

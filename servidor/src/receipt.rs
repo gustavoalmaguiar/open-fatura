@@ -7,7 +7,7 @@
 
 use crate::access::{Session, begin_for, set_session};
 use crate::cancel::{check_in_saft, check_original};
-use crate::document::{kind_of, sha256};
+use crate::document::{Document, kind_of, sha256};
 use crate::integrity::{self, Keys, Problem, name_of, snapshot, unless_changed};
 use crate::issue::{
     FINAL_CONSUMER_NIF, IssueError, Issuer, Series, confirm, just_saved, log_confirmed, refuse,
@@ -256,8 +256,10 @@ pub enum ReceiptProblemCode {
     /// In stamp duty, SAF-T only takes the code of the item (Portaria n.º 302/2016, annex I, 4.4.4.16.2).
     NotAnItem,
     RepeatedDocument,
-    /// Only invoices and debit notes. An invoice-receipt was paid when it was issued.
+    /// Only invoices and debit notes.
     NotReceivable,
+    /// An invoice-receipt was paid when it was issued. A receipt would be for the same money again.
+    PaidWhenIssued,
     DocumentCancelled,
     OtherCustomer,
     /// The receipt would have to separate the VAT (Decreto-Lei n.º 71/2013, annex, article 6(3)).
@@ -782,26 +784,8 @@ impl Receipt {
     /// SAF-T only has the tax, the law and the amount (Portaria n.º 302/2016, annex I, 4.4.4.16), and not which
     /// document each one is of. So there is one for each law.
     fn withholdings_in_saft(&self) -> Result<Vec<saft::Withholding<'_>>, SaftError> {
-        const FIELD: &str = "WithholdingTaxAmount";
-        let mut all: Vec<saft::Withholding<'_>> = Vec::new();
-        for it in &self.withholdings {
-            let amount = decimal(&it.amount, FIELD)?;
-            let same = all
-                .iter_mut()
-                .find(|other| (other.kind, other.description) == (&*it.kind, &*it.description));
-            match same {
-                Some(same) => {
-                    let sum = same.amount.checked_add(amount);
-                    same.amount = sum.ok_or(SaftError::InvalidField(FIELD))?;
-                }
-                None => all.push(saft::Withholding {
-                    kind: &it.kind,
-                    description: &it.description,
-                    amount,
-                }),
-            }
-        }
-        Ok(all)
+        let all = self.withholdings.iter();
+        withholdings_in_saft(all.map(|it| (&*it.kind, &*it.description, &*it.amount)))
     }
 
     /// Whether SAF-T and the QR code can have it. Afterwards it can't be corrected.
@@ -835,6 +819,37 @@ impl Receipt {
     }
 }
 
+impl Document {
+    pub(crate) fn withholdings_in_saft(&self) -> Result<Vec<saft::Withholding<'_>>, SaftError> {
+        let all = self.withholdings.iter();
+        withholdings_in_saft(all.map(|it| (&*it.kind, &*it.description, &*it.amount)))
+    }
+}
+
+/// One for each law, from the kind, the law and the amount of each.
+fn withholdings_in_saft<'a>(
+    withholdings: impl Iterator<Item = (&'a str, &'a str, &'a str)>,
+) -> Result<Vec<saft::Withholding<'a>>, SaftError> {
+    const FIELD: &str = "WithholdingTaxAmount";
+    let mut all: Vec<saft::Withholding<'_>> = Vec::new();
+    for (kind, description, amount) in withholdings {
+        let amount = decimal(amount, FIELD)?;
+        let mut others = all.iter_mut();
+        match others.find(|it| (it.kind, it.description) == (kind, description)) {
+            Some(same) => {
+                let sum = same.amount.checked_add(amount);
+                same.amount = sum.ok_or(SaftError::InvalidField(FIELD))?;
+            }
+            None => all.push(saft::Withholding {
+                kind,
+                description,
+                amount,
+            }),
+        }
+    }
+    Ok(all)
+}
+
 /// The payments, as SAF-T takes them.
 pub(crate) fn payments_in_saft(
     payments: &[ReceiptPayment],
@@ -857,7 +872,7 @@ fn withheld_of(withholdings: &[ReceiptWithholding], document: Uuid) -> Option<De
 }
 
 /// `None` if one of them isn't a number, or if it's too much for one.
-fn sum<'a>(amounts: impl Iterator<Item = &'a String>) -> Option<Decimal> {
+pub(crate) fn sum<'a>(amounts: impl Iterator<Item = &'a String>) -> Option<Decimal> {
     amounts
         .into_iter()
         .try_fold(Decimal::ZERO, |sum, it| sum.checked_add(parse_decimal(it)?))
@@ -1083,7 +1098,9 @@ impl Found {
                 self.add(Code::RepeatedDocument, field, Some(number));
             } else if let Some(document) = document {
                 let of_other = first.is_some_and(|it| it.customer_id != document.customer_id);
-                let code = if document.kind().is_none() {
+                let code = if document.document_number.starts_with("FR ") {
+                    Some(Code::PaidWhenIssued)
+                } else if document.kind().is_none() {
                     Some(Code::NotReceivable)
                 } else if document.is_cancelled {
                     Some(Code::DocumentCancelled)

@@ -377,7 +377,7 @@ export type Document = {
    */
   to_return: Decimal | null,
   /**
-   * The tax that the customer withheld of this invoice, in the receipts that count. `null` if they withheld nothing, and never
+   * The tax that the customer withheld of this invoice, in the receipts that count or in the invoice-receipt itself. `null` if they withheld nothing, and never
    * zero.
    * Whoever sold never received it, and it's in `to_return` as if they had. So nobody gives it back without asking an
    * accountant: how it's put right depends on what the customer did with it, and the program doesn't know that.
@@ -390,6 +390,15 @@ export type Document = {
    * itself, and isn't in `outstanding`. The screen never adds them up. `null` in a note, and in what was cancelled.
    */
   outstanding_in_debit_notes: Decimal | null,
+  /**
+   * How it was paid, only in an invoice-receipt (`FR`), as the next two. With what was withheld, it gives the total.
+   */
+  payments: Array<Payment>,
+  withholdings: Array<DocumentWithholding>,
+  /**
+   * As in `ReceiptContent`.
+   */
+  waives_withholding: boolean,
   /**
    * `null` if it still counts. Whoever shows a cancelled one has to say so.
    */
@@ -532,6 +541,15 @@ export type DocumentSummary = {
    */
   outstanding: Decimal | null,
   to_return: Decimal | null,
+};
+
+/**
+ * As [`Withholding`], but it's always of the document that has it.
+ */
+export type DocumentWithholding = {
+  kind: WithholdingKind,
+  description: string,
+  amount: Decimal,
 };
 
 /**
@@ -879,6 +897,7 @@ export type FieldCode = "required"
   | "more_than_outstanding"
   | "zero"
   | "not_receivable"
+  | "paid_when_issued"
   | "document_cancelled"
   | "other_customer"
   | "cash_vat"
@@ -894,6 +913,9 @@ export type FieldCode = "required"
   | "paid_before_sale"
   | "payment_after_document"
   | "paid_earlier"
+  | "withheld_and_waived"
+  | "may_pay_invoice"
+  | "repeated_payment"
   | "cash_vat_receipt"
   | "has_receipts"
   | "original_not_recovered"
@@ -902,6 +924,7 @@ export type FieldCode = "required"
   | "has_later_notes"
   | "has_replacement"
   | "receipts_stay"
+  | "invoice_receipt_stays"
   | "replaced"
   | "same_customer"
   | "value_without_units"
@@ -962,7 +985,7 @@ export type FieldProblem = {
    * What `detail` mentions, to write it in another language: the least number of characters in
    * `too_short`, the first day in `date_before_last`, the characters in `cannot_print`, the sum of the
    * lines in `does_not_add_up`, what is outstanding in `more_than_outstanding`, how much in `base_moves`,
-   * `vat_does_not_fit`, `cents_differ`, `less_than_invoice`, `paid_too_little` and `paid_too_much`, the rates in `vat_corrected_since`, the number of the other invoice in `replaced` and `has_replacement`, the
+   * `vat_does_not_fit`, `cents_differ`, `less_than_invoice`, `paid_too_little` and `paid_too_much`, which document it is in `may_pay_invoice` and `repeated_payment`, the rates in `vat_corrected_since`, the number of the other invoice in `replaced` and `has_replacement`, the
    * numbers of the notes in `debit_notes_stay` and `debit_notes_of_other`, what would go in the field in
    * `unusual_vat_rate` and the date of the document in `before_document` and `note_in_future`. In `locked_nif` and `locked_name`, the
    * characters that the PDF can't write, if any: the text doesn't say them.
@@ -2520,6 +2543,9 @@ export type Warning = "future_date"
   | "clock_behind"
   | "unusual_vat_rate"
   | "from_a_copy"
+  | "paid_earlier"
+  | "may_pay_invoice"
+  | "repeated_payment"
   | "repeated_receipt"
   | "sale_stands"
   | "cents_differ"

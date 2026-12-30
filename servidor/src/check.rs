@@ -232,14 +232,16 @@ impl Issuer {
         // The rest of what issuing does, with the draft as it is. If it already has a problem, only what
         // is still right, in a note that has nothing else wrong.
         let id = open.saved.id;
+        let mut same = Vec::new();
         if found.problems.is_empty() {
             tx.execute("savepoint rehearsal").await?;
             let result = self
                 .rehearse(&mut tx, &series, last.as_ref(), company, id, shown)
                 .await;
             tx.execute(FORGET).await?;
-            if let Err(error) = result {
-                found.push(explain(error)?);
+            match result {
+                Ok(warnings) => same = warnings,
+                Err(error) => found.push(explain(error)?),
             }
         }
 
@@ -248,10 +250,11 @@ impl Issuer {
             warnings.extend(unusual_rates(shown, date));
         }
         warnings.extend(from_a_copy(&mut tx, id).await?);
+        warnings.extend(paid.warnings);
+        warnings.extend(same);
         // The same that issuing asks for. Nobody has to confirm any of the others.
         let to_confirm = DocumentWarning::among(&warnings);
         warnings.extend(free_lines(shown));
-        warnings.extend(paid.warnings);
         // In a note, the customer is the one of the invoice, and nobody can change it.
         if let (None, Some(customer)) = (&shown.corrects, &shown.customer) {
             warnings.extend(customer_warnings(customer));
@@ -308,7 +311,7 @@ impl Issuer {
         Ok((tx, check))
     }
 
-    /// Everything that issuing does before signing, except for locking.
+    /// Everything that issuing does before signing, except for locking. Gives what may be the same money again.
     async fn rehearse(
         &self,
         tx: &mut PgConnection,
@@ -317,16 +320,24 @@ impl Issuer {
         company: Uuid,
         id: Uuid,
         draft: &Draft,
-    ) -> Result<(), IssueError> {
+    ) -> Result<Vec<FieldProblem>, IssueError> {
         draft.check_corrections()?;
         let lines = draft.motor_lines()?;
         let totals = draft.totals(&lines).map_err(SaftError::from)?;
-        let (mut document, _) = self
+        let (mut document, mut warnings) = self
             .compose(tx, series, last, company, id, draft, &lines, &totals)
             .await?;
         // It has the shape of a signature, to see if the QR code has room for the rest.
         document.signature = format!("{}=", "A".repeat(171));
-        check_qr(&document, &totals, series.mode)
+        check_qr(&document, &totals, series.mode)?;
+        // Whoever asks already has the others.
+        warnings.retain(|it| {
+            matches!(
+                it.code,
+                ProblemCode::MayPayInvoice | ProblemCode::RepeatedPayment
+            )
+        });
+        Ok(warnings)
     }
 }
 
@@ -419,7 +430,9 @@ impl Found {
         if series.closed {
             self.add(ProblemCode::SeriesClosed, None, "series_id");
         }
-        let is_known = series.kind == InvoiceType::Invoice.code() || is_note(&series.kind);
+        let sales = [InvoiceType::Invoice, InvoiceType::InvoiceReceipt];
+        let is_sale = sales.iter().any(|it| it.code() == series.kind);
+        let is_known = is_sale || is_note(&series.kind);
         // One in the place of another never says how it was paid (`replace.rs`).
         if draft.replaces.is_some() && series.kind == InvoiceType::InvoiceReceipt.code() {
             self.add(ProblemCode::WrongSeries, None, "series_id");

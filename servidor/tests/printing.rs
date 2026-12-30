@@ -2020,3 +2020,147 @@ async fn nothing_new_is_about_a_document_of_another_certificate() {
     };
     issuer.issue_as_seen(request).await.unwrap();
 }
+
+/// It's an invoice, so it can't have the words that only a receipt has (Despacho n.º 8632/2014, 1.2).
+#[tokio::test]
+async fn an_invoice_receipt_says_that_it_was_paid() {
+    let mut it = printer().await;
+    let series = it.it.company.add_series(&mut it.it.app, "FR", "R").await;
+    let day = "2026-12-01";
+    let mut pages = Vec::new();
+    for (cash, withheld) in [
+        ("129.17", ""),
+        (
+            "100",
+            "insert into draft_withholdings
+        select company_id, id, 1, 'IRS', 'Artigo 101.º do CIRS', 29.17 from drafts;
+        update drafts set waives_withholding = true",
+        ),
+    ] {
+        let draft = it.it.company.draft(&mut it.it.app).await;
+        let change = format!(
+            "update drafts set series_id = '{series}', date = '{day}';
+             update draft_lines set tax_point_date = null;
+             insert into draft_payments select company_id, id, 1, 'NU', 20 from drafts;
+             insert into draft_payments select company_id, id, 2, 'MB', {cash} - 20 from drafts;
+             {withheld}"
+        );
+        it.it.company.run(&mut it.it.app, &change).await.unwrap();
+        let document = it.it.try_issue(draft).await.unwrap();
+        pages.push(it.try_print(document.id).await.unwrap().0);
+    }
+    for page in &pages {
+        assert_has(page, &["Fatura-recibo FR R/", "Total 129,17 €", "20,00 €"]);
+        for only_in_receipts in ["não serve de fatura", "neste recibo", "certificad"] {
+            assert!(
+                !page.contains(only_in_receipts),
+                "{only_in_receipts}: {page}"
+            );
+        }
+    }
+    let [paid, kept] = &pages[..] else { panic!() };
+    assert_has(
+        paid,
+        &[
+            "Pago 1 de dezembro de 2026. Nada a pagar.",
+            "Recebido 129,17 €",
+            "Recebido em numerário, 2026-12-01 20,00 €",
+            "109,17 €",
+        ],
+    );
+    assert!(!paid.contains("Retenção"), "{paid}");
+    // It's in the QR code too, and not in its total.
+    if std::env::var_os("OPEN_FATURA_TEST_PRINTING").is_none() {
+        let qr = |page: &str| page.split_once("QR:").unwrap().1.replace(' ', "");
+        assert!(!qr(paid).contains("*P:"), "{paid}");
+        for field in ["*D:FR*", "*O:129.17*", "*P:29.17*"] {
+            assert!(qr(kept).contains(field), "{field}: {kept}");
+        }
+    }
+    // The customer still has to hand over what they kept.
+    assert_has(
+        kept,
+        &[
+            "Pago 1 de dezembro de 2026",
+            "Retenção na fonte de IRS 29,17 €",
+            "Recebido 100,00 €",
+            "Artigo 101.º do CIRS",
+            // Or the page would say one thing and the opposite. The rest is what the law writes.
+            "Na parte restante: Sem retenção, nos termos do n.º 1 do artigo 101.º-B do Código do IRS.",
+        ],
+    );
+    assert!(!kept.contains("Nada a pagar"), "{kept}");
+}
+
+/// The total is on the last page (Despacho n.º 8632/2014, 2.2.11), also with the longest amounts and all that can go
+/// around it. To know if it fits, it has to be the program that draws the pages (`OPEN_FATURA_TEST_PRINTING`).
+#[tokio::test]
+async fn the_total_of_an_invoice_receipt_is_on_its_last_page() {
+    let mut it = printer().await;
+    // What is under the sum had this number once, and then the total didn't fit.
+    let (company, series) = (it.it.company.id, Uuid::now_v7());
+    let long = format!(
+        "insert into series (company_id, id, kind, code, validation_code)
+             values ('{company}', '{series}', 'FR', '{}', 'FRLONGA00');
+         update customers set name = '{}', address = '{}', city = '{}'",
+        "W".repeat(35),
+        "W".repeat(100),
+        "W".repeat(210),
+        "W".repeat(50)
+    );
+    it.it.company.run(&mut it.it.app, &long).await.unwrap();
+    let rates = [
+        ("PT", "NOR", 23),
+        ("PT", "INT", 13),
+        ("PT", "RED", 6),
+        ("PT-AC", "NOR", 16),
+        ("PT-MA", "NOR", 22),
+        ("PT-MA", "INT", 12),
+    ];
+    for count in [6, 20] {
+        let draft = it.it.company.draft(&mut it.it.app).await;
+        let mut change = format!(
+            "update drafts set series_id = '{series}', date = '2026-12-01', waives_withholding = true
+                 where id = '{draft}';
+             delete from draft_lines where draft_id = '{draft}';"
+        );
+        for number in 1..=count {
+            let (region, category, rate) = rates[(number - 1) % rates.len()];
+            change += &format!(
+                "insert into draft_lines (company_id, draft_id, line_number, product_id, quantity, unit_price,
+                         tax_region, vat_category, vat_percent)
+                     values ('{}', '{draft}', {number}, '{}', 1, 100000000000, '{region}', '{category}', {rate});",
+                it.it.company.id, it.it.company.product
+            );
+        }
+        let law = |last: &str| format!("{}{last}", "W".repeat(59));
+        let withheld = [
+            ("IRS", law("1")),
+            ("IRS", law("2")),
+            ("IRS", law("3")),
+            ("IRC", law("4")),
+            ("IS", "17.3.4".into()),
+        ];
+        for (number, (kind, law)) in (1..).zip(withheld) {
+            change += &format!(
+                "insert into draft_withholdings (company_id, draft_id, line_number, kind, description, amount)
+                     values ('{}', '{draft}', {number}, '{kind}', '{law}', 99999999999.99);",
+                it.it.company.id
+            );
+        }
+        change += &format!(
+            "insert into draft_payments (company_id, draft_id, line_number, mechanism)
+                 values ('{}', '{draft}', 1, 'TB')",
+            it.it.company.id
+        );
+        it.it.company.run(&mut it.it.app, &change).await.unwrap();
+        let confirmed = [open_fatura_servidor::DocumentWarning::RepeatedPayment];
+        let document = it.it.try_issue_confirming(draft, &confirmed).await.unwrap();
+        let (page, _) = it.try_print(document.id).await.unwrap();
+        // Each page ends with its number.
+        let pages: Vec<_> = page.split("Página ").collect();
+        let last = pages[pages.len() - 2];
+        assert_has(last, &["Total sem IVA", "Lei 3: 99", "Recebido"]);
+        assert!(!page.contains("(FR"), "{page}");
+    }
+}

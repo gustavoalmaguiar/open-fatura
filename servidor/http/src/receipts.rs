@@ -3,7 +3,7 @@
 
 use crate::answer::{Answer, Failure};
 use crate::asked::Asked;
-use crate::documents::{known, named, reference};
+use crate::documents::{known, named, payment, reference};
 use crate::records::{USUAL_PAGE, name_of};
 use crate::refusals::{confirmed, refused, refused_cancellation};
 use open_fatura_servidor::{
@@ -65,6 +65,9 @@ fn content(asked: &Asked) -> Result<Written, Failure> {
         // Only invoices have them.
         Warning::UnusualVatRate
         | Warning::FromACopy
+        | Warning::PaidEarlier
+        | Warning::MayPayInvoice
+        | Warning::RepeatedPayment
         | Warning::SaleStands
         | Warning::CentsDiffer
         | Warning::LessThanInvoice
@@ -262,13 +265,7 @@ fn receipt(shown: ShownReceipt) -> Result<contract::Receipt, Failure> {
             amount: Decimal(it.amount),
         })
     });
-    let payments = receipt.payments.into_iter().map(|it| {
-        Ok(contract::Payment {
-            mechanism: named(&it.mechanism)?,
-            amount: Decimal(it.amount),
-            date: Day(it.date),
-        })
-    });
+    let payments = receipt.payments.into_iter().map(payment);
     let withholdings = receipt.withholdings.into_iter().map(|it| {
         Ok(contract::Withholding {
             document_id: it.document_id,
@@ -398,6 +395,7 @@ fn field_code(code: ReceiptProblemCode) -> FieldCode {
         Is::NotAnItem => FieldCode::NotAnItem,
         Is::RepeatedDocument => FieldCode::RepeatedDocument,
         Is::NotReceivable => FieldCode::NotReceivable,
+        Is::PaidWhenIssued => FieldCode::PaidWhenIssued,
         Is::DocumentCancelled => FieldCode::DocumentCancelled,
         Is::OtherCustomer => FieldCode::OtherCustomer,
         Is::CashVat => FieldCode::CashVat,
