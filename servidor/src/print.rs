@@ -300,12 +300,7 @@ impl Issuer {
         };
         // A receipt and a document can have the same identifier.
         let printed = match kind {
-            Kind::Document => {
-                "select exists (
-                     select from audit_log where company_id = current_company() and document_id = $1
-                         and action = 'printed the original'
-                 )"
-            }
+            Kind::Document => "select is_document_printed($1)",
             Kind::Receipt => "select is_receipt_printed($1)",
         };
         let was_printed: bool = sqlx::query_scalar(printed)

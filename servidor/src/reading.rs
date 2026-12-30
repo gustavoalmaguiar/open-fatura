@@ -319,10 +319,7 @@ impl Issuer {
             "select issued_json(d.id) as issued,
                  (select training from series s
                   where s.company_id = current_company() and s.id = d.series_id) as training,
-                 exists (
-                     select from audit_log where company_id = current_company()
-                         and document_id = d.id and action = 'printed the original'
-                 ) as original_printed,
+                 is_document_printed(d.id) as original_printed,
                  owed.outstanding::text as outstanding, owed.to_return::text as to_return,
                  (owed.of_vat + owed.of_prices)::text as in_debit_notes, {WITHHELD} as withheld,
                  r.id as new_id, r.document_number as new_number
