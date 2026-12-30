@@ -6,14 +6,15 @@ use crate::integrity::{Keys, Problem, Stored};
 use crate::letters::{blank_field, unprintable};
 use crate::mode::Mode;
 use crate::paid::{Sale, same_money};
-use crate::print::PrintingError;
+use crate::print::{PrintingError, new_sheet};
 use crate::problem::FieldProblem;
 use crate::reading::ShownDocument;
 use crate::receipt::sum;
 use crate::records::lacks_name;
-use crate::recover::{Original, OriginalError, log_original};
+use crate::recover::{Original, OriginalError, has_recovered, log_original};
 use crate::rows::Rows;
 use crate::saft::{is_generated, product, with_invoice};
+use crate::sheet::{Facts, KeptSheet};
 use crate::signer::{SignerError, SigningProgram};
 use crate::warning::{DocumentWarning, unusual_rates};
 use crate::writing::begin_to_write;
@@ -627,10 +628,22 @@ impl Issuer {
         document.signature = signature;
         document.key_version = version;
         check_qr(&document, &totals, series.mode)?;
+        // Nothing prints the ones about a recovered document yet. Their sheet would have the wrong number for good.
+        let is_about_a_recovered_one =
+            original.is_some() || has_recovered(&mut tx, &document.related()).await?;
+        let sheet = match is_about_a_recovered_one {
+            true => None,
+            false => Some(KeptSheet::new(
+                new_sheet(&document, series.mode)?,
+                &Facts::of_document(&document, series.mode),
+            )?),
+        };
+        document.sheet_hash = sheet.as_ref().map(|it| it.hash.clone());
         document.content_hash = document.hash();
-        sqlx::query("select issue_document($1, $2)")
+        sqlx::query("select issue_document_with_sheet($1, $2, $3)")
             .bind(Json(&document))
             .bind(key)
+            .bind(sheet.map(|it| it.text))
             .execute(&mut *tx)
             .await?;
         let user_code = &document.user_code;
@@ -1341,6 +1354,7 @@ impl Series {
             payments: received.payments,
             withholdings: received.withholdings,
             waives_withholding: received.waives_withholding,
+            sheet_hash: None,
             content_hash: String::new(),
         };
         let warnings = next.warnings.into_iter().map(FieldProblem::from);

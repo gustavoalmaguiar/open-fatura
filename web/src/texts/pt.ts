@@ -149,6 +149,7 @@ export const pt = {
       key_reused: null,
       key_not_proved: null,
       no_producer: null,
+      newer_document: null,
       login_taken: null,
       user_code_taken: null,
       already_invited: null,

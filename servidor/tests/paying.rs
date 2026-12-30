@@ -11,7 +11,7 @@ use open_fatura_servidor::{
     LineContent, Owed, Paid, ReceiptContent, ReceiptContentLine, ReceiptContentPayment,
     ReceiptProblemCode, SaveDraft, SavedDraft, ShownDocument,
 };
-use sqlx::{Connection, Executor};
+use sqlx::{AssertSqlSafe, Connection, Executor};
 use uuid::Uuid;
 
 fn text(value: &str) -> Option<String> {
@@ -603,12 +603,22 @@ async fn the_database_only_takes_what_was_paid_in_full() {
     };
     let save = common::saving(&hidden, 0, &it.signing);
     let other = "select set_config('open_fatura.company_id', uuidv7()::text, true)";
-    let error = it
-        .company
-        .run(&mut it.app, &format!("{save}; {other}"))
-        .await;
-    let error = common::message(error.unwrap_err());
-    assert!(error.contains("another company"), "{error}");
+    // The sheet is hidden too. Each check has to refuse it without the other one.
+    let mut admin = it.server.connect(common::ADMIN).await;
+    for (off, expected) in [
+        ("has_its_sheet", "another company"),
+        ("says_how_it_was_paid", "a document needs its sheet"),
+    ] {
+        let turn = |how: &str| AssertSqlSafe(format!("alter table documents {how} trigger {off}"));
+        admin.execute(turn("disable")).await.unwrap();
+        let error = it
+            .company
+            .run(&mut it.app, &format!("{save}; {other}"))
+            .await;
+        let error = common::message(error.unwrap_err());
+        assert!(error.contains(expected), "{error}");
+        admin.execute(turn("enable")).await.unwrap();
+    }
     // The series and the document say the same, and it still can't be.
     let scheme = |cash: bool| format!("update series set cash_vat = {cash} where kind = 'FR'");
     by_hand(&it, &scheme(true)).await;

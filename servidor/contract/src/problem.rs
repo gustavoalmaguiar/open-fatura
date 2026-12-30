@@ -79,6 +79,9 @@ codes! {
     /// This version of the program doesn't say who makes it, and every training document needs that in its
     /// header (Despacho n.º 8632/2014, 1.5). A document that already exists is still given.
     NoProducer 409 "Esta versão do programa é só para desenvolver, e não emite documentos nem exporta o SAF-T, porque não diz quem a produz.",
+    /// A newer version of the program issued it, and this one can't tell what its paper says. Nobody changed anything, and
+    /// the company goes on. Asking again changes nothing.
+    NewerDocument 409 "O documento está guardado, mas esta versão do programa não o consegue imprimir. Avise quem gere o programa: é preciso atualizá-lo.",
     /// Somebody else already signs in to this company with this name.
     LoginTaken 409 "Esse nome de entrada já existe nesta empresa. Se já trabalhou aqui, use a palavra-passe que tinha. Se não, ou se já não se lembra dela, escolha outro nome.",
     /// Someone has or had this user code in the company, and it's never of anybody else (Despacho n.º 8632/2014,

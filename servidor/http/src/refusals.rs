@@ -73,6 +73,8 @@ pub(crate) fn refused(error: IssueError, company: Uuid) -> Failure {
         IssueError::Printing(PrintingError::Unavailable(_)) => {
             Failure::internal("the printing program isn't available")
         }
+        IssueError::Printing(PrintingError::NewerSheet) => Failure::from(Code::NewerDocument)
+            .because("only a newer version of this program can print the document"),
         // What it says can have part of the document.
         IssueError::Printing(PrintingError::Refused(_)) => {
             Failure::internal("the printing program refused the document")

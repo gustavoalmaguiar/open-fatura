@@ -38,6 +38,7 @@ export const whoActs: Record<Code, Who> = {
   key_reused: 'installation',
   key_not_proved: 'installation',
   no_producer: 'installation',
+  newer_document: 'installation',
   login_taken: 'person',
   user_code_taken: 'person',
   already_invited: 'person',

@@ -658,7 +658,7 @@ requests! {
         query: (),
         body: (),
         answer: [200] PrintedDocument,
-        errors: [SignedOut, OtherEntry, MustChangePassword, NotFound, CompanyStopped],
+        errors: [SignedOut, OtherEntry, MustChangePassword, NotFound, CompanyStopped, NewerDocument],
     }
     /// Makes the SAF-T file of a year or of a month. For administrators, and for whoever only reads, such as an
     /// accountant. Asking again is always safe, and makes another file with what there is by then. While
@@ -726,7 +726,7 @@ requests! {
         query: (),
         body: (),
         answer: [200] PrintedDocument,
-        errors: [SignedOut, OtherEntry, MustChangePassword, NotFound, CompanyStopped],
+        errors: [SignedOut, OtherEntry, MustChangePassword, NotFound, CompanyStopped, NewerDocument],
     }
     /// Only for administrators. What it settled is outstanding again. Asking twice gives the cancellation
     /// that exists, whatever the reason.

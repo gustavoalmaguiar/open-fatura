@@ -1085,4 +1085,17 @@ async fn an_invoice_in_the_place_of_a_recovered_one() {
         Err(IssueError::Original(OriginalError::CannotPrint))
     );
     assert!(why, "{refused:?}");
+    // They have the wrong number for the paper, so none is kept: it would be wrong for good.
+    let mut admin = lost.it.server.connect(ADMIN).await;
+    let without: Vec<String> = sqlx::query_scalar(
+        "select document_number from documents d where sheet_hash is null and not exists (
+             select from document_sheets where document_id = d.id
+         ) order by 1",
+    )
+    .fetch_all(&mut admin)
+    .await
+    .unwrap();
+    assert_eq!(without, ["FT N/1", "FT R/1", "NC M/1"]);
+    let result = lost.it.checker.verify(company.id).await;
+    assert!(result.unwrap().is_empty());
 }

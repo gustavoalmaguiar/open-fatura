@@ -146,6 +146,45 @@ pub(super) async fn change(server: &Connected, sql: &str) {
     admin.execute(AssertSqlSafe(sql)).await.unwrap();
 }
 
+/// Its paper was written in a way that only a newer version knows. It's all there, and nobody has to stop.
+#[tokio::test]
+async fn a_document_of_a_newer_version_waits_for_the_update() {
+    let server = Connected::usual().await;
+    let mut ana = Browser::with(&server, &server.company.ana);
+    let id = correcting::four_units(&mut ana).await;
+    // With all the hashes right, as that version would leave it.
+    let mut admin = server.place.postgres.connect(ADMIN).await;
+    let company = format!("set open_fatura.company_id = '{}'", server.company.id);
+    admin.execute(AssertSqlSafe(company)).await.unwrap();
+    let newer = format!(
+        "set session_replication_role = replica;
+         update document_sheets set sheet = replace(sheet, '\"format\":1', '\"format\":2') where document_id = '{id}';
+         update documents set sheet_hash = (
+             select sheet_hash_of(sheet) from document_sheets where document_id = '{id}'
+         ) where id = '{id}'"
+    );
+    admin
+        .execute(sqlx::raw_sql(AssertSqlSafe(newer)))
+        .await
+        .unwrap();
+    let read = "select issued_json($1) -> 'document'";
+    let read = sqlx::query_scalar(read).bind(id).fetch_one(&mut admin);
+    let sqlx::types::Json(document) = read.await.unwrap();
+    let hash = common::document_hash(&document);
+    let hash = format!("update documents set content_hash = '\\x{hash}' where id = '{id}'");
+    admin.execute(AssertSqlSafe(hash)).await.unwrap();
+
+    let asking = ana.asking(Request::PrintDocument, id, &Value::Null);
+    let got = server.send(&asking).await;
+    let problem = got.refuses(Request::PrintDocument, Code::NewerDocument);
+    for part in ["está guardado", "atualizá-lo"] {
+        assert!(problem.detail.contains(part), "{}", problem.detail);
+    }
+    let shown = ana.gets(Request::GetDocument, id).await;
+    assert_eq!(shown["original_printed"], json!(false));
+    correcting::four_units(&mut ana).await;
+}
+
 /// Everything that a person does, from the first time they sign in until the PDF.
 #[tokio::test]
 async fn an_invoice_from_signing_in_to_the_pdf() {

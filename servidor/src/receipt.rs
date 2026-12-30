@@ -8,7 +8,9 @@
 use crate::access::{Session, begin_for, set_session};
 use crate::cancel::{check_in_saft, check_original};
 use crate::document::{Document, kind_of, sha256};
-use crate::integrity::{self, Keys, Problem, name_of, snapshot, unless_changed};
+use crate::integrity::{
+    self, Keys, Problem, name_of, of_series, snapshot, unless_changed, wrong_sheet,
+};
 use crate::issue::{
     FINAL_CONSUMER_NIF, IssueError, Issuer, LARGE_SALE_IN_CASH, Series, confirm, just_saved,
     log_confirmed, refuse, refuse_to_save,
@@ -16,10 +18,13 @@ use crate::issue::{
 use crate::letters::{is_blank, missing_from_font};
 use crate::mode::Mode;
 use crate::paid::{has_cash, is_too_large_for_cash};
+use crate::print::new_receipt_sheet;
 use crate::problem::FieldProblem;
 use crate::received::{ReceiptTotals, ShownReceipt};
+use crate::recover::has_recovered;
 use crate::rows::Rows;
 use crate::saft::decimal;
+use crate::sheet::{Facts, KeptSheet};
 use crate::warning::DocumentWarning;
 use crate::writing::begin_to_write;
 use open_fatura_motor::saft::{self, InvoiceStatus, InvoiceType, SaftError, StatusChange};
@@ -150,6 +155,9 @@ pub struct Receipt {
     pub signature: String,
     #[serde(skip_serializing_if = "is_zero")]
     pub key_version: u32,
+    /// As in [`Document`](crate::Document).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sheet_hash: Option<String>,
     /// SHA-256 of everything above, in hexadecimal.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub content_hash: String,
@@ -545,7 +553,7 @@ async fn check_series(
 ) -> Result<(), sqlx::Error> {
     // The code of the AT isn't signed, but every receipt has it.
     let series = sqlx::query(
-        "select s.id, s.kind, s.code, s.last_number, r.last_receipt, r.receipts, r.of_another,
+        "select s.id, s.kind, s.code, s.training, s.certificate, s.last_number, r.last_receipt, r.receipts, r.of_another,
              s.last_saved_at is not distinct from r.last_saved_at as same_time
          from series s cross join lateral (
              select coalesce(max(number), 0) as last_receipt, count(*) as receipts,
@@ -585,13 +593,16 @@ async fn changed_receipt(
             "the series {RECEIPT} {code} is at {last_number}, but its last receipt is {last_receipt}"
         )));
     }
+    let of = of_series(series)?;
     let (mut after, mut unknown) = (0, BTreeSet::new());
     while after < last_number {
-        let page = sqlx::query_scalar(
-            "select issued_receipt_json(id) from receipts
-             where company_id = current_company() and series_id = $1
-                 and number > $2 and number <= $2 + $3
-             order by number limit all",
+        let page = sqlx::query_as(
+            "select issued_receipt_json(r.id), s.sheet from receipts r
+                 left join receipt_sheets s
+                     on s.company_id = current_company() and s.receipt_id = r.id
+             where r.company_id = current_company() and r.series_id = $1
+                 and r.number > $2 and r.number <= $2 + $3
+             order by r.number limit all",
         )
         .bind(id)
         .bind(after)
@@ -599,8 +610,8 @@ async fn changed_receipt(
         .fetch(&mut *tx);
         let mut page = Rows::new(page);
         let mut number = after;
-        while let Some(Json(stored)) = page.next().await? {
-            let stored: StoredReceipt = stored;
+        while let Some((Json(stored), sheet)) = page.next().await? {
+            let (stored, sheet): (StoredReceipt, Option<String>) = (stored, sheet);
             number += 1;
             let (receipt, previous) = match stored.read() {
                 Ok((issued, previous)) => (issued.receipt, previous),
@@ -619,7 +630,12 @@ async fn changed_receipt(
             }
             // The last thing, because without the key the rest can still show that something was changed.
             match receipt.check_signature(keys, previous.as_deref()) {
-                Ok(()) => {}
+                Ok(()) => {
+                    let facts = Facts::of_receipt(&receipt, of);
+                    if let Some(why) = wrong_sheet(&expected, sheet, &facts) {
+                        return Ok(Some(why));
+                    }
+                }
                 Err(Problem::Changed(what)) => return Ok(Some(what)),
                 Err(Problem::UnknownKey(version)) => {
                     if unknown.insert(version) {
@@ -1255,8 +1271,8 @@ pub(crate) struct Review {
     is_large_in_cash: bool,
     /// Of the last receipt in the series.
     previous_signature: Option<String>,
-    /// Without its signature and its hash. `None` if there are problems.
-    receipt: Option<Receipt>,
+    /// Without its signature and its hashes, and what the documents of its series are. `None` if there are problems.
+    receipt: Option<(Receipt, Mode)>,
 }
 
 impl Review {
@@ -1651,10 +1667,11 @@ impl Issuer {
             // Whoever only asks doesn't sign anything.
             signature: String::new(),
             key_version: 0,
+            sheet_hash: None,
             content_hash: String::new(),
         };
         match receipt.check(series.mode) {
-            Ok(()) => review.receipt = Some(receipt),
+            Ok(()) => review.receipt = Some((receipt, series.mode)),
             // The NIF and the country of the customer. Nobody can write the rest, so there it's a failure of the
             // program, and it goes to the log.
             Err(IssueError::Qr(QrError::InvalidField("B" | "C"))) => {
@@ -1775,7 +1792,7 @@ impl Issuer {
     ) -> Result<(), ReceiptError> {
         let warnings = review.warnings();
         // Never missing if nothing is wrong.
-        let Some(mut receipt) = review.receipt else {
+        let Some((mut receipt, mode)) = review.receipt else {
             return Err(ReceiptError::Invalid(review.problems));
         };
         let (company, id) = (receipt.company_id, receipt.id);
@@ -1796,10 +1813,20 @@ impl Issuer {
         let (signature, version, key) = self.sign(&fields).await?;
         receipt.signature = signature;
         receipt.key_version = version;
+        let settled: Vec<_> = receipt.lines.iter().map(|it| it.document_id).collect();
+        let sheet = match has_recovered(tx, &settled).await? {
+            true => None,
+            false => Some(KeptSheet::new(
+                new_receipt_sheet(&receipt, mode)?,
+                &Facts::of_receipt(&receipt, mode),
+            )?),
+        };
+        receipt.sheet_hash = sheet.as_ref().map(|it| it.hash.clone());
         receipt.content_hash = receipt.hash();
-        let saved = sqlx::query("select issue_receipt($1, $2)")
+        let saved = sqlx::query("select issue_receipt_with_sheet($1, $2, $3)")
             .bind(Json(&receipt))
             .bind(key)
+            .bind(sheet.map(|it| it.text))
             .execute(&mut *tx)
             .await;
         // Another request with this identifier, but with other documents and another series, didn't have to
@@ -2114,6 +2141,7 @@ mod tests {
                 description: "Artigo 101.º".into(),
                 amount: "2.30".into(),
             }],
+            sheet_hash: None,
             content_hash: "isn't part of itself".into(),
             // Before it's signed.
             signature: String::new(),

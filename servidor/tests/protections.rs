@@ -50,17 +50,18 @@ const DOCUMENT: &str = "
             issuer_address, issuer_city, issuer_postal_code, customer_id, customer_code,
             customer_nif, customer_name, customer_address, customer_city, customer_postal_code,
             customer_country, taxes, net, vat, gross, exact_amounts, signature, key_version,
-            content_hash)
+            sheet_hash, content_hash)
         values ('{C}1', '{C}8', '{C}3', 1, 'FT A/1', 'AAAA1111-1', '2026-03-10',
             '2026-03-10 15:00', '2026-03-10 15:00Z', 'u1', false, '599999993',
             'Produtor', 'Rua', 'Braga', '4700-001', '{C}5', 'C1', '599999993',
             'Cliente', 'Rua', 'Porto', '4000-001', 'PT', '[]', 10.00, 2.30, 12.30,
-            true, repeat('a', 172), 1, sha256(''));
+            true, repeat('a', 172), 1, sheet_hash_of('x'), sha256(''));
     insert into document_lines (company_id, document_id, line_number, product_id, product_code,
             product_kind, product_description, description, unit, quantity, unit_price,
             discount_percent, tax_region, vat_category, vat_percent, tax_point_date)
         values ('{C}1', '{C}8', 1, '{C}6', 'P1', 'S', 'Consultoria', 'Consultoria', 'h', 1, 10, 0,
             'PT', 'NOR', 23, '2026-03-10');
+    insert into document_sheets values ('{C}1', '{C}8', 'x');
     insert into cancellations (company_id, document_id, user_code, system_entry_date, saved_at,
             reason, content_hash)
         values ('{C}1', '{C}8', 'u1', '2026-03-10 15:01', '2026-03-10 15:01Z', 'Engano',
@@ -74,11 +75,11 @@ const RECEIPT: &str = "
             system_entry_date, saved_at, user_code, issuer_nif, issuer_name, issuer_address,
             issuer_city, issuer_postal_code, customer_id, customer_code, customer_nif, customer_name,
             customer_address, customer_city, customer_postal_code, customer_country,
-            waives_withholding, total, signature, key_version, content_hash)
+            waives_withholding, total, signature, key_version, sheet_hash, content_hash)
         values ('{C}1', '{C}e', '{C}d', 1, 'RG A/1', 'AAAA3333-1', '2026-03-10',
             '2026-03-10 15:00', '2026-03-10 15:00Z', 'u1', '599999993', 'Produtor', 'Rua', 'Braga',
             '4700-001', '{C}5', 'C1', '599999993', 'Cliente', 'Rua', 'Porto', '4000-001', 'PT', false,
-            12.30, repeat('a', 172), 1, sha256(''));
+            12.30, repeat('a', 172), 1, sheet_hash_of('x'), sha256(''));
     insert into receipt_payments (company_id, receipt_id, line_number, mechanism, amount, date)
         values ('{C}1', '{C}e', 1, 'TB', 10.00, '2026-03-10');
     insert into receipt_withholdings (company_id, receipt_id, line_number, document_id, kind, description,
@@ -87,6 +88,7 @@ const RECEIPT: &str = "
     insert into receipt_lines (company_id, receipt_id, line_number, document_id, document_number,
             document_date, amount)
         values ('{C}1', '{C}e', 1, '{C}8', 'FT A/1', '2026-03-10', 12.30);
+    insert into receipt_sheets values ('{C}1', '{C}e', 'x');
     insert into receipt_cancellations (company_id, receipt_id, user_code, system_entry_date, saved_at,
             reason, content_hash)
         values ('{C}1', '{C}e', 'u1', '2026-03-10 15:01', '2026-03-10 15:01Z', 'Engano', sha256(''));";
@@ -130,7 +132,7 @@ fn next_receipt() -> String {
 }
 
 /// Every table with rows that belong to a company.
-const TABLES: [&str; 26] = [
+const TABLES: [&str; 29] = [
     "companies",
     "users",
     "memberships",
@@ -148,11 +150,14 @@ const TABLES: [&str; 26] = [
     "document_lines",
     "document_payments",
     "document_withholdings",
+    "document_sheets",
     "cancellations",
     "receipts",
     "receipt_lines",
     "receipt_payments",
     "receipt_withholdings",
+    "receipt_sheets",
+    "series_before_sheets",
     "receipt_cancellations",
     "audit_log",
     "integrity_failures",
@@ -245,6 +250,14 @@ async fn two_companies() -> Server {
         let paid = paid_document();
         let rows = format!("{document} {RECEIPT} {cancellation} {cancelled} {paid}");
         run(&mut owner, Some(company), &of(company, &rows))
+            .await
+            .unwrap();
+        // Only the migration writes there.
+        let before = "set session_replication_role = replica;
+            insert into series_before_sheets values ('{C}1', '{C}4', 1);
+            set session_replication_role = origin";
+        admin
+            .execute(sqlx::raw_sql(AssertSqlSafe(of(company, before))))
             .await
             .unwrap();
     }
@@ -597,8 +610,8 @@ async fn every_table_has_its_limits() {
         (
             'a',
             document(
-                "1, sha256(''));\n    insert into document_lines",
-                "1, '');\n    insert into document_lines",
+                "sheet_hash_of('x'), sha256(''));\n    insert into document_lines",
+                "sheet_hash_of('x'), '');\n    insert into document_lines",
             ),
             "documents_content_hash_check",
         ),
@@ -987,6 +1000,117 @@ async fn only_whoever_is_signed_in_writes_documents() {
     accepted(&mut server.connect(OWNER).await, next).await;
 }
 
+/// Despacho n.º 8632/2014, 2.2.15. Without it, a second copy could have other words. Whatever account saves the document.
+#[tokio::test]
+async fn a_document_and_a_receipt_need_their_sheet() {
+    let server = two_companies().await;
+    let mut owner = server.connect(OWNER).await;
+    let (document, _) = next_document()
+        .split_once("insert into cancellations")
+        .map(|(document, rest)| (document.to_string(), rest.to_string()))
+        .unwrap();
+    let receipt = next_receipt();
+    let none = "a document needs its sheet";
+    let another = "the sheet isn't the one of its document";
+    // What waits for the end of the transaction, before it ends.
+    let now = "set constraints all immediate";
+    for (rows, table, before) in [
+        (&document, "document_sheets", ""),
+        (&receipt, "receipt_sheets", &*document),
+    ] {
+        let sheet = rows
+            .split(';')
+            .find(|it| it.contains(table))
+            .unwrap()
+            .to_string();
+        for (rows, reason) in [
+            (rows.replace(&sheet, ""), none),
+            (
+                rows.replace(&sheet, "")
+                    .replace("sheet_hash_of('x')", "null"),
+                none,
+            ),
+            (rows.replace(&sheet, &sheet.replace("'x'", "'y'")), another),
+            (rows.replace("sheet_hash_of('x')", "null"), another),
+        ] {
+            refused(&mut owner, &format!("{before} {rows}; {now}"), reason).await;
+        }
+        accepted(
+            &mut owner,
+            &format!("{before} {rows}; {now}; select from companies"),
+        )
+        .await;
+        if table == "document_sheets" {
+            // The next receipt is of this document.
+            let mut admin = server.connect(ADMIN).await;
+            let undo = "set session_replication_role = replica;
+                delete from documents where id = '{C}9'; delete from document_lines where document_id = '{C}9';
+                delete from document_sheets where document_id = '{C}9';
+                update series set last_number = 1 where id = '{C}3'";
+            admin.execute(AssertSqlSafe(of('a', undo))).await.unwrap();
+        }
+    }
+}
+
+/// Only the documents that were there before the sheets have none, and the migration already said which ones.
+#[tokio::test]
+async fn nobody_says_that_a_document_is_from_before_the_sheets() {
+    let server = two_companies().await;
+    let new = "insert into series_before_sheets values ('{C}1', '{C}3', 1)";
+    refused(&mut server.connect(APP).await, new, DENIED).await;
+    for role in [OWNER, ADMIN] {
+        let mut connection = server.connect(role).await;
+        for write in [
+            new,
+            "update series_before_sheets set last_number = 2",
+            "delete from series_before_sheets",
+        ] {
+            refused(&mut connection, write, IMMUTABLE).await;
+        }
+    }
+}
+
+/// A receipt and a document can have the same identifier.
+#[tokio::test]
+async fn a_receipt_is_not_the_recovered_document_with_its_identifier() {
+    let server = two_companies().await;
+    let mut admin = server.connect(ADMIN).await;
+    let recovered = "set session_replication_role = replica;
+        update documents set recovers_number = 'FT X/1', recovers_atcud = 'AAAA9999-1' where id = '{C}8';
+        set session_replication_role = origin";
+    let recovered = AssertSqlSafe(of('a', recovered));
+    admin.execute(sqlx::raw_sql(recovered)).await.unwrap();
+    let mut owner = server.connect(OWNER).await;
+    let id = "is_document_about_a_recovered_one('{C}8') and not is_receipt_about_a_recovered_one('{C}8')";
+    accepted(&mut owner, &format!("select from companies where {id}")).await;
+    let next = next_document();
+    let (document, _) = next.split_once("insert into cancellations").unwrap();
+    let receipt = next_receipt();
+    let sheet = receipt
+        .split(';')
+        .find(|it| it.contains("receipt_sheets"))
+        .unwrap()
+        .to_string();
+    let receipt = receipt
+        .replace(&sheet, "")
+        .replace("sheet_hash_of('x')", "null")
+        .replace("{C}f", "{C}8");
+    let sql = format!("{document} {receipt}; set constraints all immediate");
+    refused(&mut owner, &sql, "a document needs its sheet").await;
+}
+
+/// A database that is newer than the program isn't refused, and one from before would leave no sheet.
+#[tokio::test]
+async fn a_program_from_before_the_sheets_issues_nothing() {
+    let server = two_companies().await;
+    let mut app = server.connect(APP).await;
+    for function in ["issue_document", "issue_receipt"] {
+        let older = format!("select {function}('{{}}', null)");
+        let denied = format!("permission denied for function {function}");
+        refused(&mut app, &older, &denied).await;
+    }
+}
+
 /// These have the privileges of the owner of the tables, so the rules of each table don't apply.
 #[tokio::test]
 async fn functions_with_more_privileges_also_need_a_session() {
@@ -1005,8 +1129,8 @@ async fn functions_with_more_privileges_also_need_a_session() {
     // Whoever adds one has to try it here.
     assert_eq!(
         names,
-        "cancel_document cancel_receipt draft_fate hold_document issue_document issue_receipt \
-         lock_document lock_receipt log_replacement"
+        "cancel_document cancel_receipt draft_fate hold_document \
+         issue_document_with_sheet issue_receipt_with_sheet lock_document lock_receipt log_replacement"
     );
     let mut app = server.connect(APP).await;
     let set = of('a', "set local open_fatura.company_id = '{C}1';");
@@ -1015,10 +1139,10 @@ async fn functions_with_more_privileges_also_need_a_session() {
         ("select draft_fate('{C}8')", true),
         ("select from lock_document('{C}8')", true),
         // Before looking at anything that they get.
-        ("select issue_document('{}', null)", false),
+        ("select issue_document_with_sheet('{}', null, null)", false),
         ("select cancel_document('{}')", false),
         ("select from lock_receipt('{C}e')", true),
-        ("select issue_receipt('{}', null)", false),
+        ("select issue_receipt_with_sheet('{}', null, null)", false),
         ("select cancel_receipt('{}')", false),
         ("select log_replacement('{C}8', '{}')", false),
     ] {
@@ -1045,11 +1169,13 @@ async fn the_daily_check_only_reads() {
         ("document_lines", "company_id"),
         ("document_payments", "company_id"),
         ("document_withholdings", "company_id"),
+        ("document_sheets", "company_id"),
         ("cancellations", "company_id"),
         ("receipts", "company_id"),
         ("receipt_lines", "company_id"),
         ("receipt_payments", "company_id"),
         ("receipt_withholdings", "company_id"),
+        ("receipt_sheets", "company_id"),
         ("receipt_cancellations", "company_id"),
         ("integrity_failures", "company_id"),
         ("audit_log", "company_id"),
@@ -1070,14 +1196,14 @@ async fn the_daily_check_only_reads() {
         "insert into audit_log (company_id, action) values ('{C}1', 'x')",
         "update integrity_failures set closed_at = now(), report = 'ok'",
         "update series set closed_at = now()",
-        "select issue_document('{}', null)",
+        "select issue_document_with_sheet('{}', null, null)",
         "select claim_key(9, '\\x00')",
         "insert into signing_keys (version) values (9)",
         "update signing_keys set public_key = null",
         "delete from signing_keys",
         "select cancel_document('{}')",
         "insert into receipts select * from receipts",
-        "select issue_receipt('{}', null)",
+        "select issue_receipt_with_sheet('{}', null, null)",
         "select cancel_receipt('{}')",
         "select lock_receipt('{C}e')",
         "select lock_document('{C}8')",

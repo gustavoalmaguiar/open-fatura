@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use crate::access::{Session, begin_for};
 use crate::document::{Document, DocumentLine, Issued, Settled, kind_of, totals_add_up};
-use crate::integrity::Stored;
+use crate::integrity::{OTHER_SHEET, Problem, Stored};
 use crate::issue::{FINAL_CONSUMER, FINAL_CONSUMER_NIF, IssueError, Issuer, qr_message, refuse};
 use crate::mode::Mode;
 use crate::paid::withholds_income;
@@ -9,11 +9,13 @@ use crate::receipt::{IssuedReceipt, Receipt, ReceiptPayment, StoredReceipt, is_i
 use crate::records::OMITTED;
 use crate::recover::OriginalError;
 use crate::saft::decimal;
+use crate::sheet::{Facts, KeptSheet, SheetProblem};
 use open_fatura_motor::saft::{Address, Customer, InvoiceType, SaftError};
 use open_fatura_motor::{Decimal, parse_decimal, printed_characters, to_cents};
 use open_fatura_servidor_protocol::printing::{
     LARGEST_PDF, LONGEST_REASON, PATIENCE, PROGRAMS, REFUSED, Row as SheetRow, Sheet, is_whole,
 };
+use sqlx::postgres::PgConnection;
 use sqlx::types::Json;
 use sqlx::{Postgres, Row, Transaction};
 use std::collections::BTreeMap;
@@ -34,6 +36,8 @@ pub enum PrintingError {
     TimedOut,
     /// The program says why it can't print it, such as characters that the font doesn't have.
     Refused(String),
+    /// A newer version of this program saved what the paper says, so only that one can print it.
+    NewerSheet,
 }
 
 impl fmt::Display for PrintingError {
@@ -42,6 +46,7 @@ impl fmt::Display for PrintingError {
             Self::Unavailable(error) => write!(f, "the printing program isn't available: {error}"),
             Self::TimedOut => f.write_str("the printing program took too long"),
             Self::Refused(why) => write!(f, "the document can't be printed: {why}"),
+            Self::NewerSheet => f.write_str("the sheet is of a newer version of the program"),
         }
     }
 }
@@ -233,7 +238,7 @@ impl Issuer {
             }
             tx.commit().await?;
             return Ok(Printed {
-                document_number: now.number().into(),
+                document_number: now.paper.number().into(),
                 pdf,
                 is_original: now.is_original,
             });
@@ -277,35 +282,22 @@ impl Issuer {
             Err(problem) => return Err(refuse(tx, company, problem).await?),
         };
         let mode = Mode::of_issued(&mut tx, paper.series()).await?;
-        // A recovered one has to say `Cópia do documento original - FTD FT A/6` (Despacho n.º 8632/2014, 2.2.10), and
-        // whatever is about it has the number of the original (2.5.7). Nothing here writes that yet, and what the
-        // original says never changes. So nothing comes out until then.
-        let is_about_a_recovered_one: bool = sqlx::query_scalar(
-            "select exists (
-                 select from documents d
-                 where d.company_id = current_company() and d.recovers_number is not null and (
-                     d.id = $1
-                     or exists (
-                         select from documents o where o.company_id = current_company() and o.id = $1
-                             and o.replaces_document_id = d.id
-                     )
-                     or exists (
-                         select from document_lines l where l.company_id = current_company()
-                             and l.document_id = $1 and l.corrects_document_id = d.id
-                     )
-                     or exists (
-                         select from receipt_lines l where l.company_id = current_company()
-                             and l.receipt_id = $1 and l.document_id = d.id
-                     )
-                 )
-             )",
-        )
-        .bind(document)
-        .fetch_one(&mut *tx)
-        .await?;
-        if is_about_a_recovered_one {
-            return Err(IssueError::Original(OriginalError::CannotPrint));
-        }
+        let kept = match paper.sheet_hash() {
+            Some(hash) => kept_sheet(&mut tx, &paper, mode, document, hash)
+                .await?
+                .map(Some),
+            None => no_sheet(&mut tx, &paper, document).await?.map(|()| None),
+        };
+        let kept = match kept {
+            Ok(kept) => kept,
+            Err(SheetProblem::Newer) => {
+                return Err(IssueError::Printing(PrintingError::NewerSheet));
+            }
+            Err(SheetProblem::Changed) => {
+                let why = format!("{}: {OTHER_SHEET}", paper.number());
+                return Err(refuse(tx, company, Problem::Changed(why)).await?);
+            }
+        };
         // A receipt and a document can have the same identifier.
         let printed = match kind {
             Kind::Document => {
@@ -326,6 +318,7 @@ impl Issuer {
             paper,
             is_original,
             mode,
+            kept,
         };
         Ok((tx, seen))
     }
@@ -344,6 +337,27 @@ impl Paper {
         }
     }
 
+    fn number(&self) -> &str {
+        match self {
+            Self::Document(issued) => &issued.document.document_number,
+            Self::Receipt(issued) => &issued.receipt.document_number,
+        }
+    }
+
+    fn sheet_hash(&self) -> Option<&str> {
+        match self {
+            Self::Document(issued) => issued.document.sheet_hash.as_deref(),
+            Self::Receipt(issued) => issued.receipt.sheet_hash.as_deref(),
+        }
+    }
+
+    fn facts(&self, mode: Mode) -> Facts<'_> {
+        match self {
+            Self::Document(issued) => Facts::of_document(&issued.document, mode),
+            Self::Receipt(issued) => Facts::of_receipt(&issued.receipt, mode),
+        }
+    }
+
     fn is_cancelled(&self) -> bool {
         match self {
             Self::Document(issued) => issued.cancellation.is_some(),
@@ -359,6 +373,8 @@ struct Seen {
     /// Nobody has the original yet, and it isn't cancelled.
     is_original: bool,
     mode: Mode,
+    /// What its paper says, since it was issued. The older ones have none.
+    kept: Option<Sheet>,
 }
 
 impl Seen {
@@ -368,37 +384,92 @@ impl Seen {
             && self.paper.is_cancelled() == other.paper.is_cancelled()
     }
 
-    fn number(&self) -> &str {
-        match &self.paper {
-            Paper::Document(issued) => &issued.document.document_number,
-            Paper::Receipt(issued) => &issued.receipt.document_number,
-        }
-    }
-
     /// A second copy has the same as the original (Despacho n.º 8632/2014, 2.2.15), so nothing here depends on what is in
-    /// the log or on the program that draws it.
+    /// the log or on the program that draws it. Only what happened since it was issued goes with it.
     fn sheet(&self) -> Result<Sheet, IssueError> {
-        let notices = self.notices();
-        match &self.paper {
-            Paper::Document(issued) => sheet(&issued.document, self.mode, notices),
-            Paper::Receipt(issued) => receipt_sheet(&issued.receipt, self.mode, notices),
-        }
-    }
-
-    fn notices(&self) -> Vec<String> {
-        let mut notices = vec![self.mode.notice()];
-        if matches!(self.paper, Paper::Receipt(_)) {
-            // For everything in table 4.4 of SAF-T (1.2).
-            notices.push("Este documento não serve de fatura");
-        }
+        let mut sheet = match (&self.kept, &self.paper) {
+            (Some(kept), _) => kept.clone(),
+            (None, Paper::Document(issued)) => new_sheet(&issued.document, self.mode)?,
+            (None, Paper::Receipt(issued)) => new_receipt_sheet(&issued.receipt, self.mode)?,
+        };
         if self.paper.is_cancelled() {
-            notices.push("DOCUMENTO ANULADO");
+            sheet.notices.push("DOCUMENTO ANULADO".into());
         }
         if !self.is_original {
-            notices.push("2.ª via, não é o original");
+            sheet.notices.push("2.ª via, não é o original".into());
         }
-        notices.into_iter().map(Into::into).collect()
+        Ok(sheet)
     }
+}
+
+/// What the paper of an invoice or of a note says when it's issued.
+pub(crate) fn new_sheet(document: &Document, mode: Mode) -> Result<Sheet, IssueError> {
+    sheet(document, mode, vec![mode.notice().into()])
+}
+
+/// The same for a receipt.
+pub(crate) fn new_receipt_sheet(receipt: &Receipt, mode: Mode) -> Result<Sheet, IssueError> {
+    // For everything in table 4.4 of SAF-T (1.2).
+    let no_invoice = "Este documento não serve de fatura";
+    receipt_sheet(receipt, mode, vec![mode.notice().into(), no_invoice.into()])
+}
+
+/// The sheet that a document was issued with, if it's still that one.
+async fn kept_sheet(
+    tx: &mut PgConnection,
+    paper: &Paper,
+    mode: Mode,
+    document: Uuid,
+    hash: &str,
+) -> Result<Result<Sheet, SheetProblem>, sqlx::Error> {
+    let sheet = match paper {
+        Paper::Document(_) => {
+            "select sheet from document_sheets
+             where company_id = current_company() and document_id = $1"
+        }
+        Paper::Receipt(_) => {
+            "select sheet from receipt_sheets
+             where company_id = current_company() and receipt_id = $1"
+        }
+    };
+    let text: Option<String> = sqlx::query_scalar(sheet)
+        .bind(document)
+        .fetch_optional(tx)
+        .await?;
+    let hash = hash.to_string();
+    Ok(text
+        .ok_or(SheetProblem::Changed)
+        .and_then(|text| KeptSheet { text, hash }.read(&paper.facts(mode))))
+}
+
+/// Whether a document can have no sheet: only one that was issued before they were kept.
+async fn no_sheet(
+    tx: &mut PgConnection,
+    paper: &Paper,
+    document: Uuid,
+) -> Result<Result<(), SheetProblem>, IssueError> {
+    let why = match paper {
+        Paper::Document(_) => {
+            "select is_document_about_a_recovered_one(id), is_from_before_sheets(series_id, number)
+             from documents where company_id = current_company() and id = $1"
+        }
+        Paper::Receipt(_) => {
+            "select is_receipt_about_a_recovered_one(id), is_from_before_sheets(series_id, number)
+             from receipts where company_id = current_company() and id = $1"
+        }
+    };
+    let (is_about_a_recovered_one, is_from_before): (bool, bool) =
+        sqlx::query_as(why).bind(document).fetch_one(tx).await?;
+    // A recovered one has to say `Cópia do documento original - FTD FT A/6` (Despacho n.º 8632/2014, 2.2.10), and
+    // whatever is about it has the number of the original (2.5.7). Nothing here writes that yet, and what the
+    // original says never changes. So nothing comes out until then, and none of them has a sheet.
+    if is_about_a_recovered_one {
+        return Err(IssueError::Original(OriginalError::CannotPrint));
+    }
+    Ok(match is_from_before {
+        true => Ok(()),
+        false => Err(SheetProblem::Changed),
+    })
 }
 
 /// The four characters say nothing by themselves. Whether they go in a document of a program with no
@@ -1037,7 +1108,7 @@ fn told_cents(settled: &Settled, in_cents: bool) -> String {
         } else {
             "a menos"
         };
-        (!cents.is_zero()).then(|| format!("{} {way} no {of}", money(cents.abs())))
+        (!cents.is_zero()).then(|| format!("{} {way} no {of}", unbroken(cents.abs())))
     };
     let mut cents: Vec<_> = [
         told(&settled.net, "valor sem IVA"),
@@ -1163,8 +1234,9 @@ fn number(value: Decimal, places: usize) -> String {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
-    use crate::document::DocumentWithholding;
+    use crate::document::{DocumentTax, DocumentWithholding};
     use crate::receipt::{ReceiptLine, ReceiptPayment, ReceiptWithholding};
+    use open_fatura_motor::totals;
     use uuid::Uuid;
 
     #[test]
@@ -1184,6 +1256,7 @@ mod tests {
     }
 
     /// The first ones are what the pages of older notes say, and they can't change (2.2.15).
+    /// An amount is never divided between two lines.
     #[test]
     fn a_note_says_which_cents_it_settles() {
         let before =
@@ -1195,14 +1268,16 @@ mod tests {
                 "-0.01",
                 "0.00",
                 true,
-                format!("{before}: 0,01 € a mais no valor sem IVA e 0,01 € a menos no IVA."),
+                format!(
+                    "{before}: 0,01\u{a0}€ a mais no valor sem IVA e 0,01\u{a0}€ a menos no IVA."
+                ),
             ),
             (
                 "0.00",
                 "0.01",
                 "0.01",
                 true,
-                format!("{before}: 0,01 € a mais no IVA."),
+                format!("{before}: 0,01\u{a0}€ a mais no IVA."),
             ),
             (
                 "0.00",
@@ -1216,14 +1291,16 @@ mod tests {
                 "0.00",
                 "0.01",
                 false,
-                format!("{now}: 0,01 € a mais no total."),
+                format!("{now}: 0,01\u{a0}€ a mais no total."),
             ),
             (
                 "-0.01",
                 "0.00",
                 "-0.01",
                 false,
-                format!("{now}: 0,01 € a menos no valor sem IVA e 0,01 € a menos no total."),
+                format!(
+                    "{now}: 0,01\u{a0}€ a menos no valor sem IVA e 0,01\u{a0}€ a menos no total."
+                ),
             ),
         ] {
             let settled = Settled {
@@ -1231,10 +1308,7 @@ mod tests {
                 vat: vat.into(),
                 gross: gross.into(),
             };
-            assert_eq!(
-                told_cents(&settled, in_cents).replace('\u{a0}', " "),
-                expected
-            );
+            assert_eq!(told_cents(&settled, in_cents), expected);
         }
     }
 
@@ -1309,6 +1383,7 @@ mod tests {
             withholdings: Vec::new(),
             signature: "Ab3d".repeat(43),
             key_version: 1,
+            sheet_hash: None,
             content_hash: "x".into(),
         }
     }
@@ -1330,6 +1405,14 @@ mod tests {
         receipt_sheet(receipt, Mode::Training, notices).unwrap()
     }
 
+    const INVOICE: &str = r#"{"company_id":"00000000-0000-0000-0000-000000000004","id":"00000000-0000-0000-0000-000000000001","series_id":"00000000-0000-0000-0000-000000000002","number":1,"document_number":"FT A/1","atcud":"AAAA1111-1","date":"2026-03-10","system_entry_date":"2026-03-10T15:00:00","saved_at":1773154800,"user_code":"ana","cash_vat":false,"issuer_nif":"599999993","issuer_name":"Produtor de Exemplo","issuer_address":"Rua do Produtor, 1","issuer_city":"Braga","issuer_postal_code":"4700-001","customer_id":null,"customer_code":"Consumidor final","customer_nif":"999999990","customer_name":"Consumidor final","customer_address":"Desconhecido","customer_city":"Desconhecido","customer_postal_code":"Desconhecido","customer_country":"PT","taxes":[{"tax_region":"PT","vat_category":"ISE","vat_percent":"0","base":"15.00","vat":"0.00"},{"tax_region":"PT","vat_category":"NOR","vat_percent":"23","base":"15.00","vat":"3.45"}],"net":"30.00","vat":"3.45","gross":"33.45","exact_amounts":true,"signature":"Ab3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3d","key_version":1,"lines":[{"line_number":1,"product_id":"00000000-0000-0000-0000-000000000003","product_code":"P1","product_kind":"S","product_description":"Consultoria","description":"Reuniões","unit":"h","quantity":"1.50","unit_price":"10","discount_percent":"0","tax_region":"PT","vat_category":"ISE","vat_percent":"0","exemption_code":"M07","exemption_mention":"Isento artigo 9.º do CIVA","tax_point_date":"2026-03-10","corrects_document_id":null,"corrects_document_number":null,"corrects_line":null,"correction_reason":null,"units_returned":null,"charged_vat_category":null,"charged_vat_percent":null,"vat_base":null,"charged_vat":null,"due_vat":null},{"line_number":2,"product_id":"00000000-0000-0000-0000-000000000003","product_code":"P1","product_kind":"S","product_description":"Consultoria","description":"Reuniões","unit":"h","quantity":"1.50","unit_price":"10","discount_percent":"0","tax_region":"PT","vat_category":"NOR","vat_percent":"23","exemption_code":null,"exemption_mention":null,"tax_point_date":"2026-03-10","corrects_document_id":null,"corrects_document_number":null,"corrects_line":null,"correction_reason":null,"units_returned":null,"charged_vat_category":null,"charged_vat_percent":null,"vat_base":null,"charged_vat":null,"due_vat":null}],"content_hash":"x"}"#;
+
+    const INVOICE_RECEIPT: &str = r#"{"title":"Fatura-recibo","number":"FR R/1","date":"2026-03-10","issuer":["Produtor de Exemplo","Rua do Produtor, 1","4700-001 Braga","NIF 599999993"],"notices":["A"],"watermark":"FORMAÇÃO","customer":["Consumidor final"],"details":[["Pago","10 de março de 2026. Nada a pagar."]],"columns":["Descrição","Qtd.","Preço","IVA","Valor"],"rows":[{"cells":["Reuniões","1,5 h","10,00 €","0% (1)","15,00 €"],"carried":"15,00 €"},{"cells":["Reuniões","1,5 h","10,00 €","23%","15,00 €"],"carried":"30,00 €"}],"nothing_carried":"0,00 €","taxes":[["Taxa","Base","IVA"],["0%","15,00 €","0,00 €"],["23%","15,00 €","3,45 €"]],"reasons":["(1) Isento artigo 9.º do CIVA"],"totals":[["Total sem IVA","30,00 €"],["IVA","3,45 €"],["Total","33,45 €"]],"after_total":[["Recebido","33,45 €"]],"payments":[["Recebido em numerário, 2026-03-10","5,00 €"],["Recebido por referência Multibanco, 2026-03-10","28,45 €"]],"signature":"A3A3","atcud":"ATCUD:AAAA1111-1","qr":"A:599999993*B:999999990*C:PT*D:FR*E:N*F:20260310*G:FR R/1*H:AAAA1111-1*I1:PT*I2:15.00*I7:15.00*I8:3.45*N:3.45*O:33.45*Q:A3A3*R:0"}"#;
+    const WITHHELD: &str = r#"{"title":"Fatura-recibo","number":"FR R/1","date":"2026-03-10","issuer":["Produtor de Exemplo","Rua do Produtor, 1","4700-001 Braga","NIF 599999993"],"notices":["A"],"watermark":"FORMAÇÃO","customer":["Consumidor final"],"details":[["Pago","10 de março de 2026"]],"columns":["Descrição","Qtd.","Preço","IVA","Valor"],"rows":[{"cells":["Reuniões","1,5 h","10,00 €","0% (1)","15,00 €"],"carried":"15,00 €"},{"cells":["Reuniões","1,5 h","10,00 €","23%","15,00 €"],"carried":"30,00 €"}],"nothing_carried":"0,00 €","taxes":[["Taxa","Base","IVA"],["0%","15,00 €","0,00 €"],["23%","15,00 €","3,45 €"]],"reasons":["(1) Isento artigo 9.º do CIVA","Retenção na fonte de IRS: Lei A"],"totals":[["Total sem IVA","30,00 €"],["IVA","3,45 €"],["Total","33,45 €"]],"after_total":[["Retenção na fonte de IRS","6,90 €"],["Recebido","26,55 €"]],"payments":[["Recebido em numerário, 2026-03-10","5,00 €"],["Recebido por referência Multibanco, 2026-03-10","21,55 €"]],"signature":"A3A3","atcud":"ATCUD:AAAA1111-1","qr":"A:599999993*B:999999990*C:PT*D:FR*E:N*F:20260310*G:FR R/1*H:AAAA1111-1*I1:PT*I2:15.00*I7:15.00*I8:3.45*N:3.45*O:33.45*P:6.90*Q:A3A3*R:0"}"#;
+    const CREDIT_NOTE: &str = r#"{"title":"Nota de crédito","number":"NC N/1","date":"2026-03-10","issuer":["Produtor de Exemplo","Rua do Produtor, 1","4700-001 Braga","NIF 599999993"],"notices":["A"],"watermark":"FORMAÇÃO","customer":["Consumidor final"],"details":[["Corrige a fatura","FT A/1"],["Motivo","Engano"]],"columns":["Descrição","Qtd.","Preço","IVA","Valor"],"rows":[{"cells":["Reuniões (devolução)","1,5 h","10,00 €","0% (1)","15,00 €"],"carried":"15,00 €"},{"cells":["Reuniões (redução do preço)","1,5 h","10,00 €","23%","15,00 €"],"carried":"30,00 €"}],"nothing_carried":"0,00 €","taxes":[["Taxa","Base","IVA"],["0%","15,00 €","0,00 €"],["23%","15,00 €","3,45 €"]],"reasons":["(1) Isento artigo 9.º do CIVA"],"totals":[["Total sem IVA","30,00 €"],["IVA","3,45 €"],["Total","33,45 €"]],"after_total":[],"payments":[],"signature":"A3A3","atcud":"ATCUD:AAAA1111-1","qr":"A:599999993*B:999999990*C:PT*D:NC*E:N*F:20260310*G:NC N/1*H:AAAA1111-1*I1:PT*I2:15.00*I7:15.00*I8:3.45*N:3.45*O:33.45*Q:A3A3*R:0"}"#;
+    const DEBIT_NOTE: &str = r#"{"title":"Nota de débito","number":"ND D/1","date":"2026-03-10","issuer":["Produtor de Exemplo","Rua do Produtor, 1","4700-001 Braga","NIF 599999993"],"notices":["A"],"watermark":"FORMAÇÃO","customer":["Consumidor final"],"details":[["Corrige a fatura","FT A/1"],["Motivo","Engano"]],"columns":["Descrição","Qtd.","Preço","IVA","Valor"],"rows":[{"cells":["Reuniões (devolução)","1,5 h","10,00 €","0% (1)","15,00 €"],"carried":"15,00 €"},{"cells":["Reuniões","1,5 h","10,00 €","23%","15,00 €"],"carried":"30,00 €"}],"nothing_carried":"0,00 €","taxes":[["Taxa","Base","IVA"],["0%","15,00 €","0,00 €"],["23%","15,00 €","3,45 €"]],"reasons":["(1) Isento artigo 9.º do CIVA"],"totals":[["Total sem IVA","30,00 €"],["IVA","3,45 €"],["Total","33,45 €"]],"after_total":[],"payments":[],"signature":"A3A3","atcud":"ATCUD:AAAA1111-1","qr":"A:599999993*B:999999990*C:PT*D:ND*E:N*F:20260310*G:ND D/1*H:AAAA1111-1*I1:PT*I2:15.00*I7:15.00*I8:3.45*N:3.45*O:33.45*Q:A3A3*R:0"}"#;
+    const REPLACEMENT: &str = r#"{"title":"Fatura","number":"FT B/1","date":"2026-03-10","issuer":["Produtor de Exemplo","Rua do Produtor, 1","4700-001 Braga","NIF 599999993"],"notices":["A"],"watermark":"FORMAÇÃO","customer":["Consumidor final"],"details":[["Corrige a fatura","FT A/1, de 2026-03-09"]],"columns":["Descrição","Qtd.","Preço","IVA","Valor"],"rows":[{"cells":["Reuniões","1,5 h","10,00 €","0% (1)","15,00 €"],"carried":"15,00 €"},{"cells":["Reuniões","1,5 h","10,00 €","23%","15,00 €"],"carried":"30,00 €"}],"nothing_carried":"0,00 €","taxes":[["Taxa","Base","IVA"],["0%","15,00 €","0,00 €"],["23%","15,00 €","3,45 €"]],"reasons":["(1) Isento artigo 9.º do CIVA"],"totals":[["Total sem IVA","30,00 €"],["IVA","3,45 €"],["Total","33,45 €"]],"after_total":[],"payments":[],"signature":"A3A3","atcud":"ATCUD:AAAA1111-1","qr":"A:599999993*B:999999990*C:PT*D:FT*E:N*F:20260310*G:FT B/1*H:AAAA1111-1*I1:PT*I2:15.00*I7:15.00*I8:3.45*N:3.45*O:33.45*Q:A3A3*R:0"}"#;
+
     /// Written down before the series said what its documents are. Not even the QR code changed (Despacho n.º 8632/2014,
     /// 2.2.15, and AT, frequently asked question 4443).
     #[test]
@@ -1340,14 +1423,231 @@ mod tests {
         assert_eq!(serde_json::to_string(&sheet).unwrap(), SHEET);
     }
 
+    /// The same for an invoice that says that it was paid, without and with what the customer kept.
+    #[test]
+    fn an_invoice_receipt_is_as_it_always_was() {
+        for (withheld, expected) in [(false, INVOICE_RECEIPT), (true, WITHHELD)] {
+            let mut document: serde_json::Value = serde_json::from_str(INVOICE).unwrap();
+            document["document_number"] = "FR R/1".into();
+            let cash = if withheld { "26.55" } else { "33.45" };
+            document["payments"] = serde_json::json!([
+                {"mechanism": "NU", "amount": "5.00", "date": "2026-03-10"},
+                {"mechanism": "MB", "amount": if withheld { "21.55" } else { "28.45" }, "date": "2026-03-10"},
+            ]);
+            if withheld {
+                document["withholdings"] =
+                    serde_json::json!([{"kind": "IRS", "description": "Lei A", "amount": "6.90"}]);
+            }
+            let document = serde_json::from_value(document).unwrap();
+            let sheet = super::sheet(&document, Mode::Training, vec!["A".into()]).unwrap();
+            let received = sheet.after_total.last().unwrap().1.replace('\u{a0}', " ");
+            assert_eq!(received, format!("{} €", cash.replace('.', ",")));
+            assert_eq!(serde_json::to_string(&sheet).unwrap(), expected);
+        }
+    }
+
+    /// The same for what is about an invoice.
+    #[test]
+    fn what_corrects_an_invoice_is_as_it_always_was() {
+        let id = "00000000-0000-0000-0000-000000000009";
+        let of = |number: &str, change: &dyn Fn(&mut serde_json::Value)| {
+            let mut document: serde_json::Value = serde_json::from_str(INVOICE).unwrap();
+            document["document_number"] = number.into();
+            change(&mut document);
+            let document = serde_json::from_value(document).unwrap();
+            let sheet = super::sheet(&document, Mode::Training, vec!["A".into()]).unwrap();
+            serde_json::to_string(&sheet).unwrap()
+        };
+        let correct = |document: &mut serde_json::Value| {
+            for (line, returned) in [(0, true), (1, false)] {
+                let line = &mut document["lines"][line];
+                line["corrects_document_id"] = id.into();
+                line["corrects_document_number"] = "FT A/1".into();
+                line["corrects_line"] = line["line_number"].clone();
+                line["correction_reason"] = "Engano".into();
+                line["units_returned"] = returned.into();
+            }
+        };
+        let replace = |document: &mut serde_json::Value| {
+            document["replaces_document_id"] = id.into();
+            document["replaces_document_number"] = "FT A/1".into();
+            document["replaces_document_date"] = "2026-03-09".into();
+        };
+        assert_eq!(of("NC N/1", &correct), CREDIT_NOTE);
+        assert_eq!(of("ND D/1", &correct), DEBIT_NOTE);
+        assert_eq!(of("FT B/1", &replace), REPLACEMENT);
+    }
+
+    /// The same numbers in every run, so that a failure can be seen again.
+    struct Chance(u64);
+
+    impl Chance {
+        fn below(&mut self, limit: u64) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0 % limit
+        }
+
+        fn one<'a>(&mut self, of: &[&'a str]) -> &'a str {
+            of[usize::try_from(self.below(of.len() as u64)).unwrap()]
+        }
+
+        fn amount(&mut self, digits: u32, places: u32) -> String {
+            let digits = 10u64.pow(u32::try_from(self.below(digits.into())).unwrap() + 1);
+            let places = u32::try_from(self.below(u64::from(places) + 1)).unwrap();
+            Decimal::new(self.below(digits).try_into().unwrap(), places).to_string()
+        }
+    }
+
+    /// A document of any kind that the program issues, unless it has no totals.
+    fn any_document(chance: &mut Chance) -> Option<Document> {
+        const RATES: [[&str; 4]; 12] = [
+            ["PT", "NOR", "23", ""],
+            ["PT", "INT", "13", ""],
+            ["PT", "RED", "6", ""],
+            ["PT", "ISE", "0", "M07"],
+            ["PT-AC", "NOR", "16", ""],
+            ["PT-AC", "INT", "9", ""],
+            ["PT-AC", "RED", "4", ""],
+            ["PT-MA", "NOR", "22", ""],
+            ["PT-MA", "RED", "5", ""],
+            ["PT-MA", "NOR", "18.5", ""],
+            ["PT-MA", "ISE", "0", "M16"],
+            ["PT", "NS", "0", "M99"],
+        ];
+        let mut document: Document = serde_json::from_str(INVOICE).unwrap();
+        let kind = chance.one(&["FT", "FR", "NC", "ND"]);
+        document.document_number = format!("{kind} A/1");
+        document.cash_vat = chance.below(9) == 0;
+        if chance.below(3) > 0 {
+            let tax_ids = [
+                "599999993",
+                "ES12345678",
+                "DE999999999",
+                "599999993\u{200b}",
+                "ΑΒ12",
+                "x",
+            ];
+            document.customer_nif = chance.one(&tax_ids).into();
+            document.customer_name = chance.one(&["Cliente", "ﬁm 1", "Consumidor 2"]).into();
+            document.customer_country = chance.one(&["PT", "ES"]).into();
+        }
+        let is_vat_only = matches!(kind, "NC" | "ND") && chance.below(2) == 0;
+        let model = document.lines[0].clone();
+        let how_many = if chance.below(40) == 0 {
+            300
+        } else {
+            chance.below(9) + 1
+        };
+        document.lines = (1..=how_many)
+            .map(|number| {
+                let [region, category, percent, reason] = RATES[chance.below(12) as usize];
+                let mut line = model.clone();
+                line.line_number = number.try_into().unwrap();
+                line.quantity = chance.amount(6, 3);
+                line.unit_price = chance.amount(8, 6);
+                line.discount_percent = chance.one(&["0", "0", "12.5", "33.33", "100"]).into();
+                line.tax_region = region.into();
+                line.vat_category = category.into();
+                line.vat_percent = percent.into();
+                line.exemption_mention = (!reason.is_empty()).then(|| format!("Motivo {reason}"));
+                if is_vat_only {
+                    line.vat_base = Some(chance.amount(7, 2));
+                    line.charged_vat = Some(chance.amount(6, 10));
+                    line.due_vat = Some(chance.amount(6, 10));
+                    line.charged_vat_category = Some("NOR".into());
+                    line.charged_vat_percent = Some("23".into());
+                }
+                line
+            })
+            .collect();
+        let mut totals = totals(&document.motor_lines().unwrap()).ok()?;
+        // As a credit note that takes the cents that the ones before it left.
+        if kind == "NC" && !is_vat_only && chance.below(2) == 0 {
+            let more = Decimal::new(chance.below(1000).try_into().unwrap(), 5);
+            totals.taxes[0].base += more;
+            totals.net += more;
+            totals.gross = to_cents(totals.net + totals.vat);
+        }
+        document.taxes = DocumentTax::all(&totals);
+        [document.net, document.vat, document.gross] =
+            [totals.net, totals.vat, totals.gross].map(|it| it.to_string());
+        if kind == "FR" {
+            let withheld =
+                to_cents(totals.gross * Decimal::new(chance.below(3).try_into().unwrap(), 1));
+            if !withheld.is_zero() {
+                document.withholdings.push(DocumentWithholding {
+                    kind: chance.one(&["IRS", "IRC", "IS"]).into(),
+                    description: "Lei A".into(),
+                    amount: withheld.to_string(),
+                });
+            }
+            document.payments.push(ReceiptPayment {
+                mechanism: "NU".into(),
+                amount: (totals.gross - withheld).to_string(),
+                date: document.date.clone(),
+            });
+        }
+        Some(document)
+    }
+
+    /// If it couldn't be read again, the company would stop for no reason.
+    #[test]
+    fn whatever_is_issued_can_be_read_again() {
+        let mut chance = Chance(20_261_230);
+        let mut kinds = BTreeMap::<_, u32>::new();
+        for _ in 0..3000 {
+            let Some(document) = any_document(&mut chance) else {
+                continue;
+            };
+            let facts = Facts::of_document(&document, Mode::Training);
+            let Ok(sheet) = new_sheet(&document, Mode::Training) else {
+                continue;
+            };
+            let kept = KeptSheet::new(sheet.clone(), &facts);
+            assert!(kept.is_ok(), "{document:?} {sheet:?}");
+            // And with one amount changed, never.
+            let mut other = sheet;
+            let shown = match chance.below(4) {
+                0 => other.rows.last_mut().unwrap().cells.last_mut().unwrap(),
+                1 => &mut other.taxes.last_mut().unwrap()[1],
+                2 => &mut other.taxes.last_mut().unwrap()[2],
+                _ => &mut other.totals.last_mut().unwrap().1,
+            };
+            shown.insert(0, '9');
+            assert!(KeptSheet::new(other, &facts).is_err(), "{document:?}");
+            *kinds.entry(document.document_number).or_default() += 1;
+        }
+        assert_eq!(kinds.len(), 4);
+        assert!(kinds.values().all(|it| *it > 300), "{kinds:?}");
+        for invoices in 1..200 {
+            let mut receipt = receipt(invoices);
+            let amounts = (0..invoices).map(|_| chance.amount(8, 0) + ".07");
+            for (line, amount) in receipt.lines.iter_mut().zip(amounts) {
+                line.amount = amount;
+            }
+            receipt.total = sum(receipt.lines.iter().map(|it| &it.amount))
+                .unwrap()
+                .to_string();
+            receipt.payments[0].amount.clone_from(&receipt.total);
+            for invoice in 1..=chance.below(5).into() {
+                if invoice <= invoices {
+                    withhold(&mut receipt, invoice, "IRS", "Lei A", "0.03");
+                }
+            }
+            let facts = Facts::of_receipt(&receipt, Mode::Training);
+            let sheet = new_receipt_sheet(&receipt, Mode::Training).unwrap();
+            assert!(KeptSheet::new(sheet, &facts).is_ok(), "{receipt:?}");
+        }
+    }
+
     /// Word by word, because the second copy has to be like the first one.
     #[test]
     fn a_receipt_without_tax_is_as_it_always_was() {
         let expected: serde_json::Value = serde_json::from_str(SHEET).unwrap();
         assert_eq!(serde_json::to_value(sheet(&receipt(2))).unwrap(), expected);
     }
-
-    const INVOICE: &str = r#"{"company_id":"00000000-0000-0000-0000-000000000004","id":"00000000-0000-0000-0000-000000000001","series_id":"00000000-0000-0000-0000-000000000002","number":1,"document_number":"FT A/1","atcud":"AAAA1111-1","date":"2026-03-10","system_entry_date":"2026-03-10T15:00:00","saved_at":1773154800,"user_code":"ana","cash_vat":false,"issuer_nif":"599999993","issuer_name":"Produtor de Exemplo","issuer_address":"Rua do Produtor, 1","issuer_city":"Braga","issuer_postal_code":"4700-001","customer_id":null,"customer_code":"Consumidor final","customer_nif":"999999990","customer_name":"Consumidor final","customer_address":"Desconhecido","customer_city":"Desconhecido","customer_postal_code":"Desconhecido","customer_country":"PT","taxes":[{"tax_region":"PT","vat_category":"ISE","vat_percent":"0","base":"15.00","vat":"0.00"},{"tax_region":"PT","vat_category":"NOR","vat_percent":"23","base":"15.00","vat":"3.45"}],"net":"30.00","vat":"3.45","gross":"33.45","exact_amounts":true,"signature":"Ab3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3d","key_version":1,"lines":[{"line_number":1,"product_id":"00000000-0000-0000-0000-000000000003","product_code":"P1","product_kind":"S","product_description":"Consultoria","description":"Reuniões","unit":"h","quantity":"1.50","unit_price":"10","discount_percent":"0","tax_region":"PT","vat_category":"ISE","vat_percent":"0","exemption_code":"M07","exemption_mention":"Isento artigo 9.º do CIVA","tax_point_date":"2026-03-10","corrects_document_id":null,"corrects_document_number":null,"corrects_line":null,"correction_reason":null,"units_returned":null,"charged_vat_category":null,"charged_vat_percent":null,"vat_base":null,"charged_vat":null,"due_vat":null},{"line_number":2,"product_id":"00000000-0000-0000-0000-000000000003","product_code":"P1","product_kind":"S","product_description":"Consultoria","description":"Reuniões","unit":"h","quantity":"1.50","unit_price":"10","discount_percent":"0","tax_region":"PT","vat_category":"NOR","vat_percent":"23","exemption_code":null,"exemption_mention":null,"tax_point_date":"2026-03-10","corrects_document_id":null,"corrects_document_number":null,"corrects_line":null,"correction_reason":null,"units_returned":null,"charged_vat_category":null,"charged_vat_percent":null,"vat_base":null,"charged_vat":null,"due_vat":null}],"content_hash":"x"}"#;
 
     /// There is no other invoice, it isn't a receipt, and what is under the sum has no room for its own number.
     #[test]

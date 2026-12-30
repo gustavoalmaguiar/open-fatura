@@ -607,7 +607,7 @@ export const printDocument = (entry: string, company: string, id: string, signal
     address: path`/app/companies/${company}/documents/${id}/pdf`,
     statuses: [200],
     fields: ['pdf', 'is_original', 'file_name'],
-    errors: ['signed_out', 'other_entry', 'must_change_password', 'not_found', 'company_stopped'],
+    errors: ['signed_out', 'other_entry', 'must_change_password', 'not_found', 'company_stopped', 'newer_document'],
     entry, signal,
   })
 
@@ -691,7 +691,7 @@ export const printReceipt = (entry: string, company: string, id: string, signal?
     address: path`/app/companies/${company}/receipts/${id}/pdf`,
     statuses: [200],
     fields: ['pdf', 'is_original', 'file_name'],
-    errors: ['signed_out', 'other_entry', 'must_change_password', 'not_found', 'company_stopped'],
+    errors: ['signed_out', 'other_entry', 'must_change_password', 'not_found', 'company_stopped', 'newer_document'],
     entry, signal,
   })
 
