@@ -443,7 +443,17 @@ export function Review({ draft, wasLost: isInAddress }: Props) {
         label={t.review.label}
         name={isOdd(at.customer) ? <mark>{name}</mark> : name}
         details={!customer ? t.draft.customer.noNif : customer.name === null ? null : customerDetails(customer)}
-        underDetails={customer?.name === null && <p className="soft">{namelessOf({ checked, written: state.written }) ?? t.draft.customer.nameless}</p>}
+        underDetails={
+          customer?.name === null && (
+            <>
+              <p className="soft">{namelessOf({ checked, written: state.written }) ?? t.draft.customer.nameless}</p>
+              {/* Whoever said by mistake that it's a person would leave them without the invoice that they need. */}
+              <Button look="link" onClick={() => !isBusy && edit(at.activity)}>
+                {t.draft.customer.isForActivity}
+              </Button>
+            </>
+          )
+        }
         lines={lines.map((it, index) => ofDraft(it, check.lines[index] ?? null))}
         totals={check.totals}
         day={check.date}

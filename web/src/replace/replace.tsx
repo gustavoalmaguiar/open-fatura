@@ -118,6 +118,8 @@ type ReplaceProps = { ids: { invoice: string; note: string }; wrong: Wrong; step
 function Replace({ ids, wrong, step, wasLost, onReload }: ReplaceProps) {
   const { company, ask, series, allSeries, reload } = usePlaceOf()
   const [answers, setAnswers] = useState<Answers>(nothing)
+  /** They came back from the review to say it. */
+  const [isForActivity, setForActivity] = useState(false)
   const { document, known, last } = wrong
   const { cash_vat } = known.correctable
   // The one of the wrong invoice, if it's still open.
@@ -172,7 +174,10 @@ function Replace({ ids, wrong, step, wasLost, onReload }: ReplaceProps) {
           await onReload()
           await checkAgain()
         }}
-        onBack={() => goBackTo({ at: 'replace', company, id: document.id, ...ids, step: 'answer', wasLost })}
+        onBack={(isForActivity) => {
+          setForActivity(isForActivity)
+          goBackTo({ at: 'replace', company, id: document.id, ...ids, step: 'answer', wasLost })
+        }}
       />
     )
   }
@@ -192,7 +197,11 @@ function Replace({ ids, wrong, step, wasLost, onReload }: ReplaceProps) {
       onRetry={() => void checkAgain()}
       wasLost={wasLost}
       isComplete={isComplete}
-      onReview={() => goTo('review')}
+      startsForActivity={isForActivity}
+      onReview={() => {
+        setForActivity(false)
+        goTo('review')
+      }}
     />
   )
 }

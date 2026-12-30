@@ -16,7 +16,7 @@ import { t } from '../texts/index.ts'
 import { plain } from './content.ts'
 import { contentOfRecord, RecordSaver, type SavedRecord } from './record.ts'
 
-type Values = Record<'nif' | 'name' | 'address' | 'postal_code' | 'city' | 'country', string> & {
+export type Values = Record<'nif' | 'name' | 'address' | 'postal_code' | 'city' | 'country', string> & {
   buysAs: 'company' | 'private' | 'unknown'
 }
 
@@ -56,7 +56,9 @@ function bodyOf(values: Values, code: string | null): SaveCustomer {
 export type Sent = { is: 'new' | 'changed'; name: string }
 type Props = {
   /** Whoever exists, or what was already written of someone new. */
-  start: Customer | { name: string; nif: string }
+  start: Customer | (Pick<Values, 'name' | 'nif'> & Partial<Values>)
+  /** What they already said that is different in the record that exists. */
+  change?: Partial<Values> | undefined
   onSaved: (customer: Customer, isOther: boolean) => void
   /** What the record has now, also after they gave up on changing it: what was already asked for is still saved. */
   onRecord: (customer: Customer) => void
@@ -64,10 +66,10 @@ type Props = {
   onCancel: (sent: Sent | null) => void
 }
 
-export function CustomerForm({ start, onSaved, onRecord, onCancel }: Props) {
+export function CustomerForm({ start, change, onSaved, onRecord, onCancel }: Props) {
   const { company, ask } = usePlaceOf()
   const known = 'id' in start ? start : null
-  const [values, setValues] = useState<Values>('id' in start ? valuesOf(start) : { ...NEW, ...start })
+  const [values, setValues] = useState<Values>('id' in start ? { ...valuesOf(start), ...change } : { ...NEW, ...start })
   /** `null` until it's read. Someone new has nothing to read. */
   const [record, setRecord] = useState<SavedCustomer | 'new' | null>(known ? null : 'new')
   const [refusal, setRefusal] = useState<Refusal | null>(null)
@@ -80,11 +82,12 @@ export function CustomerForm({ start, onSaved, onRecord, onCancel }: Props) {
       if (!isHere) return
       if (!answer.ok) return setRefusal(answer)
       setRecord(answer.body)
-      setValues(valuesOf(answer.body.customer))
+      setValues({ ...valuesOf(answer.body.customer), ...change })
     })
     return () => {
       isHere = false
     }
+    // What they said doesn't change while the form is open.
   }, [known, company, ask])
 
   if (refusal && record === null) {
@@ -102,6 +105,7 @@ export function CustomerForm({ start, onSaved, onRecord, onCancel }: Props) {
       // Another record has another identifier.
       key={id ?? 'new'}
       record={record === 'new' ? null : record}
+      startsAtName={change !== undefined}
       values={values}
       onValues={setValues}
       onSaved={(it) => onSaved(it, known !== null && it.id !== known.id)}
@@ -114,6 +118,8 @@ export function CustomerForm({ start, onSaved, onRecord, onCancel }: Props) {
 
 type FieldsProps = {
   record: SavedCustomer | null
+  /** The name is what is missing. */
+  startsAtName: boolean
   values: Values
   onValues: (values: Values) => void
   onSaved: (customer: Customer) => void
@@ -122,7 +128,7 @@ type FieldsProps = {
   onAnother: () => void
 }
 
-function Fields({ record, values, onValues, onSaved, onRecord, onCancel, onAnother }: FieldsProps) {
+function Fields({ record, startsAtName, values, onValues, onSaved, onRecord, onCancel, onAnother }: FieldsProps) {
   const { company, ask, shelf } = usePlaceOf()
   const [id] = useState(() => record?.customer.id ?? crypto.randomUUID())
   const [saver] = useState(
@@ -154,7 +160,7 @@ function Fields({ record, values, onValues, onSaved, onRecord, onCancel, onAnoth
 
   useEffect(() => {
     const [first, second] = ['nif', 'name'].map((it) => form.current?.querySelector<HTMLInputElement>(`#customer-${it}`))
-    if (record) form.current?.querySelector<HTMLInputElement>('input:not([readonly])')?.focus()
+    if (record && !startsAtName) form.current?.querySelector<HTMLInputElement>('input:not([readonly])')?.focus()
     else (values.nif && second ? second : first)?.focus()
     // Only when it opens.
   }, [])
@@ -250,7 +256,7 @@ function Fields({ record, values, onValues, onSaved, onRecord, onCancel, onAnoth
   const unknownErrors = problem && (problem.code !== 'invalid_fields' || !problem.errors.some((it) => it.field && it.field in values))
   return (
     <form ref={form} className="record" onSubmit={submit} noValidate>
-      <h2>{record ? text.edit(whoIs(record.customer)) : text.new}</h2>
+      <h2>{!record ? text.new : (record.customer.name === null ? text.editNameless : text.edit)(whoIs(record.customer))}</h2>
       {unknownErrors && <Refused problem={problem} />}
       {result?.is === 'silent' && (result.outdated ? <Refused problem={null} outdated /> : <Notice isUrgent><p>{text.silent}</p></Notice>)}
       {result?.is === 'conflict' && (
@@ -274,7 +280,7 @@ function Fields({ record, values, onValues, onSaved, onRecord, onCancel, onAnoth
           label={text.name}
           value={values.name}
           onChange={set('name')}
-          hint={locksName ? text.lockedName : undefined}
+          hint={locksName ? text.lockedName : values.buysAs === 'private' && values.nif.trim() !== '' ? text.nameOptional : undefined}
           error={errorOf('name')}
           readOnly={locksName}
           autoComplete="off"

@@ -165,6 +165,7 @@ Um particular pode pedir o NIF na fatura e não dizer mais nada. O NIF tem entã
 - **Um NIF com um engano é outra pessoa**, e aqui nada mais diz quem é. `saveCustomer` avisa com `nif_check_digit`, mesmo sem país. O ecrã mostra o aviso antes de seguir: depois da primeira fatura, o NIF já não muda.
 - **`customer_without_name` é um aviso para mostrar, e não para confirmar.** O nome é obrigatório no SAF-T, e o programa tem de dizer que ninguém o preencheu (Despacho n.º 8632/2014, 3.4.1). Vem na ficha e em `checkDraft`, em todas as vendas a estes clientes, e nunca em `to_confirm`. O ecrã mostra-o sempre por baixo do cliente, também depois de o ter mostrado antes, e não o conta nas coisas a conferir.
 - **Onde o nome vier a `null`, o ecrã mostra "NIF 123 456 789"**, com o NIF que vem ao lado. Vale nas listas, nos documentos, nos recibos e nos rascunhos. Num rascunho da lista, `customer_name` e `customer_nif` a `null` são um consumidor final, ou um cliente por escolher (`customer_missing`). Nunca se escreve "Consumidor final" a quem deu o NIF.
+- **Limite conhecido:** se duas pessoas, ou dois separadores, pedirem no mesmo instante o mesmo NIF novo, ficam duas fichas. O servidor aceita várias com o mesmo NIF, e o ecrã procura antes de criar, mas não vê a que ainda vai a caminho. Nas vezes seguintes aparecem as duas.
 - **O nome pode juntar-se depois**, também quando já há faturas, porque a ficha tem NIF (Despacho, 3.3.4). As que já saíram ficam como estavam.
 
 ### Validar um rascunho
@@ -255,7 +256,7 @@ O programa não sabe o que aconteceu. **O ecrã pergunta-o primeiro**, com as pa
 
 | Quando | O que avisa | Fonte |
 |---|---|---|
-| Antes de emitir uma nota de crédito | Guarde a prova: o cliente confirmou que recebeu a nota, ou já tem o imposto de volta. Sem isso, o IVA não se deduz | [Código do IVA](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/codigos_tributarios/civa_rep/Pages/iva78.aspx), artigo 78.º, n.º 5; ofício, 11 a 16 |
+| Antes de emitir uma nota de crédito com IVA | Guarde uma destas provas: a resposta do cliente a confirmar que recebeu a nota, o duplicado assinado por ele, ou o comprovativo de que lhe devolveu o dinheiro, com o número da nota. Sem uma delas, perde o IVA da nota, e o ecrã diz quanto é, se chegar a um cêntimo. Numa fatura em IVA de caixa não diz quanto: o imposto só é devido quando o cliente paga, ou no 12.º mês depois da fatura, e o programa ainda não sabe desse dinheiro. A quem compra como particular, a primeira não se sugere: ao balcão, ninguém responde. É a ficha que o diz (`is_taxable_person`), e não a fatura nem o rascunho da nota. Se só houver o registo da caixa de que se devolveu dinheiro vivo, não sabemos se chega, e o ecrã não o sugere | [Código do IVA](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/codigos_tributarios/civa_rep/Pages/iva78.aspx), artigo 78.º, n.º 5; ofício, 11 a 16, 18 e exemplos 2 e 4; [Decreto-Lei n.º 71/2013](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Decreto_Lei_71_2013.pdf), anexo, artigo 2.º, n.ºs 1 e 3 |
 | Numa devolução ou num desconto | O IVA recupera-se até ao fim do período de imposto seguinte àquele em que aconteceu | Artigo 78.º, n.º 2 |
 | Numa devolução de bens | O documento da devolução sai até ao 5.º dia útil seguinte. Não sabemos se isso abrange as notas de crédito ([dúvida 7.19](duvidas-at.md)) | [Artigo 36.º](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/codigos_tributarios/civa_rep/Pages/iva36.aspx), n.º 3 |
 | Se a fatura saiu com valor a mais, por engano | Corrigir é facultativo, e o IVA recupera-se em dois anos | Artigo 78.º, n.º 3; ofício, 21 |
@@ -311,7 +312,7 @@ Serve quando a fatura tem o cliente errado e ele ficou com o original, por isso 
 | O que diz | Fonte |
 |---|---|
 | Envie a nota de crédito ao cliente da fatura errada, com uma explicação, e a fatura nova ao certo | Escolha nossa |
-| Guarde a prova de que o cliente da fatura errada soube da nota. Sem ela, o IVA não se recupera | [Código do IVA](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/codigos_tributarios/civa_rep/Pages/iva78.aspx), artigo 78.º, n.º 5 |
+| Guarde uma destas provas: a resposta do cliente da fatura errada a confirmar que recebeu a nota, o duplicado dela assinado, ou o comprovativo de que lhe devolveu o dinheiro, com o número da nota. Sem uma delas, o IVA não se recupera, e o ecrã diz quanto é, como antes de emitir uma nota. O texto para lhe enviar já pede a resposta | [Código do IVA](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/codigos_tributarios/civa_rep/Pages/iva78.aspx), artigo 78.º, n.º 5; ofício, 12, 18 e exemplo 2 |
 | Se ele já deduziu o IVA, tem de o corrigir | Artigo 78.º, n.º 4 |
 | O IVA continua a ser do período da venda, e não do da fatura nova. Confirme com o contabilista como declarar as duas | Leitura nossa do ofício, 66 ("salvaguardando o momento da exigibilidade do imposto") e 4 ([dúvida 7.21](duvidas-at.md)). O ofício não diz se o atraso da fatura nova conta, quando a primeira saiu a tempo ([dúvida 7.20](duvidas-at.md)) |
 

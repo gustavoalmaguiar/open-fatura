@@ -20,6 +20,8 @@ export const at = {
   stopped: 'stopped',
   /** What two people changed, and one has to choose. */
   conflict: 'conflict',
+  /** The form of whoever only gave the NIF, to add what an invoice for an activity needs. */
+  activity: 'customer-activity',
   line: (field: LinePlace, key: string) => `${field}-${key}`,
 }
 export type LinePlace = 'description' | 'quantity' | 'price' | 'vat' | 'exemption' | 'actions'

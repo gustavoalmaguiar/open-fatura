@@ -53,10 +53,9 @@ export function useActions(draft: OpenDraft, screen: Screen) {
   }
   const customerChanged = (customer: Customer) => {
     const written = now()
-    // In the meantime the person may have chosen another one, and that's the one that stays.
-    if (written.customer.is !== 'record' || written.customer.customer.id !== customer.id) return
-    draft.write({ ...written, customer: { is: 'record', customer } })
-    draft.recordChanged()
+    // In the meantime the person may have chosen another one, and that's the one that stays. Going back can still bring this one.
+    if (written.customer.is === 'record' && written.customer.customer.id === customer.id) draft.write({ ...written, customer: { is: 'record', customer } })
+    draft.recordChanged(customer)
   }
   /** Then nobody asks again for the NIF and the address, in this invoice and in the next ones. */
   const isPrivate = async (customer: Customer) => {

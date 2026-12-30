@@ -4,20 +4,22 @@ import { useEffect, useState } from 'react'
 import { useAfterPress } from '../parts/press.ts'
 import { t } from '../texts/index.ts'
 import type { Doubt } from './compare.ts'
-import { customerName } from './customer.tsx'
+import { customerName, type Waits } from './customer.tsx'
 import { at, oddsOf, problemsOf, type Found } from './found.ts'
 import type { OpenDraft, OpenState } from './open.ts'
 
 /** What someone began to write, and still isn't in the invoice. */
 export type HalfWritten = {
   search: string | null
+  /** Someone was chosen, and there is still something to do or to wait for. */
+  waits: Waits | null
   newText: string
   wrongDate: string | null
   openForms: ReadonlySet<string>
 }
 
 export function useAttention(draft: OpenDraft, state: OpenState, doubts: readonly Doubt[], half: HalfWritten) {
-  const { search, newText, wrongDate, openForms } = half
+  const { search, waits, newText, wrongDate, openForms } = half
   const { written, isCurrent, wasTried } = state
   /** While someone writes in a field, what is wrong with it waits: "4" on the way to "40" isn't a mistake. */
   const [typing, setTyping] = useState<string | null>(null)
@@ -39,7 +41,8 @@ export function useAttention(draft: OpenDraft, state: OpenState, doubts: readonl
   for (const id of openForms) halfWritten.push({ at: id, text: t.draft.openForm, isMissing: true })
   const chosen = customerName(written.customer)
   // What was searched for is already in the form that is open.
-  if (search !== null && !openForms.has(at.customer) && (search.trim() !== '' || chosen !== '')) {
+  if (waits !== null) halfWritten.push({ at: at.customer, text: t.draft.customer.waits[waits].why, isMissing: true })
+  else if (search !== null && !openForms.has(at.customer) && (search.trim() !== '' || chosen !== '')) {
     const text = t.draft.customer
     const stay = chosen ? ` ${text.stay(chosen)}` : ''
     add(at.customer, (search.trim() === '' ? t.problem.missing.customer : text.onlySearch(search.trim())) + stay)

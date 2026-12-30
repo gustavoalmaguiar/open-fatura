@@ -24,7 +24,7 @@ A regra geral é esta: o que nunca pode falhar está na própria base de dados. 
 | `receipt_cancellations` | O mesmo que `cancellations`, para os recibos | Nunca. Só se acrescenta |
 | `audit_log` | Ações sensíveis | Nunca. Só se acrescenta |
 | `signing_keys` | Que chave é cada versão, com a própria chave pública. É da instalação, e não de uma empresa | Nunca. Só se acrescenta |
-| `integrity_failures` | Alterações encontradas em documentos emitidos | Só para fechar, com um relatório |
+| `integrity_failures` | Alterações encontradas em documentos emitidos | Uma vez, para fechar com um relatório |
 | `sign_ins` | Nome de entrada de cada pessoa e um resumo da palavra-passe | Sim |
 | `sessions`, `access_codes`, `failed_sign_ins` | Sessões, códigos de uso único e tentativas falhadas, só com resumos | Sim, e apagam-se depois de acabarem |
 
@@ -67,7 +67,7 @@ Os documentos antigos ficam com o código de quem os emitiu.
 - **Documentos que não mudam.** Um gatilho recusa alterar, apagar ou esvaziar as tabelas, seja qual for a conta. Outro recusa juntar linhas a um documento que já existe.
 - **IVA de caixa numa série própria.** As faturas deste regime "devem ter uma série especial" ([Decreto-Lei n.º 71/2013](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Decreto_Lei_71_2013.pdf), anexo, artigo 6.º, n.º 1). O regime é da série e não da empresa, porque há vendas que ficam de fora, como as feitas a consumidores (artigo 1.º, n.º 3). Escolher a série certa para cada venda fica para os ecrãs.
 - **Fichas bloqueadas pelo uso.** O primeiro documento marca o cliente e os artigos. A partir daí, a base de dados aplica os bloqueios do Despacho.
-- **Empresa parada.** Enquanto houver uma falha aberta em `integrity_failures`, a empresa não recebe documentos nem anulações. Só a conta que cria as tabelas a pode fechar.
+- **Empresa parada.** Enquanto houver uma falha aberta em `integrity_failures`, a empresa não recebe documentos nem anulações. Só a conta que cria as tabelas a pode fechar, com um relatório que não esteja em branco. É a única mudança que uma falha aceita, e só acontece uma vez. Isso é regra nossa. Parar a empresa é da lei ([Decreto-Lei n.º 28/2019](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/legislacao/diplomas_legislativos/Documents/Decreto_Lei_28_2019.pdf), artigo 11.º, n.º 2, alínea c)).
 - **Uma empresa de cada vez.** Cada base de dados só aceita uma empresa, porque a AT não admite que partilhem bases de dados nem tabelas ([dúvida 4.4](duvidas-at.md)). Os nomes das bases não dizem de quem são, e não há nenhuma lista comum. O programa só entra nas que são da conta `open_fatura_owner`, porque outra pessoa pode dar o mesmo nome a uma dela, e lê de cada uma que empresa lá está (`servidor/http/src/databases.rs`). A migração `0016_one_company.sql` recusa uma segunda, seja qual for a conta. As regras por empresa ficam, para o caso de o programa se ligar à base errada: a empresa que ele procura não está lá, e não recebe nada. Cada transação diz de que empresa é, com `open_fatura.company_id`. Sem isso, não aparece nada e não se escreve nada. O valor de `open_fatura.company_id` define-se com um parâmetro, nunca no texto da consulta. Os filtros continuam a usar `current_company()`. As ligações entre tabelas incluem sempre a empresa, porque as chaves estrangeiras não obedecem a esta separação.
 - **Só com a sessão de alguém da empresa.** A transação diz também que sessão é, em `open_fatura.session`, com o SHA-256 do seu valor. Em cada consulta da aplicação, a base de dados confere se a sessão está aberta e se a pessoa trabalha nessa empresa. Um pedido que se esqueça de o verificar é recusado. Os identificadores das empresas aparecem em endereços, e a separação não pode depender de ninguém os conhecer.
 - **Só uma pessoa emite e anula.** Um gatilho em `documents` e em `cancellations` exige uma sessão, e que o código no documento seja o da pessoa que a abriu. Nem a dona das tabelas escapa a isto.
@@ -392,6 +392,11 @@ Com os recibos é igual: cada um é assinado com o anterior da mesma série, e o
 O resumo não tem segredo, e por isso protege menos do que a assinatura: o que ela cobre, ninguém o muda sem a chave. O que falta está em [O que isto não resolve](#o-que-isto-não-resolve).
 
 Para voltar a emitir depois de uma falha, é preciso repor o documento original a partir de uma cópia e fechar a falha com o relatório técnico. Se só se fechar a falha, a verificação seguinte volta a parar a empresa.
+
+**Lê o relatório antes de fechar**, porque depois já não se emenda. Não ponhas nele dados de clientes. Escolhe primeiro a empresa, com `set open_fatura.company_id = '<identificador>'`: sem isso, o Postgres responde `UPDATE 0` e a falha continua aberta. Se te enganaste:
+
+- **no texto ou na data**, junta outra linha à tabela, já fechada, com o certo;
+- **na falha**, já não a podes reabrir. Pede a quem lá trabalha que não emita, e volta a arrancar o `serve`, que confere todos os documentos e pára outra vez a empresa se a diferença ainda existir. A conferência acabou quando os registos disserem `checked the documents of` e quantas empresas foram. Se antes disserem `wasn't checked`, `weren't checked` ou que uma base de dados não se pode usar, ou se o número não chegar a todas as empresas, [ainda não prova nada](servidor-http.md#sem-ninguém-pedir).
 
 ### Uma chave trocada ou um documento alterado
 
@@ -850,6 +855,17 @@ Há um cuidado a ter. Se uma consulta filtrar a empresa com um parâmetro, além
 Mediu-se outra vez a 28 de dezembro de 2026, já a ler os documentos um a um e com a máquina muito mais ocupada (carga entre 24 e 48): 8,2 s ± 12% por 100 mil documentos, com 10 MB de memória.
 
 **Desde 30 de dezembro de 2026, também se leem [as folhas](#imprimir-um-documento), e isso custa cerca de 40% mais.** Medimos as duas versões à vez, com 20 mil documentos e a máquina ocupada (carga entre 21 e 29): 1,5 s e 1,6 s sem as folhas, 2,4 s e 1,9 s com elas. Com 100 mil, na mesma máquina, foram 10,5 s sem e cerca de 13 s com. A memória é a mesma. Quase todo o tempo a mais é o Postgres a ler as folhas: compará-las no programa leva 0,3 s por 100 mil.
+
+**Um documento lê-se com `document_read`.** Dá uma linha em vez de um valor, e por isso o Postgres planeia as consultas dela uma vez por cada mil documentos. `document_json` dá o mesmo texto para quem lê um só, mas dentro de uma consulta voltava a arrancá-las em cada documento. Medimos as duas maneiras à vez, com 20 mil documentos, com as folhas e a máquina ocupada (carga entre 18 e 27):
+
+| | Com `document_json` | Com `document_read` |
+|---|---|---|
+| Conferir, 20 vezes cada uma | 1,8 a 3,5 s, metade até 2,4 s | 1,5 a 4,9 s, metade até 2,1 s |
+| Exportar o ano, 4 vezes cada uma | 7,2 a 11,2 s, metade até 9,0 s | 5,4 a 7,2 s, metade até 6,1 s |
+
+**Uma coluna nova com um número tem de sair de lá como texto.** O resumo de cada documento faz-se desse texto: se sair como número, nenhum documento com ela se volta a conferir. O teste `every_number_is_read_as_text` percorre todas as colunas `numeric`, também as dos recibos, e falha se faltar alguma.
+
+O ganho ao conferir é pequeno: a nova foi mais rápida em 15 dos 20 pares. As tabelas de baixo são de antes disto, e falta repeti-las com a máquina livre.
 
 ### Exportar o SAF-T
 

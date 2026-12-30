@@ -750,6 +750,63 @@ async fn the_application_cannot_write_documents_or_numbers() {
     }
 }
 
+/// What stopped the company, and the report that let it go on, stay as they were. Not even the owner of the tables changes
+/// them, and closing one is the only thing that can happen to it.
+#[tokio::test]
+async fn a_failure_only_changes_to_be_closed() {
+    let server = two_companies().await;
+    let reason = "a failure only changes once, to be closed";
+    for account in [OWNER, ADMIN] {
+        let mut connection = server.connect(account).await;
+        // The one that is already closed.
+        for change in [
+            "update integrity_failures set problem = 'outro'",
+            "update integrity_failures set report = 'outro'",
+            "update integrity_failures set found_at = now()",
+            "update integrity_failures set closed_at = now()",
+            "update integrity_failures set closed_at = null",
+            "update integrity_failures set closed_at = null, report = null",
+        ] {
+            refused(&mut connection, change, reason).await;
+        }
+    }
+    let mut owner = server.connect(OWNER).await;
+    let stop = "insert into integrity_failures (company_id, problem) values ('{C}1', 'x')";
+    accepted(&mut owner, stop).await;
+    for change in [
+        "problem = 'outro'",
+        "found_at = now()",
+        "id = uuidv7()",
+        "report = 'ok'",
+        "closed_at = now(), report = 'ok', problem = 'outro'",
+        "closed_at = now(), report = 'ok', found_at = now()",
+    ] {
+        let change = format!("update integrity_failures set {change} where closed_at is null");
+        refused(&mut owner, &change, reason).await;
+    }
+    for blank in ["''", "E' \\n\\t'", "U&'\\00A0\\3000'"] {
+        let close = format!(
+            "update integrity_failures set closed_at = now(), report = {blank} where closed_at is null"
+        );
+        refused(&mut owner, &close, "a failure is only closed with a report").await;
+    }
+    let without = "update integrity_failures set closed_at = now() where closed_at is null";
+    refused(&mut owner, without, "integrity_failures_check").await;
+    // The same names mean the same, whoever asks.
+    let names = "select array_to_string(proconfig, ' ') from pg_proc
+        where oid = 'keep_failure()'::regprocedure";
+    let names: String = sqlx::query_scalar(names)
+        .fetch_one(&mut owner)
+        .await
+        .unwrap();
+    assert_eq!(names, "search_path=public, pg_temp");
+    let close =
+        "update integrity_failures set closed_at = now(), report = 'ok' where closed_at is null";
+    accepted(&mut owner, close).await;
+    let again = "update integrity_failures set closed_at = now(), report = 'ok'";
+    refused(&mut owner, again, reason).await;
+}
+
 #[tokio::test]
 async fn a_company_only_sees_its_own_rows() {
     let server = two_companies().await;
@@ -1197,6 +1254,8 @@ async fn the_daily_check_only_reads() {
         "update integrity_failures set closed_at = now(), report = 'ok'",
         "update series set closed_at = now()",
         "select issue_document_with_sheet('{}', null, null)",
+        // The one inside of it, which nobody calls by itself.
+        "select issue_document('{}', null)",
         "select claim_key(9, '\\x00')",
         "insert into signing_keys (version) values (9)",
         "update signing_keys set public_key = null",
@@ -1204,6 +1263,7 @@ async fn the_daily_check_only_reads() {
         "select cancel_document('{}')",
         "insert into receipts select * from receipts",
         "select issue_receipt_with_sheet('{}', null, null)",
+        "select issue_receipt('{}', null)",
         "select cancel_receipt('{}')",
         "select lock_receipt('{C}e')",
         "select lock_document('{C}8')",

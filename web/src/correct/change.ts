@@ -2,7 +2,7 @@
 // From what a person says about an invoice to the note that says it. People think of what came back, or of the right
 // price, and a note says the difference. Everything else comes from the invoice, and the server works out the totals.
 import type { Correctable, CorrectableLine, Decimal, Document, DocumentKind, InvoiceAfter, NoteCorrection, NoteLine, VatCategory } from '../contract/types.ts'
-import { amountOf, isLess, isSameAmount, readNumber, roundedTo, units } from '../numbers.ts'
+import { amountOf, isLess, isSameAmount, readNumber, roundedTo, toCents, units } from '../numbers.ts'
 import type { Why } from '../route.ts'
 import { PRICE_PLACES, QUANTITY_PLACES } from '../draft/content.ts'
 
@@ -25,6 +25,17 @@ export type Change =
   /** A note goes one way: it either takes or adds. */
   | { is: 'both_ways' }
   | { is: 'note'; kind: 'NC' | 'ND'; correction: NoteCorrection }
+
+/** The VAT that is lost without the proof of a note. `amount` is `null` where nobody knows how much. */
+export type AtRisk = { amount: Decimal | null }
+/**
+ * `null` if it doesn't get to a cent, as in a note of 0.02. In cash accounting it's only due once the customer pays, or a year later
+ * (Decreto-Lei n.º 71/2013, annex, article 2), and the program doesn't know of that money yet.
+ */
+export function vatAtRisk(vat: Decimal, isCash: boolean): AtRisk | null {
+  if (isSameAmount(toCents(vat), '0')) return null
+  return { amount: isCash ? null : vat }
+}
 
 const noteLine = (line_number: number, change: NoteLine['change'], count: Decimal): NoteLine => ({
   line_number, change, units: count, description: null, tax_point_date: null,

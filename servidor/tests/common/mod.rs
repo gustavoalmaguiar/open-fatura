@@ -1279,6 +1279,7 @@ pub async fn assert_intact(server: &Server, signing: &Signing, documents: i64) {
         verifier.and_then(|it| it.last_sequence()).unwrap_or(0),
         last_number
     );
+    read_as_before(server).await;
 }
 
 /// Someone who stopped in the middle of what they asked, as [`Server::hold_the_first`] says.
@@ -1831,4 +1832,41 @@ pub fn put_back(it: &Setup, file: &Path, options: &[&str]) {
     let mut arguments = options.to_vec();
     arguments.push(file.to_str().unwrap());
     postgres("pg_restore", it.server.folder(), &arguments);
+}
+
+/// Compares every document, as it's read now, with the text that the function of 0034 gave. The hash of each one comes
+/// from this text, so a single letter would stop every company. Gives how many there are.
+///
+/// Whoever adds something to a document changes `document_read`, and says here what is new.
+pub async fn read_as_before(server: &Server) -> i64 {
+    let migration = include_str!("../../migrations/0034_invoice_receipts.sql");
+    let start = "create or replace function document_json(";
+    let from = &migration[migration.find(start).unwrap() + start.len()..];
+    let old = &from[..from.find(");\n\n").unwrap() + 2];
+    let mut admin = server.connect(ADMIN).await;
+    let made = format!("create function as_in_0034({old}");
+    admin.execute(AssertSqlSafe(made)).await.unwrap();
+    let companies: Vec<Uuid> = sqlx::query_scalar("select id from companies")
+        .fetch_all(&mut admin)
+        .await
+        .unwrap();
+    let mut all = 0;
+    for company in companies {
+        let set = format!("set open_fatura.company_id = '{company}'");
+        admin.execute(AssertSqlSafe(set)).await.unwrap();
+        let read = "select document_number, as_in_0034(d)::text, document_json(d)::text,
+                (select document from document_read(d))::text
+            from documents d where company_id = current_company()";
+        let read: Vec<(String, String, String, String)> =
+            sqlx::query_as(read).fetch_all(&mut admin).await.unwrap();
+        for (number, before, one, many) in read {
+            assert_eq!(one, before, "{number}");
+            assert_eq!(many, before, "{number}");
+            all += 1;
+        }
+    }
+    // Some tests look at every function that there is.
+    let gone = "drop function as_in_0034(documents)";
+    admin.execute(gone).await.unwrap();
+    all
 }
