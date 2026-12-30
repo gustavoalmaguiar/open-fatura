@@ -44,6 +44,7 @@ async fn asking_says_what_the_receipt_would_have() {
         problems: Vec::new(),
         to_confirm: Vec::new(),
         repeated: Vec::new(),
+        withheld_and_waived: false,
         totals: Some(ReceiptTotals {
             total: TOTAL.into(),
             received: "105.02".into(),
