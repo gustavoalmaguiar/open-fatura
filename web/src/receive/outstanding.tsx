@@ -10,6 +10,7 @@ import { Button } from '../parts/button.tsx'
 import { Link } from '../parts/link.tsx'
 import { Title } from '../parts/title.tsx'
 import { addressOf, go } from '../route.ts'
+import { whoIs } from '../parts/who.ts'
 import { t } from '../texts/index.ts'
 import { dutyOf } from './content.ts'
 
@@ -20,7 +21,8 @@ export function OutstandingScreen({ customer, credited }: { customer: string | n
   )
   const text = t.outstanding
   const title = credited ? text.credited : text.title
-  const one = documents.items?.[0]?.customer_name
+  const first = documents.items?.[0]
+  const one = first && whoIs({ name: first.customer_name, nif: first.customer_nif })
   return (
     <main className="page">
       <Title>{title}</Title>
@@ -45,7 +47,7 @@ export function OutstandingScreen({ customer, credited }: { customer: string | n
         {(it) => (
           <li key={it.id}>
             <Link className="row" to={addressOf({ at: 'document', company, id: it.id })}>
-              <b>{it.customer_id === null ? t.company.finalConsumer : it.customer_name}</b>
+              <b>{it.customer_id === null ? t.company.finalConsumer : whoIs({ name: it.customer_name, nif: it.customer_nif })}</b>
               <span className="side amount">{t.euros(credited ? it.to_return : it.outstanding)}</span>
               <span className="soft">
                 {it.document_number}, {t.dayAndMonth(it.date)} · {text.of(it.total)}

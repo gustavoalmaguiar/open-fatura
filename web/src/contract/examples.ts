@@ -358,6 +358,17 @@ export const examples = {
           "name": "Cliente de Exemplo, Lda.",
           "nif": "599999993",
           "postal_code": "1000-001"
+        },
+        {
+          "address": null,
+          "city": null,
+          "code": "3",
+          "country": null,
+          "id": "01980000-0000-7000-b000-000000000003",
+          "is_taxable_person": false,
+          "name": null,
+          "nif": "123456789",
+          "postal_code": null
         }
       ],
       "next": null
@@ -367,7 +378,7 @@ export const examples = {
     "query": {
       "after": null,
       "limit": 50,
-      "q": "exemplo"
+      "q": null
     },
     "revision": null,
     "status": 200
@@ -622,6 +633,7 @@ export const examples = {
           },
           "customer_missing": false,
           "customer_name": "Cliente de Exemplo, Lda.",
+          "customer_nif": "599999993",
           "date": null,
           "id": "01980000-0000-7000-a000-000000000001",
           "lines": 2,
@@ -635,6 +647,7 @@ export const examples = {
           "created_by": null,
           "customer_missing": false,
           "customer_name": "Cliente de Exemplo, Lda.",
+          "customer_nif": "599999993",
           "date": null,
           "id": "01980000-0000-7000-a000-000000000002",
           "lines": 1,
@@ -1910,6 +1923,7 @@ export const examples = {
           "credited": "0.00",
           "customer_id": "01980000-0000-7000-b000-000000000001",
           "customer_name": "Cliente de Exemplo, Lda.",
+          "customer_nif": "599999993",
           "date": "2026-12-22",
           "document_number": "ND FORMACAO/1",
           "id": "01980000-0000-7000-a000-000000000005",
@@ -1925,6 +1939,7 @@ export const examples = {
           "credited": "0.00",
           "customer_id": "01980000-0000-7000-b000-000000000001",
           "customer_name": "Cliente de Exemplo, Lda.",
+          "customer_nif": "599999993",
           "date": "2026-12-28",
           "document_number": "FT FORMACAO/7",
           "id": "01980000-0000-7000-a000-000000000001",

@@ -10,6 +10,7 @@ import { Link } from '../parts/link.tsx'
 import { Notice } from '../parts/problem.tsx'
 import { Title } from '../parts/title.tsx'
 import { addressOf, go } from '../route.ts'
+import { whoIs } from '../parts/who.ts'
 import { t } from '../texts/index.ts'
 import { List, usePages } from './pages.tsx'
 import { usePlaceOf } from './place.tsx'
@@ -158,7 +159,7 @@ function DraftRow({ draft, isUnsaved }: { draft: DraftSummary; isUnsaved: boolea
   const day = at === null ? null : dayOf(at, details.time_zone)
   const isToday = day !== null && day === dayOf(Date.now() / 1000, details.time_zone)
   const when = at === null || day === null ? t.company.unknownWhen : isToday ? t.company.today(t.hour(at, details.time_zone)) : t.dayAndMonth(day)
-  const name = draft.customer_name ?? (draft.customer_missing ? t.company.noCustomer : t.company.finalConsumer)
+  const name = whoIs({ name: draft.customer_name, nif: draft.customer_nif }) || (draft.customer_missing ? t.company.noCustomer : t.company.finalConsumer)
   return (
     <li>
       <Link className="row" to={addressOf({ at: 'draft', company, id: draft.id, isNew: false })}>
@@ -187,7 +188,7 @@ function DocumentRow({ document }: { document: DocumentSummary }) {
   return (
     <li>
       <Link className={`row ${is_cancelled ? 'over' : ''}`} to={addressOf({ at: 'document', company, id: document.id })}>
-        <b>{document.customer_id === null ? t.company.finalConsumer : document.customer_name}</b>
+        <b>{document.customer_id === null ? t.company.finalConsumer : whoIs({ name: document.customer_name, nif: document.customer_nif })}</b>
         <span className="side amount">{t.euros(document.gross)}</span>
         <span className="soft">
           {isNote && `${t.company.kinds[kind]} · `}

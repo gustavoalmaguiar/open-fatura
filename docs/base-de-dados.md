@@ -570,6 +570,8 @@ Nada disto serve para mostrar ao cliente. Um rascunho não tem número e não po
 
 `Issuer::create_customer`, `change_customer`, `create_product` e `change_product` recusam já o que nenhum documento poderia ter, como um nome com 101 caracteres ou um país por extenso. Os avisos sobre o NIF e a morada aparecem também aqui, porque depois do primeiro documento pode ser tarde para corrigir. Uma morada que não se conhece fica vazia na ficha. No documento fica gravado `Desconhecido`, que também vai no SAF-T, e o PDF não a mostra.
 
+**Quem só deu o NIF não tem nome.** Só pode ser um particular (Código do IVA, artigo 36.º, n.os 5, alínea a), e 16), e a ficha tem de o dizer. A base de dados também o exige, em `customers_have_name`. No documento fica gravado `Omisso`, que vai no SAF-T: o nome é obrigatório lá, e a AT dá essa palavra para uma ficha só com o NIF (pergunta frequente 2755, [dúvida 6.16](duvidas-at.md)). Como a morada, o PDF não a mostra. Quem procura encontra a ficha pelo NIF, e nunca pela palavra. Nas listas por nome, fica depois de todos os outros, por ordem do NIF.
+
 **O que o primeiro documento bloqueia**
 
 | Campo | Regra do Despacho |
@@ -700,6 +702,7 @@ Uma lista não confere se os documentos foram alterados. Antes de mostrar ou imp
 | Numa nota de crédito, se as unidades foram devolvidas ou se só baixou o preço | Código do IVA, artigos 36.º, n.º 6, e 78.º, n.º 2 |
 | Numa nota só de IVA, a taxa anterior e a corrigida. A anterior é a que a linha tinha antes desta nota, que pode não ser a da fatura | Ofício-Circulado n.º 25131/2026, exemplo 9 |
 | "Consumidor final", se não houver NIF | Despacho, 2.2.5 |
+| Só o NIF, se o cliente não deu mais nada e não for sujeito passivo | Código do IVA, artigo 36.º, n.os 5, alínea a), e 16 |
 | Código QR com 30 mm ou mais, com o ATCUD logo acima. Não muda depois de uma anulação | Especificações técnicas, secção 2; Portaria n.º 195/2020, artigo 4.º, n.º 3; pergunta frequente 4443 |
 | "2.ª via, não é o original", em todos menos no primeiro | Despacho, 2.2.15 ([dúvida 6.11](duvidas-at.md)) |
 | "DOCUMENTO ANULADO" | Pergunta frequente 2764 |

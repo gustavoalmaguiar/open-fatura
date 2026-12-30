@@ -88,6 +88,11 @@ pub enum ProblemCode {
     CustomerWithoutNif,
     /// Only a warning: whoever does business needs the address in the invoice, for the same reason.
     CustomerWithoutAddress,
+    /// Only a warning: the invoice says who it is only by the NIF. The name is mandatory in SAF-T, so the program has to
+    /// say that nobody filled it in (Despacho n.º 8632/2014, 3.4.1).
+    CustomerWithoutName,
+    /// The name is missing, and nobody said whether they are a taxable person. Only whoever isn't can go without it.
+    NameUnlessPrivate,
     /// A document of the company was changed after it was issued, and nothing can be issued.
     CompanyStopped,
     /// This version of the program doesn't say who makes it, so nothing can be issued.
@@ -238,6 +243,8 @@ impl ProblemCode {
             Self::NifCheckDigit => "nif_check_digit",
             Self::CustomerWithoutNif => "customer_without_nif",
             Self::CustomerWithoutAddress => "customer_without_address",
+            Self::CustomerWithoutName => "customer_without_name",
+            Self::NameUnlessPrivate => "name_unless_private",
             Self::CompanyStopped => "company_stopped",
             Self::NoProducer => "no_producer",
             Self::SeriesClosed => "series_closed",
@@ -329,6 +336,8 @@ impl fmt::Display for ProblemCode {
             Self::CustomerWithoutAddress => {
                 "whoever does business needs the address in the invoice"
             }
+            Self::CustomerWithoutName => "the invoice only has the NIF of the customer",
+            Self::NameUnlessPrivate => "only whoever isn't a taxable person can go without a name",
             Self::CompanyStopped => "the company is stopped, because its documents changed",
             Self::NoProducer => "this version doesn't say who makes it",
             Self::SeriesClosed => "the series is closed",

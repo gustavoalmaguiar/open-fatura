@@ -168,6 +168,15 @@ function inOrder<It extends { at: string }>(all: It[], written: Written): It[] {
   return all.map((it) => [rank(it), it] as const).sort((a, b) => a[0] - b[0]).map(([, it]) => it)
 }
 
+/**
+ * That the customer has no name. It's in every invoice of theirs, so it shows below them and isn't one of the things to look at:
+ * whoever always saw one there would stop reading the others.
+ */
+export function namelessOf({ checked, written }: Pick<OpenState, 'checked' | 'written'>): string | null {
+  const warning = checked?.check.warnings.find((it) => it.code === 'customer_without_name')
+  return warning && isSameCustomer(checked!.customer, written.customer) ? warning.detail : null
+}
+
 /** The warnings of the server, and what comes from comparing with the last invoice. */
 export function oddsOf(state: Pick<OpenState, 'checked' | 'written'>, doubts: readonly Doubt[]): Odd[] {
   const { checked, written } = state
@@ -175,6 +184,7 @@ export function oddsOf(state: Pick<OpenState, 'checked' | 'written'>, doubts: re
   /** Whoever always gives the same sample would stop reading it, and the others too. */
   const free = new Set<string | null>()
   const fromServer = (checked?.check.warnings ?? []).flatMap((problem): Odd[] => {
+    if (problem.code === 'customer_without_name') return []
     const place = checked && placeOf(problem, checked, now, written)
     if (!place) return []
     if (problem.code === 'free_line' && problem.line !== null) {

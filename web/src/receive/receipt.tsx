@@ -12,6 +12,7 @@ import { useLoaded } from '../parts/loaded.ts'
 import { Notice, Refused } from '../parts/problem.tsx'
 import { Loading, Title } from '../parts/title.tsx'
 import { addressOf, go } from '../route.ts'
+import { whoIs } from '../parts/who.ts'
 import { t } from '../texts/index.ts'
 
 const moment = (it: string) => t.document.at(it.slice(0, 10), it.slice(11, 16))
@@ -78,7 +79,7 @@ function Shown({ receipt, arrival, onReload }: Props) {
       <section className="panel paper" aria-label={text.label}>
         <div>
           <p className="pair name">
-            <span>{customer.id === null ? t.draft.customer.final : customer.name}</span>
+            <span>{customer.id === null ? t.draft.customer.final : whoIs(customer)}</span>
             <span>
               <span className="soft">{text.settled}</span> {t.euros(totals.total)}
             </span>

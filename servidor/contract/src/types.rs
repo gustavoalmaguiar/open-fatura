@@ -392,7 +392,8 @@ pub struct Customer {
     pub code: String,
     /// Without the country. `null` if it isn't known.
     pub nif: Option<String>,
-    pub name: String,
+    /// `null` if they only gave the NIF, and then the screen shows that one: "NIF 123 456 789".
+    pub name: Option<String>,
     /// `null` if it isn't known, as in the other three.
     pub address: Option<String>,
     pub city: Option<String>,
@@ -414,7 +415,10 @@ pub struct SaveCustomer {
     /// Without the country. `null` if it isn't known.
     #[serde(deserialize_with = "nullable")]
     pub nif: Option<String>,
-    pub name: String,
+    /// `null` if they only gave the NIF. Only with `is_taxable_person` as `false`: for a company, or while nobody
+    /// knows, the name is `required`, as it is without a NIF.
+    #[serde(deserialize_with = "nullable")]
+    pub name: Option<String>,
     /// `null` if it isn't known, as in the other three.
     #[serde(deserialize_with = "nullable")]
     pub address: Option<String>,
@@ -1056,8 +1060,11 @@ pub struct DraftSummary {
     pub changed_at: Option<i64>,
     pub series_id: Uuid,
     pub date: Option<Day>,
-    /// `null` for a final consumer, or while nobody chose.
+    /// `null` for a final consumer, while nobody chose, or if they only gave the NIF.
     pub customer_name: Option<String>,
+    /// `null` for a final consumer, while nobody chose, or if it isn't known. In a note, it's always the one of the
+    /// invoice. With one, and without a name, the screen shows it in the place of the name.
+    pub customer_nif: Option<String>,
     pub customer_missing: bool,
     /// The number of the invoice that a note corrects. If it isn't `null`, this is a note.
     pub corrects: Option<String>,
@@ -1296,7 +1303,8 @@ pub struct DocumentSummary {
     pub saved_at: Option<i64>,
     /// `null` for a final consumer.
     pub customer_id: Option<Uuid>,
-    pub customer_name: String,
+    /// `null` if they only gave the NIF, and then the screen shows that one: "NIF 123 456 789".
+    pub customer_name: Option<String>,
     pub customer_nif: String,
     pub net: Decimal,
     pub vat: Decimal,
@@ -1391,7 +1399,8 @@ pub struct DocumentCustomer {
     /// `null` for a final consumer.
     pub id: Option<Uuid>,
     pub nif: String,
-    pub name: String,
+    /// `null` if they only gave the NIF, and then the screen shows that one: "NIF 123 456 789".
+    pub name: Option<String>,
     /// `null` if it wasn't known, as in the other three.
     pub address: Option<String>,
     pub city: Option<String>,
@@ -1994,7 +2003,8 @@ pub struct ReceiptSummary {
     pub saved_at: Option<i64>,
     /// `null` for a final consumer.
     pub customer_id: Option<Uuid>,
-    pub customer_name: String,
+    /// `null` if they only gave the NIF, and then the screen shows that one: "NIF 123 456 789".
+    pub customer_name: Option<String>,
     pub customer_nif: String,
     pub totals: ReceiptTotals,
     /// With `document_id`, how much of the receipt is of that document. It can settle several. `null` without it.
@@ -2043,7 +2053,9 @@ pub struct OutstandingDocument {
     pub date: Day,
     /// `null` for a final consumer.
     pub customer_id: Option<Uuid>,
-    pub customer_name: String,
+    /// `null` if they only gave the NIF, and then the screen shows that one: "NIF 123 456 789".
+    pub customer_name: Option<String>,
+    pub customer_nif: String,
     /// The invoice, in a debit note. It may not be in this list: it can be paid, or have something to return.
     pub corrects: Option<DocumentReference>,
     /// It's in the cash accounting scheme, whose receipts aren't supported yet.

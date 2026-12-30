@@ -2,7 +2,7 @@
   "path": "/app/companies/01980000-0000-7000-8000-000000000001/customers",
   "revision": null,
   "query": {
-    "q": "exemplo",
+    "q": null,
     "after": null,
     "limit": 50
   },
@@ -20,6 +20,17 @@
         "postal_code": "1000-001",
         "country": "PT",
         "is_taxable_person": true
+      },
+      {
+        "id": "01980000-0000-7000-b000-000000000003",
+        "code": "3",
+        "nif": "123456789",
+        "name": null,
+        "address": null,
+        "city": null,
+        "postal_code": null,
+        "country": null,
+        "is_taxable_person": false
       }
     ],
     "next": null,

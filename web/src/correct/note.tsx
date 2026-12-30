@@ -18,6 +18,7 @@ import { Link } from '../parts/link.tsx'
 import { Notice, Refused, type Refusal } from '../parts/problem.tsx'
 import { Title } from '../parts/title.tsx'
 import { useTurn } from '../parts/turn.ts'
+import { whoIs } from '../parts/who.ts'
 import { addressOf, go } from '../route.ts'
 import { t } from '../texts/index.ts'
 import { Effects } from './cancelling.tsx'
@@ -238,7 +239,7 @@ export function NoteScreen({ draft, check, known, kind, wasLost, onReload }: Pro
       )}
       <Paper
         label={t.review.label}
-        name={customer?.name ?? t.draft.customer.final}
+        name={customer ? whoIs(customer) : t.draft.customer.final}
         details={customer ? customerDetails(customer) : null}
         lines={draft.lines.map((it, index) => ofDraft(it, check.lines[index] ?? null))}
         totals={check.totals}

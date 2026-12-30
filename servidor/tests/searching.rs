@@ -4,7 +4,7 @@
 
 mod common;
 
-use common::{ADMIN, APP, Company, OWNER, Setup, setup};
+use common::{ADMIN, APP, Company, OWNER, Setup, made_up_nif, setup};
 use open_fatura_servidor::{
     CustomerContent, Found, IssueError, ProductContent, SavedCustomer, finds_mistakes, migrate,
 };
@@ -15,7 +15,7 @@ fn customer(name: &str) -> CustomerContent {
     CustomerContent {
         code: None,
         nif: None,
-        name: name.into(),
+        name: Some(name.into()),
         address: None,
         city: None,
         postal_code: None,
@@ -43,12 +43,15 @@ async fn search(it: &Setup, text: &str) -> Found<SavedCustomer> {
     found.await.unwrap()
 }
 
-/// The names, and whether they only look like it.
+/// The names, and whether they only look like it. Of whoever has none, the NIF: nobody that was found can be left out.
 async fn names(it: &Setup, text: &str) -> (Vec<String>, bool) {
     let found = search(it, text).await;
     assert!(!found.approximate || found.next.is_none());
-    let names = found.items.into_iter().map(|it| it.content.name);
-    (names.collect(), found.approximate)
+    let who = |it: SavedCustomer| it.content.name.or(it.content.nif).unwrap();
+    (
+        found.items.into_iter().map(who).collect(),
+        found.approximate,
+    )
 }
 
 #[tokio::test]
@@ -623,14 +626,14 @@ async fn only_the_nearest_ten_come_and_never_a_second_page() {
         .list_customers(company, ana, Some("brilhnate"), None, 1)
         .await
         .unwrap();
-    assert_eq!(nearest.items[0].content.name, "Brilhante");
+    assert_eq!(nearest.items[0].content.name.as_deref(), Some("Brilhante"));
     add(&it, &["Aurorazinha", "Aurora"]).await;
     let nearest = it
         .issuer
         .list_customers(company, ana, Some("auroar"), None, 1)
         .await
         .unwrap();
-    assert_eq!(nearest.items[0].content.name, "Aurora");
+    assert_eq!(nearest.items[0].content.name.as_deref(), Some("Aurora"));
     // After the last page there is nothing, and nothing that only looks like it.
     let last = search(&it, "oficina l").await.items[0].id.to_string();
     let after = it
@@ -639,6 +642,79 @@ async fn only_the_nearest_ten_come_and_never_a_second_page() {
         .await;
     let after = after.unwrap();
     assert_eq!((after.items, after.approximate), (vec![], false));
+}
+
+/// They are found by their NIF, and the word that documents have isn't a name. Without it, a search for `mis` had all of
+/// them.
+#[tokio::test]
+async fn whoever_has_no_name_is_found_by_the_nif() {
+    let it = setup().await;
+    add(&it, &["Zulmira", "Omisso, Lda.", "Ωmega"]).await;
+    let nifs = [2, 1].map(made_up_nif);
+    for nif in &nifs {
+        let content = CustomerContent {
+            nif: Some(nif.clone()),
+            name: None,
+            is_taxable_person: Some(Some(false)),
+            ..customer("")
+        };
+        let (company, id) = (it.company.id, Uuid::now_v7());
+        let created = it
+            .issuer
+            .create_customer(company, &it.company.ana, id, &content);
+        created.await.unwrap();
+    }
+    let named = ["Omisso, Lda."].map(String::from).to_vec();
+    for (texts, approximate) in [
+        (["omisso", "omiss", "mis", "OMI"], false),
+        // A letter missing, two in the other order, a wrong one, and one that is there twice.
+        (["omiso", "omsiso", "omipso", "ommisso"], true),
+    ] {
+        for text in texts {
+            assert_eq!(
+                names(&it, text).await,
+                (named.clone(), approximate),
+                "{text}"
+            );
+        }
+    }
+    for nif in &nifs {
+        // Not even with the right number, which by itself finds them.
+        assert_eq!(names(&it, &format!("omisso {nif}")).await, (vec![], false));
+        for text in [nif, &nif[..8], &nif[2..]] {
+            let found = search(&it, text).await;
+            let of: Vec<_> = found.items.into_iter().map(|it| it.content).collect();
+            assert_eq!(of.len(), 1, "{text}");
+            assert_eq!((&of[0].nif, &of[0].name), (&Some(nif.clone()), &None));
+        }
+    }
+    // After everybody who has one, by the NIF, and the pages go on from there.
+    for limit in 1..=7 {
+        let (mut all, mut after) = (Vec::new(), None::<String>);
+        for _ in 0..=6 {
+            let company = &it.company;
+            let page = it
+                .issuer
+                .list_customers(company.id, &company.ana, None, after.as_deref(), limit)
+                .await
+                .unwrap();
+            let who = |it: SavedCustomer| it.content.name.or(it.content.nif).unwrap();
+            all.extend(page.items.into_iter().map(who));
+            after = page.next;
+            if after.is_none() {
+                break;
+            }
+        }
+        let expected = [
+            "Cliente de Exemplo",
+            "Omisso, Lda.",
+            "Zulmira",
+            "Ωmega",
+            &nifs[1],
+            &nifs[0],
+        ];
+        assert_eq!(all, expected, "{limit}");
+    }
 }
 
 #[tokio::test]

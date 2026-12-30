@@ -287,7 +287,10 @@ export type Customer = {
    * Without the country. `null` if it isn't known.
    */
   nif: string | null,
-  name: string,
+  /**
+   * `null` if they only gave the NIF, and then the screen shows that one: "NIF 123 456 789".
+   */
+  name: string | null,
   /**
    * `null` if it isn't known, as in the other three.
    */
@@ -432,7 +435,10 @@ export type DocumentCustomer = {
    */
   id: string | null,
   nif: string,
-  name: string,
+  /**
+   * `null` if they only gave the NIF, and then the screen shows that one: "NIF 123 456 789".
+   */
+  name: string | null,
   /**
    * `null` if it wasn't known, as in the other three.
    */
@@ -520,7 +526,10 @@ export type DocumentSummary = {
    * `null` for a final consumer.
    */
   customer_id: string | null,
-  customer_name: string,
+  /**
+   * `null` if they only gave the NIF, and then the screen shows that one: "NIF 123 456 789".
+   */
+  customer_name: string | null,
   customer_nif: string,
   net: Decimal,
   vat: Decimal,
@@ -766,9 +775,14 @@ export type DraftSummary = {
   series_id: string,
   date: Day | null,
   /**
-   * `null` for a final consumer, or while nobody chose.
+   * `null` for a final consumer, while nobody chose, or if they only gave the NIF.
    */
   customer_name: string | null,
+  /**
+   * `null` for a final consumer, while nobody chose, or if it isn't known. In a note, it's always the one of the
+   * invoice. With one, and without a name, the screen shows it in the place of the name.
+   */
+  customer_nif: string | null,
   customer_missing: boolean,
   /**
    * The number of the invoice that a note corrects. If it isn't `null`, this is a note.
@@ -858,6 +872,8 @@ export type FieldCode = "required"
   | "nif_check_digit"
   | "customer_without_nif"
   | "customer_without_address"
+  | "customer_without_name"
+  | "name_unless_private"
   | "company_stopped"
   | "no_producer"
   | "series_closed"
@@ -1454,7 +1470,11 @@ export type OutstandingDocument = {
    * `null` for a final consumer.
    */
   customer_id: string | null,
-  customer_name: string,
+  /**
+   * `null` if they only gave the NIF, and then the screen shows that one: "NIF 123 456 789".
+   */
+  customer_name: string | null,
+  customer_nif: string,
   /**
    * The invoice, in a debit note. It may not be in this list: it can be paid, or have something to return.
    */
@@ -1909,7 +1929,10 @@ export type ReceiptSummary = {
    * `null` for a final consumer.
    */
   customer_id: string | null,
-  customer_name: string,
+  /**
+   * `null` if they only gave the NIF, and then the screen shows that one: "NIF 123 456 789".
+   */
+  customer_name: string | null,
   customer_nif: string,
   totals: ReceiptTotals,
   /**
@@ -2123,7 +2146,11 @@ export type SaveCustomer = {
    * Without the country. `null` if it isn't known.
    */
   nif: string | null,
-  name: string,
+  /**
+   * `null` if they only gave the NIF. Only with `is_taxable_person` as `false`: for a company, or while nobody
+   * knows, the name is `required`, as it is without a NIF.
+   */
+  name: string | null,
   /**
    * `null` if it isn't known, as in the other three.
    */
