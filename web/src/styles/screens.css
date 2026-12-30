@@ -12,7 +12,7 @@
   align-content: start;
   gap: 16px;
   width: 100%;
-  max-width: 408px;
+  max-width: 25.5rem;
   margin: 0 auto;
   padding: min(12vh, 96px) 24px 48px;
 }
@@ -41,7 +41,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  max-width: 880px;
+  max-width: 55rem;
   min-height: 48px;
   margin: 0 auto;
   padding: 6px 24px;
@@ -84,7 +84,7 @@
 }
 .test-strip span {
   display: block;
-  max-width: 880px;
+  max-width: 55rem;
   margin: 0 auto;
   padding: 8px 24px;
 }
@@ -94,7 +94,7 @@
   align-content: start;
   gap: 16px;
   width: 100%;
-  max-width: 880px;
+  max-width: 55rem;
   margin: 0 auto;
   padding: 20px 24px 48px;
   flex: 1;
@@ -103,7 +103,7 @@
   min-width: 0;
 }
 .page.narrow {
-  max-width: 648px;
+  max-width: 40.5rem;
 }
 .heading {
   display: flex;
@@ -205,8 +205,8 @@ section.invite {
   overflow-wrap: anywhere;
 }
 .given code {
-  font-size: 20px;
-  line-height: 28px;
+  font-size: 1.25rem;
+  line-height: 1.75rem;
 }
 section.sending {
   gap: 16px;
@@ -256,7 +256,7 @@ section.sending {
   }
 }
 
-@media (max-width: 640px) {
+@media (max-width: 40rem) {
   .top > div,
   .test-strip span {
     padding-inline: 16px;
@@ -267,8 +267,8 @@ section.sending {
   .test-word {
     display: block;
     margin-left: 0;
-    font-size: 13px;
-    line-height: 18px;
+    font-size: 0.8125rem;
+    line-height: 1.125rem;
   }
   .entrance {
     padding: 32px 16px 40px;
@@ -355,7 +355,7 @@ section.sending {
 /* How many units come back. The fingers find the two buttons at the sides. */
 .units {
   display: grid;
-  grid-template-columns: 44px minmax(0, 128px) 44px;
+  grid-template-columns: 44px minmax(0, 8rem) 44px;
   align-items: center;
   gap: 8px;
 }
@@ -409,7 +409,7 @@ section.sending {
   margin-block: 0;
 }
 .receive .field {
-  max-width: 320px;
+  max-width: 20rem;
 }
 .receive h2 {
   margin: 0;
