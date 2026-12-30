@@ -164,15 +164,10 @@ impl Issuer {
         {
             return Err(IssueError::HasLaterNotes);
         }
-        let was_printed = sqlx::query_scalar(
-            "select exists (
-                 select from audit_log where company_id = current_company() and document_id = $1
-                     and action = 'printed the original'
-             )",
-        )
-        .bind(document)
-        .fetch_one(&mut *tx)
-        .await?;
+        let was_printed = sqlx::query_scalar("select is_document_printed($1)")
+            .bind(document)
+            .fetch_one(&mut *tx)
+            .await?;
         let (seen, recovered) = (request.original_printed, request.original_recovered);
         let is_back = check_original(was_printed, seen, recovered)?;
         let now: i64 = row.try_get("now")?;

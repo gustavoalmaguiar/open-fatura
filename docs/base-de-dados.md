@@ -309,6 +309,8 @@ A mesma pergunta manda guardar o original no arquivo de quem o emitiu. O program
 
 `Issuer::issue` devolve sempre o documento juntamente com a anulação, se houver. Assim, quem voltar a pedir uma fatura anulada fica a saber.
 
+**Se o original já saiu, dizem-no só duas funções:** `is_document_printed` e `is_receipt_printed`. Quem imprime, mostra ou anula pergunta-lhes, e o registo da anulação também. Uma maneira nova de o original sair muda essas duas, e mais nada.
+
 **O que o registo do original não garante:**
 
 - **Depois de repor uma cópia, conta-se que todos os originais já saíram.** O que se registou depois dela perdeu-se, por isso o `use-restored-copy` marca-os: o PDF seguinte é uma 2.ª via, e ao anular pergunta-se sempre pelo original. Se afinal nunca tinha saído, o cliente também não o tem, e a pessoa pode confirmá-lo.

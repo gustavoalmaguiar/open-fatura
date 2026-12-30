@@ -813,6 +813,66 @@ async fn only_the_first_one_is_the_original() {
     assert!(!printed.unwrap().1);
 }
 
+/// Another way for an original to leave only changes the two functions that say it. Whoever prints, shows or cancels, and
+/// what the log says of it, follows them.
+#[tokio::test]
+async fn one_place_says_if_the_original_is_out() {
+    let mut it = printer().await;
+    let document = it.it.issue().await;
+    let receipt = it.receive(&[(&document, "10.00")], |_| ()).await;
+    let other = it.it.issue().await;
+    let company = it.it.company.clone();
+    let mut owner = it.it.server.connect(common::OWNER).await;
+    for (function, id) in [
+        ("is_document_printed(p_document uuid)", "p_document"),
+        ("is_receipt_printed(p_receipt uuid)", "p_receipt"),
+    ] {
+        let sent = format!(
+            "create or replace function {function} returns boolean language sql stable
+                 return {id} is not null"
+        );
+        owner.execute(AssertSqlSafe(sent)).await.unwrap();
+    }
+    let issuer = &it.it.issuer;
+    assert!(!it.try_print(document.id).await.unwrap().1);
+    assert!(!it.try_print_receipt(receipt.id).await.unwrap().1);
+    let shown = issuer.document(company.id, &company.ana, document.id).await;
+    assert!(shown.unwrap().original_printed);
+    let shown = issuer.receipt(company.id, &company.ana, receipt.id).await;
+    assert!(shown.unwrap().original_printed);
+
+    let request = company.cancel_request(other.id, "Engano");
+    let error = issuer.cancel(request).await.unwrap_err();
+    assert!(matches!(error, IssueError::OriginalWasPrinted), "{error:?}");
+    let request = CancelRequest {
+        original_printed: true,
+        original_recovered: true,
+        ..request
+    };
+    issuer.cancel(request).await.unwrap();
+    let request = CancelReceiptRequest {
+        company: company.id,
+        session: &company.chefe,
+        receipt: receipt.id,
+        reason: "Engano",
+        original_printed: false,
+        original_recovered: false,
+        confirmed: &[],
+    };
+    let error = issuer.cancel_receipt(request).await.unwrap_err();
+    assert!(matches!(error, IssueError::OriginalWasPrinted), "{error:?}");
+    let request = CancelReceiptRequest {
+        original_printed: true,
+        original_recovered: true,
+        ..request
+    };
+    issuer.cancel_receipt(request).await.unwrap();
+    // It would say `not in this log` if the database had asked in another place.
+    let log = "audit_log where action like 'cancelled a %' and details ? 'confirmed'
+        and not details ? 'original'";
+    assert_eq!(it.count(log).await, 2);
+}
+
 /// AT, frequently asked questions 2764 and 4443.
 #[tokio::test]
 async fn a_cancelled_document_says_so() {
