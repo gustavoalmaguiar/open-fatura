@@ -938,10 +938,10 @@ async fn postgres_goes_away_in_the_middle_of_issuing() {
     assert_eq!(ana.numbers().await, ["FT A/1"]);
 }
 
-/// The document exists, and then the server can't read it. Anything but `internal_error` would look like nothing
-/// was issued.
+/// The answer is read before the end, so a document that can't be read isn't there either. Nobody hears that something
+/// failed about one that was issued.
 #[tokio::test]
-async fn a_document_that_can_not_be_shown_was_still_issued() {
+async fn a_document_that_can_not_be_shown_is_not_issued() {
     let server = alone().await;
     let mut ana = Browser::with(&server, &server.company.ana);
     let draft = ana.draft().await;
@@ -951,16 +951,21 @@ async fn a_document_that_can_not_be_shown_was_still_issued() {
         .fetch_one(&mut admin)
         .await
         .unwrap();
-    // As if someone else had it locked for too long, which alone means that nothing was done.
+    // As if someone else had it locked for too long.
     let busy = "create or replace function issued_json(p_document uuid) returns jsonb
         language plpgsql stable as $$ begin
             raise exception 'x' using errcode = 'lock_not_available';
         end $$";
-    admin.execute(busy).await.unwrap();
-    let got = ana.issue(draft, &seen).await;
-    got.refuses(Request::IssueDraft, Code::InternalError);
-    assert_eq!(ana.numbers().await, ["FT A/1"]);
-    admin.execute(AssertSqlSafe(right)).await.unwrap();
+    let gone = "create or replace function issued_json(p_document uuid) returns jsonb
+        language sql stable as $$ select '{\"document\": {}}'::jsonb $$";
+    for (broken, code) in [(busy, Code::TryAgain), (gone, Code::InternalError)] {
+        admin.execute(broken).await.unwrap();
+        let got = ana.issue(draft, &seen).await;
+        got.refuses(Request::IssueDraft, code);
+        admin.execute(AssertSqlSafe(right.clone())).await.unwrap();
+        assert_eq!(ana.numbers().await, Vec::<String>::new());
+    }
+    // Nor did it stop the company, as a document that someone changed would.
     let issued = ana.issue(draft, &seen).await.answers(Request::IssueDraft);
     assert_eq!(issued["document_number"], json!("FT A/1"));
 }

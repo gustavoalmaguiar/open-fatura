@@ -51,6 +51,7 @@ pub(crate) fn refused(error: IssueError, company: Uuid) -> Failure {
             .because("the database is a copy that was put back"),
         IssueError::Busy => busy().because("something else is changing the same data"),
         IssueError::Database(error) => not_done(&error),
+        IssueError::CannotShow(why) => Failure::internal(why),
         // Only a new signature gives these, and the document wasn't saved without one.
         IssueError::Signer(error) => Failure::from(Code::SigningUnavailable).because(match error {
             SignerError::Unavailable(_) => "the signing program isn't available",

@@ -716,7 +716,8 @@ Vem da tabela do contrato, por isso um pedido novo não entra sem isto:
 - **Um corpo recusado lê-se até ao fim**, até 16 MB, sem o guardar. Sem isso, o browser ainda estava a enviar quando a ligação fechava, e a pessoa nunca sabia o motivo.
 - **Os 8 lugares são da pessoa em cada empresa, e não da sessão**, porque qualquer um pode entrar muitas vezes. Contam desde que a sessão é conferida até a resposta sair toda. Como um rascunho tem no máximo 2 MB, os de uma pessoa nunca ocupam mais de 16 MB. Um PDF pode ter até 64 MB, e quem o lê devagar fica com o lugar ocupado até ao fim.
 - **Quem já entrou tem sempre lugares.** Dos 64, os pedidos sem sessão só usam 16, e conferir as sessões outros 16. Usar um convite conta como pedido sem sessão, mesmo para quem já entrou. Ver em que empresas se entrou e sair de todas contam com as sessões a conferir.
-- **Uma recusa só fala do pedido que a recebeu.** Nenhuma diz que o anterior não emitiu. Se o documento já existir e não se conseguir mostrar, a resposta é `internal_error`, que faz o ecrã procurá-lo.
+- **Uma recusa só fala do pedido que a recebeu.** Nenhuma diz que o anterior não emitiu.
+- **O que se emite lê-se para responder antes de ficar gravado**, na mesma transação. Se não se conseguir ler, nada se emitiu. Por isso, quem for retirado da empresa nesse instante recebe o documento que emitiu, ou nada saiu. Se a rede falhar, continua a não se saber. Quem saiu já não tira o PDF: pede-o a outra pessoa. Custa à série mais 2 a 3 ms por fatura, e cerca de 50 ms numa com 1900 linhas. Esta leitura não prende nada, por isso não muda a ordem por que as emissões esperam umas pelas outras.
 - **Quando um rascunho não pode ser emitido**, a emissão pára no primeiro problema. O programa valida-o a seguir, para `invalid_draft` os trazer todos.
 - **Sem ligação à base de dados**, a resposta é `try_again`, porque nada se fez. Se a ligação cair a meio, é `internal_error`, porque ninguém sabe.
 - **Cada ligação tem memória para um corpo de 64 KB**, que nunca espera pelos outros. O que um rascunho tiver a mais sai de 64 MB que todos partilham.
@@ -774,7 +775,7 @@ A resposta leva [`X-Accel-Buffering: no`](https://nginx.org/en/docs/http/ngx_htt
 
 ## Os ecrãs
 
-Estão em [`web/`](../web/src/app.tsx). Por agora servem para entrar, escolher a empresa, escrever uma fatura, emiti-la, descarregar o PDF, corrigi-la ou anulá-la, e registar o que o cliente pagou. A gestão de pessoas ainda só se faz por pedidos. **Este comando compila o que falta, cria três empresas inventadas e diz o endereço e a palavra-passe:**
+Estão em [`web/`](../web/src/app.tsx). Por agora servem para entrar, escolher a empresa, escrever uma fatura, emiti-la, descarregar o PDF, corrigi-la ou anulá-la, registar o que o cliente pagou, e fazer o ficheiro SAF-T. A gestão de pessoas ainda só se faz por pedidos. **Este comando compila o que falta, cria três empresas inventadas e diz o endereço e a palavra-passe:**
 
 ```sh
 scripts/try-screens.py
@@ -800,8 +801,8 @@ Com `--empty`, há uma só empresa, sem clientes nem faturas, e o comando dá o 
 | Quem desiste de criar uma ficha a meio do pedido fica a saber que ela pode existir. Criá-la outra vez não faz duas | O pedido que já partiu não se chama de volta |
 | Quem sai da revisão sem resposta pára as tentativas, saia por onde sair. Ao voltar, vê se o documento saiu antes de poder escrever, e não o pede outra vez enquanto o primeiro pedido vai a caminho | A fatura emitia-se depois, já com outra coisa escrita no rascunho |
 | Se um documento sair enquanto alguém escreve nele, mostram o que tinha escrito, para copiar | O que se escreveu depois não está no documento, e já não há onde o gravar |
-| Antes de entregarem um PDF, confirmam com o servidor que a sessão ainda é a de quem o pediu. Se a rede falhar nesse momento, guardam-no à espera e dizem-no. Se a sessão acabou ou já é outra, deitam-no fora. Trocar de empresa também conta | Os separadores partilham a sessão, e um original só há um |
-| O que uma página tem de quem o pediu, como a ligação para guardar outra vez o mesmo PDF, desaparece quando a sessão acaba, quando entra outra pessoa e quando se sai da página. Quem o faz é [`mine.ts`](../web/src/session/mine.ts) | Um browser pode voltar a mostrar uma página tal como estava |
+| Antes de entregarem um PDF, confirmam com o servidor que a sessão ainda é a de quem o pediu. Se a rede falhar nesse momento, ou não disser nada em 10 segundos, guardam-no à espera, dizem-no e voltam a perguntar. Se a sessão acabou ou já é outra, deitam-no fora. Trocar de empresa também conta | Os separadores partilham a sessão, e um original só há um |
+| O que uma página tem de quem o pediu, como a ligação para guardar outra vez o mesmo PDF, desaparece quando a sessão acaba, quando entra outra pessoa e quando se sai da página. Quem o faz é [`mine.ts`](../web/src/session/mine.ts), e [um teste](../web/src/turn-rule.test.ts) falha se um ficheiro ou um código for pedido de outra maneira | Um browser pode voltar a mostrar uma página tal como estava |
 | Ao sair de uma empresa, dizem onde ainda há sessão aberta neste browser, e deixam sair de todas | Quem se levanta depois de sair pode pensar que saiu das outras |
 | Ao sair de todas, dizem se alguma não respondeu | A sessão dela continua no browser, e quem se levanta de um computador partilhado tem de o saber |
 | A quem foi retirado da empresa, dizem isso, e deixam copiar o que não se gravou | Pedir-lhe que entre outra vez era mandá-lo tentar o que nunca funciona |
@@ -819,6 +820,11 @@ Com `--empty`, há uma só empresa, sem clientes nem faturas, e o comando dá o 
 | Enquanto não se souber se um recibo saiu, a mesma fatura abre sempre esse | Cada registo tem o seu identificador, e um segundo podia dar dois recibos do mesmo dinheiro |
 | Quando o cliente retém imposto, mostram as leis todas, com as mais prováveis primeiro, e não fazem a conta | Quem retém é o cliente, e o programa não sabe quanto ele reteve |
 | No imposto do selo, escolhe-se a verba por palavras. Para outra, pedem só o código, e explicam-no se o servidor o recusar | O SAF-T só leva o código da verba, e quem passa o recibo pensa em seguros, e não em 22.2 |
+| Para o SAF-T, propõem o mês passado, e deixam escolher outro mês ou um ano inteiro. Dizem antes se o período ainda não acabou. Quem só passa faturas não vê este ecrã | Comunica-se o mês que acabou, e um ficheiro a meio do mês parecia completo. Leva os dados de todos os clientes, e quem passa faturas não precisa dele |
+| O ficheiro SAF-T entrega-se só a quem o pediu, com a mesma confirmação de um PDF, e o ecrã larga-o. Se a pessoa mudar de período ou de ecrã antes de ele chegar, já não se descarrega | Tem o nome e o NIF de todos os clientes, e chegava o de um mês que já não era o escolhido |
+| O mês que propõem conta-se pela hora do servidor, que vem em cada resposta (`Date`). Se o mês mudar com a página aberta, mostram o novo, e nada se pede antes de a pessoa o ver | Aberta em dezembro, a página ainda propunha novembro em janeiro |
+| Enquanto o servidor acaba outro ficheiro da empresa, dizem-no e voltam a pedir sozinhos, até um minuto | O servidor só faz um de cada vez, e quem muda de período não tem de saber porquê |
+| Se um documento foi alterado depois de emitido, o ecrã do SAF-T diz que não vale a pena repetir, e quem se avisa. Não mostra o botão | Parecia uma falha de rede, e alguém ficava a tentar |
 | Se algo mudar depois da revisão, dizem o quê, e só emitem depois de a pessoa marcar que viu a versão nova | Um segundo toque no mesmo botão não é uma revisão |
 | Só mostram contas feitas pelo servidor. Enquanto não chegam, dizem "A calcular…" | Um total antigo ao lado de um preço novo é um engano à espera de acontecer |
 | Mostram os valores ao cêntimo, como o PDF, e o preço de cada unidade com as casas que alguém escreveu | O servidor faz a conta com até dez casas, e um total assim não se lê. Um preço de 0,335 € mostrado como 0,34 € era outro preço |
@@ -912,7 +918,8 @@ O programa compila-se com um perfil próprio, `servidor`. No `release`, um `pani
 | Segue | O programa de assinatura está parado | `signing_unavailable`. O número não se gasta, e o rascunho fica |
 | Segue | O mesmo, ao passar um recibo, que não tem rascunho | `signing_unavailable`, e nada se grava. O ecrã guarda o que a pessoa escreveu e repete com o mesmo identificador |
 | Encontra | Atualizar uma base de dados com recibos sem assinatura, de uma compilação para experimentar | `migrate` pára sem mudar nada, e diz o que fazer: muda-se o nome a essa base de dados e cria-se a empresa outra vez |
-| Segue | O documento foi emitido, mas já não se consegue ler para responder | `internal_error`, e nunca uma recusa que pareça dizer que não saiu |
+| Segue | Não se consegue ler o documento para responder | Nada se emite, e o número não se gasta |
+| Segue | Um administrador retira a pessoa enquanto ela emite | Recebe o documento que emitiu, ou `not_found` e nada saiu |
 | Segue | O relógio do servidor muda | As sessões e as tentativas usam a hora da base de dados. A verificação diária conta o tempo que passou |
 | Acaba | Um documento foi alterado | Quem o pede recebe `company_stopped`, e a empresa pára. Os outros documentos continuam a ver-se |
 | Encontra | Dois separadores a gravar o mesmo rascunho | A revisão diz qual está atrasado, e esse recebe `changed_meanwhile` |

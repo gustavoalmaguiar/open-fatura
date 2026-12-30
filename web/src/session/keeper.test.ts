@@ -555,3 +555,27 @@ test('whoever keeps something is told once, as soon as it is no longer theirs', 
   person.whenAway(() => (times += 1))
   assert.equal(times, 2)
 })
+
+test('a connection that hangs is given up after ten seconds, and it asks again', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let hangs = false
+  let looks = 0
+  const keeper = new Keeper({
+    session: (signal) => {
+      looks += 1
+      if (!hangs) return Promise.resolve(ok(ana))
+      return new Promise((resolve) => signal?.addEventListener('abort', () => (hangs = false, resolve(LOST))))
+    },
+    visit: async () => no('signed_out'),
+  }, async () => {})
+  await keeper.open()
+  const before = looks
+  const answer = keeper.person().askMine(async () => (hangs = true, ok('file')))
+  await settle()
+  t.mock.timers.tick(9_999)
+  await settle()
+  assert.equal(looks, before + 1)
+  t.mock.timers.tick(1)
+  assert.deepEqual(await answer, ok('file'))
+  assert.equal(looks, before + 2)
+})

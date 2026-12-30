@@ -406,8 +406,8 @@ pub(crate) async fn check_draft(issuer: &Issuer, asked: &Asked) -> Result<Answer
     })
 }
 
-/// Asking again gives the same document. A refusal is only about this request, and one that comes after the
-/// document exists is always `internal_error`, which makes the screens look for it.
+/// Asking again gives the same document. Nothing is refused after it exists: whoever could issue it hears what they
+/// issued, even if someone took them out of the company meanwhile.
 pub(crate) async fn issue_draft(issuer: &Issuer, asked: &Asked) -> Result<Answer, Failure> {
     let contract::IssueDraft {
         fingerprint,
@@ -421,24 +421,17 @@ pub(crate) async fn issue_draft(issuer: &Issuer, asked: &Asked) -> Result<Answer
         seen: &fingerprint,
         confirmed: &confirmed(&warnings),
     };
-    let mut issued = issuer.issue(request).await;
+    let mut issued = issuer.issue_to_show(request).await;
     if let Err(error) = &issued
         && is_about_the_draft(error)
     {
         match why_not(issuer, request).await {
             Some(why) => return Err(why),
             // Someone else corrected it and issued it a moment ago.
-            None => issued = issuer.issue(request).await,
+            None => issued = issuer.issue_to_show(request).await,
         }
     }
-    issued.map_err(|error| refused(error, company))?;
-    // Apart, because it also has what changed since it was issued.
-    let shown = issuer.document(company, request.session, request.draft);
-    let shown = shown.await.map_err(|error| {
-        // Only for the log, if the company has just stopped.
-        let _ = refused(error, company);
-        Failure::internal("it was issued, but can't be shown now")
-    })?;
+    let shown = issued.map_err(|error| refused(error, company))?;
     Answer::json(&document(shown)?)
 }
 

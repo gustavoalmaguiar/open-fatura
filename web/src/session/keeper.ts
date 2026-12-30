@@ -23,9 +23,9 @@ export type SessionState =
 
 /** What the server can say about this company. */
 export type Asks = {
-  session: () => Promise<Answer<Session, 'signed_out'>>
+  session: (signal?: AbortSignal) => Promise<Answer<Session, 'signed_out'>>
   /** Anything that is only for whoever works there, with the entry that they had. */
-  visit: (entry: string) => Promise<Answer<unknown, SessionCode | 'not_found'>>
+  visit: (entry: string, signal?: AbortSignal) => Promise<Answer<unknown, SessionCode | 'not_found'>>
 }
 
 type SessionCode = 'signed_out' | 'must_change_password' | 'other_entry'
@@ -269,12 +269,12 @@ export class Keeper {
    * Reads the session again, to know if it's still the same entry and the person can go on. While they can't, it's to
    * know if someone signed in again in the meantime.
    */
-  async look(): Promise<Presence> {
+  async look(signal?: AbortSignal): Promise<Presence> {
     const before = this.#state
     if (!('session' in before)) return 'away'
-    const answer = await this.#asks.session()
+    const answer = await this.#asks.session(signal)
     const isOut = !answer.ok && answer.problem?.code === 'signed_out'
-    const left = isOut && before.is === 'signed_in' ? await this.#whyNot(before.session) : 'ended'
+    const left = isOut && before.is === 'signed_in' ? await this.#whyNot(before.session, signal) : 'ended'
     const now = this.#state
     // The person did something in the meantime, and that is newer than this answer.
     if (!('session' in now) || now.is !== before.is || now.session.entry !== before.session.entry) return 'away'
@@ -282,8 +282,8 @@ export class Keeper {
   }
 
   /** Whoever was removed also hears that there is no session, but everything else says that it isn't theirs. */
-  async #whyNot(session: Session): Promise<'ended' | 'gone' | 'silent'> {
-    const answer = await this.#asks.visit(session.entry)
+  async #whyNot(session: Session, signal?: AbortSignal): Promise<'ended' | 'gone' | 'silent'> {
+    const answer = await this.#asks.visit(session.entry, signal)
     const code = answer.ok ? undefined : answer.problem?.code
     return code === 'signed_out' ? 'ended' : code === 'not_found' ? 'gone' : 'silent'
   }
@@ -382,6 +382,15 @@ export class Keeper {
     return stop
   }
 
+  /** For what is already here and waits: a connection that hangs says as little as one that fails, and takes much longer. */
+  async #lookSoon(): Promise<Presence> {
+    const giveUp = new AbortController()
+    const timer = setTimeout(() => giveUp.abort(), SOON)
+    const presence = await this.look(giveUp.signal)
+    clearTimeout(timer)
+    return presence
+  }
+
   /** What `askMine` in `Person` says. Another tab may have changed the session, and this one doesn't always know it yet. */
   async #askMine<Body, Errors extends Code>(
     request: Stoppable<Body, Errors>,
@@ -395,12 +404,14 @@ export class Keeper {
     const answer = await request(entry, giveUp.signal)
     if (!isHere()) return never()
     const code = sessionCode(answer)
-    let presence = code ? await this.#deal(code, entry) : await this.look()
+    const came = performance.now()
+    let presence = code ? await this.#deal(code, entry) : await this.#lookSoon()
     // It may be an original, and there is only one. So it's only thrown away when the server says that they are no longer here.
     for (let tries = 1; answer.ok && isHere() && (presence === 'silent' || presence === 'unavailable'); tries += 1) {
-      if (tries === 2) setHeld?.(true)
+      // One that fails at once and comes back at once is nothing to say.
+      if (tries > 1 || performance.now() - came > 1_000) setHeld?.(true)
       await this.#wait(Math.min(tries * 500, 5_000))
-      presence = await this.look()
+      presence = await this.#lookSoon()
     }
     stop()
     if (!isHere()) return never()
@@ -410,6 +421,8 @@ export class Keeper {
   }
 }
 
+/** Milliseconds. */
+const SOON = 10_000
 const NO_ANSWER = { ok: false, problem: null, outdated: false } as const
 const pause = (milliseconds: number) => new Promise<void>((resolve) => setTimeout(resolve, milliseconds))
 

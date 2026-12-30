@@ -112,15 +112,8 @@ pub(crate) async fn issue_receipt(issuer: &Issuer, asked: &Asked) -> Result<Answ
         seen: seen.as_deref(),
         confirmed: &confirmed,
     };
-    let issued = issuer.issue_receipt(request).await;
-    issued.map_err(|error| refused_receipt(error, company))?;
-    // Apart, because it also has what changed since it was issued.
-    let shown = issuer.receipt(company, session, id).await;
-    let shown = shown.map_err(|error| {
-        // Only for the log, if the company has just stopped.
-        let _ = refused(error, company);
-        Failure::internal("it was issued, but can't be shown now")
-    })?;
+    let shown = issuer.issue_receipt_to_show(request).await;
+    let shown = shown.map_err(|error| refused_receipt(error, company))?;
     Answer::json(&receipt(shown)?)
 }
 

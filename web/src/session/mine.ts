@@ -32,9 +32,11 @@ export function useMine<It>(onGone?: (it: It) => void): readonly [It | null, (it
     return () => {
       stop()
       removeEventListener('pagehide', drop)
-      // Also when another one takes its place, or the screen goes away.
-      latest.current?.(mine)
     }
   }, [mine, whenAway])
+  // When the page lets it go, another one takes its place, or the screen goes away. A role that changes is none of these.
+  useEffect(() => {
+    if (mine !== null) return () => latest.current?.(mine)
+  }, [mine])
   return [mine, set]
 }
