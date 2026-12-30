@@ -16,6 +16,7 @@ mod list;
 mod mode;
 mod note;
 mod paid;
+mod particulars;
 mod print;
 mod problem;
 mod proposal;
@@ -54,7 +55,7 @@ pub use emails::{
 };
 pub use installing::{
     Created, Failure, NewSeries, SERIES_KINDS, SeriesError, check_administrator, check_company,
-    check_series, create_company_once, create_series, is_likely_company, open_failures,
+    check_kind, check_series, create_company_once, create_series, is_likely_company, open_failures,
 };
 pub use integrity::{CheckError, Checked, Checker, Keys, WrongKey, has_signed, registered_keys};
 pub use issue::{CorrectionError, IssueError, IssueRequest, Issuer, Producer};
@@ -65,6 +66,7 @@ pub use note::{
     NoteVatLine, SaveNote,
 };
 pub use paid::{DraftPayment, DraftWithholding, Paid};
+pub use particulars::{COMPANY_KINDS, Equity, Origin, Particulars, Registration, is_odd_kind};
 pub use print::{PrintRequest, Printed, PrintingError, PrintingProgram};
 pub use problem::{FieldProblem, ProblemCode};
 pub use proposal::{
@@ -106,7 +108,7 @@ use sqlx::migrate::{MigrateError, Migration, MigrationType, Migrator};
 use sqlx::{PgConnection, SqlSafeStr};
 
 /// Never change a migration that is already in `main`. Add another one.
-const MIGRATIONS: [(i64, &str, &str); 43] = [
+const MIGRATIONS: [(i64, &str, &str); 44] = [
     (1, "tables", include_str!("../migrations/0001_tables.sql")),
     (2, "issue", include_str!("../migrations/0002_issue.sql")),
     (3, "cancel", include_str!("../migrations/0003_cancel.sql")),
@@ -262,11 +264,16 @@ const MIGRATIONS: [(i64, &str, &str); 43] = [
         "read documents",
         include_str!("../migrations/0043_read_documents.sql"),
     ),
+    (
+        44,
+        "particulars",
+        include_str!("../migrations/0044_particulars.sql"),
+    ),
 ];
 
 /// Something that only the last migration makes. Whoever adds a migration changes this too, and
 /// `only_the_last_migration_makes_the_tables_ready` in `tests/migrating.rs` fails until then.
-const LAST_MADE: &str = "document_read(documents)";
+const LAST_MADE: &str = "change_particulars(bigint, jsonb, boolean)";
 
 /// Whether [`migrate`] already ran with this version. Any account can ask, because the ones that the
 /// application uses can't read which migrations ran.

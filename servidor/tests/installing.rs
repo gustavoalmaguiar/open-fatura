@@ -31,8 +31,8 @@ async fn a_company_is_created_once() {
             connection.execute(OTHER_DEFAULT).await.unwrap();
         }
         let (one, two) = tokio::join!(
-            create_company_once(&mut one, nif, DETAILS, "chefe", "Chefe"),
-            create_company_once(&mut two, other, DETAILS, "chefe", "Chefe"),
+            create_company_once(&mut one, nif, DETAILS, "sole_trader", "chefe", "Chefe"),
+            create_company_once(&mut two, other, DETAILS, "sole_trader", "chefe", "Chefe"),
         );
         let new = [&one, &two].map(|it| matches!(it, Ok(Created::New(..))));
         let there = [&one, &two].map(|it| match it {

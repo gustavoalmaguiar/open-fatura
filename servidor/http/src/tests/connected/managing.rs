@@ -592,6 +592,138 @@ async fn new_data_of_a_company_changes_no_document() {
     got.refuses(Request::ChangeCompany, Code::ChangedMeanwhile);
 }
 
+/// Every kind of company and every trade of the contract is one that the server knows, and comes back as it was sent.
+#[tokio::test]
+async fn a_company_reads_the_particulars_that_it_sent() {
+    let server = Connected::usual().await;
+    let chefe = Browser::with(&server, &server.company.chefe);
+    let mut ana = Browser::with(&server, &server.company.ana);
+    let send = async |revision, particulars: &Value| {
+        let body = json!({"particulars": particulars, "confirms_equity": false});
+        let asking = chefe.asking(Request::ChangeParticulars, Uuid::nil(), &body);
+        server.send(&since(asking, Some(revision))).await
+    };
+    let mut new = json!({
+        "kind": "limited_by_shares", "registry": "Porto", "capital": "50000.00", "paid_in": "20000.00",
+        "equity": {"half_or_less": "-10.00"}, "in_liquidation": true, "origin": null, "registrations": [],
+    });
+    let mut all = vec![new.clone()];
+    new["equity"] = json!("above_half");
+    new["registrations"] = json!([
+        "private_security", "construction", "real_estate", "travel_agency", {"local_lodging": "Casa de Exemplo"}, "freight_forwarder",
+        "tourist_activities", {"other": "Registo de Exemplo"}, {"producer": "packaging"},
+        {"producer": "electrical_equipment"}, {"producer": "batteries"}, {"producer": "tyres"}, {"producer": "oils"},
+        {"producer": "vehicles"}, {"producer": "fishing_gear"}, {"producer": "tobacco"}, {"producer": "plastic_cups"},
+        {"producer": "wet_wipes"}, {"producer": "balloons"}, {"producer": "furniture"}, {"producer": "self_care"},
+    ]);
+    for registration in new["registrations"].as_array_mut().unwrap() {
+        *registration = json!({"activity": registration.take(), "number": "1"});
+    }
+    all.push(new.clone());
+    for (field, nothing) in [
+        ("registry", Value::Null),
+        ("capital", Value::Null),
+        ("paid_in", Value::Null),
+        ("equity", Value::Null),
+        ("in_liquidation", json!(false)),
+        ("registrations", Value::Null),
+    ] {
+        new[field] = nothing;
+    }
+    for kind in [
+        "sole_trader",
+        "limited_by_quotas",
+        "partnership_by_shares",
+        "general_partnership",
+        "limited_partnership",
+        "individual_establishment",
+        "cooperative",
+        "other_entity",
+        "foreign_branch",
+    ] {
+        new["kind"] = json!(kind);
+        all.push(new.clone());
+    }
+    new["origin"] = json!({"kind": "S.L.", "seat": "Calle Uno, 1, Madrid", "registry": "Madrid", "number": "M-1"});
+    all.push(new);
+    for (revision, new) in (1..).zip(&all) {
+        let got = send(revision, new)
+            .await
+            .answers(Request::ChangeParticulars);
+        assert_eq!(got, json!({"revision": revision + 1}), "{new}");
+        let company = ana.gets(Request::GetCompany, Uuid::nil()).await;
+        assert_eq!(
+            (&company["particulars"], &company["equity_due"]),
+            (new, &json!(false))
+        );
+    }
+    let mut wrong = all[1].clone();
+    wrong["origin"] = json!({"kind": "S.L.", "seat": "Calle Uno, 1, Madrid", "registry": "Madrid", "number": "M-1"});
+    wrong["registrations"][3]["number"] = json!("");
+    wrong["registrations"][7]["activity"]["other"] = json!("");
+    let last = i64::try_from(all.len()).unwrap() + 1;
+    let problem = send(last, &wrong)
+        .await
+        .refuses(Request::ChangeParticulars, Code::InvalidFields);
+    let places = [
+        "/particulars/origin",
+        "/particulars/registrations/3/number",
+        "/particulars/registrations/7/activity",
+    ];
+    assert_eq!(pointers(&problem), places);
+    let mut wrong = all[0].clone();
+    wrong["registry"] = json!("Porto^");
+    let problem = send(last, &wrong)
+        .await
+        .refuses(Request::ChangeParticulars, Code::InvalidFields);
+    assert_eq!(pointers(&problem), ["/particulars/registry"]);
+    let got = send(1, &all[0]).await;
+    got.refuses(Request::ChangeParticulars, Code::ChangedMeanwhile);
+}
+
+/// Every screen starts with the company, and a newer version of the program can have saved what this one doesn't know.
+#[tokio::test]
+async fn a_company_opens_with_a_registration_that_nobody_here_knows() {
+    let server = Connected::usual().await;
+    let chefe = Browser::with(&server, &server.company.chefe);
+    let mut ana = Browser::with(&server, &server.company.ana);
+    let newer = "update companies set company_kind = 'sole_trader', registrations = '[
+        {\"activity\": \"space_travel\", \"of\": null, \"number\": \"7\"},
+        {\"activity\": \"producer\", \"of\": \"rockets\", \"number\": \"8\"},
+        {\"activity\": \"construction\", \"of\": null, \"number\": \"9\"}]' where id = $1";
+    let id = server.company.id;
+    let mut admin = server.place.postgres.connect(ADMIN).await;
+    let changed = sqlx::query(newer).bind(id).execute(&mut admin).await;
+    assert_eq!(changed.unwrap().rows_affected(), 1);
+    let company = ana.gets(Request::GetCompany, Uuid::nil()).await;
+    let expected = json!([
+        {"activity": {"unknown": {"name": "space_travel", "of": null}}, "number": "7"},
+        {"activity": {"unknown": {"name": "producer", "of": "rockets"}}, "number": "8"},
+        {"activity": "construction", "number": "9"},
+    ]);
+    let mut particulars = company["particulars"].clone();
+    assert_eq!(particulars["registrations"], expected);
+    let send = async |particulars: &Value| {
+        let body = json!({"particulars": particulars, "confirms_equity": false});
+        let asking = chefe.asking(Request::ChangeParticulars, Uuid::nil(), &body);
+        server
+            .send(&since(asking, company["revision"].as_i64()))
+            .await
+    };
+    let mut without = particulars.clone();
+    without["registrations"].as_array_mut().unwrap().remove(0);
+    let problem = send(&without)
+        .await
+        .refuses(Request::ChangeParticulars, Code::InvalidFields);
+    assert_eq!(pointers(&problem), ["/particulars/registrations"]);
+    assert_eq!(problem.errors[0].code, FieldCode::UnknownRegistration);
+    particulars["registry"] = json!("Porto");
+    let got = send(&particulars).await;
+    got.answers(Request::ChangeParticulars);
+    let company = ana.gets(Request::GetCompany, Uuid::nil()).await;
+    assert_eq!(company["particulars"], particulars);
+}
+
 /// The Azores are one hour behind. The order is the one of UTC, so nobody has to confirm a clock that is right
 /// (docs/duvidas-at.md, 4.1).
 #[tokio::test]
